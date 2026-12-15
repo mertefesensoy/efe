@@ -1,0 +1,212 @@
+//! Human-readable error reports with a caret line.
+
+use std::fmt::Write as _;
+
+use crate::LexError;
+use crate::chars::is_line_break;
+
+/// Renders `err` as a multi-line report: the message, its position, the source
+/// line, and a row of `^` under the error's span, then a help line if the error
+/// has a hint.
+///
+/// ```text
+/// error: unexpected `|`
+///  --> 1:7
+///   |
+/// 1 | x = a | b
+///   |       ^
+///   = help: did you mean || or |>?
+/// ```
+///
+/// Caret position and width count chars, not bytes, so they line up under
+/// multi-byte characters such as `θ`. Tabs before the span are copied into the
+/// caret line so the carets stay aligned in a terminal. Wide characters such as
+/// CJK or emoji still take one caret each.
+///
+/// `src` should be the text `err` came from. Never panics: a span that does not
+/// fit `src` is clamped to it.
+#[must_use]
+pub fn render_error(src: &str, err: &LexError) -> String {
+    let start = floor_char_boundary(src, err.span.start);
+    let end = floor_char_boundary(src, err.span.end).max(start);
+
+    // The line holding `start`: back to just after the previous line break...
+    let mut line_start = src
+        .get(..start)
+        .and_then(|before| before.rfind(is_line_break))
+        .map_or(0, |i| i + 1);
+    // ...not counting a byte order mark at offset 0, which takes no column.
+    if line_start == 0 && src.starts_with('\u{FEFF}') {
+        line_start = '\u{FEFF}'.len_utf8().min(start);
+    }
+    // ...and forward to the next line break.
+    let line_end = src
+        .get(start..)
+        .and_then(|after| after.find(is_line_break))
+        .map_or(src.len(), |i| start + i);
+
+    let line_text = src.get(line_start..line_end).unwrap_or("");
+    let before = src.get(line_start..start).unwrap_or("");
+    let marked = src.get(start..end.min(line_end)).unwrap_or("");
+
+    let padding: String = before
+        .chars()
+        .map(|c| if c == '\t' { '\t' } else { ' ' })
+        .collect();
+    let carets = "^".repeat(marked.chars().count().max(1));
+
+    let line_no = err.line.to_string();
+    let gutter = " ".repeat(line_no.len());
+
+    let mut out = String::new();
+    // Writing to a String cannot fail.
+    let _ = writeln!(out, "error: {}", err.kind);
+    let _ = writeln!(out, "{gutter}--> {}:{}", err.line, err.col);
+    let _ = writeln!(out, "{gutter} |");
+    let _ = writeln!(out, "{line_no} | {line_text}");
+    let _ = writeln!(out, "{gutter} | {padding}{carets}");
+    if let Some(hint) = err.hint() {
+        let _ = writeln!(out, "{gutter} = help: {hint}");
+    }
+    out
+}
+
+/// The largest char boundary of `s` that is `<= index`, clamped to `s.len()`.
+fn floor_char_boundary(s: &str, index: usize) -> usize {
+    let mut i = index.min(s.len());
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LexErrorKind, Span};
+
+    fn err(kind: LexErrorKind, start: usize, end: usize, line: u32, col: u32) -> LexError {
+        LexError {
+            kind,
+            span: Span::new(start, end),
+            line,
+            col,
+        }
+    }
+
+    #[test]
+    fn caret_under_span() {
+        let src = "x = a | b";
+        let out = render_error(src, &err(LexErrorKind::LonePipe, 6, 7, 1, 7));
+        let expected = "error: unexpected `|`\n --> 1:7\n  |\n1 | x = a | b\n  |       ^\n  = help: did you mean || or |>?\n";
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn carets_count_chars_not_bytes() {
+        // `θθ` is 4 bytes but 2 columns: the `$$` run starts at byte 11 but column 10.
+        let src = "let θθ = $$;";
+        let e = err(
+            LexErrorKind::UnexpectedChar {
+                first: '$',
+                count: 2,
+            },
+            11,
+            13,
+            1,
+            10,
+        );
+        let out = render_error(src, &e);
+        assert!(out.contains("1 | let θθ = $$;\n  |          ^^\n"), "{out}");
+    }
+
+    #[test]
+    fn picks_the_right_line_with_crlf_and_lone_cr() {
+        let src = "a\r\nb\rc $";
+        let out = render_error(
+            src,
+            &err(
+                LexErrorKind::UnexpectedChar {
+                    first: '$',
+                    count: 1,
+                },
+                7,
+                8,
+                3,
+                3,
+            ),
+        );
+        assert!(out.contains("3 | c $\n  |   ^\n"), "{out}");
+    }
+
+    #[test]
+    fn tabs_are_copied_into_the_padding() {
+        let src = "\tx = &y";
+        let out = render_error(src, &err(LexErrorKind::LoneAmpersand, 5, 6, 1, 6));
+        assert!(out.contains("1 | \tx = &y\n  | \t    ^\n"), "{out}");
+    }
+
+    #[test]
+    fn bom_takes_no_column() {
+        let src = "\u{FEFF}$";
+        let out = render_error(
+            src,
+            &err(
+                LexErrorKind::UnexpectedChar {
+                    first: '$',
+                    count: 1,
+                },
+                3,
+                4,
+                1,
+                1,
+            ),
+        );
+        assert!(out.contains("1 | $\n  | ^\n"), "{out:?}");
+    }
+
+    #[test]
+    fn wide_gutter_for_big_line_numbers() {
+        let src = "$";
+        let out = render_error(
+            src,
+            &err(
+                LexErrorKind::UnexpectedChar {
+                    first: '$',
+                    count: 1,
+                },
+                0,
+                1,
+                120,
+                1,
+            ),
+        );
+        assert!(
+            out.starts_with(
+                "error: unexpected character `$` (U+0024)\n   --> 120:1\n    |\n120 | $\n    | ^\n"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn never_panics_on_a_span_from_elsewhere() {
+        let e = err(LexErrorKind::UnterminatedString, 3, 400, 9, 9);
+        for src in ["", "θ", "ab\ncd", "\u{FEFF}"] {
+            let out = render_error(src, &e);
+            assert!(out.contains('^'));
+        }
+        // A span that starts inside a multi-byte char is moved to its start.
+        let inside = err(
+            LexErrorKind::UnexpectedChar {
+                first: 'θ',
+                count: 1,
+            },
+            1,
+            2,
+            1,
+            1,
+        );
+        assert!(render_error("θ", &inside).contains("1 | θ\n  | ^\n"));
+    }
+}
