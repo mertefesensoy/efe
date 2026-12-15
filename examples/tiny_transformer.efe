@@ -1,0 +1,129 @@
+// A tiny decoder-only transformer, written in the v1 grammar: a config
+// struct, constants, an attention layer, an MLP layer, a training step with
+// `grad`, a learning-rate schedule and a training loop. (Plain `//` here: a
+// `///` comment documents the item right after it.)
+
+/// Model hyperparameters. Structs are built with named arguments.
+struct Config {
+    /// Width of the residual stream.
+    d_model: i64;
+    /// Number of attention heads.
+    n_heads: i64;
+    /// Dropout probability during training.
+    dropout: f32;
+}
+
+/// Context length.
+let T: i64 = 256;
+/// Width of the residual stream.
+let D: i64 = 512;
+/// Hidden width of the MLP: 4 * D, written out until shapes allow arithmetic.
+let H: i64 = 2_048;
+let WARMUP = 1_000;
+let BASE_LR = 3e-4_f32;
+/// Adam's decay rates, unused by the plain SGD step below.
+let BETAS = [0.9, 0.999];
+/// A quarter turn, as used by rotary position embeddings.
+let ROT90 = [[0.0, -1.0], [1.0, 0.0]];
+let CONFIG = Config(d_model: D, n_heads: 8, dropout: 0.1_f32);
+
+/// Causal multi-head self-attention.
+layer Attention {
+    /// Query, key and value projections.
+    param W_q: tensor[bf16; D, D];
+    param W_k: tensor[bf16; D, D];
+    param W_v: tensor[bf16; D, D];
+    /// Output projection.
+    param W_o: tensor[bf16; D, D];
+    /// 0 where a position may attend, -inf where it may not.
+    buffer causal_mask: tensor[f32; T, T];
+    /// Rotary frequencies, one per pair of dimensions in a 64-wide head.
+    buffer rope_freqs: tensor[f32; 32];
+
+    /// x: [B, n, D] -> [B, n, D], for any n up to T.
+    fn forward(self, x: tensor[bf16; B, _, D], cfg: Config) -> tensor[bf16; B, _, D] {
+        let n = len(x, axis: 1);
+        let q = x @ self.W_q;
+        let k = x @ self.W_k;
+        let v = x @ self.W_v;
+        let d_head = cfg.d_model / cfg.n_heads;
+        let scores = q @ transpose(k, -2, -1) / d_head ** 0.5 + self.causal_mask[..n, ..n];
+        (scores |> softmax) @ v @ self.W_o
+    }
+}
+
+/// The position-wise feed-forward network.
+layer Mlp {
+    param W₁: tensor[bf16; D, H];
+    param b₁: tensor[bf16; H];
+    param W₂: tensor[bf16; H, D];
+    param b₂: tensor[bf16; D];
+    /// Hidden units kept after pruning.
+    buffer keep: tensor[bool; H];
+
+    fn forward(self, x: tensor[bf16; B, _, D]) -> tensor[bf16; B, _, D] {
+        let h = x @ self.W₁ + self.b₁ |> gelu;
+        (h .* self.keep) @ self.W₂ + self.b₂
+    }
+}
+
+/// Scales a gradient of any shape down so its norm is at most `max_norm`.
+fn clip(g: tensor[f32], max_norm: f32) -> tensor[f32] {
+    let n = norm(g);
+    if !finite(n) {
+        zeros_like(g)
+    } else if n <= max_norm {
+        g
+    } else {
+        g * (max_norm / n)
+    }
+}
+
+/// Logs the loss every 100 steps, rounded to three decimals.
+fn report(step: i64, loss: f32) {
+    if step % 100 != 0 {
+        return;
+    }
+    let shown: f32 = {
+        let scale = 1_000.0;
+        round(loss * scale) / scale
+    };
+    log("step", step, loss: shown);
+}
+
+/// One training step: forward pass, loss, gradients and an SGD update.
+fn train_step(attn: Attention, mlp: Mlp, tokens: tensor[i32; B, T], step: i64) -> f32 {
+    let x = embed(tokens);
+    let h = x + attn.forward(x, CONFIG);
+    let logits = h + mlp.forward(h) |> unembed;
+    let loss = cross_entropy(logits[.., ..T - 1], tokens[.., 1..]);
+    if !finite(loss) || loss > 1e4 {
+        return loss;
+    }
+    let mut θ = parameters(attn, mlp);
+    let ∇θ = grad(loss, wrt: θ);
+    // Linear warmup, then inverse square-root decay.
+    let lr = if step < WARMUP {
+        BASE_LR * (step + 1) / WARMUP
+    } else {
+        BASE_LR * (WARMUP / step) ** 0.5
+    };
+    for i in 0..len(θ) {
+        θ[i] = θ[i] - lr * clip(∇θ[i], max_norm: 1.0);
+    }
+    loss
+}
+
+/// Trains for `steps` steps and returns the last loss.
+fn train(attn: Attention, mlp: Mlp, steps: i64) -> f32 {
+    let mut loss = 0.0_f32;
+    let mut step = 0;
+    let mut done = false;
+    while step < steps && !done {
+        loss = train_step(attn, mlp, batch(step % 8_i32), step);
+        report(step, loss);
+        done = loss < 1e-3;
+        step = step + 1;
+    }
+    loss
+}

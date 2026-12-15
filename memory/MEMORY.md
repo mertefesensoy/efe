@@ -1,12 +1,12 @@
-# Project memory: efe_lexer
+# Project memory: the efe toolchain (lexer and parser)
 
 Read this first in any new session. Keep it current; stale memory misleads.
 
 ## What this is
 
-This repo holds the lexer for **the language**: a new, AI-focused systems
-programming language. Its public name is **not decided**, so never invent one.
-It is the first stage of the `efe` toolchain, which is planned as follows:
+This repo holds the front end of **the language**: a new, AI-focused systems
+programming language. Its public name is **not decided**, so never invent one
+(README and docs included). It is the `efe` toolchain, planned as follows:
 
 - source files use the `.efe` extension;
 - crates are named `efe_*`;
@@ -15,63 +15,118 @@ It is the first stage of the `efe` toolchain, which is planned as follows:
 
 ## State (2026-12-15)
 
-- `efe_lexer` v1 is implemented.
-  - build, test, fmt and clippy (`-D warnings`) all pass on rustc 1.95.0 on
-    Windows;
-  - 126 tests: 31 unit, 93 integration, 2 doctests;
-  - `size_of::<Token>()` is 56 bytes.
-- The design records are `docs/implementations/2026-12-15-lexer-v1.md` and
-  `docs/implementations/2026-12-15-nfd-and-invisible-char-hints.md`.
-- Remote: `github.com/mertefesensoy/efe_lexer` (private). The local clone is at
-  `C:\Users\senso\Desktop\Projects\efe_lexer`.
-- Work lands on branch `lexer-v1`, and the owner merges it into `main`.
-- **Never push without being asked.** Commits carry no Claude/AI attribution
-  lines.
+- `efe_lexer` v1 is done and merged.
+- `efe_parser` v1 is implemented on branch `parser-v1`, pushed to GitHub, with
+  no pull request opened yet. It is pending the owner's review; the parser
+  record (section 5) lists the decisions awaiting sign-off.
+  - Build, test, fmt and clippy (`-D warnings`) all pass on rustc 1.95.0 on
+    Windows.
+  - Tests: 228 in the workspace. The lexer has 128 (32 unit, 93 integration, 3
+    doctests); the parser has 100 (7 unit, 90 integration, 3 doctests).
+  - Sizes on 64-bit targets: `Token` 56 bytes, `Expr` 64, `Stmt` 184, `Item`
+    208, `Type` 64, `Block` 48, `Diagnostic` 88.
+- The design records are in `docs/implementations/`:
+  - `2026-12-15-lexer-v1.md`;
+  - `2026-12-15-nfd-and-invisible-char-hints.md`;
+  - `2026-12-15-parser-v1.md`, which also holds the stack measurements and the
+    v2 TODOs.
+- **Repos.** The work now lives in `github.com/mertefesensoy/efe_parser`
+  (private), cloned at `C:\Users\senso\Desktop\Projects\efe_parser`.
+  - Its `main` has a merge commit (`0445f38`) importing all of `efe_lexer`'s
+    history; the owner chose this. Both `main` and `parser-v1` were pushed to
+    `origin` on 2026-12-15.
+  - The old clone at `Desktop\Projects\efe_lexer` (remote `efe_lexer`) is the
+    lexer-only predecessor. Do not work there.
+  - The local `efe_parser` clone also has a remote named `efe_lexer` pointing
+    at that old clone, used only for the history import.
+- **Never push without being asked, and ask before every commit.** Commits
+  carry no Claude/AI attribution lines.
 
-## Hard constraints from the spec
+## Hard constraints from the specs
 
-- Pure Rust, `std` only: no external crates, not even dev-dependencies.
-- `#![forbid(unsafe_code)]`.
-- `lex` never panics, on any input.
-- Out of scope for v1, do not add:
-  - compound assignment;
-  - hex and binary literals;
-  - char literals;
-  - raw strings;
-  - interpolation;
-  - block comments;
-  - the parser.
+- Pure Rust, `std` only. The lexer has no dependencies; the parser depends only
+  on `efe_lexer`, by path. No external crates, including dev-dependencies.
+- `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in both crates.
+- `lex` and `parse` never panic, on any input.
+- **The lexer is frozen** apart from additive helpers that the owner approves:
+  - its keyword list must not change (`struct`, `param`, `buffer` and `in` stay
+    identifiers);
+  - `examples/attention.efe` must not change, because the lexer's tests depend
+    on its exact bytes.
+- Parser v1 is out of scope for:
+  - name resolution, type or shape checking;
+  - generics, closures, tuples, methods;
+  - imports and modules;
+  - compound assignment and pattern matching;
+  - struct literals and dimension arithmetic, which are v2 TODOs.
 
 ## Decisions made with the owner (do not re-ask)
 
-1. `examples/` lives at the workspace root. The crate claims `dump.rs` through
-   `[[example]] path = "../../examples/dump.rs"`.
+Lexer:
+
+1. `examples/` lives at the workspace root. Each crate claims its example with
+   `[[example]] path = "../../examples/<name>.rs"`.
 2. A string with a bad escape becomes one `Error` token. Each bad escape gets
    its own narrow `LexError`.
 3. Superscript letters (`ⁿ ᵀ ⁱ`) are never identifier characters. Subscript
-   letters (`ᵢ ₐ`) only continue identifiers. The tables were generated from
-   Unicode 15.0 `<super>`/`<sub>` tags intersected with Rust's
-   `is_alphabetic`.
+   letters (`ᵢ ₐ`) only continue identifiers.
 4. A lone `\r` is a line break, the same as `\n` and `\r\n`.
-5. Implementation docs (`docs/implementations/`) and this file are committed
-   with the code.
-6. Error hints, requested in the owner's review:
-   - A combining mark from an NFD decomposition (`s` + U+0327) gets "combining
-     mark, the file may be NFD; save it as NFC".
-   - An invisible character gets "invisible character U+XXXX; delete it", and
-     a mid-file BOM gets its own variant of that hint.
+5. Implementation docs and this file are committed with the code.
+6. Error hints:
+   - NFD combining marks get "combining mark, the file may be NFD; save it as
+     NFC";
+   - invisible characters are named by code point;
    - `hint()` returns `Option<Cow<'static, str>>`.
-   - Error runs were deliberately not split by character class.
+
+Parser:
+
+7. **Repo.** The parser lives in `efe_parser`, with `efe_lexer`'s history merged
+   in. See State above.
+8. **Two depth limits.**
+   - `MAX_NESTING = 256` counts brackets, blocks, `if`, prefix operators
+     (including a leading `..`), the right side of `**`, and the operand of a
+     paren-less `grad`. Every recursive cycle must pass through one of these;
+     two did not at first and recursed without bound.
+   - `MAX_EXPR_DEPTH = 1024` caps the whole expression tree, counting each
+     operator of a chain, so long `a + b + …` chains cannot overflow `Drop` or
+     later passes.
+9. **Newlines.** A call `(` or index `[` must start on the same line as what it
+   applies to. At a line start it begins a new statement, so a forgotten `;` is
+   reported where it belongs. Binary operators and `.` at a line start still
+   continue the expression.
+10. **`to_sexpr` layout.** Items, layer members, struct fields and the
+    statements of blocks that have any go on their own lines; everything else
+    stays inline.
 
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
   written from `_TEMPLATE.md`.
-- New lexer behaviour needs a targeted test in `crates/efe_lexer/tests/`. It
-  must also keep `tests/common/mod.rs::check_invariants` passing, because the
-  fuzz test runs that check on 25,000 inputs.
-- Operator kinds are named by spelling: `PipeGt` for `|>`, `BangEq` for `!=`,
-  `AmpAmp` for `&&`.
+- New lexer behaviour needs a targeted test in `crates/efe_lexer/tests/`, and
+  must keep `tests/common/mod.rs::check_invariants` passing.
+- **Parser tests** assert on `to_sexpr` output.
+  - Helpers in `crates/efe_parser/tests/common/mod.rs`: `expr`, `body`, `sexpr`,
+    `diags`, `parse_error_kinds`.
+  - Every input goes through `check_invariants`: span nesting, sorted
+    diagnostics, positions, and exact lexer pass-through.
+- **Golden snapshot.** `crates/efe_parser/tests/snapshots/tiny_transformer.sexpr`.
+  To update it, run `EFE_BLESS=1 cargo test -p efe_parser --test sample`, then
+  review the diff.
+- **Stack discipline in the parser.** Functions on a recursion cycle (the
+  expression chain, blocks, lists) must keep small frames.
+  - Binary operators are a loop over the heap stack `levels`, never recursion
+    on binding power.
+  - Build nodes and report errors in `#[inline(never)]` helpers.
+  - Push statements into `BlockBuilder` instead of returning them.
+  - Use `measure_begin`/`measure_end`, not closures.
+  - After cutting off an over-deep expression, restore `peak`.
+  - Re-measure every deep shape (parser record, section 6) after touching these
+    functions: a debug build needs about 968 KiB at the nesting limit, close to
+    Windows' 1 MiB main stack; release needs about 456 KiB.
+  - The measuring tool is not in the repo. It is a small example that parses
+    one deep input on a thread with a given stack size, driven by a binary
+    search.
+- Operator kinds are named by spelling: `PipeGt` for `|>`, `BangEq` for `!=`.
 
 ## Environment quirks
 
@@ -82,11 +137,13 @@ It is the first stage of the `efe` toolchain, which is planned as follows:
 
 ## Likely next steps
 
-- The parser crate (`efe_parser`). It will need to decide on block syntax,
-  using `preceded_by_newline`.
-- **Parser reminder from the owner:** `x.0.1` lexes as `x`, `.`, `0.1`, with a
-  float in the middle. If the language ever gets tuple indexing (`t.0.1`), the
-  parser must split that float into `0`, `.`, `1`, the same problem Rust had.
-  The lexer stays as it is.
+- **v2 TODOs**, recorded in the README and the parser record:
+  - struct literals (`Config { d: 512 }`): choose Rust's header rule or a new
+    literal syntax;
+  - dimension arithmetic in shapes (`tensor[f16; D, 4 * D]`).
+- **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
+  arrives, the parser must split that float. Today the parser reports both `x.0`
+  and `x.0.1` as "numeric fields are not supported".
+- Name resolution and type/shape checking on the AST.
 - CI (GitHub Actions on Linux and Windows), plus an MSRV 1.85 build.
-- Optionally a streaming `Lexer` API, and benchmarks.
+- Optionally, benchmarks and coverage-guided fuzzing.

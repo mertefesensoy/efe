@@ -1,0 +1,416 @@
+//! A compact, deterministic S-expression view of the tree, for tests and the
+//! `parse_dump` example.
+//!
+//! # Format
+//!
+//! Every node prints as `(head child…)`, except names and literals, which print
+//! as written. Layout is fixed: items, layer members, struct fields, and the
+//! statements of a block that has any each start on their own line, indented two
+//! spaces per level. Everything else stays on one line, including blocks with no
+//! statements (`(block x)`).
+//!
+//! | Source | S-expression |
+//! |--------|--------------|
+//! | `fn f(x: T, y) -> U { … }` | `(fn f ((x: T) y) -> U (block …))` |
+//! | `layer L { param W: T; buffer m: T; fn … }` | `(layer L (param W: T) (buffer m: T) (fn …))` |
+//! | `struct S { d: i64; }` | `(struct S (d: i64))` |
+//! | `let D = 512;` (top level) | `(const D 512)` |
+//! | `let mut x: f32 = 0.0;` | `(let mut (x: f32) 0.0)` |
+//! | `x[i] = v;` / `return;` / `f(x);` | `(= (index x i) v)` / `(return)` / `(expr (call f x))` |
+//! | `for i in 0..n { … }` / `while c { … }` | `(for i (range 0 n) (block …))` / `(while c (block …))` |
+//! | `{ a; b }` | `(block (expr a) b)`: the tail is the bare last element |
+//! | `a + b \|> relu` | `(pipe (+ a b) relu)`; other operators print as spelled |
+//! | `-x`, `!x`, `(x)` | `(neg x)`, `(not x)`, `(paren x)` |
+//! | `a..b`, `a..`, `..b`, `..` | `(range a b)`, `(range a ())`, `(range () b)`, `(range () ())` |
+//! | `f(a, key: v)`, `x[i, j]`, `x.w` | `(call f a (key: v))`, `(index x i j)`, `(. x w)` |
+//! | `grad(L, wrt: θ)`, `[1, 2]` | `(grad L (wrt: θ))`, `(array 1 2)` |
+//! | `if c { a } else { b }` | `(if c (block a) (block b))` |
+//! | `tensor[f16; B, 512, _]`, `tensor[f16]` | `(tensor f16 B 512 _)`, `(tensor f16)` |
+//! | `/// Hi` before an item | `(doc " Hi" (fn …))` |
+//! | any `Error` node | `(error)` |
+
+use std::fmt::Write as _;
+
+use crate::ast::{
+    Block, DimKind, Expr, ExprKind, Field, File, FnDecl, Ident, Item, ItemKind, LayerMember, Lit,
+    MemberKind, Param, Stmt, StmtKind, Type, TypeKind, UnaryOp,
+};
+
+/// Prints `file` as an S-expression. Deterministic: the same tree always gives
+/// the same text. See the module docs for the format.
+///
+/// ```
+/// let out = efe_parser::parse("let y = a + b |> relu;");
+/// assert_eq!(efe_parser::to_sexpr(&out.file), "(file\n  (const y (pipe (+ a b) relu)))");
+/// ```
+#[must_use]
+pub fn to_sexpr(file: &File<'_>) -> String {
+    let mut out = String::from("(file");
+    for item in &file.items {
+        newline(&mut out, 2);
+        write_item(&mut out, item, 2);
+    }
+    out.push(')');
+    out
+}
+
+/// Starts a new line indented by `indent` spaces.
+fn newline(out: &mut String, indent: usize) {
+    out.push('\n');
+    for _ in 0..indent {
+        out.push(' ');
+    }
+}
+
+/// Opens a `(doc "…" …` wrapper if there are doc comments; returns whether it did.
+fn open_docs(out: &mut String, docs: &[&str]) -> bool {
+    if docs.is_empty() {
+        return false;
+    }
+    out.push_str("(doc");
+    for doc in docs {
+        // Writing to a String cannot fail.
+        let _ = write!(out, " {doc:?}");
+    }
+    out.push(' ');
+    true
+}
+
+/// Writes an item whose line is indented by `indent`.
+fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
+    let wrapped = open_docs(out, &item.docs);
+    match &item.kind {
+        ItemKind::Fn(decl) => write_fn(out, decl, indent),
+        ItemKind::Layer(layer) => {
+            out.push_str("(layer ");
+            out.push_str(layer.name.name);
+            for member in &layer.members {
+                newline(out, indent + 2);
+                write_member(out, member, indent + 2);
+            }
+            out.push(')');
+        }
+        ItemKind::Struct(decl) => {
+            out.push_str("(struct ");
+            out.push_str(decl.name.name);
+            for field in &decl.fields {
+                newline(out, indent + 2);
+                write_field(out, field);
+            }
+            out.push(')');
+        }
+        ItemKind::Const(decl) => {
+            out.push_str("(const ");
+            write_binder(out, decl.name, decl.ty.as_ref());
+            write_child(out, &decl.value, indent);
+            out.push(')');
+        }
+        ItemKind::Error => out.push_str("(error)"),
+    }
+    if wrapped {
+        out.push(')');
+    }
+}
+
+fn write_member(out: &mut String, member: &LayerMember<'_>, indent: usize) {
+    let wrapped = open_docs(out, &member.docs);
+    match &member.kind {
+        MemberKind::Param { name, ty } => write_typed_field(out, "param", *name, ty),
+        MemberKind::Buffer { name, ty } => write_typed_field(out, "buffer", *name, ty),
+        MemberKind::Fn(decl) => write_fn(out, decl, indent),
+    }
+    if wrapped {
+        out.push(')');
+    }
+}
+
+fn write_typed_field(out: &mut String, head: &str, name: Ident<'_>, ty: &Type<'_>) {
+    out.push('(');
+    out.push_str(head);
+    out.push(' ');
+    out.push_str(name.name);
+    out.push_str(": ");
+    write_type(out, ty);
+    out.push(')');
+}
+
+fn write_field(out: &mut String, field: &Field<'_>) {
+    let wrapped = open_docs(out, &field.docs);
+    out.push('(');
+    out.push_str(field.name.name);
+    out.push_str(": ");
+    write_type(out, &field.ty);
+    out.push(')');
+    if wrapped {
+        out.push(')');
+    }
+}
+
+/// `name` or `(name: type)`.
+fn write_binder(out: &mut String, name: Ident<'_>, ty: Option<&Type<'_>>) {
+    match ty {
+        Some(ty) => {
+            out.push('(');
+            out.push_str(name.name);
+            out.push_str(": ");
+            write_type(out, ty);
+            out.push(')');
+        }
+        None => out.push_str(name.name),
+    }
+}
+
+fn write_params(out: &mut String, params: &[Param<'_>]) {
+    out.push('(');
+    for (i, param) in params.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        write_binder(out, param.name, param.ty.as_ref());
+    }
+    out.push(')');
+}
+
+fn write_fn(out: &mut String, decl: &FnDecl<'_>, indent: usize) {
+    out.push_str("(fn ");
+    out.push_str(decl.name.name);
+    out.push(' ');
+    write_params(out, &decl.params);
+    if let Some(ret) = &decl.ret {
+        out.push_str(" -> ");
+        write_type(out, ret);
+    }
+    write_block_child(out, &decl.body, indent);
+    out.push(')');
+}
+
+fn write_type(out: &mut String, ty: &Type<'_>) {
+    match &ty.kind {
+        TypeKind::Named(name) => out.push_str(name),
+        TypeKind::Tensor { elem, dims, .. } => {
+            out.push_str("(tensor ");
+            out.push_str(elem.as_str());
+            for dim in dims.iter().flatten() {
+                out.push(' ');
+                match dim.kind {
+                    DimKind::Named(name) => out.push_str(name),
+                    DimKind::Fixed(digits) => out.push_str(digits),
+                    DimKind::Unknown => out.push('_'),
+                }
+            }
+            out.push(')');
+        }
+        TypeKind::Error => out.push_str("(error)"),
+    }
+}
+
+/// True if `block` prints over several lines: it has statements.
+fn is_multiline(block: &Block<'_>) -> bool {
+    !block.stmts.is_empty()
+}
+
+/// Writes a block as a child of a construct whose line is indented by `indent`:
+/// on the same line after a space if it has no statements, otherwise on a new
+/// line one level deeper.
+fn write_block_child(out: &mut String, block: &Block<'_>, indent: usize) {
+    if is_multiline(block) {
+        newline(out, indent + 2);
+        write_block(out, block, indent + 2);
+    } else {
+        out.push(' ');
+        write_block(out, block, indent);
+    }
+}
+
+/// Writes `(block …)` starting on a line indented by `indent`; its statements go
+/// on their own lines one level deeper.
+fn write_block(out: &mut String, block: &Block<'_>, indent: usize) {
+    out.push_str("(block");
+    if is_multiline(block) {
+        for stmt in &block.stmts {
+            newline(out, indent + 2);
+            write_stmt(out, stmt, indent + 2);
+        }
+        if let Some(tail) = &block.tail {
+            newline(out, indent + 2);
+            write_expr(out, tail, indent + 2);
+        }
+    } else if let Some(tail) = &block.tail {
+        write_child(out, tail, indent);
+    }
+    out.push(')');
+}
+
+fn write_stmt(out: &mut String, stmt: &Stmt<'_>, indent: usize) {
+    match &stmt.kind {
+        StmtKind::Let {
+            mutable,
+            name,
+            ty,
+            value,
+        } => {
+            out.push_str(if *mutable { "(let mut " } else { "(let " });
+            write_binder(out, *name, ty.as_ref());
+            write_child(out, value, indent);
+            out.push(')');
+        }
+        StmtKind::Assign { target, value } => {
+            out.push_str("(=");
+            write_child(out, target, indent);
+            write_child(out, value, indent);
+            out.push(')');
+        }
+        StmtKind::Return(value) => {
+            out.push_str("(return");
+            if let Some(value) = value {
+                write_child(out, value, indent);
+            }
+            out.push(')');
+        }
+        StmtKind::Expr(expr) => {
+            out.push_str("(expr");
+            write_child(out, expr, indent);
+            out.push(')');
+        }
+        StmtKind::For { var, iter, body } => {
+            out.push_str("(for ");
+            out.push_str(var.name);
+            write_child(out, iter, indent);
+            write_block_child(out, body, indent);
+            out.push(')');
+        }
+        StmtKind::While { cond, body } => {
+            out.push_str("(while");
+            write_child(out, cond, indent);
+            write_block_child(out, body, indent);
+            out.push(')');
+        }
+        StmtKind::Error => out.push_str("(error)"),
+    }
+}
+
+/// Writes `expr` as a child of a construct on a line indented by `indent`: a
+/// space then the expression, or, for a block with statements, a new line.
+fn write_child(out: &mut String, expr: &Expr<'_>, indent: usize) {
+    if let ExprKind::Block(block) = &expr.kind {
+        write_block_child(out, block, indent);
+    } else {
+        out.push(' ');
+        write_expr(out, expr, indent);
+    }
+}
+
+fn write_expr(out: &mut String, expr: &Expr<'_>, indent: usize) {
+    match &expr.kind {
+        ExprKind::Name(name) => out.push_str(name),
+        ExprKind::Lit(lit) => write_lit(out, *lit),
+        ExprKind::Array(items) => {
+            out.push_str("(array");
+            for item in items {
+                write_child(out, item, indent);
+            }
+            out.push(')');
+        }
+        ExprKind::Paren(inner) => {
+            out.push_str("(paren");
+            write_child(out, inner, indent);
+            out.push(')');
+        }
+        ExprKind::Unary { op, operand } => {
+            out.push_str(match op {
+                UnaryOp::Neg => "(neg",
+                UnaryOp::Not => "(not",
+            });
+            write_child(out, operand, indent);
+            out.push(')');
+        }
+        ExprKind::Binary { op, lhs, rhs } => {
+            out.push('(');
+            out.push_str(match op {
+                crate::ast::BinaryOp::Pipe => "pipe",
+                other => other.as_str(),
+            });
+            write_child(out, lhs, indent);
+            write_child(out, rhs, indent);
+            out.push(')');
+        }
+        ExprKind::Range { start, end } => {
+            out.push_str("(range");
+            for side in [start, end] {
+                match side {
+                    Some(side) => write_child(out, side, indent),
+                    None => out.push_str(" ()"),
+                }
+            }
+            out.push(')');
+        }
+        ExprKind::Call { callee, args } => {
+            out.push_str("(call");
+            write_child(out, callee, indent);
+            for arg in args {
+                match arg.name {
+                    Some(name) => {
+                        out.push_str(" (");
+                        out.push_str(name.name);
+                        out.push(':');
+                        write_child(out, &arg.value, indent);
+                        out.push(')');
+                    }
+                    None => write_child(out, &arg.value, indent),
+                }
+            }
+            out.push(')');
+        }
+        ExprKind::Index { base, indices } => {
+            out.push_str("(index");
+            write_child(out, base, indent);
+            for index in indices {
+                write_child(out, index, indent);
+            }
+            out.push(')');
+        }
+        ExprKind::Field { base, name } => {
+            out.push_str("(.");
+            write_child(out, base, indent);
+            out.push(' ');
+            out.push_str(name.name);
+            out.push(')');
+        }
+        ExprKind::Grad { expr, wrt } => {
+            out.push_str("(grad");
+            write_child(out, expr, indent);
+            out.push_str(" (wrt:");
+            write_child(out, wrt, indent);
+            out.push_str("))");
+        }
+        ExprKind::If(if_expr) => {
+            out.push_str("(if");
+            write_child(out, &if_expr.cond, indent);
+            write_block_child(out, &if_expr.then_block, indent);
+            if let Some(else_branch) = &if_expr.else_branch {
+                write_child(out, else_branch, indent);
+            }
+            out.push(')');
+        }
+        ExprKind::Block(block) => write_block(out, block, indent),
+        ExprKind::Error => out.push_str("(error)"),
+    }
+}
+
+fn write_lit(out: &mut String, lit: Lit<'_>) {
+    match lit {
+        Lit::Int { digits, suffix } | Lit::Float { digits, suffix } => {
+            out.push_str(digits);
+            if let Some(dtype) = suffix {
+                out.push('_');
+                out.push_str(dtype.as_str());
+            }
+        }
+        Lit::Str(raw) => {
+            out.push('"');
+            out.push_str(raw);
+            out.push('"');
+        }
+        Lit::Bool(value) => out.push_str(if value { "true" } else { "false" }),
+    }
+}

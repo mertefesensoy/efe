@@ -51,7 +51,7 @@ mod token;
 mod unescape;
 
 pub use error::{LexError, LexErrorKind};
-pub use render::render_error;
+pub use render::{render_error, render_report};
 pub use span::Span;
 pub use token::{Dtype, Token, TokenKind};
 pub use unescape::unescape;

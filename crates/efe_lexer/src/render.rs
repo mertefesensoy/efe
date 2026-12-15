@@ -2,8 +2,8 @@
 
 use std::fmt::Write as _;
 
-use crate::LexError;
 use crate::chars::is_line_break;
+use crate::{LexError, Span};
 
 /// Renders `err` as a multi-line report: the message, its position, the source
 /// line, and a row of `^` under the error's span, then a help line if the error
@@ -25,10 +25,46 @@ use crate::chars::is_line_break;
 ///
 /// `src` should be the text `err` came from. Never panics: a span that does not
 /// fit `src` is clamped to it.
+///
+/// This is [`render_report`] with the error's own message and hint.
 #[must_use]
 pub fn render_error(src: &str, err: &LexError) -> String {
-    let start = floor_char_boundary(src, err.span.start);
-    let end = floor_char_boundary(src, err.span.end).max(start);
+    let message = err.kind.to_string();
+    let hint = err.hint();
+    render_report(src, err.span, err.line, err.col, &message, hint.as_deref())
+}
+
+/// Renders any message at any span in the same format as [`render_error`]: the
+/// message, `line:col`, the source line, a caret line under the span, and a help
+/// line when `hint` is `Some`.
+///
+/// Later stages of the toolchain (the parser, and whatever follows it) use this
+/// to report their own errors in exactly the lexer's format.
+///
+/// ```
+/// use efe_lexer::{Span, render_report};
+///
+/// let src = "let x = 1\nlet y = 2;";
+/// let report = render_report(src, Span::new(9, 9), 1, 10, "expected `;`", None);
+/// assert_eq!(report, "error: expected `;`\n --> 1:10\n  |\n1 | let x = 1\n  |          ^\n");
+/// ```
+///
+/// - `line` and `col` are printed as given; they should be the 1-based position
+///   of `span.start`, as on tokens and errors.
+/// - The carets cover the part of the span on its first line, with at least one
+///   caret, so an empty span (an insertion point) shows a single caret.
+/// - Never panics: a span that does not fit `src` is clamped to it.
+#[must_use]
+pub fn render_report(
+    src: &str,
+    span: Span,
+    line: u32,
+    col: u32,
+    message: &str,
+    hint: Option<&str>,
+) -> String {
+    let start = floor_char_boundary(src, span.start);
+    let end = floor_char_boundary(src, span.end).max(start);
 
     // The line holding `start`: back to just after the previous line break...
     let mut line_start = src
@@ -55,17 +91,17 @@ pub fn render_error(src: &str, err: &LexError) -> String {
         .collect();
     let carets = "^".repeat(marked.chars().count().max(1));
 
-    let line_no = err.line.to_string();
+    let line_no = line.to_string();
     let gutter = " ".repeat(line_no.len());
 
     let mut out = String::new();
     // Writing to a String cannot fail.
-    let _ = writeln!(out, "error: {}", err.kind);
-    let _ = writeln!(out, "{gutter}--> {}:{}", err.line, err.col);
+    let _ = writeln!(out, "error: {message}");
+    let _ = writeln!(out, "{gutter}--> {line}:{col}");
     let _ = writeln!(out, "{gutter} |");
     let _ = writeln!(out, "{line_no} | {line_text}");
     let _ = writeln!(out, "{gutter} | {padding}{carets}");
-    if let Some(hint) = err.hint() {
+    if let Some(hint) = hint {
         let _ = writeln!(out, "{gutter} = help: {hint}");
     }
     out
@@ -186,6 +222,24 @@ mod tests {
                 "error: unexpected character `$` (U+0024)\n   --> 120:1\n    |\n120 | $\n    | ^\n"
             ),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn render_report_matches_render_error_part_for_part() {
+        let src = "x = a | b";
+        let e = err(LexErrorKind::LonePipe, 6, 7, 1, 7);
+        let message = e.kind.to_string();
+        let hint = e.hint();
+        assert_eq!(
+            render_report(src, e.span, e.line, e.col, &message, hint.as_deref()),
+            render_error(src, &e)
+        );
+        // Without a hint there is no help line; an empty span still gets a caret.
+        let out = render_report(src, Span::new(9, 9), 1, 10, "expected `;`", None);
+        assert_eq!(
+            out,
+            "error: expected `;`\n --> 1:10\n  |\n1 | x = a | b\n  |          ^\n"
         );
     }
 

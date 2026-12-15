@@ -1,0 +1,137 @@
+//! The parser for `.efe` source files: the second stage of the `efe` toolchain
+//! for the language, an AI-focused systems programming language.
+//!
+//! The parser turns the lexer's tokens into a syntax tree ([`File`]). The tree is
+//! zero-copy (names and literals are slices of the source), every node has a
+//! byte [`Span`], and parsing recovers from errors: one pass reports every
+//! problem, lexing and parsing alike, and builds `Error` nodes where the source
+//! could not be parsed.
+//!
+//! ```
+//! use efe_parser::{parse, to_sexpr};
+//!
+//! let src = "fn mlp(x, W₁, b) {\n    x @ W₁ + b |> relu\n}\n";
+//! let out = parse(src);
+//! assert!(out.diagnostics.is_empty());
+//! assert_eq!(
+//!     to_sexpr(&out.file),
+//!     "(file\n  (fn mlp (x W₁ b) (block (pipe (+ (@ x W₁) b) relu))))"
+//! );
+//! ```
+//!
+//! Diagnostics come sorted by position and render in the lexer's caret format:
+//!
+//! ```
+//! let src = "let a = 1\nlet b = a < 2 < 3;\n";
+//! let out = efe_parser::parse(src);
+//! assert_eq!(out.diagnostics.len(), 2);
+//! let first = efe_parser::render_diagnostic(src, &out.diagnostics[0]);
+//! assert!(first.starts_with("error: expected `;`\n --> 1:10\n"));
+//! let second = efe_parser::render_diagnostic(src, &out.diagnostics[1]);
+//! assert!(second.contains("= help: use a < 2 && 2 < 3"));
+//! ```
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod ast;
+mod error;
+mod parser;
+mod render;
+mod sexpr;
+
+pub use ast::{
+    Arg, BinaryOp, Block, ConstDecl, Dim, DimKind, ElemType, Expr, ExprKind, Field, File, FnDecl,
+    Ident, IfExpr, Item, ItemKind, LayerDecl, LayerMember, Lit, MemberKind, Param, Stmt, StmtKind,
+    StructDecl, Type, TypeKind, UnaryOp,
+};
+pub use efe_lexer::{Dtype, LexError, Span, Token, TokenKind};
+pub use error::{Diagnostic, Found, ParseError, ParseErrorKind};
+pub use parser::{MAX_EXPR_DEPTH, MAX_NESTING};
+pub use render::render_diagnostic;
+pub use sexpr::to_sexpr;
+
+/// Everything one parse produces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseOutput<'a> {
+    /// The syntax tree. Always present: where the source could not be parsed it
+    /// holds `Error` nodes.
+    pub file: File<'a>,
+    /// Every lexing and parsing problem, sorted by span start. At equal starts,
+    /// lexing errors come first.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl ParseOutput<'_> {
+    /// True if lexing or parsing found at least one problem.
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        !self.diagnostics.is_empty()
+    }
+}
+
+/// Lexes and parses `src` in one pass.
+///
+/// Never panics, on any input. Every lexing error is passed through as
+/// [`Diagnostic::Lex`]; the parser never adds a second diagnostic for the same
+/// bad source. Parsing continues after every error, so all problems in the file
+/// are reported together.
+#[must_use]
+pub fn parse(src: &str) -> ParseOutput<'_> {
+    let lexed = efe_lexer::lex(src);
+    let (file, parse_errors) = parser::Parser::new(src, &lexed.tokens).run();
+    let mut diagnostics: Vec<Diagnostic> = lexed
+        .errors
+        .into_iter()
+        .map(Diagnostic::Lex)
+        .chain(parse_errors.into_iter().map(Diagnostic::Parse))
+        .collect();
+    // A stable sort keeps lexing errors before parse errors at the same start.
+    diagnostics.sort_by_key(|d| d.span().start);
+    ParseOutput { file, diagnostics }
+}
+
+/// Parses an existing token stream, which should come from lexing `src`.
+///
+/// The diagnostics are parse errors only; lexing errors are wherever the tokens
+/// came from. Never panics, whatever the slice holds: tokens after the first
+/// `Eof` are ignored, a missing `Eof` is supplied at the end of `src`, and spans
+/// that do not fit `src` are tolerated (though the tree is then meaningless).
+#[must_use]
+pub fn parse_tokens<'a>(src: &'a str, tokens: &[Token<'a>]) -> ParseOutput<'a> {
+    let (file, parse_errors) = parser::Parser::new(src, tokens).run();
+    let mut diagnostics: Vec<Diagnostic> =
+        parse_errors.into_iter().map(Diagnostic::Parse).collect();
+    diagnostics.sort_by_key(|d| d.span().start);
+    ParseOutput { file, diagnostics }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::size_of;
+
+    use super::*;
+
+    /// Guards the size of the main node types (64-bit targets). Growing one is
+    /// allowed, but should be a decision: these sizes are in the docs.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn node_sizes() {
+        let sizes = [
+            ("Expr", size_of::<Expr<'_>>()),
+            ("Stmt", size_of::<Stmt<'_>>()),
+            ("Item", size_of::<Item<'_>>()),
+            ("Type", size_of::<Type<'_>>()),
+            ("Block", size_of::<Block<'_>>()),
+            ("Diagnostic", size_of::<Diagnostic>()),
+        ];
+        println!("{sizes:?}");
+        // Measured with rustc 1.95 on x86_64: 64, 184, 208, 64, 48, 88.
+        assert!(size_of::<Expr<'_>>() <= 64, "{sizes:?}");
+        assert!(size_of::<Stmt<'_>>() <= 184, "{sizes:?}");
+        assert!(size_of::<Item<'_>>() <= 208, "{sizes:?}");
+        assert!(size_of::<Type<'_>>() <= 64, "{sizes:?}");
+        assert!(size_of::<Block<'_>>() <= 48, "{sizes:?}");
+        assert!(size_of::<Diagnostic>() <= 88, "{sizes:?}");
+    }
+}
