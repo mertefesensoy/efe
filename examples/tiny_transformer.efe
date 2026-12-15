@@ -88,7 +88,7 @@ fn report(step: i64, loss: f32) {
         let scale = 1_000.0;
         round(loss * scale) / scale
     };
-    log("step", step, loss: shown);
+    print("step", step, loss: shown);
 }
 
 /// One training step: forward pass, loss, gradients and an SGD update.

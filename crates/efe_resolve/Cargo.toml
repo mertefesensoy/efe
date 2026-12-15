@@ -1,0 +1,14 @@
+[package]
+name = "efe_resolve"
+description = "Name resolution for .efe source files: connects every name to its declaration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Only the workspace's own crates; no external crates, including dev-dependencies.
+# The lexer is needed for its renderer (`render_report`), so resolution errors
+# print in the same caret format as every other diagnostic.
+[dependencies]
+efe_lexer = { path = "../efe_lexer" }
+efe_parser = { path = "../efe_parser" }

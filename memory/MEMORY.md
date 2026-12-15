@@ -28,13 +28,19 @@ What exists (describe content here, not branch status, which goes stale):
   - The stack fix: the tools parse on an 8 MiB thread, and a 1 MiB regression
     test guards the parser.
   - Record: `2026-12-15-stage-0-housekeeping.md`.
+- **Stage 1 (name resolution).** The `efe_resolve` crate, plugged into
+  `efe check`. Record: `2026-12-15-stage-1-name-resolution.md`. Its section 5
+  lists nine choices the owner has not signed off yet, led by "name errors
+  appear only after a clean parse".
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc all pass on rustc
   1.95.0 on Windows.
-- **Tests:** 256 in the workspace.
+- **Tests:** 310 in the workspace.
   - lexer 128 (32 unit, 93 integration, 3 doctests);
   - parser 115 (7 unit, 105 integration including the 15-test stack suite, 3
     doctests);
-  - CLI 13 (4 unit, 9 integration).
+  - resolver 52 (7 unit, 44 integration including 6 stack and 2 fuzz tests, 1
+    doctest);
+  - CLI 15 (4 unit, 11 integration).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 184, `Item`
   208, `Type` 64, `Block` 48, `Diagnostic` 88.
 - **Design records** are in `docs/implementations/`:
@@ -42,7 +48,8 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-15-nfd-and-invisible-char-hints.md`;
   - `2026-12-15-parser-v1.md`, which also holds the stack measurements and the
     v2 TODOs;
-  - `2026-12-15-stage-0-housekeeping.md`.
+  - `2026-12-15-stage-0-housekeeping.md`;
+  - `2026-12-15-stage-1-name-resolution.md`.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -62,7 +69,8 @@ What exists (describe content here, not branch status, which goes stale):
 - Pure Rust, `std` only, with no external crates, including dev-dependencies:
   - the lexer has no dependencies;
   - the parser depends only on `efe_lexer`;
-  - the CLI depends only on `efe_parser`, all by path.
+  - the resolver on `efe_lexer` (for its renderer) and `efe_parser`;
+  - the CLI on `efe_parser` and `efe_resolve`, all by path.
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves:
@@ -128,6 +136,26 @@ Stage 0:
     - exit codes are 0, 1 and 2 (2 wins).
 14. **Local folder.** It is `Desktop\Projects\efe`, renamed from `efe_parser`.
 
+Stage 1 (name resolution):
+
+15. **`self` is written as the first parameter of a layer method:**
+    `fn forward(self, x)`, then `self.W_q`.
+    - It is a contextual keyword, so not a lexer keyword.
+    - `self` anywhere else is an error, and so is a type annotation on it.
+    - A bare member name gets the hint "write `self.W_q`".
+16. **The prelude is a table** in `crates/efe_resolve/src/prelude.rs`. It holds
+    math, activations, reductions, shape ops, `cross_entropy`, `parameters` and
+    `print`, plus the samples' helpers `embed`, `unembed` and `batch`.
+    - `log` is the natural logarithm; output is `print`.
+    - A file's own names shadow built-ins.
+17. **Dimension variables are implicit in signatures.** An unknown name in a
+    function's parameter or return types, or in a layer member's type, declares
+    one. Elsewhere a dimension name must be a constant or an existing
+    variable.
+18. **Rust-style shadowing.** A `let` may reuse any name. Duplicates are errors
+    only within one item scope: items, parameters, members, fields, and call
+    labels.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -158,6 +186,23 @@ Stage 0:
     input on a thread with a given stack size, driven by a binary search.
 - **New stages plug into `efe check`.** Add their diagnostics to
   `check_source` in `crates/efe_cli/src/main.rs`, and a CLI test.
+  - A stage runs only if the stages before it were clean.
+  - It renders through `efe_lexer::render_report`.
+- **Resolver tests.** `crates/efe_resolve/tests/common/mod.rs::check_invariants`
+  asserts that every name has exactly one of a use or an error. Keep it passing:
+  a new name position in the AST must be added to the resolver and to that
+  walk.
+- **Later stages read resolution by span.** `ResolveOutput::use_at(span)` gives
+  the declaration for a name. The AST has no node ids.
+- **A tree walk must recurse only where the parser's nesting limit counts.**
+  The parser builds chains up to 1024 deep in a loop, so a walker loops down
+  the left spine and recurses only into right-hand parts (see `visit_expr` in
+  the resolver). Measure with a stack bisection, debug and release, before
+  claiming a new walker is safe: in release the resolver's walk can need more
+  than the parse (392 vs 200 KiB on the precedence ladder).
+- **Reset per-item state, and test it with two items.** Each function, method
+  or layer resets its scope, dimension variables, `self` and layer context;
+  the isolation tests in `resolve.rs` fail if any reset is removed.
 - Operator kinds are named by spelling: `PipeGt` for `|>`, `BangEq` for `!=`.
 
 ## Environment quirks
@@ -176,6 +221,14 @@ Stage 0:
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- Name resolution and type/shape checking on the AST.
+- **Type and shape checking (stage 2).** Not yet resolved, waiting for it:
+  - field access on anything but `self` (`cfg.d_model`, `attn.forward`);
+  - named-argument labels against the callee's parameters;
+  - prelude signatures;
+  - mutability of assignments.
+- **Open questions from stage 1:**
+  - dimension variables in struct field shapes;
+  - whether built-in types (`f32(x)`) and dimension variables (`len(x) == B`)
+    become usable as values.
 - CI (GitHub Actions on Linux and Windows), plus an MSRV 1.85 build.
 - Optionally, benchmarks and coverage-guided fuzzing.

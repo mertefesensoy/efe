@@ -7,6 +7,7 @@ name = "efe_cli"
 version = "0.1.0"
 dependencies = [
  "efe_parser",
+ "efe_resolve",
 ]
 
 [[package]]
@@ -18,4 +19,12 @@ name = "efe_parser"
 version = "0.1.0"
 dependencies = [
  "efe_lexer",
+]
+
+[[package]]
+name = "efe_resolve"
+version = "0.1.0"
+dependencies = [
+ "efe_lexer",
+ "efe_parser",
 ]
