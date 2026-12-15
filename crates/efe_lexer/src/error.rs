@@ -1,0 +1,289 @@
+//! Lexing errors.
+
+use std::fmt;
+
+use crate::Span;
+use crate::chars::is_superscript;
+
+/// One lexing problem, located in the source.
+///
+/// `LexError` owns no heap data and borrows nothing, so it is cheap to collect and
+/// can outlive the source text. Every error lies inside the span of an
+/// [`Error`](crate::TokenKind::Error) token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LexError {
+    /// What went wrong.
+    pub kind: LexErrorKind,
+    /// The offending source bytes. Never empty, never crosses a line break.
+    pub span: Span,
+    /// 1-based line of the span's first char.
+    pub line: u32,
+    /// 1-based column of the span's first char, counted in chars.
+    pub col: u32,
+}
+
+impl LexError {
+    /// A short suggestion for fixing the error, if there is one.
+    #[must_use]
+    pub fn hint(&self) -> Option<&'static str> {
+        self.kind.hint()
+    }
+}
+
+impl fmt::Display for LexError {
+    /// Formats as `line:col: message`, then `; help: hint` when there is a hint.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}: {}", self.line, self.col, self.kind)?;
+        if let Some(hint) = self.hint() {
+            write!(f, "; help: {hint}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for LexError {}
+
+/// The kinds of lexing error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LexErrorKind {
+    /// A run of one or more consecutive characters that cannot start any token,
+    /// such as `$`, `#`, `²` or an emoji. A whole run is one error.
+    UnexpectedChar {
+        /// The first character of the run.
+        first: char,
+        /// How many characters the run holds.
+        count: u32,
+    },
+    /// A run of whitespace characters other than space, tab, CR and LF, such as
+    /// NBSP (U+00A0) or EM SPACE (U+2003). Only reported between tokens: inside a
+    /// string or comment, such characters are ordinary content.
+    InvalidWhitespace {
+        /// The first character of the run.
+        first: char,
+        /// How many characters the run holds.
+        count: u32,
+    },
+    /// A `|` that is not part of `||` or `|>`.
+    LonePipe,
+    /// A `&` that is not part of `&&`.
+    LoneAmpersand,
+    /// A string with no closing `"` before the end of its line or of the file.
+    UnterminatedString,
+    /// A backslash escape other than `\n \t \r \0 \\ \"`. Holds the character after
+    /// the backslash. The whole string becomes one `Error` token, and this error
+    /// points at just the two-character escape.
+    InvalidEscape(char),
+    /// An exponent marker with no digits after it, as in `1e` or `1e+`.
+    MissingExponentDigits,
+    /// An `_` in a number followed by neither a digit nor a suffix letter, as in
+    /// `1_`, `1__000` or `1_+2`.
+    TrailingUnderscore,
+    /// An `_suffix` that is not one of the 15 dtype suffixes, as in `3_f128`.
+    UnknownSuffix,
+    /// Identifier characters glued directly onto a number, as in `3abc` or `0x1F`.
+    IdentAfterNumber,
+}
+
+impl LexErrorKind {
+    /// A short suggestion for fixing this kind of error, if there is one.
+    #[must_use]
+    pub fn hint(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::UnexpectedChar { first, .. } => match first {
+                '\u{FEFF}' => "a byte order mark is only allowed at the very start of a file",
+                '\u{200B}'..='\u{200D}' | '\u{2060}' => {
+                    "this is an invisible zero-width character; delete it"
+                }
+                '\'' => "strings use double quotes; there are no char literals",
+                c if is_superscript(*c) => {
+                    "superscripts are not part of names; write the operation out, as in `x ** 2`"
+                }
+                _ => return None,
+            },
+            Self::InvalidWhitespace { .. } => {
+                "only space, tab, CR and LF are whitespace; this often comes from text copied out of a PDF or web page"
+            }
+            Self::LonePipe => "did you mean || or |>?",
+            Self::LoneAmpersand => "did you mean &&?",
+            Self::UnterminatedString => "close the string with `\"` on the same line",
+            Self::InvalidEscape(_) => r#"valid escapes are \n \t \r \0 \\ \""#,
+            Self::MissingExponentDigits => "write digits after the exponent, as in `1e-4`",
+            Self::TrailingUnderscore => {
+                "remove the `_`, or follow it with a digit or a dtype suffix such as `_f32`"
+            }
+            Self::UnknownSuffix => {
+                "valid suffixes: f16 bf16 f32 f64 f8e4m3 f8e5m2 i4 i8 i16 i32 i64 u8 u16 u32 u64"
+            }
+            Self::IdentAfterNumber => {
+                "put a space between the number and the name, or use a dtype suffix such as `_f32`"
+            }
+        })
+    }
+}
+
+impl fmt::Display for LexErrorKind {
+    /// The error message alone, without position or hint.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnexpectedChar { first, count } => {
+                if *count <= 1 {
+                    write!(
+                        f,
+                        "unexpected character `{}` ({})",
+                        Shown(*first),
+                        Cp(*first)
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{count} unexpected characters, starting with `{}` ({})",
+                        Shown(*first),
+                        Cp(*first)
+                    )
+                }
+            }
+            Self::InvalidWhitespace { first, count } => {
+                if *count <= 1 {
+                    write!(f, "invalid whitespace character {}", Cp(*first))
+                } else {
+                    write!(
+                        f,
+                        "{count} invalid whitespace characters, starting with {}",
+                        Cp(*first)
+                    )
+                }
+            }
+            Self::LonePipe => f.write_str("unexpected `|`"),
+            Self::LoneAmpersand => f.write_str("unexpected `&`"),
+            Self::UnterminatedString => f.write_str("unterminated string literal"),
+            Self::InvalidEscape(c) => {
+                write!(f, "invalid escape sequence `\\{}`", Shown(*c))
+            }
+            Self::MissingExponentDigits => f.write_str("exponent has no digits"),
+            Self::TrailingUnderscore => {
+                f.write_str("`_` in a number must be followed by a digit or a dtype suffix")
+            }
+            Self::UnknownSuffix => f.write_str("unknown dtype suffix"),
+            Self::IdentAfterNumber => f.write_str("identifier characters directly after a number"),
+        }
+    }
+}
+
+/// Formats a char for a message, between backticks: as itself when it is
+/// visible, escaped (`\u{301}`, `\t`) when it is a control or invisible char.
+///
+/// `char::escape_debug` alone would also escape `'`, `"` and `\`, which are
+/// perfectly visible: a stray `'` would read as `\'`, and the escape `\'` as `\\'`.
+struct Shown(char);
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            c @ ('\'' | '"' | '\\') => write!(f, "{c}"),
+            c => write!(f, "{}", c.escape_debug()),
+        }
+    }
+}
+
+/// Formats a char as its code point, `U+00A0`.
+struct Cp(char);
+
+impl fmt::Display for Cp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "U+{:04X}", u32::from(self.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err(kind: LexErrorKind) -> LexError {
+        LexError {
+            kind,
+            span: Span::new(4, 5),
+            line: 2,
+            col: 3,
+        }
+    }
+
+    #[test]
+    fn display_includes_position_message_and_hint() {
+        let e = err(LexErrorKind::LonePipe);
+        assert_eq!(
+            e.to_string(),
+            "2:3: unexpected `|`; help: did you mean || or |>?"
+        );
+        let e = err(LexErrorKind::LoneAmpersand);
+        assert_eq!(e.to_string(), "2:3: unexpected `&`; help: did you mean &&?");
+    }
+
+    #[test]
+    fn unexpected_char_messages() {
+        let one = LexErrorKind::UnexpectedChar {
+            first: '$',
+            count: 1,
+        };
+        assert_eq!(one.to_string(), "unexpected character `$` (U+0024)");
+        assert_eq!(one.hint(), None);
+        let run = LexErrorKind::UnexpectedChar {
+            first: '#',
+            count: 3,
+        };
+        assert_eq!(
+            run.to_string(),
+            "3 unexpected characters, starting with `#` (U+0023)"
+        );
+        let sup = LexErrorKind::UnexpectedChar {
+            first: '²',
+            count: 1,
+        };
+        assert!(sup.hint().unwrap().contains("x ** 2"));
+    }
+
+    #[test]
+    fn whitespace_messages() {
+        let nbsp = LexErrorKind::InvalidWhitespace {
+            first: '\u{A0}',
+            count: 1,
+        };
+        assert_eq!(nbsp.to_string(), "invalid whitespace character U+00A0");
+        assert!(nbsp.hint().unwrap().contains("PDF"));
+    }
+
+    #[test]
+    fn is_a_std_error() {
+        let boxed: Box<dyn std::error::Error> = Box::new(err(LexErrorKind::UnterminatedString));
+        assert!(boxed.to_string().contains("unterminated string literal"));
+    }
+
+    #[test]
+    fn every_kind_has_a_message() {
+        let kinds = [
+            LexErrorKind::UnexpectedChar {
+                first: '$',
+                count: 1,
+            },
+            LexErrorKind::InvalidWhitespace {
+                first: '\u{2003}',
+                count: 2,
+            },
+            LexErrorKind::LonePipe,
+            LexErrorKind::LoneAmpersand,
+            LexErrorKind::UnterminatedString,
+            LexErrorKind::InvalidEscape('q'),
+            LexErrorKind::MissingExponentDigits,
+            LexErrorKind::TrailingUnderscore,
+            LexErrorKind::UnknownSuffix,
+            LexErrorKind::IdentAfterNumber,
+        ];
+        for kind in kinds {
+            assert!(!kind.to_string().is_empty());
+        }
+        assert_eq!(
+            LexErrorKind::InvalidEscape('q').to_string(),
+            "invalid escape sequence `\\q`"
+        );
+    }
+}

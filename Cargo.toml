@@ -1,0 +1,16 @@
+# Workspace root for the `efe` toolchain.
+#
+# This is a virtual manifest: it owns no package of its own. Each crate lives in
+# `crates/<name>` and is named `efe_*`. Sample `.efe` programs and the examples that
+# read them live in the top-level `examples/` folder so that every crate can share
+# them (see `crates/efe_lexer/Cargo.toml` for how the lexer's example is wired in).
+
+[workspace]
+resolver = "3"
+members = ["crates/efe_lexer"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
