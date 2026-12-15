@@ -18,14 +18,15 @@ It is the first stage of the `efe` toolchain, which is planned as follows:
 - `efe_lexer` v1 is implemented.
   - build, test, fmt and clippy (`-D warnings`) all pass on rustc 1.95.0 on
     Windows;
-  - 118 tests: 29 unit, 87 integration, 2 doctests;
+  - 126 tests: 31 unit, 93 integration, 2 doctests;
   - `size_of::<Token>()` is 56 bytes.
-- The design record is
-  `docs/implementations/2026-12-15-lexer-v1.md`.
+- The design records are `docs/implementations/2026-12-15-lexer-v1.md` and
+  `docs/implementations/2026-12-15-nfd-and-invisible-char-hints.md`.
 - Remote: `github.com/mertefesensoy/efe_lexer` (private). The local clone is at
   `C:\Users\senso\Desktop\Projects\efe_lexer`.
-- **The owner approves every commit. Never push without being asked.** Commits
-  carry no Claude/AI attribution lines.
+- Work lands on branch `lexer-v1`, and the owner merges it into `main`.
+- **Never push without being asked.** Commits carry no Claude/AI attribution
+  lines.
 
 ## Hard constraints from the spec
 
@@ -54,6 +55,13 @@ It is the first stage of the `efe` toolchain, which is planned as follows:
 4. A lone `\r` is a line break, the same as `\n` and `\r\n`.
 5. Implementation docs (`docs/implementations/`) and this file are committed
    with the code.
+6. Error hints, requested in the owner's review:
+   - A combining mark from an NFD decomposition (`s` + U+0327) gets "combining
+     mark, the file may be NFD; save it as NFC".
+   - An invisible character gets "invisible character U+XXXX; delete it", and
+     a mid-file BOM gets its own variant of that hint.
+   - `hint()` returns `Option<Cow<'static, str>>`.
+   - Error runs were deliberately not split by character class.
 
 ## Conventions
 
@@ -75,6 +83,10 @@ It is the first stage of the `efe` toolchain, which is planned as follows:
 ## Likely next steps
 
 - The parser crate (`efe_parser`). It will need to decide on block syntax,
-  using `preceded_by_newline`, and to split `x.0.1`.
+  using `preceded_by_newline`.
+- **Parser reminder from the owner:** `x.0.1` lexes as `x`, `.`, `0.1`, with a
+  float in the middle. If the language ever gets tuple indexing (`t.0.1`), the
+  parser must split that float into `0`, `.`, `1`, the same problem Rust had.
+  The lexer stays as it is.
 - CI (GitHub Actions on Linux and Windows), plus an MSRV 1.85 build.
 - Optionally a streaming `Lexer` API, and benchmarks.

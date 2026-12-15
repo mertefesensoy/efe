@@ -74,7 +74,7 @@ fn lone_ampersand_is_an_error_with_hint() {
     assert_eq!(kinds("a & b"), [ident("a"), K::Error, ident("b")]);
     assert_eq!(errs("a & b"), [(LexErrorKind::LoneAmpersand, "&")]);
     let out = lex("a & b");
-    assert_eq!(out.errors[0].hint(), Some("did you mean &&?"));
+    assert_eq!(out.errors[0].hint().as_deref(), Some("did you mean &&?"));
     assert_eq!(
         out.errors[0].to_string(),
         "1:3: unexpected `&`; help: did you mean &&?"
@@ -86,7 +86,10 @@ fn lone_pipe_is_an_error_with_hint() {
     assert_eq!(kinds("a | b"), [ident("a"), K::Error, ident("b")]);
     assert_eq!(errs("a | b"), [(LexErrorKind::LonePipe, "|")]);
     let out = lex("a | b");
-    assert_eq!(out.errors[0].hint(), Some("did you mean || or |>?"));
+    assert_eq!(
+        out.errors[0].hint().as_deref(),
+        Some("did you mean || or |>?")
+    );
     assert!(out.errors[0].to_string().contains("did you mean || or |>?"));
 }
 

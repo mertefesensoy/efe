@@ -205,12 +205,121 @@ fn assorted_invalid_chars() {
     assert_eq!(kinds("🦀"), [K::Error]);
     assert_eq!(kinds("\u{0}"), [K::Error]);
     assert_eq!(kinds("\\"), [K::Error]);
-    let zwsp = lex("a\u{200B}b");
-    assert_eq!(zwsp.errors.len(), 1);
-    assert!(zwsp.errors[0].hint().unwrap().contains("zero-width"));
     let quote = lex("'a'");
     assert_eq!(quote.errors.len(), 2);
     assert!(quote.errors[0].hint().unwrap().contains("double quotes"));
+}
+
+const NFD_HINT: &str = "combining mark, the file may be NFD; save it as NFC";
+
+#[test]
+fn decomposed_letter_gets_the_nfd_hint() {
+    // `ş` stored as `s` + U+0327 COMBINING CEDILLA, as PDF copy-paste or a Mac may do.
+    let src = "let s\u{327}imdi = 1;";
+    assert_eq!(
+        kinds(src),
+        [
+            K::Let,
+            ident("s"),
+            K::Error,
+            ident("imdi"),
+            K::Eq,
+            int("1"),
+            K::Semi
+        ]
+    );
+    let out = lex(src);
+    assert_eq!(out.errors.len(), 1);
+    assert_eq!(
+        out.errors[0].kind,
+        E::UnexpectedChar {
+            first: '\u{327}',
+            count: 1
+        }
+    );
+    assert_eq!(out.errors[0].hint().as_deref(), Some(NFD_HINT));
+    let report = render_error(src, &out.errors[0]);
+    assert!(
+        report.ends_with(&format!("  = help: {NFD_HINT}\n")),
+        "{report}"
+    );
+}
+
+#[test]
+fn typed_and_decomposed_turkish_word() {
+    // Typed normally (NFC), ŞİMDİ is one identifier.
+    assert_eq!(kinds("ŞİMDİ"), [ident("ŞİMDİ")]);
+    // Decomposed (NFD): Ş = S + U+0327 and İ = I + U+0307, so each mark is an
+    // error, and each error carries the NFD hint.
+    let nfd = "S\u{327}I\u{307}MDI\u{307}";
+    assert_eq!(
+        kinds(nfd),
+        [
+            ident("S"),
+            K::Error,
+            ident("I"),
+            K::Error,
+            ident("MDI"),
+            K::Error
+        ]
+    );
+    let hints: Vec<_> = lex(nfd).errors.iter().map(|e| e.hint().unwrap()).collect();
+    assert_eq!(hints, [NFD_HINT; 3]);
+}
+
+#[test]
+fn nfd_hint_covers_other_scripts() {
+    // Japanese が stored as か + U+3099, as macOS file names do.
+    assert_eq!(
+        lex("か\u{3099}").errors[0].hint().as_deref(),
+        Some(NFD_HINT)
+    );
+    // Decomposed é (U+0301) and ö (U+0308).
+    assert_eq!(lex("e\u{301}").errors[0].hint().as_deref(), Some(NFD_HINT));
+    assert_eq!(lex("o\u{308}").errors[0].hint().as_deref(), Some(NFD_HINT));
+}
+
+#[test]
+fn invisible_characters_are_named_in_the_hint() {
+    let src = "a\u{200B}b";
+    assert_eq!(kinds(src), [ident("a"), K::Error, ident("b")]);
+    let out = lex(src);
+    assert_eq!(
+        out.errors[0].hint().as_deref(),
+        Some("invisible character U+200B; delete it")
+    );
+    // The caret sits under nothing visible; the help line says what is there.
+    let report = render_error(src, &out.errors[0]);
+    assert!(
+        report.ends_with("  = help: invisible character U+200B; delete it\n"),
+        "{report}"
+    );
+
+    let named = |src: &str| lex(src).errors[0].hint().unwrap().into_owned();
+    assert_eq!(named("x\u{202E}y"), "invisible character U+202E; delete it");
+    assert_eq!(named("x\u{2062}y"), "invisible character U+2062; delete it");
+    assert_eq!(named("x\u{AD}y"), "invisible character U+00AD; delete it");
+    assert_eq!(named("\u{0}"), "invisible character U+0000; delete it");
+    assert_eq!(named("\u{7F}"), "invisible character U+007F; delete it");
+}
+
+#[test]
+fn bom_in_the_middle_is_named_in_the_hint() {
+    let out = lex("a\u{FEFF}b");
+    assert_eq!(
+        out.errors[0].hint().as_deref(),
+        Some(
+            "invisible character U+FEFF (byte order mark), only allowed at the very start of a file"
+        )
+    );
+}
+
+#[test]
+fn visible_chars_get_no_invisible_hint() {
+    assert_eq!(lex("$").errors[0].hint(), None);
+    assert_eq!(lex("🦀").errors[0].hint(), None);
+    // ARABIC NUMBER SIGN is a format character, but it is visible.
+    assert_eq!(lex("\u{600}").errors[0].hint(), None);
 }
 
 #[test]

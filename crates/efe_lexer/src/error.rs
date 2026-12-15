@@ -1,9 +1,10 @@
 //! Lexing errors.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::Span;
-use crate::chars::is_superscript;
+use crate::chars::{is_invisible, is_nfd_combining_mark, is_superscript};
 
 /// One lexing problem, located in the source.
 ///
@@ -23,9 +24,10 @@ pub struct LexError {
 }
 
 impl LexError {
-    /// A short suggestion for fixing the error, if there is one.
+    /// A short suggestion for fixing the error, if there is one. See
+    /// [`LexErrorKind::hint`].
     #[must_use]
-    pub fn hint(&self) -> Option<&'static str> {
+    pub fn hint(&self) -> Option<Cow<'static, str>> {
         self.kind.hint()
     }
 }
@@ -87,16 +89,28 @@ pub enum LexErrorKind {
 
 impl LexErrorKind {
     /// A short suggestion for fixing this kind of error, if there is one.
+    ///
+    /// Most hints are fixed text (`Cow::Borrowed`, no allocation). A hint for an
+    /// invisible character names its code point, because the caret under it
+    /// points at what looks like empty space; that one is built on demand.
     #[must_use]
-    pub fn hint(&self) -> Option<&'static str> {
-        Some(match self {
-            Self::UnexpectedChar { first, .. } => match first {
-                '\u{FEFF}' => "a byte order mark is only allowed at the very start of a file",
-                '\u{200B}'..='\u{200D}' | '\u{2060}' => {
-                    "this is an invisible zero-width character; delete it"
+    pub fn hint(&self) -> Option<Cow<'static, str>> {
+        Some(Cow::Borrowed(match self {
+            Self::UnexpectedChar { first, .. } => match *first {
+                '\u{FEFF}' => {
+                    "invisible character U+FEFF (byte order mark), only allowed at the very start of a file"
+                }
+                c if is_nfd_combining_mark(c) => {
+                    "combining mark, the file may be NFD; save it as NFC"
+                }
+                c if is_invisible(c) => {
+                    return Some(Cow::Owned(format!(
+                        "invisible character {}; delete it",
+                        Cp(c)
+                    )));
                 }
                 '\'' => "strings use double quotes; there are no char literals",
-                c if is_superscript(*c) => {
+                c if is_superscript(c) => {
                     "superscripts are not part of names; write the operation out, as in `x ** 2`"
                 }
                 _ => return None,
@@ -118,7 +132,7 @@ impl LexErrorKind {
             Self::IdentAfterNumber => {
                 "put a space between the number and the name, or use a dtype suffix such as `_f32`"
             }
-        })
+        }))
     }
 }
 

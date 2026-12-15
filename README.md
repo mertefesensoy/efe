@@ -61,7 +61,7 @@ let tokens = tokenize(src);            // Ok(tokens) only if there were no error
 | `TokenKind<'a>` | The token variants listed below. Literal payloads borrow the source. |
 | `Span { start, end }` | Half-open byte offsets on char boundaries. `&src[span]` works when `src: &str`. |
 | `Dtype` | The 15 numeric suffixes. |
-| `LexError` | `kind`, `span`, `line`, `col`. Implements `Display` and `std::error::Error`. Owns no heap data. |
+| `LexError` | `kind`, `span`, `line`, `col`. Implements `Display` and `std::error::Error`. Owns no heap data. `hint()` returns `Option<Cow<'static, str>>`, which allocates only for hints that name a code point. |
 | `render_error(src, &err) -> String` | The source line with `^^^` under the span, plus a help line. |
 | `unescape(raw) -> Cow<str>` | Processes a string payload's escapes. Stays `Borrowed` when there is no backslash. |
 
@@ -196,6 +196,16 @@ Approximations, stated plainly:
   `is_alphabetic` happens to include them. So decomposed `é` (`e` + U+0301)
   splits into `e` and an error, while precomposed `é` (U+00E9) works. Digits
   from other scripts are not identifier characters either.
+- **Decomposed (NFD) text.** PDF copy-paste and macOS file names can store a
+  letter as base plus mark, such as `ş` = `s` + U+0327. Normal typing gives the
+  single precomposed character, so `ŞİMDİ` typed normally is one identifier. In
+  NFD text, each mark is an error with the hint "combining mark, the file may
+  be NFD; save it as NFC".
+  - The hint applies to the 43 combining marks that appear in Unicode's
+    canonical decompositions and that `is_alphabetic` rejects.
+  - The 73 decomposition marks it accepts, mostly Indic vowel signs, lex
+    silently as part of a name. In those scripts, NFD and NFC spellings are
+    different identifiers.
 - **The superscript and subscript letter lists were generated.** They hold the
   characters that Unicode 15.0 tags `<super>` or `<sub>` and that Rust 1.95's
   `is_alphabetic` accepts. Letters added in later Unicode versions are not
@@ -276,7 +286,7 @@ The longest operator wins:
 
 | Error | Example | Hint |
 |-------|---------|------|
-| `UnexpectedChar` | `$`, `#?`, `²`, `🦀` | depends on the character (superscript, BOM, zero-width, `'`) |
+| `UnexpectedChar` | `$`, `#?`, `²`, `🦀`, `a` U+200B `b` | depends on the first character: a combining mark gets the NFD hint, an invisible character (zero-width, bidi control, mid-file BOM, control) is named by code point, plus hints for superscripts and `'` |
 | `InvalidWhitespace` | NBSP, U+2003 | only space, tab, CR and LF are whitespace |
 | `LonePipe` | `a \| b` | did you mean \|\| or \|>? |
 | `LoneAmpersand` | `a & b` | did you mean &&? |
