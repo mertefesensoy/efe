@@ -16,9 +16,10 @@ programming language. Its public name is **not decided**, so never invent one
 ## State (2026-12-15)
 
 - `efe_lexer` v1 is done and merged.
-- `efe_parser` v1 is implemented on branch `parser-v1`, pushed to GitHub, with
-  no pull request opened yet. It is pending the owner's review; the parser
-  record (section 5) lists the decisions awaiting sign-off.
+- `efe_parser` v1 is done and merged into `main` through
+  mertefesensoy/efe_parser#1 (merge commit `cc4b9b7`, 2026-12-15). The parser
+  record (section 5) lists decisions the owner has not signed off yet; change
+  them in follow-up work if asked.
   - Build, test, fmt and clippy (`-D warnings`) all pass on rustc 1.95.0 on
     Windows.
   - Tests: 228 in the workspace. The lexer has 128 (32 unit, 93 integration, 3
@@ -33,8 +34,10 @@ programming language. Its public name is **not decided**, so never invent one
 - **Repos.** The work now lives in `github.com/mertefesensoy/efe_parser`
   (private), cloned at `C:\Users\senso\Desktop\Projects\efe_parser`.
   - Its `main` has a merge commit (`0445f38`) importing all of `efe_lexer`'s
-    history; the owner chose this. Both `main` and `parser-v1` were pushed to
-    `origin` on 2026-12-15.
+    history; the owner chose this.
+  - Work lands on a feature branch, goes through a pull request, and is merged
+    with a merge commit, as for `lexer-v1` and `parser-v1`. The merged
+    `parser-v1` branch was kept on GitHub.
   - The old clone at `Desktop\Projects\efe_lexer` (remote `efe_lexer`) is the
     lexer-only predecessor. Do not work there.
   - The local `efe_parser` clone also has a remote named `efe_lexer` pointing
