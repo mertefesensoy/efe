@@ -293,6 +293,87 @@ fn a_parameter_is_never_a_dimension() {
     );
 }
 
+// ----- Dimension variables used once -----
+
+#[test]
+fn a_dim_typo_is_reported_once_with_the_intended_name() {
+    // `T` and `Tt` are each used once, but there is one typo: only the later
+    // one is reported, pointing at the earlier.
+    let found = errors("fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt]) { }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, K::SingleUseDim);
+    assert_eq!(found[0].1, "dimension `Tt` is used only once");
+    assert_eq!(found[0].2, "Tt");
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("did you mean `T`? Use `_` for an unconstrained dimension")
+    );
+}
+
+#[test]
+fn a_dim_typo_gives_one_error_whichever_spelling_comes_first() {
+    // The typo first. `T` is one letter, so it has no near name of its own,
+    // but `Tt`'s nearest is `T`: still one error, at the later name,
+    // naming the earlier one.
+    let found = errors("fn f(x: tensor[f16; B, Tt], y: tensor[f16; B, T]) { }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, "dimension `T` is used only once");
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("did you mean `Tt`? Use `_` for an unconstrained dimension")
+    );
+}
+
+#[test]
+fn a_lone_dim_is_reported_and_underscore_is_not() {
+    let found = errors("fn f(x: tensor[f16; N]) { }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, "dimension `N` is used only once");
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("use `_` for an unconstrained dimension")
+    );
+    assert!(errors("fn f(x: tensor[f16; _]) { }").is_empty());
+    // Two unrelated single-use names are both reported, in source order.
+    let found = errors("fn f(x: tensor[f16; Alpha], y: tensor[f16; Omega]) { }");
+    let names: Vec<_> = found.iter().map(|e| (e.0, e.2.as_str())).collect();
+    assert_eq!(
+        names,
+        [(K::SingleUseDim, "Alpha"), (K::SingleUseDim, "Omega")]
+    );
+}
+
+#[test]
+fn every_use_in_the_function_counts() {
+    // The return type, a body annotation, and even a wrong-kind use.
+    assert!(errors("fn f(x: tensor[f16; N]) -> tensor[f16; N] { x }").is_empty());
+    assert!(errors("fn f(x: tensor[f16; N]) { let y: tensor[f16; N] = x; }").is_empty());
+    let found = errors("fn f(x: tensor[f16; N]) { N }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, K::WrongKind);
+}
+
+#[test]
+fn a_dim_near_a_constant_suggests_the_constant() {
+    let found = errors("let T = 4;\nfn f(x: tensor[f16; Tt]) { }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("did you mean `T`? Use `_` for an unconstrained dimension")
+    );
+}
+
+#[test]
+fn layer_dims_count_across_members_and_methods() {
+    let found = errors("layer L { param w: tensor[f32; K]; }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, "dimension `K` is used only once");
+    // A method's signature that names `K` is a second use of the layer's `K`.
+    assert!(
+        errors("layer L { param w: tensor[f32; K]; fn f(self, x: tensor[f32; K]) { } }").is_empty()
+    );
+}
+
 // ----- Isolation between items -----
 
 #[test]
@@ -304,12 +385,15 @@ fn parameters_do_not_leak_into_the_next_function() {
 
 #[test]
 fn dim_variables_belong_to_one_function() {
-    let found = errors("fn f(x: tensor[f32; B]) { }\nfn g() { let y: tensor[f32; B] = 0; }");
+    let found = errors(
+        "fn f(x: tensor[f32; B]) -> tensor[f32; B] { x }\nfn g() { let y: tensor[f32; B] = 0; }",
+    );
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].1, "dimension `B` is not defined");
     // Two functions that both use `B` declare two different variables.
-    let src = "fn f(x: tensor[f32; B]) { }\nfn g(y: tensor[f32; B]) { }";
-    assert_ne!(target(src, "B", 0).1, target(src, "B", 1).1);
+    let src = "fn f(x: tensor[f32; B]) -> tensor[f32; B] { x }\nfn g(y: tensor[f32; B]) -> tensor[f32; B] { y }";
+    assert_eq!(target(src, "B", 0).1, target(src, "B", 1).1);
+    assert_ne!(target(src, "B", 0).1, target(src, "B", 2).1);
 }
 
 #[test]
@@ -324,7 +408,7 @@ fn self_belongs_to_one_method() {
 
 #[test]
 fn layer_dims_and_members_stay_inside_their_layer() {
-    let src = "layer A { param w: tensor[f32; N]; fn f(self) { } }\nlayer B2 { fn f(self) { let y: tensor[f32; N] = 0; } }\nfn g() { let z: tensor[f32; N] = 0; weight }";
+    let src = "layer A { param w: tensor[f32; N, N]; fn f(self) { } }\nlayer B2 { fn f(self) { let y: tensor[f32; N] = 0; } }\nfn g() { let z: tensor[f32; N] = 0; weight }";
     let found = errors(src);
     let got: Vec<_> = found
         .iter()

@@ -92,7 +92,7 @@ fn report(step: i64, loss: f32) {
 }
 
 /// One training step: forward pass, loss, gradients and an SGD update.
-fn train_step(attn: Attention, mlp: Mlp, tokens: tensor[i32; B, T], step: i64) -> f32 {
+fn train_step(attn: Attention, mlp: Mlp, tokens: tensor[i32; _, T], step: i64) -> f32 {
     let x = embed(tokens);
     let h = x + attn.forward(x, CONFIG);
     let logits = h + mlp.forward(h) |> unembed;

@@ -51,7 +51,7 @@
           (let scale 1_000.0)
           (/ (call round (* loss scale)) scale)))
       (expr (call print "step" step (loss: shown))))))
-  (doc " One training step: forward pass, loss, gradients and an SGD update." (fn train_step ((attn: Attention) (mlp: Mlp) (tokens: (tensor i32 B T)) (step: i64)) -> f32
+  (doc " One training step: forward pass, loss, gradients and an SGD update." (fn train_step ((attn: Attention) (mlp: Mlp) (tokens: (tensor i32 _ T)) (step: i64)) -> f32
     (block
       (let x (call embed tokens))
       (let h (+ x (call (. attn forward) x CONFIG)))

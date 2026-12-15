@@ -1,0 +1,59 @@
+# Build, lint and test the workspace on every pull request and every push to
+# main. The project uses only `std`, so there is nothing to install beyond Rust
+# itself; rustup is already on GitHub's hosted runners, and the only action used
+# is GitHub's own checkout.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The toolchain the project is checked with, the same as the local one. It
+  # is pinned so that a new clippy lint can't turn main red with no code
+  # change. Raise it on purpose, together with the local toolchain.
+  RUST_VERSION: 1.95.0
+
+defaults:
+  run:
+    # Bash on every system, Windows included (Git Bash), so each command means
+    # the same everywhere. PowerShell would split `rustfmt,clippy` in two.
+    shell: bash
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust with rustfmt and clippy
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+      - run: rustc --version && cargo --version
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: cargo doc
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    # The workspace declares rust-version 1.85, the first release with
+    # edition 2024. Building on it catches any newer API used by accident.
+    name: build on Rust 1.85
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.85 --profile minimal
+      - run: cargo +1.85 build --workspace --all-targets

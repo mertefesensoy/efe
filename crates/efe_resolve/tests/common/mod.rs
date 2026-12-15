@@ -91,7 +91,9 @@ pub fn positions(src: &str) -> Vec<Option<(u32, u32)>> {
 ///   source text is its declaration's name, and each `DefId` is in range.
 /// - **Completeness.** Every name in the tree (each value name, type name, named
 ///   dimension, and `self.member`) has either a use or an error at its span.
-///   Nothing is silently skipped, and nothing has both.
+///   Nothing is silently skipped, and nothing has both, with one exception: a
+///   dimension variable named only once has its use and exactly one
+///   `SingleUseDim` error, and no other use.
 /// - Diagnostics are sorted, in bounds, on char boundaries, with `line`/`col`
 ///   matching an independent recount; every one renders.
 pub fn check_invariants(src: &str, file: &File<'_>, out: &ResolveOutput<'_>) {
@@ -141,7 +143,37 @@ pub fn check_invariants(src: &str, file: &File<'_>, out: &ResolveOutput<'_>) {
             );
             continue;
         }
-        let used = out.use_at(span).is_some();
+        let used = out.use_at(span);
+        // A single-use dimension variable is reported at its only occurrence,
+        // which still resolves to the variable: the one error allowed beside
+        // a use.
+        let single_use = out
+            .diagnostics
+            .iter()
+            .filter(|e| e.span.start == span.start && e.kind == ResolveErrorKind::SingleUseDim)
+            .count();
+        if single_use > 0 {
+            let def = used.expect("a single-use dimension still resolves");
+            assert!(
+                matches!(out.def(def.def).kind, DefKind::DimVar { .. }),
+                "single-use error on something other than a dimension variable"
+            );
+            assert_eq!(
+                out.diagnostics
+                    .iter()
+                    .filter(|e| e.span.start == span.start)
+                    .count(),
+                1,
+                "a single-use dimension has a second error"
+            );
+            assert_eq!(
+                out.uses.iter().filter(|u| u.def == def.def).count(),
+                1,
+                "a single-use dimension is used more than once"
+            );
+            continue;
+        }
+        let used = used.is_some();
         let reported = out.diagnostics.iter().any(|e| e.span.start == span.start);
         assert!(
             used != reported,

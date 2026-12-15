@@ -143,6 +143,20 @@ error: layer `Attention` has no member `Wq`
   - A parameter is never a dimension, in the signature (`fn f(n, x:
     tensor[f32; n])`) or in the body.
   - A dimension variable is not a value (`len(x) == B`).
+  - A dimension variable named only once in its function or layer is an error.
+    It relates nothing to anything, so it is a typo or should be `_`. Every use
+    counts: the signature, the return type and the body. When two such names
+    are close, as in `fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt])`, they
+    get one error, at the later name, suggesting the earlier:
+
+    ```text
+    error: dimension `Tt` is used only once
+     --> f.efe:1:46
+      |
+    1 | fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt]) { }
+      |                                              ^^
+      = help: did you mean `T`? Use `_` for an unconstrained dimension
+    ```
 - **Types** are structs, layers and the built-in types. Using a function as a
   type, a type as a value, or a local as a dimension is a "wrong kind" error.
 - **Hints.** A misspelt name gets "did you mean …?". The candidate is the name
@@ -721,6 +735,8 @@ The following are deliberately left out of v1:
 
   Their invariant checker walks the tree on its own and asserts that every name
   has exactly one of a resolved use or an error: nothing is silently skipped.
+  The one exception is a dimension variable named only once, which resolves
+  and carries its "used only once" error.
 - **CLI tests** in `crates/efe_cli/tests/cli.rs`. They run the built `efe` binary
   for clean, broken, unreadable, non-UTF-8 and deeply nested files, for name
   errors, for resolution waiting on a clean parse, and for usage errors,
@@ -759,10 +775,29 @@ To update the parser's golden snapshot after an intended change, run
 `EFE_BLESS=1 cargo test -p efe_parser --test sample`, then review the diff of
 `crates/efe_parser/tests/snapshots/tiny_transformer.sexpr`.
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+- **On Linux, Windows and macOS:** `cargo fmt --check`,
+  `cargo clippy --all-targets -- -D warnings`, `cargo test` and `cargo doc` with
+  warnings denied. These run on Rust 1.95.0, the toolchain the project is
+  checked with locally. It is pinned in the workflow, so a new clippy lint
+  can't turn `main` red with no code change. Raise it on purpose.
+- **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
+  every target, which catches newer APIs used by accident.
+
+The project depends only on `std`, so the workflow installs nothing but Rust,
+through the `rustup` already on GitHub's runners. The only action it uses is
+GitHub's own `actions/checkout`. Every step runs in bash, Git Bash on Windows,
+so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
+checkout, so the byte-exact samples and snapshots match on Windows too.
+
 ## Layout
 
 ```text
 Cargo.toml                 workspace (resolver 3, edition 2024)
+.github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
 crates/efe_lexer/          the lexer crate
   src/lib.rs               public API: lex, tokenize, LexOutput
   src/lexer.rs             the cursor and scanning logic

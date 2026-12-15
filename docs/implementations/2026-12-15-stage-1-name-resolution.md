@@ -264,9 +264,16 @@ Decided with the owner (Stage 1 questions):
    - *Alternatives:* no shadowing at all (Zig-style); or shadowing only in
      inner blocks.
 
-**Pending the owner's sign-off.** These were defaults in the plan or choices
-made while building. None was asked as a question, so each stays open until
-the owner confirms it:
+**Reviewed by the owner after the merge.** These were defaults in the plan or
+choices made while building, and none was asked as a question. The owner then
+reviewed them:
+
+- **Accepted as they are:** 1 (Go's compiler does the same), 2, 3, 4, 7, 8
+  and 9.
+- **Reopened for Stage 2:** 5 and 6, with the owner's reasons in the items
+  below. The decisions taken for Stage 2 are in `memory/MEMORY.md`.
+
+The nine choices, as shipped in Stage 1:
 
 1. **`efe check` reports name errors only for a file that lexed and parsed with
    no errors.** This is the one a user meets first: any lexing or parse error,
@@ -288,10 +295,17 @@ the owner confirms it:
 5. **Struct field shapes declare no dimension variables.** The owner's
    dimension rule names functions and layers only. A struct with a symbolic
    shape will need a decision (struct-level variables, or generics).
+   - *Reopened.* `struct Batch { x: tensor[f16; B, T]; }` is how one describes
+     a data batch. The owner chose dimensions declared on the struct,
+     `struct Batch[B, T] { … }`, used as `Batch[B, T]` or plain `Batch`.
 6. **Built-in types and dimension variables are not values.** `f32` in an
    expression is "`f32` is a built-in type, not a value", and `len(x) == B` is
    "`B` is a dimension variable, not a value". Both may change when casts and
    shape-dependent code arrive.
+   - *Reopened.* ML code needs dimensions as numbers all the time (`zeros(B,
+     T)`, `reshape(x, B * T, D)`, `1.0 / sqrt(D)`). They are known at run time
+     from the input shapes, so Stage 2 makes `B` readable as an integer. Stage
+     2 also makes a dtype callable as a conversion, `f32(x)`.
 7. **A parameter is never a dimension,** in the signature or in the body
    (section 3).
 8. **A type annotation on `self` is an error** (`fn f(self: L)`), with the hint
