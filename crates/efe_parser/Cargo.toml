@@ -1,0 +1,18 @@
+[package]
+name = "efe_parser"
+description = "Parser for .efe source files: tokens in, an AST with spans out, with error recovery."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The only dependency is the workspace's own lexer; no external crates, including
+# dev-dependencies. The crate is `std` only by design.
+[dependencies]
+efe_lexer = { path = "../efe_lexer" }
+
+# Like the lexer's `dump`, the example lives in the workspace-level `examples/`
+# folder next to the `.efe` samples it reads, and is claimed here by path.
+[[example]]
+name = "parse_dump"
+path = "../../examples/parse_dump.rs"

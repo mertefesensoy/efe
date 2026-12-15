@@ -1,43 +1,287 @@
-# efe_lexer
+# efe_parser
 
-The lexer for the language: a new systems programming language for building AI
-systems (LLMs, ML models, neural networks). The language's public name is not
+The front end of the language: a new systems programming language for building
+AI systems (LLMs, ML models, neural networks). The language's public name is not
 decided yet. Source files use the `.efe` extension, and the toolchain is called
 `efe`: crates are named `efe_*`, and a future CLI will be `efe`.
 
-This repository holds the first stage of that toolchain. It turns `.efe` source
-text into tokens.
+This repository holds the first two stages of that toolchain:
 
-- **Pure Rust, `std` only.** It has no dependencies, not even dev-dependencies.
-- **Safe.** The crate is `#![forbid(unsafe_code)]`.
-- **Zero-copy.** Identifiers, literals and doc comments are `&str` slices of the
-  source, so nothing allocates per token.
-- **Never panics.** That holds on any input, and a deterministic fuzz test checks it.
-- **Recovers from errors.** One pass reports every problem, and each bad region
-  shows up as an `Error` token, so a parser can carry on.
+- **`crates/efe_lexer`** turns `.efe` source text into tokens.
+- **`crates/efe_parser`** turns those tokens into a syntax tree with spans.
+
+Both crates share the same guarantees:
+
+- **Pure Rust, `std` only.** The lexer has no dependencies; the parser depends
+  only on the lexer. Neither has dev-dependencies.
+- **Safe.** Both crates are `#![forbid(unsafe_code)]`.
+- **Zero-copy.** Names, literals and doc comments are `&str` slices of the
+  source, in tokens and in the tree alike.
+- **Never panics.** That holds on any input, and deterministic fuzz tests check
+  it.
+- **Recovers from errors.** One pass reports every problem. A bad region becomes
+  an `Error` token, then an `Error` node, and everything around it still parses.
 
 ## Quick start
 
 ```sh
 cargo build
 cargo test
+cargo run --example parse_dump -- examples/tiny_transformer.efe
 cargo run --example dump -- examples/attention.efe
 ```
 
-The `dump` example prints each token on its own line (`line:col`, kind, lexeme,
-newline flag), then renders every error with a caret line. It exits with 0 for a
-clean file, 1 if there were lexing errors, and 2 if it could not read the file.
+`parse_dump` prints the syntax tree as an S-expression, then renders every
+diagnostic (lexing and parsing alike) with a caret line. `dump` prints each token
+on its own line (`line:col`, kind, lexeme, newline flag), then every lexing error.
+Both exit with 0 for a clean file, 1 if there were errors, and 2 if the file could
+not be read. For a function whose line 2 forgot its `;`, `parse_dump` prints:
 
 ```text
-error: unexpected `|`
- --> 2:11
+error: expected `;`
+ --> 2:14
   |
-2 | let y = a | b & c;
-  |           ^
-  = help: did you mean || or |>?
+2 |     let a = 1
+  |              ^
 ```
 
-## API
+## Parser API
+
+```rust
+use efe_parser::{parse, render_diagnostic, to_sexpr};
+
+let src = "let y = x @ W₁ + b |> relu;";
+let out = parse(src);                  // ParseOutput { file, diagnostics }
+for d in &out.diagnostics {
+    eprint!("{}", render_diagnostic(src, d));
+}
+assert_eq!(to_sexpr(&out.file), "(file\n  (const y (pipe (+ (@ x W₁) b) relu)))");
+```
+
+| Item | What it is |
+|------|------------|
+| `parse(src) -> ParseOutput` | Lexes and parses in one pass. Never panics. |
+| `parse_tokens(src, &tokens) -> ParseOutput` | Parses an existing token stream. Tolerates any slice: no `Eof`, empty, or tokens from another source. |
+| `ParseOutput<'a>` | `file: File<'a>` (always present, with `Error` nodes where parsing failed) and `diagnostics: Vec<Diagnostic>`, sorted by span start. |
+| `Diagnostic` | `Lex(LexError)` or `Parse(ParseError)`. `span()`, `line()`, `col()`, `message()`, `hint()`. Implements `Display` and `std::error::Error`. |
+| `ParseError` | `kind: ParseErrorKind`, `span`, `line`, `col`, `hint: Option<Cow<'static, str>>`. Implements `Display` and `std::error::Error`. |
+| `render_diagnostic(src, &d) -> String` | The lexer's caret format, for every diagnostic. |
+| `to_sexpr(&file) -> String` | A compact, deterministic S-expression view of the tree, for tests and tools. |
+| `File`, `Item`, `Stmt`, `Expr`, `Type`, … | The tree. Every node has a `span`, and a parent's span contains its children's. |
+| `MAX_NESTING`, `MAX_EXPR_DEPTH` | The depth limits: 256 and 1024. |
+
+### The syntax tree
+
+- **Nodes.** `Item`, `Stmt`, `Expr` and `Type` are `{ kind, span }` structs; each
+  `kind` enum has an `Error` variant. Children are held in `Box` and `Vec`.
+- **Doc comments.** `///` lines right before an item, a layer member or a struct
+  field are attached to it as `docs: Vec<&str>`, and the node's span starts at
+  the first of them.
+- **Literals** keep the lexer's payload: digits plus `Option<Dtype>`, the raw
+  string slice, and `true`/`false`.
+- **Sizes** on 64-bit targets: `Expr` 64 bytes, `Stmt` 184, `Item` 208, `Type`
+  64, `Block` 48, `Diagnostic` 88.
+
+### S-expressions
+
+`to_sexpr` prints every node as `(head child…)`, and names and literals as
+written. Items, layer members, struct fields, and the statements of a block that
+has any start on their own lines; everything else stays on one line.
+
+| Source | S-expression |
+|--------|--------------|
+| `fn f(x: T, y) -> U { … }` | `(fn f ((x: T) y) -> U (block …))` |
+| `param W: T;` / `buffer m: T;` in a layer | `(param W: T)` / `(buffer m: T)` |
+| `let D = 512;` at the top level | `(const D 512)` |
+| `let mut x: f32 = 0.0;` | `(let mut (x: f32) 0.0)` |
+| `x[i] = v;` / `return;` / `f(x);` | `(= (index x i) v)` / `(return)` / `(expr (call f x))` |
+| `{ a; b }` | `(block (expr a) b)`: the tail is the bare last element |
+| `a + b \|> relu` | `(pipe (+ a b) relu)`; other operators print as spelled |
+| `-x`, `!x`, `(x)` | `(neg x)`, `(not x)`, `(paren x)` |
+| `a..b`, `a..`, `..b`, `..` | `(range a b)`, `(range a ())`, `(range () b)`, `(range () ())` |
+| `f(a, key: v)`, `x[i, j]`, `x.w` | `(call f a (key: v))`, `(index x i j)`, `(. x w)` |
+| `grad(L, wrt: θ)`, `[1, 2]` | `(grad L (wrt: θ))`, `(array 1 2)` |
+| `tensor[f16; B, 512, _]`, `tensor[f16]` | `(tensor f16 B 512 _)`, `(tensor f16)` |
+| `/// Hi` before an item | `(doc " Hi" (fn …))` |
+| any `Error` node | `(error)` |
+
+## Grammar
+
+The parser is recursive descent. Binary operators use Pratt-style binding
+powers, run as a loop over an explicit stack.
+
+### Items
+
+```text
+file        = item* EOF
+item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
+fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] block
+fn_param    = IDENT [ ":" type ]                    // type annotations are optional
+layer_decl  = "layer" IDENT "{" layer_member* "}"
+layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
+struct_decl = "struct" IDENT "{" ( DOC* IDENT ":" type ";" )* "}"
+const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level is an error
+```
+
+- A run of `///` lines documents the item, member or field right after it,
+  blank lines included. There is no file-level doc comment: use `//` for a
+  header.
+- **Contextual keywords.** `struct`, `param`, `buffer` and `in` are identifiers
+  to the lexer. They are special only in the positions above (`in` only in a
+  `for` header); everywhere else they are ordinary names, so `let param = 1;` is
+  valid.
+- There are no nested `fn` (or `layer`, `struct`) declarations inside blocks.
+
+### Types
+
+```text
+type        = "tensor" "[" DTYPE [ ";" dim ("," dim)* [","] ] "]"
+            | IDENT                                 // f32, bool, struct or layer names
+dim         = IDENT | INT | "_"                     // B, 512, unknown
+DTYPE       = bool | f16 | bf16 | f32 | f64 | f8e4m3 | f8e5m2 | i4 | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64
+```
+
+- `tensor[f16]` has a known element type and an unknown rank.
+- An unknown element type is an error whose hint lists the valid ones. A tensor
+  type with any error inside becomes one `Error` type.
+
+### Statements and blocks
+
+```text
+block       = "{" stmt* [ expr ] "}"                // a final expr without ";" is the block's value
+stmt        = "let" ["mut"] IDENT [ ":" type ] "=" expr ";"
+            | place "=" expr ";"                    // assignment is a statement, not an expression
+            | "return" [ expr ] ";"
+            | block_like                            // no ";" needed after these
+            | expr ";"
+block_like  = if_expr | "for" IDENT "in" expr block | "while" expr block | block
+if_expr     = "if" expr block [ "else" ( if_expr | block ) ]
+```
+
+- A `place` is a name, a field access or an index. Anything else on the left of
+  `=` is an "invalid assignment target".
+- `if` and blocks are also expressions: `let lr = if s < w { a } else { b };`.
+  `for` and `while` are statements only.
+- An `if` or block at the start of a statement ends at its `}`, as in Rust, so
+  `if c { a } else { b } - 1` is two statements. Wrap it in parentheses to use
+  its value in an operator. A `;` right after a block-like statement is allowed.
+
+### Expressions
+
+From loosest to tightest:
+
+| Level | Operators | Associativity |
+|-------|-----------|---------------|
+| 1 | `\|\|` | left |
+| 2 | `&&` | left |
+| 3 | `== != < > <= >=` | none: `a < b < c` is an error, hint `use a < b && b < c` |
+| 4 | `..` | none; either side may be omitted: `a..b`, `a..`, `..b`, `..` |
+| 5 | `\|>` | left: `a + b \|> relu` is `(a + b) \|> relu`, and `x \|> f == y` is `(x \|> f) == y` |
+| 6 | `+ -` | left |
+| 7 | `* / % @ .*` | left |
+| 8 | prefix `- !` | |
+| 9 | `**` | right, and tighter than a prefix on its left: `-x ** 2` is `-(x ** 2)`, `2 ** 3 ** 2` is `2 ** (3 ** 2)`, and `2 ** -1` works |
+| 10 | call `f(args)`, index `x[i, j]`, field `x.name` | postfix |
+
+- **Calls.** Arguments are positional, then named: `f(a, b, key: v)`. A
+  positional argument after a named one is an error. Structs and layers are
+  built with named-argument calls: `Config(d: 512, heads: 8)`.
+- **`grad`** (a keyword) is `grad(expr, wrt: expr)`: exactly one positional
+  argument and one `wrt:` argument. Anything else is an error with the hint
+  `write grad(expr, wrt: x)`.
+- **Primaries** are literals, names, `( expr )`, array literals (`[a, b]`,
+  `[[1, 2], [3, 4]]`), blocks, `if` expressions and `grad(...)`.
+- **Newlines.** They matter in one place besides the missing-`;` rule: a call
+  `(` or an index `[` must start on the same line as what it applies to. At the
+  start of a line it begins a new statement, so a forgotten `;` on the line
+  before is reported there instead of silently becoming `f(x)[a, b]`. Binary
+  operators and `.` at a line start continue the expression, so a pipeline can
+  be split over lines.
+- There are no tuples, closures, methods, or fields on literals. Field names
+  must be identifiers: `x.0` is an error ("numeric fields are not supported").
+
+### Error recovery
+
+- **No panics, no endless loops.** Every recovery step consumes at least one
+  token, and all errors are reported in one pass, at most one per position.
+- **Statements** recover by skipping to just after the next `;`, or stopping
+  before `}`. They also stop before a `let`, `return`, `for` or `while` that
+  begins a line.
+- **Items** recover by skipping to the next `fn`, `layer`, `struct` or `let` at
+  bracket depth 0. Nesting is tracked, so a broken item's body is skipped
+  whole.
+- **Missing `;`.** When a `;` is expected and the next token starts a new line,
+  closes the block or ends the file, the error points just after the previous
+  token, at the end of its line, and parsing continues as if the `;` were there.
+- **Unclosed `(`, `[` or `{`** is reported at the opener, with a hint saying
+  where the closer was expected (`add ) at 1:15`).
+- **A mismatched closer** that nothing is waiting for (`f(a]`) is reported once
+  and taken as the right one.
+- **Lexer errors** are passed through unchanged. A lexer `Error` token becomes
+  an `Error` node silently: the parser never reports a second error at it.
+- **Stray doc comments.** A `///` comment that is not before an item, member or
+  field is an error with the hint `use // for ordinary comments`. A run of them
+  is one error.
+
+### Depth limits
+
+- **Nesting.** Brackets, blocks, `if` expressions, prefix operators (including a
+  leading `..`), the right side of `**`, and the operand a paren-less `grad`
+  takes along may nest 256 levels deep (`MAX_NESTING`; a function body counts as
+  one). One more is a single "nesting too deep" error, and the parser skips to
+  the end of that construct, so 10,000 nested parentheses give one error, not a
+  stack overflow.
+- **Expression depth.** Chains such as `a + b + c`, `x.a.b` or `f()()` are built
+  in a loop, not by recursion, but they still make a tree as deep as the chain.
+  An expression tree may be at most 1024 levels deep (`MAX_EXPR_DEPTH`),
+  counting each operator of a chain. So everything that later walks the tree
+  recursively (`Drop`, `to_sexpr`, future passes) has a guaranteed bound. A part
+  that is cut off no longer counts toward the levels around it, so one over-deep
+  spot gives one error, not one per enclosing level.
+- **Stack use at the limits,** measured on Windows (x86_64, rustc 1.95), for the
+  worst shapes: calls inside calls, with or without a full ladder of operators of
+  every precedence inside each call. That is at most 456 KiB in a release build
+  and 968 KiB in a debug build, including building, printing and dropping the
+  tree. Binary operators are parsed by a loop over a heap-allocated stack of
+  precedence levels, not by recursion, so a ladder of precedences costs no extra
+  stack.
+
+### v2 TODO
+
+Two v1 limits are deliberate and planned for v2:
+
+1. **Struct literals** (`Config { d: 512 }`).
+   - **What is missing:** in v1, structs and layers are built only with
+     named-argument calls, `Config(d: 512)`.
+   - **Why it was deferred:** a block and a struct literal start the same way,
+     so `if x {` is ambiguous.
+   - **Open question:** Rust's rule (no struct literals in `if`, `while` and `for`
+     headers, which the parser already tracks for its error message), or a
+     different literal syntax.
+   - **v1 behavior:** one error, "struct literals are not supported yet", with the
+     hint `use Config(d: 512)` built from the literal. Parsing continues after it.
+2. **Dimension arithmetic in shapes** (`tensor[f16; D, 4 * D]`).
+   - **What is missing:** in v1 a dimension is only a name, an integer or `_`.
+     v2 should allow `+ - * /` over names and integers, which MLP hidden sizes
+     need.
+   - **Why it was deferred, and the open question:** a proposed answer, pending
+     the owner's review. The grammar of shape expressions depends on how later
+     stages treat them: constant folding only, or symbolic dims that the shape
+     checker must solve.
+   - **v1 behavior:** one error, "dimension arithmetic is not supported yet", with
+     the hint `use a named dim, for example H`. Parsing continues after it.
+
+Each is marked with a `// TODO(v2)` comment where the feature would go: struct
+literals in `crates/efe_parser/src/parser/exprs.rs` (`struct_literal`), and
+dimension arithmetic in `crates/efe_parser/src/parser/types.rs` (`parse_dim`).
+
+### Out of scope for v1
+
+Name resolution, type and shape checking, generics, closures, tuples, methods,
+imports and modules, compound assignment, pattern matching, plus the two v2
+TODOs above.
+
+## Lexer API
 
 ```rust
 use efe_lexer::{lex, tokenize, render_error, unescape, TokenKind};
@@ -63,6 +307,7 @@ let tokens = tokenize(src);            // Ok(tokens) only if there were no error
 | `Dtype` | The 15 numeric suffixes. |
 | `LexError` | `kind`, `span`, `line`, `col`. Implements `Display` and `std::error::Error`. Owns no heap data. `hint()` returns `Option<Cow<'static, str>>`, which allocates only for hints that name a code point. |
 | `render_error(src, &err) -> String` | The source line with `^^^` under the span, plus a help line. |
+| `render_report(src, span, line, col, message, hint) -> String` | The same format for any message at any span. `render_error` is built on it, and the parser uses it for its own errors. |
 | `unescape(raw) -> Cow<str>` | Processes a string payload's escapes. Stays `Borrowed` when there is no backslash. |
 
 ## Token reference
@@ -161,8 +406,10 @@ Examples: `1e-4_f16`, `0.5_bf16`, `8_i4`, `1_000_f32`.
   take one column. A tab takes one column.
 - **`preceded_by_newline`** is true if at least one line break lies between the
   end of the previous token (or the start of the file) and this token, including
-  the line break that ends a skipped comment. Both newline-sensitive and
-  brace-only block syntax stay possible; that choice is not made yet.
+  the line break that ends a skipped comment. The v1 grammar uses braces and
+  `;`; the parser reads this flag to report a missing `;` at the end of the
+  line it belongs to, and to keep a `(` or `[` at a line start from continuing
+  the line before.
 
 ### Comments
 
@@ -297,7 +544,7 @@ The longest operator wins:
 | `UnknownSuffix` | `3_f128` | the list of valid suffixes |
 | `IdentAfterNumber` | `3abc`, `0x1F` | add a space or use a suffix |
 
-## Out of scope for v1
+## Out of scope for the v1 lexer
 
 The following are deliberately left out of v1:
 
@@ -307,22 +554,27 @@ The following are deliberately left out of v1:
 - raw strings
 - string interpolation
 - block comments
-- the parser
 
 ## Testing
 
-`cargo test` runs these suites:
+`cargo test` runs these suites for both crates:
 
 - **Unit tests** in each module.
-- **Integration tests** in `crates/efe_lexer/tests/`: operators, identifiers,
-  numbers, comments, strings, positions, errors, the sample program, and the
-  fuzz test.
+- **Lexer integration tests** in `crates/efe_lexer/tests/`: operators,
+  identifiers, numbers, comments, strings, positions, errors, the sample program,
+  and the fuzz test.
+- **Parser integration tests** in `crates/efe_parser/tests/`: expressions
+  (every precedence level against its neighbours), statements, types, items and
+  doc comments, recovery (missing `;`, many errors in one file, lexer errors,
+  delimiters, depth limits, the v2-TODO errors), the sample program, and the fuzz
+  test. They assert on `to_sexpr` output, so they read like the grammar.
 - **Doc tests** in the crate documentation.
 
-A shared invariant checker in `tests/common/mod.rs` runs on every input that goes
-through the test helpers (`kinds`, `errs`, `checked`), on the sample program, and
-on every fuzz input. A few tests call `lex` directly to inspect one field. The
-checker verifies that:
+Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
+input that goes through its test helpers, on its sample program, and on every
+fuzz input.
+
+The lexer's checker verifies that:
 
 - spans are in bounds, on char boundaries, ordered and non-overlapping;
 - every span's text matches its token;
@@ -331,8 +583,24 @@ checker verifies that:
 - every error lies inside an `Error` token;
 - `tokenize` agrees with `lex`.
 
-The fuzz test is deterministic and needs only `std`: a linear congruential
-generator builds 25,000 random inputs.
+The parser's checker walks the whole tree and verifies that:
+
+- every span is in bounds and on char boundaries;
+- every parent span contains its children's spans;
+- diagnostics are sorted, in bounds, with `line`/`col` matching an independent
+  recomputation, and at most one parse error per position;
+- the lexing errors are passed through exactly: none dropped, none duplicated;
+- every diagnostic renders, and `to_sexpr` handles the tree.
+
+Both fuzz tests are deterministic and need only `std`: a linear congruential
+generator builds 25,000 random inputs for the lexer, and 22,000 for the parser.
+For the parser, 20,000 are random token soups and 2,000 are mutations of the
+sample program. A watchdog thread fails the parser's fuzz test if it does not
+finish, which catches endless loops as well as panics.
+
+To update the parser's golden snapshot after an intended change, run
+`EFE_BLESS=1 cargo test -p efe_parser --test sample`, then review the diff of
+`crates/efe_parser/tests/snapshots/tiny_transformer.sexpr`.
 
 ## Layout
 
@@ -345,11 +613,25 @@ crates/efe_lexer/          the lexer crate
   src/span.rs              Span
   src/error.rs             LexError, LexErrorKind, hints
   src/chars.rs             character classes, superscript/subscript tables
-  src/render.rs            render_error
+  src/render.rs            render_error, render_report
   src/unescape.rs          unescape
   tests/                   integration and fuzz tests
+crates/efe_parser/         the parser crate
+  src/lib.rs               public API: parse, parse_tokens, ParseOutput
+  src/ast.rs               the syntax tree
+  src/error.rs             Diagnostic, ParseError, ParseErrorKind, Found
+  src/parser/mod.rs        cursor, doc comments, diagnostics, lists, recovery, depth limits
+  src/parser/items.rs      file, fn, layer, struct, top-level let
+  src/parser/stmts.rs      blocks and statements
+  src/parser/exprs.rs      the operator loop and every expression form
+  src/parser/types.rs      named and tensor types
+  src/sexpr.rs             to_sexpr
+  src/render.rs            render_diagnostic
+  tests/                   integration and fuzz tests, golden snapshot
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
-examples/attention.efe     sample program using every token kind
+examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
+examples/attention.efe     lexer sample using every token kind (predates the grammar)
+examples/tiny_transformer.efe  parser sample using every construct of the grammar
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

@@ -1,0 +1,352 @@
+//! Expressions: precedence, associativity, ranges, calls, `grad`, postfix forms
+//! and literals.
+
+mod common;
+
+use common::{diags, expr, expr_with_errors, parse_error_kinds};
+use efe_parser::ParseErrorKind as K;
+
+// ----- Precedence: each level against its neighbours -----
+
+#[test]
+fn or_is_looser_than_and() {
+    assert_eq!(expr("a || b && c"), "(|| a (&& b c))");
+    assert_eq!(expr("a && b || c"), "(|| (&& a b) c)");
+}
+
+#[test]
+fn and_is_looser_than_comparison() {
+    assert_eq!(expr("a && b == c"), "(&& a (== b c))");
+    assert_eq!(expr("a < b && c >= d"), "(&& (< a b) (>= c d))");
+}
+
+#[test]
+fn comparison_is_looser_than_range() {
+    assert_eq!(expr("a..b == c..d"), "(== (range a b) (range c d))");
+    assert_eq!(expr("x < 0..n"), "(< x (range 0 n))");
+}
+
+#[test]
+fn range_is_looser_than_pipe() {
+    assert_eq!(expr("a |> f..b |> g"), "(range (pipe a f) (pipe b g))");
+}
+
+#[test]
+fn pipe_is_looser_than_additive() {
+    assert_eq!(expr("a + b |> relu"), "(pipe (+ a b) relu)");
+    assert_eq!(expr("x |> f + g"), "(pipe x (+ f g))");
+}
+
+#[test]
+fn additive_is_looser_than_multiplicative() {
+    assert_eq!(expr("a + b * c"), "(+ a (* b c))");
+    assert_eq!(expr("a * b - c"), "(- (* a b) c)");
+    assert_eq!(
+        expr("a - b @ c .* d % e / f"),
+        "(- a (/ (% (.* (@ b c) d) e) f))"
+    );
+}
+
+#[test]
+fn multiplicative_is_looser_than_prefix() {
+    assert_eq!(expr("-a * b"), "(* (neg a) b)");
+    assert_eq!(expr("a @ -b"), "(@ a (neg b))");
+    assert_eq!(expr("!a && b"), "(&& (not a) b)");
+}
+
+#[test]
+fn prefix_is_looser_than_power() {
+    assert_eq!(expr("-x ** 2"), "(neg (** x 2))");
+    assert_eq!(expr("!a ** b"), "(not (** a b))");
+}
+
+#[test]
+fn power_is_right_associative_and_takes_a_prefixed_right_side() {
+    assert_eq!(expr("2 ** 3 ** 2"), "(** 2 (** 3 2))");
+    assert_eq!(expr("2 ** -1"), "(** 2 (neg 1))");
+    assert_eq!(expr("2 ** -x ** 2"), "(** 2 (neg (** x 2)))");
+    assert_eq!(expr("a * b ** c"), "(* a (** b c))");
+}
+
+#[test]
+fn power_is_looser_than_postfix() {
+    assert_eq!(expr("x.w ** f(y)[0]"), "(** (. x w) (index (call f y) 0))");
+    assert_eq!(expr("-f(x).y"), "(neg (. (call f x) y))");
+}
+
+#[test]
+fn left_associative_levels() {
+    assert_eq!(expr("a - b - c"), "(- (- a b) c)");
+    assert_eq!(expr("a / b * c"), "(* (/ a b) c)");
+    assert_eq!(expr("a || b || c"), "(|| (|| a b) c)");
+    assert_eq!(expr("a && b && c"), "(&& (&& a b) c)");
+    assert_eq!(expr("x |> f |> g"), "(pipe (pipe x f) g)");
+}
+
+#[test]
+fn spec_examples() {
+    assert_eq!(expr("a + b |> relu"), "(pipe (+ a b) relu)");
+    assert_eq!(expr("x |> f == y"), "(== (pipe x f) y)");
+    assert_eq!(expr("x @ W₁ + b |> relu"), "(pipe (+ (@ x W₁) b) relu)");
+    assert_eq!(expr("-x ** 2"), "(neg (** x 2))");
+    assert_eq!(expr("2 ** 3 ** 2"), "(** 2 (** 3 2))");
+    assert_eq!(expr("2 ** -1"), "(** 2 (neg 1))");
+}
+
+#[test]
+fn parentheses_override_precedence_and_are_kept() {
+    assert_eq!(expr("(a + b) * c"), "(* (paren (+ a b)) c)");
+    assert_eq!(expr("(a < b) < c"), "(< (paren (< a b)) c)");
+    assert_eq!(expr("((x))"), "(paren (paren x))");
+}
+
+// ----- Non-associative levels -----
+
+#[test]
+fn chained_comparison_is_one_error_with_a_hint() {
+    let (tree, d) = expr_with_errors("a < b < c");
+    assert_eq!(tree, "(error)");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].message(), "comparison operators cannot be chained");
+    assert_eq!(d[0].hint().as_deref(), Some("use a < b && b < c"));
+
+    // The hint uses the real operands and operators.
+    let found = diags("let ok = x == y <= z;");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, "<=");
+    assert_eq!(found[0].2.as_deref(), Some("use x == y && y <= z"));
+
+    // A longer chain is still one error, and what follows still parses.
+    assert_eq!(
+        parse_error_kinds("let c = a < b < c < d;\nlet d = 1;"),
+        [K::ChainedComparison]
+    );
+}
+
+#[test]
+fn chained_comparison_hint_falls_back_for_long_operands() {
+    let found = diags("let c = a < some_rather_long_function_name(with, several, args) < c;");
+    assert_eq!(found[0].2.as_deref(), Some("use a < b && b < c"));
+}
+
+#[test]
+fn chained_range_is_one_error_with_a_hint() {
+    let (tree, d) = expr_with_errors("a..b..c");
+    assert_eq!(tree, "(error)");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].message(), "range operators cannot be chained");
+    assert_eq!(
+        d[0].hint().as_deref(),
+        Some("a range has one `..`, as in `start..end`")
+    );
+    assert_eq!(parse_error_kinds("let r = ..a..b;"), [K::ChainedRange]);
+}
+
+// ----- Ranges -----
+
+#[test]
+fn open_ranges_in_index_position() {
+    assert_eq!(expr("x[.., 0]"), "(index x (range () ()) 0)");
+    assert_eq!(expr("x[1..]"), "(index x (range 1 ()))");
+    assert_eq!(expr("x[..n]"), "(index x (range () n))");
+    assert_eq!(expr("x[a..b]"), "(index x (range a b))");
+    assert_eq!(
+        expr("x[..n - 1, 1..]"),
+        "(index x (range () (- n 1)) (range 1 ()))"
+    );
+}
+
+#[test]
+fn ranges_as_values() {
+    assert_eq!(expr("0..n"), "(range 0 n)");
+    assert_eq!(expr(".."), "(range () ())");
+    assert_eq!(expr("..-1"), "(range () (neg 1))");
+}
+
+#[test]
+fn a_range_inside_a_tighter_operator_needs_parentheses() {
+    let (_, d) = expr_with_errors("a + ..b");
+    assert_eq!(d.len(), 1);
+    assert!(d[0].hint().unwrap().contains("parentheses"));
+    assert_eq!(expr("a + (..b)"), "(+ a (paren (range () b)))");
+}
+
+// ----- Calls -----
+
+#[test]
+fn calls_with_positional_and_named_arguments() {
+    assert_eq!(expr("f()"), "(call f)");
+    assert_eq!(expr("f(a, b, key: v)"), "(call f a b (key: v))");
+    assert_eq!(
+        expr("Config(d: 512, heads: 8)"),
+        "(call Config (d: 512) (heads: 8))"
+    );
+    assert_eq!(expr("f(a,)"), "(call f a)");
+    assert_eq!(expr("f(x)(y)"), "(call (call f x) y)");
+    assert_eq!(
+        expr("m.forward(x, mask: m)"),
+        "(call (. m forward) x (mask: m))"
+    );
+}
+
+#[test]
+fn positional_after_named_is_an_error_but_the_call_is_kept() {
+    let (tree, d) = expr_with_errors("f(a, key: v, b)");
+    assert_eq!(tree, "(call f a (key: v) b)");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].message(), "positional argument after a named argument");
+    let found = diags("let y = f(k: 1, x, y);");
+    assert_eq!(found.len(), 1, "reported once per call: {found:?}");
+    assert_eq!(found[0].1, "x");
+}
+
+#[test]
+fn equals_instead_of_colon_in_an_argument_gets_a_hint() {
+    let found = diags("let y = f(key = 1);");
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0]
+            .2
+            .as_deref()
+            .unwrap()
+            .contains("named arguments use `:`")
+    );
+}
+
+// ----- grad -----
+
+#[test]
+fn grad_valid() {
+    assert_eq!(expr("grad(loss, wrt: θ)"), "(grad loss (wrt: θ))");
+    assert_eq!(
+        expr("grad(f(x) ** 2, wrt: x.w)"),
+        "(grad (** (call f x) 2) (wrt: (. x w)))"
+    );
+}
+
+#[test]
+fn grad_without_wrt() {
+    let (tree, d) = expr_with_errors("grad(loss)");
+    assert_eq!(tree, "(error)");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].message(), "`grad` needs a `wrt:` argument");
+    assert_eq!(d[0].hint().as_deref(), Some("write `grad(expr, wrt: x)`"));
+}
+
+#[test]
+fn grad_with_two_positional_arguments() {
+    let (tree, d) = expr_with_errors("grad(loss, θ)");
+    assert_eq!(tree, "(error)");
+    assert_eq!(d.len(), 1);
+    assert_eq!(
+        d[0].message(),
+        "`grad` takes exactly one positional argument"
+    );
+    assert_eq!(d[0].hint().as_deref(), Some("write `grad(expr, wrt: x)`"));
+}
+
+#[test]
+fn grad_other_mistakes() {
+    assert_eq!(
+        parse_error_kinds("let g = grad(L, of: x);"),
+        [K::GradExtraNamed]
+    );
+    assert_eq!(
+        parse_error_kinds("let g = grad(L, wrt: x, wrt: y);"),
+        [K::GradExtraNamed]
+    );
+    assert_eq!(parse_error_kinds("let g = grad();"), [K::GradPositional]);
+    // The old sketch syntax `grad L`: one error, and the operand is taken along.
+    let found = diags("let g = grad L;\nlet h = 1;");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "expected `(` after `grad`, found an identifier");
+}
+
+// ----- Postfix forms and primaries -----
+
+#[test]
+fn index_field_and_arrays() {
+    assert_eq!(expr("x[i, j]"), "(index x i j)");
+    assert_eq!(expr("x.T.shape[0]"), "(index (. (. x T) shape) 0)");
+    assert_eq!(expr("[a, b, c]"), "(array a b c)");
+    assert_eq!(expr("[[1, 2], [3, 4]]"), "(array (array 1 2) (array 3 4))");
+    assert_eq!(expr("[]"), "(array)");
+    assert_eq!(expr("[x,]"), "(array x)");
+}
+
+#[test]
+fn literals_keep_the_lexer_payload() {
+    assert_eq!(expr("1_000"), "1_000");
+    assert_eq!(expr("8_i4"), "8_i4");
+    assert_eq!(expr("2.5e-3_bf16"), "2.5e-3_bf16");
+    assert_eq!(expr(r#""a\tb""#), r#""a\tb""#);
+    assert_eq!(expr("true && !false"), "(&& true (not false))");
+}
+
+#[test]
+fn block_and_if_expressions() {
+    assert_eq!(expr("{ 1 }"), "(block 1)");
+    assert_eq!(expr("if c { 1 } else { 2 }"), "(if c (block 1) (block 2))");
+    assert_eq!(
+        expr("if a { 1 } else if b { 2 } else { 3 }"),
+        "(if a (block 1) (if b (block 2) (block 3)))"
+    );
+    assert_eq!(
+        expr("if c { a } else { b } + 1"),
+        "(+ (if c (block a) (block b)) 1)"
+    );
+}
+
+#[test]
+fn numeric_fields_are_errors() {
+    // `x.0` lexes as `x . 0`; `x.0.1` lexes as `x . 0.1`. Both are one error.
+    for src in ["let y = x.0;", "let y = x.0.1;"] {
+        let found = diags(src);
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert_eq!(found[0].0, "numeric fields are not supported");
+        assert_eq!(found[0].1, &src[8..src.len() - 1]);
+    }
+    let (tree, _) = expr_with_errors("x.0 + 1");
+    assert_eq!(tree, "(+ (error) 1)");
+}
+
+#[test]
+fn fields_on_literals_are_errors() {
+    assert_eq!(parse_error_kinds("let y = 1.0.abs;"), [K::FieldOnLiteral]);
+    assert_eq!(parse_error_kinds("let y = \"s\".len;"), [K::FieldOnLiteral]);
+    assert_eq!(expr("(1.0).abs"), "(. (paren 1.0) abs)");
+}
+
+#[test]
+fn tuples_and_empty_parentheses_are_errors() {
+    assert_eq!(parse_error_kinds("let t = (a, b);"), [K::Tuple]);
+    let (tree, _) = expr_with_errors("(a, b)");
+    assert_eq!(tree, "(error)");
+    let found = diags("let t = ();");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].2.as_deref().unwrap().contains("no empty value"));
+}
+
+#[test]
+fn a_stray_operator_is_one_error() {
+    let (tree, d) = expr_with_errors("a * * b");
+    assert_eq!(d.len(), 1);
+    assert_eq!(tree, "(* a (error))");
+    let found = diags("let y = || x;");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].2.as_deref(), Some("closures are not supported"));
+}
+
+#[test]
+fn newline_before_call_or_index_starts_a_new_statement() {
+    // Without the `;`, `[a, b]` on the next line is not an index of `f(x)`.
+    let src = "fn t() {\n    let y = f(x)\n    [a, b] |> g;\n}\n";
+    let found = diags(src);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "expected `;`");
+    // But operators and `.` at a line start continue the expression.
+    assert_eq!(
+        common::body("let h = x\n    |> norm\n    .T;"),
+        "(block\n      (let h (pipe x (. norm T))))"
+    );
+}

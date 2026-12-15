@@ -1,0 +1,391 @@
+//! Items: the file, functions, layers, structs and top-level constants.
+//!
+//! ```text
+//! file        = item* EOF
+//! item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
+//! fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] block
+//! fn_param    = IDENT [ ":" type ]
+//! layer_decl  = "layer" IDENT "{" layer_member* "}"
+//! layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
+//! struct_decl = "struct" IDENT "{" ( DOC* IDENT ":" type ";" )* "}"
+//! const_decl  = "let" IDENT [ ":" type ] "=" expr ";"
+//! ```
+//!
+//! `struct`, `param` and `buffer` are identifiers to the lexer; they are keywords
+//! only at the positions above.
+
+use std::borrow::Cow;
+
+use efe_lexer::{Span, TokenKind};
+
+use super::{ListCtx, Parser};
+use crate::ast::{
+    ConstDecl, Field, File, FnDecl, Item, ItemKind, LayerDecl, LayerMember, MemberKind, Param,
+    StructDecl,
+};
+use crate::error::ParseErrorKind;
+
+impl<'a> Parser<'a, '_> {
+    /// `file = item* EOF`. Every pass either parses an item or recovers past at
+    /// least one token.
+    pub(super) fn parse_file(&mut self) -> File<'a> {
+        let mut items = Vec::new();
+        while !self.at_eof() {
+            let before = self.pos;
+            let start = self.cur().span.start;
+            if let Some(item) = self.parse_item() {
+                items.push(item);
+            } else {
+                self.recover_item();
+                items.push(Item {
+                    docs: Vec::new(),
+                    kind: ItemKind::Error,
+                    span: self.span_from(start),
+                });
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        }
+        // Doc comments at the very end of the file document nothing.
+        self.flush_stray_docs();
+        File {
+            items,
+            span: Span::new(0, self.src.len()),
+        }
+    }
+
+    /// True if the current token starts an item: `fn`, `layer`, `let`, or the
+    /// contextual keyword `struct` followed by a name.
+    pub(super) fn at_item_start(&self) -> bool {
+        match self.kind() {
+            TokenKind::Fn | TokenKind::Layer | TokenKind::Let => true,
+            TokenKind::Ident("struct") => matches!(self.nth(1).kind, TokenKind::Ident(_)),
+            _ => false,
+        }
+    }
+
+    /// One item with its doc comments, or `None` after reporting an error (the
+    /// caller then recovers).
+    fn parse_item(&mut self) -> Option<Item<'a>> {
+        let tok = self.cur();
+        let starts_item = self.at_item_start() || self.at_word("struct");
+        if !starts_item {
+            // Doc comments are not taken here, so if any precede this token they
+            // are reported as stray when recovery consumes it.
+            if tok.kind != TokenKind::Error {
+                self.expected_hint(
+                    "an item",
+                    Some("items start with `fn`, `layer`, `struct` or `let`"),
+                );
+            }
+            return None;
+        }
+        let (docs, docs_start) = self.take_docs();
+        let start = docs_start.unwrap_or(tok.span.start);
+        let kind = match tok.kind {
+            TokenKind::Fn => ItemKind::Fn(self.parse_fn()?),
+            TokenKind::Layer => ItemKind::Layer(self.parse_layer()?),
+            TokenKind::Let => ItemKind::Const(self.parse_const()?),
+            _ => ItemKind::Struct(self.parse_struct()?),
+        };
+        Some(Item {
+            docs,
+            kind,
+            span: self.span_from(start),
+        })
+    }
+
+    /// `fn_decl`, with the cursor on `fn`.
+    pub(super) fn parse_fn(&mut self) -> Option<FnDecl<'a>> {
+        self.bump(); // fn
+        let name = self.expect_ident("a function name")?;
+        if !self.at(TokenKind::LParen) {
+            self.expected_hint(
+                "`(`",
+                Some("a function needs a parameter list, as in `fn f(x: f32) { ... }`"),
+            );
+            return None;
+        }
+        let open = self.bump();
+        let (params, _) = self.parse_list(
+            open,
+            TokenKind::RParen,
+            ListCtx::Params,
+            "`,` or `)`",
+            Self::parse_param,
+        );
+        let ret = if self.eat(TokenKind::Arrow).is_some() {
+            Some(self.parse_type())
+        } else {
+            None
+        };
+        if !self.at(TokenKind::LBrace) {
+            self.expected_hint("`{`", Some("a function body is a block: `{ ... }`"));
+            return None;
+        }
+        let body = self.parse_block(true);
+        Some(FnDecl {
+            name,
+            params,
+            ret,
+            body,
+        })
+    }
+
+    /// `fn_param = IDENT [ ":" type ]`
+    fn parse_param(&mut self) -> Option<Param<'a>> {
+        let tok = self.cur();
+        let TokenKind::Ident(name) = tok.kind else {
+            if tok.kind == TokenKind::Error {
+                self.bump();
+            } else {
+                self.expected("a parameter name");
+            }
+            return None;
+        };
+        self.bump();
+        let ty = if self.eat(TokenKind::Colon).is_some() {
+            Some(self.parse_type())
+        } else {
+            None
+        };
+        Some(Param {
+            name: crate::ast::Ident {
+                name,
+                span: tok.span,
+            },
+            ty,
+            span: self.span_from(tok.span.start),
+        })
+    }
+
+    /// `layer_decl`, with the cursor on `layer`.
+    fn parse_layer(&mut self) -> Option<LayerDecl<'a>> {
+        self.bump(); // layer
+        let name = self.expect_ident("a layer name")?;
+        if !self.at(TokenKind::LBrace) {
+            self.expected_hint(
+                "`{`",
+                Some("a layer's members go in braces: `layer L { ... }`"),
+            );
+            return None;
+        }
+        let open = self.bump();
+        self.open.push(open.kind);
+        let mut members = Vec::new();
+        loop {
+            if self.eat(TokenKind::RBrace).is_some() {
+                break;
+            }
+            let tok = self.cur();
+            if self.at_eof() || matches!(tok.kind, TokenKind::RParen | TokenKind::RBracket) {
+                self.missing_close(open, TokenKind::RBrace);
+                break;
+            }
+            let before = self.pos;
+            if let Some(member) = self.parse_member() {
+                members.push(member);
+            } else {
+                Self::recover_member(self);
+            }
+            if self.pos == before && !self.at(TokenKind::RBrace) && !self.at_eof() {
+                self.bump();
+            }
+        }
+        self.open.pop();
+        Some(LayerDecl { name, members })
+    }
+
+    /// `layer_member`, or `None` after reporting an error.
+    fn parse_member(&mut self) -> Option<LayerMember<'a>> {
+        let tok = self.cur();
+        let is_field = (self.at_word("param") || self.at_word("buffer"))
+            && matches!(self.nth(1).kind, TokenKind::Ident(_));
+        if !is_field && tok.kind != TokenKind::Fn {
+            if tok.kind != TokenKind::Error {
+                self.expected_hint(
+                    "a layer member",
+                    Some("layer members are `param name: type;`, `buffer name: type;` or `fn`"),
+                );
+            }
+            return None;
+        }
+        let (docs, docs_start) = self.take_docs();
+        let start = docs_start.unwrap_or(tok.span.start);
+        let kind = if tok.kind == TokenKind::Fn {
+            MemberKind::Fn(self.parse_fn()?)
+        } else {
+            self.bump(); // param or buffer
+            let name = self.expect_ident("a field name")?;
+            if self.eat(TokenKind::Colon).is_none() {
+                self.expected_hint(
+                    "`:`",
+                    Some("a layer field has a type, as in `param W: tensor[f32; D, D];`"),
+                );
+                return None;
+            }
+            let ty = self.parse_type();
+            self.expect_semi(Self::recover_member);
+            if tok.kind == TokenKind::Ident("param") {
+                MemberKind::Param { name, ty }
+            } else {
+                MemberKind::Buffer { name, ty }
+            }
+        };
+        Some(LayerMember {
+            docs,
+            kind,
+            span: self.span_from(start),
+        })
+    }
+
+    /// Member recovery: like statement recovery, but also stops before the next
+    /// `fn`, or before a `param` or `buffer` that begins a line.
+    fn recover_member(&mut self) {
+        let mut balance: u32 = 0;
+        while !self.at_eof() {
+            let tok = self.cur();
+            if balance == 0 {
+                let next_member = tok.kind == TokenKind::Fn
+                    || (tok.preceded_by_newline
+                        && (self.at_word("param") || self.at_word("buffer")));
+                match tok.kind {
+                    TokenKind::Semi => {
+                        self.bump();
+                        return;
+                    }
+                    TokenKind::RBrace => return,
+                    _ if next_member => return,
+                    _ => {}
+                }
+            }
+            if super::is_opener(tok.kind) {
+                balance = balance.saturating_add(1);
+            } else if super::is_closer(tok.kind) {
+                balance = balance.saturating_sub(1);
+            }
+            self.bump();
+        }
+    }
+
+    /// `struct_decl`, with the cursor on `struct`.
+    fn parse_struct(&mut self) -> Option<StructDecl<'a>> {
+        self.bump(); // struct
+        let name = self.expect_ident("a struct name")?;
+        if !self.at(TokenKind::LBrace) {
+            self.expected_hint(
+                "`{`",
+                Some("a struct's fields go in braces: `struct S { x: f32; }`"),
+            );
+            return None;
+        }
+        let open = self.bump();
+        self.open.push(open.kind);
+        let mut fields = Vec::new();
+        loop {
+            if self.eat(TokenKind::RBrace).is_some() {
+                break;
+            }
+            let tok = self.cur();
+            if self.at_eof() || matches!(tok.kind, TokenKind::RParen | TokenKind::RBracket) {
+                self.missing_close(open, TokenKind::RBrace);
+                break;
+            }
+            let before = self.pos;
+            if let Some(field) = self.parse_field() {
+                fields.push(field);
+            } else {
+                Self::recover_field(self);
+            }
+            if self.pos == before && !self.at(TokenKind::RBrace) && !self.at_eof() {
+                self.bump();
+            }
+        }
+        self.open.pop();
+        Some(StructDecl { name, fields })
+    }
+
+    /// `DOC* IDENT ":" type ";"`, or `None` after reporting an error.
+    fn parse_field(&mut self) -> Option<Field<'a>> {
+        let tok = self.cur();
+        if !matches!(tok.kind, TokenKind::Ident(_)) {
+            if tok.kind != TokenKind::Error {
+                self.expected_hint("a field", Some("a struct field is `name: type;`"));
+            }
+            return None;
+        }
+        let (docs, docs_start) = self.take_docs();
+        let start = docs_start.unwrap_or(tok.span.start);
+        let name = self.expect_ident("a field name")?;
+        if self.eat(TokenKind::Colon).is_none() {
+            self.expected_hint("`:`", Some("a struct field is `name: type;`"));
+            return None;
+        }
+        let ty = self.parse_type();
+        self.expect_semi(Self::recover_field);
+        Some(Field {
+            docs,
+            name,
+            ty,
+            span: self.span_from(start),
+        })
+    }
+
+    /// Field recovery: after the next `;`, or before `}`, or before a name that
+    /// begins a line (most likely the next field).
+    fn recover_field(&mut self) {
+        let mut balance: u32 = 0;
+        while !self.at_eof() {
+            let tok = self.cur();
+            if balance == 0 {
+                match tok.kind {
+                    TokenKind::Semi => {
+                        self.bump();
+                        return;
+                    }
+                    TokenKind::RBrace => return,
+                    TokenKind::Ident(_) if tok.preceded_by_newline => return,
+                    _ => {}
+                }
+            }
+            if super::is_opener(tok.kind) {
+                balance = balance.saturating_add(1);
+            } else if super::is_closer(tok.kind) {
+                balance = balance.saturating_sub(1);
+            }
+            self.bump();
+        }
+    }
+
+    /// `const_decl`, with the cursor on `let`. `let mut` is reported and then
+    /// parsed as an ordinary constant.
+    fn parse_const(&mut self) -> Option<ConstDecl<'a>> {
+        self.bump(); // let
+        if let Some(mut_tok) = self.eat(TokenKind::Mut) {
+            self.error_at(
+                mut_tok,
+                ParseErrorKind::TopLevelMut,
+                Some(Cow::Borrowed(
+                    "top-level constants are immutable; remove `mut`",
+                )),
+            );
+        }
+        let name = self.expect_ident("a constant name")?;
+        let ty = if self.eat(TokenKind::Colon).is_some() {
+            Some(self.parse_type())
+        } else {
+            None
+        };
+        if self.eat(TokenKind::Eq).is_none() {
+            self.expected_hint(
+                "`=`",
+                Some("a constant needs a value, as in `let D = 512;`"),
+            );
+            return None;
+        }
+        let value = self.parse_expr();
+        self.expect_semi(Self::recover_stmt);
+        Some(ConstDecl { name, ty, value })
+    }
+}

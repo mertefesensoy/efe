@@ -1,0 +1,530 @@
+//! The syntax tree: what the parser produces.
+//!
+//! # Shape
+//!
+//! - **Zero-copy.** Names, literal digits, string payloads and doc comment text
+//!   are `&'a str` slices of the source, taken from the lexer's tokens. Children
+//!   are held in `Box` and `Vec` only.
+//! - **Spans everywhere.** Every node carries a [`Span`] (byte offsets into the
+//!   source), and a parent's span contains the spans of all its children.
+//! - **Recovery.** [`ItemKind`], [`StmtKind`], [`ExprKind`] and [`TypeKind`] each
+//!   have an `Error` variant. The parser builds one where the source could not be
+//!   parsed, reports a diagnostic (unless the lexer already did), and keeps going.
+//!
+//! # Depth
+//!
+//! Every tree the parser returns is shallow enough to walk recursively: brackets,
+//! blocks and prefix operators nest at most [`MAX_NESTING`](crate::MAX_NESTING)
+//! levels, and an expression tree, counting each operator of a chain such as
+//! `a + b + c`, is at most about [`MAX_EXPR_DEPTH`](crate::MAX_EXPR_DEPTH) levels
+//! deep. Deeper source is reported and replaced by an `Error` node.
+
+use efe_lexer::{Dtype, Span};
+
+/// A whole source file: its items in source order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct File<'a> {
+    /// The top-level items, including `Error` items where parsing failed.
+    pub items: Vec<Item<'a>>,
+    /// The whole source, `0..src.len()`.
+    pub span: Span,
+}
+
+/// A name together with where it was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ident<'a> {
+    /// The name, as written: `x`, `W₁`, `∂L`.
+    pub name: &'a str,
+    /// The identifier token's span.
+    pub span: Span,
+}
+
+// ----- Items -----
+
+/// A top-level item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item<'a> {
+    /// The `///` doc comments right before the item, one entry per line, each
+    /// holding the text after the three slashes (leading space kept).
+    pub docs: Vec<&'a str>,
+    /// What the item is.
+    pub kind: ItemKind<'a>,
+    /// From the first doc comment (or the keyword) to the end of the item.
+    pub span: Span,
+}
+
+/// The kinds of [`Item`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKind<'a> {
+    /// `fn name(params) -> type { body }`
+    Fn(FnDecl<'a>),
+    /// `layer Name { members }`
+    Layer(LayerDecl<'a>),
+    /// `struct Name { fields }`
+    Struct(StructDecl<'a>),
+    /// A top-level constant: `let NAME [: type] = value;`
+    Const(ConstDecl<'a>),
+    /// Source that could not be parsed as an item.
+    Error,
+}
+
+/// A function: a top-level item or a layer member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnDecl<'a> {
+    /// The function's name.
+    pub name: Ident<'a>,
+    /// The parameters, in order.
+    pub params: Vec<Param<'a>>,
+    /// The return type after `->`, if written.
+    pub ret: Option<Type<'a>>,
+    /// The body.
+    pub body: Block<'a>,
+}
+
+/// One function parameter: `x` or `x: type`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Param<'a> {
+    /// The parameter's name.
+    pub name: Ident<'a>,
+    /// The type annotation, which is optional.
+    pub ty: Option<Type<'a>>,
+    /// From the name to the end of the type (or of the name).
+    pub span: Span,
+}
+
+/// `layer Name { members }`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerDecl<'a> {
+    /// The layer's name.
+    pub name: Ident<'a>,
+    /// The members, in source order.
+    pub members: Vec<LayerMember<'a>>,
+}
+
+/// One member of a layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerMember<'a> {
+    /// The `///` doc comments right before the member.
+    pub docs: Vec<&'a str>,
+    /// What the member is.
+    pub kind: MemberKind<'a>,
+    /// From the first doc comment (or the first token) to the end of the member.
+    pub span: Span,
+}
+
+/// The kinds of [`LayerMember`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberKind<'a> {
+    /// `param name: type;` — a trainable parameter.
+    Param {
+        /// The field's name.
+        name: Ident<'a>,
+        /// The field's type.
+        ty: Type<'a>,
+    },
+    /// `buffer name: type;` — state that is not trained, such as a mask.
+    Buffer {
+        /// The field's name.
+        name: Ident<'a>,
+        /// The field's type.
+        ty: Type<'a>,
+    },
+    /// A method, such as `forward`.
+    Fn(FnDecl<'a>),
+}
+
+/// `struct Name { fields }`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructDecl<'a> {
+    /// The struct's name.
+    pub name: Ident<'a>,
+    /// The fields, in source order.
+    pub fields: Vec<Field<'a>>,
+}
+
+/// One struct field: `name: type;`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field<'a> {
+    /// The `///` doc comments right before the field.
+    pub docs: Vec<&'a str>,
+    /// The field's name.
+    pub name: Ident<'a>,
+    /// The field's type.
+    pub ty: Type<'a>,
+    /// From the first doc comment (or the name) to the `;`.
+    pub span: Span,
+}
+
+/// A top-level constant: `let NAME [: type] = value;`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstDecl<'a> {
+    /// The constant's name.
+    pub name: Ident<'a>,
+    /// The type annotation, if written.
+    pub ty: Option<Type<'a>>,
+    /// The value.
+    pub value: Expr<'a>,
+}
+
+// ----- Statements and blocks -----
+
+/// `{ stmt* [tail] }`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block<'a> {
+    /// The statements, in order.
+    pub stmts: Vec<Stmt<'a>>,
+    /// The final expression without a `;`, which is the block's value.
+    pub tail: Option<Box<Expr<'a>>>,
+    /// From `{` to `}`.
+    pub span: Span,
+}
+
+/// A statement inside a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stmt<'a> {
+    /// What the statement is.
+    pub kind: StmtKind<'a>,
+    /// From the first token to the `;` (or the closing `}` of a block-like
+    /// statement).
+    pub span: Span,
+}
+
+/// The kinds of [`Stmt`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StmtKind<'a> {
+    /// `let [mut] name [: type] = value;`
+    Let {
+        /// True for `let mut`.
+        mutable: bool,
+        /// The bound name.
+        name: Ident<'a>,
+        /// The type annotation, if written.
+        ty: Option<Type<'a>>,
+        /// The value.
+        value: Expr<'a>,
+    },
+    /// `place = value;` where the place is a name, a field access or an index.
+    /// Assignment is a statement, never an expression.
+    Assign {
+        /// What is assigned to. An invalid target is replaced by an `Error` expression.
+        target: Expr<'a>,
+        /// The new value.
+        value: Expr<'a>,
+    },
+    /// `return [value];`
+    Return(Option<Expr<'a>>),
+    /// An expression used as a statement: `expr;`, or an `if` or block in
+    /// statement position, which needs no `;`.
+    Expr(Expr<'a>),
+    /// `for var in iter { body }`
+    For {
+        /// The loop variable.
+        var: Ident<'a>,
+        /// What is iterated over.
+        iter: Expr<'a>,
+        /// The loop body.
+        body: Block<'a>,
+    },
+    /// `while cond { body }`
+    While {
+        /// The loop condition.
+        cond: Expr<'a>,
+        /// The loop body.
+        body: Block<'a>,
+    },
+    /// Source that could not be parsed as a statement.
+    Error,
+}
+
+// ----- Expressions -----
+
+/// An expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expr<'a> {
+    /// What the expression is.
+    pub kind: ExprKind<'a>,
+    /// From its first token to its last.
+    pub span: Span,
+}
+
+/// The kinds of [`Expr`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprKind<'a> {
+    /// A name: `x`, `W₁`, `param` (contextual keywords are ordinary names here).
+    Name(&'a str),
+    /// A literal.
+    Lit(Lit<'a>),
+    /// An array literal: `[a, b, c]`.
+    Array(Vec<Expr<'a>>),
+    /// A parenthesized expression: `(e)`. Kept so spans and assignment targets
+    /// stay exact.
+    Paren(Box<Expr<'a>>),
+    /// A prefix operation: `-x`, `!x`.
+    Unary {
+        /// The operator.
+        op: UnaryOp,
+        /// The operand.
+        operand: Box<Expr<'a>>,
+    },
+    /// A binary operation, including the pipe `x |> f` and power `x ** 2`.
+    Binary {
+        /// The operator.
+        op: BinaryOp,
+        /// The left operand.
+        lhs: Box<Expr<'a>>,
+        /// The right operand.
+        rhs: Box<Expr<'a>>,
+    },
+    /// A range: `a..b`, `a..`, `..b` or `..`.
+    Range {
+        /// The start, if written.
+        start: Option<Box<Expr<'a>>>,
+        /// The end (exclusive), if written.
+        end: Option<Box<Expr<'a>>>,
+    },
+    /// A call: `f(a, b, key: v)`. Structs and layers are built this way too:
+    /// `Config(d: 512)`.
+    Call {
+        /// What is called.
+        callee: Box<Expr<'a>>,
+        /// The arguments: positional ones first, then named ones.
+        args: Vec<Arg<'a>>,
+    },
+    /// An index: `x[i, j]`, `x[.., 0]`.
+    Index {
+        /// What is indexed.
+        base: Box<Expr<'a>>,
+        /// The indices, at least one.
+        indices: Vec<Expr<'a>>,
+    },
+    /// A field access: `x.name`.
+    Field {
+        /// The expression whose field is read.
+        base: Box<Expr<'a>>,
+        /// The field's name.
+        name: Ident<'a>,
+    },
+    /// `grad(expr, wrt: x)`
+    Grad {
+        /// What is differentiated.
+        expr: Box<Expr<'a>>,
+        /// What it is differentiated with respect to.
+        wrt: Box<Expr<'a>>,
+    },
+    /// `if cond { … } [else …]`
+    If(Box<IfExpr<'a>>),
+    /// A block used as a value: `{ stmts; tail }`.
+    Block(Box<Block<'a>>),
+    /// Source that could not be parsed as an expression.
+    Error,
+}
+
+/// A literal, keeping the lexer's payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lit<'a> {
+    /// An integer: its digits as written (`1_000`) and optional dtype suffix.
+    Int {
+        /// The digits, `_` separators included. The value is not computed.
+        digits: &'a str,
+        /// The dtype suffix, if any.
+        suffix: Option<Dtype>,
+    },
+    /// A float: its text as written without the suffix (`2.5e-3`) and optional
+    /// dtype suffix.
+    Float {
+        /// The literal text, without the suffix.
+        digits: &'a str,
+        /// The dtype suffix, if any.
+        suffix: Option<Dtype>,
+    },
+    /// A string: the raw text between the quotes, escapes not processed.
+    Str(&'a str),
+    /// `true` or `false`.
+    Bool(bool),
+}
+
+/// A prefix operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnaryOp {
+    /// `-` negation
+    Neg,
+    /// `!` logical not
+    Not,
+}
+
+/// A binary operator, from loosest to tightest binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BinaryOp {
+    /// `||`
+    Or,
+    /// `&&`
+    And,
+    /// `==`
+    Eq,
+    /// `!=`
+    Ne,
+    /// `<`
+    Lt,
+    /// `>`
+    Gt,
+    /// `<=`
+    Le,
+    /// `>=`
+    Ge,
+    /// `|>`: `x |> f` passes `x` through `f`.
+    Pipe,
+    /// `+`
+    Add,
+    /// `-`
+    Sub,
+    /// `*`
+    Mul,
+    /// `/`
+    Div,
+    /// `%`
+    Rem,
+    /// `@` matrix multiplication
+    MatMul,
+    /// `.*` elementwise multiplication
+    ElemMul,
+    /// `**` power
+    Pow,
+}
+
+impl BinaryOp {
+    /// The operator's source spelling, such as `"|>"` or `".*"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Or => "||",
+            Self::And => "&&",
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Gt => ">",
+            Self::Le => "<=",
+            Self::Ge => ">=",
+            Self::Pipe => "|>",
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::MatMul => "@",
+            Self::ElemMul => ".*",
+            Self::Pow => "**",
+        }
+    }
+
+    /// True for the six comparison operators, which do not chain.
+    #[must_use]
+    pub const fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Eq | Self::Ne | Self::Lt | Self::Gt | Self::Le | Self::Ge
+        )
+    }
+}
+
+/// One call argument: positional (`x`) or named (`key: x`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arg<'a> {
+    /// The name of a named argument; `None` for a positional one.
+    pub name: Option<Ident<'a>>,
+    /// The argument's value.
+    pub value: Expr<'a>,
+    /// From the name (or the value) to the end of the value.
+    pub span: Span,
+}
+
+/// `if cond { … } [else …]`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IfExpr<'a> {
+    /// The condition.
+    pub cond: Expr<'a>,
+    /// The block run when the condition holds.
+    pub then_block: Block<'a>,
+    /// The `else` branch: an expression whose kind is [`ExprKind::If`] (for
+    /// `else if`) or [`ExprKind::Block`], or [`ExprKind::Error`] where it could
+    /// not be parsed (an `else if` past the nesting limit).
+    pub else_branch: Option<Expr<'a>>,
+}
+
+// ----- Types -----
+
+/// A type annotation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Type<'a> {
+    /// What the type is.
+    pub kind: TypeKind<'a>,
+    /// From the first token to the last (`tensor` to `]`).
+    pub span: Span,
+}
+
+/// The kinds of [`Type`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeKind<'a> {
+    /// A named type: `f32`, `bool`, a struct or a layer name.
+    Named(&'a str),
+    /// `tensor[dtype]` or `tensor[dtype; dims]`.
+    Tensor {
+        /// The element type.
+        elem: ElemType,
+        /// Where the element type was written.
+        elem_span: Span,
+        /// The shape. `None` for `tensor[f16]`: the rank is not known.
+        dims: Option<Vec<Dim<'a>>>,
+    },
+    /// Source that could not be parsed as a type.
+    Error,
+}
+
+/// The element type of a tensor: a numeric dtype or `bool`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ElemType {
+    /// `bool`
+    Bool,
+    /// A numeric dtype, spelled like a literal suffix: `f16`, `bf16`, `i8`, …
+    Num(Dtype),
+}
+
+impl ElemType {
+    /// Looks up an element type by name: `bool` or a [`Dtype`] suffix spelling.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name == "bool" {
+            Some(Self::Bool)
+        } else {
+            Dtype::from_suffix(name).map(Self::Num)
+        }
+    }
+
+    /// The element type's spelling, such as `"bool"` or `"bf16"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bool => "bool",
+            Self::Num(dtype) => dtype.as_str(),
+        }
+    }
+}
+
+/// One dimension of a tensor shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dim<'a> {
+    /// What the dimension is.
+    pub kind: DimKind<'a>,
+    /// The dimension's token.
+    pub span: Span,
+}
+
+/// The kinds of [`Dim`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DimKind<'a> {
+    /// A named size, such as `B` or `seq`.
+    Named(&'a str),
+    /// A fixed size: the integer's digits as written (`512`, `1_024`).
+    Fixed(&'a str),
+    /// `_`: a size that is not known.
+    Unknown,
+}
