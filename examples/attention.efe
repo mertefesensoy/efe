@@ -1,0 +1,53 @@
+/// Scaled dot-product attention and a small training loop, written with the
+/// v1 token set. The syntax is a sketch: no parser exists yet, so only the
+/// tokens are meaningful here.
+
+/// One attention head. Shapes: q, k and v are [seq, d].
+fn attention(q: tensor, k: tensor, v: tensor, mask: tensor) -> tensor {
+    let d = 64_f32;
+    // scores[i, j] = (q_i . k_j) / sqrt(d)
+    let scores = (q @ k.T) / d ** 0.5;
+    let masked = scores + (1.0 - mask) .* -1e9_f32;
+    return softmax(masked) @ v;
+}
+
+/// A residual block: attention, then a two-layer feed-forward network.
+layer Block {
+    W₁: tensor[512, 2048],
+    W₂: tensor[2048, 512],
+    γ: tensor[512],
+}
+
+fn forward(x: tensor, block: Block, training: bool) -> tensor {
+    let h = x |> norm |> attention_head;
+    let mut y = relu(h @ block.W₁) @ block.W₂;
+    if training && !frozen(block) {
+        y = dropout(y, 0.1_bf16);
+    } else {
+        y = y .* block.γ;
+    }
+    return x + y;
+}
+
+fn train(model: Block, steps: i64) {
+    let lr = 3e-4;
+    let mut θ = init(model, 0.02_f32);
+    let mut done = false;
+    // `in` is an ordinary identifier in v1; the keyword list is not final.
+    for step in 0..steps {
+        let L = cross_entropy(forward(batch(step % 8_i32), model, true), labels);
+        let ∂L = grad L;
+        θ = θ - lr * ∂L;
+        if step >= 1_000 || L <= 1.0e-6 {
+            done = true;
+        }
+        if step != 0 && step % 100 == 0 {
+            log("step done: \"ok\"\n");
+        }
+    }
+    let mut warmup = 4;
+    while warmup > 0 && lr < 1e-2 {
+        warmup = warmup - 1;
+    }
+    return done == true;
+}

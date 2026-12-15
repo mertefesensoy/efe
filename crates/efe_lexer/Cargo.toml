@@ -1,0 +1,18 @@
+[package]
+name = "efe_lexer"
+description = "Lexer for .efe source files: zero-copy tokens, byte spans, error recovery."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# No dependencies, including dev-dependencies: the crate is `std` only by design.
+[dependencies]
+
+# The example lives in the workspace-level `examples/` folder so that its sample
+# programs can be shared with future crates (parser, CLI). A virtual workspace root
+# cannot own targets, so the lexer crate claims it here by path.
+# Note: `cargo package` refuses paths outside the crate; the crate is `publish = false`.
+[[example]]
+name = "dump"
+path = "../../examples/dump.rs"

@@ -1,0 +1,4 @@
+# Keep every text file LF in the working tree, even with core.autocrlf=true on
+# Windows. The lexer tests compare byte offsets inside examples/*.efe, so a silent
+# CRLF conversion on checkout would shift every span after the first line.
+* text=auto eol=lf
