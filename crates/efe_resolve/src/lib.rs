@@ -1,0 +1,217 @@
+//! Name resolution for `.efe` files: the third stage of the `efe` toolchain, after
+//! the lexer and the parser.
+//!
+//! [`resolve`] connects every name in a parsed file to its declaration: each
+//! name used as a value, a type or a tensor dimension, and each `self.member`.
+//! It reports names that nothing declares (with a "did you mean …?" hint),
+//! names used as the wrong kind of thing, and duplicate declarations.
+//!
+//! ```
+//! let src = "let D = 512;\nfn f(x: tensor[f32; B, D]) { x |> relu }\n";
+//! let parsed = efe_parser::parse(src);
+//! let resolved = efe_resolve::resolve(src, &parsed.file);
+//! assert!(resolved.diagnostics.is_empty());
+//!
+//! // `relu` is a built-in, `D` the constant, `B` a dimension variable of `f`.
+//! let kinds: Vec<_> = resolved.uses.iter().map(|u| resolved.def(u.def).kind).collect();
+//! assert!(kinds.contains(&efe_resolve::DefKind::BuiltinFn));
+//!
+//! let typo = efe_parser::parse("fn f(W_q) { Wq }");
+//! let resolved = efe_resolve::resolve("fn f(W_q) { Wq }", &typo.file);
+//! assert_eq!(resolved.diagnostics[0].message, "`Wq` is not defined");
+//! assert_eq!(resolved.diagnostics[0].hint.as_deref(), Some("did you mean `W_q`?"));
+//! ```
+//!
+//! # The rules
+//!
+//! - **Items.** Top-level items (`fn`, `layer`, `struct`, `let` constants) share
+//!   one namespace and are visible everywhere in the file, in any order.
+//! - **Locals.** `let`, parameters and `for` variables are visible from the next
+//!   statement to the end of their block. A `let` may shadow any earlier name, in
+//!   the same block or an outer one (`let x = x |> norm;` reads the old `x`).
+//! - **Duplicates.** These are errors: two items with one name, two parameters
+//!   of one function, two members of one layer, two fields of one struct, and
+//!   two `name:` arguments in one call.
+//! - **`self`.** It may only be the first parameter of a layer method, untyped.
+//!   There it names the layer, and `self.member` is checked against the layer's
+//!   members. A bare member name is an error, with the hint to write `self.`.
+//! - **Dimensions.** A name in a tensor shape is a top-level constant or a
+//!   dimension variable. An unknown name in a function's signature or a layer
+//!   member's type declares a dimension variable for that function or layer.
+//!   Anywhere else (bodies, constants, struct fields) it must already exist. A
+//!   parameter is never a dimension, and a dimension variable is not a value.
+//! - **Built-ins.** The names in the prelude (`prelude.rs`) are visible
+//!   everywhere and can be shadowed.
+//! - **Not yet resolved.** Field access on anything but `self`, and named-argument
+//!   labels, need the type checker.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod error;
+mod lines;
+pub mod prelude;
+mod resolver;
+mod suggest;
+
+pub use error::{ResolveError, ResolveErrorKind, render_resolve_error};
+
+use efe_parser::{File, Span};
+
+/// Index of a declaration in [`ResolveOutput::defs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DefId(pub u32);
+
+/// One declaration: something a name can refer to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Def<'a> {
+    /// The declared name.
+    pub name: &'a str,
+    /// What was declared.
+    pub kind: DefKind,
+    /// The name's span in the declaration, or `None` for a built-in.
+    pub span: Option<Span>,
+}
+
+/// The kinds of declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DefKind {
+    /// A top-level function.
+    Fn,
+    /// A top-level layer.
+    Layer,
+    /// A top-level struct.
+    Struct,
+    /// A top-level `let` constant.
+    Const,
+    /// A member of a layer: a `param`, a `buffer` or a method.
+    Member {
+        /// The layer.
+        layer: DefId,
+        /// Which kind of member.
+        role: MemberRole,
+    },
+    /// A field of a struct.
+    Field {
+        /// The struct.
+        owner: DefId,
+    },
+    /// A function parameter (other than `self`).
+    Param {
+        /// The function or method it belongs to.
+        function: DefId,
+    },
+    /// The `self` parameter of a layer method.
+    SelfParam {
+        /// The layer `self` refers to.
+        layer: DefId,
+    },
+    /// A `let` inside a function.
+    Local {
+        /// True for `let mut`.
+        mutable: bool,
+    },
+    /// A `for` loop variable.
+    LoopVar,
+    /// A dimension variable, declared by its first use in a signature.
+    DimVar {
+        /// The function, method or layer whose signature declares it.
+        owner: DefId,
+    },
+    /// A built-in function from the prelude.
+    BuiltinFn,
+    /// A built-in type from the prelude: `bool` or a numeric dtype.
+    BuiltinType,
+}
+
+/// Which kind of layer member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MemberRole {
+    /// `param name: type;`
+    Param,
+    /// `buffer name: type;`
+    Buffer,
+    /// A method.
+    Method,
+}
+
+/// One resolved use of a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Use {
+    /// The name's span at the use.
+    pub span: Span,
+    /// What it refers to.
+    pub def: DefId,
+    /// Where it was used.
+    pub role: Role,
+}
+
+/// The position a name was used in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// An expression.
+    Value,
+    /// A type annotation.
+    Type,
+    /// A tensor dimension.
+    Dim,
+    /// The `name` in `self.name`.
+    Member,
+}
+
+/// Everything one resolution produces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveOutput<'a> {
+    /// Every declaration. The built-ins come first, in prelude order, then the
+    /// file's top-level items in source order. Then come the declarations inside
+    /// them (members, fields, parameters, locals, dimension variables), in the
+    /// order the walk reaches them. That is not always source order: the walk
+    /// visits the right operand of a binary operator before the left one, so in
+    /// `{ let a = 1; a } + { let b = 2; b }` the `b` gets the lower id. Do not
+    /// rely on ids growing with position; use the spans. A [`DefId`] indexes
+    /// this list.
+    pub defs: Vec<Def<'a>>,
+    /// Every resolved use, sorted by span start. Each name use appears at most
+    /// once; a use that could not be resolved has an error instead.
+    pub uses: Vec<Use>,
+    /// Every problem found, sorted by span start.
+    pub diagnostics: Vec<ResolveError>,
+}
+
+impl<'a> ResolveOutput<'a> {
+    /// The declaration `id` refers to.
+    ///
+    /// # Panics
+    ///
+    /// If `id` did not come from this output.
+    #[must_use]
+    pub fn def(&self, id: DefId) -> &Def<'a> {
+        &self.defs[id.0 as usize]
+    }
+
+    /// The resolved use whose name starts at `span.start`, if any.
+    #[must_use]
+    pub fn use_at(&self, span: Span) -> Option<&Use> {
+        self.uses
+            .binary_search_by_key(&span.start, |u| u.span.start)
+            .ok()
+            .and_then(|i| self.uses.get(i))
+    }
+
+    /// True if resolution found at least one problem.
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        !self.diagnostics.is_empty()
+    }
+}
+
+/// Resolves every name in `file`, which should be the result of parsing `src`.
+///
+/// Never panics. `Error` nodes from parse recovery are skipped; names inside the
+/// rest of the tree are still resolved. (`efe check` runs this only on files
+/// that parsed cleanly, because a declaration lost to a syntax error would
+/// otherwise make its uses look undefined.)
+#[must_use]
+pub fn resolve<'a>(src: &'a str, file: &File<'a>) -> ResolveOutput<'a> {
+    resolver::Resolver::new(src).run(file)
+}

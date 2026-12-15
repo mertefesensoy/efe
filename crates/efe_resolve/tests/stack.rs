@@ -1,0 +1,95 @@
+//! Stack-use regression test for the resolver: the deepest programs that still
+//! parse cleanly must parse and resolve on a thread with a 1 MiB stack.
+//!
+//! The parser bounds the tree's depth (256 nesting levels, 1024 levels of
+//! expression), and the resolver walks it recursively, so its stack use is
+//! bounded too. This checks that it stays under the same 1 MiB the parser's own
+//! stack test allows. It is a separate test binary, because a stack overflow
+//! aborts the whole process; if it aborts, rerun it with
+//! `cargo test -p efe_resolve --test stack -- --test-threads=1`.
+
+use efe_parser::parse;
+use efe_resolve::resolve;
+
+const STACK: usize = 1024 * 1024;
+
+/// Parses and resolves `src` on a 1 MiB thread; it must parse cleanly and
+/// resolve with no errors.
+fn fits_in_one_mib(src: String) {
+    std::thread::Builder::new()
+        .name("resolve-on-1-mib".to_owned())
+        .stack_size(STACK)
+        .spawn(move || {
+            let parsed = parse(&src);
+            assert!(
+                parsed.diagnostics.is_empty(),
+                "{:?}",
+                parsed.diagnostics.first()
+            );
+            let resolved = resolve(&src, &parsed.file);
+            assert!(
+                resolved.diagnostics.is_empty(),
+                "{:?}",
+                resolved.diagnostics.first()
+            );
+        })
+        .expect("spawn a 1 MiB thread")
+        .join()
+        .expect("the thread finished");
+}
+
+#[test]
+fn a_flat_chain_just_under_the_depth_limit() {
+    fits_in_one_mib(format!("fn f(a) {{ {}a }}", "a + ".repeat(1000)));
+}
+
+#[test]
+fn parentheses_just_under_the_nesting_limit() {
+    fits_in_one_mib(format!(
+        "fn f(a) {{ {}a{} }}",
+        "(".repeat(250),
+        ")".repeat(250)
+    ));
+}
+
+#[test]
+fn blocks_just_under_the_nesting_limit() {
+    fits_in_one_mib(format!(
+        "fn f(a) {{ {}a{} }}",
+        "{ ".repeat(250),
+        " }".repeat(250)
+    ));
+}
+
+#[test]
+fn if_statements_just_under_the_nesting_limit() {
+    fits_in_one_mib(format!(
+        "fn f(c) {{ {}c{} }}",
+        "if c { let c = 1; ".repeat(250),
+        " }".repeat(250)
+    ));
+}
+
+#[test]
+fn a_long_chain_inside_nested_if_statements() {
+    // The resolver's deepest walk among clean programs: 250 `if` statements,
+    // each followed by another statement, so each level costs four frames
+    // (statement, expression, the expression's non-chain arm, block). Innermost, a chain as long as the
+    // remaining expression depth allows (1024 - 256 levels).
+    let depth = 250;
+    let chain = format!("let s = {}c;", "c + ".repeat(760));
+    let mut body = chain;
+    for _ in 0..depth {
+        body = format!("if c {{ {body} }} c;");
+    }
+    fits_in_one_mib(format!("fn f(c) {{ {body} }}"));
+}
+
+#[test]
+fn calls_holding_a_precedence_ladder() {
+    fits_in_one_mib(format!(
+        "fn f(a) {{ {}a{} }}",
+        "f(a || a && a == a..a |> a + a * ".repeat(100),
+        ")".repeat(100)
+    ));
+}

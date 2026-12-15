@@ -92,6 +92,54 @@ fn lexing_and_parse_errors_are_both_reported() {
 }
 
 #[test]
+fn name_errors_are_reported_with_hints() {
+    let file = Scratch::new(
+        "names",
+        b"layer L {\n    param W_q: f32;\n    fn forward(self, x) { x @ self.Wq + softmx(x) }\n}\n",
+    );
+    let out = efe(&["check", file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let path = file.path();
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: layer `L` has no member `Wq`
+ --> {path}:3:36
+  |
+3 |     fn forward(self, x) {{ x @ self.Wq + softmx(x) }}
+  |                                    ^^
+  = help: did you mean `self.W_q`?
+
+error: `softmx` is not defined
+ --> {path}:3:41
+  |
+3 |     fn forward(self, x) {{ x @ self.Wq + softmx(x) }}
+  |                                         ^^^^^^
+  = help: did you mean `softmax`?
+
+{path}: 2 errors
+"
+        )
+    );
+}
+
+#[test]
+fn name_resolution_waits_for_a_clean_parse() {
+    // A syntax error and an undefined name: only the syntax error is reported,
+    // since a declaration lost to it could make its uses look undefined.
+    let file = Scratch::new("parse_first", b"let a = (1;\nlet b = undefined_name;\n");
+    let out = efe(&["check", file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("error: unclosed `(`"), "{err}");
+    assert!(!err.contains("undefined_name"), "{err}");
+    assert!(
+        err.ends_with(&format!("{}: 1 error\n", file.path())),
+        "{err}"
+    );
+}
+
+#[test]
 fn several_files_are_checked_in_order() {
     let bad = Scratch::new("several_bad", b"let x = ;\n");
     let good = sample();

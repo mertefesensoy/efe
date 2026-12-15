@@ -6,9 +6,13 @@
 //! efe --version             print the version
 //! ```
 //!
-//! `efe check` is where each stage of the toolchain plugs in: today it runs the
-//! lexer and the parser; later stages (name resolution, type and shape
-//! checking) will add their diagnostics to the same report.
+//! `efe check` is where each stage of the toolchain plugs in.
+//!
+//! - **Today** it runs the lexer, the parser and name resolution. Name
+//!   resolution runs only when the file lexed and parsed cleanly: a declaration
+//!   lost to a syntax error would otherwise make all its uses look undefined.
+//! - **Later stages** (type and shape checking) will add their diagnostics to
+//!   the same report.
 //!
 //! # Output
 //!
@@ -133,17 +137,36 @@ fn read_source(path: &Path) -> Result<String, String> {
     })
 }
 
-/// Lexes and parses `src`, returning every diagnostic rendered (each followed by
-/// a blank line) and how many there were.
+/// Runs every stage on `src` and returns every diagnostic rendered (each
+/// followed by a blank line), in source order, and how many there were.
+///
+/// Each stage after the parser runs only if everything before it was clean, and
+/// adds its diagnostics to `found`. A new stage plugs in here.
 fn check_source(path: &str, src: &str) -> (String, usize) {
-    let out = efe_parser::parse(src);
-    let mut report = String::new();
-    for diagnostic in &out.diagnostics {
+    // (start offset, rendered) for every diagnostic, sorted at the end.
+    let mut found: Vec<(usize, String)> = Vec::new();
+
+    let parsed = efe_parser::parse(src);
+    for diagnostic in &parsed.diagnostics {
         let rendered = efe_parser::render_diagnostic(src, diagnostic);
-        report.push_str(&with_path(&rendered, path));
+        found.push((diagnostic.span().start, rendered));
+    }
+
+    if found.is_empty() {
+        let resolved = efe_resolve::resolve(src, &parsed.file);
+        for err in &resolved.diagnostics {
+            found.push((err.span.start, efe_resolve::render_resolve_error(src, err)));
+        }
+    }
+
+    // A stable sort keeps each stage's own order at equal positions.
+    found.sort_by_key(|(start, _)| *start);
+    let mut report = String::new();
+    for (_, rendered) in &found {
+        report.push_str(&with_path(rendered, path));
         report.push('\n');
     }
-    (report, out.diagnostics.len())
+    (report, found.len())
 }
 
 /// Puts `path` into a rendered diagnostic's `-->` line: ` --> 2:14` becomes

@@ -9,13 +9,15 @@ This repository holds the toolchain so far:
 
 - **`crates/efe_lexer`** turns `.efe` source text into tokens.
 - **`crates/efe_parser`** turns those tokens into a syntax tree with spans.
+- **`crates/efe_resolve`** connects every name in that tree to its declaration.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
   stage there is and prints its diagnostics. Each new stage plugs into it.
 
 All crates share the same guarantees:
 
-- **Pure Rust, `std` only.** The lexer has no dependencies, the parser depends
-  only on the lexer, and the CLI only on the parser. None has dev-dependencies.
+- **Pure Rust, `std` only.** Each crate depends only on the workspace crates
+  below it: the parser on the lexer, the resolver on both, the CLI on the parser
+  and the resolver. None has dev-dependencies.
 - **Safe.** All crates are `#![forbid(unsafe_code)]`.
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
@@ -46,7 +48,7 @@ could not be read.
 ## The `efe` command
 
 ```text
-efe check <file.efe>...   lex and parse each file and print every diagnostic
+efe check <file.efe>...   lex, parse and resolve each file and print every diagnostic
 efe --help                print usage
 efe --version             print the version
 ```
@@ -71,13 +73,106 @@ bad.efe: 1 error
 - **Exit status.** 0 if every file is clean, and 1 if any file has errors. A
   usage error, or a file that cannot be read or is not UTF-8, gives 2, which
   wins over 1.
-- **Stack.** Each file is parsed on a thread with an 8 MiB stack. At the
-  parser's nesting limit, an unoptimized build needs close to 1 MiB, all a
-  Windows main thread has. `parse_dump` does the same. The parser library
+- **Stack.** Each file is parsed and resolved on a thread with an 8 MiB stack.
+  At the parser's nesting limit, an unoptimized build needs close to 1 MiB, all
+  a Windows main thread has. `parse_dump` does the same. The parser library
   itself spawns no threads (see "Depth limits" below).
-- **What it covers.** Today `efe check` runs the lexer and the parser. Each
-  later stage (name resolution, type and shape checking) adds its diagnostics to
-  the same report.
+- **What it covers.**
+  - Today `efe check` runs the lexer, the parser and name resolution.
+  - Name resolution runs only on a file that lexed and parsed cleanly. A
+    declaration lost to a syntax error would otherwise make every use of it look
+    undefined.
+  - Each later stage (type and shape checking) adds its diagnostics to the same
+    report.
+
+## Name resolution
+
+`efe_resolve::resolve(src, &file)` connects every name to its declaration. It
+covers each name used as a value, a type or a tensor dimension, and each
+`self.member`. A layer method whose `forward` misspells a parameter gets:
+
+```text
+error: layer `Attention` has no member `Wq`
+ --> model.efe:9:26
+  |
+9 |         let q = x @ self.Wq;
+  |                          ^^
+  = help: did you mean `self.W_q`?
+```
+
+| Item | What it is |
+|------|------------|
+| `resolve(src, &file) -> ResolveOutput` | Resolves a parsed file. Never panics; skips `Error` nodes. |
+| `ResolveOutput<'a>` | `defs` (every declaration, indexed by `DefId`), `uses` (every resolved name, sorted by span), `diagnostics` (sorted by span). `def(id)`, `use_at(span)`. |
+| `Def<'a>` | `name`, `kind` (`DefKind`), and `span` (`None` for built-ins). |
+| `DefKind` | `Fn`, `Layer`, `Struct`, `Const`, `Member { layer, role }`, `Field`, `Param`, `SelfParam`, `Local { mutable }`, `LoopVar`, `DimVar { owner }`, `BuiltinFn`, `BuiltinType`. |
+| `Use` | The name's `span`, the `def` it refers to, and its `role`: `Value`, `Type`, `Dim` or `Member`. |
+| `ResolveError` | `kind`, `message`, `span`, `line`, `col`, `hint`. Implements `Display` and `std::error::Error`. |
+| `render_resolve_error(src, &err)` | The lexer's caret format. |
+
+### Rules
+
+- **Items.** Top-level items (`fn`, `layer`, `struct`, `let` constants) share
+  one namespace and are visible everywhere in the file, in any order. Structs
+  and layers are types, and also constructors: `Config(d: 512)`.
+- **Locals.** A `let`, a parameter or a `for` variable is visible from the next
+  statement to the end of its block.
+  - A `let` is resolved before its name is bound, so `let x = x + 1` reads the
+    outer `x`.
+  - Shadowing is allowed, in the same block or an inner one, as in Rust:
+    `let x = x |> norm;`.
+- **Duplicates** are errors, and the hint points at the first declaration. They
+  are: two items with one name, two parameters of one function, two members of
+  one layer, two fields of one struct, and two `name:` arguments in one call.
+- **`self`** is a contextual keyword.
+  - It may only be the first parameter of a layer method, untyped:
+    `fn forward(self, x)`. There it names the layer.
+  - `self.member` is checked against the layer's `param`s, `buffer`s and
+    methods.
+  - A bare member name is an error with the hint to write `self.`. `self`
+    anywhere else is an error.
+- **Dimensions.** A name in a tensor shape is a top-level constant or a
+  dimension variable.
+  - An unknown name in a function's parameter or return types declares a
+    dimension variable for that function. In a layer member's type, it declares
+    one for the whole layer.
+  - Every use of `B` in one signature means the same size, and the body can
+    use it.
+  - Anywhere else (bodies, constants, struct fields), a dimension name must
+    already exist.
+  - A parameter is never a dimension, in the signature (`fn f(n, x:
+    tensor[f32; n])`) or in the body.
+  - A dimension variable is not a value (`len(x) == B`).
+- **Types** are structs, layers and the built-in types. Using a function as a
+  type, a type as a value, or a local as a dimension is a "wrong kind" error.
+- **Hints.** A misspelt name gets "did you mean …?". The candidate is the name
+  in scope of the right kind with the smallest edit distance (over chars, not
+  bytes).
+  - Names of two to five chars allow 1 edit, six to eight allow 2, and so on.
+    One-char names allow none, except a change of case.
+  - Ties go to the innermost scope.
+- **Not resolved yet.** Field access on anything but `self` (`cfg.d_model`), and
+  named-argument labels, need the type checker.
+
+### The prelude
+
+Every file can use these without declaring them. A file's own item or local
+with the same name shadows a built-in. The list lives in
+`crates/efe_resolve/src/prelude.rs`, and it is provisional.
+
+| Group | Names |
+|-------|-------|
+| Elementwise math | `abs` `exp` `log` `sqrt` `round` `floor` `ceil` `sin` `cos` `tanh` |
+| Activations | `relu` `gelu` `sigmoid` `softmax` |
+| Reductions | `sum` `mean` `max` `min` `norm` |
+| Shapes and creation | `len` `transpose` `reshape` `zeros` `ones` `zeros_like` `ones_like` |
+| Checks | `finite` |
+| Training | `cross_entropy` `parameters` |
+| Model helpers the samples use | `embed` `unembed` `batch` |
+| Output | `print` |
+| Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
+
+`log` is the natural logarithm; progress output uses `print`.
 
 ## Parser API
 
@@ -613,9 +708,23 @@ The following are deliberately left out of v1:
   worst-case deep shape on a 1 MiB thread. It is a separate test binary, because
   a stack overflow aborts the whole process. If it aborts, rerun it with
   `--test-threads=1` to see which shape was running.
+- **Resolver tests** in `crates/efe_resolve/tests/`. They cover:
+  - every rule above, plus isolation between items, in `resolve.rs`;
+  - the sample program, in `sample.rs`;
+  - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still parse
+    cleanly. One is a 760-term chain inside 250 nested `if` statements. The
+    resolver walks a left-leaning chain in a loop, so in a debug build it never
+    needs more stack than the parser does for the same input (the record has
+    the measurements, release included);
+  - a fuzz test, in `fuzz.rs`, on 12,000 inputs, including trees full of
+    `Error` nodes.
+
+  Their invariant checker walks the tree on its own and asserts that every name
+  has exactly one of a resolved use or an error: nothing is silently skipped.
 - **CLI tests** in `crates/efe_cli/tests/cli.rs`. They run the built `efe` binary
-  for clean, broken, unreadable, non-UTF-8 and deeply nested files, and for usage
-  errors, `--help` and `--version`.
+  for clean, broken, unreadable, non-UTF-8 and deeply nested files, for name
+  errors, for resolution waiting on a clean parse, and for usage errors,
+  `--help` and `--version`.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -676,6 +785,14 @@ crates/efe_parser/         the parser crate
   src/sexpr.rs             to_sexpr
   src/render.rs            render_diagnostic
   tests/                   integration, stack and fuzz tests, golden snapshot
+crates/efe_resolve/        name resolution
+  src/lib.rs               public API: resolve, ResolveOutput, Def, DefKind, Use, Role
+  src/resolver.rs          the walk: items, scopes, self and members, dimensions
+  src/prelude.rs           the built-in functions and types
+  src/suggest.rs           "did you mean": edit distance and ranking
+  src/error.rs             ResolveError, ResolveErrorKind, render_resolve_error
+  src/lines.rs             line and column of a byte offset
+  tests/                   rules, sample, stack and fuzz tests
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, --help, --version; the 8 MiB checking thread
   tests/cli.rs             runs the built binary

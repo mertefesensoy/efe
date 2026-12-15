@@ -9,6 +9,7 @@ publish.workspace = true
 # Only the workspace's own crates; no external crates, including dev-dependencies.
 [dependencies]
 efe_parser = { path = "../efe_parser" }
+efe_resolve = { path = "../efe_resolve" }
 
 # The package keeps the `efe_*` crate naming; the command itself is `efe`.
 [[bin]]
