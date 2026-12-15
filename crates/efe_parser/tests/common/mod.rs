@@ -5,8 +5,9 @@
 #![allow(dead_code)] // each test crate uses a different subset
 
 use efe_parser::{
-    Block, Diagnostic, Expr, ExprKind, File, FnDecl, ItemKind, MemberKind, ParseErrorKind,
-    ParseOutput, Span, Stmt, StmtKind, Type, TypeKind, parse, render_diagnostic, to_sexpr,
+    Block, Diagnostic, Dim, DimKind, Expr, ExprKind, File, FnDecl, ItemKind, MemberKind,
+    ParseErrorKind, ParseOutput, Span, Stmt, StmtKind, Type, TypeKind, parse, render_diagnostic,
+    to_sexpr,
 };
 
 /// Parses `src`, checks every invariant, and returns the output.
@@ -228,6 +229,9 @@ impl SpanCheck<'_> {
                 }
                 ItemKind::Struct(decl) => {
                     self.node(item.span, decl.name.span, "struct name");
+                    for dim in &decl.dims {
+                        self.node(item.span, dim.span, "struct dimension");
+                    }
                     for field in &decl.fields {
                         self.node(item.span, field.span, "field");
                         self.node(field.span, field.name.span, "field name");
@@ -258,19 +262,55 @@ impl SpanCheck<'_> {
         if let Some(ret) = &decl.ret {
             self.ty(parent, ret);
         }
-        self.block(parent, &decl.body);
+        if let Some(body) = &decl.body {
+            self.block(parent, body);
+        }
     }
 
     fn ty(&mut self, parent: Span, ty: &Type<'_>) {
         self.node(parent, ty.span, "type");
-        if let TypeKind::Tensor {
-            elem_span, dims, ..
-        } = &ty.kind
-        {
-            self.node(ty.span, *elem_span, "element type");
-            for dim in dims.iter().flatten() {
-                self.node(ty.span, dim.span, "dim");
+        match &ty.kind {
+            TypeKind::Tensor {
+                elem_span, dims, ..
+            } => {
+                self.node(ty.span, *elem_span, "element type");
+                let mut rests = 0;
+                for dim in dims.iter().flatten() {
+                    if matches!(dim.kind, DimKind::Rest(_)) {
+                        rests += 1;
+                    }
+                    self.dim(ty.span, dim);
+                }
+                assert!(rests <= 1, "a shape with {rests} rests");
             }
+            TypeKind::Applied { name, args } => {
+                self.node(ty.span, name.span, "type name");
+                for dim in args {
+                    assert!(
+                        !matches!(dim.kind, DimKind::Rest(_)),
+                        "a rest among dimension arguments"
+                    );
+                    self.dim(ty.span, dim);
+                }
+            }
+            TypeKind::Named(_) | TypeKind::Error => {}
+        }
+    }
+
+    fn dim(&mut self, parent: Span, dim: &Dim<'_>) {
+        self.node(parent, dim.span, "dim");
+        match &dim.kind {
+            DimKind::Rest(Some(name)) => self.node(dim.span, name.span, "rest name"),
+            DimKind::Binary { lhs, rhs, .. } => {
+                for operand in [lhs, rhs] {
+                    assert!(
+                        !matches!(operand.kind, DimKind::Unknown | DimKind::Rest(_)),
+                        "`_` or a rest inside dimension arithmetic"
+                    );
+                    self.dim(dim.span, operand);
+                }
+            }
+            DimKind::Named(_) | DimKind::Fixed(_) | DimKind::Unknown | DimKind::Rest(None) => {}
         }
     }
 

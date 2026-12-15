@@ -3,8 +3,8 @@
 #![allow(dead_code)] // each test crate uses a different subset
 
 use efe_parser::{
-    Block, DimKind, Expr, ExprKind, File, FnDecl, ItemKind, MemberKind, ParseOutput, Span, Stmt,
-    StmtKind, Type, TypeKind, parse,
+    Block, Dim, DimKind, Elem, Expr, ExprKind, File, FnDecl, ItemKind, MemberKind, ParseOutput,
+    Span, Stmt, StmtKind, Type, TypeKind, parse,
 };
 use efe_resolve::{DefKind, ResolveErrorKind, ResolveOutput, Role, render_resolve_error, resolve};
 
@@ -155,8 +155,11 @@ pub fn check_invariants(src: &str, file: &File<'_>, out: &ResolveOutput<'_>) {
         if single_use > 0 {
             let def = used.expect("a single-use dimension still resolves");
             assert!(
-                matches!(out.def(def.def).kind, DefKind::DimVar { .. }),
-                "single-use error on something other than a dimension variable"
+                matches!(
+                    out.def(def.def).kind,
+                    DefKind::DimVar { .. } | DefKind::RankVar { .. } | DefKind::DtypeVar { .. }
+                ),
+                "single-use error on something other than a signature variable"
             );
             assert_eq!(
                 out.diagnostics
@@ -209,6 +212,10 @@ fn collect_file(file: &File<'_>, out: &mut Vec<Name>) {
                 }
             }
             ItemKind::Struct(decl) => {
+                // A struct's dimension list declares and uses each name.
+                for dim in &decl.dims {
+                    out.push((dim.span, None));
+                }
                 for field in &decl.fields {
                     collect_type(&field.ty, out);
                 }
@@ -233,20 +240,47 @@ fn collect_fn(decl: &FnDecl<'_>, out: &mut Vec<Name>) {
     if let Some(ret) = &decl.ret {
         collect_type(ret, out);
     }
-    collect_block(&decl.body, out);
+    if let Some(body) = &decl.body {
+        collect_block(body, out);
+    }
 }
 
 fn collect_type(ty: &Type<'_>, out: &mut Vec<Name>) {
     match &ty.kind {
         TypeKind::Named(_) => out.push((ty.span, None)),
-        TypeKind::Tensor { dims, .. } => {
+        TypeKind::Applied { name, args } => {
+            out.push((name.span, None));
+            for dim in args {
+                collect_dim(dim, out);
+            }
+        }
+        TypeKind::Tensor {
+            elem,
+            elem_span,
+            dims,
+        } => {
+            if let Elem::Var(_) = elem {
+                out.push((*elem_span, None));
+            }
             for dim in dims.iter().flatten() {
-                if let DimKind::Named(_) = dim.kind {
-                    out.push((dim.span, None));
-                }
+                collect_dim(dim, out);
             }
         }
         TypeKind::Error => {}
+    }
+}
+
+/// Every name in a dimension: a size's name, a rank variable's, and the names
+/// inside arithmetic.
+fn collect_dim(dim: &Dim<'_>, out: &mut Vec<Name>) {
+    match &dim.kind {
+        DimKind::Named(_) => out.push((dim.span, None)),
+        DimKind::Rest(Some(name)) => out.push((name.span, None)),
+        DimKind::Binary { lhs, rhs, .. } => {
+            collect_dim(lhs, out);
+            collect_dim(rhs, out);
+        }
+        DimKind::Fixed(_) | DimKind::Unknown | DimKind::Rest(None) => {}
     }
 }
 

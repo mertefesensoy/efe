@@ -201,8 +201,10 @@ Results on 2026-12-15 (rustc 1.95.0, Windows 11, x86_64-pc-windows-msvc):
   symmetric pairing (section 4) fixed it.
 - **The sample.** `efe check examples/tiny_transformer.efe` prints `ok` after
   its one single-use `B` became `_`.
-- **CI** runs for the first time on this PR's branch. Its result is in the pull
-  request. Linux, macOS and Rust 1.85 had never been tried before.
+- **CI's first run** (mertefesensoy/efe#4, recorded in Stage 2a) was green on
+  every job. Linux, Windows and macOS each ran all 316 tests on rustc 1.95.0,
+  including the 1 MiB stack tests. Rust 1.85.1 built every target. Linux,
+  macOS and Rust 1.85 had never been tried before.
 
 **Not covered:**
 

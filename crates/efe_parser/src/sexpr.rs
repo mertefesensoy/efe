@@ -12,8 +12,9 @@
 //! | Source | S-expression |
 //! |--------|--------------|
 //! | `fn f(x: T, y) -> U { … }` | `(fn f ((x: T) y) -> U (block …))` |
+//! | `fn f(x: T) -> U;` (no body) | `(fn f ((x: T)) -> U)` |
 //! | `layer L { param W: T; buffer m: T; fn … }` | `(layer L (param W: T) (buffer m: T) (fn …))` |
-//! | `struct S { d: i64; }` | `(struct S (d: i64))` |
+//! | `struct S { d: i64; }`, `struct S[B, T] { … }` | `(struct S (d: i64))`, `(struct S [B T] …)` |
 //! | `let D = 512;` (top level) | `(const D 512)` |
 //! | `let mut x: f32 = 0.0;` | `(let mut (x: f32) 0.0)` |
 //! | `x[i] = v;` / `return;` / `f(x);` | `(= (index x i) v)` / `(return)` / `(expr (call f x))` |
@@ -26,14 +27,16 @@
 //! | `grad(L, wrt: θ)`, `[1, 2]` | `(grad L (wrt: θ))`, `(array 1 2)` |
 //! | `if c { a } else { b }` | `(if c (block a) (block b))` |
 //! | `tensor[f16; B, 512, _]`, `tensor[f16]` | `(tensor f16 B 512 _)`, `(tensor f16)` |
+//! | `tensor[E; ..S, 4 * D + 1]`, `tensor[_; ..]` | `(tensor E ..S (+ (* 4 D) 1))`, `(tensor _ ..)` |
+//! | `Batch[B, T]` (a type) | `(Batch B T)` |
 //! | `/// Hi` before an item | `(doc " Hi" (fn …))` |
 //! | any `Error` node | `(error)` |
 
 use std::fmt::Write as _;
 
 use crate::ast::{
-    Block, DimKind, Expr, ExprKind, Field, File, FnDecl, Ident, Item, ItemKind, LayerMember, Lit,
-    MemberKind, Param, Stmt, StmtKind, Type, TypeKind, UnaryOp,
+    Block, Dim, DimKind, Elem, Expr, ExprKind, Field, File, FnDecl, Ident, Item, ItemKind,
+    LayerMember, Lit, MemberKind, Param, Stmt, StmtKind, Type, TypeKind, UnaryOp,
 };
 
 /// Prints `file` as an S-expression. Deterministic: the same tree always gives
@@ -93,6 +96,16 @@ fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
         ItemKind::Struct(decl) => {
             out.push_str("(struct ");
             out.push_str(decl.name.name);
+            if !decl.dims.is_empty() {
+                out.push_str(" [");
+                for (i, dim) in decl.dims.iter().enumerate() {
+                    if i > 0 {
+                        out.push(' ');
+                    }
+                    out.push_str(dim.name);
+                }
+                out.push(']');
+            }
             for field in &decl.fields {
                 newline(out, indent + 2);
                 write_field(out, field);
@@ -180,27 +193,63 @@ fn write_fn(out: &mut String, decl: &FnDecl<'_>, indent: usize) {
         out.push_str(" -> ");
         write_type(out, ret);
     }
-    write_block_child(out, &decl.body, indent);
+    if let Some(body) = &decl.body {
+        write_block_child(out, body, indent);
+    }
     out.push(')');
 }
 
 fn write_type(out: &mut String, ty: &Type<'_>) {
     match &ty.kind {
         TypeKind::Named(name) => out.push_str(name),
+        TypeKind::Applied { name, args } => {
+            out.push('(');
+            out.push_str(name.name);
+            for dim in args {
+                out.push(' ');
+                write_dim(out, dim);
+            }
+            out.push(')');
+        }
         TypeKind::Tensor { elem, dims, .. } => {
             out.push_str("(tensor ");
-            out.push_str(elem.as_str());
+            match elem {
+                Elem::Known(elem) => out.push_str(elem.as_str()),
+                Elem::Var(name) => out.push_str(name),
+                Elem::Any => out.push('_'),
+            }
             for dim in dims.iter().flatten() {
                 out.push(' ');
-                match dim.kind {
-                    DimKind::Named(name) => out.push_str(name),
-                    DimKind::Fixed(digits) => out.push_str(digits),
-                    DimKind::Unknown => out.push('_'),
-                }
+                write_dim(out, dim);
             }
             out.push(')');
         }
         TypeKind::Error => out.push_str("(error)"),
+    }
+}
+
+/// A dimension: `B`, `512`, `_`, `..S`, `..`, or `(op lhs rhs)`. The depth of
+/// a dimension tree is bounded by the parser, like an expression's.
+fn write_dim(out: &mut String, dim: &Dim<'_>) {
+    match &dim.kind {
+        DimKind::Named(name) => out.push_str(name),
+        DimKind::Fixed(digits) => out.push_str(digits),
+        DimKind::Unknown => out.push('_'),
+        DimKind::Rest(name) => {
+            out.push_str("..");
+            if let Some(name) = name {
+                out.push_str(name.name);
+            }
+        }
+        DimKind::Binary { op, lhs, rhs } => {
+            out.push('(');
+            out.push_str(op.as_str());
+            out.push(' ');
+            write_dim(out, lhs);
+            out.push(' ');
+            write_dim(out, rhs);
+            out.push(')');
+        }
     }
 }
 

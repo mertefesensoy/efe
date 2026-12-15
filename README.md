@@ -105,7 +105,7 @@ error: layer `Attention` has no member `Wq`
 | `resolve(src, &file) -> ResolveOutput` | Resolves a parsed file. Never panics; skips `Error` nodes. |
 | `ResolveOutput<'a>` | `defs` (every declaration, indexed by `DefId`), `uses` (every resolved name, sorted by span), `diagnostics` (sorted by span). `def(id)`, `use_at(span)`. |
 | `Def<'a>` | `name`, `kind` (`DefKind`), and `span` (`None` for built-ins). |
-| `DefKind` | `Fn`, `Layer`, `Struct`, `Const`, `Member { layer, role }`, `Field`, `Param`, `SelfParam`, `Local { mutable }`, `LoopVar`, `DimVar { owner }`, `BuiltinFn`, `BuiltinType`. |
+| `DefKind` | `Fn`, `Layer`, `Struct`, `Const`, `Member { layer, role }`, `Field`, `Param`, `SelfParam`, `Local { mutable }`, `LoopVar`, `DimVar { owner }`, `RankVar { owner }`, `DtypeVar { owner }`, `BuiltinFn`, `BuiltinType`. |
 | `Use` | The name's `span`, the `def` it refers to, and its `role`: `Value`, `Type`, `Dim` or `Member`. |
 | `ResolveError` | `kind`, `message`, `span`, `line`, `col`, `hint`. Implements `Display` and `std::error::Error`. |
 | `render_resolve_error(src, &err)` | The lexer's caret format. |
@@ -138,16 +138,51 @@ error: layer `Attention` has no member `Wq`
     one for the whole layer.
   - Every use of `B` in one signature means the same size, and the body can
     use it.
-  - Anywhere else (bodies, constants, struct fields), a dimension name must
-    already exist.
+  - Anywhere else (bodies and constants), a dimension name must already exist.
+    A struct field's dimension must be one the struct declares, or a constant.
+  - The names inside dimension arithmetic resolve the same way: in
+    `tensor[f16; B, 4 * D]`, `D` is the constant and `B` the variable. The
+    first occurrence of a new name, even inside `2 * N`, declares it.
   - A parameter is never a dimension, in the signature (`fn f(n, x:
     tensor[f32; n])`) or in the body.
-  - A dimension variable is not a value (`len(x) == B`).
-  - A dimension variable named only once in its function or layer is an error.
-    It relates nothing to anything, so it is a typo or should be `_`. Every use
-    counts: the signature, the return type and the body. When two such names
-    are close, as in `fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt])`, they
-    get one error, at the later name, suggesting the earlier:
+  - A dimension variable reads as an integer in the body (`zeros(B, T)`,
+    `len(x) == B`): a size is known at run time from the input shapes.
+  - A `let` or `for` variable may not take the name of a dimension, rank or
+    dtype variable in scope (`let B = 3;`): the value and the shape would
+    differ. Nor may a method's parameter take its layer's dimension's name.
+- **Rank and dtype variables.** In a function's signature, `..S` declares a
+  rank variable (any number of dimensions), and a capitalized name in a
+  tensor's element slot declares a dtype variable: `fn relu(x: tensor[E; ..S])
+  -> tensor[E; ..S]`.
+  - The element slots are read first, so a bare `E` anywhere in the signature
+    (`-> E`, `a: E`) is the dtype variable, in any order. A bare unknown type
+    is never declared, so `x: Confg` still gets "did you mean `Config`?".
+  - Only a function's signature declares them. In a body they must come from
+    the signature; in a layer member, a struct field or a constant they are
+    errors.
+  - Dimension, rank and dtype variables share one namespace per function:
+    `tensor[T; B, T]` is an error. An item wins over a would-be dtype
+    variable: `tensor[Config; B]` is "a struct, not an element type".
+- **Struct dimensions.** `struct Batch[B, T] { x: tensor[f16; B, T]; }`
+  declares the struct's dimensions, in order.
+  - A use names them, `Batch[B, T]` (in a signature that declares `B` and
+    `T`), or writes plain `Batch` for fresh, unrelated sizes.
+  - The number of dimensions must match the declaration. A struct without a
+    list, a layer and a built-in type take none.
+  - A declared dimension that no field uses is an error.
+- **Conversions.** A dtype called like a function converts: `f32(x)`,
+  `x |> f32`, or a dtype variable's `E(x)`. Anywhere else a dtype is still not
+  a value, and the error suggests the call.
+- **Functions without a body** (`fn relu(…) -> …;`) are an error in your files.
+  The standard library declares the built-ins this way (Stage 2c).
+- **The single-use guard.** A dimension, rank or dtype variable named only once
+  in its function or layer is an error. It relates nothing to anything, so it
+  is a typo or should be a wildcard: `_` for a dimension or a dtype, `..` for
+  any number of dimensions. Inside arithmetic (`2 * N`) the hint is to make
+  the whole dimension `_`. Every use counts: the signature, the return type
+  and the body. When two such names of one kind are close, as in
+  `fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt])`, they get one error, at
+  the later name, suggesting the earlier:
 
     ```text
     error: dimension `Tt` is used only once
@@ -157,8 +192,9 @@ error: layer `Attention` has no member `Wq`
       |                                              ^^
       = help: did you mean `T`? Use `_` for an unconstrained dimension
     ```
-- **Types** are structs, layers and the built-in types. Using a function as a
-  type, a type as a value, or a local as a dimension is a "wrong kind" error.
+- **Types** are structs, layers, the built-in types and dtype variables. Using
+  a function as a type, a type as a value, or a local as a dimension is a
+  "wrong kind" error.
 - **Hints.** A misspelt name gets "did you mean …?". The candidate is the name
   in scope of the right kind with the smallest edit distance (over chars, not
   bytes).
@@ -222,8 +258,10 @@ assert_eq!(to_sexpr(&out.file), "(file\n  (const y (pipe (+ (@ x W₁) b) relu))
   the first of them.
 - **Literals** keep the lexer's payload: digits plus `Option<Dtype>`, the raw
   string slice, and `true`/`false`.
-- **Sizes** on 64-bit targets: `Expr` 64 bytes, `Stmt` 184, `Item` 208, `Type`
-  64, `Block` 48, `Diagnostic` 88.
+- **Sizes** on 64-bit targets: `Expr` 64 bytes, `Stmt` 200, `Item` 224, `Type`
+  80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type` by 16 bytes (struct
+  dimension arguments and dtype variables), and with it `Stmt` and `Item`; the
+  parser's stack use at its limits did not change.
 
 ### S-expressions
 
@@ -234,6 +272,8 @@ has any start on their own lines; everything else stays on one line.
 | Source | S-expression |
 |--------|--------------|
 | `fn f(x: T, y) -> U { … }` | `(fn f ((x: T) y) -> U (block …))` |
+| `fn f(x: T) -> U;` (no body) | `(fn f ((x: T)) -> U)` |
+| `struct S[B, T] { x: T; }` | `(struct S [B T] (x: T))` |
 | `param W: T;` / `buffer m: T;` in a layer | `(param W: T)` / `(buffer m: T)` |
 | `let D = 512;` at the top level | `(const D 512)` |
 | `let mut x: f32 = 0.0;` | `(let mut (x: f32) 0.0)` |
@@ -245,6 +285,8 @@ has any start on their own lines; everything else stays on one line.
 | `f(a, key: v)`, `x[i, j]`, `x.w` | `(call f a (key: v))`, `(index x i j)`, `(. x w)` |
 | `grad(L, wrt: θ)`, `[1, 2]` | `(grad L (wrt: θ))`, `(array 1 2)` |
 | `tensor[f16; B, 512, _]`, `tensor[f16]` | `(tensor f16 B 512 _)`, `(tensor f16)` |
+| `tensor[E; ..S, 4 * D + 1]`, `tensor[_; ..]` | `(tensor E ..S (+ (* 4 D) 1))`, `(tensor _ ..)` |
+| `Batch[B, T]` (a type) | `(Batch B T)` |
 | `/// Hi` before an item | `(doc " Hi" (fn …))` |
 | any `Error` node | `(error)` |
 
@@ -258,13 +300,19 @@ powers, run as a loop over an explicit stack.
 ```text
 file        = item* EOF
 item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
-fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] block
+fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] ( block | ";" )
 fn_param    = IDENT [ ":" type ]                    // type annotations are optional
 layer_decl  = "layer" IDENT "{" layer_member* "}"
 layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
-struct_decl = "struct" IDENT "{" ( DOC* IDENT ":" type ";" )* "}"
+struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
 const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level is an error
 ```
+
+- A `fn` ending in `;` has no body. The grammar allows it anywhere; name
+  resolution accepts it only in the standard library, which declares the
+  built-ins that way.
+- `struct Batch[B, T]` declares the struct's dimensions; see "Struct
+  dimensions" under name resolution.
 
 - A run of `///` lines documents the item, member or field right after it,
   blank lines included. There is no file-level doc comment: use `//` for a
@@ -278,15 +326,36 @@ const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level 
 ### Types
 
 ```text
-type        = "tensor" "[" DTYPE [ ";" dim ("," dim)* [","] ] "]"
+type        = "tensor" "[" elem [ ";" shape ] "]"
+            | IDENT "[" dim ("," dim)* [","] "]"   // a struct's dimensions: Batch[B, T]
             | IDENT                                 // f32, bool, struct or layer names
-dim         = IDENT | INT | "_"                     // B, 512, unknown
+elem        = DTYPE | UPPER_IDENT | "_"             // f16, a dtype variable E, any
+shape       = item ("," item)* [","]                // at most one rest
+item        = ".." [IDENT] | dim                    // ..S names the dims, .. does not
+dim         = term (("+" | "-") term)*
+term        = atom ("*" atom)*
+atom        = IDENT | INT | "_" | "(" dim ")"       // `_` only on its own
 DTYPE       = bool | f16 | bf16 | f32 | f64 | f8e4m3 | f8e5m2 | i4 | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64
 ```
 
 - `tensor[f16]` has a known element type and an unknown rank.
-- An unknown element type is an error whose hint lists the valid ones. A tensor
-  type with any error inside becomes one `Error` type.
+- **Element slot.** A name whose first letter is uppercase (`E`, `Σ`) is a
+  dtype variable, and `_` means any element type.
+  - A name that differs from a real dtype only in case (`F32`) is an error with
+    "did you mean `f32`?", not a variable.
+  - An unknown lowercase name is an error whose hint lists the valid ones.
+- **Rests.** `..S` and `..` stand for any number of dimensions, possibly none;
+  `..S` names them (a rank variable). A shape holds at most one, anywhere:
+  `tensor[E; ..S, V]`. A struct's dimension arguments take none.
+- **Dimension arithmetic.** A dimension may use `+`, `-` and `*` over names and
+  integers, with the usual precedence, left-associative, and parentheses:
+  `tensor[f16; B * T, 4 * D]`.
+  - `/`, `%`, `**` and a leading `-` are errors with one clear message.
+  - `_` can't be part of arithmetic.
+  - Parentheses are not a node: the dimension inside keeps its own span, and a
+    parent's span includes them.
+- A tensor type, or a struct's dimension list, with any error inside becomes one
+  `Error` type.
 
 ### Statements and blocks
 
@@ -392,13 +461,19 @@ From loosest to tightest:
   toolchain's own tools (`efe check`, `parse_dump`) parse on an 8 MiB thread, so
   they have ample margin in every build. A caller that parses untrusted input on
   a 1 MiB thread in a debug build should do the same.
+- **Dimensions.** Parentheses in a dimension count toward `MAX_NESTING`, and
+  each operator toward `MAX_EXPR_DEPTH`, like an expression's. Dimension
+  arithmetic is parsed by a loop over two heap stacks, so even 10,000 nested
+  parentheses need only about 24 KiB. The deepest valid dimensions (250
+  parentheses, a 1000-term chain) print and drop in at most 200 KiB in a debug
+  build.
 - **Regression test.** `crates/efe_parser/tests/stack.rs` parses each worst-case
   shape on a 1 MiB thread, so a change that grows the parser's frames past that
   fails the suite.
 
 ### v2 TODO
 
-Two v1 limits are deliberate and planned for v2:
+Two v1 limits were deliberate and planned for v2. The second is done.
 
 1. **Struct literals** (`Config { d: 512 }`).
    - **What is missing:** in v1, structs and layers are built only with
@@ -410,26 +485,24 @@ Two v1 limits are deliberate and planned for v2:
      different literal syntax.
    - **v1 behavior:** one error, "struct literals are not supported yet", with the
      hint `use Config(d: 512)` built from the literal. Parsing continues after it.
-2. **Dimension arithmetic in shapes** (`tensor[f16; D, 4 * D]`).
-   - **What is missing:** in v1 a dimension is only a name, an integer or `_`.
-     v2 should allow `+ - * /` over names and integers, which MLP hidden sizes
-     need.
-   - **Why it was deferred, and the open question:** a proposed answer, pending
-     the owner's review. The grammar of shape expressions depends on how later
-     stages treat them: constant folding only, or symbolic dims that the shape
-     checker must solve.
-   - **v1 behavior:** one error, "dimension arithmetic is not supported yet", with
-     the hint `use a named dim, for example H`. Parsing continues after it.
+2. **Dimension arithmetic in shapes** (`tensor[f16; D, 4 * D]`): **done in
+   Stage 2a.**
+   - **The open question** was whether shapes are constant-folded only, or
+     symbolic dimensions that the checker reasons about. The owner chose
+     symbolic: `+`, `-` and `*` over names and integers, compared in a normal
+     form, so `B * T` equals `T * B` and `4 * D` equals 2048 when `D` is 512.
+     Only a plain name is bound at a call, and `/` stays out.
+   - **Today:** see "Dimension arithmetic" under Types. The sample's MLP writes
+     `4 * D` instead of a separate `H`.
 
-Each is marked with a `// TODO(v2)` comment where the feature would go: struct
-literals in `crates/efe_parser/src/parser/exprs.rs` (`struct_literal`), and
-dimension arithmetic in `crates/efe_parser/src/parser/types.rs` (`parse_dim`).
+Struct literals are still marked with a `// TODO(v2)` comment where the feature
+would go, in `crates/efe_parser/src/parser/exprs.rs` (`struct_literal`).
 
 ### Out of scope for v1
 
-Name resolution, type and shape checking, generics, closures, tuples, methods,
-imports and modules, compound assignment, pattern matching, plus the two v2
-TODOs above.
+Type and shape checking (Stage 2b), generics beyond signature variables,
+closures, tuples, methods, imports and modules, compound assignment, pattern
+matching, and struct literals.
 
 ## Lexer API
 
@@ -458,6 +531,7 @@ let tokens = tokenize(src);            // Ok(tokens) only if there were no error
 | `LexError` | `kind`, `span`, `line`, `col`. Implements `Display` and `std::error::Error`. Owns no heap data. `hint()` returns `Option<Cow<'static, str>>`, which allocates only for hints that name a code point. |
 | `render_error(src, &err) -> String` | The source line with `^^^` under the span, plus a help line. |
 | `render_report(src, span, line, col, message, hint) -> String` | The same format for any message at any span. `render_error` is built on it, and the parser uses it for its own errors. |
+| `render_labeled_report(src, span, line, col, message, label, hint) -> String` | The same, with a short label after the carets (`^^^^ [B, T, D] @ [V, D]: D ≠ V`). For the type checker's shape errors. An empty label gives `render_report`'s output exactly. |
 | `unescape(raw) -> Cow<str>` | Processes a string payload's escapes. Stays `Borrowed` when there is no backslash. |
 
 ## Token reference
@@ -716,14 +790,19 @@ The following are deliberately left out of v1:
 - **Parser integration tests** in `crates/efe_parser/tests/`: expressions
   (every precedence level against its neighbours), statements, types, items and
   doc comments, recovery (missing `;`, many errors in one file, lexer errors,
-  delimiters, depth limits, the v2-TODO errors), the sample program, and the fuzz
-  test. They assert on `to_sexpr` output, so they read like the grammar.
+  delimiters, depth limits, the struct-literal TODO error), the Stage 2a forms
+  (dtype variables, rests, dimension arithmetic and its errors, struct
+  dimensions, bodies left out), the sample program, and the fuzz test. They
+  assert on `to_sexpr` output, so they read like the grammar.
 - **The parser's stack test** in `crates/efe_parser/tests/stack.rs`: every
   worst-case deep shape on a 1 MiB thread. It is a separate test binary, because
   a stack overflow aborts the whole process. If it aborts, rerun it with
   `--test-threads=1` to see which shape was running.
 - **Resolver tests** in `crates/efe_resolve/tests/`. They cover:
   - every rule above, plus isolation between items, in `resolve.rs`;
+  - the Stage 2a names (dtype and rank variables, struct dimensions,
+    arithmetic, conversions, dimensions as values, missing bodies, the guard
+    for every kind of variable), in `signatures.rs`;
   - the sample program, in `sample.rs`;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still parse
     cleanly. One is a 760-term chain inside 250 nested `if` statements. The
@@ -805,7 +884,7 @@ crates/efe_lexer/          the lexer crate
   src/span.rs              Span
   src/error.rs             LexError, LexErrorKind, hints
   src/chars.rs             character classes, superscript/subscript tables
-  src/render.rs            render_error, render_report
+  src/render.rs            render_error, render_report, render_labeled_report
   src/unescape.rs          unescape
   tests/                   integration and fuzz tests
 crates/efe_parser/         the parser crate
@@ -822,19 +901,19 @@ crates/efe_parser/         the parser crate
   tests/                   integration, stack and fuzz tests, golden snapshot
 crates/efe_resolve/        name resolution
   src/lib.rs               public API: resolve, ResolveOutput, Def, DefKind, Use, Role
-  src/resolver.rs          the walk: items, scopes, self and members, dimensions
+  src/resolver.rs          the walk: items, scopes, self and members, signature variables
   src/prelude.rs           the built-in functions and types
   src/suggest.rs           "did you mean": edit distance and ranking
   src/error.rs             ResolveError, ResolveErrorKind, render_resolve_error
   src/lines.rs             line and column of a byte offset
-  tests/                   rules, sample, stack and fuzz tests
+  tests/                   rules, signatures, sample, stack and fuzz tests
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, --help, --version; the 8 MiB checking thread
   tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
-examples/tiny_transformer.efe  parser sample using every construct of the grammar
+examples/tiny_transformer.efe  sample using every construct of the v1 grammar, plus `4 * D` (not yet struct dims, rests or dtype variables)
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

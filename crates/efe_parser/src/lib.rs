@@ -41,9 +41,9 @@ mod render;
 mod sexpr;
 
 pub use ast::{
-    Arg, BinaryOp, Block, ConstDecl, Dim, DimKind, ElemType, Expr, ExprKind, Field, File, FnDecl,
-    Ident, IfExpr, Item, ItemKind, LayerDecl, LayerMember, Lit, MemberKind, Param, Stmt, StmtKind,
-    StructDecl, Type, TypeKind, UnaryOp,
+    Arg, BinaryOp, Block, ConstDecl, Dim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, Field,
+    File, FnDecl, Ident, IfExpr, Item, ItemKind, LayerDecl, LayerMember, Lit, MemberKind, Param,
+    Stmt, StmtKind, StructDecl, Type, TypeKind, UnaryOp,
 };
 pub use efe_lexer::{Dtype, LexError, Span, Token, TokenKind};
 pub use error::{Diagnostic, Found, ParseError, ParseErrorKind};
@@ -126,11 +126,13 @@ mod tests {
             ("Diagnostic", size_of::<Diagnostic>()),
         ];
         println!("{sizes:?}");
-        // Measured with rustc 1.95 on x86_64: 64, 184, 208, 64, 48, 88.
+        // Measured with rustc 1.95 on x86_64: 64, 200, 224, 80, 48, 88. Stage
+        // 2a grew `Type` by 16 bytes (struct dimension arguments and dtype
+        // variables), and with it `Stmt` and `Item`.
         assert!(size_of::<Expr<'_>>() <= 64, "{sizes:?}");
-        assert!(size_of::<Stmt<'_>>() <= 184, "{sizes:?}");
-        assert!(size_of::<Item<'_>>() <= 208, "{sizes:?}");
-        assert!(size_of::<Type<'_>>() <= 64, "{sizes:?}");
+        assert!(size_of::<Stmt<'_>>() <= 200, "{sizes:?}");
+        assert!(size_of::<Item<'_>>() <= 224, "{sizes:?}");
+        assert!(size_of::<Type<'_>>() <= 80, "{sizes:?}");
         assert!(size_of::<Block<'_>>() <= 48, "{sizes:?}");
         assert!(size_of::<Diagnostic>() <= 88, "{sizes:?}");
     }

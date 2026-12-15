@@ -63,6 +63,62 @@ pub fn render_report(
     message: &str,
     hint: Option<&str>,
 ) -> String {
+    render(src, span, line, col, message, None, hint)
+}
+
+/// Like [`render_report`], with a short `label` after the carets. Shape errors
+/// use it to show the shapes right under the expression they belong to.
+///
+/// ```
+/// use efe_lexer::{Span, render_labeled_report};
+///
+/// let src = "let y = h @ W;";
+/// let report = render_labeled_report(
+///     src,
+///     Span::new(8, 13),
+///     1,
+///     9,
+///     "matmul inner dimensions don't match",
+///     "[B, D] @ [V, D]: D ≠ V",
+///     None,
+/// );
+/// assert_eq!(
+///     report,
+///     "error: matmul inner dimensions don't match\n --> 1:9\n  |\n1 | let y = h @ W;\n  |         ^^^^^ [B, D] @ [V, D]: D ≠ V\n"
+/// );
+/// ```
+///
+/// - The label follows the carets after one space, on the caret line. When the
+///   span covers several lines, the carets cover only its part on the first
+///   line, as in [`render_report`], and the label follows them there.
+/// - An empty label is the same as no label: the output is exactly
+///   [`render_report`]'s.
+/// - The label should be one line; any line break in it is printed as a space,
+///   so the report keeps its shape.
+#[must_use]
+pub fn render_labeled_report(
+    src: &str,
+    span: Span,
+    line: u32,
+    col: u32,
+    message: &str,
+    label: &str,
+    hint: Option<&str>,
+) -> String {
+    let label = (!label.is_empty()).then_some(label);
+    render(src, span, line, col, message, label, hint)
+}
+
+/// The shared body of [`render_report`] and [`render_labeled_report`].
+fn render(
+    src: &str,
+    span: Span,
+    line: u32,
+    col: u32,
+    message: &str,
+    label: Option<&str>,
+    hint: Option<&str>,
+) -> String {
     let start = floor_char_boundary(src, span.start);
     let end = floor_char_boundary(src, span.end).max(start);
 
@@ -100,7 +156,18 @@ pub fn render_report(
     let _ = writeln!(out, "{gutter}--> {line}:{col}");
     let _ = writeln!(out, "{gutter} |");
     let _ = writeln!(out, "{line_no} | {line_text}");
-    let _ = writeln!(out, "{gutter} | {padding}{carets}");
+    match label {
+        Some(label) => {
+            let label: String = label
+                .chars()
+                .map(|c| if is_line_break(c) { ' ' } else { c })
+                .collect();
+            let _ = writeln!(out, "{gutter} | {padding}{carets} {label}");
+        }
+        None => {
+            let _ = writeln!(out, "{gutter} | {padding}{carets}");
+        }
+    }
     if let Some(hint) = hint {
         let _ = writeln!(out, "{gutter} = help: {hint}");
     }
@@ -240,6 +307,46 @@ mod tests {
         assert_eq!(
             out,
             "error: expected `;`\n --> 1:10\n  |\n1 | x = a | b\n  |          ^\n"
+        );
+    }
+
+    #[test]
+    fn a_label_follows_the_carets() {
+        let src = "let logits = h @ W_out;";
+        let out = render_labeled_report(
+            src,
+            Span::new(13, 22),
+            14,
+            14,
+            "matmul inner dimensions don't match",
+            "[B, T, D] @ [V, D]: D ≠ V",
+            Some("did you mean `h @ W_out.T`?"),
+        );
+        assert_eq!(
+            out,
+            "error: matmul inner dimensions don't match\n  --> 14:14\n   |\n14 | let logits = h @ W_out;\n   |              ^^^^^^^^^ [B, T, D] @ [V, D]: D ≠ V\n   = help: did you mean `h @ W_out.T`?\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_label_is_no_label() {
+        let src = "x = a | b";
+        let span = Span::new(6, 7);
+        assert_eq!(
+            render_labeled_report(src, span, 1, 7, "m", "", Some("h")),
+            render_report(src, span, 1, 7, "m", Some("h"))
+        );
+    }
+
+    #[test]
+    fn a_label_on_a_multiline_span_stays_on_the_first_line() {
+        // The span runs from `a` to the end of the second line; the carets
+        // cover `a + (b` and the label follows them, one line, no breaks.
+        let src = "a + (b\n  + c)";
+        let out = render_labeled_report(src, Span::new(0, 13), 1, 1, "m", "two\nlines", None);
+        assert_eq!(
+            out,
+            "error: m\n --> 1:1\n  |\n1 | a + (b\n  | ^^^^^^ two lines\n"
         );
     }
 

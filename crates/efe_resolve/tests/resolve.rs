@@ -272,11 +272,13 @@ fn a_dim_must_be_a_dimension() {
 }
 
 #[test]
-fn a_dim_variable_is_not_a_value() {
-    let found = errors("fn f(x: tensor[f32; B]) { len(x) == B }");
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, K::WrongKind);
-    assert_eq!(found[0].1, "`B` is a dimension variable, not a value");
+fn a_dim_variable_reads_as_an_integer() {
+    // Stage 2a: a size is known at run time, so `B` is a value too.
+    let src = "fn f(x: tensor[f32; B]) -> bool { len(x) == B }";
+    let (kind, decl, role) = target(src, "B }", 0);
+    assert!(matches!(kind, DefKind::DimVar { .. }));
+    assert_eq!(decl, src.find("B]"));
+    assert_eq!(role, Role::Value);
 }
 
 #[test]
@@ -345,10 +347,13 @@ fn a_lone_dim_is_reported_and_underscore_is_not() {
 
 #[test]
 fn every_use_in_the_function_counts() {
-    // The return type, a body annotation, and even a wrong-kind use.
+    // The return type, a body annotation, and reading the size as a value.
     assert!(errors("fn f(x: tensor[f16; N]) -> tensor[f16; N] { x }").is_empty());
     assert!(errors("fn f(x: tensor[f16; N]) { let y: tensor[f16; N] = x; }").is_empty());
-    let found = errors("fn f(x: tensor[f16; N]) { N }");
+    assert!(errors("fn f(x: tensor[f16; N]) -> i64 { N }").is_empty());
+    // Even a wrong-kind use counts: `S` is reported once, as a value, not
+    // also as used once.
+    let found = errors("fn f(x: tensor[f16; ..S]) { S }");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, K::WrongKind);
 }

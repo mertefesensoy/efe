@@ -66,11 +66,21 @@ pub enum ResolveErrorKind {
     InvalidSelf,
     /// `self` used where no `self` parameter is in scope.
     SelfUnavailable,
-    /// A dimension variable named only once in its function or layer. It
-    /// relates nothing to anything, so it is a typo for another dimension or
-    /// should be `_`. The error is at its only occurrence, which still resolves
-    /// to the variable.
+    /// A signature variable named only once in its function or layer: a
+    /// dimension, rank or dtype variable. It relates nothing to anything, so it
+    /// is a typo for another name, or should be `_` (or `..` for a rank). Also
+    /// a struct dimension that no field uses. The error is at the only
+    /// occurrence, which still resolves to the variable.
     SingleUseDim,
+    /// `Batch[B]` with the wrong number of dimensions, or dimensions given to
+    /// something that takes none (a layer, a built-in type, a struct without a
+    /// dimension list).
+    DimArity,
+    /// A `let` or `for` variable with the name of a dimension, rank or dtype
+    /// variable in scope: the value and the shape would differ.
+    ShadowsSignatureVariable,
+    /// A function without a body outside the standard library.
+    MissingBody,
 }
 
 /// Renders `err` in the lexer's caret format: the message, `line:col`, the source

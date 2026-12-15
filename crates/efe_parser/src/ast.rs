@@ -56,11 +56,12 @@ pub struct Item<'a> {
 /// The kinds of [`Item`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemKind<'a> {
-    /// `fn name(params) -> type { body }`
+    /// `fn name(params) -> type { body }`, or a declaration without a body,
+    /// `fn name(params) -> type;`
     Fn(FnDecl<'a>),
     /// `layer Name { members }`
     Layer(LayerDecl<'a>),
-    /// `struct Name { fields }`
+    /// `struct Name { fields }` or `struct Name[B, T] { fields }`
     Struct(StructDecl<'a>),
     /// A top-level constant: `let NAME [: type] = value;`
     Const(ConstDecl<'a>),
@@ -77,8 +78,10 @@ pub struct FnDecl<'a> {
     pub params: Vec<Param<'a>>,
     /// The return type after `->`, if written.
     pub ret: Option<Type<'a>>,
-    /// The body.
-    pub body: Block<'a>,
+    /// The body, or `None` for a declaration ending in `;`. The grammar allows
+    /// one anywhere; name resolution accepts it only in the standard library,
+    /// which declares the built-ins this way.
+    pub body: Option<Block<'a>>,
 }
 
 /// One function parameter: `x` or `x: type`.
@@ -138,6 +141,10 @@ pub enum MemberKind<'a> {
 pub struct StructDecl<'a> {
     /// The struct's name.
     pub name: Ident<'a>,
+    /// The dimension parameters in `struct Batch[B, T]`, in order; empty when
+    /// there is no `[...]`. Field shapes use them, and a use of the struct as a
+    /// type may name them: `Batch[B, T]`.
+    pub dims: Vec<Ident<'a>>,
     /// The fields, in source order.
     pub fields: Vec<Field<'a>>,
 }
@@ -464,19 +471,40 @@ pub struct Type<'a> {
 /// The kinds of [`Type`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeKind<'a> {
-    /// A named type: `f32`, `bool`, a struct or a layer name.
+    /// A named type: `f32`, `bool`, a struct or a layer name, or a dtype
+    /// variable declared in the same signature.
     Named(&'a str),
+    /// A struct named with its dimensions: `Batch[B, T]`.
+    Applied {
+        /// The struct's name.
+        name: Ident<'a>,
+        /// The dimensions, in the order the struct declares them.
+        args: Vec<Dim<'a>>,
+    },
     /// `tensor[dtype]` or `tensor[dtype; dims]`.
     Tensor {
         /// The element type.
-        elem: ElemType,
+        elem: Elem<'a>,
         /// Where the element type was written.
         elem_span: Span,
-        /// The shape. `None` for `tensor[f16]`: the rank is not known.
+        /// The shape. `None` for `tensor[f16]`: the rank is not known. It holds
+        /// at most one [`DimKind::Rest`].
         dims: Option<Vec<Dim<'a>>>,
     },
     /// Source that could not be parsed as a type.
     Error,
+}
+
+/// What the element-type slot of a tensor type holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elem<'a> {
+    /// A concrete element type: `f16`, `bool`.
+    Known(ElemType),
+    /// A dtype variable: a name whose first letter is uppercase, such as `E`.
+    /// Only a function signature may declare one.
+    Var(&'a str),
+    /// `_`: any element type.
+    Any,
 }
 
 /// The element type of a tensor: a numeric dtype or `bool`.
@@ -509,17 +537,18 @@ impl ElemType {
     }
 }
 
-/// One dimension of a tensor shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One dimension of a tensor shape, or of a struct's dimension arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dim<'a> {
     /// What the dimension is.
     pub kind: DimKind<'a>,
-    /// The dimension's token.
+    /// From the dimension's first token to its last. Parentheses around a
+    /// dimension are not part of its span, so a name's span is just the name.
     pub span: Span,
 }
 
 /// The kinds of [`Dim`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DimKind<'a> {
     /// A named size, such as `B` or `seq`.
     Named(&'a str),
@@ -527,4 +556,41 @@ pub enum DimKind<'a> {
     Fixed(&'a str),
     /// `_`: a size that is not known.
     Unknown,
+    /// `..S` or `..`: any number of dimensions, possibly none. `..S` names them
+    /// (a rank variable); `..` leaves them unnamed. Only in a tensor shape, at
+    /// most one per shape.
+    Rest(Option<Ident<'a>>),
+    /// `a + b`, `a - b` or `a * b` over sizes. The operands are never
+    /// [`DimKind::Unknown`] or [`DimKind::Rest`].
+    Binary {
+        /// The operator.
+        op: DimOp,
+        /// The left operand.
+        lhs: Box<Dim<'a>>,
+        /// The right operand.
+        rhs: Box<Dim<'a>>,
+    },
+}
+
+/// The operators of dimension arithmetic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DimOp {
+    /// `+`
+    Add,
+    /// `-`
+    Sub,
+    /// `*`
+    Mul,
+}
+
+impl DimOp {
+    /// The operator as written: `"+"`, `"-"` or `"*"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+        }
+    }
 }
