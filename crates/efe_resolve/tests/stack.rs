@@ -93,3 +93,30 @@ fn calls_holding_a_precedence_ladder() {
         ")".repeat(100)
     ));
 }
+
+/// Dimension arithmetic is walked with a work list, so the deepest valid
+/// dimensions (250 nested parentheses, a 1000-term chain) resolve in a few
+/// frames.
+#[test]
+fn the_deepest_valid_dimensions() {
+    fits_in_one_mib(format!(
+        "fn f(x: tensor[f16; {}N{}]) -> tensor[f16; N] {{ x }}",
+        "(N * ".repeat(250),
+        ")".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f(x: tensor[f16; {}N]) -> tensor[f16; N] {{ x }}",
+        "N + ".repeat(1000)
+    ));
+}
+
+/// The deepest combination: a 760-term dimension inside 250 nested blocks.
+#[test]
+fn a_long_dimension_inside_nested_blocks() {
+    fits_in_one_mib(format!(
+        "let D = 4;\nfn f() {{ {}let y: tensor[f16; {}D] = 0;{} }}",
+        "{ ".repeat(250),
+        "D + ".repeat(760),
+        " }".repeat(250)
+    ));
+}

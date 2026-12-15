@@ -38,10 +38,20 @@
 //! - **Dimensions.** A name in a tensor shape is a top-level constant or a
 //!   dimension variable. An unknown name in a function's signature or a layer
 //!   member's type declares a dimension variable for that function or layer.
-//!   Anywhere else (bodies, constants, struct fields) it must already exist. A
-//!   parameter is never a dimension, and a dimension variable is not a value.
-//!   A dimension variable named only once in its function or layer is an
-//!   error: it relates nothing, so it is a typo or should be `_`.
+//!   Anywhere else (bodies, constants) it must already exist, and a struct
+//!   field's must be one the struct declares (`struct Batch[B, T]`) or a
+//!   constant. Names inside arithmetic (`4 * D`) resolve the same way. A
+//!   parameter is never a dimension. A dimension variable reads as an integer
+//!   in the body (`zeros(B, T)`), and no `let` or `for` may take its name.
+//! - **Rank and dtype variables.** A function's signature declares `..S` (any
+//!   number of dimensions) and capitalized names in a tensor's element slot
+//!   (`tensor[E; ..S]`); a bare `E` in the signature refers to the latter.
+//! - **Conversions.** A dtype called like a function converts: `f32(x)`.
+//! - **The guard.** A dimension, rank or dtype variable named only once in its
+//!   function or layer is an error: it relates nothing, so it is a typo or
+//!   should be a wildcard (`_`, or `..` for a rank).
+//! - **Bodies.** A function without a body is an error outside the standard
+//!   library.
 //! - **Built-ins.** The names in the prelude (`prelude.rs`) are visible
 //!   everywhere and can be shadowed.
 //! - **Not yet resolved.** Field access on anything but `self`, and named-argument
@@ -115,9 +125,23 @@ pub enum DefKind {
     },
     /// A `for` loop variable.
     LoopVar,
-    /// A dimension variable, declared by its first use in a signature.
+    /// A dimension variable: declared by its first use in a function's
+    /// signature or a layer member's type, or in a struct's dimension list
+    /// (`struct Batch[B, T]`).
     DimVar {
-        /// The function, method or layer whose signature declares it.
+        /// The function, method, layer or struct that declares it.
+        owner: DefId,
+    },
+    /// A rank variable, the `S` of `..S`: any number of dimensions. Declared by
+    /// its first use in a function's signature.
+    RankVar {
+        /// The function or method whose signature declares it.
+        owner: DefId,
+    },
+    /// A dtype variable, such as the `E` of `tensor[E; ..S]`: declared by its
+    /// first use in the element slot of a function's signature.
+    DtypeVar {
+        /// The function or method whose signature declares it.
         owner: DefId,
     },
     /// A built-in function from the prelude.
@@ -151,11 +175,12 @@ pub struct Use {
 /// The position a name was used in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
-    /// An expression.
+    /// An expression. That includes a dimension variable read as an integer
+    /// (`zeros(B, T)`) and a dtype called as a conversion (`f32(x)`).
     Value,
-    /// A type annotation.
+    /// A type annotation, including the element slot of a tensor type.
     Type,
-    /// A tensor dimension.
+    /// A tensor dimension, or a rank variable (`..S`).
     Dim,
     /// The `name` in `self.name`.
     Member,

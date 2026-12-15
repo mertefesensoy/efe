@@ -188,13 +188,21 @@ fn collect_fn(decl: &FnDecl<'_>, seen: &mut BTreeSet<&'static str>) {
     if let Some(ret) = &decl.ret {
         collect_type(ret, seen);
     }
-    collect_block(&decl.body, seen);
+    match &decl.body {
+        Some(body) => collect_block(body, seen),
+        None => {
+            seen.insert("fn:no-body");
+        }
+    }
 }
 
 fn collect_type(ty: &Type<'_>, seen: &mut BTreeSet<&'static str>) {
     match &ty.kind {
         TypeKind::Named(_) => {
             seen.insert("type:named");
+        }
+        TypeKind::Applied { .. } => {
+            seen.insert("type:applied");
         }
         TypeKind::Tensor { dims, .. } => {
             seen.insert("type:tensor");
@@ -206,6 +214,8 @@ fn collect_type(ty: &Type<'_>, seen: &mut BTreeSet<&'static str>) {
                     efe_parser::DimKind::Named(_) => "dim:named",
                     efe_parser::DimKind::Fixed(_) => "dim:fixed",
                     efe_parser::DimKind::Unknown => "dim:unknown",
+                    efe_parser::DimKind::Rest(_) => "dim:rest",
+                    efe_parser::DimKind::Binary { .. } => "dim:arithmetic",
                 });
             }
         }

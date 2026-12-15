@@ -14,7 +14,7 @@ programming language. Its public name is **not decided**, so never invent one
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-15)
+## State (2026-12-16)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -34,23 +34,38 @@ What exists (describe content here, not branch status, which goes stale):
   - The owner reviewed its nine pending choices: 1–4 and 7–9 are accepted, and
     #5 (struct dims) and #6 (dims and dtypes as values) are reopened for
     Stage 2 (decisions 22–30).
-- **Single-use dimension guard and CI** (record
+- **Single-use dimension guard and CI**, merged through PR #4 (record
   `2026-12-15-dim-guard-and-ci.md`).
   - A dimension variable named once in its function or layer is an error,
     `SingleUseDim`.
   - `.github/workflows/ci.yml` runs fmt, clippy, test and doc on Linux,
     Windows and macOS, plus a Rust 1.85 build.
-- **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc all pass on rustc
-  1.95.0 on Windows, and in CI on all three systems once the CI PR is green.
-- **Tests:** 316 in the workspace.
-  - lexer 128 (32 unit, 93 integration, 3 doctests);
-  - parser 115 (7 unit, 105 integration including the 15-test stack suite, 3
+  - Its first run was green everywhere: 316 tests on each system, and a
+    1.85.1 build.
+- **Stage 2a (grammar for Stage 2)** (record `2026-12-16-stage-2a-grammar.md`).
+  - Dtype variables (`tensor[E; …]`, `_`) and rests (`..S`, `..`).
+  - Dimension arithmetic (`+ - *`, parentheses), parsed iteratively.
+  - Struct dimensions (`struct Batch[B, T]`, `Batch[B, T]`).
+  - Body-less `fn …;`, which the resolver rejects outside the library.
+  - Dimensions as values, conversions `f32(x)`, and no shadowing of signature
+    variables.
+  - The guard for every kind of variable.
+  - `render_labeled_report` in the lexer.
+  - The sample's MLP uses `4 * D`. It doesn't use the other new forms yet;
+    that is a question for 2c, when the sample must check clean.
+- **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
+  rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
+  request. Read a PR's CI jobs before merging it.
+- **Tests:** 370 in the workspace.
+  - lexer 132 (35 unit, 93 integration, 4 doctests);
+  - parser 131 (8 unit, 120 integration including the 19-test stack suite, 3
     doctests);
-  - resolver 58 (7 unit, 50 integration including 6 stack and 2 fuzz tests, 1
-    doctest);
+  - resolver 92 (7 unit, 84 integration including 8 stack, 2 fuzz and 32
+    signature tests, 1 doctest);
   - CLI 15 (4 unit, 11 integration).
-- **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 184, `Item`
-  208, `Type` 64, `Block` 48, `Diagnostic` 88.
+- **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
+  224, `Type` 80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type`, and the
+  parser's stack use did not change.
 - **Design records** are in `docs/implementations/`:
   - `2026-12-15-lexer-v1.md`;
   - `2026-12-15-nfd-and-invisible-char-hints.md`;
@@ -58,7 +73,9 @@ What exists (describe content here, not branch status, which goes stale):
     v2 TODOs;
   - `2026-12-15-stage-0-housekeeping.md`;
   - `2026-12-15-stage-1-name-resolution.md`;
-  - `2026-12-15-dim-guard-and-ci.md`.
+  - `2026-12-15-dim-guard-and-ci.md`;
+  - `2026-12-16-stage-2a-grammar.md`. Its section 5 lists nine 2a choices; the
+    owner accepted 4, 8 and 9, and the rest are pending.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -180,15 +197,14 @@ Stage 1 review, the guard and CI:
     "did you mean `T`? Use `_` for an unconstrained dimension". Every use in
     the function or layer counts.
     - Two close single-use names, where either is closest to the other, get
-      one error at the later name.
-    - Pending the owner's sign-off: covering layer dims too, and the pairing
-      rule (guard record, section 5).
+      one error at the later name. The owner accepted this, and also covering
+      layer dims.
 21. **CI** runs on pull requests and pushes to `main`: Linux, Windows and macOS,
     plus a Rust 1.85 build.
     - Steps run in bash everywhere.
     - It uses only `actions/checkout`, and no third-party actions.
-    - Lint and tests use a pinned 1.95.0 (`RUST_VERSION`), the local toolchain.
-      That is pending sign-off; raise it on purpose.
+    - Lint and tests use a pinned 1.95.0 (`RUST_VERSION`), the local toolchain;
+      the owner accepted the pin. Raise it on purpose.
 
 Stage 2 (type and shape checking), decided before any code:
 
@@ -252,6 +268,23 @@ sign-off):
 - **The language's name.** The owner's Stage 2 text says "Efe". Keep writing
   "the language" in docs until the owner says the name is decided.
 
+Stage 2a (grammar), decided with the owner:
+
+31. **The single-use guard covers dtype and rank variables everywhere,** the
+    library included. The wildcards are `_` (dtype or size) and `..` (any
+    dims), so the library writes `fn len(x: tensor[_; ..]) -> i64;`.
+32. **A `let` or `for` variable can't take a signature variable's name**
+    (`let B = 3;` is an error). It covers a method's parameter named like its
+    layer's dimension too; the owner accepted that extension.
+33. **Rank and dtype variables are declared only in a function's signature,**
+    not in layers or structs (accepted).
+34. **`fn f(x: tensor[f16; 2 * N])` resolves in 2a;** the 2b checker reports
+    "`N` can't be inferred" (accepted).
+35. **The AST growth is accepted:** `Type` 80 bytes, `Stmt` 200, `Item` 224.
+
+The other 2a choices (record section 5: items 1–3 and 5–7) are pending
+sign-off.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -269,7 +302,9 @@ sign-off):
 - **Stack discipline in the parser.** Functions on a recursion cycle (the
   expression chain, blocks, lists) must keep small frames.
   - Binary operators are a loop over the heap stack `levels`, never recursion
-    on binding power.
+    on binding power. Dimension arithmetic is a shunting-yard over two heap
+    stacks (`parse_dim` in `parser/types.rs`); a recursive first version
+    needed 1,032 KiB in debug.
   - Build nodes and report errors in `#[inline(never)]` helpers.
   - Push statements into `BlockBuilder` instead of returning them.
   - Use `measure_begin`/`measure_end`, not closures.
@@ -283,15 +318,23 @@ sign-off):
 - **New stages plug into `efe check`.** Add their diagnostics to
   `check_source` in `crates/efe_cli/src/main.rs`, and a CLI test.
   - A stage runs only if the stages before it were clean.
-  - It renders through `efe_lexer::render_report`.
+  - It renders through `efe_lexer::render_report`, or `render_labeled_report`
+    for a label after the carets (shape errors).
 - **Resolver tests.** `crates/efe_resolve/tests/common/mod.rs::check_invariants`
   asserts that every name has exactly one of a use or an error. Keep it passing:
   a new name position in the AST must be added to the resolver and to that
   walk. The one allowed exception is a `SingleUseDim` error beside the use of a
-  dimension variable named once.
+  signature variable named once (or a struct dimension no field uses).
 - **Test inputs must not trip the guard by accident.** A test about something
-  else should name each dimension variable at least twice (`fn f(x:
-  tensor[f32; B]) -> tensor[f32; B] { x }`) or write `_`.
+  else should name each dimension, rank and dtype variable at least twice
+  (`fn f(x: tensor[f32; B]) -> tensor[f32; B] { x }`), or use the wildcards
+  `_` and `..`.
+- **Dimension trees** (`DimKind::Binary`) can be about 1024 levels deep. A
+  walker uses a work list, as `resolve_dim` does, or recurses with a small
+  frame; the S-expression printer and `Drop` recurse, within 200 KiB in debug.
+- **A use and an error never share a start** (the completeness invariant). So
+  an error about a name that also resolves goes on another span, or the name
+  gets no use: the arity error sits on `Batch` and `Batch` then has no use.
 - **Later stages read resolution by span.** `ResolveOutput::use_at(span)` gives
   the declaration for a name. The AST has no node ids.
 - **A tree walk must recurse only where the parser's nesting limit counts.**
@@ -317,18 +360,26 @@ sign-off):
 - **v2 TODOs**, recorded in the README and the parser record:
   - struct literals (`Config { d: 512 }`): choose Rust's header rule or a new
     literal syntax;
-  - dimension arithmetic in shapes (`tensor[f16; D, 4 * D]`), now decided for
-    Stage 2a (decision 26).
+  - dimension arithmetic in shapes (`tensor[f16; D, 4 * D]`), done in Stage
+    2a (decision 26).
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 2a, grammar** (decisions 22–30). The `efe_check` crate comes after
-  it, in 2b. Waiting for the checker:
+- **Stage 2b, the checker** (`efe_check`, decisions 22–30). Show its written
+  plan (files, types, order) and ask its open questions before code. Waiting
+  for it:
   - field access on anything but `self` (`cfg.d_model`, `attn.forward`);
   - named-argument labels against the callee's parameters;
-  - library signatures;
-  - mutability of assignments.
-- **Ask before 2a code** whether the single-use guard covers dtype and rank
-  variables. Library signatures such as `fn len(x: tensor[E; ..S]) -> i64;`
-  name each once on purpose. Show the 2a plan (files, types, order) first.
+  - mutability of assignments;
+  - the normal form of dimensions, and constants by value;
+  - `x.T`, if the owner's example hint keeps it;
+  - the sample's dtype conversions;
+  - questions to ask in its plan: does a plain scalar `f32` match
+    `tensor[E; ..S]` with an empty `S` (as `round(loss * scale)` needs), and
+    how do `max(a, b)` and `max(x)` share one name?
+- **Stage 2c, the library.** Open questions:
+  - bounds on dtype variables ("float only");
+  - optional and variadic arguments (`len(x, axis: 1)`, `print`, `zeros(B,
+    T)`);
+  - the entry point that accepts body-less functions.
 - Optionally, benchmarks and coverage-guided fuzzing.

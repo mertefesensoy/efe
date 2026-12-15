@@ -172,8 +172,15 @@ pub enum ParseErrorKind {
     ExpressionTooDeep,
     /// `Config { d: 512 }`: struct literals are planned for v2.
     StructLiteral,
-    /// `tensor[f16; 4 * D]`: dimension arithmetic is planned for v2.
-    DimArithmetic,
+    /// An operator other than `+`, `-` and `*` in a dimension: `D / 2`,
+    /// `D % 2`, `D ** 2`, or a leading `-`.
+    DimOperator,
+    /// `_` as part of a dimension expression, as in `_ * 2`.
+    UnknownInDimExpr,
+    /// A second `..` in one tensor shape.
+    TwoRests,
+    /// `..` outside a tensor shape, as in a struct's dimension arguments.
+    RestOutsideShape,
     /// `x.0`: field names must be identifiers.
     NumericField,
     /// `1.foo`, `"s".len`: literals have no fields or methods.
@@ -221,7 +228,12 @@ impl fmt::Display for ParseErrorKind {
             Self::NestingTooDeep => f.write_str("nesting too deep"),
             Self::ExpressionTooDeep => f.write_str("expression too deep"),
             Self::StructLiteral => f.write_str("struct literals are not supported yet"),
-            Self::DimArithmetic => f.write_str("dimension arithmetic is not supported yet"),
+            Self::DimOperator => f.write_str("only `+`, `-` and `*` are allowed in a dimension"),
+            Self::UnknownInDimExpr => f.write_str("`_` can't be part of a dimension expression"),
+            Self::TwoRests => f.write_str("a tensor shape can hold only one `..`"),
+            Self::RestOutsideShape => {
+                f.write_str("`..` can only stand for dimensions in a tensor shape")
+            }
             Self::NumericField => f.write_str("numeric fields are not supported"),
             Self::FieldOnLiteral => f.write_str("literals have no fields or methods"),
             Self::Tuple => f.write_str("tuples are not supported"),

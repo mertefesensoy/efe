@@ -24,8 +24,8 @@
 use std::collections::HashMap;
 
 use efe_parser::{
-    Arg, Block, Dim, DimKind, Expr, ExprKind, File, FnDecl, Ident, ItemKind, LayerDecl, MemberKind,
-    Span, Stmt, StmtKind, StructDecl, Type, TypeKind,
+    Arg, BinaryOp, Block, Dim, DimKind, Elem, Expr, ExprKind, File, FnDecl, Ident, ItemKind,
+    LayerDecl, MemberKind, Span, Stmt, StmtKind, StructDecl, Type, TypeKind,
 };
 
 use crate::error::{ResolveError, ResolveErrorKind};
@@ -40,19 +40,67 @@ const SELF_PLACEMENT: &str = "`self` can only be the first parameter of a layer 
 enum DimMode {
     /// In a signature: it declares a dimension variable of `owner`. `layer`
     /// says whether it belongs to the whole layer (a member's type) or to one
-    /// function or method.
+    /// function or method. Only a function's signature declares rank
+    /// variables.
     Declare { owner: DefId, layer: bool },
+    /// In a struct's field: it must be one of the struct's dimensions or a
+    /// constant.
+    Struct,
     /// Anywhere else: it must already exist.
     Lookup,
 }
 
-/// A dimension variable of the current function or layer, with the number of
-/// times it has been named so far (its declaration included).
-struct DimSlot<'a> {
+/// What a signature variable stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VarKind {
+    /// A size: `B` in `tensor[f16; B, D]`.
+    Dim,
+    /// Any number of sizes: `S` in `..S`.
+    Rank,
+    /// An element type: `E` in `tensor[E; ..S]`.
+    Dtype,
+}
+
+impl VarKind {
+    /// "dimension", "rank variable", "dtype variable", for messages.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Dim => "dimension",
+            Self::Rank => "rank variable",
+            Self::Dtype => "dtype variable",
+        }
+    }
+
+    /// How to write "anything" instead, for the single-use hint.
+    fn wildcard_hint(self) -> &'static str {
+        match self {
+            Self::Dim => "`_` for an unconstrained dimension",
+            Self::Rank => "`..` for any number of dimensions",
+            Self::Dtype => "`_` for any element type",
+        }
+    }
+}
+
+/// A dimension, rank or dtype variable of the current function, layer or
+/// struct, with the number of times it has been named so far (its
+/// declaration included).
+struct SigVar<'a> {
     name: &'a str,
     def: DefId,
     span: Span,
     uses: u32,
+    kind: VarKind,
+    /// True if it was declared inside dimension arithmetic (`2 * N`), where
+    /// `_` can't stand in for it, so the single-use hint differs.
+    in_expr: bool,
+}
+
+/// Which list of signature variables a report or a declaration is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Fn,
+    Layer,
+    Struct,
 }
 
 /// The layer whose members are being visited.
@@ -81,10 +129,17 @@ pub(crate) struct Resolver<'a> {
     locals: HashMap<&'a str, Vec<DefId>>,
     /// The names each open scope bound, innermost scope last.
     scopes: Vec<Vec<&'a str>>,
-    /// Dimension variables of the current layer and of the current function,
-    /// in declaration order.
-    layer_dims: Vec<DimSlot<'a>>,
-    fn_dims: Vec<DimSlot<'a>>,
+    /// Signature variables of the current layer, function and struct, each in
+    /// declaration order.
+    layer_vars: Vec<SigVar<'a>>,
+    fn_vars: Vec<SigVar<'a>>,
+    struct_vars: Vec<SigVar<'a>>,
+    /// How many dimensions each struct declares, by the struct's `DefId`.
+    struct_dims: HashMap<u32, usize>,
+    /// True while a function or method is being visited.
+    in_fn: bool,
+    /// The name of the struct whose fields are being visited, if any.
+    current_struct: Option<&'a str>,
     /// The layer being visited, if any.
     layer: Option<LayerCtx<'a>>,
     /// The current method's `self`, if it declared one.
@@ -107,8 +162,12 @@ impl<'a> Resolver<'a> {
             item_order: Vec::new(),
             locals: HashMap::new(),
             scopes: Vec::new(),
-            layer_dims: Vec::new(),
-            fn_dims: Vec::new(),
+            layer_vars: Vec::new(),
+            fn_vars: Vec::new(),
+            struct_vars: Vec::new(),
+            struct_dims: HashMap::new(),
+            in_fn: false,
+            current_struct: None,
             layer: None,
             self_def: None,
             signature_params: Vec::new(),
@@ -144,6 +203,9 @@ impl<'a> Resolver<'a> {
                     self.items.insert(name.name, def);
                     self.item_order.push(name.name);
                 }
+            }
+            if let ItemKind::Struct(decl) = &item.kind {
+                self.struct_dims.insert(def.0, decl.dims.len());
             }
             item_defs.push(Some(def));
         }
@@ -273,15 +335,20 @@ impl<'a> Resolver<'a> {
 
     /// A top-level function (`layer` false) or a layer method (`layer` true).
     fn visit_fn(&mut self, decl: &FnDecl<'a>, def: DefId, in_layer: bool) {
-        self.fn_dims.clear();
+        self.fn_vars.clear();
         self.self_def = None;
+        self.in_fn = true;
 
-        // The signature first: it declares the dimension variables.
+        // The signature first: it declares the signature variables. Dtype
+        // variables come from a pre-scan of the element slots, so a bare `E`
+        // anywhere in the signature (`fn f(a: E, x: tensor[E; ..S])`) finds
+        // one declared later in the source.
         let mode = DimMode::Declare {
             owner: def,
             layer: false,
         };
         self.signature_params = decl.params.iter().map(|p| p.name.name).collect();
+        self.declare_dtype_vars(decl, def);
         for param in &decl.params {
             if let Some(ty) = &param.ty {
                 self.resolve_type(ty, mode);
@@ -305,15 +372,71 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             seen.push(name);
+            self.report_shadowing(name);
             let param_def = self.define(name, DefKind::Param { function: def });
             self.bind(name.name, param_def);
         }
-        self.visit_block(&decl.body);
+        match &decl.body {
+            Some(body) => self.visit_block(body),
+            None => self.error(
+                ResolveErrorKind::MissingBody,
+                decl.name.span,
+                format!("`{}` has no body", decl.name.name),
+                Some("only the standard library declares functions without a body".to_owned()),
+            ),
+        }
         self.pop_scope();
 
-        self.report_single_use_dims(false);
+        self.report_single_use(Scope::Fn);
         self.self_def = None;
-        self.fn_dims.clear();
+        self.fn_vars.clear();
+        self.in_fn = false;
+    }
+
+    /// Declares the dtype variables of a signature: each capitalized name in
+    /// the element slot of a parameter's or the return type's tensor, at its
+    /// first occurrence. Their uses are counted later, as the types are
+    /// resolved. A name that is already something else (an item, a built-in,
+    /// a parameter, another variable) is not declared; resolving the type
+    /// reports it.
+    fn declare_dtype_vars(&mut self, decl: &FnDecl<'a>, owner: DefId) {
+        let types = decl
+            .params
+            .iter()
+            .filter_map(|p| p.ty.as_ref())
+            .chain(decl.ret.as_ref());
+        for ty in types {
+            let TypeKind::Tensor {
+                elem: Elem::Var(name),
+                elem_span,
+                ..
+            } = &ty.kind
+            else {
+                continue;
+            };
+            let taken = self.items.contains_key(name)
+                || self.builtins.contains_key(name)
+                || self.signature_params.contains(name)
+                || self.find_var(name).is_some();
+            if taken {
+                continue;
+            }
+            let def = self.define(
+                Ident {
+                    name,
+                    span: *elem_span,
+                },
+                DefKind::DtypeVar { owner },
+            );
+            self.fn_vars.push(SigVar {
+                name,
+                def,
+                span: *elem_span,
+                uses: 0,
+                kind: VarKind::Dtype,
+                in_expr: false,
+            });
+        }
     }
 
     fn declare_self(&mut self, name: Ident<'a>, index: usize, typed: bool, in_layer: bool) {
@@ -348,7 +471,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn visit_layer(&mut self, decl: &LayerDecl<'a>, def: DefId) {
-        self.layer_dims.clear();
+        self.layer_vars.clear();
 
         // Members first, so every method can reach every member.
         let mut ctx = LayerCtx {
@@ -393,98 +516,130 @@ impl<'a> Resolver<'a> {
             }
         }
 
-        self.report_single_use_dims(true);
+        self.report_single_use(Scope::Layer);
         self.layer = None;
-        self.layer_dims.clear();
+        self.layer_vars.clear();
     }
 
-    /// Reports each dimension variable of the function (`layer` false) or the
-    /// layer (`layer` true) that is named only once. Such a variable relates
-    /// nothing to anything, so it is either a typo for another dimension or
-    /// should be `_`.
+    /// Reports each signature variable of the function, the layer or the
+    /// struct that is named only once. Such a variable relates nothing to
+    /// anything, so it is either a typo for another name or should be `_` (or
+    /// `..` for a rank). A struct's dimension declared in `[...]` and named by
+    /// no field is reported the same way.
     ///
     /// In `fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt])` both `T` and `Tt`
-    /// are used once, but there is one typo. Two single-use variables are a
-    /// pair when either is the closest name to the other; the relation is
-    /// checked both ways because a one-letter name (`T`) has no closest name
-    /// of its own. A pair gets one error, at the later of the two, suggesting
-    /// the earlier: the checker can't know which spelling is the typo, and one
-    /// error that names both is enough to find it.
-    fn report_single_use_dims(&mut self, layer: bool) {
-        let slots = if layer {
-            &self.layer_dims
-        } else {
-            &self.fn_dims
+    /// are used once, but there is one typo. Two single-use variables of the
+    /// same kind are a pair when either is the closest name to the other; the
+    /// relation is checked both ways because a one-letter name (`T`) has no
+    /// closest name of its own. A pair gets one error, at the later of the two,
+    /// suggesting the earlier: the checker can't know which spelling is the
+    /// typo, and one error that names both is enough to find it.
+    fn report_single_use(&mut self, scope: Scope) {
+        let vars = match scope {
+            Scope::Fn => &self.fn_vars,
+            Scope::Layer => &self.layer_vars,
+            Scope::Struct => &self.struct_vars,
         };
-        if slots.iter().all(|s| s.uses != 1) {
+        if vars.iter().all(|v| v.uses != 1) {
             return;
         }
-        let names: Vec<&'a str> = slots.iter().map(|s| s.name).collect();
-        let singles: Vec<(usize, Span)> = slots
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.uses == 1)
-            .map(|(i, s)| (i, s.span))
-            .collect();
-        // The other dimensions in scope: the layer's, while a method is being
-        // checked, then the constants, in source order.
-        let outer: Vec<&'a str> = if layer {
-            Vec::new()
-        } else {
-            self.layer_dims.iter().map(|s| s.name).collect()
-        };
         let constants = self.constant_names();
-
-        // The closest other name to each single-use variable, if any.
-        let best: Vec<Option<&'a str>> = singles
-            .iter()
-            .map(|&(i, _)| {
-                let candidates = names
-                    .iter()
-                    .enumerate()
-                    .filter(|&(j, _)| j != i)
-                    .map(|(_, &n)| n)
-                    .chain(outer.iter().copied())
-                    .chain(constants.iter().copied());
-                closest(names[i], candidates)
-            })
-            .collect();
-
-        // Latest first, so that a pair is reported at its later member.
-        let mut done = vec![false; singles.len()];
+        let in_expr: Vec<bool> = vars.iter().map(|v| v.in_expr).collect();
         let mut reports = Vec::new();
-        for a in (0..singles.len()).rev() {
-            if done[a] {
+        for kind in [VarKind::Dim, VarKind::Rank, VarKind::Dtype] {
+            let names: Vec<&'a str> = vars.iter().map(|v| v.name).collect();
+            let singles: Vec<(usize, Span)> = vars
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.uses == 1 && v.kind == kind)
+                .map(|(i, v)| (i, v.span))
+                .collect();
+            if singles.is_empty() {
                 continue;
             }
-            done[a] = true;
-            let (i, span) = singles[a];
-            let partner = (0..a).rev().find(|&b| {
-                let j = singles[b].0;
-                !done[b] && (best[a] == Some(names[j]) || best[b] == Some(names[i]))
-            });
-            let hint_name = match partner {
-                Some(b) => {
-                    done[b] = true;
-                    Some(names[singles[b].0])
-                }
-                None => best[a],
+            // Candidates of the same kind: this scope's other variables, the
+            // layer's while a method is checked, and for sizes the constants.
+            let same_kind: Vec<bool> = vars.iter().map(|v| v.kind == kind).collect();
+            let outer: Vec<&'a str> = if scope == Scope::Fn {
+                self.layer_vars
+                    .iter()
+                    .filter(|v| v.kind == kind)
+                    .map(|v| v.name)
+                    .collect()
+            } else {
+                Vec::new()
             };
-            reports.push((span, names[i], hint_name));
+            let consts: &[&'a str] = if kind == VarKind::Dim {
+                &constants
+            } else {
+                &[]
+            };
+            let best: Vec<Option<&'a str>> = singles
+                .iter()
+                .map(|&(i, _)| {
+                    let candidates = names
+                        .iter()
+                        .enumerate()
+                        .filter(|&(j, _)| j != i && same_kind[j])
+                        .map(|(_, &n)| n)
+                        .chain(outer.iter().copied())
+                        .chain(consts.iter().copied());
+                    closest(names[i], candidates)
+                })
+                .collect();
+
+            // Latest first, so that a pair is reported at its later member.
+            let mut done = vec![false; singles.len()];
+            for a in (0..singles.len()).rev() {
+                if done[a] {
+                    continue;
+                }
+                done[a] = true;
+                let (i, span) = singles[a];
+                // Unused struct dimensions are not typos of each other: each
+                // is reported.
+                let partner = (0..a).rev().find(|&b| {
+                    let j = singles[b].0;
+                    scope != Scope::Struct
+                        && !done[b]
+                        && (best[a] == Some(names[j]) || best[b] == Some(names[i]))
+                });
+                let hint_name = match partner {
+                    Some(b) => {
+                        done[b] = true;
+                        Some(names[singles[b].0])
+                    }
+                    None => best[a],
+                };
+                reports.push((span, kind, names[i], hint_name, in_expr[i]));
+            }
         }
-        for (span, name, best) in reports.into_iter().rev() {
-            let hint = match best {
-                Some(best) => {
-                    format!("did you mean `{best}`? Use `_` for an unconstrained dimension")
+        let owner = match scope {
+            Scope::Struct => self.current_struct,
+            Scope::Fn | Scope::Layer => None,
+        };
+        for (span, kind, name, best, in_expr) in reports {
+            let (message, hint) = match owner {
+                Some(owner) => (
+                    format!("dimension `{name}` is not used by any field of `{owner}`"),
+                    format!("remove it from `{owner}[…]`, or use it in a field's shape"),
+                ),
+                None => {
+                    // Inside arithmetic (`2 * N`), `_` can't take the name's
+                    // place: only the whole dimension can become `_`.
+                    let wildcard = if in_expr {
+                        "`_` in place of the whole dimension (`_` can't be part of arithmetic)"
+                    } else {
+                        kind.wildcard_hint()
+                    };
+                    let hint = match best {
+                        Some(best) => format!("did you mean `{best}`? Use {wildcard}"),
+                        None => format!("use {wildcard}"),
+                    };
+                    (format!("{} `{name}` is used only once", kind.noun()), hint)
                 }
-                None => "use `_` for an unconstrained dimension".to_owned(),
             };
-            self.error(
-                ResolveErrorKind::SingleUseDim,
-                span,
-                format!("dimension `{name}` is used only once"),
-                Some(hint),
-            );
+            self.error(ResolveErrorKind::SingleUseDim, span, message, Some(hint));
         }
     }
 
@@ -502,6 +657,43 @@ impl<'a> Resolver<'a> {
     }
 
     fn visit_struct(&mut self, decl: &StructDecl<'a>, def: DefId) {
+        self.struct_vars.clear();
+        self.current_struct = Some(decl.name.name);
+
+        // The dimension list: `struct Batch[B, T]`.
+        for &dim in &decl.dims {
+            if self.reject_self(dim) {
+                continue;
+            }
+            if let Some(first) = self.struct_vars.iter().find(|v| v.name == dim.name) {
+                let first = first.span;
+                self.duplicate_at(dim, first);
+                continue;
+            }
+            if let Some(&item) = self.items.get(dim.name) {
+                // A field shape naming `D` would mean the item, so the
+                // dimension could never be used.
+                let is = describe(self.kind(item));
+                self.error(
+                    ResolveErrorKind::Duplicate,
+                    dim.span,
+                    format!("`{}` is already {is}", dim.name),
+                    Some("give the struct's dimension another name".to_owned()),
+                );
+                continue;
+            }
+            let var = self.define(dim, DefKind::DimVar { owner: def });
+            self.record(dim.span, var, Role::Dim);
+            self.struct_vars.push(SigVar {
+                name: dim.name,
+                def: var,
+                span: dim.span,
+                uses: 1,
+                kind: VarKind::Dim,
+                in_expr: false,
+            });
+        }
+
         let mut seen: Vec<Ident<'a>> = Vec::new();
         for field in &decl.fields {
             let name = field.name;
@@ -512,8 +704,12 @@ impl<'a> Resolver<'a> {
                 seen.push(name);
             }
             self.define(name, DefKind::Field { owner: def });
-            self.resolve_type(&field.ty, DimMode::Lookup);
+            self.resolve_type(&field.ty, DimMode::Struct);
         }
+
+        self.report_single_use(Scope::Struct);
+        self.struct_vars.clear();
+        self.current_struct = None;
     }
 
     // ----- Statements -----
@@ -570,12 +766,48 @@ impl<'a> Resolver<'a> {
     }
 
     /// Declares and binds a `let` or loop variable.
+    ///
+    /// A local may not take the name of a signature variable in scope: after
+    /// `let B = 3;` the value `B` would be 3 while the shape `B` is still the
+    /// input's size. That is reported, and the local is still bound, so its
+    /// own uses resolve to it.
     fn bind_new(&mut self, name: Ident<'a>, kind: DefKind) {
         if self.reject_self(name) {
             return;
         }
+        self.report_shadowing(name);
         let def = self.define(name, kind);
         self.bind(name.name, def);
+    }
+
+    /// Reports a local or a parameter that takes the name of a signature
+    /// variable in scope: a `let`, a `for` variable, or a method's parameter
+    /// named like one of its layer's dimensions.
+    fn report_shadowing(&mut self, name: Ident<'a>) {
+        if let Some((var_kind, span, in_layer)) = self.find_var(name.name).map(|v| {
+            (
+                v.kind,
+                v.span,
+                self.layer_vars.iter().any(|l| l.def == v.def),
+            )
+        }) {
+            let (line, col) = self.lines.position(span.start);
+            let whose = if in_layer {
+                "this layer"
+            } else {
+                "this function"
+            };
+            self.error(
+                ResolveErrorKind::ShadowsSignatureVariable,
+                name.span,
+                format!(
+                    "`{}` is a {} of {whose}; pick another name",
+                    name.name,
+                    var_kind.noun()
+                ),
+                Some(format!("declared at {line}:{col}")),
+            );
+        }
     }
 
     // ----- Expressions -----
@@ -593,12 +825,20 @@ impl<'a> Resolver<'a> {
         let mut cur = expr;
         loop {
             cur = match &cur.kind {
-                ExprKind::Binary { lhs, rhs, .. } => {
-                    self.visit_expr(rhs);
+                ExprKind::Binary { op, lhs, rhs } => {
+                    // `x |> f32` calls `f32` like `f32(x)` does.
+                    if *op == BinaryOp::Pipe {
+                        self.visit_callee(rhs);
+                    } else {
+                        self.visit_expr(rhs);
+                    }
                     lhs
                 }
                 ExprKind::Call { callee, args } => {
                     self.visit_args(args);
+                    if self.resolve_conversion(callee) {
+                        return;
+                    }
                     callee
                 }
                 ExprKind::Index { base, indices } => {
@@ -664,6 +904,42 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// An expression in callee position: a conversion, or any expression.
+    fn visit_callee(&mut self, expr: &Expr<'a>) {
+        if !self.resolve_conversion(expr) {
+            self.visit_expr(expr);
+        }
+    }
+
+    /// If `callee` is a dtype used as a conversion (`f32(x)`, `x |> f32`, or a
+    /// dtype variable `E(x)`), resolves it and returns true. A local or an item
+    /// of the same name comes first, as everywhere: then this returns false
+    /// and the name resolves as a value.
+    fn resolve_conversion(&mut self, callee: &Expr<'a>) -> bool {
+        let ExprKind::Name(name) = callee.kind else {
+            return false;
+        };
+        if self.lookup_local(name).is_some() || self.items.contains_key(name) {
+            return false;
+        }
+        if let Some(&def) = self.builtins.get(name) {
+            if self.kind(def) == DefKind::BuiltinType {
+                self.record(callee.span, def, Role::Value);
+                return true;
+            }
+            return false;
+        }
+        if let Some(var) = self.find_var(name) {
+            if var.kind == VarKind::Dtype {
+                if let Some((def, _)) = self.use_var(name) {
+                    self.record(callee.span, def, Role::Value);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     fn visit_exprs(&mut self, exprs: &[Expr<'a>]) {
         for expr in exprs {
             self.visit_expr(expr);
@@ -725,15 +1001,24 @@ impl<'a> Resolver<'a> {
         }
         if let Some(&def) = self.builtins.get(name) {
             if self.kind(def) == DefKind::BuiltinType {
-                self.wrong_kind(name, span, def, "a value");
+                let hint = format!("to convert a value, call it: `{name}(x)`");
+                self.wrong_kind_hint(name, span, def, "a value", Some(hint));
             } else {
                 self.record(span, def, Role::Value);
             }
             return;
         }
-        if let Some(def) = self.use_dim(name) {
-            // Dimension variables are not values (yet): say what `B` is.
-            self.wrong_kind(name, span, def, "a value");
+        if let Some((def, kind)) = self.use_var(name) {
+            match kind {
+                // A size is known at run time from the input shapes, so a
+                // dimension variable reads as an integer: `zeros(B, T)`.
+                VarKind::Dim => self.record(span, def, Role::Value),
+                VarKind::Dtype => {
+                    let hint = format!("to convert a value, call it: `{name}(x)`");
+                    self.wrong_kind_hint(name, span, def, "a value", Some(hint));
+                }
+                VarKind::Rank => self.wrong_kind(name, span, def, "a value"),
+            }
             return;
         }
         let hint = self.value_hint(name);
@@ -745,16 +1030,26 @@ impl<'a> Resolver<'a> {
         );
     }
 
-    /// The dimension variable `name` of the current function or layer, if any,
-    /// counting this as one more use of it.
-    fn use_dim(&mut self, name: &str) -> Option<DefId> {
-        let slot = self
-            .fn_dims
+    /// The signature variable `name` in scope, if any: the function's, then
+    /// the layer's, then the struct's.
+    fn find_var(&self, name: &str) -> Option<&SigVar<'a>> {
+        self.fn_vars
+            .iter()
+            .chain(self.layer_vars.iter())
+            .chain(self.struct_vars.iter())
+            .find(|v| v.name == name)
+    }
+
+    /// Like [`Resolver::find_var`], counting this as one more use of it.
+    fn use_var(&mut self, name: &str) -> Option<(DefId, VarKind)> {
+        let var = self
+            .fn_vars
             .iter_mut()
-            .chain(self.layer_dims.iter_mut())
-            .find(|s| s.name == name)?;
-        slot.uses = slot.uses.saturating_add(1);
-        Some(slot.def)
+            .chain(self.layer_vars.iter_mut())
+            .chain(self.struct_vars.iter_mut())
+            .find(|v| v.name == name)?;
+        var.uses = var.uses.saturating_add(1);
+        Some((var.def, var.kind))
     }
 
     fn resolve_self(&mut self, span: Span) {
@@ -836,23 +1131,30 @@ impl<'a> Resolver<'a> {
         self.error(ResolveErrorKind::UnknownMember, name.span, message, hint);
     }
 
-    /// A type annotation: its name, or the dimensions of a tensor type.
+    /// A type annotation: its name, a struct's dimension arguments, or the
+    /// element slot and dimensions of a tensor type.
     fn resolve_type(&mut self, ty: &Type<'a>, mode: DimMode) {
         match &ty.kind {
             TypeKind::Named(name) => self.resolve_type_name(name, ty.span),
+            TypeKind::Applied { name, args } => self.resolve_applied(*name, args, mode),
             TypeKind::Tensor {
-                dims: Some(dims), ..
+                elem,
+                elem_span,
+                dims,
             } => {
-                for dim in dims {
+                if let Elem::Var(name) = elem {
+                    self.resolve_elem_var(name, *elem_span);
+                }
+                for dim in dims.iter().flatten() {
                     self.resolve_dim(dim, mode);
                 }
             }
-            TypeKind::Tensor { dims: None, .. } | TypeKind::Error => {}
+            TypeKind::Error => {}
         }
     }
 
-    /// A name used as a type: a struct, a layer, or a built-in type. Locals do
-    /// not take part.
+    /// A name used as a type: a struct, a layer, a built-in type, or a dtype
+    /// variable of the signature (`-> E`). Locals do not take part.
     fn resolve_type_name(&mut self, name: &'a str, span: Span) {
         if let Some(&def) = self.items.get(name) {
             if matches!(self.kind(def), DefKind::Struct | DefKind::Layer) {
@@ -864,6 +1166,14 @@ impl<'a> Resolver<'a> {
         }
         if let Some(&def) = self.builtins.get(name) {
             if self.kind(def) == DefKind::BuiltinType {
+                self.record(span, def, Role::Type);
+            } else {
+                self.wrong_kind(name, span, def, "a type");
+            }
+            return;
+        }
+        if let Some((def, kind)) = self.use_var(name) {
+            if kind == VarKind::Dtype {
                 self.record(span, def, Role::Type);
             } else {
                 self.wrong_kind(name, span, def, "a type");
@@ -889,26 +1199,173 @@ impl<'a> Resolver<'a> {
         );
     }
 
-    /// A name in a tensor shape: a dimension variable or a constant, or, in a
-    /// signature, a new dimension variable.
-    fn resolve_dim(&mut self, dim: &Dim<'a>, mode: DimMode) {
-        let DimKind::Named(name) = dim.kind else {
-            return;
+    /// `Name[dims]`: a struct named with its dimensions. The arguments are
+    /// resolved like any dimensions of the same position (so in a signature
+    /// they declare variables). With the wrong number of arguments, or on
+    /// something that takes none, the error is at the name, which then has no
+    /// use.
+    fn resolve_applied(&mut self, name: Ident<'a>, args: &[Dim<'a>], mode: DimMode) {
+        let given = args.len();
+        let plural = |n: usize| if n == 1 { "dimension" } else { "dimensions" };
+        let arity_error = |this: &mut Self, message: String, hint: String| {
+            this.error(ResolveErrorKind::DimArity, name.span, message, Some(hint));
         };
-        if let Some(def) = self.use_dim(name) {
-            self.record(dim.span, def, Role::Dim);
+        match (self.items.get(name.name), self.builtins.get(name.name)) {
+            (Some(&def), _) => match self.kind(def) {
+                DefKind::Struct => {
+                    let wanted = self.struct_dims.get(&def.0).copied().unwrap_or(0);
+                    if wanted == given {
+                        self.record(name.span, def, Role::Type);
+                    } else if wanted == 0 {
+                        arity_error(
+                            self,
+                            format!("`{}` takes no dimensions", name.name),
+                            format!("write `{}`", name.name),
+                        );
+                    } else {
+                        let was = if given == 1 { "was" } else { "were" };
+                        arity_error(
+                            self,
+                            format!(
+                                "`{}` takes {wanted} {}, but {given} {was} given",
+                                name.name,
+                                plural(wanted)
+                            ),
+                            format!(
+                                "write all of them, `_` for any you don't need to name, or `{}` alone",
+                                name.name
+                            ),
+                        );
+                    }
+                }
+                DefKind::Layer => arity_error(
+                    self,
+                    format!("layer `{}` takes no dimensions", name.name),
+                    "a layer's dimensions come from its members' types".to_owned(),
+                ),
+                _ => self.wrong_kind(name.name, name.span, def, "a type"),
+            },
+            (None, Some(&def)) if self.kind(def) == DefKind::BuiltinType => arity_error(
+                self,
+                format!("`{}` takes no dimensions", name.name),
+                format!("for a tensor, write `tensor[{}; …]`", name.name),
+            ),
+            _ if self
+                .find_var(name.name)
+                .is_some_and(|v| v.kind == VarKind::Dtype) =>
+            {
+                // `E[N]`: counted as a use of `E`, so the guard stays quiet,
+                // but the name carries the error, not a use.
+                self.use_var(name.name);
+                arity_error(
+                    self,
+                    format!("`{}` takes no dimensions", name.name),
+                    format!("for a tensor, write `tensor[{}; …]`", name.name),
+                );
+            }
+            _ => self.resolve_type_name(name.name, name.span),
+        }
+        for dim in args {
+            self.resolve_dim(dim, mode);
+        }
+    }
+
+    /// A dtype variable in the element slot of a tensor type, such as the `E`
+    /// of `tensor[E; ..S]`. Signatures declared theirs beforehand (see
+    /// [`Resolver::declare_dtype_vars`]), so here it is only looked up.
+    fn resolve_elem_var(&mut self, name: &'a str, span: Span) {
+        if let Some(&def) = self.items.get(name) {
+            self.wrong_kind(name, span, def, "an element type");
+            return;
+        }
+        if let Some(&def) = self.builtins.get(name) {
+            self.wrong_kind(name, span, def, "an element type");
+            return;
+        }
+        // Signature variables before locals, as in shapes: a local that took
+        // a variable's name was already reported, and must not cascade.
+        match self.use_var(name) {
+            Some((def, VarKind::Dtype)) => {
+                self.record(span, def, Role::Type);
+                return;
+            }
+            Some((def, _)) => {
+                self.wrong_kind(name, span, def, "an element type");
+                return;
+            }
+            None => {}
+        }
+        if let Some(def) = self.lookup_local(name) {
+            self.wrong_kind(name, span, def, "an element type");
+            return;
+        }
+        if self.signature_params.contains(&name) {
+            self.error(
+                ResolveErrorKind::WrongKind,
+                span,
+                format!("`{name}` is a parameter, not an element type"),
+                None,
+            );
+            return;
+        }
+        let hint = if self.in_fn {
+            "a dtype variable is declared by its first use in the function's signature"
+        } else {
+            "only a function's signature can declare a dtype variable"
+        };
+        self.error(
+            ResolveErrorKind::UndefinedType,
+            span,
+            format!("dtype variable `{name}` is not defined"),
+            Some(hint.to_owned()),
+        );
+    }
+
+    /// The names in a tensor dimension or a dimension argument: a name, a rank
+    /// variable (`..S`), or every name inside dimension arithmetic.
+    ///
+    /// Arithmetic is walked with a work list, not recursion: a dimension tree
+    /// may be about [`MAX_EXPR_DEPTH`](efe_parser::MAX_EXPR_DEPTH) levels deep.
+    /// Names are taken left to right, so the first occurrence of a new name is
+    /// the one that declares it.
+    fn resolve_dim(&mut self, dim: &Dim<'a>, mode: DimMode) {
+        // Each entry: a dimension, and whether it is inside arithmetic.
+        let mut work = vec![(dim, false)];
+        while let Some((dim, inside)) = work.pop() {
+            match &dim.kind {
+                DimKind::Named(name) => self.resolve_dim_name(name, dim.span, mode, inside),
+                DimKind::Rest(Some(name)) => self.resolve_rank_var(*name, mode),
+                DimKind::Binary { lhs, rhs, .. } => {
+                    work.push((rhs, true));
+                    work.push((lhs, true));
+                }
+                DimKind::Fixed(_) | DimKind::Unknown | DimKind::Rest(None) => {}
+            }
+        }
+    }
+
+    /// A name in a tensor shape: a dimension variable or a constant, or, in a
+    /// signature, a new dimension variable. `inside` says whether the name is
+    /// an operand of dimension arithmetic.
+    fn resolve_dim_name(&mut self, name: &'a str, span: Span, mode: DimMode, inside: bool) {
+        if let Some((def, kind)) = self.use_var(name) {
+            if kind == VarKind::Dim {
+                self.record(span, def, Role::Dim);
+            } else {
+                self.wrong_kind(name, span, def, "a dimension");
+            }
             return;
         }
         if let Some(&def) = self.items.get(name) {
             if self.kind(def) == DefKind::Const {
-                self.record(dim.span, def, Role::Dim);
+                self.record(span, def, Role::Dim);
             } else {
-                self.wrong_kind(name, dim.span, def, "a dimension");
+                self.wrong_kind(name, span, def, "a dimension");
             }
             return;
         }
         if let Some(def) = self.lookup_local(name) {
-            self.wrong_kind(name, dim.span, def, "a dimension");
+            self.wrong_kind(name, span, def, "a dimension");
             return;
         }
         if self.signature_params.contains(&name) {
@@ -918,7 +1375,7 @@ impl<'a> Resolver<'a> {
             // error through the local lookup above.
             self.error(
                 ResolveErrorKind::WrongKind,
-                dim.span,
+                span,
                 format!("`{name}` is a parameter, not a dimension"),
                 None,
             );
@@ -926,43 +1383,105 @@ impl<'a> Resolver<'a> {
         }
         match mode {
             DimMode::Declare { owner, layer } => {
-                let def = self.define(
-                    Ident {
-                        name,
-                        span: dim.span,
-                    },
-                    DefKind::DimVar { owner },
-                );
-                let slot = DimSlot {
+                let def = self.define(Ident { name, span }, DefKind::DimVar { owner });
+                let var = SigVar {
                     name,
                     def,
-                    span: dim.span,
+                    span,
                     uses: 1,
+                    kind: VarKind::Dim,
+                    in_expr: inside,
                 };
                 if layer {
-                    self.layer_dims.push(slot);
+                    self.layer_vars.push(var);
                 } else {
-                    self.fn_dims.push(slot);
+                    self.fn_vars.push(var);
                 }
-                self.record(dim.span, def, Role::Dim);
+                self.record(span, def, Role::Dim);
             }
-            DimMode::Lookup => {
+            DimMode::Struct | DimMode::Lookup => {
                 let constants = self.constant_names();
                 let candidates = self
-                    .fn_dims
+                    .fn_vars
                     .iter()
-                    .chain(self.layer_dims.iter())
-                    .map(|s| s.name)
+                    .chain(self.layer_vars.iter())
+                    .chain(self.struct_vars.iter())
+                    .filter(|v| v.kind == VarKind::Dim)
+                    .map(|v| v.name)
                     .chain(constants.iter().copied());
-                let hint = match closest(name, candidates) {
-                    Some(best) => format!("did you mean `{best}`?"),
-                    None => "a dimension here must be a constant, or a dimension variable from the function's or layer's signature".to_owned(),
+                let hint = match (closest(name, candidates), mode, self.current_struct) {
+                    (Some(best), _, _) => format!("did you mean `{best}`?"),
+                    (None, DimMode::Struct, Some(owner)) => format!(
+                        "a field's dimension must be a constant or one of `{owner}`'s: declare it as `struct {owner}[…, {name}]`"
+                    ),
+                    _ => "a dimension here must be a constant, or a dimension variable from the function's or layer's signature".to_owned(),
                 };
                 self.error(
                     ResolveErrorKind::UndefinedDim,
-                    dim.span,
+                    span,
                     format!("dimension `{name}` is not defined"),
                     Some(hint),
+                );
+            }
+        }
+    }
+
+    /// The `S` of `..S`: a rank variable. Only a function's signature declares
+    /// one; anywhere else it must already exist.
+    fn resolve_rank_var(&mut self, name: Ident<'a>, mode: DimMode) {
+        let Ident { name, span } = name;
+        if let Some((def, kind)) = self.use_var(name) {
+            if kind == VarKind::Rank {
+                self.record(span, def, Role::Dim);
+            } else {
+                self.wrong_kind(name, span, def, "a rank variable");
+            }
+            return;
+        }
+        if let Some(&def) = self.items.get(name) {
+            self.wrong_kind(name, span, def, "a rank variable");
+            return;
+        }
+        if let Some(def) = self.lookup_local(name) {
+            self.wrong_kind(name, span, def, "a rank variable");
+            return;
+        }
+        if self.signature_params.contains(&name) {
+            self.error(
+                ResolveErrorKind::WrongKind,
+                span,
+                format!("`{name}` is a parameter, not a rank variable"),
+                None,
+            );
+            return;
+        }
+        match mode {
+            DimMode::Declare {
+                owner,
+                layer: false,
+            } => {
+                let def = self.define(Ident { name, span }, DefKind::RankVar { owner });
+                self.fn_vars.push(SigVar {
+                    name,
+                    def,
+                    span,
+                    uses: 1,
+                    kind: VarKind::Rank,
+                    in_expr: false,
+                });
+                self.record(span, def, Role::Dim);
+            }
+            _ => {
+                let hint = if self.in_fn {
+                    "a rank variable is declared by its first use in the function's signature"
+                } else {
+                    "only a function's signature can declare a rank variable; use `..` for any number of dimensions"
+                };
+                self.error(
+                    ResolveErrorKind::UndefinedDim,
+                    span,
+                    format!("rank variable `{name}` is not defined"),
+                    Some(hint.to_owned()),
                 );
             }
         }
@@ -985,12 +1504,24 @@ impl<'a> Resolver<'a> {
     /// `name` resolved to `def`, which is not `wanted` ("a type", "a value",
     /// "a dimension").
     fn wrong_kind(&mut self, name: &str, span: Span, def: DefId, wanted: &str) {
+        self.wrong_kind_hint(name, span, def, wanted, None);
+    }
+
+    /// Like [`Resolver::wrong_kind`], with a hint.
+    fn wrong_kind_hint(
+        &mut self,
+        name: &str,
+        span: Span,
+        def: DefId,
+        wanted: &str,
+        hint: Option<String>,
+    ) {
         let is = describe(self.kind(def));
         self.error(
             ResolveErrorKind::WrongKind,
             span,
             format!("`{name}` is {is}, not {wanted}"),
-            None,
+            hint,
         );
     }
 
@@ -1028,6 +1559,8 @@ fn describe(kind: DefKind) -> &'static str {
         DefKind::Local { .. } => "a local variable",
         DefKind::LoopVar => "a loop variable",
         DefKind::DimVar { .. } => "a dimension variable",
+        DefKind::RankVar { .. } => "a rank variable",
+        DefKind::DtypeVar { .. } => "a dtype variable",
         DefKind::BuiltinFn => "a built-in function",
         DefKind::BuiltinType => "a built-in type",
     }

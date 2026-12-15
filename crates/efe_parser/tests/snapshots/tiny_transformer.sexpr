@@ -5,7 +5,6 @@
     (doc " Dropout probability during training." (dropout: f32))))
   (doc " Context length." (const (T: i64) 256))
   (doc " Width of the residual stream." (const (D: i64) 512))
-  (doc " Hidden width of the MLP: 4 * D, written out until shapes allow arithmetic." (const (H: i64) 2_048))
   (const WARMUP 1_000)
   (const BASE_LR 3e-4_f32)
   (doc " Adam's decay rates, unused by the plain SGD step below." (const BETAS (array 0.9 0.999)))
@@ -28,11 +27,11 @@
         (let scores (+ (/ (@ q (call transpose k (neg 2) (neg 1))) (** d_head 0.5)) (index (. self causal_mask) (range () n) (range () n))))
         (@ (@ (paren (pipe scores softmax)) v) (. self W_o)))))))
   (doc " The position-wise feed-forward network." (layer Mlp
-    (param W₁: (tensor bf16 D H))
-    (param b₁: (tensor bf16 H))
-    (param W₂: (tensor bf16 H D))
+    (param W₁: (tensor bf16 D (* 4 D)))
+    (param b₁: (tensor bf16 (* 4 D)))
+    (param W₂: (tensor bf16 (* 4 D) D))
     (param b₂: (tensor bf16 D))
-    (doc " Hidden units kept after pruning." (buffer keep: (tensor bool H)))
+    (doc " Hidden units kept after pruning." (buffer keep: (tensor bool (* 4 D))))
     (fn forward (self (x: (tensor bf16 B _ D))) -> (tensor bf16 B _ D)
       (block
         (let h (pipe (+ (@ x (. self W₁)) (. self b₁)) gelu))

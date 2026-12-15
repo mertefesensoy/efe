@@ -3,11 +3,11 @@
 //! ```text
 //! file        = item* EOF
 //! item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
-//! fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] block
+//! fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] ( block | ";" )
 //! fn_param    = IDENT [ ":" type ]
 //! layer_decl  = "layer" IDENT "{" layer_member* "}"
 //! layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
-//! struct_decl = "struct" IDENT "{" ( DOC* IDENT ":" type ";" )* "}"
+//! struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
 //! const_decl  = "let" IDENT [ ":" type ] "=" expr ";"
 //! ```
 //!
@@ -20,8 +20,8 @@ use efe_lexer::{Span, TokenKind};
 
 use super::{ListCtx, Parser};
 use crate::ast::{
-    ConstDecl, Field, File, FnDecl, Item, ItemKind, LayerDecl, LayerMember, MemberKind, Param,
-    StructDecl,
+    ConstDecl, Field, File, FnDecl, Ident, Item, ItemKind, LayerDecl, LayerMember, MemberKind,
+    Param, StructDecl,
 };
 use crate::error::ParseErrorKind;
 
@@ -120,6 +120,17 @@ impl<'a> Parser<'a, '_> {
         } else {
             None
         };
+        // A declaration without a body ends in `;`: the standard library
+        // declares the built-ins this way. Name resolution decides where one
+        // is allowed.
+        if self.eat(TokenKind::Semi).is_some() {
+            return Some(FnDecl {
+                name,
+                params,
+                ret,
+                body: None,
+            });
+        }
         if !self.at(TokenKind::LBrace) {
             self.expected_hint("`{`", Some("a function body is a block: `{ ... }`"));
             return None;
@@ -129,7 +140,7 @@ impl<'a> Parser<'a, '_> {
             name,
             params,
             ret,
-            body,
+            body: Some(body),
         })
     }
 
@@ -273,6 +284,19 @@ impl<'a> Parser<'a, '_> {
     fn parse_struct(&mut self) -> Option<StructDecl<'a>> {
         self.bump(); // struct
         let name = self.expect_ident("a struct name")?;
+        let dims = if self.at(TokenKind::LBracket) {
+            let open = self.bump();
+            let (dims, _) = self.parse_list(
+                open,
+                TokenKind::RBracket,
+                ListCtx::Dims,
+                "`,` or `]`",
+                Self::parse_struct_dim,
+            );
+            dims
+        } else {
+            Vec::new()
+        };
         if !self.at(TokenKind::LBrace) {
             self.expected_hint(
                 "`{`",
@@ -303,7 +327,32 @@ impl<'a> Parser<'a, '_> {
             }
         }
         self.open.pop();
-        Some(StructDecl { name, fields })
+        Some(StructDecl { name, dims, fields })
+    }
+
+    /// One dimension parameter of `struct Name[B, T]`: a name, not `_`.
+    fn parse_struct_dim(&mut self) -> Option<Ident<'a>> {
+        let tok = self.cur();
+        match tok.kind {
+            TokenKind::Ident(name) if name != "_" => {
+                self.bump();
+                Some(Ident {
+                    name,
+                    span: tok.span,
+                })
+            }
+            TokenKind::Error => {
+                self.bump();
+                None
+            }
+            _ => {
+                self.expected_hint(
+                    "a dimension name",
+                    Some("a struct's dimensions are names, as in `struct Batch[B, T] { … }`"),
+                );
+                None
+            }
+        }
     }
 
     /// `DOC* IDENT ":" type ";"`, or `None` after reporting an error.

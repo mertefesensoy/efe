@@ -136,3 +136,87 @@ fn misplaced_open_ranges() {
 fn a_flat_chain_of_100_000_terms() {
     fits_in_one_mib(format!("let x = {}a;", "a + ".repeat(100_000)));
 }
+
+// ----- Dimensions (stage 2a) -----
+//
+// Dimension arithmetic is parsed without recursion, so parentheses cost no
+// stack; these check that, and that the deepest valid dimension trees print
+// and drop well inside 1 MiB (measured: 72 and 200 KiB in a debug build).
+
+#[test]
+fn parentheses_in_a_dimension() {
+    fits_in_one_mib(format!(
+        "let x: tensor[f16; {}D{}] = 0;",
+        "(".repeat(N),
+        ")".repeat(N)
+    ));
+    fits_in_one_mib(format!(
+        "let x: tensor[f16; {}D{}] = 0;",
+        "(D * ".repeat(N),
+        ")".repeat(N)
+    ));
+    fits_in_one_mib(format!(
+        "let x: Batch[{}D{}] = 0;",
+        "(".repeat(N),
+        ")".repeat(N)
+    ));
+}
+
+#[test]
+fn a_flat_dimension_chain_of_100_000_terms() {
+    fits_in_one_mib(format!(
+        "let x: tensor[f16; {}D] = 0;",
+        "D + ".repeat(100_000)
+    ));
+}
+
+/// The deepest dimension trees that still parse cleanly print and drop on
+/// 1 MiB too: 250 nested parentheses, and a 1000-term chain.
+#[test]
+fn the_deepest_valid_dimensions() {
+    for src in [
+        format!(
+            "let x: tensor[f16; {}D{}] = 0;",
+            "(D * ".repeat(250),
+            ")".repeat(250)
+        ),
+        format!("let x: tensor[f16; {}D] = 0;", "D + ".repeat(1000)),
+    ] {
+        let clean = std::thread::Builder::new()
+            .name("parse-on-1-mib".to_owned())
+            .stack_size(STACK)
+            .spawn(move || {
+                let out = parse(&src);
+                let _ = to_sexpr(&out.file);
+                out.diagnostics.is_empty()
+            })
+            .expect("spawn a 1 MiB thread")
+            .join()
+            .expect("the parse thread finished");
+        assert!(clean, "the deepest valid dimension did not parse cleanly");
+    }
+}
+
+/// The deepest combination that still parses cleanly: a 760-term dimension
+/// inside 250 nested blocks (250 + 760 levels, under the 1024 limit).
+#[test]
+fn a_long_dimension_inside_nested_blocks() {
+    let src = format!(
+        "fn f() {{ {}let y: tensor[f16; {}D] = 0;{} }}",
+        "{ ".repeat(250),
+        "D + ".repeat(760),
+        " }".repeat(250)
+    );
+    let clean = std::thread::Builder::new()
+        .name("parse-on-1-mib".to_owned())
+        .stack_size(STACK)
+        .spawn(move || {
+            let out = parse(&src);
+            let _ = to_sexpr(&out.file);
+            out.diagnostics.is_empty()
+        })
+        .expect("spawn a 1 MiB thread")
+        .join()
+        .expect("the parse thread finished");
+    assert!(clean, "the combined shape did not parse cleanly");
+}

@@ -7,6 +7,56 @@ use common::{diags, parse_error_kinds, parsed, sexpr};
 use efe_parser::{ItemKind, MemberKind, ParseErrorKind as K, to_sexpr};
 
 #[test]
+fn declarations_without_a_body() {
+    // The parser accepts them anywhere; name resolution decides where they
+    // are allowed (the standard library).
+    assert_eq!(
+        sexpr("fn relu(x: tensor[E; ..S]) -> tensor[E; ..S];"),
+        "(file\n  (fn relu ((x: (tensor E ..S))) -> (tensor E ..S)))"
+    );
+    assert_eq!(sexpr("fn tick();"), "(file\n  (fn tick ()))");
+    assert_eq!(
+        sexpr("layer L {\n    fn f(self) -> f32;\n}"),
+        "(file\n  (layer L\n    (fn f (self) -> f32)))"
+    );
+    let out = parsed("fn a(x) -> f32;\nfn b() {}");
+    let ItemKind::Fn(a) = &out.file.items[0].kind else {
+        panic!("not a fn");
+    };
+    assert!(a.body.is_none());
+    // A missing body with no `;` is still the familiar error.
+    let found = diags("fn f(x) -> f32\nfn g() {}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found[0].2.as_deref(),
+        Some("a function body is a block: `{ ... }`")
+    );
+}
+
+#[test]
+fn structs_with_dimensions() {
+    assert_eq!(
+        sexpr("struct Batch[B, T] {\n    x: tensor[f16; B, T];\n    y: tensor[i32; B];\n}"),
+        "(file\n  (struct Batch [B T]\n    (x: (tensor f16 B T))\n    (y: (tensor i32 B))))"
+    );
+    assert_eq!(sexpr("struct S[N,] { }"), "(file\n  (struct S [N]))");
+    // No dims, as before.
+    assert_eq!(sexpr("struct S { }"), "(file\n  (struct S))");
+    // `_` or a number is not a dimension name; the struct's fields survive.
+    for bad in ["struct S[_] { x: f32; }", "struct S[4] { x: f32; }"] {
+        let found = diags(bad);
+        assert_eq!(found.len(), 1, "{bad}: {found:?}");
+        assert!(
+            found[0].0.starts_with("expected a dimension name"),
+            "{found:?}"
+        );
+    }
+    let out = parsed("struct S[B { x: f32; }\nfn g() {}");
+    assert_eq!(out.diagnostics.len(), 1, "{:?}", out.diagnostics);
+    assert_eq!(out.file.items.len(), 2);
+}
+
+#[test]
 fn functions() {
     assert_eq!(sexpr("fn f() {}"), "(file\n  (fn f () (block)))");
     assert_eq!(
