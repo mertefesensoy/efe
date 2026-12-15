@@ -9,7 +9,12 @@
 //!
 //! Exit status: 0 if the file parsed cleanly, 1 if it had lexing or parse
 //! errors, 2 if it could not be read or is not UTF-8.
+//!
+//! Like `efe check`, it parses on a thread with an 8 MiB stack: at the parser's
+//! nesting limit an unoptimized build needs close to 1 MiB, which is all a
+//! Windows main thread has.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -43,18 +48,40 @@ fn main() -> ExitCode {
     };
 
     let src: &str = &text;
-    let out = parse(src);
-    println!("{}", to_sexpr(&out.file));
-    println!();
-    println!("{} diagnostics", out.diagnostics.len());
-    for diagnostic in &out.diagnostics {
-        println!();
-        print!("{}", render_diagnostic(src, diagnostic));
-    }
-
-    if out.diagnostics.is_empty() {
+    let dumped = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || dump(src))
+            .map(|handle| handle.join())
+    });
+    let (report, clean) = match dumped {
+        Ok(Ok(result)) => result,
+        Ok(Err(payload)) => std::panic::resume_unwind(payload),
+        Err(err) => {
+            eprintln!("error: cannot start the parsing thread: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    print!("{report}");
+    if clean {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
     }
+}
+
+/// Parses `src` and builds the whole report: the tree, a count, then every
+/// diagnostic. Returns the report and whether there were no diagnostics.
+fn dump(src: &str) -> (String, bool) {
+    let out = parse(src);
+    let mut report = String::new();
+    // Writing to a String cannot fail.
+    let _ = writeln!(report, "{}", to_sexpr(&out.file));
+    let _ = writeln!(report);
+    let _ = writeln!(report, "{} diagnostics", out.diagnostics.len());
+    for diagnostic in &out.diagnostics {
+        let _ = writeln!(report);
+        report.push_str(&render_diagnostic(src, diagnostic));
+    }
+    (report, out.diagnostics.is_empty())
 }

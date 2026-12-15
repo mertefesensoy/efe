@@ -1,20 +1,22 @@
-# efe_parser
+# efe
 
-The front end of the language: a new systems programming language for building
+The toolchain for the language: a new systems programming language for building
 AI systems (LLMs, ML models, neural networks). The language's public name is not
 decided yet. Source files use the `.efe` extension, and the toolchain is called
-`efe`: crates are named `efe_*`, and a future CLI will be `efe`.
+`efe`: crates are named `efe_*`, and the command-line tool is `efe`.
 
-This repository holds the first two stages of that toolchain:
+This repository holds the toolchain so far:
 
 - **`crates/efe_lexer`** turns `.efe` source text into tokens.
 - **`crates/efe_parser`** turns those tokens into a syntax tree with spans.
+- **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
+  stage there is and prints its diagnostics. Each new stage plugs into it.
 
-Both crates share the same guarantees:
+All crates share the same guarantees:
 
-- **Pure Rust, `std` only.** The lexer has no dependencies; the parser depends
-  only on the lexer. Neither has dev-dependencies.
-- **Safe.** Both crates are `#![forbid(unsafe_code)]`.
+- **Pure Rust, `std` only.** The lexer has no dependencies, the parser depends
+  only on the lexer, and the CLI only on the parser. None has dev-dependencies.
+- **Safe.** All crates are `#![forbid(unsafe_code)]`.
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
 - **Never panics.** That holds on any input, and deterministic fuzz tests check
@@ -27,23 +29,55 @@ Both crates share the same guarantees:
 ```sh
 cargo build
 cargo test
+cargo run --bin efe -- check examples/tiny_transformer.efe
 cargo run --example parse_dump -- examples/tiny_transformer.efe
 cargo run --example dump -- examples/attention.efe
 ```
 
-`parse_dump` prints the syntax tree as an S-expression, then renders every
-diagnostic (lexing and parsing alike) with a caret line. `dump` prints each token
-on its own line (`line:col`, kind, lexeme, newline flag), then every lexing error.
-Both exit with 0 for a clean file, 1 if there were errors, and 2 if the file could
-not be read. For a function whose line 2 forgot its `;`, `parse_dump` prints:
+- **`efe check`** prints every diagnostic, then one summary line per file.
+- **`parse_dump`** prints the syntax tree as an S-expression, then renders every
+  diagnostic (lexing and parsing alike) with a caret line.
+- **`dump`** prints each token on its own line (`line:col`, kind, lexeme, newline
+  flag), then every lexing error.
+
+All three exit with 0 for a clean file, 1 if there were errors, and 2 if a file
+could not be read.
+
+## The `efe` command
+
+```text
+efe check <file.efe>...   lex and parse each file and print every diagnostic
+efe --help                print usage
+efe --version             print the version
+```
+
+`cargo build` puts the binary at `target/debug/efe`. For a function whose
+line 2 forgot its `;`, `efe check bad.efe` prints, on stderr:
 
 ```text
 error: expected `;`
- --> 2:14
+ --> bad.efe:2:14
   |
 2 |     let a = 1
   |              ^
+
+bad.efe: 1 error
 ```
+
+- **Output.** Diagnostics use the lexer's caret format, with the file's path in
+  the `-->` line, as rustc prints them. Each file ends with one summary line:
+  `path: ok`, or `path: N errors`. Everything goes to stderr except `--help` and
+  `--version`.
+- **Exit status.** 0 if every file is clean, and 1 if any file has errors. A
+  usage error, or a file that cannot be read or is not UTF-8, gives 2, which
+  wins over 1.
+- **Stack.** Each file is parsed on a thread with an 8 MiB stack. At the
+  parser's nesting limit, an unoptimized build needs close to 1 MiB, all a
+  Windows main thread has. `parse_dump` does the same. The parser library
+  itself spawns no threads (see "Depth limits" below).
+- **What it covers.** Today `efe check` runs the lexer and the parser. Each
+  later stage (name resolution, type and shape checking) adds its diagnostics to
+  the same report.
 
 ## Parser API
 
@@ -245,6 +279,13 @@ From loosest to tightest:
   tree. Binary operators are parsed by a loop over a heap-allocated stack of
   precedence levels, not by recursion, so a ladder of precedences costs no extra
   stack.
+- **The library spawns no threads.** `parse` runs on the caller's thread. The
+  toolchain's own tools (`efe check`, `parse_dump`) parse on an 8 MiB thread, so
+  they have ample margin in every build. A caller that parses untrusted input on
+  a 1 MiB thread in a debug build should do the same.
+- **Regression test.** `crates/efe_parser/tests/stack.rs` parses each worst-case
+  shape on a 1 MiB thread, so a change that grows the parser's frames past that
+  fails the suite.
 
 ### v2 TODO
 
@@ -557,7 +598,7 @@ The following are deliberately left out of v1:
 
 ## Testing
 
-`cargo test` runs these suites for both crates:
+`cargo test` runs these suites for all crates:
 
 - **Unit tests** in each module.
 - **Lexer integration tests** in `crates/efe_lexer/tests/`: operators,
@@ -568,6 +609,13 @@ The following are deliberately left out of v1:
   doc comments, recovery (missing `;`, many errors in one file, lexer errors,
   delimiters, depth limits, the v2-TODO errors), the sample program, and the fuzz
   test. They assert on `to_sexpr` output, so they read like the grammar.
+- **The parser's stack test** in `crates/efe_parser/tests/stack.rs`: every
+  worst-case deep shape on a 1 MiB thread. It is a separate test binary, because
+  a stack overflow aborts the whole process. If it aborts, rerun it with
+  `--test-threads=1` to see which shape was running.
+- **CLI tests** in `crates/efe_cli/tests/cli.rs`. They run the built `efe` binary
+  for clean, broken, unreadable, non-UTF-8 and deeply nested files, and for usage
+  errors, `--help` and `--version`.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -627,7 +675,10 @@ crates/efe_parser/         the parser crate
   src/parser/types.rs      named and tensor types
   src/sexpr.rs             to_sexpr
   src/render.rs            render_diagnostic
-  tests/                   integration and fuzz tests, golden snapshot
+  tests/                   integration, stack and fuzz tests, golden snapshot
+crates/efe_cli/            the `efe` command
+  src/main.rs              efe check, --help, --version; the 8 MiB checking thread
+  tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)

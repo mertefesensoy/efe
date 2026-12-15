@@ -1,0 +1,16 @@
+[package]
+name = "efe_cli"
+description = "The `efe` command-line tool: `efe check file.efe` prints every diagnostic."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Only the workspace's own crates; no external crates, including dev-dependencies.
+[dependencies]
+efe_parser = { path = "../efe_parser" }
+
+# The package keeps the `efe_*` crate naming; the command itself is `efe`.
+[[bin]]
+name = "efe"
+path = "src/main.rs"

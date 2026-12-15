@@ -1,55 +1,69 @@
-# Project memory: the efe toolchain (lexer and parser)
+# Project memory: the efe toolchain
 
 Read this first in any new session. Keep it current; stale memory misleads.
 
 ## What this is
 
-This repo holds the front end of **the language**: a new, AI-focused systems
+This repo holds the toolchain for **the language**: a new, AI-focused systems
 programming language. Its public name is **not decided**, so never invent one
 (README and docs included). It is the `efe` toolchain, planned as follows:
 
 - source files use the `.efe` extension;
 - crates are named `efe_*`;
-- a future CLI will be called `efe`;
+- the command-line tool is `efe` (crate `efe_cli`); every stage plugs into
+  `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
 ## State (2026-12-15)
 
-- `efe_lexer` v1 is done and merged.
-- `efe_parser` v1 is done and merged into `main` through
-  mertefesensoy/efe_parser#1 (merge commit `cc4b9b7`, 2026-12-15). The parser
-  record (section 5) lists decisions the owner has not signed off yet; change
-  them in follow-up work if asked.
-  - Build, test, fmt and clippy (`-D warnings`) all pass on rustc 1.95.0 on
-    Windows.
-  - Tests: 228 in the workspace. The lexer has 128 (32 unit, 93 integration, 3
-    doctests); the parser has 100 (7 unit, 90 integration, 3 doctests).
-  - Sizes on 64-bit targets: `Token` 56 bytes, `Expr` 64, `Stmt` 184, `Item`
-    208, `Type` 64, `Block` 48, `Diagnostic` 88.
-- The design records are in `docs/implementations/`:
+What exists (describe content here, not branch status, which goes stale):
+
+- **`efe_lexer` v1.**
+- **`efe_parser` v1**, merged through PR #1. The parser record (section 5)
+  lists decisions the owner has not signed off yet; change them in follow-up
+  work if asked.
+- **Stage 0 (housekeeping).**
+  - The repo was renamed to `efe`, and the old `efe_lexer` repo archived.
+  - The `efe check` CLI.
+  - The stack fix: the tools parse on an 8 MiB thread, and a 1 MiB regression
+    test guards the parser.
+  - Record: `2026-12-15-stage-0-housekeeping.md`.
+- **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc all pass on rustc
+  1.95.0 on Windows.
+- **Tests:** 256 in the workspace.
+  - lexer 128 (32 unit, 93 integration, 3 doctests);
+  - parser 115 (7 unit, 105 integration including the 15-test stack suite, 3
+    doctests);
+  - CLI 13 (4 unit, 9 integration).
+- **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 184, `Item`
+  208, `Type` 64, `Block` 48, `Diagnostic` 88.
+- **Design records** are in `docs/implementations/`:
   - `2026-12-15-lexer-v1.md`;
   - `2026-12-15-nfd-and-invisible-char-hints.md`;
   - `2026-12-15-parser-v1.md`, which also holds the stack measurements and the
-    v2 TODOs.
-- **Repos.** The work now lives in `github.com/mertefesensoy/efe_parser`
-  (private), cloned at `C:\Users\senso\Desktop\Projects\efe_parser`.
+    v2 TODOs;
+  - `2026-12-15-stage-0-housekeeping.md`.
+- **Repos.**
+  - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
+    `efe_parser`; the old URL redirects), cloned at
+    `C:\Users\senso\Desktop\Projects\efe`.
   - Its `main` has a merge commit (`0445f38`) importing all of `efe_lexer`'s
     history; the owner chose this.
+  - `github.com/mertefesensoy/efe_lexer` is archived. Its old clone at
+    `Desktop\Projects\efe_lexer` is the lexer-only predecessor. Do not work
+    there.
   - Work lands on a feature branch, goes through a pull request, and is merged
-    with a merge commit, as for `lexer-v1` and `parser-v1`. The merged
-    `parser-v1` branch was kept on GitHub.
-  - The old clone at `Desktop\Projects\efe_lexer` (remote `efe_lexer`) is the
-    lexer-only predecessor. Do not work there.
-  - The local `efe_parser` clone also has a remote named `efe_lexer` pointing
-    at that old clone, used only for the history import.
+    with a merge commit. Merged branches are deleted (`parser-v1` was).
 - **Never push without being asked, and ask before every commit.** Commits
   carry no Claude/AI attribution lines.
 
 ## Hard constraints from the specs
 
-- Pure Rust, `std` only. The lexer has no dependencies; the parser depends only
-  on `efe_lexer`, by path. No external crates, including dev-dependencies.
-- `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in both crates.
+- Pure Rust, `std` only, with no external crates, including dev-dependencies:
+  - the lexer has no dependencies;
+  - the parser depends only on `efe_lexer`;
+  - the CLI depends only on `efe_parser`, all by path.
+- `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves:
   - its keyword list must not change (`struct`, `param`, `buffer` and `in` stay
@@ -83,8 +97,8 @@ Lexer:
 
 Parser:
 
-7. **Repo.** The parser lives in `efe_parser`, with `efe_lexer`'s history merged
-   in. See State above.
+7. **Repo.** The parser lives in this repo (now `efe`), with `efe_lexer`'s
+   history merged in. See State above.
 8. **Two depth limits.**
    - `MAX_NESTING = 256` counts brackets, blocks, `if`, prefix operators
      (including a leading `..`), the right side of `**`, and the operand of a
@@ -100,6 +114,19 @@ Parser:
 10. **`to_sexpr` layout.** Items, layer members, struct fields and the
     statements of blocks that have any go on their own lines; everything else
     stays inline.
+
+Stage 0:
+
+11. **The 8 MiB thread lives in the tools, not the library.** `efe check` and
+    `parse_dump` parse on an 8 MiB thread. `parse()` spawns no threads.
+12. **The 1 MiB regression test.** `crates/efe_parser/tests/stack.rs` parses
+    every worst-case deep shape on a 1 MiB thread.
+13. **The CLI.** The crate is `crates/efe_cli` (package `efe_cli`, binary
+    `efe`). `efe check` output is rustc-style:
+    - diagnostics go to stderr with the path in the `-->` line;
+    - each file ends with a summary line, `path: ok` or `path: N errors`;
+    - exit codes are 0, 1 and 2 (2 wins).
+14. **Local folder.** It is `Desktop\Projects\efe`, renamed from `efe_parser`.
 
 ## Conventions
 
@@ -123,12 +150,14 @@ Parser:
   - Push statements into `BlockBuilder` instead of returning them.
   - Use `measure_begin`/`measure_end`, not closures.
   - After cutting off an over-deep expression, restore `peak`.
-  - Re-measure every deep shape (parser record, section 6) after touching these
-    functions: a debug build needs about 968 KiB at the nesting limit, close to
-    Windows' 1 MiB main stack; release needs about 456 KiB.
-  - The measuring tool is not in the repo. It is a small example that parses
-    one deep input on a thread with a given stack size, driven by a binary
-    search.
+  - At the nesting limit a debug build needs about 968 KiB, release about 456
+    KiB (parser record, section 6). `tests/stack.rs` fails if any shape stops
+    fitting in 1 MiB.
+  - The headroom is small, so re-measure after touching these functions. The
+    measuring tool is not in the repo: a small example that parses one deep
+    input on a thread with a given stack size, driven by a binary search.
+- **New stages plug into `efe check`.** Add their diagnostics to
+  `check_source` in `crates/efe_cli/src/main.rs`, and a CLI test.
 - Operator kinds are named by spelling: `PipeGt` for `|>`, `BangEq` for `!=`.
 
 ## Environment quirks
