@@ -7,7 +7,7 @@
 //! names used as the wrong kind of thing, and duplicate declarations.
 //!
 //! ```
-//! let src = "let D = 512;\nfn f(x: tensor[f32; B, D]) { x |> relu }\n";
+//! let src = "let D = 512;\nfn f(x: tensor[f32; B, D]) -> tensor[f32; B, D] { x |> relu }\n";
 //! let parsed = efe_parser::parse(src);
 //! let resolved = efe_resolve::resolve(src, &parsed.file);
 //! assert!(resolved.diagnostics.is_empty());
@@ -40,6 +40,8 @@
 //!   member's type declares a dimension variable for that function or layer.
 //!   Anywhere else (bodies, constants, struct fields) it must already exist. A
 //!   parameter is never a dimension, and a dimension variable is not a value.
+//!   A dimension variable named only once in its function or layer is an
+//!   error: it relates nothing, so it is a typo or should be `_`.
 //! - **Built-ins.** The names in the prelude (`prelude.rs`) are visible
 //!   everywhere and can be shadowed.
 //! - **Not yet resolved.** Field access on anything but `self`, and named-argument

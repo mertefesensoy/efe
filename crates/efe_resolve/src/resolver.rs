@@ -46,6 +46,15 @@ enum DimMode {
     Lookup,
 }
 
+/// A dimension variable of the current function or layer, with the number of
+/// times it has been named so far (its declaration included).
+struct DimSlot<'a> {
+    name: &'a str,
+    def: DefId,
+    span: Span,
+    uses: u32,
+}
+
 /// The layer whose members are being visited.
 struct LayerCtx<'a> {
     def: DefId,
@@ -74,8 +83,8 @@ pub(crate) struct Resolver<'a> {
     scopes: Vec<Vec<&'a str>>,
     /// Dimension variables of the current layer and of the current function,
     /// in declaration order.
-    layer_dims: Vec<(&'a str, DefId)>,
-    fn_dims: Vec<(&'a str, DefId)>,
+    layer_dims: Vec<DimSlot<'a>>,
+    fn_dims: Vec<DimSlot<'a>>,
     /// The layer being visited, if any.
     layer: Option<LayerCtx<'a>>,
     /// The current method's `self`, if it declared one.
@@ -302,6 +311,7 @@ impl<'a> Resolver<'a> {
         self.visit_block(&decl.body);
         self.pop_scope();
 
+        self.report_single_use_dims(false);
         self.self_def = None;
         self.fn_dims.clear();
     }
@@ -383,8 +393,112 @@ impl<'a> Resolver<'a> {
             }
         }
 
+        self.report_single_use_dims(true);
         self.layer = None;
         self.layer_dims.clear();
+    }
+
+    /// Reports each dimension variable of the function (`layer` false) or the
+    /// layer (`layer` true) that is named only once. Such a variable relates
+    /// nothing to anything, so it is either a typo for another dimension or
+    /// should be `_`.
+    ///
+    /// In `fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt])` both `T` and `Tt`
+    /// are used once, but there is one typo. Two single-use variables are a
+    /// pair when either is the closest name to the other; the relation is
+    /// checked both ways because a one-letter name (`T`) has no closest name
+    /// of its own. A pair gets one error, at the later of the two, suggesting
+    /// the earlier: the checker can't know which spelling is the typo, and one
+    /// error that names both is enough to find it.
+    fn report_single_use_dims(&mut self, layer: bool) {
+        let slots = if layer {
+            &self.layer_dims
+        } else {
+            &self.fn_dims
+        };
+        if slots.iter().all(|s| s.uses != 1) {
+            return;
+        }
+        let names: Vec<&'a str> = slots.iter().map(|s| s.name).collect();
+        let singles: Vec<(usize, Span)> = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.uses == 1)
+            .map(|(i, s)| (i, s.span))
+            .collect();
+        // The other dimensions in scope: the layer's, while a method is being
+        // checked, then the constants, in source order.
+        let outer: Vec<&'a str> = if layer {
+            Vec::new()
+        } else {
+            self.layer_dims.iter().map(|s| s.name).collect()
+        };
+        let constants = self.constant_names();
+
+        // The closest other name to each single-use variable, if any.
+        let best: Vec<Option<&'a str>> = singles
+            .iter()
+            .map(|&(i, _)| {
+                let candidates = names
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| j != i)
+                    .map(|(_, &n)| n)
+                    .chain(outer.iter().copied())
+                    .chain(constants.iter().copied());
+                closest(names[i], candidates)
+            })
+            .collect();
+
+        // Latest first, so that a pair is reported at its later member.
+        let mut done = vec![false; singles.len()];
+        let mut reports = Vec::new();
+        for a in (0..singles.len()).rev() {
+            if done[a] {
+                continue;
+            }
+            done[a] = true;
+            let (i, span) = singles[a];
+            let partner = (0..a).rev().find(|&b| {
+                let j = singles[b].0;
+                !done[b] && (best[a] == Some(names[j]) || best[b] == Some(names[i]))
+            });
+            let hint_name = match partner {
+                Some(b) => {
+                    done[b] = true;
+                    Some(names[singles[b].0])
+                }
+                None => best[a],
+            };
+            reports.push((span, names[i], hint_name));
+        }
+        for (span, name, best) in reports.into_iter().rev() {
+            let hint = match best {
+                Some(best) => {
+                    format!("did you mean `{best}`? Use `_` for an unconstrained dimension")
+                }
+                None => "use `_` for an unconstrained dimension".to_owned(),
+            };
+            self.error(
+                ResolveErrorKind::SingleUseDim,
+                span,
+                format!("dimension `{name}` is used only once"),
+                Some(hint),
+            );
+        }
+    }
+
+    /// The names of the top-level constants, in source order.
+    fn constant_names(&self) -> Vec<&'a str> {
+        self.item_order
+            .iter()
+            .copied()
+            .filter(|n| {
+                self.items
+                    .get(n)
+                    .is_some_and(|&d| self.kind(d) == DefKind::Const)
+            })
+            .collect()
     }
 
     fn visit_struct(&mut self, decl: &StructDecl<'a>, def: DefId) {
@@ -617,7 +731,7 @@ impl<'a> Resolver<'a> {
             }
             return;
         }
-        if let Some(def) = self.find_dim(name) {
+        if let Some(def) = self.use_dim(name) {
             // Dimension variables are not values (yet): say what `B` is.
             self.wrong_kind(name, span, def, "a value");
             return;
@@ -631,13 +745,16 @@ impl<'a> Resolver<'a> {
         );
     }
 
-    /// The dimension variable `name` of the current function or layer, if any.
-    fn find_dim(&self, name: &str) -> Option<DefId> {
-        self.fn_dims
-            .iter()
-            .chain(self.layer_dims.iter())
-            .find(|(n, _)| *n == name)
-            .map(|&(_, def)| def)
+    /// The dimension variable `name` of the current function or layer, if any,
+    /// counting this as one more use of it.
+    fn use_dim(&mut self, name: &str) -> Option<DefId> {
+        let slot = self
+            .fn_dims
+            .iter_mut()
+            .chain(self.layer_dims.iter_mut())
+            .find(|s| s.name == name)?;
+        slot.uses = slot.uses.saturating_add(1);
+        Some(slot.def)
     }
 
     fn resolve_self(&mut self, span: Span) {
@@ -778,7 +895,7 @@ impl<'a> Resolver<'a> {
         let DimKind::Named(name) = dim.kind else {
             return;
         };
-        if let Some(def) = self.find_dim(name) {
+        if let Some(def) = self.use_dim(name) {
             self.record(dim.span, def, Role::Dim);
             return;
         }
@@ -816,24 +933,27 @@ impl<'a> Resolver<'a> {
                     },
                     DefKind::DimVar { owner },
                 );
+                let slot = DimSlot {
+                    name,
+                    def,
+                    span: dim.span,
+                    uses: 1,
+                };
                 if layer {
-                    self.layer_dims.push((name, def));
+                    self.layer_dims.push(slot);
                 } else {
-                    self.fn_dims.push((name, def));
+                    self.fn_dims.push(slot);
                 }
                 self.record(dim.span, def, Role::Dim);
             }
             DimMode::Lookup => {
+                let constants = self.constant_names();
                 let candidates = self
                     .fn_dims
                     .iter()
                     .chain(self.layer_dims.iter())
-                    .map(|&(n, _)| n)
-                    .chain(self.item_order.iter().copied().filter(|n| {
-                        self.items
-                            .get(n)
-                            .is_some_and(|&d| self.kind(d) == DefKind::Const)
-                    }));
+                    .map(|s| s.name)
+                    .chain(constants.iter().copied());
                 let hint = match closest(name, candidates) {
                     Some(best) => format!("did you mean `{best}`?"),
                     None => "a dimension here must be a constant, or a dimension variable from the function's or layer's signature".to_owned(),

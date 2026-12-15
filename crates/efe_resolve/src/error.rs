@@ -66,6 +66,11 @@ pub enum ResolveErrorKind {
     InvalidSelf,
     /// `self` used where no `self` parameter is in scope.
     SelfUnavailable,
+    /// A dimension variable named only once in its function or layer. It
+    /// relates nothing to anything, so it is a typo for another dimension or
+    /// should be `_`. The error is at its only occurrence, which still resolves
+    /// to the variable.
+    SingleUseDim,
 }
 
 /// Renders `err` in the lexer's caret format: the message, `line:col`, the source
