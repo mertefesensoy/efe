@@ -7,7 +7,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/efe_lexer", "crates/efe_parser"]
+members = ["crates/efe_lexer", "crates/efe_parser", "crates/efe_cli"]
 
 [workspace.package]
 version = "0.1.0"
