@@ -46,8 +46,8 @@ fn undoing_a_sample_fix_is_an_error() {
     let cases = [
         // The mask back to `f32`: `scores` is `bf16`.
         (
-            "buffer causal_mask: tensor[bf16; T, T];",
-            "buffer causal_mask: tensor[f32; T, T];",
+            "buffer causal_mask: tensor[bf16; T, T] = future_mask();",
+            "buffer causal_mask: tensor[f32; T, T] = f32(future_mask());",
             "`+` needs one element type on both sides, but these are `bf16` and `f32`",
         ),
         // `keep` used as a `bool`, without the conversion.
@@ -59,9 +59,22 @@ fn undoing_a_sample_fix_is_an_error() {
         // Shapes as well: a transposed table. The call binds `V` from its
         // first size (`D`), so the second can't be `D` too.
         (
-            "let logits = h + mlp.forward(h) |> unembed(emb.table);",
-            "let logits = h + mlp.forward(h) |> unembed(transpose(emb.table));",
+            "h + self.mlp.forward(h) |> unembed(self.emb.table)",
+            "h + self.mlp.forward(h) |> unembed(transpose(self.emb.table))",
             "mismatched types: argument `table` of `unembed` should be `tensor[bf16; D, D]`, but this is `tensor[bf16; D, V]`",
+        ),
+        // A member without an initializer must be given when the layer is
+        // built, here inside `Model`'s own initializer.
+        (
+            "buffer causal_mask: tensor[bf16; T, T] = future_mask();",
+            "buffer causal_mask: tensor[bf16; T, T];",
+            "`Attention(…)` needs `causal_mask`, which has no initializer",
+        ),
+        // The update scales the gradient by a float; an integer is an error.
+        (
+            "model - lr * clip_grad(",
+            "model - step * clip_grad(",
+            "a layer scales by a float, not `i64`",
         ),
     ];
     for (fixed, undone, message) in cases {

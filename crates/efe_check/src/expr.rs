@@ -172,11 +172,11 @@ impl<'a> Checker<'a, '_> {
                 let callee_ty = pop_callee(values, callee);
                 self.apply_call(callee, args, arg_tys, callee_ty, None, node.span)
             }
-            ExprKind::Grad { expr, .. } => {
+            ExprKind::Grad { expr, wrt } => {
                 let w = pop(values);
                 let l = pop(values);
                 self.scalar_loss(&l, expr.span);
-                w
+                self.grad_target(w, wrt.span)
             }
             _ => Ty::Error,
         }
@@ -402,6 +402,8 @@ impl<'a> Checker<'a, '_> {
         let Ty::Tensor(t) = operand else {
             return match operand {
                 Ty::Unknown | Ty::Error => operand,
+                // A layer negates member by member, as `-g`.
+                Ty::Layer { def, .. } if op == UnaryOp::Neg => Ty::Layer { def, own: false },
                 other => {
                     let shown = self.show(&other);
                     let sym = if op == UnaryOp::Neg { "-" } else { "!" };
@@ -569,6 +571,35 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    /// What `grad(…, wrt: x)` gives: `x`'s type, for a float tensor (its
+    /// gradient) or a layer (a layer of gradients, its buffers zero). Anything
+    /// else has no gradient.
+    #[inline(never)]
+    fn grad_target(&mut self, w: Ty, at: Span) -> Ty {
+        let ok = match &w {
+            Ty::Tensor(t) => match self.infer.resolve(t.dtype) {
+                Dt::Known(e) => is_float(e),
+                Dt::Var(_) => self.infer.kind(t.dtype) != Some(Kind::Int),
+                Dt::Param(p) => self.infer.param_within(p, Kind::Float),
+                Dt::Unknown => true,
+            },
+            Ty::Layer { .. } | Ty::Unknown | Ty::Error | Ty::Never => true,
+            _ => false,
+        };
+        if ok {
+            return w;
+        }
+        let shown = self.show(&w);
+        self.error(
+            CheckErrorKind::WrongOperand,
+            at,
+            format!("`grad` is taken with respect to a float tensor or a layer, not `{shown}`"),
+            None,
+            None,
+        );
+        Ty::Error
+    }
+
     fn scalar_loss(&mut self, ty: &Ty, span: Span) {
         let ok = match ty {
             Ty::Tensor(t) => {
@@ -661,20 +692,114 @@ impl<'a> Checker<'a, '_> {
                 let (positional, named) = split_args(args, arg_tys, first);
                 self.call_builtin(name, positional, named, span)
             }
-            DefKind::Layer => self.layer_construction(callee.span, name),
+            DefKind::Layer => {
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.construct_layer(def, name, positional, named, span)
+            }
             _ => self.not_callable(callee.span, Some(name)),
         }
     }
 
-    fn layer_construction(&mut self, at: Span, name: &str) -> Ty {
-        self.error(
-            CheckErrorKind::Unsupported,
-            at,
-            format!("building a layer is not supported yet: `{name}(…)`"),
-            None,
-            Some("pass layers in as parameters".to_owned()),
-        );
-        Ty::Error
+    /// `Attention(…)`: a new layer. Members are given by name; one left out
+    /// starts from its initializer, and one without an initializer must be
+    /// given. The layer's own sizes are renamed for this call, so the members
+    /// given agree on them. Always a layer, so one mistake doesn't cascade.
+    #[inline(never)]
+    fn construct_layer(
+        &mut self,
+        def: DefId,
+        name: &str,
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+    ) -> Ty {
+        let built = Ty::Layer { def, own: false };
+        let Some(info) = self.layers.get(&def) else {
+            return built;
+        };
+        let mut values: Vec<(&'a str, Ty, bool)> = Vec::new();
+        let mut methods: Vec<&'a str> = Vec::new();
+        for (n, m) in &info.members {
+            match m {
+                Member::Value { ty, init, .. } => values.push((n, ty.clone(), *init)),
+                Member::Method(_) => methods.push(n),
+            }
+        }
+        let example = values.first().map_or("x", |v| v.0);
+        if let Some((_, at)) = positional.first() {
+            self.error(
+                CheckErrorKind::Arguments,
+                *at,
+                format!("the members of `{name}` are given by name"),
+                None,
+                Some(format!("write `{name}({example}: …)`")),
+            );
+            return built;
+        }
+        let mut s = Subst::default();
+        for var in self.vars_of(def) {
+            let n = self.next_fresh();
+            s.atoms.insert(var, Atom::Fresh(n));
+        }
+        let mut slots: Vec<Option<(Ty, Span)>> = vec![None; values.len()];
+        for (label, ty, at) in named {
+            match values.iter().position(|v| v.0 == label.name) {
+                Some(i) if slots[i].is_none() => slots[i] = Some((ty, at)),
+                Some(_) => self.error(
+                    CheckErrorKind::Arguments,
+                    label.span,
+                    format!("member `{}` is given twice", label.name),
+                    None,
+                    None,
+                ),
+                None if methods.contains(&label.name) => self.error(
+                    CheckErrorKind::Arguments,
+                    label.span,
+                    format!(
+                        "`{}` is a method, not a member to build `{name}` with",
+                        label.name
+                    ),
+                    None,
+                    None,
+                ),
+                None => {
+                    let hint = closest(label.name, values.iter().map(|v| v.0))
+                        .map(|best| format!("did you mean `{best}`?"));
+                    self.error(
+                        CheckErrorKind::Arguments,
+                        label.span,
+                        format!("layer `{name}` has no member `{}`", label.name),
+                        None,
+                        hint,
+                    );
+                }
+            }
+        }
+        let missing: Vec<&str> = values
+            .iter()
+            .zip(&slots)
+            .filter(|(v, slot)| !v.2 && slot.is_none())
+            .map(|(v, _)| v.0)
+            .collect();
+        if let Some(first) = missing.first() {
+            let list = missing
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let have = if missing.len() == 1 { "has" } else { "have" };
+            self.error(
+                CheckErrorKind::Arguments,
+                span,
+                format!("`{name}(…)` needs {list}, which {have} no initializer"),
+                None,
+                Some(format!("pass it by name: `{name}({first}: …)`")),
+            );
+        }
+        let names: Vec<&'a str> = values.iter().map(|v| v.0).collect();
+        let templates: Vec<Ty> = values.iter().map(|v| self.instantiate(&v.1, &s)).collect();
+        self.bind_args(name, &names, &templates, &slots, &mut s, "member");
+        built
     }
 
     fn not_callable(&mut self, at: Span, name: Option<&str>) -> Ty {
@@ -1104,7 +1229,7 @@ impl<'a> Checker<'a, '_> {
                 .find(|(n, _)| *n == name.name)
                 .map(|(_, m)| match m {
                     Member::Method(def) => Ok(*def),
-                    Member::Value(_) => Err(()),
+                    Member::Value { .. } => Err(()),
                 })
         });
         match found {
@@ -1178,7 +1303,7 @@ impl<'a> Checker<'a, '_> {
                         .iter()
                         .find(|(n, _)| *n == name.name)
                         .map(|(_, m)| match m {
-                            Member::Value(ty) => Some(ty.clone()),
+                            Member::Value { ty, .. } => Some(ty.clone()),
                             Member::Method(_) => None,
                         })
                 });

@@ -83,8 +83,10 @@ pub enum CheckErrorKind {
     ConstCycle,
     /// A size that overflowed, or grew past 64 terms.
     DimTooComplex,
-    /// Something the checker doesn't support yet, such as building a layer.
+    /// Something the checker doesn't support yet.
     Unsupported,
+    /// A layer that contains itself, directly or through other layers.
+    LayerCycle,
 }
 
 /// Renders `err` in the lexer's caret format, with its label after the carets.

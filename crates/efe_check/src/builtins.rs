@@ -34,8 +34,8 @@ use crate::error::CheckErrorKind;
 use crate::expr::{Subst, value_of};
 use crate::infer::Kind;
 use crate::library::{LibFn, VarSort, library_fn};
-use crate::ops::same_kind;
-use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, dim_text, shape_text};
+use crate::ops::{Sides, same_kind};
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, f32_ty, shape_text};
 
 /// The built-ins that take `axis:`.
 const AXIS_FNS: &[&str] = &["sum", "mean", "max", "min", "norm", "softmax"];
@@ -54,8 +54,16 @@ impl<'a> Checker<'a, '_> {
         named: Named<'a>,
         span: Span,
     ) -> Ty {
+        // `norm` of a layer: the global L2 norm of its params, for clipping.
+        if name == "norm" && named.is_empty() && positional.len() == 1 {
+            if let Ty::Layer { .. } = positional[0].0 {
+                return Ty::scalar(Dt::Known(f32_ty()));
+            }
+        }
         match name {
             "print" => Ty::Unit,
+            "normal" => self.random_rule(name, &positional, &named, &["mean", "std"], span),
+            "uniform" => self.random_rule(name, &positional, &named, &["low", "high"], span),
             "len" => self.len_rule(&positional, &named, span),
             "transpose" => self.transpose_rule(&positional, &named, span),
             "reshape" => self.reshape_rule(&positional, &named, span),
@@ -388,8 +396,8 @@ impl<'a> Checker<'a, '_> {
                         "{} → {}: {} ≠ {}",
                         shape_text(&x.shape, &names),
                         shape_text(&Shape::known(new.clone()), &names),
-                        dim_text(&a, &names),
-                        dim_text(&b, &names)
+                        self.dim_shown(&a),
+                        self.dim_shown(&b)
                     );
                     self.error(
                         CheckErrorKind::ShapeMismatch,
@@ -429,6 +437,56 @@ impl<'a> Checker<'a, '_> {
         // A float that adapts like `0.0`; convert for another, as in
         // `f16(zeros(B, T))`.
         let dtype = self.infer.fresh(Kind::Float);
+        Ty::tensor(dtype, Shape::known(dims))
+    }
+
+    /// `normal(d1, …, dn, mean:, std:)` and `uniform(d1, …, dn, low:, high:)`:
+    /// random tensors of those sizes, for initializers. The labels are
+    /// optional floats; the element type adapts like `0.0`.
+    fn random_rule(
+        &mut self,
+        name: &str,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        labels: &[&str],
+        span: Span,
+    ) -> Ty {
+        let example = format!("{name}(D, D, {}: 0.02)", labels[labels.len() - 1]);
+        let takes = format!(
+            "sizes, and optionally `{}:` and `{}:`",
+            labels[0], labels[1]
+        );
+        if !self.rule_args(
+            name,
+            positional,
+            named,
+            0..=usize::MAX,
+            labels,
+            &takes,
+            &example,
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let dims: Vec<Dim> = positional.iter().map(|a| self.size_arg(name, a)).collect();
+        let dtype = self.infer.fresh(Kind::Float);
+        for (label, ty, at) in named {
+            let fits = match ty {
+                Ty::Tensor(t) if t.shape.is_scalar() => self.infer.unify(dtype, t.dtype).is_ok(),
+                Ty::Unknown | Ty::Error => true,
+                _ => false,
+            };
+            if !fits {
+                let shown = self.show(ty);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    *at,
+                    format!("`{}` of `{name}` is a float, not `{shown}`", label.name),
+                    None,
+                    None,
+                );
+            }
+        }
         Ty::tensor(dtype, Shape::known(dims))
     }
 
@@ -485,8 +543,8 @@ impl<'a> Checker<'a, '_> {
                     "{} → {}: {} ≠ {}",
                     shape_text(&x.shape, &names),
                     shape_text(&Shape::known(target.clone()), &names),
-                    dim_text(d, &names),
-                    dim_text(t, &names)
+                    self.dim_shown(d),
+                    self.dim_shown(t)
                 );
                 self.error(
                     CheckErrorKind::ShapeMismatch,
@@ -566,7 +624,8 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         };
-        match self.broadcast(name, &a.shape, &b.shape, span, None) {
+        let sides = Sides::elementwise(self.text(positional[0].1), self.text(positional[1].1));
+        match self.broadcast(name, &a.shape, &b.shape, span, Some(sides)) {
             Some(shape) => Ty::tensor(dtype, shape),
             None => Ty::Error,
         }

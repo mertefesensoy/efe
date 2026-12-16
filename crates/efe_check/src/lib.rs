@@ -40,6 +40,11 @@
 //!   element-type variable: at each call the argument must fit it, and inside
 //!   the body `E` may only do what it allows (`x * 0.5` needs `float`, `x + x`
 //!   `number`, an index `int`; nothing makes `E` a `bool`).
+//! - **Layers.** A member may have an initializer (`param W: T = normal(D, D);`);
+//!   `L(…)` builds a layer, with members by name. A layer's gradient is that
+//!   layer: two of one type add and subtract, and a float scalar scales one
+//!   (`model - lr * g`). A `param` is a float tensor or a layer, and a layer
+//!   can't contain itself.
 //! - **Built-ins.** The standard library (`std/prelude.efe`) declares most of
 //!   them as signatures, instantiated at each call; the rest (`print`, `len`,
 //!   `transpose`, `reshape`, `zeros`, `ones`, `expand`, `maximum`, `minimum`,

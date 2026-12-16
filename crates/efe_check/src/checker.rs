@@ -19,14 +19,16 @@ use std::collections::HashMap;
 
 use efe_parser::{
     Block, BoundKind, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl,
-    Ident, ItemKind, MemberKind, Span, Stmt, StmtKind, Type, TypeKind,
+    Ident, ItemKind, LayerDecl, MemberKind, Span, Stmt, StmtKind, Type, TypeKind,
 };
 use efe_resolve::{DefId, DefKind, LineIndex, ResolveOutput, Role};
 
 use crate::dim::{Atom, Dim, DimError, Poly};
 use crate::error::{CheckError, CheckErrorKind};
 use crate::infer::{Infer, Kind};
-use crate::ty::{Dt, Names, Rest, Shape, TensorTy, Ty, bool_ty, i64_ty, is_int, write_ty};
+use crate::ty::{
+    Dt, Names, Rest, Shape, TensorTy, Ty, bool_ty, i64_ty, is_float, is_int, write_ty,
+};
 
 /// A function's or method's types, as written.
 pub(crate) struct FnSig<'a> {
@@ -48,8 +50,16 @@ pub(crate) struct StructInfo<'a> {
 
 /// One member of a layer.
 pub(crate) enum Member {
-    /// A `param` or `buffer`, with its type.
-    Value(Ty),
+    /// A `param` or `buffer`.
+    Value {
+        /// Its type.
+        ty: Ty,
+        /// True if it has an initializer, so building the layer may leave it
+        /// out.
+        init: bool,
+        /// Its name, for errors at the declaration.
+        span: Span,
+    },
     /// A method, by its declaration.
     Method(DefId),
 }
@@ -157,6 +167,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                     let Some(layer_def) = self.def_of(layer.name) else {
                         continue;
                     };
+                    self.initializers(layer, layer_def);
                     for member in &layer.members {
                         if let MemberKind::Fn(decl) = &member.kind {
                             if let Some(def) = self.def_of(decl.name) {
@@ -239,9 +250,28 @@ impl<'a, 'r> Checker<'a, 'r> {
                     let mut members = Vec::new();
                     for member in &layer.members {
                         match &member.kind {
-                            MemberKind::Param { name, ty } | MemberKind::Buffer { name, ty } => {
+                            MemberKind::Param { name, ty, init } => {
                                 let ty = self.ty_of(ty);
-                                members.push((name.name, Member::Value(ty)));
+                                self.trainable(*name, &ty);
+                                members.push((
+                                    name.name,
+                                    Member::Value {
+                                        ty,
+                                        init: init.is_some(),
+                                        span: name.span,
+                                    },
+                                ));
+                            }
+                            MemberKind::Buffer { name, ty, init } => {
+                                let ty = self.ty_of(ty);
+                                members.push((
+                                    name.name,
+                                    Member::Value {
+                                        ty,
+                                        init: init.is_some(),
+                                        span: name.span,
+                                    },
+                                ));
                             }
                             MemberKind::Fn(decl) => {
                                 if let Some(def) = self.def_of(decl.name) {
@@ -264,6 +294,142 @@ impl<'a, 'r> Checker<'a, 'r> {
                 ItemKind::Const(_) | ItemKind::Error => {}
             }
         }
+        self.layer_cycles();
+    }
+
+    /// Checks each member's initializer against the member's type, in the
+    /// layer's own context: its sizes are fixed, as in its methods.
+    fn initializers(&mut self, layer: &LayerDecl<'a>, def: DefId) {
+        for member in &layer.members {
+            let (MemberKind::Param {
+                name,
+                init: Some(init),
+                ..
+            }
+            | MemberKind::Buffer {
+                name,
+                init: Some(init),
+                ..
+            }) = &member.kind
+            else {
+                continue;
+            };
+            let expected = self.layers.get(&def).and_then(|info| {
+                info.members.iter().find_map(|(n, m)| match m {
+                    Member::Value { ty, .. } if *n == name.name => Some(ty.clone()),
+                    _ => None,
+                })
+            });
+            self.ret = None;
+            let got = self.expr(init);
+            if let Some(expected) = expected {
+                let what = format!("the initializer of `{}`", name.name);
+                self.expect(&got, &expected, init.span, &what);
+            }
+        }
+    }
+
+    /// Reports a `param` that can't be trained: one that is not a float
+    /// tensor or a layer. Other state belongs in a `buffer`.
+    fn trainable(&mut self, name: Ident<'a>, ty: &Ty) {
+        let ok = match ty {
+            Ty::Tensor(t) => match self.infer.resolve(t.dtype) {
+                Dt::Known(e) => is_float(e),
+                _ => true,
+            },
+            Ty::Layer { .. } | Ty::Unknown | Ty::Error => true,
+            _ => false,
+        };
+        if !ok {
+            let shown = self.show(ty);
+            self.error(
+                CheckErrorKind::Mismatch,
+                name.span,
+                format!(
+                    "a `param` is trained, so it must be a float tensor or a layer, but `{}` is `{shown}`",
+                    name.name
+                ),
+                None,
+                Some(format!("make it a `buffer`: `buffer {}: {shown};`", name.name)),
+            );
+        }
+    }
+
+    /// Reports each layer that contains itself, directly (`param a: A` in
+    /// `A`) or through other layers, once per cycle, at the member that
+    /// closes it. Such a layer could never be built.
+    fn layer_cycles(&mut self) {
+        let mut order: Vec<DefId> = self.layers.keys().copied().collect();
+        order.sort();
+        let mut reported: Vec<DefId> = Vec::new();
+        for start in order {
+            if reported.contains(&start) {
+                continue;
+            }
+            // Depth-first over layer-typed members, with an explicit stack;
+            // `path` holds the members taken from `start`.
+            let mut path: Vec<(DefId, &'a str, Span)> = Vec::new();
+            let mut stack: Vec<(DefId, usize)> = vec![(start, 0)];
+            let mut seen: Vec<DefId> = vec![start];
+            let mut found: Option<Vec<(DefId, &'a str, Span)>> = None;
+            while let Some((layer, next)) = stack.pop() {
+                let edges = self.layer_edges(layer);
+                let Some(&(member, target, span)) = edges.get(next) else {
+                    path.pop();
+                    continue;
+                };
+                stack.push((layer, next + 1));
+                if target == start {
+                    let mut cycle = path.clone();
+                    cycle.push((layer, member, span));
+                    found = Some(cycle);
+                    break;
+                }
+                if !seen.contains(&target) {
+                    seen.push(target);
+                    path.push((layer, member, span));
+                    stack.push((target, 0));
+                }
+            }
+            let Some(cycle) = found else {
+                continue;
+            };
+            let names: Vec<String> = cycle
+                .iter()
+                .map(|(l, m, _)| format!("`{}.{m}`", self.layers.get(l).map_or("?", |i| i.name)))
+                .collect();
+            let start_name = self.layers.get(&start).map_or("?", |i| i.name);
+            let (_, _, at) = cycle[cycle.len() - 1];
+            reported.extend(cycle.iter().map(|(l, _, _)| *l));
+            self.error(
+                CheckErrorKind::LayerCycle,
+                at,
+                format!(
+                    "layer `{start_name}` contains itself, so it can never be built: {}",
+                    names.join(" → ")
+                ),
+                None,
+                Some("a layer can hold other layers, but not one that leads back to it".to_owned()),
+            );
+        }
+    }
+
+    /// The layer-typed members of `layer`: name, the layer it holds, and its
+    /// span.
+    fn layer_edges(&self, layer: DefId) -> Vec<(&'a str, DefId, Span)> {
+        self.layers.get(&layer).map_or_else(Vec::new, |info| {
+            info.members
+                .iter()
+                .filter_map(|(name, m)| match m {
+                    Member::Value {
+                        ty: Ty::Layer { def, .. },
+                        span,
+                        ..
+                    } => Some((*name, *def, *span)),
+                    _ => None,
+                })
+                .collect()
+        })
     }
 
     /// A function's signature as types. Also records its `where` bounds, for

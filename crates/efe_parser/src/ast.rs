@@ -164,19 +164,24 @@ pub struct LayerMember<'a> {
 /// The kinds of [`LayerMember`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemberKind<'a> {
-    /// `param name: type;` — a trainable parameter.
+    /// `param name: type [= init];` — a trainable parameter.
     Param {
         /// The field's name.
         name: Ident<'a>,
         /// The field's type.
         ty: Type<'a>,
+        /// The value it starts with when the layer is built, if written.
+        init: Option<Expr<'a>>,
     },
-    /// `buffer name: type;` — state that is not trained, such as a mask.
+    /// `buffer name: type [= init];` — state that is not trained, such as a
+    /// mask.
     Buffer {
         /// The field's name.
         name: Ident<'a>,
         /// The field's type.
         ty: Type<'a>,
+        /// The value it starts with when the layer is built, if written.
+        init: Option<Expr<'a>>,
     },
     /// A method, such as `forward`.
     Fn(FnDecl<'a>),

@@ -12,17 +12,17 @@
   (doc " A quarter turn, as used by rotary position embeddings." (const ROT90 (array (array 0.0 (neg 1.0)) (array 1.0 0.0))))
   (const CONFIG (call Config (d_model: D) (n_heads: 8) (dropout: 0.1_f32)))
   (doc " The token embedding, also used to turn the last hidden state into logits." (layer Embedding
-    (param table: (tensor bf16 V D))))
+    (param table: (tensor bf16 V D) = (call normal V D (std: 0.02)))))
   (doc " A batch of training data: `B` sequences of `N` tokens, and for each" " position the token that follows it." (struct Batch [B N]
     (tokens: (tensor i32 B N))
     (targets: (tensor i32 B N))))
   (doc " Causal multi-head self-attention." (layer Attention
-    (doc " Query, key and value projections." (param W_q: (tensor bf16 D D)))
-    (param W_k: (tensor bf16 D D))
-    (param W_v: (tensor bf16 D D))
-    (doc " Output projection." (param W_o: (tensor bf16 D D)))
-    (doc " 0 where a position may attend, -inf where it may not." (buffer causal_mask: (tensor bf16 T T)))
-    (doc " Rotary frequencies, one per pair of dimensions in a 64-wide head." (buffer rope_freqs: (tensor f32 32)))
+    (doc " Query, key and value projections." (param W_q: (tensor bf16 D D) = (call normal D D (std: 0.02))))
+    (param W_k: (tensor bf16 D D) = (call normal D D (std: 0.02)))
+    (param W_v: (tensor bf16 D D) = (call normal D D (std: 0.02)))
+    (doc " Output projection." (param W_o: (tensor bf16 D D) = (call normal D D (std: 0.02))))
+    (doc " 0 where a position may attend, a large negative number where it may" " not." (buffer causal_mask: (tensor bf16 T T) = (call future_mask)))
+    (doc " Rotary frequencies, one per pair of dimensions in a 64-wide head." (buffer rope_freqs: (tensor f32 32) = (call rope_frequencies)))
     (doc " x: [B, n, D] -> [B, n, D], for any n up to T." (fn forward (self (x: (tensor bf16 B _ D)) (cfg: Config)) -> (tensor bf16 B _ D)
       (block
         (let n (call len x (axis: 1)))
@@ -33,19 +33,48 @@
         (let scores (+ (/ (@ q (call transpose k (neg 2) (neg 1))) (** (call f32 d_head) 0.5)) (index (. self causal_mask) (range () n) (range () n))))
         (@ (@ (paren (pipe scores softmax)) v) (. self W_o)))))))
   (doc " The position-wise feed-forward network." (layer Mlp
-    (param W₁: (tensor bf16 D (* 4 D)))
-    (param b₁: (tensor bf16 (* 4 D)))
-    (param W₂: (tensor bf16 (* 4 D) D))
-    (param b₂: (tensor bf16 D))
-    (doc " Hidden units kept after pruning." (buffer keep: (tensor bool (* 4 D))))
+    (param W₁: (tensor bf16 D (* 4 D)) = (call normal D (* 4 D) (std: 0.02)))
+    (param b₁: (tensor bf16 (* 4 D)) = (call zeros (* 4 D)))
+    (param W₂: (tensor bf16 (* 4 D) D) = (call normal (* 4 D) D (std: 0.02)))
+    (param b₂: (tensor bf16 D) = (call zeros D))
+    (doc " Hidden units kept after pruning: all of them, to start." (buffer keep: (tensor bool (* 4 D)) = (call bool (call ones (* 4 D)))))
     (fn forward (self (x: (tensor bf16 B _ D))) -> (tensor bf16 B _ D)
       (block
         (let h (pipe (+ (@ x (. self W₁)) (. self b₁)) gelu))
         (+ (@ (paren (.* h (call bf16 (. self keep)))) (. self W₂)) (. self b₂))))))
-  (doc " Scales a gradient of any shape and float type down so its norm is at most" " `max_norm`." (fn clip ((g: (tensor E ..S)) (max_norm: E)) -> (tensor E ..S) (where (E float))
+  (doc " The whole model, trained as one: the embedding, an attention block and an" " MLP block. Its gradient is a `Model` too." (layer Model
+    (param emb: Embedding = (call Embedding))
+    (param attn: Attention = (call Attention))
+    (param mlp: Mlp = (call Mlp))
+    (doc " tokens: [B, T] -> logits: [B, T, V]." (fn forward (self (tokens: (tensor i32 B T))) -> (tensor bf16 B T V)
+      (block
+        (let x (call embed (. (. self emb) table) tokens))
+        (let h (+ x (call (. (. self attn) forward) x CONFIG)))
+        (pipe (+ h (call (. (. self mlp) forward) h)) (call unembed (. (. self emb) table))))))))
+  (doc " The attention mask: 0 on and below the diagonal (a position sees itself" " and every earlier one), a large negative number above it." (fn future_mask () -> (tensor bf16 T T)
+    (block
+      (let mut m (call bf16 (call zeros T T)))
+      (for i (range 0 T)
+        (block
+          (for j (range (+ i 1) T)
+            (block
+              (= (index m i j) (neg 1e9))))))
+      m)))
+  (doc " Rotary frequencies: 10000 to the power of -2i/64, for i up to 32." (fn rope_frequencies () -> (tensor f32 32)
+    (block
+      (let mut θ (call zeros 32))
+      (for i (range 0 32)
+        (block
+          (= (index θ i) (/ 1.0 (** 10000.0 (paren (/ (call f32 (* 2 i)) 64.0)))))))
+      θ)))
+  (doc " Scales a tensor of any shape and float type down so its norm is at most" " `max_norm`." (fn clip ((g: (tensor E ..S)) (max_norm: E)) -> (tensor E ..S) (where (E float))
     (block
       (let n (call norm g))
       (if (not (call finite n)) (block (call zeros_like g)) (if (<= n max_norm) (block g) (block (* g (paren (/ max_norm n)))))))))
+  (doc " Scales a model's gradient down so its global norm is at most `max_norm`." (fn clip_grad ((g: Model) (max_norm: f32)) -> Model
+    (block
+      (let n (call norm g))
+      (if (not (call finite n)) (block (* g 0.0)) (if (<= n max_norm) (block g) (block (* g (paren (/ max_norm n)))))))))
   (doc " The share of a tensor's elements that are finite, whatever its rank." (fn finite_share ((x: (tensor f32))) -> f32 (block (call mean (call f32 (call finite x))))))
   (doc " Logs the loss every 100 steps, rounded to three decimals." (fn report ((step: i64) (loss: f32))
     (block
@@ -61,30 +90,30 @@
     (block
       (let all (call batch (call i32 (% step 8))))
       (call Batch (tokens: (index all (range () ()) (range () T))) (targets: (index all (range () ()) (range 1 (+ T 1))))))))
-  (doc " One training step: forward pass, loss, gradients and an SGD update." (fn train_step ((emb: Embedding) (attn: Attention) (mlp: Mlp) (data: (Batch _ T)) (step: i64)) -> f32
+  (doc " What a training step gives back: the updated model, and the loss it was" " trained on." (struct Step
+    (model: Model)
+    (loss: f32)))
+  (doc " One training step: forward pass, loss, gradient and an SGD update." (fn train_step ((model: Model) (data: (Batch _ T)) (step: i64)) -> Step
     (block
-      (let x (call embed (. emb table) (. data tokens)))
-      (let h (+ x (call (. attn forward) x CONFIG)))
-      (let logits (pipe (+ h (call (. mlp forward) h)) (call unembed (. emb table))))
+      (let logits (call (. model forward) (. data tokens)))
       (let loss (call cross_entropy logits (. data targets)))
       (expr (if (|| (not (call finite loss)) (> loss 1e4))
         (block
-          (return loss))))
-      (let mut θ (call parameters emb attn mlp))
-      (let ∇θ (grad loss (wrt: θ)))
+          (return (call Step (model: model) (loss: loss))))))
+      (let g (grad loss (wrt: model)))
       (let lr (if (< step WARMUP) (block (/ (* BASE_LR (call f32 (+ step 1))) WARMUP)) (block (* BASE_LR (** (paren (/ WARMUP (call f32 step))) 0.5)))))
-      (for i (range 0 (call len θ))
-        (block
-          (= (index θ i) (- (index θ i) (* lr (call clip (index ∇θ i) (max_norm: 1.0)))))))
-      loss)))
-  (doc " Trains for `steps` steps and returns the last loss." (fn train ((emb: Embedding) (attn: Attention) (mlp: Mlp) (steps: i64)) -> f32
+      (call Step (model: (- model (* lr (call clip_grad g (max_norm: 1.0))))) (loss: loss)))))
+  (doc " Builds a model, trains it for `steps` steps and returns the last loss." (fn train ((steps: i64)) -> f32
     (block
+      (let mut model (call Model))
       (let mut loss 0.0_f32)
       (let mut step 0)
       (let mut done false)
       (while (&& (< step steps) (not done))
         (block
-          (= loss (call train_step emb attn mlp (call load step) step))
+          (let s (call train_step model (call load step) step))
+          (= model (. s model))
+          (= loss (. s loss))
           (expr (call report step loss))
           (= done (< loss 1e-3))
           (= step (+ step 1))))

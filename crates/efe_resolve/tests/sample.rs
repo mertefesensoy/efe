@@ -69,7 +69,10 @@ fn the_sample_names_point_at_their_declarations() {
             ..
         }
     ));
-    assert_eq!(line, Some("param W_q: tensor[bf16; D, D];"));
+    assert_eq!(
+        line,
+        Some("param W_q: tensor[bf16; D, D] = normal(D, D, std: 0.02);")
+    );
     assert_eq!(role, Role::Member);
     assert!(matches!(
         at(&out, "causal_mask[", 0).0,
@@ -84,7 +87,7 @@ fn the_sample_names_point_at_their_declarations() {
     assert_eq!(at(&out, "CONFIG)", 0).0, DefKind::Const);
     assert_eq!(at(&out, "softmax", 0).0, DefKind::BuiltinFn);
     assert_eq!(at(&out, "print(", 0).0, DefKind::BuiltinFn);
-    assert_eq!(at(&out, "clip(∇θ", 0).0, DefKind::Fn);
+    assert_eq!(at(&out, "clip_grad(g, max_norm", 0).0, DefKind::Fn);
     assert_eq!(at(&out, "θ[i] =", 0).0, DefKind::Local { mutable: true });
     assert!(matches!(
         at(&out, "step < WARMUP", 0).0,
@@ -92,7 +95,7 @@ fn the_sample_names_point_at_their_declarations() {
     ));
     assert_eq!(at(&out, "i] =", 0).0, DefKind::LoopVar);
     assert_eq!(
-        at(&out, "Attention, mlp", 0),
+        at(&out, "Attention = Attention", 0),
         (DefKind::Layer, Some("layer Attention {"), Role::Type)
     );
 }

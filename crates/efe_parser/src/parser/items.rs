@@ -8,7 +8,7 @@
 //! where_clause= "where" bound ("," bound)* [","]
 //! bound       = IDENT ":" ( "float" | "int" | "number" )
 //! layer_decl  = "layer" IDENT "{" layer_member* "}"
-//! layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
+//! layer_member= DOC* ( ("param" | "buffer") IDENT ":" type [ "=" expr ] ";" | fn_decl )
 //! struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
 //! const_decl  = "let" IDENT [ ":" type ] "=" expr ";"
 //! ```
@@ -319,11 +319,18 @@ impl<'a> Parser<'a, '_> {
                 return None;
             }
             let ty = self.parse_type();
+            // An initializer: the value the member starts with when the
+            // layer is built.
+            let init = if self.eat(TokenKind::Eq).is_some() {
+                Some(self.parse_expr())
+            } else {
+                None
+            };
             self.expect_semi(Self::recover_member);
             if tok.kind == TokenKind::Ident("param") {
-                MemberKind::Param { name, ty }
+                MemberKind::Param { name, ty, init }
             } else {
-                MemberKind::Buffer { name, ty }
+                MemberKind::Buffer { name, ty, init }
             }
         };
         Some(LayerMember {

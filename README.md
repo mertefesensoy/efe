@@ -180,9 +180,13 @@ error: layer `Attention` has no member `Wq`
 - **Conversions.** A dtype called like a function converts: `f32(x)`,
   `x |> f32`, or a dtype variable's `E(x)`. Anywhere else a dtype is still not
   a value, and the error suggests the call.
-- **Functions without a body** (`fn relu(…) -> …;`) are an error in your files.
-  The standard library declares the built-ins this way
-  (`efe_resolve::resolve_library` accepts them).
+- **Functions without a body** (`fn relu(…) -> …;`) are an error in your files,
+  with the hint "add a body: `{ … }`". The standard library declares the
+  built-ins this way (`efe_resolve::resolve_library` accepts them).
+- **Initializers** (`param W: T = normal(D, D, std: 0.02);`) may name
+  constants, items, built-ins and the layer's own sizes. They run while the
+  layer is built, so `self` and the other members are not available, and the
+  errors say so.
 - **`where` bounds** (`where E: float`) must each name one of the function's
   element-type variables, once. A bound counts as a use for the single-use
   guard, so `fn finite(x: tensor[E; ..S]) -> tensor[bool; ..S] where E: float`
@@ -194,7 +198,8 @@ error: layer `Attention` has no member `Wq`
   the whole dimension `_`. Every use counts: the signature, the return type
   and the body. When two such names of one kind are close, as in
   `fn f(x: tensor[f16; B, T], y: tensor[f16; B, Tt])`, they get one error, at
-  the later name, suggesting the earlier:
+  the later name, suggesting the earlier. A name that starts with `_` (`_T`)
+  is used once on purpose and is never reported, as `_x` in Rust:
 
     ```text
     error: dimension `Tt` is used only once
@@ -231,7 +236,7 @@ type checking lists what each takes.
 | Activations | `relu` `gelu` `sigmoid` `softmax` |
 | Reductions | `sum` `mean` `max` `min` `norm` |
 | Elementwise pairs | `maximum` `minimum` |
-| Shapes and creation | `len` `transpose` `reshape` `expand` `zeros` `ones` `zeros_like` `ones_like` |
+| Shapes and creation | `len` `transpose` `reshape` `expand` `zeros` `ones` `normal` `uniform` `zeros_like` `ones_like` |
 | Checks | `finite` |
 | Training | `cross_entropy` `parameters` |
 | Model helpers the samples use | `embed` `unembed` `batch` |
@@ -272,8 +277,10 @@ error: matmul inner dimensions don't match
   the other types.
 - **Sizes** are polynomials over names with integer coefficients, compared in a
   normal form: `B * T` equals `T * B`, and `4 * D` equals `2048` when `D` is
-  512. Messages keep the names you wrote. A constant used as a size must be an
-  integer. A size that overflows, or grows past 64 terms, is an error.
+  512. Messages keep the names you wrote, and when a constant's value decides
+  a mismatch, the label shows it too: `4 * D (= 2048) ≠ 2047`. A constant used
+  as a size must be an integer. A size that overflows, or grows past 64 terms,
+  is an error.
 - **Unknowns match anything.** `_`, a tensor type without a rank
   (`tensor[f32]`), an untyped parameter and what `parameters(…)` returns are
   gradual: they fit any size, rank or type, and everything known around them
@@ -296,8 +303,9 @@ error: matmul inner dimensions don't match
 - **Elementwise operators** (`+ - / % ** .*` and comparisons): two shapes
   combine when they are equal, or when the lower-rank one equals the other's
   last dimensions exactly, as a bias `[H]` with `[B, T, H]`. Nothing stretches
-  a size of 1: `[B, 1, D] + [B, T, D]` is an error, labelled `1 ≠ T`. `/` on
-  integers truncates.
+  a size of 1: `[B, 1, D] + [B, T, D]` is an error, labelled `1 ≠ T`, whose
+  hint is the `expand(…)` call that does (for `maximum`, `minimum` and a
+  matmul's batch dimensions too). `/` on integers truncates.
 - **`*` needs a scalar on one side.** `A * W` on two matrices is an error whose
   hint points to `.*` (elementwise) and `@` (matrix product).
 - **`@`** follows NumPy. The inner sizes (the left's last, and the right's
@@ -319,7 +327,7 @@ error: matmul inner dimensions don't match
   - `x |> f(a)` is `f(x, a)`, and `x |> f` is `f(x)`.
   - Structs are built with named arguments, and their dimensions come from the
     fields: `Batch(x: x, y: y)` is a `Batch[B, T]`.
-  - Building a layer (`Attention()`) is not supported yet.
+  - Layers are built by calling them (see "Layers" below).
   - Built-ins are typed by the standard library's signatures, or by rules
     (see "Built-ins" below).
 - **`where` bounds.** A function's element-type variables can be bounded:
@@ -333,6 +341,32 @@ error: matmul inner dimensions don't match
     `bool`, so `&&`, `!` and conditions never take one. `x == y`, conversions
     and library calls that don't need a bound (`zeros_like`) work on any `E`.
     The hint names the missing bound.
+- **Layers.**
+  - **Initializers.** A member can say what it starts with:
+    `param W_q: tensor[bf16; D, D] = normal(D, D, std: 0.02);`. The
+    initializer is checked against the member's type, in the layer's own
+    context (its sizes are fixed, as in its methods).
+  - **Building.** `Attention()` builds a layer. Members are given by name and
+    override their initializers (`Attention(W_q: w)`); a member without an
+    initializer must be given ("`Attention(…)` needs `causal_mask`, which has
+    no initializer"). The layer's own sizes are renamed for each call, so the
+    members given must agree on them; the result's type is the layer, whose
+    sizes stay unknown from outside.
+  - **`param` or `buffer`.** A `param` is trained, so it must be a float
+    tensor or a layer; other state is a `buffer`.
+  - **Nesting.** A layer can hold layers (`param attn: Attention =
+    Attention();`), but not one that leads back to it: `layer A { param a: A; }`
+    is an error, reported once per cycle.
+  - **Gradients.** `grad(loss, wrt: model)` with a layer has the layer's own
+    type: its params hold gradients, and its buffers are zero. `wrt:` must be
+    a float tensor or a layer.
+  - **Arithmetic.** Member by member, through nested layers: `+` and `-`
+    between two layers of one type, `*` by a float scalar on either side, `/`
+    by one on the right, and `-g`. A result keeps its left layer operand's
+    buffers, so `model - lr * g` is a new `Model` with `model`'s buffers.
+    Anything else on a layer is an error.
+  - **`norm(g)`** of a layer is the global L2 norm of its params, an `f32`, for
+    clipping: `g * (max_norm / norm(g))`.
 - **Fields and methods.** `b.x` is the field's type with the struct's sizes
   filled in. `attn.forward(x)` calls a layer's method. A layer's sizes are
   fixed inside its own methods and unknown from outside.
@@ -412,9 +446,11 @@ rule:
 | `transpose(x, a, b)`, `transpose(x)` | `x` with dimensions `a` and `b` (the last two) swapped |
 | `reshape(x, d1, …, dn)` | `x`'s elements as `[d1, …, dn]`; the element count must stay the same |
 | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts |
+| `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
 | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
 | `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until the language has lists |
+| `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
 
 An axis counts from the end when negative (`-1` is the last), and its value
@@ -503,7 +539,7 @@ fn_param    = IDENT [ ":" type ]                    // type annotations are opti
 where_clause= "where" bound ("," bound)* [","]
 bound       = IDENT ":" ( "float" | "int" | "number" )
 layer_decl  = "layer" IDENT "{" layer_member* "}"
-layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
+layer_member= DOC* ( ("param" | "buffer") IDENT ":" type [ "=" expr ] ";" | fn_decl )
 struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
 const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level is an error
 ```
@@ -1029,11 +1065,15 @@ The following are deliberately left out of v1:
   - the standard library and the built-ins, in `library.rs`: the library
     checks clean, each signature types its calls, bounds at calls and in
     generic bodies, every special rule, and the axis rule;
+  - layers as values, in `layers.rs`: building from initializers and named
+    members, the `param` rule, cycles, gradients, layer arithmetic, `norm` of
+    a layer, `normal` and `uniform`, constant values in labels, and the
+    `expand` hint for matmul and `maximum`;
   - the sample program, in `sample.rs`: it checks clean, every `let` and
     constant has the type in the golden snapshot
     `tests/snapshots/tiny_transformer.types`, and undoing one of its
-    conversions (the `bf16` mask, `bf16(self.keep)`) or passing a transposed
-    embedding table is an error;
+    conversions (the `bf16` mask, `bf16(self.keep)`), passing a transposed
+    embedding table, or dropping the mask's initializer is an error;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
     parse cleanly: chains, nested calls and pipes into calls, nested library
     calls, a precedence ladder inside calls, and nested parentheses, blocks,
@@ -1154,14 +1194,14 @@ crates/efe_check/          type and shape checking
   src/dim.rs               sizes as polynomials: Dim, Poly, Atom
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
-  tests/                   rules, library, sample, stack and fuzz tests, golden snapshot
+  tests/                   rules, library, layers, sample, stack and fuzz tests, golden snapshot
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, --help, --version; the 8 MiB checking thread
   tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
-examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables and bounds included); checks clean
+examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables, bounds and initializers included) and a training step; checks clean
 std/prelude.efe            the standard library: built-in functions as signatures in the language
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state

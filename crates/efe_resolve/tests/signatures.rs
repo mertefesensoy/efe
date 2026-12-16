@@ -498,3 +498,38 @@ fn only_the_library_declares_functions_without_a_body() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].0, K::MissingBody);
 }
+
+#[test]
+fn a_leading_underscore_marks_a_name_used_once_on_purpose() {
+    // `_B` is named once and not reported; `B` would be.
+    clean("fn f(x: tensor[f16; _B, T], y: tensor[f16; T]) { }");
+    clean("layer L {\n    param W: tensor[f32; _K, D];\n    param b: tensor[f32; D];\n}");
+    clean("struct S[_N] { x: f32; }");
+    let found = errors("fn f(x: tensor[f16; B, T], y: tensor[f16; T]) { }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].0, K::SingleUseDim);
+}
+
+#[test]
+fn a_missing_body_says_to_add_one() {
+    let found = errors("fn f(x) -> f32;");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].3.as_deref(), Some("add a body: `{ … }`"));
+}
+
+#[test]
+fn initializers_see_constants_built_ins_and_the_layers_sizes() {
+    clean(
+        "let D = 4;\nlayer L {\n    param W: tensor[f32; D, K] = normal(D, K, std: 0.02);\n    fn f(self) -> tensor[f32; D, K] { self.W }\n}",
+    );
+    // There is no `self` while a layer is built, and no other member to read.
+    let found = errors(
+        "layer L {\n    param W: tensor[f32; 4] = zeros(4);\n    param V: tensor[f32; 4] = W;\n    param U: tensor[f32; 4] = self.W;\n}",
+    );
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("`W` is a member of layer `L`; an initializer can't read other members")
+    );
+    assert_eq!(found[1].1, "`self` isn't available in an initializer");
+}
