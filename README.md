@@ -1,9 +1,9 @@
 # efe
 
-The toolchain for the language: a new systems programming language for building
-AI systems (LLMs, ML models, neural networks). The language's public name is not
-decided yet. Source files use the `.efe` extension, and the toolchain is called
-`efe`: crates are named `efe_*`, and the command-line tool is `efe`.
+The toolchain for Efe, a new systems programming language for building AI
+systems (LLMs, ML models, neural networks). Source files use the `.efe`
+extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
+command-line tool is `efe`.
 
 This repository holds the toolchain so far:
 
@@ -17,7 +17,7 @@ This repository holds the toolchain so far:
 - **`crates/efe_interp`** interprets the IR: `efe run file.efe` calls the
   program's `fn main()`.
 - **`std/prelude.efe`** is the standard library: the built-in functions,
-  declared in the language itself. The resolver takes their names from it,
+  declared in Efe itself. The resolver takes their names from it,
   and the checker their signatures.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
   checking stage and prints its diagnostics; `efe ir file.efe` also lowers the
@@ -477,7 +477,7 @@ error: `*` needs a scalar on one side
 ### Built-ins
 
 The standard library, `std/prelude.efe`, declares most built-ins as
-signatures in the language, and each call is checked like a call of your own
+signatures written in Efe, and each call is checked like a call of your own
 function:
 
 ```text
@@ -512,7 +512,7 @@ rule:
 | `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
 | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
-| `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until the language has lists |
+| `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until Efe has lists |
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
 | `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
@@ -753,7 +753,7 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 ## Training on MNIST
 
 `examples/mnist_mlp.efe` trains a 784→128→10 MLP on MNIST with minibatch
-SGD, written entirely in the language: batches of 100, learning rate 0.1,
+SGD, written entirely in Efe: batches of 100, learning rate 0.1,
 3 epochs, He-normal weights, zero biases, no shuffling, pixels scaled to
 [0, 1]. MNIST isn't in the repository (decision 63): download it into
 `data/`, which git ignores.
@@ -1514,7 +1514,7 @@ The following are deliberately left out of v1:
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
 - **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):
-  a 2→8→2 MLP written in the language trains with SGD, under the debug
+  a 2→8→2 MLP written in Efe trains with SGD, under the debug
   `efe` binary, on 64 linearly separable 2-D points the test writes as IDX
   files and the program reads with `load_idx`. For seeds 0 to 4, the loss
   after 200 steps must be at most 10% of the first and the training
@@ -1659,7 +1659,7 @@ examples/attention.efe     lexer sample using every token kind (predates the gra
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables, bounds and initializers included) and a training step; checks clean
-std/prelude.efe            the standard library: built-in functions as signatures in the language
+std/prelude.efe            the standard library: built-in functions as signatures written in Efe
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

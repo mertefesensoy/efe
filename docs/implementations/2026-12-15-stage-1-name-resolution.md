@@ -314,7 +314,7 @@ The nine choices, as shipped in Stage 1:
 9. **One-char names get no edit-distance hint.** That is a change from rustc;
    see section 4.
 
-Implementation choices with no effect on the language:
+Implementation choices with no effect on Efe itself:
 
 - **Errors own their message text** (`message: String`), unlike the lexer's and
   parser's kind-derived messages, because each message names the identifier

@@ -1,5 +1,5 @@
 //! The parser for `.efe` source files: the second stage of the `efe` toolchain
-//! for the language, an AI-focused systems programming language.
+//! for Efe, an AI-focused systems programming language.
 //!
 //! The parser turns the lexer's tokens into a syntax tree ([`File`]). The tree is
 //! zero-copy (names and literals are slices of the source), every node has a

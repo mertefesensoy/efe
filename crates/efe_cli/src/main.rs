@@ -1,4 +1,4 @@
-//! `efe`: the command-line tool of the toolchain for the language.
+//! `efe`: the command-line tool of the toolchain for Efe.
 //!
 //! ```text
 //! efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic

@@ -4,9 +4,10 @@ Read this first in any new session. Keep it current; stale memory misleads.
 
 ## What this is
 
-This repo holds the toolchain for **the language**: a new, AI-focused systems
-programming language. Its public name is **not decided**, so never invent one
-(README and docs included). It is the `efe` toolchain, planned as follows:
+This repo holds the toolchain for **Efe**, a new, AI-focused systems
+programming language. The name is settled and final (decision 89): write
+"Efe" in prose (README, records, this file, doc comments, messages), never
+"the language". It is the `efe` toolchain, planned as follows:
 
 - source files use the `.efe` extension;
 - crates are named `efe_*`;
@@ -66,7 +67,7 @@ What exists (describe content here, not branch status, which goes stale):
   - `efe_resolve` now exports `LineIndex` and `closest` for the checker.
   - Merged through PR #6 (`ebdccf3`), green on all four CI jobs.
 - **Stage 2c (the library)** (record `2026-12-16-stage-2c-library.md`).
-  - `std/prelude.efe` declares 26 built-ins as signatures in the language,
+  - `std/prelude.efe` declares 26 built-ins as signatures written in Efe,
     with `where` bounds. `efe_resolve::library()` parses and resolves it once
     (library mode); the prelude's function names come from it plus
     `prelude::SPECIAL`.
@@ -325,7 +326,7 @@ Stage 2 (type and shape checking), decided before any code:
 24. **Unknowns match anything** (gradual checking). `_` matches any size, a
     missing rank (`tensor[f32]`) any rank, and an untyped parameter isn't
     checked. Two known sizes that differ are errors.
-25. **Built-ins are a library in the language:** `std/prelude.efe`, built into
+25. **Built-ins are a library written in Efe:** `std/prelude.efe`, built into
     the checker.
     - The parser gains body-less `fn …;` (library only), rank variables `..S`,
       and dtype variables (a capitalized name in the dtype slot, as in
@@ -356,8 +357,7 @@ Stage 2 (type and shape checking), decided before any code:
       golden snapshot.
 
 Stage 2 defaults, announced to the owner before 2b and since implemented and
-accepted (decision 48), except the name rule, which stands until the owner
-names the language:
+accepted (decision 48). The name rule among them ended with decision 89:
 
 - **Constants are compared by value** (`D` equals 512). A constant evaluator
   also reports cycles like `let A = A;`.
@@ -369,8 +369,8 @@ names the language:
 - **The sample changes for strict dtypes.** It needs about six conversions,
   among them the LR schedule's `WARMUP / step`, which is integer division
   today, and a bf16 `causal_mask`.
-- **The language's name.** The owner's Stage 2 text says "Efe". Keep writing
-  "the language" in docs until the owner says the name is decided.
+- **Efe's name.** The owner's Stage 2 text said "Efe", and docs wrote "the
+  language" until the owner settled the name. Decision 89 settled it: Efe.
 
 Stage 2a (grammar), decided with the owner:
 
@@ -434,7 +434,7 @@ Stage 2c (the library), decided with the owner:
     the size-1 broadcast hint), and the sample shows the 2a forms (generic
     bounded `clip`, `struct Batch[B, N]`).
 46. **Announced with the plan:** `zeros`/`ones` adapt like `0.0`, and
-    `parameters(…)` is `tensor[_]` until the language has lists.
+    `parameters(…)` is `tensor[_]` until Efe has lists.
 47. **Four 2c choices are accepted:** `len` is an untyped integer (adapts
     like a size); an element type no argument determines is unknown in the
     result (also when only a literal sits beside an untyped argument), for
@@ -661,6 +661,20 @@ Stage 3b, decided with the owner when it started (2026-12-16):
     the low edge of 95–97%, and the independent 20-step reference rules out
     a gradient bug. A run well below it is a regression to investigate.
 
+Efe's name, decided with the owner (2026-12-17, with the Stage 4 brief):
+
+89. **The name is settled: Efe.** It is final, not a working title.
+    - In prose (README, design records, this file, doc comments, error
+      messages that name the language) write "Efe". Every "the language"
+      written while the name was undecided was replaced; the record
+      `2026-12-17-efe-name.md` lists each place. Never fall back to "the
+      language" as a stand-in for the name.
+    - The command, the extension and the crates stay `efe`, `.efe` and
+      `efe_*`.
+    - Where the bare word is ambiguous or taken (a future GitHub
+      organization, website or hashtag), the handle is `efe-lang`, as Go
+      uses `golang`. Nothing needs it yet.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -840,7 +854,7 @@ Stage 3b, decided with the owner when it started (2026-12-16):
   and `x.0.1` as "numeric fields are not supported".
 - **Stage 3 is complete:** 3a (the IR, PR #11), 3b (the interpreter, PR
   #12) and 3c (training, PR #13) are merged, and every choice in their
-  records is signed off. An MLP written in the language trains on MNIST
+  records is signed off. An MLP written in Efe trains on MNIST
   (94.95% at seed 0, decision 88). The next stage isn't decided yet: ask
   the owner. The process stays: a plan and questions first, a record per
   PR, ask before each PR's first commit and before every push.

@@ -17,7 +17,7 @@ Stage 2 is type and shape checking. Before any code, the owner settled ten
 questions, recorded as decisions 22–30 in `memory/MEMORY.md`. Several of them
 need grammar and name rules that did not exist:
 
-- **The built-ins become a library written in the language.**
+- **The built-ins become a library written in Efe.**
   - `fn relu(x: tensor[E; ..S]) -> tensor[E; ..S];` needs a function without a
     body, dtype variables (`E`) and rank variables (`..S`).
   - Drafting every prelude signature on paper first showed what else the
@@ -261,7 +261,7 @@ Decided with the owner:
 
 1. **Decisions 22–30** (memory): the ten Stage 2 answers. This stage implements
    the grammar and names of three of them, plus the renderer label:
-   - 25, the built-ins as a library in the language;
+   - 25, the built-ins as a library written in Efe;
    - 26, dimension arithmetic, `+ - *`;
    - 27, struct dimensions declared on the struct;
    - 29, the label after the carets (the additive lexer function).

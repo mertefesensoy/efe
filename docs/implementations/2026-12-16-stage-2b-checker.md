@@ -11,7 +11,7 @@
 
 ## 1. Problem / Motivation
 
-The checker is the reason the language exists. A matmul whose inner sizes
+The checker is the reason Efe exists. A matmul whose inner sizes
 don't match, such as `[B, T, D] @ [V, D]`, fails in PyTorch at run time,
 sometimes hours into training. `efe check` should reject it as soon as the file
 is written:

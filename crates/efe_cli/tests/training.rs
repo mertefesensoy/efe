@@ -1,4 +1,4 @@
-//! The CI training test (decision 72): a 2-8-2 MLP written in the language
+//! The CI training test (decision 72): a 2-8-2 MLP written in Efe
 //! trains with SGD on a generated, deterministic, linearly separable
 //! dataset (64 points in 2-D, two classes), read with `load_idx` from IDX
 //! files the test writes. Run by the debug `efe` binary, as a user would.

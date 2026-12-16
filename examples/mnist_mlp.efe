@@ -1,4 +1,4 @@
-// A 784-128-10 MLP that learns MNIST, written entirely in the language.
+// A 784-128-10 MLP that learns MNIST, written entirely in Efe.
 //
 // Download and decompress MNIST into `data/` first (README, "Training on
 // MNIST"), then run it from the repository's root:

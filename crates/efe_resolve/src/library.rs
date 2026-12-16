@@ -1,5 +1,5 @@
 //! The standard library: `std/prelude.efe`, the built-in functions written in
-//! the language itself.
+//! Efe itself.
 //!
 //! The file is compiled into the toolchain, then parsed and resolved once, the
 //! first time anything asks for it. Its function names become the prelude's

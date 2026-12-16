@@ -1,7 +1,7 @@
 //! The sample program checks cleanly, and the type of every `let` and
 //! constant matches a golden snapshot. The built-ins have their library
 //! signatures, so every value is typed except what `parameters` returns
-//! (`tensor[_]`, until the language has lists).
+//! (`tensor[_]`, until Efe has lists).
 //!
 //! To update the snapshot after an intended change, run
 //! `EFE_BLESS=1 cargo test -p efe_check --test sample` and review the diff.

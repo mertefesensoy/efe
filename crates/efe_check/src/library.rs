@@ -1,7 +1,7 @@
 //! The standard library's signatures, lowered once into call templates.
 //!
 //! `std/prelude.efe` (read by [`efe_resolve::library`]) declares most built-in
-//! functions as signatures in the language. Its declarations live in the
+//! functions as signatures written in Efe. Its declarations live in the
 //! library's own resolution, whose ids mean nothing in a user's file. So each
 //! signature is lowered once into a [`LibFn`]:
 //!

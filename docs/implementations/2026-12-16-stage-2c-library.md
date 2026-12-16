@@ -3,8 +3,8 @@
 - **Date:** 2026-12-16
 - **Status:** implemented
 - **Scope:**
-  - New `std/prelude.efe`: the built-in functions as signatures in the
-    language.
+  - New `std/prelude.efe`: the built-in functions as signatures written in
+    Efe.
   - `crates/efe_parser`: the `where` clause.
   - `crates/efe_resolve`: library mode, bound resolution, the prelude's names
     from the library.
@@ -18,7 +18,7 @@
 Stage 2b checked built-in calls loosely: their arguments were typed, and every
 result was `unknown`. 11 of the sample's 27 values were unchecked, and two of
 its six conversions (the `bf16` mask, `bf16(self.keep)`) couldn't be
-confirmed. Decision 25 makes the built-ins a library written in the language,
+confirmed. Decision 25 makes the built-ins a library written in Efe,
 and decision 30 makes 2c the stage where the sample checks clean with real
 types against a golden snapshot.
 
@@ -254,7 +254,7 @@ Decided with the owner:
 4. **Extras:** `expand(x, B, T, D)`, and the sample shows the 2a forms
    (dtype variables, rests, bounds, struct dimensions).
 5. **Two choices announced with the plan:** `zeros`/`ones` adapt like `0.0`,
-   and `parameters(…)` is `tensor[_]` until the language has lists.
+   and `parameters(…)` is `tensor[_]` until Efe has lists.
 
 Choices made while building. Before the commit the owner accepted 1, 2, 4
 and 5. After the merge, the same day, the owner accepted the rest (3 and

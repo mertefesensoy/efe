@@ -15,7 +15,7 @@
 //! | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0` |
 //! | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
 //! | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
-//! | `parameters(l1, …)` | every parameter of those layers: `tensor[_; ..]` until the language has lists |
+//! | `parameters(l1, …)` | every parameter of those layers: `tensor[_; ..]` until Efe has lists |
 //! | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`) |
 //! | `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
 //! | `load_idx("path")` | a tensor whose element type and shape are known only once the file is read (`tensor[_; ..]`); the path must be a string literal |
