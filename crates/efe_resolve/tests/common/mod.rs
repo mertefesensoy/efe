@@ -204,8 +204,12 @@ fn collect_file(file: &File<'_>, out: &mut Vec<Name>) {
             ItemKind::Layer(layer) => {
                 for member in &layer.members {
                     match &member.kind {
-                        MemberKind::Param { ty, .. } | MemberKind::Buffer { ty, .. } => {
+                        MemberKind::Param { ty, init, .. }
+                        | MemberKind::Buffer { ty, init, .. } => {
                             collect_type(ty, out);
+                            if let Some(init) = init {
+                                collect_expr(init, out);
+                            }
                         }
                         MemberKind::Fn(decl) => collect_fn(decl, out),
                     }

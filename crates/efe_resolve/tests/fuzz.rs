@@ -34,6 +34,8 @@ impl Lcg {
 const POOL: &[&str] = &[
     "fn f(",
     "where E: float",
+    " = normal(4, std: 0.1)",
+    "_T",
     "where N: int, ",
     "E: number",
     "fn g(self, ",

@@ -219,9 +219,13 @@ impl SpanCheck<'_> {
                     for member in &layer.members {
                         self.node(item.span, member.span, "member");
                         match &member.kind {
-                            MemberKind::Param { name, ty } | MemberKind::Buffer { name, ty } => {
+                            MemberKind::Param { name, ty, init }
+                            | MemberKind::Buffer { name, ty, init } => {
                                 self.node(member.span, name.span, "field name");
                                 self.ty(member.span, ty);
+                                if let Some(init) = init {
+                                    self.expr(member.span, init);
+                                }
                             }
                             MemberKind::Fn(decl) => self.fn_decl(member.span, decl),
                         }

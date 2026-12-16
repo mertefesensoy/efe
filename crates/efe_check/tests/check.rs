@@ -143,7 +143,10 @@ fn sizes_compare_by_value_and_in_normal_form() {
     let e = one_error(
         "let D = 512;\nfn f(x: tensor[f32; 4 * D], y: tensor[f32; 2047]) -> tensor[f32; 2047] { x + y }",
     );
-    assert_eq!(e.3.as_deref(), Some("[4 * D] + [2047]: 4 * D ≠ 2047"));
+    assert_eq!(
+        e.3.as_deref(),
+        Some("[4 * D] + [2047]: 4 * D (= 2048) ≠ 2047")
+    );
 }
 
 #[test]
@@ -327,12 +330,6 @@ fn methods_fields_and_members() {
     ));
     assert_eq!(found[0].1, "layer `L` has no member `Wq`");
     assert_eq!(found[0].4.as_deref(), Some("did you mean `W`?"));
-}
-
-#[test]
-fn building_a_layer_is_not_supported_yet() {
-    let e = one_error("layer L { }\nfn g() { let l = L(); }");
-    assert_eq!(e.0, K::Unsupported);
 }
 
 #[test]

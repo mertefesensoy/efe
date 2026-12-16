@@ -45,6 +45,8 @@ impl Lcg {
 const POOL: &[&str] = &[
     "fn",
     "where",
+    "param W: tensor[f32; 4] = ",
+    "= normal(4, std: 0.1);",
     "where E: float",
     "E: int,",
     "number",

@@ -21,6 +21,8 @@ pub const SPECIAL: &[&str] = &[
     "reshape",
     "zeros",
     "ones",
+    "normal",
+    "uniform",
     "expand",
     "maximum",
     "minimum",

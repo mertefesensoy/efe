@@ -180,10 +180,22 @@ pub fn check_invariants(
             }
             ItemKind::Layer(l) => {
                 for m in &l.members {
-                    if let MemberKind::Fn(f) = &m.kind {
-                        if let Some(body) = &f.body {
-                            block_values(body, &mut values);
+                    match &m.kind {
+                        MemberKind::Fn(f) => {
+                            if let Some(body) = &f.body {
+                                block_values(body, &mut values);
+                            }
                         }
+                        // An initializer is a value too.
+                        MemberKind::Param {
+                            init: Some(init), ..
+                        }
+                        | MemberKind::Buffer {
+                            init: Some(init), ..
+                        } => {
+                            values_in(init, &mut values);
+                        }
+                        _ => {}
                     }
                 }
             }

@@ -15,6 +15,7 @@
 //! | `fn f(x: T) -> U;` (no body) | `(fn f ((x: T)) -> U)` |
 //! | `fn f(x: T) -> U where E: float, I: int { … }` | `(fn f ((x: T)) -> U (where (E float) (I int)) (block …))` |
 //! | `layer L { param W: T; buffer m: T; fn … }` | `(layer L (param W: T) (buffer m: T) (fn …))` |
+//! | `param W: T = normal(D, D);` | `(param W: T = (call normal D D))` |
 //! | `struct S { d: i64; }`, `struct S[B, T] { … }` | `(struct S (d: i64))`, `(struct S [B T] …)` |
 //! | `let D = 512;` (top level) | `(const D 512)` |
 //! | `let mut x: f32 = 0.0;` | `(let mut (x: f32) 0.0)` |
@@ -129,8 +130,12 @@ fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
 fn write_member(out: &mut String, member: &LayerMember<'_>, indent: usize) {
     let wrapped = open_docs(out, &member.docs);
     match &member.kind {
-        MemberKind::Param { name, ty } => write_typed_field(out, "param", *name, ty),
-        MemberKind::Buffer { name, ty } => write_typed_field(out, "buffer", *name, ty),
+        MemberKind::Param { name, ty, init } => {
+            write_typed_field(out, "param", *name, ty, init.as_ref(), indent);
+        }
+        MemberKind::Buffer { name, ty, init } => {
+            write_typed_field(out, "buffer", *name, ty, init.as_ref(), indent);
+        }
         MemberKind::Fn(decl) => write_fn(out, decl, indent),
     }
     if wrapped {
@@ -138,13 +143,24 @@ fn write_member(out: &mut String, member: &LayerMember<'_>, indent: usize) {
     }
 }
 
-fn write_typed_field(out: &mut String, head: &str, name: Ident<'_>, ty: &Type<'_>) {
+fn write_typed_field(
+    out: &mut String,
+    head: &str,
+    name: Ident<'_>,
+    ty: &Type<'_>,
+    init: Option<&Expr<'_>>,
+    indent: usize,
+) {
     out.push('(');
     out.push_str(head);
     out.push(' ');
     out.push_str(name.name);
     out.push_str(": ");
     write_type(out, ty);
+    if let Some(init) = init {
+        out.push_str(" = ");
+        write_expr(out, init, indent);
+    }
     out.push(')');
 }
 

@@ -80,21 +80,33 @@ What exists (describe content here, not branch status, which goes stale):
     `axis:` by rule (`builtins.rs`).
   - The sample uses every 2a form and checks clean with real types: only
     `θ` and `∇θ` (`tensor[_]`, from `parameters`) are not fully known.
+- **Stage 2d (the training model)** (record `2026-12-16-stage-2d-training.md`).
+  - Member initializers (`param W: T = normal(D, D, std: 0.02);`), layers
+    built by calling them with members by name, the `param` rule, layer
+    cycles reported.
+  - `grad(loss, wrt: model)` is a `Model`; layer arithmetic (`+ -` same
+    layer, `* /` by a float, `-g`) and `norm(layer)`; `normal`, `uniform`.
+  - The sample has a `Model` layer, a `Step` struct, and updates with
+    `model - lr * clip_grad(g, max_norm: 1.0)`.
+  - With it, the four review fixes: `_T` names, the body hint, constant
+    values in labels, the `expand` hint for matmul and `maximum`.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it.
-- **Tests:** 466 in the workspace.
+- **Tests:** 484 in the workspace.
   - lexer 132 (35 unit, 93 integration, 4 doctests);
-  - parser 133 (8 unit, 122 integration including the 19-test stack suite, 3
+  - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
-  - resolver 96 (8 unit, 87 integration including 8 stack, 2 fuzz and 35
+  - resolver 99 (8 unit, 90 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 88 (10 unit, 43 rules, 18 library, 3 sample, 10 stack, 3 fuzz,
-    1 doctest);
+  - checker 102 (10 unit, 42 rules, 18 library, 15 layers, 3 sample, 10
+    stack, 3 fuzz, 1 doctest);
   - CLI 17 (4 unit, 13 integration).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
   248, `Type` 80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type`, and 2c
-  `Item` (a function's bounds); the parser's stack use did not change.
+  `Item` (a function's bounds); the parser's stack use did not change. (2d's
+  member initializers live in `LayerMember`, behind a `Vec`, so `Item` is
+  unchanged.)
 - **Design records** are in `docs/implementations/`:
   - `2026-12-15-lexer-v1.md`;
   - `2026-12-15-nfd-and-invisible-char-hints.md`;
@@ -109,6 +121,9 @@ What exists (describe content here, not branch status, which goes stale):
     building, all accepted. Section 6 has the stack measurements.
   - `2026-12-16-stage-2c-library.md`. Its section 5 lists ten choices made
     while building, all accepted.
+  - `2026-12-16-stage-2d-training.md`. Its section 5 lists ten choices made
+    while building; the owner accepted 1, 4, 8 and 9, and the rest are
+    pending.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -387,6 +402,33 @@ exists for the hint, and the sample has its six conversions.
     rules; `Item` is 248 bytes; bounds are function-only. No Stage 2 choice
     is pending.
 
+Stage 2d (the training model), decided with the owner:
+
+49. **Initializers are `= expr` on a member** (params and buffers). Building
+    a layer (`Attention()`, members by name) uses them; a member without one
+    must be given. This supersedes decision 48's "building a layer is
+    unsupported".
+50. **Layer sizes stay implicit:** unknown from outside; construction binds
+    them only within the call, and arithmetic checks the layer type. Declared
+    layer sizes (`layer Lin[I, O]`) are a recorded TODO.
+51. **A gradient has the layer's own type** (params hold gradients, buffers
+    are zero). Layer arithmetic: `+ -` between one layer type, `* /` by a
+    float scalar, unary `-`, through nested layers; `norm(layer)` is the
+    global L2 norm (`f32`). A `param` must be a float tensor or a layer;
+    other state is a `buffer`. `grad`'s `wrt:` must be a float tensor or a
+    layer.
+52. **Four review fixes** (the review itself was never found; the owner
+    confirmed these four readings of it):
+    a name starting with `_` (`_T`) is exempt from the single-use guard
+    (amends decision 20); the missing-body hint is "add a body: `{ … }`";
+    labels show a constant's value when it decides a mismatch
+    (`4 * D (= 2048) ≠ 2047`); the `expand` hint also covers matmul batch
+    dimensions and `maximum`/`minimum`.
+53. **Four 2d choices are accepted:** initializers can't read `self` or other
+    members; an integer literal scaling a layer adapts to a float (`2 * g`);
+    a layer result keeps its left layer operand's buffers; the `_` exemption
+    covers struct dimensions too.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -498,10 +540,9 @@ exists for the hint, and the sample has its six conversions.
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 2 is complete** with 2c (decision 30), and every choice in it is
-  signed off (decision 48). The next stage is the owner's call; ask before
-  planning it. Known gaps, from the 2b and 2c records: layers can't be built
-  (`Attention()`), bounds and generics are function-only, `parameters(…)` is
-  `tensor[_]` until there are lists, and the `expand` hint covers
-  elementwise operators only.
+- **Stage 2d** (the training model) followed Stage 2; six of its choices
+  await sign-off (record section 5). The next stage is the owner's call; ask
+  before planning it. Known gaps: declared layer sizes (`layer Lin[I, O]`,
+  decision 50's TODO), bounds and generics are function-only, and
+  `parameters(…)` is `tensor[_]` until there are lists.
 - Optionally, benchmarks and coverage-guided fuzzing.

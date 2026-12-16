@@ -63,6 +63,13 @@ const POOL: &[&str] = &[
     "grad(",
     "wrt: ",
     "where E: float",
+    "layer M { param W: tensor[f32; 4] = normal(4, std: 0.1); param l: L; buffer k: tensor[bool; 4]; }",
+    "layer A { param a: A; }",
+    "M(l: ",
+    "L()",
+    "grad(x, wrt: ",
+    " - 0.5 * ",
+    "norm(",
     "fn h(x: tensor[E; N]) -> tensor[E; N] where E: number { x * 2 }",
     "sum(x, axis: -1)",
     "transpose(x, 0, 1)",
@@ -215,6 +222,11 @@ const OPERANDS: &[&str] = &[
     "finite(a)",
     "half(a)",
     "half(m)",
+    "l",
+    "-l",
+    "Lw()",
+    "norm(l)",
+    "grad(s, wrt: l)",
 ];
 
 const OPS: &[&str] = &[
@@ -227,7 +239,7 @@ const OPS: &[&str] = &[
 fn fuzz_typed_expressions() {
     run_with_watchdog("typed expressions", |run| {
         let mut rng = Lcg(0x7E57_EFE0_2B00_0003);
-        let header = "struct Cfg[D] { w: tensor[f32; D, D]; }\nfn id(x: tensor[f32; ..S]) -> tensor[f32; ..S] { x }\nfn half(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float { x * 0.5 }\nfn f(a: tensor[f32; B, D], b: tensor[f32; D], s: f32, n: i64, m: tensor[bool; B, D], c: tensor[f16; B, D], cfg: Cfg[D]) -> f32 {\n    let e = ";
+        let header = "struct Cfg[D] { w: tensor[f32; D, D]; }\nfn id(x: tensor[f32; ..S]) -> tensor[f32; ..S] { x }\nfn half(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float { x * 0.5 }\nlayer Lw { param W: tensor[f32; 4] = zeros(4); }\nfn f(a: tensor[f32; B, D], b: tensor[f32; D], s: f32, n: i64, m: tensor[bool; B, D], c: tensor[f16; B, D], cfg: Cfg[D], l: Lw) -> f32 {\n    let e = ";
         let mut src = String::new();
         // How many cases reach the checker (they parse and resolve), and how
         // many of those are type errors: the generator must do both, or it

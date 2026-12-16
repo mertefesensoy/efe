@@ -95,6 +95,13 @@ struct SigVar<'a> {
     in_expr: bool,
 }
 
+/// True if the single-use guard reports `v`: it is named only once, and its
+/// name doesn't start with `_`. A leading underscore (`_T`) marks a name used
+/// once on purpose, as `_x` does for an unused variable in Rust.
+fn single_use(v: &SigVar<'_>) -> bool {
+    v.uses == 1 && !v.name.starts_with('_')
+}
+
 /// Which list of signature variables a report or a declaration is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -151,6 +158,9 @@ pub(crate) struct Resolver<'a> {
     /// no body, and the built-in functions are not declared (the library is
     /// where they come from).
     library: bool,
+    /// True while a layer member's initializer is resolved: it runs when the
+    /// layer is built, so there is no `self` and no other member to read.
+    in_initializer: bool,
 }
 
 impl<'a> Resolver<'a> {
@@ -176,6 +186,7 @@ impl<'a> Resolver<'a> {
             self_def: None,
             signature_params: Vec::new(),
             library,
+            in_initializer: false,
         }
     }
 
@@ -391,7 +402,7 @@ impl<'a> Resolver<'a> {
                 ResolveErrorKind::MissingBody,
                 decl.name.span,
                 format!("`{}` has no body", decl.name.name),
-                Some("only the standard library declares functions without a body".to_owned()),
+                Some("add a body: `{ … }`".to_owned()),
             ),
         }
         self.pop_scope();
@@ -582,6 +593,21 @@ impl<'a> Resolver<'a> {
                 self.resolve_type(ty, mode);
             }
         }
+        // Initializers, once every size is declared: they may name
+        // constants, built-ins and the layer's own sizes, but not `self`.
+        for member in &decl.members {
+            if let MemberKind::Param {
+                init: Some(init), ..
+            }
+            | MemberKind::Buffer {
+                init: Some(init), ..
+            } = &member.kind
+            {
+                self.in_initializer = true;
+                self.visit_expr(init);
+                self.in_initializer = false;
+            }
+        }
         for (member, member_def) in decl.members.iter().zip(member_defs) {
             if let MemberKind::Fn(f) = &member.kind {
                 self.visit_fn(f, member_def, true);
@@ -612,7 +638,7 @@ impl<'a> Resolver<'a> {
             Scope::Layer => &self.layer_vars,
             Scope::Struct => &self.struct_vars,
         };
-        if vars.iter().all(|v| v.uses != 1) {
+        if vars.iter().all(|v| !single_use(v)) {
             return;
         }
         let constants = self.constant_names();
@@ -623,7 +649,7 @@ impl<'a> Resolver<'a> {
             let singles: Vec<(usize, Span)> = vars
                 .iter()
                 .enumerate()
-                .filter(|(_, v)| v.uses == 1 && v.kind == kind)
+                .filter(|(_, v)| single_use(v) && v.kind == kind)
                 .map(|(i, v)| (i, v.span))
                 .collect();
             if singles.is_empty() {
@@ -1129,7 +1155,14 @@ impl<'a> Resolver<'a> {
             self.record(span, def, Role::Value);
             return;
         }
-        let (message, hint) = if self.layer.is_some() {
+        let (message, hint) = if self.in_initializer {
+            (
+                "`self` isn't available in an initializer",
+                Some(
+                    "an initializer runs while the layer is built; use constants, the layer's sizes and built-ins",
+                ),
+            )
+        } else if self.layer.is_some() {
             (
                 "this method has no `self` parameter",
                 Some("add `self` as its first parameter: `fn name(self, …)`"),
@@ -1149,6 +1182,12 @@ impl<'a> Resolver<'a> {
     /// or the closest name in scope.
     fn value_hint(&self, name: &str) -> Option<String> {
         if let Some(layer) = &self.layer {
+            if layer.members.contains_key(name) && self.in_initializer {
+                return Some(format!(
+                    "`{name}` is a member of layer `{}`; an initializer can't read other members",
+                    layer.name
+                ));
+            }
             if layer.members.contains_key(name) {
                 return Some(if self.self_def.is_some() {
                     format!(

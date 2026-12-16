@@ -94,6 +94,23 @@ fn where_clause_errors_keep_the_function() {
     }
 }
 #[test]
+fn layer_member_initializers() {
+    assert_eq!(
+        sexpr(
+            "layer L {\n    param W: tensor[f32; D, D] = normal(D, D, std: 0.02);\n    buffer m: tensor[bool; D];\n}"
+        ),
+        "(file\n  (layer L\n    (param W: (tensor f32 D D) = (call normal D D (std: 0.02)))\n    (buffer m: (tensor bool D))))"
+    );
+    // A missing value is one error; a missing `;` points at the line's end;
+    // every member still parses.
+    let src = "layer M {\n    param W: tensor[f32; D] = ;\n    param b: tensor[f32; D] = zeros(D)\n    buffer k: tensor[f32; D];\n}";
+    assert_eq!(diags(src).len(), 2, "{:?}", diags(src));
+    assert_eq!(
+        to_sexpr(&parsed(src).file),
+        "(file\n  (layer M\n    (param W: (tensor f32 D) = (error))\n    (param b: (tensor f32 D) = (call zeros D))\n    (buffer k: (tensor f32 D))))"
+    );
+}
+#[test]
 fn structs_with_dimensions() {
     assert_eq!(
         sexpr("struct Batch[B, T] {\n    x: tensor[f16; B, T];\n    y: tensor[i32; B];\n}"),

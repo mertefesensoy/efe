@@ -35,7 +35,42 @@ use crate::error::CheckErrorKind;
 use crate::infer::Kind;
 use crate::ty::{Dt, Shape, TensorTy, Ty, dim_text, is_float, is_int, shape_text};
 
+/// A broadcast's operands, for the `expand` hint: each side's source text,
+/// and the dimensions that follow the broadcast ones on that side (a matmul's
+/// matrix dimensions; none for an elementwise operator).
+#[derive(Clone, Copy)]
+pub(crate) struct Sides<'s> {
+    pub(crate) texts: (&'s str, &'s str),
+    pub(crate) tails: (&'s [Dim], &'s [Dim]),
+}
+
+impl<'s> Sides<'s> {
+    /// The operands of an elementwise operation.
+    pub(crate) fn elementwise(a: &'s str, b: &'s str) -> Self {
+        Self {
+            texts: (a, b),
+            tails: (&[], &[]),
+        }
+    }
+}
+
 impl<'a> Checker<'a, '_> {
+    /// A size for a mismatch label: its text, and when its constants have
+    /// values that decide it, the value too: `4 * D (= 2048)`.
+    pub(crate) fn dim_shown(&self, d: &Dim) -> String {
+        let text = dim_text(d, &self.namer());
+        let Some(p) = d.poly() else {
+            return text;
+        };
+        if p.as_constant().is_some() {
+            return text;
+        }
+        match self.fold(p) {
+            Some(n) => format!("{text} (= {n})"),
+            None => text,
+        }
+    }
+
     /// `lhs op rhs`, given both sides' types.
     pub(crate) fn binary(
         &mut self,
@@ -51,6 +86,9 @@ impl<'a> Checker<'a, '_> {
             (Ty::Tensor(a), Ty::Tensor(b)) => (a, b),
             (Ty::Unknown | Ty::Never, Ty::Tensor(_) | Ty::Unknown | Ty::Never)
             | (Ty::Tensor(_), Ty::Unknown | Ty::Never) => return Ty::Unknown,
+            (a, b) if matches!(a, Ty::Layer { .. }) || matches!(b, Ty::Layer { .. }) => {
+                return self.layer_arithmetic(op, &a, &b, span, lhs, rhs);
+            }
             (a, b) => {
                 let (bad, at) = if matches!(a, Ty::Tensor(_) | Ty::Unknown | Ty::Never) {
                     (b, rhs.span)
@@ -86,6 +124,149 @@ impl<'a> Checker<'a, '_> {
             | BinaryOp::ElemMul
             | BinaryOp::Pow => self.arithmetic(op, &lt, &rt, span, lhs, rhs),
         }
+    }
+
+    /// Arithmetic with a layer, member by member: `+` and `-` between two
+    /// layers of one type, `*` by a float scalar on either side, `/` by one on
+    /// the right. The result is a new layer of that type (a gradient is one:
+    /// `model - lr * g`). Nothing else applies to a layer.
+    #[inline(never)]
+    fn layer_arithmetic(
+        &mut self,
+        op: BinaryOp,
+        l: &Ty,
+        r: &Ty,
+        span: Span,
+        lhs: &Expr<'a>,
+        rhs: &Expr<'a>,
+    ) -> Ty {
+        let def_of = |t: &Ty| match t {
+            Ty::Layer { def, .. } => Some(*def),
+            _ => None,
+        };
+        let gradual = |t: &Ty| matches!(t, Ty::Unknown | Ty::Never);
+        let (ld, rd) = (def_of(l), def_of(r));
+        let sym = op.as_str();
+        let layer = |def| Ty::Layer { def, own: false };
+        match (op, ld, rd) {
+            (BinaryOp::Add | BinaryOp::Sub, Some(a), Some(b)) if a == b => layer(a),
+            (BinaryOp::Add | BinaryOp::Sub, Some(_), Some(_)) => {
+                let (x, y) = (self.show(l), self.show(r));
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    span,
+                    format!("`{sym}` needs two layers of one type, but these are `{x}` and `{y}`"),
+                    None,
+                    None,
+                );
+                Ty::Error
+            }
+            (BinaryOp::Add | BinaryOp::Sub, Some(a), None) if gradual(r) => layer(a),
+            (BinaryOp::Add | BinaryOp::Sub, None, Some(a)) if gradual(l) => layer(a),
+            (BinaryOp::Add | BinaryOp::Sub, Some(_), None)
+            | (BinaryOp::Add | BinaryOp::Sub, None, Some(_)) => {
+                let (other, at, kind) = if ld.is_some() {
+                    (r, rhs.span, l)
+                } else {
+                    (l, lhs.span, r)
+                };
+                let (o, k) = (self.show(other), self.show(kind));
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("`{sym}` takes a layer only with another `{k}`, not `{o}`"),
+                    None,
+                    Some("to scale a layer, multiply it: `lr * g`".to_owned()),
+                );
+                Ty::Error
+            }
+            (BinaryOp::Mul, Some(_), Some(_)) => {
+                self.error(
+                    CheckErrorKind::NeedsScalar,
+                    span,
+                    "`*` needs a scalar on one side".to_owned(),
+                    None,
+                    Some("a layer scales by a float, as in `lr * g`".to_owned()),
+                );
+                Ty::Error
+            }
+            (BinaryOp::Mul, Some(a), None) => {
+                if self.layer_factor(r, rhs.span) {
+                    layer(a)
+                } else {
+                    Ty::Error
+                }
+            }
+            (BinaryOp::Mul, None, Some(a)) => {
+                if self.layer_factor(l, lhs.span) {
+                    layer(a)
+                } else {
+                    Ty::Error
+                }
+            }
+            (BinaryOp::Div, Some(a), None) => {
+                if self.layer_factor(r, rhs.span) {
+                    layer(a)
+                } else {
+                    Ty::Error
+                }
+            }
+            _ => {
+                let at = if ld.is_some() { lhs.span } else { rhs.span };
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("`{sym}` doesn't apply to a layer"),
+                    None,
+                    Some(
+                        "a layer takes `+` and `-` with one of its type, and `*` and `/` by a float"
+                            .to_owned(),
+                    ),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// Checks what scales a layer: a float scalar. A literal adapts, and so
+    /// does a typed scalar to each member's float type. False after an error.
+    fn layer_factor(&mut self, t: &Ty, at: Span) -> bool {
+        let tt = match t {
+            Ty::Unknown | Ty::Never => return true,
+            Ty::Error => return false,
+            Ty::Tensor(tt) if tt.shape.dims().is_none_or(<[Dim]>::is_empty) => tt,
+            other => {
+                let shown = self.show(other);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("a layer scales by a float scalar, not `{shown}`"),
+                    None,
+                    None,
+                );
+                return false;
+            }
+        };
+        let fits = match self.infer.resolve(tt.dtype) {
+            Dt::Known(e) => is_float(e),
+            Dt::Var(_) => {
+                let float = self.infer.fresh(Kind::Float);
+                self.infer.unify(float, tt.dtype).is_ok()
+            }
+            Dt::Param(_) => return !self.lacks_kind(tt.dtype, Kind::Float, "scaling a layer", at),
+            Dt::Unknown => true,
+        };
+        if !fits {
+            let shown = self.show_dt(tt.dtype);
+            self.error(
+                CheckErrorKind::DtypeMismatch,
+                at,
+                format!("a layer scales by a float, not `{shown}`"),
+                None,
+                Some(format!("convert it: `f32({})`", self.text(at))),
+            );
+        }
+        fits
     }
 
     fn arithmetic(
@@ -148,7 +329,8 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         }
-        let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some((lhs, rhs)))
+        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides))
         else {
             return Ty::Error;
         };
@@ -202,7 +384,8 @@ impl<'a> Checker<'a, '_> {
                 }
             }
         }
-        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some((lhs, rhs))) {
+        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides)) {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
@@ -241,7 +424,8 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         }
-        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some((lhs, rhs))) {
+        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides)) {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
@@ -319,22 +503,23 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// When a mismatch `x ≠ y` comes from a size of 1 on one side, the call
-    /// that stretches it: `expand(a, B, T, D)`, to the other side's shape, if
-    /// that shape is fully known and at least as long.
+    /// that stretches it: `expand(a, B, T, D)`, to the other side's shape (and
+    /// the stretched side's own trailing dimensions, for a matmul), if every
+    /// size in it is known and it is at least as long.
     fn expand_hint(
         &self,
         a: &Shape,
         b: &Shape,
         x: &Dim,
         y: &Dim,
-        sides: Option<(&Expr<'a>, &Expr<'a>)>,
+        sides: Option<Sides<'_>>,
     ) -> Option<String> {
-        let (le, re) = sides?;
+        let sides = sides?;
         let is_one = |d: &Dim| d.poly().and_then(Poly::as_constant) == Some(1);
-        let (short, expr, target) = if is_one(x) {
-            (a, le, b)
+        let (short, text, target, tail) = if is_one(x) {
+            (a, sides.texts.0, b, sides.tails.0)
         } else if is_one(y) {
-            (b, re, a)
+            (b, sides.texts.1, a, sides.tails.1)
         } else {
             return None;
         };
@@ -342,11 +527,18 @@ impl<'a> Checker<'a, '_> {
         if dims.len() < short.dims()?.len() {
             return None;
         }
+        // `_` is not a value: suggest the call only with every size known.
+        if dims.iter().chain(tail).any(|d| *d == Dim::Unknown) {
+            return None;
+        }
         let names = self.namer();
-        let dims: Vec<String> = dims.iter().map(|d| dim_text(d, &names)).collect();
+        let dims: Vec<String> = dims
+            .iter()
+            .chain(tail)
+            .map(|d| dim_text(d, &names))
+            .collect();
         Some(format!(
-            "a size of 1 doesn't stretch by itself; stretch it explicitly: `expand({}, {})`",
-            self.arg_text(expr),
+            "a size of 1 doesn't stretch by itself; stretch it explicitly: `expand({text}, {})`",
             dims.join(", ")
         ))
     }
@@ -408,7 +600,7 @@ impl<'a> Checker<'a, '_> {
         a: &Shape,
         b: &Shape,
         span: Span,
-        sides: Option<(&Expr<'a>, &Expr<'a>)>,
+        sides: Option<Sides<'_>>,
     ) -> Option<Shape> {
         if a.is_scalar() {
             return Some(b.clone());
@@ -424,8 +616,8 @@ impl<'a> Checker<'a, '_> {
                     "{} {op} {}: {} ≠ {}",
                     shape_text(a, &names),
                     shape_text(b, &names),
-                    dim_text(x, &names),
-                    dim_text(y, &names)
+                    self.dim_shown(x),
+                    self.dim_shown(y)
                 );
                 let hint = self.expand_hint(a, b, x, y, sides).unwrap_or_else(|| {
                     "a lower-rank tensor must equal the other's last dimensions exactly".to_owned()
@@ -521,8 +713,8 @@ impl<'a> Checker<'a, '_> {
                     "{} @ {}: {} ≠ {}",
                     shape_text(a, &names),
                     shape_text(b, &names),
-                    dim_text(ka, &names),
-                    dim_text(kb, &names)
+                    self.dim_shown(ka),
+                    self.dim_shown(kb)
                 );
                 // When the right side's last size is the one that fits, the
                 // right side is most likely transposed.
@@ -556,12 +748,18 @@ impl<'a> Checker<'a, '_> {
                     }
                     (_, 1) => Shape::known(ad[..ra - 1].to_vec()),
                     _ => {
+                        // The batch dimensions broadcast; each side keeps its
+                        // own matrix dimensions, which an `expand` must too.
+                        let sides = Sides {
+                            texts: (self.arg_text(lhs), self.arg_text(rhs)),
+                            tails: (&ad[ra - 2..], &bd[rb - 2..]),
+                        };
                         let batch = self.broadcast(
                             "@",
                             &Shape::known(ad[..ra - 2].to_vec()),
                             &Shape::known(bd[..rb - 2].to_vec()),
                             span,
-                            None,
+                            Some(sides),
                         );
                         let Some(mut batch) = batch else {
                             return Ty::Error;
