@@ -1,0 +1,1648 @@
+//! The interpreter: frames, regions, ops and calls.
+//!
+//! # Execution
+//!
+//! A call gets a [`Frame`]: a slot per IR value and per `let mut` slot, and
+//! the sizes, ranks and element types its signature binds (`Env`). A region
+//! runs its ops in order until a terminator: `yield`, `condition`, or
+//! `return`, which unwinds every enclosing region of the call.
+//!
+//! # Runtime checks (C11)
+//!
+//! `conform` checks a value against a type, binding what isn't bound yet:
+//!
+//! - at a call's entry (each argument against its parameter), so `B` in
+//!   `x: tensor[f32; B, D]` takes the argument's size and every other `B`
+//!   must agree; sizes written as arithmetic (`2 * N`) are checked once the
+//!   names in them are bound;
+//! - at `return`, at struct and layer construction, and at `check` ops.
+//!
+//! A weak value (C4) takes the type it is checked against.
+//!
+//! # In-place writes (C10)
+//!
+//! `x[i] = v` lowers to `local.get`, `index_set`, `local.set` on one slot.
+//! When those three ops follow each other and nothing else reads the two
+//! values in between, the tensor moves out of the slot, is written, and
+//! moves back: if nothing else shares its storage, no copy is made. Another
+//! owner (`let mut a = b;` shares `b`'s storage) makes the write copy first,
+//! so `b` never changes.
+//!
+//! # Stack
+//!
+//! An interpreted call recurses through `call`, `region`, `op` and the ops
+//! that hold regions; those stay thin, and the work of an op runs in
+//! `#[inline(never)]` helpers, so 1,000 nested calls fit the CLI's 8 MiB
+//! thread in a debug build (C21).
+
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::rc::Rc;
+
+use efe_check::dim::{Atom, Dim, Poly};
+use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
+use efe_ir::{
+    BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, Module, Op, OpKind, Region,
+    ValueId,
+};
+use efe_parser::{Dtype, ElemType, Span};
+use efe_resolve::{DefId, DefKind};
+
+use crate::builtins;
+use crate::error::{Fail, RuntimeError, Stop};
+use crate::format;
+use crate::index;
+use crate::ops;
+use crate::rng::Rng;
+use crate::value::{Agg, Data, Tensor, Value, adopt, convert, is_float, type_text};
+use crate::{Options, Stats};
+
+/// What a region ended with.
+enum Flow {
+    /// It ran out of ops (never, in a verified module).
+    Next,
+    /// `yield`, with a value or none.
+    Yield(Option<Value>),
+    /// `return`: leaves the function.
+    Return(Value),
+    /// `condition`, ending a `while`'s condition.
+    Cond(bool),
+}
+
+/// What a call's signature binds.
+#[derive(Default, Debug, Clone)]
+struct Env {
+    dims: HashMap<DefId, i64>,
+    dtypes: HashMap<DefId, ElemType>,
+    rests: HashMap<DefId, Vec<usize>>,
+}
+
+/// One call's values.
+struct Frame {
+    values: Vec<Option<Value>>,
+    slots: Vec<Option<Value>>,
+    env: Env,
+}
+
+/// Which ops of a function move values instead of copying them (C10).
+#[derive(Default)]
+struct Moves {
+    /// `local.get` results taken out of their slot.
+    take_slot: HashSet<ValueId>,
+    /// `index_set` results whose base is moved, not shared.
+    take_base: HashSet<ValueId>,
+    /// Values a `local.set` moves into its slot.
+    take_set: HashSet<ValueId>,
+}
+
+pub(crate) struct Interp<'m, 'o> {
+    m: &'m Module,
+    out: &'o mut dyn Write,
+    rng: Rng,
+    globals: Vec<Option<Value>>,
+    /// The call sites of the active calls, outermost first.
+    calls: Vec<Span>,
+    max_calls: usize,
+    /// The blocks open at once across the active calls, and their limit.
+    blocks: usize,
+    max_blocks: usize,
+    /// The stack address where the run started, and how much stack below it
+    /// the run may use (`Options::stack_budget`).
+    stack_base: usize,
+    stack_budget: usize,
+    pub(crate) stats: Stats,
+    moves: Vec<Option<Rc<Moves>>>,
+}
+
+type R<T> = Result<T, Stop>;
+
+impl<'m, 'o> Interp<'m, 'o> {
+    pub(crate) fn new(m: &'m Module, out: &'o mut dyn Write, options: &Options) -> Self {
+        Self {
+            m,
+            out,
+            rng: Rng::new(options.seed),
+            globals: vec![None; m.globals.len()],
+            calls: Vec::new(),
+            max_calls: options.max_calls,
+            blocks: 0,
+            max_blocks: options.max_blocks,
+            stack_base: 0,
+            stack_budget: options.stack_budget,
+            stats: Stats::default(),
+            moves: vec![None; m.functions.len()],
+        }
+    }
+
+    /// Evaluates every constant, in the module's order (dependencies first),
+    /// then calls `main`.
+    pub(crate) fn run(&mut self) -> R<()> {
+        self.stack_base = stack_address();
+        for (i, g) in self.m.globals.iter().enumerate() {
+            let v = self.invoke(g.init, Vec::new(), g.span, None)?;
+            self.globals[i] = Some(v);
+        }
+        let Some(main) = self.m.main else {
+            return Err(self.fail(Fail::new("the program has no `fn main()`"), Span::new(0, 0)));
+        };
+        let f = self.m.function(main);
+        if !f.params.is_empty() || f.ret != Ty::Unit {
+            return Err(self.fail(
+                Fail::new("`main` must take no parameters and return nothing: `fn main()`"),
+                f.span,
+            ));
+        }
+        self.invoke(main, Vec::new(), f.span, None)?;
+        self.out.flush().map_err(output_error)
+    }
+
+    // ----- Errors -----
+
+    /// A backstop: stops cleanly before the thread's stack runs out. The
+    /// counted limits (`max_calls`, `max_blocks`) stop every program first
+    /// on a [`crate::STACK_SIZE`] thread, in debug and release builds alike
+    /// (record section 3); this guards an embedder's smaller thread or a
+    /// stack-hungry case nobody measured. Checked at every call and region.
+    #[inline(never)]
+    fn stack_check(&self, at: Span) -> R<()> {
+        let used = self.stack_base.saturating_sub(stack_address());
+        if used > self.stack_budget {
+            return Err(self.too_deep(at));
+        }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn too_deep(&self, at: Span) -> Stop {
+        self.fail(
+            Fail::new(format!(
+                "out of stack: the active calls and blocks need more than {} MiB",
+                self.stack_budget / (1024 * 1024)
+            ))
+            .hint("a recursion this deep usually never ends; check its base case"),
+            at,
+        )
+    }
+
+    fn fail(&self, f: Fail, span: Span) -> Stop {
+        Stop::Error(Box::new(RuntimeError {
+            message: f.message,
+            span,
+            hint: f.hint,
+            calls: self.calls.iter().rev().copied().collect(),
+        }))
+    }
+
+    fn internal(&self, what: &str, span: Span) -> Stop {
+        self.fail(
+            Fail::new(format!("internal error in the interpreter: {what}")),
+            span,
+        )
+    }
+
+    // ----- Calls -----
+
+    /// Calls `func` with `args`. `site` is the call's source, for the
+    /// `called from` notes; `None` for `main` and constants.
+    fn invoke(&mut self, func: FuncId, args: Vec<Value>, at: Span, site: Option<Span>) -> R<Value> {
+        self.stack_check(at)?;
+        if site.is_some() && self.calls.len() >= self.max_calls {
+            return Err(self.fail(
+                Fail::new(format!(
+                    "too many nested calls: the limit is {}",
+                    self.max_calls
+                ))
+                .hint("a recursion this deep usually never ends; check its base case"),
+                at,
+            ));
+        }
+        let f = self.m.function(func);
+        let mut fr = Frame {
+            values: vec![None; f.values.len()],
+            slots: vec![None; f.slots.len()],
+            env: Env::default(),
+        };
+        self.enter(f, &mut fr, args, at)?;
+        if let Some(s) = site {
+            self.calls.push(s);
+        }
+        let result = self.body(func, f, &mut fr);
+        if site.is_some() {
+            self.calls.pop();
+        }
+        result
+    }
+
+    fn body(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame) -> R<Value> {
+        match self.region(func, f, fr, &f.body)? {
+            Flow::Return(v) => Ok(v),
+            _ => Err(self.internal("a function's body ended without `return`", f.span)),
+        }
+    }
+
+    /// Binds the parameters: each argument checked against its type, the
+    /// sizes and types it carries bound for the body.
+    #[inline(never)]
+    fn enter(&mut self, f: &'m Function, fr: &mut Frame, args: Vec<Value>, at: Span) -> R<()> {
+        if args.len() != f.params.len() {
+            return Err(self.internal(
+                &format!("`{}` called with {} arguments", f.name, args.len()),
+                at,
+            ));
+        }
+        let mut deferred = Vec::new();
+        for (p, a) in f.params.iter().zip(args) {
+            if let Some(d) = p.size_of {
+                if let Some(n) = a.tensor().and_then(Tensor::as_int) {
+                    fr.env.dims.insert(d, i64::try_from(n).unwrap_or(i64::MAX));
+                }
+            }
+            let shown = type_text(&a, &|d| self.m.def_name(d).to_owned());
+            match self.conform(a, &p.ty, &mut fr.env, &mut deferred) {
+                Ok(v) => fr.values[p.value.0 as usize] = Some(v),
+                Err(e) => {
+                    let fail = self.mismatch(
+                        e,
+                        &format!("argument `{}` of `{}`", p.name, f.name),
+                        &p.ty,
+                        &shown,
+                        &fr.env,
+                    );
+                    return Err(self.fail(fail, at));
+                }
+            }
+        }
+        self.deferred(deferred, &fr.env, &format!("the arguments of `{}`", f.name))
+            .map_err(|e| self.fail(e, at))
+    }
+
+    // ----- Regions -----
+
+    fn region(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, r: &'m Region) -> R<Flow> {
+        if let Some(op) = r.ops.first() {
+            self.stack_check(op.span)?;
+        }
+        for op in &r.ops {
+            match self.op(func, f, fr, op)? {
+                Flow::Next => {}
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    /// A nested region: an `if` or `else` branch, a loop's condition or
+    /// body, or the right side of `&&`/`||`. At most `max_blocks` are open
+    /// at once across the active calls (a function's body is part of its
+    /// call, not a block). Counted, not measured in bytes, so a program
+    /// stops at the same point in every build.
+    fn block(
+        &mut self,
+        func: FuncId,
+        f: &'m Function,
+        fr: &mut Frame,
+        r: &'m Region,
+        at: Span,
+    ) -> R<Flow> {
+        if self.blocks >= self.max_blocks {
+            return Err(self.too_many_blocks(at));
+        }
+        self.blocks += 1;
+        let flow = self.region(func, f, fr, r);
+        self.blocks -= 1;
+        flow
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn too_many_blocks(&self, at: Span) -> Stop {
+        self.fail(
+            Fail::new(format!(
+                "too deeply nested: more than {} blocks are open at once in the active calls",
+                self.max_blocks
+            ))
+            .hint("a recursion this deep usually never ends; check its base case"),
+            at,
+        )
+    }
+
+    fn op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        match &op.kind {
+            OpKind::If { .. } => self.if_op(func, f, fr, op),
+            OpKind::For { .. } => self.for_op(func, f, fr, op),
+            OpKind::While { .. } => self.while_op(func, f, fr, op),
+            OpKind::LogicThen { .. } => self.logic_op(func, f, fr, op),
+            OpKind::Call { .. } | OpKind::CallMethod { .. } => self.call_op(fr, op),
+            OpKind::Yield(v) => Ok(Flow::Yield(match v {
+                Some(v) => Some(self.get(fr, *v, op.span)?),
+                None => None,
+            })),
+            OpKind::Return(v) => self.return_op(f, fr, *v, op.span),
+            OpKind::Condition(c) => {
+                let c = self.scalar_bool(fr, *c, op.span, "a `while` condition")?;
+                Ok(Flow::Cond(c))
+            }
+            OpKind::Unreachable => Err(self.internal("reached `unreachable`", op.span)),
+            _ => {
+                let v = self.simple(func, f, fr, op)?;
+                fr.values[op.result.0 as usize] = Some(v);
+                Ok(Flow::Next)
+            }
+        }
+    }
+
+    fn if_op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        let OpKind::If {
+            cond,
+            then_region,
+            else_region,
+        } = &op.kind
+        else {
+            return Ok(Flow::Next);
+        };
+        let c = self.scalar_bool(fr, *cond, op.span, "the condition of `if`")?;
+        let r = if c { then_region } else { else_region };
+        let flow = self.block(func, f, fr, r, op.span)?;
+        self.finish_region_op(fr, op, flow)
+    }
+
+    /// The value an op with a region gives: what its region yielded, or `()`.
+    #[inline(never)]
+    fn finish_region_op(&mut self, fr: &mut Frame, op: &Op, flow: Flow) -> R<Flow> {
+        match flow {
+            Flow::Return(v) => Ok(Flow::Return(v)),
+            Flow::Yield(v) => {
+                fr.values[op.result.0 as usize] = Some(v.unwrap_or(Value::Unit));
+                Ok(Flow::Next)
+            }
+            Flow::Next | Flow::Cond(_) => {
+                Err(self.internal("a region ended without `yield`", op.span))
+            }
+        }
+    }
+
+    fn for_op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        let OpKind::For { range, var, body } = &op.kind else {
+            return Ok(Flow::Next);
+        };
+        let (lo, hi, dtype) = self.loop_bounds(f, fr, *range, *var, op.span)?;
+        let mut i = lo;
+        while i < hi {
+            let iv = loop_value(i, dtype);
+            fr.values[var.0 as usize] = Some(iv);
+            match self.block(func, f, fr, body, op.span)? {
+                Flow::Return(v) => return Ok(Flow::Return(v)),
+                Flow::Yield(_) => {}
+                _ => return Err(self.internal("a loop body ended without `yield`", op.span)),
+            }
+            i += 1;
+        }
+        fr.values[op.result.0 as usize] = Some(Value::Unit);
+        Ok(Flow::Next)
+    }
+
+    #[inline(never)]
+    fn loop_bounds(
+        &mut self,
+        f: &Function,
+        fr: &mut Frame,
+        range: ValueId,
+        var: ValueId,
+        at: Span,
+    ) -> R<(i128, i128, Dtype)> {
+        let r = self.get(fr, range, at)?;
+        let Value::Range(lo, hi) = r else {
+            return Err(self.fail(Fail::new("a `for` loop runs over a range"), at));
+        };
+        let Some(hi) = hi else {
+            return Err(self.fail(Fail::new("a `for` loop needs a range with an end"), at));
+        };
+        let dtype = match f.values.get(var.0 as usize) {
+            Some(Ty::Tensor(t)) => match t.dtype {
+                Dt::Known(ElemType::Num(d)) if !is_float(d) => d,
+                _ => Dtype::I64,
+            },
+            _ => Dtype::I64,
+        };
+        Ok((i128::from(lo.unwrap_or(0)), i128::from(hi), dtype))
+    }
+
+    fn while_op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        let OpKind::While { cond, body } = &op.kind else {
+            return Ok(Flow::Next);
+        };
+        loop {
+            match self.block(func, f, fr, cond, op.span)? {
+                Flow::Cond(true) => {}
+                Flow::Cond(false) => break,
+                Flow::Return(v) => return Ok(Flow::Return(v)),
+                _ => {
+                    return Err(
+                        self.internal("a `while` condition ended without `condition`", op.span)
+                    );
+                }
+            }
+            match self.block(func, f, fr, body, op.span)? {
+                Flow::Return(v) => return Ok(Flow::Return(v)),
+                Flow::Yield(_) => {}
+                _ => return Err(self.internal("a loop body ended without `yield`", op.span)),
+            }
+        }
+        fr.values[op.result.0 as usize] = Some(Value::Unit);
+        Ok(Flow::Next)
+    }
+
+    /// `a && b` or `a || b` whose left side's rank wasn't known statically.
+    fn logic_op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        let OpKind::LogicThen {
+            op: logic,
+            lhs,
+            rhs,
+        } = &op.kind
+        else {
+            return Ok(Flow::Next);
+        };
+        let l = self.get(fr, *lhs, op.span)?;
+        let and = *logic == Logic::And;
+        if let Some(b) = l.tensor().and_then(Tensor::as_bool) {
+            if b != and {
+                fr.values[op.result.0 as usize] = Some(Value::Tensor(Tensor::bool(b)));
+                return Ok(Flow::Next);
+            }
+        }
+        let flow = self.block(func, f, fr, rhs, op.span)?;
+        let r = match flow {
+            Flow::Yield(Some(v)) => v,
+            Flow::Return(v) => return Ok(Flow::Return(v)),
+            _ => {
+                return Err(
+                    self.internal("a short-circuit's region ended without a value", op.span)
+                );
+            }
+        };
+        let v = self.logic_finish(l, r, and, op.span)?;
+        fr.values[op.result.0 as usize] = Some(v);
+        Ok(Flow::Next)
+    }
+
+    #[inline(never)]
+    fn logic_finish(&mut self, l: Value, r: Value, and: bool, at: Span) -> R<Value> {
+        let symbol = if and { "&&" } else { "||" };
+        let (Value::Tensor(lt), Value::Tensor(rt)) = (&l, &r) else {
+            return Err(self.fail(Fail::new(format!("`{symbol}` needs `bool` operands")), at));
+        };
+        if lt.shape.is_empty() {
+            // The left side short-circuited; the right side must be a scalar
+            // too (decision 74).
+            return match rt.as_bool() {
+                Some(b) => Ok(Value::Tensor(Tensor::bool(b))),
+                None => Err(self.fail(
+                    Fail::new(format!(
+                        "the right side of `{symbol}` must be a scalar `bool` when the left side is one, but it is `{}`",
+                        crate::value::tensor_type_text(rt)
+                    )),
+                    at,
+                )),
+            };
+        }
+        let op = if and { BinOp::And } else { BinOp::Or };
+        ops::binary(op, lt, rt)
+            .map(Value::Tensor)
+            .map_err(|e| self.fail(e, at))
+    }
+
+    fn return_op(
+        &mut self,
+        f: &'m Function,
+        fr: &mut Frame,
+        v: Option<ValueId>,
+        at: Span,
+    ) -> R<Flow> {
+        let value = match v {
+            Some(v) => self.get(fr, v, at)?,
+            None => Value::Unit,
+        };
+        let value = self.check_return(f, fr, value, at)?;
+        Ok(Flow::Return(value))
+    }
+
+    #[inline(never)]
+    fn check_return(
+        &mut self,
+        f: &'m Function,
+        fr: &mut Frame,
+        value: Value,
+        at: Span,
+    ) -> R<Value> {
+        if f.ret == Ty::Unit {
+            return Ok(value);
+        }
+        let shown = type_text(&value, &|d| self.m.def_name(d).to_owned());
+        let mut deferred = Vec::new();
+        match self.conform(value, &f.ret, &mut fr.env, &mut deferred) {
+            Ok(v) => {
+                self.deferred(deferred, &fr.env, &format!("the result of `{}`", f.name))
+                    .map_err(|e| self.fail(e, at))?;
+                Ok(v)
+            }
+            Err(e) => {
+                let fail = self.mismatch(
+                    e,
+                    &format!("the result of `{}`", f.name),
+                    &f.ret,
+                    &shown,
+                    &fr.env,
+                );
+                Err(self.fail(fail, at))
+            }
+        }
+    }
+
+    /// A call of a function of the module, or of a method found by name.
+    #[inline(never)]
+    fn call_op(&mut self, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        let (func, args) = match &op.kind {
+            OpKind::Call { func, args } => {
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.get(fr, *a, op.span)?);
+                }
+                (*func, vals)
+            }
+            OpKind::CallMethod { base, name, args } => {
+                self.method_call(fr, *base, name, args, op.span)?
+            }
+            _ => return Ok(Flow::Next),
+        };
+        let v = self.invoke(func, args, op.span, Some(op.span))?;
+        fr.values[op.result.0 as usize] = Some(v);
+        Ok(Flow::Next)
+    }
+
+    /// A method of a value whose type wasn't known statically: found by
+    /// name, its arguments paired by position, then by label.
+    fn method_call(
+        &mut self,
+        fr: &mut Frame,
+        base: ValueId,
+        name: &str,
+        args: &[(Option<String>, ValueId)],
+        at: Span,
+    ) -> R<(FuncId, Vec<Value>)> {
+        let receiver = self.get(fr, base, at)?;
+        let Value::Layer(agg) = &receiver else {
+            let shown = type_text(&receiver, &|d| self.m.def_name(d).to_owned());
+            return Err(self.fail(Fail::new(format!("`{shown}` has no method `{name}`")), at));
+        };
+        let layer = self.m.layer_of(agg.def);
+        let Some(func) = layer.and_then(|l| l.method(name)) else {
+            let lname = self.m.def_name(agg.def);
+            return Err(self.fail(
+                Fail::new(format!("layer `{lname}` has no method `{name}`")),
+                at,
+            ));
+        };
+        let callee = self.m.function(func);
+        let names: Vec<&str> = callee
+            .params
+            .iter()
+            .skip(1)
+            .map(|p| p.name.as_str())
+            .collect();
+        let mut slots: Vec<Option<Value>> = vec![None; names.len()];
+        let mut next = 0;
+        for (label, v) in args {
+            let v = self.get(fr, *v, at)?;
+            let i = match label {
+                None => {
+                    next += 1;
+                    next - 1
+                }
+                Some(l) => match names.iter().position(|n| n == l) {
+                    Some(i) => i,
+                    None => {
+                        return Err(self.fail(
+                            Fail::new(format!("`{}` has no parameter `{l}`", callee.name)),
+                            at,
+                        ));
+                    }
+                },
+            };
+            match slots.get_mut(i) {
+                Some(slot) if slot.is_none() => *slot = Some(v),
+                _ => {
+                    return Err(self.fail(
+                        Fail::new(format!(
+                            "the arguments don't fit `{}`'s parameters",
+                            callee.name
+                        )),
+                        at,
+                    ));
+                }
+            }
+        }
+        let mut out = vec![receiver.clone()];
+        for (i, s) in slots.into_iter().enumerate() {
+            match s {
+                Some(v) => out.push(v),
+                None => {
+                    return Err(self.fail(
+                        Fail::new(format!("`{}` needs `{}`", callee.name, names[i])),
+                        at,
+                    ));
+                }
+            }
+        }
+        Ok((func, out))
+    }
+
+    // ----- Values -----
+
+    fn get(&self, fr: &Frame, v: ValueId, at: Span) -> R<Value> {
+        match fr.values.get(v.0 as usize) {
+            Some(Some(x)) => Ok(x.clone()),
+            _ => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
+        }
+    }
+
+    fn take(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
+        match fr.values.get_mut(v.0 as usize).and_then(Option::take) {
+            Some(x) => Ok(x),
+            None => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
+        }
+    }
+
+    fn tensor(&self, fr: &Frame, v: ValueId, at: Span, what: &str) -> R<Tensor> {
+        match self.get(fr, v, at)? {
+            Value::Tensor(t) => Ok(t),
+            other => {
+                let shown = type_text(&other, &|d| self.m.def_name(d).to_owned());
+                Err(self.fail(
+                    Fail::new(format!("{what} must be a tensor, not `{shown}`")),
+                    at,
+                ))
+            }
+        }
+    }
+
+    fn scalar_bool(&self, fr: &Frame, v: ValueId, at: Span, what: &str) -> R<bool> {
+        let t = self.tensor(fr, v, at, what)?;
+        t.as_bool().ok_or_else(|| {
+            self.fail(
+                Fail::new(format!(
+                    "{what} must be a scalar `bool`, not `{}`",
+                    crate::value::tensor_type_text(&t)
+                )),
+                at,
+            )
+        })
+    }
+
+    fn moves(&mut self, func: FuncId) -> Rc<Moves> {
+        let i = func.0 as usize;
+        if let Some(Some(m)) = self.moves.get(i) {
+            return m.clone();
+        }
+        let m = Rc::new(analyze(self.m.function(func)));
+        if let Some(slot) = self.moves.get_mut(i) {
+            *slot = Some(m.clone());
+        }
+        m
+    }
+
+    /// The element type a type names, in this call: `None` when it isn't
+    /// known (a weak result).
+    fn dtype_of(ty: &Ty, env: &Env) -> Option<ElemType> {
+        match ty {
+            Ty::Tensor(t) => match t.dtype {
+                Dt::Known(e) => Some(e),
+                Dt::Param(d) => env.dtypes.get(&d).copied(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A number computed here (a size, a length) as the op's type: converted
+    /// when it is known, weak when not.
+    fn number(&self, n: i128, ty: &Ty, env: &Env, at: Span) -> R<Value> {
+        let t = Tensor::scalar(Data::I64(vec![i64::try_from(n).unwrap_or(i64::MAX)]));
+        match Self::dtype_of(ty, env) {
+            Some(e) => adopt(&Tensor { weak: true, ..t }, e)
+                .map(Value::Tensor)
+                .map_err(|f| self.fail(f, at)),
+            None => Ok(Value::Tensor(Tensor { weak: true, ..t })),
+        }
+    }
+
+    // ----- The ops without regions -----
+
+    #[inline(never)]
+    #[allow(clippy::too_many_lines)]
+    fn simple(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Value> {
+        let at = op.span;
+        let fail = |s: &Self, e: Fail| s.fail(e, at);
+        match &op.kind {
+            OpKind::Const(c) => self.constant(c, &op.ty, &fr.env, at),
+            OpKind::GlobalGet(g) => {
+                let gl = &self.m.globals[g.0 as usize];
+                let v = self.globals[g.0 as usize].clone().ok_or_else(|| {
+                    self.internal(
+                        &format!("constant `{}` used before it is computed", gl.name),
+                        at,
+                    )
+                })?;
+                if !gl.untyped {
+                    return Ok(v);
+                }
+                let Value::Tensor(t) = v else { return Ok(v) };
+                match Self::dtype_of(&op.ty, &fr.env) {
+                    // An untyped constant takes each use's type, as a weak
+                    // value does.
+                    Some(e) => adopt(
+                        &Tensor {
+                            weak: t.dtype() != ElemType::Bool,
+                            ..t
+                        },
+                        e,
+                    )
+                    .map(Value::Tensor)
+                    .map_err(|e| fail(self, e)),
+                    // A `bool` is never weak.
+                    None => Ok(Value::Tensor(Tensor {
+                        weak: t.dtype() != ElemType::Bool,
+                        ..t
+                    })),
+                }
+            }
+            OpKind::Dim { value, axis } => {
+                let t = self.tensor(fr, *value, at, "a size's source")?;
+                let r = i64::try_from(t.rank()).unwrap_or(0);
+                let a = if *axis < 0 { axis + r } else { *axis };
+                let size = usize::try_from(a)
+                    .ok()
+                    .and_then(|a| t.shape.get(a).copied())
+                    .ok_or_else(|| self.internal("a size's axis is out of range", at))?;
+                self.number(size as i128, &op.ty, &fr.env, at)
+            }
+            OpKind::DimUnbound { name, layer } => {
+                let whose = if layer.is_empty() {
+                    String::new()
+                } else {
+                    format!(" of `{layer}`")
+                };
+                Err(fail(
+                    self,
+                    Fail::new(format!(
+                        "the size `{name}`{whose} isn't known here: nothing passed in has it as a dimension of its own"
+                    )),
+                ))
+            }
+            OpKind::Unary(u, x) => {
+                let t = self.tensor(fr, *x, at, "an operand")?;
+                ops::unary(*u, &t)
+                    .map(Value::Tensor)
+                    .map_err(|e| fail(self, e))
+            }
+            OpKind::Binary(b, x, y) => {
+                let what = format!("an operand of `{}`", b.symbol());
+                let (l, r) = (
+                    self.tensor(fr, *x, at, &what)?,
+                    self.tensor(fr, *y, at, &what)?,
+                );
+                ops::binary(*b, &l, &r)
+                    .map(Value::Tensor)
+                    .map_err(|e| fail(self, e))
+            }
+            OpKind::Convert(x) => {
+                let t = self.tensor(fr, *x, at, "a conversion's operand")?;
+                match Self::dtype_of(&op.ty, &fr.env) {
+                    Some(e) => convert(&t, e).map(Value::Tensor).map_err(|e| fail(self, e)),
+                    None => Ok(Value::Tensor(t)),
+                }
+            }
+            OpKind::Array(items) => {
+                let mut ts = Vec::with_capacity(items.len());
+                for v in items {
+                    ts.push(self.tensor(fr, *v, at, "an array item")?);
+                }
+                stack(&ts, Self::dtype_of(&op.ty, &fr.env))
+                    .map(Value::Tensor)
+                    .map_err(|e| fail(self, e))
+            }
+            OpKind::Range { start, end } => {
+                let bound = |s: &Self, fr: &Frame, v: &Option<ValueId>| -> R<Option<i64>> {
+                    match v {
+                        Some(v) => {
+                            let t = s.tensor(fr, *v, at, "a range's bound")?;
+                            let n = t.as_int().ok_or_else(|| {
+                                s.fail(Fail::new("a range's bounds must be integers"), at)
+                            })?;
+                            Ok(Some(i64::try_from(n).unwrap_or(i64::MAX)))
+                        }
+                        None => Ok(None),
+                    }
+                };
+                Ok(Value::Range(bound(self, fr, start)?, bound(self, fr, end)?))
+            }
+            OpKind::Index { base, indices } => {
+                let t = self.tensor(fr, *base, at, "an indexed value")?;
+                let mut items = Vec::with_capacity(indices.len());
+                for i in indices {
+                    items.push(self.get(fr, *i, at)?);
+                }
+                index::index(&t, &items)
+                    .map(Value::Tensor)
+                    .map_err(|e| fail(self, e))
+            }
+            OpKind::IndexSet {
+                base,
+                indices,
+                value,
+            } => {
+                let moves = self.moves(func);
+                let b = if moves.take_base.contains(&op.result) {
+                    self.take(fr, *base, at)?
+                } else {
+                    self.get(fr, *base, at)?
+                };
+                let Value::Tensor(b) = b else {
+                    return Err(fail(self, Fail::new("only a tensor can be indexed")));
+                };
+                let mut items = Vec::with_capacity(indices.len());
+                for i in indices {
+                    items.push(self.get(fr, *i, at)?);
+                }
+                let v = self.tensor(fr, *value, at, "an assigned value")?;
+                let v = store_as(&v, b.dtype()).map_err(|e| fail(self, e))?;
+                let mut copied = false;
+                let out =
+                    index::index_set(b, &items, &v, &mut copied).map_err(|e| fail(self, e))?;
+                if copied {
+                    self.stats.copies += 1;
+                }
+                Ok(Value::Tensor(out))
+            }
+            OpKind::Field { base, name, index } => {
+                let b = self.get(fr, *base, at)?;
+                self.field(b, name, *index, at)
+            }
+            OpKind::FieldSet {
+                base,
+                name,
+                index,
+                value,
+            } => {
+                let b = self.get(fr, *base, at)?;
+                let v = self.get(fr, *value, at)?;
+                self.field_set(b, name, *index, v, at)
+            }
+            OpKind::StructNew { def, fields }
+            | OpKind::LayerNew {
+                def,
+                members: fields,
+            } => {
+                let mut vals = Vec::with_capacity(fields.len());
+                for v in fields {
+                    vals.push(self.get(fr, *v, at)?);
+                }
+                let layer = matches!(op.kind, OpKind::LayerNew { .. });
+                self.construct(*def, vals, layer, at)
+            }
+            OpKind::Builtin {
+                func: b,
+                args,
+                options,
+            } => {
+                let mut vals = Vec::with_capacity(args.len());
+                for v in args {
+                    vals.push(self.get(fr, *v, at)?);
+                }
+                let mut opts = Vec::with_capacity(options.len());
+                for (o, v) in options {
+                    opts.push((*o, self.get(fr, *v, at)?));
+                }
+                let call = builtins::Call {
+                    func: *b,
+                    args: &vals,
+                    options: &opts,
+                    dtype: Self::dtype_of(&op.ty, &fr.env),
+                };
+                let v = builtins::call(&call, &mut self.rng).map_err(|e| fail(self, e))?;
+                if *b == Builtin::Len {
+                    if let Some(n) = v.tensor().and_then(Tensor::as_int) {
+                        return self.number(n, &op.ty, &fr.env, at);
+                    }
+                }
+                Ok(v)
+            }
+            OpKind::Print(items) => {
+                let mut vals = Vec::with_capacity(items.len());
+                for (_, v) in items {
+                    vals.push(self.get(fr, *v, at)?);
+                }
+                let pairs: Vec<(Option<&str>, &Value)> = items
+                    .iter()
+                    .zip(&vals)
+                    .map(|((l, _), v)| (l.as_deref(), v))
+                    .collect();
+                let line = format::print_line(&pairs, self.m);
+                writeln!(self.out, "{line}").map_err(output_error)?;
+                Ok(Value::Unit)
+            }
+            OpKind::Grad { .. } => Err(fail(
+                self,
+                Fail::new(
+                    "`grad` isn't supported yet: the tape that computes gradients comes in Stage 3c",
+                ),
+            )),
+            OpKind::Check { value, reason } => {
+                let v = self.get(fr, *value, at)?;
+                self.check_op(v, &op.ty, *reason, &mut fr.env, at)
+            }
+            OpKind::LocalGet(s) => {
+                let moves = self.moves(func);
+                let slot = fr.slots.get_mut(s.0 as usize);
+                let v = if moves.take_slot.contains(&op.result) {
+                    slot.and_then(Option::take)
+                } else {
+                    slot.and_then(|x| x.clone())
+                };
+                v.ok_or_else(|| {
+                    self.internal(&format!("slot {} read before it is written", s.0), at)
+                })
+            }
+            OpKind::LocalSet(s, v) => {
+                let moves = self.moves(func);
+                let val = if moves.take_set.contains(v) {
+                    self.take(fr, *v, at)?
+                } else {
+                    self.get(fr, *v, at)?
+                };
+                if let Some(slot) = fr.slots.get_mut(s.0 as usize) {
+                    *slot = Some(val);
+                }
+                Ok(Value::Unit)
+            }
+            _ => {
+                let _ = f;
+                Err(self.internal("an op with a region reached the simple path", at))
+            }
+        }
+    }
+
+    /// A literal of the op's type: weak when the type isn't known (C4).
+    fn constant(&self, c: &Const, ty: &Ty, env: &Env, at: Span) -> R<Value> {
+        let dtype = Self::dtype_of(ty, env);
+        let t = match c {
+            Const::Bool(b) => Tensor::bool(*b),
+            Const::Str(s) => return Ok(Value::Str(s.as_str().into())),
+            Const::Unit => return Ok(Value::Unit),
+            Const::Int(n) => match dtype {
+                Some(ElemType::Num(d)) if is_float(d) => {
+                    float_literal(&n.to_string(), d).map_err(|e| self.fail(e, at))?
+                }
+                Some(ElemType::Num(d)) => {
+                    Tensor::scalar(Data::from_i128(d, &[*n]).map_err(|bad| {
+                        let (lo, hi) = crate::value::int_range(d);
+                        self.fail(
+                            Fail::new(format!(
+                                "the literal {bad} doesn't fit `{}`, which holds {lo} to {hi}",
+                                d.as_str()
+                            )),
+                            at,
+                        )
+                    })?)
+                }
+                Some(ElemType::Bool) | None => {
+                    // A weak integer is an `i64`, or a `u64` above that.
+                    let data = if let Ok(v) = i64::try_from(*n) {
+                        Data::I64(vec![v])
+                    } else if let Ok(v) = u64::try_from(*n) {
+                        Data::U64(vec![v])
+                    } else {
+                        return Err(self.fail(
+                            Fail::new(format!("the literal {n} is too large for any integer type")),
+                            at,
+                        ));
+                    };
+                    Tensor {
+                        weak: dtype.is_none(),
+                        ..Tensor::scalar(data)
+                    }
+                }
+            },
+            Const::Float(text) => match dtype {
+                Some(ElemType::Num(d)) if is_float(d) => {
+                    float_literal(text, d).map_err(|e| self.fail(e, at))?
+                }
+                _ => {
+                    let v = text.parse::<f64>().unwrap_or(f64::NAN);
+                    // Past `f64`, no float type holds it (as an integer
+                    // literal past `u64` fits no integer type).
+                    if v.is_infinite() {
+                        return Err(self.fail(
+                            Fail::new(format!(
+                                "the literal {text} is too large for any float type"
+                            )),
+                            at,
+                        ));
+                    }
+                    Tensor {
+                        weak: true,
+                        ..Tensor::scalar(Data::F64(vec![v]))
+                    }
+                }
+            },
+        };
+        Ok(Value::Tensor(t))
+    }
+
+    fn field(&self, b: Value, name: &str, index: Option<u32>, at: Span) -> R<Value> {
+        match &b {
+            Value::Struct(a) | Value::Layer(a) => {
+                let i = match index {
+                    Some(i) => Some(i as usize),
+                    None => self.field_position(a.def, name),
+                };
+                i.and_then(|i| a.fields.get(i).cloned()).ok_or_else(|| {
+                    self.fail(
+                        Fail::new(format!(
+                            "`{}` has no field `{name}`",
+                            self.m.def_name(a.def)
+                        )),
+                        at,
+                    )
+                })
+            }
+            Value::Tensor(t) if name == "T" => {
+                let call = builtins::Call {
+                    func: Builtin::Transpose,
+                    args: &[Value::Tensor(t.clone())],
+                    options: &[],
+                    dtype: None,
+                };
+                let mut rng = Rng::new(0);
+                builtins::call(&call, &mut rng).map_err(|e| self.fail(e, at))
+            }
+            other => {
+                let shown = type_text(other, &|d| self.m.def_name(d).to_owned());
+                Err(self.fail(Fail::new(format!("`{shown}` has no field `{name}`")), at))
+            }
+        }
+    }
+
+    fn field_position(&self, def: DefId, name: &str) -> Option<usize> {
+        self.m
+            .struct_of(def)
+            .and_then(|s| s.fields.iter().position(|f| f.name == name))
+            .or_else(|| self.m.layer_of(def).and_then(|l| l.member_index(name)))
+    }
+
+    fn field_set(&self, b: Value, name: &str, index: Option<u32>, v: Value, at: Span) -> R<Value> {
+        let (mut agg, layer) = match b {
+            Value::Struct(a) => (a, false),
+            Value::Layer(a) => (a, true),
+            other => {
+                let shown = type_text(&other, &|d| self.m.def_name(d).to_owned());
+                return Err(self.fail(Fail::new(format!("`{shown}` has no field `{name}`")), at));
+            }
+        };
+        let i = index
+            .map(|i| i as usize)
+            .or_else(|| self.field_position(agg.def, name));
+        let a = Rc::make_mut(&mut agg);
+        match i.and_then(|i| a.fields.get_mut(i)) {
+            Some(slot) => *slot = v,
+            None => return Err(self.fail(Fail::new(format!("no field `{name}`")), at)),
+        }
+        Ok(if layer {
+            Value::Layer(agg)
+        } else {
+            Value::Struct(agg)
+        })
+    }
+
+    /// A struct or layer from its fields, each checked against its declared
+    /// type; the struct's or layer's sizes must agree across them.
+    #[inline(never)]
+    fn construct(&mut self, def: DefId, vals: Vec<Value>, layer: bool, at: Span) -> R<Value> {
+        let (what, names, tys): (&str, Vec<String>, Vec<Ty>) = if layer {
+            let l = self.m.layer_of(def);
+            (
+                "member",
+                l.map(|l| l.members.iter().map(|m| m.name.clone()).collect())
+                    .unwrap_or_default(),
+                l.map(|l| l.members.iter().map(|m| m.ty.clone()).collect())
+                    .unwrap_or_default(),
+            )
+        } else {
+            let s = self.m.struct_of(def);
+            (
+                "field",
+                s.map(|s| s.fields.iter().map(|f| f.name.clone()).collect())
+                    .unwrap_or_default(),
+                s.map(|s| s.fields.iter().map(|f| f.ty.clone()).collect())
+                    .unwrap_or_default(),
+            )
+        };
+        let owner = self.m.def_name(def).to_owned();
+        let mut env = Env::default();
+        let mut deferred = Vec::new();
+        let mut fields = Vec::with_capacity(vals.len());
+        for (i, v) in vals.into_iter().enumerate() {
+            let ty = tys.get(i).cloned().unwrap_or(Ty::Unknown);
+            let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
+            match self.conform(v, &ty, &mut env, &mut deferred) {
+                Ok(v) => fields.push(v),
+                Err(e) => {
+                    let name = names.get(i).map_or("?", String::as_str);
+                    let fail = self.mismatch(
+                        e,
+                        &format!("{what} `{name}` of `{owner}`"),
+                        &ty,
+                        &shown,
+                        &env,
+                    );
+                    return Err(self.fail(fail, at));
+                }
+            }
+        }
+        self.deferred(deferred, &env, &format!("the {what}s of `{owner}`"))
+            .map_err(|e| self.fail(e, at))?;
+        let agg = Rc::new(Agg { def, fields });
+        Ok(if layer {
+            Value::Layer(agg)
+        } else {
+            Value::Struct(agg)
+        })
+    }
+
+    fn check_op(
+        &mut self,
+        v: Value,
+        ty: &Ty,
+        reason: CheckReason,
+        env: &mut Env,
+        at: Span,
+    ) -> R<Value> {
+        let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
+        let mut deferred = Vec::new();
+        match self.conform(v, ty, env, &mut deferred) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                let what = match reason {
+                    CheckReason::Annotation => "this value".to_owned(),
+                    CheckReason::ScalarLogic => {
+                        "the right side of a short-circuit, beside a scalar left side,".to_owned()
+                    }
+                };
+                let fail = self.mismatch(e, &what, ty, &shown, env);
+                Err(self.fail(fail, at))
+            }
+        }
+    }
+
+    // ----- Checking values against types -----
+
+    /// `v` checked against `ty`, binding in `env` what isn't bound yet (a
+    /// size, a rank, an element type). A weak value takes the type's element
+    /// type. A size written as arithmetic of names not bound yet goes to
+    /// `deferred`, with the size it has.
+    fn conform(
+        &self,
+        v: Value,
+        ty: &Ty,
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+    ) -> Result<Value, Fail> {
+        match (ty, v) {
+            (Ty::Unknown | Ty::Error | Ty::Never, v) => Ok(v),
+            (Ty::Tensor(tt), Value::Tensor(t)) => {
+                let t = match tt.dtype {
+                    Dt::Known(e) => self.element(t, e)?,
+                    Dt::Param(d) => match env.dtypes.get(&d).copied() {
+                        Some(e) => self.element(t, e)?,
+                        None => {
+                            let t = t.settled();
+                            env.dtypes.insert(d, t.dtype());
+                            t
+                        }
+                    },
+                    Dt::Var(_) | Dt::Unknown => t,
+                };
+                self.shape(&tt.shape, &t.shape, env, deferred)?;
+                Ok(Value::Tensor(t))
+            }
+            (Ty::Struct { def, dims }, Value::Struct(a)) if a.def == *def => {
+                let layout = self
+                    .m
+                    .struct_of(*def)
+                    .ok_or_else(|| Fail::new("unknown struct"))?;
+                let mut inner = Env::default();
+                let mut inner_deferred = Vec::new();
+                for (f, val) in layout.fields.iter().zip(&a.fields) {
+                    self.conform(val.clone(), &f.ty, &mut inner, &mut inner_deferred)?;
+                }
+                for (k, var) in layout.dims.iter().enumerate() {
+                    if let (Some(&size), Some(dim)) = (inner.dims.get(var), dims.get(k)) {
+                        self.dim(dim, size, env, deferred)?;
+                    }
+                }
+                Ok(Value::Struct(a))
+            }
+            (Ty::Layer { def, own }, Value::Layer(a)) if a.def == *def => {
+                if *own {
+                    if let Some(layout) = self.m.layer_of(*def) {
+                        for (m, val) in layout.members.iter().zip(&a.fields) {
+                            self.conform(val.clone(), &m.ty, env, deferred)?;
+                        }
+                    }
+                }
+                Ok(Value::Layer(a))
+            }
+            (Ty::Str, v @ Value::Str(_))
+            | (Ty::Unit, v @ Value::Unit)
+            | (Ty::Range, v @ Value::Range(..)) => Ok(v),
+            _ => Err(Fail::new("")),
+        }
+    }
+
+    /// `t` as element type `e`: a weak value takes it, anything else must
+    /// have it.
+    fn element(&self, t: Tensor, e: ElemType) -> Result<Tensor, Fail> {
+        if t.dtype() == e && !t.weak {
+            return Ok(t);
+        }
+        if t.weak {
+            return adopt(&t, e);
+        }
+        Err(Fail::new(""))
+    }
+
+    fn shape(
+        &self,
+        want: &efe_check::ty::Shape,
+        got: &[usize],
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+    ) -> Result<(), Fail> {
+        let (p, s) = (want.prefix.len(), want.suffix.len());
+        match want.rest {
+            None if got.len() != p => return Err(Fail::new("")),
+            Some(_) if got.len() < p + s => return Err(Fail::new("")),
+            _ => {}
+        }
+        for (d, &n) in want.prefix.iter().zip(got) {
+            self.dim(d, to_i64(n), env, deferred)?;
+        }
+        let tail = &got[got.len() - s..];
+        for (d, &n) in want.suffix.iter().zip(tail) {
+            self.dim(d, to_i64(n), env, deferred)?;
+        }
+        if let Some(Rest::Param(r)) = want.rest {
+            let middle = got[p..got.len() - s].to_vec();
+            match env.rests.get(&r) {
+                Some(bound) if *bound != middle => return Err(Fail::new("")),
+                Some(_) => {}
+                None => {
+                    env.rests.insert(r, middle);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn dim(
+        &self,
+        want: &Dim,
+        got: i64,
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+    ) -> Result<(), Fail> {
+        let Dim::Known(p) = want else {
+            return Ok(());
+        };
+        if let Some(Atom::Name(d)) = p.as_atom() {
+            if matches!(self.kind(d), DefKind::DimVar { .. }) {
+                return match env.dims.get(&d) {
+                    Some(&bound) if bound != got => Err(Fail::new("")),
+                    Some(_) => Ok(()),
+                    None => {
+                        env.dims.insert(d, got);
+                        Ok(())
+                    }
+                };
+            }
+        }
+        match self.eval(p, env) {
+            Some(n) if n != got => Err(Fail::new("")),
+            Some(_) => Ok(()),
+            None => {
+                deferred.push((p.clone(), got));
+                Ok(())
+            }
+        }
+    }
+
+    /// The deferred sizes, now that every argument bound what it could.
+    fn deferred(&self, deferred: Vec<(Poly, i64)>, env: &Env, what: &str) -> Result<(), Fail> {
+        for (p, got) in deferred {
+            if let Some(n) = self.eval(&p, env) {
+                if n != got {
+                    let mut text = String::new();
+                    p.write(&mut text, &|a| match a {
+                        Atom::Name(d) => self.m.def_name(d).to_owned(),
+                        Atom::Fresh(_) => "_".to_owned(),
+                    });
+                    return Err(Fail::new(format!(
+                        "the sizes of {what} don't agree: `{text}` should be {n}{}, but it is {got}",
+                        bindings(&p, env, self.m)
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn kind(&self, d: DefId) -> DefKind {
+        self.m
+            .defs
+            .get(d.0 as usize)
+            .map_or(DefKind::BuiltinType, |x| x.kind)
+    }
+
+    /// A size's value: constants and the sizes `env` binds substituted.
+    fn eval(&self, p: &Poly, env: &Env) -> Option<i64> {
+        let q = p
+            .substitute(&mut |atom| match atom {
+                Atom::Name(d) => match self.kind(d) {
+                    DefKind::DimVar { .. } => env.dims.get(&d).map(|n| Poly::constant(*n)),
+                    DefKind::Const => self.global_int(d).map(Poly::constant),
+                    _ => None,
+                },
+                Atom::Fresh(_) => None,
+            })
+            .ok()?;
+        q.as_constant()
+    }
+
+    fn global_int(&self, d: DefId) -> Option<i64> {
+        let g = self.m.global_of(d)?;
+        let v = self.globals.get(g.0 as usize)?.as_ref()?;
+        v.tensor()
+            .and_then(Tensor::as_int)
+            .and_then(|n| i64::try_from(n).ok())
+    }
+
+    /// The message for a value of type `shown` that doesn't fit `ty`.
+    fn mismatch(&self, e: Fail, what: &str, ty: &Ty, shown: &str, env: &Env) -> Fail {
+        if !e.message.is_empty() {
+            return e;
+        }
+        let mut want = String::new();
+        write_ty(&mut want, ty, &ModuleNames(self.m));
+        let mut bound = String::new();
+        if let Ty::Tensor(t) = ty {
+            let mut names: Vec<(String, i64)> = Vec::new();
+            for d in t.shape.prefix.iter().chain(&t.shape.suffix) {
+                if let Some(p) = d.poly() {
+                    for a in p.atoms() {
+                        if let Atom::Name(def) = a {
+                            if let Some(n) = env.dims.get(&def) {
+                                let name = self.m.def_name(def).to_owned();
+                                if !names.iter().any(|(x, _)| *x == name) {
+                                    names.push((name, *n));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !names.is_empty() {
+                let parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+                bound = format!(" (with {})", parts.join(", "));
+            }
+        }
+        Fail::new(format!(
+            "{what} should be `{want}`{bound}, but it is `{shown}`"
+        ))
+    }
+}
+
+/// `B = 3, T = 5` for the sizes `p` names that `env` binds, as ` (with …)`.
+fn bindings(p: &Poly, env: &Env, m: &Module) -> String {
+    let parts: Vec<String> = p
+        .atoms()
+        .filter_map(|a| match a {
+            Atom::Name(d) => env.dims.get(&d).map(|n| format!("{} = {n}", m.def_name(d))),
+            Atom::Fresh(_) => None,
+        })
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" (with {})", parts.join(", "))
+    }
+}
+
+struct ModuleNames<'m>(&'m Module);
+
+impl Names for ModuleNames<'_> {
+    fn def_name(&self, def: DefId) -> String {
+        self.0.def_name(def).to_owned()
+    }
+
+    fn var_text(&self, _var: u32) -> String {
+        "_".to_owned()
+    }
+}
+
+fn to_i64(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+fn output_error(e: std::io::Error) -> Stop {
+    if e.kind() == std::io::ErrorKind::BrokenPipe {
+        Stop::OutputClosed
+    } else {
+        Stop::Output(e)
+    }
+}
+
+/// A loop variable's value, of its integer type.
+fn loop_value(i: i128, d: Dtype) -> Value {
+    Value::Tensor(Tensor::scalar(
+        Data::from_i128(d, &[i]).unwrap_or(Data::I64(vec![i64::try_from(i).unwrap_or(0)])),
+    ))
+}
+
+/// A float literal's value in float type `d`, read exactly: an `f32` is
+/// parsed as one, so its rounding is the literal's own.
+/// A literal of float type `d`. The checker has kept every literal of a
+/// known float type within range (decision 79); one whose type comes from a
+/// dtype variable is checked here, with the same rule (decision 85).
+fn float_literal(text: &str, d: Dtype) -> Result<Tensor, Fail> {
+    let x = text.parse::<f64>().unwrap_or(f64::NAN);
+    if x.is_infinite() || !crate::value::float_holds(x, d) {
+        return Err(Fail::new(format!(
+            "the literal {text} doesn't fit `{}`, whose largest finite value is {}",
+            d.as_str(),
+            crate::value::largest_finite(d)
+        )));
+    }
+    let data = match d {
+        Dtype::F32 => Data::F32(vec![text.parse::<f32>().unwrap_or(f32::NAN)]),
+        _ => Data::from_f64(d, vec![x]),
+    };
+    Ok(Tensor::scalar(data))
+}
+
+/// A value stored into a tensor of element type `e`: the same type, or a
+/// weak value or a scalar of the same kind, converted.
+fn store_as(v: &Tensor, e: ElemType) -> Result<Tensor, Fail> {
+    if v.dtype() == e && !v.weak {
+        return Ok(v.clone());
+    }
+    let same_kind = match e {
+        ElemType::Bool => v.dtype() == ElemType::Bool,
+        ElemType::Num(d) if is_float(d) => v.is_float() || (v.weak && v.is_int()),
+        ElemType::Num(_) => v.is_int(),
+    };
+    if v.weak || (v.shape.is_empty() && same_kind) {
+        if !same_kind {
+            return Err(Fail::new(format!(
+                "a `{}` can't be stored in a tensor of `{}`",
+                crate::value::tensor_type_text(v),
+                e.as_str()
+            )));
+        }
+        return adopt(v, e);
+    }
+    Err(Fail::new(format!(
+        "a `{}` can't be stored in a tensor of `{}`",
+        crate::value::tensor_type_text(v),
+        e.as_str()
+    )))
+}
+
+/// `[a, b, …]`: the items stacked along a new first dimension.
+fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
+    let Some(first) = items.first() else {
+        let d = dtype.unwrap_or(ElemType::Num(Dtype::F32));
+        return Ok(Tensor::new(vec![0], Data::filled(d, 0, false)));
+    };
+    let all_weak = items.iter().all(|t| t.weak);
+    let target = match dtype {
+        Some(d) => d,
+        None if all_weak => {
+            if items.iter().any(Tensor::is_float) {
+                ElemType::Num(Dtype::F64)
+            } else {
+                ElemType::Num(Dtype::I64)
+            }
+        }
+        None => items
+            .iter()
+            .find(|t| !t.weak)
+            .map_or(first.dtype(), Tensor::dtype),
+    };
+    let mut parts = Vec::with_capacity(items.len());
+    for t in items {
+        if t.shape != first.shape {
+            return Err(Fail::new(format!(
+                "the items of an array must have one shape, but these are {} and {}",
+                crate::value::shape_text(&first.shape),
+                crate::value::shape_text(&t.shape)
+            )));
+        }
+        parts.push(if t.dtype() == target {
+            t.clone()
+        } else {
+            store_as(t, target)?
+        });
+    }
+    let mut shape = vec![items.len()];
+    shape.extend(&first.shape);
+    // The items may share one large tensor (`[a, a]`): count and allocate
+    // fallibly.
+    let total = crate::value::element_count(&shape)?;
+    let starts: Vec<usize> = (0..items.len()).map(|i| i * first.len()).collect();
+    let mut data = Data::try_filled(target, total, false, &shape)?;
+    for (i, p) in parts.iter().enumerate() {
+        data.scatter_blocks(&starts[i..=i], first.len(), &p.data, first.len().max(1));
+    }
+    let mut t = Tensor::new(shape, data);
+    t.weak = all_weak && dtype.is_none() && target != ElemType::Bool;
+    Ok(t)
+}
+
+/// Which values of `f` can move instead of being shared: a value a
+/// `local.set` alone reads, defined in its region; and the
+/// `local.get`/`index_set`/`local.set` chains on one slot, each value read
+/// once.
+fn analyze(f: &Function) -> Moves {
+    let mut uses: HashMap<ValueId, usize> = HashMap::new();
+    count_uses(&f.body, &mut uses);
+    let mut m = Moves::default();
+    mark(&f.body, &uses, &mut m);
+    m
+}
+
+fn count_uses(r: &Region, uses: &mut HashMap<ValueId, usize>) {
+    for op in &r.ops {
+        for v in op.kind.operands() {
+            *uses.entry(v).or_insert(0) += 1;
+        }
+        for inner in op.kind.regions() {
+            count_uses(inner, uses);
+        }
+    }
+}
+
+fn mark(r: &Region, uses: &HashMap<ValueId, usize>, m: &mut Moves) {
+    // A value defined in this region and read once, by a `local.set` here,
+    // moves into the slot: each run of the region defines it afresh.
+    let defined: HashSet<ValueId> = r.ops.iter().map(|op| op.result).collect();
+    for op in &r.ops {
+        if let OpKind::LocalSet(_, v) = &op.kind {
+            if defined.contains(v) && uses.get(v).copied() == Some(1) {
+                m.take_set.insert(*v);
+            }
+        }
+    }
+    for w in r.ops.windows(3) {
+        let (OpKind::LocalGet(s1), OpKind::IndexSet { base, .. }, OpKind::LocalSet(s2, set)) =
+            (&w[0].kind, &w[1].kind, &w[2].kind)
+        else {
+            continue;
+        };
+        let once = |v: &ValueId| uses.get(v).copied() == Some(1);
+        if s1 == s2
+            && *base == w[0].result
+            && *set == w[1].result
+            && once(&w[0].result)
+            && once(&w[1].result)
+        {
+            m.take_slot.insert(w[0].result);
+            m.take_base.insert(w[1].result);
+            m.take_set.insert(w[1].result);
+        }
+    }
+    for op in &r.ops {
+        for inner in op.kind.regions() {
+            mark(inner, uses, m);
+        }
+    }
+}
+
+/// The address of a local of this call, as a number: how deep the stack is.
+/// Stacks grow down on every platform the toolchain targets, so a lower
+/// address is deeper; were one to grow up, the difference would saturate to
+/// 0 and the guard would never stop a run.
+#[inline(never)]
+fn stack_address() -> usize {
+    let here = 0u8;
+    std::hint::black_box(&here) as *const u8 as usize
+}

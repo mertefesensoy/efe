@@ -14,19 +14,22 @@ This repository holds the toolchain so far:
   what doesn't fit, such as `[B, T, D] @ [V, D]`.
 - **`crates/efe_ir`** lowers a checked file to the intermediate representation
   (IR): SSA values with structured control flow. `efe ir file.efe` prints it.
+- **`crates/efe_interp`** interprets the IR: `efe run file.efe` calls the
+  program's `fn main()`.
 - **`std/prelude.efe`** is the standard library: the built-in functions,
   declared in the language itself. The resolver takes their names from it,
   and the checker their signatures.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
   checking stage and prints its diagnostics; `efe ir file.efe` also lowers the
-  file and prints its IR. Each new stage plugs into it.
+  file and prints its IR; `efe run file.efe` runs it. Each new stage plugs
+  into it.
 
 All crates share the same guarantees:
 
 - **Pure Rust, `std` only.** Each crate depends only on the workspace crates
   below it: the parser on the lexer, the resolver on both, the checker on all
-  three, the IR on all four, the CLI on the parser, the resolver, the checker
-  and the IR. The one dev-dependency is `efe_ir`, in the parser, the resolver
+  three, the IR on all four, the interpreter on all five, the CLI on the
+  lexer, the parser, the resolver, the checker, the IR and the interpreter. The one dev-dependency is `efe_ir`, in the parser, the resolver
   and the checker: their test helpers lower every program that checks clean
   (see "Testing").
 - **Safe.** All crates are `#![forbid(unsafe_code)]`.
@@ -44,6 +47,7 @@ cargo build
 cargo test
 cargo run --bin efe -- check examples/tiny_transformer.efe
 cargo run --bin efe -- ir examples/tiny_transformer.efe
+cargo run --release --bin efe -- run examples/hello.efe
 cargo run --example parse_dump -- examples/tiny_transformer.efe
 cargo run --example dump -- examples/attention.efe
 ```
@@ -62,6 +66,8 @@ could not be read.
 ```text
 efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
 efe ir <file.efe>         check a file, then print its intermediate representation
+efe run <file.efe> [--seed N]
+                          check a file, then run its `fn main()`
 efe --help                print usage
 efe --version             print the version
 ```
@@ -88,6 +94,16 @@ bad.efe: 1 error
   summary line go to stderr, with status 1, as for `efe check`. A module that
   breaks the IR verifier's rules is a bug in the toolchain; it is reported on
   stderr, with status 1.
+- **`efe run`** takes one file and, optionally, `--seed N` (default 0) for
+  `normal` and `uniform`. It checks and lowers the file, then runs its `fn
+  main()` (see "Running programs" below); what the program prints goes to
+  stdout. Exit status: 0 when `main` returns; 1 for errors before running (as
+  `efe check`), and for a file without `fn main()` or whose `main` takes
+  parameters or returns a value; 2 for usage errors and unreadable files; 3
+  for a runtime error, printed on stderr.
+- **Standard output never panics.** Every command writes stdout through one
+  writer. When the reader goes away (`efe ir big.efe | head -1`), the command
+  stops quietly with status 0, as a Unix filter does.
 - **Exit status.** 0 if every file is clean, and 1 if any file has errors. A
   usage error, or a file that cannot be read or is not UTF-8, gives 2, which
   wins over 1.
@@ -599,6 +615,100 @@ known). Functions, globals, slots, layouts and field indices exist, and calls
 and constructions have one value per parameter, field or member. No type is
 the already-reported `{error}`. Spans lie in the source and in their function.
 A function is marked `tape` exactly when it holds a `grad`.
+
+## Running programs
+
+`efe_interp::run(&module, &mut out, &options)` evaluates a lowered module's
+constants, in dependency order, then calls its `fn main()`; what `print`
+prints goes to `out`. Run it on a thread of `efe_interp::STACK_SIZE` bytes
+(64 MiB), as `efe run` does:
+
+```text
+runtime error: shapes of `+` don't match: [2, 3] + [4]
+ --> model.efe:2:5
+  |
+2 |     a + b
+  |     ^^^^^
+  = note: called from model.efe:6:5
+  = note: called from model.efe:10:5
+```
+
+| Item | What it is |
+|------|------------|
+| `run(&module, &mut out, &options) -> Result<Stats, Stop>` | Runs `main`. |
+| `Options` | `seed` (for `normal` and `uniform`, default 0), `max_calls` (default 1,000), `max_blocks` (default 5,000), and `stack_budget`, a backstop (default 60 MiB). |
+| `STACK_SIZE` | 64 MiB: the stack a run needs. |
+| `Stop` | `Error(RuntimeError)`, `OutputClosed` (a broken pipe), or `Output(io::Error)`. |
+| `RuntimeError` | `message`, `span`, `hint`, and `calls`, the active call sites, innermost first. |
+| `render(src, path, &err)` | The caret report, headed `runtime error:`, with up to ten `note: called from` lines. |
+| `Stats` | `copies`: how often `x[i] = v` had to copy a shared tensor. |
+
+### What running does
+
+- **Values.** A tensor stores its elements in its own element type: a `u8`
+  image takes a byte per pixel, a `bf16` tensor two bytes per element, an
+  `i4` one byte per element. Tensors, structs and layers are values, shared
+  until written (copy-on-write).
+- **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
+  is rounded to its element type, to nearest with ties to even; `@` and the
+  reductions accumulate in `f32` (`f64`) and round once. Integers compute
+  exactly: a result that doesn't fit its type is an error with the hint to
+  convert first, as is dividing by zero.
+- **Conversions.** An explicit conversion between floats (`f16(x)`) rounds;
+  overflow becomes infinity (`f8e4m3`, which has none, saturates at ±448).
+  From a float to an integer it truncates, and NaN or a value out of range
+  is an error; narrowing an integer out of range is an error too.
+- **Checks.** Everything the checker couldn't know is checked: every op's
+  shapes and element types; each call's arguments against its parameters,
+  which binds the callee's sizes (`B` in `tensor[f32; B, D]`) and checks that
+  they agree; results; struct and layer construction; and the `check` ops.
+- **Weak values.** A literal or size no context typed takes the type of what
+  it meets, converted before the op: an integer becomes any number, a float
+  any float. So untyped code computes what typed code computes (`u == 0.1`
+  with a `bf16` `u` compares with the `bf16` 0.1). A weak value its type
+  can't hold is an error, as the same literal in typed code is at compile
+  time: `u * 300` with a `u8` `u`, `u * 1e39` with an `f32` `u`, `u * 1000`
+  with an `f8e4m3` `u` (rounding is fine: `464.0` becomes `f8e4m3`'s 448).
+  Alone it is an `i64` (a `u64` above `i64`'s range) or an `f32` (an `f64`
+  above `f32`'s). A comparison always gives a plain `bool`.
+- **`x[i] = v`** writes in place when the tensor has one owner; if something
+  else shares it (`let mut a = b;`), the first write copies, so `b` never
+  changes.
+- **Short-circuits.** A scalar `a && b` evaluates `b` only when `a` is true.
+- **Depth.** At most 1,000 calls and 5,000 blocks (`if`/`else` branches,
+  loop bodies and conditions, `&&`/`||` right sides) may be open at once;
+  one more is an error ("too many nested calls", "too deeply nested"). Both
+  are counts, so a program stops at the same point in a debug and a release
+  build, on every platform. At both limits a debug build needs at most
+  about 18 MiB of stack, under a third of the 64 MiB thread; a byte guard
+  just below 64 MiB is only a backstop.
+- **Sizes.** A tensor whose sizes multiply past a machine word (even with a
+  size of 0 among them), or whose memory the system refuses, is an error,
+  not a crash.
+- **Randomness.** xoshiro256**, seeded through SplitMix64 from `--seed`.
+  `uniform` is exact (the top 24 bits of a draw for an `f32`, 53 for an
+  `f64`); `normal` is Box–Muller, both values of each pair in order. One seed
+  gives the same numbers on one platform every time; `normal` uses the
+  platform's `ln`, `cos` and `sin`, which can differ in the last bit between
+  systems.
+- **`print`** separates its arguments by one space and prints a named one as
+  `name: value`. Tensors print as nested brackets; past 1,000 elements each
+  dimension shows its first and last 3 entries around `...`, a matrix's rows
+  on lines of their own.
+- **Low-precision values print in shortest round-trip form:** the shortest
+  decimal that reads back to the same value in the value's own type, not
+  its exact value. So `f8e4m3`'s 448 prints as `450.0` (in `f8e4m3`, 450
+  rounds to 448), `f16`'s largest, 65504, prints as `65500.0`, and a `bf16`
+  0.1 prints as `0.1`, as NumPy does for `float16`. Convert to `f32` to see
+  more digits: `f32(x)` of that `f8e4m3` prints `448.0`.
+- **Not yet.** `grad` is a runtime error until Stage 3c brings the tape.
+  `batch` has no data source and `parameters` was replaced by layer-shaped
+  gradients; both say so when called.
+- **Built-ins.** `gelu` is the tanh approximation, `0.5 x (1 + tanh(√(2/π)
+  (x + 0.044715 x³)))`. `softmax` and `cross_entropy` subtract the maximum
+  before `exp`. `max`, `min`, `maximum` and `minimum` give NaN when a NaN
+  takes part. `round` ties to even. Indices must be in range, with no
+  negative indices and no clamping.
 
 ## Parser API
 
@@ -1250,13 +1360,37 @@ The following are deliberately left out of v1:
   and printed. That covers about 3,000 programs, their fuzz tests included
   (the checker's typed-expression fuzz must leave over 1,000 of its inputs
   clean, so it feeds the IR too). The CLI's tests do the same for the sample.
+- **Interpreter tests** in `crates/efe_interp/tests/`, plus unit tests of
+  the rounding (every pattern of every narrow float round-trips; ties,
+  overflow, NaN and subnormals by bit pattern) and of the generator (the
+  SplitMix64 and xoshiro256** reference outputs, Box–Muller's pairs). They
+  cover:
+  - every op and built-in against hand-computed values, at inputs whose
+    results are exact on every platform, in `ops.rs`;
+  - whole programs with their expected output: constants, layers, structs,
+    generics, weak values (untyped code prints what typed code prints),
+    size binding at calls, method calls, fields and short-circuits on
+    untyped values, seeds, in-place writes (no copy in a mask loop; one
+    copy, and an unchanged original, for `let mut a = b; a[0] = 9;`), in
+    `programs.rs`;
+  - runtime errors rendered whole, `-->` line and carets included, with
+    their notes; tensors too large to count or to allocate; weak values a
+    float type can't hold, in `errors.rs`;
+  - the depth limits at their exact edges (1,000 calls, 5,000 blocks, and
+    the call where a deeper recursion stops), in `limits.rs`, which CI runs
+    in a debug and a release build.
+
+  Every interpreter test runs its program on a 64 MiB thread, as `efe run`
+  does.
 - **CLI tests** in `crates/efe_cli/tests/cli.rs`. They run the built `efe` binary
   for clean, broken, unreadable, non-UTF-8 and deeply nested files, for name
   errors, for resolution waiting on a clean parse, for type checking waiting on
   a clean resolve, for a shape error's exact output (the label after the
   carets), for `efe ir` (the sample's IR equals the golden snapshot, a file
-  with errors exits 1, usage errors exit 2), and for usage errors, `--help`
-  and `--version`.
+  with errors exits 1, usage errors exit 2), for `efe run` (the output,
+  `--seed`, exit codes 0 to 3, and `examples/hello.efe`), for a reader that closes the pipe early
+  (`efe ir` and `efe run` exit 0 quietly), and for usage errors, `--help` and
+  `--version`.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -1301,7 +1435,9 @@ then review the diff of the files in that crate's `tests/`.
   `cargo clippy --all-targets -- -D warnings`, `cargo test` and `cargo doc` with
   warnings denied. These run on Rust 1.95.0, the toolchain the project is
   checked with locally. It is pinned in the workflow, so a new clippy lint
-  can't turn `main` red with no code change. Raise it on purpose.
+  can't turn `main` red with no code change. Raise it on purpose. Then the
+  interpreter's depth-limit tests run again in a release build, to show they
+  stop at the same points there.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
@@ -1370,12 +1506,25 @@ crates/efe_ir/             the IR
   src/verify.rs            the verifier
   src/print.rs             the text form
   tests/                   constructs, sample, verifier and stack tests; golden IR
+crates/efe_interp/         the interpreter
+  src/lib.rs               public API: run, Options, Stats, Stop, RuntimeError, render
+  src/interp.rs            frames, regions, ops, calls, runtime type checks, in-place moves
+  src/value.rs             Value, Tensor, Data (storage per element type), conversions
+  src/ops.rs               elementwise operators, broadcasting, matmul
+  src/builtins.rs          the built-in functions
+  src/index.rs             indexing and index assignment
+  src/format.rs            how print shows values
+  src/round.rs             rounding to bf16, f16 and FP8
+  src/rng.rs               xoshiro256**, SplitMix64, Box-Muller
+  src/error.rs             RuntimeError, Stop, render
+  tests/                   ops, programs, errors and depth limits
 crates/efe_cli/            the `efe` command
-  src/main.rs              efe check, efe ir, --help, --version; the 8 MiB checking thread
+  src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
   tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
+examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
 examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables, bounds and initializers included) and a training step; checks clean
 std/prelude.efe            the standard library: built-in functions as signatures in the language
 docs/implementations/      one design record per change

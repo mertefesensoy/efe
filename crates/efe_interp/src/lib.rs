@@ -1,0 +1,120 @@
+//! A reference interpreter for the IR of `.efe` programs: the sixth stage of
+//! the `efe` toolchain, after the lexer, the parser, name resolution, type
+//! checking and lowering.
+//!
+//! [`run`] evaluates a module's constants, then calls its `fn main()`,
+//! writing what `print` prints to `out`. `efe run file.efe` uses it.
+//!
+//! ```
+//! let src = "fn main() {\n    let x = [1.0, 2.0, 3.0];\n    print(\"sum\", sum(x), max: max(x));\n}\n";
+//! let module = efe_ir::lower_source(src).expect("checks clean");
+//! let mut out = Vec::new();
+//! efe_interp::run(&module, &mut out, &efe_interp::Options::default()).expect("runs");
+//! assert_eq!(String::from_utf8(out).unwrap(), "sum 6.0 max: 3.0\n");
+//! ```
+//!
+//! # What it does
+//!
+//! - **Values.** Tensors with bit-exact storage per element type, shared
+//!   copy-on-write; structs and layers; string literals; ranges. A weak value
+//!   (a literal no context typed) takes the type of what it meets.
+//! - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`) and round to
+//!   their type once per op; integers compute exactly and must fit their
+//!   type. `bf16`, `f16`, `f8e4m3`, `f8e5m2` and `i4` round to nearest, ties
+//!   to even.
+//! - **Checks.** Everything the checker couldn't know is checked here: every
+//!   op's shapes and element types, each call's arguments against its
+//!   parameters (binding the sizes), results, constructions, and `check` ops.
+//! - **Errors.** A [`RuntimeError`] carries the op's span and the active
+//!   calls; [`render`] prints it as the other diagnostics are printed, headed
+//!   `runtime error:`. Nothing panics.
+//! - **Randomness.** `normal` and `uniform` draw from xoshiro256** seeded by
+//!   [`Options::seed`]: one seed, one stream.
+//! - **Depth.** At most [`Options::max_calls`] calls (1,000) and
+//!   [`Options::max_blocks`] blocks (`if`/`else`, loop bodies, `&&`/`||`
+//!   right sides; 10,000) may be open at once; one more is an error. Both
+//!   are counts, so a program stops at the same point in every build. Run on
+//!   a thread of [`STACK_SIZE`] bytes (64 MiB), which holds both limits with
+//!   a wide margin even in a debug build; [`Options::stack_budget`] is only a
+//!   backstop below that.
+//!
+//! `grad` needs the tape of Stage 3c; until then it is a runtime error.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod builtins;
+mod error;
+mod format;
+mod index;
+mod interp;
+mod ops;
+mod rng;
+mod round;
+mod value;
+
+pub use error::{RuntimeError, Stop, render};
+
+use std::io::Write;
+
+use efe_ir::Module;
+
+/// How to run a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// The seed of `normal` and `uniform` (`efe run --seed N`).
+    pub seed: u64,
+    /// The most calls that may be active at once.
+    pub max_calls: usize,
+    /// The most blocks that may be open at once across the active calls: an
+    /// `if` or `else` branch, a loop's condition or body, or the right side
+    /// of `&&`/`||`. A function's body is part of its call, not a block.
+    pub max_blocks: usize,
+    /// A backstop, never reached with the default limits on a
+    /// [`STACK_SIZE`] thread: past this much stack the run stops with an
+    /// error rather than overflow. Keep it at least 1 MiB below the thread's
+    /// size.
+    pub stack_budget: usize,
+}
+
+/// The stack a run needs: run [`run`] on a thread of at least this many bytes
+/// (64 MiB), as `efe run` does. The default limits use at most a third of it
+/// in a debug build (record section 3), so the counted limits, not the
+/// stack, decide where a deep program stops.
+pub const STACK_SIZE: usize = 64 * 1024 * 1024;
+
+impl Default for Options {
+    /// Seed 0 (decision 60), 1,000 calls (C21), 10,000 blocks, and a
+    /// backstop 4 MiB below [`STACK_SIZE`].
+    fn default() -> Self {
+        Self {
+            seed: 0,
+            max_calls: 1000,
+            max_blocks: 5_000,
+            stack_budget: STACK_SIZE - 4 * 1024 * 1024,
+        }
+    }
+}
+
+/// What a run counted, for tests and diagnostics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// How many times `x[i] = v` had to copy a tensor's storage because
+    /// something else shared it (C10). Zero when every write was in place.
+    pub copies: u64,
+}
+
+/// Runs `module`: its constants in order, then `fn main()`. What `print`
+/// prints goes to `out`.
+///
+/// # Errors
+///
+/// [`Stop::Error`] for a runtime error (a module without `fn main()`, or
+/// with a `main` that takes parameters or returns a value, is one too),
+/// [`Stop::OutputClosed`] when `out` was closed (`| head`), and
+/// [`Stop::Output`] when writing to it failed otherwise.
+pub fn run(module: &Module, out: &mut dyn Write, options: &Options) -> Result<Stats, Stop> {
+    let mut it = interp::Interp::new(module, out, options);
+    it.run()?;
+    Ok(it.stats)
+}

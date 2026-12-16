@@ -1,8 +1,9 @@
 //! Runs the built `efe` binary end to end: exit codes, output format, and deep
 //! input that needs the 8 MiB checking thread.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// Runs `efe` with `args` and returns its output.
 fn efe(args: &[&str]) -> Output {
@@ -330,4 +331,134 @@ fn ir_takes_exactly_one_readable_file() {
     let out = efe(&["ir", "no/such/file.efe"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).starts_with("error: cannot read no/such/file.efe"));
+}
+
+// ----- `efe run` -----
+
+#[test]
+fn run_prints_the_program_s_output_and_exits_0() {
+    let file = Scratch::new(
+        "run_ok",
+        b"fn main() {\n    let x = [1.0, 2.0];\n    print(\"sum\", sum(x), max: max(x));\n}\n",
+    );
+    let out = efe(&["run", file.path()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "sum 3.0 max: 2.0\n");
+    assert!(stderr(&out).is_empty(), "{}", stderr(&out));
+}
+
+#[test]
+fn the_quick_start_example_runs() {
+    // README's quick start runs `examples/hello.efe`; its output is exact.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/hello.efe")
+        .to_str()
+        .expect("UTF-8 path")
+        .to_owned();
+    let out = efe(&["run", &path]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "y [[1.25, 0.5], [0.0, 1.5]]\nsum 3.25 mean: 0.8125 positive: 3\n"
+    );
+}
+
+#[test]
+fn run_s_seed_fixes_the_random_numbers() {
+    let file = Scratch::new("run_seed", b"fn main() {\n    print(uniform(4));\n}\n");
+    let at = |seed: &str| stdout(&efe(&["run", file.path(), "--seed", seed]));
+    assert_eq!(at("7"), at("7"));
+    assert_ne!(at("7"), at("8"));
+    // The seed may come first; without one it is 0.
+    let first = stdout(&efe(&["run", "--seed", "0", file.path()]));
+    assert_eq!(first, stdout(&efe(&["run", file.path()])));
+    let bad = efe(&["run", file.path(), "--seed", "minus one"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(stderr(&bad).starts_with("error: `--seed` needs a whole number"));
+}
+
+#[test]
+fn run_s_exit_codes_follow_decision_65() {
+    // 1: errors before running, and a missing or wrong `main`.
+    let bad = Scratch::new(
+        "run_bad",
+        b"fn main() {\n    let a: f32 = 1;\n    let b: i64 = 2;\n    print(a + b);\n}\n",
+    );
+    let out = efe(&["run", bad.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).ends_with(&format!("{}: 1 error\n", bad.path())),
+        "{}",
+        stderr(&out)
+    );
+    let out = efe(&["run", &sample()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("has no `fn main()` to run"),
+        "{}",
+        stderr(&out)
+    );
+    let wrong = Scratch::new("run_wrong_main", b"fn main() -> i64 {\n    1\n}\n");
+    let out = efe(&["run", wrong.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).starts_with("error: `main` must take no parameters and return nothing"),
+        "{}",
+        stderr(&out)
+    );
+    // 3: a runtime error, rendered with the path.
+    let boom = Scratch::new(
+        "run_boom",
+        b"fn main() {\n    let a: u8 = 200;\n    print(a + a);\n}\n",
+    );
+    let out = efe(&["run", boom.path()]);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "runtime error: `+` overflows `u8`: 400 is outside 0 to 255\n --> {}:3:11\n  |\n3 |     print(a + a);\n  |           ^^^^^\n  = help: convert to a wider type first, as in `i64(x)`\n",
+            boom.path()
+        )
+    );
+    // 2: usage and unreadable files.
+    assert_eq!(efe(&["run"]).status.code(), Some(2));
+    assert_eq!(efe(&["run", "a.efe", "b.efe"]).status.code(), Some(2));
+    assert_eq!(efe(&["run", "no/such/file.efe"]).status.code(), Some(2));
+}
+
+/// Decision 82: a reader that goes away early (`efe ir big.efe | head -1`)
+/// ends the command quietly with status 0, not a panic (status 101).
+#[test]
+fn a_closed_pipe_ends_the_command_quietly() {
+    // An IR far larger than any pipe's buffer, and a program that prints
+    // until the pipe closes.
+    let mut big = String::new();
+    for i in 0..3000 {
+        big.push_str(&format!(
+            "fn f{i}(x: tensor[f32; N]) -> tensor[f32; N] {{ relu(x) * 2.0 + x }}\n"
+        ));
+    }
+    let big = Scratch::new("pipe_big", big.as_bytes());
+    let loud = Scratch::new(
+        "pipe_loud",
+        b"fn main() {\n    for i in 0..10_000_000 {\n        print(\"line\", i);\n    }\n}\n",
+    );
+    for args in [&["ir", big.path()][..], &["run", loud.path()][..]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_efe"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run the efe binary");
+        let mut first = [0u8; 16];
+        let mut out = child.stdout.take().expect("stdout is piped");
+        out.read_exact(&mut first)
+            .expect("the command starts printing");
+        // Close the read end, as `head` does once it has its line.
+        drop(out);
+        let done = child.wait_with_output().expect("wait for efe");
+        let err = String::from_utf8_lossy(&done.stderr);
+        assert_eq!(done.status.code(), Some(0), "{args:?}: {err}");
+        assert!(err.is_empty(), "{args:?}: {err}");
+    }
 }
