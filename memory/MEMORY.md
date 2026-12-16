@@ -122,8 +122,7 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-16-stage-2c-library.md`. Its section 5 lists ten choices made
     while building, all accepted.
   - `2026-12-16-stage-2d-training.md`. Its section 5 lists ten choices made
-    while building; the owner accepted 1, 4, 8 and 9, and the rest are
-    pending.
+    while building, all accepted.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -428,6 +427,13 @@ Stage 2d (the training model), decided with the owner:
     members; an integer literal scaling a layer adapts to a float (`2 * g`);
     a layer result keeps its left layer operand's buffers; the `_` exemption
     covers struct dimensions too.
+54. **Every remaining 2d choice is accepted** (2026-12-16): a member given
+    twice is the resolver's `DuplicateArgument`; `layer + unknown` is the
+    layer, and a layer with a known non-layer under `+`/`-` is an error;
+    `normal` and `uniform` labels are optional untyped floats; a cycle is
+    reported once, buffers included; the sample's additions (`future_mask`,
+    `rope_frequencies`, `clip_grad`, `Step`, `Model`, `θ`); the `expand`
+    hint only with every size known. No Stage 2d choice is pending.
 
 ## Conventions
 
@@ -540,8 +546,8 @@ Stage 2d (the training model), decided with the owner:
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 2d** (the training model) followed Stage 2; six of its choices
-  await sign-off (record section 5). The next stage is the owner's call; ask
+- **Stage 2d** (the training model) followed Stage 2; every choice in it is
+  signed off (decision 54). The next stage is the owner's call; ask
   before planning it. Known gaps: declared layer sizes (`layer Lin[I, O]`,
   decision 50's TODO), bounds and generics are function-only, and
   `parameters(…)` is `tensor[_]` until there are lists.
