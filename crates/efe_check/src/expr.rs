@@ -34,17 +34,25 @@ use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, is_float, is_int, shape_text};
 #[derive(Default)]
 pub(crate) struct Subst {
     /// The callee's sizes, renamed to fresh atoms.
-    atoms: HashMap<DefId, Atom>,
+    pub(crate) atoms: HashMap<DefId, Atom>,
     /// Sizes that become unknown: a layer's own, seen from outside it.
     unknown: Vec<DefId>,
     /// The callee's rank variables, renamed.
-    rests: HashMap<DefId, Rest>,
+    pub(crate) rests: HashMap<DefId, Rest>,
     /// The callee's dtype variables, renamed to inference variables.
-    dtypes: HashMap<DefId, Dt>,
+    pub(crate) dtypes: HashMap<DefId, Dt>,
     /// What the call bound each fresh size to.
     dims: HashMap<u32, Dim>,
     /// What the call bound each fresh rest to: dimensions, or unknown.
     rest_dims: HashMap<u32, Option<Vec<Dim>>>,
+    /// The renamed dtype variables an argument determined. One that none did
+    /// (every argument it appears in is unknown) makes the result's element
+    /// type unknown, not its default: gradual in, gradual out.
+    determined: Vec<Dt>,
+    /// The renamed dtype variables some argument left unknown. If only
+    /// literals determined one of these, it is unknown too: the unknown
+    /// argument might be any type the literal adapts to.
+    spoiled: Vec<Dt>,
 }
 
 /// An index of `x[…]`: one position, or a slice of known bounds.
@@ -266,7 +274,7 @@ impl<'a> Checker<'a, '_> {
             // A size read as a number: untyped, like an integer literal, and
             // it knows its value.
             DefKind::DimVar { .. } => Ty::from_tensor(TensorTy {
-                dtype: self.infer.fresh(Kind::Int),
+                dtype: self.infer.fresh(Kind::Number),
                 shape: Shape::default(),
                 value: Some(Poly::atom(Atom::Name(def))),
             }),
@@ -314,7 +322,7 @@ impl<'a> Checker<'a, '_> {
             Lit::Int { digits, suffix } => {
                 let dtype = match suffix {
                     Some(d) => Dt::Known(ElemType::Num(*d)),
-                    None => self.infer.fresh(Kind::Int),
+                    None => self.infer.fresh(Kind::Number),
                 };
                 Ty::from_tensor(TensorTy {
                     dtype,
@@ -421,13 +429,21 @@ impl<'a> Checker<'a, '_> {
                 );
                 Ty::Error
             }
+            UnaryOp::Neg if self.lacks_kind(t.dtype, Kind::Number, "`-`", span) => Ty::Error,
             UnaryOp::Neg => Ty::from_tensor(TensorTy {
                 value: t.value.as_ref().and_then(|v| v.neg().ok()),
                 ..*t
             }),
             UnaryOp::Not => {
-                let numeric = matches!(dt, Dt::Known(e) if e != ElemType::Bool);
-                if numeric || matches!(self.infer.kind(dt), Some(Kind::Int | Kind::Float)) {
+                // No bound makes `E` a `bool`.
+                let numeric =
+                    matches!(dt, Dt::Known(e) if e != ElemType::Bool) || matches!(dt, Dt::Param(_));
+                if numeric
+                    || matches!(
+                        self.infer.kind(dt),
+                        Some(Kind::Number | Kind::Int | Kind::Float)
+                    )
+                {
                     let shown = self.show_dt(dt);
                     self.error(
                         CheckErrorKind::WrongOperand,
@@ -511,6 +527,9 @@ impl<'a> Checker<'a, '_> {
     /// Checks that `ty` is an integer scalar, for a range bound.
     pub(crate) fn int_operand(&mut self, ty: &Ty, span: Span, what: &str) {
         if !self.is_int_scalar(ty) {
+            if self.lacks_int(ty, what, span) {
+                return;
+            }
             let shown = self.show(ty);
             self.error(
                 CheckErrorKind::WrongOperand,
@@ -519,6 +538,15 @@ impl<'a> Checker<'a, '_> {
                 None,
                 None,
             );
+        }
+    }
+
+    /// Reports a scalar of the function's own element type `E` used as an
+    /// integer when `E` isn't bound to `int`; true if it did.
+    pub(crate) fn lacks_int(&mut self, ty: &Ty, what: &str, at: Span) -> bool {
+        match ty {
+            Ty::Tensor(t) => self.lacks_kind(t.dtype, Kind::Int, what, at),
+            _ => false,
         }
     }
 
@@ -531,7 +559,8 @@ impl<'a> Checker<'a, '_> {
                 let dt_ok = match dt {
                     Dt::Known(e) => is_int(e),
                     Dt::Var(_) => self.infer.kind(dt) != Some(Kind::Float),
-                    Dt::Param(_) | Dt::Unknown => true,
+                    Dt::Param(p) => self.infer.param_within(p, Kind::Int),
+                    Dt::Unknown => true,
                 };
                 rank_ok && dt_ok
             }
@@ -546,6 +575,7 @@ impl<'a> Checker<'a, '_> {
                 let dt = self.infer.resolve(t.dtype);
                 let float_ok = match dt {
                     Dt::Known(e) => is_float(e),
+                    Dt::Param(p) => self.infer.param_within(p, Kind::Float),
                     _ => true,
                 };
                 (t.shape.is_scalar() || t.shape.rest == Some(Rest::Unknown)) && float_ok
@@ -627,9 +657,10 @@ impl<'a> Checker<'a, '_> {
                 let (positional, named) = split_args(args, arg_tys, first);
                 self.convert(Dt::Param(def), name, positional, named, span)
             }
-            // Checked loosely until the library gives built-ins their
-            // signatures: the arguments are typed, the result is unknown.
-            DefKind::BuiltinFn => Ty::Unknown,
+            DefKind::BuiltinFn => {
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.call_builtin(name, positional, named, span)
+            }
             DefKind::Layer => self.layer_construction(callee.span, name),
             _ => self.not_callable(callee.span, Some(name)),
         }
@@ -700,7 +731,9 @@ impl<'a> Checker<'a, '_> {
                     s.rests.insert(var, Rest::Fresh(n));
                 }
                 DefKind::DtypeVar { .. } => {
-                    let v = self.infer.fresh(Kind::Any);
+                    // A `where` bound limits what this call's variable may become.
+                    let kind = Kind::of_bound(self.bounds.get(&var).copied());
+                    let v = self.infer.fresh(kind);
                     s.dtypes.insert(var, v);
                 }
                 _ => {}
@@ -709,17 +742,50 @@ impl<'a> Checker<'a, '_> {
         if let (Some(layer), false) = (layer, own) {
             s.unknown = self.vars_of(layer);
         }
+        self.call_sig(name, &params, &ret, s, positional, named, span)
+    }
 
+    /// A call of a signature whose variables `s` renames for this call: pair
+    /// the arguments, bind and check them, and give the return type.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn call_sig(
+        &mut self,
+        name: &str,
+        params: &[(&'a str, Ty)],
+        ret: &Ty,
+        mut s: Subst,
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+    ) -> Ty {
         let names: Vec<&'a str> = params.iter().map(|(n, _)| *n).collect();
         let Some(slots) = self.pair_args(name, &names, positional, named, span) else {
-            return self.finish(&ret, &s);
+            return self.finish_call(ret, &mut s);
         };
         let templates: Vec<Ty> = params
             .iter()
             .map(|(_, t)| self.instantiate(t, &s))
             .collect();
         self.bind_args(name, &names, &templates, &slots, &mut s, "argument");
-        self.finish(&ret, &s)
+        self.finish_call(ret, &mut s)
+    }
+
+    /// The return type of a call once its arguments are bound. A dtype
+    /// variable no argument determined is unknown in it.
+    fn finish_call(&mut self, ret: &Ty, s: &mut Subst) -> Ty {
+        let mut open: Vec<DefId> = Vec::new();
+        for (&d, &dt) in &s.dtypes {
+            let undetermined = !s.determined.contains(&dt);
+            let only_literals =
+                s.spoiled.contains(&dt) && matches!(self.infer.resolve(dt), Dt::Var(_));
+            if undetermined || only_literals {
+                open.push(d);
+            }
+        }
+        for d in open {
+            s.dtypes.insert(d, Dt::Unknown);
+        }
+        self.finish(ret, s)
     }
 
     /// Matches arguments to parameters by position, then by label. Reports
@@ -831,8 +897,15 @@ impl<'a> Checker<'a, '_> {
             let Some((got, at)) = slot else { continue };
             if bad[i] {
                 let expected = self.apply(&templates[i], s, false);
-                let (e, g) = (self.show(&expected), self.show(got));
                 let param = names.get(i).copied().unwrap_or("?");
+                // An element type a bounded parameter doesn't take.
+                if let (Ty::Tensor(x), Ty::Tensor(y)) = (&expected, got) {
+                    if let Some(need) = self.misfit(x.dtype, y.dtype) {
+                        self.element_error(callee, param, need, y.dtype, *at);
+                        continue;
+                    }
+                }
+                let (e, g) = (self.show(&expected), self.show(got));
                 self.error(
                     CheckErrorKind::Mismatch,
                     *at,
@@ -842,6 +915,61 @@ impl<'a> Checker<'a, '_> {
                 );
             }
         }
+    }
+
+    /// The kind a bounded parameter's element type `want` (an open variable)
+    /// needs, if the argument's `got` can't be of it: a known type outside the
+    /// bound, or the function's own `E` whose bound doesn't guarantee it.
+    pub(crate) fn misfit(&mut self, want: Dt, got: Dt) -> Option<Kind> {
+        let Dt::Var(_) = self.infer.resolve(want) else {
+            return None;
+        };
+        let need = self.infer.kind(want)?;
+        let fits = match self.infer.resolve(got) {
+            Dt::Known(e) => crate::infer::Infer::admits(need, e),
+            Dt::Param(p) => self.infer.param_within(p, need),
+            Dt::Var(_) | Dt::Unknown => true,
+        };
+        (need != Kind::Any && !fits).then_some(need)
+    }
+
+    /// "`exp` needs a float element type for `x`, but this is `i64`", with a
+    /// conversion as the hint; or, for the function's own `E`, the bound it
+    /// lacks.
+    pub(crate) fn element_error(
+        &mut self,
+        callee: &str,
+        param: &str,
+        need: Kind,
+        got: Dt,
+        at: Span,
+    ) {
+        let (a, target, bound) = match need {
+            Kind::Float => ("a float", "f32", "float"),
+            Kind::Int => ("an integer", "i64", "int"),
+            _ => ("a numeric", "f32", "number"),
+        };
+        let (message, hint) = match self.infer.resolve(got) {
+            Dt::Param(p) => {
+                let name = self.res.defs.get(p.0 as usize).map_or("E", |d| d.name);
+                (
+                    format!(
+                        "`{callee}` needs {a} element type for `{param}`, but `{name}` isn't bound to one"
+                    ),
+                    format!("bound it in the signature: `where {name}: {bound}`"),
+                )
+            }
+            other => {
+                let shown = self.show_dt(other);
+                (
+                    format!(
+                        "`{callee}` needs {a} element type for `{param}`, but this is `{shown}`"
+                    ),
+                    format!("convert, as in `{target}({})`", self.text(at)),
+                )
+            }
+        };
+        self.error(CheckErrorKind::Mismatch, at, message, None, Some(hint));
     }
 
     /// A struct built with named arguments: `Config(d_model: 512, …)`. Its
@@ -1107,7 +1235,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// `x.T`: the last two dimensions swapped.
-    fn transpose(&mut self, t: TensorTy, span: Span) -> Ty {
+    pub(crate) fn transpose(&mut self, t: TensorTy, span: Span) -> Ty {
         let mut shape = t.shape;
         let tail = if shape.rest.is_some() {
             &mut shape.suffix
@@ -1178,6 +1306,9 @@ impl<'a> Checker<'a, '_> {
     #[inline(never)]
     fn index_item(&mut self, t: &Ty, at: Span) {
         if !self.is_int_scalar(t) {
+            if self.lacks_int(t, "an index", at) {
+                return;
+            }
             let shown = self.show(t);
             self.error(
                 CheckErrorKind::Index,
@@ -1397,11 +1528,23 @@ impl<'a> Checker<'a, '_> {
     /// rest with those bindings. False on a mismatch.
     fn bind_ty(&mut self, t: &Ty, got: &Ty, s: &mut Subst, pass2: bool) -> bool {
         match (t, got) {
-            (a, b) if a.is_gradual() || b.is_gradual() => true,
+            (a, b) if a.is_gradual() || b.is_gradual() => {
+                if let (Ty::Tensor(t), false) = (a, pass2) {
+                    s.spoiled.push(t.dtype);
+                }
+                true
+            }
             (_, Ty::Never) => true,
             (Ty::Tensor(t), Ty::Tensor(g)) => {
-                if !pass2 && self.infer.unify(t.dtype, g.dtype).is_err() {
-                    return false;
+                if !pass2 {
+                    if self.infer.unify(t.dtype, g.dtype).is_err() {
+                        return false;
+                    }
+                    if self.infer.resolve(g.dtype) == Dt::Unknown {
+                        s.spoiled.push(t.dtype);
+                    } else {
+                        s.determined.push(t.dtype);
+                    }
                 }
                 self.bind_shape(&t.shape, &g.shape, s, pass2)
             }
@@ -1525,7 +1668,7 @@ impl<'a> Checker<'a, '_> {
 }
 
 /// A scalar integer's value as a size, if known.
-fn value_of(ty: &Ty) -> Option<Poly> {
+pub(crate) fn value_of(ty: &Ty) -> Option<Poly> {
     match ty {
         Ty::Tensor(t) => t.value.clone(),
         _ => None,

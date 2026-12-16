@@ -3,25 +3,27 @@
 //! ```text
 //! file        = item* EOF
 //! item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
-//! fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] ( block | ";" )
+//! fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
 //! fn_param    = IDENT [ ":" type ]
+//! where_clause= "where" bound ("," bound)* [","]
+//! bound       = IDENT ":" ( "float" | "int" | "number" )
 //! layer_decl  = "layer" IDENT "{" layer_member* "}"
 //! layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
 //! struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
 //! const_decl  = "let" IDENT [ ":" type ] "=" expr ";"
 //! ```
 //!
-//! `struct`, `param` and `buffer` are identifiers to the lexer; they are keywords
-//! only at the positions above.
+//! `struct`, `param`, `buffer` and `where` (and the bound names) are
+//! identifiers to the lexer; they are keywords only at the positions above.
 
 use std::borrow::Cow;
 
-use efe_lexer::{Span, TokenKind};
+use efe_lexer::{Span, Token, TokenKind};
 
 use super::{ListCtx, Parser};
 use crate::ast::{
-    ConstDecl, Field, File, FnDecl, Ident, Item, ItemKind, LayerDecl, LayerMember, MemberKind,
-    Param, StructDecl,
+    Bound, BoundKind, ConstDecl, Field, File, FnDecl, Ident, Item, ItemKind, LayerDecl,
+    LayerMember, MemberKind, Param, StructDecl,
 };
 use crate::error::ParseErrorKind;
 
@@ -120,6 +122,12 @@ impl<'a> Parser<'a, '_> {
         } else {
             None
         };
+        // `where` is a contextual keyword: special only here.
+        let bounds = if self.at_word("where") {
+            self.parse_where()
+        } else {
+            Vec::new()
+        };
         // A declaration without a body ends in `;`: the standard library
         // declares the built-ins this way. Name resolution decides where one
         // is allowed.
@@ -128,6 +136,7 @@ impl<'a> Parser<'a, '_> {
                 name,
                 params,
                 ret,
+                bounds,
                 body: None,
             });
         }
@@ -140,8 +149,81 @@ impl<'a> Parser<'a, '_> {
             name,
             params,
             ret,
+            bounds,
             body: Some(body),
         })
+    }
+
+    /// `where_clause = "where" bound ("," bound)* [","]`, with the cursor on
+    /// `where`; `bound = IDENT ":" ("float" | "int" | "number")`. Stops at the
+    /// first token that can't continue the clause, and leaves the body's `{`
+    /// or the `;` to the caller.
+    fn parse_where(&mut self) -> Vec<Bound<'a>> {
+        self.bump(); // where
+        let mut bounds = Vec::new();
+        loop {
+            let Some(var) = self.expect_ident("an element-type variable, as in `where E: float`")
+            else {
+                self.skip_to_body();
+                break;
+            };
+            if self.eat(TokenKind::Colon).is_none() {
+                self.expected_hint("`:`", Some("a bound reads `E: float`"));
+                self.skip_to_body();
+                break;
+            }
+            let tok = self.cur();
+            let kind = match tok.kind {
+                TokenKind::Ident(name) => BoundKind::from_name(name),
+                _ => None,
+            };
+            let Some(kind) = kind else {
+                self.unknown_bound(tok);
+                self.skip_to_body();
+                break;
+            };
+            self.bump();
+            bounds.push(Bound {
+                var,
+                kind,
+                span: Span::new(var.span.start, tok.span.end),
+            });
+            if self.eat(TokenKind::Comma).is_none() {
+                break;
+            }
+            // A trailing comma.
+            if self.at(TokenKind::LBrace) || self.at(TokenKind::Semi) {
+                break;
+            }
+        }
+        bounds
+    }
+
+    /// After an error in a `where` clause: skips to the body's `{` or the `;`
+    /// that ends a declaration, so the function itself survives. Stops at `}`,
+    /// an item start or the end, without consuming them.
+    fn skip_to_body(&mut self) {
+        while !(self.at(TokenKind::LBrace)
+            || self.at(TokenKind::Semi)
+            || self.at(TokenKind::RBrace)
+            || self.at_eof()
+            || self.at_item_start())
+        {
+            self.bump();
+        }
+    }
+
+    /// Reports a bound that isn't one of the three, and consumes it if it is a
+    /// name.
+    #[inline(never)]
+    fn unknown_bound(&mut self, tok: Token<'a>) {
+        let hint = "the bounds are `float`, `int` and `number`";
+        if matches!(tok.kind, TokenKind::Ident(_)) {
+            self.error_at(tok, ParseErrorKind::UnknownBound, Some(Cow::Borrowed(hint)));
+            self.bump();
+        } else {
+            self.expected_hint("a bound", Some(hint));
+        }
     }
 
     /// `fn_param = IDENT [ ":" type ]`

@@ -1,0 +1,88 @@
+// The standard library's prelude: the built-in functions every `.efe` file can
+// use without declaring them. Each is a signature without a body; the type
+// checker instantiates it at every call, as it does a function of your own.
+// The toolchain reads this file at build time; a file's own item or local with
+// the same name shadows a built-in.
+//
+// Some built-ins can't be written as one signature, because their result's
+// shape depends on an argument's value or they take any number of arguments.
+// The checker types them by its own rules: `print`, `len`, `transpose`,
+// `reshape`, `zeros`, `ones`, `expand`, `maximum`, `minimum` and `parameters`,
+// and an `axis:` argument to `sum`, `mean`, `max`, `min`, `norm` and `softmax`.
+
+// ----- Elementwise math -----
+
+/// The absolute value of each element.
+fn abs(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number;
+/// e to the power of each element.
+fn exp(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// The natural logarithm of each element.
+fn log(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// The square root of each element.
+fn sqrt(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// Each element rounded to the nearest whole number, in the same type.
+fn round(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number;
+/// Each element rounded down.
+fn floor(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number;
+/// Each element rounded up.
+fn ceil(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number;
+/// The sine of each element, in radians.
+fn sin(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// The cosine of each element, in radians.
+fn cos(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// The hyperbolic tangent of each element.
+fn tanh(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+
+// ----- Activations -----
+
+/// `max(x, 0)` for each element.
+fn relu(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// The Gaussian error linear unit of each element.
+fn gelu(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// The logistic function of each element.
+fn sigmoid(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+/// Softmax over the last dimension; `axis:` picks another.
+fn softmax(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;
+
+// ----- Reductions: over every element, or one dimension with `axis:` -----
+
+/// The sum of the elements.
+fn sum(x: tensor[E; ..]) -> E where E: number;
+/// The mean of the elements.
+fn mean(x: tensor[E; ..]) -> E where E: float;
+/// The largest element. The elementwise maximum of two tensors is `maximum`.
+fn max(x: tensor[E; ..]) -> E where E: number;
+/// The smallest element. The elementwise minimum of two tensors is `minimum`.
+fn min(x: tensor[E; ..]) -> E where E: number;
+/// The Euclidean (L2) norm of the elements.
+fn norm(x: tensor[E; ..]) -> E where E: float;
+
+// ----- Tensors shaped like another -----
+
+/// Zeros, with `x`'s shape and element type.
+fn zeros_like(x: tensor[E; ..S]) -> tensor[E; ..S];
+/// Ones, with `x`'s shape and element type.
+fn ones_like(x: tensor[E; ..S]) -> tensor[E; ..S];
+
+// ----- Checks -----
+
+/// True where an element is neither infinite nor NaN.
+fn finite(x: tensor[E; ..S]) -> tensor[bool; ..S] where E: float;
+
+// ----- Training -----
+
+/// The mean cross-entropy of `logits` against integer class `targets`, one
+/// target per position. The loss is an `f32` whatever the logits' type, as in
+/// mixed-precision training.
+fn cross_entropy(logits: tensor[E; ..S, _], targets: tensor[I; ..S]) -> f32
+    where E: float, I: int;
+
+// ----- Model helpers the sample programs use -----
+
+/// Each token's row of an embedding table.
+fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D]
+    where I: int;
+/// Each position's score against every row of an embedding table: the logits.
+fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
+/// Batch number `i` of the training data: token ids, one row per sequence.
+fn batch(i: i32) -> tensor[i32; _, _];

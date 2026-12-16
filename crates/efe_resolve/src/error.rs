@@ -81,6 +81,9 @@ pub enum ResolveErrorKind {
     ShadowsSignatureVariable,
     /// A function without a body outside the standard library.
     MissingBody,
+    /// A `where` bound on a name that isn't one of the function's
+    /// element-type variables, or a second bound on one.
+    BadBound,
 }
 
 /// Renders `err` in the lexer's caret format: the message, `line:col`, the source

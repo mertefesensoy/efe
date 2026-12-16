@@ -1,0 +1,677 @@
+//! Calls of built-in functions.
+//!
+//! Most built-ins are signatures in the standard library (`std/prelude.efe`),
+//! instantiated at each call like a function of your own ([`library`]). The
+//! rest can't be one signature, because their result's shape depends on an
+//! argument's value, or they take any number of arguments; this module types
+//! them by rule:
+//!
+//! | Call | Type |
+//! |------|------|
+//! | `print(…)` | `()`; any arguments |
+//! | `len(x)`, `len(x, axis: k)` | the size of dimension `k` (0 by default), an integer that adapts like a size |
+//! | `transpose(x, a, b)`, `transpose(x)` | `x` with dimensions `a` and `b` (the last two) swapped |
+//! | `reshape(x, d1, …, dn)` | `x`'s elements as `[d1, …, dn]`; the count must stay the same |
+//! | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0` |
+//! | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
+//! | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
+//! | `parameters(l1, …)` | every parameter of those layers: `tensor[_; ..]` until the language has lists |
+//! | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`) |
+//!
+//! An axis counts from the end when negative (`-1` is the last), and must have
+//! a known value: a literal, `-1`, or a constant. When it or the tensor's rank
+//! isn't known, the shape is unknown.
+//!
+//! [`library`]: crate::library
+
+use std::ops::RangeInclusive;
+
+use efe_parser::{ElemType, Ident, Span};
+
+use crate::checker::Checker;
+use crate::dim::{Atom, Dim, Poly};
+use crate::error::CheckErrorKind;
+use crate::expr::{Subst, value_of};
+use crate::infer::Kind;
+use crate::library::{LibFn, VarSort, library_fn};
+use crate::ops::same_kind;
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, dim_text, shape_text};
+
+/// The built-ins that take `axis:`.
+const AXIS_FNS: &[&str] = &["sum", "mean", "max", "min", "norm", "softmax"];
+
+/// A call's typed arguments: positional, then named.
+type Positional = Vec<(Ty, Span)>;
+type Named<'a> = Vec<(Ident<'a>, Ty, Span)>;
+
+impl<'a> Checker<'a, '_> {
+    /// A call of the built-in function `name`, once its arguments are typed.
+    #[inline(never)]
+    pub(crate) fn call_builtin(
+        &mut self,
+        name: &'a str,
+        positional: Positional,
+        named: Named<'a>,
+        span: Span,
+    ) -> Ty {
+        match name {
+            "print" => Ty::Unit,
+            "len" => self.len_rule(&positional, &named, span),
+            "transpose" => self.transpose_rule(&positional, &named, span),
+            "reshape" => self.reshape_rule(&positional, &named, span),
+            "zeros" | "ones" => self.fill_rule(name, &positional, &named, span),
+            "expand" => self.expand_rule(&positional, &named, span),
+            "maximum" | "minimum" => self.extremum_rule(name, &positional, &named, span),
+            "parameters" => self.parameters_rule(&positional, &named, span),
+            _ => {
+                let Some(f) = library_fn(name) else {
+                    return Ty::Unknown;
+                };
+                let axis = named.iter().any(|(label, ..)| label.name == "axis");
+                if axis && AXIS_FNS.contains(&name) {
+                    self.axis_rule(f, &positional, &named, span)
+                } else {
+                    self.call_template(f, positional, named, span)
+                }
+            }
+        }
+    }
+
+    /// A call of a library signature: every variable it lists is renamed for
+    /// this call (with its bound), then the arguments are bound as for a
+    /// function of the file.
+    fn call_template(
+        &mut self,
+        f: &'static LibFn,
+        positional: Positional,
+        named: Named<'a>,
+        span: Span,
+    ) -> Ty {
+        let mut s = Subst::default();
+        for v in &f.vars {
+            match v.sort {
+                VarSort::Dim => {
+                    let n = self.next_fresh();
+                    s.atoms.insert(v.def, Atom::Fresh(n));
+                }
+                VarSort::Rank => {
+                    let n = self.next_fresh();
+                    s.rests.insert(v.def, Rest::Fresh(n));
+                }
+                VarSort::Dtype => {
+                    let dt = self.infer.fresh(Kind::of_bound(v.bound));
+                    s.dtypes.insert(v.def, dt);
+                }
+            }
+        }
+        self.call_sig(f.name, &f.params, &f.ret, s, positional, named, span)
+    }
+
+    // ----- Arguments -----
+
+    /// Checks a rule's arguments: a positional count in `count` and only the
+    /// labels in `labels`. Reports the first problem with `takes` (what the
+    /// function takes) and `example`; false if there was one.
+    #[allow(clippy::too_many_arguments)]
+    fn rule_args(
+        &mut self,
+        name: &str,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        count: RangeInclusive<usize>,
+        labels: &[&str],
+        takes: &str,
+        example: &str,
+        span: Span,
+    ) -> bool {
+        if let Some((label, ..)) = named.iter().find(|(l, ..)| !labels.contains(&l.name)) {
+            self.error(
+                CheckErrorKind::Arguments,
+                label.span,
+                format!("`{name}` has no parameter `{}`", label.name),
+                None,
+                Some(format!("`{name}` takes {takes}, as in `{example}`")),
+            );
+            return false;
+        }
+        if !count.contains(&positional.len()) {
+            self.error(
+                CheckErrorKind::Arguments,
+                span,
+                format!("`{name}` takes {takes}"),
+                None,
+                Some(format!("as in `{example}`")),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// A tensor argument; `Err` with the call's type when it isn't one: unknown
+    /// for an unknown argument, an error (reported) for anything else.
+    fn tensor_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Result<TensorTy, Ty> {
+        match &arg.0 {
+            Ty::Tensor(t) => Ok((**t).clone()),
+            Ty::Unknown => Err(Ty::Unknown),
+            Ty::Error => Err(Ty::Error),
+            other => {
+                let shown = self.show(other);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    arg.1,
+                    format!("`{name}` needs a tensor, not `{shown}`"),
+                    None,
+                    None,
+                );
+                Err(Ty::Error)
+            }
+        }
+    }
+
+    /// A size argument: an integer, whose value (if known) is the size.
+    fn size_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Dim {
+        if !self.is_int_scalar(&arg.0) {
+            if self.lacks_int(&arg.0, &format!("a size given to `{name}`"), arg.1) {
+                return Dim::Unknown;
+            }
+            let shown = self.show(&arg.0);
+            self.error(
+                CheckErrorKind::WrongOperand,
+                arg.1,
+                format!("the sizes given to `{name}` are integers, not `{shown}`"),
+                None,
+                None,
+            );
+            return Dim::Unknown;
+        }
+        value_of(&arg.0).map_or(Dim::Unknown, Dim::Known)
+    }
+
+    /// An axis argument: an integer whose value is known, or `None`.
+    fn axis_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Option<i64> {
+        if !self.is_int_scalar(&arg.0) {
+            if self.lacks_int(&arg.0, &format!("an axis of `{name}`"), arg.1) {
+                return None;
+            }
+            let shown = self.show(&arg.0);
+            self.error(
+                CheckErrorKind::WrongOperand,
+                arg.1,
+                format!("an axis of `{name}` is an integer, not `{shown}`"),
+                None,
+                None,
+            );
+            return None;
+        }
+        value_of(&arg.0).and_then(|p| self.fold(&p))
+    }
+
+    /// The integer a size stands for, with constants replaced by their values.
+    pub(crate) fn fold(&self, p: &Poly) -> Option<i64> {
+        let values = &self.const_values;
+        p.substitute(&mut |a| match a {
+            Atom::Name(d) => values.get(&d).map(|&n| Poly::constant(n)),
+            Atom::Fresh(_) => None,
+        })
+        .ok()
+        .and_then(|p| p.as_constant())
+    }
+
+    /// Axis `axis` of a tensor of rank `rank` as an index; reports one out of
+    /// range.
+    fn axis_index(&mut self, name: &str, axis: i64, rank: usize, at: Span) -> Option<usize> {
+        let r = i64::try_from(rank).unwrap_or(i64::MAX);
+        let index = if axis < 0 { axis + r } else { axis };
+        if (0..r).contains(&index) {
+            return usize::try_from(index).ok();
+        }
+        let s = if rank == 1 { "" } else { "s" };
+        self.error(
+            CheckErrorKind::Index,
+            at,
+            format!(
+                "axis {axis} of `{name}` is out of range for a tensor with {rank} dimension{s}"
+            ),
+            None,
+            Some(format!(
+                "an axis is 0 to {}, or -1 to -{rank} from the end",
+                r - 1
+            )),
+        );
+        None
+    }
+
+    // ----- The rules -----
+
+    fn len_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let takes = "a tensor, and optionally `axis:`";
+        if !self.rule_args(
+            "len",
+            positional,
+            named,
+            1..=1,
+            &["axis"],
+            takes,
+            "len(x, axis: 1)",
+            span,
+        ) {
+            return Ty::Error;
+        }
+        // A size read as a number: untyped, like an integer literal.
+        let dtype = self.infer.fresh(Kind::Number);
+        let Ok(x) = self.tensor_arg("len", &positional[0]) else {
+            return Ty::scalar(dtype);
+        };
+        let axis = match named.first() {
+            Some(a) => self.axis_arg("len", &(a.1.clone(), a.2)),
+            None => Some(0),
+        };
+        let value = match (x.shape.dims(), axis) {
+            (Some([]), _) => {
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    positional[0].1,
+                    "`len` needs a tensor with at least one dimension, not a scalar".to_owned(),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+            (Some(dims), Some(k)) => {
+                let at = named.first().map_or(positional[0].1, |a| a.2);
+                self.axis_index("len", k, dims.len(), at)
+                    .and_then(|i| dims[i].poly().cloned())
+            }
+            _ => None,
+        };
+        Ty::from_tensor(TensorTy {
+            dtype,
+            shape: Shape::default(),
+            value,
+        })
+    }
+
+    fn transpose_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let takes = "a tensor and two axes to swap, or just the tensor to swap its last two";
+        let ok = self.rule_args(
+            "transpose",
+            positional,
+            named,
+            1..=3,
+            &[],
+            takes,
+            "transpose(x, -2, -1)",
+            span,
+        );
+        if !ok || positional.len() == 2 {
+            if ok {
+                self.error(
+                    CheckErrorKind::Arguments,
+                    span,
+                    format!("`transpose` takes {takes}"),
+                    None,
+                    Some("as in `transpose(x, -2, -1)`".to_owned()),
+                );
+            }
+            return Ty::Error;
+        }
+        let x = match self.tensor_arg("transpose", &positional[0]) {
+            Ok(x) => x,
+            Err(ty) => return ty,
+        };
+        if positional.len() == 1 {
+            return self.transpose(x, span);
+        }
+        let a = self.axis_arg("transpose", &positional[1]);
+        let b = self.axis_arg("transpose", &positional[2]);
+        let Some(dims) = x.shape.dims() else {
+            return Ty::tensor(x.dtype, Shape::unknown());
+        };
+        let rank = dims.len();
+        let (Some(a), Some(b)) = (a, b) else {
+            return Ty::tensor(x.dtype, Shape::unknown());
+        };
+        let i = self.axis_index("transpose", a, rank, positional[1].1);
+        let j = self.axis_index("transpose", b, rank, positional[2].1);
+        let (Some(i), Some(j)) = (i, j) else {
+            return Ty::Error;
+        };
+        let mut dims = dims.to_vec();
+        dims.swap(i, j);
+        Ty::tensor(x.dtype, Shape::known(dims))
+    }
+
+    fn reshape_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let takes = "a tensor and its new sizes";
+        if !self.rule_args(
+            "reshape",
+            positional,
+            named,
+            2..=usize::MAX,
+            &[],
+            takes,
+            "reshape(x, B * T, D)",
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let x = match self.tensor_arg("reshape", &positional[0]) {
+            Ok(x) => x,
+            Err(ty) => return ty,
+        };
+        let new: Vec<Dim> = positional[1..]
+            .iter()
+            .map(|a| self.size_arg("reshape", a))
+            .collect();
+        // The element count must stay the same, when both are known.
+        if let Some(old) = x.shape.dims() {
+            if let (Some(a), Some(b)) = (product(old), product(&new)) {
+                let (a, b) = (Dim::Known(a), Dim::Known(b));
+                if !self.dim_eq(&a, &b) {
+                    let names = self.namer();
+                    let label = format!(
+                        "{} → {}: {} ≠ {}",
+                        shape_text(&x.shape, &names),
+                        shape_text(&Shape::known(new.clone()), &names),
+                        dim_text(&a, &names),
+                        dim_text(&b, &names)
+                    );
+                    self.error(
+                        CheckErrorKind::ShapeMismatch,
+                        span,
+                        "`reshape` can't change the number of elements".to_owned(),
+                        Some(label),
+                        None,
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
+        Ty::tensor(x.dtype, Shape::known(new))
+    }
+
+    fn fill_rule(
+        &mut self,
+        name: &str,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let example = format!("{name}(B, T)");
+        if !self.rule_args(
+            name,
+            positional,
+            named,
+            0..=usize::MAX,
+            &[],
+            "sizes",
+            &example,
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let dims: Vec<Dim> = positional.iter().map(|a| self.size_arg(name, a)).collect();
+        // A float that adapts like `0.0`; convert for another, as in
+        // `f16(zeros(B, T))`.
+        let dtype = self.infer.fresh(Kind::Float);
+        Ty::tensor(dtype, Shape::known(dims))
+    }
+
+    fn expand_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let takes = "a tensor and the sizes to stretch it to";
+        if !self.rule_args(
+            "expand",
+            positional,
+            named,
+            2..=usize::MAX,
+            &[],
+            takes,
+            "expand(x, B, T, D)",
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let x = match self.tensor_arg("expand", &positional[0]) {
+            Ok(x) => x,
+            Err(ty) => return ty,
+        };
+        let target: Vec<Dim> = positional[1..]
+            .iter()
+            .map(|a| self.size_arg("expand", a))
+            .collect();
+        let Some(dims) = x.shape.dims() else {
+            return Ty::tensor(x.dtype, Shape::known(target));
+        };
+        if dims.len() > target.len() {
+            self.error(
+                CheckErrorKind::ShapeMismatch,
+                span,
+                format!(
+                    "`expand` can't remove dimensions: this has {}, the target {}",
+                    dims.len(),
+                    target.len()
+                ),
+                None,
+                None,
+            );
+            return Ty::Error;
+        }
+        let one = Dim::constant(1);
+        let skip = target.len() - dims.len();
+        for (d, t) in dims.iter().zip(&target[skip..]) {
+            if !self.dim_eq(d, t) && !self.dim_eq(d, &one) {
+                let names = self.namer();
+                let label = format!(
+                    "{} → {}: {} ≠ {}",
+                    shape_text(&x.shape, &names),
+                    shape_text(&Shape::known(target.clone()), &names),
+                    dim_text(d, &names),
+                    dim_text(t, &names)
+                );
+                self.error(
+                    CheckErrorKind::ShapeMismatch,
+                    span,
+                    "`expand` can only stretch a size of 1".to_owned(),
+                    Some(label),
+                    None,
+                );
+                return Ty::Error;
+            }
+        }
+        Ty::tensor(x.dtype, Shape::known(target))
+    }
+
+    fn extremum_rule(
+        &mut self,
+        name: &str,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let example = format!("{name}(x, 0.0)");
+        if !self.rule_args(
+            name,
+            positional,
+            named,
+            2..=2,
+            &[],
+            "two tensors",
+            &example,
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let a = self.tensor_arg(name, &positional[0]);
+        let b = self.tensor_arg(name, &positional[1]);
+        let (a, b) = match (a, b) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(Ty::Error), _) | (_, Err(Ty::Error)) => return Ty::Error,
+            _ => return Ty::Unknown,
+        };
+        for (t, at) in [(&a, positional[0].1), (&b, positional[1].1)] {
+            if matches!(self.infer.resolve(t.dtype), Dt::Known(ElemType::Bool)) {
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("`{name}` doesn't apply to `bool`"),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+            if self.lacks_kind(t.dtype, Kind::Number, &format!("`{name}`"), at) {
+                return Ty::Error;
+            }
+        }
+        let (l, r) = (self.infer.resolve(a.dtype), self.infer.resolve(b.dtype));
+        // A typed scalar with a tensor adapts within its kind, as for `+`.
+        let adapted = match (a.shape.is_scalar(), b.shape.is_scalar(), l, r) {
+            (true, false, Dt::Known(x), Dt::Known(y)) if same_kind(x, y) => Some(r),
+            (false, true, Dt::Known(x), Dt::Known(y)) if same_kind(x, y) => Some(l),
+            _ => None,
+        };
+        let dtype = match adapted.map_or_else(|| self.infer.unify(l, r).ok(), Some) {
+            Some(dt) => dt,
+            None => {
+                let (x, y) = (self.show_dt(l), self.show_dt(r));
+                self.error(
+                    CheckErrorKind::DtypeMismatch,
+                    span,
+                    format!(
+                        "`{name}` needs one element type for both, but these are `{x}` and `{y}`"
+                    ),
+                    None,
+                    Some("convert one with a call to its dtype, as in `f32(x)`".to_owned()),
+                );
+                return Ty::Error;
+            }
+        };
+        match self.broadcast(name, &a.shape, &b.shape, span, None) {
+            Some(shape) => Ty::tensor(dtype, shape),
+            None => Ty::Error,
+        }
+    }
+
+    fn parameters_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        if !self.rule_args(
+            "parameters",
+            positional,
+            named,
+            1..=usize::MAX,
+            &[],
+            "layers",
+            "parameters(attn, mlp)",
+            span,
+        ) {
+            return Ty::Error;
+        }
+        for (ty, at) in positional {
+            if !matches!(ty, Ty::Layer { .. } | Ty::Unknown | Ty::Error) {
+                let shown = self.show(ty);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    *at,
+                    format!("`parameters` takes layers, not `{shown}`"),
+                    None,
+                    None,
+                );
+            }
+        }
+        // A list of tensors of different shapes has no type yet.
+        Ty::tensor(Dt::Unknown, Shape::unknown())
+    }
+
+    /// `sum(x, axis: k)` and the others of [`AXIS_FNS`]: `x` without dimension
+    /// `k`, or with it for `softmax`. The element type is checked against the
+    /// library signature's bound.
+    fn axis_rule(
+        &mut self,
+        f: &'static LibFn,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let name = f.name;
+        let example = format!("{name}(x, axis: -1)");
+        let takes = "a tensor, and optionally `axis:`";
+        if !self.rule_args(
+            name,
+            positional,
+            named,
+            1..=1,
+            &["axis"],
+            takes,
+            &example,
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let x = match self.tensor_arg(name, &positional[0]) {
+            Ok(x) => x,
+            Err(ty) => return ty,
+        };
+        let need = Kind::of_bound(f.dtype_bound());
+        let want = self.infer.fresh(need);
+        let Ok(dtype) = self.infer.unify(want, x.dtype) else {
+            let param = f.params.first().map_or("x", |p| p.0);
+            self.element_error(name, param, need, x.dtype, positional[0].1);
+            return Ty::Error;
+        };
+        let Some((label, axis_ty, at)) = named.first() else {
+            return Ty::Error;
+        };
+        let _ = label;
+        let axis = self.axis_arg(name, &(axis_ty.clone(), *at));
+        let keep = name == "softmax";
+        let (Some(dims), Some(k)) = (x.shape.dims(), axis) else {
+            let shape = if keep {
+                x.shape.clone()
+            } else {
+                Shape::unknown()
+            };
+            return Ty::tensor(dtype, shape);
+        };
+        let Some(i) = self.axis_index(name, k, dims.len(), *at) else {
+            return Ty::Error;
+        };
+        let mut dims = dims.to_vec();
+        if !keep {
+            dims.remove(i);
+        }
+        Ty::tensor(dtype, Shape::known(dims))
+    }
+}
+
+/// The product of some sizes, if every one is known.
+fn product(dims: &[Dim]) -> Option<Poly> {
+    let mut p = Poly::constant(1);
+    for d in dims {
+        p = p.mul(d.poly()?).ok()?;
+    }
+    Some(p)
+}

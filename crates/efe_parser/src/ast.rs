@@ -78,10 +78,56 @@ pub struct FnDecl<'a> {
     pub params: Vec<Param<'a>>,
     /// The return type after `->`, if written.
     pub ret: Option<Type<'a>>,
+    /// The bounds of its `where` clause, in order; empty without one.
+    pub bounds: Vec<Bound<'a>>,
     /// The body, or `None` for a declaration ending in `;`. The grammar allows
     /// one anywhere; name resolution accepts it only in the standard library,
     /// which declares the built-ins this way.
     pub body: Option<Block<'a>>,
+}
+
+/// One bound of a `where` clause: `E: float`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound<'a> {
+    /// The element-type variable it limits.
+    pub var: Ident<'a>,
+    /// What the variable must be.
+    pub kind: BoundKind,
+    /// From the variable to the bound's name.
+    pub span: Span,
+}
+
+/// What a `where` bound requires of an element-type variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoundKind {
+    /// `float`: a floating-point type (`f16`, `bf16`, `f32`, `f64`, `f8e4m3`,
+    /// `f8e5m2`).
+    Float,
+    /// `int`: an integer type, signed or unsigned.
+    Int,
+    /// `number`: any numeric type, but not `bool`.
+    Number,
+}
+
+impl BoundKind {
+    /// Every bound, in the order they are listed in messages.
+    pub const ALL: [Self; 3] = [Self::Float, Self::Int, Self::Number];
+
+    /// The bound named `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.as_str() == name)
+    }
+
+    /// The bound's name, as written.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Float => "float",
+            Self::Int => "int",
+            Self::Number => "number",
+        }
+    }
 }
 
 /// One function parameter: `x` or `x: type`.

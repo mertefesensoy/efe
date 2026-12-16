@@ -342,13 +342,6 @@ fn only_functions_are_called() {
     assert_eq!(e.1, "`x` is not a function");
 }
 
-#[test]
-fn builtins_are_checked_loosely() {
-    let src = "fn f(x: tensor[f32; N]) -> tensor[f32; N] { relu(x) }";
-    clean(src);
-    assert_eq!(type_of(src, "relu(x)", 0), "unknown");
-}
-
 // ----- Statements -----
 
 #[test]

@@ -1,59 +1,45 @@
 //! The prelude: names every file can use without declaring them.
 //!
-//! The grammar has no way to declare a function without a body (no `extern`), so
-//! the library functions the language provides are listed here. This is the
-//! one place to add, rename or remove a built-in.
-//!
+//! - **Functions.** The standard library, `std/prelude.efe`, declares most of
+//!   them as signatures written in the language (see [`crate::library`]). A
+//!   few can't be written as one signature, and the type checker types them by
+//!   its own rules: [`SPECIAL`]. Together they are [`functions`].
+//! - **Types.** `bool` and the dtypes, in [`TYPES`].
 //! - **Shadowing.** A top-level item or a local with the same name shadows a
 //!   built-in, with no error, so a file can define its own `relu`.
-//! - **Provisional.** The list is provisional: it covers what the sample
-//!   programs need plus the most common tensor operations. What each function
-//!   accepts and returns is the type checker's business, not this table's.
 
-/// Built-in functions, in the order they are suggested when a name is misspelt.
-pub const FUNCTIONS: &[&str] = &[
-    // Elementwise math.
-    "abs",
-    "exp",
-    "log",
-    "sqrt",
-    "round",
-    "floor",
-    "ceil",
-    "sin",
-    "cos",
-    "tanh",
-    // Activations.
-    "relu",
-    "gelu",
-    "sigmoid",
-    "softmax",
-    // Reductions.
-    "sum",
-    "mean",
-    "max",
-    "min",
-    "norm",
-    // Shapes and creation.
+use std::sync::LazyLock;
+
+use crate::library::library;
+
+/// Built-in functions the type checker types by its own rules, because their
+/// result's shape depends on an argument's value, or they take any number of
+/// arguments. The standard library does not declare them.
+pub const SPECIAL: &[&str] = &[
     "len",
     "transpose",
     "reshape",
     "zeros",
     "ones",
-    "zeros_like",
-    "ones_like",
-    // Checks.
-    "finite",
-    // Training.
-    "cross_entropy",
+    "expand",
+    "maximum",
+    "minimum",
     "parameters",
-    // Model helpers the sample programs use.
-    "embed",
-    "unembed",
-    "batch",
-    // Output.
     "print",
 ];
+
+/// Every built-in function: the standard library's, in source order, then
+/// [`SPECIAL`]. This is also the order they are suggested in when a name is
+/// misspelt.
+#[must_use]
+pub fn functions() -> &'static [&'static str] {
+    static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+        let mut names: Vec<&'static str> = library().function_names().collect();
+        names.extend_from_slice(SPECIAL);
+        names
+    });
+    &NAMES
+}
 
 /// Built-in types: `bool` and the fifteen numeric dtypes, spelled as in literal
 /// suffixes and tensor element types.
@@ -69,7 +55,7 @@ mod tests {
     #[test]
     fn no_name_is_listed_twice() {
         let mut seen = std::collections::HashSet::new();
-        for name in FUNCTIONS.iter().chain(TYPES) {
+        for name in functions().iter().chain(TYPES) {
             assert!(seen.insert(*name), "{name} is listed twice");
         }
     }
@@ -79,5 +65,55 @@ mod tests {
         let mut dtypes: Vec<&str> = efe_parser::Dtype::ALL.iter().map(|d| d.as_str()).collect();
         dtypes.insert(0, "bool");
         assert_eq!(TYPES, dtypes.as_slice());
+    }
+
+    #[test]
+    fn the_library_loads_cleanly_and_declares_every_other_function() {
+        let lib = library();
+        assert!(
+            lib.parsed.diagnostics.is_empty(),
+            "{:#?}",
+            lib.parsed.diagnostics
+        );
+        assert!(
+            lib.resolved.diagnostics.is_empty(),
+            "{:#?}",
+            lib.resolved.diagnostics
+        );
+        let declared: Vec<&str> = lib.function_names().collect();
+        assert_eq!(
+            declared,
+            [
+                "abs",
+                "exp",
+                "log",
+                "sqrt",
+                "round",
+                "floor",
+                "ceil",
+                "sin",
+                "cos",
+                "tanh",
+                "relu",
+                "gelu",
+                "sigmoid",
+                "softmax",
+                "sum",
+                "mean",
+                "max",
+                "min",
+                "norm",
+                "zeros_like",
+                "ones_like",
+                "finite",
+                "cross_entropy",
+                "embed",
+                "unembed",
+                "batch",
+            ]
+        );
+        for name in SPECIAL {
+            assert!(!declared.contains(name), "{name} is special and declared");
+        }
     }
 }

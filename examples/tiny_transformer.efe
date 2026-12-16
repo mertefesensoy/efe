@@ -1,7 +1,9 @@
-// A tiny decoder-only transformer, written in the v1 grammar: a config
-// struct, constants, an attention layer, an MLP layer, a training step with
-// `grad`, a learning-rate schedule and a training loop. (Plain `//` here: a
-// `///` comment documents the item right after it.)
+// A tiny decoder-only transformer: a config struct, constants, an embedding,
+// an attention layer and an MLP layer, a batch of training data with its own
+// sizes, a generic gradient clip, a training step with `grad`, a
+// learning-rate schedule and a training loop. `efe check` types every value,
+// shape included. (Plain `//` here: a `///` comment documents the item right
+// after it.)
 
 /// Model hyperparameters. Structs are built with named arguments.
 struct Config {
@@ -17,6 +19,8 @@ struct Config {
 let T: i64 = 256;
 /// Width of the residual stream.
 let D: i64 = 512;
+/// Vocabulary size.
+let V: i64 = 32_000;
 let WARMUP = 1_000;
 let BASE_LR = 3e-4_f32;
 /// Adam's decay rates, unused by the plain SGD step below.
@@ -24,6 +28,18 @@ let BETAS = [0.9, 0.999];
 /// A quarter turn, as used by rotary position embeddings.
 let ROT90 = [[0.0, -1.0], [1.0, 0.0]];
 let CONFIG = Config(d_model: D, n_heads: 8, dropout: 0.1_f32);
+
+/// The token embedding, also used to turn the last hidden state into logits.
+layer Embedding {
+    param table: tensor[bf16; V, D];
+}
+
+/// A batch of training data: `B` sequences of `N` tokens, and for each
+/// position the token that follows it.
+struct Batch[B, N] {
+    tokens: tensor[i32; B, N];
+    targets: tensor[i32; B, N];
+}
 
 /// Causal multi-head self-attention.
 layer Attention {
@@ -65,8 +81,9 @@ layer Mlp {
     }
 }
 
-/// Scales a gradient of any shape down so its norm is at most `max_norm`.
-fn clip(g: tensor[f32], max_norm: f32) -> tensor[f32] {
+/// Scales a gradient of any shape and float type down so its norm is at most
+/// `max_norm`.
+fn clip(g: tensor[E; ..S], max_norm: E) -> tensor[E; ..S] where E: float {
     let n = norm(g);
     if !finite(n) {
         zeros_like(g)
@@ -75,6 +92,11 @@ fn clip(g: tensor[f32], max_norm: f32) -> tensor[f32] {
     } else {
         g * (max_norm / n)
     }
+}
+
+/// The share of a tensor's elements that are finite, whatever its rank.
+fn finite_share(x: tensor[f32]) -> f32 {
+    mean(f32(finite(x)))
 }
 
 /// Logs the loss every 100 steps, rounded to three decimals.
@@ -89,16 +111,23 @@ fn report(step: i64, loss: f32) {
     print("step", step, loss: shown);
 }
 
+/// Training batch number `step % 8`: each sequence's first `T` tokens, and
+/// the `T` tokens after them, one position later.
+fn load(step: i64) -> Batch[_, T] {
+    let all = batch(i32(step % 8));
+    Batch(tokens: all[.., ..T], targets: all[.., 1..T + 1])
+}
+
 /// One training step: forward pass, loss, gradients and an SGD update.
-fn train_step(attn: Attention, mlp: Mlp, tokens: tensor[i32; _, T], step: i64) -> f32 {
-    let x = embed(tokens);
+fn train_step(emb: Embedding, attn: Attention, mlp: Mlp, data: Batch[_, T], step: i64) -> f32 {
+    let x = embed(emb.table, data.tokens);
     let h = x + attn.forward(x, CONFIG);
-    let logits = h + mlp.forward(h) |> unembed;
-    let loss = cross_entropy(logits[.., ..T - 1], tokens[.., 1..]);
+    let logits = h + mlp.forward(h) |> unembed(emb.table);
+    let loss = cross_entropy(logits, data.targets);
     if !finite(loss) || loss > 1e4 {
         return loss;
     }
-    let mut θ = parameters(attn, mlp);
+    let mut θ = parameters(emb, attn, mlp);
     let ∇θ = grad(loss, wrt: θ);
     // Linear warmup, then inverse square-root decay.
     let lr = if step < WARMUP {
@@ -113,12 +142,12 @@ fn train_step(attn: Attention, mlp: Mlp, tokens: tensor[i32; _, T], step: i64) -
 }
 
 /// Trains for `steps` steps and returns the last loss.
-fn train(attn: Attention, mlp: Mlp, steps: i64) -> f32 {
+fn train(emb: Embedding, attn: Attention, mlp: Mlp, steps: i64) -> f32 {
     let mut loss = 0.0_f32;
     let mut step = 0;
     let mut done = false;
     while step < steps && !done {
-        loss = train_step(attn, mlp, batch(i32(step % 8)), step);
+        loss = train_step(emb, attn, mlp, load(step), step);
         report(step, loss);
         done = loss < 1e-3;
         step = step + 1;

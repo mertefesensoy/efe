@@ -181,6 +181,8 @@ pub enum ParseErrorKind {
     TwoRests,
     /// `..` outside a tensor shape, as in a struct's dimension arguments.
     RestOutsideShape,
+    /// A `where` bound that is not `float`, `int` or `number`.
+    UnknownBound,
     /// `x.0`: field names must be identifiers.
     NumericField,
     /// `1.foo`, `"s".len`: literals have no fields or methods.
@@ -234,6 +236,7 @@ impl fmt::Display for ParseErrorKind {
             Self::RestOutsideShape => {
                 f.write_str("`..` can only stand for dimensions in a tensor shape")
             }
+            Self::UnknownBound => f.write_str("unknown bound"),
             Self::NumericField => f.write_str("numeric fields are not supported"),
             Self::FieldOnLiteral => f.write_str("literals have no fields or methods"),
             Self::Tuple => f.write_str("tuples are not supported"),

@@ -33,6 +33,9 @@ impl Lcg {
 /// duplicates, built-ins, and the usual syntax.
 const POOL: &[&str] = &[
     "fn f(",
+    "where E: float",
+    "where N: int, ",
+    "E: number",
     "fn g(self, ",
     "layer L {",
     "struct S {",
