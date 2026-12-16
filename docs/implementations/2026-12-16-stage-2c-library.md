@@ -257,7 +257,8 @@ Decided with the owner:
    and `parameters(…)` is `tensor[_]` until the language has lists.
 
 Choices made while building. Before the commit the owner accepted 1, 2, 4
-and 5; the others are pending sign-off:
+and 5. After the merge, the same day, the owner accepted the rest (3 and
+6–10), so all ten are decided:
 
 1. **`len` is an untyped integer** that adapts like a size (decision 36),
    not a fixed `i64`. So `1.0 / f32(len(x))` and `f32(len(x))` both work, and

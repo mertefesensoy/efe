@@ -278,7 +278,8 @@ Decided with the owner:
 5. **Stage 2a started as planned,** grammar first, before the checker.
 
 Choices made while building. Before the commit the owner accepted 4, 8 and 9
-(and the parameter extension above); the others are pending sign-off:
+(and the parameter extension above). On 2026-12-16, after Stage 2c merged,
+the owner accepted the rest (1–3 and 5–7), so all nine are decided:
 
 1. **"Capitalized" is `char::is_uppercase` on the first character,** so `Σ` is a
    dtype variable and `θ` is not. A case-only spelling of a real dtype (`F32`)
