@@ -14,7 +14,7 @@ programming language. Its public name is **not decided**, so never invent one
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-16, Stage 3a)
+## State (2026-12-17, Stage 3 complete)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -115,8 +115,8 @@ What exists (describe content here, not branch status, which goes stale):
   - `efe run file.efe [--seed N]` (exit 0/1/2/3), and one stdout writer for
     every command (decision 82).
   - Its record's section 5: all 31 choices decided (decisions 83–86).
-- **Stage 3c (training)** (record `2026-12-16-stage-3c-training.md`), on
-  branch `stage-3c`.
+- **Stage 3c (training)** (record `2026-12-16-stage-3c-training.md`),
+  merged through PR #13.
   - The tape (`efe_interp/src/tape.rs`): leaves at the call of a function
     containing `grad`, one exhaustive recording table, backward in `f64`,
     the 2 GiB size cap (`Options::tape_budget`), nested `grad` an error.
@@ -838,11 +838,12 @@ Stage 3b, decided with the owner when it started (2026-12-16):
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 3** is in progress: 3a (the IR) and 3b (the interpreter) are
-  merged and fully signed off; 3c (the tape, `load_idx`, `argmax`, MNIST)
-  is on branch `stage-3c`, approved to commit, push, open its PR and merge
-  once CI is green. Ask before the first commit of each and before every
-  push.
+- **Stage 3 is complete:** 3a (the IR, PR #11), 3b (the interpreter, PR
+  #12) and 3c (training, PR #13) are merged, and every choice in their
+  records is signed off. An MLP written in the language trains on MNIST
+  (94.95% at seed 0, decision 88). The next stage isn't decided yet: ask
+  the owner. The process stays: a plan and questions first, a record per
+  PR, ask before each PR's first commit and before every push.
 - **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
   return-elimination pass for compile-time AD, checked against the
   interpreter.

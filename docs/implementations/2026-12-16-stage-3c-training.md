@@ -452,7 +452,12 @@ Intel Core i7-13650HX, 15.6 GiB):
     files byte-identical to the checked ones.
 
   The `sh` download command was only parsed (its URLs expanded): running it
-  too would have been a third download.
+  too would have been a third download. *Follow-up (2026-12-17, owner's
+  request):* its `curl` is followed by `|| break`, so a failed download
+  stops the loop at once instead of surfacing at the decompress step.
+  Checked without downloading: the README's line, run with a stand-in
+  `curl` shell function that fails on the second file, stopped after that
+  call and never fetched the last two.
 - **Not verified here:**
   - CI on Linux and macOS, and Rust 1.85;
   - MNIST on another machine;

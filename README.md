@@ -767,7 +767,7 @@ foreach ($f in "train-images-idx3-ubyte", "train-labels-idx1-ubyte", "t10k-image
 ```
 
 ```sh
-mkdir -p data && for f in train-images-idx3-ubyte train-labels-idx1-ubyte t10k-images-idx3-ubyte t10k-labels-idx1-ubyte; do curl -fo "data/$f.gz" "https://ossci-datasets.s3.amazonaws.com/mnist/$f.gz"; done
+mkdir -p data && for f in train-images-idx3-ubyte train-labels-idx1-ubyte t10k-images-idx3-ubyte t10k-labels-idx1-ubyte; do curl -fo "data/$f.gz" "https://ossci-datasets.s3.amazonaws.com/mnist/$f.gz" || break; done
 ```
 
 **2. Check** them against the MD5 sums in torchvision's source
