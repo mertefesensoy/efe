@@ -262,6 +262,10 @@ impl SpanCheck<'_> {
         if let Some(ret) = &decl.ret {
             self.ty(parent, ret);
         }
+        for bound in &decl.bounds {
+            self.node(parent, bound.span, "bound");
+            self.node(bound.span, bound.var.span, "bound variable");
+        }
         if let Some(body) = &decl.body {
             self.block(parent, body);
         }

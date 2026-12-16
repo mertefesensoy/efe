@@ -18,8 +18,8 @@
 use std::collections::HashMap;
 
 use efe_parser::{
-    Block, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl, Ident,
-    ItemKind, MemberKind, Span, Stmt, StmtKind, Type, TypeKind,
+    Block, BoundKind, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl,
+    Ident, ItemKind, MemberKind, Span, Stmt, StmtKind, Type, TypeKind,
 };
 use efe_resolve::{DefId, DefKind, LineIndex, ResolveOutput, Role};
 
@@ -93,6 +93,8 @@ pub(crate) struct Checker<'a, 'r> {
     /// Each function's, layer's and struct's dimension, rank and dtype
     /// variables, built once.
     pub(crate) var_owners: HashMap<DefId, Vec<DefId>>,
+    /// The `where` bound of each bounded dtype variable.
+    pub(crate) bounds: HashMap<DefId, BoundKind>,
     /// The expression about to be typed in statement position, whose value
     /// is dropped: a statement, the last expression of a loop body or of a
     /// function without `->`, and what an `if` or a block there contains in
@@ -135,6 +137,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             ret: None,
             fresh: 0,
             var_owners,
+            bounds: HashMap::new(),
             discard_at: None,
         }
     }
@@ -263,7 +266,16 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
-    fn fn_sig(&mut self, decl: &FnDecl<'a>, layer: Option<DefId>) -> FnSig<'a> {
+    /// A function's signature as types. Also records its `where` bounds, for
+    /// its calls and for its body.
+    pub(crate) fn fn_sig(&mut self, decl: &FnDecl<'a>, layer: Option<DefId>) -> FnSig<'a> {
+        for bound in &decl.bounds {
+            if let Some(def) = self.use_def(bound.var.span) {
+                self.bounds.insert(def, bound.kind);
+                self.infer
+                    .bound_param(def, Kind::of_bound(Some(bound.kind)));
+            }
+        }
         let params = decl
             .params
             .iter()
@@ -426,7 +438,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 None => {
                     let untyped = match &value {
                         Ty::Tensor(t) if t.shape.is_scalar() => match self.infer.kind(t.dtype) {
-                            Some(Kind::Int) => Some(Kind::Int),
+                            Some(Kind::Number) => Some(Kind::Number),
                             Some(Kind::Float) => Some(Kind::Float),
                             _ => None,
                         },
@@ -467,7 +479,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             };
             let integer = match &info.ty {
                 Ty::Tensor(t) if t.shape.is_scalar() => match (info.untyped, t.dtype) {
-                    (Some(kind), _) => kind == Kind::Int,
+                    (Some(kind), _) => kind == Kind::Number,
                     (None, Dt::Known(e)) => is_int(e),
                     (None, _) => true,
                 },
@@ -739,13 +751,42 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
+    /// Reports the function's own element type `E` used where its bound
+    /// doesn't guarantee a type of kind `need` (`x + x` needs a number, an
+    /// index an integer). `what` names the use, as in "`+`". True if it did.
+    pub(crate) fn lacks_kind(&mut self, dt: Dt, need: Kind, what: &str, at: Span) -> bool {
+        let Dt::Param(def) = self.infer.resolve(dt) else {
+            return false;
+        };
+        if self.infer.param_within(def, need) {
+            return false;
+        }
+        let name = self.res.defs.get(def.0 as usize).map_or("E", |d| d.name);
+        let (a, bound) = match need {
+            Kind::Float => ("a float", "float"),
+            Kind::Int => ("an integer", "int"),
+            _ => ("a numeric", "number"),
+        };
+        self.error(
+            CheckErrorKind::WrongOperand,
+            at,
+            format!("{what} needs {a} element type, but `{name}` isn't bound to one"),
+            None,
+            Some(format!(
+                "bound it in the signature: `where {name}: {bound}`"
+            )),
+        );
+        true
+    }
+
     /// Checks that a condition is a `bool` scalar.
     pub(crate) fn condition(&mut self, ty: &Ty, span: Span, what: &str) {
         let ok = match ty {
             Ty::Tensor(t) => {
                 let dt = self.infer.resolve(t.dtype);
                 let scalar = t.shape.is_scalar() || t.shape.rest == Some(Rest::Unknown);
-                scalar && matches!(dt, Dt::Known(ElemType::Bool) | Dt::Unknown | Dt::Param(_))
+                // No bound makes `E` a `bool`.
+                scalar && matches!(dt, Dt::Known(ElemType::Bool) | Dt::Unknown)
             }
             Ty::Unknown | Ty::Error | Ty::Never => true,
             _ => false,
@@ -1198,7 +1239,7 @@ impl Names for Namer<'_, '_> {
 
     fn var_text(&self, var: u32) -> String {
         match self.kinds.get(&var) {
-            Some(Kind::Int) => "{integer}".to_owned(),
+            Some(Kind::Number | Kind::Int) => "{integer}".to_owned(),
             Some(Kind::Float) => "{float}".to_owned(),
             _ => "_".to_owned(),
         }

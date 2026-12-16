@@ -5,11 +5,17 @@
     (doc " Dropout probability during training." (dropout: f32))))
   (doc " Context length." (const (T: i64) 256))
   (doc " Width of the residual stream." (const (D: i64) 512))
+  (doc " Vocabulary size." (const (V: i64) 32_000))
   (const WARMUP 1_000)
   (const BASE_LR 3e-4_f32)
   (doc " Adam's decay rates, unused by the plain SGD step below." (const BETAS (array 0.9 0.999)))
   (doc " A quarter turn, as used by rotary position embeddings." (const ROT90 (array (array 0.0 (neg 1.0)) (array 1.0 0.0))))
   (const CONFIG (call Config (d_model: D) (n_heads: 8) (dropout: 0.1_f32)))
+  (doc " The token embedding, also used to turn the last hidden state into logits." (layer Embedding
+    (param table: (tensor bf16 V D))))
+  (doc " A batch of training data: `B` sequences of `N` tokens, and for each" " position the token that follows it." (struct Batch [B N]
+    (tokens: (tensor i32 B N))
+    (targets: (tensor i32 B N))))
   (doc " Causal multi-head self-attention." (layer Attention
     (doc " Query, key and value projections." (param W_q: (tensor bf16 D D)))
     (param W_k: (tensor bf16 D D))
@@ -36,10 +42,11 @@
       (block
         (let h (pipe (+ (@ x (. self W₁)) (. self b₁)) gelu))
         (+ (@ (paren (.* h (call bf16 (. self keep)))) (. self W₂)) (. self b₂))))))
-  (doc " Scales a gradient of any shape down so its norm is at most `max_norm`." (fn clip ((g: (tensor f32)) (max_norm: f32)) -> (tensor f32)
+  (doc " Scales a gradient of any shape and float type down so its norm is at most" " `max_norm`." (fn clip ((g: (tensor E ..S)) (max_norm: E)) -> (tensor E ..S) (where (E float))
     (block
       (let n (call norm g))
       (if (not (call finite n)) (block (call zeros_like g)) (if (<= n max_norm) (block g) (block (* g (paren (/ max_norm n)))))))))
+  (doc " The share of a tensor's elements that are finite, whatever its rank." (fn finite_share ((x: (tensor f32))) -> f32 (block (call mean (call f32 (call finite x))))))
   (doc " Logs the loss every 100 steps, rounded to three decimals." (fn report ((step: i64) (loss: f32))
     (block
       (expr (if (!= (% step 100) 0)
@@ -50,30 +57,34 @@
           (let scale 1_000.0)
           (/ (call round (* loss scale)) scale)))
       (expr (call print "step" step (loss: shown))))))
-  (doc " One training step: forward pass, loss, gradients and an SGD update." (fn train_step ((attn: Attention) (mlp: Mlp) (tokens: (tensor i32 _ T)) (step: i64)) -> f32
+  (doc " Training batch number `step % 8`: each sequence's first `T` tokens, and" " the `T` tokens after them, one position later." (fn load ((step: i64)) -> (Batch _ T)
     (block
-      (let x (call embed tokens))
+      (let all (call batch (call i32 (% step 8))))
+      (call Batch (tokens: (index all (range () ()) (range () T))) (targets: (index all (range () ()) (range 1 (+ T 1))))))))
+  (doc " One training step: forward pass, loss, gradients and an SGD update." (fn train_step ((emb: Embedding) (attn: Attention) (mlp: Mlp) (data: (Batch _ T)) (step: i64)) -> f32
+    (block
+      (let x (call embed (. emb table) (. data tokens)))
       (let h (+ x (call (. attn forward) x CONFIG)))
-      (let logits (pipe (+ h (call (. mlp forward) h)) unembed))
-      (let loss (call cross_entropy (index logits (range () ()) (range () (- T 1))) (index tokens (range () ()) (range 1 ()))))
+      (let logits (pipe (+ h (call (. mlp forward) h)) (call unembed (. emb table))))
+      (let loss (call cross_entropy logits (. data targets)))
       (expr (if (|| (not (call finite loss)) (> loss 1e4))
         (block
           (return loss))))
-      (let mut θ (call parameters attn mlp))
+      (let mut θ (call parameters emb attn mlp))
       (let ∇θ (grad loss (wrt: θ)))
       (let lr (if (< step WARMUP) (block (/ (* BASE_LR (call f32 (+ step 1))) WARMUP)) (block (* BASE_LR (** (paren (/ WARMUP (call f32 step))) 0.5)))))
       (for i (range 0 (call len θ))
         (block
           (= (index θ i) (- (index θ i) (* lr (call clip (index ∇θ i) (max_norm: 1.0)))))))
       loss)))
-  (doc " Trains for `steps` steps and returns the last loss." (fn train ((attn: Attention) (mlp: Mlp) (steps: i64)) -> f32
+  (doc " Trains for `steps` steps and returns the last loss." (fn train ((emb: Embedding) (attn: Attention) (mlp: Mlp) (steps: i64)) -> f32
     (block
       (let mut loss 0.0_f32)
       (let mut step 0)
       (let mut done false)
       (while (&& (< step steps) (not done))
         (block
-          (= loss (call train_step attn mlp (call batch (call i32 (% step 8))) step))
+          (= loss (call train_step emb attn mlp (call load step) step))
           (expr (call report step loss))
           (= done (< loss 1e-3))
           (= step (+ step 1))))

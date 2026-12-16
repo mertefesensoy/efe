@@ -4,7 +4,7 @@
 mod common;
 
 use common::{diags, parse_error_kinds, parsed, sexpr};
-use efe_parser::{ItemKind, MemberKind, ParseErrorKind as K, to_sexpr};
+use efe_parser::{BoundKind, ItemKind, MemberKind, ParseErrorKind as K, to_sexpr};
 
 #[test]
 fn declarations_without_a_body() {
@@ -33,6 +33,66 @@ fn declarations_without_a_body() {
     );
 }
 
+#[test]
+fn where_clauses() {
+    assert_eq!(
+        sexpr("fn exp(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;"),
+        "(file\n  (fn exp ((x: (tensor E ..S))) -> (tensor E ..S) (where (E float))))"
+    );
+    // Several bounds, a trailing comma, no return type, and a layer method.
+    assert_eq!(
+        sexpr("fn f(x: tensor[E; N], i: tensor[I; N]) -> E where E: float, I: int, { x }"),
+        "(file\n  (fn f ((x: (tensor E N)) (i: (tensor I N))) -> E (where (E float) (I int)) (block x)))"
+    );
+    assert_eq!(
+        sexpr("fn g(x) where E: number {}"),
+        "(file\n  (fn g (x) (where (E number)) (block)))"
+    );
+    assert_eq!(
+        sexpr("layer L {\n    fn h(self, x: tensor[E; N]) -> tensor[E; N] where E: float { x }\n}"),
+        "(file\n  (layer L\n    (fn h (self (x: (tensor E N))) -> (tensor E N) (where (E float)) (block x))))"
+    );
+    let out = parsed("fn f(x: tensor[E; N]) -> tensor[E; N] where E: float { x }");
+    let ItemKind::Fn(f) = &out.file.items[0].kind else {
+        panic!("not a fn");
+    };
+    assert_eq!(f.bounds.len(), 1);
+    assert_eq!(f.bounds[0].var.name, "E");
+    assert_eq!(f.bounds[0].kind, BoundKind::Float);
+    // `where` and the bound names are ordinary names elsewhere.
+    assert_eq!(
+        sexpr("fn t() { let where = 1; let float = where; }"),
+        "(file\n  (fn t ()\n    (block\n      (let where 1)\n      (let float where))))"
+    );
+}
+
+#[test]
+fn where_clause_errors_keep_the_function() {
+    let found = diags("fn f(x) where E: real {}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "unknown bound");
+    assert_eq!(
+        found[0].2.as_deref(),
+        Some("the bounds are `float`, `int` and `number`")
+    );
+    assert_eq!(
+        parse_error_kinds("fn f(x) where E: real {}\nfn g() {}"),
+        [K::UnknownBound]
+    );
+    // A missing `:` or variable: one error, and the function and the next
+    // item still parse.
+    for src in [
+        "fn f(x) where E float { x }\nfn g() {}",
+        "fn f(x) where : float { x }\nfn g() {}",
+    ] {
+        assert_eq!(diags(src).len(), 1, "{src}");
+        assert_eq!(
+            to_sexpr(&parsed(src).file),
+            "(file\n  (fn f (x) (block x))\n  (fn g () (block)))",
+            "{src}"
+        );
+    }
+}
 #[test]
 fn structs_with_dimensions() {
     assert_eq!(

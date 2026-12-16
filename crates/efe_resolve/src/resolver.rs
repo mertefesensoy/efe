@@ -147,10 +147,14 @@ pub(crate) struct Resolver<'a> {
     /// The parameter names of the signature being read, which are not bound
     /// yet but must not become dimension variables.
     signature_params: Vec<&'a str>,
+    /// True when resolving the standard library itself: functions may have
+    /// no body, and the built-in functions are not declared (the library is
+    /// where they come from).
+    library: bool,
 }
 
 impl<'a> Resolver<'a> {
-    pub(crate) fn new(src: &'a str) -> Self {
+    pub(crate) fn new(src: &'a str, library: bool) -> Self {
         Self {
             lines: LineIndex::new(src),
             defs: Vec::new(),
@@ -171,12 +175,15 @@ impl<'a> Resolver<'a> {
             layer: None,
             self_def: None,
             signature_params: Vec::new(),
+            library,
         }
     }
 
     pub(crate) fn run(mut self, file: &File<'a>) -> ResolveOutput<'a> {
-        for &name in prelude::FUNCTIONS {
-            self.declare_builtin(name, DefKind::BuiltinFn);
+        if !self.library {
+            for &name in prelude::functions() {
+                self.declare_builtin(name, DefKind::BuiltinFn);
+            }
         }
         for &name in prelude::TYPES {
             self.declare_builtin(name, DefKind::BuiltinType);
@@ -357,6 +364,7 @@ impl<'a> Resolver<'a> {
         if let Some(ret) = &decl.ret {
             self.resolve_type(ret, mode);
         }
+        self.resolve_bounds(decl);
         self.signature_params.clear();
 
         self.push_scope();
@@ -378,6 +386,7 @@ impl<'a> Resolver<'a> {
         }
         match &decl.body {
             Some(body) => self.visit_block(body),
+            None if self.library => {}
             None => self.error(
                 ResolveErrorKind::MissingBody,
                 decl.name.span,
@@ -391,6 +400,69 @@ impl<'a> Resolver<'a> {
         self.self_def = None;
         self.fn_vars.clear();
         self.in_fn = false;
+    }
+
+    /// The bounds of a `where` clause. Each must name one of the function's
+    /// element-type variables, once; naming it counts as a use, so a variable
+    /// that appears once in the types and once in a bound is not reported by
+    /// the single-use guard (`fn finite(x: tensor[E; ..S]) -> tensor[bool;
+    /// ..S] where E: float`).
+    fn resolve_bounds(&mut self, decl: &FnDecl<'a>) {
+        let mut bounded: Vec<&'a str> = Vec::new();
+        for bound in &decl.bounds {
+            let name = bound.var;
+            let found = self
+                .fn_vars
+                .iter()
+                .position(|v| v.name == name.name)
+                .map(|i| (i, self.fn_vars[i].kind, self.fn_vars[i].def));
+            match found {
+                Some((i, VarKind::Dtype, def)) => {
+                    if bounded.contains(&name.name) {
+                        self.error(
+                            ResolveErrorKind::BadBound,
+                            name.span,
+                            format!("`{}` already has a bound", name.name),
+                            Some("give each variable one bound".to_owned()),
+                        );
+                        continue;
+                    }
+                    bounded.push(name.name);
+                    self.fn_vars[i].uses += 1;
+                    self.record(name.span, def, Role::Type);
+                }
+                Some((_, kind, _)) => self.error(
+                    ResolveErrorKind::BadBound,
+                    name.span,
+                    format!(
+                        "`{}` is a {}; only an element-type variable takes a bound",
+                        name.name,
+                        kind.noun()
+                    ),
+                    Some("a bound limits an element type, as in `tensor[E; N]` with `where E: float`".to_owned()),
+                ),
+                None => {
+                    let dtypes = self
+                        .fn_vars
+                        .iter()
+                        .filter(|v| v.kind == VarKind::Dtype)
+                        .map(|v| v.name);
+                    let hint = closest(name.name, dtypes).map_or_else(
+                        || "an element-type variable is a capitalized name in a tensor's element slot, as in `tensor[E; N]`".to_owned(),
+                        |best| format!("did you mean `{best}`?"),
+                    );
+                    self.error(
+                        ResolveErrorKind::BadBound,
+                        name.span,
+                        format!(
+                            "`{}` is not an element-type variable of `{}`",
+                            name.name, decl.name.name
+                        ),
+                        Some(hint),
+                    );
+                }
+            }
+        }
     }
 
     /// Declares the dtype variables of a signature: each capitalized name in

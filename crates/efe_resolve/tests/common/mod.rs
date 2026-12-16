@@ -240,6 +240,10 @@ fn collect_fn(decl: &FnDecl<'_>, out: &mut Vec<Name>) {
     if let Some(ret) = &decl.ret {
         collect_type(ret, out);
     }
+    // A bound's variable is a name; the bound's kind (`float`) is not.
+    for bound in &decl.bounds {
+        out.push((bound.var.span, None));
+    }
     if let Some(body) = &decl.body {
         collect_block(body, out);
     }

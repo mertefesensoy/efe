@@ -44,6 +44,10 @@ impl Lcg {
 /// constructs that hit specific error paths, and characters the lexer rejects.
 const POOL: &[&str] = &[
     "fn",
+    "where",
+    "where E: float",
+    "E: int,",
+    "number",
     "let",
     "mut",
     "tensor",

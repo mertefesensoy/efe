@@ -47,12 +47,15 @@
 //!   number of dimensions) and capitalized names in a tensor's element slot
 //!   (`tensor[E; ..S]`); a bare `E` in the signature refers to the latter.
 //! - **Conversions.** A dtype called like a function converts: `f32(x)`.
+//! - **Bounds.** A `where` clause (`where E: float`) bounds the function's
+//!   element-type variables; each bound must name one of them, once.
 //! - **The guard.** A dimension, rank or dtype variable named only once in its
 //!   function or layer is an error: it relates nothing, so it is a typo or
-//!   should be a wildcard (`_`, or `..` for a rank).
+//!   should be a wildcard (`_`, or `..` for a rank). A bound counts as a use.
 //! - **Bodies.** A function without a body is an error outside the standard
-//!   library.
-//! - **Built-ins.** The names in the prelude (`prelude.rs`) are visible
+//!   library ([`resolve_library`]).
+//! - **Built-ins.** The prelude's names ([`prelude::functions`], mostly
+//!   declared by `std/prelude.efe`, and [`prelude::TYPES`]) are visible
 //!   everywhere and can be shadowed.
 //! - **Not yet resolved.** Field access on anything but `self`, and named-argument
 //!   labels, need the type checker.
@@ -61,6 +64,7 @@
 #![warn(missing_docs)]
 
 mod error;
+pub mod library;
 mod lines;
 pub mod prelude;
 mod resolver;
@@ -246,5 +250,14 @@ impl<'a> ResolveOutput<'a> {
 /// otherwise make its uses look undefined.)
 #[must_use]
 pub fn resolve<'a>(src: &'a str, file: &File<'a>) -> ResolveOutput<'a> {
-    resolver::Resolver::new(src).run(file)
+    resolver::Resolver::new(src, false).run(file)
+}
+
+/// Resolves a file of the standard library: like [`resolve`], but functions may
+/// have no body, and the built-in functions are not in scope, since this is
+/// where they are declared. [`library::library`] resolves `std/prelude.efe`
+/// this way.
+#[must_use]
+pub fn resolve_library<'a>(src: &'a str, file: &File<'a>) -> ResolveOutput<'a> {
+    resolver::Resolver::new(src, true).run(file)
 }

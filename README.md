@@ -12,6 +12,9 @@ This repository holds the toolchain so far:
 - **`crates/efe_resolve`** connects every name in that tree to its declaration.
 - **`crates/efe_check`** gives every expression a type and a shape, and reports
   what doesn't fit, such as `[B, T, D] @ [V, D]`.
+- **`std/prelude.efe`** is the standard library: the built-in functions,
+  declared in the language itself. The resolver takes their names from it,
+  and the checker their signatures.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
   stage there is and prints its diagnostics. Each new stage plugs into it.
 
@@ -178,7 +181,12 @@ error: layer `Attention` has no member `Wq`
   `x |> f32`, or a dtype variable's `E(x)`. Anywhere else a dtype is still not
   a value, and the error suggests the call.
 - **Functions without a body** (`fn relu(…) -> …;`) are an error in your files.
-  The standard library declares the built-ins this way (Stage 2c).
+  The standard library declares the built-ins this way
+  (`efe_resolve::resolve_library` accepts them).
+- **`where` bounds** (`where E: float`) must each name one of the function's
+  element-type variables, once. A bound counts as a use for the single-use
+  guard, so `fn finite(x: tensor[E; ..S]) -> tensor[bool; ..S] where E: float`
+  names `E` enough.
 - **The single-use guard.** A dimension, rank or dtype variable named only once
   in its function or layer is an error. It relates nothing to anything, so it
   is a typo or should be a wildcard: `_` for a dimension or a dtype, `..` for
@@ -212,15 +220,18 @@ error: layer `Attention` has no member `Wq`
 ### The prelude
 
 Every file can use these without declaring them. A file's own item or local
-with the same name shadows a built-in. The list lives in
-`crates/efe_resolve/src/prelude.rs`, and it is provisional.
+with the same name shadows a built-in. Most functions are declared by the
+standard library, `std/prelude.efe`; the rest (`prelude::SPECIAL` in
+`crates/efe_resolve/src/prelude.rs`) are typed by rules. "Built-ins" under
+type checking lists what each takes.
 
 | Group | Names |
 |-------|-------|
 | Elementwise math | `abs` `exp` `log` `sqrt` `round` `floor` `ceil` `sin` `cos` `tanh` |
 | Activations | `relu` `gelu` `sigmoid` `softmax` |
 | Reductions | `sum` `mean` `max` `min` `norm` |
-| Shapes and creation | `len` `transpose` `reshape` `zeros` `ones` `zeros_like` `ones_like` |
+| Elementwise pairs | `maximum` `minimum` |
+| Shapes and creation | `len` `transpose` `reshape` `expand` `zeros` `ones` `zeros_like` `ones_like` |
 | Checks | `finite` |
 | Training | `cross_entropy` `parameters` |
 | Model helpers the samples use | `embed` `unembed` `batch` |
@@ -264,9 +275,12 @@ error: matmul inner dimensions don't match
   512. Messages keep the names you wrote. A constant used as a size must be an
   integer. A size that overflows, or grows past 64 terms, is an error.
 - **Unknowns match anything.** `_`, a tensor type without a rank
-  (`tensor[f32]`), an untyped parameter and a built-in's result are gradual:
-  they fit any size, rank or type, and everything known around them is still
-  checked.
+  (`tensor[f32]`), an untyped parameter and what `parameters(…)` returns are
+  gradual: they fit any size, rank or type, and everything known around them
+  is still checked. An element type that no argument of a call determines
+  (all of them untyped) is unknown in the result, not its default; so is one
+  that only a literal determines beside an untyped argument, since the
+  untyped one might be any type the literal adapts to.
 - **Element types never mix.**
   - Two tensors, or two typed scalars, must share one element type:
     `bf16 + f32` is an error, with the hint `bf16(y)`.
@@ -306,8 +320,19 @@ error: matmul inner dimensions don't match
   - Structs are built with named arguments, and their dimensions come from the
     fields: `Batch(x: x, y: y)` is a `Batch[B, T]`.
   - Building a layer (`Attention()`) is not supported yet.
-  - Built-ins are checked loosely until the library gives them signatures
-    (Stage 2c): their arguments are typed, and their results are unknown.
+  - Built-ins are typed by the standard library's signatures, or by rules
+    (see "Built-ins" below).
+- **`where` bounds.** A function's element-type variables can be bounded:
+  `where E: float`, `int` or `number` (any numeric type, not `bool`).
+  - At each call, the argument must fit the bound: `exp` of an `i64` tensor is
+    an error, with the hint `f32(i)`.
+  - Inside the body, `E` may only do what its bound allows. Without a bound
+    it could be `bool`, so `x * 0.5` and `relu(x)` need `where E: float`;
+    `x * 2`, `x + x`, `-x`, `x < y` and `x @ y` need `where E: number`; an
+    `E` used as an index or a size needs `where E: int`. No bound makes `E` a
+    `bool`, so `&&`, `!` and conditions never take one. `x == y`, conversions
+    and library calls that don't need a bound (`zeros_like`) work on any `E`.
+    The hint names the missing bound.
 - **Fields and methods.** `b.x` is the field's type with the struct's sizes
   filled in. `attn.forward(x)` calls a layer's method. A layer's sizes are
   fixed inside its own methods and unknown from outside.
@@ -343,7 +368,7 @@ error: the shapes of `+` don't match
   |
 5 |     a + b
   |     ^^^^^ [B, 1, D] + [B, T, D]: 1 ≠ T
-  = help: a lower-rank tensor must equal the other's last dimensions exactly
+  = help: a size of 1 doesn't stretch by itself; stretch it explicitly: `expand(a, B, T, D)`
 
 error: `*` needs a scalar on one side
  --> model.efe:8:5
@@ -352,6 +377,50 @@ error: `*` needs a scalar on one side
   |     ^^^^^ [M, K] * [K, M]
   = help: use `.*` for elementwise multiplication, or `@` for matrix multiplication
 ```
+
+### Built-ins
+
+The standard library, `std/prelude.efe`, declares most built-ins as
+signatures in the language, and each call is checked like a call of your own
+function:
+
+```text
+fn exp(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;   // also log sqrt sin cos tanh relu gelu sigmoid softmax
+fn abs(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number;  // also round floor ceil
+fn finite(x: tensor[E; ..S]) -> tensor[bool; ..S] where E: float;
+fn zeros_like(x: tensor[E; ..S]) -> tensor[E; ..S];           // also ones_like
+fn sum(x: tensor[E; ..]) -> E where E: number;                // also max min
+fn mean(x: tensor[E; ..]) -> E where E: float;                // also norm
+fn cross_entropy(logits: tensor[E; ..S, _], targets: tensor[I; ..S]) -> f32 where E: float, I: int;
+fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D] where I: int;
+fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
+fn batch(i: i32) -> tensor[i32; _, _];
+```
+
+`cross_entropy` gives an `f32` loss whatever the logits' type, as in
+mixed-precision training. The library's variables are its own: a call
+renames each for that call, so none can reach your types.
+
+The rest can't be one signature, because their result's shape depends on an
+argument's value, or they take any number of arguments. They are typed by
+rule:
+
+| Call | Type |
+|------|------|
+| `print(…)` | `()`; any arguments |
+| `len(x)`, `len(x, axis: k)` | the size of dimension `k` (0 by default): an integer that adapts like a size |
+| `transpose(x, a, b)`, `transpose(x)` | `x` with dimensions `a` and `b` (the last two) swapped |
+| `reshape(x, d1, …, dn)` | `x`'s elements as `[d1, …, dn]`; the element count must stay the same |
+| `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts |
+| `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
+| `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
+| `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until the language has lists |
+| `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
+
+An axis counts from the end when negative (`-1` is the last), and its value
+must be known: a literal, `-1`, or a constant. When it or the tensor's rank
+isn't known, the shape is unknown. An axis out of range is an error.
+
 ## Parser API
 
 ```rust
@@ -386,10 +455,11 @@ assert_eq!(to_sexpr(&out.file), "(file\n  (const y (pipe (+ (@ x W₁) b) relu))
   the first of them.
 - **Literals** keep the lexer's payload: digits plus `Option<Dtype>`, the raw
   string slice, and `true`/`false`.
-- **Sizes** on 64-bit targets: `Expr` 64 bytes, `Stmt` 200, `Item` 224, `Type`
+- **Sizes** on 64-bit targets: `Expr` 64 bytes, `Stmt` 200, `Item` 248, `Type`
   80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type` by 16 bytes (struct
   dimension arguments and dtype variables), and with it `Stmt` and `Item`; the
-  parser's stack use at its limits did not change.
+  parser's stack use at its limits did not change. Stage 2c grew `Item` by 24
+  more, for a function's `where` bounds.
 
 ### S-expressions
 
@@ -428,8 +498,10 @@ powers, run as a loop over an explicit stack.
 ```text
 file        = item* EOF
 item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
-fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] ( block | ";" )
+fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
 fn_param    = IDENT [ ":" type ]                    // type annotations are optional
+where_clause= "where" bound ("," bound)* [","]
+bound       = IDENT ":" ( "float" | "int" | "number" )
 layer_decl  = "layer" IDENT "{" layer_member* "}"
 layer_member= DOC* ( ("param" | "buffer") IDENT ":" type ";" | fn_decl )
 struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
@@ -441,14 +513,18 @@ const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level 
   built-ins that way.
 - `struct Batch[B, T]` declares the struct's dimensions; see "Struct
   dimensions" under name resolution.
+- A `where` clause bounds the function's element-type variables:
+  `fn half(x: tensor[E; N]) -> tensor[E; N] where E: float { x * 0.5 }`. An
+  unknown bound is an error listing the three; after any error in the clause
+  the parser skips to the body, so the function survives.
 
 - A run of `///` lines documents the item, member or field right after it,
   blank lines included. There is no file-level doc comment: use `//` for a
   header.
-- **Contextual keywords.** `struct`, `param`, `buffer` and `in` are identifiers
-  to the lexer. They are special only in the positions above (`in` only in a
-  `for` header); everywhere else they are ordinary names, so `let param = 1;` is
-  valid.
+- **Contextual keywords.** `struct`, `param`, `buffer`, `in` and `where` (and
+  the bound names `float`, `int`, `number`) are identifiers to the lexer. They
+  are special only in the positions above (`in` only in a `for` header);
+  everywhere else they are ordinary names, so `let param = 1;` is valid.
 - There are no nested `fn` (or `layer`, `struct`) declarations inside blocks.
 
 ### Types
@@ -920,7 +996,8 @@ The following are deliberately left out of v1:
   doc comments, recovery (missing `;`, many errors in one file, lexer errors,
   delimiters, depth limits, the struct-literal TODO error), the Stage 2a forms
   (dtype variables, rests, dimension arithmetic and its errors, struct
-  dimensions, bodies left out), the sample program, and the fuzz test. They
+  dimensions, bodies left out), `where` clauses and their recovery, the sample
+  program, and the fuzz test. They
   assert on `to_sexpr` output, so they read like the grammar.
 - **The parser's stack test** in `crates/efe_parser/tests/stack.rs`: every
   worst-case deep shape on a 1 MiB thread. It is a separate test binary, because
@@ -930,7 +1007,10 @@ The following are deliberately left out of v1:
   - every rule above, plus isolation between items, in `resolve.rs`;
   - the Stage 2a names (dtype and rank variables, struct dimensions,
     arithmetic, conversions, dimensions as values, missing bodies, the guard
-    for every kind of variable), in `signatures.rs`;
+    for every kind of variable) and `where` bounds, in `signatures.rs`;
+  - the standard library, in `prelude.rs`'s unit tests: it parses and resolves
+    with no diagnostics, and declares exactly the functions that aren't
+    special;
   - the sample program, in `sample.rs`;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still parse
     cleanly. One is a 760-term chain inside 250 nested `if` statements. The
@@ -946,16 +1026,22 @@ The following are deliberately left out of v1:
   and carries its "used only once" error.
 - **Checker tests** in `crates/efe_check/tests/`. They cover:
   - every rule above, in `check.rs`;
-  - the sample program, in `sample.rs`: it checks clean, and every `let` and
+  - the standard library and the built-ins, in `library.rs`: the library
+    checks clean, each signature types its calls, bounds at calls and in
+    generic bodies, every special rule, and the axis rule;
+  - the sample program, in `sample.rs`: it checks clean, every `let` and
     constant has the type in the golden snapshot
-    `tests/snapshots/tiny_transformer.types`;
+    `tests/snapshots/tiny_transformer.types`, and undoing one of its
+    conversions (the `bf16` mask, `bf16(self.keep)`) or passing a transposed
+    embedding table is an error;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
-    parse cleanly: chains, nested calls and pipes into calls, a precedence
-    ladder inside calls, and nested parentheses, blocks, `if` values, indices,
-    arrays and `grad`;
+    parse cleanly: chains, nested calls and pipes into calls, nested library
+    calls, a precedence ladder inside calls, and nested parentheses, blocks,
+    `if` values, indices, arrays and `grad`;
   - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
     soups, mutations of the sample, and random expressions over typed
-    parameters. Of those expressions, over 5,000 of 6,000 must reach the
+    parameters and built-in calls. Of those expressions, over 5,000 of 6,000
+    must reach the
     checker; more than a quarter of those must be type errors, and some must
     check clean, so the generator exercises both paths.
 
@@ -1051,7 +1137,8 @@ crates/efe_parser/         the parser crate
 crates/efe_resolve/        name resolution
   src/lib.rs               public API: resolve, ResolveOutput, Def, DefKind, Use, Role
   src/resolver.rs          the walk: items, scopes, self and members, signature variables
-  src/prelude.rs           the built-in functions and types
+  src/prelude.rs           the built-in names: the library's functions, the special ones, the types
+  src/library.rs           std/prelude.efe, parsed and resolved once
   src/suggest.rs           "did you mean": edit distance and ranking
   src/error.rs             ResolveError, ResolveErrorKind, render_resolve_error
   src/lines.rs             line and column of a byte offset
@@ -1061,18 +1148,21 @@ crates/efe_check/          type and shape checking
   src/checker.rs           the walk: signatures, constants, functions, statements, assignment
   src/expr.rs              expressions on a heap stack; calls, binding, fields, indices
   src/ops.rs               binary operators: element types, broadcasting, matmul
+  src/builtins.rs          built-in calls: library templates, the special rules, the axis rule
+  src/library.rs           the library's signatures, lowered once into call templates
   src/ty.rs                Ty, TensorTy, Shape, Dt, Rest, and their text
   src/dim.rs               sizes as polynomials: Dim, Poly, Atom
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
-  tests/                   rules, sample, stack and fuzz tests, golden snapshot
+  tests/                   rules, library, sample, stack and fuzz tests, golden snapshot
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, --help, --version; the 8 MiB checking thread
   tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
-examples/tiny_transformer.efe  sample using every construct of the v1 grammar, plus `4 * D` (not yet struct dims, rests or dtype variables); checks clean
+examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables and bounds included); checks clean
+std/prelude.efe            the standard library: built-in functions as signatures in the language
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

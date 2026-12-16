@@ -8,6 +8,7 @@ use efe_check::{CheckErrorKind, CheckOutput, check, render_check_error, type_tex
 use efe_parser::{
     Block, Expr, ExprKind, File, ItemKind, MemberKind, ParseOutput, Span, StmtKind, parse,
 };
+use efe_resolve::DefId;
 use efe_resolve::{ResolveOutput, resolve};
 
 /// Parses, resolves and checks `src`, which must parse and resolve cleanly;
@@ -160,6 +161,12 @@ pub fn check_invariants(
             closed(ty),
             "a variable left in `{}`: {ty:?}",
             type_text(ty, resolved)
+        );
+        // Every id is the file's own: a library signature's never leaks.
+        let n = resolved.defs.len();
+        assert!(
+            ids_in(ty).iter().all(|d| (d.0 as usize) < n),
+            "an id from outside the file in {ty:?}"
         );
     }
     let mut values = Vec::new();
@@ -329,4 +336,42 @@ fn dim_closed(d: &Dim) -> bool {
 
 fn poly_closed(p: &Poly) -> bool {
     p.atoms().all(|a| !matches!(a, Atom::Fresh(_)))
+}
+
+/// Every declaration id a type mentions.
+fn ids_in(ty: &Ty) -> Vec<DefId> {
+    let mut ids = Vec::new();
+    let dim = |d: &Dim, ids: &mut Vec<DefId>| {
+        if let Some(p) = d.poly() {
+            ids.extend(p.atoms().filter_map(|a| match a {
+                Atom::Name(d) => Some(d),
+                Atom::Fresh(_) => None,
+            }));
+        }
+    };
+    match ty {
+        Ty::Tensor(t) => {
+            if let Dt::Param(d) = t.dtype {
+                ids.push(d);
+            }
+            if let Some(Rest::Param(d)) = t.shape.rest {
+                ids.push(d);
+            }
+            for d in t.shape.prefix.iter().chain(&t.shape.suffix) {
+                dim(d, &mut ids);
+            }
+            if let Some(v) = &t.value {
+                dim(&Dim::Known(v.clone()), &mut ids);
+            }
+        }
+        Ty::Struct { def, dims } => {
+            ids.push(*def);
+            for d in dims {
+                dim(d, &mut ids);
+            }
+        }
+        Ty::Layer { def, .. } => ids.push(*def),
+        _ => {}
+    }
+    ids
 }

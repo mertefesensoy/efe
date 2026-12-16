@@ -1,14 +1,14 @@
 //! The sample program checks cleanly, and the type of every `let` and
-//! constant matches a golden snapshot. While the built-ins are checked loosely
-//! (until the library gives them signatures), many of those types are
-//! `unknown`; the snapshot shows them shrinking as the library arrives.
+//! constant matches a golden snapshot. The built-ins have their library
+//! signatures, so every value is typed except what `parameters` returns
+//! (`tensor[_]`, until the language has lists).
 //!
 //! To update the snapshot after an intended change, run
 //! `EFE_BLESS=1 cargo test -p efe_check --test sample` and review the diff.
 
 mod common;
 
-use common::{checked, lets};
+use common::{checked, errors, lets};
 
 const SAMPLE: &str = include_str!("../../../examples/tiny_transformer.efe");
 const SNAPSHOT: &str = "tests/snapshots/tiny_transformer.types";
@@ -36,4 +36,41 @@ fn the_sample_types_match_the_snapshot() {
         got, want,
         "the sample's types changed; rerun with EFE_BLESS=1 and review the diff"
     );
+}
+
+/// The sample's conversions are needed: undoing one is an error. Before the
+/// library, the checker couldn't see these two, because the values involved
+/// came from built-ins.
+#[test]
+fn undoing_a_sample_fix_is_an_error() {
+    let cases = [
+        // The mask back to `f32`: `scores` is `bf16`.
+        (
+            "buffer causal_mask: tensor[bf16; T, T];",
+            "buffer causal_mask: tensor[f32; T, T];",
+            "`+` needs one element type on both sides, but these are `bf16` and `f32`",
+        ),
+        // `keep` used as a `bool`, without the conversion.
+        (
+            "(h .* bf16(self.keep))",
+            "(h .* self.keep)",
+            "`.*` doesn't apply to `bool`",
+        ),
+        // Shapes as well: a transposed table. The call binds `V` from its
+        // first size (`D`), so the second can't be `D` too.
+        (
+            "let logits = h + mlp.forward(h) |> unembed(emb.table);",
+            "let logits = h + mlp.forward(h) |> unembed(transpose(emb.table));",
+            "mismatched types: argument `table` of `unembed` should be `tensor[bf16; D, D]`, but this is `tensor[bf16; D, V]`",
+        ),
+    ];
+    for (fixed, undone, message) in cases {
+        assert!(SAMPLE.contains(fixed), "the sample no longer has {fixed:?}");
+        let src = SAMPLE.replace(fixed, undone);
+        let found = errors(&src);
+        assert!(
+            found.iter().any(|f| f.1 == message),
+            "undoing {fixed:?}: {found:#?}"
+        );
+    }
 }

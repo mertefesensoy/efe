@@ -30,7 +30,7 @@
 use efe_parser::{BinaryOp, ElemType, Expr, ExprKind, Span};
 
 use crate::checker::Checker;
-use crate::dim::Dim;
+use crate::dim::{Dim, Poly};
 use crate::error::CheckErrorKind;
 use crate::infer::Kind;
 use crate::ty::{Dt, Shape, TensorTy, Ty, dim_text, is_float, is_int, shape_text};
@@ -97,15 +97,20 @@ impl<'a> Checker<'a, '_> {
         lhs: &Expr<'a>,
         rhs: &Expr<'a>,
     ) -> Ty {
-        for (t, e) in [(lt, lhs), (rt, rhs)] {
+        for (t, e, other) in [(lt, lhs, rt), (rt, rhs, lt)] {
             if matches!(self.infer.resolve(t.dtype), Dt::Known(ElemType::Bool)) {
+                // Convert to the other side's type when it is a known number.
+                let target = match self.infer.resolve(other.dtype) {
+                    Dt::Known(x) if x != ElemType::Bool => x.as_str(),
+                    _ => "f32",
+                };
                 self.error(
                     CheckErrorKind::WrongOperand,
                     e.span,
                     format!("`{}` doesn't apply to `bool`", op.as_str()),
                     None,
                     Some(format!(
-                        "convert it first, as in `f32({})`",
+                        "convert it first, as in `{target}({})`",
                         self.text(e.span)
                     )),
                 );
@@ -131,10 +136,20 @@ impl<'a> Checker<'a, '_> {
             );
             return Ty::Error;
         }
+        // Element types first, so a literal meeting `E` names the exact bound
+        // it needs (`x * 0.5`: `float`); then the operator's own need, for
+        // `x + x`.
         let Some(dtype) = self.combine(op, lt, rt, lhs, rhs) else {
             return Ty::Error;
         };
-        let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span) else {
+        let what = format!("`{}`", op.as_str());
+        for (t, e) in [(lt, lhs), (rt, rhs)] {
+            if self.lacks_kind(t.dtype, Kind::Number, &what, e.span) {
+                return Ty::Error;
+            }
+        }
+        let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some((lhs, rhs)))
+        else {
             return Ty::Error;
         };
         // A size computed from sizes keeps its value: `T - 1`.
@@ -179,7 +194,15 @@ impl<'a> Checker<'a, '_> {
         if self.combine(op, lt, rt, lhs, rhs).is_none() {
             return Ty::Error;
         }
-        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span) {
+        if ordering {
+            let what = format!("`{}`", op.as_str());
+            for (t, e) in [(lt, lhs), (rt, rhs)] {
+                if self.lacks_kind(t.dtype, Kind::Number, &what, e.span) {
+                    return Ty::Error;
+                }
+            }
+        }
+        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some((lhs, rhs))) {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
@@ -198,8 +221,13 @@ impl<'a> Checker<'a, '_> {
             let dt = self.infer.resolve(t.dtype);
             let not_bool = match dt {
                 Dt::Known(e) => e != ElemType::Bool,
-                Dt::Var(_) => matches!(self.infer.kind(dt), Some(Kind::Int | Kind::Float)),
-                Dt::Param(_) | Dt::Unknown => false,
+                Dt::Var(_) => matches!(
+                    self.infer.kind(dt),
+                    Some(Kind::Number | Kind::Int | Kind::Float)
+                ),
+                // No bound makes `E` a `bool`.
+                Dt::Param(_) => true,
+                Dt::Unknown => false,
             };
             if not_bool {
                 let shown = self.show_dt(dt);
@@ -213,7 +241,7 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         }
-        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span) {
+        match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some((lhs, rhs))) {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
@@ -257,8 +285,11 @@ impl<'a> Checker<'a, '_> {
         let r_int = self.int_like(r);
         let l_float = self.float_like(l);
         let r_float = self.float_like(r);
+        // A literal meeting the function's own `E`: the bound is missing.
         // Mixing an integer with a float: convert the integer side.
-        let hint = if l_int && r_float {
+        let hint = if let Some(h) = self.bound_hint(l, r) {
+            h
+        } else if l_int && r_float {
             let target = known_float(r).unwrap_or("f32");
             format!("convert the integer: `{target}({})`", self.arg_text(lhs))
         } else if r_int && l_float {
@@ -287,6 +318,62 @@ impl<'a> Checker<'a, '_> {
         );
     }
 
+    /// When a mismatch `x ≠ y` comes from a size of 1 on one side, the call
+    /// that stretches it: `expand(a, B, T, D)`, to the other side's shape, if
+    /// that shape is fully known and at least as long.
+    fn expand_hint(
+        &self,
+        a: &Shape,
+        b: &Shape,
+        x: &Dim,
+        y: &Dim,
+        sides: Option<(&Expr<'a>, &Expr<'a>)>,
+    ) -> Option<String> {
+        let (le, re) = sides?;
+        let is_one = |d: &Dim| d.poly().and_then(Poly::as_constant) == Some(1);
+        let (short, expr, target) = if is_one(x) {
+            (a, le, b)
+        } else if is_one(y) {
+            (b, re, a)
+        } else {
+            return None;
+        };
+        let dims = target.dims()?;
+        if dims.len() < short.dims()?.len() {
+            return None;
+        }
+        let names = self.namer();
+        let dims: Vec<String> = dims.iter().map(|d| dim_text(d, &names)).collect();
+        Some(format!(
+            "a size of 1 doesn't stretch by itself; stretch it explicitly: `expand({}, {})`",
+            self.arg_text(expr),
+            dims.join(", ")
+        ))
+    }
+
+    /// A hint for an element type that couldn't become the function's own
+    /// dtype variable `E` (one side `E`, the other an open variable): the
+    /// bound `E` would need, as in "add `where E: float`".
+    pub(crate) fn bound_hint(&mut self, a: Dt, b: Dt) -> Option<String> {
+        for (p, v) in [(a, b), (b, a)] {
+            let (Dt::Param(def), Dt::Var(_)) = (self.infer.resolve(p), self.infer.resolve(v))
+            else {
+                continue;
+            };
+            let Some(declared) = self.res.defs.get(def.0 as usize) else {
+                continue;
+            };
+            let Some(bound) = self.infer.kind(v).and_then(Kind::bound_name) else {
+                continue;
+            };
+            let name = declared.name;
+            return Some(format!(
+                "bound it in the signature: `where {name}: {bound}`"
+            ));
+        }
+        None
+    }
+
     /// The source of `e` as a call's argument: without its own parentheses, so
     /// a hint reads `f32(step + 1)`, not `f32((step + 1))`.
     fn arg_text(&self, e: &Expr<'a>) -> &'a str {
@@ -299,7 +386,7 @@ impl<'a> Checker<'a, '_> {
     fn int_like(&mut self, dt: Dt) -> bool {
         match self.infer.resolve(dt) {
             Dt::Known(e) => is_int(e),
-            Dt::Var(_) => self.infer.kind(dt) == Some(Kind::Int),
+            Dt::Var(_) => matches!(self.infer.kind(dt), Some(Kind::Number | Kind::Int)),
             _ => false,
         }
     }
@@ -313,13 +400,15 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// The shape of an elementwise `a op b`, or `None` after reporting a
-    /// mismatch with the shapes as a label.
+    /// mismatch with the shapes as a label. With the operands' expressions
+    /// (`sides`), a mismatch caused by a size of 1 suggests `expand`.
     pub(crate) fn broadcast(
         &mut self,
         op: &str,
         a: &Shape,
         b: &Shape,
         span: Span,
+        sides: Option<(&Expr<'a>, &Expr<'a>)>,
     ) -> Option<Shape> {
         if a.is_scalar() {
             return Some(b.clone());
@@ -338,15 +427,15 @@ impl<'a> Checker<'a, '_> {
                     dim_text(x, &names),
                     dim_text(y, &names)
                 );
+                let hint = self.expand_hint(a, b, x, y, sides).unwrap_or_else(|| {
+                    "a lower-rank tensor must equal the other's last dimensions exactly".to_owned()
+                });
                 self.error(
                     CheckErrorKind::ShapeMismatch,
                     span,
                     format!("the shapes of `{op}` don't match"),
                     Some(label),
-                    Some(
-                        "a lower-rank tensor must equal the other's last dimensions exactly"
-                            .to_owned(),
-                    ),
+                    Some(hint),
                 );
                 return None;
             }
@@ -401,6 +490,9 @@ impl<'a> Checker<'a, '_> {
                     None,
                     None,
                 );
+                return Ty::Error;
+            }
+            if self.lacks_kind(t.dtype, Kind::Number, "`@`", e.span) {
                 return Ty::Error;
             }
         }
@@ -469,6 +561,7 @@ impl<'a> Checker<'a, '_> {
                             &Shape::known(ad[..ra - 2].to_vec()),
                             &Shape::known(bd[..rb - 2].to_vec()),
                             span,
+                            None,
                         );
                         let Some(mut batch) = batch else {
                             return Ty::Error;
@@ -510,7 +603,7 @@ fn has_rank(shape: &Shape) -> bool {
 
 /// True if two element types are of one kind: both floats, both integers, or
 /// both `bool`.
-fn same_kind(a: ElemType, b: ElemType) -> bool {
+pub(crate) fn same_kind(a: ElemType, b: ElemType) -> bool {
     (is_float(a) && is_float(b)) || (is_int(a) && is_int(b)) || (a == b)
 }
 

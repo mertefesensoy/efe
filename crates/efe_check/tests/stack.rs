@@ -97,6 +97,21 @@ fn nested_pipes_into_calls() {
     ));
 }
 
+/// 250 nested library calls, and special built-ins holding the next one:
+/// their arguments are typed on the heap stack too.
+#[test]
+fn nested_library_calls() {
+    fits_in_one_mib(format!(
+        "fn f(a: tensor[f32; N]) -> tensor[f32; N] {{ {}a{} }}",
+        "relu(".repeat(250),
+        ")".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f(a: tensor[f32; N]) -> tensor[f32; N] {{ {}a{} }}",
+        "maximum(a, ".repeat(250),
+        ")".repeat(250)
+    ));
+}
 /// Calls holding a precedence ladder: 127 rungs is the most that parses
 /// (128 passes the parser's total depth limit).
 #[test]

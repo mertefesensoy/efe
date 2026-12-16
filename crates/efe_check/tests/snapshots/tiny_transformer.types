@@ -1,26 +1,28 @@
 T: i64
 D: i64
+V: i64
 WARMUP: i64
 BASE_LR: f32
 BETAS: tensor[f32; 2]
 ROT90: tensor[f32; 2, 2]
 CONFIG: Config
-n: unknown
+n: i64
 q: tensor[bf16; B, _, D]
 k: tensor[bf16; B, _, D]
 v: tensor[bf16; B, _, D]
 d_head: i64
-scores: unknown
-h: unknown
-n: unknown
-shown: unknown
+scores: tensor[bf16; B, _, _]
+h: tensor[bf16; B, _, 4 * D]
+n: E
+shown: f32
 scale: f32
-x: unknown
-h: unknown
-logits: unknown
-loss: unknown
-θ: unknown
-∇θ: unknown
+all: tensor[i32; _, _]
+x: tensor[bf16; _, T, D]
+h: tensor[bf16; _, T, D]
+logits: tensor[bf16; _, T, V]
+loss: f32
+θ: tensor[_]
+∇θ: tensor[_]
 lr: f32
 loss: f32
 step: i64

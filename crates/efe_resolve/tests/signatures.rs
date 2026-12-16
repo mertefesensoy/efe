@@ -448,3 +448,53 @@ fn the_invariants_hold_on_every_new_form() {
         let _ = resolved(src);
     }
 }
+
+#[test]
+fn a_where_bound_names_an_element_type_variable_and_counts_as_a_use() {
+    // `E` appears once in the types and once in the bound: no single-use error.
+    let src = "fn finite(x: tensor[E; ..S]) -> tensor[bool; ..S] where E: float { finite(x) }";
+    clean(src);
+    let (kind, decl, role) = target(src, "E: float", 0);
+
+    assert!(matches!(kind, DefKind::DtypeVar { .. }), "{kind:?}");
+    assert_eq!(
+        decl,
+        src.find("E;"),
+        "resolves to the `E` in the element slot"
+    );
+    assert_eq!(role, Role::Type);
+    clean("fn f(x: tensor[E; N], i: tensor[I; N]) -> E where E: float, I: int { x[0] }");
+}
+
+#[test]
+fn a_where_bound_on_anything_else_is_an_error() {
+    let found = errors("fn f(x: tensor[E; N]) -> tensor[E; N] where N: float { x }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].0, K::BadBound);
+    assert_eq!(
+        found[0].1,
+        "`N` is a dimension; only an element-type variable takes a bound"
+    );
+    let found = errors("fn f(x: tensor[Elem; N]) -> tensor[Elem; N] where Elm: float { x }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].1, "`Elm` is not an element-type variable of `f`");
+    assert_eq!(found[0].3.as_deref(), Some("did you mean `Elem`?"));
+    let found = errors("fn f(x: tensor[E; N]) -> tensor[E; N] where E: float, E: number { x }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].1, "`E` already has a bound");
+}
+
+#[test]
+fn only_the_library_declares_functions_without_a_body() {
+    let src = "fn exp(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float;";
+    let parsed = efe_parser::parse(src);
+    let lib = efe_resolve::resolve_library(src, &parsed.file);
+    assert!(lib.diagnostics.is_empty(), "{:#?}", lib.diagnostics);
+    // The library is where the built-in functions come from, so they are not
+    // in scope there; types are.
+    assert!(lib.defs.iter().all(|d| d.kind != DefKind::BuiltinFn));
+    assert!(lib.defs.iter().any(|d| d.kind == DefKind::BuiltinType));
+    let found = errors(src);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].0, K::MissingBody);
+}

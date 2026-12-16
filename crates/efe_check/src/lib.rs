@@ -34,8 +34,17 @@
 //! - **Calls.** A function's plain sizes are bound fresh at each call, then
 //!   the rest is checked against them. Arguments are matched by position, then
 //!   by label. `x |> f(a)` is `f(x, a)`. Structs are built with named
-//!   arguments. The built-ins are checked loosely until the library gives them
-//!   signatures: their arguments are typed, their results are unknown.
+//!   arguments. An element type no argument determines is unknown in the
+//!   result.
+//! - **Bounds.** `where E: float` (or `int`, `number`) limits a function's
+//!   element-type variable: at each call the argument must fit it, and inside
+//!   the body `E` may only do what it allows (`x * 0.5` needs `float`, `x + x`
+//!   `number`, an index `int`; nothing makes `E` a `bool`).
+//! - **Built-ins.** The standard library (`std/prelude.efe`) declares most of
+//!   them as signatures, instantiated at each call; the rest (`print`, `len`,
+//!   `transpose`, `reshape`, `zeros`, `ones`, `expand`, `maximum`, `minimum`,
+//!   `parameters`, and `axis:` on the reductions and `softmax`) are typed by
+//!   rule.
 //! - **Statements.** Annotations are checked; only `let mut` can be assigned;
 //!   returns match the declared type; conditions are `bool` scalars; `for` runs
 //!   over an integer range, and its variable has the bounds' integer type
@@ -45,11 +54,13 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod builtins;
 mod checker;
 pub mod dim;
 mod error;
 mod expr;
 mod infer;
+mod library;
 mod ops;
 pub mod ty;
 

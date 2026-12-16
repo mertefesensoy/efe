@@ -62,25 +62,36 @@ What exists (describe content here, not branch status, which goes stale):
     two passes, struct construction, conversions, fields, methods, `.T`,
     indexing and slices, statements, mutability, constants in dependency
     order.
-  - Built-ins are checked loosely: arguments typed, result unknown, until 2c.
-  - The sample checks clean after six conversions; its types are in
-    `crates/efe_check/tests/snapshots/tiny_transformer.types` (11 of 27 are
-    `unknown`, all through built-ins).
+  - The sample checks clean after six conversions.
   - `efe_resolve` now exports `LineIndex` and `closest` for the checker.
+  - Merged through PR #6 (`ebdccf3`), green on all four CI jobs.
+- **Stage 2c (the library)** (record `2026-12-16-stage-2c-library.md`).
+  - `std/prelude.efe` declares 26 built-ins as signatures in the language,
+    with `where` bounds. `efe_resolve::library()` parses and resolves it once
+    (library mode); the prelude's function names come from it plus
+    `prelude::SPECIAL`.
+  - `where E: float | int | number` on any function: checked at calls, and
+    inside generic bodies (an unbounded `E` takes no literal).
+  - The checker lowers library signatures into call templates
+    (`efe_check/src/library.rs`) and types the ten special built-ins and
+    `axis:` by rule (`builtins.rs`).
+  - The sample uses every 2a form and checks clean with real types: only
+    `θ` and `∇θ` (`tensor[_]`, from `parameters`) are not fully known.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it.
-- **Tests:** 439 in the workspace.
+- **Tests:** 466 in the workspace.
   - lexer 132 (35 unit, 93 integration, 4 doctests);
-  - parser 131 (8 unit, 120 integration including the 19-test stack suite, 3
+  - parser 133 (8 unit, 122 integration including the 19-test stack suite, 3
     doctests);
-  - resolver 92 (7 unit, 84 integration including 8 stack, 2 fuzz and 32
+  - resolver 96 (8 unit, 87 integration including 8 stack, 2 fuzz and 35
     signature tests, 1 doctest);
-  - checker 67 (8 unit, 44 rules, 2 sample, 9 stack, 3 fuzz, 1 doctest);
+  - checker 88 (10 unit, 43 rules, 18 library, 3 sample, 10 stack, 3 fuzz,
+    1 doctest);
   - CLI 17 (4 unit, 13 integration).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
-  224, `Type` 80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type`, and the
-  parser's stack use did not change.
+  248, `Type` 80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type`, and 2c
+  `Item` (a function's bounds); the parser's stack use did not change.
 - **Design records** are in `docs/implementations/`:
   - `2026-12-15-lexer-v1.md`;
   - `2026-12-15-nfd-and-invisible-char-hints.md`;
@@ -94,6 +105,9 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-16-stage-2b-checker.md`. Its section 5 lists 14 choices made while
     building; the owner accepted 1, 5, 9 and 11, and the rest are pending.
     Section 6 has the stack measurements.
+  - `2026-12-16-stage-2c-library.md`. Its section 5 lists ten choices made
+    while building; the owner accepted 1, 2, 4 and 5, and the rest are
+    pending.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -116,6 +130,8 @@ What exists (describe content here, not branch status, which goes stale):
   - the resolver on `efe_lexer` (for its renderer) and `efe_parser`;
   - the checker on `efe_lexer`, `efe_parser` and `efe_resolve`;
   - the CLI on `efe_parser`, `efe_resolve` and `efe_check`, all by path.
+- The standard library is `std/prelude.efe` at the workspace root, built into
+  `efe_resolve` with `include_str!`.
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves:
@@ -327,6 +343,35 @@ Stage 2b (the checker), decided with the owner:
     or the last expression of a body without `->` or of a loop, its value is
     dropped. Implemented with `discard_at` / `take_discard` in the checker.
 
+Stage 2c (the library), decided with the owner:
+
+42. **Bounds are a `where` clause:** `where E: float`, `int` or `number`, on
+    any function. A `where` mention counts as a use for the single-use guard
+    (amends decision 31). Inside a generic body, `E` may only do what its
+    bound allows: an unbounded `E` takes no literal (`x * 0.5` needs
+    `float`), numeric operators need `number` (`x + x`), integer uses need
+    `int`, and nothing makes `E` a `bool`. This tightened 2b, where such
+    bodies passed.
+43. **One axis rule, with a known value** (a literal, `-1`, a constant):
+    `axis:` on `sum`, `mean`, `max`, `min`, `norm`, `softmax`, `len`, and the
+    positions of `transpose(k, -2, -1)`. The plain calls are library
+    signatures. The elementwise pair is `maximum(a, b)` / `minimum(a, b)`, as
+    in NumPy.
+44. **The helpers take the embedding table:** `embed(table, tokens)`,
+    `unembed(h, table)`, so widths and vocabularies are checked. The sample
+    has an `Embedding` layer (`param table: tensor[bf16; V, D]`) and `V`.
+    `batch(i)` stays opaque.
+45. **Extras in 2c:** `expand(x, B, T, D)` (size-1 stretching, suggested by
+    the size-1 broadcast hint), and the sample shows the 2a forms (generic
+    bounded `clip`, `struct Batch[B, N]`).
+46. **Announced with the plan:** `zeros`/`ones` adapt like `0.0`, and
+    `parameters(…)` is `tensor[_]` until the language has lists.
+47. **Four 2c choices are accepted:** `len` is an untyped integer (adapts
+    like a size); an element type no argument determines is unknown in the
+    result (also when only a literal sits beside an untyped argument), for
+    library and user functions; a `for` variable is integer-only;
+    `transpose(x)` with one argument swaps the last two dimensions.
+
 The Stage 2 defaults announced above are implemented: constants compare by
 value (with cycles reported), labels and mutability are checked, `x.T`
 exists for the hint, and the sample has its six conversions. The 2b record's
@@ -373,13 +418,20 @@ a constant used as a size must be an integer.
     (`index` → `index_apply`, `stmt` → `bind_let`, `for` → `loop_var`).
   - `Ty::Tensor` holds a `Box<TensorTy>`; build one with `Ty::from_tensor` or
     `Ty::tensor`.
-  - Every shape fits in the parser's own worst case (968 KiB debug, 520 KiB
-    release); `crates/efe_check/tests/stack.rs` has 9 tests. The first
+  - Every shape fits in the parser's own worst case (968 KiB debug, 456 KiB
+    release since 2c); `crates/efe_check/tests/stack.rs` has 10 tests. The first
     recursive version needed 2,182 KiB in debug.
   - No closures on the recursion path (a debug build gives each its own
     frame), and comparisons with temporaries go in out-of-line helpers
     (`take_discard`). Windows rounds thread stacks to 64 KiB, so measured
     figures move in 64 KiB steps.
+- **Built-ins.** A new built-in goes in `std/prelude.efe` when one signature
+  can type it; otherwise add its name to `prelude::SPECIAL` and a rule to
+  `call_builtin` in `crates/efe_check/src/builtins.rs`. Library variable ids
+  carry `LIBRARY_BIT` and live only in templates; a call renames every one,
+  and the checker's invariant fails if a type names an id outside the file.
+- **Predict snapshot changes before blessing them,** then compare (the 2c
+  type snapshot matched a hand prediction on all 29 lines).
 - **Checker tests.** Helpers in `crates/efe_check/tests/common/mod.rs`:
   `checked`, `errors`, `clean`, `one_error`, `type_of`, `lets`. Every input
   goes through `check_invariants`: a sorted, unique type table with no
@@ -400,7 +452,8 @@ a constant used as a size must be an integer.
 - **Test inputs must not trip the guard by accident.** A test about something
   else should name each dimension, rank and dtype variable at least twice
   (`fn f(x: tensor[f32; B]) -> tensor[f32; B] { x }`), or use the wildcards
-  `_` and `..`.
+  `_` and `..`. And a size named only in the return type can't be inferred
+  (`CannotInfer`): give it a parameter too.
 - **Dimension trees** (`DimKind::Binary`) can be about 1024 levels deep. A
   walker uses a work list, as `resolve_dim` does, or recurses with a small
   frame; the S-expression printer and `Drop` recurse, within 200 KiB in debug.
@@ -437,14 +490,8 @@ a constant used as a size must be an integer.
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Open checker questions for the owner:** the ten 2b choices still pending
-  (record section 5).
-- **Stage 2c, the library.** Open questions:
-  - how `max(a, b)` and `max(x)` share one name;
-  - `expand(x, B, T, D)`, the explicit broadcast of decision 23, is not in
-    the prelude yet;
-  - bounds on dtype variables ("float only");
-  - optional and variadic arguments (`len(x, axis: 1)`, `print`, `zeros(B,
-    T)`);
-  - the entry point that accepts body-less functions.
+- **Pending sign-offs:** the ten 2b choices and the six remaining 2c choices
+  (each record's section 5).
+- **Stage 2 is complete** with 2c (decision 30). The next stage is the
+  owner's call; ask before planning it.
 - Optionally, benchmarks and coverage-guided fuzzing.

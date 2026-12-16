@@ -13,6 +13,7 @@
 //! |--------|--------------|
 //! | `fn f(x: T, y) -> U { … }` | `(fn f ((x: T) y) -> U (block …))` |
 //! | `fn f(x: T) -> U;` (no body) | `(fn f ((x: T)) -> U)` |
+//! | `fn f(x: T) -> U where E: float, I: int { … }` | `(fn f ((x: T)) -> U (where (E float) (I int)) (block …))` |
 //! | `layer L { param W: T; buffer m: T; fn … }` | `(layer L (param W: T) (buffer m: T) (fn …))` |
 //! | `struct S { d: i64; }`, `struct S[B, T] { … }` | `(struct S (d: i64))`, `(struct S [B T] …)` |
 //! | `let D = 512;` (top level) | `(const D 512)` |
@@ -192,6 +193,17 @@ fn write_fn(out: &mut String, decl: &FnDecl<'_>, indent: usize) {
     if let Some(ret) = &decl.ret {
         out.push_str(" -> ");
         write_type(out, ret);
+    }
+    if !decl.bounds.is_empty() {
+        out.push_str(" (where");
+        for b in &decl.bounds {
+            out.push_str(" (");
+            out.push_str(b.var.name);
+            out.push(' ');
+            out.push_str(b.kind.as_str());
+            out.push(')');
+        }
+        out.push(')');
     }
     if let Some(body) = &decl.body {
         write_block_child(out, body, indent);
