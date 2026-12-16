@@ -310,8 +310,9 @@ Decided with the owner when 2b was reviewed, before the commit:
    whose block ends in a value needs `;`) and leaving it allowed were the
    alternatives.
 
-Choices made while building. 1, 5, 9 and 11 are accepted (above); the others
-are pending the owner's sign-off:
+Choices made while building. 1, 5, 9 and 11 were accepted before the commit
+(above). On 2026-12-16, after Stage 2c merged, the owner accepted the rest
+(2–4, 6–8, 10 and 12–14), so all fourteen are decided:
 
 1. **Two typed scalars must share one element type.** Only literals, sizes and
    untyped constants adapt.

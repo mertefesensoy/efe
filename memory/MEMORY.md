@@ -72,6 +72,9 @@ What exists (describe content here, not branch status, which goes stale):
     `prelude::SPECIAL`.
   - `where E: float | int | number` on any function: checked at calls, and
     inside generic bodies (an unbounded `E` takes no literal).
+  - Merged through PR #7 (`680f697`), green on all four CI jobs: 466 tests
+    on Linux, Windows and macOS, and a Rust 1.85.1 build. That completed
+    Stage 2.
   - The checker lowers library signatures into call templates
     (`efe_check/src/library.rs`) and types the ten special built-ins and
     `axis:` by rule (`builtins.rs`).
@@ -100,14 +103,12 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-15-stage-0-housekeeping.md`;
   - `2026-12-15-stage-1-name-resolution.md`;
   - `2026-12-15-dim-guard-and-ci.md`;
-  - `2026-12-16-stage-2a-grammar.md`. Its section 5 lists nine 2a choices; the
-    owner accepted 4, 8 and 9, and the rest are pending.
+  - `2026-12-16-stage-2a-grammar.md`. Its section 5 lists nine 2a choices,
+    all accepted.
   - `2026-12-16-stage-2b-checker.md`. Its section 5 lists 14 choices made while
-    building; the owner accepted 1, 5, 9 and 11, and the rest are pending.
-    Section 6 has the stack measurements.
+    building, all accepted. Section 6 has the stack measurements.
   - `2026-12-16-stage-2c-library.md`. Its section 5 lists ten choices made
-    while building; the owner accepted 1, 2, 4 and 5, and the rest are
-    pending.
+    while building, all accepted.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -287,8 +288,9 @@ Stage 2 (type and shape checking), decided before any code:
     - 2c, library: real signatures, with the sample checking clean against a
       golden snapshot.
 
-Stage 2 defaults, announced to the owner but not asked (record them as pending
-sign-off):
+Stage 2 defaults, announced to the owner before 2b and since implemented and
+accepted (decision 48), except the name rule, which stands until the owner
+names the language:
 
 - **Constants are compared by value** (`D` equals 512). A constant evaluator
   also reports cycles like `let A = A;`.
@@ -317,8 +319,8 @@ Stage 2a (grammar), decided with the owner:
     "`N` can't be inferred" (accepted).
 35. **The AST growth is accepted:** `Type` 80 bytes, `Stmt` 200, `Item` 224.
 
-The other 2a choices (record section 5: items 1–3 and 5–7) are pending
-sign-off.
+The other 2a choices (record section 5: items 1–3 and 5–7) were accepted
+later (decision 48).
 
 Stage 2b (the checker), decided with the owner:
 
@@ -374,10 +376,16 @@ Stage 2c (the library), decided with the owner:
 
 The Stage 2 defaults announced above are implemented: constants compare by
 value (with cycles reported), labels and mutability are checked, `x.T`
-exists for the hint, and the sample has its six conversions. The 2b record's
-section 5 lists the other pending choices, among them: `/ % **` are
-elementwise; plain `Batch` has fresh sizes; building a layer is unsupported;
-a constant used as a size must be an integer.
+exists for the hint, and the sample has its six conversions.
+
+48. **Every remaining Stage 2 choice is accepted** (2026-12-16, after 2c
+    merged): the 2a record's items 1–3 and 5–7, the 2b record's 2–4, 6–8,
+    10 and 12–14, and the 2c record's 3 and 6–10. Among them: `/ % **` are
+    elementwise; plain `Batch` has fresh sizes; building a layer is
+    unsupported (layers come in as parameters); a size has at most 64 terms;
+    a constant used as a size must be an integer; `maximum`/`minimum` are
+    rules; `Item` is 248 bytes; bounds are function-only. No Stage 2 choice
+    is pending.
 
 ## Conventions
 
@@ -490,8 +498,10 @@ a constant used as a size must be an integer.
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Pending sign-offs:** the ten 2b choices and the six remaining 2c choices
-  (each record's section 5).
-- **Stage 2 is complete** with 2c (decision 30). The next stage is the
-  owner's call; ask before planning it.
+- **Stage 2 is complete** with 2c (decision 30), and every choice in it is
+  signed off (decision 48). The next stage is the owner's call; ask before
+  planning it. Known gaps, from the 2b and 2c records: layers can't be built
+  (`Attention()`), bounds and generics are function-only, `parameters(…)` is
+  `tensor[_]` until there are lists, and the `expand` hint covers
+  elementwise operators only.
 - Optionally, benchmarks and coverage-guided fuzzing.
