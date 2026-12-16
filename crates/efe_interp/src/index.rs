@@ -19,7 +19,10 @@ enum Pick {
 /// What `x[indices]` selects: the start of each contiguous block, in
 /// row-major order, the block's length (the trailing dimensions selected
 /// whole), and the shape of the result.
-fn select(shape: &[usize], indices: &[Value]) -> Result<(Vec<usize>, usize, Vec<usize>), Fail> {
+pub(crate) fn select(
+    shape: &[usize],
+    indices: &[Value],
+) -> Result<(Vec<usize>, usize, Vec<usize>), Fail> {
     if indices.len() > shape.len() {
         return Err(Fail::new(format!(
             "{} indices for a tensor of shape {}",

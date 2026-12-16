@@ -262,11 +262,12 @@ type checking lists what each takes.
 |-------|-------|
 | Elementwise math | `abs` `exp` `log` `sqrt` `round` `floor` `ceil` `sin` `cos` `tanh` |
 | Activations | `relu` `gelu` `sigmoid` `softmax` |
-| Reductions | `sum` `mean` `max` `min` `norm` |
+| Reductions | `sum` `mean` `max` `min` `norm` `argmax` |
 | Elementwise pairs | `maximum` `minimum` |
 | Shapes and creation | `len` `transpose` `reshape` `expand` `zeros` `ones` `normal` `uniform` `zeros_like` `ones_like` |
 | Checks | `finite` |
 | Training | `cross_entropy` `parameters` |
+| Data | `load_idx` |
 | Model helpers the samples use | `embed` `unembed` `batch` |
 | Output | `print` |
 | Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
@@ -413,7 +414,14 @@ error: matmul inner dimensions don't match
     is an error, reported once per cycle.
   - **Gradients.** `grad(loss, wrt: model)` with a layer has the layer's own
     type: its params hold gradients, and its buffers are zero. `wrt:` must be
-    a float tensor or a layer.
+    a float tensor or a layer (decision 66), and it must name a parameter of
+    the enclosing function (`self` included) or a path of field and member
+    accesses from one: `model`, `model.mlp`, `self.W`, `data.model`. A local,
+    a constant, an index (`W[0]`), a call or other computed value, or a
+    buffer is an error, with a hint (for a local: move the step into a
+    function that takes the model as a parameter, as `train_step` does). The
+    rule relies on parameters being immutable: each such path names one
+    value for the whole call.
   - **Arithmetic.** Member by member, through nested layers: `+` and `-`
     between two layers of one type, `*` by a float scalar on either side, `/`
     by one on the right, and `-g`. A result keeps its left layer operand's
@@ -478,6 +486,7 @@ fn abs(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number;  // also round floo
 fn finite(x: tensor[E; ..S]) -> tensor[bool; ..S] where E: float;
 fn zeros_like(x: tensor[E; ..S]) -> tensor[E; ..S];           // also ones_like
 fn sum(x: tensor[E; ..]) -> E where E: number;                // also max min
+fn argmax(x: tensor[E; ..]) -> i64 where E: number;
 fn mean(x: tensor[E; ..]) -> E where E: float;                // also norm
 fn cross_entropy(logits: tensor[E; ..S, _], targets: tensor[I; ..S]) -> f32 where E: float, I: int;
 fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D] where I: int;
@@ -506,6 +515,8 @@ rule:
 | `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until the language has lists |
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
+| `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
+| `load_idx("path")` | a tensor whose element type and shape are known only when the file is read: `tensor[_]`. The path must be a string literal. A `let` annotation is checked against the data when the program runs |
 
 An axis counts from the end when negative (`-1` is the last), and its value
 must be known: a literal, `-1`, or a constant. When it or the tensor's rank
@@ -636,7 +647,7 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 | Item | What it is |
 |------|------------|
 | `run(&module, &mut out, &options) -> Result<Stats, Stop>` | Runs `main`. |
-| `Options` | `seed` (for `normal` and `uniform`, default 0), `max_calls` (default 1,000), `max_blocks` (default 5,000), and `stack_budget`, a backstop (default 60 MiB). |
+| `Options` | `seed` (for `normal` and `uniform`, default 0), `max_calls` (default 1,000), `max_blocks` (default 5,000), `tape_budget` (what one `grad`'s tape may hold, its nodes and saved tensors, default 2 GiB), and `stack_budget`, a backstop (default 60 MiB). |
 | `STACK_SIZE` | 64 MiB: the stack a run needs. |
 | `Stop` | `Error(RuntimeError)`, `OutputClosed` (a broken pipe), or `Output(io::Error)`. |
 | `RuntimeError` | `message`, `span`, `hint`, and `calls`, the active call sites, innermost first. |
@@ -680,8 +691,9 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   one more is an error ("too many nested calls", "too deeply nested"). Both
   are counts, so a program stops at the same point in a debug and a release
   build, on every platform. At both limits a debug build needs at most
-  about 18 MiB of stack, under a third of the 64 MiB thread; a byte guard
-  just below 64 MiB is only a backstop.
+  about 20 MiB of stack, under a third of the 64 MiB thread; a byte guard
+  just below 64 MiB is only a backstop, which no program reaches with the
+  default limits (a test reaches it on purpose through `stack_budget`).
 - **Sizes.** A tensor whose sizes multiply past a machine word (even with a
   size of 0 among them), or whose memory the system refuses, is an error,
   not a crash.
@@ -701,14 +713,108 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   rounds to 448), `f16`'s largest, 65504, prints as `65500.0`, and a `bf16`
   0.1 prints as `0.1`, as NumPy does for `float16`. Convert to `f32` to see
   more digits: `f32(x)` of that `f8e4m3` prints `448.0`.
-- **Not yet.** `grad` is a runtime error until Stage 3c brings the tape.
-  `batch` has no data source and `parameters` was replaced by layer-shaped
-  gradients; both say so when called.
+- **Gradients** (decisions 56 and 66). `grad(loss, wrt: x)` walks a tape
+  that lasts for one call of the function containing it:
+  - when that call starts, every float tensor of its parameters becomes a
+    leaf (a layer's buffers are marked as such);
+  - every float op on the tape records while the call runs, in the
+    functions it calls too, keeping the tensors its derivative needs (shared,
+    not copied: writing into one later copies it first, C10);
+  - when the call returns, the tape is dropped and the result leaves it. So
+    a training loop calls a step function (`train_step`), and memory stays
+    bounded however long it runs.
+
+  The backward pass accumulates in `f64` and rounds each gradient to its
+  tensor's type once. A layer's gradient has the layer's type, with zero
+  buffers. A `grad` that runs while another call's tape records (nested
+  `grad`) is an error, and so is a tape whose nodes and saved tensors pass
+  `tape_budget` (2 GiB). `max`, `min` and `argmax` send the gradient to the
+  first of ties; `maximum` and `minimum` split it on ties; `relu` and `abs`
+  have slope 0 at 0. Rounding, comparisons and `finite` have no gradient.
+- **Data.** `load_idx("path")` reads an uncompressed IDX file, the format
+  MNIST ships in: type codes 0x08 (`u8`), 0x09 (`i8`), 0x0B (`i16`), 0x0C
+  (`i32`), 0x0D (`f32`) and 0x0E (`f64`), big-endian. A path is relative to
+  the directory `efe run` runs in. A missing file, a bad magic number, a
+  truncated or over-long file, and a `.gz` path are errors that say so;
+  the file's length is checked against its header before anything is
+  allocated. Annotate what the file holds (`let x: tensor[u8; 60000, 28,
+  28] = load_idx(…)`): the annotation is checked when the file is read.
+- **`argmax(x)`** is the flat index of the largest element, and `argmax(x,
+  axis: k)` the index along `k`: the first of ties, and a NaN beats every
+  number.
+- **Not yet.** `batch` has no data source and `parameters` was replaced by
+  layer-shaped gradients; both say so when called.
 - **Built-ins.** `gelu` is the tanh approximation, `0.5 x (1 + tanh(√(2/π)
   (x + 0.044715 x³)))`. `softmax` and `cross_entropy` subtract the maximum
   before `exp`. `max`, `min`, `maximum` and `minimum` give NaN when a NaN
   takes part. `round` ties to even. Indices must be in range, with no
   negative indices and no clamping.
+
+## Training on MNIST
+
+`examples/mnist_mlp.efe` trains a 784→128→10 MLP on MNIST with minibatch
+SGD, written entirely in the language: batches of 100, learning rate 0.1,
+3 epochs, He-normal weights, zero biases, no shuffling, pixels scaled to
+[0, 1]. MNIST isn't in the repository (decision 63): download it into
+`data/`, which git ignores.
+
+**1. Download** the four files from the mirror torchvision uses first,
+`https://ossci-datasets.s3.amazonaws.com/mnist/` (checked on 2026-12-16):
+
+```powershell
+New-Item -ItemType Directory -Force data
+foreach ($f in "train-images-idx3-ubyte", "train-labels-idx1-ubyte", "t10k-images-idx3-ubyte", "t10k-labels-idx1-ubyte") { Invoke-WebRequest "https://ossci-datasets.s3.amazonaws.com/mnist/$f.gz" -OutFile "data/$f.gz" }
+```
+
+```sh
+mkdir -p data && for f in train-images-idx3-ubyte train-labels-idx1-ubyte t10k-images-idx3-ubyte t10k-labels-idx1-ubyte; do curl -fo "data/$f.gz" "https://ossci-datasets.s3.amazonaws.com/mnist/$f.gz"; done
+```
+
+**2. Check** them against the MD5 sums in torchvision's source
+(`Get-FileHash -Algorithm MD5 data/*.gz` in PowerShell, `md5sum data/*.gz`
+elsewhere):
+
+| File | Bytes | MD5 |
+|------|------:|-----|
+| `train-images-idx3-ubyte.gz` | 9,912,422 | `f68b3c2dcbeaaa9fbdd348bbdeb94873` |
+| `train-labels-idx1-ubyte.gz` | 28,881 | `d53e105ee54ea40749a09fcbcd1e9432` |
+| `t10k-images-idx3-ubyte.gz` | 1,648,877 | `9fb629c4189551a2d022fa330f9573f3` |
+| `t10k-labels-idx1-ubyte.gz` | 4,542 | `ec29112dd5afa0611ce80d1b7f02629c` |
+
+**3. Decompress** them: `load_idx` reads uncompressed files. Python's `gzip`
+works on every system; `gzip -dk data/*.gz` works where `gzip` is installed:
+
+```sh
+python -c "import gzip, shutil, glob; [shutil.copyfileobj(gzip.open(f), open(f[:-3], 'wb')) for f in glob.glob('data/*.gz')]"
+```
+
+The decompressed files are 47,040,016, 60,008, 7,840,016 and 10,008 bytes.
+
+**4. Run**, from the repository's root (the paths in the example are
+relative to it), in a release build:
+
+```powershell
+cargo run --release --bin efe -- run examples/mnist_mlp.efe
+```
+
+It prints the test accuracy before training, the loss of every 100th batch,
+and the test accuracy after each epoch. On an Intel Core i7-13650HX under
+Windows 11 (rustc 1.95.0; the interpreter uses one thread) each epoch takes
+about 4 seconds, test pass included, and the test accuracy after three
+epochs is about 95%:
+
+| Seed | Before | Epoch 1 | Epoch 2 | Epoch 3 |
+|-----:|-------:|--------:|--------:|--------:|
+| 0 (default) | 10.82% | 92.15% | 93.92% | 94.95% |
+| 1 | 10.04% | 92.20% | 94.01% | 95.01% |
+| 2 | 8.94% | 91.86% | 93.52% | 94.66% |
+
+The expected result is seed 0's 94.95%: a run well below it is a regression.
+That sits at the low edge of the 95–97% such a model usually reaches,
+because the setup is the plainest one: SGD with no momentum, no shuffling,
+and pixels scaled to [0, 1] but not normalized. An independent reference
+(the same weights, 20 SGD steps in `f64`) matched every step's loss, which
+rules out a gradient bug.
 
 ## Parser API
 
@@ -1378,7 +1484,21 @@ The following are deliberately left out of v1:
     float type can't hold, in `errors.rs`;
   - the depth limits at their exact edges (1,000 calls, 5,000 blocks, and
     the call where a deeper recursion stops), in `limits.rs`, which CI runs
-    in a debug and a release build.
+    in a debug and a release build;
+  - the tape: a layer's gradient with zero buffers, member paths, an
+    unused input, two `grad`s in one call and a tape per call, nested
+    `grad`, the size cap, an index assignment after a recorded op (C10),
+    the runtime checks of an untyped `wrt:`, and gradients' types, in
+    `tape.rs`;
+  - `load_idx` for every IDX element type, the annotation check, and each
+    bad file, in `idx.rs`.
+
+  Gradient checks are unit tests (`src/gradcheck.rs`): every differentiable
+  op (every `@` rank and batch case, broadcasting, indexing, loops and
+  `if`s included) against central finite differences in `f64`, relative
+  error below 1e-6, through programs that take `grad`; `cross_entropy` on
+  its `f64` kernel as well. A completeness test fails if an op the tape
+  calls differentiable has no check.
 
   Every interpreter test runs its program on a 64 MiB thread, as `efe run`
   does.
@@ -1390,7 +1510,16 @@ The following are deliberately left out of v1:
   with errors exits 1, usage errors exit 2), for `efe run` (the output,
   `--seed`, exit codes 0 to 3, and `examples/hello.efe`), for a reader that closes the pipe early
   (`efe ir` and `efe run` exit 0 quietly), and for usage errors, `--help` and
-  `--version`.
+  `--version`. The CLI's unit tests also run a program into the stack
+  backstop on purpose, through `Options::stack_budget`, and check it ends as
+  a runtime error with exit status 3.
+- **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):
+  a 2→8→2 MLP written in the language trains with SGD, under the debug
+  `efe` binary, on 64 linearly separable 2-D points the test writes as IDX
+  files and the program reads with `load_idx`. For seeds 0 to 4, the loss
+  after 200 steps must be at most 10% of the first and the training
+  accuracy 100%. Measured over seeds 0 to 49, the worst ratio was 0.011
+  (9× under the threshold) and every seed reached 100%.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -1517,7 +1646,10 @@ crates/efe_interp/         the interpreter
   src/round.rs             rounding to bf16, f16 and FP8
   src/rng.rs               xoshiro256**, SplitMix64, Box-Muller
   src/error.rs             RuntimeError, Stop, render
-  tests/                   ops, programs, errors and depth limits
+  src/tape.rs              the tape for `grad`: marks, the recording table, backward rules
+  src/idx.rs               load_idx: the IDX reader
+  src/gradcheck.rs         gradient checks against finite differences (unit tests)
+  tests/                   ops, programs, errors, depth limits, the tape, load_idx
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
   tests/cli.rs             runs the built binary
@@ -1525,6 +1657,7 @@ examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.to
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
+examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables, bounds and initializers included) and a training step; checks clean
 std/prelude.efe            the standard library: built-in functions as signatures in the language
 docs/implementations/      one design record per change

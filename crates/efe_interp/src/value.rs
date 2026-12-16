@@ -264,6 +264,25 @@ impl Data {
         }
     }
 
+    /// The bytes its elements take.
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        let (n, size) = match self {
+            Self::Bool(v) => (v.len(), 1),
+            Self::I4(v) | Self::I8(v) => (v.len(), 1),
+            Self::U8(v) | Self::F8E4M3(v) | Self::F8E5M2(v) => (v.len(), 1),
+            Self::I16(v) => (v.len(), 2),
+            Self::U16(v) | Self::F16(v) | Self::Bf16(v) => (v.len(), 2),
+            Self::I32(v) => (v.len(), 4),
+            Self::U32(v) => (v.len(), 4),
+            Self::F32(v) => (v.len(), 4),
+            Self::I64(v) => (v.len(), 8),
+            Self::U64(v) => (v.len(), 8),
+            Self::F64(v) => (v.len(), 8),
+        };
+        n * size
+    }
+
     /// The elements at `indices`, in that order.
     #[must_use]
     pub fn gather(&self, indices: &[usize]) -> Self {
@@ -429,7 +448,18 @@ pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
             }
         }
     }
-    convert(t, dt)
+    keep_mark(t, convert(t, dt)?)
+}
+
+/// `out`, a float `t` taking another float type implicitly, with `t`'s
+/// place on the tape: the value is the same one, so the gradient passes
+/// through it unchanged. Without this, a weak leaf (an untyped parameter
+/// given a literal) would drop off the tape where it meets a type.
+fn keep_mark(t: &Tensor, mut out: Tensor) -> Result<Tensor, Fail> {
+    if t.is_float() && out.is_float() {
+        out.mark = t.mark;
+    }
+    Ok(out)
 }
 
 /// The number of elements of `shape`, or an error when its sizes multiply
@@ -517,6 +547,8 @@ pub struct Tensor {
     pub data: Rc<Data>,
     /// A weak value (C4): it takes the type of what it meets.
     pub weak: bool,
+    /// Its node on the recording tape, while `grad` records (3c).
+    pub mark: Option<crate::tape::Mark>,
 }
 
 impl Tensor {
@@ -527,6 +559,7 @@ impl Tensor {
             shape,
             data: Rc::new(data),
             weak: false,
+            mark: None,
         }
     }
 
@@ -611,7 +644,9 @@ impl Tensor {
         } else {
             Dtype::F64
         };
-        convert(self, ElemType::Num(to)).unwrap_or_else(|_| self.clone())
+        convert(self, ElemType::Num(to))
+            .and_then(|out| keep_mark(self, out))
+            .unwrap_or_else(|_| self.clone())
     }
 }
 
@@ -706,6 +741,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
     if from == to {
         return Ok(Tensor {
             weak: false,
+            mark: None,
             ..t.clone()
         });
     }

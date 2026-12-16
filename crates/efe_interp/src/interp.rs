@@ -42,8 +42,8 @@ use std::rc::Rc;
 use efe_check::dim::{Atom, Dim, Poly};
 use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
 use efe_ir::{
-    BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, Module, Op, OpKind, Region,
-    ValueId,
+    BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MemberRole, Module, Op, OpKind,
+    Region, ValueId,
 };
 use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
@@ -54,6 +54,7 @@ use crate::format;
 use crate::index;
 use crate::ops;
 use crate::rng::Rng;
+use crate::tape::{self, Op as Diff, Tape};
 use crate::value::{Agg, Data, Tensor, Value, adopt, convert, is_float, type_text};
 use crate::{Options, Stats};
 
@@ -112,6 +113,13 @@ pub(crate) struct Interp<'m, 'o> {
     stack_budget: usize,
     pub(crate) stats: Stats,
     moves: Vec<Option<Rc<Moves>>>,
+    /// The recording tape, while a function containing `grad` runs.
+    tape: Option<Tape>,
+    /// The generation of the latest tape: marks of others are stale.
+    tape_gen: u32,
+    tape_budget: usize,
+    /// How many calls are active, `main` and constants' inits included.
+    depth: usize,
 }
 
 type R<T> = Result<T, Stop>;
@@ -131,6 +139,10 @@ impl<'m, 'o> Interp<'m, 'o> {
             stack_budget: options.stack_budget,
             stats: Stats::default(),
             moves: vec![None; m.functions.len()],
+            tape: None,
+            tape_gen: 0,
+            tape_budget: options.tape_budget,
+            depth: 0,
         }
     }
 
@@ -156,6 +168,160 @@ impl<'m, 'o> Interp<'m, 'o> {
         self.out.flush().map_err(output_error)
     }
 
+    // ----- Gradients -----
+
+    /// `grad(loss, wrt: x)`: walks this call's tape back from `loss` to the
+    /// leaves `x` holds, and gives a value of `x`'s type (decision 66).
+    #[inline(never)]
+    fn grad_op(
+        &mut self,
+        f: &'m Function,
+        fr: &mut Frame,
+        loss: ValueId,
+        wrt: ValueId,
+        at: Span,
+    ) -> R<Value> {
+        let owner = match &self.tape {
+            Some(t) if t.depth == self.depth => None,
+            Some(t) => Some(t.owner.clone()),
+            None => {
+                return Err(self.internal("`grad` ran with no tape recording", at));
+            }
+        };
+        if let Some(owner) = owner {
+            return Err(self.fail(
+                Fail::new(format!(
+                    "nested `grad` isn't supported: `{}` takes a gradient while the tape of \
+                     `{owner}` is recording",
+                    f.name
+                ))
+                .hint("take the gradients one after the other, each in a call of its own"),
+                at,
+            ));
+        }
+        let l = self.tensor(fr, loss, at, "`grad`'s loss")?;
+        if !l.shape.is_empty() || !l.is_float() {
+            return Err(self.fail(
+                Fail::new(format!(
+                    "`grad` needs a float scalar loss, not `{}`",
+                    crate::value::tensor_type_text(&l)
+                )),
+                at,
+            ));
+        }
+        let w = self.get(fr, wrt, at)?;
+        let Some(tape) = self.tape.as_ref() else {
+            return Err(self.internal("`grad` ran with no tape recording", at));
+        };
+        let mut targets = HashSet::new();
+        self.grad_targets(&w, tape, true, &mut targets)
+            .map_err(|e| self.fail(e, at))?;
+        let found = match tape.node_of(&l) {
+            Some(n) => tape.backward(n, &targets).map_err(|e| self.fail(e, at))?,
+            None => HashMap::new(),
+        };
+        Ok(self.grad_value(&w, tape, &found, false))
+    }
+
+    /// Collects the tape nodes of `w`'s tensors, checking it is something
+    /// `grad` is taken with respect to: a float tensor that isn't a buffer
+    /// (`top`: named by `wrt:` itself), or a layer.
+    fn grad_targets(
+        &self,
+        w: &Value,
+        tape: &Tape,
+        top: bool,
+        out: &mut HashSet<u32>,
+    ) -> Result<(), Fail> {
+        match w {
+            Value::Tensor(t) => {
+                if !t.is_float() {
+                    if top {
+                        return Err(Fail::new(format!(
+                            "`grad` is taken with respect to a float tensor or a layer, not `{}`",
+                            crate::value::tensor_type_text(t)
+                        ))
+                        .hint(
+                            "integers have no gradient; take it with respect to a float tensor",
+                        ));
+                    }
+                    return Ok(());
+                }
+                if let Some(n) = tape.node_of(t) {
+                    if top && tape.is_buffer(n) {
+                        return Err(Fail::new(
+                            "`grad` isn't taken with respect to a buffer".to_owned(),
+                        )
+                        .hint("buffers aren't trained; make it a param"));
+                    }
+                    out.insert(n);
+                }
+                Ok(())
+            }
+            Value::Layer(a) => {
+                for field in &a.fields {
+                    self.grad_targets(field, tape, false, out)?;
+                }
+                Ok(())
+            }
+            other => {
+                let shown = type_text(other, &|d| self.m.def_name(d).to_owned());
+                Err(Fail::new(format!(
+                    "`grad` is taken with respect to a float tensor or a layer, not `{shown}`"
+                )))
+            }
+        }
+    }
+
+    /// The gradient with `w`'s type: each float tensor's adjoint (zeros if
+    /// the loss doesn't reach it), rounded to its type; a layer's buffers
+    /// get zeros (`buffer`: under a buffer member).
+    fn grad_value(
+        &self,
+        w: &Value,
+        tape: &Tape,
+        found: &HashMap<u32, Vec<f64>>,
+        buffer: bool,
+    ) -> Value {
+        match w {
+            Value::Tensor(t) => {
+                let adjoint = if buffer {
+                    None
+                } else {
+                    tape.node_of(t).and_then(|n| found.get(&n).cloned())
+                };
+                let g = match tape::float_dtype(t) {
+                    Some(d) => tape::gradient(adjoint, &t.shape, d),
+                    None => Tensor::new(t.shape.clone(), Data::filled(t.dtype(), t.len(), false)),
+                };
+                Value::Tensor(Tensor { weak: t.weak, ..g })
+            }
+            Value::Layer(a) => {
+                let roles: Vec<bool> = self
+                    .m
+                    .layer_of(a.def)
+                    .map(|l| {
+                        l.members
+                            .iter()
+                            .map(|m| m.role == MemberRole::Buffer)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let fields = a
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let b = buffer || roles.get(i).copied().unwrap_or(false);
+                        self.grad_value(v, tape, found, b)
+                    })
+                    .collect();
+                Value::Layer(Rc::new(Agg { def: a.def, fields }))
+            }
+            other => other.clone(),
+        }
+    }
+
     // ----- Errors -----
 
     /// A backstop: stops cleanly before the thread's stack runs out. The
@@ -177,8 +343,8 @@ impl<'m, 'o> Interp<'m, 'o> {
     fn too_deep(&self, at: Span) -> Stop {
         self.fail(
             Fail::new(format!(
-                "out of stack: the active calls and blocks need more than {} MiB",
-                self.stack_budget / (1024 * 1024)
+                "out of stack: the active calls and blocks need more than {}",
+                bytes_text(self.stack_budget)
             ))
             .hint("a recursion this deep usually never ends; check its base case"),
             at,
@@ -227,11 +393,105 @@ impl<'m, 'o> Interp<'m, 'o> {
         if let Some(s) = site {
             self.calls.push(s);
         }
-        let result = self.body(func, f, &mut fr);
+        self.depth += 1;
+        // A function containing `grad` owns a tape unless one is already
+        // recording, which it then adds to (decision 66).
+        let owns = f.tape && self.tape.is_none();
+        if owns {
+            self.start_tape(f, &mut fr);
+        }
+        let mut result = self.body(func, f, &mut fr);
+        if owns {
+            self.tape = None;
+            result = result.map(tape::detach);
+        }
+        self.depth -= 1;
         if site.is_some() {
             self.calls.pop();
         }
         result
+    }
+
+    /// Starts the tape of this call: every float tensor of the parameters
+    /// becomes a leaf (a layer's buffers marked as such).
+    #[inline(never)]
+    fn start_tape(&mut self, f: &'m Function, fr: &mut Frame) {
+        self.tape_gen = self.tape_gen.wrapping_add(1);
+        let mut tape = Tape::new(self.tape_gen, self.tape_budget, f.name.clone(), self.depth);
+        for p in &f.params {
+            let slot = &mut fr.values[p.value.0 as usize];
+            if let Some(v) = slot.take() {
+                *slot = Some(self.leaves(v, false, &mut tape));
+            }
+        }
+        self.tape = Some(tape);
+    }
+
+    /// `v` with each float tensor made a leaf of `tape`.
+    fn leaves(&self, v: Value, buffer: bool, tape: &mut Tape) -> Value {
+        match v {
+            Value::Tensor(mut t) => {
+                if t.is_float() {
+                    tape.leaf(&mut t, buffer);
+                }
+                Value::Tensor(t)
+            }
+            Value::Layer(mut a) => {
+                let roles: Vec<bool> = self
+                    .m
+                    .layer_of(a.def)
+                    .map(|l| {
+                        l.members
+                            .iter()
+                            .map(|m| m.role == MemberRole::Buffer)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let agg = Rc::make_mut(&mut a);
+                for (i, field) in agg.fields.iter_mut().enumerate() {
+                    let v = std::mem::replace(field, Value::Unit);
+                    *field = self.leaves(v, roles.get(i).copied().unwrap_or(false), tape);
+                }
+                Value::Layer(a)
+            }
+            Value::Struct(mut a) => {
+                let agg = Rc::make_mut(&mut a);
+                for field in &mut agg.fields {
+                    let v = std::mem::replace(field, Value::Unit);
+                    *field = self.leaves(v, false, tape);
+                }
+                Value::Struct(a)
+            }
+            other => other,
+        }
+    }
+
+    /// Records `out`, the result of `op` on `inputs`, on the tape when one
+    /// is recording and an input is on it. A result is never tracked as its
+    /// input: its mark is cleared first.
+    #[inline(never)]
+    fn record(&mut self, op: Diff<'_>, inputs: &[&Tensor], out: &mut Value, at: Span) -> R<()> {
+        let Some(tape) = self.tape.as_ref() else {
+            return Ok(());
+        };
+        let Value::Tensor(t) = out else {
+            return Ok(());
+        };
+        t.mark = None;
+        let parents: Vec<Option<u32>> = inputs.iter().map(|x| tape.node_of(x)).collect();
+        if parents.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let rule = match tape::rule(op, inputs, t) {
+            Ok(Some(rule)) => rule,
+            Ok(None) => return Ok(()),
+            Err(e) => return Err(self.fail(e, at)),
+        };
+        let pushed = match self.tape.as_mut() {
+            Some(tape) => tape.push(rule, parents, t),
+            None => Ok(()),
+        };
+        pushed.map_err(|e| self.fail(e, at))
     }
 
     fn body(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame) -> R<Value> {
@@ -801,9 +1061,11 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             OpKind::Unary(u, x) => {
                 let t = self.tensor(fr, *x, at, "an operand")?;
-                ops::unary(*u, &t)
+                let mut v = ops::unary(*u, &t)
                     .map(Value::Tensor)
-                    .map_err(|e| fail(self, e))
+                    .map_err(|e| fail(self, e))?;
+                self.record(Diff::Unary(*u), &[&t], &mut v, at)?;
+                Ok(v)
             }
             OpKind::Binary(b, x, y) => {
                 let what = format!("an operand of `{}`", b.symbol());
@@ -811,14 +1073,22 @@ impl<'m, 'o> Interp<'m, 'o> {
                     self.tensor(fr, *x, at, &what)?,
                     self.tensor(fr, *y, at, &what)?,
                 );
-                ops::binary(*b, &l, &r)
+                let mut v = ops::binary(*b, &l, &r)
                     .map(Value::Tensor)
-                    .map_err(|e| fail(self, e))
+                    .map_err(|e| fail(self, e))?;
+                self.record(Diff::Binary(*b), &[&l, &r], &mut v, at)?;
+                Ok(v)
             }
             OpKind::Convert(x) => {
                 let t = self.tensor(fr, *x, at, "a conversion's operand")?;
                 match Self::dtype_of(&op.ty, &fr.env) {
-                    Some(e) => convert(&t, e).map(Value::Tensor).map_err(|e| fail(self, e)),
+                    Some(e) => {
+                        let mut v = convert(&t, e)
+                            .map(Value::Tensor)
+                            .map_err(|e| fail(self, e))?;
+                        self.record(Diff::Convert, &[&t], &mut v, at)?;
+                        Ok(v)
+                    }
                     None => Ok(Value::Tensor(t)),
                 }
             }
@@ -827,9 +1097,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                 for v in items {
                     ts.push(self.tensor(fr, *v, at, "an array item")?);
                 }
-                stack(&ts, Self::dtype_of(&op.ty, &fr.env))
+                let mut v = stack(&ts, Self::dtype_of(&op.ty, &fr.env))
                     .map(Value::Tensor)
-                    .map_err(|e| fail(self, e))
+                    .map_err(|e| fail(self, e))?;
+                let inputs: Vec<&Tensor> = ts.iter().collect();
+                self.record(Diff::Stack, &inputs, &mut v, at)?;
+                Ok(v)
             }
             OpKind::Range { start, end } => {
                 let bound = |s: &Self, fr: &Frame, v: &Option<ValueId>| -> R<Option<i64>> {
@@ -852,9 +1125,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                 for i in indices {
                     items.push(self.get(fr, *i, at)?);
                 }
-                index::index(&t, &items)
+                let mut v = index::index(&t, &items)
                     .map(Value::Tensor)
-                    .map_err(|e| fail(self, e))
+                    .map_err(|e| fail(self, e))?;
+                self.record(Diff::Index(&items), &[&t], &mut v, at)?;
+                Ok(v)
             }
             OpKind::IndexSet {
                 base,
@@ -874,19 +1149,48 @@ impl<'m, 'o> Interp<'m, 'o> {
                 for i in indices {
                     items.push(self.get(fr, *i, at)?);
                 }
-                let v = self.tensor(fr, *value, at, "an assigned value")?;
-                let v = store_as(&v, b.dtype()).map_err(|e| fail(self, e))?;
+                let given = self.tensor(fr, *value, at, "an assigned value")?;
+                let v = store_as(&given, b.dtype()).map_err(|e| fail(self, e))?;
+                // The base's shape and mark, without holding its storage:
+                // holding it would force a copy (C10).
+                let base = self.tape.is_some().then(|| Tensor {
+                    data: Rc::new(Data::Bool(Vec::new())),
+                    shape: b.shape.clone(),
+                    weak: b.weak,
+                    mark: b.mark,
+                });
                 let mut copied = false;
                 let out =
                     index::index_set(b, &items, &v, &mut copied).map_err(|e| fail(self, e))?;
                 if copied {
                     self.stats.copies += 1;
                 }
-                Ok(Value::Tensor(out))
+                let mut out = Value::Tensor(out);
+                if let Some(base) = base {
+                    self.record(Diff::IndexSet(&items), &[&base, &given], &mut out, at)?;
+                }
+                Ok(out)
             }
             OpKind::Field { base, name, index } => {
                 let b = self.get(fr, *base, at)?;
-                self.field(b, name, *index, at)
+                // `x.T` is a transpose: an op, recorded like one.
+                let transposed = match &b {
+                    Value::Tensor(t) if name == "T" && self.tape.is_some() => Some(t.clone()),
+                    _ => None,
+                };
+                let mut v = self.field(b, name, *index, at)?;
+                if let Some(x) = transposed {
+                    let args = [Value::Tensor(x)];
+                    if let Value::Tensor(x) = &args[0] {
+                        self.record(
+                            Diff::Builtin(Builtin::Transpose, &args, &[]),
+                            &[x],
+                            &mut v,
+                            at,
+                        )?;
+                    }
+                }
+                Ok(v)
             }
             OpKind::FieldSet {
                 base,
@@ -929,7 +1233,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                     options: &opts,
                     dtype: Self::dtype_of(&op.ty, &fr.env),
                 };
-                let v = builtins::call(&call, &mut self.rng).map_err(|e| fail(self, e))?;
+                let mut v = builtins::call(&call, &mut self.rng).map_err(|e| fail(self, e))?;
+                if self.tape.is_some() {
+                    let inputs: Vec<&Tensor> = vals.iter().filter_map(Value::tensor).collect();
+                    self.record(Diff::Builtin(*b, &vals, &opts), &inputs, &mut v, at)?;
+                }
                 if *b == Builtin::Len {
                     if let Some(n) = v.tensor().and_then(Tensor::as_int) {
                         return self.number(n, &op.ty, &fr.env, at);
@@ -951,12 +1259,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 writeln!(self.out, "{line}").map_err(output_error)?;
                 Ok(Value::Unit)
             }
-            OpKind::Grad { .. } => Err(fail(
-                self,
-                Fail::new(
-                    "`grad` isn't supported yet: the tape that computes gradients comes in Stage 3c",
-                ),
-            )),
+            OpKind::Grad { loss, wrt } => self.grad_op(f, fr, *loss, *wrt, at),
             OpKind::Check { value, reason } => {
                 let v = self.get(fr, *value, at)?;
                 self.check_op(v, &op.ty, *reason, &mut fr.env, at)
@@ -1194,11 +1497,19 @@ impl<'m, 'o> Interp<'m, 'o> {
             Err(e) => {
                 let what = match reason {
                     CheckReason::Annotation => "this value".to_owned(),
+                    CheckReason::Loaded => "the data `load_idx` read".to_owned(),
                     CheckReason::ScalarLogic => {
                         "the right side of a short-circuit, beside a scalar left side,".to_owned()
                     }
                 };
-                let fail = self.mismatch(e, &what, ty, &shown, env);
+                let mut fail = self.mismatch(e, &what, ty, &shown, env);
+                if reason == CheckReason::Loaded {
+                    fail = fail.hint(
+                        "annotate what the file holds, then convert or reshape it, \
+                         as in `let x: tensor[u8; 60000, 28, 28] = load_idx(…);` and then \
+                         `reshape(x, 60000, 784)`",
+                    );
+                }
                 Err(self.fail(fail, at))
             }
         }
@@ -1645,4 +1956,14 @@ fn mark(r: &Region, uses: &HashMap<ValueId, usize>, m: &mut Moves) {
 fn stack_address() -> usize {
     let here = 0u8;
     std::hint::black_box(&here) as *const u8 as usize
+}
+
+/// A size in whole MiB, or KiB below that or between: `60 MiB`, `256 KiB`.
+fn bytes_text(n: usize) -> String {
+    const MIB: usize = 1024 * 1024;
+    if n >= MIB && n % MIB == 0 {
+        format!("{} MiB", n / MIB)
+    } else {
+        format!("{} KiB", n / 1024)
+    }
 }

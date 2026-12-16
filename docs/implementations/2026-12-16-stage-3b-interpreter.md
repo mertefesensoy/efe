@@ -246,8 +246,8 @@ Decided before: decisions 55–82 and C1–C25 (3a record).
 
 **Choices made while building 3b.** The owner accepted 1–25 (decision 83)
 except 21 and 23, which the owner changed (decisions 84 and 85); their new
-text follows. Choices 26–31, made while carrying out decisions 84 and 85,
-await sign-off.
+text follows. Of 26–31, made while carrying those out, the owner accepted
+26, 27 and 29–31 and changed 28 (decision 86). No 3b choice is pending.
 
 **Errors and running**
 
@@ -364,7 +364,8 @@ await sign-off.
 25. **`examples/hello.efe`** is the quick start's program: a layer with
     fixed weights, a loop and `print`, with exact output, run by a CLI test.
 
-**Made while carrying out decisions 84 and 85, for the owner's sign-off:**
+**Made while carrying out decisions 84 and 85** (26, 27, 29–31 accepted,
+28 changed; decision 86):
 
 26. **The block limit is 5,000, and what counts as a block:** an `if` or
     `else` branch (an `if` without `else` enters an empty one when its
@@ -380,10 +381,13 @@ await sign-off.
     MiB", so it can't be mistaken for the block limit. `efe run` checks,
     lowers and runs on one 64 MiB thread (reserved, not committed: only the
     pages a run touches use memory); `efe check` and `efe ir` keep 8 MiB.
-28. **The backstop has no test that reaches it,** as the owner asked; it
-    was checked once by hand (a 1 MiB budget stops 1,000 calls with "out of
-    stack"). Every interpreter test runs its program on a 64 MiB thread, and
-    CI runs `limits.rs` in release as an extra step of the three test jobs.
+28. **Changed by the owner (decision 86).** Was: the backstop was checked
+    once by hand. Now (Stage 3c): a test reaches it on purpose through
+    `Options::stack_budget` (256 KiB) and asserts the "out of stack" report
+    and the exit status 3 (`the_stack_backstop_is_a_runtime_error` in the
+    CLI's unit tests); with the default budget no program reaches it.
+    Every interpreter test runs its program on a 64 MiB thread, and CI runs
+    `limits.rs` in release as an extra step of the three test jobs.
 29. **A weak float alone is an `f32`, or an `f64` when `f32` can't hold
     it,** mirroring choice 24 (`print(u)` with a weak 1e39 prints `1e39`).
     A weak float that binds a dtype variable takes the same type.

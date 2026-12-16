@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 
 use efe_parser::{Arg, BinaryOp, ElemType, Expr, ExprKind, Ident, IfExpr, Lit, Span, UnaryOp};
-use efe_resolve::{DefId, DefKind, closest};
+use efe_resolve::{DefId, DefKind, MemberRole, closest};
 
 use crate::checker::{Checker, Member, bool_scalar, parse_int};
 use crate::dim::{Atom, Dim, Poly};
@@ -176,6 +176,9 @@ impl<'a> Checker<'a, '_> {
                 let w = pop(values);
                 let l = pop(values);
                 self.scalar_loss(&l, expr.span);
+                if !self.wrt_path(wrt) {
+                    return Ty::Error;
+                }
                 self.grad_target(w, wrt.span)
             }
             _ => Ty::Error,
@@ -599,14 +602,142 @@ impl<'a> Checker<'a, '_> {
             return w;
         }
         let shown = self.show(&w);
+        let hint = match &w {
+            Ty::Struct { .. } => {
+                "take it with respect to one of the struct's float fields, as in `wrt: s.x`"
+            }
+            Ty::Tensor(_) => "integers have no gradient; take it with respect to a float tensor",
+            _ => "take it with respect to a float tensor or a layer",
+        };
         self.error(
             CheckErrorKind::WrongOperand,
             at,
             format!("`grad` is taken with respect to a float tensor or a layer, not `{shown}`"),
             None,
-            None,
+            Some(hint.to_owned()),
         );
         Ty::Error
+    }
+
+    /// Decision 66: `wrt:` names a parameter of the enclosing function
+    /// (`self` included), or a path of field and member accesses from one
+    /// (`model.mlp`, `self.W`, `data.model`): no indexing, no calls, no
+    /// locals or constants, and not a buffer. Reports the error and returns
+    /// false otherwise.
+    ///
+    /// The rule relies on parameters being immutable: every such path names
+    /// one value for the whole call, so the tape can make the parameters its
+    /// leaves when the call starts. Were mutable parameters added, they must
+    /// be excluded here.
+    #[inline(never)]
+    fn wrt_path(&mut self, wrt: &Expr<'a>) -> bool {
+        const MOVE: &str = "move the step into a function that takes the model as a parameter, \
+                            and take `grad` there, as `train_step` does in \
+                            `examples/tiny_transformer.efe`";
+        let mut e = wrt;
+        // The last access of the path: its base and its name.
+        let mut last: Option<(Span, Ident<'a>)> = None;
+        loop {
+            match &e.kind {
+                ExprKind::Paren(inner) => e = inner,
+                ExprKind::Field { base, name } => {
+                    if last.is_none() {
+                        last = Some((base.span, *name));
+                    }
+                    e = base;
+                }
+                ExprKind::Name(_) => {
+                    let what = match self.use_def(e.span).map(|d| self.kind(d)) {
+                        Some(DefKind::Param { .. } | DefKind::SelfParam { .. }) => break,
+                        Some(DefKind::Local { .. }) => "a local",
+                        Some(DefKind::LoopVar) => "a loop variable",
+                        Some(DefKind::Const) => "a constant",
+                        // Unresolved or not a value: reported elsewhere.
+                        _ => return true,
+                    };
+                    let name = self.text(e.span);
+                    self.error(
+                        CheckErrorKind::WrtPath,
+                        e.span,
+                        format!(
+                            "`grad` is taken with respect to a parameter of this function, \
+                             or a field or member of one, but `{name}` is {what}"
+                        ),
+                        None,
+                        Some(MOVE.to_owned()),
+                    );
+                    return false;
+                }
+                ExprKind::Index { .. } => {
+                    self.error(
+                        CheckErrorKind::WrtPath,
+                        e.span,
+                        "`wrt:` can't index: the gradient with respect to part of a tensor \
+                         isn't supported yet"
+                            .to_owned(),
+                        None,
+                        Some(
+                            "take the gradient with respect to the whole tensor, then index it"
+                                .to_owned(),
+                        ),
+                    );
+                    return false;
+                }
+                _ => {
+                    self.error(
+                        CheckErrorKind::WrtPath,
+                        e.span,
+                        "`wrt:` names a parameter, or a field or member of one, \
+                         not a computed value"
+                            .to_owned(),
+                        None,
+                        Some(MOVE.to_owned()),
+                    );
+                    return false;
+                }
+            }
+        }
+        let Some((base, name)) = last else {
+            return true;
+        };
+        if self.member_is_buffer(base, name) {
+            self.error(
+                CheckErrorKind::WrtPath,
+                name.span,
+                format!(
+                    "`{}` is a buffer: `grad` isn't taken with respect to a buffer",
+                    name.name
+                ),
+                None,
+                Some("buffers aren't trained; make it a param".to_owned()),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Whether `name`, read from the value at `base`, is a layer's buffer.
+    fn member_is_buffer(&self, base: Span, name: Ident<'a>) -> bool {
+        let Some(Ty::Layer { def, .. }) = self
+            .types
+            .iter()
+            .rev()
+            .find(|(s, _)| *s == base)
+            .map(|(_, t)| t)
+        else {
+            return false;
+        };
+        let Some(info) = self.layers.get(def) else {
+            return false;
+        };
+        info.members.iter().any(|(n, m)| {
+            *n == name.name
+                && matches!(m, Member::Value { span, .. }
+                if self.def_at_span(*span).is_some_and(|d| matches!(
+                    self.kind(d),
+                    DefKind::Member { role: MemberRole::Buffer, .. }
+                )))
+        })
     }
 
     fn scalar_loss(&mut self, ty: &Ty, span: Span) {

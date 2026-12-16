@@ -544,6 +544,11 @@ impl<'a, 'r> Checker<'a, 'r> {
         self.def_at.get(&ident.span.start).copied()
     }
 
+    /// The declaration whose name is at `span`.
+    pub(crate) fn def_at_span(&self, span: Span) -> Option<DefId> {
+        self.def_at.get(&span.start).copied()
+    }
+
     /// What the name at `span` refers to.
     pub(crate) fn use_def(&self, span: Span) -> Option<DefId> {
         self.res.use_at(span).map(|u| u.def)

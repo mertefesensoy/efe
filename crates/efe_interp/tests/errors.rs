@@ -140,24 +140,6 @@ fn main() {
 }
 
 #[test]
-fn grad_waits_for_the_tape() {
-    let src = "\
-fn f(x: f32) -> f32 {
-    grad(x * x, wrt: x)
-}
-
-fn main() {
-    print(f(1.0));
-}
-";
-    let e = error(src);
-    assert!(
-        e.starts_with("runtime error: `grad` isn't supported yet: the tape that computes gradients comes in Stage 3c\n --> t.efe:2:5\n"),
-        "{e}"
-    );
-}
-
-#[test]
 fn a_program_that_never_fails_has_no_error() {
     // `parameters` was replaced by layer-shaped gradients; it says so.
     let src = "\

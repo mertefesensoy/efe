@@ -93,6 +93,10 @@ pub enum CheckErrorKind {
     /// A layer built without any member that gives a size one of the
     /// initializers it runs reads.
     LayerSize,
+    /// A `grad`'s `wrt:` that isn't a parameter of the enclosing function
+    /// or a path of field and member accesses from one, or that names a
+    /// buffer (decision 66).
+    WrtPath,
 }
 
 /// Renders `err` in the lexer's caret format, with its label after the carets.

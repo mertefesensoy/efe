@@ -21,7 +21,9 @@ use efe_parser::{Block, ConstDecl, Expr, ExprKind, FnDecl, Ident, IfExpr, Span, 
 use efe_resolve::{DefId, DefKind};
 
 use super::{Cx, strip_value};
-use crate::ir::{CheckReason, FnKind, Function, Op, OpKind, Param, Region, Slot, SlotId, ValueId};
+use crate::ir::{
+    Builtin, CheckReason, FnKind, Function, Op, OpKind, Param, Region, Slot, SlotId, ValueId,
+};
 use crate::types;
 
 /// What a name in the body stands for.
@@ -107,6 +109,28 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             region.push(op);
         }
         result
+    }
+
+    /// Why an annotation checks `v`: what `load_idx` read gets its own
+    /// message.
+    pub(crate) fn annotation_reason(&self, v: ValueId) -> CheckReason {
+        let loaded = self.regions.last().is_some_and(|r| {
+            r.iter().rev().any(|op| {
+                op.result == v
+                    && matches!(
+                        op.kind,
+                        OpKind::Builtin {
+                            func: Builtin::LoadIdx,
+                            ..
+                        }
+                    )
+            })
+        });
+        if loaded {
+            CheckReason::Loaded
+        } else {
+            CheckReason::Annotation
+        }
     }
 
     /// Starts a nested region.
@@ -271,14 +295,8 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             Some(ann) => {
                 let want = self.cx.annotation(ann);
                 if types::needs_check(&got, &want) {
-                    let checked = self.emit(
-                        OpKind::Check {
-                            value: v,
-                            reason: CheckReason::Annotation,
-                        },
-                        want.clone(),
-                        span,
-                    );
+                    let reason = self.annotation_reason(v);
+                    let checked = self.emit(OpKind::Check { value: v, reason }, want.clone(), span);
                     (checked, want)
                 } else {
                     (v, want)
@@ -688,14 +706,8 @@ pub(crate) fn lower_global<'a>(
         let got = fb.ty_of(v);
         let v = if decl.ty.is_some() && types::needs_check(&got, &fb.ret) {
             let want = fb.ret.clone();
-            fb.emit(
-                OpKind::Check {
-                    value: v,
-                    reason: CheckReason::Annotation,
-                },
-                want,
-                decl.value.span,
-            )
+            let reason = fb.annotation_reason(v);
+            fb.emit(OpKind::Check { value: v, reason }, want, decl.value.span)
         } else {
             v
         };
