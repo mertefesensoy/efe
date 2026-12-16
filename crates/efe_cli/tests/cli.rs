@@ -26,6 +26,9 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str, contents: &[u8]) -> Self {
+        if let Ok(src) = std::str::from_utf8(contents) {
+            lowers(src);
+        }
         let path = std::env::temp_dir().join(format!("efe_cli_{}_{tag}.efe", std::process::id()));
         std::fs::write(&path, contents).expect("write a scratch file");
         Self(path)
@@ -43,11 +46,13 @@ impl Drop for Scratch {
 }
 
 fn sample() -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/tiny_transformer.efe")
         .to_str()
         .expect("UTF-8 path")
-        .to_owned()
+        .to_owned();
+    lowers(&std::fs::read_to_string(&path).expect("read the sample"));
+    path
 }
 
 #[test]
@@ -259,4 +264,70 @@ fn help_and_version() {
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(stdout(&out), format!("efe {}\n", env!("CARGO_PKG_VERSION")));
     }
+}
+
+/// Stage 3a (decision 75): every program that checks clean also lowers to
+/// the IR, the IR passes the verifier, and it prints. A program with errors
+/// at any stage is skipped. And no clean program needs `dim.unbound`: every
+/// size it reads has a source (decision 80).
+fn lowers(src: &str) {
+    if let Some(module) = efe_ir::lower_source(src) {
+        let broken = efe_ir::verify(&module);
+        assert!(
+            broken.is_empty(),
+            "the IR of {src:?} breaks the verifier's rules: {broken:#?}"
+        );
+        let text = efe_ir::print(&module, src);
+        assert!(
+            !text.contains(" = dim.unbound "),
+            "a size with no source in the IR of {src:?}:\n{text}"
+        );
+    }
+}
+
+// ----- `efe ir` -----
+
+#[test]
+fn ir_prints_the_lowered_module_on_stdout() {
+    let path = sample();
+    let out = efe(&["ir", &path]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).is_empty(), "{}", stderr(&out));
+    let text = stdout(&out);
+    // The same text as the golden snapshot `efe_ir`'s tests keep.
+    let golden = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe_ir/tests/snapshots/tiny_transformer.ir"),
+    )
+    .expect("read the IR snapshot")
+    .replace("\r\n", "\n");
+    assert_eq!(text, golden);
+}
+
+#[test]
+fn ir_of_a_file_with_errors_prints_them_and_exits_1() {
+    let file = Scratch::new("ir_bad", b"fn f(a: f32, b: i64) -> f32 { a + b }\n");
+    let out = efe(&["ir", file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).is_empty());
+    let err = stderr(&out);
+    assert!(
+        err.contains("error: `+` needs one element type on both sides"),
+        "{err}"
+    );
+    assert!(
+        err.ends_with(&format!("{}: 1 error\n", file.path())),
+        "{err}"
+    );
+}
+
+#[test]
+fn ir_takes_exactly_one_readable_file() {
+    for args in [&["ir"][..], &["ir", "a.efe", "b.efe"][..]] {
+        let out = efe(args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(stderr(&out).contains("`efe ir` needs exactly one file"));
+    }
+    let out = efe(&["ir", "no/such/file.efe"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).starts_with("error: cannot read no/such/file.efe"));
 }

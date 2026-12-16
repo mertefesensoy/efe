@@ -1,0 +1,9 @@
+// The left side decides (decision 74): a scalar short-circuits into an `if`,
+// a tensor is elementwise, a left side of unknown rank decides at runtime
+// (`and_then`), and a right side of unknown rank beside a scalar is checked.
+fn logic(c: bool, d: bool, m: tensor[bool; 3], u) -> bool {
+    let both = c && d;
+    let either = m || m;
+    let w = u && c;
+    both || w
+}

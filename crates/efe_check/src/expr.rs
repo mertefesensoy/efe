@@ -273,11 +273,14 @@ impl<'a> Checker<'a, '_> {
             DefKind::Const => self.const_use(def),
             // A size read as a number: untyped, like an integer literal, and
             // it knows its value.
-            DefKind::DimVar { .. } => Ty::from_tensor(TensorTy {
-                dtype: self.infer.fresh(Kind::Number),
-                shape: Shape::default(),
-                value: Some(Poly::atom(Atom::Name(def))),
-            }),
+            DefKind::DimVar { .. } => {
+                self.unreadable_size(def, span);
+                Ty::from_tensor(TensorTy {
+                    dtype: self.infer.fresh(Kind::Number),
+                    shape: Shape::default(),
+                    value: Some(Poly::atom(Atom::Name(def))),
+                })
+            }
             DefKind::Fn | DefKind::BuiltinFn | DefKind::Struct | DefKind::Layer => {
                 let name = self.text(span);
                 self.error(
@@ -533,12 +536,18 @@ impl<'a> Checker<'a, '_> {
                 return;
             }
             let shown = self.show(ty);
+            let hint = match ty {
+                Ty::Tensor(t) if t.shape.is_scalar() => {
+                    self.fill_hint(span, Dt::Known(crate::ty::i64_ty()))
+                }
+                _ => None,
+            };
             self.error(
                 CheckErrorKind::WrongOperand,
                 span,
                 format!("{what} must be an integer, not `{shown}`"),
                 None,
-                None,
+                hint,
             );
         }
     }
@@ -796,10 +805,88 @@ impl<'a> Checker<'a, '_> {
                 Some(format!("pass it by name: `{name}({first}: …)`")),
             );
         }
+        let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
+        self.sizes_given(def, name, &given, span);
         let names: Vec<&'a str> = values.iter().map(|v| v.0).collect();
         let templates: Vec<Ty> = values.iter().map(|v| self.instantiate(&v.1, &s)).collect();
         self.bind_args(name, &names, &templates, &slots, &mut s, "member");
         built
+    }
+
+    /// Building a layer runs the initializers of the members not given; each
+    /// layer size they read must come from a member that is given, one whose
+    /// type carries it readably (`W: tensor[f32; Q, Q]` gives `Q`; see
+    /// `readable_in`).
+    /// Reports each size that nothing gives, at the call, with a member to
+    /// pass as the hint. `given` follows the layer's params and buffers.
+    #[inline(never)]
+    fn sizes_given(&mut self, def: DefId, name: &str, given: &[bool], span: Span) {
+        let Some(info) = self.layers.get(&def) else {
+            return;
+        };
+        let members: Vec<(&'a str, Ty, Vec<DefId>, bool)> = info
+            .members
+            .iter()
+            .filter_map(|(n, m)| match m {
+                Member::Value {
+                    ty, init, reads, ..
+                } => Some((*n, ty.clone(), reads.clone(), *init)),
+                Member::Method(_) => None,
+            })
+            .collect();
+        let mut reported: Vec<DefId> = Vec::new();
+        for (i, (member, _, reads, init)) in members.iter().enumerate() {
+            if given.get(i).copied().unwrap_or(true) || !init {
+                continue;
+            }
+            for &d in reads {
+                let has = members
+                    .iter()
+                    .zip(given)
+                    .any(|((_, ty, _, _), g)| *g && self.readable_in(ty, d));
+                if has || reported.contains(&d) || self.hidden.contains(&d) {
+                    continue;
+                }
+                reported.push(d);
+                let size = self.res.def(d).name;
+                let hint = members
+                    .iter()
+                    .find(|(_, ty, _, _)| self.readable_in(ty, d))
+                    .map(|(m, ..)| format!("pass a member that has it, as in `{name}({m}: …)`"));
+                self.error(
+                    CheckErrorKind::LayerSize,
+                    span,
+                    format!(
+                        "`{name}(…)` leaves the size `{size}` unknown: the initializer of `{member}` reads it, and no member given has it"
+                    ),
+                    None,
+                    hint,
+                );
+            }
+        }
+    }
+
+    /// A size read as a number where nothing passed in carries it readably,
+    /// as `M` with `fn f(s: S[M])` when `S`'s dimension is in no field: it
+    /// can't be known when the program runs.
+    #[inline(never)]
+    fn unreadable_size(&mut self, def: DefId, span: Span) {
+        let ok = self.readable.as_ref().is_none_or(|r| r.contains(&def));
+        if ok {
+            return;
+        }
+        let name = self.res.def(def).name;
+        self.error(
+            CheckErrorKind::CannotInfer,
+            span,
+            format!(
+                "the size `{name}` can't be read when the program runs: nothing passed in has it as a dimension of its own"
+            ),
+            None,
+            Some(format!(
+                "pass a value that has it, as in a parameter `x: tensor[f32; {name}]`"
+            )),
+        );
     }
 
     fn not_callable(&mut self, at: Span, name: Option<&str>) -> Ty {
@@ -1031,12 +1118,19 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 let (e, g) = (self.show(&expected), self.show(got));
+                // The hint only when converting fixes it: the shapes fit.
+                let hint = match (&expected, got) {
+                    (Ty::Tensor(e), Ty::Tensor(g)) if self.shapes_fit(&g.shape, &e.shape) => {
+                        self.fill_hint(*at, e.dtype)
+                    }
+                    _ => None,
+                };
                 self.error(
                     CheckErrorKind::Mismatch,
                     *at,
                     format!("mismatched types: {what} `{param}` of `{callee}` should be `{e}`, but this is `{g}`"),
                     None,
-                    None,
+                    hint,
                 );
             }
         }
@@ -1086,11 +1180,15 @@ impl<'a> Checker<'a, '_> {
             }
             other => {
                 let shown = self.show_dt(other);
+                let target_dt = ElemType::from_name(target).map_or(Dt::Unknown, Dt::Known);
+                let hint = self
+                    .fill_hint(at, target_dt)
+                    .unwrap_or_else(|| format!("convert, as in `{target}({})`", self.text(at)));
                 (
                     format!(
                         "`{callee}` needs {a} element type for `{param}`, but this is `{shown}`"
                     ),
-                    format!("convert, as in `{target}({})`", self.text(at)),
+                    hint,
                 )
             }
         };
@@ -1435,12 +1533,19 @@ impl<'a> Checker<'a, '_> {
                 return;
             }
             let shown = self.show(t);
+            let hint = match t {
+                Ty::Tensor(s) if s.shape.is_scalar() => {
+                    self.fill_hint(at, Dt::Known(crate::ty::i64_ty()))
+                }
+                _ => None,
+            }
+            .unwrap_or_else(|| "slice with a range, as in `x[1..]`".to_owned());
             self.error(
                 CheckErrorKind::Index,
                 at,
                 format!("an index must be an integer, not `{shown}`"),
                 None,
-                Some("slice with a range, as in `x[1..]`".to_owned()),
+                Some(hint),
             );
         }
     }

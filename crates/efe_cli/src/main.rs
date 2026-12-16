@@ -2,11 +2,14 @@
 //!
 //! ```text
 //! efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
+//! efe ir <file.efe>         check a file, then print its intermediate representation
 //! efe --help                print usage
 //! efe --version             print the version
 //! ```
 //!
-//! `efe check` is where each stage of the toolchain plugs in.
+//! `efe check` is where each stage of the toolchain plugs in. `efe ir` runs
+//! the same checks, then lowers the file to the IR (`efe_ir`) and prints its
+//! text form on stdout.
 //!
 //! - **Today** it runs the lexer, the parser, name resolution and the type and
 //!   shape checker. Each stage runs only when the ones before it were clean: a
@@ -23,7 +26,9 @@
 //! # Exit status
 //!
 //! - 0 if every file is clean;
-//! - 1 if any file has errors: lexing, parsing, names, or types and shapes;
+//! - 1 if any file has errors: lexing, parsing, names, or types and shapes
+//!   (for `efe ir`, also a module that fails the IR verifier, which is a bug
+//!   in the toolchain);
 //! - 2 for a usage error, or a file that cannot be read or is not UTF-8. This
 //!   wins over 1.
 //!
@@ -47,11 +52,13 @@ const CHECK_STACK: usize = 8 * 1024 * 1024;
 
 const USAGE: &str = "\
 usage: efe check <file.efe>...
+       efe ir <file.efe>
        efe --help
        efe --version
 
 commands:
-  check    lex and parse each file and print every diagnostic
+  check    lex, parse, resolve and type-check each file; print every diagnostic
+  ir       check a file, then print its intermediate representation
 ";
 
 fn main() -> ExitCode {
@@ -69,6 +76,15 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
             check_files(&files)
+        }
+        Some("ir") => {
+            let files: Vec<OsString> = args.collect();
+            if files.len() != 1 {
+                eprintln!("error: `efe ir` needs exactly one file");
+                eprint!("{USAGE}");
+                return ExitCode::from(2);
+            }
+            ir_file(&files[0])
         }
         Some("--help" | "-h" | "help") => {
             print!("{USAGE}");
@@ -121,6 +137,59 @@ fn check_files(files: &[OsString]) -> ExitCode {
         }
     }
     ExitCode::from(status)
+}
+
+/// Checks one file and prints its IR on stdout; diagnostics go to stderr as
+/// for `efe check`.
+fn ir_file(file: &OsString) -> ExitCode {
+    let path = Path::new(file);
+    let shown = path.display().to_string();
+    let text = match read_source(path) {
+        Ok(text) => text,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = on_big_stack(|| ir_source(&shown, &text));
+    match result {
+        Ok(Ok(ir)) => {
+            print!("{ir}");
+            ExitCode::SUCCESS
+        }
+        Ok(Err(report)) => {
+            eprint!("{report}");
+            ExitCode::from(1)
+        }
+        Err(err) => {
+            eprintln!("error: cannot start a thread to check {shown}: {err}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The IR text of `src`, or the report to print instead: every diagnostic
+/// and the summary line, or the verifier's findings.
+fn ir_source(path: &str, src: &str) -> Result<String, String> {
+    let (report, errors) = check_source(path, src);
+    if errors > 0 {
+        let s = if errors == 1 { "" } else { "s" };
+        return Err(format!("{report}{path}: {errors} error{s}\n"));
+    }
+    let Some(module) = efe_ir::lower_source(src) else {
+        return Err(format!(
+            "error: internal: {path} checked clean but didn't lower\n"
+        ));
+    };
+    let broken = efe_ir::verify(&module);
+    if !broken.is_empty() {
+        let mut out = format!("error: internal: the IR of {path} breaks the verifier's rules\n");
+        for b in &broken {
+            out.push_str(&format!("  {b}\n"));
+        }
+        return Err(out);
+    }
+    Ok(efe_ir::print(&module, src))
 }
 
 /// Reads a file as UTF-8 text. The lexer works on `&str`, so invalid UTF-8 is

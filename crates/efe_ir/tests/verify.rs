@@ -1,0 +1,254 @@
+//! The verifier catches what it claims to: each test breaks one rule in a
+//! module that verifies, and expects that rule's error. A verifier that
+//! accepted everything would fail every test here.
+
+mod common;
+
+use efe_check::ty::Ty;
+use efe_ir::{Const, Function, Module, Op, OpKind, SlotId, ValueId};
+use efe_parser::Span;
+
+const SRC: &str = "
+layer Lin { param W: tensor[f32; 2, 2] = zeros(2, 2); }
+
+fn f(n: i64, c: bool) -> i64 {
+    let mut s = 0;
+    let t = if c { n + 1 } else { n - 1 };
+    for i in 0..n {
+        s = s + i;
+    }
+    s + t
+}
+
+fn g(l: Lin) -> Lin { l }
+";
+
+/// A module that verifies.
+fn good() -> Module {
+    common::lowered(SRC)
+}
+
+fn func(m: &mut Module, name: &str) -> usize {
+    m.functions
+        .iter()
+        .position(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function {name}"))
+}
+
+/// The verifier's messages for `m`.
+fn broken(m: &Module) -> Vec<String> {
+    efe_ir::verify(m).into_iter().map(|e| e.message).collect()
+}
+
+/// Asserts that one of the verifier's messages contains `needle`.
+fn reports(m: &Module, needle: &str) {
+    let found = broken(m);
+    assert!(
+        found.iter().any(|e| e.contains(needle)),
+        "expected an error containing {needle:?}, got {found:#?}"
+    );
+}
+
+/// The function's top-level ops, for finding one to break.
+fn ops_mut(f: &mut Function) -> impl Iterator<Item = &mut Op> {
+    f.body.ops.iter_mut()
+}
+
+#[test]
+fn the_unbroken_module_verifies() {
+    assert!(broken(&good()).is_empty());
+}
+
+#[test]
+fn a_value_used_before_it_is_defined() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    // The first op reads the value the last op defines.
+    let last = f.body.ops.last().map(|op| op.result).expect("an op");
+    let first = &mut f.body.ops[0];
+    first.kind = OpKind::Unary(efe_ir::UnOp::Neg, last);
+    reports(&m, "is used where it isn't defined");
+}
+
+#[test]
+fn a_value_used_outside_its_region() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    // A value defined inside the `if`'s then-region, used after the `if`.
+    let inner = f
+        .body
+        .ops
+        .iter()
+        .find_map(|op| match &op.kind {
+            OpKind::If { then_region, .. } => then_region.ops.first().map(|o| o.result),
+            _ => None,
+        })
+        .expect("an if with ops");
+    let at = f.body.ops.len() - 1;
+    f.body.ops[at].kind = OpKind::Return(Some(inner));
+    reports(&m, "is used where it isn't defined");
+}
+
+#[test]
+fn a_region_without_a_terminator() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    m.functions[i].body.ops.pop();
+    reports(&m, "not a terminator");
+}
+
+#[test]
+fn a_terminator_in_the_middle() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    let span = f.body.ops[0].span;
+    let result = ValueId(u32::try_from(f.values.len()).expect("small"));
+    f.values.push(Ty::Unit);
+    f.body.ops.insert(
+        1,
+        Op {
+            result,
+            ty: Ty::Unit,
+            span,
+            kind: OpKind::Unreachable,
+        },
+    );
+    reports(&m, "ends a region but isn't last");
+}
+
+#[test]
+fn a_yield_that_doesnt_match_its_if() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    for op in &mut f.body.ops {
+        if let OpKind::If { then_region, .. } = &mut op.kind {
+            if let Some(last) = then_region.ops.last_mut() {
+                last.kind = OpKind::Yield(None);
+            }
+        }
+    }
+    reports(&m, "can't end in this `yield`");
+}
+
+#[test]
+fn a_return_that_doesnt_match_the_function() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    let at = f.body.ops.len() - 1;
+    f.body.ops[at].kind = OpKind::Return(None);
+    reports(&m, "doesn't match the function's return type");
+    // A value of another type.
+    let mut m = good();
+    let i = func(&mut m, "g");
+    let f = &mut m.functions[i];
+    let at = f.body.ops.len() - 1;
+    let span = f.body.ops[at].span;
+    let result = ValueId(u32::try_from(f.values.len()).expect("small"));
+    let ty = Ty::scalar(efe_check::ty::Dt::Known(efe_parser::ElemType::Bool));
+    f.values.push(ty.clone());
+    f.body.ops.insert(
+        at,
+        Op {
+            result,
+            ty,
+            span,
+            kind: OpKind::Const(Const::Bool(true)),
+        },
+    );
+    f.body.ops[at + 1].kind = OpKind::Return(Some(result));
+    reports(&m, "but the function returns");
+}
+
+#[test]
+fn an_op_whose_type_disagrees_with_the_table() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    m.functions[i].body.ops[0].ty = Ty::Str;
+    reports(&m, "has two types");
+}
+
+#[test]
+fn the_error_type() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    f.body.ops[0].ty = Ty::Error;
+    f.values[f.body.ops[0].result.0 as usize] = Ty::Error;
+    reports(&m, "the error type");
+}
+
+#[test]
+fn a_call_with_the_wrong_number_of_arguments() {
+    let mut m = good();
+    let g = m.function_named("g").expect("g");
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    f.body.ops[0].kind = OpKind::Call {
+        func: g,
+        args: Vec::new(),
+    };
+    reports(&m, "takes 1 arguments, but the call has 0");
+}
+
+#[test]
+fn a_layer_built_with_too_few_members() {
+    let mut m = good();
+    let i = func(&mut m, "g");
+    let layer = m.layers[0].def;
+    m.functions[i].body.ops[0].kind = OpKind::LayerNew {
+        def: layer,
+        members: Vec::new(),
+    };
+    reports(&m, "has 1 members, but 0 are given");
+}
+
+#[test]
+fn a_slot_that_doesnt_exist() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    let op = ops_mut(f)
+        .find(|op| matches!(op.kind, OpKind::LocalSet(..)))
+        .expect("a local.set");
+    if let OpKind::LocalSet(slot, _) = &mut op.kind {
+        *slot = SlotId(99);
+    }
+    reports(&m, "slot $99 doesn't exist");
+}
+
+#[test]
+fn a_span_outside_the_source() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    m.functions[i].body.ops[0].span = Span::new(0, SRC.len() + 10);
+    reports(&m, "outside the source");
+    let mut m = good();
+    let i = func(&mut m, "f");
+    m.functions[i].body.ops[0].span = Span::new(0, 1);
+    reports(&m, "outside its function's");
+}
+
+#[test]
+fn a_tape_mark_without_a_grad() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    m.functions[i].tape = true;
+    reports(&m, "marked `tape` but has no `grad`");
+}
+
+#[test]
+fn a_value_defined_twice() {
+    let mut m = good();
+    let i = func(&mut m, "f");
+    let f = &mut m.functions[i];
+    let first = f.body.ops[0].result;
+    let ty = f.body.ops[0].ty.clone();
+    f.body.ops[1].result = first;
+    f.body.ops[1].ty = ty;
+    reports(&m, "is defined twice");
+}

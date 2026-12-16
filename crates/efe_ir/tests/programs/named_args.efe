@@ -1,0 +1,9 @@
+// Named arguments are put in parameter order; structs are built by name.
+struct Config { width: i64; heads: i64; rate: f32; }
+
+fn mix(a: f32, b: f32, c: f32) -> f32 { a - b * c }
+
+fn named() -> f32 {
+    let cfg = Config(rate: 0.5_f32, heads: 8, width: 64);
+    mix(1.0, c: cfg.rate, b: 2.0)
+}

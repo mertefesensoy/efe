@@ -14,7 +14,7 @@ programming language. Its public name is **not decided**, so never invent one
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-16)
+## State (2026-12-16, Stage 3a)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -90,18 +90,34 @@ What exists (describe content here, not branch status, which goes stale):
     `model - lr * clip_grad(g, max_norm: 1.0)`.
   - With it, the four review fixes: `_T` names, the body hint, constant
     values in labels, the `expand` hint for matmul and `maximum`.
+- **Stage 3a (the IR)** (record `2026-12-16-stage-3a-ir.md`), from branch
+  `stage-3a` through a pull request, merged once its CI was green.
+  - The `efe_ir` crate: `lower`, `lower_source`, `verify`, `print`. SSA with
+    `scf`-like regions, slots for `let mut`, `return` as a region terminator,
+    `check` ops for gradual values, `dim` ops for sizes read as numbers,
+    `tape` on functions with `grad`.
+  - `efe ir file.efe` prints the IR (exit codes as `efe check`).
+  - The checker gained decision 64's hint, decision 74's rule, decisions
+    77–80, and `CheckOutput::untyped_constants` and `weak`.
+  - Its record's section 5 lists 32 choices made while building: 1–7, 9–22,
+    24 and 25 accepted; 8, 23 and 26 replaced by decisions 77, 79 and 80;
+    27–32 pending.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
-  request. Read a PR's CI jobs before merging it.
-- **Tests:** 484 in the workspace.
+  request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
+  locally, so the 1.85 build is checked only in CI.
+- **Tests:** 532 in the workspace (Stage 3a).
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
   - resolver 99 (8 unit, 90 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 102 (10 unit, 42 rules, 18 library, 15 layers, 3 sample, 10
+  - checker 111 (10 unit, 48 rules, 18 library, 18 layers, 3 sample, 10
     stack, 3 fuzz, 1 doctest);
-  - CLI 17 (4 unit, 13 integration).
+  - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
+  - CLI 20 (4 unit, 16 integration).
+  - The parser's, resolver's and checker's helpers also lower every program
+    that checks clean (about 3,000 per run, fuzz included).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
   248, `Type` 80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type`, and 2c
   `Item` (a function's bounds); the parser's stack use did not change. (2d's
@@ -123,6 +139,8 @@ What exists (describe content here, not branch status, which goes stale):
     while building, all accepted.
   - `2026-12-16-stage-2d-training.md`. Its section 5 lists ten choices made
     while building, all accepted.
+  - `2026-12-16-stage-3a-ir.md`. Its section 5 holds C1–C25 as accepted, and
+    32 choices made while building: 27–32 pending, the rest decided.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -145,6 +163,9 @@ What exists (describe content here, not branch status, which goes stale):
   - the resolver on `efe_lexer` (for its renderer) and `efe_parser`;
   - the checker on `efe_lexer`, `efe_parser` and `efe_resolve`;
   - the CLI on `efe_parser`, `efe_resolve` and `efe_check`, all by path.
+- The IR depends on the lexer, parser, resolver and checker; the CLI also on
+  the IR. The parser, resolver and checker have one dev-dependency, `efe_ir`
+  (decision 75), for their test helpers.
 - The standard library is `std/prelude.efe` at the workspace root, built into
   `efe_resolve` with `include_str!`.
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
@@ -435,6 +456,125 @@ Stage 2d (the training model), decided with the owner:
     `rope_frequencies`, `clip_grad`, `Step`, `Model`, `θ`); the `expand`
     hint only with every size known. No Stage 2d choice is pending.
 
+Stage 3 (the IR, the interpreter, training), decided with the owner before
+any code (2026-12-16):
+
+55. **IR form:** SSA with structured control flow, like MLIR's `scf`.
+    Functions stay functions, every op defines one value, and `if`/`for`/
+    `while` stay as nested regions.
+56. **`grad` in Stage 3 uses a tape in the interpreter.** Compile-time
+    differentiation of the IR is a later stage; the tape will be its oracle.
+57. **`efe run file.efe` calls `fn main()`.** A file without `main` is a clear
+    error. `efe check` doesn't change.
+58. **Data enters through one built-in, `load_idx(path)`** (MNIST's IDX
+    format). Its result shape is unknown at compile time and checked at
+    runtime against the `let` annotation.
+59. **Precision:** ops compute in f32 (f64 for `f64`); each result is rounded
+    to its declared dtype when stored. bf16, f16, `f8e4m3`, `f8e5m2` and `i4`
+    storage is bit-exact.
+60. **Randomness is reproducible:** a fixed default seed, changed with
+    `efe run --seed N`; `normal` and `uniform` use one documented std-only
+    generator.
+61. **Speed:** single-threaded, cache-friendly loops (matmul in i-k-j order).
+62. **Three PRs:** 3a IR, 3b interpreter, 3c training.
+63. **MNIST is not committed.** The README explains how to download and
+    decompress it into a git-ignored `data/`, naming a verified mirror. Tests
+    and CI use only tiny IDX files the tests generate.
+64. **Review fix:** `zeros`/`ones` keep making floats. Where an integer or
+    bool is expected, the error gets the hint "`zeros` makes floats; convert
+    it: `i64(zeros(4))`", naming the expected type. Lands in 3a.
+65. **Exit codes of `efe run`:** 0 ok, 1 compile errors, 2 usage or a `.efe`
+    file that can't be read, 3 any runtime error (a `load_idx` file that
+    can't be read or parsed included).
+66. **The tape is strict.** It is scoped to the call of the function that
+    contains the `grad`; its parameters become leaves on entry; on return the
+    tape is dropped and results are detached.
+    - The checker enforces `wrt:` at compile time: a parameter of the
+      enclosing function (`self` included), or a path of field and member
+      accesses from one (`model.mlp`, `data.model`). No indexing and no
+      calls. The path must end at a float tensor or a layer; a struct, an
+      integer tensor or a buffer is rejected with a hint (for a buffer:
+      "buffers aren't trained; make it a param"). The hint for anything else
+      is to move the step into a function that takes the model as a
+      parameter, as `train_step` does.
+    - The rule relies on parameters being immutable; its documentation says
+      so, so that mutable parameters, if they ever come, stay out of `wrt:`.
+    - A size cap on the tape is a safety net for loops inside one call, with
+      a clear error naming the limit.
+    - v2 TODOs: `wrt:` on locals; the gradient of a slice (`wrt: W[0]`).
+67. **Integer overflow is a checked runtime error,** for every integer dtype,
+    with the hint to convert first (`i64(x)`).
+68. **Conversions that can't represent the value are runtime errors:** NaN or
+    an out-of-range float to an integer, and an integer narrowed out of range
+    (`u8(300)`, `i4(9)`).
+69. **Narrow-float overflow follows IEEE:** f16, bf16 and e5m2 overflow to
+    ±inf; e4m3 has no infinity and saturates to ±448 (OCP's saturating
+    mode). NaN stays NaN.
+70. **`print`:** arguments separated by one space; a named argument prints as
+    `name: value`; strings without quotes; floats as the shortest text that
+    reads back to the same value in their own dtype; bools as `true`/`false`;
+    tensors as NumPy-style nested brackets, and past 1,000 elements each
+    dimension shows its first and last 3 entries around `...`.
+71. **Prelude and checker additions for MNIST: only `argmax` and
+    `load_idx`.** `argmax(x)` is in the prelude (`-> i64`, a flat index, the
+    first on ties) with the `axis:` rule. `load_idx` is special: a string
+    literal argument, `tensor[_]` result; an unannotated `let` is allowed.
+72. **The CI training test:** a generated, linearly separable dataset (2-D, 2
+    classes, 64 examples, tiny IDX files written by the test), a 2→8→2 MLP
+    with SGD under `efe run`; the last loss must be at most 10% of the first
+    within 200 steps, and training accuracy 100%.
+73. **Early `return` is a region terminator,** an alternative to `yield`: the
+    last op of its region, checked by the verifier with the function's
+    return type. TODO for the compile-time AD stage: a return-elimination
+    pass into single-exit regions, tested by running both forms through the
+    interpreter and comparing outputs.
+74. **`&&` and `||`: the left operand decides.** A scalar `bool` left side
+    short-circuits, and then the right side must be a scalar `bool` too: a
+    compile error if it is statically a tensor (hint: put the tensor on the
+    left, or expand the scalar), a runtime error if that is only known at
+    runtime. A tensor left side is elementwise, both sides evaluated. The
+    result type never depends on the left side's value. Lands in 3a.
+75. **Every test program also lowers.** `efe_ir` is a dev-dependency of the
+    parser, resolver, checker and CLI crates (a dev-dependency cycle, which
+    Cargo allows for integration tests). Their shared test helpers lower and
+    verify every program that checks clean; each `Cargo.toml` says why. The
+    `efe_ir` tests also lower `examples/*.efe`.
+76. **The plan's choices C1–C25 are accepted, with two changes.** Constants
+    are evaluated in dependency order, ties broken by source order (the
+    checker accepts forward references). `x[i] = v` writes in place only
+    under copy-on-write single ownership, and tensors the tape saved count
+    as owners; tests cover `let mut a = b; a[0] = 1;` leaving `b` unchanged
+    and an index assignment after a recorded op. `gelu` is documented as the
+    tanh approximation, and the 1,000-call limit is tested in a debug build
+    on the 8 MiB thread. The C list is in the 3a record, section 5.
+
+Stage 3a, decided with the owner when 3a was reviewed, before its commit:
+
+77. **3a's building choices 1–7 and 9–21 are accepted; 8 is replaced:**
+    integer literals whose type is known at compile time must fit it. `fn
+    f() -> i8 { 300 }`, `fn f() -> u8 { -1 }`, `let X: i4 = 8;` and a literal
+    beyond `i128` are compile errors (`LiteralRange`) giving the type's
+    range. A `-` written right before a literal is folded in first, so
+    `-8_i4` is fine. Only weak literals (type unknown until runtime) keep
+    the runtime check of decision 67.
+78. **A layer construction that leaves a size with no source is a checker
+    error** at the call (`LayerSize`): `Sq()` where only `W`'s initializer
+    reads `Q`, with the hint "pass a member that has it, as in `Sq(W: …)`".
+    The runtime op `dim.unbound` stays as a backstop. Declared layer sizes
+    (`layer Lin[I, O]`) stay the v2 TODO of decision 50.
+79. **3a's choices 22, 24 and 25 are accepted; 23 changed: float literals
+    must stay finite.** A literal (integer or float) whose type is a known
+    float type and whose value rounds past the type's largest finite value
+    (`f8e4m3`'s 448 included) is a compile error (`LiteralRange`), with a
+    hint naming that value. Precision loss is fine. Runtime overflow keeps
+    decision 69.
+80. **Choice 26 fixed: sizes only inside arithmetic are declaration errors.**
+    A struct or layer size that appears only inside arithmetic and never as
+    a whole dimension is a checker error at its declaration, with a hint.
+    **Invariant:** a program that checks clean reaches `dim.unbound` only
+    through untyped code. In fact lowering a clean program emits none, and
+    every lowering test helper asserts it.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -488,6 +628,32 @@ Stage 2d (the training model), decided with the owner:
   and the checker's invariant fails if a type names an id outside the file.
 - **Predict snapshot changes before blessing them,** then compare (the 2c
   type snapshot matched a hand prediction on all 29 lines).
+- **IR tests.** `crates/efe_ir/tests/programs/NAME.efe` lowers to `NAME.ir`
+  (`constructs.rs` lists the names, so a missing file fails); the sample's IR
+  is `tests/snapshots/tiny_transformer.ir`, which the CLI test also compares
+  `efe ir`'s output with. Bless both with `EFE_BLESS=1 cargo test -p efe_ir
+  --test sample --test constructs`, after reviewing the diff by hand.
+  `verify.rs` breaks one rule per test: add one for every new verifier rule.
+- **Readable sizes.** The checker's `readable_in` and the IR's `source_in`
+  must agree: a size is readable as a whole dimension of a tensor, or of a
+  struct whose dimension its fields carry. Change both together; the
+  no-`dim.unbound` assertion in the test helpers catches a mismatch.
+- **Weak values.** `CheckOutput::weak` lists the values no context typed; the
+  table holds their default, the IR an unknown element type (`_`). Range
+  checks and the interpreter's adapting rely on it: use `is_weak`, never
+  the table's default, to decide a literal's runtime type.
+- **Every clean test program also lowers.** The invariant checkers in the
+  parser's, resolver's and checker's `tests/common/mod.rs` call `lowers(src)`
+  (decision 75). A new lowering bug shows up as a failure in another crate's
+  test, with the program in the message.
+- **Stack discipline in the IR.** Lowering walks the operator tree on a heap
+  stack (`lower/expr.rs`). The functions on the recursion path (`expr`,
+  `apply`, `leaf`, `logic`, `if_expr`, `block`, `stmt`, `for_stmt`; the
+  verifier's `region`/`op`; the printer's `region`/`op`) stay thin, with the
+  work in `#[inline(never)]` helpers. `crates/efe_ir/tests/stack.rs` runs the
+  deep shapes on 1 MiB; lowering, verifying and printing add no stack over
+  checking (record section 6). A first verifier needed 1,143 KiB and printer
+  1,651 KiB on 250 nested `if`s.
 - **Checker tests.** Helpers in `crates/efe_check/tests/common/mod.rs`:
   `checked`, `errors`, `clean`, `one_error`, `type_of`, `lets`. Every input
   goes through `check_invariants`: a sorted, unique type table with no
@@ -546,9 +712,14 @@ Stage 2d (the training model), decided with the owner:
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 2d** (the training model) followed Stage 2; every choice in it is
-  signed off (decision 54). The next stage is the owner's call; ask
-  before planning it. Known gaps: declared layer sizes (`layer Lin[I, O]`,
+- **Stage 3** is in progress: 3a (the IR) is done; its choices 27–32 wait
+  for the owner's sign-off. Then 3b (the interpreter, `efe run`) and 3c
+  (the tape, `load_idx`, `argmax`, MNIST). Ask before the first commit of
+  each and before every push.
+- **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
+  return-elimination pass for compile-time AD, checked against the
+  interpreter.
+- Known gaps from Stage 2: declared layer sizes (`layer Lin[I, O]`,
   decision 50's TODO), bounds and generics are function-only, and
   `parameters(…)` is `tensor[_]` until there are lists.
 - Optionally, benchmarks and coverage-guided fuzzing.

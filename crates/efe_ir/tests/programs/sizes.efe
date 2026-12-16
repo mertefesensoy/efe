@@ -1,0 +1,29 @@
+// A size read as a number comes from the argument that binds it: a tensor's
+// axis (negative after `..`), through struct fields, from `self`'s members in
+// a method (through a struct member too), or from an initializer's
+// parameter. The checker makes sure every size read has one (decision 80).
+struct Pair[B] { a: tensor[f32; B, 4]; b: tensor[f32; B]; }
+struct Outer[B] { p: Pair[B]; k: i64; }
+
+layer Lin {
+    param W: tensor[f32; I, O];
+    param b: tensor[f32; O] = zeros(O);
+    fn forward(self, x: tensor[f32; R, I]) -> tensor[f32; R, O] {
+        x @ self.W + self.b + zeros(R, O)
+    }
+}
+
+fn sizes(x: tensor[f32; B, T, .., D], o: Outer[M]) -> i64 {
+    B + T + D + M + o.k
+}
+
+fn scale(x: tensor[f32; N]) -> tensor[f32; N] {
+    x / N + x / sqrt(f32(N))
+}
+
+struct Box[N] { v: tensor[f32; N]; }
+
+layer Holder {
+    buffer b: Box[K];
+    fn size(self) -> i64 { K }
+}

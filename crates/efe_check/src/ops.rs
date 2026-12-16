@@ -414,21 +414,61 @@ impl<'a> Checker<'a, '_> {
             };
             if not_bool {
                 let shown = self.show_dt(dt);
+                let hint = self.fill_hint(e.span, Dt::Known(ElemType::Bool));
                 self.error(
                     CheckErrorKind::WrongOperand,
                     e.span,
                     format!("`{}` needs `bool` operands, not `{shown}`", op.as_str()),
                     None,
-                    None,
+                    hint,
                 );
                 return Ty::Error;
             }
+        }
+        // The left side decides (decision 74): a scalar short-circuits, so the
+        // right side must be a scalar too, and the result's type never depends
+        // on the left side's value. A right side of unknown rank is checked
+        // when the program runs.
+        if lt.shape.is_scalar() && rt.shape.rest.is_none() && !rt.shape.prefix.is_empty() {
+            self.scalar_then_tensor(op, &rt.shape, lhs, rhs);
+            return Ty::Error;
         }
         let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
         match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides)) {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
+    }
+
+    /// `c && m` with a scalar `c` and a tensor `m`: the scalar short-circuits,
+    /// so the tensor can't be its right side. The hint swaps the sides (the
+    /// tensor on the left is elementwise), or stretches the scalar when every
+    /// size is known.
+    #[inline(never)]
+    fn scalar_then_tensor(&mut self, op: BinaryOp, right: &Shape, lhs: &Expr<'a>, rhs: &Expr<'a>) {
+        let (l, r) = (self.text(lhs.span), self.text(rhs.span));
+        let o = op.as_str();
+        let mut hint = format!("put the tensor on the left: `{r} {o} {l}`");
+        let dims = right.dims().unwrap_or(&[]);
+        if dims.iter().all(|d| *d != Dim::Unknown) {
+            let names = self.namer();
+            let sizes: Vec<String> = dims.iter().map(|d| dim_text(d, &names)).collect();
+            hint.push_str(&format!(
+                ", or expand the scalar: `expand({}, {}) {o} {r}`",
+                self.arg_text(lhs),
+                sizes.join(", ")
+            ));
+        }
+        let shown = shape_text(right, &self.namer());
+        self.error(
+            CheckErrorKind::WrongOperand,
+            rhs.span,
+            format!(
+                "`{o}` with a scalar on the left short-circuits, so its right side must be a scalar `bool` too, but this is a `bool` tensor of shape {shown}"
+            ),
+            None,
+            Some(hint),
+        );
     }
 
     /// The element type of `lhs op rhs`, or `None` after reporting why there
@@ -471,7 +511,13 @@ impl<'a> Checker<'a, '_> {
         let r_float = self.float_like(r);
         // A literal meeting the function's own `E`: the bound is missing.
         // Mixing an integer with a float: convert the integer side.
+        let fill = match self.fill_hint(lhs.span, r) {
+            Some(h) => Some(h),
+            None => self.fill_hint(rhs.span, l),
+        };
         let hint = if let Some(h) = self.bound_hint(l, r) {
+            h
+        } else if let Some(h) = fill {
             h
         } else if l_int && r_float {
             let target = known_float(r).unwrap_or("f32");

@@ -1,0 +1,19 @@
+struct @Config { width: i64, heads: i64, rate: f32 }
+
+fn @mix(%a: f32, %b: f32, %c: f32) -> f32 @4:1 {
+  %0 = mul %b, %c : f32 @4:45
+  %1 = sub %a, %0 : f32 @4:41
+  return %1 @4:41
+}
+
+fn @named() -> f32 @6:1 {
+  %0 = const 0.5 : f32 @7:28
+  %1 = const 8 : i64 @7:44
+  %2 = const 64 : i64 @7:54
+  %3 = struct.new @Config(%2, %1, %0) : Config @7:15
+  %4 = const 1.0 : f32 @8:9
+  %5 = field %3.rate : f32 @8:17
+  %6 = const 2.0 : f32 @8:30
+  %7 = call @mix(%4, %6, %5) : f32 @8:5
+  return %7 @8:5
+}

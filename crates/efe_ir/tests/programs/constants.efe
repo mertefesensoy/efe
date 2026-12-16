@@ -1,0 +1,11 @@
+// Constants are evaluated in dependency order, ties broken by source order.
+// An untyped constant is computed as `i64` or `f64`, and each use converts it.
+let A = B * 2;
+let B = 4;
+let EPS = 1e-5;
+let D: i64 = 8;
+let W: tensor[f32; 2] = [1.0, 2.0];
+
+fn use(x: f32, n: i64) -> f32 {
+    x * A + EPS + f32(n + A + D) + W[0]
+}

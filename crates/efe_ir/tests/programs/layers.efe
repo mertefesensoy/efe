@@ -1,0 +1,20 @@
+// Building a layer: given members as written, the rest from their
+// initializers with the layer's sizes read from what was given (the checker
+// makes sure something gives each one). Layer arithmetic and `norm` expand
+// member by member, buffers from the left layer operand.
+layer Lin {
+    param W: tensor[f32; _, O];
+    param b: tensor[f32; O] = zeros(O);
+    buffer m: tensor[bool; O] = bool(ones(O));
+}
+
+layer Sq { param W: tensor[f32; Q, Q] = normal(Q, Q, std: 0.1); }
+
+layer Two { param l: Lin; param k: Sq; }
+
+fn build(l: Lin, w: tensor[f32; 3, 5], q: tensor[f32; 2, 2]) -> f32 {
+    let a = Lin(W: w);
+    let b = -a + l * 2.0 - l / 4.0;
+    let t = Two(l: a, k: Sq(W: q));
+    norm(t) + norm(b)
+}

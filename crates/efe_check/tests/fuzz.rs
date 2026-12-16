@@ -1,6 +1,8 @@
 //! A deterministic, std-only fuzz test: the checker never panics, never hangs,
 //! and keeps its invariants: on trees full of `Error` nodes and unresolved
-//! names, and on well-formed expressions that mix types at random.
+//! names, and on well-formed expressions that mix types at random. Every
+//! input that checks clean is also lowered to the IR and verified (through
+//! `common::check_invariants`), so lowering never panics on them either.
 
 mod common;
 
@@ -290,6 +292,13 @@ fn fuzz_typed_expressions() {
         assert!(
             rejected > reached / 4 && rejected < reached,
             "{rejected} of {reached} were type errors"
+        );
+        // The ones that check clean are also lowered to the IR and verified
+        // (`common::lowers`, decision 75): about 1,200 of them.
+        assert!(
+            reached - rejected > 1_000,
+            "only {} cases checked clean, so few reached lowering",
+            reached - rejected
         );
     });
 }

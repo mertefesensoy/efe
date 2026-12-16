@@ -1,6 +1,6 @@
 [package]
 name = "efe_cli"
-description = "The `efe` command-line tool: `efe check file.efe` prints every diagnostic."
+description = "The `efe` command-line tool: `efe check file.efe` prints every diagnostic, `efe ir file.efe` the IR."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 efe_parser = { path = "../efe_parser" }
 efe_resolve = { path = "../efe_resolve" }
 efe_check = { path = "../efe_check" }
+efe_ir = { path = "../efe_ir" }
 
 # The package keeps the `efe_*` crate naming; the command itself is `efe`.
 [[bin]]

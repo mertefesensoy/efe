@@ -1,0 +1,711 @@
+//! Lowering one function: its parameters, where its sizes are read from,
+//! its statements, and the op and region builders the expression code uses.
+//!
+//! # Divergence
+//!
+//! The lowering functions return `Option`: `None` means the current region
+//! was just terminated (a `return`, or an `if` whose branches all return), so
+//! whatever follows in the source can't run and is not lowered.
+//!
+//! # Stack
+//!
+//! Like the checker, lowering recurses only where the parser's nesting limit
+//! counts (blocks, `if`, indices, arrays, arguments of short-circuits): the
+//! operator tree is walked on a heap stack (see `expr.rs`), and the
+//! functions on the recursion path keep small frames.
+
+use std::collections::HashMap;
+
+use efe_check::ty::{Dt, Ty};
+use efe_parser::{Block, ConstDecl, Expr, ExprKind, FnDecl, Ident, IfExpr, Span, Stmt, StmtKind};
+use efe_resolve::{DefId, DefKind};
+
+use super::{Cx, strip_value};
+use crate::ir::{CheckReason, FnKind, Function, Op, OpKind, Param, Region, Slot, SlotId, ValueId};
+use crate::types;
+
+/// What a name in the body stands for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Bind {
+    /// An SSA value.
+    Value(ValueId),
+    /// A `let mut` slot.
+    Slot(SlotId),
+}
+
+/// Where a size read as a number comes from.
+#[derive(Debug, Clone)]
+pub(crate) enum DimSource {
+    /// Dimension `axis` of the tensor reached from `root` through the field
+    /// or member indices `path`.
+    Axis {
+        root: ValueId,
+        root_ty: Ty,
+        path: Vec<u32>,
+        axis: i64,
+    },
+    /// A parameter that carries the size itself (an initializer's).
+    Value(ValueId),
+}
+
+/// Builds one function.
+pub(crate) struct Fb<'c, 's, 'a> {
+    pub(crate) cx: &'c Cx<'s, 'a>,
+    /// The type of every value so far.
+    pub(crate) values: Vec<Ty>,
+    pub(crate) slots: Vec<Slot>,
+    /// The regions being built; the last is the current one.
+    regions: Vec<Vec<Op>>,
+    pub(crate) env: HashMap<DefId, Bind>,
+    pub(crate) dims: HashMap<DefId, DimSource>,
+    /// The declared return type.
+    pub(crate) ret: Ty,
+    /// Set by a `grad` in the body.
+    pub(crate) tape: bool,
+    /// While lowering an untyped constant's value: types are the table's
+    /// defaults, floats widened to `f64` (C3), and nothing is weak.
+    pub(crate) untyped_init: bool,
+    /// The layer whose method or initializer this is.
+    pub(crate) layer: Option<DefId>,
+}
+
+impl<'c, 's, 'a> Fb<'c, 's, 'a> {
+    fn new(cx: &'c Cx<'s, 'a>) -> Self {
+        Self {
+            cx,
+            values: Vec::new(),
+            slots: Vec::new(),
+            regions: vec![Vec::new()],
+            env: HashMap::new(),
+            dims: HashMap::new(),
+            ret: Ty::Unit,
+            tape: false,
+            untyped_init: false,
+            layer: None,
+        }
+    }
+
+    // ----- Values, ops and regions -----
+
+    /// A new value of type `ty`, defined by whoever asked for it.
+    pub(crate) fn new_value(&mut self, ty: Ty) -> ValueId {
+        let id = ValueId(u32::try_from(self.values.len()).unwrap_or(u32::MAX));
+        self.values.push(ty);
+        id
+    }
+
+    /// Appends an op to the current region; returns its value.
+    pub(crate) fn emit(&mut self, kind: OpKind, ty: Ty, span: Span) -> ValueId {
+        let result = self.new_value(ty.clone());
+        let op = Op {
+            result,
+            ty,
+            span,
+            kind,
+        };
+        if let Some(region) = self.regions.last_mut() {
+            region.push(op);
+        }
+        result
+    }
+
+    /// Starts a nested region.
+    pub(crate) fn begin(&mut self) {
+        self.regions.push(Vec::new());
+    }
+
+    /// Ends the current region and returns it.
+    pub(crate) fn end(&mut self) -> Region {
+        Region {
+            ops: self.regions.pop().unwrap_or_default(),
+        }
+    }
+
+    /// True if the current region ends in `return` or `unreachable`.
+    pub(crate) fn diverged(region: &Region) -> bool {
+        matches!(
+            region.ops.last().map(|op| &op.kind),
+            Some(OpKind::Return(_) | OpKind::Unreachable)
+        )
+    }
+
+    /// The type the checker gave the expression at `span` (unknown element
+    /// type for a weak value); inside an untyped constant, the table's
+    /// default with floats widened to `f64`.
+    pub(crate) fn ty_at(&self, span: Span) -> Ty {
+        if self.untyped_init {
+            let ty = self.cx.raw_ty_at(span);
+            match &ty {
+                Ty::Tensor(t) if matches!(t.dtype, Dt::Known(e) if efe_check::ty::is_float(e)) => {
+                    types::with_dtype(&ty, "f64")
+                }
+                _ => ty,
+            }
+        } else {
+            self.cx.ty_at(span)
+        }
+    }
+
+    /// The type of value `v`.
+    pub(crate) fn ty_of(&self, v: ValueId) -> Ty {
+        self.values
+            .get(v.0 as usize)
+            .cloned()
+            .unwrap_or(Ty::Unknown)
+    }
+
+    /// A unit value, for a block without a tail used as a value.
+    pub(crate) fn unit(&mut self, span: Span) -> ValueId {
+        self.emit(OpKind::Const(crate::ir::Const::Unit), Ty::Unit, span)
+    }
+
+    fn finish(
+        self,
+        name: String,
+        kind: FnKind,
+        params: Vec<Param>,
+        vars: Vec<DefId>,
+        span: Span,
+    ) -> Function {
+        let Fb {
+            values,
+            slots,
+            mut regions,
+            ret,
+            tape,
+            ..
+        } = self;
+        Function {
+            name,
+            kind,
+            params,
+            ret,
+            vars,
+            slots,
+            body: Region {
+                ops: regions.pop().unwrap_or_default(),
+            },
+            values,
+            tape,
+            span,
+        }
+    }
+
+    // ----- Names -----
+
+    /// A new slot for a `let mut` variable.
+    fn new_slot(&mut self, name: &str, ty: Ty) -> SlotId {
+        let id = SlotId(u32::try_from(self.slots.len()).unwrap_or(u32::MAX));
+        self.slots.push(Slot {
+            name: name.to_owned(),
+            ty: strip_value(&ty),
+        });
+        id
+    }
+
+    pub(crate) fn bind(&mut self, ident: Ident<'a>, b: Bind) {
+        if let Some(def) = self.cx.def_of(ident) {
+            self.env.insert(def, b);
+        }
+    }
+
+    // ----- Blocks and statements -----
+
+    /// Lowers a block's statements, then its tail. `Some(Some(v))` is the
+    /// tail's value, `Some(None)` a block without one, `None` a block that
+    /// left the region. With `discard`, the tail's value is dropped, so an
+    /// `if` there has no value.
+    pub(crate) fn block(&mut self, b: &Block<'a>, discard: bool) -> Option<Option<ValueId>> {
+        for stmt in &b.stmts {
+            self.stmt(stmt)?;
+        }
+        match &b.tail {
+            Some(tail) if discard => {
+                self.discard(tail)?;
+                Some(None)
+            }
+            Some(tail) => Some(Some(self.expr(tail)?)),
+            None => Some(None),
+        }
+    }
+
+    /// Lowers an expression whose value is dropped: an `if` or a block in
+    /// statement position has no value.
+    pub(crate) fn discard(&mut self, e: &Expr<'a>) -> Option<()> {
+        match &e.kind {
+            ExprKind::If(ie) => self.if_expr(ie, e.span, true).map(|_| ()),
+            ExprKind::Block(b) => self.block(b, true).map(|_| ()),
+            _ => self.expr(e).map(|_| ()),
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt<'a>) -> Option<()> {
+        match &stmt.kind {
+            StmtKind::Let {
+                mutable,
+                name,
+                ty,
+                value,
+            } => self.let_stmt(*mutable, *name, ty.as_ref(), value, stmt.span),
+            StmtKind::Assign { target, value } => self.assign(target, value, stmt.span),
+            StmtKind::Return(value) => self.return_stmt(value.as_ref(), stmt.span),
+            StmtKind::Expr(e) => self.discard(e),
+            StmtKind::For { var, iter, body } => self.for_stmt(*var, iter, body, stmt.span),
+            StmtKind::While { cond, body } => self.while_stmt(cond, body, stmt.span),
+            StmtKind::Error => Some(()),
+        }
+    }
+
+    #[inline(never)]
+    fn let_stmt(
+        &mut self,
+        mutable: bool,
+        name: Ident<'a>,
+        ann: Option<&efe_parser::Type<'a>>,
+        value: &Expr<'a>,
+        span: Span,
+    ) -> Option<()> {
+        let v = self.expr(value)?;
+        let got = self.ty_of(v);
+        let (v, ty) = match ann {
+            Some(ann) => {
+                let want = self.cx.annotation(ann);
+                if types::needs_check(&got, &want) {
+                    let checked = self.emit(
+                        OpKind::Check {
+                            value: v,
+                            reason: CheckReason::Annotation,
+                        },
+                        want.clone(),
+                        span,
+                    );
+                    (checked, want)
+                } else {
+                    (v, want)
+                }
+            }
+            None => (v, got),
+        };
+        if mutable {
+            let slot = self.new_slot(name.name, ty);
+            self.emit(OpKind::LocalSet(slot, v), types::unit(), span);
+            self.bind(name, Bind::Slot(slot));
+        } else {
+            self.bind(name, Bind::Value(v));
+        }
+        Some(())
+    }
+
+    #[inline(never)]
+    fn return_stmt(&mut self, value: Option<&Expr<'a>>, span: Span) -> Option<()> {
+        let v = match value {
+            Some(e) => Some(self.expr(e)?),
+            None => None,
+        };
+        let v = if matches!(self.ret, Ty::Unit) {
+            None
+        } else {
+            v
+        };
+        self.emit(OpKind::Return(v), types::unit(), span);
+        None
+    }
+
+    /// `for var in iter { body }`. On the recursion path: the setup and the
+    /// op run in helpers around the body.
+    fn for_stmt(
+        &mut self,
+        var: Ident<'a>,
+        iter: &Expr<'a>,
+        body: &Block<'a>,
+        span: Span,
+    ) -> Option<()> {
+        let range = self.expr(iter)?;
+        let iv = self.loop_var(var, iter);
+        if self.block(body, true).is_some() {
+            self.yield_value(None, body.span);
+        }
+        self.finish_for(range, iv, span);
+        Some(())
+    }
+
+    /// Opens the body's region and defines the loop variable, of the bounds'
+    /// integer type.
+    #[inline(never)]
+    fn loop_var(&mut self, var: Ident<'a>, iter: &Expr<'a>) -> ValueId {
+        let var_ty = match &iter.kind {
+            ExprKind::Range { start, end } => start.as_deref().or(end.as_deref()).map_or_else(
+                || types::scalar("i64"),
+                |b| strip_value(&self.ty_at(b.span)),
+            ),
+            _ => types::scalar("i64"),
+        };
+        self.begin();
+        let iv = self.new_value(var_ty);
+        self.bind(var, Bind::Value(iv));
+        iv
+    }
+
+    #[inline(never)]
+    fn finish_for(&mut self, range: ValueId, var: ValueId, span: Span) {
+        let body = self.end();
+        self.emit(OpKind::For { range, var, body }, types::unit(), span);
+    }
+
+    /// `while cond { body }`: two regions.
+    fn while_stmt(&mut self, cond: &Expr<'a>, body: &Block<'a>, span: Span) -> Option<()> {
+        self.begin();
+        if let Some(c) = self.expr(cond) {
+            self.condition(c, cond.span);
+        }
+        let cond = self.end();
+        self.begin();
+        if self.block(body, true).is_some() {
+            self.yield_value(None, body.span);
+        }
+        self.finish_while(cond, span);
+        Some(())
+    }
+
+    #[inline(never)]
+    fn condition(&mut self, c: ValueId, span: Span) {
+        self.emit(OpKind::Condition(c), types::unit(), span);
+    }
+
+    #[inline(never)]
+    fn finish_while(&mut self, cond: Region, span: Span) {
+        let body = self.end();
+        self.emit(OpKind::While { cond, body }, types::unit(), span);
+    }
+
+    /// Ends the current region with `yield`.
+    #[inline(never)]
+    pub(crate) fn yield_value(&mut self, v: Option<ValueId>, span: Span) {
+        self.emit(OpKind::Yield(v), types::unit(), span);
+    }
+
+    /// `place = value`: the value first, then the indices, then the place is
+    /// read down from its slot and written back up (C8, C9): `s.x[i] = v`
+    /// is `local.set $s, field_set(s, x, index_set(s.x, [i], v))`.
+    #[inline(never)]
+    fn assign(&mut self, target: &Expr<'a>, value: &Expr<'a>, span: Span) -> Option<()> {
+        let v = self.expr(value)?;
+        // The steps from the root outwards.
+        let mut steps: Vec<&Expr<'a>> = Vec::new();
+        let mut node = target;
+        loop {
+            node = match &node.kind {
+                ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => {
+                    steps.push(node);
+                    base
+                }
+                ExprKind::Paren(inner) => inner,
+                _ => break,
+            };
+        }
+        steps.reverse();
+        let root = node;
+        let slot = match self
+            .cx
+            .use_def(root.span)
+            .and_then(|d| self.env.get(&d).copied())
+        {
+            Some(Bind::Slot(s)) => s,
+            // Only a `let mut` root can be assigned; the checker made sure.
+            _ => return Some(()),
+        };
+        // `x = v`: nothing to read.
+        if steps.is_empty() {
+            self.emit(OpKind::LocalSet(slot, v), types::unit(), span);
+            return Some(());
+        }
+        // The indices, in source order.
+        let mut indices: Vec<Vec<ValueId>> = Vec::with_capacity(steps.len());
+        for step in &steps {
+            let mut items = Vec::new();
+            if let ExprKind::Index { indices: list, .. } = &step.kind {
+                for item in list {
+                    items.push(self.expr(item)?);
+                }
+            }
+            indices.push(items);
+        }
+        // Read down: bases[i] is the value step i applies to.
+        let root_ty = self.ty_at(root.span);
+        let mut bases = vec![self.emit(OpKind::LocalGet(slot), strip_value(&root_ty), root.span)];
+        let mut base_tys = vec![root_ty];
+        for (i, step) in steps.iter().enumerate().take(steps.len().saturating_sub(1)) {
+            let base = bases[i];
+            let ty = self.ty_at(step.span);
+            let read = match &step.kind {
+                ExprKind::Field { name, .. } => {
+                    let index = self.cx.field_index(&base_tys[i], name.name);
+                    OpKind::Field {
+                        base,
+                        name: name.name.to_owned(),
+                        index,
+                    }
+                }
+                _ => OpKind::Index {
+                    base,
+                    indices: indices[i].clone(),
+                },
+            };
+            bases.push(self.emit(read, ty.clone(), step.span));
+            base_tys.push(ty);
+        }
+        // Write back up.
+        let mut new = v;
+        for (i, step) in steps.iter().enumerate().rev() {
+            let base = bases[i];
+            let ty = strip_value(&base_tys[i]);
+            let write = match &step.kind {
+                ExprKind::Field { name, .. } => OpKind::FieldSet {
+                    base,
+                    name: name.name.to_owned(),
+                    index: self.cx.field_index(&base_tys[i], name.name),
+                    value: new,
+                },
+                _ => OpKind::IndexSet {
+                    base,
+                    indices: indices[i].clone(),
+                    value: new,
+                },
+            };
+            new = self.emit(write, ty, step.span);
+        }
+        self.emit(OpKind::LocalSet(slot, new), types::unit(), span);
+        Some(())
+    }
+
+    // ----- `if` -----
+
+    /// `if cond { … } else …`. With `discard`, or without an `else`, it has no
+    /// value: its regions yield nothing. If every branch leaves the region,
+    /// so does the `if`. On the recursion path (through the branches), so the
+    /// work around them runs in helpers.
+    pub(crate) fn if_expr(
+        &mut self,
+        ie: &IfExpr<'a>,
+        span: Span,
+        discard: bool,
+    ) -> Option<ValueId> {
+        let cond = self.expr(&ie.cond)?;
+        let has_value = self.if_has_value(ie, span, discard);
+        self.begin();
+        self.branch_block(&ie.then_block, has_value);
+        let then_region = self.end();
+        self.begin();
+        self.else_branch(ie, span, has_value);
+        self.finish_if(cond, then_region, ie, span, discard)
+    }
+
+    /// The type of an `if`: `()` in statement position or without `else`.
+    fn if_ty(&self, ie: &IfExpr<'a>, span: Span, discard: bool) -> Ty {
+        if discard || ie.else_branch.is_none() {
+            types::unit()
+        } else {
+            self.ty_at(span)
+        }
+    }
+
+    #[inline(never)]
+    fn if_has_value(&self, ie: &IfExpr<'a>, span: Span, discard: bool) -> bool {
+        !matches!(self.if_ty(ie, span, discard), Ty::Unit | Ty::Never)
+    }
+
+    /// The `else` branch, in the current region: an `else if`, a block, or a
+    /// bare `yield` without one.
+    fn else_branch(&mut self, ie: &IfExpr<'a>, span: Span, has_value: bool) {
+        match &ie.else_branch {
+            Some(e) => match &e.kind {
+                ExprKind::If(inner) => {
+                    if let Some(v) = self.if_expr(inner, e.span, !has_value) {
+                        self.yield_value(has_value.then_some(v), e.span);
+                    }
+                }
+                ExprKind::Block(b) => self.branch_block(b, has_value),
+                _ => self.yield_value(None, e.span),
+            },
+            None => self.yield_value(None, span),
+        }
+    }
+
+    /// Closes the `else` region and emits the `if`; `unreachable` after it if
+    /// both branches left the region.
+    #[inline(never)]
+    fn finish_if(
+        &mut self,
+        cond: ValueId,
+        then_region: Region,
+        ie: &IfExpr<'a>,
+        span: Span,
+        discard: bool,
+    ) -> Option<ValueId> {
+        let else_region = self.end();
+        let ty = self.if_ty(ie, span, discard);
+        let both = Self::diverged(&then_region) && Self::diverged(&else_region);
+        let v = self.emit(
+            OpKind::If {
+                cond,
+                then_region,
+                else_region,
+            },
+            ty,
+            span,
+        );
+        if both {
+            self.emit(OpKind::Unreachable, types::unit(), span);
+            return None;
+        }
+        Some(v)
+    }
+
+    /// A branch's block, ending in `yield` (with its value if the `if` has
+    /// one) unless it left the region.
+    fn branch_block(&mut self, b: &Block<'a>, has_value: bool) {
+        if let Some(tail) = self.block(b, !has_value) {
+            let v = if has_value { tail } else { None };
+            self.yield_value(v, b.span);
+        }
+    }
+}
+
+// ----- Whole functions -----
+
+/// Lowers a top-level function or a method (`layer` set).
+pub(crate) fn lower_fn<'a>(
+    cx: &Cx<'_, 'a>,
+    decl: &FnDecl<'a>,
+    kind: FnKind,
+    layer: Option<DefId>,
+    span: Span,
+) -> Function {
+    let mut fb = Fb::new(cx);
+    fb.layer = layer;
+    let def = cx.def_of(decl.name);
+    let mut params = Vec::with_capacity(decl.params.len());
+    for p in &decl.params {
+        let self_param = cx
+            .def_of(p.name)
+            .is_some_and(|d| matches!(cx.kind(d), DefKind::SelfParam { .. }));
+        let ty = match (self_param, layer, &p.ty) {
+            (true, Some(l), _) => Ty::Layer { def: l, own: true },
+            (_, _, Some(t)) => cx.annotation(t),
+            _ => Ty::Unknown,
+        };
+        let value = fb.new_value(ty.clone());
+        fb.bind(p.name, Bind::Value(value));
+        params.push(Param {
+            name: p.name.name.to_owned(),
+            value,
+            ty,
+            size_of: None,
+        });
+    }
+    fb.ret = decl.ret.as_ref().map_or(Ty::Unit, |t| cx.annotation(t));
+    let vars = def
+        .and_then(|d| cx.vars.get(&d).cloned())
+        .unwrap_or_default();
+    fb.find_dim_sources(&params, &vars);
+    if let Some(body) = &decl.body {
+        let discard = matches!(fb.ret, Ty::Unit);
+        if let Some(tail) = fb.block(body, discard) {
+            let v = if discard { None } else { tail };
+            let at = body.tail.as_ref().map_or(body.span, |t| t.span);
+            fb.emit(OpKind::Return(v), types::unit(), at);
+        }
+    } else {
+        fb.emit(OpKind::Unreachable, types::unit(), span);
+    }
+    let name = match layer {
+        Some(l) => format!("{}.{}", cx.name(l), decl.name.name),
+        None => decl.name.name.to_owned(),
+    };
+    fb.finish(name, kind, params, vars, span)
+}
+
+/// Lowers member `member` of `layer`'s initializer: a function of the
+/// layer's sizes it reads, returning the member's starting value.
+pub(crate) fn lower_init<'a>(
+    cx: &Cx<'_, 'a>,
+    layer: DefId,
+    member: u32,
+    init: &Expr<'a>,
+    span: Span,
+) -> Function {
+    let mut fb = Fb::new(cx);
+    fb.layer = Some(layer);
+    let dims = cx
+        .init_dims
+        .get(&(layer, member))
+        .cloned()
+        .unwrap_or_default();
+    let mut params = Vec::with_capacity(dims.len());
+    for d in &dims {
+        let value = fb.new_value(types::scalar("i64"));
+        fb.dims.insert(*d, DimSource::Value(value));
+        params.push(Param {
+            name: cx.name(*d).to_owned(),
+            value,
+            ty: types::scalar("i64"),
+            size_of: Some(*d),
+        });
+    }
+    let (lname, mname, mty) = cx
+        .layer_layout(layer)
+        .and_then(|l| {
+            let m = l.members.get(member as usize)?;
+            Some((l.name.clone(), m.name.clone(), m.ty.clone()))
+        })
+        .unwrap_or_else(|| ("?".to_owned(), "?".to_owned(), Ty::Unknown));
+    fb.ret = mty;
+    if let Some(v) = fb.expr(init) {
+        fb.emit(OpKind::Return(Some(v)), types::unit(), init.span);
+    }
+    fb.finish(
+        format!("{lname}.init.{mname}"),
+        FnKind::Init { layer, member },
+        params,
+        dims,
+        span,
+    )
+}
+
+/// Lowers a constant's value into a function without parameters.
+pub(crate) fn lower_global<'a>(
+    cx: &Cx<'_, 'a>,
+    decl: &ConstDecl<'a>,
+    def: DefId,
+    span: Span,
+) -> Function {
+    let mut fb = Fb::new(cx);
+    let global = cx.global_ids.get(&def).map(|g| &cx.globals[g.0 as usize]);
+    fb.ret = global.map_or(Ty::Unknown, |g| g.ty.clone());
+    fb.untyped_init = global.is_some_and(|g| g.untyped);
+    if let Some(v) = fb.expr(&decl.value) {
+        // An annotated constant whose value is less precise: checked.
+        let got = fb.ty_of(v);
+        let v = if decl.ty.is_some() && types::needs_check(&got, &fb.ret) {
+            let want = fb.ret.clone();
+            fb.emit(
+                OpKind::Check {
+                    value: v,
+                    reason: CheckReason::Annotation,
+                },
+                want,
+                decl.value.span,
+            )
+        } else {
+            v
+        };
+        fb.emit(OpKind::Return(Some(v)), types::unit(), decl.value.span);
+    }
+    fb.finish(
+        format!("{}.init", decl.name.name),
+        FnKind::GlobalInit(def),
+        Vec::new(),
+        Vec::new(),
+        span,
+    )
+}

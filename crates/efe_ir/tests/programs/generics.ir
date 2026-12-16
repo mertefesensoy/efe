@@ -1,0 +1,19 @@
+
+fn @halve(%x: tensor[E; ..S]) -> tensor[E; ..S] @3:1 {
+  %0 = const 0.5 : E @4:9
+  %1 = mul %x, %0 : tensor[E; ..S] @4:5
+  %2 = const 1 : _ @4:17
+  %3 = convert %2 : E @4:15
+  %4 = add %1, %3 : tensor[E; ..S] @4:5
+  return %4 @4:5
+}
+
+fn @use_both(%a: tensor[f32; 2], %b: tensor[bf16; 3, 3]) -> f32 @7:1 {
+  %0 = call @halve(%a) : tensor[f32; 2] @8:9
+  %1 = sum %0 : f32 @8:5
+  %2 = call @halve(%b) : tensor[bf16; 3, 3] @8:29
+  %3 = sum %2 : bf16 @8:25
+  %4 = convert %3 : f32 @8:21
+  %5 = add %1, %4 : f32 @8:5
+  return %5 @8:5
+}

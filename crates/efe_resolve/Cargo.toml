@@ -12,3 +12,12 @@ publish.workspace = true
 [dependencies]
 efe_lexer = { path = "../efe_lexer" }
 efe_parser = { path = "../efe_parser" }
+
+# A dev-dependency on a later stage, on purpose (decision 75): the shared test
+# helpers (`tests/common/mod.rs`) lower every program that checks clean to the
+# IR and run its verifier, so each stage's test programs also test lowering.
+# `efe_ir` depends on this crate, which Cargo allows for a dev-dependency; it
+# works in the integration tests (`tests/*.rs`), not in `#[cfg(test)]` unit
+# tests, which would see a second copy of this crate.
+[dev-dependencies]
+efe_ir = { path = "../efe_ir" }

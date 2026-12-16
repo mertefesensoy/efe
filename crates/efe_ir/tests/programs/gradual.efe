@@ -1,0 +1,8 @@
+// Untyped values are checked when the program runs: a `let` annotation more
+// precise than its value gets a `check`; fields and methods of an untyped
+// value are found by name.
+fn gradual(u, v: tensor[f32; 4]) -> tensor[f32; 4] {
+    let y: tensor[f32; 4] = u;
+    let z = u.field + u.go(v, k: 1);
+    y + v
+}

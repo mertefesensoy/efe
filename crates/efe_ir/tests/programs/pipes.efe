@@ -1,0 +1,11 @@
+// `x |> f` is `f(x)`, `x |> f(a)` is `f(x, a)`, and a method can be piped into.
+layer Scale {
+    param s: tensor[f32; 3] = ones(3);
+    fn apply(self, x: tensor[f32; 3], bias: f32) -> tensor[f32; 3] { x .* self.s + bias }
+}
+
+fn shift(x: tensor[f32; 3], by: f32) -> tensor[f32; 3] { x + by }
+
+fn piped(x: tensor[f32; 3], l: Scale) -> tensor[f32; 3] {
+    x |> relu |> shift(1.0) |> l.apply(bias: 0.5)
+}

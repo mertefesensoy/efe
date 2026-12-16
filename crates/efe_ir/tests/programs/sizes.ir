@@ -1,0 +1,63 @@
+struct @Pair[B] { a: tensor[f32; B, 4], b: tensor[f32; B] }
+struct @Outer[B] { p: Pair[B], k: i64 }
+struct @Box[N] { v: tensor[f32; N] }
+layer @Lin[I, O] {
+  param W: tensor[f32; I, O]
+  param b: tensor[f32; O] = @Lin.init.b
+  fn forward = @Lin.forward
+}
+layer @Holder[K] {
+  buffer b: Box[K]
+  fn size = @Holder.size
+}
+
+fn @Lin.init.b(%O: i64) -> tensor[f32; O] @10:5 {
+  %0 = zeros %O : tensor[f32; O] @10:31
+  return %0 @10:31
+}
+
+fn @Lin.forward(%self: Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5 {
+  %0 = field %self.W : tensor[f32; I, O] @12:13
+  %1 = matmul %x, %0 : tensor[f32; R, O] @12:9
+  %2 = field %self.b : tensor[f32; O] @12:22
+  %3 = add %1, %2 : tensor[f32; R, O] @12:9
+  %4 = dim %x, 0 : _ @12:37
+  %5 = field %self.W : tensor[f32; I, O] @12:40
+  %6 = dim %5, 1 : _ @12:40
+  %7 = zeros %4, %6 : tensor[f32; R, O] @12:31
+  %8 = add %3, %7 : tensor[f32; R, O] @12:9
+  return %8 @12:9
+}
+
+fn @sizes(%x: tensor[f32; B, T, .., D], %o: Outer[M]) -> i64 @16:1 {
+  %0 = dim %x, 0 : i64 @17:5
+  %1 = dim %x, 1 : i64 @17:9
+  %2 = add %0, %1 : i64 @17:5
+  %3 = dim %x, -1 : i64 @17:13
+  %4 = add %2, %3 : i64 @17:5
+  %5 = field %o.p : Pair[M] @17:17
+  %6 = field %5.a : tensor[f32; M, 4] @17:17
+  %7 = dim %6, 0 : i64 @17:17
+  %8 = add %4, %7 : i64 @17:5
+  %9 = field %o.k : i64 @17:21
+  %10 = add %8, %9 : i64 @17:5
+  return %10 @17:5
+}
+
+fn @scale(%x: tensor[f32; N]) -> tensor[f32; N] @20:1 {
+  %0 = dim %x, 0 : f32 @21:9
+  %1 = div %x, %0 : tensor[f32; N] @21:5
+  %2 = dim %x, 0 : _ @21:26
+  %3 = convert %2 : f32 @21:22
+  %4 = sqrt %3 : f32 @21:17
+  %5 = div %x, %4 : tensor[f32; N] @21:13
+  %6 = add %1, %5 : tensor[f32; N] @21:5
+  return %6 @21:5
+}
+
+fn @Holder.size(%self: Holder) -> i64 @28:5 {
+  %0 = field %self.b : Box[K] @28:28
+  %1 = field %0.v : tensor[f32; K] @28:28
+  %2 = dim %1, 0 : i64 @28:28
+  return %2 @28:28
+}

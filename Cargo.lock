@@ -6,6 +6,7 @@ version = 4
 name = "efe_check"
 version = "0.1.0"
 dependencies = [
+ "efe_ir",
  "efe_lexer",
  "efe_parser",
  "efe_resolve",
@@ -16,6 +17,17 @@ name = "efe_cli"
 version = "0.1.0"
 dependencies = [
  "efe_check",
+ "efe_ir",
+ "efe_parser",
+ "efe_resolve",
+]
+
+[[package]]
+name = "efe_ir"
+version = "0.1.0"
+dependencies = [
+ "efe_check",
+ "efe_lexer",
  "efe_parser",
  "efe_resolve",
 ]
@@ -28,6 +40,7 @@ version = "0.1.0"
 name = "efe_parser"
 version = "0.1.0"
 dependencies = [
+ "efe_ir",
  "efe_lexer",
 ]
 
@@ -35,6 +48,7 @@ dependencies = [
 name = "efe_resolve"
 version = "0.1.0"
 dependencies = [
+ "efe_ir",
  "efe_lexer",
  "efe_parser",
 ]

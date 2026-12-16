@@ -1,0 +1,13 @@
+// A function that contains `grad` is marked `tape`.
+layer Lin {
+    param W: tensor[f32; 4, 2] = normal(4, 2, std: 0.5);
+    fn forward(self, x: tensor[f32; B, 4]) -> tensor[f32; B, 2] { x @ self.W }
+}
+
+struct Step { model: Lin; loss: f32; }
+
+fn step(model: Lin, x: tensor[f32; B, 4], y: tensor[i64; B]) -> Step {
+    let loss = cross_entropy(model.forward(x), y);
+    let g = grad(loss, wrt: model);
+    Step(model: model - 0.1 * g, loss: loss)
+}

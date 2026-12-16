@@ -1,0 +1,208 @@
+//! Stack-use regression test for lowering: the deepest programs that still
+//! parse cleanly must parse, resolve, check, lower, verify and print on a
+//! thread with a 1 MiB stack, the size of a Windows main thread.
+//!
+//! Lowering walks the operator tree on a heap stack, as the checker does
+//! (see `lower/expr.rs`); only blocks, `if`, indices, arrays and the right
+//! side of a short-circuit recurse, and the parser's nesting limit bounds
+//! them. The IR of a long chain is flat; nested `if`s nest regions, which the
+//! verifier and the printer walk recursively, 250 levels at most. It is a
+//! separate test binary, because a stack overflow aborts the whole process;
+//! if it aborts, rerun it with `cargo test -p efe_ir --test stack --
+//! --test-threads=1`.
+
+use efe_check::check;
+use efe_parser::parse;
+use efe_resolve::resolve;
+
+const STACK: usize = 1024 * 1024;
+
+/// Runs every stage on `src` on a 1 MiB thread. `src` must parse and resolve
+/// cleanly; if it also checks cleanly (`clean`), it must lower and verify.
+fn fits_in_one_mib(src: String, clean: bool) {
+    std::thread::Builder::new()
+        .name("lower-on-1-mib".to_owned())
+        .stack_size(STACK)
+        .spawn(move || {
+            let parsed = parse(&src);
+            assert!(
+                parsed.diagnostics.is_empty(),
+                "{:?}",
+                parsed.diagnostics.first()
+            );
+            let resolved = resolve(&src, &parsed.file);
+            assert!(
+                resolved.diagnostics.is_empty(),
+                "{:?}",
+                resolved.diagnostics.first()
+            );
+            let checked = check(&src, &parsed.file, &resolved);
+            assert_eq!(
+                checked.diagnostics.is_empty(),
+                clean,
+                "{:?}",
+                checked.diagnostics.first()
+            );
+            if clean {
+                let module = efe_ir::lower(&src, &parsed.file, &resolved, &checked);
+                let broken = efe_ir::verify(&module);
+                assert!(broken.is_empty(), "{:?}", broken.first());
+                let _ = efe_ir::print(&module, &src);
+            }
+        })
+        .expect("spawn a 1 MiB thread")
+        .join()
+        .expect("the thread finished");
+}
+
+#[test]
+fn a_chain_of_1000_terms() {
+    fits_in_one_mib(
+        format!("fn f(a: f32) -> f32 {{ {}a }}", "a + ".repeat(1000)),
+        true,
+    );
+}
+
+#[test]
+fn a_long_chain_inside_nested_if_statements() {
+    let mut body = format!("let s = {}c;", "c + ".repeat(760));
+    for _ in 0..250 {
+        body = format!("if t {{ {body} }} t;");
+    }
+    fits_in_one_mib(format!("fn f(t: bool, c: f32) {{ {body} }}"), true);
+}
+
+#[test]
+fn nested_parentheses_and_blocks() {
+    fits_in_one_mib(
+        format!(
+            "fn f(a: f32) -> f32 {{ {}a{} }}",
+            "(".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(a: f32) -> f32 {{ {}a{} }}",
+            "{ ".repeat(250),
+            " }".repeat(250)
+        ),
+        true,
+    );
+}
+
+#[test]
+fn nested_calls_and_pipes() {
+    fits_in_one_mib(
+        format!(
+            "fn g(x: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ {}a{} }}",
+            "g(".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn g(x: f32, y: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ {}a{} }}",
+            "a |> g(".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(a: tensor[f32; N]) -> tensor[f32; N] {{ {}a{} }}",
+            "maximum(a, ".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn g(x: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ a{} }}",
+            " |> g".repeat(1000)
+        ),
+        true,
+    );
+}
+
+/// Short-circuits nest regions too: a long `&&` chain is a left spine of
+/// `if`s, each holding one right side.
+#[test]
+fn long_and_nested_short_circuits() {
+    fits_in_one_mib(
+        format!("fn f(a: bool) -> bool {{ {}a }}", "a && ".repeat(1000)),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(a: bool) -> bool {{ {}a{} }}",
+            "a || (".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+}
+
+#[test]
+fn nested_indices_arrays_ifs_and_grads() {
+    fits_in_one_mib(
+        format!(
+            "fn f(a: tensor[i64; _]) -> i64 {{ {}0{} }}",
+            "a[".repeat(250),
+            "]".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f() {{ let x = {}1{}; }}",
+            "[".repeat(250),
+            "]".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(c: bool) -> f32 {{ {}1.0{} }}",
+            "if c { ".repeat(250),
+            " } else { 2.0 }".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(c: bool) -> f32 {{ {}{{ 1.0 }} }}",
+            "if c { 1.0 } else ".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(a: f32) -> f32 {{ {}a{} }}",
+            "grad(".repeat(250),
+            ", wrt: a)".repeat(250)
+        ),
+        true,
+    );
+}
+
+#[test]
+fn the_deepest_valid_dimensions() {
+    fits_in_one_mib(
+        format!(
+            "fn f(x: tensor[f16; N], y: tensor[f16; {}N{}]) -> tensor[f16; N] {{ x }}",
+            "(N * ".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+    fits_in_one_mib(
+        format!(
+            "fn f(x: tensor[f16; N], y: tensor[f16; {}N]) -> tensor[f16; N] {{ x }}",
+            "N + ".repeat(1000)
+        ),
+        true,
+    );
+}
