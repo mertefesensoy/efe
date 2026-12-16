@@ -1,0 +1,335 @@
+//! Types the lowering builds itself: written annotations, layer and struct
+//! members seen from outside, and the few fixed types of synthesized ops.
+//!
+//! The checker gives every expression its type; these cover what is not an
+//! expression (a `let`'s annotation, a parameter, a member) and the values
+//! the lowering adds (a member read while expanding `model - lr * g`).
+
+use efe_check::dim::{Atom, Dim, Poly};
+use efe_check::ty::{Dt, Rest, Shape, TensorTy, Ty};
+use efe_parser::{Dim as AstDim, DimKind, DimOp, Elem, ElemType, Type, TypeKind};
+use efe_resolve::{DefId, DefKind, ResolveOutput};
+
+/// `()`.
+#[must_use]
+pub(crate) fn unit() -> Ty {
+    Ty::Unit
+}
+
+/// A scalar of element type `e`.
+#[must_use]
+pub(crate) fn scalar(e: &str) -> Ty {
+    Ty::scalar(ElemType::from_name(e).map_or(Dt::Unknown, Dt::Known))
+}
+
+/// The type a written annotation stands for, as the checker reads it: dtype
+/// and rank variables, sizes as polynomials over names. `structs` gives each
+/// struct's number of dimensions, so a plain `Batch` has unknown ones.
+pub(crate) fn annotation(
+    ty: &Type<'_>,
+    res: &ResolveOutput<'_>,
+    struct_dims: &dyn Fn(DefId) -> usize,
+) -> Ty {
+    let def_at = |span: efe_parser::Span| res.use_at(span).map(|u| u.def);
+    match &ty.kind {
+        TypeKind::Named(_) => {
+            def_at(ty.span).map_or(Ty::Unknown, |def| named(def, Vec::new(), res, struct_dims))
+        }
+        TypeKind::Applied { name, args } => def_at(name.span).map_or(Ty::Unknown, |def| {
+            let dims = args.iter().map(|d| dim(d, res)).collect();
+            named(def, dims, res, struct_dims)
+        }),
+        TypeKind::Tensor {
+            elem,
+            elem_span,
+            dims,
+        } => {
+            let dtype = match elem {
+                Elem::Known(e) => Dt::Known(*e),
+                Elem::Var(_) => match def_at(*elem_span) {
+                    Some(def) if matches!(res.def(def).kind, DefKind::DtypeVar { .. }) => {
+                        Dt::Param(def)
+                    }
+                    _ => Dt::Unknown,
+                },
+                Elem::Any => Dt::Unknown,
+            };
+            let shape = match dims {
+                None => Shape::unknown(),
+                Some(dims) => shape(dims, res),
+            };
+            Ty::tensor(dtype, shape)
+        }
+        TypeKind::Error => Ty::Unknown,
+    }
+}
+
+fn named(
+    def: DefId,
+    dims: Vec<Dim>,
+    res: &ResolveOutput<'_>,
+    struct_dims: &dyn Fn(DefId) -> usize,
+) -> Ty {
+    let d = res.def(def);
+    match d.kind {
+        DefKind::BuiltinType => {
+            Ty::scalar(ElemType::from_name(d.name).map_or(Dt::Unknown, Dt::Known))
+        }
+        DefKind::DtypeVar { .. } => Ty::scalar(Dt::Param(def)),
+        DefKind::Struct => {
+            let n = struct_dims(def);
+            let dims = if dims.len() == n {
+                dims
+            } else {
+                vec![Dim::Unknown; n]
+            };
+            Ty::Struct { def, dims }
+        }
+        DefKind::Layer => Ty::Layer { def, own: false },
+        _ => Ty::Unknown,
+    }
+}
+
+fn shape(dims: &[AstDim<'_>], res: &ResolveOutput<'_>) -> Shape {
+    let mut shape = Shape::default();
+    for d in dims {
+        if let DimKind::Rest(name) = &d.kind {
+            let rest = name
+                .and_then(|n| res.use_at(n.span))
+                .map(|u| u.def)
+                .filter(|&def| matches!(res.def(def).kind, DefKind::RankVar { .. }))
+                .map_or(Rest::Unknown, Rest::Param);
+            shape.rest = Some(rest);
+        } else {
+            let size = dim(d, res);
+            if shape.rest.is_some() {
+                shape.suffix.push(size);
+            } else {
+                shape.prefix.push(size);
+            }
+        }
+    }
+    shape
+}
+
+/// A written size, with a work list: a dimension tree may be about 1024
+/// levels deep.
+pub(crate) fn dim(d: &AstDim<'_>, res: &ResolveOutput<'_>) -> Dim {
+    let mut work: Vec<(&AstDim<'_>, bool)> = vec![(d, false)];
+    let mut values: Vec<Option<Poly>> = Vec::new();
+    while let Some((node, done)) = work.pop() {
+        match &node.kind {
+            DimKind::Binary { op, lhs, rhs } => {
+                if done {
+                    let r = values.pop().flatten();
+                    let l = values.pop().flatten();
+                    let v = match (l, r) {
+                        (Some(l), Some(r)) => match op {
+                            DimOp::Add => l.add(&r).ok(),
+                            DimOp::Sub => l.sub(&r).ok(),
+                            DimOp::Mul => l.mul(&r).ok(),
+                        },
+                        _ => None,
+                    };
+                    values.push(v);
+                } else {
+                    work.push((node, true));
+                    work.push((rhs, false));
+                    work.push((lhs, false));
+                }
+            }
+            DimKind::Named(_) => {
+                let v = res
+                    .use_at(node.span)
+                    .map(|u| u.def)
+                    .filter(|&def| {
+                        matches!(res.def(def).kind, DefKind::DimVar { .. } | DefKind::Const)
+                    })
+                    .map(|def| Poly::atom(Atom::Name(def)));
+                values.push(v);
+            }
+            DimKind::Fixed(digits) => {
+                let v = digits
+                    .replace('_', "")
+                    .parse::<i64>()
+                    .ok()
+                    .map(Poly::constant);
+                values.push(v);
+            }
+            DimKind::Unknown | DimKind::Rest(_) => values.push(None),
+        }
+    }
+    values.pop().flatten().map_or(Dim::Unknown, Dim::Known)
+}
+
+/// `ty` with every size that mentions one of `vars` made unknown: a layer's
+/// member seen from outside the layer, whose sizes are its own.
+pub(crate) fn forget(ty: &Ty, vars: &[DefId]) -> Ty {
+    map_dims(ty, &mut |d| match d {
+        Dim::Known(p)
+            if p.atoms()
+                .any(|a| matches!(a, Atom::Name(v) if vars.contains(&v))) =>
+        {
+            Dim::Unknown
+        }
+        other => other.clone(),
+    })
+}
+
+/// `ty` with a struct's dimensions `vars` replaced by `dims` (unknown when
+/// `dims` is shorter): a field of a value of type `Batch[B, T]`.
+pub(crate) fn instantiate(ty: &Ty, vars: &[DefId], dims: &[Dim]) -> Ty {
+    map_dims(ty, &mut |d| {
+        let Dim::Known(p) = d else {
+            return Dim::Unknown;
+        };
+        if !p
+            .atoms()
+            .any(|a| matches!(a, Atom::Name(v) if vars.contains(&v)))
+        {
+            return d.clone();
+        }
+        let mut unknown = false;
+        let replaced = p.substitute(&mut |atom| {
+            let Atom::Name(v) = atom else { return None };
+            let i = vars.iter().position(|x| *x == v)?;
+            match dims.get(i) {
+                Some(Dim::Known(q)) => Some(q.clone()),
+                _ => {
+                    unknown = true;
+                    None
+                }
+            }
+        });
+        match replaced {
+            Ok(q) if !unknown => Dim::Known(q),
+            _ => Dim::Unknown,
+        }
+    })
+}
+
+/// `ty` with `f` applied to every size in it.
+fn map_dims(ty: &Ty, f: &mut dyn FnMut(&Dim) -> Dim) -> Ty {
+    match ty {
+        Ty::Tensor(t) => {
+            let shape = Shape {
+                prefix: t.shape.prefix.iter().map(&mut *f).collect(),
+                rest: t.shape.rest,
+                suffix: t.shape.suffix.iter().map(&mut *f).collect(),
+            };
+            Ty::from_tensor(TensorTy {
+                dtype: t.dtype,
+                shape,
+                value: None,
+            })
+        }
+        Ty::Struct { def, dims } => Ty::Struct {
+            def: *def,
+            dims: dims.iter().map(f).collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// True if `value`'s type leaves unknown something `want` knows, so a value
+/// of it must be checked against `want` when the program runs: an element
+/// type, a rank, a size, or the whole type.
+pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
+    match (value, want) {
+        (_, Ty::Unknown | Ty::Error) => false,
+        (Ty::Unknown | Ty::Error, _) => true,
+        (Ty::Tensor(v), Ty::Tensor(w)) => {
+            let dtype = v.dtype == Dt::Unknown && w.dtype != Dt::Unknown;
+            dtype || shape_less_known(&v.shape, &w.shape)
+        }
+        (Ty::Struct { dims: v, .. }, Ty::Struct { dims: w, .. }) => v
+            .iter()
+            .zip(w)
+            .any(|(a, b)| *a == Dim::Unknown && *b != Dim::Unknown),
+        _ => false,
+    }
+}
+
+fn shape_less_known(v: &Shape, w: &Shape) -> bool {
+    if v.rest == Some(Rest::Unknown) {
+        // An unknown rank: anything `want` knows about it is new.
+        return w.rest != Some(Rest::Unknown) || !w.prefix.is_empty() || !w.suffix.is_empty();
+    }
+    let pairs = v
+        .prefix
+        .iter()
+        .zip(&w.prefix)
+        .chain(v.suffix.iter().zip(&w.suffix));
+    pairs
+        .into_iter()
+        .any(|(a, b)| *a == Dim::Unknown && *b != Dim::Unknown)
+}
+
+/// True if a value of type `got` may stand where `want` is expected, as far
+/// as the verifier can tell without the checker's size arithmetic: the same
+/// kind of type, and the same element type and rank where both are known.
+/// Unknown types, `never` and errors fit anything.
+#[must_use]
+pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
+    match (got, want) {
+        (g, w) if g.is_gradual() || w.is_gradual() => true,
+        (Ty::Never, _) => true,
+        (Ty::Tensor(g), Ty::Tensor(w)) => {
+            let dtype = match (g.dtype, w.dtype) {
+                (Dt::Known(a), Dt::Known(b)) => a == b,
+                _ => true,
+            };
+            let rank = match (g.shape.dims(), w.shape.dims()) {
+                (Some(a), Some(b)) => a.len() == b.len(),
+                _ => true,
+            };
+            dtype && rank
+        }
+        (Ty::Struct { def: a, .. }, Ty::Struct { def: b, .. })
+        | (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
+        (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
+        _ => false,
+    }
+}
+
+/// What is known statically about a value's rank, for `&&` and `||`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RankClass {
+    /// Rank 0.
+    Scalar,
+    /// Rank 1 or more.
+    Tensor,
+    /// Not known until the program runs.
+    Unknown,
+}
+
+/// What `ty` says about the rank of its values.
+#[must_use]
+pub(crate) fn rank_class(ty: &Ty) -> RankClass {
+    match ty {
+        Ty::Tensor(t) if t.shape.is_scalar() => RankClass::Scalar,
+        Ty::Tensor(t) if !t.shape.prefix.is_empty() || !t.shape.suffix.is_empty() => {
+            RankClass::Tensor
+        }
+        _ => RankClass::Unknown,
+    }
+}
+
+/// `ty` with its element type replaced by `e` (same shape).
+#[must_use]
+pub(crate) fn with_dtype(ty: &Ty, e: &str) -> Ty {
+    match ty {
+        Ty::Tensor(t) => Ty::tensor(
+            ElemType::from_name(e).map_or(Dt::Unknown, Dt::Known),
+            t.shape.clone(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// True if any part of `ty` is an already-reported error: a clean module
+/// has none.
+#[must_use]
+pub(crate) fn has_error(ty: &Ty) -> bool {
+    matches!(ty, Ty::Error)
+}

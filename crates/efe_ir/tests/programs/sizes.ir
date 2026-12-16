@@ -1,0 +1,57 @@
+struct @Pair[B] { a: tensor[f32; B, 4], b: tensor[f32; B] }
+struct @Outer[B] { p: Pair[B], k: i64 }
+struct @Twice[N] { x: tensor[f32; 2 * N] }
+layer @Lin[I, O] {
+  param W: tensor[f32; I, O]
+  param b: tensor[f32; O] = @Lin.init.b
+  fn forward = @Lin.forward
+}
+
+fn @Lin.init.b(%O: i64) -> tensor[f32; O] @11:5 {
+  %0 = zeros %O : tensor[f32; O] @11:31
+  return %0 @11:31
+}
+
+fn @Lin.forward(%self: Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @12:5 {
+  %0 = field %self.W : tensor[f32; I, O] @13:13
+  %1 = matmul %x, %0 : tensor[f32; R, O] @13:9
+  %2 = field %self.b : tensor[f32; O] @13:22
+  %3 = add %1, %2 : tensor[f32; R, O] @13:9
+  %4 = dim %x, 0 : _ @13:37
+  %5 = field %self.W : tensor[f32; I, O] @13:40
+  %6 = dim %5, 1 : _ @13:40
+  %7 = zeros %4, %6 : tensor[f32; R, O] @13:31
+  %8 = add %3, %7 : tensor[f32; R, O] @13:9
+  return %8 @13:9
+}
+
+fn @sizes(%x: tensor[f32; B, T, .., D], %o: Outer[M]) -> i64 @17:1 {
+  %0 = dim %x, 0 : i64 @18:5
+  %1 = dim %x, 1 : i64 @18:9
+  %2 = add %0, %1 : i64 @18:5
+  %3 = dim %x, -1 : i64 @18:13
+  %4 = add %2, %3 : i64 @18:5
+  %5 = field %o.p : Pair[M] @18:17
+  %6 = field %5.a : tensor[f32; M, 4] @18:17
+  %7 = dim %6, 0 : i64 @18:17
+  %8 = add %4, %7 : i64 @18:5
+  %9 = field %o.k : i64 @18:21
+  %10 = add %8, %9 : i64 @18:5
+  return %10 @18:5
+}
+
+fn @scale(%x: tensor[f32; N]) -> tensor[f32; N] @21:1 {
+  %0 = dim %x, 0 : f32 @22:9
+  %1 = div %x, %0 : tensor[f32; N] @22:5
+  %2 = dim %x, 0 : _ @22:26
+  %3 = convert %2 : f32 @22:22
+  %4 = sqrt %3 : f32 @22:17
+  %5 = div %x, %4 : tensor[f32; N] @22:13
+  %6 = add %1, %5 : tensor[f32; N] @22:5
+  return %6 @22:5
+}
+
+fn @half(%t: Twice[M]) -> i64 @27:1 {
+  %0 = dim.unbound M : i64 @28:5
+  return %0 @28:5
+}

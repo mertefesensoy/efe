@@ -1,0 +1,13 @@
+// Built-ins: options such as `axis:` and `std:`, sizes, conversions, slices,
+// arrays, `.T`, and `print` with labels.
+fn builtins(x: tensor[f32; 4, 6], n: i64) -> f32 {
+    let s = softmax(x, axis: 0);
+    let t = transpose(x) + x.T;
+    let r = reshape(x, 24);
+    let e = expand(r[..3], 2, 3);
+    let k = maximum(s, 0.0) + normal(4, 6, mean: 1.0, std: 0.5);
+    let i = i64(x[1, 2]) + len(x, axis: 1);
+    let a = [[1.0, 2.0], [3.0, 4.0]];
+    print("sizes", n, rows: len(x), total: i);
+    sum(t) + sum(e) + mean(k, axis: -1)[0] + a[1, 0]
+}

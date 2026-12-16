@@ -1,0 +1,18 @@
+// `if` used as a value yields from its regions; a block's tail is its value;
+// an `if` without `else` is a statement; a body's tail is returned.
+fn pick(n: i64) -> f32 {
+    let base = {
+        let half = 0.5;
+        half * 2.0
+    };
+    if n < 0 {
+        print("negative");
+    }
+    if n == 0 {
+        base
+    } else if n == 1 {
+        base + 1.0
+    } else {
+        base - 1.0
+    }
+}

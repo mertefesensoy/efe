@@ -533,12 +533,18 @@ impl<'a> Checker<'a, '_> {
                 return;
             }
             let shown = self.show(ty);
+            let hint = match ty {
+                Ty::Tensor(t) if t.shape.is_scalar() => {
+                    self.fill_hint(span, Dt::Known(crate::ty::i64_ty()))
+                }
+                _ => None,
+            };
             self.error(
                 CheckErrorKind::WrongOperand,
                 span,
                 format!("{what} must be an integer, not `{shown}`"),
                 None,
-                None,
+                hint,
             );
         }
     }
@@ -796,10 +802,64 @@ impl<'a> Checker<'a, '_> {
                 Some(format!("pass it by name: `{name}({first}: …)`")),
             );
         }
+        let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
+        self.sizes_given(def, name, &given, span);
         let names: Vec<&'a str> = values.iter().map(|v| v.0).collect();
         let templates: Vec<Ty> = values.iter().map(|v| self.instantiate(&v.1, &s)).collect();
         self.bind_args(name, &names, &templates, &slots, &mut s, "member");
         built
+    }
+
+    /// Building a layer runs the initializers of the members not given; each
+    /// layer size they read must come from a member that is given, one whose
+    /// type has it as a whole dimension (`W: tensor[f32; Q, Q]` gives `Q`).
+    /// Reports each size that nothing gives, at the call, with a member to
+    /// pass as the hint. `given` follows the layer's params and buffers.
+    #[inline(never)]
+    fn sizes_given(&mut self, def: DefId, name: &str, given: &[bool], span: Span) {
+        let Some(info) = self.layers.get(&def) else {
+            return;
+        };
+        let members: Vec<(&'a str, Ty, Vec<DefId>, bool)> = info
+            .members
+            .iter()
+            .filter_map(|(n, m)| match m {
+                Member::Value {
+                    ty, init, reads, ..
+                } => Some((*n, ty.clone(), reads.clone(), *init)),
+                Member::Method(_) => None,
+            })
+            .collect();
+        let mut reported: Vec<DefId> = Vec::new();
+        for (i, (member, _, reads, init)) in members.iter().enumerate() {
+            if given.get(i).copied().unwrap_or(true) || !init {
+                continue;
+            }
+            for &d in reads {
+                let has = members
+                    .iter()
+                    .zip(given)
+                    .any(|((_, ty, _, _), g)| *g && has_whole_dim(ty, d));
+                if has || reported.contains(&d) {
+                    continue;
+                }
+                reported.push(d);
+                let size = self.res.def(d).name;
+                let hint = members
+                    .iter()
+                    .find(|(_, ty, _, _)| has_whole_dim(ty, d))
+                    .map(|(m, ..)| format!("pass a member that has it, as in `{name}({m}: …)`"));
+                self.error(
+                    CheckErrorKind::LayerSize,
+                    span,
+                    format!(
+                        "`{name}(…)` leaves the size `{size}` unknown: the initializer of `{member}` reads it, and no member given has it"
+                    ),
+                    None,
+                    hint,
+                );
+            }
+        }
     }
 
     fn not_callable(&mut self, at: Span, name: Option<&str>) -> Ty {
@@ -1031,12 +1091,19 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 let (e, g) = (self.show(&expected), self.show(got));
+                // The hint only when converting fixes it: the shapes fit.
+                let hint = match (&expected, got) {
+                    (Ty::Tensor(e), Ty::Tensor(g)) if self.shapes_fit(&g.shape, &e.shape) => {
+                        self.fill_hint(*at, e.dtype)
+                    }
+                    _ => None,
+                };
                 self.error(
                     CheckErrorKind::Mismatch,
                     *at,
                     format!("mismatched types: {what} `{param}` of `{callee}` should be `{e}`, but this is `{g}`"),
                     None,
-                    None,
+                    hint,
                 );
             }
         }
@@ -1086,11 +1153,15 @@ impl<'a> Checker<'a, '_> {
             }
             other => {
                 let shown = self.show_dt(other);
+                let target_dt = ElemType::from_name(target).map_or(Dt::Unknown, Dt::Known);
+                let hint = self
+                    .fill_hint(at, target_dt)
+                    .unwrap_or_else(|| format!("convert, as in `{target}({})`", self.text(at)));
                 (
                     format!(
                         "`{callee}` needs {a} element type for `{param}`, but this is `{shown}`"
                     ),
-                    format!("convert, as in `{target}({})`", self.text(at)),
+                    hint,
                 )
             }
         };
@@ -1435,12 +1506,19 @@ impl<'a> Checker<'a, '_> {
                 return;
             }
             let shown = self.show(t);
+            let hint = match t {
+                Ty::Tensor(s) if s.shape.is_scalar() => {
+                    self.fill_hint(at, Dt::Known(crate::ty::i64_ty()))
+                }
+                _ => None,
+            }
+            .unwrap_or_else(|| "slice with a range, as in `x[1..]`".to_owned());
             self.error(
                 CheckErrorKind::Index,
                 at,
                 format!("an index must be an integer, not `{shown}`"),
                 None,
-                Some("slice with a range, as in `x[1..]`".to_owned()),
+                Some(hint),
             );
         }
     }
@@ -1867,4 +1945,18 @@ fn split_args<'a>(
         }
     }
     (positional, named)
+}
+
+/// True if a tensor type has `d` as one of its dimensions, on its own (not
+/// inside arithmetic such as `2 * Q`).
+fn has_whole_dim(ty: &Ty, d: DefId) -> bool {
+    match ty {
+        Ty::Tensor(t) => t
+            .shape
+            .prefix
+            .iter()
+            .chain(&t.shape.suffix)
+            .any(|dim| dim.poly().and_then(Poly::as_atom) == Some(Atom::Name(d))),
+        _ => false,
+    }
 }

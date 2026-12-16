@@ -548,3 +548,181 @@ fn an_if_without_else_has_no_value() {
     clean("fn f(c: bool, d: bool, x: f32) {\n    if c { if d { x } } else if d { x }\n}");
     clean("fn f(c: bool, x: f32) {\n    for i in 0..3 { if c { x } }\n    { if c { x } }\n}");
 }
+
+// ----- Stage 3a: two rules the IR relies on -----
+
+#[test]
+fn zeros_and_ones_make_floats_and_the_hint_converts_them() {
+    // Decision 64: where an integer or a `bool` is expected, the hint names
+    // that type; and the code it suggests checks clean.
+    let cases = [
+        (
+            "fn f() {\n    let m: tensor[i64; 4] = zeros(4);\n}",
+            "`zeros` makes floats; convert it: `i64(zeros(4))`",
+            "fn f() {\n    let m: tensor[i64; 4] = i64(zeros(4));\n}",
+        ),
+        (
+            "fn f() -> tensor[bool; 3] { ones(3) }",
+            "`ones` makes floats; convert it: `bool(ones(3))`",
+            "fn f() -> tensor[bool; 3] { bool(ones(3)) }",
+        ),
+        (
+            "fn g(x: tensor[i32; 2]) -> tensor[i32; 2] { x }\nfn f() { g(zeros(2)); }",
+            "`zeros` makes floats; convert it: `i32(zeros(2))`",
+            "fn g(x: tensor[i32; 2]) -> tensor[i32; 2] { x }\nfn f() { g(i32(zeros(2))); }",
+        ),
+        (
+            "fn f(l: tensor[f32; 2, 5]) -> f32 { cross_entropy(l, zeros(2)) }",
+            "`zeros` makes floats; convert it: `i64(zeros(2))`",
+            "fn f(l: tensor[f32; 2, 5]) -> f32 { cross_entropy(l, i64(zeros(2))) }",
+        ),
+        (
+            "fn f(x: f32) { if ones() { x; } }",
+            "`ones` makes floats; convert it: `bool(ones())`",
+            "fn f(x: f32) { if bool(ones()) { x; } }",
+        ),
+        (
+            "fn f(m: tensor[bool; 2]) -> tensor[bool; 2] { m && ones(2) }",
+            "`ones` makes floats; convert it: `bool(ones(2))`",
+            "fn f(m: tensor[bool; 2]) -> tensor[bool; 2] { m && bool(ones(2)) }",
+        ),
+        (
+            "fn f(x: tensor[i32; 4]) -> tensor[i32; 4] { x + zeros(4) }",
+            "`zeros` makes floats; convert it: `i32(zeros(4))`",
+            "fn f(x: tensor[i32; 4]) -> tensor[i32; 4] { x + i32(zeros(4)) }",
+        ),
+        (
+            "fn f(x: tensor[f32; 4]) -> f32 { x[zeros()] }",
+            "`zeros` makes floats; convert it: `i64(zeros())`",
+            "fn f(x: tensor[f32; 4]) -> f32 { x[i64(zeros())] }",
+        ),
+    ];
+    for (bad, hint, fixed) in cases {
+        let e = one_error(bad);
+        assert_eq!(e.4.as_deref(), Some(hint), "{bad}");
+        clean(fixed);
+    }
+    // No hint where converting wouldn't fix it (the shapes differ), and none
+    // for other calls.
+    let e = one_error("fn f() {\n    let m: tensor[i64; 4] = zeros(3);\n}");
+    assert_eq!(e.4, None);
+    let e = one_error("fn f(x: tensor[f32; 4]) {\n    let m: tensor[i64; 4] = relu(x);\n}");
+    assert_eq!(e.4, None);
+}
+
+#[test]
+fn a_scalar_left_side_of_and_or_needs_a_scalar_right_side() {
+    // Decision 74: the left side decides. A scalar short-circuits, so the
+    // right side can't be a tensor; the hint's two rewrites check clean.
+    let e = one_error("fn f(c: bool, m: tensor[bool; 4]) -> tensor[bool; 4] { c && m }");
+    assert_eq!(e.0, K::WrongOperand);
+    assert_eq!(e.2, "m");
+    assert_eq!(
+        e.1,
+        "`&&` with a scalar on the left short-circuits, so its right side must be a scalar `bool` too, but this is a `bool` tensor of shape [4]"
+    );
+    assert_eq!(
+        e.4.as_deref(),
+        Some("put the tensor on the left: `m && c`, or expand the scalar: `expand(c, 4) && m`")
+    );
+    clean("fn f(c: bool, m: tensor[bool; 4]) -> tensor[bool; 4] { m && c }");
+    clean("fn f(c: bool, m: tensor[bool; 4]) -> tensor[bool; 4] { expand(c, 4) && m }");
+    // `||` too; with a size that isn't known, only the swap is suggested.
+    let e = one_error("fn f(c: bool, m: tensor[bool; _]) -> tensor[bool; _] { c || m }");
+    assert_eq!(e.4.as_deref(), Some("put the tensor on the left: `m || c`"));
+    // Two scalars, two tensors, a tensor on the left, and a right side whose
+    // rank isn't known (checked when the program runs) are all fine.
+    clean("fn f(a: bool, b: bool) -> bool { a && b || !a }");
+    clean("fn f(m: tensor[bool; 4], n: tensor[bool; 4]) -> tensor[bool; 4] { m && n || m }");
+    clean("fn f(c: bool, m: tensor[bool; 4]) -> tensor[bool; 4] { m || c }");
+    clean("fn f(c: bool, m) -> bool { c && m }");
+}
+
+#[test]
+fn an_integer_literal_must_fit_its_type() {
+    // The owner's four cases: a known type, a folded `-`, a constant, and a
+    // literal beyond `i128`. The message gives the type's range.
+    let e = one_error("fn f() -> i8 { 300 }");
+    assert_eq!(e.0, K::LiteralRange);
+    assert_eq!(
+        e.1,
+        "integer literal `300` doesn't fit `i8`, which holds -128 to 127"
+    );
+    assert_eq!(e.2, "300");
+    let e = one_error("fn f() -> u8 { -1 }");
+    assert_eq!(
+        e.1,
+        "integer literal `-1` doesn't fit `u8`, which holds 0 to 255"
+    );
+    assert_eq!(e.2, "-1");
+    let e = one_error("let X: i4 = 8;");
+    assert_eq!(
+        e.1,
+        "integer literal `8` doesn't fit `i4`, which holds -8 to 7"
+    );
+    let e = one_error("fn f() -> i64 { 170141183460469231731687303715884105728 }");
+    assert_eq!(
+        e.1,
+        "integer literal `170141183460469231731687303715884105728` doesn't fit `i64`, which holds -9223372036854775808 to 9223372036854775807"
+    );
+    // A suffix fixes the type; a default `i64` is checked too.
+    let e = one_error("fn f() -> u8 { 256_u8 }");
+    assert_eq!(
+        e.1,
+        "integer literal `256_u8` doesn't fit `u8`, which holds 0 to 255"
+    );
+    one_error("fn f() { let k = 9_223_372_036_854_775_808; }");
+    // The `-` is folded first, so the most negative value fits; the edges of
+    // every range fit.
+    clean("let X: i4 = -8;\nlet Y = -8_i4;\nlet Z: i4 = 7;");
+    clean(
+        "fn f() -> i8 { -128 }\nfn g() -> i8 { 127 }\nfn h() -> u64 { 18_446_744_073_709_551_615 }",
+    );
+    clean("fn f() -> i64 { -9_223_372_036_854_775_808 }");
+    // Only a `-` written right before the literal folds: `-(8)` is `8` negated.
+    one_error("let X: i4 = -(8);");
+    // In an array and an index too.
+    let found = errors(
+        "fn f(x: tensor[u8; 4]) -> u8 {\n    let a: tensor[u8; 2] = [1, 999];\n    x[0] + a[0]\n}",
+    );
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].2, "999");
+}
+
+#[test]
+fn a_literal_whose_type_is_known_only_at_runtime_is_checked_then() {
+    // Beside an untyped value, or of a dtype variable, the type isn't known
+    // here: the interpreter checks it (decision 67).
+    clean("fn f(u) { u * 300; }");
+    clean("fn f(x: tensor[E; N]) -> tensor[E; N] where E: int { x * 300 }");
+    // A literal beyond `i128` fits nothing, whatever its type turns out to be.
+    let e = one_error("fn f(u) { u + 340282366920938463463374607431768211456; }");
+    assert_eq!(e.0, K::LiteralRange);
+    assert_eq!(
+        e.1,
+        "integer literal `340282366920938463463374607431768211456` is too large for any integer type; the widest, `u64`, holds 0 to 18446744073709551615"
+    );
+    // An integer literal that becomes a float is a float (decision 69).
+    clean("fn f(x: tensor[f16; 4]) -> tensor[f16; 4] { x * 300 }");
+}
+
+#[test]
+fn weak_values_are_those_no_context_determined() {
+    // The table gives them their default, and `weak` lists them: the
+    // interpreter lets them adapt, as unsuffixed literals (C4).
+    let is_weak = |src: &str, needle: &str| {
+        let (_, _, out) = checked(src);
+        let at = src.find(needle).expect("needle");
+        out.is_weak(efe_parser::Span::new(at, at + needle.len()))
+    };
+    assert!(is_weak("fn f(u) { u * 300; }", "300"));
+    assert!(is_weak("fn f() { print(3); }", "3"));
+    // A context, or a rule, determines the rest.
+    assert!(!is_weak(
+        "fn f(x: tensor[f32; 4]) -> tensor[f32; 4] { x * 2 }",
+        "2"
+    ));
+    assert!(!is_weak("fn f() { let k = 3; print(k); }", "3"));
+    assert!(!is_weak("fn f() -> i8 { 100 }", "100"));
+    assert_eq!(type_of("fn f(u) { u * 300; }", "300", 0), "i64");
+}

@@ -87,6 +87,12 @@ pub enum CheckErrorKind {
     Unsupported,
     /// A layer that contains itself, directly or through other layers.
     LayerCycle,
+    /// An integer literal outside the range of the type it has, or beyond
+    /// what any integer type holds.
+    LiteralRange,
+    /// A layer built without any member that gives a size one of the
+    /// initializers it runs reads.
+    LayerSize,
 }
 
 /// Renders `err` in the lexer's caret format, with its label after the carets.

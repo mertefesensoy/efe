@@ -1,0 +1,9 @@
+// A generic function stays generic: its literals and conversions have type
+// `E`, bound at each call.
+fn halve(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float {
+    x * 0.5 + E(1)
+}
+
+fn use_both(a: tensor[f32; 2], b: tensor[bf16; 3, 3]) -> f32 {
+    sum(halve(a)) + f32(sum(halve(b)))
+}

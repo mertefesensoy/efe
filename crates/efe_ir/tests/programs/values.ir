@@ -1,0 +1,34 @@
+
+fn @pick(%n: i64) -> f32 @3:1 {
+  %0 = const 0.5 : f32 @5:20
+  %1 = const 2.0 : f32 @6:16
+  %2 = mul %0, %1 : f32 @6:9
+  %3 = const 0 : i64 @8:12
+  %4 = lt %n, %3 : bool @8:8
+  if %4 @8:5 {
+    %5 = const "negative" : str @9:15
+    print %5 @9:9
+    yield @8:14
+  } else {
+    yield @8:5
+  }
+  %6 = const 0 : i64 @11:13
+  %7 = eq %n, %6 : bool @11:8
+  %8 = if %7 : f32 @11:5 {
+    yield %2 @11:15
+  } else {
+    %9 = const 1 : i64 @13:20
+    %10 = eq %n, %9 : bool @13:15
+    %11 = if %10 : f32 @13:12 {
+      %12 = const 1.0 : f32 @14:16
+      %13 = add %2, %12 : f32 @14:9
+      yield %13 @13:22
+    } else {
+      %14 = const 1.0 : f32 @16:16
+      %15 = sub %2, %14 : f32 @16:9
+      yield %15 @15:12
+    }
+    yield %11 @13:12
+  }
+  return %8 @11:5
+}

@@ -1,0 +1,173 @@
+//! One small program per construct, each with its golden IR: every
+//! `tests/programs/NAME.efe` lowers to `tests/programs/NAME.ir`.
+//!
+//! To update one after an intended change, predict the diff, run
+//! `EFE_BLESS=1 cargo test -p efe_ir --test constructs`, and compare.
+
+mod common;
+
+use common::{golden, ir, root};
+
+/// The programs, so that a missing file fails instead of being skipped.
+const PROGRAMS: &[&str] = &[
+    "builtins",
+    "constants",
+    "early_return",
+    "generics",
+    "grad",
+    "gradual",
+    "layers",
+    "named_args",
+    "pipes",
+    "places",
+    "short_circuit",
+    "sizes",
+    "values",
+];
+
+#[test]
+fn every_construct_lowers_to_its_golden_ir() {
+    let dir = root().join("crates/efe_ir/tests/programs");
+    let mut found: Vec<String> = std::fs::read_dir(&dir)
+        .expect("read tests/programs")
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension()? != "efe" {
+                return None;
+            }
+            Some(p.file_stem()?.to_string_lossy().into_owned())
+        })
+        .collect();
+    found.sort();
+    assert_eq!(found, PROGRAMS, "update PROGRAMS to match tests/programs");
+    for name in PROGRAMS {
+        let src = std::fs::read_to_string(dir.join(format!("{name}.efe")))
+            .expect("read a program")
+            .replace("\r\n", "\n");
+        golden(&dir.join(format!("{name}.ir")), &ir(&src));
+    }
+}
+
+/// The text of program `name`'s function `f`, from the header to its `}`.
+fn function(name: &str, f: &str) -> String {
+    let src =
+        std::fs::read_to_string(root().join(format!("crates/efe_ir/tests/programs/{name}.efe")))
+            .expect("read a program")
+            .replace("\r\n", "\n");
+    let text = ir(&src);
+    let start = text
+        .find(&format!("fn @{f}("))
+        .unwrap_or_else(|| panic!("no function {f}"));
+    let end = text[start..]
+        .find("\n}\n")
+        .map_or(text.len(), |e| start + e + 3);
+    text[start..end].to_owned()
+}
+
+// A few properties checked directly, so they don't rest on the snapshots
+// alone.
+
+#[test]
+fn a_scalar_and_short_circuits_into_an_if() {
+    let f = function("short_circuit", "logic");
+    // `c && d`: `d` only runs in the `then` region; the `else` gives false.
+    assert!(f.contains("%0 = if %c : bool"), "{f}");
+    assert!(f.contains("const false : bool"), "{f}");
+    // A tensor is elementwise; an unknown rank decides at runtime.
+    assert!(f.contains("= or %m, %m : tensor[bool; 3]"), "{f}");
+    assert!(f.contains("= and_then %u"), "{f}");
+    // The right side of a scalar `||` whose rank isn't known is checked.
+    assert!(f.contains("check"), "{f}");
+}
+
+#[test]
+fn sizes_are_read_from_their_arguments() {
+    let f = function("sizes", "sizes");
+    assert!(f.contains("dim %x, 0 : i64"), "{f}");
+    assert!(f.contains("dim %x, 1 : i64"), "{f}");
+    assert!(f.contains("dim %x, -1 : i64"), "{f}");
+    // `M` through `o.p.a`.
+    assert!(f.contains("field %o.p : Pair[M]"), "{f}");
+    let f = function("sizes", "Lin.forward");
+    assert!(f.contains("field %self.W : tensor[f32; I, O]"), "{f}");
+    // `N` takes its context's type: `f32` beside a float; converted by
+    // `f32(N)`, nothing determines it, so it is weak.
+    let f = function("sizes", "scale");
+    assert!(f.contains("dim %x, 0 : f32"), "{f}");
+    assert!(f.contains("dim %x, 0 : _"), "{f}");
+}
+
+#[test]
+fn a_construction_reads_its_sizes_from_the_members_given() {
+    let f = function("layers", "build");
+    // `O` comes from the given `W`, for the initializers of `b` and `m`.
+    assert!(f.contains("dim %w, 1 : i64"), "{f}");
+    assert!(f.contains("call @Lin.init.b("), "{f}");
+    // `Sq(W: q)` gives `W`, so its initializer doesn't run.
+    assert!(!f.contains("call @Sq.init.W("), "{f}");
+    assert!(!f.contains("dim.unbound"), "{f}");
+}
+
+#[test]
+fn a_size_with_no_source_raises_at_runtime() {
+    // `M` is `N` of `Twice`, which only appears as `2 * N`.
+    let f = function("sizes", "half");
+    assert!(f.contains("dim.unbound M"), "{f}");
+}
+
+#[test]
+fn a_weak_literal_has_an_unknown_element_type() {
+    // `u * 2.5` beside an untyped value: the literal takes its type when the
+    // program runs (C4). A literal a context types keeps that type.
+    let src =
+        "fn f(u, x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let a = u * 2.5;\n    x * 2.0\n}\n";
+    let text = ir(src);
+    assert!(text.contains("const 2.5 : _"), "{text}");
+    assert!(text.contains("const 2.0 : f32"), "{text}");
+}
+
+#[test]
+fn assignment_evaluates_the_value_first() {
+    let f = function("places", "update");
+    // `q.a[0, 1] = 3.0`: the value, the indices, then the read and the writes.
+    let after = &f[f.find("const 3.0").expect("the value")..];
+    // The indices are weak literals: no context types them (C4).
+    let index = after.find("const 0 : _").expect("an index");
+    let read = after.find("local.get $q").expect("the read");
+    let write = after.find("index_set").expect("the write");
+    assert!(index < read && read < write, "{f}");
+}
+
+#[test]
+fn only_a_function_with_grad_has_a_tape() {
+    let src = std::fs::read_to_string(root().join("crates/efe_ir/tests/programs/grad.efe"))
+        .expect("read a program");
+    let m = common::lowered(&src);
+    let taped: Vec<&str> = m
+        .functions
+        .iter()
+        .filter(|f| f.tape)
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(taped, ["step"]);
+}
+
+#[test]
+fn constants_are_ordered_by_dependency_then_source() {
+    let src = std::fs::read_to_string(root().join("crates/efe_ir/tests/programs/constants.efe"))
+        .expect("read a program");
+    let m = common::lowered(&src);
+    let order: Vec<&str> = m.globals.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(order, ["B", "A", "EPS", "D", "W"]);
+    let untyped: Vec<&str> = m
+        .globals
+        .iter()
+        .filter(|g| g.untyped)
+        .map(|g| g.name.as_str())
+        .collect();
+    assert_eq!(untyped, ["B", "A", "EPS"]);
+    // An untyped float is computed in f64.
+    let text = efe_ir::print(&m, &src);
+    assert!(text.contains("global @EPS: f64 untyped"), "{text}");
+}

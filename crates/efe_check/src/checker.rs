@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use efe_parser::{
     Block, BoundKind, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl,
-    Ident, ItemKind, LayerDecl, MemberKind, Span, Stmt, StmtKind, Type, TypeKind,
+    Ident, ItemKind, LayerDecl, Lit, MemberKind, Span, Stmt, StmtKind, Type, TypeKind, UnaryOp,
 };
 use efe_resolve::{DefId, DefKind, LineIndex, ResolveOutput, Role};
 
@@ -29,6 +29,14 @@ use crate::infer::{Infer, Kind};
 use crate::ty::{
     Dt, Names, Rest, Shape, TensorTy, Ty, bool_ty, i64_ty, is_float, is_int, write_ty,
 };
+
+/// What a run of the checker gives back.
+pub(crate) struct Checked {
+    pub(crate) types: Vec<(Span, Ty)>,
+    pub(crate) errors: Vec<CheckError>,
+    pub(crate) untyped: Vec<DefId>,
+    pub(crate) weak: Vec<Span>,
+}
 
 /// A function's or method's types, as written.
 pub(crate) struct FnSig<'a> {
@@ -57,6 +65,9 @@ pub(crate) enum Member {
         /// True if it has an initializer, so building the layer may leave it
         /// out.
         init: bool,
+        /// The layer's sizes its initializer reads as values (`K` in
+        /// `normal(K, K)`): building the layer without this member needs them.
+        reads: Vec<DefId>,
         /// Its name, for errors at the declaration.
         span: Span,
     },
@@ -152,8 +163,9 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
-    /// Checks the file; returns every expression's type and every error.
-    pub(crate) fn run(mut self, file: &File<'a>) -> (Vec<(Span, Ty)>, Vec<CheckError>) {
+    /// Checks the file; returns every expression's type, every error, the
+    /// untyped constants, and the weak values (see [`crate::CheckOutput`]).
+    pub(crate) fn run(mut self, file: &File<'a>) -> Checked {
         self.signatures(file);
         self.constants(file);
         for item in &file.items {
@@ -180,15 +192,140 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
 
-        // Defaults for whatever is still open, then a sorted, unique table.
+        // What is still open now, no context determined: a weak value. Found
+        // before any default is given, since defaulting one value settles
+        // every value that shares its variable.
         let mut types = std::mem::take(&mut self.types);
+        let mut weak: Vec<Span> = Vec::new();
+        for (span, ty) in &types {
+            if let Ty::Tensor(t) = ty {
+                if matches!(self.infer.resolve(t.dtype), Dt::Var(_)) {
+                    weak.push(*span);
+                }
+            }
+        }
+        weak.sort_by_key(|s| (s.start, s.end));
+        weak.dedup();
+        // Defaults for whatever is still open, then a sorted, unique table.
         for (_, ty) in &mut types {
             *ty = self.zonk(ty, true);
         }
         types.sort_by_key(|(span, _)| (span.start, span.end));
         types.dedup_by_key(|(span, _)| (span.start, span.end));
+        // Literals once their types are settled.
+        self.literal_ranges(file, &types, &weak);
         self.errors.sort_by_key(|e| e.span.start);
-        (types, self.errors)
+        let mut untyped: Vec<DefId> = self
+            .consts
+            .iter()
+            .filter(|(_, info)| info.untyped.is_some())
+            .map(|(def, _)| *def)
+            .collect();
+        untyped.sort_unstable();
+        Checked {
+            types,
+            errors: self.errors,
+            untyped,
+            weak,
+        }
+    }
+
+    // ----- Integer literals -----
+
+    /// Reports every integer literal that doesn't fit the type it has once
+    /// inference is done: `300` as an `i8`, `-1` as a `u8`, `8` as an `i4`.
+    /// A `-` right before a literal is part of it, so `-8_i4` fits. A weak
+    /// literal (no context determined its type, as beside an untyped value)
+    /// or one of a dtype variable is checked when the program runs. A
+    /// literal beyond `i128` fits nothing, whatever its type.
+    #[inline(never)]
+    fn literal_ranges(&mut self, file: &File<'a>, types: &[(Span, Ty)], weak: &[Span]) {
+        let mut lits: Vec<IntLit<'a>> = Vec::new();
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Const(c) => int_literals(&c.value, &mut lits),
+                ItemKind::Fn(f) => {
+                    if let Some(body) = &f.body {
+                        block_literals(body, &mut lits);
+                    }
+                }
+                ItemKind::Layer(layer) => {
+                    for m in &layer.members {
+                        match &m.kind {
+                            MemberKind::Param { init: Some(e), .. }
+                            | MemberKind::Buffer { init: Some(e), .. } => {
+                                int_literals(e, &mut lits)
+                            }
+                            MemberKind::Fn(f) => {
+                                if let Some(body) = &f.body {
+                                    block_literals(body, &mut lits);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                ItemKind::Struct(_) | ItemKind::Error => {}
+            }
+        }
+        for lit in lits {
+            let ty = types
+                .binary_search_by_key(&(lit.lit.start, lit.lit.end), |(s, _)| (s.start, s.end))
+                .ok()
+                .map(|i| &types[i].1);
+            let is_weak = weak
+                .binary_search_by_key(&(lit.lit.start, lit.lit.end), |s| (s.start, s.end))
+                .is_ok();
+            let int = match ty {
+                Some(_) if is_weak => None,
+                Some(Ty::Tensor(t)) => match t.dtype {
+                    Dt::Known(ElemType::Num(d)) if crate::ty::is_int(ElemType::Num(d)) => Some(d),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let value = lit
+                .digits
+                .replace('_', "")
+                .parse::<i128>()
+                .ok()
+                .and_then(|v| {
+                    if lit.negative {
+                        v.checked_neg()
+                    } else {
+                        Some(v)
+                    }
+                });
+            let text = self.text(lit.at);
+            match (int, value) {
+                (Some(d), v) => {
+                    let (lo, hi) = int_range(d);
+                    if v.is_none_or(|v| v < lo || v > hi) {
+                        self.error(
+                            CheckErrorKind::LiteralRange,
+                            lit.at,
+                            format!(
+                                "integer literal `{text}` doesn't fit `{}`, which holds {lo} to {hi}",
+                                d.as_str()
+                            ),
+                            None,
+                            None,
+                        );
+                    }
+                }
+                (None, None) => self.error(
+                    CheckErrorKind::LiteralRange,
+                    lit.at,
+                    format!(
+                        "integer literal `{text}` is too large for any integer type; the widest, `u64`, holds 0 to {}",
+                        u64::MAX
+                    ),
+                    None,
+                    None,
+                ),
+                (None, Some(_)) => {}
+            }
+        }
     }
 
     // ----- Lookups -----
@@ -253,22 +390,26 @@ impl<'a, 'r> Checker<'a, 'r> {
                             MemberKind::Param { name, ty, init } => {
                                 let ty = self.ty_of(ty);
                                 self.trainable(*name, &ty);
+                                let reads = self.sizes_read(init.as_ref(), layer_def);
                                 members.push((
                                     name.name,
                                     Member::Value {
                                         ty,
                                         init: init.is_some(),
+                                        reads,
                                         span: name.span,
                                     },
                                 ));
                             }
                             MemberKind::Buffer { name, ty, init } => {
                                 let ty = self.ty_of(ty);
+                                let reads = self.sizes_read(init.as_ref(), layer_def);
                                 members.push((
                                     name.name,
                                     Member::Value {
                                         ty,
                                         init: init.is_some(),
+                                        reads,
                                         span: name.span,
                                     },
                                 ));
@@ -299,6 +440,27 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// Checks each member's initializer against the member's type, in the
     /// layer's own context: its sizes are fixed, as in its methods.
+    /// The sizes of `layer` that an initializer reads as values, in the
+    /// order it first reads them; none without one.
+    fn sizes_read(&self, init: Option<&Expr<'a>>, layer: DefId) -> Vec<DefId> {
+        let Some(init) = init else {
+            return Vec::new();
+        };
+        let uses = &self.res.uses;
+        let first = uses.partition_point(|u| u.span.start < init.span.start);
+        let mut out = Vec::new();
+        for u in uses[first..]
+            .iter()
+            .take_while(|u| u.span.start < init.span.end)
+        {
+            let of_layer = matches!(self.kind(u.def), DefKind::DimVar { owner } if owner == layer);
+            if u.role == Role::Value && of_layer && !out.contains(&u.def) {
+                out.push(u.def);
+            }
+        }
+        out
+    }
+
     fn initializers(&mut self, layer: &LayerDecl<'a>, def: DefId) {
         for member in &layer.members {
             let (MemberKind::Param {
@@ -959,12 +1121,18 @@ impl<'a, 'r> Checker<'a, 'r> {
         };
         if !ok {
             let shown = self.show(ty);
+            let hint = match ty {
+                Ty::Tensor(t) if t.shape.is_scalar() => {
+                    self.fill_hint(span, Dt::Known(ElemType::Bool))
+                }
+                _ => None,
+            };
             self.error(
                 CheckErrorKind::WrongOperand,
                 span,
                 format!("the condition of {what} must be a `bool`, not `{shown}`"),
                 None,
-                None,
+                hint,
             );
         }
     }
@@ -1057,14 +1225,51 @@ impl<'a, 'r> Checker<'a, 'r> {
             return true;
         }
         let (g, e) = (self.show(got), self.show(expected));
+        // The hint only when converting fixes it: the shapes already fit.
+        let hint = match (got, expected) {
+            (Ty::Tensor(g), Ty::Tensor(e)) if self.shapes_fit(&g.shape, &e.shape) => {
+                self.fill_hint(span, e.dtype)
+            }
+            _ => None,
+        };
         self.error(
             CheckErrorKind::Mismatch,
             span,
             format!("mismatched types: {what} should be `{e}`, but this is `{g}`"),
             None,
-            None,
+            hint,
         );
         false
+    }
+
+    /// The hint for `zeros(…)` or `ones(…)` at `at` where an integer or a
+    /// `bool` of type `want` is expected (decision 64): they make floats, so
+    /// convert, as in "`zeros` makes floats; convert it: `i64(zeros(4))`".
+    /// `None` for anything else, or when `want` isn't a known integer or
+    /// `bool`.
+    pub(crate) fn fill_hint(&mut self, at: Span, want: Dt) -> Option<String> {
+        let e = match self.infer.resolve(want) {
+            Dt::Known(e) => e,
+            // A bounded `I: int` at a call: the default integer type.
+            v @ Dt::Var(_) if self.infer.kind(v) == Some(Kind::Int) => crate::ty::i64_ty(),
+            _ => return None,
+        };
+        if !(e == ElemType::Bool || crate::ty::is_int(e)) {
+            return None;
+        }
+        // A call's span starts with its callee, so the use found at the
+        // span's start is the called name.
+        let def = self.use_def(at)?;
+        let d = self.res.def(def);
+        if d.kind != DefKind::BuiltinFn || !matches!(d.name, "zeros" | "ones") {
+            return None;
+        }
+        Some(format!(
+            "`{}` makes floats; convert it: `{}({})`",
+            d.name,
+            e.as_str(),
+            self.text(at)
+        ))
     }
 
     /// True if a value of type `got` fits where `expected` is needed. Unknown
@@ -1552,4 +1757,101 @@ fn spans_in_type(ty: &Type<'_>, out: &mut Vec<Span>) {
 /// `bool` as a scalar type.
 pub(crate) fn bool_scalar() -> Ty {
     Ty::scalar(Dt::Known(bool_ty()))
+}
+
+/// An integer literal, with a `-` written right before it folded in.
+struct IntLit<'a> {
+    /// The literal itself, whose type the table holds.
+    lit: Span,
+    /// What an error points at: the literal, or the `-` and the literal.
+    at: Span,
+    /// Its digits, `_` separators included.
+    digits: &'a str,
+    /// True for `-` right before it.
+    negative: bool,
+}
+
+/// The smallest and largest value of an integer dtype.
+fn int_range(d: efe_parser::Dtype) -> (i128, i128) {
+    use efe_parser::Dtype as D;
+    match d {
+        D::I4 => (-8, 7),
+        D::I8 => (i8::MIN.into(), i8::MAX.into()),
+        D::I16 => (i16::MIN.into(), i16::MAX.into()),
+        D::I32 => (i32::MIN.into(), i32::MAX.into()),
+        D::I64 => (i64::MIN.into(), i64::MAX.into()),
+        D::U8 => (0, u8::MAX.into()),
+        D::U16 => (0, u16::MAX.into()),
+        D::U32 => (0, u32::MAX.into()),
+        D::U64 => (0, u64::MAX.into()),
+        // Not integers: never asked.
+        _ => (i128::MIN, i128::MAX),
+    }
+}
+
+/// Every integer literal in `expr`, with a work list (an expression tree may
+/// be about 1024 levels deep).
+fn int_literals<'a>(expr: &Expr<'a>, out: &mut Vec<IntLit<'a>>) {
+    let mut work = vec![expr];
+    while let Some(e) = work.pop() {
+        match &e.kind {
+            ExprKind::Lit(Lit::Int { digits, .. }) => out.push(IntLit {
+                lit: e.span,
+                at: e.span,
+                digits,
+                negative: false,
+            }),
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => match &operand.kind {
+                ExprKind::Lit(Lit::Int { digits, .. }) => out.push(IntLit {
+                    lit: operand.span,
+                    at: e.span,
+                    digits,
+                    negative: true,
+                }),
+                _ => work.push(operand),
+            },
+            ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
+            ExprKind::Array(items) => work.extend(items),
+            ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => work.push(inner),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                work.push(lhs);
+                work.push(rhs);
+            }
+            ExprKind::Range { start, end } => {
+                work.extend(start.iter().map(|b| &**b));
+                work.extend(end.iter().map(|b| &**b));
+            }
+            ExprKind::Call { callee, args } => {
+                work.push(callee);
+                work.extend(args.iter().map(|a| &a.value));
+            }
+            ExprKind::Index { base, indices } => {
+                work.push(base);
+                work.extend(indices);
+            }
+            ExprKind::Field { base, .. } => work.push(base),
+            ExprKind::Grad { expr, wrt } => {
+                work.push(expr);
+                work.push(wrt);
+            }
+            ExprKind::If(if_expr) => {
+                work.push(&if_expr.cond);
+                block_exprs(&if_expr.then_block, &mut work);
+                work.extend(if_expr.else_branch.iter());
+            }
+            ExprKind::Block(block) => block_exprs(block, &mut work),
+        }
+    }
+}
+
+/// Every integer literal in a block.
+fn block_literals<'a>(block: &Block<'a>, out: &mut Vec<IntLit<'a>>) {
+    let mut work = Vec::new();
+    block_exprs(block, &mut work);
+    for e in work {
+        int_literals(e, out);
+    }
 }

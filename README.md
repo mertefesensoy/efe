@@ -12,18 +12,23 @@ This repository holds the toolchain so far:
 - **`crates/efe_resolve`** connects every name in that tree to its declaration.
 - **`crates/efe_check`** gives every expression a type and a shape, and reports
   what doesn't fit, such as `[B, T, D] @ [V, D]`.
+- **`crates/efe_ir`** lowers a checked file to the intermediate representation
+  (IR): SSA values with structured control flow. `efe ir file.efe` prints it.
 - **`std/prelude.efe`** is the standard library: the built-in functions,
   declared in the language itself. The resolver takes their names from it,
   and the checker their signatures.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
-  stage there is and prints its diagnostics. Each new stage plugs into it.
+  checking stage and prints its diagnostics; `efe ir file.efe` also lowers the
+  file and prints its IR. Each new stage plugs into it.
 
 All crates share the same guarantees:
 
 - **Pure Rust, `std` only.** Each crate depends only on the workspace crates
   below it: the parser on the lexer, the resolver on both, the checker on all
-  three, the CLI on the parser, the resolver and the checker. None has
-  dev-dependencies.
+  three, the IR on all four, the CLI on the parser, the resolver, the checker
+  and the IR. The one dev-dependency is `efe_ir`, in the parser, the resolver
+  and the checker: their test helpers lower every program that checks clean
+  (see "Testing").
 - **Safe.** All crates are `#![forbid(unsafe_code)]`.
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
@@ -38,6 +43,7 @@ All crates share the same guarantees:
 cargo build
 cargo test
 cargo run --bin efe -- check examples/tiny_transformer.efe
+cargo run --bin efe -- ir examples/tiny_transformer.efe
 cargo run --example parse_dump -- examples/tiny_transformer.efe
 cargo run --example dump -- examples/attention.efe
 ```
@@ -55,6 +61,7 @@ could not be read.
 
 ```text
 efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
+efe ir <file.efe>         check a file, then print its intermediate representation
 efe --help                print usage
 efe --version             print the version
 ```
@@ -74,8 +81,13 @@ bad.efe: 1 error
 
 - **Output.** Diagnostics use the lexer's caret format, with the file's path in
   the `-->` line, as rustc prints them. Each file ends with one summary line:
-  `path: ok`, or `path: N errors`. Everything goes to stderr except `--help` and
-  `--version`.
+  `path: ok`, or `path: N errors`. Everything goes to stderr except `--help`,
+  `--version` and the IR that `efe ir` prints.
+- **`efe ir`** takes one file. If it checks clean, its IR goes to stdout (see
+  "The IR" below) and the exit status is 0; otherwise its diagnostics and the
+  summary line go to stderr, with status 1, as for `efe check`. A module that
+  breaks the IR verifier's rules is a bug in the toolchain; it is reported on
+  stderr, with status 1.
 - **Exit status.** 0 if every file is clean, and 1 if any file has errors. A
   usage error, or a file that cannot be read or is not UTF-8, gives 2, which
   wins over 1.
@@ -263,7 +275,7 @@ error: matmul inner dimensions don't match
 | Item | What it is |
 |------|------------|
 | `check(src, &file, &resolved) -> CheckOutput` | Checks a parsed and resolved file. Never panics; treats `Error` nodes and unresolved names as already reported. |
-| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start). `type_at(span)`, `has_errors()`. |
+| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start), `untyped_constants` (the constants each use of which adapts to its context), `weak` (the values no context typed, whose type the table gives as its default). `type_at(span)`, `is_weak(span)`, `has_errors()`. |
 | `CheckError` | `kind` (`CheckErrorKind`), `message`, `span`, `line`, `col`, `label` (the note after the carets), `hint`. Implements `Display` and `std::error::Error`. |
 | `render_check_error(src, &err)` | The lexer's caret format, with the label after the carets. |
 | `type_text(&ty, &resolved)` | A type as you would write it: `tensor[bf16; B, _, 4 * D]`, `f32`, `Batch[B, T]`. |
@@ -298,7 +310,13 @@ error: matmul inner dimensions don't match
   - Unsuffixed literals, sizes read as numbers (`1.0 / sqrt(D)`), and top-level
     constants without an annotation take their type from context, or `i64` and
     `f32` when there is none. A local `let k = 3;` is an `i64`, fixed where it
-    is bound.
+    is bound. A value no context typed (`300` in `u * 300` with an untyped
+    `u`) is weak: when the program runs it takes the type of what it meets.
+  - **An integer literal must fit its type.** `300` as an `i8` is an error
+    ("integer literal `300` doesn't fit `i8`, which holds -128 to 127"), and
+    so are `-1` as a `u8` and any literal beyond `i128`. A `-` written right
+    before a literal is part of it, so `-8_i4` fits. A weak literal is
+    checked when the program runs.
   - `f32(x)` converts: it keeps `x`'s shape and changes its element type.
 - **Elementwise operators** (`+ - / % ** .*` and comparisons): two shapes
   combine when they are equal, or when the lower-rank one equals the other's
@@ -308,6 +326,12 @@ error: matmul inner dimensions don't match
   matmul's batch dimensions too). `/` on integers truncates.
 - **`*` needs a scalar on one side.** `A * W` on two matrices is an error whose
   hint points to `.*` (elementwise) and `@` (matrix product).
+- **`&&` and `||`: the left side decides.** A scalar `bool` on the left
+  short-circuits (the right side runs only if needed), so the right side must
+  be a scalar `bool` too: `c && m` with a tensor `m` is an error, with the hint
+  to put the tensor on the left (`m && c`) or to expand the scalar. A tensor
+  on the left is elementwise, both sides evaluated. A right side whose rank
+  isn't known is checked when the program runs.
 - **`@`** follows NumPy. The inner sizes (the left's last, and the right's
   second to last) must be equal, and the leading dimensions combine as for an
   elementwise operator: `[B, T, D] @ [D, V]` is `[B, T, V]`. A rank-1 operand
@@ -349,7 +373,10 @@ error: matmul inner dimensions don't match
   - **Building.** `Attention()` builds a layer. Members are given by name and
     override their initializers (`Attention(W_q: w)`); a member without an
     initializer must be given ("`Attention(…)` needs `causal_mask`, which has
-    no initializer"). The layer's own sizes are renamed for each call, so the
+    no initializer"). A layer size an initializer reads (`Q` in `param W:
+    tensor[f32; Q, Q] = normal(Q, Q)`) must come from a member given, one
+    that has it as a whole dimension: `Sq()` is an error, with the hint
+    `Sq(W: …)`. The layer's own sizes are renamed for each call, so the
     members given must agree on them; the result's type is the layer, whose
     sizes stay unknown from outside.
   - **`param` or `buffer`.** A `param` is trained, so it must be a float
@@ -445,7 +472,7 @@ rule:
 | `len(x)`, `len(x, axis: k)` | the size of dimension `k` (0 by default): an integer that adapts like a size |
 | `transpose(x, a, b)`, `transpose(x)` | `x` with dimensions `a` and `b` (the last two) swapped |
 | `reshape(x, d1, …, dn)` | `x`'s elements as `[d1, …, dn]`; the element count must stay the same |
-| `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts |
+| `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts. Where an integer or a `bool` is expected, the error's hint converts: "`zeros` makes floats; convert it: `i64(zeros(4))`" |
 | `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
 | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
@@ -456,6 +483,111 @@ rule:
 An axis counts from the end when negative (`-1` is the last), and its value
 must be known: a literal, `-1`, or a constant. When it or the tensor's rank
 isn't known, the shape is unknown. An axis out of range is an error.
+
+## The IR
+
+`efe_ir::lower(src, &file, &resolved, &checked)` turns a checked file into a
+`Module`: the program as SSA values with structured control flow, in the
+style of MLIR's `scf` dialect. It is what the interpreter will run, and what
+compile-time differentiation and code generation will start from. `efe ir`
+prints it:
+
+```text
+fn @report(%step: i64, %loss: f32) @152:1 {
+  %0 = const 100 : i64 @154:15
+  %1 = rem %step, %0 : i64 @154:8
+  %2 = const 0 : i64 @154:22
+  %3 = ne %1, %2 : bool @154:8
+  if %3 @154:5 {
+    return @155:9
+  } else {
+    yield @154:5
+  }
+  %4 = const 1000.0 : f32 @158:21
+  %5 = mul %loss, %4 : f32 @159:15
+  %6 = round %5 : f32 @159:9
+  %7 = div %6, %4 : f32 @159:9
+  %8 = const "step" : str @161:11
+  print %8, %step, loss: %7 @161:5
+  return @153:33
+}
+```
+
+| Item | What it is |
+|------|------------|
+| `lower(src, &file, &resolved, &checked) -> Module` | Lowers a file that every earlier stage passed cleanly. Never panics. |
+| `lower_source(src) -> Option<Module>` | Parses, resolves, checks and lowers; `None` if any stage reported a problem. |
+| `verify(&module) -> Vec<VerifyError>` | Every structural rule the module breaks; empty for a lowered clean file. |
+| `print(&module, src) -> String` | The text form above. |
+| `Module` | `functions`, `globals` (in evaluation order), `structs`, `layers` (layouts), `defs` (names and kinds of the source's declarations), `main`. |
+| `Function`, `Region`, `Op`, `OpKind` | A function's parameters, return type, slots, body and value types; each op's result, type, span and kind. |
+
+### What the IR is
+
+- **Functions stay functions.** A method is a function `Layer.method` whose
+  first parameter is `self`. Each member initializer is a function
+  `Layer.init.member` taking the layer's sizes it reads, and each constant's
+  value is computed by a function `NAME.init`.
+- **Every op defines one value,** with a type (the checker's types: sizes stay
+  symbolic, as `tensor[bf16; B, _, 4 * D]`, and unknowns stay unknown) and the
+  span of the source it came from. An op with no meaningful value (`local.set`,
+  `print`, `for`) defines a `()` value, which the text doesn't print.
+- **`let mut` variables live in slots,** `local.get $x` and `local.set $x, %v`;
+  everything else is SSA.
+- **Control flow is structured.** `if` has two regions, which yield its value;
+  `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
+  has a condition region and a body. `return` ends any region and leaves the
+  function, and `unreachable` ends a region whose every branch returned.
+- **Tensors, structs and layers are values.** `x[i, j] = v` is
+  `local.set $x, index_set(local.get $x, [i, j], v)`, and `s.f = v` uses
+  `field_set` the same way. The value is evaluated first, then the indices,
+  as in Rust.
+- **Constants** are evaluated once, before `main`, in dependency order with
+  ties in source order. An untyped constant (`let WARMUP = 1_000;`) is
+  computed as `i64` or `f64`, and each use converts it to the type the
+  checker gave that use.
+
+### What lowering removes
+
+- `x |> f(a)` is `f(x, a)`; named arguments are put in parameter order, and a
+  struct is built with its fields in declared order.
+- An `if` used as a value yields from its regions; a block's tail is its value;
+  a body's tail is returned.
+- `Attention()` calls the initializer of every member not given, then builds
+  the layer. A layer size an initializer reads comes from a given member's
+  shape (the checker makes sure one gives it).
+- A value no context typed (see "Type and shape checking") has the element
+  type `_`: `const 300 : _`, `dim %x, 0 : _`. It takes its type when the
+  program runs.
+- A size that appears only inside arithmetic where it is bound (`2 * N`) has
+  no source; reading it is a `dim.unbound` op, which raises a runtime error
+  naming it.
+- `model - lr * g`, `-g` and `norm(model)` expand member by member, through
+  nested layers, at the expression; a result's buffers come from its left
+  layer operand.
+- A scalar `a && b` becomes `if a { b } else { false }`; a tensor's is the
+  elementwise `and`; one whose rank isn't known is `and_then`, decided when
+  the program runs.
+- A size read as a number (`zeros(B, T)`) reads the dimension of the argument
+  that binds it: `dim %x, 0`, negative after a `..`, through struct fields or
+  `self`'s members when needed.
+- A `let` annotation more precise than its value's type (an untyped
+  parameter, a `tensor[_]`) becomes a `check` op, run when the program runs.
+- A function that contains a `grad` is marked `tape`.
+
+### The verifier
+
+Every value is defined once, before its uses, in its region or an enclosing
+one, with the type its definition gives it. Every region ends in a terminator
+that fits it (an `if` arm in `yield` with a value exactly when the `if` has
+one, a loop body in a value-less `yield`, a `while` condition in `condition`;
+`return` and `unreachable` anywhere), and only there. A `return` fits the
+function's return type, a `yield` its `if`, a write its slot, a call's
+arguments the callee's parameters (element type and rank, where both are
+known). Functions, globals, slots, layouts and field indices exist, and calls
+and constructions have one value per parameter, field or member. No type is
+the already-reported `{error}`. Spans lie in the source and in their function.
+A function is marked `tape` exactly when it holds a `grad`.
 
 ## Parser API
 
@@ -1089,11 +1221,31 @@ The following are deliberately left out of v1:
   entry per span, that no inference variable is left in it, that every value
   in the tree has a type (from an independent walk), and that every
   diagnostic is sorted, positioned right, and renders with its label.
+- **IR tests** in `crates/efe_ir/tests/`. They cover:
+  - one small program per construct, each with its golden IR, in
+    `constructs.rs` (`tests/programs/NAME.efe` lowers to `NAME.ir`), plus
+    direct checks of short-circuits, size reads, an unbound layer size, the
+    order of assignment, the tape mark and the order of constants;
+  - the sample's golden IR (`tests/snapshots/tiny_transformer.ir`) and every
+    example that checks clean, in `sample.rs`;
+  - the verifier, in `verify.rs`: each test breaks one rule in a module that
+    verifies and expects that rule's error, so a verifier that accepted
+    everything would fail;
+  - a 1 MiB stack test, in `stack.rs`: the checker's deepest shapes, plus long
+    and nested short-circuits, lowered, verified and printed.
+- **Every program the other suites check also lowers.** The parser, resolver
+  and checker have `efe_ir` as a dev-dependency, and their invariant checkers
+  call `lowers(src)`: when a test input checks clean, it is lowered, verified
+  and printed. That covers about 3,000 programs, their fuzz tests included
+  (the checker's typed-expression fuzz must leave over 1,000 of its inputs
+  clean, so it feeds the IR too). The CLI's tests do the same for the sample.
 - **CLI tests** in `crates/efe_cli/tests/cli.rs`. They run the built `efe` binary
   for clean, broken, unreadable, non-UTF-8 and deeply nested files, for name
   errors, for resolution waiting on a clean parse, for type checking waiting on
   a clean resolve, for a shape error's exact output (the label after the
-  carets), and for usage errors, `--help` and `--version`.
+  carets), for `efe ir` (the sample's IR equals the golden snapshot, a file
+  with errors exits 1, usage errors exit 2), and for usage errors, `--help`
+  and `--version`.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -1125,9 +1277,10 @@ sample program. A watchdog thread fails the parser's fuzz test if it does not
 finish, which catches endless loops as well as panics.
 
 To update a golden snapshot after an intended change, run
-`EFE_BLESS=1 cargo test -p efe_parser --test sample` (the syntax tree) or
-`EFE_BLESS=1 cargo test -p efe_check --test sample` (the types), then review
-the diff of the file in that crate's `tests/snapshots/`.
+`EFE_BLESS=1 cargo test -p efe_parser --test sample` (the syntax tree),
+`EFE_BLESS=1 cargo test -p efe_check --test sample` (the types), or
+`EFE_BLESS=1 cargo test -p efe_ir --test sample --test constructs` (the IR),
+then review the diff of the files in that crate's `tests/`.
 
 ### Continuous integration
 
@@ -1195,8 +1348,19 @@ crates/efe_check/          type and shape checking
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
   tests/                   rules, library, layers, sample, stack and fuzz tests, golden snapshot
+crates/efe_ir/             the IR
+  src/lib.rs               public API: lower, lower_source, verify, print
+  src/ir.rs                Module, Function, Region, Op, OpKind and the rest
+  src/lower/mod.rs         the module: layouts, ids and the order of constants, before any body
+  src/lower/func.rs        one function: parameters, statements, slots, `if`, loops, assignment
+  src/lower/expr.rs        expressions on a heap stack; calls, built-ins, short-circuits
+  src/lower/layer.rs       layer construction, layer arithmetic and norm, where sizes are read from
+  src/types.rs             annotations as types; members seen from outside; when to check
+  src/verify.rs            the verifier
+  src/print.rs             the text form
+  tests/                   constructs, sample, verifier and stack tests; golden IR
 crates/efe_cli/            the `efe` command
-  src/main.rs              efe check, --help, --version; the 8 MiB checking thread
+  src/main.rs              efe check, efe ir, --help, --version; the 8 MiB checking thread
   tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)

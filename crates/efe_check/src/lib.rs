@@ -85,6 +85,19 @@ pub struct CheckOutput {
     pub types: Vec<(Span, Ty)>,
     /// Every problem found, sorted by span start.
     pub diagnostics: Vec<CheckError>,
+    /// The top-level constants that stay untyped (Go-like): a scalar without
+    /// an annotation whose value only literals, sizes and other untyped
+    /// constants determine, such as `let WARMUP = 1_000;`. Each use adapts
+    /// to its context, so the type table gives each use its own type.
+    /// Sorted.
+    pub untyped_constants: Vec<DefId>,
+    /// The weak values: those whose element type no context determined, so
+    /// the table gives them their default (`i64`, or `f32` for a float), as
+    /// a literal beside an untyped value (`u * 300`) or with nothing around
+    /// it (`print(3)`). When the program runs they take the type of what
+    /// they meet, as an unsuffixed literal does. A value a rule fixes (`let
+    /// k = 3;` is an `i64`) is not weak. Sorted by span (start, then end).
+    pub weak: Vec<Span>,
 }
 
 impl CheckOutput {
@@ -95,6 +108,14 @@ impl CheckOutput {
             .binary_search_by_key(&(span.start, span.end), |(s, _)| (s.start, s.end))
             .ok()
             .map(|i| &self.types[i].1)
+    }
+
+    /// True if the value at exactly `span` is weak (see [`Self::weak`]).
+    #[must_use]
+    pub fn is_weak(&self, span: Span) -> bool {
+        self.weak
+            .binary_search_by_key(&(span.start, span.end), |s| (s.start, s.end))
+            .is_ok()
     }
 
     /// True if checking found at least one problem.
@@ -111,8 +132,13 @@ impl CheckOutput {
 /// calls it on files that parsed and resolved cleanly.
 #[must_use]
 pub fn check<'a>(src: &'a str, file: &File<'a>, resolved: &ResolveOutput<'a>) -> CheckOutput {
-    let (types, diagnostics) = checker::Checker::new(src, resolved).run(file);
-    CheckOutput { types, diagnostics }
+    let out = checker::Checker::new(src, resolved).run(file);
+    CheckOutput {
+        types: out.types,
+        diagnostics: out.errors,
+        untyped_constants: out.untyped,
+        weak: out.weak,
+    }
 }
 
 /// The text of a type, as a user would write it: `tensor[bf16; B, _, 4 * D]`,

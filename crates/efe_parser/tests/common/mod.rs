@@ -129,6 +129,7 @@ pub fn positions(src: &str) -> Vec<Option<(u32, u32)>> {
 ///
 /// And `to_sexpr` handles the tree.
 pub fn check_invariants(src: &str, out: &ParseOutput<'_>) {
+    lowers(src);
     let mut walker = SpanCheck { src, nodes: 0 };
     walker.file(&out.file);
 
@@ -436,5 +437,19 @@ impl SpanCheck<'_> {
                 self.block(span, block);
             }
         }
+    }
+}
+
+/// Stage 3a (decision 75): every program that checks clean also lowers to
+/// the IR, the IR passes the verifier, and it prints. A program with errors
+/// at any stage is skipped.
+pub fn lowers(src: &str) {
+    if let Some(module) = efe_ir::lower_source(src) {
+        let broken = efe_ir::verify(&module);
+        assert!(
+            broken.is_empty(),
+            "the IR of {src:?} breaks the verifier's rules: {broken:#?}"
+        );
+        let _ = efe_ir::print(&module, src);
     }
 }

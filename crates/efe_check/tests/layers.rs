@@ -271,3 +271,54 @@ fn the_expand_hint_covers_matmul_and_maximum() {
         Some("a lower-rank tensor must equal the other's last dimensions exactly")
     );
 }
+
+// ----- Sizes at construction (Stage 3a) -----
+
+#[test]
+fn building_a_layer_needs_every_size_its_initializers_read() {
+    let sq = "layer Sq {\n    param W: tensor[f32; Q, Q] = normal(Q, Q, std: 0.1);\n}\n";
+    // `Sq()` runs `W`'s initializer, which reads `Q`, and nothing gives `Q`.
+    let e = one_error(&format!("{sq}fn f() -> Sq {{ Sq() }}"));
+    assert_eq!(e.0, K::LayerSize);
+    assert_eq!(e.2, "Sq()");
+    assert_eq!(
+        e.1,
+        "`Sq(…)` leaves the size `Q` unknown: the initializer of `W` reads it, and no member given has it"
+    );
+    assert_eq!(
+        e.4.as_deref(),
+        Some("pass a member that has it, as in `Sq(W: …)`")
+    );
+    // Passing that member gives the size, and its initializer doesn't run.
+    clean(&format!(
+        "{sq}fn f(w: tensor[f32; 3, 3]) -> Sq {{ Sq(W: w) }}"
+    ));
+    // A given member can give a size another member's initializer reads.
+    let lin = "layer Lin {\n    param b: tensor[f32; O] = zeros(O);\n    param W: tensor[f32; 4, O] = normal(4, O);\n}\n";
+    clean(&format!(
+        "{lin}fn f(w: tensor[f32; 4, 5]) -> Lin {{ Lin(W: w) }}"
+    ));
+    clean(&format!(
+        "{lin}fn f(b: tensor[f32; 5]) -> Lin {{ Lin(b: b) }}"
+    ));
+    // Reported once per size, with the first member that has it.
+    let e = one_error(&format!("{lin}fn f() -> Lin {{ Lin() }}"));
+    assert_eq!(
+        e.1,
+        "`Lin(…)` leaves the size `O` unknown: the initializer of `b` reads it, and no member given has it"
+    );
+    assert_eq!(
+        e.4.as_deref(),
+        Some("pass a member that has it, as in `Lin(b: …)`")
+    );
+    // A size that only appears inside arithmetic can't be given: no hint.
+    let e = one_error(
+        "layer Two {\n    param W: tensor[f32; 2 * Q] = zeros(2 * Q);\n}\nfn f() -> Two { Two() }",
+    );
+    assert_eq!(e.0, K::LayerSize);
+    assert_eq!(e.4, None);
+    // An initializer that reads no size, or a size a constant gives, is fine.
+    clean(
+        "let D: i64 = 4;\nlayer C {\n    param W: tensor[f32; D] = zeros(D);\n}\nfn f() -> C { C() }",
+    );
+}

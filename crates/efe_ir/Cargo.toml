@@ -1,0 +1,16 @@
+[package]
+name = "efe_ir"
+description = "The intermediate representation of .efe programs: lowering, a verifier and a text form."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Only the workspace's own crates; no external crates, including dev-dependencies.
+# Lowering reads the syntax tree (parser), what every name refers to (resolver)
+# and every expression's type (checker); the lexer unescapes string literals.
+[dependencies]
+efe_lexer = { path = "../efe_lexer" }
+efe_parser = { path = "../efe_parser" }
+efe_resolve = { path = "../efe_resolve" }
+efe_check = { path = "../efe_check" }

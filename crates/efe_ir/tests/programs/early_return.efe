@@ -1,0 +1,13 @@
+// `return` ends any region; an `if` whose branches all return is followed by
+// `unreachable`.
+fn first_over(xs: tensor[i64; _], limit: i64) -> i64 {
+    for i in 0..len(xs) {
+        if xs[i] > limit {
+            return i;
+        }
+    }
+    while true {
+        if limit > 0 { return -1; } else { return -2; }
+    }
+    0
+}
