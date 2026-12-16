@@ -1,0 +1,1602 @@
+//! Expressions.
+//!
+//! # Stack discipline
+//!
+//! Types flow upward: a node's operands are typed before the node. [`expr`]
+//! does that on a heap stack instead of by recursion. It visits a node, pushes
+//! the node back to be applied, then pushes its operands; when the node comes
+//! back, their types are on a second stack, in source order. Operators,
+//! pipes, calls (with their arguments and a method's base), ranges, fields,
+//! parentheses and `grad` all work this way, so a chain or a nest of calls
+//! of any depth costs one frame.
+//!
+//! Only what has a bracket or block of its own recurses: indices, array
+//! items, and the bodies of `if` and blocks. The parser's nesting limit bounds
+//! those, and the functions on that path stay small (`#[inline(never)]`
+//! helpers do the heavy work after the recursion returns), so checking stays
+//! within the parser's own worst case: 968 KiB in a debug build.
+//!
+//! [`expr`]: crate::checker::Checker::expr
+
+use std::collections::HashMap;
+
+use efe_parser::{Arg, BinaryOp, ElemType, Expr, ExprKind, Ident, IfExpr, Lit, Span, UnaryOp};
+use efe_resolve::{DefId, DefKind, closest};
+
+use crate::checker::{Checker, Member, bool_scalar, parse_int};
+use crate::dim::{Atom, Dim, Poly};
+use crate::error::CheckErrorKind;
+use crate::infer::Kind;
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, is_float, is_int, shape_text};
+
+/// One call's renaming of a callee's variables, and what the call binds them
+/// to.
+#[derive(Default)]
+pub(crate) struct Subst {
+    /// The callee's sizes, renamed to fresh atoms.
+    atoms: HashMap<DefId, Atom>,
+    /// Sizes that become unknown: a layer's own, seen from outside it.
+    unknown: Vec<DefId>,
+    /// The callee's rank variables, renamed.
+    rests: HashMap<DefId, Rest>,
+    /// The callee's dtype variables, renamed to inference variables.
+    dtypes: HashMap<DefId, Dt>,
+    /// What the call bound each fresh size to.
+    dims: HashMap<u32, Dim>,
+    /// What the call bound each fresh rest to: dimensions, or unknown.
+    rest_dims: HashMap<u32, Option<Vec<Dim>>>,
+}
+
+/// An index of `x[…]`: one position, or a slice of known bounds.
+enum IndexItem {
+    At,
+    Slice {
+        lo: Option<Poly>,
+        hi: Option<Option<Poly>>,
+    },
+}
+
+impl<'a> Checker<'a, '_> {
+    /// An expression's type. Records it, and the type of each part.
+    ///
+    /// The operator tree (binary operators on both sides, pipes, prefix
+    /// operators, parentheses, and the bases of fields, indices, method calls
+    /// and ranges) is evaluated on a heap stack: visit a node's operands, then
+    /// apply it to their types. Only what sits inside brackets or blocks (call
+    /// arguments, indices, array items, `if` and block bodies) recurses, and
+    /// the parser's nesting limit bounds that.
+    pub(crate) fn expr(&mut self, e: &Expr<'a>) -> Ty {
+        let mut tasks: Vec<(&Expr<'a>, bool)> = vec![(e, false)];
+        let mut values: Vec<Ty> = Vec::new();
+        while let Some((node, apply)) = tasks.pop() {
+            if apply {
+                let ty = self.apply_node(node, &mut values);
+                self.record(node.span, &ty);
+                values.push(ty);
+                continue;
+            }
+            // Operands are pushed last-first, so they are typed in source
+            // order and their types land on `values` in that order.
+            match &node.kind {
+                ExprKind::Binary { op, lhs, rhs } => {
+                    tasks.push((node, true));
+                    if *op == BinaryOp::Pipe {
+                        push_pipe_operands(&mut tasks, rhs);
+                    } else {
+                        tasks.push((rhs, false));
+                    }
+                    tasks.push((lhs, false));
+                }
+                ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => {
+                    tasks.push((node, true));
+                    tasks.push((inner, false));
+                }
+                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => {
+                    tasks.push((node, true));
+                    tasks.push((base, false));
+                }
+                ExprKind::Range { start, end } if start.is_some() || end.is_some() => {
+                    tasks.push((node, true));
+                    if let Some(end) = end {
+                        tasks.push((end, false));
+                    }
+                    if let Some(start) = start {
+                        tasks.push((start, false));
+                    }
+                }
+                ExprKind::Call { callee, args } => {
+                    tasks.push((node, true));
+                    push_call_operands(&mut tasks, callee, args);
+                }
+                ExprKind::Grad { expr, wrt } => {
+                    tasks.push((node, true));
+                    tasks.push((wrt, false));
+                    tasks.push((expr, false));
+                }
+                _ => {
+                    let ty = self.leaf(node);
+                    self.record(node.span, &ty);
+                    values.push(ty);
+                }
+            }
+        }
+        values.pop().unwrap_or(Ty::Error)
+    }
+
+    /// Applies an operator node to its operands' types, popped from `values`.
+    #[inline(never)]
+    fn apply_node(&mut self, node: &Expr<'a>, values: &mut Vec<Ty>) -> Ty {
+        match &node.kind {
+            ExprKind::Binary { op, lhs, rhs } => {
+                if *op == BinaryOp::Pipe {
+                    return self.apply_pipe(lhs.span, rhs, node.span, values);
+                }
+                let r = pop(values);
+                let l = pop(values);
+                self.binary(*op, l, r, node.span, lhs, rhs)
+            }
+            ExprKind::Paren(_) => pop(values),
+            ExprKind::Unary { op, .. } => {
+                let operand = pop(values);
+                self.unary(*op, operand, node.span)
+            }
+            ExprKind::Index { base, indices } => {
+                let b = pop(values);
+                self.index(b, base, indices, node.span)
+            }
+            ExprKind::Field { name, .. } => {
+                let b = pop(values);
+                self.field(b, *name, node.span)
+            }
+            ExprKind::Range { start, end } => {
+                let e = end.as_ref().map(|end| (pop(values), end.span));
+                let s = start.as_ref().map(|start| (pop(values), start.span));
+                if let Some((t, at)) = s {
+                    self.int_operand(&t, at, "a range's start");
+                }
+                if let Some((t, at)) = e {
+                    self.int_operand(&t, at, "a range's end");
+                }
+                Ty::Range
+            }
+            ExprKind::Call { callee, args } => {
+                let arg_tys = pop_n(values, args.len());
+                let callee_ty = pop_callee(values, callee);
+                self.apply_call(callee, args, arg_tys, callee_ty, None, node.span)
+            }
+            ExprKind::Grad { expr, .. } => {
+                let w = pop(values);
+                let l = pop(values);
+                self.scalar_loss(&l, expr.span);
+                w
+            }
+            _ => Ty::Error,
+        }
+    }
+
+    /// `x |> rhs`, once `x` and the operands of `rhs` are typed: `rhs` called
+    /// with `x` as its first argument.
+    fn apply_pipe(
+        &mut self,
+        input_span: Span,
+        rhs: &Expr<'a>,
+        span: Span,
+        values: &mut Vec<Ty>,
+    ) -> Ty {
+        match &rhs.kind {
+            ExprKind::Name(_) => {
+                let input = pop(values);
+                self.apply_call(rhs, &[], Vec::new(), None, Some((input, input_span)), span)
+            }
+            ExprKind::Call { callee, args } => {
+                let arg_tys = pop_n(values, args.len());
+                let callee_ty = pop_callee(values, callee);
+                let input = pop(values);
+                self.apply_call(
+                    callee,
+                    args,
+                    arg_tys,
+                    callee_ty,
+                    Some((input, input_span)),
+                    span,
+                )
+            }
+            ExprKind::Field { .. } => {
+                let base = pop(values);
+                let input = pop(values);
+                self.apply_call(
+                    rhs,
+                    &[],
+                    Vec::new(),
+                    Some(base),
+                    Some((input, input_span)),
+                    span,
+                )
+            }
+            _ => {
+                let _ = pop(values);
+                let _ = pop(values);
+                self.bad_pipe(rhs.span)
+            }
+        }
+    }
+
+    /// An expression that is not an operator node: names, literals, and what
+    /// sits inside brackets or blocks of its own (arrays, `if`, blocks).
+    fn leaf(&mut self, e: &Expr<'a>) -> Ty {
+        match &e.kind {
+            ExprKind::Name(_) => self.name_value(e.span),
+            ExprKind::Lit(lit) => self.literal(lit),
+            ExprKind::Array(items) => self.array(items, e.span),
+            ExprKind::If(if_expr) => self.if_expr(if_expr, e.span),
+            ExprKind::Block(block) => {
+                let discard = self.take_discard(e.span);
+                self.block(block, discard)
+            }
+            // `..` alone; a range with a bound is an operator node.
+            ExprKind::Range { .. } => Ty::Range,
+            ExprKind::Error => Ty::Error,
+            // Operator nodes never reach here; type them anyway if they do.
+            ExprKind::Binary { .. }
+            | ExprKind::Paren(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Grad { .. } => Ty::Unknown,
+        }
+    }
+
+    // ----- Names and literals -----
+
+    #[inline(never)]
+    fn name_value(&mut self, span: Span) -> Ty {
+        let Some(def) = self.use_def(span) else {
+            return Ty::Error;
+        };
+        match self.kind(def) {
+            DefKind::Local { .. } | DefKind::Param { .. } | DefKind::LoopVar => {
+                self.locals.get(&def).cloned().unwrap_or(Ty::Unknown)
+            }
+            DefKind::SelfParam { layer } => Ty::Layer {
+                def: layer,
+                own: true,
+            },
+            DefKind::Const => self.const_use(def),
+            // A size read as a number: untyped, like an integer literal, and
+            // it knows its value.
+            DefKind::DimVar { .. } => Ty::from_tensor(TensorTy {
+                dtype: self.infer.fresh(Kind::Int),
+                shape: Shape::default(),
+                value: Some(Poly::atom(Atom::Name(def))),
+            }),
+            DefKind::Fn | DefKind::BuiltinFn | DefKind::Struct | DefKind::Layer => {
+                let name = self.text(span);
+                self.error(
+                    CheckErrorKind::NotCallable,
+                    span,
+                    format!("`{name}` is not a value"),
+                    None,
+                    Some(format!("call it, as in `{name}(…)`")),
+                );
+                Ty::Error
+            }
+            _ => Ty::Error,
+        }
+    }
+
+    fn const_use(&mut self, def: DefId) -> Ty {
+        let Some(info) = self.consts.get(&def) else {
+            return Ty::Unknown;
+        };
+        let (ty, untyped) = (info.ty.clone(), info.untyped);
+        let value = if self.const_values.contains_key(&def) {
+            Some(Poly::atom(Atom::Name(def)))
+        } else {
+            match &ty {
+                Ty::Tensor(t) => t.value.clone(),
+                _ => None,
+            }
+        };
+        match (ty, untyped) {
+            (Ty::Tensor(t), Some(kind)) => Ty::from_tensor(TensorTy {
+                dtype: self.infer.fresh(kind),
+                shape: t.shape,
+                value,
+            }),
+            (Ty::Tensor(t), None) => Ty::from_tensor(TensorTy { value, ..*t }),
+            (other, _) => other,
+        }
+    }
+
+    fn literal(&mut self, lit: &Lit<'a>) -> Ty {
+        match lit {
+            Lit::Int { digits, suffix } => {
+                let dtype = match suffix {
+                    Some(d) => Dt::Known(ElemType::Num(*d)),
+                    None => self.infer.fresh(Kind::Int),
+                };
+                Ty::from_tensor(TensorTy {
+                    dtype,
+                    shape: Shape::default(),
+                    value: parse_int(digits).map(Poly::constant),
+                })
+            }
+            Lit::Float { suffix, .. } => {
+                let dtype = match suffix {
+                    Some(d) => Dt::Known(ElemType::Num(*d)),
+                    None => self.infer.fresh(Kind::Float),
+                };
+                Ty::scalar(dtype)
+            }
+            Lit::Str(_) => Ty::Str,
+            Lit::Bool(_) => bool_scalar(),
+        }
+    }
+
+    fn array(&mut self, items: &[Expr<'a>], span: Span) -> Ty {
+        let Some((first_expr, rest)) = items.split_first() else {
+            return Ty::tensor(Dt::Unknown, Shape::known(vec![Dim::constant(0)]));
+        };
+        let first = self.expr(first_expr);
+        let ok = match &first {
+            Ty::Tensor(_) | Ty::Unknown | Ty::Error => true,
+            other => {
+                let shown = self.show(other);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    first_expr.span,
+                    format!("an array holds numbers or tensors, not `{shown}`"),
+                    None,
+                    None,
+                );
+                false
+            }
+        };
+        let mut failed = !ok;
+        for item in rest {
+            let t = self.expr(item);
+            if failed {
+                continue;
+            }
+            if !self.fits(&t, &first) {
+                let (a, b) = (self.show(&first), self.show(&t));
+                self.error(
+                    CheckErrorKind::Mismatch,
+                    item.span,
+                    format!("the items of an array must have one type: `{a}` and `{b}`"),
+                    None,
+                    None,
+                );
+                failed = true;
+            }
+        }
+        if failed {
+            return Ty::Error;
+        }
+        let n = Dim::constant(i64::try_from(items.len()).unwrap_or(i64::MAX));
+        match first {
+            Ty::Tensor(t) => {
+                let mut shape = t.shape;
+                shape.prefix.insert(0, n);
+                Ty::tensor(t.dtype, shape)
+            }
+            _ => {
+                let _ = span;
+                Ty::Unknown
+            }
+        }
+    }
+
+    // ----- Operators other than binary -----
+
+    fn unary(&mut self, op: UnaryOp, operand: Ty, span: Span) -> Ty {
+        let Ty::Tensor(t) = operand else {
+            return match operand {
+                Ty::Unknown | Ty::Error => operand,
+                other => {
+                    let shown = self.show(&other);
+                    let sym = if op == UnaryOp::Neg { "-" } else { "!" };
+                    self.error(
+                        CheckErrorKind::WrongOperand,
+                        span,
+                        format!("`{sym}` doesn't apply to `{shown}`"),
+                        None,
+                        None,
+                    );
+                    Ty::Error
+                }
+            };
+        };
+        let dt = self.infer.resolve(t.dtype);
+        let is_bool = matches!(dt, Dt::Known(ElemType::Bool));
+        match op {
+            UnaryOp::Neg if is_bool => {
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    span,
+                    "`-` doesn't apply to `bool`".to_owned(),
+                    None,
+                    Some("use `!` to negate a `bool`".to_owned()),
+                );
+                Ty::Error
+            }
+            UnaryOp::Neg => Ty::from_tensor(TensorTy {
+                value: t.value.as_ref().and_then(|v| v.neg().ok()),
+                ..*t
+            }),
+            UnaryOp::Not => {
+                let numeric = matches!(dt, Dt::Known(e) if e != ElemType::Bool);
+                if numeric || matches!(self.infer.kind(dt), Some(Kind::Int | Kind::Float)) {
+                    let shown = self.show_dt(dt);
+                    self.error(
+                        CheckErrorKind::WrongOperand,
+                        span,
+                        format!("`!` needs a `bool`, not `{shown}`"),
+                        None,
+                        Some("use `-` to negate a number".to_owned()),
+                    );
+                    Ty::Error
+                } else {
+                    Ty::from_tensor(TensorTy { value: None, ..*t })
+                }
+            }
+        }
+    }
+
+    /// An `if` at `span`. In statement position (see `discard_at`) its value
+    /// is dropped, and so are its branches'; anywhere else an `if` without
+    /// `else` whose block ends in a value is an error.
+    fn if_expr(&mut self, ie: &IfExpr<'a>, span: Span) -> Ty {
+        let discard = self.take_discard(span);
+        let c = self.expr(&ie.cond);
+        self.condition(&c, ie.cond.span, "`if`");
+        let then = self.block(&ie.then_block, discard);
+        match &ie.else_branch {
+            Some(other) => {
+                if discard {
+                    self.discard_at = Some(other.span);
+                }
+                let o = self.expr(other);
+                self.join(then, o, other.span)
+            }
+            None if discard => Ty::Unit,
+            None => self.no_else(&then, span),
+        }
+    }
+
+    /// The value of an `if` without `else`, used as a value: an error if its
+    /// block ends in one.
+    #[inline(never)]
+    fn no_else(&mut self, then: &Ty, span: Span) -> Ty {
+        if matches!(then, Ty::Unit | Ty::Never) || then.is_gradual() {
+            return Ty::Unit;
+        }
+        // The hint names a type to write, so a literal shows its default.
+        let then = self.zonk(then, true);
+        let shown = self.show(&then);
+        self.error(
+            CheckErrorKind::Mismatch,
+            span,
+            "this `if` has no `else`, so it has no value".to_owned(),
+            None,
+            Some(format!("add an `else` branch that also gives a `{shown}`")),
+        );
+        Ty::Error
+    }
+
+    /// The type of an `if` whose branches have types `a` and `b`.
+    fn join(&mut self, a: Ty, b: Ty, span: Span) -> Ty {
+        match (&a, &b) {
+            (Ty::Never, _) => b,
+            (_, Ty::Never) => a,
+            (Ty::Unknown | Ty::Error, _) => b,
+            (_, Ty::Unknown | Ty::Error) => a,
+            _ if self.fits(&b, &a) => a,
+            _ if self.fits(&a, &b) => b,
+            _ => {
+                let (x, y) = (self.show(&a), self.show(&b));
+                self.error(
+                    CheckErrorKind::Mismatch,
+                    span,
+                    format!("the branches of `if` have different types: `{x}` and `{y}`"),
+                    None,
+                    None,
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// Checks that `ty` is an integer scalar, for a range bound.
+    pub(crate) fn int_operand(&mut self, ty: &Ty, span: Span, what: &str) {
+        if !self.is_int_scalar(ty) {
+            let shown = self.show(ty);
+            self.error(
+                CheckErrorKind::WrongOperand,
+                span,
+                format!("{what} must be an integer, not `{shown}`"),
+                None,
+                None,
+            );
+        }
+    }
+
+    /// True if `ty` can be an integer scalar.
+    pub(crate) fn is_int_scalar(&mut self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Tensor(t) => {
+                let rank_ok = t.shape.is_scalar() || t.shape.rest == Some(Rest::Unknown);
+                let dt = self.infer.resolve(t.dtype);
+                let dt_ok = match dt {
+                    Dt::Known(e) => is_int(e),
+                    Dt::Var(_) => self.infer.kind(dt) != Some(Kind::Float),
+                    Dt::Param(_) | Dt::Unknown => true,
+                };
+                rank_ok && dt_ok
+            }
+            Ty::Unknown | Ty::Error => true,
+            _ => false,
+        }
+    }
+
+    fn scalar_loss(&mut self, ty: &Ty, span: Span) {
+        let ok = match ty {
+            Ty::Tensor(t) => {
+                let dt = self.infer.resolve(t.dtype);
+                let float_ok = match dt {
+                    Dt::Known(e) => is_float(e),
+                    _ => true,
+                };
+                (t.shape.is_scalar() || t.shape.rest == Some(Rest::Unknown)) && float_ok
+            }
+            Ty::Unknown | Ty::Error => true,
+            _ => false,
+        };
+        if !ok {
+            let shown = self.show(ty);
+            self.error(
+                CheckErrorKind::WrongOperand,
+                span,
+                format!("`grad` needs a float scalar loss, not `{shown}`"),
+                None,
+                None,
+            );
+        }
+    }
+
+    // ----- Calls -----
+
+    /// `callee(args)`, once the arguments (and the base of a method's callee)
+    /// are typed, with `first` as the first positional argument (the input of
+    /// a pipe). Arguments are typed on the evaluator's heap stack, so nested
+    /// calls don't recurse.
+    #[inline(never)]
+    fn apply_call(
+        &mut self,
+        callee: &Expr<'a>,
+        args: &[Arg<'a>],
+        arg_tys: Vec<Ty>,
+        callee_ty: Option<Ty>,
+        first: Option<(Ty, Span)>,
+        span: Span,
+    ) -> Ty {
+        match &callee.kind {
+            ExprKind::Name(name) => self.call_name(callee, name, args, arg_tys, first, span),
+            ExprKind::Field { name, .. } => {
+                let base = callee_ty.unwrap_or(Ty::Error);
+                match self.method_target(base, *name) {
+                    Ok((def, own)) => {
+                        let (positional, named) = split_args(args, arg_tys, first);
+                        self.call_typed(def, positional, named, span, own)
+                    }
+                    Err(ty) => ty,
+                }
+            }
+            _ => self.not_callable(callee.span, None),
+        }
+    }
+
+    fn call_name(
+        &mut self,
+        callee: &Expr<'a>,
+        name: &'a str,
+        args: &[Arg<'a>],
+        arg_tys: Vec<Ty>,
+        first: Option<(Ty, Span)>,
+        span: Span,
+    ) -> Ty {
+        let Some(def) = self.use_def(callee.span) else {
+            return Ty::Error;
+        };
+        match self.kind(def) {
+            DefKind::Fn => {
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.call_typed(def, positional, named, span, false)
+            }
+            DefKind::Struct => {
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.construct(def, positional, named, span)
+            }
+            DefKind::BuiltinType => {
+                let target = ElemType::from_name(name).map_or(Dt::Unknown, Dt::Known);
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.convert(target, name, positional, named, span)
+            }
+            DefKind::DtypeVar { .. } => {
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.convert(Dt::Param(def), name, positional, named, span)
+            }
+            // Checked loosely until the library gives built-ins their
+            // signatures: the arguments are typed, the result is unknown.
+            DefKind::BuiltinFn => Ty::Unknown,
+            DefKind::Layer => self.layer_construction(callee.span, name),
+            _ => self.not_callable(callee.span, Some(name)),
+        }
+    }
+
+    fn layer_construction(&mut self, at: Span, name: &str) -> Ty {
+        self.error(
+            CheckErrorKind::Unsupported,
+            at,
+            format!("building a layer is not supported yet: `{name}(…)`"),
+            None,
+            Some("pass layers in as parameters".to_owned()),
+        );
+        Ty::Error
+    }
+
+    fn not_callable(&mut self, at: Span, name: Option<&str>) -> Ty {
+        let message = match name {
+            Some(name) => format!("`{name}` is not a function"),
+            None => "only functions, structs and dtypes can be called".to_owned(),
+        };
+        self.error(CheckErrorKind::NotCallable, at, message, None, None);
+        Ty::Error
+    }
+
+    fn bad_pipe(&mut self, at: Span) -> Ty {
+        self.error(
+            CheckErrorKind::NotCallable,
+            at,
+            "the right side of `|>` must be a function, as in `x |> relu` or `x |> f(a)`"
+                .to_owned(),
+            None,
+            None,
+        );
+        Ty::Error
+    }
+
+    /// The rest of a call, once its arguments are typed: rename the callee's
+    /// variables, pair the arguments, bind and check them, and give the
+    /// return type.
+    #[inline(never)]
+    fn call_typed(
+        &mut self,
+        def: DefId,
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+        own: bool,
+    ) -> Ty {
+        let Some(sig) = self.fns.get(&def) else {
+            return Ty::Unknown;
+        };
+        let name = sig.name;
+        let params: Vec<(&'a str, Ty)> = sig.params.clone();
+        let ret = sig.ret.clone();
+        let layer = sig.layer;
+
+        // Rename the callee's variables for this call.
+        let mut s = Subst::default();
+        for var in self.vars_of(def) {
+            match self.kind(var) {
+                DefKind::DimVar { .. } => {
+                    let n = self.next_fresh();
+                    s.atoms.insert(var, Atom::Fresh(n));
+                }
+                DefKind::RankVar { .. } => {
+                    let n = self.next_fresh();
+                    s.rests.insert(var, Rest::Fresh(n));
+                }
+                DefKind::DtypeVar { .. } => {
+                    let v = self.infer.fresh(Kind::Any);
+                    s.dtypes.insert(var, v);
+                }
+                _ => {}
+            }
+        }
+        if let (Some(layer), false) = (layer, own) {
+            s.unknown = self.vars_of(layer);
+        }
+
+        let names: Vec<&'a str> = params.iter().map(|(n, _)| *n).collect();
+        let Some(slots) = self.pair_args(name, &names, positional, named, span) else {
+            return self.finish(&ret, &s);
+        };
+        let templates: Vec<Ty> = params
+            .iter()
+            .map(|(_, t)| self.instantiate(t, &s))
+            .collect();
+        self.bind_args(name, &names, &templates, &slots, &mut s, "argument");
+        self.finish(&ret, &s)
+    }
+
+    /// Matches arguments to parameters by position, then by label. Reports
+    /// extra, unknown, repeated and missing ones; `None` if any are missing.
+    fn pair_args(
+        &mut self,
+        callee: &str,
+        names: &[&'a str],
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+    ) -> Option<Vec<Option<(Ty, Span)>>> {
+        let mut slots: Vec<Option<(Ty, Span)>> = vec![None; names.len()];
+        let given = positional.len() + named.len();
+        let mut unknown_label = false;
+        for (i, arg) in positional.into_iter().enumerate() {
+            if i < slots.len() {
+                slots[i] = Some(arg);
+            } else if i == slots.len() {
+                let n = names.len();
+                let s = if n == 1 { "" } else { "s" };
+                let were = if given == 1 { "was" } else { "were" };
+                self.error(
+                    CheckErrorKind::Arguments,
+                    arg.1,
+                    format!("`{callee}` takes {n} argument{s}, but {given} {were} given"),
+                    None,
+                    None,
+                );
+            }
+        }
+        for (label, ty, at) in named {
+            match names.iter().position(|n| *n == label.name) {
+                Some(i) if slots[i].is_none() => slots[i] = Some((ty, at)),
+                Some(_) => self.error(
+                    CheckErrorKind::Arguments,
+                    label.span,
+                    format!("argument `{}` is already given by position", label.name),
+                    None,
+                    None,
+                ),
+                None => {
+                    unknown_label = true;
+                    let hint = closest(label.name, names.iter().copied())
+                        .map(|best| format!("did you mean `{best}`?"));
+                    self.error(
+                        CheckErrorKind::Arguments,
+                        label.span,
+                        format!("`{callee}` has no parameter `{}`", label.name),
+                        None,
+                        hint,
+                    );
+                }
+            }
+        }
+        // A misspelt label most likely meant a missing parameter: one mistake,
+        // one error, so "missing" isn't reported on top of it.
+        if unknown_label {
+            return None;
+        }
+        let missing: Vec<&str> = names
+            .iter()
+            .zip(&slots)
+            .filter(|(_, s)| s.is_none())
+            .map(|(n, _)| *n)
+            .collect();
+        if missing.is_empty() {
+            return Some(slots);
+        }
+        let list = missing
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let s = if missing.len() == 1 { "" } else { "s" };
+        self.error(
+            CheckErrorKind::Arguments,
+            span,
+            format!("`{callee}` is missing the argument{s} {list}"),
+            None,
+            None,
+        );
+        None
+    }
+
+    /// Binds and checks each argument against its parameter's type, in two
+    /// passes: plain sizes and element types first, then everything with
+    /// those bindings in place. So `f(x: tensor[f32; 2 * N], y: tensor[f32;
+    /// N])` checks `x` against `2 * N` after `y` has bound `N`.
+    fn bind_args(
+        &mut self,
+        callee: &str,
+        names: &[&'a str],
+        templates: &[Ty],
+        slots: &[Option<(Ty, Span)>],
+        s: &mut Subst,
+        what: &str,
+    ) {
+        let mut bad = vec![false; templates.len()];
+        for pass2 in [false, true] {
+            for (i, slot) in slots.iter().enumerate() {
+                let Some((got, _)) = slot else { continue };
+                if !bad[i] && !self.bind_ty(&templates[i], got, s, pass2) {
+                    bad[i] = true;
+                }
+            }
+        }
+        for (i, slot) in slots.iter().enumerate() {
+            let Some((got, at)) = slot else { continue };
+            if bad[i] {
+                let expected = self.apply(&templates[i], s, false);
+                let (e, g) = (self.show(&expected), self.show(got));
+                let param = names.get(i).copied().unwrap_or("?");
+                self.error(
+                    CheckErrorKind::Mismatch,
+                    *at,
+                    format!("mismatched types: {what} `{param}` of `{callee}` should be `{e}`, but this is `{g}`"),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    /// A struct built with named arguments: `Config(d_model: 512, …)`. Its
+    /// dimensions are inferred from the fields. The arguments are already
+    /// typed.
+    #[inline(never)]
+    fn construct(
+        &mut self,
+        def: DefId,
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+    ) -> Ty {
+        let Some(info) = self.structs.get(&def) else {
+            return Ty::Unknown;
+        };
+        let name = info.name;
+        let dims = info.dims.clone();
+        let fields: Vec<(&'a str, Ty)> = info.fields.clone();
+        let mut s = Subst::default();
+        for &d in &dims {
+            let n = self.next_fresh();
+            s.atoms.insert(d, Atom::Fresh(n));
+        }
+        if let Some((_, at)) = positional.first() {
+            let example = fields.first().map_or("x", |f| f.0);
+            self.error(
+                CheckErrorKind::Arguments,
+                *at,
+                format!("the fields of `{name}` are given by name"),
+                None,
+                Some(format!("write `{name}({example}: …)`")),
+            );
+            return Ty::Error;
+        }
+        let names: Vec<&'a str> = fields.iter().map(|(n, _)| *n).collect();
+        let Some(slots) = self.pair_args(name, &names, Vec::new(), named, span) else {
+            return Ty::Error;
+        };
+        let templates: Vec<Ty> = fields
+            .iter()
+            .map(|(_, t)| self.instantiate(t, &s))
+            .collect();
+        self.bind_args(name, &names, &templates, &slots, &mut s, "field");
+        let dims = dims
+            .iter()
+            .map(|d| match s.atoms.get(d) {
+                Some(&fresh) => self.finish_dim(&Dim::Known(Poly::atom(fresh)), &s),
+                None => Dim::Unknown,
+            })
+            .collect();
+        Ty::Struct { def, dims }
+    }
+
+    /// A conversion: `f32(x)` keeps `x`'s shape and changes its element type.
+    /// The arguments are already typed.
+    #[inline(never)]
+    fn convert(
+        &mut self,
+        target: Dt,
+        name: &str,
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+    ) -> Ty {
+        if let Some((label, _, _)) = named.first() {
+            self.error(
+                CheckErrorKind::Arguments,
+                label.span,
+                format!("`{name}(…)` takes one value, without a label"),
+                None,
+                None,
+            );
+            return Ty::Error;
+        }
+        let [(arg, at)] = positional.as_slice() else {
+            self.error(
+                CheckErrorKind::Arguments,
+                span,
+                format!("`{name}(…)` converts exactly one value"),
+                None,
+                None,
+            );
+            return Ty::Error;
+        };
+        match arg {
+            Ty::Tensor(t) => {
+                let keep = matches!(target, Dt::Known(e) if is_int(e));
+                Ty::from_tensor(TensorTy {
+                    dtype: target,
+                    shape: t.shape.clone(),
+                    value: if keep { t.value.clone() } else { None },
+                })
+            }
+            Ty::Unknown => Ty::tensor(target, Shape::unknown()),
+            Ty::Error => Ty::Error,
+            other => {
+                let shown = self.show(other);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    *at,
+                    format!("`{name}(…)` converts numbers and tensors, not `{shown}`"),
+                    None,
+                    None,
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// The method `name` of `base`, and whether `base` is `self`; or the type
+    /// of the call when there is none (an error, already reported, or unknown).
+    fn method_target(&mut self, base: Ty, name: Ident<'a>) -> Result<(DefId, bool), Ty> {
+        let (layer, own) = match base {
+            Ty::Layer { def, own } => (def, own),
+            Ty::Unknown | Ty::Error => return Err(base),
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    CheckErrorKind::NoField,
+                    name.span,
+                    format!("`{shown}` has no methods"),
+                    None,
+                    None,
+                );
+                return Err(Ty::Error);
+            }
+        };
+        let found = self.layers.get(&layer).and_then(|info| {
+            info.members
+                .iter()
+                .find(|(n, _)| *n == name.name)
+                .map(|(_, m)| match m {
+                    Member::Method(def) => Ok(*def),
+                    Member::Value(_) => Err(()),
+                })
+        });
+        match found {
+            Some(Ok(def)) => Ok((def, own)),
+            Some(Err(())) => {
+                self.error(
+                    CheckErrorKind::NoField,
+                    name.span,
+                    format!("`{}` is a member, not a method", name.name),
+                    None,
+                    Some(format!("read it without parentheses: `.{}`", name.name)),
+                );
+                Err(Ty::Error)
+            }
+            None => {
+                self.no_member(layer, name);
+                Err(Ty::Error)
+            }
+        }
+    }
+
+    fn no_member(&mut self, layer: DefId, name: Ident<'a>) {
+        let Some(info) = self.layers.get(&layer) else {
+            return;
+        };
+        let layer_name = info.name;
+        let hint = closest(name.name, info.members.iter().map(|(n, _)| *n))
+            .map(|best| format!("did you mean `{best}`?"));
+        self.error(
+            CheckErrorKind::NoField,
+            name.span,
+            format!("layer `{layer_name}` has no member `{}`", name.name),
+            None,
+            hint,
+        );
+    }
+
+    // ----- Fields and indexing -----
+
+    /// `base.name`: a struct's field, a layer's member, or a tensor's `.T`.
+    fn field(&mut self, base: Ty, name: Ident<'a>, span: Span) -> Ty {
+        match base {
+            Ty::Struct { def, dims } => {
+                let Some(info) = self.structs.get(&def) else {
+                    return Ty::Unknown;
+                };
+                let struct_name = info.name;
+                let map: HashMap<DefId, Dim> = info.dims.iter().copied().zip(dims).collect();
+                match info.fields.iter().find(|(n, _)| *n == name.name) {
+                    Some((_, ty)) => {
+                        let ty = ty.clone();
+                        self.subst_dims(&ty, &map)
+                    }
+                    None => {
+                        let hint = closest(name.name, info.fields.iter().map(|(n, _)| *n))
+                            .map(|best| format!("did you mean `{best}`?"));
+                        self.error(
+                            CheckErrorKind::NoField,
+                            name.span,
+                            format!("struct `{struct_name}` has no field `{}`", name.name),
+                            None,
+                            hint,
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            Ty::Layer { def, own } => {
+                let member = self.layers.get(&def).and_then(|info| {
+                    info.members
+                        .iter()
+                        .find(|(n, _)| *n == name.name)
+                        .map(|(_, m)| match m {
+                            Member::Value(ty) => Some(ty.clone()),
+                            Member::Method(_) => None,
+                        })
+                });
+                match member {
+                    Some(Some(ty)) if own => ty,
+                    Some(Some(ty)) => {
+                        let map: HashMap<DefId, Dim> = self
+                            .vars_of(def)
+                            .into_iter()
+                            .map(|d| (d, Dim::Unknown))
+                            .collect();
+                        self.subst_dims(&ty, &map)
+                    }
+                    Some(None) => {
+                        self.error(
+                            CheckErrorKind::NoField,
+                            name.span,
+                            format!("`{}` is a method; call it", name.name),
+                            None,
+                            Some(format!("write `.{}(…)`", name.name)),
+                        );
+                        Ty::Error
+                    }
+                    None => {
+                        self.no_member(def, name);
+                        Ty::Error
+                    }
+                }
+            }
+            Ty::Tensor(t) if name.name == "T" => self.transpose(*t, span),
+            Ty::Tensor(_) => {
+                self.error(
+                    CheckErrorKind::NoField,
+                    name.span,
+                    format!("tensors have no field `{}`", name.name),
+                    None,
+                    Some("`.T` swaps the last two dimensions".to_owned()),
+                );
+                Ty::Error
+            }
+            Ty::Unknown | Ty::Error => base,
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    CheckErrorKind::NoField,
+                    name.span,
+                    format!("`{shown}` has no fields"),
+                    None,
+                    None,
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// `x.T`: the last two dimensions swapped.
+    fn transpose(&mut self, t: TensorTy, span: Span) -> Ty {
+        let mut shape = t.shape;
+        let tail = if shape.rest.is_some() {
+            &mut shape.suffix
+        } else {
+            &mut shape.prefix
+        };
+        let n = tail.len();
+        if n >= 2 {
+            tail.swap(n - 2, n - 1);
+        } else if shape.rest.is_none() {
+            self.error(
+                CheckErrorKind::WrongOperand,
+                span,
+                format!("`.T` needs at least two dimensions; this has {n}"),
+                None,
+                None,
+            );
+            return Ty::Error;
+        } else {
+            shape = Shape::unknown();
+        }
+        Ty::tensor(t.dtype, shape)
+    }
+
+    /// `base[indices]`: an integer index drops a dimension, a range slices it.
+    /// The indices are typed first, in a small frame (they may hold nested
+    /// brackets); the shape is worked out afterwards.
+    fn index(&mut self, base: Ty, base_expr: &Expr<'a>, indices: &[Expr<'a>], span: Span) -> Ty {
+        let mut items = Vec::with_capacity(indices.len());
+        for idx in indices {
+            if let ExprKind::Range { start, end } = &idx.kind {
+                let lo = start.as_deref().map(|s| (self.expr(s), s.span));
+                let hi = end.as_deref().map(|e| (self.expr(e), e.span));
+                items.push(self.slice_item(idx.span, lo, hi));
+            } else {
+                let t = self.expr(idx);
+                self.index_item(&t, idx.span);
+                items.push(IndexItem::At);
+            }
+        }
+        self.index_apply(base, base_expr, &items, span)
+    }
+
+    /// A slice index, from its bounds' types.
+    #[inline(never)]
+    fn slice_item(
+        &mut self,
+        at: Span,
+        lo: Option<(Ty, Span)>,
+        hi: Option<(Ty, Span)>,
+    ) -> IndexItem {
+        let lo = match lo {
+            Some((t, s)) => {
+                self.int_operand(&t, s, "a slice's start");
+                value_of(&t)
+            }
+            None => Some(Poly::constant(0)),
+        };
+        let hi = hi.map(|(t, s)| {
+            self.int_operand(&t, s, "a slice's end");
+            value_of(&t)
+        });
+        self.record(at, &Ty::Range);
+        IndexItem::Slice { lo, hi }
+    }
+
+    /// Checks that a position index is an integer.
+    #[inline(never)]
+    fn index_item(&mut self, t: &Ty, at: Span) {
+        if !self.is_int_scalar(t) {
+            let shown = self.show(t);
+            self.error(
+                CheckErrorKind::Index,
+                at,
+                format!("an index must be an integer, not `{shown}`"),
+                None,
+                Some("slice with a range, as in `x[1..]`".to_owned()),
+            );
+        }
+    }
+
+    /// The type of `base[…]` once the indices are known.
+    #[inline(never)]
+    fn index_apply(
+        &mut self,
+        base: Ty,
+        base_expr: &Expr<'a>,
+        items: &[IndexItem],
+        span: Span,
+    ) -> Ty {
+        let t = match base {
+            Ty::Tensor(t) => t,
+            Ty::Unknown | Ty::Error => return base,
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    CheckErrorKind::Index,
+                    span,
+                    format!("`{shown}` can't be indexed"),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+        };
+        let Some(dims) = t.shape.dims() else {
+            return Ty::tensor(t.dtype, Shape::unknown());
+        };
+        if items.len() > dims.len() {
+            let n = dims.len();
+            let s = if n == 1 { "" } else { "s" };
+            let shape = shape_text(&t.shape, &self.namer());
+            self.error(
+                CheckErrorKind::Index,
+                span,
+                format!(
+                    "`{}` has {n} dimension{s}, but {} indices were given",
+                    self.text(base_expr.span),
+                    items.len()
+                ),
+                Some(shape),
+                None,
+            );
+            return Ty::Error;
+        }
+        let mut out = Vec::with_capacity(dims.len());
+        for (i, d) in dims.iter().enumerate() {
+            match items.get(i) {
+                None => out.push(d.clone()),
+                Some(IndexItem::At) => {}
+                Some(IndexItem::Slice { lo, hi }) => {
+                    let hi = match hi {
+                        Some(h) => h.clone(),
+                        None => d.poly().cloned(),
+                    };
+                    let size = match (lo, hi) {
+                        (Some(lo), Some(hi)) => hi.sub(lo).map_or(Dim::Unknown, Dim::Known),
+                        _ => Dim::Unknown,
+                    };
+                    out.push(size);
+                }
+            }
+        }
+        Ty::tensor(t.dtype, Shape::known(out))
+    }
+
+    // ----- Instantiating and binding signatures -----
+
+    /// The declarations of `owner`'s dimension, rank and dtype variables.
+    pub(crate) fn vars_of(&self, owner: DefId) -> Vec<DefId> {
+        self.var_owners.get(&owner).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn next_fresh(&mut self) -> u32 {
+        self.fresh = self.fresh.wrapping_add(1);
+        self.fresh
+    }
+
+    /// `ty` with the callee's variables renamed for one call.
+    fn instantiate(&self, ty: &Ty, s: &Subst) -> Ty {
+        let dim = |d: &Dim| -> Dim {
+            let Dim::Known(p) = d else {
+                return Dim::Unknown;
+            };
+            if p.atoms()
+                .any(|a| matches!(a, Atom::Name(n) if s.unknown.contains(&n)))
+            {
+                return Dim::Unknown;
+            }
+            let renamed = p.substitute(&mut |a| match a {
+                Atom::Name(n) => s.atoms.get(&n).map(|&f| Poly::atom(f)),
+                Atom::Fresh(_) => None,
+            });
+            renamed.map_or(Dim::Unknown, Dim::Known)
+        };
+        match ty {
+            Ty::Tensor(t) => {
+                let dtype = match t.dtype {
+                    Dt::Param(d) => s.dtypes.get(&d).copied().unwrap_or(t.dtype),
+                    other => other,
+                };
+                let rest = t.shape.rest.map(|r| match r {
+                    Rest::Param(d) => s.rests.get(&d).copied().unwrap_or(r),
+                    other => other,
+                });
+                Ty::from_tensor(TensorTy {
+                    dtype,
+                    shape: Shape {
+                        prefix: t.shape.prefix.iter().map(dim).collect(),
+                        rest,
+                        suffix: t.shape.suffix.iter().map(dim).collect(),
+                    },
+                    value: None,
+                })
+            }
+            Ty::Struct { def, dims } => Ty::Struct {
+                def: *def,
+                dims: dims.iter().map(dim).collect(),
+            },
+            other => other.clone(),
+        }
+    }
+
+    /// A size with the call's bindings in place. With `finish`, a fresh size
+    /// still unbound becomes unknown.
+    fn apply_dim(&self, d: &Dim, s: &Subst, finish: bool) -> Dim {
+        let Dim::Known(p) = d else {
+            return Dim::Unknown;
+        };
+        let mut unknown = false;
+        let out = p.substitute(&mut |a| match a {
+            Atom::Fresh(n) => match s.dims.get(&n) {
+                Some(Dim::Known(q)) => Some(q.clone()),
+                Some(Dim::Unknown) => {
+                    unknown = true;
+                    None
+                }
+                None => {
+                    if finish {
+                        unknown = true;
+                    }
+                    None
+                }
+            },
+            Atom::Name(_) => None,
+        });
+        match out {
+            Ok(p) if !unknown => Dim::Known(p),
+            _ => Dim::Unknown,
+        }
+    }
+
+    fn finish_dim(&self, d: &Dim, s: &Subst) -> Dim {
+        self.apply_dim(d, s, true)
+    }
+
+    /// `ty` with the call's bindings in place.
+    fn apply(&self, ty: &Ty, s: &Subst, finish: bool) -> Ty {
+        match ty {
+            Ty::Tensor(t) => {
+                let mut shape = Shape {
+                    prefix: t
+                        .shape
+                        .prefix
+                        .iter()
+                        .map(|d| self.apply_dim(d, s, finish))
+                        .collect(),
+                    rest: t.shape.rest,
+                    suffix: t
+                        .shape
+                        .suffix
+                        .iter()
+                        .map(|d| self.apply_dim(d, s, finish))
+                        .collect(),
+                };
+                if let Some(Rest::Fresh(n)) = shape.rest {
+                    match s.rest_dims.get(&n) {
+                        Some(Some(dims)) => {
+                            let mut all = std::mem::take(&mut shape.prefix);
+                            all.extend(dims.iter().cloned());
+                            all.append(&mut shape.suffix);
+                            shape = Shape::known(all);
+                        }
+                        Some(None) => shape.rest = Some(Rest::Unknown),
+                        None if finish => shape.rest = Some(Rest::Unknown),
+                        None => {}
+                    }
+                }
+                Ty::tensor(t.dtype, shape)
+            }
+            Ty::Struct { def, dims } => Ty::Struct {
+                def: *def,
+                dims: dims.iter().map(|d| self.apply_dim(d, s, finish)).collect(),
+            },
+            other => other.clone(),
+        }
+    }
+
+    /// The return type of a call, with its bindings in place.
+    fn finish(&mut self, ret: &Ty, s: &Subst) -> Ty {
+        let inst = self.instantiate(ret, s);
+        self.apply(&inst, s, true)
+    }
+
+    /// Matches an argument of type `got` to the parameter template `t`. Pass
+    /// one binds plain sizes, rests and element types; pass two checks the
+    /// rest with those bindings. False on a mismatch.
+    fn bind_ty(&mut self, t: &Ty, got: &Ty, s: &mut Subst, pass2: bool) -> bool {
+        match (t, got) {
+            (a, b) if a.is_gradual() || b.is_gradual() => true,
+            (_, Ty::Never) => true,
+            (Ty::Tensor(t), Ty::Tensor(g)) => {
+                if !pass2 && self.infer.unify(t.dtype, g.dtype).is_err() {
+                    return false;
+                }
+                self.bind_shape(&t.shape, &g.shape, s, pass2)
+            }
+            (Ty::Struct { def: a, dims: x }, Ty::Struct { def: b, dims: y }) => {
+                a == b && x.iter().zip(y).all(|(p, q)| self.bind_dim(p, q, s, pass2))
+            }
+            (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
+            (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
+            _ => false,
+        }
+    }
+
+    fn bind_shape(&mut self, t: &Shape, g: &Shape, s: &mut Subst, pass2: bool) -> bool {
+        let zip_ok =
+            |this: &mut Self, a: &[Dim], b: &[Dim], from_end: bool, s: &mut Subst| -> bool {
+                if from_end {
+                    a.iter()
+                        .rev()
+                        .zip(b.iter().rev())
+                        .all(|(x, y)| this.bind_dim(x, y, s, pass2))
+                } else {
+                    a.iter().zip(b).all(|(x, y)| this.bind_dim(x, y, s, pass2))
+                }
+            };
+        match (t.rest, g.rest) {
+            (None, None) => {
+                t.prefix.len() == g.prefix.len() && zip_ok(self, &t.prefix, &g.prefix, false, s)
+            }
+            (Some(Rest::Fresh(k)), None) => {
+                let (p, q) = (t.prefix.len(), t.suffix.len());
+                let n = g.prefix.len();
+                if n < p + q {
+                    return false;
+                }
+                let middle = g.prefix[p..n - q].to_vec();
+                if !pass2 {
+                    s.rest_dims.entry(k).or_insert_with(|| Some(middle.clone()));
+                } else if let Some(Some(bound)) = s.rest_dims.get(&k).cloned() {
+                    if bound.len() != middle.len()
+                        || !bound.iter().zip(&middle).all(|(x, y)| self.dim_eq(x, y))
+                    {
+                        return false;
+                    }
+                }
+                zip_ok(self, &t.prefix, &g.prefix[..p], false, s)
+                    && zip_ok(self, &t.suffix, &g.prefix[n - q..], false, s)
+            }
+            (Some(Rest::Fresh(k)), Some(_)) => {
+                if !pass2 {
+                    s.rest_dims.entry(k).or_insert(None);
+                }
+                zip_ok(self, &t.prefix, &g.prefix, false, s)
+                    && zip_ok(self, t.known_tail(), g.known_tail(), true, s)
+            }
+            (None, Some(Rest::Param(_) | Rest::Fresh(_))) => false,
+            _ => {
+                zip_ok(self, &t.prefix, &g.prefix, false, s)
+                    && zip_ok(self, t.known_tail(), g.known_tail(), true, s)
+            }
+        }
+    }
+
+    fn bind_dim(&mut self, t: &Dim, got: &Dim, s: &mut Subst, pass2: bool) -> bool {
+        let t = self.apply_dim(t, s, false);
+        let (Dim::Known(p), Dim::Known(_)) = (&t, got) else {
+            return true;
+        };
+        if !pass2 {
+            if let Some(Atom::Fresh(k)) = p.as_atom() {
+                s.dims.entry(k).or_insert_with(|| got.clone());
+            }
+            return true;
+        }
+        if p.atoms().any(|a| matches!(a, Atom::Fresh(_))) {
+            return true;
+        }
+        self.dim_eq(&t, got)
+    }
+
+    /// `ty` with the sizes named in `map` replaced: a struct's or a layer's
+    /// own sizes, as seen through one value.
+    fn subst_dims(&self, ty: &Ty, map: &HashMap<DefId, Dim>) -> Ty {
+        let dim = |d: &Dim| -> Dim {
+            let Dim::Known(p) = d else {
+                return Dim::Unknown;
+            };
+            let mut unknown = false;
+            let out = p.substitute(&mut |a| match a {
+                Atom::Name(n) => match map.get(&n) {
+                    Some(Dim::Known(q)) => Some(q.clone()),
+                    Some(Dim::Unknown) => {
+                        unknown = true;
+                        None
+                    }
+                    None => None,
+                },
+                Atom::Fresh(_) => None,
+            });
+            match out {
+                Ok(p) if !unknown => Dim::Known(p),
+                _ => Dim::Unknown,
+            }
+        };
+        match ty {
+            Ty::Tensor(t) => Ty::from_tensor(TensorTy {
+                dtype: t.dtype,
+                shape: Shape {
+                    prefix: t.shape.prefix.iter().map(dim).collect(),
+                    rest: t.shape.rest,
+                    suffix: t.shape.suffix.iter().map(dim).collect(),
+                },
+                value: None,
+            }),
+            Ty::Struct { def, dims } => Ty::Struct {
+                def: *def,
+                dims: dims.iter().map(dim).collect(),
+            },
+            other => other.clone(),
+        }
+    }
+}
+
+/// A scalar integer's value as a size, if known.
+fn value_of(ty: &Ty) -> Option<Poly> {
+    match ty {
+        Ty::Tensor(t) => t.value.clone(),
+        _ => None,
+    }
+}
+
+/// The top of the evaluator's value stack.
+fn pop(values: &mut Vec<Ty>) -> Ty {
+    values.pop().unwrap_or(Ty::Error)
+}
+
+/// The top `n` values, in the order they were pushed.
+fn pop_n(values: &mut Vec<Ty>, n: usize) -> Vec<Ty> {
+    let at = values.len().saturating_sub(n);
+    let mut out = values.split_off(at);
+    out.resize(n, Ty::Error);
+    out
+}
+
+/// The type pushed for a call's callee: a method's base, or the callee of a
+/// call that isn't by name. A name pushes nothing.
+fn pop_callee(values: &mut Vec<Ty>, callee: &Expr<'_>) -> Option<Ty> {
+    match &callee.kind {
+        ExprKind::Name(_) => None,
+        _ => Some(pop(values)),
+    }
+}
+
+/// Pushes what a call types before it is applied: the base of a method's
+/// callee (or a callee that isn't a name), then each argument.
+fn push_call_operands<'e, 'a>(
+    tasks: &mut Vec<(&'e Expr<'a>, bool)>,
+    callee: &'e Expr<'a>,
+    args: &'e [Arg<'a>],
+) {
+    for a in args.iter().rev() {
+        tasks.push((&a.value, false));
+    }
+    match &callee.kind {
+        ExprKind::Name(_) => {}
+        ExprKind::Field { base, .. } => tasks.push((base, false)),
+        _ => tasks.push((callee, false)),
+    }
+}
+
+/// Pushes what the right side of `|>` types before the pipe is applied.
+fn push_pipe_operands<'e, 'a>(tasks: &mut Vec<(&'e Expr<'a>, bool)>, rhs: &'e Expr<'a>) {
+    match &rhs.kind {
+        ExprKind::Name(_) => {}
+        ExprKind::Call { callee, args } => push_call_operands(tasks, callee, args),
+        ExprKind::Field { base, .. } => tasks.push((base, false)),
+        // Not a function: typed anyway, then reported.
+        _ => tasks.push((rhs, false)),
+    }
+}
+
+/// A call's typed arguments: positional ones (with `first` in front), and
+/// named ones.
+#[allow(clippy::type_complexity)]
+fn split_args<'a>(
+    args: &[Arg<'a>],
+    tys: Vec<Ty>,
+    first: Option<(Ty, Span)>,
+) -> (Vec<(Ty, Span)>, Vec<(Ident<'a>, Ty, Span)>) {
+    let mut positional: Vec<(Ty, Span)> = first.into_iter().collect();
+    let mut named = Vec::new();
+    for (a, ty) in args.iter().zip(tys) {
+        match a.name {
+            None => positional.push((ty, a.value.span)),
+            Some(label) => named.push((label, ty, a.value.span)),
+        }
+    }
+    (positional, named)
+}

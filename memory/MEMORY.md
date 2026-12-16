@@ -52,17 +52,32 @@ What exists (describe content here, not branch status, which goes stale):
   - The guard for every kind of variable.
   - `render_labeled_report` in the lexer.
   - The sample's MLP uses `4 * D`. It doesn't use the other new forms yet;
-    that is a question for 2c, when the sample must check clean.
+    that is a question for 2c.
+  - Merged through PR #5.
+- **Stage 2b (the checker)** (record `2026-12-16-stage-2b-checker.md`). The
+  `efe_check` crate, plugged into `efe check` after a clean resolve.
+  - Element types (strict, with untyped literals, sizes and constants),
+    sizes as polynomials in a normal form, trailing-dims broadcasting, `*`
+    against `.*`, matmul with a `.T` hint, calls with fresh variables bound in
+    two passes, struct construction, conversions, fields, methods, `.T`,
+    indexing and slices, statements, mutability, constants in dependency
+    order.
+  - Built-ins are checked loosely: arguments typed, result unknown, until 2c.
+  - The sample checks clean after six conversions; its types are in
+    `crates/efe_check/tests/snapshots/tiny_transformer.types` (11 of 27 are
+    `unknown`, all through built-ins).
+  - `efe_resolve` now exports `LineIndex` and `closest` for the checker.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it.
-- **Tests:** 370 in the workspace.
+- **Tests:** 439 in the workspace.
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 131 (8 unit, 120 integration including the 19-test stack suite, 3
     doctests);
   - resolver 92 (7 unit, 84 integration including 8 stack, 2 fuzz and 32
     signature tests, 1 doctest);
-  - CLI 15 (4 unit, 11 integration).
+  - checker 67 (8 unit, 44 rules, 2 sample, 9 stack, 3 fuzz, 1 doctest);
+  - CLI 17 (4 unit, 13 integration).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
   224, `Type` 80, `Block` 48, `Diagnostic` 88. Stage 2a grew `Type`, and the
   parser's stack use did not change.
@@ -76,6 +91,9 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-15-dim-guard-and-ci.md`;
   - `2026-12-16-stage-2a-grammar.md`. Its section 5 lists nine 2a choices; the
     owner accepted 4, 8 and 9, and the rest are pending.
+  - `2026-12-16-stage-2b-checker.md`. Its section 5 lists 14 choices made while
+    building; the owner accepted 1, 5, 9 and 11, and the rest are pending.
+    Section 6 has the stack measurements.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -96,7 +114,8 @@ What exists (describe content here, not branch status, which goes stale):
   - the lexer has no dependencies;
   - the parser depends only on `efe_lexer`;
   - the resolver on `efe_lexer` (for its renderer) and `efe_parser`;
-  - the CLI on `efe_parser` and `efe_resolve`, all by path.
+  - the checker on `efe_lexer`, `efe_parser` and `efe_resolve`;
+  - the CLI on `efe_parser`, `efe_resolve` and `efe_check`, all by path.
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves:
@@ -285,6 +304,36 @@ Stage 2a (grammar), decided with the owner:
 The other 2a choices (record section 5: items 1–3 and 5–7) are pending
 sign-off.
 
+Stage 2b (the checker), decided with the owner:
+
+36. **A size read as a number is untyped,** like an integer literal: it
+    becomes whatever number type its context needs (`i64` by default), so
+    `1.0 / sqrt(D)` works.
+37. **A scalar is a tensor of rank 0.** `f32` matches `tensor[E; ..S]` with
+    an empty `S`, so one library signature covers scalars and tensors.
+38. **`x |> f(a, b)` is `f(x, a, b)`,** as in Elixir; `x |> f` is `f(x)`.
+39. **`/` on two integers truncates,** as in Rust and C.
+
+40. **Four 2b defaults are accepted:**
+    - two typed scalars must share an element type;
+    - only `let mut` roots can be assigned (not parameters, constants, loop
+      variables or `self`);
+    - top-level constants without an annotation stay untyped (Go-like), while
+      a local `let k = 3;` is `i64`; so the sample writes `/ WARMUP`, not
+      `/ f32(WARMUP)`;
+    - a `for` variable takes its bounds' integer type (`i64` for literals).
+41. **An `if` without `else` is an error only where its value is used**
+    (`let x = if c { 1.0 };`, an argument, a return value). As a statement,
+    or the last expression of a body without `->` or of a loop, its value is
+    dropped. Implemented with `discard_at` / `take_discard` in the checker.
+
+The Stage 2 defaults announced above are implemented: constants compare by
+value (with cycles reported), labels and mutability are checked, `x.T`
+exists for the hint, and the sample has its six conversions. The 2b record's
+section 5 lists the other pending choices, among them: `/ % **` are
+elementwise; plain `Batch` has fresh sizes; building a layer is unsupported;
+a constant used as a size must be an integer.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -315,6 +364,29 @@ sign-off.
   - The headroom is small, so re-measure after touching these functions. The
     measuring tool is not in the repo: a small example that parses one deep
     input on a thread with a given stack size, driven by a binary search.
+- **Stack discipline in the checker.** `expr()` in `crates/efe_check/src/expr.rs`
+  is a heap-stack evaluator: operators, pipes, calls (arguments and a method's
+  base), ranges, fields, parentheses and `grad` never recurse. Only indices,
+  arrays, `if` and blocks do.
+  - Functions on that recursion path stay thin dispatchers; the heavy work goes
+    in `#[inline(never)]` helpers that run after the recursion returns
+    (`index` → `index_apply`, `stmt` → `bind_let`, `for` → `loop_var`).
+  - `Ty::Tensor` holds a `Box<TensorTy>`; build one with `Ty::from_tensor` or
+    `Ty::tensor`.
+  - Every shape fits in the parser's own worst case (968 KiB debug, 520 KiB
+    release); `crates/efe_check/tests/stack.rs` has 9 tests. The first
+    recursive version needed 2,182 KiB in debug.
+  - No closures on the recursion path (a debug build gives each its own
+    frame), and comparisons with temporaries go in out-of-line helpers
+    (`take_discard`). Windows rounds thread stacks to 64 KiB, so measured
+    figures move in 64 KiB steps.
+- **Checker tests.** Helpers in `crates/efe_check/tests/common/mod.rs`:
+  `checked`, `errors`, `clean`, `one_error`, `type_of`, `lets`. Every input
+  goes through `check_invariants`: a sorted, unique type table with no
+  variable left in it (checked structurally: no `Dt::Var`, `Atom::Fresh` or
+  `Rest::Fresh`), a type for every value in the tree (an independent walk),
+  and sorted, renderable diagnostics. The types snapshot updates with
+  `EFE_BLESS=1 cargo test -p efe_check --test sample`.
 - **New stages plug into `efe check`.** Add their diagnostics to
   `check_source` in `crates/efe_cli/src/main.rs`, and a CLI test.
   - A stage runs only if the stages before it were clean.
@@ -365,19 +437,12 @@ sign-off.
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 2b, the checker** (`efe_check`, decisions 22–30). Show its written
-  plan (files, types, order) and ask its open questions before code. Waiting
-  for it:
-  - field access on anything but `self` (`cfg.d_model`, `attn.forward`);
-  - named-argument labels against the callee's parameters;
-  - mutability of assignments;
-  - the normal form of dimensions, and constants by value;
-  - `x.T`, if the owner's example hint keeps it;
-  - the sample's dtype conversions;
-  - questions to ask in its plan: does a plain scalar `f32` match
-    `tensor[E; ..S]` with an empty `S` (as `round(loss * scale)` needs), and
-    how do `max(a, b)` and `max(x)` share one name?
+- **Open checker questions for the owner:** the ten 2b choices still pending
+  (record section 5).
 - **Stage 2c, the library.** Open questions:
+  - how `max(a, b)` and `max(x)` share one name;
+  - `expand(x, B, T, D)`, the explicit broadcast of decision 23, is not in
+    the prelude yet;
   - bounds on dtype variables ("float only");
   - optional and variadic arguments (`len(x, axis: 1)`, `print`, `zeros(B,
     T)`);

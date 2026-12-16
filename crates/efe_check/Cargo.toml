@@ -1,0 +1,15 @@
+[package]
+name = "efe_check"
+description = "Type and shape checking for .efe source files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Only the workspace's own crates; no external crates, including dev-dependencies.
+# The lexer renders the reports (with a label after the carets for shapes), the
+# parser gives the tree, and the resolver tells what every name refers to.
+[dependencies]
+efe_lexer = { path = "../efe_lexer" }
+efe_parser = { path = "../efe_parser" }
+efe_resolve = { path = "../efe_resolve" }

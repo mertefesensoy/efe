@@ -1,0 +1,122 @@
+//! Type and shape checking for `.efe` files: the fourth stage of the `efe`
+//! toolchain, after the lexer, the parser and name resolution.
+//!
+//! [`check`] gives every expression a type, and reports what doesn't fit:
+//! element types that mix, shapes that don't line up, the wrong arguments,
+//! assignments to what isn't `let mut`, and the rest.
+//!
+//! ```
+//! let src = "fn f(h: tensor[f16; B, T, D], W: tensor[f16; V, D]) -> tensor[f16; B, T, V] {\n    h @ W\n}\n";
+//! let parsed = efe_parser::parse(src);
+//! let resolved = efe_resolve::resolve(src, &parsed.file);
+//! let checked = efe_check::check(src, &parsed.file, &resolved);
+//! let err = &checked.diagnostics[0];
+//! assert_eq!(err.message, "matmul inner dimensions don't match");
+//! assert_eq!(err.label.as_deref(), Some("[B, T, D] @ [V, D]: D ≠ V"));
+//! assert_eq!(err.hint.as_deref(), Some("did you mean `h @ W.T`?"));
+//! ```
+//!
+//! # The rules
+//!
+//! - **Types.** A tensor has an element type and a shape; a scalar is a tensor
+//!   of rank 0 (`f32`). Sizes are polynomials over names, compared in a normal
+//!   form and with constants' values, so `4 * D` equals `2048` when `D` is 512.
+//!   A constant used as a size must be an integer. `_` and an unknown rank
+//!   match anything (gradual checking).
+//! - **Element types.** Two tensors, or two scalars, share one element type. A
+//!   scalar with a tensor adapts to it within its kind; integers and floats
+//!   never mix. Unsuffixed literals, sizes read as numbers, and unannotated
+//!   integer constants take their type from context (`i64` or `f32` by
+//!   default). `f32(x)` converts.
+//! - **Operators.** `+ - / % ** .*` and comparisons are elementwise: a lower-rank
+//!   tensor must equal the other's last dimensions. `*` needs a scalar side.
+//!   `@` follows NumPy. `/` on integers truncates.
+//! - **Calls.** A function's plain sizes are bound fresh at each call, then
+//!   the rest is checked against them. Arguments are matched by position, then
+//!   by label. `x |> f(a)` is `f(x, a)`. Structs are built with named
+//!   arguments. The built-ins are checked loosely until the library gives them
+//!   signatures: their arguments are typed, their results are unknown.
+//! - **Statements.** Annotations are checked; only `let mut` can be assigned;
+//!   returns match the declared type; conditions are `bool` scalars; `for` runs
+//!   over an integer range, and its variable has the bounds' integer type
+//!   (`i64` when they are literals). An `if` without `else` has no value: it
+//!   is an error wherever its value would be used, and fine as a statement.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod checker;
+pub mod dim;
+mod error;
+mod expr;
+mod infer;
+mod ops;
+pub mod ty;
+
+pub use error::{CheckError, CheckErrorKind, render_check_error};
+
+use efe_parser::{File, Span};
+use efe_resolve::{DefId, ResolveOutput};
+
+use crate::ty::{Names, Ty};
+
+/// What checking a file produces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckOutput {
+    /// Every expression's type, sorted by span (start, then end). Each span
+    /// appears once. A call's callee and a pipe's right side are not values,
+    /// so they have no entry.
+    pub types: Vec<(Span, Ty)>,
+    /// Every problem found, sorted by span start.
+    pub diagnostics: Vec<CheckError>,
+}
+
+impl CheckOutput {
+    /// The type of the expression whose span is exactly `span`.
+    #[must_use]
+    pub fn type_at(&self, span: Span) -> Option<&Ty> {
+        self.types
+            .binary_search_by_key(&(span.start, span.end), |(s, _)| (s.start, s.end))
+            .ok()
+            .map(|i| &self.types[i].1)
+    }
+
+    /// True if checking found at least one problem.
+    #[must_use]
+    pub fn has_errors(&self) -> bool {
+        !self.diagnostics.is_empty()
+    }
+}
+
+/// Checks a parsed and resolved file.
+///
+/// Never panics. On a tree with `Error` nodes or unresolved names it checks
+/// what it can and treats the rest as already reported; `efe check` only
+/// calls it on files that parsed and resolved cleanly.
+#[must_use]
+pub fn check<'a>(src: &'a str, file: &File<'a>, resolved: &ResolveOutput<'a>) -> CheckOutput {
+    let (types, diagnostics) = checker::Checker::new(src, resolved).run(file);
+    CheckOutput { types, diagnostics }
+}
+
+/// The text of a type, as a user would write it: `tensor[bf16; B, _, 4 * D]`,
+/// `f32`, `Config`.
+#[must_use]
+pub fn type_text(ty: &Ty, resolved: &ResolveOutput<'_>) -> String {
+    ty::ty_text(ty, &ResolvedNames(resolved))
+}
+
+struct ResolvedNames<'x, 'a>(&'x ResolveOutput<'a>);
+
+impl Names for ResolvedNames<'_, '_> {
+    fn def_name(&self, def: DefId) -> String {
+        self.0
+            .defs
+            .get(def.0 as usize)
+            .map_or_else(|| "?".to_owned(), |d| d.name.to_owned())
+    }
+
+    fn var_text(&self, _var: u32) -> String {
+        "_".to_owned()
+    }
+}

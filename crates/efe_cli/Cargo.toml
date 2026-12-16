@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 efe_parser = { path = "../efe_parser" }
 efe_resolve = { path = "../efe_resolve" }
+efe_check = { path = "../efe_check" }
 
 # The package keeps the `efe_*` crate naming; the command itself is `efe`.
 [[bin]]
