@@ -3,9 +3,19 @@
 version = 4
 
 [[package]]
+name = "efe_check"
+version = "0.1.0"
+dependencies = [
+ "efe_lexer",
+ "efe_parser",
+ "efe_resolve",
+]
+
+[[package]]
 name = "efe_cli"
 version = "0.1.0"
 dependencies = [
+ "efe_check",
  "efe_parser",
  "efe_resolve",
 ]

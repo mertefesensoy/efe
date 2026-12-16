@@ -1,0 +1,160 @@
+//! Stack-use regression test for the checker: the deepest programs that still
+//! parse and resolve cleanly must parse, resolve and check on a thread with a
+//! 1 MiB stack, the size of a Windows main thread. Type errors are allowed:
+//! this measures stack, not rules.
+//!
+//! The checker types operators, calls, pipes, ranges and `grad` on a heap
+//! stack (see `expr.rs`), so none of them recurse; only indices, arrays,
+//! `if` and blocks do, and the parser's nesting limit bounds those. Measured
+//! on Windows (rustc 1.95.0), every shape here parses, resolves and checks in
+//! at most 968 KiB in a debug build and 520 KiB in a release build. 968 KiB is
+//! the parser's own worst case, so the checker doesn't raise the bound. It is
+//! a separate test binary, because a stack overflow
+//! aborts the whole process; if it aborts, rerun it with `cargo test -p
+//! efe_check --test stack -- --test-threads=1`.
+
+use efe_check::check;
+use efe_parser::parse;
+use efe_resolve::resolve;
+
+const STACK: usize = 1024 * 1024;
+
+/// Parses, resolves and checks `src` on a 1 MiB thread; it must parse and
+/// resolve cleanly.
+fn fits_in_one_mib(src: String) {
+    std::thread::Builder::new()
+        .name("check-on-1-mib".to_owned())
+        .stack_size(STACK)
+        .spawn(move || {
+            let parsed = parse(&src);
+            assert!(
+                parsed.diagnostics.is_empty(),
+                "{:?}",
+                parsed.diagnostics.first()
+            );
+            let resolved = resolve(&src, &parsed.file);
+            assert!(
+                resolved.diagnostics.is_empty(),
+                "{:?}",
+                resolved.diagnostics.first()
+            );
+            let _ = check(&src, &parsed.file, &resolved);
+        })
+        .expect("spawn a 1 MiB thread")
+        .join()
+        .expect("the thread finished");
+}
+
+#[test]
+fn a_chain_of_1000_terms() {
+    fits_in_one_mib(format!(
+        "fn f(a: f32) -> f32 {{ {}a }}",
+        "a + ".repeat(1000)
+    ));
+}
+
+#[test]
+fn a_long_chain_inside_nested_if_statements() {
+    let mut body = format!("let s = {}c;", "c + ".repeat(760));
+    for _ in 0..250 {
+        body = format!("if t {{ {body} }} t;");
+    }
+    fits_in_one_mib(format!("fn f(t: bool, c: f32) {{ {body} }}"));
+}
+
+#[test]
+fn nested_parentheses_and_blocks() {
+    fits_in_one_mib(format!(
+        "fn f(a: f32) -> f32 {{ {}a{} }}",
+        "(".repeat(250),
+        ")".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f(a: f32) -> f32 {{ {}a{} }}",
+        "{ ".repeat(250),
+        " }".repeat(250)
+    ));
+}
+
+/// 250 nested calls, the most the nesting limit allows in a clean program:
+/// with the parse, about 968 KiB in a debug build, the parser's own bound.
+#[test]
+fn nested_calls() {
+    fits_in_one_mib(format!(
+        "fn g(x: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ {}a{} }}",
+        "g(".repeat(250),
+        ")".repeat(250)
+    ));
+}
+
+/// 250 pipes into calls, each call holding the next.
+#[test]
+fn nested_pipes_into_calls() {
+    fits_in_one_mib(format!(
+        "fn g(x: f32, y: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ {}a{} }}",
+        "a |> g(".repeat(250),
+        ")".repeat(250)
+    ));
+}
+
+/// Calls holding a precedence ladder: 127 rungs is the most that parses
+/// (128 passes the parser's total depth limit).
+#[test]
+fn calls_holding_a_precedence_ladder() {
+    fits_in_one_mib(format!(
+        "fn g(x: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ {}a{} }}",
+        "g(a || a && a == a..a |> g + a * ".repeat(127),
+        ")".repeat(127)
+    ));
+}
+
+/// The constructs that still recurse (nested indices, arrays and `if`
+/// values), and nested `grad`, which doesn't.
+#[test]
+fn nested_indices_arrays_ifs_and_grads() {
+    fits_in_one_mib(format!(
+        "fn f(a: tensor[i64; _]) -> i64 {{ {}0{} }}",
+        "a[".repeat(250),
+        "]".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f() {{ let x = {}1{}; }}",
+        "[".repeat(250),
+        "]".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f(c: bool) -> f32 {{ {}1.0{} }}",
+        "if c { ".repeat(250),
+        " } else { 2.0 }".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f(a: f32) -> f32 {{ {}a{} }}",
+        "grad(".repeat(250),
+        ", wrt: a)".repeat(250)
+    ));
+}
+
+#[test]
+fn else_if_chains_and_pipes() {
+    fits_in_one_mib(format!(
+        "fn f(c: bool) -> f32 {{ {}{{ 1.0 }} }}",
+        "if c { 1.0 } else ".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn g(x: f32) -> f32 {{ x }}\nfn f(a: f32) -> f32 {{ a{} }}",
+        " |> g".repeat(1000)
+    ));
+}
+
+#[test]
+fn the_deepest_valid_dimensions() {
+    fits_in_one_mib(format!(
+        "fn f(x: tensor[f16; N], y: tensor[f16; {}N{}]) -> tensor[f16; N] {{ x }}",
+        "(N * ".repeat(250),
+        ")".repeat(250)
+    ));
+    fits_in_one_mib(format!(
+        "fn f(x: tensor[f16; N], y: tensor[f16; {}N]) -> tensor[f16; N] {{ x }}",
+        "N + ".repeat(1000)
+    ));
+}

@@ -140,6 +140,43 @@ fn name_resolution_waits_for_a_clean_parse() {
 }
 
 #[test]
+fn shape_errors_show_the_shapes_after_the_carets() {
+    // The owner's example, exactly: the label after the carets and the hint.
+    let file = Scratch::new(
+        "matmul",
+        b"fn logits(h: tensor[f16; B, T, D], W_out: tensor[f16; V, D]) -> tensor[f16; B, T, V] {\n    let logits = h @ W_out;\n    logits\n}\n",
+    );
+    let out = efe(&["check", file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let path = file.path();
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: matmul inner dimensions don't match\n --> {path}:2:18\n  |\n2 |     let logits = h @ W_out;\n  |                  ^^^^^^^^^ [B, T, D] @ [V, D]: D ≠ V\n  = help: did you mean `h @ W_out.T`?\n\n{path}: 1 error\n"
+        )
+    );
+}
+
+#[test]
+fn type_checking_waits_for_a_clean_resolve() {
+    // An undefined name and a type error: only the name is reported, since it
+    // would cascade into type errors.
+    let file = Scratch::new(
+        "resolve_first",
+        b"fn f(a: f32, b: i64) -> f32 { a + b + undefined_name }\n",
+    );
+    let out = efe(&["check", file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("`undefined_name` is not defined"), "{err}");
+    assert!(!err.contains("element type"), "{err}");
+    assert!(
+        err.ends_with(&format!("{}: 1 error\n", file.path())),
+        "{err}"
+    );
+}
+
+#[test]
 fn several_files_are_checked_in_order() {
     let bad = Scratch::new("several_bad", b"let x = ;\n");
     let good = sample();

@@ -1,0 +1,1348 @@
+//! The checker: its state, the items' signatures, constants, statements and
+//! written types. Expressions are in `expr.rs`, operators in `ops.rs`.
+//!
+//! # Passes
+//!
+//! 1. **Signatures.** Every function, method, struct and layer gets its types
+//!    from what is written: parameter and return types, fields, members. A
+//!    signature variable that no parameter determines is reported here, once.
+//! 2. **Constants**, in dependency order (Kahn's algorithm over the names each
+//!    value uses), so `let H = 4 * D;` before `let D = 512;` works. A cycle is
+//!    reported at each constant on it.
+//! 3. **Bodies**, in source order. Locals are keyed by their declaration, so
+//!    scopes need no bookkeeping: the resolver already decided what each name
+//!    means.
+//! 4. **Defaults.** Open literal types take their defaults, and the type table
+//!    is sorted.
+
+use std::collections::HashMap;
+
+use efe_parser::{
+    Block, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl, Ident,
+    ItemKind, MemberKind, Span, Stmt, StmtKind, Type, TypeKind,
+};
+use efe_resolve::{DefId, DefKind, LineIndex, ResolveOutput, Role};
+
+use crate::dim::{Atom, Dim, DimError, Poly};
+use crate::error::{CheckError, CheckErrorKind};
+use crate::infer::{Infer, Kind};
+use crate::ty::{Dt, Names, Rest, Shape, TensorTy, Ty, bool_ty, i64_ty, is_int, write_ty};
+
+/// A function's or method's types, as written.
+pub(crate) struct FnSig<'a> {
+    pub(crate) name: &'a str,
+    /// The parameters after `self`, each with its type (unknown if untyped).
+    pub(crate) params: Vec<(&'a str, Ty)>,
+    /// The return type; unit without `->`.
+    pub(crate) ret: Ty,
+    /// The layer, for a method.
+    pub(crate) layer: Option<DefId>,
+}
+
+/// A struct's dimensions and fields.
+pub(crate) struct StructInfo<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) dims: Vec<DefId>,
+    pub(crate) fields: Vec<(&'a str, Ty)>,
+}
+
+/// One member of a layer.
+pub(crate) enum Member {
+    /// A `param` or `buffer`, with its type.
+    Value(Ty),
+    /// A method, by its declaration.
+    Method(DefId),
+}
+
+/// A layer's members.
+pub(crate) struct LayerInfo<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) members: Vec<(&'a str, Member)>,
+}
+
+/// A constant's type. An unannotated integer or float constant stays
+/// untyped, like a literal: each use gets a fresh variable of its kind.
+pub(crate) struct ConstInfo {
+    pub(crate) ty: Ty,
+    pub(crate) untyped: Option<Kind>,
+}
+
+/// The checker's state.
+pub(crate) struct Checker<'a, 'r> {
+    pub(crate) src: &'a str,
+    pub(crate) res: &'r ResolveOutput<'a>,
+    lines: LineIndex<'a>,
+    pub(crate) infer: Infer,
+    pub(crate) errors: Vec<CheckError>,
+    /// Every expression's type, by span.
+    pub(crate) types: Vec<(Span, Ty)>,
+    /// Declaration name start → declaration.
+    def_at: HashMap<usize, DefId>,
+    /// Types of locals, parameters and loop variables.
+    pub(crate) locals: HashMap<DefId, Ty>,
+    pub(crate) fns: HashMap<DefId, FnSig<'a>>,
+    pub(crate) structs: HashMap<DefId, StructInfo<'a>>,
+    pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
+    pub(crate) consts: HashMap<DefId, ConstInfo>,
+    /// The integer value of each constant that has one.
+    pub(crate) const_values: HashMap<DefId, i64>,
+    /// The current function's return type, while a body is checked.
+    pub(crate) ret: Option<Ty>,
+    /// Numbers for fresh sizes and rests, one per callee variable per call.
+    pub(crate) fresh: u32,
+    /// Each function's, layer's and struct's dimension, rank and dtype
+    /// variables, built once.
+    pub(crate) var_owners: HashMap<DefId, Vec<DefId>>,
+    /// The expression about to be typed in statement position, whose value
+    /// is dropped: a statement, the last expression of a loop body or of a
+    /// function without `->`, and what an `if` or a block there contains in
+    /// the same position. An `if` without `else` is an error everywhere
+    /// else, since its value would be used. Taken by the `if` or block it
+    /// names; compared by span, so a stale one never matches.
+    pub(crate) discard_at: Option<Span>,
+}
+
+impl<'a, 'r> Checker<'a, 'r> {
+    pub(crate) fn new(src: &'a str, res: &'r ResolveOutput<'a>) -> Self {
+        let mut def_at = HashMap::new();
+        let mut var_owners: HashMap<DefId, Vec<DefId>> = HashMap::new();
+        for (i, def) in res.defs.iter().enumerate() {
+            let id = DefId(u32::try_from(i).unwrap_or(u32::MAX));
+            if let Some(span) = def.span {
+                def_at.insert(span.start, id);
+            }
+            if let DefKind::DimVar { owner }
+            | DefKind::RankVar { owner }
+            | DefKind::DtypeVar { owner } = def.kind
+            {
+                var_owners.entry(owner).or_default().push(id);
+            }
+        }
+        Self {
+            src,
+            res,
+            lines: LineIndex::new(src),
+            infer: Infer::default(),
+            errors: Vec::new(),
+            types: Vec::new(),
+            def_at,
+            locals: HashMap::new(),
+            fns: HashMap::new(),
+            structs: HashMap::new(),
+            layers: HashMap::new(),
+            consts: HashMap::new(),
+            const_values: HashMap::new(),
+            ret: None,
+            fresh: 0,
+            var_owners,
+            discard_at: None,
+        }
+    }
+
+    /// Checks the file; returns every expression's type and every error.
+    pub(crate) fn run(mut self, file: &File<'a>) -> (Vec<(Span, Ty)>, Vec<CheckError>) {
+        self.signatures(file);
+        self.constants(file);
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Fn(decl) => {
+                    if let Some(def) = self.def_of(decl.name) {
+                        self.check_fn(decl, def, None);
+                    }
+                }
+                ItemKind::Layer(layer) => {
+                    let Some(layer_def) = self.def_of(layer.name) else {
+                        continue;
+                    };
+                    for member in &layer.members {
+                        if let MemberKind::Fn(decl) = &member.kind {
+                            if let Some(def) = self.def_of(decl.name) {
+                                self.check_fn(decl, def, Some(layer_def));
+                            }
+                        }
+                    }
+                }
+                ItemKind::Struct(_) | ItemKind::Const(_) | ItemKind::Error => {}
+            }
+        }
+
+        // Defaults for whatever is still open, then a sorted, unique table.
+        let mut types = std::mem::take(&mut self.types);
+        for (_, ty) in &mut types {
+            *ty = self.zonk(ty, true);
+        }
+        types.sort_by_key(|(span, _)| (span.start, span.end));
+        types.dedup_by_key(|(span, _)| (span.start, span.end));
+        self.errors.sort_by_key(|e| e.span.start);
+        (types, self.errors)
+    }
+
+    // ----- Lookups -----
+
+    /// The declaration whose name is `ident`.
+    pub(crate) fn def_of(&self, ident: Ident<'a>) -> Option<DefId> {
+        self.def_at.get(&ident.span.start).copied()
+    }
+
+    /// What the name at `span` refers to.
+    pub(crate) fn use_def(&self, span: Span) -> Option<DefId> {
+        self.res.use_at(span).map(|u| u.def)
+    }
+
+    pub(crate) fn kind(&self, def: DefId) -> DefKind {
+        self.res.def(def).kind
+    }
+
+    /// The source text of `span`.
+    pub(crate) fn text(&self, span: Span) -> &'a str {
+        self.src.get(span.range()).unwrap_or("")
+    }
+
+    // ----- Signatures -----
+
+    fn signatures(&mut self, file: &File<'a>) {
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Fn(decl) => {
+                    if let Some(def) = self.def_of(decl.name) {
+                        let sig = self.fn_sig(decl, None);
+                        self.fns.insert(def, sig);
+                        self.cannot_infer(def);
+                    }
+                }
+                ItemKind::Struct(decl) => {
+                    let Some(def) = self.def_of(decl.name) else {
+                        continue;
+                    };
+                    let dims = decl.dims.iter().filter_map(|d| self.def_of(*d)).collect();
+                    let fields = decl
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.name, self.ty_of(&f.ty)))
+                        .collect();
+                    self.structs.insert(
+                        def,
+                        StructInfo {
+                            name: decl.name.name,
+                            dims,
+                            fields,
+                        },
+                    );
+                }
+                ItemKind::Layer(layer) => {
+                    let Some(layer_def) = self.def_of(layer.name) else {
+                        continue;
+                    };
+                    let mut members = Vec::new();
+                    for member in &layer.members {
+                        match &member.kind {
+                            MemberKind::Param { name, ty } | MemberKind::Buffer { name, ty } => {
+                                let ty = self.ty_of(ty);
+                                members.push((name.name, Member::Value(ty)));
+                            }
+                            MemberKind::Fn(decl) => {
+                                if let Some(def) = self.def_of(decl.name) {
+                                    let sig = self.fn_sig(decl, Some(layer_def));
+                                    self.fns.insert(def, sig);
+                                    self.cannot_infer(def);
+                                    members.push((decl.name.name, Member::Method(def)));
+                                }
+                            }
+                        }
+                    }
+                    self.layers.insert(
+                        layer_def,
+                        LayerInfo {
+                            name: layer.name.name,
+                            members,
+                        },
+                    );
+                }
+                ItemKind::Const(_) | ItemKind::Error => {}
+            }
+        }
+    }
+
+    fn fn_sig(&mut self, decl: &FnDecl<'a>, layer: Option<DefId>) -> FnSig<'a> {
+        let params = decl
+            .params
+            .iter()
+            .filter(|p| !(layer.is_some() && p.name.name == "self"))
+            .map(|p| {
+                let ty = p.ty.as_ref().map_or(Ty::Unknown, |t| self.ty_of(t));
+                (p.name.name, ty)
+            })
+            .collect();
+        let ret = decl.ret.as_ref().map_or(Ty::Unit, |t| self.ty_of(t));
+        FnSig {
+            name: decl.name.name,
+            params,
+            ret,
+            layer,
+        }
+    }
+
+    /// Reports each signature variable of `def` that no parameter determines.
+    /// A call binds a size only where a parameter names it plainly (`N`, not
+    /// `2 * N`), a rank where a parameter's shape has it, and a dtype where a
+    /// parameter's element type is it; anything else could never be inferred.
+    fn cannot_infer(&mut self, def: DefId) {
+        let Some(sig) = self.fns.get(&def) else {
+            return;
+        };
+        let mut atoms: Vec<Atom> = Vec::new();
+        let mut rests: Vec<DefId> = Vec::new();
+        let mut dtypes: Vec<DefId> = Vec::new();
+        for (_, ty) in &sig.params {
+            collect_bindable(ty, &mut atoms, &mut rests, &mut dtypes);
+        }
+        let mut reports = Vec::new();
+        for var in self.var_owners.get(&def).cloned().unwrap_or_default() {
+            let d = self.res.def(var);
+            let (bound, what) = match d.kind {
+                DefKind::DimVar { .. } => (atoms.contains(&Atom::Name(var)), "size"),
+                DefKind::RankVar { .. } => (rests.contains(&var), "rank"),
+                DefKind::DtypeVar { .. } => (dtypes.contains(&var), "element type"),
+                _ => continue,
+            };
+            if !bound {
+                if let Some(span) = d.span {
+                    reports.push((span, d.name, what));
+                }
+            }
+        }
+        for (span, name, what) in reports {
+            let hint = match what {
+                "size" => format!(
+                    "name it on its own in a parameter's shape, as in `x: tensor[f32; {name}]`; a size inside arithmetic or only in the return type can't be inferred"
+                ),
+                "rank" => format!("use `..{name}` in a parameter's shape"),
+                _ => format!("use `{name}` as a parameter's element type"),
+            };
+            self.error(
+                CheckErrorKind::CannotInfer,
+                span,
+                format!("`{name}` can't be inferred from the parameters"),
+                None,
+                Some(hint),
+            );
+        }
+    }
+
+    // ----- Constants -----
+
+    /// Types every constant, in dependency order.
+    fn constants(&mut self, file: &File<'a>) {
+        let mut consts = Vec::new();
+        for item in &file.items {
+            if let ItemKind::Const(decl) = &item.kind {
+                if let Some(def) = self.def_of(decl.name) {
+                    consts.push((def, decl));
+                }
+            }
+        }
+        // The constants each value names.
+        let index: HashMap<DefId, usize> = consts
+            .iter()
+            .enumerate()
+            .map(|(i, (def, _))| (*def, i))
+            .collect();
+        let mut deps: Vec<Vec<usize>> = Vec::with_capacity(consts.len());
+        for (_, decl) in &consts {
+            let mut names = Vec::new();
+            names_in(&decl.value, &mut names);
+            if let Some(ty) = &decl.ty {
+                spans_in_type(ty, &mut names);
+            }
+            let mut d: Vec<usize> = names
+                .into_iter()
+                .filter_map(|span| self.use_def(span))
+                .filter_map(|def| index.get(&def).copied())
+                .collect();
+            d.sort_unstable();
+            d.dedup();
+            deps.push(d);
+        }
+        // Kahn's algorithm: a constant is ready once everything it names is.
+        let mut waiting: Vec<usize> = deps.iter().map(Vec::len).collect();
+        let mut users: Vec<Vec<usize>> = vec![Vec::new(); consts.len()];
+        for (i, d) in deps.iter().enumerate() {
+            for &j in d {
+                users[j].push(i);
+            }
+        }
+        let mut ready: Vec<usize> = (0..consts.len()).filter(|&i| waiting[i] == 0).collect();
+        ready.reverse();
+        let mut order = Vec::with_capacity(consts.len());
+        while let Some(i) = ready.pop() {
+            order.push(i);
+            for &u in &users[i] {
+                waiting[u] -= 1;
+                if waiting[u] == 0 {
+                    ready.push(u);
+                }
+            }
+        }
+        // Whatever never became ready is on a cycle, or waits on one. Its
+        // value is still typed (its uses of the cycle are already-reported
+        // errors), so every expression gets a type.
+        let mut cyclic = Vec::new();
+        for (i, &(def, decl)) in consts.iter().enumerate() {
+            if waiting[i] > 0 {
+                self.error(
+                    CheckErrorKind::ConstCycle,
+                    decl.name.span,
+                    format!(
+                        "constant `{}` is defined in terms of itself",
+                        decl.name.name
+                    ),
+                    None,
+                    Some("a constant can only use constants that don't use it in turn".to_owned()),
+                );
+                self.consts.insert(
+                    def,
+                    ConstInfo {
+                        ty: Ty::Error,
+                        untyped: None,
+                    },
+                );
+                cyclic.push(decl);
+            }
+        }
+        for decl in cyclic {
+            self.expr(&decl.value);
+        }
+        for i in order {
+            let (def, decl) = consts[i];
+            self.ret = None;
+            let value = self.expr(&decl.value);
+            let info = match &decl.ty {
+                Some(ann) => {
+                    let expected = self.ty_of(ann);
+                    self.expect(&value, &expected, decl.value.span, "this constant");
+                    let ty = self.zonk(&keep_value(&expected, &value), true);
+                    ConstInfo { ty, untyped: None }
+                }
+                None => {
+                    let untyped = match &value {
+                        Ty::Tensor(t) if t.shape.is_scalar() => match self.infer.kind(t.dtype) {
+                            Some(Kind::Int) => Some(Kind::Int),
+                            Some(Kind::Float) => Some(Kind::Float),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let ty = self.zonk(&value, untyped.is_none());
+                    ConstInfo { ty, untyped }
+                }
+            };
+            if let Ty::Tensor(t) = &info.ty {
+                if let Some(v) = &t.value {
+                    let values = &self.const_values;
+                    let folded = v.substitute(&mut |atom| match atom {
+                        Atom::Name(d) => values.get(&d).map(|&n| Poly::constant(n)),
+                        Atom::Fresh(_) => None,
+                    });
+                    if let Some(n) = folded.ok().and_then(|p| p.as_constant()) {
+                        self.const_values.insert(def, n);
+                    }
+                }
+            }
+            self.consts.insert(def, info);
+        }
+        self.sizes_from_constants();
+    }
+
+    /// Reports a constant used as a size that isn't an integer, as `K` in
+    /// `tensor[f32; K]` with `let K = 2.5;`. Signatures are read before
+    /// constants are typed, so this runs once they are.
+    fn sizes_from_constants(&mut self) {
+        let res = self.res;
+        for u in &res.uses {
+            if u.role != Role::Dim || !matches!(self.kind(u.def), DefKind::Const) {
+                continue;
+            }
+            let Some(info) = self.consts.get(&u.def) else {
+                continue;
+            };
+            let integer = match &info.ty {
+                Ty::Tensor(t) if t.shape.is_scalar() => match (info.untyped, t.dtype) {
+                    (Some(kind), _) => kind == Kind::Int,
+                    (None, Dt::Known(e)) => is_int(e),
+                    (None, _) => true,
+                },
+                Ty::Unknown | Ty::Error => true,
+                _ => false,
+            };
+            if !integer {
+                let what = if info.untyped == Some(Kind::Float) {
+                    "a float".to_owned()
+                } else {
+                    let ty = info.ty.clone();
+                    format!("`{}`", self.show(&ty))
+                };
+                let name = self.text(u.span);
+                self.error(
+                    CheckErrorKind::Mismatch,
+                    u.span,
+                    format!("a size must be an integer, but `{name}` is {what}"),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    // ----- Functions and statements -----
+
+    fn check_fn(&mut self, decl: &FnDecl<'a>, def: DefId, layer: Option<DefId>) {
+        let Some(sig) = self.fns.get(&def) else {
+            return;
+        };
+        let ret = sig.ret.clone();
+        let params: Vec<Ty> = sig.params.iter().map(|(_, t)| t.clone()).collect();
+        let mut typed = params.into_iter();
+        for p in &decl.params {
+            // The signature lists every parameter but a method's `self`, in
+            // order, so each other parameter takes the next type.
+            let is_self = layer.is_some() && p.name.name == "self";
+            let ty = (!is_self).then(|| typed.next().unwrap_or(Ty::Unknown));
+            let Some(pdef) = self.def_of(p.name) else {
+                continue;
+            };
+            match (self.kind(pdef), ty) {
+                (DefKind::SelfParam { layer }, _) => {
+                    self.locals.insert(
+                        pdef,
+                        Ty::Layer {
+                            def: layer,
+                            own: true,
+                        },
+                    );
+                }
+                (_, Some(ty)) => {
+                    self.locals.insert(pdef, ty);
+                }
+                (_, None) => {}
+            }
+        }
+        let Some(body) = &decl.body else {
+            return;
+        };
+        self.ret = Some(ret.clone());
+        // Without `->`, the body's value is dropped.
+        let got = self.block(body, ret == Ty::Unit);
+        self.ret = None;
+        let at = body.tail.as_ref().map_or(body.span, |t| t.span);
+        if ret == Ty::Unit {
+            let value = !matches!(got, Ty::Unit | Ty::Never) && !got.is_gradual();
+            if value {
+                // The hint suggests `-> T`, so `T` must be writable: a literal
+                // shows its default.
+                let got = self.zonk(&got, true);
+                let shown = self.show(&got);
+                self.error(
+                    CheckErrorKind::Return,
+                    at,
+                    format!(
+                        "`{}` has no `->`, but its body ends with a value of type `{shown}`",
+                        decl.name.name
+                    ),
+                    None,
+                    Some(format!(
+                        "add `-> {shown}` to the signature, or end the body with `;`"
+                    )),
+                );
+            }
+        } else if got == Ty::Unit {
+            let shown = self.show(&ret);
+            self.error(
+                CheckErrorKind::Return,
+                at,
+                format!(
+                    "`{}` returns `{shown}`, but its body ends without a value",
+                    decl.name.name
+                ),
+                None,
+                Some("end the body with the value, without `;`".to_owned()),
+            );
+        } else {
+            let what = format!("the result of `{}`", decl.name.name);
+            self.expect(&got, &ret, at, &what);
+        }
+    }
+
+    /// A block's type: its tail's, unit without one, never if it can't finish.
+    /// With `discard`, the block's value is dropped, and so is its tail's.
+    pub(crate) fn block(&mut self, block: &Block<'a>, discard: bool) -> Ty {
+        let mut finished = true;
+        for stmt in &block.stmts {
+            if self.stmt(stmt) == Ty::Never {
+                finished = false;
+            }
+        }
+        // No closure here: in a debug build it would add a frame to the
+        // recursion path of every nested block.
+        let tail = match &block.tail {
+            Some(t) => {
+                if discard {
+                    self.discard_at = Some(t.span);
+                }
+                Some(self.expr(t))
+            }
+            None => None,
+        };
+        match tail {
+            _ if !finished => Ty::Never,
+            Some(ty) => ty,
+            None => Ty::Unit,
+        }
+    }
+
+    /// A statement; `Never` if it doesn't finish. A thin dispatcher: it is on
+    /// the recursion path of every nested block, so each kind is checked in
+    /// its own function.
+    fn stmt(&mut self, stmt: &Stmt<'a>) -> Ty {
+        match &stmt.kind {
+            StmtKind::Let {
+                name, ty, value, ..
+            } => {
+                let got = self.expr(value);
+                self.bind_let(*name, ty.as_ref(), got, value.span);
+                Ty::Unit
+            }
+            StmtKind::Assign { target, value } => {
+                self.assign(target, value);
+                Ty::Unit
+            }
+            StmtKind::Return(value) => {
+                self.ret_stmt(value.as_ref(), stmt.span);
+                Ty::Never
+            }
+            StmtKind::Expr(e) => {
+                self.discard_at = Some(e.span);
+                if self.expr(e) == Ty::Never {
+                    Ty::Never
+                } else {
+                    Ty::Unit
+                }
+            }
+            StmtKind::For { var, iter, body } => {
+                let var_ty = self.loop_range(iter);
+                self.bind_local(*var, var_ty);
+                self.block(body, true);
+                Ty::Unit
+            }
+            StmtKind::While { cond, body } => {
+                let c = self.expr(cond);
+                self.condition(&c, cond.span, "`while`");
+                self.block(body, true);
+                Ty::Unit
+            }
+            StmtKind::Error => Ty::Unit,
+        }
+    }
+
+    /// Binds a `let`, once its value is typed.
+    #[inline(never)]
+    fn bind_let(&mut self, name: Ident<'a>, ty: Option<&Type<'a>>, got: Ty, at: Span) {
+        let bound = match ty {
+            Some(ann) => {
+                let expected = self.ty_of(ann);
+                self.expect(&got, &expected, at, "this `let`");
+                keep_value(&expected, &got)
+            }
+            None => got,
+        };
+        let bound = self.zonk(&bound, true);
+        if let Some(def) = self.def_of(name) {
+            self.locals.insert(def, bound);
+        }
+    }
+
+    /// True if the expression at `span` is in statement position (see
+    /// `discard_at`); clears the mark. Out of line, so its temporaries stay
+    /// off the recursion path.
+    #[inline(never)]
+    pub(crate) fn take_discard(&mut self, span: Span) -> bool {
+        self.discard_at.take() == Some(span)
+    }
+
+    /// Binds a local (a `for` variable) to its type. Kept out of `stmt`, which
+    /// is on the recursion path of every nested block.
+    #[inline(never)]
+    fn bind_local(&mut self, name: Ident<'a>, ty: Ty) {
+        if let Some(def) = self.def_of(name) {
+            self.locals.insert(def, ty);
+        }
+    }
+
+    /// Types a `for` loop's range, and gives the type of its variable: the
+    /// integer type of the range's bounds, `i64` when they are literals.
+    fn loop_range(&mut self, iter: &Expr<'a>) -> Ty {
+        let ExprKind::Range { start, end } = &iter.kind else {
+            let it = self.expr(iter);
+            return self.loop_over(it, iter.span);
+        };
+        let lo = start.as_deref().map(|s| (self.expr(s), s.span));
+        let hi = end.as_deref().map(|e| (self.expr(e), e.span));
+        self.record(iter.span, &Ty::Range);
+        self.loop_var(lo, hi, iter.span)
+    }
+
+    /// The loop variable's type, from the range's bounds once they are typed.
+    #[inline(never)]
+    fn loop_var(&mut self, lo: Option<(Ty, Span)>, hi: Option<(Ty, Span)>, at: Span) -> Ty {
+        let mut dt = self.infer.fresh(Kind::Int);
+        for (bound, what) in [(lo, "a range's start"), (hi, "a range's end")] {
+            let Some((t, s)) = bound else { continue };
+            if !self.is_int_scalar(&t) {
+                self.int_operand(&t, s, what);
+                continue;
+            }
+            let Ty::Tensor(tt) = &t else { continue };
+            match self.infer.unify(dt, tt.dtype) {
+                Ok(joined) => dt = joined,
+                Err(_) => {
+                    let (a, b) = (self.show_dt(dt), self.show_dt(tt.dtype));
+                    self.error(
+                        CheckErrorKind::DtypeMismatch,
+                        at,
+                        format!("the bounds of this range have different types: `{a}` and `{b}`"),
+                        None,
+                        None,
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
+        self.zonk(&Ty::scalar(dt), true)
+    }
+
+    /// The loop variable's type when the range is not written in place.
+    #[inline(never)]
+    fn loop_over(&mut self, it: Ty, at: Span) -> Ty {
+        match it {
+            Ty::Range => Ty::scalar(Dt::Known(i64_ty())),
+            Ty::Unknown | Ty::Error => Ty::Unknown,
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("a `for` loop runs over a range, not `{shown}`"),
+                    None,
+                    Some("loop over indices, as in `for i in 0..n`".to_owned()),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// Checks that a condition is a `bool` scalar.
+    pub(crate) fn condition(&mut self, ty: &Ty, span: Span, what: &str) {
+        let ok = match ty {
+            Ty::Tensor(t) => {
+                let dt = self.infer.resolve(t.dtype);
+                let scalar = t.shape.is_scalar() || t.shape.rest == Some(Rest::Unknown);
+                scalar && matches!(dt, Dt::Known(ElemType::Bool) | Dt::Unknown | Dt::Param(_))
+            }
+            Ty::Unknown | Ty::Error | Ty::Never => true,
+            _ => false,
+        };
+        if !ok {
+            let shown = self.show(ty);
+            self.error(
+                CheckErrorKind::WrongOperand,
+                span,
+                format!("the condition of {what} must be a `bool`, not `{shown}`"),
+                None,
+                None,
+            );
+        }
+    }
+
+    fn ret_stmt(&mut self, value: Option<&Expr<'a>>, span: Span) {
+        let expected = self.ret.clone();
+        match (value, expected) {
+            (Some(v), Some(Ty::Unit)) => {
+                let got = self.expr(v);
+                if !got.is_gradual() && got != Ty::Unit && got != Ty::Never {
+                    self.error(
+                        CheckErrorKind::Return,
+                        v.span,
+                        "this function has no `->`, so `return` takes no value".to_owned(),
+                        None,
+                        None,
+                    );
+                }
+            }
+            (Some(v), Some(ret)) => {
+                let got = self.expr(v);
+                self.expect(&got, &ret, v.span, "the returned value");
+            }
+            (None, Some(ret)) if ret != Ty::Unit && !ret.is_gradual() => {
+                let shown = self.show(&ret);
+                self.error(
+                    CheckErrorKind::Return,
+                    span,
+                    format!("this function returns `{shown}`, so `return` needs a value"),
+                    None,
+                    None,
+                );
+            }
+            (Some(v), None) => {
+                self.expr(v);
+            }
+            (None, _) => {}
+        }
+    }
+
+    /// `target = value;`: the target must be rooted in a `let mut`.
+    fn assign(&mut self, target: &Expr<'a>, value: &Expr<'a>) {
+        let mut root = target;
+        loop {
+            root = match &root.kind {
+                ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => base,
+                ExprKind::Paren(inner) => inner,
+                _ => break,
+            };
+        }
+        if let ExprKind::Name(name) = root.kind {
+            if let Some(def) = self.use_def(root.span) {
+                let why = match self.kind(def) {
+                    DefKind::Local { mutable: true } => None,
+                    DefKind::Local { mutable: false } => {
+                        Some(format!("declare it with `let mut {name}` to change it"))
+                    }
+                    DefKind::Param { .. } => Some(
+                        "parameters can't be changed; copy it into a `let mut` first".to_owned(),
+                    ),
+                    DefKind::LoopVar => Some("a loop variable can't be changed".to_owned()),
+                    DefKind::SelfParam { .. } => {
+                        Some("a layer's members can't be changed in a method".to_owned())
+                    }
+                    DefKind::Const => Some("constants can't be changed".to_owned()),
+                    _ => Some("only variables declared with `let mut` can be changed".to_owned()),
+                };
+                if let Some(hint) = why {
+                    self.error(
+                        CheckErrorKind::NotMutable,
+                        root.span,
+                        format!("can't assign to `{name}`: it is not declared `let mut`"),
+                        None,
+                        Some(hint),
+                    );
+                }
+            }
+        }
+        let place = self.expr(target);
+        let got = self.expr(value);
+        self.expect(&got, &place, value.span, "the assigned value");
+    }
+
+    // ----- Fitting one type into another -----
+
+    /// Reports when `got` doesn't fit where `expected` is needed; `what` names
+    /// the place ("this `let`", "the returned value").
+    pub(crate) fn expect(&mut self, got: &Ty, expected: &Ty, span: Span, what: &str) -> bool {
+        if self.fits(got, expected) {
+            return true;
+        }
+        let (g, e) = (self.show(got), self.show(expected));
+        self.error(
+            CheckErrorKind::Mismatch,
+            span,
+            format!("mismatched types: {what} should be `{e}`, but this is `{g}`"),
+            None,
+            None,
+        );
+        false
+    }
+
+    /// True if a value of type `got` fits where `expected` is needed. Unknown
+    /// and already-reported types fit anything; `never` fits anywhere.
+    pub(crate) fn fits(&mut self, got: &Ty, expected: &Ty) -> bool {
+        match (got, expected) {
+            (g, e) if g.is_gradual() || e.is_gradual() => true,
+            (Ty::Never, _) => true,
+            (Ty::Tensor(g), Ty::Tensor(e)) => {
+                self.infer.unify(g.dtype, e.dtype).is_ok() && self.shapes_fit(&g.shape, &e.shape)
+            }
+            (Ty::Struct { def: a, dims: x }, Ty::Struct { def: b, dims: y }) => {
+                a == b && x.iter().zip(y).all(|(p, q)| self.dim_eq(p, q))
+            }
+            (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
+            (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
+            _ => false,
+        }
+    }
+
+    /// True if two shapes are the same, as far as is known.
+    pub(crate) fn shapes_fit(&self, a: &Shape, b: &Shape) -> bool {
+        let unknown = a.rest == Some(Rest::Unknown) || b.rest == Some(Rest::Unknown);
+        if unknown {
+            let heads = a
+                .prefix
+                .iter()
+                .zip(&b.prefix)
+                .all(|(x, y)| self.dim_eq(x, y));
+            let tails = a
+                .known_tail()
+                .iter()
+                .rev()
+                .zip(b.known_tail().iter().rev())
+                .all(|(x, y)| self.dim_eq(x, y));
+            return heads && tails;
+        }
+        a.rest == b.rest
+            && a.prefix.len() == b.prefix.len()
+            && a.suffix.len() == b.suffix.len()
+            && a.prefix
+                .iter()
+                .zip(&b.prefix)
+                .all(|(x, y)| self.dim_eq(x, y))
+            && a.suffix
+                .iter()
+                .zip(&b.suffix)
+                .all(|(x, y)| self.dim_eq(x, y))
+    }
+
+    /// True if two sizes are equal, as far as is known: written the same way,
+    /// or the same once constants are replaced by their values. An unknown size,
+    /// or one still waiting for a call to bind it, equals anything.
+    pub(crate) fn dim_eq(&self, a: &Dim, b: &Dim) -> bool {
+        let (Dim::Known(p), Dim::Known(q)) = (a, b) else {
+            return true;
+        };
+        if p == q {
+            return true;
+        }
+        if p.atoms()
+            .chain(q.atoms())
+            .any(|x| matches!(x, Atom::Fresh(_)))
+        {
+            return true;
+        }
+        let values = &self.const_values;
+        let mut fold = |atom: Atom| match atom {
+            Atom::Name(d) => values.get(&d).map(|&n| Poly::constant(n)),
+            Atom::Fresh(_) => None,
+        };
+        match (p.substitute(&mut fold), q.substitute(&mut fold)) {
+            (Ok(p), Ok(q)) => p == q,
+            _ => true,
+        }
+    }
+
+    // ----- Written types -----
+
+    /// The type a written type stands for.
+    pub(crate) fn ty_of(&mut self, ty: &Type<'a>) -> Ty {
+        match &ty.kind {
+            TypeKind::Named(_) => match self.use_def(ty.span) {
+                Some(def) => self.named_ty(def, Vec::new()),
+                None => Ty::Error,
+            },
+            TypeKind::Applied { name, args } => match self.use_def(name.span) {
+                Some(def) => {
+                    let dims = args.iter().map(|d| self.dim_of(d)).collect();
+                    self.named_ty(def, dims)
+                }
+                None => Ty::Error,
+            },
+            TypeKind::Tensor {
+                elem,
+                elem_span,
+                dims,
+            } => {
+                let dtype = match elem {
+                    Elem::Known(e) => Dt::Known(*e),
+                    Elem::Var(_) => match self.use_def(*elem_span) {
+                        Some(def) if matches!(self.kind(def), DefKind::DtypeVar { .. }) => {
+                            Dt::Param(def)
+                        }
+                        _ => Dt::Unknown,
+                    },
+                    Elem::Any => Dt::Unknown,
+                };
+                let shape = match dims {
+                    None => Shape::unknown(),
+                    Some(dims) => self.shape_of(dims),
+                };
+                Ty::tensor(dtype, shape)
+            }
+            TypeKind::Error => Ty::Error,
+        }
+    }
+
+    /// The type a declaration names, with struct dimensions if given.
+    fn named_ty(&mut self, def: DefId, dims: Vec<Dim>) -> Ty {
+        let d = self.res.def(def);
+        match d.kind {
+            DefKind::BuiltinType => match ElemType::from_name(d.name) {
+                Some(e) => Ty::scalar(Dt::Known(e)),
+                None => Ty::Error,
+            },
+            DefKind::DtypeVar { .. } => Ty::scalar(Dt::Param(def)),
+            DefKind::Struct => {
+                let n = self.structs.get(&def).map_or(0, |s| s.dims.len());
+                let dims = if dims.len() == n {
+                    dims
+                } else {
+                    vec![Dim::Unknown; n]
+                };
+                Ty::Struct { def, dims }
+            }
+            DefKind::Layer => Ty::Layer { def, own: false },
+            _ => Ty::Error,
+        }
+    }
+
+    fn shape_of(&mut self, dims: &[AstDim<'a>]) -> Shape {
+        let mut shape = Shape::default();
+        for d in dims {
+            if let DimKind::Rest(name) = &d.kind {
+                let rest = name
+                    .and_then(|n| self.use_def(n.span))
+                    .filter(|&def| matches!(self.kind(def), DefKind::RankVar { .. }))
+                    .map_or(Rest::Unknown, Rest::Param);
+                shape.rest = Some(rest);
+            } else {
+                let dim = self.dim_of(d);
+                if shape.rest.is_some() {
+                    shape.suffix.push(dim);
+                } else {
+                    shape.prefix.push(dim);
+                }
+            }
+        }
+        shape
+    }
+
+    /// A written dimension's size. Arithmetic is evaluated with a work list,
+    /// not recursion: a dimension tree may be about 1024 levels deep.
+    pub(crate) fn dim_of(&mut self, dim: &AstDim<'a>) -> Dim {
+        let mut work: Vec<(&AstDim<'a>, bool)> = vec![(dim, false)];
+        let mut values: Vec<Option<Poly>> = Vec::new();
+        let mut failed = false;
+        while let Some((node, done)) = work.pop() {
+            match &node.kind {
+                DimKind::Binary { op, lhs, rhs } => {
+                    if done {
+                        let r = values.pop().flatten();
+                        let l = values.pop().flatten();
+                        let v = match (l, r) {
+                            (Some(l), Some(r)) if !failed => {
+                                let result = match op {
+                                    DimOp::Add => l.add(&r),
+                                    DimOp::Sub => l.sub(&r),
+                                    DimOp::Mul => l.mul(&r),
+                                };
+                                match result {
+                                    Ok(p) => Some(p),
+                                    Err(e) => {
+                                        failed = true;
+                                        self.dim_error(e, node.span);
+                                        None
+                                    }
+                                }
+                            }
+                            _ => None,
+                        };
+                        values.push(v);
+                    } else {
+                        work.push((node, true));
+                        work.push((rhs, false));
+                        work.push((lhs, false));
+                    }
+                }
+                DimKind::Named(_) => {
+                    let v = self
+                        .use_def(node.span)
+                        .filter(|&def| {
+                            matches!(self.kind(def), DefKind::DimVar { .. } | DefKind::Const)
+                        })
+                        .map(|def| Poly::atom(Atom::Name(def)));
+                    values.push(v);
+                }
+                DimKind::Fixed(digits) => {
+                    let v = parse_int(digits).map(Poly::constant);
+                    if v.is_none() {
+                        failed = true;
+                        self.dim_error(DimError::Overflow, node.span);
+                    }
+                    values.push(v);
+                }
+                DimKind::Unknown | DimKind::Rest(_) => values.push(None),
+            }
+        }
+        match values.pop().flatten() {
+            Some(p) => Dim::Known(p),
+            None => Dim::Unknown,
+        }
+    }
+
+    pub(crate) fn dim_error(&mut self, e: DimError, span: Span) {
+        let message = match e {
+            DimError::Overflow => "this size doesn't fit in 64 bits",
+            DimError::TooComplex => {
+                "this size is too complex to compare: it has more than 64 terms"
+            }
+        };
+        self.error(
+            CheckErrorKind::DimTooComplex,
+            span,
+            message.to_owned(),
+            None,
+            Some("name part of it with a constant".to_owned()),
+        );
+    }
+
+    // ----- Errors and display -----
+
+    pub(crate) fn error(
+        &mut self,
+        kind: CheckErrorKind,
+        span: Span,
+        message: String,
+        label: Option<String>,
+        hint: Option<String>,
+    ) {
+        let (line, col) = self.lines.position(span.start);
+        self.errors.push(CheckError {
+            kind,
+            message,
+            span,
+            line,
+            col,
+            label,
+            hint,
+        });
+    }
+
+    /// Records the type of the expression at `span`.
+    pub(crate) fn record(&mut self, span: Span, ty: &Ty) {
+        self.types.push((span, ty.clone()));
+    }
+
+    /// `ty` with solved element types filled in; with `default`, open ones take
+    /// their defaults.
+    pub(crate) fn zonk(&mut self, ty: &Ty, default: bool) -> Ty {
+        match ty {
+            Ty::Tensor(t) => {
+                let dtype = if default {
+                    self.infer.default_dt(t.dtype)
+                } else {
+                    self.infer.resolve(t.dtype)
+                };
+                Ty::from_tensor(TensorTy {
+                    dtype,
+                    shape: t.shape.clone(),
+                    value: t.value.clone(),
+                })
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// The text of `ty` for a message.
+    pub(crate) fn show(&mut self, ty: &Ty) -> String {
+        let ty = self.zonk(ty, false);
+        let mut kinds = HashMap::new();
+        if let Ty::Tensor(t) = &ty {
+            if let Dt::Var(v) = t.dtype {
+                if let Some(k) = self.infer.kind(t.dtype) {
+                    kinds.insert(v, k);
+                }
+            }
+        }
+        let names = Namer {
+            res: self.res,
+            kinds: &kinds,
+        };
+        let mut out = String::new();
+        write_ty(&mut out, &ty, &names);
+        out
+    }
+
+    /// The text of an element type for a message.
+    pub(crate) fn show_dt(&mut self, dt: Dt) -> String {
+        self.show(&Ty::scalar(dt))
+    }
+
+    /// A namer for sizes and shapes in messages.
+    pub(crate) fn namer(&self) -> Namer<'_, 'a> {
+        Namer {
+            res: self.res,
+            kinds: &EMPTY,
+        }
+    }
+}
+
+static EMPTY: std::sync::LazyLock<HashMap<u32, Kind>> = std::sync::LazyLock::new(HashMap::new);
+
+/// Names declarations from the resolver, and open variables by their kind.
+pub(crate) struct Namer<'x, 'a> {
+    pub(crate) res: &'x ResolveOutput<'a>,
+    pub(crate) kinds: &'x HashMap<u32, Kind>,
+}
+
+impl Names for Namer<'_, '_> {
+    fn def_name(&self, def: DefId) -> String {
+        self.res
+            .defs
+            .get(def.0 as usize)
+            .map_or_else(|| "?".to_owned(), |d| d.name.to_owned())
+    }
+
+    fn var_text(&self, var: u32) -> String {
+        match self.kinds.get(&var) {
+            Some(Kind::Int) => "{integer}".to_owned(),
+            Some(Kind::Float) => "{float}".to_owned(),
+            _ => "_".to_owned(),
+        }
+    }
+}
+
+/// The annotated type, keeping the value's known size: `let n: i64 = T;`
+/// still knows `n` is `T`.
+fn keep_value(expected: &Ty, got: &Ty) -> Ty {
+    match (expected, got) {
+        (Ty::Tensor(e), Ty::Tensor(g)) if e.shape.is_scalar() => Ty::from_tensor(TensorTy {
+            dtype: e.dtype,
+            shape: e.shape.clone(),
+            value: g.value.clone(),
+        }),
+        _ => expected.clone(),
+    }
+}
+
+/// Parses an integer literal's digits (`1_024`). `None` if it doesn't fit.
+pub(crate) fn parse_int(digits: &str) -> Option<i64> {
+    let clean: String = digits.chars().filter(|&c| c != '_').collect();
+    clean.parse().ok()
+}
+
+/// The sizes, rests and dtypes a parameter of type `ty` lets a call bind.
+fn collect_bindable(
+    ty: &Ty,
+    atoms: &mut Vec<Atom>,
+    rests: &mut Vec<DefId>,
+    dtypes: &mut Vec<DefId>,
+) {
+    match ty {
+        Ty::Tensor(t) => {
+            if let Dt::Param(d) = t.dtype {
+                dtypes.push(d);
+            }
+            if let Some(Rest::Param(d)) = t.shape.rest {
+                rests.push(d);
+            }
+            for dim in t.shape.prefix.iter().chain(&t.shape.suffix) {
+                if let Some(atom) = dim.poly().and_then(Poly::as_atom) {
+                    atoms.push(atom);
+                }
+            }
+        }
+        Ty::Struct { dims, .. } => {
+            for dim in dims {
+                if let Some(atom) = dim.poly().and_then(Poly::as_atom) {
+                    atoms.push(atom);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The span of every name in `expr`, with a work list.
+pub(crate) fn names_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
+    let mut work = vec![expr];
+    while let Some(e) = work.pop() {
+        match &e.kind {
+            ExprKind::Name(_) => out.push(e.span),
+            ExprKind::Lit(_) | ExprKind::Error => {}
+            ExprKind::Array(items) => work.extend(items),
+            ExprKind::Paren(inner) => work.push(inner),
+            ExprKind::Unary { operand, .. } => work.push(operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                work.push(lhs);
+                work.push(rhs);
+            }
+            ExprKind::Range { start, end } => {
+                work.extend(start.iter().map(|b| &**b));
+                work.extend(end.iter().map(|b| &**b));
+            }
+            ExprKind::Call { callee, args } => {
+                work.push(callee);
+                work.extend(args.iter().map(|a| &a.value));
+            }
+            ExprKind::Index { base, indices } => {
+                work.push(base);
+                work.extend(indices);
+            }
+            ExprKind::Field { base, .. } => work.push(base),
+            ExprKind::Grad { expr, wrt } => {
+                work.push(expr);
+                work.push(wrt);
+            }
+            ExprKind::If(if_expr) => {
+                work.push(&if_expr.cond);
+                block_exprs(&if_expr.then_block, &mut work);
+                work.extend(if_expr.else_branch.iter());
+            }
+            ExprKind::Block(block) => block_exprs(block, &mut work),
+        }
+    }
+}
+
+fn block_exprs<'e, 'a>(block: &'e Block<'a>, work: &mut Vec<&'e Expr<'a>>) {
+    for stmt in &block.stmts {
+        match &stmt.kind {
+            StmtKind::Let { value, .. } => work.push(value),
+            StmtKind::Assign { target, value } => {
+                work.push(target);
+                work.push(value);
+            }
+            StmtKind::Return(v) => work.extend(v.iter()),
+            StmtKind::Expr(e) => work.push(e),
+            StmtKind::For { iter, body, .. } => {
+                work.push(iter);
+                block_exprs(body, work);
+            }
+            StmtKind::While { cond, body } => {
+                work.push(cond);
+                block_exprs(body, work);
+            }
+            StmtKind::Error => {}
+        }
+    }
+    work.extend(block.tail.iter().map(|t| &**t));
+}
+
+/// The spans of the names in a written type's dimensions (constants used as
+/// sizes).
+fn spans_in_type(ty: &Type<'_>, out: &mut Vec<Span>) {
+    let dims: &[AstDim<'_>] = match &ty.kind {
+        TypeKind::Tensor { dims: Some(d), .. } => d,
+        TypeKind::Applied { args, .. } => args,
+        _ => return,
+    };
+    let mut work: Vec<&AstDim<'_>> = dims.iter().collect();
+    while let Some(d) = work.pop() {
+        match &d.kind {
+            DimKind::Named(_) => out.push(d.span),
+            DimKind::Binary { lhs, rhs, .. } => {
+                work.push(lhs);
+                work.push(rhs);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `bool` as a scalar type.
+pub(crate) fn bool_scalar() -> Ty {
+    Ty::scalar(Dt::Known(bool_ty()))
+}

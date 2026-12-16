@@ -67,6 +67,12 @@ mod resolver;
 mod suggest;
 
 pub use error::{ResolveError, ResolveErrorKind, render_resolve_error};
+/// Line and column of a byte offset, by the lexer's rules. Later stages use it
+/// to position their own diagnostics.
+pub use lines::LineIndex;
+/// The "did you mean" rule: the closest candidate name within the edit-distance
+/// limit. Later stages use it for their own hints (a misspelt field).
+pub use suggest::closest;
 
 use efe_parser::{File, Span};
 

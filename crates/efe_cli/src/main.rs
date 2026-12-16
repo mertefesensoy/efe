@@ -1,18 +1,18 @@
 //! `efe`: the command-line tool of the toolchain for the language.
 //!
 //! ```text
-//! efe check <file.efe>...   lex and parse each file and print every diagnostic
+//! efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
 //! efe --help                print usage
 //! efe --version             print the version
 //! ```
 //!
 //! `efe check` is where each stage of the toolchain plugs in.
 //!
-//! - **Today** it runs the lexer, the parser and name resolution. Name
-//!   resolution runs only when the file lexed and parsed cleanly: a declaration
-//!   lost to a syntax error would otherwise make all its uses look undefined.
-//! - **Later stages** (type and shape checking) will add their diagnostics to
-//!   the same report.
+//! - **Today** it runs the lexer, the parser, name resolution and the type and
+//!   shape checker. Each stage runs only when the ones before it were clean: a
+//!   declaration lost to a syntax error would otherwise make all its uses look
+//!   undefined, and an undefined name would cascade into type errors.
+//! - **Later stages** add their diagnostics to the same report.
 //!
 //! # Output
 //!
@@ -23,17 +23,17 @@
 //! # Exit status
 //!
 //! - 0 if every file is clean;
-//! - 1 if any file has lexing or parse errors;
+//! - 1 if any file has errors: lexing, parsing, names, or types and shapes;
 //! - 2 for a usage error, or a file that cannot be read or is not UTF-8. This
 //!   wins over 1.
 //!
 //! # Stack
 //!
-//! Each file is parsed on a thread with an 8 MiB stack. The parser's recursion is
-//! bounded (256 nesting levels), but at that limit an unoptimized build needs
-//! close to 1 MiB of stack, which is all a Windows main thread has. The 8 MiB
-//! thread gives the tool ample margin in every build; the parser library itself
-//! spawns no threads.
+//! Each file is checked on a thread with an 8 MiB stack. The parser's recursion
+//! is bounded (256 nesting levels), but at that limit an unoptimized build needs
+//! close to 1 MiB of stack, which is all a Windows main thread has; resolving
+//! and type-checking stay within that. The 8 MiB thread gives the
+//! tool ample margin in every build; the libraries themselves spawn no threads.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -156,6 +156,14 @@ fn check_source(path: &str, src: &str) -> (String, usize) {
         let resolved = efe_resolve::resolve(src, &parsed.file);
         for err in &resolved.diagnostics {
             found.push((err.span.start, efe_resolve::render_resolve_error(src, err)));
+        }
+        // Type and shape checking runs only on a file that also resolved
+        // cleanly: an undefined name would otherwise cascade into type errors.
+        if found.is_empty() {
+            let checked = efe_check::check(src, &parsed.file, &resolved);
+            for err in &checked.diagnostics {
+                found.push((err.span.start, efe_check::render_check_error(src, err)));
+            }
         }
     }
 

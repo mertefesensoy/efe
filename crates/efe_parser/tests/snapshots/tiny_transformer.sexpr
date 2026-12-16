@@ -15,7 +15,7 @@
     (param W_k: (tensor bf16 D D))
     (param W_v: (tensor bf16 D D))
     (doc " Output projection." (param W_o: (tensor bf16 D D)))
-    (doc " 0 where a position may attend, -inf where it may not." (buffer causal_mask: (tensor f32 T T)))
+    (doc " 0 where a position may attend, -inf where it may not." (buffer causal_mask: (tensor bf16 T T)))
     (doc " Rotary frequencies, one per pair of dimensions in a 64-wide head." (buffer rope_freqs: (tensor f32 32)))
     (doc " x: [B, n, D] -> [B, n, D], for any n up to T." (fn forward (self (x: (tensor bf16 B _ D)) (cfg: Config)) -> (tensor bf16 B _ D)
       (block
@@ -24,7 +24,7 @@
         (let k (@ x (. self W_k)))
         (let v (@ x (. self W_v)))
         (let d_head (/ (. cfg d_model) (. cfg n_heads)))
-        (let scores (+ (/ (@ q (call transpose k (neg 2) (neg 1))) (** d_head 0.5)) (index (. self causal_mask) (range () n) (range () n))))
+        (let scores (+ (/ (@ q (call transpose k (neg 2) (neg 1))) (** (call f32 d_head) 0.5)) (index (. self causal_mask) (range () n) (range () n))))
         (@ (@ (paren (pipe scores softmax)) v) (. self W_o)))))))
   (doc " The position-wise feed-forward network." (layer Mlp
     (param W₁: (tensor bf16 D (* 4 D)))
@@ -35,7 +35,7 @@
     (fn forward (self (x: (tensor bf16 B _ D))) -> (tensor bf16 B _ D)
       (block
         (let h (pipe (+ (@ x (. self W₁)) (. self b₁)) gelu))
-        (+ (@ (paren (.* h (. self keep))) (. self W₂)) (. self b₂))))))
+        (+ (@ (paren (.* h (call bf16 (. self keep)))) (. self W₂)) (. self b₂))))))
   (doc " Scales a gradient of any shape down so its norm is at most `max_norm`." (fn clip ((g: (tensor f32)) (max_norm: f32)) -> (tensor f32)
     (block
       (let n (call norm g))
@@ -61,7 +61,7 @@
           (return loss))))
       (let mut θ (call parameters attn mlp))
       (let ∇θ (grad loss (wrt: θ)))
-      (let lr (if (< step WARMUP) (block (/ (* BASE_LR (paren (+ step 1))) WARMUP)) (block (* BASE_LR (** (paren (/ WARMUP step)) 0.5)))))
+      (let lr (if (< step WARMUP) (block (/ (* BASE_LR (call f32 (+ step 1))) WARMUP)) (block (* BASE_LR (** (paren (/ WARMUP (call f32 step))) 0.5)))))
       (for i (range 0 (call len θ))
         (block
           (= (index θ i) (- (index θ i) (* lr (call clip (index ∇θ i) (max_norm: 1.0)))))))
@@ -73,7 +73,7 @@
       (let mut done false)
       (while (&& (< step steps) (not done))
         (block
-          (= loss (call train_step attn mlp (call batch (% step 8_i32)) step))
+          (= loss (call train_step attn mlp (call batch (call i32 (% step 8))) step))
           (expr (call report step loss))
           (= done (< loss 1e-3))
           (= step (+ step 1))))

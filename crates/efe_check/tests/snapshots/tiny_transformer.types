@@ -1,0 +1,27 @@
+T: i64
+D: i64
+WARMUP: i64
+BASE_LR: f32
+BETAS: tensor[f32; 2]
+ROT90: tensor[f32; 2, 2]
+CONFIG: Config
+n: unknown
+q: tensor[bf16; B, _, D]
+k: tensor[bf16; B, _, D]
+v: tensor[bf16; B, _, D]
+d_head: i64
+scores: unknown
+h: unknown
+n: unknown
+shown: unknown
+scale: f32
+x: unknown
+h: unknown
+logits: unknown
+loss: unknown
+θ: unknown
+∇θ: unknown
+lr: f32
+loss: f32
+step: i64
+done: bool

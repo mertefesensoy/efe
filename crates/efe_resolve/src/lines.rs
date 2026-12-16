@@ -5,14 +5,16 @@
 /// Line breaks are `\n`, `\r\n` (once) and a lone `\r`; a byte order mark at
 /// offset 0 takes no column; every other char takes one column. These are the
 /// lexer's rules, so positions agree with the tokens'.
-pub(crate) struct LineIndex<'a> {
+pub struct LineIndex<'a> {
     src: &'a str,
     /// Byte offset where each line starts; `starts[0] == 0`.
     starts: Vec<usize>,
 }
 
 impl<'a> LineIndex<'a> {
-    pub(crate) fn new(src: &'a str) -> Self {
+    /// Indexes the line starts of `src`.
+    #[must_use]
+    pub fn new(src: &'a str) -> Self {
         let mut starts = vec![0];
         let bytes = src.as_bytes();
         for (i, &b) in bytes.iter().enumerate() {
@@ -26,7 +28,8 @@ impl<'a> LineIndex<'a> {
 
     /// 1-based line and char column of `offset`. Never panics: an offset past the
     /// end or inside a char is clamped.
-    pub(crate) fn position(&self, offset: usize) -> (u32, u32) {
+    #[must_use]
+    pub fn position(&self, offset: usize) -> (u32, u32) {
         let offset = offset.min(self.src.len());
         let line = self.starts.partition_point(|&start| start <= offset);
         let line_start = self

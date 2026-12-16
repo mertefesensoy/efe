@@ -10,14 +10,17 @@ This repository holds the toolchain so far:
 - **`crates/efe_lexer`** turns `.efe` source text into tokens.
 - **`crates/efe_parser`** turns those tokens into a syntax tree with spans.
 - **`crates/efe_resolve`** connects every name in that tree to its declaration.
+- **`crates/efe_check`** gives every expression a type and a shape, and reports
+  what doesn't fit, such as `[B, T, D] @ [V, D]`.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
   stage there is and prints its diagnostics. Each new stage plugs into it.
 
 All crates share the same guarantees:
 
 - **Pure Rust, `std` only.** Each crate depends only on the workspace crates
-  below it: the parser on the lexer, the resolver on both, the CLI on the parser
-  and the resolver. None has dev-dependencies.
+  below it: the parser on the lexer, the resolver on both, the checker on all
+  three, the CLI on the parser, the resolver and the checker. None has
+  dev-dependencies.
 - **Safe.** All crates are `#![forbid(unsafe_code)]`.
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
@@ -48,7 +51,7 @@ could not be read.
 ## The `efe` command
 
 ```text
-efe check <file.efe>...   lex, parse and resolve each file and print every diagnostic
+efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
 efe --help                print usage
 efe --version             print the version
 ```
@@ -73,17 +76,18 @@ bad.efe: 1 error
 - **Exit status.** 0 if every file is clean, and 1 if any file has errors. A
   usage error, or a file that cannot be read or is not UTF-8, gives 2, which
   wins over 1.
-- **Stack.** Each file is parsed and resolved on a thread with an 8 MiB stack.
-  At the parser's nesting limit, an unoptimized build needs close to 1 MiB, all
-  a Windows main thread has. `parse_dump` does the same. The parser library
-  itself spawns no threads (see "Depth limits" below).
+- **Stack.** Each file is checked on a thread with an 8 MiB stack. At the
+  parser's nesting limit, an unoptimized build needs close to 1 MiB, all a
+  Windows main thread has; resolving and type-checking stay within that.
+  `parse_dump` does the same. The libraries themselves spawn no
+  threads (see "Depth limits" below).
 - **What it covers.**
-  - Today `efe check` runs the lexer, the parser and name resolution.
-  - Name resolution runs only on a file that lexed and parsed cleanly. A
+  - Today `efe check` runs the lexer, the parser, name resolution, and type and
+    shape checking.
+  - Each stage runs only on a file the stages before it passed cleanly. A
     declaration lost to a syntax error would otherwise make every use of it look
-    undefined.
-  - Each later stage (type and shape checking) adds its diagnostics to the same
-    report.
+    undefined, and an undefined name would cascade into type errors.
+  - Later stages add their diagnostics to the same report.
 
 ## Name resolution
 
@@ -201,8 +205,9 @@ error: layer `Attention` has no member `Wq`
   - Names of two to five chars allow 1 edit, six to eight allow 2, and so on.
     One-char names allow none, except a change of case.
   - Ties go to the innermost scope.
-- **Not resolved yet.** Field access on anything but `self` (`cfg.d_model`), and
-  named-argument labels, need the type checker.
+- **Left to the checker.** Field access on anything but `self` (`cfg.d_model`),
+  and named-argument labels, need types, so `efe_check` checks them (see "Type
+  and shape checking" below).
 
 ### The prelude
 
@@ -224,6 +229,129 @@ with the same name shadows a built-in. The list lives in
 
 `log` is the natural logarithm; progress output uses `print`.
 
+## Type and shape checking
+
+`efe_check::check(src, &file, &resolved)` gives every expression a type and a
+shape, and reports what doesn't fit before anything runs. `efe check` runs it
+on every file that parsed and resolved cleanly:
+
+```text
+error: matmul inner dimensions don't match
+ --> model.efe:2:18
+  |
+2 |     let logits = h @ W_out;
+  |                  ^^^^^^^^^ [B, T, D] @ [V, D]: D ≠ V
+  = help: did you mean `h @ W_out.T`?
+```
+
+| Item | What it is |
+|------|------------|
+| `check(src, &file, &resolved) -> CheckOutput` | Checks a parsed and resolved file. Never panics; treats `Error` nodes and unresolved names as already reported. |
+| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start). `type_at(span)`, `has_errors()`. |
+| `CheckError` | `kind` (`CheckErrorKind`), `message`, `span`, `line`, `col`, `label` (the note after the carets), `hint`. Implements `Display` and `std::error::Error`. |
+| `render_check_error(src, &err)` | The lexer's caret format, with the label after the carets. |
+| `type_text(&ty, &resolved)` | A type as you would write it: `tensor[bf16; B, _, 4 * D]`, `f32`, `Batch[B, T]`. |
+| `ty`, `dim` | The type model: `Ty`, `TensorTy`, `Shape`, `Dt`, `Rest`; sizes as `Dim`, `Poly`, `Atom`. |
+
+### Rules
+
+- **Types.** A tensor type has an element type and a shape. A scalar such as
+  `f32` is a tensor of rank 0, so one library signature can cover scalars and
+  tensors. Structs (`Config`, `Batch[B, T]`), layers, strings and ranges are
+  the other types.
+- **Sizes** are polynomials over names with integer coefficients, compared in a
+  normal form: `B * T` equals `T * B`, and `4 * D` equals `2048` when `D` is
+  512. Messages keep the names you wrote. A constant used as a size must be an
+  integer. A size that overflows, or grows past 64 terms, is an error.
+- **Unknowns match anything.** `_`, a tensor type without a rank
+  (`tensor[f32]`), an untyped parameter and a built-in's result are gradual:
+  they fit any size, rank or type, and everything known around them is still
+  checked.
+- **Element types never mix.**
+  - Two tensors, or two typed scalars, must share one element type:
+    `bf16 + f32` is an error, with the hint `bf16(y)`.
+  - A scalar adapts to a tensor's element type within its kind, so an `f32`
+    learning rate times a `bf16` gradient is `bf16`.
+  - Integers and floats never mix: `0.001 * step` with `step: i64` gets the
+    hint `f32(step)`.
+  - Unsuffixed literals, sizes read as numbers (`1.0 / sqrt(D)`), and top-level
+    constants without an annotation take their type from context, or `i64` and
+    `f32` when there is none. A local `let k = 3;` is an `i64`, fixed where it
+    is bound.
+  - `f32(x)` converts: it keeps `x`'s shape and changes its element type.
+- **Elementwise operators** (`+ - / % ** .*` and comparisons): two shapes
+  combine when they are equal, or when the lower-rank one equals the other's
+  last dimensions exactly, as a bias `[H]` with `[B, T, H]`. Nothing stretches
+  a size of 1: `[B, 1, D] + [B, T, D]` is an error, labelled `1 ≠ T`. `/` on
+  integers truncates.
+- **`*` needs a scalar on one side.** `A * W` on two matrices is an error whose
+  hint points to `.*` (elementwise) and `@` (matrix product).
+- **`@`** follows NumPy. The inner sizes (the left's last, and the right's
+  second to last) must be equal, and the leading dimensions combine as for an
+  elementwise operator: `[B, T, D] @ [D, V]` is `[B, T, V]`. A rank-1 operand
+  is a vector. When the right side looks transposed (its last size is the one
+  that fits), the hint suggests `.T`, which swaps the last two dimensions.
+- **Indexing.** An integer index drops a dimension, and a range slices it. A
+  slice's size is `end - start` when both are known, so `x[.., ..T - 1]` has
+  size `T - 1`.
+- **Calls.**
+  - A function's sizes, rank variables and element-type variables are bound
+    fresh at each call, from the arguments. Sizes written as arithmetic
+    (`2 * N`) are then checked against those bindings.
+  - A size that no parameter names on its own can't be bound, and is reported
+    at the signature: "`N` can't be inferred from the parameters".
+  - Arguments match by position, then by label. A misspelt label gets "did
+    you mean", and no "missing argument" error on top of it.
+  - `x |> f(a)` is `f(x, a)`, and `x |> f` is `f(x)`.
+  - Structs are built with named arguments, and their dimensions come from the
+    fields: `Batch(x: x, y: y)` is a `Batch[B, T]`.
+  - Building a layer (`Attention()`) is not supported yet.
+  - Built-ins are checked loosely until the library gives them signatures
+    (Stage 2c): their arguments are typed, and their results are unknown.
+- **Fields and methods.** `b.x` is the field's type with the struct's sizes
+  filled in. `attn.forward(x)` calls a layer's method. A layer's sizes are
+  fixed inside its own methods and unknown from outside.
+- **Statements.**
+  - An annotated `let` must fit its annotation.
+  - Only a `let mut` variable, or a field or index of one, can be assigned.
+  - `return` and a body's final expression must fit the declared return type.
+    A function without `->` returns nothing.
+  - A condition is a `bool` scalar.
+  - An `if` without `else` has no value. Where its value would be used
+    (`let x = if c { 1.0 };`, an argument, a return value), a block that ends
+    in a value is an error, with the hint to add an `else`. As a statement,
+    or as the last expression of a body without `->` or of a loop, its value
+    is dropped and that's fine.
+  - A `for` loop runs over an integer range. Its variable has the bounds'
+    integer type: `i32` in `0..n` with `n: i32`, and `i64` when the bounds are
+    literals.
+- **Constants** are checked in dependency order, so each can use the ones it
+  depends on. A cycle (`let A = B; let B = A;`) is an error.
+
+More examples, as `efe check` prints them:
+
+```text
+error: `+` needs one element type on both sides, but these are `bf16` and `f32`
+ --> model.efe:2:5
+  |
+2 |     x + y
+  |     ^^^^^
+  = help: convert one side, as in `bf16(y)`
+
+error: the shapes of `+` don't match
+ --> model.efe:5:5
+  |
+5 |     a + b
+  |     ^^^^^ [B, 1, D] + [B, T, D]: 1 ≠ T
+  = help: a lower-rank tensor must equal the other's last dimensions exactly
+
+error: `*` needs a scalar on one side
+ --> model.efe:8:5
+  |
+8 |     A * W
+  |     ^^^^^ [M, K] * [K, M]
+  = help: use `.*` for elementwise multiplication, or `@` for matrix multiplication
+```
 ## Parser API
 
 ```rust
@@ -816,10 +944,30 @@ The following are deliberately left out of v1:
   has exactly one of a resolved use or an error: nothing is silently skipped.
   The one exception is a dimension variable named only once, which resolves
   and carries its "used only once" error.
+- **Checker tests** in `crates/efe_check/tests/`. They cover:
+  - every rule above, in `check.rs`;
+  - the sample program, in `sample.rs`: it checks clean, and every `let` and
+    constant has the type in the golden snapshot
+    `tests/snapshots/tiny_transformer.types`;
+  - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
+    parse cleanly: chains, nested calls and pipes into calls, a precedence
+    ladder inside calls, and nested parentheses, blocks, `if` values, indices,
+    arrays and `grad`;
+  - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
+    soups, mutations of the sample, and random expressions over typed
+    parameters. Of those expressions, over 5,000 of 6,000 must reach the
+    checker; more than a quarter of those must be type errors, and some must
+    check clean, so the generator exercises both paths.
+
+  Their invariant checker asserts that the type table is sorted and has one
+  entry per span, that no inference variable is left in it, that every value
+  in the tree has a type (from an independent walk), and that every
+  diagnostic is sorted, positioned right, and renders with its label.
 - **CLI tests** in `crates/efe_cli/tests/cli.rs`. They run the built `efe` binary
   for clean, broken, unreadable, non-UTF-8 and deeply nested files, for name
-  errors, for resolution waiting on a clean parse, and for usage errors,
-  `--help` and `--version`.
+  errors, for resolution waiting on a clean parse, for type checking waiting on
+  a clean resolve, for a shape error's exact output (the label after the
+  carets), and for usage errors, `--help` and `--version`.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -850,9 +998,10 @@ For the parser, 20,000 are random token soups and 2,000 are mutations of the
 sample program. A watchdog thread fails the parser's fuzz test if it does not
 finish, which catches endless loops as well as panics.
 
-To update the parser's golden snapshot after an intended change, run
-`EFE_BLESS=1 cargo test -p efe_parser --test sample`, then review the diff of
-`crates/efe_parser/tests/snapshots/tiny_transformer.sexpr`.
+To update a golden snapshot after an intended change, run
+`EFE_BLESS=1 cargo test -p efe_parser --test sample` (the syntax tree) or
+`EFE_BLESS=1 cargo test -p efe_check --test sample` (the types), then review
+the diff of the file in that crate's `tests/snapshots/`.
 
 ### Continuous integration
 
@@ -907,13 +1056,23 @@ crates/efe_resolve/        name resolution
   src/error.rs             ResolveError, ResolveErrorKind, render_resolve_error
   src/lines.rs             line and column of a byte offset
   tests/                   rules, signatures, sample, stack and fuzz tests
+crates/efe_check/          type and shape checking
+  src/lib.rs               public API: check, CheckOutput, type_text
+  src/checker.rs           the walk: signatures, constants, functions, statements, assignment
+  src/expr.rs              expressions on a heap stack; calls, binding, fields, indices
+  src/ops.rs               binary operators: element types, broadcasting, matmul
+  src/ty.rs                Ty, TensorTy, Shape, Dt, Rest, and their text
+  src/dim.rs               sizes as polynomials: Dim, Poly, Atom
+  src/infer.rs             element-type inference (union-find)
+  src/error.rs             CheckError, CheckErrorKind, render_check_error
+  tests/                   rules, sample, stack and fuzz tests, golden snapshot
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, --help, --version; the 8 MiB checking thread
   tests/cli.rs             runs the built binary
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
-examples/tiny_transformer.efe  sample using every construct of the v1 grammar, plus `4 * D` (not yet struct dims, rests or dtype variables)
+examples/tiny_transformer.efe  sample using every construct of the v1 grammar, plus `4 * D` (not yet struct dims, rests or dtype variables); checks clean
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

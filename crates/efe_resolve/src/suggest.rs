@@ -15,10 +15,8 @@
 /// - **Ties** go to the earliest candidate, so callers list candidates by
 ///   preference (innermost scope first, then outer scopes, then items in source
 ///   order, then built-ins). That keeps the hint deterministic.
-pub(crate) fn closest<'c>(
-    name: &str,
-    candidates: impl IntoIterator<Item = &'c str>,
-) -> Option<&'c str> {
+#[must_use]
+pub fn closest<'c>(name: &str, candidates: impl IntoIterator<Item = &'c str>) -> Option<&'c str> {
     let len = name.chars().count();
     let limit = if len < 2 { 0 } else { len.max(3) / 3 };
     let lower = name.to_lowercase();
