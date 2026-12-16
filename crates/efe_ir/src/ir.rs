@@ -455,6 +455,7 @@ pub enum Builtin {
     Max,
     Min,
     Norm,
+    Argmax,
     ZerosLike,
     OnesLike,
     Finite,
@@ -473,11 +474,12 @@ pub enum Builtin {
     Maximum,
     Minimum,
     Parameters,
+    LoadIdx,
 }
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -497,6 +499,7 @@ impl Builtin {
         Self::Max,
         Self::Min,
         Self::Norm,
+        Self::Argmax,
         Self::ZerosLike,
         Self::OnesLike,
         Self::Finite,
@@ -515,6 +518,7 @@ impl Builtin {
         Self::Maximum,
         Self::Minimum,
         Self::Parameters,
+        Self::LoadIdx,
     ];
 
     /// The built-in's name, as called.
@@ -540,6 +544,7 @@ impl Builtin {
             Self::Max => "max",
             Self::Min => "min",
             Self::Norm => "norm",
+            Self::Argmax => "argmax",
             Self::ZerosLike => "zeros_like",
             Self::OnesLike => "ones_like",
             Self::Finite => "finite",
@@ -558,6 +563,7 @@ impl Builtin {
             Self::Maximum => "maximum",
             Self::Minimum => "minimum",
             Self::Parameters => "parameters",
+            Self::LoadIdx => "load_idx",
         }
     }
 
@@ -572,7 +578,7 @@ impl Builtin {
 /// `high:`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltinOpt {
-    /// `axis:` on `len`, the reductions and `softmax`.
+    /// `axis:` on `len`, the reductions, `argmax` and `softmax`.
     Axis,
     /// `mean:` on `normal`.
     Mean,
@@ -614,6 +620,9 @@ pub enum CheckReason {
     /// The right side of a short-circuiting `&&`/`||` must be a scalar
     /// `bool` when its rank isn't known statically (decision 74).
     ScalarLogic,
+    /// What `load_idx` read, against the `let` annotation it initializes
+    /// (decision 58).
+    Loaded,
 }
 
 /// What an op does. Operands are [`ValueId`]s of the same function.

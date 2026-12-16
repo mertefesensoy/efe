@@ -114,14 +114,7 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         }
         Builtin::Transpose => {
             let x = t(0)?;
-            let axes = if c.args.len() >= 3 {
-                let a = position(int(&c.args[1], name)?, x.rank(), name)?;
-                let b = position(int(&c.args[2], name)?, x.rank(), name)?;
-                Some((a, b))
-            } else {
-                None
-            };
-            transpose(x, axes)?
+            transpose(x, transpose_axes(c.args, x.rank())?)?
         }
         Builtin::Reshape => {
             let x = t(0)?;
@@ -140,6 +133,7 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                 shape,
                 data: x.data.clone(),
                 weak: x.weak,
+                mark: None,
             }
         }
         Builtin::Zeros | Builtin::Ones => {
@@ -154,6 +148,11 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         Builtin::Normal | Builtin::Uniform => random(c, rng)?,
         Builtin::Expand => expand(t(0)?, &sizes(&c.args[1..], name)?)?,
         Builtin::Maximum | Builtin::Minimum => extremum(c.func, t(0)?, t(1)?)?,
+        Builtin::Argmax => argmax(t(0)?, axis(c.options, t(0)?.rank(), name)?)?,
+        Builtin::LoadIdx => match c.args.first() {
+            Some(Value::Str(path)) => crate::idx::load(path)?,
+            _ => return Err(Fail::new("`load_idx` takes its path as a string")),
+        },
     };
     Ok(Value::Tensor(out))
 }
@@ -200,6 +199,27 @@ fn position(axis: i128, rank: usize, name: &str) -> Result<usize, Fail> {
         Err(Fail::new(format!(
             "axis {axis} is out of range for `{name}` of a tensor of rank {rank}"
         )))
+    }
+}
+
+/// The `axis:` of a call, resolved against `rank` (for the tape).
+pub(crate) fn axis_of(
+    options: &[(BuiltinOpt, Value)],
+    rank: usize,
+    name: &str,
+) -> Result<Option<usize>, Fail> {
+    axis(options, rank, name)
+}
+
+/// `transpose(x, a, b)`'s axes, or `None` for the last two.
+pub(crate) fn transpose_axes(args: &[Value], rank: usize) -> Result<Option<(usize, usize)>, Fail> {
+    let name = "transpose";
+    if args.len() >= 3 {
+        let a = position(int(&args[1], name)?, rank, name)?;
+        let b = position(int(&args[2], name)?, rank, name)?;
+        Ok(Some((a, b)))
+    } else {
+        Ok(None)
     }
 }
 
@@ -546,9 +566,7 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
             "`cross_entropy` of no positions or no classes has no value",
         ));
     }
-    let v = logits.data.as_f64();
-    let mut total = 0.0f64;
-    let mut total32 = 0.0f32;
+    let mut ts = Vec::with_capacity(positions);
     for p in 0..positions {
         let t = targets.data.i128_at(p);
         let Some(t) = usize::try_from(t).ok().filter(|t| *t < c) else {
@@ -556,24 +574,98 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
                 "target {t} is out of range for {c} classes (at position {p})"
             )));
         };
-        let row = &v[p * c..(p + 1) * c];
-        if d == Dtype::F64 {
-            let m = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let lse = m + row.iter().map(|x| (x - m).exp()).sum::<f64>().ln();
-            total += lse - row[t];
-        } else {
-            let row32: Vec<f32> = row.iter().map(|x| *x as f32).collect();
+        ts.push(t);
+    }
+    let v = logits.data.as_f64();
+    let loss = if d == Dtype::F64 {
+        cross_entropy_f64(&v, &ts, c) as f32
+    } else {
+        let mut total32 = 0.0f32;
+        for (p, &t) in ts.iter().enumerate() {
+            let row32: Vec<f32> = v[p * c..(p + 1) * c].iter().map(|x| *x as f32).collect();
             let m = row32.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let lse = m + row32.iter().map(|x| (x - m).exp()).sum::<f32>().ln();
             total32 += lse - row32[t];
         }
-    }
-    let loss = if d == Dtype::F64 {
-        (total / positions as f64) as f32
-    } else {
         total32 / positions as f32
     };
     Ok(Tensor::scalar(Data::F32(vec![loss])))
+}
+
+/// `logsumexp(row) - row[t]`, in `f64`.
+fn row_loss(row: &[f64], t: usize) -> f64 {
+    let m = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    m + row.iter().map(|x| (x - m).exp()).sum::<f64>().ln() - row[t]
+}
+
+/// `cross_entropy` of `f64` logits (`P` rows of `c`) before its result is
+/// rounded to `f32`: what the gradient checks differentiate (C22).
+pub(crate) fn cross_entropy_f64(logits: &[f64], targets: &[usize], c: usize) -> f64 {
+    let p = targets.len();
+    let total: f64 = (0..p)
+        .map(|q| row_loss(&logits[q * c..(q + 1) * c], targets[q]))
+        .sum();
+    total / p as f64
+}
+
+/// The gradient of `cross_entropy` with respect to its logits, times `g`:
+/// `g (softmax(row) - onehot(target)) / P` for each row.
+pub(crate) fn cross_entropy_grad(logits: &[f64], targets: &[usize], c: usize, g: f64) -> Vec<f64> {
+    let p = targets.len();
+    let mut out = vec![0.0; logits.len()];
+    for q in 0..p {
+        let row = &logits[q * c..(q + 1) * c];
+        let m = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let e: Vec<f64> = row.iter().map(|x| (x - m).exp()).collect();
+        let s: f64 = e.iter().sum();
+        for k in 0..c {
+            let onehot = if k == targets[q] { 1.0 } else { 0.0 };
+            out[q * c + k] = g * (e[k] / s - onehot) / p as f64;
+        }
+    }
+    out
+}
+
+/// `argmax(x)`: the flat index of the largest element; with `axis`, the
+/// index along it for each position of the others. The first of ties wins,
+/// and a NaN beats every number (the first NaN wins), as in `max` (C18).
+fn argmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
+    let (outer, n, inner, shape) = split(&x.shape, axis);
+    if n == 0 {
+        return Err(Fail::new("`argmax` of an empty tensor has no value"));
+    }
+    if x.dtype() == ElemType::Bool {
+        return Err(Fail::new("`argmax` needs numbers, not `bool`"));
+    }
+    let float = x.is_float();
+    let mut out = Vec::with_capacity(outer * inner);
+    for o in 0..outer {
+        for i in 0..inner {
+            let at = |k: usize| o * n * inner + k * inner + i;
+            let mut best = 0usize;
+            if float {
+                let mut bv = x.data.f64_at(at(0));
+                for k in 1..n {
+                    let v = x.data.f64_at(at(k));
+                    if !bv.is_nan() && (v.is_nan() || v > bv) {
+                        best = k;
+                        bv = v;
+                    }
+                }
+            } else {
+                let mut bv = x.data.i128_at(at(0));
+                for k in 1..n {
+                    let v = x.data.i128_at(at(k));
+                    if v > bv {
+                        best = k;
+                        bv = v;
+                    }
+                }
+            }
+            out.push(i64::try_from(best).unwrap_or(i64::MAX));
+        }
+    }
+    Ok(Tensor::new(shape, Data::I64(out)))
 }
 
 /// Row `tokens[…]` of `table` for each token: `[..S, D]`.
@@ -612,52 +704,70 @@ fn embed(table: &Tensor, tokens: &Tensor) -> Result<Tensor, Fail> {
 
 /// `x` with dimensions `axes` (the last two by default) swapped.
 fn transpose(x: &Tensor, axes: Option<(usize, usize)>) -> Result<Tensor, Fail> {
-    let r = x.rank();
+    let (indices, shape) = transpose_indices(&x.shape, axes)?;
+    let mut t = Tensor::new(shape, x.data.gather(&indices));
+    t.weak = x.weak;
+    Ok(t)
+}
+
+/// For each position of `transpose`'s result, the source position, and the
+/// result's shape. The tape scatters back through the same list.
+pub(crate) fn transpose_indices(
+    shape: &[usize],
+    axes: Option<(usize, usize)>,
+) -> Result<(Vec<usize>, Vec<usize>), Fail> {
+    let r = shape.len();
     let (a, b) = match axes {
         Some(ab) => ab,
         None if r >= 2 => (r - 2, r - 1),
         None => {
             return Err(Fail::new(format!(
                 "`transpose` needs a tensor of rank 2 or more, not {}",
-                shape_text(&x.shape)
+                shape_text(shape)
             )));
         }
     };
-    let mut shape = x.shape.clone();
-    shape.swap(a, b);
+    let mut out = shape.to_vec();
+    out.swap(a, b);
     let mut strides = vec![1usize; r];
     for d in (0..r.saturating_sub(1)).rev() {
-        strides[d] = strides[d + 1] * x.shape[d + 1];
+        strides[d] = strides[d + 1] * shape[d + 1];
     }
     let mut perm_strides = strides.clone();
     perm_strides.swap(a, b);
-    // For each position of the result, the source position.
-    let n = x.len();
+    let n: usize = shape.iter().product();
     let mut indices = Vec::with_capacity(n);
     let mut idx = vec![0usize; r];
     for _ in 0..n {
         indices.push(idx.iter().zip(&perm_strides).map(|(i, s)| i * s).sum());
         for d in (0..r).rev() {
             idx[d] += 1;
-            if idx[d] < shape[d] {
+            if idx[d] < out[d] {
                 break;
             }
             idx[d] = 0;
         }
     }
-    let mut t = Tensor::new(shape, x.data.gather(&indices));
-    t.weak = x.weak;
-    Ok(t)
+    Ok((indices, out))
 }
 
 /// `x` stretched to `target`: dimensions line up from the right, and only a
 /// size of 1 stretches; leading dimensions may be added.
 fn expand(x: &Tensor, target: &[usize]) -> Result<Tensor, Fail> {
-    let (r, rt) = (x.rank(), target.len());
+    let indices = expand_indices(&x.shape, target)?;
+    let mut t = Tensor::new(target.to_vec(), x.data.try_gather(&indices, target)?);
+    t.weak = x.weak;
+    Ok(t)
+}
+
+/// For each position of `expand`'s result, the source position. The tape
+/// scatters back through the same list, adding where a size of 1 stretched.
+pub(crate) fn expand_indices(shape: &[usize], target: &[usize]) -> Result<Vec<usize>, Fail> {
+    let (r, rt) = (shape.len(), target.len());
     let bad = || {
         Fail::new(format!(
             "`expand` can't stretch {} to {}: only a size of 1 stretches",
-            shape_text(&x.shape),
+            shape_text(shape),
             shape_text(target)
         ))
     };
@@ -665,7 +775,7 @@ fn expand(x: &Tensor, target: &[usize]) -> Result<Tensor, Fail> {
         return Err(bad());
     }
     let offset = rt - r;
-    for (d, &s) in x.shape.iter().enumerate() {
+    for (d, &s) in shape.iter().enumerate() {
         if s != target[offset + d] && s != 1 {
             return Err(bad());
         }
@@ -673,8 +783,8 @@ fn expand(x: &Tensor, target: &[usize]) -> Result<Tensor, Fail> {
     let mut src_strides = vec![0usize; rt];
     let mut stride = 1usize;
     for d in (0..r).rev() {
-        src_strides[offset + d] = if x.shape[d] == 1 { 0 } else { stride };
-        stride *= x.shape[d];
+        src_strides[offset + d] = if shape[d] == 1 { 0 } else { stride };
+        stride *= shape[d];
     }
     let n = element_count(target)?;
     let mut indices: Vec<usize> = try_vec_with_capacity(n, target)?;
@@ -689,9 +799,7 @@ fn expand(x: &Tensor, target: &[usize]) -> Result<Tensor, Fail> {
             idx[d] = 0;
         }
     }
-    let mut t = Tensor::new(target.to_vec(), x.data.try_gather(&indices, target)?);
-    t.weak = x.weak;
-    Ok(t)
+    Ok(indices)
 }
 
 /// `normal(sizes…, mean:, std:)` and `uniform(sizes…, low:, high:)`.

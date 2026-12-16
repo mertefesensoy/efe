@@ -105,7 +105,7 @@ What exists (describe content here, not branch status, which goes stale):
     four CI jobs: 532 tests on Linux, Windows and macOS, and a Rust 1.85.1
     build.
 - **Stage 3b (the interpreter)** (record
-  `2026-12-16-stage-3b-interpreter.md`), on branch `stage-3b`.
+  `2026-12-16-stage-3b-interpreter.md`), merged through PR #12.
   - The `efe_interp` crate: `run`, `Options` (seed, call and block limits,
     the stack backstop), `STACK_SIZE`, `Stats` (`copies`), `Stop`,
     `RuntimeError`, `render`. Bit-exact storage per
@@ -114,24 +114,35 @@ What exists (describe content here, not branch status, which goes stale):
     constructions and `check` ops; xoshiro256** for `normal` and `uniform`.
   - `efe run file.efe [--seed N]` (exit 0/1/2/3), and one stdout writer for
     every command (decision 82).
-  - Its record's section 5: choices 1–25 accepted (decision 83; 21 and 23
-    changed by decisions 84 and 85), 26–31 pending.
+  - Its record's section 5: all 31 choices decided (decisions 83–86).
+- **Stage 3c (training)** (record `2026-12-16-stage-3c-training.md`), on
+  branch `stage-3c`.
+  - The tape (`efe_interp/src/tape.rs`): leaves at the call of a function
+    containing `grad`, one exhaustive recording table, backward in `f64`,
+    the 2 GiB size cap (`Options::tape_budget`), nested `grad` an error.
+  - The `wrt:` rule in the checker (kind `WrtPath`); `argmax` (prelude);
+    `load_idx` (special, `efe_interp/src/idx.rs`); `CheckReason::Loaded`.
+  - Gradient checks (`src/gradcheck.rs`, 57 cases through programs, plus a
+    completeness test); the CI training test (`efe_cli/tests/training.rs`);
+    `examples/mnist_mlp.efe` reached 94.95% (decision 87).
+  - Its record's section 5: all 20 choices accepted (decision 88).
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 594 in the workspace (Stage 3b, local).
+- **Tests:** 617 in the workspace (Stage 3c, local).
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
   - resolver 99 (8 unit, 90 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 111 (10 unit, 48 rules, 18 library, 18 layers, 3 sample, 10
+  - checker 114 (10 unit, 48 rules, 18 library, 21 layers, 3 sample, 10
     stack, 3 fuzz, 1 doctest);
   - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
-  - interpreter 57 (10 unit, 16 ops, 14 programs, 11 errors, 5 limits, 1
-    doctest); CI also runs `limits.rs` in release;
-  - CLI 25 (4 unit, 21 integration).
+  - interpreter 75 (13 unit including 3 gradient checks, 17 ops, 14
+    programs, 10 errors, 5 limits, 12 tape, 3 `load_idx`, 1 doctest); CI also
+    runs `limits.rs` in release;
+  - CLI 27 (5 unit, 21 integration, 1 training).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
@@ -157,8 +168,11 @@ What exists (describe content here, not branch status, which goes stale):
     while building, all accepted.
   - `2026-12-16-stage-3a-ir.md`. Its section 5 holds C1–C25 as accepted, and
     32 choices made while building, all decided (decision 81).
-  - `2026-12-16-stage-3b-interpreter.md`. Its section 5 lists 25 choices
-    made while building, pending. Section 3 has the stack measurement.
+  - `2026-12-16-stage-3b-interpreter.md`. Its section 5's 31 choices are
+    all decided (decisions 83–86). Section 3 has the stack measurement.
+  - `2026-12-16-stage-3c-training.md`. Its section 5's 20 choices are
+    all accepted (decision 88). Section 3 has the stack re-measured with the tape; section 6
+    the MNIST result and the hand-derived gradient.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -614,9 +628,11 @@ Stage 3b, decided with the owner when it started (2026-12-16):
     branches, loop conditions and bodies, `&&`/`||` right sides; not a
     function's body), so a program stops at the same op in debug and
     release. `efe_interp::STACK_SIZE` is 64 MiB, sized so a debug build
-    fits both limits with a wide margin (worst measured 18,861 KiB). The
-    byte guard (`stack_budget`, 60 MiB) stays only as a backstop no test
-    reaches. `limits.rs` tests the exact edges; CI runs it in debug and
+    fits both limits with a wide margin (worst measured 18,861 KiB; 20,779
+    KiB after 3c's tape). The
+    byte guard (`stack_budget`, 60 MiB) stays only as a backstop no
+    program reaches with the default limits (decision 86: a test reaches
+    it on purpose). `limits.rs` tests the exact edges; CI runs it in debug and
     release. Replaces 3b choice 21.
 85. **A weak value a float type can't hold is a runtime error,** like a
     weak integer out of range: it isn't rounded to infinity or saturated.
@@ -625,6 +641,25 @@ Stage 3b, decided with the owner when it started (2026-12-16):
     (`f16(x)`) keep decision 69. Replaces the float half of 3b choice 23.
     Also asked for with it: the README notes that low-precision values
     print in shortest round-trip form (`f8e4m3`'s 448 prints `450.0`).
+86. **3b's choices 26, 27 and 29–31 are accepted; 28 changed:** the stack
+    backstop gets a test that reaches it through the public option
+    (`Options::stack_budget`) and asserts the "out of stack" error and the
+    exit status 3 (landed in 3c). No 3b choice is pending.
+87. **C24 kept for MNIST** (batch 100, lr 0.1, 3 epochs, He-normal, zero
+    biases, no shuffling, pixels in [0, 1], `--release`), with a check:
+    this setup normally reaches about 95–97% test accuracy in 3 epochs; a
+    result clearly below 95% must be investigated before merging (re-run
+    the gradient checks, compare a hand-derived gradient for one batch),
+    and the report shows the per-epoch accuracy. Result on 2026-12-16:
+    94.95% (seed 0), 95.01% and 94.66% (seeds 1, 2), 94.87% on average; a
+    pure-Python hand-derived gradient for batch 0 matched to `f32`
+    precision, and 20 SGD steps matched step by step (4.8e-7 relative).
+88. **3c's 20 choices are accepted.** Two notes from the owner: `f64`
+    gradients (choice 1) don't simulate low-precision gradient noise; and
+    seed 0's 94.95% is the expected MNIST result. The setup (plain SGD, no
+    momentum, no shuffling, pixels in [0, 1] but not normalized) sits at
+    the low edge of 95–97%, and the independent 20-step reference rules out
+    a gradient bug. A run well below it is a regression to investigate.
 
 ## Conventions
 
@@ -693,8 +728,8 @@ Stage 3b, decided with the owner when it started (2026-12-16):
   region ops stay thin; op work goes in `#[inline(never)]` helpers
   (`simple`, `enter`, `check_return`, `call_op`). Depth is bounded by counts
   (decision 84): every nested region goes through `block`, every call
-  through `invoke`. At both limits debug needs at most 18,861 KiB of the
-  64 MiB thread (record section 3); re-measure the shapes there if a change
+  through `invoke`. At both limits debug needs at most 20,779 KiB of the
+  64 MiB thread (3c record section 3); re-measure the shapes there if a change
   grows a frame on the recursion path, or adds a recursive construct. Run
   the interpreter only on a `STACK_SIZE` thread (tests' `common` helpers
   do). `stack_check` is a backstop; keep it at every call and region.
@@ -707,7 +742,18 @@ Stage 3b, decided with the owner when it started (2026-12-16):
   (3c's `load_idx`) must go through it.
 - **A `bool` is never weak.** Set `weak` only on numeric results.
 - **A weak value takes a type only through `value::adopt`** (decision 85),
-  never `convert`, which is for explicit conversions (decision 69). Tests of refused
+  never `convert`, which is for explicit conversions (decision 69).
+- **The tape.** Every compute op in `interp.rs` calls `record` with its
+  operands as they were (before any implicit conversion) and its result;
+  `record` clears the result's mark first. Implicit float-to-float
+  conversions (`adopt`, `settled`) keep the mark (`keep_mark`), or weak
+  leaves drop off the tape. A new op or built-in must be
+  classified in `tape::rule` / `tape::builtin_class` (no catch-all), and a
+  differentiable one needs a case in `src/gradcheck.rs` (the completeness
+  test fails otherwise). Re-measure the stack shapes (3c record section 3)
+  if a change grows `simple`, `invoke` or `record`.
+- **MNIST data** lives in the git-ignored `data/` (downloaded 2026-12-16 from
+  torchvision's first mirror, MD5s checked). Never commit it. Tests of refused
   allocations use sizes past any 47-bit address space (petabytes), since an
   overcommitting OS may grant terabytes lazily.
 - **Interpreter tests** assert exact printed output only where the value is
@@ -792,12 +838,11 @@ Stage 3b, decided with the owner when it started (2026-12-16):
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 3** is in progress: 3a (the IR) is merged and fully signed off;
-  3b (the interpreter, `efe run`, decision 82's stdout fix) is on branch
-  `stage-3b`, approved to commit, push, open its PR and merge once CI is
-  green; then 3c
-  (the tape, `load_idx`, `argmax`, MNIST). Ask before the first commit of
-  each and before every push.
+- **Stage 3** is in progress: 3a (the IR) and 3b (the interpreter) are
+  merged and fully signed off; 3c (the tape, `load_idx`, `argmax`, MNIST)
+  is on branch `stage-3c`, approved to commit, push, open its PR and merge
+  once CI is green. Ask before the first commit of each and before every
+  push.
 - **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
   return-elimination pass for compile-time AD, checked against the
   interpreter.

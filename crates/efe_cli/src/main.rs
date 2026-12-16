@@ -344,13 +344,49 @@ fn run_source(path: &str, src: &str, seed: u64) -> ExitCode {
         seed,
         ..efe_interp::Options::default()
     };
-    match efe_interp::run(&module, &mut Stdout, &options) {
-        Ok(_) | Err(efe_interp::Stop::OutputClosed) => ExitCode::SUCCESS,
-        Err(efe_interp::Stop::Error(e)) => {
-            eprint!("{}", efe_interp::render(src, path, &e));
-            ExitCode::from(3)
+    finish(interpret(path, src, &module, &options, &mut Stdout))
+}
+
+/// The exit status of a run, after printing a runtime error's report to
+/// stderr (decision 65).
+fn finish(ended: Result<(), Ended>) -> ExitCode {
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Ended::Runtime(report)) => {
+            eprint!("{report}");
+            ExitCode::from(Ended::RUNTIME)
         }
-        Err(efe_interp::Stop::Output(e)) => output_failed(&e),
+        Err(Ended::Output(e)) => output_failed(&e),
+    }
+}
+
+/// How a run that didn't finish ended.
+#[derive(Debug)]
+enum Ended {
+    /// A runtime error, rendered: exit [`Ended::RUNTIME`].
+    Runtime(String),
+    /// Stdout failed in a way other than a closed pipe.
+    Output(io::Error),
+}
+
+impl Ended {
+    /// The exit status of a runtime error (decision 65).
+    const RUNTIME: u8 = 3;
+}
+
+/// Runs a checked, lowered module's `main` with `options`, printing to
+/// `out`. A closed pipe counts as finishing (decision 82).
+fn interpret(
+    path: &str,
+    src: &str,
+    module: &efe_ir::Module,
+    options: &efe_interp::Options,
+    out: &mut dyn Write,
+) -> Result<(), Ended> {
+    match efe_interp::run(module, out, options) {
+        Ok(_) | Err(efe_interp::Stop::OutputClosed) => Ok(()),
+        Err(efe_interp::Stop::Error(e)) => Err(Ended::Runtime(efe_interp::render(src, path, &e))),
+        Err(efe_interp::Stop::Output(e)) => Err(Ended::Output(e)),
     }
 }
 
@@ -490,6 +526,52 @@ mod tests {
         assert!(report.contains(" --> t.efe:2:9\n"), "{report}");
         let (report, errors) = check_source("t.efe", "let a = 1;\n");
         assert_eq!((report.as_str(), errors), ("", 0));
+    }
+
+    /// Choice 28: the byte backstop, reached on purpose through the public
+    /// option, ends a run as a runtime error (exit 3), on `efe run`'s own
+    /// thread. With the default budget no program reaches it.
+    #[test]
+    fn the_stack_backstop_is_a_runtime_error() {
+        let src = "fn down(n: i64) -> i64 {\n    if n == 0 { 0 } else { down(n - 1) + 1 }\n}\n\nfn main() {\n    print(down(999));\n}\n";
+        let module = efe_ir::lower_source(src).expect("checks clean");
+        let tiny = efe_interp::Options {
+            stack_budget: 256 * 1024,
+            ..efe_interp::Options::default()
+        };
+        let (ended, printed) = on_big_stack(RUN_STACK, || {
+            let mut out = Vec::new();
+            (interpret("t.efe", src, &module, &tiny, &mut out), out)
+        })
+        .expect("spawn the run's thread");
+        assert!(printed.is_empty());
+        let Err(Ended::Runtime(report)) = ended else {
+            panic!("expected a runtime error, got {ended:?}");
+        };
+        assert!(
+            report.starts_with(
+                "runtime error: out of stack: the active calls and blocks need more than 256 KiB\n"
+            ),
+            "{report}"
+        );
+        assert!(report.contains(" --> t.efe:"), "{report}");
+        // The status `efe run` exits with for it.
+        assert_eq!(finish(Err(Ended::Runtime(report))), ExitCode::from(3));
+        // The same program runs with the default budget.
+        let (ended, printed) = on_big_stack(RUN_STACK, || {
+            let mut out = Vec::new();
+            let r = interpret(
+                "t.efe",
+                src,
+                &module,
+                &efe_interp::Options::default(),
+                &mut out,
+            );
+            (r, out)
+        })
+        .expect("spawn the run's thread");
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(printed, b"999\n");
     }
 
     #[test]

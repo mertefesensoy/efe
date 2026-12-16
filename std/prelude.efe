@@ -7,8 +7,9 @@
 // Some built-ins can't be written as one signature, because their result's
 // shape depends on an argument's value or they take any number of arguments.
 // The checker types them by its own rules: `print`, `len`, `transpose`,
-// `reshape`, `zeros`, `ones`, `expand`, `maximum`, `minimum` and `parameters`,
-// and an `axis:` argument to `sum`, `mean`, `max`, `min`, `norm` and `softmax`.
+// `reshape`, `zeros`, `ones`, `expand`, `maximum`, `minimum`, `parameters` and
+// `load_idx`, and an `axis:` argument to `sum`, `mean`, `max`, `min`, `norm`,
+// `argmax` and `softmax`.
 
 // ----- Elementwise math -----
 
@@ -56,6 +57,10 @@ fn max(x: tensor[E; ..]) -> E where E: number;
 fn min(x: tensor[E; ..]) -> E where E: number;
 /// The Euclidean (L2) norm of the elements.
 fn norm(x: tensor[E; ..]) -> E where E: float;
+/// The index of the largest element, counting in row-major order: the first
+/// of ties, or of NaNs. With `axis:`, the index along that dimension, for
+/// each position of the others.
+fn argmax(x: tensor[E; ..]) -> i64 where E: number;
 
 // ----- Tensors shaped like another -----
 

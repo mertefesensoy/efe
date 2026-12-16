@@ -364,3 +364,24 @@ fn op_errors_name_what_went_wrong() {
         "`batch` has no data source yet: it stands in for training data in the sample programs"
     );
 }
+
+#[test]
+fn argmax_picks_the_first_of_ties_and_of_nans() {
+    assert_eq!(main("print(argmax([3.0, 7.0, 7.0, 1.0]));"), "1\n");
+    assert_eq!(main("print(argmax(i64([[1, 9], [9, 2]])));"), "1\n");
+    assert_eq!(
+        main(
+            "print(argmax([[1.0, 5.0, 5.0], [4.0, 0.0, 4.0]], axis: 1), argmax([[1.0, 5.0], [4.0, 5.0]], axis: 0));"
+        ),
+        "[1, 0] [1, 0]\n"
+    );
+    // A NaN beats every number, as in `max`; the first NaN wins.
+    assert_eq!(
+        main("let n = 0.0 / 0.0;\nprint(argmax([1.0, n, 3.0, n]));"),
+        "1\n"
+    );
+    assert_eq!(
+        main_error("print(argmax(f32(zeros(0))));"),
+        "`argmax` of an empty tensor has no value"
+    );
+}

@@ -17,6 +17,8 @@
 //! | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
 //! | `parameters(l1, …)` | every parameter of those layers: `tensor[_; ..]` until the language has lists |
 //! | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`) |
+//! | `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
+//! | `load_idx("path")` | a tensor whose element type and shape are known only once the file is read (`tensor[_; ..]`); the path must be a string literal |
 //!
 //! An axis counts from the end when negative (`-1` is the last), and must have
 //! a known value: a literal, `-1`, or a constant. When it or the tensor's rank
@@ -35,10 +37,10 @@ use crate::expr::{Subst, value_of};
 use crate::infer::Kind;
 use crate::library::{LibFn, VarSort, library_fn};
 use crate::ops::{Sides, same_kind};
-use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, f32_ty, shape_text};
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, f32_ty, i64_ty, shape_text};
 
 /// The built-ins that take `axis:`.
-const AXIS_FNS: &[&str] = &["sum", "mean", "max", "min", "norm", "softmax"];
+const AXIS_FNS: &[&str] = &["sum", "mean", "max", "min", "norm", "softmax", "argmax"];
 
 /// A call's typed arguments: positional, then named.
 type Positional = Vec<(Ty, Span)>;
@@ -71,6 +73,7 @@ impl<'a> Checker<'a, '_> {
             "expand" => self.expand_rule(&positional, &named, span),
             "maximum" | "minimum" => self.extremum_rule(name, &positional, &named, span),
             "parameters" => self.parameters_rule(&positional, &named, span),
+            "load_idx" => self.load_idx_rule(&positional, &named, span),
             _ => {
                 let Some(f) = library_fn(name) else {
                     return Ty::Unknown;
@@ -665,9 +668,47 @@ impl<'a> Checker<'a, '_> {
         Ty::tensor(Dt::Unknown, Shape::unknown())
     }
 
+    /// `load_idx(path)` (decisions 58 and 71): the path is a string literal,
+    /// and the result's element type and shape are known only when the file
+    /// is read. Unannotated, it stays unknown (gradual); a `let` annotation
+    /// is checked against the data when the program runs.
+    fn load_idx_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let example = "load_idx(\"data/train-labels-idx1-ubyte\")";
+        if !self.rule_args(
+            "load_idx",
+            positional,
+            named,
+            1..=1,
+            &[],
+            "a path, as a string literal",
+            example,
+            span,
+        ) {
+            return Ty::Error;
+        }
+        let (ty, at) = &positional[0];
+        let literal = matches!(ty, Ty::Str) && self.text(*at).starts_with('"');
+        if !literal && !matches!(ty, Ty::Error) {
+            self.error(
+                CheckErrorKind::WrongOperand,
+                *at,
+                "`load_idx` takes its path as a string literal".to_owned(),
+                None,
+                Some(format!("write the path in quotes, as in `{example}`")),
+            );
+            return Ty::Error;
+        }
+        Ty::tensor(Dt::Unknown, Shape::unknown())
+    }
+
     /// `sum(x, axis: k)` and the others of [`AXIS_FNS`]: `x` without dimension
-    /// `k`, or with it for `softmax`. The element type is checked against the
-    /// library signature's bound.
+    /// `k`, or with it for `softmax`; an `i64` tensor for `argmax`. The element
+    /// type is checked against the library signature's bound.
     fn axis_rule(
         &mut self,
         f: &'static LibFn,
@@ -707,6 +748,12 @@ impl<'a> Checker<'a, '_> {
         let _ = label;
         let axis = self.axis_arg(name, &(axis_ty.clone(), *at));
         let keep = name == "softmax";
+        // `argmax` gives positions: `i64`, whatever `x` holds.
+        let dtype = if name == "argmax" {
+            Dt::Known(i64_ty())
+        } else {
+            dtype
+        };
         let (Some(dims), Some(k)) = (x.shape.dims(), axis) else {
             let shape = if keep {
                 x.shape.clone()

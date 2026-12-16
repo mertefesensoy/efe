@@ -201,8 +201,113 @@ fn grad_is_taken_with_respect_to_floats_or_layers() {
         e.1,
         "`grad` is taken with respect to a float tensor or a layer, not `tensor[i64; N]`"
     );
-    one_error("struct S { x: f32; }\nfn f(l: f32, s: S) { let g = grad(l, wrt: s); }");
+    assert_eq!(
+        e.4.as_deref(),
+        Some("integers have no gradient; take it with respect to a float tensor")
+    );
+    let e = one_error("struct S { x: f32; }\nfn f(l: f32, s: S) { let g = grad(l, wrt: s); }");
+    assert_eq!(
+        e.4.as_deref(),
+        Some("take it with respect to one of the struct's float fields, as in `wrt: s.x`")
+    );
     clean("fn f(l: f32, x: tensor[bf16; N]) -> tensor[bf16; N] { grad(l, wrt: x) }");
+}
+
+/// Decision 66: `wrt:` is a parameter, or a path of fields and members
+/// from one, ending at a float tensor or a layer that isn't a buffer.
+#[test]
+fn wrt_names_a_parameter_or_a_path_from_one() {
+    let layers = "\
+layer Lin {
+    param W: tensor[f32; 2, 2] = ones(2, 2);
+    buffer n: tensor[f32; 2] = zeros(2);
+}
+layer Two {
+    param first: Lin;
+}
+struct Data { model: Lin; x: tensor[f32; 2]; }
+";
+    // Parameters, `self`, and paths through layers and structs.
+    clean(&format!(
+        "{layers}fn a(m: Two, x: tensor[f32; 2]) -> Lin {{ grad(sum(m.first.W) + sum(x), wrt: m.first) }}
+fn b(d: Data) -> tensor[f32; 2] {{ grad(sum(d.x), wrt: (d.x)) }}
+fn c(d: Data) -> Lin {{ grad(sum(d.model.W), wrt: d.model) }}"
+    ));
+    clean(
+        "layer L {\n    param W: tensor[f32; 2] = ones(2);\n    fn g(self) -> tensor[f32; 2] { grad(sum(self.W), wrt: self.W) }\n}",
+    );
+    let move_hint = "move the step into a function that takes the model as a parameter, and take `grad` there, as `train_step` does in `examples/tiny_transformer.efe`";
+    let local = one_error(
+        "fn f(x: tensor[f32; 3]) -> tensor[f32; 3] {\n    let y = x * 2.0;\n    grad(sum(y), wrt: y)\n}",
+    );
+    assert_eq!(local.0, K::WrtPath);
+    assert_eq!(
+        local.1,
+        "`grad` is taken with respect to a parameter of this function, or a field or member of one, but `y` is a local"
+    );
+    assert_eq!(local.4.as_deref(), Some(move_hint));
+    let e = one_error(
+        "fn f() -> f32 {\n    let mut acc = 0.0;\n    for i in 0..3 { acc = acc + 1.0; }\n    grad(acc, wrt: acc)\n}",
+    );
+    assert!(e.1.ends_with("but `acc` is a local"), "{}", e.1);
+    let e = one_error(
+        "let C: tensor[f32; 2] = [1.0, 2.0];\nfn f() -> tensor[f32; 2] { grad(sum(C), wrt: C) }",
+    );
+    assert!(e.1.ends_with("but `C` is a constant"), "{}", e.1);
+    let e = one_error("fn f(x: tensor[f32; 3]) -> f32 { grad(sum(x), wrt: x[0]) }");
+    assert_eq!(
+        (e.0, e.1.as_str(), e.4.as_deref()),
+        (
+            K::WrtPath,
+            "`wrt:` can't index: the gradient with respect to part of a tensor isn't supported yet",
+            Some("take the gradient with respect to the whole tensor, then index it"),
+        )
+    );
+    let e = one_error("fn f(x: tensor[f32; 3]) -> tensor[f32; 3] { grad(sum(x), wrt: x * 2.0) }");
+    assert_eq!(
+        e.1,
+        "`wrt:` names a parameter, or a field or member of one, not a computed value"
+    );
+    assert_eq!(e.4.as_deref(), Some(move_hint));
+    let e = one_error(&format!(
+        "{layers}fn f(m: Lin) -> tensor[f32; 2] {{ grad(sum(m.W), wrt: m.n) }}"
+    ));
+    assert_eq!(
+        (e.0, e.1.as_str(), e.4.as_deref()),
+        (
+            K::WrtPath,
+            "`n` is a buffer: `grad` isn't taken with respect to a buffer",
+            Some("buffers aren't trained; make it a param"),
+        )
+    );
+}
+
+#[test]
+fn argmax_gives_i64_positions() {
+    let src = "fn f(x: tensor[f32; 4, 10], y: tensor[u8; 4, 3]) {\n    let a = argmax(x);\n    let b = argmax(x, axis: 1);\n    let c = argmax(y, axis: 0);\n}";
+    clean(src);
+    assert_eq!(type_of(src, "argmax(x)", 0), "i64");
+    assert_eq!(type_of(src, "argmax(x, axis: 1)", 0), "tensor[i64; 4]");
+    assert_eq!(type_of(src, "argmax(y, axis: 0)", 0), "tensor[i64; 3]");
+    one_error("fn f(x: tensor[bool; 3]) -> i64 { argmax(x) }");
+}
+
+#[test]
+fn load_idx_takes_a_string_literal_and_gives_a_tensor_of_unknown_type() {
+    let src = "fn f() {\n    let a = load_idx(\"data/t10k-labels-idx1-ubyte\");\n    let b: tensor[u8; 10000] = load_idx(\"data/t10k-labels-idx1-ubyte\");\n}";
+    clean(src);
+    assert_eq!(
+        type_of(src, "load_idx(\"data/t10k-labels-idx1-ubyte\")", 0),
+        "tensor[_]"
+    );
+    let e = one_error("fn f() {\n    let p = \"data/x\";\n    let a = load_idx(p);\n}");
+    assert_eq!(e.1, "`load_idx` takes its path as a string literal");
+    assert_eq!(
+        e.4.as_deref(),
+        Some("write the path in quotes, as in `load_idx(\"data/train-labels-idx1-ubyte\")`")
+    );
+    one_error("fn f() { let a = load_idx(3); }");
+    one_error("fn f() { let a = load_idx(); }");
 }
 
 // ----- Initializer built-ins -----

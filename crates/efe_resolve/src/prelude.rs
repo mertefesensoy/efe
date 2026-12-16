@@ -28,6 +28,7 @@ pub const SPECIAL: &[&str] = &[
     "minimum",
     "parameters",
     "print",
+    "load_idx",
 ];
 
 /// Every built-in function: the standard library's, in source order, then
@@ -105,6 +106,7 @@ mod tests {
                 "max",
                 "min",
                 "norm",
+                "argmax",
                 "zeros_like",
                 "ones_like",
                 "finite",

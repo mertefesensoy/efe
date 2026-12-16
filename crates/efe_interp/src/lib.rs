@@ -32,13 +32,18 @@
 //!   [`Options::seed`]: one seed, one stream.
 //! - **Depth.** At most [`Options::max_calls`] calls (1,000) and
 //!   [`Options::max_blocks`] blocks (`if`/`else`, loop bodies, `&&`/`||`
-//!   right sides; 10,000) may be open at once; one more is an error. Both
+//!   right sides; 5,000) may be open at once; one more is an error. Both
 //!   are counts, so a program stops at the same point in every build. Run on
 //!   a thread of [`STACK_SIZE`] bytes (64 MiB), which holds both limits with
 //!   a wide margin even in a debug build; [`Options::stack_budget`] is only a
 //!   backstop below that.
 //!
-//! `grad` needs the tape of Stage 3c; until then it is a runtime error.
+//! - **Gradients.** `grad` walks a tape (decisions 56 and 66) that lasts for
+//!   one call of the function containing it: its parameters' float tensors
+//!   are the leaves, every float op records while the call runs, and the
+//!   tape is dropped when the call returns. Its size (nodes and saved
+//!   tensors) is capped at [`Options::tape_budget`].
+//! - **Data.** `load_idx(path)` reads an uncompressed IDX file.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -46,11 +51,15 @@
 mod builtins;
 mod error;
 mod format;
+#[cfg(test)]
+mod gradcheck;
+mod idx;
 mod index;
 mod interp;
 mod ops;
 mod rng;
 mod round;
+mod tape;
 mod value;
 
 pub use error::{RuntimeError, Stop, render};
@@ -70,6 +79,10 @@ pub struct Options {
     /// `if` or `else` branch, a loop's condition or body, or the right side
     /// of `&&`/`||`. A function's body is part of its call, not a block.
     pub max_blocks: usize,
+    /// The most bytes one `grad`'s tape may hold, its nodes and the tensors
+    /// they save: past it the run stops with an error naming the limit
+    /// (decision 66).
+    pub tape_budget: usize,
     /// A backstop, never reached with the default limits on a
     /// [`STACK_SIZE`] thread: past this much stack the run stops with an
     /// error rather than overflow. Keep it at least 1 MiB below the thread's
@@ -84,13 +97,15 @@ pub struct Options {
 pub const STACK_SIZE: usize = 64 * 1024 * 1024;
 
 impl Default for Options {
-    /// Seed 0 (decision 60), 1,000 calls (C21), 10,000 blocks, and a
+    /// Seed 0 (decision 60), 1,000 calls (C21), 5,000 blocks, a 2 GiB tape
+    /// (decision 66), and a
     /// backstop 4 MiB below [`STACK_SIZE`].
     fn default() -> Self {
         Self {
             seed: 0,
             max_calls: 1000,
             max_blocks: 5_000,
+            tape_budget: 2 << 30,
             stack_budget: STACK_SIZE - 4 * 1024 * 1024,
         }
     }

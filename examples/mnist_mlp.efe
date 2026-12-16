@@ -1,0 +1,78 @@
+// A 784-128-10 MLP that learns MNIST, written entirely in the language.
+//
+// Download and decompress MNIST into `data/` first (README, "Training on
+// MNIST"), then run it from the repository's root:
+//
+//     cargo run --release --bin efe -- run examples/mnist_mlp.efe
+//
+// Settings (C24): batches of 100, learning rate 0.1, 3 epochs, He-normal
+// weights, zero biases, no shuffling, pixels scaled to [0, 1].
+
+let BATCH: i64 = 100;
+let EPOCHS: i64 = 3;
+let LR: f32 = 0.1;
+
+layer Mlp {
+    // He-normal: a standard deviation of sqrt(2 / fan_in), for ReLU.
+    param W1: tensor[f32; 784, 128] = normal(784, 128, std: sqrt(2.0 / 784.0));
+    param b1: tensor[f32; 128] = zeros(128);
+    param W2: tensor[f32; 128, 10] = normal(128, 10, std: sqrt(2.0 / 128.0));
+    param b2: tensor[f32; 10] = zeros(10);
+
+    fn forward(self, x: tensor[f32; B, 784]) -> tensor[f32; B, 10] {
+        relu(x @ self.W1 + self.b1) @ self.W2 + self.b2
+    }
+}
+
+/// A step's result: the updated model, and the loss of the batch it saw.
+struct Step {
+    model: Mlp;
+    loss: f32;
+}
+
+/// One step of minibatch SGD. The tape lasts for this call, so each step's
+/// tape is dropped when it returns.
+fn train_step(model: Mlp, x: tensor[f32; B, 784], y: tensor[u8; B]) -> Step {
+    let loss = cross_entropy(model.forward(x), y);
+    Step(model: model - LR * grad(loss, wrt: model), loss: loss)
+}
+
+/// Images `from..to` as floats in [0, 1].
+fn pixels(images: tensor[u8; _, 784], from: i64, to: i64) -> tensor[f32; _, 784] {
+    f32(images[from..to]) / 255.0
+}
+
+/// The fraction of `images` whose label the model predicts, a batch at a
+/// time.
+fn accuracy(model: Mlp, images: tensor[u8; N, 784], labels: tensor[u8; N]) -> f32 {
+    let mut hits = 0;
+    for b in 0..N / BATCH {
+        let from = b * BATCH;
+        let guess = argmax(model.forward(pixels(images, from, from + BATCH)), axis: 1);
+        hits = hits + sum(i64(guess == i64(labels[from..from + BATCH])));
+    }
+    f32(hits) / f32(N)
+}
+
+fn main() {
+    let train_x: tensor[u8; 60000, 28, 28] = load_idx("data/train-images-idx3-ubyte");
+    let train_y: tensor[u8; 60000] = load_idx("data/train-labels-idx1-ubyte");
+    let test_x: tensor[u8; 10000, 28, 28] = load_idx("data/t10k-images-idx3-ubyte");
+    let test_y: tensor[u8; 10000] = load_idx("data/t10k-labels-idx1-ubyte");
+    let train_images = reshape(train_x, 60000, 784);
+    let test_images = reshape(test_x, 10000, 784);
+
+    let mut model = Mlp();
+    print("before training", test_accuracy: accuracy(model, test_images, test_y));
+    for epoch in 1..EPOCHS + 1 {
+        for b in 0..len(train_y) / BATCH {
+            let from = b * BATCH;
+            let step = train_step(model, pixels(train_images, from, from + BATCH), train_y[from..from + BATCH]);
+            model = step.model;
+            if b % 100 == 0 {
+                print("epoch", epoch, "step", b, loss: step.loss);
+            }
+        }
+        print("epoch", epoch, test_accuracy: accuracy(model, test_images, test_y));
+    }
+}
