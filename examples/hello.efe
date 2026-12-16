@@ -1,0 +1,34 @@
+// A first program for `efe run`: a layer, a forward pass, a loop.
+//
+//     cargo run --release --bin efe -- run examples/hello.efe
+
+let D: i64 = 3;
+
+/// One dense layer with fixed weights, so the output is the same everywhere.
+layer Dense {
+    param W: tensor[f32; D, 2] = [[1.0, -1.0], [0.5, 0.5], [-2.0, 1.0]];
+    param b: tensor[f32; 2] = [0.25, 0.0];
+
+    fn forward(self, x: tensor[f32; N, D]) -> tensor[f32; N, 2] {
+        relu(x @ self.W + self.b)
+    }
+}
+
+/// How many entries of `xs` are above zero.
+fn positives(xs: tensor[f32; _]) -> i64 {
+    let mut n = 0;
+    for i in 0..len(xs) {
+        if xs[i] > 0.0 {
+            n = n + 1;
+        }
+    }
+    n
+}
+
+fn main() {
+    let dense = Dense();
+    let x: tensor[f32; 2, D] = [[1.0, 2.0, 0.5], [0.0, -1.0, 2.0]];
+    let y = dense.forward(x);
+    print("y", y);
+    print("sum", sum(y), mean: mean(y), positive: positives(reshape(y, 4)));
+}

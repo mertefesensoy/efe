@@ -17,7 +17,20 @@ name = "efe_cli"
 version = "0.1.0"
 dependencies = [
  "efe_check",
+ "efe_interp",
  "efe_ir",
+ "efe_lexer",
+ "efe_parser",
+ "efe_resolve",
+]
+
+[[package]]
+name = "efe_interp"
+version = "0.1.0"
+dependencies = [
+ "efe_check",
+ "efe_ir",
+ "efe_lexer",
  "efe_parser",
  "efe_resolve",
 ]

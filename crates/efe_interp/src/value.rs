@@ -1,0 +1,763 @@
+//! Runtime values: tensors with bit-exact storage, structs, layers, strings,
+//! ranges and `()`.
+//!
+//! - **Storage** ([`Data`]) has one variant per element type, so a `u8`
+//!   image takes a byte per pixel and a `bf16` tensor two bytes per element
+//!   (decision 59, C13).
+//! - **Tensors** share their storage through an `Rc`; a write copies it only
+//!   when it is shared (copy-on-write, C10).
+//! - **Weak values** (C4) carry a flag: a literal or size no context typed.
+//!   A weak integer is stored as `i64`, a weak float as `f64`, so it loses
+//!   nothing before it meets the type it takes.
+
+use std::rc::Rc;
+
+use efe_parser::{Dtype, ElemType};
+use efe_resolve::DefId;
+
+use crate::error::Fail;
+use crate::round::{self, BF16, F8E4M3, F8E5M2, F16};
+
+/// A tensor's elements, one variant per element type.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(missing_docs)] // each variant holds the element type of its name
+pub enum Data {
+    Bool(Vec<bool>),
+    I4(Vec<i8>),
+    I8(Vec<i8>),
+    I16(Vec<i16>),
+    I32(Vec<i32>),
+    I64(Vec<i64>),
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+    U32(Vec<u32>),
+    U64(Vec<u64>),
+    /// `f16` bit patterns.
+    F16(Vec<u16>),
+    /// `bf16` bit patterns.
+    Bf16(Vec<u16>),
+    F32(Vec<f32>),
+    F64(Vec<f64>),
+    /// `f8e4m3` bit patterns.
+    F8E4M3(Vec<u8>),
+    /// `f8e5m2` bit patterns.
+    F8E5M2(Vec<u8>),
+}
+
+/// Applies `$body` to the vector inside any variant of a [`Data`].
+macro_rules! each {
+    ($data:expr, $v:ident => $body:expr) => {
+        match $data {
+            Data::Bool($v) => $body,
+            Data::I4($v) => $body,
+            Data::I8($v) => $body,
+            Data::I16($v) => $body,
+            Data::I32($v) => $body,
+            Data::I64($v) => $body,
+            Data::U8($v) => $body,
+            Data::U16($v) => $body,
+            Data::U32($v) => $body,
+            Data::U64($v) => $body,
+            Data::F16($v) => $body,
+            Data::Bf16($v) => $body,
+            Data::F32($v) => $body,
+            Data::F64($v) => $body,
+            Data::F8E4M3($v) => $body,
+            Data::F8E5M2($v) => $body,
+        }
+    };
+}
+
+/// Builds the same variant as `$like` from `$body`, which sees the vector as
+/// `$v` (and must give a vector of the same element type).
+macro_rules! map_same {
+    ($data:expr, $v:ident => $body:expr) => {
+        match $data {
+            Data::Bool($v) => Data::Bool($body),
+            Data::I4($v) => Data::I4($body),
+            Data::I8($v) => Data::I8($body),
+            Data::I16($v) => Data::I16($body),
+            Data::I32($v) => Data::I32($body),
+            Data::I64($v) => Data::I64($body),
+            Data::U8($v) => Data::U8($body),
+            Data::U16($v) => Data::U16($body),
+            Data::U32($v) => Data::U32($body),
+            Data::U64($v) => Data::U64($body),
+            Data::F16($v) => Data::F16($body),
+            Data::Bf16($v) => Data::Bf16($body),
+            Data::F32($v) => Data::F32($body),
+            Data::F64($v) => Data::F64($body),
+            Data::F8E4M3($v) => Data::F8E4M3($body),
+            Data::F8E5M2($v) => Data::F8E5M2($body),
+        }
+    };
+}
+
+impl Data {
+    /// The number of elements.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        each!(self, v => v.len())
+    }
+
+    /// The element type.
+    #[must_use]
+    pub fn dtype(&self) -> ElemType {
+        let d = match self {
+            Self::Bool(_) => return ElemType::Bool,
+            Self::I4(_) => Dtype::I4,
+            Self::I8(_) => Dtype::I8,
+            Self::I16(_) => Dtype::I16,
+            Self::I32(_) => Dtype::I32,
+            Self::I64(_) => Dtype::I64,
+            Self::U8(_) => Dtype::U8,
+            Self::U16(_) => Dtype::U16,
+            Self::U32(_) => Dtype::U32,
+            Self::U64(_) => Dtype::U64,
+            Self::F16(_) => Dtype::F16,
+            Self::Bf16(_) => Dtype::Bf16,
+            Self::F32(_) => Dtype::F32,
+            Self::F64(_) => Dtype::F64,
+            Self::F8E4M3(_) => Dtype::F8E4M3,
+            Self::F8E5M2(_) => Dtype::F8E5M2,
+        };
+        ElemType::Num(d)
+    }
+
+    /// Element `i` as an `f64`: exact for every float type and for integers
+    /// up to 2^53; a `bool` is 0 or 1.
+    #[must_use]
+    pub fn f64_at(&self, i: usize) -> f64 {
+        match self {
+            Self::Bool(v) => f64::from(u8::from(v[i])),
+            Self::I4(v) | Self::I8(v) => f64::from(v[i]),
+            Self::I16(v) => f64::from(v[i]),
+            Self::I32(v) => f64::from(v[i]),
+            Self::I64(v) => v[i] as f64,
+            Self::U8(v) => f64::from(v[i]),
+            Self::U16(v) => f64::from(v[i]),
+            Self::U32(v) => f64::from(v[i]),
+            Self::U64(v) => v[i] as f64,
+            Self::F16(v) => round::decode(v[i], F16),
+            Self::Bf16(v) => f64::from(round::bf16_to_f32(v[i])),
+            Self::F32(v) => f64::from(v[i]),
+            Self::F64(v) => v[i],
+            Self::F8E4M3(v) => round::decode(u16::from(v[i]), F8E4M3),
+            Self::F8E5M2(v) => round::decode(u16::from(v[i]), F8E5M2),
+        }
+    }
+
+    /// Element `i` of an integer or `bool` tensor, exactly.
+    #[must_use]
+    pub fn i128_at(&self, i: usize) -> i128 {
+        match self {
+            Self::Bool(v) => i128::from(v[i]),
+            Self::I4(v) | Self::I8(v) => i128::from(v[i]),
+            Self::I16(v) => i128::from(v[i]),
+            Self::I32(v) => i128::from(v[i]),
+            Self::I64(v) => i128::from(v[i]),
+            Self::U8(v) => i128::from(v[i]),
+            Self::U16(v) => i128::from(v[i]),
+            Self::U32(v) => i128::from(v[i]),
+            Self::U64(v) => i128::from(v[i]),
+            // Floats are never read this way; truncate if they are.
+            other => other.f64_at(i) as i128,
+        }
+    }
+
+    /// Element `i` of a `bool` tensor (a number is true when nonzero).
+    #[must_use]
+    pub fn bool_at(&self, i: usize) -> bool {
+        match self {
+            Self::Bool(v) => v[i],
+            other => other.f64_at(i) != 0.0,
+        }
+    }
+
+    /// Every element as an `f32` (the compute type of every float type but
+    /// `f64`): borrowed for `f32`, decoded otherwise.
+    #[must_use]
+    pub fn as_f32(&self) -> std::borrow::Cow<'_, [f32]> {
+        match self {
+            Self::F32(v) => std::borrow::Cow::Borrowed(v),
+            Self::Bf16(v) => v.iter().map(|b| round::bf16_to_f32(*b)).collect(),
+            other => (0..other.len()).map(|i| other.f64_at(i) as f32).collect(),
+        }
+    }
+
+    /// Every element as an `f64`.
+    #[must_use]
+    pub fn as_f64(&self) -> std::borrow::Cow<'_, [f64]> {
+        match self {
+            Self::F64(v) => std::borrow::Cow::Borrowed(v),
+            other => (0..other.len()).map(|i| other.f64_at(i)).collect(),
+        }
+    }
+
+    /// Floats of the `f32` compute type, stored as `dtype` (a float type):
+    /// rounded to it (decision 59).
+    #[must_use]
+    pub fn from_f32(dtype: Dtype, v: Vec<f32>) -> Self {
+        match dtype {
+            Dtype::F32 => Self::F32(v),
+            Dtype::F64 => Self::F64(v.into_iter().map(f64::from).collect()),
+            Dtype::Bf16 => Self::Bf16(v.into_iter().map(round::f32_to_bf16).collect()),
+            other => Self::from_f64(other, v.into_iter().map(f64::from).collect()),
+        }
+    }
+
+    /// Floats computed in `f64`, stored as `dtype` (a float type).
+    #[must_use]
+    pub fn from_f64(dtype: Dtype, v: Vec<f64>) -> Self {
+        let narrow = |f| -> Vec<u16> { v.iter().map(|x| round::encode(*x, f)).collect() };
+        match dtype {
+            Dtype::F64 => Self::F64(v),
+            Dtype::F32 => Self::F32(v.iter().map(|x| *x as f32).collect()),
+            Dtype::Bf16 => Self::Bf16(narrow(BF16)),
+            Dtype::F16 => Self::F16(narrow(F16)),
+            Dtype::F8E4M3 => Self::F8E4M3(narrow(F8E4M3).into_iter().map(low_byte).collect()),
+            Dtype::F8E5M2 => Self::F8E5M2(narrow(F8E5M2).into_iter().map(low_byte).collect()),
+            // Integers are never built from floats this way.
+            _ => Self::F64(v),
+        }
+    }
+
+    /// Integers computed in `i128`, stored as `dtype` (an integer type);
+    /// `Err` with the first value out of its range (decision 67).
+    pub fn from_i128(dtype: Dtype, v: &[i128]) -> Result<Self, i128> {
+        fn fit<T: TryFrom<i128>>(v: &[i128]) -> Result<Vec<T>, i128> {
+            v.iter().map(|x| T::try_from(*x).map_err(|_| *x)).collect()
+        }
+        Ok(match dtype {
+            Dtype::I4 => {
+                if let Some(bad) = v
+                    .iter()
+                    .find(|x| !(round::I4_MIN..=round::I4_MAX).contains(*x))
+                {
+                    return Err(*bad);
+                }
+                Self::I4(fit(v)?)
+            }
+            Dtype::I8 => Self::I8(fit(v)?),
+            Dtype::I16 => Self::I16(fit(v)?),
+            Dtype::I32 => Self::I32(fit(v)?),
+            Dtype::I64 => Self::I64(fit(v)?),
+            Dtype::U8 => Self::U8(fit(v)?),
+            Dtype::U16 => Self::U16(fit(v)?),
+            Dtype::U32 => Self::U32(fit(v)?),
+            Dtype::U64 => Self::U64(fit(v)?),
+            _ => Self::I64(fit(v)?),
+        })
+    }
+
+    /// `n` copies of zero (`false`) or one (`true`) in `dtype`.
+    #[must_use]
+    pub fn filled(dtype: ElemType, n: usize, one: bool) -> Self {
+        match dtype {
+            ElemType::Bool => Self::Bool(vec![one; n]),
+            ElemType::Num(d) if is_float(d) => {
+                Self::from_f64(d, vec![if one { 1.0 } else { 0.0 }; n])
+            }
+            ElemType::Num(d) => {
+                Self::from_i128(d, &vec![i128::from(one); n]).unwrap_or(Self::I64(vec![0; n]))
+            }
+        }
+    }
+
+    /// The elements at `indices`, in that order.
+    #[must_use]
+    pub fn gather(&self, indices: &[usize]) -> Self {
+        map_same!(self, v => indices.iter().map(|&i| v[i]).collect())
+    }
+
+    /// [`Self::gather`] where the result's size comes from the program, so
+    /// memory may run out: an error then, not an abort.
+    pub fn try_gather(&self, indices: &[usize], shape: &[usize]) -> Result<Self, Fail> {
+        Ok(map_same!(self, v => {
+            let mut out = try_vec_with_capacity(indices.len(), shape)?;
+            out.extend(indices.iter().map(|&i| v[i]));
+            out
+        }))
+    }
+
+    /// [`Self::gather_blocks`], failing when memory runs out.
+    pub fn try_gather_blocks(
+        &self,
+        starts: &[usize],
+        block: usize,
+        shape: &[usize],
+    ) -> Result<Self, Fail> {
+        let n = starts
+            .len()
+            .checked_mul(block)
+            .ok_or_else(|| too_many(shape))?;
+        Ok(map_same!(self, v => {
+            let mut out = try_vec_with_capacity(n, shape)?;
+            for &s in starts {
+                out.extend_from_slice(&v[s..s + block]);
+            }
+            out
+        }))
+    }
+
+    /// `n` copies of zero (or one) in `dtype`, failing when memory runs out
+    /// (`zeros` and `ones` take their size from the program).
+    pub fn try_filled(dtype: ElemType, n: usize, one: bool, shape: &[usize]) -> Result<Self, Fail> {
+        let f = if one { 1.0 } else { 0.0 };
+        Ok(match dtype {
+            ElemType::Bool => Self::Bool(try_vec(n, one, shape)?),
+            ElemType::Num(d) => match d {
+                Dtype::I4 => Self::I4(try_vec(n, i8::from(one), shape)?),
+                Dtype::I8 => Self::I8(try_vec(n, i8::from(one), shape)?),
+                Dtype::I16 => Self::I16(try_vec(n, i16::from(one), shape)?),
+                Dtype::I32 => Self::I32(try_vec(n, i32::from(one), shape)?),
+                Dtype::I64 => Self::I64(try_vec(n, i64::from(one), shape)?),
+                Dtype::U8 => Self::U8(try_vec(n, u8::from(one), shape)?),
+                Dtype::U16 => Self::U16(try_vec(n, u16::from(one), shape)?),
+                Dtype::U32 => Self::U32(try_vec(n, u32::from(one), shape)?),
+                Dtype::U64 => Self::U64(try_vec(n, u64::from(one), shape)?),
+                Dtype::F16 => Self::F16(try_vec(n, round::encode(f, F16), shape)?),
+                Dtype::Bf16 => Self::Bf16(try_vec(n, round::encode(f, BF16), shape)?),
+                Dtype::F32 => Self::F32(try_vec(n, if one { 1.0f32 } else { 0.0 }, shape)?),
+                Dtype::F64 => Self::F64(try_vec(n, f, shape)?),
+                Dtype::F8E4M3 => {
+                    Self::F8E4M3(try_vec(n, low_byte(round::encode(f, F8E4M3)), shape)?)
+                }
+                Dtype::F8E5M2 => {
+                    Self::F8E5M2(try_vec(n, low_byte(round::encode(f, F8E5M2)), shape)?)
+                }
+            },
+        })
+    }
+
+    /// The blocks of `block` elements starting at each of `starts`, one
+    /// after another.
+    #[must_use]
+    pub fn gather_blocks(&self, starts: &[usize], block: usize) -> Self {
+        map_same!(self, v => {
+            let mut out = Vec::with_capacity(starts.len() * block);
+            for &s in starts {
+                out.extend_from_slice(&v[s..s + block]);
+            }
+            out
+        })
+    }
+
+    /// Writes into the blocks of `block` elements starting at each of
+    /// `starts` the elements of `src` (same type), in order; `src` repeats
+    /// every `src_len` elements (a scalar, or the selection's last
+    /// dimensions).
+    pub fn scatter_blocks(&mut self, starts: &[usize], block: usize, src: &Self, src_len: usize) {
+        macro_rules! go {
+            ($($var:ident),*) => {
+                match (self, src) {
+                    $( (Self::$var(d), Self::$var(s)) => {
+                        let mut k = 0usize;
+                        for &st in starts {
+                            for slot in &mut d[st..st + block] {
+                                *slot = s[k % src_len];
+                                k += 1;
+                            }
+                        }
+                    } )*
+                    _ => {}
+                }
+            };
+        }
+        go!(
+            Bool, I4, I8, I16, I32, I64, U8, U16, U32, U64, F16, Bf16, F32, F64, F8E4M3, F8E5M2
+        );
+    }
+}
+
+/// Whether float type `d` holds `x` without rounding it past its range: NaN
+/// always; an infinity where the type has one (`f8e4m3` has none); a finite
+/// value when rounding it to nearest, ties to even, stays finite (the
+/// checker's rule for literals, decision 79).
+#[must_use]
+pub fn float_holds(x: f64, d: Dtype) -> bool {
+    match d {
+        Dtype::F32 => !(x.is_finite() && (x as f32).is_infinite()),
+        Dtype::F16 => !round::overflows(x, F16),
+        Dtype::Bf16 => !round::overflows(x, BF16),
+        Dtype::F8E5M2 => !round::overflows(x, F8E5M2),
+        Dtype::F8E4M3 => !x.is_infinite() && !round::overflows(x, F8E4M3),
+        _ => true,
+    }
+}
+
+/// The largest finite value of float type `d`, as messages write it (the
+/// checker's wording).
+#[must_use]
+pub fn largest_finite(d: Dtype) -> &'static str {
+    match d {
+        Dtype::F16 => "65504",
+        Dtype::Bf16 => "3.3895314e38",
+        Dtype::F32 => "3.4028235e38",
+        Dtype::F64 => "1.7976931348623157e308",
+        Dtype::F8E5M2 => "57344",
+        Dtype::F8E4M3 => "448",
+        _ => "?",
+    }
+}
+
+/// `t` as element type `dt` because the type is the one `t` meets: a weak
+/// value takes it (C4); anything else is converted as by [`convert`].
+///
+/// A weak value that a float type can't hold is an error, not rounded to
+/// infinity or saturated (decision 85): untyped code learns a literal's
+/// type only when it runs, and gets the rule typed code gets at compile time
+/// (decision 79). Explicit conversions (`f16(x)`) use [`convert`] and round
+/// (decision 69).
+pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
+    if let (true, ElemType::Num(d)) = (t.weak, dt) {
+        if is_float(d) {
+            for i in 0..t.len() {
+                let x = t.data.f64_at(i);
+                if !float_holds(x, d) {
+                    let shown = if t.is_float() {
+                        crate::format::float_text(x)
+                    } else {
+                        t.data.i128_at(i).to_string()
+                    };
+                    return Err(Fail::new(format!(
+                        "can't convert {shown} to `{}`, whose largest finite value is {}",
+                        d.as_str(),
+                        largest_finite(d)
+                    )));
+                }
+            }
+        }
+    }
+    convert(t, dt)
+}
+
+/// The number of elements of `shape`, or an error when its sizes multiply
+/// past a `usize` (`zeros(4294967296, 4294967296)`).
+///
+/// The product of the *nonzero* sizes must fit too, even when a size is 0
+/// and the tensor is empty (`zeros(0, 4294967296, 4294967296)`). Every
+/// tensor is made through this check, so for any live tensor the product of
+/// any of its sizes fits a `usize`: strides, block lengths and a reduction's
+/// result count can then be multiplied without overflow.
+pub fn element_count(shape: &[usize]) -> Result<usize, Fail> {
+    let nonzero = shape
+        .iter()
+        .filter(|&&d| d != 0)
+        .try_fold(1usize, |a, &d| a.checked_mul(d))
+        .ok_or_else(|| too_many(shape))?;
+    Ok(if shape.contains(&0) { 0 } else { nonzero })
+}
+
+fn too_many(shape: &[usize]) -> Fail {
+    Fail::new(format!(
+        "the sizes of a tensor of shape {} multiply past what this machine can count",
+        shape_text(shape)
+    ))
+}
+
+fn no_memory(shape: &[usize]) -> Fail {
+    Fail::new(format!(
+        "there isn't enough memory for a tensor of shape {}",
+        shape_text(shape)
+    ))
+}
+
+/// An empty vector with room for `n` elements, or an error when memory runs
+/// out.
+pub fn try_vec_with_capacity<T>(n: usize, shape: &[usize]) -> Result<Vec<T>, Fail> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| no_memory(shape))?;
+    Ok(v)
+}
+
+/// `n` copies of `value`, or an error when memory runs out.
+pub fn try_vec<T: Clone>(n: usize, value: T, shape: &[usize]) -> Result<Vec<T>, Fail> {
+    let mut v = try_vec_with_capacity(n, shape)?;
+    v.resize(n, value);
+    Ok(v)
+}
+
+fn low_byte(x: u16) -> u8 {
+    u8::try_from(x & 0xFF).unwrap_or(0)
+}
+
+/// True for a float dtype.
+#[must_use]
+pub fn is_float(d: Dtype) -> bool {
+    matches!(
+        d,
+        Dtype::F16 | Dtype::Bf16 | Dtype::F32 | Dtype::F64 | Dtype::F8E4M3 | Dtype::F8E5M2
+    )
+}
+
+/// The smallest and largest value of an integer dtype.
+#[must_use]
+pub fn int_range(d: Dtype) -> (i128, i128) {
+    match d {
+        Dtype::I4 => (round::I4_MIN, round::I4_MAX),
+        Dtype::I8 => (i8::MIN.into(), i8::MAX.into()),
+        Dtype::I16 => (i16::MIN.into(), i16::MAX.into()),
+        Dtype::I32 => (i32::MIN.into(), i32::MAX.into()),
+        Dtype::I64 => (i64::MIN.into(), i64::MAX.into()),
+        Dtype::U8 => (0, u8::MAX.into()),
+        Dtype::U16 => (0, u16::MAX.into()),
+        Dtype::U32 => (0, u32::MAX.into()),
+        Dtype::U64 => (0, u64::MAX.into()),
+        _ => (i128::MIN, i128::MAX),
+    }
+}
+
+/// A tensor: elements in row-major order, a shape, and the weak flag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tensor {
+    /// The size of each dimension; empty for a scalar.
+    pub shape: Vec<usize>,
+    /// The elements, shared until written (copy-on-write).
+    pub data: Rc<Data>,
+    /// A weak value (C4): it takes the type of what it meets.
+    pub weak: bool,
+}
+
+impl Tensor {
+    /// A tensor of `shape` over `data` (whose length is the shape's product).
+    #[must_use]
+    pub fn new(shape: Vec<usize>, data: Data) -> Self {
+        Self {
+            shape,
+            data: Rc::new(data),
+            weak: false,
+        }
+    }
+
+    /// A scalar.
+    #[must_use]
+    pub fn scalar(data: Data) -> Self {
+        Self::new(Vec::new(), data)
+    }
+
+    /// An `i64` scalar.
+    #[must_use]
+    pub fn i64(n: i64) -> Self {
+        Self::scalar(Data::I64(vec![n]))
+    }
+
+    /// A `bool` scalar.
+    #[must_use]
+    pub fn bool(b: bool) -> Self {
+        Self::scalar(Data::Bool(vec![b]))
+    }
+
+    /// The element type.
+    #[must_use]
+    pub fn dtype(&self) -> ElemType {
+        self.data.dtype()
+    }
+
+    /// The number of dimensions.
+    #[must_use]
+    pub fn rank(&self) -> usize {
+        self.shape.len()
+    }
+
+    /// The number of elements.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    /// True for a float element type.
+    #[must_use]
+    pub fn is_float(&self) -> bool {
+        matches!(self.dtype(), ElemType::Num(d) if is_float(d))
+    }
+
+    /// True for an integer element type.
+    #[must_use]
+    pub fn is_int(&self) -> bool {
+        matches!(self.dtype(), ElemType::Num(d) if !is_float(d))
+    }
+
+    /// The value of an integer scalar, if it is one.
+    #[must_use]
+    pub fn as_int(&self) -> Option<i128> {
+        (self.shape.is_empty() && self.is_int()).then(|| self.data.i128_at(0))
+    }
+
+    /// The value of a numeric scalar as an `f64`, if it is one.
+    #[must_use]
+    pub fn as_f64(&self) -> Option<f64> {
+        (self.shape.is_empty() && self.dtype() != ElemType::Bool).then(|| self.data.f64_at(0))
+    }
+
+    /// The value of a `bool` scalar, if it is one.
+    #[must_use]
+    pub fn as_bool(&self) -> Option<bool> {
+        (self.shape.is_empty() && self.dtype() == ElemType::Bool).then(|| self.data.bool_at(0))
+    }
+
+    /// The type a weak value takes when nothing else decides: `i64` or `f32`.
+    #[must_use]
+    pub fn settled(&self) -> Self {
+        if !self.weak || self.dtype() == ElemType::Bool {
+            return self.clone();
+        }
+        // A float is an `f32`, or an `f64` when `f32` can't hold it, as a
+        // weak integer is an `i64`, or a `u64` above that (choice 24).
+        let to = if !self.is_float() {
+            Dtype::I64
+        } else if (0..self.len()).all(|i| float_holds(self.data.f64_at(i), Dtype::F32)) {
+            Dtype::F32
+        } else {
+            Dtype::F64
+        };
+        convert(self, ElemType::Num(to)).unwrap_or_else(|_| self.clone())
+    }
+}
+
+/// A struct or layer value: its declaration and its fields (or params and
+/// buffers) in declared order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agg {
+    /// The struct or layer.
+    pub def: DefId,
+    /// One value per field or member.
+    pub fields: Vec<Value>,
+}
+
+/// A runtime value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// A tensor or a scalar.
+    Tensor(Tensor),
+    /// A string literal.
+    Str(Rc<str>),
+    /// A struct.
+    Struct(Rc<Agg>),
+    /// A layer.
+    Layer(Rc<Agg>),
+    /// A range: `a..b`, either end missing.
+    Range(Option<i64>, Option<i64>),
+    /// `()`.
+    Unit,
+}
+
+impl Value {
+    /// The tensor, if this is one.
+    #[must_use]
+    pub fn tensor(&self) -> Option<&Tensor> {
+        match self {
+            Self::Tensor(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// The text of a value's type, as in messages: `tensor[f32; 3, 5]`, `f32`,
+/// `str`. Struct and layer names come from `name`.
+pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
+    match v {
+        Value::Tensor(t) => tensor_type_text(t),
+        Value::Str(_) => "str".to_owned(),
+        Value::Struct(a) | Value::Layer(a) => name(a.def),
+        Value::Range(..) => "range".to_owned(),
+        Value::Unit => "()".to_owned(),
+    }
+}
+
+/// `tensor[f32; 3, 5]`, or `f32` for a scalar; a weak value shows the kind
+/// it adapts within (`{integer}`, `{float}`).
+#[must_use]
+pub fn tensor_type_text(t: &Tensor) -> String {
+    let dt = if t.weak && t.dtype() != ElemType::Bool {
+        if t.is_float() {
+            "{float}".to_owned()
+        } else {
+            "{integer}".to_owned()
+        }
+    } else {
+        t.dtype().as_str().to_owned()
+    };
+    if t.shape.is_empty() {
+        dt
+    } else {
+        let dims: Vec<String> = t.shape.iter().map(ToString::to_string).collect();
+        format!("tensor[{dt}; {}]", dims.join(", "))
+    }
+}
+
+/// `[3, 5]`: a shape as in messages.
+#[must_use]
+pub fn shape_text(shape: &[usize]) -> String {
+    let dims: Vec<String> = shape.iter().map(ToString::to_string).collect();
+    format!("[{}]", dims.join(", "))
+}
+
+/// `t` converted to element type `to`, keeping its shape: `f32(x)`.
+///
+/// - Between float types: rounded to nearest, ties to even; overflow gives
+///   ±inf (`f8e4m3` saturates at ±448), decision 69.
+/// - Float to integer: toward zero; NaN or a value out of the target's range
+///   is an error (decision 68).
+/// - Integer to integer: out of range is an error. Integer to float rounds.
+/// - To `bool`: nonzero is true. From `bool`: 0 or 1.
+pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
+    let from = t.dtype();
+    if from == to {
+        return Ok(Tensor {
+            weak: false,
+            ..t.clone()
+        });
+    }
+    let n = t.len();
+    let data = match to {
+        ElemType::Bool => Data::Bool((0..n).map(|i| t.data.bool_at(i)).collect()),
+        ElemType::Num(d) if is_float(d) => {
+            if t.is_float() || from == ElemType::Bool {
+                match d {
+                    Dtype::F32 => Data::F32(t.data.as_f32().into_owned()),
+                    _ => Data::from_f64(d, t.data.as_f64().into_owned()),
+                }
+            } else {
+                // Integers: each rounded once to the target.
+                let v: Vec<i128> = (0..n).map(|i| t.data.i128_at(i)).collect();
+                match d {
+                    Dtype::F32 => Data::F32(v.iter().map(|x| *x as f32).collect()),
+                    _ => Data::from_f64(d, v.iter().map(|x| *x as f64).collect()),
+                }
+            }
+        }
+        ElemType::Num(d) => {
+            let v: Vec<i128> = if t.is_float() {
+                let (lo, hi) = int_range(d);
+                let mut out = Vec::with_capacity(n);
+                for i in 0..n {
+                    let x = t.data.f64_at(i);
+                    if x.is_nan() {
+                        return Err(Fail::new(format!("can't convert NaN to `{}`", d.as_str())));
+                    }
+                    let tr = x.trunc();
+                    if tr < lo as f64 || tr > hi as f64 {
+                        return Err(Fail::new(format!(
+                            "can't convert {} to `{}`, which holds {lo} to {hi}",
+                            crate::format::float_text(x),
+                            d.as_str()
+                        )));
+                    }
+                    out.push(tr as i128);
+                }
+                out
+            } else {
+                (0..n).map(|i| t.data.i128_at(i)).collect()
+            };
+            Data::from_i128(d, &v).map_err(|bad| {
+                let (lo, hi) = int_range(d);
+                Fail::new(format!(
+                    "can't convert {bad} to `{}`, which holds {lo} to {hi}",
+                    d.as_str()
+                ))
+            })?
+        }
+    };
+    Ok(Tensor::new(t.shape.clone(), data))
+}

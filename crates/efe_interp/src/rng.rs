@@ -1,0 +1,163 @@
+//! The random number generator behind `normal` and `uniform` (decision 60,
+//! C14, C15).
+//!
+//! - **Generator:** xoshiro256** (Blackman and Vigna), 256 bits of state.
+//! - **Seeding:** the four state words are four outputs of SplitMix64 started
+//!   at the seed (`efe run --seed N`, default 0), as the xoshiro authors
+//!   recommend. A state of all zeros can't come out of it.
+//! - **`uniform` in `[0, 1)`:** the top 24 bits of a draw times 2^-24 for an
+//!   `f32` (53 bits times 2^-53 for an `f64`), so every value is exact and
+//!   evenly spaced. `uniform(low:, high:)` is `low + (high - low) · u`.
+//! - **`normal`:** Box–Muller. Two uniforms `u1`, `u2` give
+//!   `r = sqrt(-2 ln(1 - u1))`, then `z0 = r cos(2π u2)` and
+//!   `z1 = r sin(2π u2)`; `1 - u1` is in `(0, 1]`, so the logarithm is
+//!   finite. Both values are used, in order: `z1` is kept for the next draw
+//!   of the same precision. The arithmetic is in `f64`; an `f32` draw uses
+//!   24-bit uniforms and is rounded to `f32`.
+//!
+//! The integer part is exactly reproducible everywhere. `ln`, `cos` and `sin`
+//! come from the platform's math library, which may differ in the last bit
+//! between systems; one system always gives the same numbers for a seed.
+
+/// SplitMix64: one step.
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The generator.
+#[derive(Debug, Clone)]
+pub struct Rng {
+    s: [u64; 4],
+    /// The second value of the last Box–Muller pair, if not used yet, and
+    /// whether it was drawn for an `f64`.
+    spare: Option<(f64, bool)>,
+}
+
+impl Rng {
+    /// A generator seeded with `seed`.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        let mut sm = seed;
+        let s = [
+            splitmix64(&mut sm),
+            splitmix64(&mut sm),
+            splitmix64(&mut sm),
+            splitmix64(&mut sm),
+        ];
+        Self { s, spare: None }
+    }
+
+    /// The next 64 random bits (xoshiro256**).
+    pub fn next_u64(&mut self) -> u64 {
+        let result = self.s[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
+        let t = self.s[1] << 17;
+        self.s[2] ^= self.s[0];
+        self.s[3] ^= self.s[1];
+        self.s[1] ^= self.s[2];
+        self.s[0] ^= self.s[3];
+        self.s[2] ^= t;
+        self.s[3] = self.s[3].rotate_left(45);
+        result
+    }
+
+    /// A uniform value in `[0, 1)`: 53 bits for `f64`, 24 for `f32`.
+    pub fn unit(&mut self, f64_precision: bool) -> f64 {
+        let x = self.next_u64();
+        if f64_precision {
+            (x >> 11) as f64 * 2f64.powi(-53)
+        } else {
+            (x >> 40) as f64 * 2f64.powi(-24)
+        }
+    }
+
+    /// A standard normal value (Box–Muller), for an `f64` or not.
+    pub fn normal(&mut self, f64_precision: bool) -> f64 {
+        if let Some((z, p)) = self.spare.take() {
+            if p == f64_precision {
+                return z;
+            }
+        }
+        let u1 = self.unit(f64_precision);
+        let u2 = self.unit(f64_precision);
+        let r = (-2.0 * (1.0 - u1).ln()).sqrt();
+        let angle = 2.0 * std::f64::consts::PI * u2;
+        let (z0, z1) = (r * angle.cos(), r * angle.sin());
+        self.spare = Some((z1, f64_precision));
+        z0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splitmix64_and_xoshiro_match_their_reference_outputs() {
+        // SplitMix64 from 0: the reference sequence.
+        let mut s = 0u64;
+        assert_eq!(splitmix64(&mut s), 0xE220_A839_7B1D_CDAF);
+        assert_eq!(splitmix64(&mut s), 0x6E78_9E6A_A1B9_65F4);
+        // xoshiro256** from state [1, 2, 3, 4]: the reference's first
+        // outputs.
+        let mut r = Rng {
+            s: [1, 2, 3, 4],
+            spare: None,
+        };
+        assert_eq!(r.next_u64(), 11_520);
+        assert_eq!(r.next_u64(), 0);
+        assert_eq!(r.next_u64(), 1_509_978_240);
+        assert_eq!(r.next_u64(), 1_215_971_899_390_074_240);
+    }
+
+    #[test]
+    fn a_seed_fixes_the_stream() {
+        let (mut a, mut b, mut c) = (Rng::new(7), Rng::new(7), Rng::new(8));
+        let xa: Vec<u64> = (0..8).map(|_| a.next_u64()).collect();
+        let xb: Vec<u64> = (0..8).map(|_| b.next_u64()).collect();
+        let xc: Vec<u64> = (0..8).map(|_| c.next_u64()).collect();
+        assert_eq!(xa, xb);
+        assert_ne!(xa, xc);
+    }
+
+    #[test]
+    fn uniforms_are_in_range_and_normals_are_standard() {
+        let mut r = Rng::new(0);
+        let n = 20_000;
+        let mut sum = 0.0;
+        for _ in 0..n {
+            let u = r.unit(false);
+            assert!((0.0..1.0).contains(&u));
+            assert_eq!(u, f64::from(u as f32), "an f32 uniform is exact");
+            sum += u;
+        }
+        assert!((sum / f64::from(n) - 0.5).abs() < 0.01);
+        let (mut s1, mut s2) = (0.0, 0.0);
+        for _ in 0..n {
+            let z = r.normal(true);
+            s1 += z;
+            s2 += z * z;
+        }
+        let mean = s1 / f64::from(n);
+        let var = s2 / f64::from(n) - mean * mean;
+        assert!(mean.abs() < 0.03, "{mean}");
+        assert!((var - 1.0).abs() < 0.05, "{var}");
+    }
+
+    #[test]
+    fn box_muller_uses_both_values_of_a_pair() {
+        let mut a = Rng::new(3);
+        let first = a.normal(false);
+        let second = a.normal(false);
+        // The same two uniforms, by hand.
+        let mut b = Rng::new(3);
+        let (u1, u2) = (b.unit(false), b.unit(false));
+        let r = (-2.0 * (1.0 - u1).ln()).sqrt();
+        let angle = 2.0 * std::f64::consts::PI * u2;
+        assert_eq!(first, r * angle.cos());
+        assert_eq!(second, r * angle.sin());
+    }
+}

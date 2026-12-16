@@ -1,0 +1,473 @@
+//! Operators: elementwise arithmetic, comparisons and logic, prefix `-` and
+//! `!`, and matrix multiplication.
+//!
+//! # Shapes (decision 23)
+//!
+//! Two shapes combine when they are equal, when one is a scalar, or when the
+//! lower-rank one equals the other's last dimensions exactly (`[B, T, H]`
+//! with `[H]`). Nothing stretches a size of 1. The result has the larger
+//! shape; the smaller operand repeats, so its element for result element
+//! `i` is `i mod len`.
+//!
+//! # Element types (decision 22, C4)
+//!
+//! Both sides must have one element type. A typed scalar meeting a tensor of
+//! its kind (float or integer) takes the tensor's type; a weak value takes
+//! the other side's type (a weak integer may become a float, a weak float
+//! never an integer). Integers and floats never mix otherwise.
+//!
+//! # Arithmetic (C12, decision 67)
+//!
+//! Floats compute in `f32` (`f64` for `f64`) and round to their type once;
+//! integers compute in `i128` and must fit their type, or the op fails with
+//! an overflow. `/` and `%` truncate; dividing an integer by zero, or raising
+//! it to a negative power, fails (C16).
+
+use efe_ir::{BinOp, UnOp};
+use efe_parser::{Dtype, ElemType};
+
+use crate::error::Fail;
+use crate::value::{Data, Tensor, is_float, shape_text, tensor_type_text};
+
+/// The shape of `a op b` under the trailing-dimensions rule.
+pub fn broadcast(symbol: &str, a: &[usize], b: &[usize]) -> Result<Vec<usize>, Fail> {
+    if a == b || b.is_empty() {
+        return Ok(a.to_vec());
+    }
+    if a.is_empty() {
+        return Ok(b.to_vec());
+    }
+    if a.len() > b.len() && a.ends_with(b) {
+        return Ok(a.to_vec());
+    }
+    if b.len() > a.len() && b.ends_with(a) {
+        return Ok(b.to_vec());
+    }
+    Err(Fail::new(format!(
+        "shapes of `{symbol}` don't match: {} {symbol} {}",
+        shape_text(a),
+        shape_text(b)
+    )))
+}
+
+/// The element type `a op b` computes in, and whether the result is weak.
+pub fn common_dtype(symbol: &str, a: &Tensor, b: &Tensor) -> Result<(ElemType, bool), Fail> {
+    let (da, db) = (a.dtype(), b.dtype());
+    let kind = |t: &Tensor| (t.is_float(), t.is_int());
+    if a.weak && b.weak {
+        let float = a.is_float() || b.is_float();
+        let dt = if da == ElemType::Bool && db == ElemType::Bool {
+            ElemType::Bool
+        } else if float {
+            ElemType::Num(Dtype::F64)
+        } else {
+            ElemType::Num(Dtype::I64)
+        };
+        return Ok((dt, true));
+    }
+    if da == db {
+        return Ok((da, false));
+    }
+    // A weak side takes the other's type: a weak integer any number, a weak
+    // float only a float.
+    for (w, other) in [(a, b), (b, a)] {
+        if w.weak {
+            let ok = if w.is_float() {
+                other.is_float()
+            } else {
+                other.is_float() || other.is_int()
+            };
+            if ok {
+                return Ok((other.dtype(), false));
+            }
+        }
+    }
+    // A typed scalar with a tensor of its kind takes the tensor's type.
+    for (s, other) in [(a, b), (b, a)] {
+        if s.shape.is_empty()
+            && !other.shape.is_empty()
+            && kind(s) == kind(other)
+            && da != ElemType::Bool
+            && db != ElemType::Bool
+        {
+            return Ok((other.dtype(), false));
+        }
+    }
+    Err(Fail::new(format!(
+        "`{symbol}` needs one element type on both sides, but these are `{}` and `{}`",
+        tensor_type_text(a),
+        tensor_type_text(b)
+    )))
+}
+
+/// `t` as element type `dt` when it is weak and the result isn't: a weak
+/// value takes the other side's type (C4) before the op, exactly as the
+/// checker would have typed the literal, so `u == 0.1` with a `bf16` `u`
+/// compares with the `bf16` 0.1, untyped or not.
+pub fn settle(
+    t: &Tensor,
+    dt: ElemType,
+    weak_result: bool,
+) -> Result<std::borrow::Cow<'_, Tensor>, Fail> {
+    if t.weak && !weak_result && t.dtype() != dt && dt != ElemType::Bool {
+        Ok(std::borrow::Cow::Owned(crate::value::adopt(t, dt)?))
+    } else {
+        Ok(std::borrow::Cow::Borrowed(t))
+    }
+}
+
+/// `a op b`, elementwise (every operator but `@`).
+pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
+    if op == BinOp::MatMul {
+        return matmul(a, b);
+    }
+    let symbol = op.symbol();
+    let shape = broadcast(symbol, &a.shape, &b.shape)?;
+    let (dt, weak) = common_dtype(symbol, a, b)?;
+    let (a, b) = (settle(a, dt, weak)?, settle(b, dt, weak)?);
+    let (a, b) = (a.as_ref(), b.as_ref());
+    let n: usize = shape.iter().product();
+    let (la, lb) = (a.len().max(1), b.len().max(1));
+    let data = match op {
+        BinOp::And | BinOp::Or => {
+            if dt != ElemType::Bool {
+                return Err(Fail::new(format!(
+                    "`{symbol}` needs `bool` operands, not `{}`",
+                    dt.as_str()
+                )));
+            }
+            let and = op == BinOp::And;
+            Data::Bool(
+                (0..n)
+                    .map(|i| {
+                        let (x, y) = (a.data.bool_at(i % la), b.data.bool_at(i % lb));
+                        if and { x && y } else { x || y }
+                    })
+                    .collect(),
+            )
+        }
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
+            compare(op, dt, a, b, n)?
+        }
+        _ => match dt {
+            ElemType::Bool => {
+                return Err(Fail::new(format!("`{symbol}` needs numbers, not `bool`")));
+            }
+            ElemType::Num(Dtype::F64) => {
+                let (x, y) = (a.data.as_f64(), b.data.as_f64());
+                let v: Vec<f64> = (0..n).map(|i| float_op(op, x[i % la], y[i % lb])).collect();
+                Data::F64(v)
+            }
+            ElemType::Num(d) if is_float(d) => {
+                let (x, y) = (a.data.as_f32(), b.data.as_f32());
+                let v: Vec<f32> = (0..n)
+                    .map(|i| float_op32(op, x[i % la], y[i % lb]))
+                    .collect();
+                Data::from_f32(d, v)
+            }
+            ElemType::Num(d) => {
+                let mut v = Vec::with_capacity(n);
+                for i in 0..n {
+                    v.push(int_op(
+                        op,
+                        a.data.i128_at(i % la),
+                        b.data.i128_at(i % lb),
+                        d,
+                    )?);
+                }
+                if weak {
+                    weak_ints(&v).map_err(|bad| {
+                        overflow(symbol, bad, if bad > 0 { Dtype::U64 } else { Dtype::I64 })
+                    })?
+                } else {
+                    Data::from_i128(d, &v).map_err(|bad| overflow(symbol, bad, d))?
+                }
+            }
+        },
+    };
+    let mut t = Tensor::new(shape, data);
+    // A comparison or a logic op gives a plain `bool`: a `bool` is never weak.
+    t.weak = weak && t.dtype() != ElemType::Bool;
+    Ok(t)
+}
+
+/// Integers computed from weak values alone, stored as weak integer
+/// literals are: `i64`, or `u64` when a value is above `i64`'s range.
+fn weak_ints(v: &[i128]) -> Result<Data, i128> {
+    Data::from_i128(Dtype::I64, v).or_else(|_| Data::from_i128(Dtype::U64, v))
+}
+
+fn compare(op: BinOp, dt: ElemType, a: &Tensor, b: &Tensor, n: usize) -> Result<Data, Fail> {
+    let (la, lb) = (a.len().max(1), b.len().max(1));
+    let test = |o: std::cmp::Ordering| match op {
+        BinOp::Eq => o.is_eq(),
+        BinOp::Ne => o.is_ne(),
+        BinOp::Lt => o.is_lt(),
+        BinOp::Gt => o.is_gt(),
+        BinOp::Le => o.is_le(),
+        _ => o.is_ge(),
+    };
+    let v: Vec<bool> = match dt {
+        ElemType::Bool => {
+            if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                return Err(Fail::new(format!(
+                    "`{}` needs numbers, not `bool`",
+                    op.symbol()
+                )));
+            }
+            (0..n)
+                .map(|i| test(a.data.bool_at(i % la).cmp(&b.data.bool_at(i % lb))))
+                .collect()
+        }
+        ElemType::Num(d) if is_float(d) => (0..n)
+            .map(|i| {
+                let (x, y) = (a.data.f64_at(i % la), b.data.f64_at(i % lb));
+                // NaN compares unequal and unordered.
+                match x.partial_cmp(&y) {
+                    Some(o) => test(o),
+                    None => op == BinOp::Ne,
+                }
+            })
+            .collect(),
+        ElemType::Num(_) => (0..n)
+            .map(|i| test(a.data.i128_at(i % la).cmp(&b.data.i128_at(i % lb))))
+            .collect(),
+    };
+    Ok(Data::Bool(v))
+}
+
+fn float_op(op: BinOp, x: f64, y: f64) -> f64 {
+    match op {
+        BinOp::Add => x + y,
+        BinOp::Sub => x - y,
+        BinOp::Mul => x * y,
+        BinOp::Div => x / y,
+        BinOp::Rem => x % y,
+        BinOp::Pow => x.powf(y),
+        _ => f64::NAN,
+    }
+}
+
+fn float_op32(op: BinOp, x: f32, y: f32) -> f32 {
+    match op {
+        BinOp::Add => x + y,
+        BinOp::Sub => x - y,
+        BinOp::Mul => x * y,
+        BinOp::Div => x / y,
+        BinOp::Rem => x % y,
+        BinOp::Pow => x.powf(y),
+        _ => f32::NAN,
+    }
+}
+
+fn int_op(op: BinOp, x: i128, y: i128, d: Dtype) -> Result<i128, Fail> {
+    let symbol = op.symbol();
+    let r = match op {
+        BinOp::Add => x.checked_add(y),
+        BinOp::Sub => x.checked_sub(y),
+        BinOp::Mul => x.checked_mul(y),
+        BinOp::Div | BinOp::Rem => {
+            if y == 0 {
+                let what = if op == BinOp::Div {
+                    "division"
+                } else {
+                    "remainder"
+                };
+                return Err(Fail::new(format!("integer {what} by zero: {x} {symbol} 0")));
+            }
+            if op == BinOp::Div {
+                x.checked_div(y)
+            } else {
+                x.checked_rem(y)
+            }
+        }
+        BinOp::Pow => {
+            if y < 0 {
+                return Err(Fail::new(format!(
+                    "an integer can't be raised to a negative power: {x} ** {y}"
+                ))
+                .hint("convert to a float first, as in `f32(x) ** -1.0`"));
+            }
+            u32::try_from(y).ok().and_then(|e| x.checked_pow(e))
+        }
+        _ => None,
+    };
+    r.ok_or_else(|| overflow_expr(symbol, x, y, d))
+}
+
+fn overflow_expr(symbol: &str, x: i128, y: i128, d: Dtype) -> Fail {
+    let (lo, hi) = crate::value::int_range(d);
+    Fail::new(format!(
+        "`{x} {symbol} {y}` overflows `{}`, which holds {lo} to {hi}",
+        d.as_str()
+    ))
+    .hint("convert to a wider type first, as in `i64(x)`")
+}
+
+/// The error for a result of `symbol` that doesn't fit `d`.
+pub fn overflow(symbol: &str, value: i128, d: Dtype) -> Fail {
+    let (lo, hi) = crate::value::int_range(d);
+    Fail::new(format!(
+        "`{symbol}` overflows `{}`: {value} is outside {lo} to {hi}",
+        d.as_str()
+    ))
+    .hint("convert to a wider type first, as in `i64(x)`")
+}
+
+/// `-x` or `!x`.
+pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
+    let n = x.len();
+    let data = match (op, x.dtype()) {
+        (UnOp::Not, ElemType::Bool) => Data::Bool((0..n).map(|i| !x.data.bool_at(i)).collect()),
+        (UnOp::Not, other) => {
+            return Err(Fail::new(format!(
+                "`!` needs a `bool`, not `{}`",
+                other.as_str()
+            )));
+        }
+        (UnOp::Neg, ElemType::Bool) => return Err(Fail::new("`-` needs a number, not `bool`")),
+        (UnOp::Neg, ElemType::Num(Dtype::F64)) => {
+            Data::F64(x.data.as_f64().iter().map(|v| -v).collect())
+        }
+        (UnOp::Neg, ElemType::Num(d)) if is_float(d) => {
+            Data::from_f32(d, x.data.as_f32().iter().map(|v| -v).collect())
+        }
+        (UnOp::Neg, ElemType::Num(d)) => {
+            let v: Vec<i128> = (0..n).map(|i| -x.data.i128_at(i)).collect();
+            Data::from_i128(d, &v).map_err(|bad| overflow("-", bad, d))?
+        }
+    };
+    let mut t = Tensor::new(x.shape.clone(), data);
+    t.weak = x.weak;
+    Ok(t)
+}
+
+/// `a @ b`, as in NumPy: `[…, n, k] @ […, k, m]` is `[…, n, m]`; a rank-1 left
+/// side drops its `n`, a rank-1 right side its `m`; the leading (batch)
+/// dimensions combine by the trailing-dimensions rule. Accumulates in `f32`
+/// (`f64` for `f64`, `i128` for integers) in i-k-j order (decision 61).
+pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
+    if a.shape.is_empty() || b.shape.is_empty() {
+        return Err(Fail::new(format!(
+            "`@` needs tensors of rank 1 or more, not {} @ {}",
+            shape_text(&a.shape),
+            shape_text(&b.shape)
+        )));
+    }
+    let (dt, weak) = common_dtype("@", a, b)?;
+    if dt == ElemType::Bool {
+        return Err(Fail::new("`@` needs numbers, not `bool`"));
+    }
+    let (a, b) = (settle(a, dt, weak)?, settle(b, dt, weak)?);
+    let (a, b) = (a.as_ref(), b.as_ref());
+    let a_vec = a.rank() == 1;
+    let b_vec = b.rank() == 1;
+    let (n, k) = if a_vec {
+        (1, a.shape[0])
+    } else {
+        (a.shape[a.rank() - 2], a.shape[a.rank() - 1])
+    };
+    let (k2, m) = if b_vec {
+        (b.shape[0], 1)
+    } else {
+        (b.shape[b.rank() - 2], b.shape[b.rank() - 1])
+    };
+    if k != k2 {
+        return Err(Fail::new(format!(
+            "matmul inner dimensions don't match: {} @ {}: {k} ≠ {k2}",
+            shape_text(&a.shape),
+            shape_text(&b.shape)
+        )));
+    }
+    let a_batch = if a_vec {
+        &[][..]
+    } else {
+        &a.shape[..a.rank() - 2]
+    };
+    let b_batch = if b_vec {
+        &[][..]
+    } else {
+        &b.shape[..b.rank() - 2]
+    };
+    let batch = broadcast("@", a_batch, b_batch).map_err(|_| {
+        Fail::new(format!(
+            "the batch dimensions of `@` don't match: {} @ {}",
+            shape_text(&a.shape),
+            shape_text(&b.shape)
+        ))
+    })?;
+    let mut out_shape = batch.clone();
+    if !a_vec {
+        out_shape.push(n);
+    }
+    if !b_vec {
+        out_shape.push(m);
+    }
+    // The result's size can be far past either operand's (`[N, 1] @ [1, M]`).
+    let total = crate::value::element_count(&out_shape)?;
+    let count: usize = batch.iter().product();
+    let a_count = a_batch.iter().product::<usize>().max(1);
+    let b_count = b_batch.iter().product::<usize>().max(1);
+    let (sa, sb, so) = (n * k, k * m, n * m);
+    let data = match dt {
+        ElemType::Num(Dtype::F64) => {
+            let (x, y) = (a.data.as_f64(), b.data.as_f64());
+            let mut out: Vec<f64> = crate::value::try_vec(total, 0.0f64, &out_shape)?;
+            for bi in 0..count {
+                let (xa, yb) = (&x[(bi % a_count) * sa..], &y[(bi % b_count) * sb..]);
+                let o = &mut out[bi * so..(bi + 1) * so];
+                for i in 0..n {
+                    for p in 0..k {
+                        let av = xa[i * k + p];
+                        let row = &yb[p * m..(p + 1) * m];
+                        let orow = &mut o[i * m..(i + 1) * m];
+                        for (ov, bv) in orow.iter_mut().zip(row) {
+                            *ov += av * bv;
+                        }
+                    }
+                }
+            }
+            Data::F64(out)
+        }
+        ElemType::Num(d) if is_float(d) => {
+            let (x, y) = (a.data.as_f32(), b.data.as_f32());
+            let mut out: Vec<f32> = crate::value::try_vec(total, 0.0f32, &out_shape)?;
+            for bi in 0..count {
+                let (xa, yb) = (&x[(bi % a_count) * sa..], &y[(bi % b_count) * sb..]);
+                let o = &mut out[bi * so..(bi + 1) * so];
+                for i in 0..n {
+                    for p in 0..k {
+                        let av = xa[i * k + p];
+                        let row = &yb[p * m..(p + 1) * m];
+                        let orow = &mut o[i * m..(i + 1) * m];
+                        for (ov, bv) in orow.iter_mut().zip(row) {
+                            *ov += av * bv;
+                        }
+                    }
+                }
+            }
+            Data::from_f32(d, out)
+        }
+        ElemType::Num(d) => {
+            let mut out: Vec<i128> = crate::value::try_vec(total, 0i128, &out_shape)?;
+            for bi in 0..count {
+                let (ao, bo) = ((bi % a_count) * sa, (bi % b_count) * sb);
+                for i in 0..n {
+                    for p in 0..k {
+                        let av = a.data.i128_at(ao + i * k + p);
+                        for j in 0..m {
+                            let prod = av
+                                .checked_mul(b.data.i128_at(bo + p * m + j))
+                                .and_then(|x| x.checked_add(out[bi * so + i * m + j]))
+                                .ok_or_else(|| overflow("@", i128::MAX, d))?;
+                            out[bi * so + i * m + j] = prod;
+                        }
+                    }
+                }
+            }
+            Data::from_i128(d, &out).map_err(|bad| overflow("@", bad, d))?
+        }
+        ElemType::Bool => return Err(Fail::new("`@` needs numbers, not `bool`")),
+    };
+    Ok(Tensor::new(out_shape, data))
+}

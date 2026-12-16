@@ -3,13 +3,16 @@
 //! ```text
 //! efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
 //! efe ir <file.efe>         check a file, then print its intermediate representation
+//! efe run <file.efe> [--seed N]
+//!                           check a file, then run its `fn main()`
 //! efe --help                print usage
 //! efe --version             print the version
 //! ```
 //!
 //! `efe check` is where each stage of the toolchain plugs in. `efe ir` runs
 //! the same checks, then lowers the file to the IR (`efe_ir`) and prints its
-//! text form on stdout.
+//! text form on stdout. `efe run` lowers it too, then interprets `main`
+//! (`efe_interp`); what the program prints goes to stdout.
 //!
 //! - **Today** it runs the lexer, the parser, name resolution and the type and
 //!   shape checker. Each stage runs only when the ones before it were clean: a
@@ -31,6 +34,15 @@
 //!   in the toolchain);
 //! - 2 for a usage error, or a file that cannot be read or is not UTF-8. This
 //!   wins over 1.
+//! - for `efe run`, 3 for a runtime error (decision 65); a file without
+//!   `fn main()`, or whose `main` takes parameters or returns a value, is 1.
+//!
+//! # Standard output
+//!
+//! Everything a command prints on stdout (usage, the version, the IR, a
+//! program's `print`s) goes through one writer (decision 82). When the
+//! reader goes away (`efe ir big.efe | head -1`), the command stops quietly
+//! with status 0, as a Unix filter does, instead of panicking.
 //!
 //! # Stack
 //!
@@ -44,21 +56,29 @@
 #![warn(missing_docs)]
 
 use std::ffi::OsString;
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-/// Stack size of the thread that checks each file.
+/// Stack size of the thread that checks each file (`efe check`, `efe ir`).
 const CHECK_STACK: usize = 8 * 1024 * 1024;
+
+/// Stack size of the thread that checks, lowers and runs a file (`efe run`):
+/// the interpreter's own requirement, which its counted depth limits fit
+/// with a wide margin (C21).
+const RUN_STACK: usize = efe_interp::STACK_SIZE;
 
 const USAGE: &str = "\
 usage: efe check <file.efe>...
        efe ir <file.efe>
+       efe run <file.efe> [--seed N]
        efe --help
        efe --version
 
 commands:
   check    lex, parse, resolve and type-check each file; print every diagnostic
   ir       check a file, then print its intermediate representation
+  run      check a file, then run its `fn main()`; --seed N seeds `normal` and `uniform`
 ";
 
 fn main() -> ExitCode {
@@ -86,14 +106,9 @@ fn main() -> ExitCode {
             }
             ir_file(&files[0])
         }
-        Some("--help" | "-h" | "help") => {
-            print!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        Some("--version" | "-V") => {
-            println!("efe {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
+        Some("run") => run_file(args.collect()),
+        Some("--help" | "-h" | "help") => write_stdout(USAGE),
+        Some("--version" | "-V") => write_stdout(&format!("efe {}\n", env!("CARGO_PKG_VERSION"))),
         _ => {
             eprintln!("error: unknown command `{}`", command.to_string_lossy());
             eprint!("{USAGE}");
@@ -116,7 +131,7 @@ fn check_files(files: &[OsString]) -> ExitCode {
                 continue;
             }
         };
-        let checked = on_big_stack(|| check_source(&shown, &text));
+        let checked = on_big_stack(CHECK_STACK, || check_source(&shown, &text));
         let (report, errors) = match checked {
             Ok(result) => result,
             Err(err) => {
@@ -151,12 +166,9 @@ fn ir_file(file: &OsString) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = on_big_stack(|| ir_source(&shown, &text));
+    let result = on_big_stack(CHECK_STACK, || ir_source(&shown, &text));
     match result {
-        Ok(Ok(ir)) => {
-            print!("{ir}");
-            ExitCode::SUCCESS
-        }
+        Ok(Ok(ir)) => write_stdout(&ir),
         Ok(Err(report)) => {
             eprint!("{report}");
             ExitCode::from(1)
@@ -190,6 +202,156 @@ fn ir_source(path: &str, src: &str) -> Result<String, String> {
         return Err(out);
     }
     Ok(efe_ir::print(&module, src))
+}
+
+// ----- Standard output (decision 82) -----
+
+/// Standard output, as every command writes it: through here, so a closed
+/// pipe is never a panic.
+struct Stdout;
+
+impl Write for Stdout {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        io::stdout().lock().write(buf)
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        io::stdout().lock().write_all(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        io::stdout().lock().flush()
+    }
+}
+
+/// Writes `text` to stdout and gives the command's status: 0 when written,
+/// and also 0 when the reader went away (a broken pipe, as with `| head`);
+/// 2, with a message, when writing failed for another reason.
+fn write_stdout(text: &str) -> ExitCode {
+    let mut out = Stdout;
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => output_failed(&e),
+    }
+}
+
+/// The status for a failed write to stdout: 0 for a broken pipe (the reader
+/// is gone; stop quietly), 2 otherwise.
+fn output_failed(e: &io::Error) -> ExitCode {
+    if e.kind() == io::ErrorKind::BrokenPipe {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("error: cannot write to stdout: {e}");
+        ExitCode::from(2)
+    }
+}
+
+// ----- `efe run` -----
+
+/// `efe run <file.efe> [--seed N]`: the options in any order.
+fn run_file(args: Vec<OsString>) -> ExitCode {
+    let mut file: Option<OsString> = None;
+    let mut seed = 0u64;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--seed" {
+            let value = args.next();
+            match value
+                .as_ref()
+                .and_then(|v| v.to_str())
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                Some(n) => seed = n,
+                None => {
+                    eprintln!(
+                        "error: `--seed` needs a whole number from 0 to {}",
+                        u64::MAX
+                    );
+                    eprint!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if file.is_none() {
+            file = Some(arg);
+        } else {
+            eprintln!("error: `efe run` takes one file");
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("error: `efe run` needs a file");
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let path = Path::new(&file);
+    let shown = path.display().to_string();
+    let text = match read_source(path) {
+        Ok(text) => text,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    match on_big_stack(RUN_STACK, || run_source(&shown, &text, seed)) {
+        Ok(status) => status,
+        Err(err) => {
+            eprintln!("error: cannot start a thread to run {shown}: {err}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Checks, lowers and runs `src`; prints what fails on stderr and gives the
+/// exit status (decision 65).
+fn run_source(path: &str, src: &str, seed: u64) -> ExitCode {
+    let (report, errors) = check_source(path, src);
+    if errors > 0 {
+        let s = if errors == 1 { "" } else { "s" };
+        eprintln!("{report}{path}: {errors} error{s}");
+        return ExitCode::from(1);
+    }
+    let Some(module) = efe_ir::lower_source(src) else {
+        eprintln!("error: internal: {path} checked clean but didn't lower");
+        return ExitCode::from(1);
+    };
+    let broken = efe_ir::verify(&module);
+    if let Some(b) = broken.first() {
+        eprintln!("error: internal: the IR of {path} breaks the verifier's rules: {b}");
+        return ExitCode::from(1);
+    }
+    let Some(main) = module.main else {
+        eprintln!("error: {path} has no `fn main()` to run");
+        eprintln!("  = help: add one: `fn main() {{ … }}`");
+        return ExitCode::from(1);
+    };
+    let f = module.function(main);
+    if !f.params.is_empty() || f.ret != efe_check::ty::Ty::Unit {
+        let lines = efe_resolve::LineIndex::new(src);
+        let (line, col) = lines.position(f.span.start);
+        let report = efe_lexer::render_report(
+            src,
+            f.span,
+            line,
+            col,
+            "`main` must take no parameters and return nothing",
+            Some("write it as `fn main() { … }`"),
+        );
+        eprint!("{}", with_path(&report, path));
+        return ExitCode::from(1);
+    }
+    let options = efe_interp::Options {
+        seed,
+        ..efe_interp::Options::default()
+    };
+    match efe_interp::run(&module, &mut Stdout, &options) {
+        Ok(_) | Err(efe_interp::Stop::OutputClosed) => ExitCode::SUCCESS,
+        Err(efe_interp::Stop::Error(e)) => {
+            eprint!("{}", efe_interp::render(src, path, &e));
+            ExitCode::from(3)
+        }
+        Err(efe_interp::Stop::Output(e)) => output_failed(&e),
+    }
 }
 
 /// Reads a file as UTF-8 text. The lexer works on `&str`, so invalid UTF-8 is
@@ -274,13 +436,15 @@ fn with_path(rendered: &str, path: &str) -> String {
     out
 }
 
-/// Runs `f` on a new thread with a [`CHECK_STACK`]-byte stack and returns its
-/// result. A panic in `f` is passed on to the caller unchanged.
-fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+/// Runs `f` on a new thread with a `size`-byte stack ([`CHECK_STACK`] or
+/// [`RUN_STACK`]) and returns its result. A panic in `f` is passed on to the
+/// caller unchanged. The stack is reserved, not committed: a thread only
+/// uses the memory its calls touch.
+fn on_big_stack<T: Send>(size: usize, f: impl FnOnce() -> T + Send) -> std::io::Result<T> {
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name("efe-check".to_owned())
-            .stack_size(CHECK_STACK)
+            .stack_size(size)
             .spawn_scoped(scope, f)?;
         match handle.join() {
             Ok(value) => Ok(value),
@@ -330,6 +494,7 @@ mod tests {
 
     #[test]
     fn on_big_stack_returns_the_result() {
-        assert_eq!(on_big_stack(|| 6 * 7).unwrap(), 42);
+        assert_eq!(on_big_stack(CHECK_STACK, || 6 * 7).unwrap(), 42);
+        assert_eq!(on_big_stack(RUN_STACK, || 6 * 7).unwrap(), 42);
     }
 }

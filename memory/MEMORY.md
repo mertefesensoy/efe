@@ -100,13 +100,27 @@ What exists (describe content here, not branch status, which goes stale):
   - The checker gained decision 64's hint, decision 74's rule, decisions
     77–80, and `CheckOutput::untyped_constants` and `weak`.
   - Its record's section 5 lists 32 choices made while building: 1–7, 9–22,
-    24 and 25 accepted; 8, 23 and 26 replaced by decisions 77, 79 and 80;
-    27–32 pending.
+    24, 25 and 27–32 accepted (decision 81); 8, 23 and 26 replaced by
+    decisions 77, 79 and 80. Merged through PR #11 (`0f41440`), green on all
+    four CI jobs: 532 tests on Linux, Windows and macOS, and a Rust 1.85.1
+    build.
+- **Stage 3b (the interpreter)** (record
+  `2026-12-16-stage-3b-interpreter.md`), on branch `stage-3b`.
+  - The `efe_interp` crate: `run`, `Options` (seed, call and block limits,
+    the stack backstop), `STACK_SIZE`, `Stats` (`copies`), `Stop`,
+    `RuntimeError`, `render`. Bit-exact storage per
+    element type, copy-on-write values, weak values, checked integers, IEEE
+    rounding to the narrow floats, runtime type checks at calls, returns,
+    constructions and `check` ops; xoshiro256** for `normal` and `uniform`.
+  - `efe run file.efe [--seed N]` (exit 0/1/2/3), and one stdout writer for
+    every command (decision 82).
+  - Its record's section 5: choices 1–25 accepted (decision 83; 21 and 23
+    changed by decisions 84 and 85), 26–31 pending.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 532 in the workspace (Stage 3a).
+- **Tests:** 594 in the workspace (Stage 3b, local).
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
@@ -115,7 +129,9 @@ What exists (describe content here, not branch status, which goes stale):
   - checker 111 (10 unit, 48 rules, 18 library, 18 layers, 3 sample, 10
     stack, 3 fuzz, 1 doctest);
   - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
-  - CLI 20 (4 unit, 16 integration).
+  - interpreter 57 (10 unit, 16 ops, 14 programs, 11 errors, 5 limits, 1
+    doctest); CI also runs `limits.rs` in release;
+  - CLI 25 (4 unit, 21 integration).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
@@ -140,7 +156,9 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-16-stage-2d-training.md`. Its section 5 lists ten choices made
     while building, all accepted.
   - `2026-12-16-stage-3a-ir.md`. Its section 5 holds C1–C25 as accepted, and
-    32 choices made while building: 27–32 pending, the rest decided.
+    32 choices made while building, all decided (decision 81).
+  - `2026-12-16-stage-3b-interpreter.md`. Its section 5 lists 25 choices
+    made while building, pending. Section 3 has the stack measurement.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -163,8 +181,8 @@ What exists (describe content here, not branch status, which goes stale):
   - the resolver on `efe_lexer` (for its renderer) and `efe_parser`;
   - the checker on `efe_lexer`, `efe_parser` and `efe_resolve`;
   - the CLI on `efe_parser`, `efe_resolve` and `efe_check`, all by path.
-- The IR depends on the lexer, parser, resolver and checker; the CLI also on
-  the IR. The parser, resolver and checker have one dev-dependency, `efe_ir`
+- The IR depends on the lexer, parser, resolver and checker; the interpreter
+  on those and the IR; the CLI on all of them. The parser, resolver and checker have one dev-dependency, `efe_ir`
   (decision 75), for their test helpers.
 - The standard library is `std/prelude.efe` at the workspace root, built into
   `efe_resolve` with `include_str!`.
@@ -575,6 +593,39 @@ Stage 3a, decided with the owner when 3a was reviewed, before its commit:
     through untyped code. In fact lowering a clean program emits none, and
     every lowering test helper asserts it.
 
+Stage 3b, decided with the owner when it started (2026-12-16):
+
+81. **3a's choices 27–32 are accepted** (both new size errors reuse
+    `CannotInfer`; the check at a size's read; one notion of a readable size
+    in the checker and the IR; the round-to-nearest-even overflow rule for
+    float literals; a literal beyond `i128` typed as a float is too large;
+    the no-`dim.unbound` assertion). No 3a choice is pending.
+82. **Stdout never panics on a closed pipe.** `efe ir big.efe | head -1`
+    panicked ("failed printing to stdout: Broken pipe", exit 101). Every
+    stdout write in the CLI (`check`'s `--help`/`--version`, `ir`, and
+    `run`'s `print`) goes through one writer that treats `BrokenPipe` as a
+    quiet, successful exit (status 0). A CLI test closes the read end early.
+    Lands in 3b.
+83. **3b's choices 1–25 are accepted,** except 21 and 23, which the owner
+    changed (decisions 84 and 85). Choices 26–31 of the 3b record, made
+    while carrying those out, are pending.
+84. **Depth limits are counts, on a 64 MiB thread (C21 as first
+    proposed).** At most 1,000 calls and 5,000 open blocks (`if`/`else`
+    branches, loop conditions and bodies, `&&`/`||` right sides; not a
+    function's body), so a program stops at the same op in debug and
+    release. `efe_interp::STACK_SIZE` is 64 MiB, sized so a debug build
+    fits both limits with a wide margin (worst measured 18,861 KiB). The
+    byte guard (`stack_budget`, 60 MiB) stays only as a backstop no test
+    reaches. `limits.rs` tests the exact edges; CI runs it in debug and
+    release. Replaces 3b choice 21.
+85. **A weak value a float type can't hold is a runtime error,** like a
+    weak integer out of range: it isn't rounded to infinity or saturated.
+    The thresholds are decision 79's (round to nearest, ties to even:
+    `f16` 65520 fails, `f8e4m3` 464 becomes 448). Explicit conversions
+    (`f16(x)`) keep decision 69. Replaces the float half of 3b choice 23.
+    Also asked for with it: the README notes that low-precision values
+    print in shortest round-trip form (`f8e4m3`'s 448 prints `450.0`).
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -634,6 +685,35 @@ Stage 3a, decided with the owner when 3a was reviewed, before its commit:
   `efe ir`'s output with. Bless both with `EFE_BLESS=1 cargo test -p efe_ir
   --test sample --test constructs`, after reviewing the diff by hand.
   `verify.rs` breaks one rule per test: add one for every new verifier rule.
+- **Stdout in the CLI** goes only through `write_stdout` or the `Stdout`
+  writer (decision 82); never `print!`/`println!`, which panic on a closed
+  pipe. The CLI test `a_closed_pipe_ends_the_command_quietly` fails if one
+  creeps back in.
+- **Stack discipline in the interpreter.** `call`, `region`, `op` and the
+  region ops stay thin; op work goes in `#[inline(never)]` helpers
+  (`simple`, `enter`, `check_return`, `call_op`). Depth is bounded by counts
+  (decision 84): every nested region goes through `block`, every call
+  through `invoke`. At both limits debug needs at most 18,861 KiB of the
+  64 MiB thread (record section 3); re-measure the shapes there if a change
+  grows a frame on the recursion path, or adds a recursive construct. Run
+  the interpreter only on a `STACK_SIZE` thread (tests' `common` helpers
+  do). `stack_check` is a backstop; keep it at every call and region.
+- **Sizes from the program** go through `element_count` (checked product)
+  and `try_vec`/`try_vec_with_capacity` (`try_reserve_exact`): never a bare
+  `product()` or `vec![x; n]` on a size a program chose. `element_count`
+  also checks the product of the nonzero sizes, so for every live tensor
+  any product of its sizes fits a word; that invariant is what makes the
+  bare products in strides and reductions safe. Any new way to make a shape
+  (3c's `load_idx`) must go through it.
+- **A `bool` is never weak.** Set `weak` only on numeric results.
+- **A weak value takes a type only through `value::adopt`** (decision 85),
+  never `convert`, which is for explicit conversions (decision 69). Tests of refused
+  allocations use sizes past any 47-bit address space (petabytes), since an
+  overcommitting OS may grant terabytes lazily.
+- **Interpreter tests** assert exact printed output only where the value is
+  exact everywhere (`exp(0)`, `sqrt(4)`, uniform draws); transcendental
+  results are compared with a tolerance, since the platform's math library
+  may differ in the last bit.
 - **Readable sizes.** The checker's `readable_in` and the IR's `source_in`
   must agree: a size is readable as a whole dimension of a tensor, or of a
   struct whose dimension its fields carry. Change both together; the
@@ -712,8 +792,10 @@ Stage 3a, decided with the owner when 3a was reviewed, before its commit:
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 3** is in progress: 3a (the IR) is done; its choices 27–32 wait
-  for the owner's sign-off. Then 3b (the interpreter, `efe run`) and 3c
+- **Stage 3** is in progress: 3a (the IR) is merged and fully signed off;
+  3b (the interpreter, `efe run`, decision 82's stdout fix) is on branch
+  `stage-3b`, approved to commit, push, open its PR and merge once CI is
+  green; then 3c
   (the tape, `load_idx`, `argmax`, MNIST). Ask before the first commit of
   each and before every push.
 - **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
