@@ -186,7 +186,8 @@ Decided with the owner:
 4. **The four review fixes,** as described in section 3.
 
 Choices made while building. Before the commit the owner accepted 1, 4, 8
-and 9; the others are pending sign-off:
+and 9. After it, the same day, the owner accepted the rest (2, 3, 5–7 and
+10), so all ten are decided:
 
 1. **Initializers can't read other members or `self`;** they can read the
    layer's own sizes, constants, items and built-ins.
