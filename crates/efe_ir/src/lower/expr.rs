@@ -310,27 +310,7 @@ impl<'a> Fb<'_, '_, 'a> {
                 root_ty,
                 path,
                 axis,
-            }) => {
-                let mut v = root;
-                let mut t = root_ty;
-                for index in path {
-                    let (name, ft) = self
-                        .cx
-                        .field_info(&t, index)
-                        .unwrap_or_else(|| ("?".to_owned(), Ty::Unknown));
-                    v = self.emit(
-                        OpKind::Field {
-                            base: v,
-                            name,
-                            index: Some(index),
-                        },
-                        ft.clone(),
-                        span,
-                    );
-                    t = ft;
-                }
-                self.emit(OpKind::Dim { value: v, axis }, ty, span)
-            }
+            }) => self.read_at(root, root_ty, &path, axis, ty, span),
             // An initializer's `i64` parameter. A weak use (no context typed
             // it) takes it as it is: a size is an integer, and a weak one
             // is an `i64` unless it meets another type.
@@ -359,6 +339,38 @@ impl<'a> Fb<'_, '_, 'a> {
     }
 
     #[inline(never)]
+    /// Dimension `axis` of the tensor reached from `root` (of type
+    /// `root_ty`) through the field indices `path`, as type `ty`.
+    pub(crate) fn read_at(
+        &mut self,
+        root: ValueId,
+        root_ty: Ty,
+        path: &[u32],
+        axis: i64,
+        ty: Ty,
+        span: Span,
+    ) -> ValueId {
+        let mut v = root;
+        let mut t = root_ty;
+        for &index in path {
+            let (name, ft) = self
+                .cx
+                .field_info(&t, index)
+                .unwrap_or_else(|| ("?".to_owned(), Ty::Unknown));
+            v = self.emit(
+                OpKind::Field {
+                    base: v,
+                    name,
+                    index: Some(index),
+                },
+                ft.clone(),
+                span,
+            );
+            t = ft;
+        }
+        self.emit(OpKind::Dim { value: v, axis }, ty, span)
+    }
+
     fn literal(&mut self, lit: &Lit<'a>, span: Span) -> ValueId {
         let ty = self.ty_at(span);
         let c = match lit {

@@ -273,11 +273,14 @@ impl<'a> Checker<'a, '_> {
             DefKind::Const => self.const_use(def),
             // A size read as a number: untyped, like an integer literal, and
             // it knows its value.
-            DefKind::DimVar { .. } => Ty::from_tensor(TensorTy {
-                dtype: self.infer.fresh(Kind::Number),
-                shape: Shape::default(),
-                value: Some(Poly::atom(Atom::Name(def))),
-            }),
+            DefKind::DimVar { .. } => {
+                self.unreadable_size(def, span);
+                Ty::from_tensor(TensorTy {
+                    dtype: self.infer.fresh(Kind::Number),
+                    shape: Shape::default(),
+                    value: Some(Poly::atom(Atom::Name(def))),
+                })
+            }
             DefKind::Fn | DefKind::BuiltinFn | DefKind::Struct | DefKind::Layer => {
                 let name = self.text(span);
                 self.error(
@@ -812,7 +815,8 @@ impl<'a> Checker<'a, '_> {
 
     /// Building a layer runs the initializers of the members not given; each
     /// layer size they read must come from a member that is given, one whose
-    /// type has it as a whole dimension (`W: tensor[f32; Q, Q]` gives `Q`).
+    /// type carries it readably (`W: tensor[f32; Q, Q]` gives `Q`; see
+    /// `readable_in`).
     /// Reports each size that nothing gives, at the call, with a member to
     /// pass as the hint. `given` follows the layer's params and buffers.
     #[inline(never)]
@@ -839,15 +843,15 @@ impl<'a> Checker<'a, '_> {
                 let has = members
                     .iter()
                     .zip(given)
-                    .any(|((_, ty, _, _), g)| *g && has_whole_dim(ty, d));
-                if has || reported.contains(&d) {
+                    .any(|((_, ty, _, _), g)| *g && self.readable_in(ty, d));
+                if has || reported.contains(&d) || self.hidden.contains(&d) {
                     continue;
                 }
                 reported.push(d);
                 let size = self.res.def(d).name;
                 let hint = members
                     .iter()
-                    .find(|(_, ty, _, _)| has_whole_dim(ty, d))
+                    .find(|(_, ty, _, _)| self.readable_in(ty, d))
                     .map(|(m, ..)| format!("pass a member that has it, as in `{name}({m}: …)`"));
                 self.error(
                     CheckErrorKind::LayerSize,
@@ -860,6 +864,29 @@ impl<'a> Checker<'a, '_> {
                 );
             }
         }
+    }
+
+    /// A size read as a number where nothing passed in carries it readably,
+    /// as `M` with `fn f(s: S[M])` when `S`'s dimension is in no field: it
+    /// can't be known when the program runs.
+    #[inline(never)]
+    fn unreadable_size(&mut self, def: DefId, span: Span) {
+        let ok = self.readable.as_ref().is_none_or(|r| r.contains(&def));
+        if ok {
+            return;
+        }
+        let name = self.res.def(def).name;
+        self.error(
+            CheckErrorKind::CannotInfer,
+            span,
+            format!(
+                "the size `{name}` can't be read when the program runs: nothing passed in has it as a dimension of its own"
+            ),
+            None,
+            Some(format!(
+                "pass a value that has it, as in a parameter `x: tensor[f32; {name}]`"
+            )),
+        );
     }
 
     fn not_callable(&mut self, at: Span, name: Option<&str>) -> Ty {
@@ -1945,18 +1972,4 @@ fn split_args<'a>(
         }
     }
     (positional, named)
-}
-
-/// True if a tensor type has `d` as one of its dimensions, on its own (not
-/// inside arithmetic such as `2 * Q`).
-fn has_whole_dim(ty: &Ty, d: DefId) -> bool {
-    match ty {
-        Ty::Tensor(t) => t
-            .shape
-            .prefix
-            .iter()
-            .chain(&t.shape.suffix)
-            .any(|dim| dim.poly().and_then(Poly::as_atom) == Some(Atom::Name(d))),
-        _ => false,
-    }
 }

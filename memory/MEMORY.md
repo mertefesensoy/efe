@@ -14,7 +14,7 @@ programming language. Its public name is **not decided**, so never invent one
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-16, Stage 3a committed locally)
+## State (2026-12-16, Stage 3a)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -90,30 +90,31 @@ What exists (describe content here, not branch status, which goes stale):
     `model - lr * clip_grad(g, max_norm: 1.0)`.
   - With it, the four review fixes: `_T` names, the body hint, constant
     values in labels, the `expand` hint for matmul and `maximum`.
-- **Stage 3a (the IR)** (record `2026-12-16-stage-3a-ir.md`), committed on
-  branch `stage-3a`, not pushed or merged.
+- **Stage 3a (the IR)** (record `2026-12-16-stage-3a-ir.md`), from branch
+  `stage-3a` through a pull request, merged once its CI was green.
   - The `efe_ir` crate: `lower`, `lower_source`, `verify`, `print`. SSA with
     `scf`-like regions, slots for `let mut`, `return` as a region terminator,
     `check` ops for gradual values, `dim` ops for sizes read as numbers,
     `tape` on functions with `grad`.
   - `efe ir file.efe` prints the IR (exit codes as `efe check`).
   - The checker gained decision 64's hint, decision 74's rule, decisions
-    77 and 78, and `CheckOutput::untyped_constants` and `weak`.
-  - Its record's section 5 lists 26 choices made while building: 1–7 and
-    9–21 accepted, 8 replaced (decision 77), 22–26 pending.
+    77–80, and `CheckOutput::untyped_constants` and `weak`.
+  - Its record's section 5 lists 32 choices made while building: 1–7, 9–22,
+    24 and 25 accepted; 8, 23 and 26 replaced by decisions 77, 79 and 80;
+    27–32 pending.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 528 in the workspace (Stage 3a).
+- **Tests:** 532 in the workspace (Stage 3a).
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
   - resolver 99 (8 unit, 90 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 108 (10 unit, 47 rules, 18 library, 16 layers, 3 sample, 10
+  - checker 111 (10 unit, 48 rules, 18 library, 18 layers, 3 sample, 10
     stack, 3 fuzz, 1 doctest);
-  - IR 35 (9 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
+  - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
   - CLI 20 (4 unit, 16 integration).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
@@ -139,8 +140,7 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-16-stage-2d-training.md`. Its section 5 lists ten choices made
     while building, all accepted.
   - `2026-12-16-stage-3a-ir.md`. Its section 5 holds C1–C25 as accepted, and
-    26 choices made while building: 1–7 and 9–21 accepted, 8 replaced, 22–26
-    pending.
+    32 choices made while building: 27–32 pending, the rest decided.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -562,6 +562,18 @@ Stage 3a, decided with the owner when 3a was reviewed, before its commit:
     reads `Q`, with the hint "pass a member that has it, as in `Sq(W: …)`".
     The runtime op `dim.unbound` stays as a backstop. Declared layer sizes
     (`layer Lin[I, O]`) stay the v2 TODO of decision 50.
+79. **3a's choices 22, 24 and 25 are accepted; 23 changed: float literals
+    must stay finite.** A literal (integer or float) whose type is a known
+    float type and whose value rounds past the type's largest finite value
+    (`f8e4m3`'s 448 included) is a compile error (`LiteralRange`), with a
+    hint naming that value. Precision loss is fine. Runtime overflow keeps
+    decision 69.
+80. **Choice 26 fixed: sizes only inside arithmetic are declaration errors.**
+    A struct or layer size that appears only inside arithmetic and never as
+    a whole dimension is a checker error at its declaration, with a hint.
+    **Invariant:** a program that checks clean reaches `dim.unbound` only
+    through untyped code. In fact lowering a clean program emits none, and
+    every lowering test helper asserts it.
 
 ## Conventions
 
@@ -622,6 +634,10 @@ Stage 3a, decided with the owner when 3a was reviewed, before its commit:
   `efe ir`'s output with. Bless both with `EFE_BLESS=1 cargo test -p efe_ir
   --test sample --test constructs`, after reviewing the diff by hand.
   `verify.rs` breaks one rule per test: add one for every new verifier rule.
+- **Readable sizes.** The checker's `readable_in` and the IR's `source_in`
+  must agree: a size is readable as a whole dimension of a tensor, or of a
+  struct whose dimension its fields carry. Change both together; the
+  no-`dim.unbound` assertion in the test helpers catches a mismatch.
 - **Weak values.** `CheckOutput::weak` lists the values no context typed; the
   table holds their default, the IR an unknown element type (`_`). Range
   checks and the interpreter's adapting rely on it: use `is_weak`, never
@@ -696,8 +712,8 @@ Stage 3a, decided with the owner when 3a was reviewed, before its commit:
 - **Owner reminder:** `x.0.1` lexes as `x`, `.`, `0.1`. If tuple indexing ever
   arrives, the parser must split that float. Today the parser reports both `x.0`
   and `x.0.1` as "numeric fields are not supported".
-- **Stage 3** is in progress: 3a (the IR) is committed on `stage-3a`, not
-  pushed; then 3b (the interpreter, `efe run`) and 3c
+- **Stage 3** is in progress: 3a (the IR) is done; its choices 27–32 wait
+  for the owner's sign-off. Then 3b (the interpreter, `efe run`) and 3c
   (the tape, `load_idx`, `argmax`, MNIST). Ask before the first commit of
   each and before every push.
 - **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a

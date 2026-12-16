@@ -311,14 +311,86 @@ fn building_a_layer_needs_every_size_its_initializers_read() {
         e.4.as_deref(),
         Some("pass a member that has it, as in `Lin(b: …)`")
     );
-    // A size that only appears inside arithmetic can't be given: no hint.
+    // A size that only appears inside arithmetic is reported once, where the
+    // layer declares it (decision 80), not again at the construction.
     let e = one_error(
         "layer Two {\n    param W: tensor[f32; 2 * Q] = zeros(2 * Q);\n}\nfn f() -> Two { Two() }",
     );
-    assert_eq!(e.0, K::LayerSize);
-    assert_eq!(e.4, None);
+    assert_eq!(e.0, K::CannotInfer);
+    assert_eq!(e.2, "Q");
     // An initializer that reads no size, or a size a constant gives, is fine.
     clean(
         "let D: i64 = 4;\nlayer C {\n    param W: tensor[f32; D] = zeros(D);\n}\nfn f() -> C { C() }",
     );
+}
+
+// ----- Sizes that can't be read (decision 80) -----
+
+#[test]
+fn a_size_only_inside_arithmetic_is_reported_where_it_is_declared() {
+    // A struct's.
+    let e = one_error("struct Twice[N] { x: tensor[f32; 2 * N]; }");
+    assert_eq!(e.0, K::CannotInfer);
+    assert_eq!(e.2, "N");
+    assert_eq!(
+        e.1,
+        "the size `N` only appears inside arithmetic (`2 * N`), so no `Twice` can tell what it is"
+    );
+    assert_eq!(
+        e.4.as_deref(),
+        Some(
+            "use it on its own as a dimension too, as in `tensor[f32; N]`, or make the whole size `2 * N` a size of its own"
+        )
+    );
+    // Once: a function that reads it adds nothing.
+    one_error("struct Twice[N] { x: tensor[f32; 2 * N]; }\nfn half(t: Twice[M]) -> i64 { M }");
+    // A layer's, at its first appearance.
+    let e = one_error("layer Two {\n    param W: tensor[f32; 2 * Q] = zeros(2 * Q);\n}");
+    assert_eq!(e.2, "Q");
+    assert_eq!(
+        e.1,
+        "the size `Q` only appears inside arithmetic (`2 * Q`), so no `Two` can tell what it is"
+    );
+    // On its own somewhere is enough, directly or through a nested struct.
+    clean("struct P[N] { x: tensor[f32; N]; y: tensor[f32; 2 * N]; }");
+    clean(
+        "struct In[N] { v: tensor[f32; N]; }\nstruct Out[M] { i: In[M]; w: tensor[f32; M + 1]; }\nfn f(o: Out[A]) -> i64 { A }",
+    );
+    clean("layer L {\n    param W: tensor[f32; K, 2 * K] = normal(K, 2 * K);\n}");
+    // A size no field uses at all is not this rule's (decision 53's `_`).
+    clean("struct S[_N] { x: f32; }");
+}
+
+#[test]
+fn a_size_read_where_nothing_carries_it_is_an_error() {
+    // `S` keeps no dimension in a field, so `M` can't be known when the
+    // program runs.
+    let src = "struct S[_N] { x: f32; }\nfn f(s: S[M]) -> i64 { M }";
+    let e = one_error(src);
+    assert_eq!(e.0, K::CannotInfer);
+    assert_eq!(e.2, "M");
+    assert_eq!(
+        e.1,
+        "the size `M` can't be read when the program runs: nothing passed in has it as a dimension of its own"
+    );
+    assert_eq!(
+        e.4.as_deref(),
+        Some("pass a value that has it, as in a parameter `x: tensor[f32; M]`")
+    );
+    // Not reading it is fine, and so is a parameter that carries it.
+    clean("struct S[_N] { x: f32; }\nfn f(s: S[M]) -> S[M] { s }");
+    clean("struct S[_N] { x: f32; }\nfn f(s: S[M], v: tensor[f32; M]) -> i64 { M }");
+    // A layer's size in a method: through a struct member that keeps it, or
+    // not.
+    clean(
+        "struct Box[N] { v: tensor[f32; N]; }\nlayer H {\n    buffer b: Box[K];\n    fn k(self) -> i64 { K }\n}",
+    );
+    let e = one_error(
+        "struct S[_N] { x: f32; }\nlayer H {\n    buffer s: S[K];\n    fn k(self) -> i64 { K }\n}",
+    );
+    assert_eq!(e.2, "K");
+    // A size no parameter binds is `CannotInfer`'s at the signature, once.
+    let found = errors("fn f() -> tensor[f32; N] { zeros(N) }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].1, "`N` can't be inferred from the parameters");
 }

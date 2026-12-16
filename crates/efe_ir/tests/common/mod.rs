@@ -20,6 +20,9 @@ pub fn lowered(src: &str) -> Module {
     });
     let broken = efe_ir::verify(&module);
     assert!(broken.is_empty(), "{broken:#?}");
+    // Decision 80: a program that checks clean never needs `dim.unbound`.
+    let text = efe_ir::print(&module, src);
+    assert!(!text.contains(" = dim.unbound "), "{text}");
     module
 }
 

@@ -27,7 +27,7 @@ use crate::dim::{Atom, Dim, DimError, Poly};
 use crate::error::{CheckError, CheckErrorKind};
 use crate::infer::{Infer, Kind};
 use crate::ty::{
-    Dt, Names, Rest, Shape, TensorTy, Ty, bool_ty, i64_ty, is_float, is_int, write_ty,
+    Dt, Names, Rest, Shape, TensorTy, Ty, bool_ty, dim_text, i64_ty, is_float, is_int, write_ty,
 };
 
 /// What a run of the checker gives back.
@@ -123,6 +123,14 @@ pub(crate) struct Checker<'a, 'r> {
     /// else, since its value would be used. Taken by the `if` or block it
     /// names; compared by span, so a stale one never matches.
     pub(crate) discard_at: Option<Span>,
+    /// The sizes the body being checked may read as numbers: those some
+    /// parameter (or, in a method, some member of the layer) carries where
+    /// the program can read them. `None` where every size can be read (an
+    /// initializer gets its layer's sizes passed in).
+    pub(crate) readable: Option<Vec<DefId>>,
+    /// Struct and layer sizes already reported for appearing only inside
+    /// arithmetic: nothing reports them again.
+    pub(crate) hidden: Vec<DefId>,
 }
 
 impl<'a, 'r> Checker<'a, 'r> {
@@ -160,6 +168,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             var_owners,
             bounds: HashMap::new(),
             discard_at: None,
+            readable: None,
+            hidden: Vec::new(),
         }
     }
 
@@ -167,6 +177,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// untyped constants, and the weak values (see [`crate::CheckOutput`]).
     pub(crate) fn run(mut self, file: &File<'a>) -> Checked {
         self.signatures(file);
+        self.hidden_sizes();
         self.constants(file);
         for item in &file.items {
             match &item.kind {
@@ -230,14 +241,177 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
+    // ----- Where sizes can be read -----
+
+    /// True if a value of type `ty` carries size `d` where the program can
+    /// read it: as a whole dimension of a tensor, or as a whole dimension of
+    /// a struct whose own dimension there is readable from its fields. The
+    /// IR reads sizes from exactly these places.
+    pub(crate) fn readable_in(&self, ty: &Ty, d: DefId) -> bool {
+        let mut seen = Vec::new();
+        self.readable_in_inner(ty, d, &mut seen)
+    }
+
+    fn readable_in_inner(&self, ty: &Ty, d: DefId, seen: &mut Vec<(DefId, usize)>) -> bool {
+        match ty {
+            Ty::Tensor(t) => t
+                .shape
+                .prefix
+                .iter()
+                .chain(&t.shape.suffix)
+                .any(|x| is_bare(x, d)),
+            Ty::Struct { def, dims } => dims
+                .iter()
+                .enumerate()
+                .any(|(k, x)| is_bare(x, d) && self.struct_dim_readable(*def, k, seen)),
+            _ => false,
+        }
+    }
+
+    /// True if dimension `k` of struct `def` can be read from a value's
+    /// fields. A dimension already reported as hidden counts as readable, so
+    /// one mistake gives one error.
+    fn struct_dim_readable(&self, def: DefId, k: usize, seen: &mut Vec<(DefId, usize)>) -> bool {
+        if seen.contains(&(def, k)) {
+            return false;
+        }
+        seen.push((def, k));
+        let Some(info) = self.structs.get(&def) else {
+            return false;
+        };
+        let Some(&var) = info.dims.get(k) else {
+            return false;
+        };
+        if self.hidden.contains(&var) {
+            return true;
+        }
+        info.fields
+            .iter()
+            .any(|(_, fty)| self.readable_in_inner(fty, var, seen))
+    }
+
+    /// The sizes the body of function `def` may read as numbers: each of its
+    /// sizes some parameter carries readably; in a method, each of the
+    /// layer's sizes some member carries readably. A size no parameter binds
+    /// at all is `CannotInfer`'s, reported at the signature, so it counts as
+    /// readable here; so does one already reported as hidden.
+    fn readable_sizes(&self, def: DefId, layer: Option<DefId>) -> Vec<DefId> {
+        let mut out = Vec::new();
+        let Some(sig) = self.fns.get(&def) else {
+            return out;
+        };
+        let mut atoms: Vec<Atom> = Vec::new();
+        let (mut rests, mut dtypes) = (Vec::new(), Vec::new());
+        for (_, ty) in &sig.params {
+            collect_bindable(ty, &mut atoms, &mut rests, &mut dtypes);
+        }
+        for &var in self.var_owners.get(&def).into_iter().flatten() {
+            if !matches!(self.kind(var), DefKind::DimVar { .. }) {
+                continue;
+            }
+            let unbound = !atoms.contains(&Atom::Name(var));
+            if unbound || sig.params.iter().any(|(_, ty)| self.readable_in(ty, var)) {
+                out.push(var);
+            }
+        }
+        if let Some(info) = layer.and_then(|l| self.layers.get(&l)) {
+            for &var in self
+                .var_owners
+                .get(&layer.unwrap_or(def))
+                .into_iter()
+                .flatten()
+            {
+                let members = info.members.iter().filter_map(|(_, m)| match m {
+                    Member::Value { ty, .. } => Some(ty),
+                    Member::Method(_) => None,
+                });
+                let readable = members.into_iter().any(|ty| self.readable_in(ty, var));
+                if readable || self.hidden.contains(&var) {
+                    out.push(var);
+                }
+            }
+        }
+        out
+    }
+
+    /// Reports each struct or layer size that appears only inside arithmetic
+    /// (`2 * N`) and never as a whole dimension: no value can tell what it
+    /// is. Reported once, at its declaration. A size that appears nowhere
+    /// (`struct S[_N]`) is not this rule's.
+    #[inline(never)]
+    fn hidden_sizes(&mut self) {
+        let mut owners: Vec<(DefId, &'a str, Vec<Ty>)> = Vec::new();
+        for (def, info) in &self.structs {
+            owners.push((
+                *def,
+                info.name,
+                info.fields.iter().map(|(_, t)| t.clone()).collect(),
+            ));
+        }
+        for (def, info) in &self.layers {
+            let tys = info
+                .members
+                .iter()
+                .filter_map(|(_, m)| match m {
+                    Member::Value { ty, .. } => Some(ty.clone()),
+                    Member::Method(_) => None,
+                })
+                .collect();
+            owners.push((*def, info.name, tys));
+        }
+        owners.sort_by_key(|o| o.0);
+        let mut found: Vec<(DefId, &'a str, String)> = Vec::new();
+        for (owner, name, tys) in &owners {
+            for &var in self.var_owners.get(owner).into_iter().flatten() {
+                if !matches!(self.kind(var), DefKind::DimVar { .. }) {
+                    continue;
+                }
+                let bare = tys
+                    .iter()
+                    .any(|t| ty_dims(t).iter().any(|d| is_bare(d, var)));
+                let inside = tys.iter().flat_map(ty_dims).find(|d| {
+                    d.poly()
+                        .is_some_and(|p| p.atoms().any(|a| a == Atom::Name(var)))
+                });
+                if let (false, Some(d)) = (bare, inside) {
+                    let names = self.namer();
+                    found.push((var, name, dim_text(&d, &names)));
+                }
+            }
+        }
+        for (var, owner, text) in found {
+            self.hidden.push(var);
+            let d = self.res.def(var);
+            let Some(span) = d.span else { continue };
+            let size = d.name;
+            self.error(
+                CheckErrorKind::CannotInfer,
+                span,
+                format!(
+                    "the size `{size}` only appears inside arithmetic (`{text}`), so no `{owner}` can tell what it is"
+                ),
+                None,
+                Some(format!(
+                    "use it on its own as a dimension too, as in `tensor[f32; {size}]`, or make the whole size `{text}` a size of its own"
+                )),
+            );
+        }
+    }
+
     // ----- Integer literals -----
 
-    /// Reports every integer literal that doesn't fit the type it has once
-    /// inference is done: `300` as an `i8`, `-1` as a `u8`, `8` as an `i4`.
+    /// Reports every literal that doesn't fit the type it has once inference
+    /// is done (decisions 77 and 79).
+    /// - An integer type must hold an integer literal: `300` as an `i8`, `-1`
+    ///   as a `u8`, `8` as an `i4`. A literal beyond `i128` fits nothing,
+    ///   whatever its type.
+    /// - A float type must not overflow: a literal, integer or float, whose
+    ///   value rounds past the type's largest finite value (`70000` as an
+    ///   `f16`, `500.0` as an `f8e4m3`). Losing precision is fine.
+    ///
     /// A `-` right before a literal is part of it, so `-8_i4` fits. A weak
     /// literal (no context determined its type, as beside an untyped value)
-    /// or one of a dtype variable is checked when the program runs. A
-    /// literal beyond `i128` fits nothing, whatever its type.
+    /// or one of a dtype variable is checked when the program runs.
     #[inline(never)]
     fn literal_ranges(&mut self, file: &File<'a>, types: &[(Span, Ty)], weak: &[Span]) {
         let mut lits: Vec<IntLit<'a>> = Vec::new();
@@ -276,14 +450,20 @@ impl<'a, 'r> Checker<'a, 'r> {
             let is_weak = weak
                 .binary_search_by_key(&(lit.lit.start, lit.lit.end), |s| (s.start, s.end))
                 .is_ok();
-            let int = match ty {
+            let known = match ty {
                 Some(_) if is_weak => None,
                 Some(Ty::Tensor(t)) => match t.dtype {
-                    Dt::Known(ElemType::Num(d)) if crate::ty::is_int(ElemType::Num(d)) => Some(d),
+                    Dt::Known(ElemType::Num(d)) => Some(d),
                     _ => None,
                 },
                 _ => None,
             };
+            if lit.float {
+                if let Some(d) = known.filter(|d| is_float(ElemType::Num(*d))) {
+                    self.float_range(&lit, d);
+                }
+                continue;
+            }
             let value = lit
                 .digits
                 .replace('_', "")
@@ -296,6 +476,13 @@ impl<'a, 'r> Checker<'a, 'r> {
                         Some(v)
                     }
                 });
+            // An integer literal of a float type: the float's range, unless
+            // it is beyond `i128`, which nothing holds.
+            if let (Some(d), Some(_)) = (known.filter(|d| is_float(ElemType::Num(*d))), value) {
+                self.float_range(&lit, d);
+                continue;
+            }
+            let int = known.filter(|d| is_int(ElemType::Num(*d)));
             let text = self.text(lit.at);
             match (int, value) {
                 (Some(d), v) => {
@@ -326,6 +513,28 @@ impl<'a, 'r> Checker<'a, 'r> {
                 (None, Some(_)) => {}
             }
         }
+    }
+
+    /// A literal of float type `d` whose value rounds past `d`'s largest
+    /// finite value: an error naming that value.
+    fn float_range(&mut self, lit: &IntLit<'a>, d: efe_parser::Dtype) {
+        let digits = lit.digits.replace('_', "");
+        if !float_overflows(&digits, d) {
+            return;
+        }
+        let text = self.text(lit.at);
+        let kind = if lit.float { "float" } else { "integer" };
+        let ty = d.as_str();
+        self.error(
+            CheckErrorKind::LiteralRange,
+            lit.at,
+            format!("{kind} literal `{text}` is beyond the finite range of `{ty}`"),
+            None,
+            Some(format!(
+                "the largest finite `{ty}` is {}; use a wider type for larger values",
+                largest_finite(d)
+            )),
+        );
     }
 
     // ----- Lookups -----
@@ -869,10 +1078,12 @@ impl<'a, 'r> Checker<'a, 'r> {
         let Some(body) = &decl.body else {
             return;
         };
+        self.readable = Some(self.readable_sizes(def, layer));
         self.ret = Some(ret.clone());
         // Without `->`, the body's value is dropped.
         let got = self.block(body, ret == Ty::Unit);
         self.ret = None;
+        self.readable = None;
         let at = body.tail.as_ref().map_or(body.span, |t| t.span);
         if ret == Ty::Unit {
             let value = !matches!(got, Ty::Unit | Ty::Never) && !got.is_gradual();
@@ -1759,7 +1970,7 @@ pub(crate) fn bool_scalar() -> Ty {
     Ty::scalar(Dt::Known(bool_ty()))
 }
 
-/// An integer literal, with a `-` written right before it folded in.
+/// A numeric literal, with a `-` written right before it folded in.
 struct IntLit<'a> {
     /// The literal itself, whose type the table holds.
     lit: Span,
@@ -1769,6 +1980,8 @@ struct IntLit<'a> {
     digits: &'a str,
     /// True for `-` right before it.
     negative: bool,
+    /// True for a float literal (`2.5`, `1e9`), false for an integer.
+    float: bool,
 }
 
 /// The smallest and largest value of an integer dtype.
@@ -1789,28 +2002,34 @@ fn int_range(d: efe_parser::Dtype) -> (i128, i128) {
     }
 }
 
-/// Every integer literal in `expr`, with a work list (an expression tree may
+/// Every numeric literal in `expr`, with a work list (an expression tree may
 /// be about 1024 levels deep).
 fn int_literals<'a>(expr: &Expr<'a>, out: &mut Vec<IntLit<'a>>) {
     let mut work = vec![expr];
     while let Some(e) = work.pop() {
         match &e.kind {
-            ExprKind::Lit(Lit::Int { digits, .. }) => out.push(IntLit {
-                lit: e.span,
-                at: e.span,
-                digits,
-                negative: false,
-            }),
+            ExprKind::Lit(Lit::Int { digits, .. } | Lit::Float { digits, .. }) => {
+                out.push(IntLit {
+                    lit: e.span,
+                    at: e.span,
+                    digits,
+                    negative: false,
+                    float: matches!(e.kind, ExprKind::Lit(Lit::Float { .. })),
+                });
+            }
             ExprKind::Unary {
                 op: UnaryOp::Neg,
                 operand,
             } => match &operand.kind {
-                ExprKind::Lit(Lit::Int { digits, .. }) => out.push(IntLit {
-                    lit: operand.span,
-                    at: e.span,
-                    digits,
-                    negative: true,
-                }),
+                ExprKind::Lit(Lit::Int { digits, .. } | Lit::Float { digits, .. }) => {
+                    out.push(IntLit {
+                        lit: operand.span,
+                        at: e.span,
+                        digits,
+                        negative: true,
+                        float: matches!(operand.kind, ExprKind::Lit(Lit::Float { .. })),
+                    });
+                }
                 _ => work.push(operand),
             },
             ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
@@ -1847,11 +2066,73 @@ fn int_literals<'a>(expr: &Expr<'a>, out: &mut Vec<IntLit<'a>>) {
     }
 }
 
-/// Every integer literal in a block.
+/// Every numeric literal in a block.
 fn block_literals<'a>(block: &Block<'a>, out: &mut Vec<IntLit<'a>>) {
     let mut work = Vec::new();
     block_exprs(block, &mut work);
     for e in work {
         int_literals(e, out);
+    }
+}
+
+/// True if a dimension is exactly the size `d`.
+fn is_bare(dim: &Dim, d: DefId) -> bool {
+    dim.poly().and_then(Poly::as_atom) == Some(Atom::Name(d))
+}
+
+/// Every dimension a type names: a tensor's, or a struct's arguments.
+fn ty_dims(ty: &Ty) -> Vec<Dim> {
+    match ty {
+        Ty::Tensor(t) => t
+            .shape
+            .prefix
+            .iter()
+            .chain(&t.shape.suffix)
+            .cloned()
+            .collect(),
+        Ty::Struct { dims, .. } => dims.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// True if the decimal `digits` (no sign, no `_`) rounds past the largest
+/// finite value of float type `d`, to nearest, ties to even. For `f32` and
+/// `f64` the parse itself rounds correctly. For the narrow types the value
+/// (read as an `f64`) is compared with the halfway point between the largest
+/// finite value and the next one up: above it rounds up and overflows; at it,
+/// the tie goes to the even one, which is the next one up unless the largest
+/// finite value is itself even (`f8e4m3`'s 448).
+fn float_overflows(digits: &str, d: efe_parser::Dtype) -> bool {
+    use efe_parser::Dtype as D;
+    let (halfway, tie_overflows) = match d {
+        D::F32 => return digits.parse::<f32>().is_ok_and(f32::is_infinite),
+        D::F64 => return digits.parse::<f64>().is_ok_and(f64::is_infinite),
+        // 65504 + 32 / 2; its last mantissa bit is odd.
+        D::F16 => (65_520.0, true),
+        // (2 - 2^-7) * 2^127 + 2^119 = (2 - 2^-8) * 2^127; odd.
+        D::Bf16 => ((2.0 - 2f64.powi(-8)) * 2f64.powi(127), true),
+        // 57344 + 8192 / 2; odd.
+        D::F8E5M2 => (61_440.0, true),
+        // 448 + 32 / 2; 448's mantissa (110) is even.
+        D::F8E4M3 => (464.0, false),
+        _ => return false,
+    };
+    let Ok(v) = digits.parse::<f64>() else {
+        return false;
+    };
+    v > halfway || (v == halfway && tie_overflows)
+}
+
+/// The largest finite value of float type `d`, as written in a message.
+fn largest_finite(d: efe_parser::Dtype) -> &'static str {
+    use efe_parser::Dtype as D;
+    match d {
+        D::F16 => "65504",
+        D::Bf16 => "3.3895314e38",
+        D::F32 => "3.4028235e38",
+        D::F64 => "1.7976931348623157e308",
+        D::F8E5M2 => "57344",
+        D::F8E4M3 => "448",
+        _ => "?",
     }
 }

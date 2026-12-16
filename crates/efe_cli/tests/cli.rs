@@ -268,7 +268,8 @@ fn help_and_version() {
 
 /// Stage 3a (decision 75): every program that checks clean also lowers to
 /// the IR, the IR passes the verifier, and it prints. A program with errors
-/// at any stage is skipped.
+/// at any stage is skipped. And no clean program needs `dim.unbound`: every
+/// size it reads has a source (decision 80).
 fn lowers(src: &str) {
     if let Some(module) = efe_ir::lower_source(src) {
         let broken = efe_ir::verify(&module);
@@ -276,7 +277,11 @@ fn lowers(src: &str) {
             broken.is_empty(),
             "the IR of {src:?} breaks the verifier's rules: {broken:#?}"
         );
-        let _ = efe_ir::print(&module, src);
+        let text = efe_ir::print(&module, src);
+        assert!(
+            !text.contains(" = dim.unbound "),
+            "a size with no source in the IR of {src:?}:\n{text}"
+        );
     }
 }
 

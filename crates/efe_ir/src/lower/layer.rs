@@ -102,8 +102,9 @@ impl<'a> Fb<'_, '_, 'a> {
         let i64_ty = types::scalar("i64");
         for (m, v) in layout.members.iter().zip(given) {
             let Some(v) = v else { continue };
-            if let Some(axis) = plain_axis(&m.ty, d) {
-                return self.emit(OpKind::Dim { value: *v, axis }, i64_ty, span);
+            if let Some((path, axis)) = self.source_in(&m.ty, d) {
+                let root_ty = types::forget(&m.ty, &layout.dims);
+                return self.read_at(*v, root_ty, &path, axis, i64_ty, span);
             }
         }
         self.emit(
@@ -364,11 +365,13 @@ impl<'a> Fb<'_, '_, 'a> {
                     };
                     for d in &layout.dims {
                         for (i, m) in layout.members.iter().enumerate() {
-                            if let Some(axis) = plain_axis(&m.ty, *d) {
+                            if let Some((sub, axis)) = self.source_in(&m.ty, *d) {
+                                let mut path = vec![u32::try_from(i).unwrap_or(u32::MAX)];
+                                path.extend(sub);
                                 self.dims.entry(*d).or_insert_with(|| DimSource::Axis {
                                     root: p.value,
                                     root_ty: p.ty.clone(),
-                                    path: vec![u32::try_from(i).unwrap_or(u32::MAX)],
+                                    path,
                                     axis,
                                 });
                                 break;
@@ -378,6 +381,25 @@ impl<'a> Fb<'_, '_, 'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Where a value of type `ty` carries size `d` readably: a field path
+    /// inside the value and an axis. A whole dimension of a tensor, or of a
+    /// struct whose own dimension there its fields carry. The checker's
+    /// `readable_in` accepts exactly these, so a program that checks clean
+    /// always finds one.
+    pub(crate) fn source_in(&self, ty: &Ty, d: DefId) -> Option<(Vec<u32>, i64)> {
+        match ty {
+            Ty::Tensor(_) => plain_axis(ty, d).map(|axis| (Vec::new(), axis)),
+            Ty::Struct { def, dims } => dims.iter().enumerate().find_map(|(k, dim)| {
+                if plain_atom(dim) != Some(d) {
+                    return None;
+                }
+                let mut seen = Vec::new();
+                self.struct_source(*def, k, &mut seen)
+            }),
+            _ => None,
         }
     }
 

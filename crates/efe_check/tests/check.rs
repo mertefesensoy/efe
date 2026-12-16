@@ -726,3 +726,85 @@ fn weak_values_are_those_no_context_determined() {
     assert!(!is_weak("fn f() -> i8 { 100 }", "100"));
     assert_eq!(type_of("fn f(u) { u * 300; }", "300", 0), "i64");
 }
+
+#[test]
+fn a_literal_must_stay_within_its_float_types_finite_range() {
+    // Decision 79: beyond the largest finite value is an error naming it.
+    let cases = [
+        (
+            "let H: f16 = 70000;",
+            "integer literal `70000`",
+            "f16",
+            "65504",
+        ),
+        (
+            "fn f() -> f16 { 1e5 }",
+            "float literal `1e5`",
+            "f16",
+            "65504",
+        ),
+        (
+            "let E: f8e4m3 = 500.0;",
+            "float literal `500.0`",
+            "f8e4m3",
+            "448",
+        ),
+        (
+            "let E: f8e5m2 = 61440.0;",
+            "float literal `61440.0`",
+            "f8e5m2",
+            "57344",
+        ),
+        (
+            "let B: bf16 = 3.4e38;",
+            "float literal `3.4e38`",
+            "bf16",
+            "3.3895314e38",
+        ),
+        (
+            "let X: f32 = 3.5e38;",
+            "float literal `3.5e38`",
+            "f32",
+            "3.4028235e38",
+        ),
+        (
+            "let Y: f64 = 1e309;",
+            "float literal `1e309`",
+            "f64",
+            "1.7976931348623157e308",
+        ),
+        ("let N: f16 = -1e5;", "float literal `-1e5`", "f16", "65504"),
+    ];
+    for (src, literal, ty, largest) in cases {
+        let e = one_error(src);
+        assert_eq!(e.0, K::LiteralRange, "{src}");
+        assert_eq!(
+            e.1,
+            format!("{literal} is beyond the finite range of `{ty}`")
+        );
+        let hint =
+            format!("the largest finite `{ty}` is {largest}; use a wider type for larger values");
+        assert_eq!(e.4.as_deref(), Some(hint.as_str()), "{src}");
+    }
+    // Losing precision is fine: values that round to the largest finite one
+    // (65519 to 65504; 464, a tie, to 448, whose last bit is even; 60000 to
+    // 57344), the shortest text of `f32`'s largest, tiny values that round
+    // to zero.
+    clean(
+        "let A: f16 = 65504.0;\nlet B: f16 = 65519.0;\nlet C: f8e4m3 = 464.0;\nlet D: f8e5m2 = 60000.0;",
+    );
+    clean(
+        "let E: f32 = 3.4028235e38;\nlet F: f64 = 1.7976931348623157e308;\nlet G: bf16 = 3.38e38;",
+    );
+    clean("let P: f16 = 0.1;\nlet Q: f8e4m3 = 0.0001;\nlet R: f16 = 65504;");
+    // Ties that round up overflow; one past the halfway point too.
+    one_error("let A: f16 = 65520.0;");
+    one_error("let C: f8e4m3 = 465.0;");
+    // A weak literal, or one of a dtype variable, is left to the runtime,
+    // where overflow follows decision 69.
+    clean("fn f(u) { u * 1e40; }");
+    clean("fn f(x: tensor[E; N]) -> tensor[E; N] where E: float { x * 1e40 }");
+    // An integer literal beyond `i128` is too large whatever its type.
+    let e = one_error("let Z: f64 = 340282366920938463463374607431768211456;");
+    assert!(e.1.contains("is too large for any integer type"), "{}", e.1);
+}

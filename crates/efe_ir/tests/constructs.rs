@@ -110,10 +110,31 @@ fn a_construction_reads_its_sizes_from_the_members_given() {
 }
 
 #[test]
-fn a_size_with_no_source_raises_at_runtime() {
-    // `M` is `N` of `Twice`, which only appears as `2 * N`.
-    let f = function("sizes", "half");
-    assert!(f.contains("dim.unbound M"), "{f}");
+fn a_layer_size_is_read_through_a_struct_member() {
+    // `K` is `Box`'s `N`, carried by `self.b.v`.
+    let f = function("sizes", "Holder.size");
+    assert!(f.contains("field %self.b : Box[K]"), "{f}");
+    assert!(f.contains("field %0.v : tensor[f32; K]"), "{f}");
+    assert!(f.contains("dim %1, 0"), "{f}");
+}
+
+/// `dim.unbound` is a backstop: no program that checks clean needs it
+/// (decision 80; every test helper asserts it). Lowering a file the checker
+/// rejects shows it, since lowering never panics and does what it can.
+#[test]
+fn a_size_with_no_source_is_a_runtime_backstop() {
+    let src = "struct Twice[N] { x: tensor[f32; 2 * N]; }\nfn half(t: Twice[M]) -> i64 { M }\n";
+    let parsed = efe_parser::parse(src);
+    let resolved = efe_resolve::resolve(src, &parsed.file);
+    let checked = efe_check::check(src, &parsed.file, &resolved);
+    assert_eq!(
+        checked.diagnostics[0].message,
+        "the size `N` only appears inside arithmetic (`2 * N`), so no `Twice` can tell what it is"
+    );
+    let module = efe_ir::lower(src, &parsed.file, &resolved, &checked);
+    assert!(efe_ir::verify(&module).is_empty());
+    let text = efe_ir::print(&module, src);
+    assert!(text.contains("%0 = dim.unbound M : i64"), "{text}");
 }
 
 #[test]

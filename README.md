@@ -317,6 +317,12 @@ error: matmul inner dimensions don't match
     so are `-1` as a `u8` and any literal beyond `i128`. A `-` written right
     before a literal is part of it, so `-8_i4` fits. A weak literal is
     checked when the program runs.
+  - **A literal of a float type must stay finite.** `1e5` as an `f16` is an
+    error ("float literal `1e5` is beyond the finite range of `f16`", with
+    the hint that the largest finite `f16` is 65504), and so is `500.0` as an
+    `f8e4m3` (largest 448). Losing precision is fine: `65519.0` rounds to an
+    `f16`'s 65504. A value computed when the program runs overflows to
+    infinity instead (`f8e4m3` saturates at 448).
   - `f32(x)` converts: it keeps `x`'s shape and changes its element type.
 - **Elementwise operators** (`+ - / % ** .*` and comparisons): two shapes
   combine when they are equal, or when the lower-rank one equals the other's
@@ -376,7 +382,12 @@ error: matmul inner dimensions don't match
     no initializer"). A layer size an initializer reads (`Q` in `param W:
     tensor[f32; Q, Q] = normal(Q, Q)`) must come from a member given, one
     that has it as a whole dimension: `Sq()` is an error, with the hint
-    `Sq(W: …)`. The layer's own sizes are renamed for each call, so the
+    `Sq(W: …)`.
+  - **Every size must be readable.** A struct's or layer's size that appears
+    only inside arithmetic (`struct Twice[N] { x: tensor[f32; 2 * N]; }`) is
+    an error where it is declared: no value can tell what `N` is. And a size
+    read as a number must be carried by something passed in: a whole
+    dimension of a tensor, or of a struct whose fields carry it. The layer's own sizes are renamed for each call, so the
     members given must agree on them; the result's type is the layer, whose
     sizes stay unknown from outside.
   - **`param` or `buffer`.** A `param` is trained, so it must be a float
@@ -559,9 +570,9 @@ fn @report(%step: i64, %loss: f32) @152:1 {
 - A value no context typed (see "Type and shape checking") has the element
   type `_`: `const 300 : _`, `dim %x, 0 : _`. It takes its type when the
   program runs.
-- A size that appears only inside arithmetic where it is bound (`2 * N`) has
-  no source; reading it is a `dim.unbound` op, which raises a runtime error
-  naming it.
+- Every size a clean program reads has a source, so lowering it never needs
+  `dim.unbound`; that op, which raises a runtime error naming the size,
+  remains as a backstop for files with errors and untyped code.
 - `model - lr * g`, `-g` and `norm(model)` expand member by member, through
   nested layers, at the expression; a result's buffers come from its left
   layer operand.
