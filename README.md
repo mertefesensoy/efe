@@ -269,8 +269,9 @@ type checking lists what each takes.
 | Checks | `finite` |
 | Training | `cross_entropy` `parameters` |
 | Data | `load_idx` `load_bytes` |
+| Text (Stage G1c) | `bytes` `from_utf8` `from_utf8_lossy` `parse_bool` and `parse_<type>` for each numeric dtype (`parse_i64` `parse_f32` …); `str(x)` is the type `str` called |
 | Model helpers the samples use | `embed` `unembed` |
-| Output | `print` `print_text` |
+| Output | `print` (`print_text`, deprecated) |
 | Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
 
 `log` is the natural logarithm; progress output uses `print`.
@@ -311,7 +312,7 @@ error: matmul inner dimensions don't match
   `tensor[str]` is an error.
   - `a + b` joins two `str` values; `== != < <= > >=` compare them into a
     `bool`. Nothing else applies, and a `str` never meets a number: `"n=" + 3`
-    is an error (numbers become text with `str(x)` from Stage G1c).
+    is an error: write `"n=" + str(3)`, or `f"n={n}"` (Stage G1c).
   - `<` compares bytes, which is Unicode **code-point order**, not a
     dictionary's: it isn't locale-aware, so Turkish `ı` and `İ` (U+0131,
     U+0130) sort after every ASCII letter, and `İ` before `ı` (decision 114).
@@ -347,6 +348,32 @@ error: matmul inner dimensions don't match
     would. A `<<` folds only with the width it will have when the program
     runs (a known integer type, or an untyped constant's `i64`), so
     `"abc"[0x80_u8 << 1]` is `"abc"[0]`.
+- **Text from values and back** (Stage G1c, decisions 108, 109, 119):
+  - `str(x)` is `print`'s text of one value: `str(0.1_bf16)` is `0.1`, the
+    shortest text that reads back. It never decodes bytes: that is
+    `from_utf8(b)`, checked, and `from_utf8_lossy(b)`, which replaces each
+    bad part with U+FFFD. `bytes(s)` gives a `str`'s bytes.
+  - `parse_<type>(s)` for each of the 15 types, and `parse_bool(s)`, read
+    exactly what `str` writes, plus a leading `+`: no spaces, `_` or `0x`.
+    So `parse_t(str(x))` gives back `x`, bit for bit, for every value of
+    every type except NaN, which reads back as a NaN (and `NaN != NaN`).
+- **Interpolated strings** (decisions 110, 112, 123): only `f"…"`
+  interpolates; `{{` and `}}` are literal braces.
+  - A hole `{value}` holds any one-line expression without a string
+    literal in it (bind one to a `let` first). Without a spec, it shows any
+    value as `print` does, a tensor or a struct included.
+  - `{value:spec}`: the spec starts at the first `:` outside parentheses and
+    brackets, so `{mean(softmax(x, axis: 1)):.3}` works. It is a subset of
+    Rust's, `[[fill]align][0][width][.precision][x|X|b|o]`: `{name:>8}`,
+    `{n:04}`, `{l:.3}`, `{word:*^10}`, `{w:08x}`. Widths count characters.
+  - A spec goes on a scalar or a `str`, and its parts must fit: `.N` a
+    float, `x X b o` an integer (two's complement when negative, as in
+    Rust: `{-1_i8:x}` is `ff`), `0` a number. Each of those is checked while
+    checking; a value whose type isn't known then is checked when the
+    program runs, with the same messages.
+- **`-> _`** declares a return type not written down (decision 126): the
+  value is checked when the program runs, as an untyped parameter is.
+  `_` works wherever a type is written.
 - **Sizes** are polynomials over names with integer coefficients, compared in a
   normal form: `B * T` equals `T * B`, and `4 * D` equals `2048` when `D` is
   512. Messages keep the names you wrote, and when a constant's value decides
@@ -534,6 +561,9 @@ fn mean(x: tensor[E; ..]) -> E where E: float;                // also norm
 fn cross_entropy(logits: tensor[E; ..S, _], targets: tensor[I; ..S]) -> f32 where E: float, I: int;
 fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D] where I: int;
 fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
+fn bytes(s: str) -> tensor[u8; _];                            // text, Stage G1c
+fn from_utf8(b: tensor[u8; _]) -> str;                        // also from_utf8_lossy
+fn parse_i64(s: str) -> i64;                                  // and parse_<type> for every type, and parse_bool
 ```
 
 `cross_entropy` gives an `f32` loss whatever the logits' type, as in
@@ -558,11 +588,12 @@ the random generator. They are typed by rule:
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
 | `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
-| `load_idx("path")` | a tensor whose element type and shape are known only when the file is read: `tensor[_]`. The path must be a string literal. A `let` annotation is checked against the data when the program runs |
-| `load_bytes("path")` | the file's bytes, `tensor[u8; _]`: the element type and rank are known, the length only when the file is read. The path must be a string literal; a `let` annotation's size is checked when the program runs |
+| `load_idx(path)` | a tensor whose element type and shape are known only when the file is read: `tensor[_]`. The path is any `str` (a literal before Stage G1c). A `let` annotation is checked against the data when the program runs |
+| `load_bytes(path)` | the file's bytes, `tensor[u8; _]`: the element type and rank are known, the length only when the file is read. The path is any `str`; a `let` annotation's size is checked when the program runs |
 | `randint(low, high, n)` | `n` integers drawn from `low..high` (the high bound excluded, like a range): `tensor[i64; n]`. The bounds are integer scalars; when both are known, the range must not be empty |
 | `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`, an `i64` for a single row. The logits are floats with at least one dimension; `temperature:` is an optional float (1 by default) |
-| `print_text(x)` | `()`: prints a `u8` scalar or row as UTF-8 text. Another element type is an error with the hint `u8(x)`, a matrix one with the hint to print a row |
+| `str(x)` | `str`: the text `print` shows for one value, a number, a `bool` or a `str` (decision 108). A tensor of rank 1 or more is an error; for a `u8` row the hint is `from_utf8(b)` |
+| `print_text(x)` | **deprecated** (decision 109): use `print(from_utf8_lossy(b))`, which prints the same. It still works: `()`, printing a `u8` scalar or row as UTF-8 text. Another element type is an error with the hint `u8(x)`, a matrix one with the hint to print a row |
 
 An axis counts from the end when negative (`-1` is the last), and its value
 must be known: a literal, `-1`, or a constant. When it or the tensor's rank
@@ -577,23 +608,23 @@ compile-time differentiation and code generation will start from. `efe ir`
 prints it:
 
 ```text
-fn @report(%step: i64, %loss: f32) @173:1..183:2 {
-  %0 = const 100 : i64 @175:15..175:18
-  %1 = rem %step, %0 : i64 @175:8..175:18
-  %2 = const 0 : i64 @175:22..175:23
-  %3 = ne %1, %2 : bool @175:8..175:23
-  if %3 @175:5..177:6 {
-    return @176:9..176:16
+fn @report(%step: i64, %loss: f32) @171:1..181:2 {
+  %0 = const 100 : i64 @173:15..173:18
+  %1 = rem %step, %0 : i64 @173:8..173:18
+  %2 = const 0 : i64 @173:22..173:23
+  %3 = ne %1, %2 : bool @173:8..173:23
+  if %3 @173:5..175:6 {
+    return @174:9..174:16
   } else {
-    yield @175:5..177:6
+    yield @173:5..175:6
   }
-  %4 = const 1000.0 : f32 @179:21..179:28
-  %5 = mul %loss, %4 : f32 @180:15..180:27
-  %6 = round %5 : f32 @180:9..180:28
-  %7 = div %6, %4 : f32 @180:9..180:36
-  %8 = const "step" : str @182:11..182:17
-  print %8, %step, loss: %7 @182:5..182:37
-  return @174:33..183:2
+  %4 = const 1000.0 : f32 @177:21..177:28
+  %5 = mul %loss, %4 : f32 @178:15..178:27
+  %6 = round %5 : f32 @178:9..178:28
+  %7 = div %6, %4 : f32 @178:9..178:36
+  %8 = const "step" : str @180:11..180:17
+  print %8, %step, loss: %7 @180:5..180:37
+  return @172:33..181:2
 }
 ```
 
@@ -621,7 +652,8 @@ fn @report(%step: i64, %loss: f32) @173:1..183:2 {
     just after where it ends (columns count chars), so a reader can underline
     what a runtime error underlines;
   - a `check` op names its reason: `check %3, loaded_bytes` (`annotation`,
-    `scalar_logic`, `loaded`, `loaded_bytes`);
+    `scalar_logic`, `loaded`, `loaded_bytes`, and since Stage G1c
+    `dropped_tail` and `dropped_return`, decision 126);
   - a string constant is written as a source literal would be: `"`, `\` and
     `\n \t \r \0` escaped, other control and invisible characters as
     `\u{…}`, everything else as itself.
@@ -752,7 +784,20 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   untyped number alone computes it as an `i64`. With a `u8` `x`, typed code
   reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
   `i64` -16, which no `u8` holds, so it fails; likewise `1 << 7` meeting an
-  `i8`. Convert first (`!u8(0x0F)`) to get the same value in both.
+  `i8`. Convert first (`!u8(0x0F)`) to get the same value in both. The
+  error says so (decision 125): "an untyped bit operation computes as an
+  `i64`; write the type explicitly, as in `!u8(0x0F)`", wherever the value
+  meets the type: an operand, an argument, an annotation, a return, a
+  store, an array, a built-in or `u8(!x)`. A differential test
+  of 400 random bit expressions checks that untyped code gives typed code's
+  value or this error, and never a different value.
+- **A function without `->` drops no value silently** (decision 126). Typed,
+  `fn g(x: i64) { x + 1 }` is a compile error; untyped, `fn g(x) { x + 1 }`
+  checks when it runs that the value is `()`, and otherwise stops with the
+  same words: "`g` has no `->`, but its body ends with a value of type
+  `{integer}`", hint "add `-> _` to the signature to return it, or end the
+  body with `;`". `return v;` there is checked the same way. An `if` at the
+  end of such a body still has no value (decision 41), typed or not.
 - **A `str` is a value too** (decision 106). `s = s + t` appends in place
   when `s` has one owner and copies only when it is shared, so building
   output in a loop takes linear time: lowering evaluates the parts first and
@@ -826,7 +871,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   is valid bytes, so its only errors are a missing file, a directory, a
   file that can't be read, and memory running out (its buffer is reserved
   from the file's length, fallibly, before reading).
-- **`print_text(x)`** prints a `u8` scalar or row as text and ends the line,
+- **`print_text(x)`** is deprecated (decision 109): `print(from_utf8_lossy(b))`
+  prints the same. It still prints a `u8` scalar or row as text and ends the line,
   as `print` does. The bytes are decoded as UTF-8, and each ill-formed
   sequence shows as U+FFFD (`�`), one per maximal ill-formed subpart, as
   Rust's `from_utf8_lossy` and the WHATWG Encoding Standard do. So the
@@ -999,6 +1045,38 @@ How deagalt to prant streaths of wegir my bre ir wil
 It has learned the shape of a play (speakers' names in capitals with a
 colon, line breaks, punctuation) and many short words, but not yet
 sentences: about what a model of this size reaches in 3,000 steps.
+
+## Text and bits: `examples/strings.efe`
+
+`examples/strings.efe` (Stage G1c) needs no data. It counts words in a line
+of text, prints a table of counts with f-string widths, counts characters
+against bytes in `"Şensoy"`, and packs a 6-bit opcode, a 5-bit register and
+a 16-bit immediate into one `u32`, then decodes them, reading the immediate
+back as signed:
+
+```sh
+cargo run --release --bin efe -- run examples/strings.efe
+```
+
+```text
+18 words in 84 bytes
+Şensoy: 7 bytes, 6 characters, from byte 2: ensoy
+word       count    share
+-------------------------
+to             3    16.7%
+be             2    11.1%
+the            2    11.1%
+question       1     5.6%
+mind           1     5.6%
+word ae20fffe = 10101110001000001111111111111110
+opcode 43, register 17, immediate 65534
+immediate as signed: -2
+round trip: true
+text and back: -41 0.1
+```
+
+A test in `crates/efe_interp/tests/conversions.rs` checks this output
+exactly.
 
 ## Parser API
 
@@ -1196,7 +1274,9 @@ as `a + b |> f` is (decision 120).
   argument and one `wrt:` argument. Anything else is an error with the hint
   `write grad(expr, wrt: x)`.
 - **Primaries** are literals, names, `( expr )`, array literals (`[a, b]`,
-  `[[1, 2], [3, 4]]`), blocks, `if` expressions and `grad(...)`.
+  `[[1, 2], [3, 4]]`), blocks, `if` expressions, `grad(...)` and `f"…"`
+  strings. Each hole of an `f"…"` is parsed as one expression by a parser of
+  its own, counted as one nesting level, as a parenthesis is.
 - **Newlines.** They matter in one place besides the missing-`;` rule: a call
   `(` or an index `[` must start on the same line as what it applies to. At the
   start of a line it begins a new statement, so a forgotten `;` on the line
@@ -1328,6 +1408,7 @@ let tokens = tokenize(src);            // Ok(tokens) only if there were no error
 | `render_labeled_report(src, span, line, col, message, label, hint) -> String` | The same, with a short label after the carets (`^^^^ [B, T, D] @ [V, D]: D ≠ V`). For the type checker's shape errors. An empty label gives `render_report`'s output exactly. |
 | `unescape(raw) -> Cow<str>` | Processes a string payload's escapes. Stays `Borrowed` when there is no backslash. |
 | `int_value(digits) -> Option<u128>` | The value of an `Int` token's digits, decimal or radix (`0x3F`, `0o17`, `0b1010`), `_` ignored; `None` past `u128`. Every stage reads literal values through it. |
+| `fstr_parts(raw) -> Vec<FStrPart>` | The text and `{…}` holes of an `FStr` token, by byte offsets; the parser builds `f"…"` from them. `unescape_fstr` processes a text part. |
 | `escape(text) -> Cow<str>` | The inverse: writes text as a string payload (`"`, `\`, `\n \t \r \0`, and every other control or invisible character as `\u{…}`). `unescape(&escape(t)) == t`, and the result lexes as one `Str`. `efe ir` writes string constants with it. |
 
 ## Token reference
@@ -1540,6 +1621,15 @@ Approximations, stated plainly:
 - **Bad escapes.** Any other escape is an error, but lexing continues to the
   closing quote. The whole literal then becomes one `Error` token, and each bad
   escape gets its own error, pointing at just the two-character escape.
+- **`f"…"` strings** (Stage G1c) are one `FStr` token holding the raw text.
+  `fstr_parts` splits it into text (escapes and `{{`/`}}` included) and
+  `{…}` holes: a hole ends at the `}` that closes it, counting `(`, `[` and
+  `{` inside, and its first `:` outside those starts the spec. A `"` ends
+  the string, so a hole can't hold a string. Each hole's expression is
+  lexed on its own and its errors placed in the line. New errors:
+  `UnclosedInterpolation` (`f"{x"`), `EmptyInterpolation` (`f"{}"`) and
+  `LoneCloseBrace` (`f"a } b"`). Only `f` right before the quote starts
+  one: `f "x"` is a name and a string.
 - **Unterminated strings.** A string still open at the end of its line or of
   the file is an error. The text so far becomes an `Error` token, and lexing
   resumes on the next line. A backslash right before the line break escapes
@@ -1597,7 +1687,6 @@ The following are deliberately left out of v1:
 - compound assignment (`+=`)
 - char literals
 - raw strings
-- string interpolation
 - block comments
 
 ## Testing
@@ -1652,6 +1741,10 @@ The following are deliberately left out of v1:
     isn't a literal, float bounds, an empty known range, integer or scalar
     logits, a non-float temperature, bytes that aren't `u8`, a matrix to
     print);
+  - Stage G1c, in `conversions.rs`: `str(x)` and its errors, the types of
+    `parse_*`, `bytes` and `from_utf8`, `f"…"` holes of any value, and every
+    spec error at its spec (one that doesn't read, a tensor, a precision on
+    an integer, a radix on a float, `0` on a `str`, a width past 65,535);
   - the bit operators and radix literals, in `bits.rs`: the types of `& | ^
     << >> !`, one integer type for `& | ^` and any for a count, the `bool`
     and float errors with their hints, a known shift count against every
@@ -1737,6 +1830,17 @@ The following are deliberately left out of v1:
     `tape.rs`;
   - `load_idx` for every IDX element type, the annotation check, and each
     bad file, in `idx.rs`;
+  - Stage G1c, in `conversions.rs`: `str` agrees with `print` and reads
+    back through `parse_*` for every type; parse errors with their span;
+    `bytes` and back, invalid UTF-8 naming its byte, lossy decoding;
+    interpolation (alignment by characters, zero padding with a sign,
+    precision, every radix in two's complement, any value without a spec,
+    the colon rule with `axis: 1`, a spec checked at runtime for an untyped
+    value, 1,000 appends of f-strings with no copy) and
+    `examples/strings.efe`'s exact output; in `returns.rs`, the dropped
+    value and `return` errors (tails of partly known type included) and
+    `-> _`; in `untyped_bits.rs`, the differential test of 400 random bit
+    expressions and the hint at each of ten conversions;
   - the bit operators, in `bits.rs`: `& | ^ !` on every pair of a value set
     for every integer type and `<< >>` for every count from 0 to the width
     minus one, against Rust's own integer types (and a two's-complement
@@ -1873,6 +1977,7 @@ crates/efe_lexer/          the lexer crate
   src/render.rs            render_error, render_report, render_labeled_report
   src/unescape.rs          unescape, escape
   src/number.rs            int_value
+  src/fstr.rs              fstr_parts, unescape_fstr: the parts of an f"…" string
   tests/                   integration and fuzz tests
 crates/efe_parser/         the parser crate
   src/lib.rs               public API: parse, parse_tokens, ParseOutput
@@ -1908,6 +2013,7 @@ crates/efe_check/          type and shape checking
   src/error.rs             CheckError, CheckErrorKind, render_check_error
   src/text.rs              byte offsets into a `str`: the rules and messages the interpreter shares
   src/bits.rs              integer widths and shift counts: the rules and messages the interpreter shares
+  src/fmt.rs               format specs of f"…" holes: read, checked, padded; shared with the interpreter
   tests/                   rules, library, layers, Stage 4's built-ins, `str`, sample, stack and fuzz tests, golden snapshot
 crates/efe_ir/             the IR
   src/lib.rs               public API: lower, lower_source, verify, print
@@ -1933,7 +2039,8 @@ crates/efe_interp/         the interpreter
   src/error.rs             RuntimeError, Stop, render
   src/tape.rs              the tape for `grad`: marks, the recording table, backward rules
   src/idx.rs               load_idx: the IDX reader
-  src/text.rs              load_bytes, and print_text's lossy UTF-8 decoding
+  src/text.rs              load_bytes, and the lossy UTF-8 decoding of print_text and from_utf8_lossy
+  src/parse.rs             parse_<type>: reading text as a value
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
   tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`
 crates/efe_cli/            the `efe` command
@@ -1945,6 +2052,7 @@ examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.to
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
+examples/strings.efe       text and bits: word counts, a formatted table, packing three fields into a u32 and back
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  a byte-level transformer that trains on Tiny Shakespeare and writes text (data in `data/`); uses nearly every construct of the grammar
 std/prelude.efe            the standard library: built-in functions as signatures written in Efe

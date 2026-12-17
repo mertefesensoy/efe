@@ -245,6 +245,7 @@ impl<'a> Checker<'a, '_> {
                 let discard = self.take_discard(e.span);
                 self.block(block, discard)
             }
+            ExprKind::Interp(parts) => self.interp(parts),
             // `..` alone; a range with a bound is an operator node.
             ExprKind::Range { .. } => Ty::Range,
             ExprKind::Error => Ty::Error,
@@ -256,6 +257,83 @@ impl<'a> Checker<'a, '_> {
             | ExprKind::Field { .. }
             | ExprKind::Call { .. }
             | ExprKind::Grad { .. } => Ty::Unknown,
+        }
+    }
+
+    /// `f"…"` (decisions 110 and 112): each hole's value, which can be any
+    /// value, then its spec, if any, checked against the value's type
+    /// (`hole_spec`). Always a `str`. On the recursion path, as an array's
+    /// items are; the work is in `hole_spec`.
+    fn interp(&mut self, parts: &[efe_parser::InterpPart<'a>]) -> Ty {
+        for part in parts {
+            if let efe_parser::InterpPart::Hole { expr, spec } = part {
+                let t = self.expr(expr);
+                if let Some((spec, at)) = spec {
+                    self.hole_spec(&t, spec, *at);
+                }
+            }
+        }
+        Ty::Str
+    }
+
+    /// A hole's format spec (decision 112): one that reads, on a scalar or
+    /// a `str` (decision 112: a spec on a tensor is a compile error), whose
+    /// parts fit the value (`.N` a float, a radix an integer, `0` a number).
+    /// A value whose type isn't known here is checked when the program runs.
+    #[inline(never)]
+    fn hole_spec(&mut self, t: &Ty, spec: &str, at: Span) {
+        use crate::fmt::Kind as F;
+        let parsed = match crate::fmt::parse(spec) {
+            Ok(s) => s,
+            Err(message) => {
+                self.error(CheckErrorKind::WrongOperand, at, message, None, None);
+                return;
+            }
+        };
+        let kind = match t {
+            Ty::Str => Some(F::Text),
+            Ty::Tensor(tt) if tt.shape.dims().is_some_and(|d| !d.is_empty()) => {
+                let shown = self.show(t);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("a format spec applies to one value or a `str`, not `{shown}`"),
+                    None,
+                    Some("drop the spec to show the whole tensor, as `print` does".to_owned()),
+                );
+                return;
+            }
+            Ty::Tensor(tt) => {
+                let dt = self.infer.resolve(tt.dtype);
+                match dt {
+                    Dt::Known(ElemType::Bool) => Some(F::Bool),
+                    Dt::Known(e) if is_int(e) => Some(F::Int),
+                    Dt::Known(_) => Some(F::Float),
+                    Dt::Param(p) if self.infer.param_within(p, Kind::Int) => Some(F::Int),
+                    Dt::Param(p) if self.infer.param_within(p, Kind::Float) => Some(F::Float),
+                    Dt::Var(_) => match self.infer.kind(dt) {
+                        Some(Kind::Float) => Some(F::Float),
+                        Some(Kind::Number | Kind::Int) => Some(F::Int),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            Ty::Unknown | Ty::Error | Ty::Never => None,
+            other => {
+                let shown = self.show(other);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("a format spec applies to one value or a `str`, not `{shown}`"),
+                    None,
+                    None,
+                );
+                return;
+            }
+        };
+        if let Some(Err(message)) = kind.map(|k| parsed.check(k)) {
+            self.error(CheckErrorKind::WrongOperand, at, message, None, None);
         }
     }
 
@@ -445,6 +523,61 @@ impl<'a> Checker<'a, '_> {
             }),
             UnaryOp::Not => self.not(&t, dt, span),
         }
+    }
+
+    /// `str(x)` (decision 108): the text `print` shows for one value, a
+    /// number, a `bool` or a `str`. Never a decoding: a `u8` row is decoded
+    /// with `from_utf8(b)` (decision 109, as amended), which the hint names.
+    #[inline(never)]
+    fn str_of(
+        &mut self,
+        positional: Vec<(Ty, Span)>,
+        named: Vec<(Ident<'a>, Ty, Span)>,
+        span: Span,
+    ) -> Ty {
+        if let Some((label, _, at)) = named.first() {
+            self.error(
+                CheckErrorKind::Arguments,
+                *at,
+                format!("`str` has no parameter `{}`", label.name),
+                None,
+                None,
+            );
+            return Ty::Str;
+        }
+        let [(ty, at)] = positional.as_slice() else {
+            self.error(
+                CheckErrorKind::Arguments,
+                span,
+                format!("`str` takes one value, not {}", positional.len()),
+                None,
+                None,
+            );
+            return Ty::Str;
+        };
+        let one = match ty {
+            Ty::Tensor(t) => t.shape.is_scalar() || t.shape.dims().is_none(),
+            Ty::Str | Ty::Unknown | Ty::Error | Ty::Never => true,
+            _ => false,
+        };
+        if !one {
+            let shown = self.show(ty);
+            let bytes = matches!(ty, Ty::Tensor(t)
+                if matches!(t.dtype, Dt::Known(ElemType::Num(efe_parser::Dtype::U8)))
+                    && t.shape.dims().is_some_and(|d| d.len() == 1));
+            self.error(
+                CheckErrorKind::WrongOperand,
+                *at,
+                format!("`str` formats one value, not `{shown}`"),
+                None,
+                Some(if bytes {
+                    "decode bytes with `from_utf8(b)`".to_owned()
+                } else {
+                    "`print` shows a whole tensor, as does `{t}` in an `f\"…\"` string".to_owned()
+                }),
+            );
+        }
+        Ty::Str
     }
 
     /// `!x`: logical not on a `bool`, bitwise not on an integer (decision
@@ -841,15 +974,8 @@ impl<'a> Checker<'a, '_> {
                 self.construct(def, positional, named, span)
             }
             DefKind::BuiltinType if name == "str" => {
-                // TODO(G1c): `str(x)` formats a number (decision 108).
-                self.error(
-                    CheckErrorKind::NotCallable,
-                    callee.span,
-                    "`str(…)` isn't supported yet".to_owned(),
-                    None,
-                    None,
-                );
-                Ty::Error
+                let (positional, named) = split_args(args, arg_tys, first);
+                self.str_of(positional, named, span)
             }
             DefKind::BuiltinType => {
                 let target = ElemType::from_name(name).map_or(Dt::Unknown, Dt::Known);

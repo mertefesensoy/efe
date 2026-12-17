@@ -256,6 +256,8 @@ fn collect_fn(decl: &FnDecl<'_>, out: &mut Vec<Name>) {
 
 fn collect_type(ty: &Type<'_>, out: &mut Vec<Name>) {
     match &ty.kind {
+        // `_` is the unknown type, not a name.
+        TypeKind::Named("_") => {}
         TypeKind::Named(_) => out.push((ty.span, None)),
         TypeKind::Applied { name, args } => {
             out.push((name.span, None));
@@ -375,6 +377,13 @@ fn collect_expr(expr: &Expr<'_>, out: &mut Vec<Name>) {
             }
         }
         ExprKind::Block(block) => collect_block(block, out),
+        ExprKind::Interp(parts) => {
+            for part in parts {
+                if let efe_parser::InterpPart::Hole { expr, .. } = part {
+                    collect_expr(expr, out);
+                }
+            }
+        }
     }
 }
 

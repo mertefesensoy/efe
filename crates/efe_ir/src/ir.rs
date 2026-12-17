@@ -499,11 +499,19 @@ pub enum Builtin {
     Randint,
     Sample,
     PrintText,
+    Bytes,
+    FromUtf8,
+    FromUtf8Lossy,
+    /// Every `parse_<type>` (decision 108); the type is the op's.
+    Parse,
+    /// A value of an interpolated string with its format spec (decisions
+    /// 112, 123): `format %v, %spec`. Not callable by name.
+    Format,
 }
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 47] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -546,6 +554,11 @@ impl Builtin {
         Self::Randint,
         Self::Sample,
         Self::PrintText,
+        Self::Bytes,
+        Self::FromUtf8,
+        Self::FromUtf8Lossy,
+        Self::Parse,
+        Self::Format,
     ];
 
     /// The built-in's name, as called.
@@ -594,12 +607,23 @@ impl Builtin {
             Self::Randint => "randint",
             Self::Sample => "sample",
             Self::PrintText => "print_text",
+            Self::Bytes => "bytes",
+            Self::FromUtf8 => "from_utf8",
+            Self::FromUtf8Lossy => "from_utf8_lossy",
+            Self::Parse => "parse",
+            Self::Format => "format",
         }
     }
 
-    /// The built-in called `name`.
+    /// The built-in called `name`. Every `parse_<type>` is [`Self::Parse`].
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
+        let parse = name
+            .strip_prefix("parse_")
+            .is_some_and(|t| t == "bool" || efe_parser::Dtype::from_suffix(t).is_some());
+        if parse {
+            return Some(Self::Parse);
+        }
         Self::ALL.into_iter().find(|b| b.name() == name)
     }
 }
@@ -666,15 +690,23 @@ pub enum CheckReason {
     /// What `load_bytes` read, against the `let` annotation it initializes
     /// (decision 90).
     LoadedBytes,
+    /// The value a body without `->` ends with, when its type isn't known
+    /// statically: it must be `()` (decision 126).
+    DroppedTail,
+    /// The value `return` is given in a function without `->`, when its
+    /// type isn't known statically: it must be `()` (decision 126).
+    DroppedReturn,
 }
 
 impl CheckReason {
     /// Every reason, in declaration order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Annotation,
         Self::ScalarLogic,
         Self::Loaded,
         Self::LoadedBytes,
+        Self::DroppedTail,
+        Self::DroppedReturn,
     ];
 
     /// The reason's name in the text form: `check %3, loaded_bytes`. A
@@ -687,6 +719,8 @@ impl CheckReason {
             Self::ScalarLogic => "scalar_logic",
             Self::Loaded => "loaded",
             Self::LoadedBytes => "loaded_bytes",
+            Self::DroppedTail => "dropped_tail",
+            Self::DroppedReturn => "dropped_return",
         }
     }
 

@@ -145,15 +145,14 @@ fn a_str_is_not_changed_byte_by_byte() {
 }
 
 #[test]
-fn str_is_not_a_tensor_or_a_conversion_yet() {
+fn str_is_not_a_tensor() {
     let e = one_error("fn f(s: str) { let x = sum(s); }");
     assert_eq!(e.0, K::Mismatch);
     let e = one_error("fn f(s: str) -> tensor[u8; _] { s }");
     assert_eq!(e.0, K::Mismatch);
-    // `str(x)` formats a number from Stage G1c on.
-    let e = one_error("fn f() { let s = str(3); }");
-    assert_eq!(e.0, K::NotCallable);
-    assert_eq!(errors("fn f() { let s = str(3); }").len(), 1);
+    // Its bytes are, through `bytes(s)` (Stage G1c).
+    clean("fn f(s: str) -> tensor[u8; _] {\n    bytes(s)\n}");
+    assert!(errors("fn f() { let s = str(3); }").is_empty());
 }
 
 #[test]

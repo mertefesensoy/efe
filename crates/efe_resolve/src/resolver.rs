@@ -989,6 +989,13 @@ impl<'a> Resolver<'a> {
                 }
             }
             ExprKind::Block(block) => self.visit_block(block),
+            ExprKind::Interp(parts) => {
+                for part in parts {
+                    if let efe_parser::InterpPart::Hole { expr, .. } = part {
+                        self.visit_expr(expr);
+                    }
+                }
+            }
             // Handled by `visit_expr`'s loop, or nothing to resolve.
             ExprKind::Lit(_)
             | ExprKind::Error
@@ -1267,6 +1274,11 @@ impl<'a> Resolver<'a> {
     /// A name used as a type: a struct, a layer, a built-in type, or a dtype
     /// variable of the signature (`-> E`). Locals do not take part.
     fn resolve_type_name(&mut self, name: &'a str, span: Span) {
+        // `_` is a type not written down (decision 126, as `-> _`), not a
+        // name: nothing to resolve.
+        if name == "_" {
+            return;
+        }
         if let Some(&def) = self.items.get(name) {
             if matches!(self.kind(def), DefKind::Struct | DefKind::Layer) {
                 self.record(span, def, Role::Type);

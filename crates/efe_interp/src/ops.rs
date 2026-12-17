@@ -126,6 +126,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     }
     let symbol = op.symbol();
     let shape = broadcast(symbol, &a.shape, &b.shape)?;
+    let bits = a.bits || b.bits || matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor);
     let (dt, weak) = common_dtype(symbol, a, b)?;
     let (a, b) = (settle(a, dt, weak)?, settle(b, dt, weak)?);
     let (a, b) = (a.as_ref(), b.as_ref());
@@ -195,6 +196,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let mut t = Tensor::new(shape, data);
     // A comparison or a logic op gives a plain `bool`: a `bool` is never weak.
     t.weak = weak && t.dtype() != ElemType::Bool;
+    t.bits = t.weak && bits;
     Ok(t)
 }
 
@@ -367,6 +369,7 @@ pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
     };
     let mut t = Tensor::new(x.shape.clone(), data);
     t.weak = x.weak;
+    t.bits = t.weak && (x.bits || op == UnOp::Not);
     Ok(t)
 }
 
@@ -444,6 +447,7 @@ pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let data = Data::from_i128(d, &v).map_err(|bad| overflow(symbol, bad, d))?;
     let mut t = Tensor::new(shape, data);
     t.weak = a.weak;
+    t.bits = t.weak;
     Ok(t)
 }
 

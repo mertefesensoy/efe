@@ -266,6 +266,13 @@ fn values_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
                 work.push((expr, true));
                 work.push((wrt, true));
             }
+            ExprKind::Interp(parts) => {
+                for part in parts {
+                    if let efe_parser::InterpPart::Hole { expr, .. } = part {
+                        work.push((expr, true));
+                    }
+                }
+            }
             ExprKind::If(i) => {
                 work.push((&i.cond, true));
                 let mut inner = Vec::new();

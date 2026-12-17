@@ -64,6 +64,7 @@ pub fn reconstruct(kind: TokenKind<'_>) -> Option<String> {
             None => digits.to_owned(),
         },
         TokenKind::Str(raw) => format!("\"{raw}\""),
+        TokenKind::FStr(raw) => format!("f\"{raw}\""),
         TokenKind::DocComment(text) => format!("///{text}"),
         TokenKind::Eof => String::new(),
         TokenKind::Error => return None,
@@ -201,6 +202,29 @@ pub fn check_invariants(src: &str, out: &LexOutput<'_>) {
         }
         if let TokenKind::Str(raw) = tok.kind {
             let _ = unescape(raw);
+        }
+        // A clean f-string's parts tile its text, and each hole's expression
+        // lexes cleanly on its own.
+        if let TokenKind::FStr(raw) = tok.kind {
+            let mut at = 0;
+            for part in efe_lexer::fstr_parts(raw) {
+                match part {
+                    efe_lexer::FStrPart::Text { start, end } => {
+                        assert_eq!(start, at, "{raw:?}");
+                        at = end;
+                    }
+                    efe_lexer::FStrPart::Hole { start, end, spec } => {
+                        assert_eq!(raw.get(start - 1..start), Some("{"), "{raw:?}");
+                        assert!(
+                            efe_lexer::lex(&raw[start..end]).errors.is_empty(),
+                            "{raw:?}"
+                        );
+                        at = spec.map_or(end, |(_, b)| b) + 1;
+                    }
+                }
+                let _ = efe_lexer::unescape_fstr(raw);
+            }
+            assert_eq!(at, raw.len(), "{raw:?}");
         }
 
         check_gap(src, prev_end, span.start);

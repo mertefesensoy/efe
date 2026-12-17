@@ -103,6 +103,13 @@ pub enum LexErrorKind {
     /// An uppercase radix prefix, as in `0X1F`, `0B1` or `0O7`. Holds the
     /// letter as written.
     UppercaseRadixPrefix(char),
+    /// A `{` in an `f"…"` string with no `}` before the string or its line
+    /// ends, as in `f"{x"`. Points at the `{`.
+    UnclosedInterpolation,
+    /// A `{}` in an `f"…"` string with no value in it.
+    EmptyInterpolation,
+    /// A `}` alone in the text of an `f"…"` string; a literal one is `}}`.
+    LoneCloseBrace,
 }
 
 /// The name of a radix in messages: "hex", "octal" or "binary".
@@ -219,6 +226,13 @@ impl LexErrorKind {
                 'O' => "write the prefix in lowercase: `0o`",
                 _ => "write the prefix in lowercase: `0b`",
             },
+            Self::UnclosedInterpolation => {
+                "close it with `}`; a string can't go inside `{…}`, so bind it to a `let` first, and `{{` is a literal `{`"
+            }
+            Self::EmptyInterpolation => {
+                "put a value between the braces, or write `{{}}` for literal braces"
+            }
+            Self::LoneCloseBrace => "write `}}` for a literal `}`",
         }))
     }
 }
@@ -300,6 +314,9 @@ impl fmt::Display for LexErrorKind {
                 radix_name(*base)
             ),
             Self::UppercaseRadixPrefix(c) => write!(f, "the prefix `0{c}` must be lowercase"),
+            Self::UnclosedInterpolation => f.write_str("this `{` is never closed"),
+            Self::EmptyInterpolation => f.write_str("`{}` holds no value"),
+            Self::LoneCloseBrace => f.write_str("a `}` alone in an `f\"…\"` string"),
         }
     }
 }
@@ -429,6 +446,9 @@ mod tests {
             },
             LexErrorKind::RadixNotInteger(2),
             LexErrorKind::UppercaseRadixPrefix('O'),
+            LexErrorKind::UnclosedInterpolation,
+            LexErrorKind::EmptyInterpolation,
+            LexErrorKind::LoneCloseBrace,
         ];
         for kind in kinds {
             assert!(!kind.to_string().is_empty());

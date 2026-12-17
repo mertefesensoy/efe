@@ -9,7 +9,7 @@
   (doc " Bytes generated after training." (const (SAMPLE_LEN: i64) 500))
   (doc " Sampling temperature: below 1 favours likely bytes." (const (TEMPERATURE: f32) 0.8))
   (doc " A quick development run: 300 steps and a 100-byte sample." (const QUICK false))
-  (doc " The training text: Tiny Shakespeare, as bytes." (fn corpus () -> (tensor u8 _) (block (call load_bytes "data/tinyshakespeare.txt"))))
+  (doc " Where the training text is: Tiny Shakespeare." (const CORPUS "data/tinyshakespeare.txt"))
   (doc " Model hyperparameters. Structs are built with named arguments." (struct Config
     (doc " Width of the residual stream." (d_model: i64))
     (doc " Number of attention heads. The attention below is a single head over" " the whole width; this only sets its scale, `1 / sqrt(d_model / n_heads)`." (n_heads: i64))
@@ -173,7 +173,7 @@
       (index out (range T ())))))
   (doc " Trains on the first 90% of the text, measures the loss on both parts," " and writes a passage that continues the held-out text's first `T` bytes." (fn main ()
     (block
-      (let text (call corpus))
+      (let text (call load_bytes CORPUS))
       (let n (call len text))
       (let cut (/ (* n 9) 10))
       (let train_text (index text (range () cut)))
@@ -188,6 +188,6 @@
       (expr (call print "final" (windows: count) (train_loss: train_loss) (held_out_loss: held_loss)))
       (let prompt (index held_out (range () T)))
       (expr (call print "prompt:"))
-      (expr (call print_text prompt))
+      (expr (call print (call from_utf8_lossy prompt)))
       (expr (call print "sample:" (temperature: TEMPERATURE)))
-      (expr (call print_text (call generate model prompt (if QUICK (block 100) (block SAMPLE_LEN)) TEMPERATURE)))))))
+      (expr (call print (call from_utf8_lossy (call generate model prompt (if QUICK (block 100) (block SAMPLE_LEN)) TEMPERATURE))))))))

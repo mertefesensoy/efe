@@ -224,6 +224,7 @@ impl<'a> Fb<'_, '_, 'a> {
             ExprKind::Array(items) => self.array(items, e.span),
             ExprKind::If(ie) => self.if_expr(ie, e.span, false),
             ExprKind::Block(b) => self.block_value(b, e.span),
+            ExprKind::Interp(parts) => self.interp(parts, e.span),
             _ => Some(self.flat_leaf(e)),
         }
     }
@@ -247,6 +248,57 @@ impl<'a> Fb<'_, '_, 'a> {
             // reach here.
             _ => self.unit(span),
         }
+    }
+
+    /// `f"…"` (decisions 110 and 112): each part as a `str`, joined left to
+    /// right with `add`, so the text is built by appends in place (decision
+    /// 106). Text is a constant; a hole is its value when that is a `str`
+    /// with no spec, else `format %v, %spec` (the spec `""` when none:
+    /// `print`'s text of any value). An empty string is `""`.
+    #[inline(never)]
+    fn interp(&mut self, parts: &[efe_parser::InterpPart<'a>], span: Span) -> Option<ValueId> {
+        let mut acc: Option<ValueId> = None;
+        for part in parts {
+            let v = match part {
+                efe_parser::InterpPart::Text { raw, span } => {
+                    let text = efe_lexer::unescape_fstr(raw).into_owned();
+                    self.emit(OpKind::Const(Const::Str(text)), Ty::Str, *span)
+                }
+                efe_parser::InterpPart::Hole { expr, spec } => {
+                    let v = self.expr(expr)?;
+                    self.hole_text(v, expr, *spec)
+                }
+            };
+            acc = Some(match acc {
+                None => v,
+                Some(a) => self.emit(OpKind::Binary(BinOp::Add, a, v), Ty::Str, span),
+            });
+        }
+        Some(
+            acc.unwrap_or_else(|| {
+                self.emit(OpKind::Const(Const::Str(String::new())), Ty::Str, span)
+            }),
+        )
+    }
+
+    /// A hole's value as text: itself when it is a `str` with no spec, else
+    /// `format` with its spec.
+    #[inline(never)]
+    fn hole_text(&mut self, v: ValueId, expr: &Expr<'a>, spec: Option<(&'a str, Span)>) -> ValueId {
+        if spec.is_none() && matches!(self.ty_at(expr.span), Ty::Str) {
+            return v;
+        }
+        let (text, at) = spec.map_or(("", expr.span), |(s, at)| (s, at));
+        let s = self.emit(OpKind::Const(Const::Str(text.to_owned())), Ty::Str, at);
+        self.emit(
+            OpKind::Builtin {
+                func: Builtin::Format,
+                args: vec![v, s],
+                options: Vec::new(),
+            },
+            Ty::Str,
+            at,
+        )
     }
 
     #[inline(never)]

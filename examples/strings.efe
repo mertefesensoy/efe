@@ -1,0 +1,143 @@
+// Text and bits in Efe (Stage G1): counting words and building a formatted
+// table from a `str`, and packing three fields into one integer and back.
+//
+//     cargo run --release --bin efe -- run examples/strings.efe
+//
+// A `str` is UTF-8 indexed by byte offsets: `s[i]` is a byte, `s[a..b]` a
+// slice between character boundaries, `bytes(s)` its bytes and
+// `from_utf8(b)` text again. `f"…"` strings format values: `{n:>6}` pads,
+// `{x:.3}` rounds a float, `{w:08x}` writes hex.
+
+/// The text to count words in.
+let TEXT = "To be, or not to be: that is the question. Whether 'tis nobler in the mind to suffer";
+
+/// The words whose counts the table shows.
+let QUERY = "to be the question mind";
+
+/// The table's headings, and an empty text to fill a rule with.
+let WORD = "word";
+let COUNT = "count";
+let SHARE = "share";
+let RULE = "";
+
+/// True for an ASCII letter or an apostrophe: what a word is made of here.
+fn is_word_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 39
+}
+
+/// `s` with its ASCII capitals made small, through its bytes.
+fn lower(s: str) -> str {
+    let mut b = bytes(s);
+    for i in 0..len(b) {
+        if b[i] >= 65 && b[i] <= 90 {
+            b[i] = b[i] + 32;
+        }
+    }
+    from_utf8(b)
+}
+
+/// The number of words in `s`: runs of word bytes.
+fn count_words(s: str) -> i64 {
+    let mut count = 0;
+    let mut inside = false;
+    for i in 0..len(s) {
+        let w = is_word_byte(s[i]);
+        if w && !inside {
+            count = count + 1;
+        }
+        inside = w;
+    }
+    count
+}
+
+/// The `k`th word of `s`, counting from 0, or `""` past the last.
+fn nth_word(s: str, k: i64) -> str {
+    let mut seen = 0;
+    let mut start = 0;
+    let mut inside = false;
+    let mut found = "";
+    for i in 0..len(s) + 1 {
+        let w = i < len(s) && is_word_byte(s[i]);
+        if w && !inside {
+            start = i;
+        }
+        if !w && inside {
+            if seen == k {
+                found = s[start..i];
+            }
+            seen = seen + 1;
+        }
+        inside = w;
+    }
+    found
+}
+
+/// How many times `word` is a word of `s`.
+fn occurrences(s: str, word: str) -> i64 {
+    let mut n = 0;
+    for k in 0..count_words(s) {
+        if nth_word(s, k) == word {
+            n = n + 1;
+        }
+    }
+    n
+}
+
+/// The characters of `s`: its bytes that start one (UTF-8 continuation
+/// bytes are `10xxxxxx`).
+fn characters(s: str) -> i64 {
+    let mut n = 0;
+    for i in 0..len(s) {
+        if s[i] & 0xC0 != 0x80 {
+            n = n + 1;
+        }
+    }
+    n
+}
+
+/// An instruction word: a 6-bit opcode, a 5-bit register and a 16-bit
+/// immediate, from the high bits down.
+fn pack(op: u32, rd: u32, imm: u32) -> u32 {
+    (op & 0x3F) << 26 | (rd & 0b1_1111) << 21 | imm & 0xFFFF
+}
+
+fn opcode(w: u32) -> u32 {
+    w >> 26
+}
+
+fn register(w: u32) -> u32 {
+    w >> 21 & 0x1F
+}
+
+fn immediate(w: u32) -> u32 {
+    w & 0xFFFF
+}
+
+/// A 16-bit immediate read as signed: shifted to the top of an `i64`, then
+/// back with the sign copied in (`<<` discards bits, `>>` is arithmetic).
+fn signed16(x: u32) -> i64 {
+    (i64(x) << 48) >> 48
+}
+
+fn main() {
+    let text = lower(TEXT);
+    print(f"{count_words(text)} words in {len(text)} bytes");
+    let name = "Şensoy";
+    print(f"{name}: {len(name)} bytes, {characters(name)} characters, from byte 2: {name[2..]}");
+
+    print(f"{WORD:<10}{COUNT:>6}{SHARE:>9}");
+    print(f"{RULE:-<25}");
+    for k in 0..count_words(QUERY) {
+        let word = nth_word(QUERY, k);
+        let n = occurrences(text, word);
+        let share = f32(n) / f32(count_words(text));
+        print(f"{word:<10}{n:>6}{share * 100.0:>8.1}%");
+    }
+
+    let w = pack(0b10_1011, 17, 0xFFFE);
+    print(f"word {w:08x} = {w:032b}");
+    print(f"opcode {opcode(w)}, register {register(w)}, immediate {immediate(w)}");
+    print(f"immediate as signed: {signed16(immediate(w))}");
+    print(f"round trip: {pack(opcode(w), register(w), immediate(w)) == w}");
+    print(f"text and back: {parse_i64(str(-42)) + 1} {parse_bf16(str(0.1_bf16))}");
+}

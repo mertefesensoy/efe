@@ -65,6 +65,7 @@ mod checker;
 pub mod dim;
 mod error;
 mod expr;
+pub mod fmt;
 mod infer;
 mod library;
 mod ops;

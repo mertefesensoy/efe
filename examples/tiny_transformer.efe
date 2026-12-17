@@ -36,10 +36,8 @@ let TEMPERATURE: f32 = 0.8;
 /// A quick development run: 300 steps and a 100-byte sample.
 let QUICK = false;
 
-/// The training text: Tiny Shakespeare, as bytes.
-fn corpus() -> tensor[u8; _] {
-    load_bytes("data/tinyshakespeare.txt")
-}
+/// Where the training text is: Tiny Shakespeare.
+let CORPUS = "data/tinyshakespeare.txt";
 
 // ----- Config: end -----
 
@@ -306,7 +304,7 @@ fn generate(model: Model, prompt: tensor[u8; T], n: i64, temperature: f32) -> te
 /// Trains on the first 90% of the text, measures the loss on both parts,
 /// and writes a passage that continues the held-out text's first `T` bytes.
 fn main() {
-    let text = corpus();
+    let text = load_bytes(CORPUS);
     let n = len(text);
     let cut = n * 9 / 10;
     let train_text = text[..cut];
@@ -321,7 +319,7 @@ fn main() {
     print("final", windows: count, train_loss: train_loss, held_out_loss: held_loss);
     let prompt = held_out[..T];
     print("prompt:");
-    print_text(prompt);
+    print(from_utf8_lossy(prompt));
     print("sample:", temperature: TEMPERATURE);
-    print_text(generate(model, prompt, if QUICK { 100 } else { SAMPLE_LEN }, TEMPERATURE));
+    print(from_utf8_lossy(generate(model, prompt, if QUICK { 100 } else { SAMPLE_LEN }, TEMPERATURE)));
 }

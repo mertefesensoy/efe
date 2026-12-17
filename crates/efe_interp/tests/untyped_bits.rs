@@ -1,0 +1,183 @@
+//! Decision 125: typed and untyped code agree on the bit operators. Random
+//! bit expressions over an integer `x` run in a typed function
+//! (`fn t(x: u8)`) and in an untyped one (`fn u(x)`, called with a `u8`).
+//! Wherever the typed one checks and runs, the untyped one prints the same
+//! value, or fails because an untyped bit operation computed as an `i64`
+//! didn't fit (`x & !0x0F` with a `u8` `x`), with the hint to write the type
+//! (`!u8(0x0F)`). It never prints a different value.
+
+use efe_interp::{Options, Stop};
+
+/// The program's output, `Err` with its rendered runtime error, or `None`
+/// if it doesn't check clean.
+fn try_run(src: &str) -> Option<Result<String, String>> {
+    let module = efe_ir::lower_source(src)?;
+    let result = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, || {
+                let mut out = Vec::new();
+                efe_interp::run(&module, &mut out, &Options::default()).map(|_| out)
+            })
+            .expect("spawn the interpreter's thread")
+            .join()
+            .expect("the interpreter's thread finished")
+    });
+    Some(match result {
+        Ok(out) => Ok(String::from_utf8(out).expect("UTF-8 output")),
+        Err(Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
+        Err(other) => panic!("unexpected stop: {other:?}"),
+    })
+}
+
+/// A small linear congruential generator: the same expressions every run.
+struct Lcg(u64);
+
+impl Lcg {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_possible_truncation)]
+        let v = (self.0 >> 33) as usize;
+        v % n
+    }
+}
+
+const LITERALS: [&str; 10] = [
+    "0", "1", "2", "3", "7", "0x0F", "0xF0", "0b1010", "0o17", "0x55",
+];
+
+/// A random bit expression over `x`, at most `depth` operators deep.
+fn expr(rng: &mut Lcg, depth: u32) -> String {
+    let k = rng.below(10);
+    if depth == 0 || k < 3 {
+        return if rng.below(2) == 0 {
+            "x".to_owned()
+        } else {
+            LITERALS[rng.below(LITERALS.len())].to_owned()
+        };
+    }
+    match k {
+        3 | 4 => format!("!{}", expr(rng, depth - 1)),
+        5..=7 => {
+            let op = ["&", "|", "^"][rng.below(3)];
+            format!("({} {op} {})", expr(rng, depth - 1), expr(rng, depth - 1))
+        }
+        _ => {
+            let op = ["<<", ">>"][rng.below(2)];
+            format!("({} {op} {})", expr(rng, depth - 1), rng.below(8))
+        }
+    }
+}
+
+const HINT: &str = "an untyped bit operation computes as an `i64`; write the type explicitly";
+
+#[test]
+fn untyped_bit_expressions_match_typed_ones_or_say_how_to() {
+    // The type of `x`, the value `t` gets, and the same value as a typed
+    // literal for `u`.
+    let types = [
+        ("u8", "165", "165_u8"),
+        ("i8", "-91", "-91_i8"),
+        ("u16", "42405", "42405_u16"),
+        ("i32", "-1234567", "-1234567_i32"),
+        ("u64", "12345678901", "12345678901_u64"),
+    ];
+    let mut rng = Lcg(0x0EFE_0000_0000_0125);
+    let (mut matched, mut hinted, mut skipped) = (0, 0, 0);
+    for case in 0..400 {
+        let (ty, value, typed_value) = types[case % types.len()];
+        let e = expr(&mut rng, 3);
+        let typed =
+            format!("fn t(x: {ty}) {{\n    print({e});\n}}\n\nfn main() {{\n    t({value});\n}}\n");
+        let untyped =
+            format!("fn u(x) {{\n    print({e});\n}}\n\nfn main() {{\n    u({typed_value});\n}}\n");
+        // Typed code that doesn't check (a literal its type can't hold, as
+        // `0xF0` for an `i8`) or fails says nothing about agreement.
+        let Some(Ok(want)) = try_run(&typed) else {
+            skipped += 1;
+            continue;
+        };
+        match try_run(&untyped).expect("untyped code always checks") {
+            Ok(got) => {
+                assert_eq!(got, want, "{ty}: `{e}` differs");
+                matched += 1;
+            }
+            Err(error) => {
+                assert!(
+                    error.contains("can't convert") && error.contains(HINT),
+                    "{ty}: `{e}` failed without the hint:\n{error}"
+                );
+                hinted += 1;
+            }
+        }
+    }
+    eprintln!(
+        "400 expressions: {matched} match, {hinted} fail with the hint, {skipped} don't check typed"
+    );
+    // The generator must exercise both outcomes, or this tests nothing.
+    assert!(matched > 150, "only {matched} matched");
+    assert!(hinted > 10, "only {hinted} failed with the hint");
+}
+
+/// The hint goes with the value, not with one op: wherever a weak value a bit
+/// operator computed meets a type it doesn't fit (an argument, an annotation,
+/// a return, a store, a conversion, an array, a built-in, any operator), the
+/// error says to write the type. A weak value no bit operator touched gets
+/// the plain error.
+#[test]
+fn the_hint_follows_a_bit_result_to_every_conversion() {
+    let fails = [
+        "fn k(v: u8) { print(v); }\nfn f(x) { k(!x); }\nfn main() { f(15); }",
+        "fn f(x) { let y: u8 = !x; print(y); }\nfn main() { f(15); }",
+        "fn f(x) -> u8 { !x }\nfn main() { print(f(15)); }",
+        "fn f(x) { let mut c = bytes(\"ab\"); c[0] = !x; print(c); }\nfn main() { f(15); }",
+        "fn f(x) { print(u8(!x)); }\nfn main() { f(15); }",
+        "fn f(x) { print(maximum(x, !0x0F)); }\nfn main() { f(1_u8); }",
+        "fn f(x) { print([x, !0x0F]); }\nfn main() { f(1_u8); }",
+        "fn f(x) { print(x & !0x0F); }\nfn main() { f(255_u8); }",
+        "fn f(x) { print(x + (!0x0F + 1)); }\nfn main() { f(1_u8); }",
+        "fn f(x) { print(x | (1 << 8)); }\nfn main() { f(1_u8); }",
+    ];
+    for src in fails {
+        let error = try_run(src)
+            .expect("checks clean")
+            .expect_err("fails when it runs");
+        assert!(
+            error.contains("can't convert")
+                && error.contains(&format!("{HINT}, as in `!u8(0x0F)`")),
+            "{src}\n{error}"
+        );
+    }
+    // The same values typed, or converted first, give what typed code gives.
+    let fine = [
+        (
+            "fn k(v: u8) { print(v); }\nfn f(x) { k(!u8(x)); }\nfn main() { f(15); }",
+            "240\n",
+        ),
+        (
+            "fn f(x) { print(x & !u8(0x0F)); }\nfn main() { f(255_u8); }",
+            "240\n",
+        ),
+        (
+            "fn f(x: u8) { print(x & !0x0F); }\nfn main() { f(255); }",
+            "240\n",
+        ),
+    ];
+    for (src, out) in fine {
+        assert_eq!(
+            try_run(src).expect("checks clean").as_deref(),
+            Ok(out),
+            "{src}"
+        );
+    }
+    // A weak value no bit operator computed: the plain message.
+    let src = "fn f(x) { let y: u8 = x + 300; print(y); }\nfn main() { f(1); }";
+    let error = try_run(src).expect("checks clean").expect_err("fails");
+    assert!(
+        error.contains("can't convert 301 to `u8`") && !error.contains("help:"),
+        "{error}"
+    );
+}

@@ -7,7 +7,8 @@
 // Some built-ins can't be written as one signature, because their result's
 // shape depends on an argument's value, they take any number of arguments, or
 // they read a file or the random generator. The checker types them by its own
-// rules: `print`, `print_text`, `len`, `transpose`, `reshape`, `zeros`, `ones`,
+// rules: `print`, `print_text` (deprecated since Stage G1c: write
+// `print(from_utf8_lossy(b))`), `len`, `str`, `transpose`, `reshape`, `zeros`, `ones`,
 // `normal`, `uniform`, `randint`, `sample`, `expand`, `maximum`, `minimum`,
 // `parameters`, `load_idx` and `load_bytes`, and an `axis:` argument to `sum`,
 // `mean`, `max`, `min`, `norm`, `argmax` and `softmax`.
@@ -90,3 +91,48 @@ fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D]
     where I: int;
 /// Each position's score against every row of an embedding table: the logits.
 fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
+
+// ----- Text (Stage G1c: decisions 108, 109 and 119) -----
+
+/// The UTF-8 bytes of `s`.
+fn bytes(s: str) -> tensor[u8; _];
+/// The text whose UTF-8 bytes are `b`. Bytes that aren't valid UTF-8 are an
+/// error naming the offset of the first bad one.
+fn from_utf8(b: tensor[u8; _]) -> str;
+/// The text of `b`, each ill-formed part replaced by U+FFFD: never an error.
+fn from_utf8_lossy(b: tensor[u8; _]) -> str;
+/// `s` read as a number of the type in the name: what `str` writes, with an
+/// optional leading `+`, and nothing else (no spaces, `_` or `0x`). Text that
+/// isn't one, or a value the type can't hold, is an error naming both.
+fn parse_i4(s: str) -> i4;
+/// As `parse_i4`, for an `i8`.
+fn parse_i8(s: str) -> i8;
+/// As `parse_i4`, for an `i16`.
+fn parse_i16(s: str) -> i16;
+/// As `parse_i4`, for an `i32`.
+fn parse_i32(s: str) -> i32;
+/// As `parse_i4`, for an `i64`.
+fn parse_i64(s: str) -> i64;
+/// As `parse_i4`, for a `u8`.
+fn parse_u8(s: str) -> u8;
+/// As `parse_i4`, for a `u16`.
+fn parse_u16(s: str) -> u16;
+/// As `parse_i4`, for a `u32`.
+fn parse_u32(s: str) -> u32;
+/// As `parse_i4`, for a `u64`.
+fn parse_u64(s: str) -> u64;
+/// As `parse_i4`, for an `f16`: also `inf`, `-inf` and `NaN`, rounded to the
+/// nearest `f16` as a literal is.
+fn parse_f16(s: str) -> f16;
+/// As `parse_f16`, for a `bf16`.
+fn parse_bf16(s: str) -> bf16;
+/// As `parse_f16`, for an `f32`.
+fn parse_f32(s: str) -> f32;
+/// As `parse_f16`, for an `f64`.
+fn parse_f64(s: str) -> f64;
+/// As `parse_f16`, for an `f8e4m3` (which has no infinity).
+fn parse_f8e4m3(s: str) -> f8e4m3;
+/// As `parse_f16`, for an `f8e5m2`.
+fn parse_f8e5m2(s: str) -> f8e5m2;
+/// `s` read as a `bool`: `true` or `false`.
+fn parse_bool(s: str) -> bool;

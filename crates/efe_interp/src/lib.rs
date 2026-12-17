@@ -63,6 +63,7 @@ mod idx;
 mod index;
 mod interp;
 mod ops;
+mod parse;
 mod rng;
 mod round;
 mod tape;

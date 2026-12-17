@@ -215,3 +215,69 @@ fn escape_is_the_inverse_of_unescape() {
         assert!(matches!(out.tokens[0].kind, K::Str(raw) if unescape(raw) == text));
     }
 }
+
+// ----- `f"…"` strings (Stage G1c, decisions 110 and 112) -----
+
+#[test]
+fn an_fstring_is_one_token() {
+    assert_eq!(
+        kinds(r#"f"step {i} loss {l:.3}""#),
+        [K::FStr("step {i} loss {l:.3}")]
+    );
+    assert_eq!(kinds(r#"f"""#), [K::FStr("")]);
+    assert_eq!(kinds(r#"f"{{literal}} {x}""#), [K::FStr("{{literal}} {x}")]);
+    assert_eq!(
+        kinds(r#"f"{mean(softmax(x, axis: 1)):.3}""#),
+        [K::FStr("{mean(softmax(x, axis: 1)):.3}")]
+    );
+    assert_eq!(
+        kinds(r#"f"{if c { a } else { b }}""#),
+        [K::FStr("{if c { a } else { b }}")]
+    );
+    assert_eq!(kinds(r#"f"\t\u{7B}{x}\"""#), [K::FStr(r#"\t\u{7B}{x}\""#)]);
+    // Only `f` right before the quote: `f "x"` and `xf"x"` are a name and a string.
+    assert_eq!(kinds(r#"f "x""#), [ident("f"), K::Str("x")]);
+    assert_eq!(kinds(r#"xf"x""#), [ident("xf"), K::Str("x")]);
+    assert_eq!(
+        kinds(r#"f(x)"#),
+        [ident("f"), K::LParen, ident("x"), K::RParen]
+    );
+}
+
+#[test]
+fn fstring_errors_point_at_their_parts() {
+    let cases: [(&str, E, &str); 6] = [
+        (r#"f"{x""#, E::UnclosedInterpolation, "{"),
+        (r#"f"a {} b""#, E::EmptyInterpolation, "{}"),
+        (r#"f"a { } b""#, E::EmptyInterpolation, "{ }"),
+        (r#"f"a } b""#, E::LoneCloseBrace, "}"),
+        (
+            r#"f"{x $ y}""#,
+            E::UnexpectedChar {
+                first: '$',
+                count: 1,
+            },
+            "$",
+        ),
+        (r#"f"\q{x}""#, E::InvalidEscape('q'), r"\q"),
+    ];
+    for (src, kind, covered) in cases {
+        assert_eq!(kinds(src), [K::Error], "{src}");
+        assert_eq!(errs(src), [(kind, covered)], "{src}");
+    }
+    // A string inside a hole ends the f-string there: the hole is unclosed.
+    let src = r#"f"{g("a")}""#;
+    assert_eq!(errs(src)[0], (E::UnclosedInterpolation, "{"));
+    // An f-string is one line.
+    assert_eq!(
+        errs("f\"{x\nlet"),
+        [
+            (E::UnterminatedString, "f\"{x"),
+            (E::UnclosedInterpolation, "{"),
+        ]
+    );
+    assert_eq!(errs("f\"ab\n"), [(E::UnterminatedString, "f\"ab")]);
+    // The position of an error inside a hole is its place in the line.
+    let out = lex(r#"let s = f"{a $}";"#);
+    assert_eq!((out.errors[0].line, out.errors[0].col), (1, 14));
+}

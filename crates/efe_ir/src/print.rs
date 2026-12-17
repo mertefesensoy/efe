@@ -2,12 +2,12 @@
 //! it.
 //!
 //! ```text
-//! fn @report(%step: i64, %loss: f32) @173:1..183:2 {
-//!   %0 = const 100 : i64 @175:15..175:18
-//!   %1 = rem %step, %0 : i64 @175:8..175:18
+//! fn @report(%step: i64, %loss: f32) @171:1..181:2 {
+//!   %0 = const 100 : i64 @173:15..173:18
+//!   %1 = rem %step, %0 : i64 @173:8..173:18
 //!   …
-//!   print %8, %step, loss: %7 @182:5..182:37
-//!   return @174:33..183:2
+//!   print %8, %step, loss: %7 @180:5..180:37
+//!   return @172:33..181:2
 //! }
 //! ```
 //!
@@ -21,7 +21,8 @@
 //!   control and invisible characters as `\u{…}`, everything else as
 //!   itself. It reads back with `efe_lexer::unescape`.
 //! - A `check` names its reason after its operand: `check %3, loaded_bytes`
-//!   (`annotation`, `scalar_logic`, `loaded`, `loaded_bytes`).
+//!   (`annotation`, `scalar_logic`, `loaded`, `loaded_bytes`, `dropped_tail`,
+//!   `dropped_return`).
 //! - An op of type `()` whose value nothing uses (`local.set`, `print`,
 //!   `for`, a terminator) is printed without `%n =` and without a type.
 //! - Slots are `$name` (`$name.1` for a second variable of one name).

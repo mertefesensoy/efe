@@ -547,6 +547,10 @@ pub struct Tensor {
     pub data: Rc<Data>,
     /// A weak value (C4): it takes the type of what it meets.
     pub weak: bool,
+    /// A weak value that a bit operator computed, or one computed from such
+    /// a value. Untyped code computes it as an `i64` (`!0x0F` is -16), so a
+    /// conversion it fails says to write the type explicitly (decision 125).
+    pub bits: bool,
     /// Its node on the recording tape, while `grad` records (3c).
     pub mark: Option<crate::tape::Mark>,
 }
@@ -559,6 +563,7 @@ impl Tensor {
             shape,
             data: Rc::new(data),
             weak: false,
+            bits: false,
             mark: None,
         }
     }
@@ -743,6 +748,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
     if from == to {
         return Ok(Tensor {
             weak: false,
+            bits: false,
             mark: None,
             ..t.clone()
         });
@@ -790,10 +796,20 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
             };
             Data::from_i128(d, &v).map_err(|bad| {
                 let (lo, hi) = int_range(d);
-                Fail::new(format!(
+                let fail = Fail::new(format!(
                     "can't convert {bad} to `{}`, which holds {lo} to {hi}",
                     d.as_str()
-                ))
+                ));
+                if t.bits {
+                    // Decision 125: typed code computes `!0x0F` as the
+                    // type it meets; untyped code as an `i64`.
+                    fail.hint(format!(
+                        "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!{}(0x0F)`",
+                        d.as_str()
+                    ))
+                } else {
+                    fail
+                }
             })?
         }
     };

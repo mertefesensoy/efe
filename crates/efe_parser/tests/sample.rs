@@ -384,6 +384,14 @@ fn collect_expr(expr: &Expr<'_>, seen: &mut BTreeSet<&'static str>) {
             seen.insert("expr:block");
             collect_block(block, seen);
         }
+        ExprKind::Interp(parts) => {
+            seen.insert("expr:fstr");
+            for part in parts {
+                if let efe_parser::InterpPart::Hole { expr, .. } = part {
+                    collect_expr(expr, seen);
+                }
+            }
+        }
         ExprKind::Error => {
             seen.insert("expr:error");
         }

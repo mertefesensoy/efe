@@ -235,6 +235,9 @@ const OPERANDS: &[&str] = &[
     "0xF0",
     "0b101",
     "t >> k",
+    "f\"{a} {n:>4}\"",
+    "str(n)",
+    "parse_i64(str(k))",
 ];
 
 const OPS: &[&str] = &[

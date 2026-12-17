@@ -8,6 +8,7 @@ MOMENTUM: f32
 SAMPLE_LEN: i64
 TEMPERATURE: f32
 QUICK: bool
+CORPUS: str
 V: i64
 BETAS: tensor[f32; 2]
 CONFIG: Config

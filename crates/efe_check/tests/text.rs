@@ -23,19 +23,25 @@ fn load_bytes_gives_a_u8_vector_whose_length_is_known_at_runtime() {
 }
 
 #[test]
-fn load_bytes_takes_its_path_as_a_string_literal() {
-    let e = one_error("fn f() {\n    let p = \"data/x\";\n    let a = load_bytes(p);\n}");
+fn load_bytes_takes_any_str_as_its_path() {
+    // Decision 109: any `str`, not only a literal (Stage G1c).
+    clean(
+        "let DIR = \"data/\";\nfn f(name: str) {\n    let p = \"data/x\";\n    let a = load_bytes(p);\n    let b = load_bytes(DIR + name);\n    let c = load_bytes(f\"{DIR}{name}.txt\");\n}",
+    );
+    clean("fn f(p) {\n    let a = load_bytes(p);\n}");
+    let e = one_error("fn f() { let a = load_bytes(3); }");
     assert_eq!(e.0, K::WrongOperand);
-    assert_eq!(e.1, "`load_bytes` takes its path as a string literal");
+    assert_eq!(
+        e.1,
+        "`load_bytes` takes its path as a `str`, not `{integer}`"
+    );
     assert_eq!(
         e.4.as_deref(),
-        Some("write the path in quotes, as in `load_bytes(\"data/tinyshakespeare.txt\")`")
+        Some("as in `load_bytes(\"data/tinyshakespeare.txt\")`")
     );
-    let e = one_error("fn f() { let a = load_bytes(3); }");
-    assert_eq!(e.1, "`load_bytes` takes its path as a string literal");
     let e = one_error("fn f() { let a = load_bytes(); }");
     assert_eq!(e.0, K::Arguments);
-    assert_eq!(e.1, "`load_bytes` takes a path, as a string literal");
+    assert_eq!(e.1, "`load_bytes` takes a path, as a `str`");
     let e = one_error("fn f() { let a = load_bytes(\"x\", \"y\"); }");
     assert_eq!(e.0, K::Arguments);
     let e = one_error("fn f() { let a = load_bytes(path: \"x\"); }");

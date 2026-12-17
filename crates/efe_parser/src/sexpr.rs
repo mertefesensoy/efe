@@ -411,6 +411,25 @@ fn write_expr(out: &mut String, expr: &Expr<'_>, indent: usize) {
             write_child(out, rhs, indent);
             out.push(')');
         }
+        ExprKind::Interp(parts) => {
+            out.push_str("(fstr");
+            for part in parts {
+                match part {
+                    crate::ast::InterpPart::Text { raw, .. } => {
+                        out.push_str(&format!(" \"{raw}\""));
+                    }
+                    crate::ast::InterpPart::Hole { expr, spec } => {
+                        out.push_str(" (hole");
+                        write_child(out, expr, indent);
+                        if let Some((spec, _)) = spec {
+                            out.push_str(&format!(" :{spec}"));
+                        }
+                        out.push(')');
+                    }
+                }
+            }
+            out.push(')');
+        }
         ExprKind::Range { start, end } => {
             out.push_str("(range");
             for side in [start, end] {

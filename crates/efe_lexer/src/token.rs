@@ -160,6 +160,11 @@ pub enum TokenKind<'a> {
     /// A string literal. The payload is the raw text between the quotes, with
     /// escapes not processed; [`unescape`](crate::unescape) processes them.
     Str(&'a str),
+    /// An interpolated string, `f"step {i} loss {l:.3}"` (decisions 110 and
+    /// 112). The payload is the raw text between the quotes;
+    /// [`fstr_parts`](crate::fstr_parts) splits it into text and `{…}`
+    /// holes, each hole an expression and an optional format spec.
+    FStr(&'a str),
     /// A `///` doc comment. The payload is the text after the three slashes, up to
     /// the line break, leading space kept: `/// Hi` holds `" Hi"`.
     DocComment(&'a str),
@@ -307,6 +312,7 @@ impl TokenKind<'_> {
             | Self::Int { .. }
             | Self::Float { .. }
             | Self::Str(_)
+            | Self::FStr(_)
             | Self::DocComment(_)
             | Self::Error
             | Self::Eof => return None,
@@ -370,6 +376,7 @@ impl TokenKind<'_> {
             Self::Int { .. } => "Int",
             Self::Float { .. } => "Float",
             Self::Str(_) => "Str",
+            Self::FStr(_) => "FStr",
             Self::DocComment(_) => "DocComment",
             Self::Error => "Error",
             Self::Eof => "Eof",
