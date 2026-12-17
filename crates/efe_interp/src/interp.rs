@@ -96,6 +96,9 @@ struct Moves {
     take_base: HashSet<ValueId>,
     /// Values a `local.set` moves into its slot.
     take_set: HashSet<ValueId>,
+    /// `str` `add` results whose left operand is moved, not shared, so an
+    /// append with one owner writes in place (decision 106).
+    take_text: HashSet<ValueId>,
 }
 
 pub(crate) struct Interp<'m, 'o> {
@@ -266,6 +269,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
                 Ok(())
             }
+            // A `str` buffer has no gradient, as an integer one has none;
+            // `grad_value` keeps it as it is.
+            Value::Str(_) if !top => Ok(()),
             other => {
                 let shown = type_text(other, &|d| self.m.def_name(d).to_owned());
                 Err(Fail::new(format!(
@@ -1070,6 +1076,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(v)
             }
             OpKind::Binary(b, x, y) => {
+                if Self::is_text(fr, *x) || Self::is_text(fr, *y) {
+                    return self.text_binary(func, fr, op, *b, *x, *y);
+                }
                 let what = format!("an operand of `{}`", b.symbol());
                 let (l, r) = (
                     self.tensor(fr, *x, at, &what)?,
@@ -1122,6 +1131,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(Value::Range(bound(self, fr, start)?, bound(self, fr, end)?))
             }
             OpKind::Index { base, indices } => {
+                if Self::is_text(fr, *base) {
+                    return self.text_index(fr, *base, indices, at);
+                }
                 let t = self.tensor(fr, *base, at, "an indexed value")?;
                 let mut items = Vec::with_capacity(indices.len());
                 for i in indices {
@@ -1308,12 +1320,145 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
     }
 
+    // ----- Text (decisions 105, 106, 113, 114) -----
+
+    /// True if `v` holds a `str` now.
+    fn is_text(fr: &Frame, v: ValueId) -> bool {
+        matches!(fr.values.get(v.0 as usize), Some(Some(Value::Str(_))))
+    }
+
+    /// `a + b`, `a == b`, `a < b`, … with a `str` on a side. `+` appends to
+    /// the left side: in place when it has one owner, which `analyze`
+    /// arranges for chains and for `s = s + …` (decision 106); otherwise
+    /// the left side is copied first, and `Stats::copies` counts it.
+    /// Comparisons are by bytes: code-point order (decision 114).
+    #[inline(never)]
+    fn text_binary(
+        &mut self,
+        func: FuncId,
+        fr: &mut Frame,
+        op: &Op,
+        b: BinOp,
+        x: ValueId,
+        y: ValueId,
+    ) -> R<Value> {
+        let at = op.span;
+        let moves = self.moves(func);
+        let l = if b == BinOp::Add && moves.take_text.contains(&op.result) {
+            self.take(fr, x, at)?
+        } else {
+            self.get(fr, x, at)?
+        };
+        let r = self.get(fr, y, at)?;
+        let (mut l, r) = match (l, r) {
+            (Value::Str(l), Value::Str(r)) => (l, r),
+            // Only gradual code gets here: the checker never lets a `str`
+            // meet a number. The types come from the values in hand (the
+            // left one may have been taken out of its frame slot).
+            (l, r) => {
+                let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
+                return Err(self.fail(
+                    Fail::new(format!(
+                        "`{}` needs two `str` values, not `{}` and `{}`",
+                        b.symbol(),
+                        name(&l),
+                        name(&r)
+                    )),
+                    at,
+                ));
+            }
+        };
+        let truth = match b {
+            BinOp::Add => {
+                if Rc::strong_count(&l) > 1 {
+                    self.stats.copies += 1;
+                }
+                Rc::make_mut(&mut l).push_str(&r);
+                return Ok(Value::Str(l));
+            }
+            BinOp::Eq => l == r,
+            BinOp::Ne => l != r,
+            BinOp::Lt => l.as_bytes() < r.as_bytes(),
+            BinOp::Gt => l.as_bytes() > r.as_bytes(),
+            BinOp::Le => l.as_bytes() <= r.as_bytes(),
+            BinOp::Ge => l.as_bytes() >= r.as_bytes(),
+            other => {
+                return Err(self.fail(
+                    Fail::new(format!("`{}` doesn't apply to `str`", other.symbol())),
+                    at,
+                ));
+            }
+        };
+        Ok(Value::Tensor(Tensor::bool(truth)))
+    }
+
+    /// `s[i]`, the byte at offset `i` as a `u8`, or `s[a..b]`, the `str`
+    /// between two character boundaries (decisions 105 and 113). The rules
+    /// and messages are the checker's (`efe_check::text`).
+    #[inline(never)]
+    fn text_index(&mut self, fr: &Frame, base: ValueId, indices: &[ValueId], at: Span) -> R<Value> {
+        let Value::Str(s) = self.get(fr, base, at)? else {
+            return Err(self.internal("a `str` index without a `str`", at));
+        };
+        let [i] = indices else {
+            return Err(self.fail(
+                Fail::new(format!(
+                    "a `str` takes one index or one range, not {}",
+                    indices.len()
+                )),
+                at,
+            ));
+        };
+        match self.get(fr, *i, at)? {
+            Value::Range(lo, hi) => {
+                let len = i64::try_from(s.len()).unwrap_or(i64::MAX);
+                let (lo, hi) = (lo.unwrap_or(0), hi.unwrap_or(len));
+                if let Some((message, hint)) = efe_check::text::slice_error(&s, Some(lo), Some(hi))
+                {
+                    let mut f = Fail::new(message);
+                    if let Some(h) = hint {
+                        f = f.hint(h);
+                    }
+                    return Err(self.fail(f, at));
+                }
+                // Both offsets are boundaries within the text.
+                let part = usize::try_from(lo)
+                    .ok()
+                    .zip(usize::try_from(hi).ok())
+                    .and_then(|(lo, hi)| s.get(lo..hi))
+                    .unwrap_or("");
+                Ok(Value::Str(Rc::new(part.to_owned())))
+            }
+            Value::Tensor(t) => {
+                let Some(n) = t.as_int() else {
+                    return Err(self.fail(Fail::new("an index must be an integer"), at));
+                };
+                let n = i64::try_from(n).unwrap_or(i64::MAX);
+                if let Some(message) = efe_check::text::byte_error(&s, n) {
+                    return Err(self.fail(Fail::new(message), at));
+                }
+                let byte = usize::try_from(n)
+                    .ok()
+                    .and_then(|n| s.as_bytes().get(n).copied())
+                    .unwrap_or(0);
+                Ok(Value::Tensor(Tensor::scalar(Data::U8(vec![byte]))))
+            }
+            other => {
+                let shown = type_text(&other, &|d| self.m.def_name(d).to_owned());
+                Err(self.fail(
+                    Fail::new(format!("an index must be an integer, not `{shown}`")),
+                    at,
+                ))
+            }
+        }
+    }
+
     /// A literal of the op's type: weak when the type isn't known (C4).
     fn constant(&self, c: &Const, ty: &Ty, env: &Env, at: Span) -> R<Value> {
         let dtype = Self::dtype_of(ty, env);
         let t = match c {
             Const::Bool(b) => Tensor::bool(*b),
-            Const::Str(s) => return Ok(Value::Str(s.as_str().into())),
+            Const::Str(s) => return Ok(Value::Str(Rc::new(s.clone()))),
             Const::Unit => return Ok(Value::Unit),
             Const::Int(n) => match dtype {
                 Some(ElemType::Num(d)) if is_float(d) => {
@@ -1975,6 +2120,45 @@ fn mark(r: &Region, uses: &HashMap<ValueId, usize>, m: &mut Moves) {
             if defined.contains(v) && uses.get(v).copied() == Some(1) {
                 m.take_set.insert(*v);
             }
+        }
+    }
+    // A `str` `+` whose left operand is defined in this region and read
+    // only here takes it, so appending to text with one owner writes in
+    // place (decision 106): `a + b + c` copies `a` once, not twice.
+    for op in &r.ops {
+        if let OpKind::Binary(BinOp::Add, x, _) = &op.kind {
+            if matches!(op.ty, Ty::Str) && defined.contains(x) && uses.get(x).copied() == Some(1) {
+                m.take_text.insert(op.result);
+            }
+        }
+    }
+    // `local.get $s`, then `add`s each taking the one before, then
+    // `local.set $s`, in a row: what lowering makes of `s = s + e1 + … + en`
+    // (it evaluates the `e`s first). The text moves out of its slot, is
+    // appended to in place, and moves back.
+    for (k, op) in r.ops.iter().enumerate() {
+        let OpKind::LocalGet(s) = &op.kind else {
+            continue;
+        };
+        let mut last = op.result;
+        let mut j = k + 1;
+        while let Some(next) = r.ops.get(j) {
+            match &next.kind {
+                OpKind::Binary(BinOp::Add, x, _)
+                    if *x == last && m.take_text.contains(&next.result) =>
+                {
+                    last = next.result;
+                    j += 1;
+                }
+                _ => break,
+            }
+        }
+        let closes = matches!(
+            r.ops.get(j).map(|o| &o.kind),
+            Some(OpKind::LocalSet(s2, v)) if s2 == s && *v == last
+        );
+        if j > k + 1 && closes && m.take_set.contains(&last) {
+            m.take_slot.insert(op.result);
         }
     }
     for w in r.ops.windows(3) {

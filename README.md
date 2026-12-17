@@ -303,8 +303,29 @@ error: matmul inner dimensions don't match
 
 - **Types.** A tensor type has an element type and a shape. A scalar such as
   `f32` is a tensor of rank 0, so one library signature can cover scalars and
-  tensors. Structs (`Config`, `Batch[B, T]`), layers, strings and ranges are
+  tensors. Structs (`Config`, `Batch[B, T]`), layers, `str` and ranges are
   the other types.
+- **Text: `str`** (Stage G1a). Valid UTF-8, indexed by **byte offsets**
+  (decisions 105 and 113). It is a type of its own, not an element type:
+  `fn f(name: str) -> str`, a struct field `label: str`, `let NAME = "x";`;
+  `tensor[str]` is an error.
+  - `a + b` joins two `str` values; `== != < <= > >=` compare them into a
+    `bool`. Nothing else applies, and a `str` never meets a number: `"n=" + 3`
+    is an error (numbers become text with `str(x)` from Stage G1c).
+  - `<` compares bytes, which is Unicode **code-point order**, not a
+    dictionary's: it isn't locale-aware, so Turkish `ı` and `İ` (U+0131,
+    U+0130) sort after every ASCII letter, and `İ` before `ı` (decision 114).
+  - `len(s)` counts bytes: `len("Şensoy")` is 7.
+  - `s[i]` is the byte at offset `i`, a `u8`. `s[a..b]` (and `s[a..]`,
+    `s[..b]`, `s[..]`) is the `str` between two offsets, which must lie on
+    character boundaries. When the text and the offsets are known while
+    checking (a literal or a constant holding one; integer literals or
+    constants), an offset out of range or inside a character is a compile
+    error: `"Şensoy"[1..]` gives "byte offset 1 is inside the character `Ş`
+    (bytes 0..2)", with the hint "slice at a character boundary: 0 or 2".
+    Otherwise the same message comes when the program runs.
+  - A `str` is never changed byte by byte: `s[0] = 65` is an error with the
+    hint `s = s[..i] + t + s[i + 1..]`.
 - **Sizes** are polynomials over names with integer coefficients, compared in a
   normal form: `B * T` equals `T * B`, and `4 * D` equals `2048` when `D` is
   512. Messages keep the names you wrote, and when a constant's value decides
@@ -535,23 +556,23 @@ compile-time differentiation and code generation will start from. `efe ir`
 prints it:
 
 ```text
-fn @report(%step: i64, %loss: f32) @152:1 {
-  %0 = const 100 : i64 @154:15
-  %1 = rem %step, %0 : i64 @154:8
-  %2 = const 0 : i64 @154:22
-  %3 = ne %1, %2 : bool @154:8
-  if %3 @154:5 {
-    return @155:9
+fn @report(%step: i64, %loss: f32) @173:1..183:2 {
+  %0 = const 100 : i64 @175:15..175:18
+  %1 = rem %step, %0 : i64 @175:8..175:18
+  %2 = const 0 : i64 @175:22..175:23
+  %3 = ne %1, %2 : bool @175:8..175:23
+  if %3 @175:5..177:6 {
+    return @176:9..176:16
   } else {
-    yield @154:5
+    yield @175:5..177:6
   }
-  %4 = const 1000.0 : f32 @158:21
-  %5 = mul %loss, %4 : f32 @159:15
-  %6 = round %5 : f32 @159:9
-  %7 = div %6, %4 : f32 @159:9
-  %8 = const "step" : str @161:11
-  print %8, %step, loss: %7 @161:5
-  return @153:33
+  %4 = const 1000.0 : f32 @179:21..179:28
+  %5 = mul %loss, %4 : f32 @180:15..180:27
+  %6 = round %5 : f32 @180:9..180:28
+  %7 = div %6, %4 : f32 @180:9..180:36
+  %8 = const "step" : str @182:11..182:17
+  print %8, %step, loss: %7 @182:5..182:37
+  return @174:33..183:2
 }
 ```
 
@@ -574,6 +595,15 @@ fn @report(%step: i64, %loss: f32) @152:1 {
   symbolic, as `tensor[bf16; B, _, 4 * D]`, and unknowns stay unknown) and the
   span of the source it came from. An op with no meaningful value (`local.set`,
   `print`, `for`) defines a `()` value, which the text doesn't print.
+- **The text is a contract** for a backend written in Efe (decision 111):
+  - each op ends in `@line:col..line:col`, from where its source starts to
+    just after where it ends (columns count chars), so a reader can underline
+    what a runtime error underlines;
+  - a `check` op names its reason: `check %3, loaded_bytes` (`annotation`,
+    `scalar_logic`, `loaded`, `loaded_bytes`);
+  - a string constant is written as a source literal would be: `"`, `\` and
+    `\n \t \r \0` escaped, other control and invisible characters as
+    `\u{…}`, everything else as itself.
 - **`let mut` variables live in slots,** `local.get $x` and `local.set $x, %v`;
   everything else is SSA.
 - **Control flow is structured.** `if` has two regions, which yield its value;
@@ -689,6 +719,12 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
+- **A `str` is a value too** (decision 106). `s = s + t` appends in place
+  when `s` has one owner and copies only when it is shared, so building
+  output in a loop takes linear time: lowering evaluates the parts first and
+  reads `s` right before the appends, and the interpreter moves the text out
+  of its slot, appends, and moves it back. `Stats::copies` counts the copies
+  `+` had to make, as it does for `x[i] = v`.
 - **Short-circuits.** A scalar `a && b` evaluates `b` only when `a` is true.
 - **Depth.** At most 1,000 calls and 5,000 blocks (`if`/`else` branches,
   loop bodies and conditions, `&&`/`||` right sides) may be open at once;
@@ -1220,7 +1256,7 @@ matching, and struct literals.
 ## Lexer API
 
 ```rust
-use efe_lexer::{lex, tokenize, render_error, unescape, TokenKind};
+use efe_lexer::{lex, tokenize, render_error, unescape, escape, TokenKind};
 
 let src = "let y = x @ W₁ |> relu;";
 let out = lex(src);                    // LexOutput { tokens, errors }
@@ -1246,6 +1282,7 @@ let tokens = tokenize(src);            // Ok(tokens) only if there were no error
 | `render_report(src, span, line, col, message, hint) -> String` | The same format for any message at any span. `render_error` is built on it, and the parser uses it for its own errors. |
 | `render_labeled_report(src, span, line, col, message, label, hint) -> String` | The same, with a short label after the carets (`^^^^ [B, T, D] @ [V, D]: D ≠ V`). For the type checker's shape errors. An empty label gives `render_report`'s output exactly. |
 | `unescape(raw) -> Cow<str>` | Processes a string payload's escapes. Stays `Borrowed` when there is no backslash. |
+| `escape(text) -> Cow<str>` | The inverse: writes text as a string payload (`"`, `\`, `\n \t \r \0`, and every other control or invisible character as `\u{…}`). `unescape(&escape(t)) == t`, and the result lexes as one `Str`. `efe ir` writes string constants with it. |
 
 ## Token reference
 
@@ -1434,7 +1471,11 @@ Approximations, stated plainly:
 
 - `"..."` on a single line. The payload is the raw slice between the quotes,
   with escapes not processed. `unescape` processes them.
-- The valid escapes are `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
+- The valid escapes are `\n`, `\t`, `\r`, `\0`, `\\`, `\"` and `\u{…}`:
+  one to six hex digits naming a Unicode scalar value (`\u{15E}` is `Ş`,
+  `\u{1F600}` is 😀). A surrogate (`\u{D800}`), a value above U+10FFFF, an
+  empty `\u{}`, seven digits, a missing brace or a non-hex digit is an
+  `InvalidUnicodeEscape` error, pointing at the escape.
 - **Bad escapes.** Any other escape is an error, but lexing continues to the
   closing quote. The whole literal then becomes one `Error` token, and each bad
   escape gets its own error, pointing at just the two-character escape.
@@ -1476,6 +1517,7 @@ The longest operator wins:
 | `LoneAmpersand` | `a & b` | did you mean &&? |
 | `UnterminatedString` | `"abc` + end of line | close the string on the same line |
 | `InvalidEscape(c)` | `"\q"` | the list of valid escapes |
+| `InvalidUnicodeEscape(e)` | `"\u{D800}"`, `"\u41"`, `"\u{}"` | depends on the problem: braces, at most six digits, no surrogates, at most U+10FFFF |
 | `MissingExponentDigits` | `1e`, `1e+` | write digits after the exponent |
 | `TrailingUnderscore` | `1_`, `1__0` | remove the `_` or add a digit or suffix |
 | `UnknownSuffix` | `3_f128` | the list of valid suffixes |
@@ -1544,6 +1586,11 @@ The following are deliberately left out of v1:
     isn't a literal, float bounds, an empty known range, integer or scalar
     logits, a non-float temperature, bytes that aren't `u8`, a matrix to
     print);
+  - `str`, in `strings.rs`: the type in annotations, parameters, returns,
+    fields and constants; `+` and the comparisons; every operator that
+    doesn't apply; `len`; bytes and slices; every compile-time offset
+    error, with multi-byte text (`"Şensoy"`, `"a😀"`); no writing byte by
+    byte; no `str` in an array; no `str(x)` before Stage G1c;
   - layers as values, in `layers.rs`: building from initializers and named
     members, the `param` rule, cycles, gradients, layer arithmetic, `norm` of
     a layer, `normal` and `uniform`, constant values in labels, and the
@@ -1573,14 +1620,18 @@ The following are deliberately left out of v1:
   - one small program per construct, each with its golden IR, in
     `constructs.rs` (`tests/programs/NAME.efe` lowers to `NAME.ir`), plus
     direct checks of short-circuits, size reads, an unbound layer size, the
-    order of assignment, the tape mark and the order of constants;
+    order of assignment, the tape mark and the order of constants; and the
+    IR contract (decision 111): every `check` reason has a name that reads
+    back and appears in some golden, and a string constant reads back
+    through the lexer;
   - the sample's golden IR (`tests/snapshots/tiny_transformer.ir`) and every
     example that checks clean, in `sample.rs`;
   - the verifier, in `verify.rs`: each test breaks one rule in a module that
     verifies and expects that rule's error, so a verifier that accepted
     everything would fail;
   - a 1 MiB stack test, in `stack.rs`: the checker's deepest shapes, plus long
-    and nested short-circuits, lowered, verified and printed.
+    and nested short-circuits, a 1,000-part `str` append and text in 250
+    parentheses, lowered, verified and printed.
 - **Every program the other suites check also lowers.** The parser, resolver
   and checker have `efe_ir` as a dev-dependency, and their invariant checkers
   call `lowers(src)`: when a test input checks clean, it is lowered, verified
@@ -1615,6 +1666,14 @@ The following are deliberately left out of v1:
     `tape.rs`;
   - `load_idx` for every IDX element type, the annotation check, and each
     bad file, in `idx.rs`;
+  - `str`, in `strings.rs`: joining, code-point order, bytes and slices of
+    `"Şensoy"`, every offset error with its rendered span, value semantics
+    (`Stats::copies`), appends to themselves and through a block, 100,000
+    appends with no copy, a timing check that appends take linear time
+    (40,000 of 256 bytes against 10,000, best of three, below 8×; a copy per
+    append gives 16×), a 1,000-part append, a gradual mismatch naming both
+    types, `str` ops in a function that takes `grad`, and a `str` buffer
+    through `grad`, layer arithmetic and `norm`;
   - Stage 4's built-ins, in `text.rs`: `load_bytes` (every byte value, an
     empty file, the annotation check, a missing file, a directory),
     `print_text` (valid and invalid UTF-8, weak and untyped values),
@@ -1734,7 +1793,7 @@ crates/efe_lexer/          the lexer crate
   src/error.rs             LexError, LexErrorKind, hints
   src/chars.rs             character classes, superscript/subscript tables
   src/render.rs            render_error, render_report, render_labeled_report
-  src/unescape.rs          unescape
+  src/unescape.rs          unescape, escape
   tests/                   integration and fuzz tests
 crates/efe_parser/         the parser crate
   src/lib.rs               public API: parse, parse_tokens, ParseOutput
@@ -1768,7 +1827,8 @@ crates/efe_check/          type and shape checking
   src/dim.rs               sizes as polynomials: Dim, Poly, Atom
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
-  tests/                   rules, library, layers, Stage 4's built-ins, sample, stack and fuzz tests, golden snapshot
+  src/text.rs              byte offsets into a `str`: the rules and messages the interpreter shares
+  tests/                   rules, library, layers, Stage 4's built-ins, `str`, sample, stack and fuzz tests, golden snapshot
 crates/efe_ir/             the IR
   src/lib.rs               public API: lower, lower_source, verify, print
   src/ir.rs                Module, Function, Region, Op, OpKind and the rest
@@ -1795,7 +1855,7 @@ crates/efe_interp/         the interpreter
   src/idx.rs               load_idx: the IDX reader
   src/text.rs              load_bytes, and print_text's lossy UTF-8 decoding
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
-  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins
+  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
   tests/cli.rs             runs the built binary

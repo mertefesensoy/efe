@@ -268,7 +268,7 @@ impl<'a> Checker<'a, '_> {
         named: &[(Ident<'a>, Ty, Span)],
         span: Span,
     ) -> Ty {
-        let takes = "a tensor, and optionally `axis:`";
+        let takes = "a tensor, and optionally `axis:`; or a `str`";
         if !self.rule_args(
             "len",
             positional,
@@ -283,6 +283,20 @@ impl<'a> Checker<'a, '_> {
         }
         // A size read as a number: untyped, like an integer literal.
         let dtype = self.infer.fresh(Kind::Number);
+        // A `str`'s length in bytes (decision 105).
+        if matches!(positional[0].0, Ty::Str) {
+            if let Some(a) = named.first() {
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    a.2,
+                    "`len` of a `str` takes no `axis:`: it counts bytes".to_owned(),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+            return Ty::scalar(dtype);
+        }
         let Ok(x) = self.tensor_arg("len", &positional[0]) else {
             return Ty::scalar(dtype);
         };

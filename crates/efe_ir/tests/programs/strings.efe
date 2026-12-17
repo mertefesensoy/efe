@@ -1,0 +1,38 @@
+// Stage G1a: `str` (decisions 105, 106, 113, 114, 111). String constants
+// print escaped as source literals would be (a tab, a quote, a backslash, a
+// zero-width space); `s = s + …` reads `s` after its parts, so the text can
+// be appended in place; indexing gives a byte, slicing a `str`; and all four
+// `check` reasons appear: `loaded` and `annotation` here, `scalar_logic` in
+// `short_circuit` and `loaded_bytes` in `text`.
+let NAME: str = "Şensoy";
+
+struct Row {
+    label: str;
+    count: i64;
+}
+
+fn escapes() -> str {
+    "tab\there \"quoted\" back\\slash zero\u{200B}width"
+}
+
+fn build(n: i64, sep: str) -> str {
+    let mut out = "";
+    for i in 0..n {
+        out = out + NAME[2..] + sep;
+    }
+    out
+}
+
+fn compare(a: str, b: str) -> bool {
+    a < b && a != b
+}
+
+fn first(row: Row) -> u8 {
+    row.label[0]
+}
+
+fn loaded(x) -> tensor[f32; 3] {
+    let images: tensor[u8; 2, 2] = load_idx("data/images");
+    let y: tensor[f32; 3] = x;
+    y
+}

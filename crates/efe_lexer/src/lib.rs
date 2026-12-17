@@ -50,11 +50,11 @@ mod span;
 mod token;
 mod unescape;
 
-pub use error::{LexError, LexErrorKind};
+pub use error::{LexError, LexErrorKind, UnicodeEscapeError};
 pub use render::{render_error, render_labeled_report, render_report};
 pub use span::Span;
 pub use token::{Dtype, Token, TokenKind};
-pub use unescape::unescape;
+pub use unescape::{escape, unescape};
 
 /// Everything one lexing pass produces.
 #[derive(Debug, Clone, PartialEq, Eq)]

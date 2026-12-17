@@ -121,8 +121,9 @@ impl Default for Options {
 /// What a run counted, for tests and diagnostics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stats {
-    /// How many times `x[i] = v` had to copy a tensor's storage because
-    /// something else shared it (C10). Zero when every write was in place.
+    /// How many times `x[i] = v` had to copy a tensor's storage, or `+`
+    /// had to copy a `str` before appending to it, because something else
+    /// shared it (C10, decision 106). Zero when every write was in place.
     pub copies: u64,
 }
 

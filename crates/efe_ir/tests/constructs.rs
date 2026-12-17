@@ -22,6 +22,7 @@ const PROGRAMS: &[&str] = &[
     "places",
     "short_circuit",
     "sizes",
+    "strings",
     "text",
     "values",
 ];
@@ -192,4 +193,52 @@ fn constants_are_ordered_by_dependency_then_source() {
     // An untyped float is computed in f64.
     let text = efe_ir::print(&m, &src);
     assert!(text.contains("global @EPS: f64 untyped"), "{text}");
+}
+
+/// Decision 111: a `check` names its reason, by a name that reads back to
+/// it, and every golden prints each reason it uses that way.
+#[test]
+fn check_reasons_have_distinct_names_that_read_back() {
+    use efe_ir::CheckReason;
+    let mut names: Vec<&str> = CheckReason::ALL.iter().map(|r| r.name()).collect();
+    for r in CheckReason::ALL {
+        assert_eq!(CheckReason::from_name(r.name()), Some(r));
+    }
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), CheckReason::ALL.len());
+    assert_eq!(CheckReason::from_name("annotations"), None);
+    let dir = root().join("crates/efe_ir/tests/programs");
+    let mut seen = Vec::new();
+    for name in PROGRAMS {
+        let text = std::fs::read_to_string(dir.join(format!("{name}.ir"))).expect("read a golden");
+        for line in text.lines().filter(|l| l.contains(" = check ")) {
+            let reason = line
+                .split(", ")
+                .nth(1)
+                .and_then(|rest| rest.split(' ').next())
+                .expect("a check names its reason");
+            seen.push(CheckReason::from_name(reason).expect("a known reason"));
+        }
+    }
+    for r in CheckReason::ALL {
+        assert!(seen.contains(&r), "no golden prints `{}`", r.name());
+    }
+}
+
+/// Decision 111: a string constant is printed as a source literal, which
+/// reads back to the same text through the lexer.
+#[test]
+fn string_constants_read_back_through_the_lexer() {
+    let src = "fn f() -> str {\n    \"a\\tb \\\"c\\\" \\\\ \\u{200B} \\u{7} Ş\"\n}\n";
+    let text = ir(src);
+    let line = text
+        .lines()
+        .find(|l| l.contains("= const \""))
+        .expect("a string constant");
+    let start = line.find('"').expect("an opening quote");
+    let end = line.rfind("\" : str").expect("a closing quote");
+    let raw = &line[start + 1..end];
+    assert_eq!(raw, r#"a\tb \"c\" \\ \u{200b} \u{7} Ş"#);
+    assert_eq!(efe_lexer::unescape(raw), "a\tb \"c\" \\ \u{200B} \u{7} Ş");
 }

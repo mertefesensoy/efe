@@ -104,6 +104,12 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
             .hint("take the gradient with respect to the layer, as in `grad(loss, wrt: model)`"));
         }
         Builtin::Len => {
+            // A `str`'s length in bytes (decision 105).
+            if let Some(Value::Str(s)) = c.args.first() {
+                return Ok(Value::Tensor(Tensor::i64(
+                    i64::try_from(s.len()).unwrap_or(i64::MAX),
+                )));
+            }
             let x = t(0)?;
             if x.shape.is_empty() {
                 return Err(Fail::new(

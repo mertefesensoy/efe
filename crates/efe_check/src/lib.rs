@@ -67,6 +67,7 @@ mod expr;
 mod infer;
 mod library;
 mod ops;
+pub mod text;
 pub mod ty;
 
 pub use error::{CheckError, CheckErrorKind, render_check_error};

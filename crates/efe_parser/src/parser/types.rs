@@ -251,6 +251,17 @@ impl<'a> Parser<'a, '_> {
         if name == "_" {
             return Some(Elem::Any);
         }
+        if name == "str" {
+            // Text is a type of its own, not an element type (decision 105).
+            self.error_at(
+                tok,
+                ParseErrorKind::UnknownDtype,
+                Some(Cow::Borrowed(
+                    "`str` isn't an element type: text is a `str`, and its bytes a `tensor[u8; _]`",
+                )),
+            );
+            return None;
+        }
         if !name.chars().next().is_some_and(char::is_uppercase) {
             self.error_at(
                 tok,

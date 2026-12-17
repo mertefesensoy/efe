@@ -264,3 +264,17 @@ fn other_tensor_mistakes() {
     assert_eq!(parse_error_kinds("let x: tensor[f16; ] = 0;").len(), 1);
     assert_eq!(parse_error_kinds("let x: = 0;").len(), 1);
 }
+
+#[test]
+fn str_is_not_an_element_type() {
+    let d = diags("fn f(x: tensor[str; 3]) {}");
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].0, "unknown element type");
+    assert_eq!(d[0].1, "str");
+    assert_eq!(
+        d[0].2.as_deref(),
+        Some("`str` isn't an element type: text is a `str`, and its bytes a `tensor[u8; _]`")
+    );
+    // As a type of its own it parses like any named type.
+    assert!(diags("fn f(s: str) -> str { s }").is_empty());
+}

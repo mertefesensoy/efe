@@ -338,7 +338,7 @@ fn messages_show_quotes_and_backslashes_unescaped() {
 
 #[test]
 fn all_error_kinds_in_one_pass() {
-    let src = "$ \u{A0} | & \"\\q\" 1e 1_ 3_f128 3abc \"open";
+    let src = "$ \u{A0} | & \"\\q\" \"\\u{D800}\" 1e 1_ 3_f128 3abc \"open";
     let kinds: Vec<_> = lex(src).errors.iter().map(|e| e.kind).collect();
     assert_eq!(
         kinds,
@@ -354,6 +354,7 @@ fn all_error_kinds_in_one_pass() {
             E::LonePipe,
             E::LoneAmpersand,
             E::InvalidEscape('q'),
+            E::InvalidUnicodeEscape(efe_lexer::UnicodeEscapeError::Surrogate(0xD800)),
             E::MissingExponentDigits,
             E::TrailingUnderscore,
             E::UnknownSuffix,

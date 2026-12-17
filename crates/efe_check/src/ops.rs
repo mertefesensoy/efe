@@ -89,6 +89,9 @@ impl<'a> Checker<'a, '_> {
             (a, b) if matches!(a, Ty::Layer { .. }) || matches!(b, Ty::Layer { .. }) => {
                 return self.layer_arithmetic(op, &a, &b, span, lhs, rhs);
             }
+            (a, b) if matches!(a, Ty::Str) || matches!(b, Ty::Str) => {
+                return self.text_op(op, &a, &b, lhs, rhs);
+            }
             (a, b) => {
                 let (bad, at) = if matches!(a, Ty::Tensor(_) | Ty::Unknown | Ty::Never) {
                     (b, rhs.span)
@@ -124,6 +127,64 @@ impl<'a> Checker<'a, '_> {
             | BinaryOp::ElemMul
             | BinaryOp::Pow => self.arithmetic(op, &lt, &rt, span, lhs, rhs),
         }
+    }
+
+    /// An operator with a `str` on at least one side (decisions 105–106,
+    /// 113): `+` joins two strings into a `str`; `== != < <= > >=` compare
+    /// them, byte by byte, into a scalar `bool`. A side whose type isn't
+    /// known statically is taken to be a `str` (the interpreter checks it).
+    /// Nothing else applies, and a `str` never meets a number: text is not
+    /// converted implicitly.
+    #[inline(never)]
+    fn text_op(&mut self, op: BinaryOp, l: &Ty, r: &Ty, lhs: &Expr<'a>, rhs: &Expr<'a>) -> Ty {
+        let fits = |t: &Ty| matches!(t, Ty::Str | Ty::Unknown | Ty::Never);
+        let joins = op == BinaryOp::Add;
+        let compares = matches!(
+            op,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge
+        );
+        if op == BinaryOp::Pipe {
+            // As for tensors: a pipe is typed as the call it stands for.
+            return Ty::Unknown;
+        }
+        if !joins && !compares {
+            let at = if matches!(l, Ty::Str) {
+                lhs.span
+            } else {
+                rhs.span
+            };
+            self.error(
+                CheckErrorKind::WrongOperand,
+                at,
+                format!("`{}` doesn't apply to `str`", op.as_str()),
+                None,
+                None,
+            );
+            return Ty::Error;
+        }
+        if fits(l) && fits(r) {
+            return if joins {
+                Ty::Str
+            } else {
+                Ty::scalar(Dt::Known(ElemType::Bool))
+            };
+        }
+        let (other, at) = if fits(l) {
+            (r, rhs.span)
+        } else {
+            (l, lhs.span)
+        };
+        let shown = self.show(other);
+        let message = if joins {
+            format!("`+` joins two `str` values, not `str` and `{shown}`")
+        } else {
+            format!(
+                "`{}` compares two `str` values, not `str` and `{shown}`",
+                op.as_str()
+            )
+        };
+        self.error(CheckErrorKind::WrongOperand, at, message, None, None);
+        Ty::Error
     }
 
     /// Arithmetic with a layer, member by member: `+` and `-` between two

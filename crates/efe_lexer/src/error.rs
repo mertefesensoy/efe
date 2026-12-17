@@ -72,10 +72,14 @@ pub enum LexErrorKind {
     LoneAmpersand,
     /// A string with no closing `"` before the end of its line or of the file.
     UnterminatedString,
-    /// A backslash escape other than `\n \t \r \0 \\ \"`. Holds the character after
-    /// the backslash. The whole string becomes one `Error` token, and this error
-    /// points at just the two-character escape.
+    /// A backslash escape other than `\n \t \r \0 \\ \"` and `\u{…}`. Holds the
+    /// character after the backslash. The whole string becomes one `Error`
+    /// token, and this error points at just the two-character escape.
     InvalidEscape(char),
+    /// A `\u{…}` escape that doesn't name a character. The whole string
+    /// becomes one `Error` token, and this error points at the escape, from
+    /// its backslash to where it went wrong.
+    InvalidUnicodeEscape(UnicodeEscapeError),
     /// An exponent marker with no digits after it, as in `1e` or `1e+`.
     MissingExponentDigits,
     /// An `_` in a number followed by neither a digit nor a suffix letter, as in
@@ -85,6 +89,30 @@ pub enum LexErrorKind {
     UnknownSuffix,
     /// Identifier characters glued directly onto a number, as in `3abc` or `0x1F`.
     IdentAfterNumber,
+}
+
+/// What is wrong with a `\u{…}` escape in a string literal.
+///
+/// A valid escape is `\u{` then one to six hex digits then `}`, naming a
+/// Unicode scalar value: at most U+10FFFF and not a surrogate (U+D800 to
+/// U+DFFF), since a `str` holds UTF-8, which has no surrogates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum UnicodeEscapeError {
+    /// `\u` not followed by `{`, as in `\u41`.
+    NoBrace,
+    /// `\u{}`: no hex digits.
+    Empty,
+    /// More than six hex digits, as in `\u{0000041}`.
+    TooLong,
+    /// A character other than a hex digit or `}` between the braces.
+    BadChar(char),
+    /// No `}` before the string or its line ends, as in `"\u{41"`.
+    Unclosed,
+    /// A surrogate, U+D800 to U+DFFF. Holds the value.
+    Surrogate(u32),
+    /// A value above U+10FFFF, the largest code point. Holds the value.
+    TooLarge(u32),
 }
 
 impl LexErrorKind {
@@ -121,7 +149,21 @@ impl LexErrorKind {
             Self::LonePipe => "did you mean || or |>?",
             Self::LoneAmpersand => "did you mean &&?",
             Self::UnterminatedString => "close the string with `\"` on the same line",
-            Self::InvalidEscape(_) => r#"valid escapes are \n \t \r \0 \\ \""#,
+            Self::InvalidEscape(_) => r#"valid escapes are \n \t \r \0 \\ \" and \u{…}"#,
+            Self::InvalidUnicodeEscape(e) => match e {
+                UnicodeEscapeError::NoBrace | UnicodeEscapeError::Empty => {
+                    "write the code point in hex between braces, as in `\\u{1F600}`"
+                }
+                UnicodeEscapeError::TooLong => {
+                    "the largest code point, U+10FFFF, needs six digits: `\\u{10FFFF}`"
+                }
+                UnicodeEscapeError::BadChar(_) => "only hex digits go between the braces",
+                UnicodeEscapeError::Unclosed => "close the escape with `}`",
+                UnicodeEscapeError::Surrogate(_) => {
+                    "a `str` holds UTF-8, which has no surrogates; write the character's own code point"
+                }
+                UnicodeEscapeError::TooLarge(_) => "code points end at U+10FFFF",
+            },
             Self::MissingExponentDigits => "write digits after the exponent, as in `1e-4`",
             Self::TrailingUnderscore => {
                 "remove the `_`, or follow it with a digit or a dtype suffix such as `_f32`"
@@ -174,6 +216,26 @@ impl fmt::Display for LexErrorKind {
             Self::InvalidEscape(c) => {
                 write!(f, "invalid escape sequence `\\{}`", Shown(*c))
             }
+            Self::InvalidUnicodeEscape(e) => match e {
+                UnicodeEscapeError::NoBrace => f.write_str("`\\u` must be followed by `{`"),
+                UnicodeEscapeError::Empty => f.write_str("empty unicode escape `\\u{}`"),
+                UnicodeEscapeError::TooLong => {
+                    f.write_str("a unicode escape has at most six hex digits")
+                }
+                UnicodeEscapeError::BadChar(c) => {
+                    write!(f, "invalid character `{}` in a unicode escape", Shown(*c))
+                }
+                UnicodeEscapeError::Unclosed => f.write_str("unclosed unicode escape"),
+                UnicodeEscapeError::Surrogate(v) => {
+                    write!(f, "`\\u{{{v:X}}}` is a surrogate, not a character")
+                }
+                UnicodeEscapeError::TooLarge(v) => {
+                    write!(
+                        f,
+                        "`\\u{{{v:X}}}` is beyond U+10FFFF, the largest code point"
+                    )
+                }
+            },
             Self::MissingExponentDigits => f.write_str("exponent has no digits"),
             Self::TrailingUnderscore => {
                 f.write_str("`_` in a number must be followed by a digit or a dtype suffix")
@@ -287,6 +349,13 @@ mod tests {
             LexErrorKind::LoneAmpersand,
             LexErrorKind::UnterminatedString,
             LexErrorKind::InvalidEscape('q'),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::NoBrace),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::Empty),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::TooLong),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::BadChar('g')),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::Unclosed),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::Surrogate(0xD800)),
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::TooLarge(0x11_0000)),
             LexErrorKind::MissingExponentDigits,
             LexErrorKind::TrailingUnderscore,
             LexErrorKind::UnknownSuffix,
@@ -294,7 +363,14 @@ mod tests {
         ];
         for kind in kinds {
             assert!(!kind.to_string().is_empty());
+            if matches!(kind, LexErrorKind::InvalidUnicodeEscape(_)) {
+                assert!(kind.hint().is_some(), "{kind} has no hint");
+            }
         }
+        assert_eq!(
+            LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::Surrogate(0xD800)).to_string(),
+            "`\\u{D800}` is a surrogate, not a character"
+        );
         assert_eq!(
             LexErrorKind::InvalidEscape('q').to_string(),
             "invalid escape sequence `\\q`"

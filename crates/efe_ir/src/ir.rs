@@ -647,6 +647,35 @@ pub enum CheckReason {
     LoadedBytes,
 }
 
+impl CheckReason {
+    /// Every reason, in declaration order.
+    pub const ALL: [Self; 4] = [
+        Self::Annotation,
+        Self::ScalarLogic,
+        Self::Loaded,
+        Self::LoadedBytes,
+    ];
+
+    /// The reason's name in the text form: `check %3, loaded_bytes`. A
+    /// backend reading the text picks the runtime message by it (decision
+    /// 111).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Annotation => "annotation",
+            Self::ScalarLogic => "scalar_logic",
+            Self::Loaded => "loaded",
+            Self::LoadedBytes => "loaded_bytes",
+        }
+    }
+
+    /// The reason a text name stands for, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.name() == name)
+    }
+}
+
 /// What an op does. Operands are [`ValueId`]s of the same function.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpKind {

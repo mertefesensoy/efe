@@ -665,8 +665,10 @@ pub struct Agg {
 pub enum Value {
     /// A tensor or a scalar.
     Tensor(Tensor),
-    /// A string literal.
-    Str(Rc<str>),
+    /// A `str`: valid UTF-8 (decision 105). Shared until written: an
+    /// append with one owner writes in place, as `x[i] = v` does for a
+    /// tensor (decision 106).
+    Str(Rc<String>),
     /// A struct.
     Struct(Rc<Agg>),
     /// A layer.

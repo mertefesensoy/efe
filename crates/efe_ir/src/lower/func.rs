@@ -22,7 +22,7 @@ use efe_resolve::{DefId, DefKind};
 
 use super::{Cx, strip_value};
 use crate::ir::{
-    Builtin, CheckReason, FnKind, Function, Op, OpKind, Param, Region, Slot, SlotId, ValueId,
+    BinOp, Builtin, CheckReason, FnKind, Function, Op, OpKind, Param, Region, Slot, SlotId, ValueId,
 };
 use crate::types;
 
@@ -401,6 +401,9 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
     /// is `local.set $s, field_set(s, x, index_set(s.x, [i], v))`.
     #[inline(never)]
     fn assign(&mut self, target: &Expr<'a>, value: &Expr<'a>, span: Span) -> Option<()> {
+        if self.append(target, value, span)? {
+            return Some(());
+        }
         let v = self.expr(value)?;
         // The steps from the root outwards.
         let mut steps: Vec<&Expr<'a>> = Vec::new();
@@ -488,6 +491,73 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         }
         self.emit(OpKind::LocalSet(slot, new), types::unit(), span);
         Some(())
+    }
+
+    /// `s = s + e1 + … + en` on a `str` variable (decision 106): the parts
+    /// `e1 … en` first, in order, then `local.get $s`, the `add`s and
+    /// `local.set $s` in a row, so the interpreter can move the text out of
+    /// its slot and append in place, which keeps building text in a loop
+    /// linear. Reading `s` after the parts gives the same value as before
+    /// them unless a part assigns `s`; a part that may hold a statement (an
+    /// `if` or a block) keeps the plain order. True if it lowered the
+    /// assignment; false if it isn't one of these (nothing was emitted).
+    #[inline(never)]
+    fn append(&mut self, target: &Expr<'a>, value: &Expr<'a>, span: Span) -> Option<bool> {
+        let ExprKind::Name(_) = target.kind else {
+            return Some(false);
+        };
+        let Some(Bind::Slot(slot)) = self
+            .cx
+            .use_def(target.span)
+            .and_then(|d| self.env.get(&d).copied())
+        else {
+            return Some(false);
+        };
+        // The left spine of `+`s, outermost first, and the leaf it ends at.
+        let mut spine: Vec<&Expr<'a>> = Vec::new();
+        let mut node = value;
+        loop {
+            match &node.kind {
+                ExprKind::Binary {
+                    op: efe_parser::BinaryOp::Add,
+                    lhs,
+                    ..
+                } => {
+                    spine.push(node);
+                    node = lhs;
+                }
+                ExprKind::Paren(inner) => node = inner,
+                _ => break,
+            }
+        }
+        let leaf = node;
+        let same = matches!(leaf.kind, ExprKind::Name(_))
+            && self.cx.use_def(leaf.span) == self.cx.use_def(target.span);
+        let text = |e: &Expr<'a>| matches!(self.ty_at(e.span), Ty::Str);
+        if spine.is_empty() || !same || !text(leaf) || !spine.iter().all(|e| text(e)) {
+            return Some(false);
+        }
+        spine.reverse();
+        let parts: Vec<&Expr<'a>> = spine
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ExprKind::Binary { rhs, .. } => Some(&**rhs),
+                _ => None,
+            })
+            .collect();
+        if parts.iter().any(|p| holds_statements(p)) {
+            return Some(false);
+        }
+        let mut values = Vec::with_capacity(parts.len());
+        for p in &parts {
+            values.push(self.expr(p)?);
+        }
+        let mut acc = self.emit(OpKind::LocalGet(slot), Ty::Str, leaf.span);
+        for (e, v) in spine.iter().zip(values) {
+            acc = self.emit(OpKind::Binary(BinOp::Add, acc, v), Ty::Str, e.span);
+        }
+        self.emit(OpKind::LocalSet(slot, acc), types::unit(), span);
+        Some(true)
     }
 
     // ----- `if` -----
@@ -714,4 +784,39 @@ pub(crate) fn lower_global<'a>(
         Vec::new(),
         span,
     )
+}
+
+/// True if `e` contains an `if` or a block, the only expressions that can
+/// hold statements (and so assign a variable). A work list, not recursion:
+/// operator chains can be 1,024 deep.
+fn holds_statements(e: &Expr<'_>) -> bool {
+    let mut work = vec![e];
+    while let Some(e) = work.pop() {
+        match &e.kind {
+            ExprKind::If(_) | ExprKind::Block(_) => return true,
+            ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
+            ExprKind::Array(items) => work.extend(items),
+            ExprKind::Paren(inner) => work.push(inner),
+            ExprKind::Unary { operand, .. } => work.push(operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                work.push(lhs);
+                work.push(rhs);
+            }
+            ExprKind::Range { start, end } => work.extend(start.iter().chain(end).map(|b| &**b)),
+            ExprKind::Call { callee, args } => {
+                work.push(callee);
+                work.extend(args.iter().map(|a| &a.value));
+            }
+            ExprKind::Index { base, indices } => {
+                work.push(base);
+                work.extend(indices);
+            }
+            ExprKind::Field { base, .. } => work.push(base),
+            ExprKind::Grad { expr, wrt } => {
+                work.push(expr);
+                work.push(wrt);
+            }
+        }
+    }
+    false
 }

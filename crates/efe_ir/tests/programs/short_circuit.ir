@@ -1,21 +1,21 @@
 
-fn @logic(%c: bool, %d: bool, %m: tensor[bool; 3], %u: unknown) -> bool @4:1 {
-  %0 = if %c : bool @5:16 {
-    yield %d @5:21
+fn @logic(%c: bool, %d: bool, %m: tensor[bool; 3], %u: unknown) -> bool @4:1..9:2 {
+  %0 = if %c : bool @5:16..5:22 {
+    yield %d @5:21..5:22
   } else {
-    %1 = const false : bool @5:16
-    yield %1 @5:16
+    %1 = const false : bool @5:16..5:22
+    yield %1 @5:16..5:22
   }
-  %2 = or %m, %m : tensor[bool; 3] @6:18
-  %3 = and_then %u : unknown @7:13 {
-    yield %c @7:18
+  %2 = or %m, %m : tensor[bool; 3] @6:18..6:24
+  %3 = and_then %u : unknown @7:13..7:19 {
+    yield %c @7:18..7:19
   }
-  %4 = if %0 : unknown @8:5 {
-    %5 = const true : bool @8:5
-    yield %5 @8:5
+  %4 = if %0 : unknown @8:5..8:14 {
+    %5 = const true : bool @8:5..8:14
+    yield %5 @8:5..8:14
   } else {
-    %6 = check %3 : bool @8:13
-    yield %6 @8:13
+    %6 = check %3, scalar_logic : bool @8:13..8:14
+    yield %6 @8:13..8:14
   }
-  return %4 @8:5
+  return %4 @8:5..8:14
 }
