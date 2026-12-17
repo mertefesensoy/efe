@@ -435,6 +435,22 @@ const CASES: &[Case] = &[
         body: "let mut acc = a;\n    let mut k = 0;\n    while k < 3 {\n        acc = sin(acc) .* a;\n        k = k + 1;\n    }",
         out: "acc",
     },
+    // The tiny transformer's forward pass in small (Stage 4): tied
+    // embeddings, positions broadcast over the batch, a mask sliced to the
+    // context and broadcast too, `transpose` over a batch dimension,
+    // `softmax`, a residual, then `unembed` with the same table.
+    Case {
+        covers: Covers::Program,
+        inputs: &[
+            x("t", &[5, 3]),
+            x("pos", &[4, 3]),
+            x("wq", &[3, 3]),
+            x("wk", &[3, 3]),
+            x("wv", &[3, 3]),
+        ],
+        body: "let mut mask = f64(zeros(6, 6));\n    for i in 0..6 {\n        for j in i + 1..6 {\n            mask[i, j] = -1e9;\n        }\n    }\n    let tokens = [[0, 2, 1, 4], [3, 3, 0, 1]];\n    let h = embed(t, tokens) + pos;\n    let n = len(h, axis: 1);\n    let s = (h @ wq) @ transpose(h @ wk, -2, -1) / 3.0 ** 0.5 + mask[..n, ..n];\n    let y = h + softmax(s) @ (h @ wv);",
+        out: "unembed(y, t)",
+    },
 ];
 
 /// A deterministic draw in [0, 1) (a 64-bit LCG).

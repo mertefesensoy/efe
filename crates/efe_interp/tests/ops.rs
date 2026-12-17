@@ -359,10 +359,6 @@ fn op_errors_name_what_went_wrong() {
         main_error("print(max(zeros(0)));"),
         "`max` of an empty tensor has no value"
     );
-    assert_eq!(
-        main_error("print(batch(i32(0)));"),
-        "`batch` has no data source yet: it stands in for training data in the sample programs"
-    );
 }
 
 #[test]

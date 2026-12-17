@@ -5,11 +5,12 @@
 // the same name shadows a built-in.
 //
 // Some built-ins can't be written as one signature, because their result's
-// shape depends on an argument's value or they take any number of arguments.
-// The checker types them by its own rules: `print`, `len`, `transpose`,
-// `reshape`, `zeros`, `ones`, `expand`, `maximum`, `minimum`, `parameters` and
-// `load_idx`, and an `axis:` argument to `sum`, `mean`, `max`, `min`, `norm`,
-// `argmax` and `softmax`.
+// shape depends on an argument's value, they take any number of arguments, or
+// they read a file or the random generator. The checker types them by its own
+// rules: `print`, `print_text`, `len`, `transpose`, `reshape`, `zeros`, `ones`,
+// `normal`, `uniform`, `randint`, `sample`, `expand`, `maximum`, `minimum`,
+// `parameters`, `load_idx` and `load_bytes`, and an `axis:` argument to `sum`,
+// `mean`, `max`, `min`, `norm`, `argmax` and `softmax`.
 
 // ----- Elementwise math -----
 
@@ -89,5 +90,3 @@ fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D]
     where I: int;
 /// Each position's score against every row of an embedding table: the logits.
 fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
-/// Batch number `i` of the training data: token ids, one row per sequence.
-fn batch(i: i32) -> tensor[i32; _, _];

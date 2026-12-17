@@ -1,5 +1,5 @@
-//! The random number generator behind `normal` and `uniform` (decision 60,
-//! C14, C15).
+//! The random number generator behind `normal`, `uniform`, `randint` and
+//! `sample` (decisions 60, 92 and 93, C14, C15).
 //!
 //! - **Generator:** xoshiro256** (Blackman and Vigna), 256 bits of state.
 //! - **Seeding:** the four state words are four outputs of SplitMix64 started
@@ -15,7 +15,18 @@
 //!   of the same precision. The arithmetic is in `f64`; an `f32` draw uses
 //!   24-bit uniforms and is rounded to `f32`.
 //!
-//! The integer part is exactly reproducible everywhere. `ln`, `cos` and `sin`
+//! - **`randint` in `[0, s)`:** Lemire's multiply-and-reject method on one
+//!   64-bit draw `x`: the 128-bit product `m = x · s` gives the result
+//!   `⌊m / 2^64⌋`. Its low half `l = m mod 2^64` decides acceptance: a draw
+//!   whose `l` is below `t = (2^64 − s) mod s` is rejected and redrawn,
+//!   which removes exactly the `2^64 mod s` draws that would make some
+//!   results more likely than others. The result is unbiased, and uses
+//!   integers only.
+//! - **`sample`** uses one `f64` uniform (53 bits) per row.
+//!
+//! Each built-in takes its draws from the same stream in program order, so a
+//! seed fixes every draw of a run. The integer part is exactly reproducible
+//! everywhere, and so is every `randint` draw. `ln`, `cos` and `sin`
 //! come from the platform's math library, which may differ in the last bit
 //! between systems; one system always gives the same numbers for a seed.
 
@@ -72,6 +83,20 @@ impl Rng {
         } else {
             (x >> 40) as f64 * 2f64.powi(-24)
         }
+    }
+
+    /// A value in `[0, s)`, every one equally likely (Lemire's method; see
+    /// the module docs). `s` must be at least 1.
+    pub fn below(&mut self, s: u64) -> u64 {
+        let s = s.max(1);
+        let mut m = u128::from(self.next_u64()) * u128::from(s);
+        if (m as u64) < s {
+            let t = s.wrapping_neg() % s;
+            while (m as u64) < t {
+                m = u128::from(self.next_u64()) * u128::from(s);
+            }
+        }
+        (m >> 64) as u64
     }
 
     /// A standard normal value (Box–Muller), for an `f64` or not.
@@ -145,6 +170,49 @@ mod tests {
         let var = s2 / f64::from(n) - mean * mean;
         assert!(mean.abs() < 0.03, "{mean}");
         assert!((var - 1.0).abs() < 0.05, "{var}");
+    }
+
+    #[test]
+    fn below_matches_an_independent_reference() {
+        // A separate Python implementation of SplitMix64 seeding,
+        // xoshiro256** and Lemire's method (record 2026-12-17-stage-4-text,
+        // section 6) gives these draws. They use integers only, so they are
+        // the same on every system.
+        let mut r = Rng::new(7);
+        let got: Vec<u64> = (0..5).map(|_| r.below(1_000_000)).collect();
+        assert_eq!(got, [700_576, 278_751, 839_627, 981_097, 990_860]);
+        // A span just past 2^63 rejects about half of all draws, so this
+        // also runs the rejection loop.
+        let mut r = Rng::new(1);
+        let got: Vec<u64> = (0..4).map(|_| r.below((1 << 63) + 1)).collect();
+        assert_eq!(
+            got,
+            [
+                4_800_180_567_299_270_261,
+                5_295_190_459_760_845_450,
+                3_609_369_285_294_772_691,
+                3_515_805_966_490_203_214
+            ]
+        );
+    }
+
+    #[test]
+    fn below_is_in_range_and_even() {
+        let mut r = Rng::new(11);
+        assert_eq!(r.below(1), 0);
+        let n = 60_000;
+        let mut counts = [0u32; 6];
+        for _ in 0..n {
+            let x = r.below(6);
+            counts[usize::try_from(x).expect("small")] += 1;
+        }
+        // Pearson's χ² with 5 degrees of freedom: 20.5 is its 0.999 quantile.
+        let expected = f64::from(n) / 6.0;
+        let chi2: f64 = counts
+            .iter()
+            .map(|&c| (f64::from(c) - expected).powi(2) / expected)
+            .sum();
+        assert!(chi2 < 20.5, "{counts:?}: χ² = {chi2}");
     }
 
     #[test]

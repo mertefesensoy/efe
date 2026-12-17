@@ -1,38 +1,70 @@
-// A tiny decoder-only transformer: a config struct, constants, an embedding,
-// an attention layer and an MLP layer with parameter initializers, a model
-// layer holding them, a batch of training data with its own sizes, gradient
-// clipping, a training step that takes the model's gradient and updates it
-// with `model - lr * g`, a learning-rate schedule and a training loop.
-// `efe check` types every value, shape included. (Plain `//` here: a `///`
-// comment documents the item right after it.)
+// A tiny decoder-only transformer that learns to write like Shakespeare, one
+// byte at a time: a config struct, constants, an embedding with learned
+// positions, an attention layer and an MLP layer with parameter
+// initializers, a model layer holding them, batches of training windows with
+// their own sizes, gradient clipping, a training step that takes the model's
+// gradient and updates it with momentum, a learning-rate schedule, a
+// training loop, and sampling. `efe check` types every value, shape included.
+// (Plain `//` here: a `///` comment documents the item right after it.)
+//
+// Download Tiny Shakespeare into `data/` first (README, "Training on Tiny
+// Shakespeare"), then run it from the repository's root:
+//
+//     cargo run --release --bin efe -- run examples/tiny_transformer.efe
+
+// ----- Config: begin. The CI test (crates/efe_cli/tests/text.rs) replaces
+// everything from this line to "Config: end" with its own settings. -----
+
+/// Context length: the bytes the model sees at once.
+let T: i64 = 64;
+/// Width of the residual stream.
+let D: i64 = 64;
+/// Training windows per step.
+let BATCH: i64 = 16;
+/// Training steps.
+let STEPS: i64 = 3_000;
+/// Steps of linear warmup before the learning rate decays.
+let WARMUP = 200;
+/// The learning rate at the end of warmup.
+let BASE_LR = 1.0_f32;
+/// How much of the last step's update each step keeps.
+let MOMENTUM = 0.9;
+/// Bytes generated after training.
+let SAMPLE_LEN: i64 = 500;
+/// Sampling temperature: below 1 favours likely bytes.
+let TEMPERATURE: f32 = 0.8;
+/// A quick development run: 300 steps and a 100-byte sample.
+let QUICK = false;
+
+/// The training text: Tiny Shakespeare, as bytes.
+fn corpus() -> tensor[u8; _] {
+    load_bytes("data/tinyshakespeare.txt")
+}
+
+// ----- Config: end -----
 
 /// Model hyperparameters. Structs are built with named arguments.
 struct Config {
     /// Width of the residual stream.
     d_model: i64;
-    /// Number of attention heads.
+    /// Number of attention heads. The attention below is a single head over
+    /// the whole width; this only sets its scale, `1 / sqrt(d_model / n_heads)`.
     n_heads: i64;
     /// Dropout probability during training.
     dropout: f32;
 }
 
-/// Context length.
-let T: i64 = 256;
-/// Width of the residual stream.
-let D: i64 = 512;
-/// Vocabulary size.
-let V: i64 = 32_000;
-let WARMUP = 1_000;
-let BASE_LR = 3e-4_f32;
-/// Adam's decay rates, unused by the plain SGD step below.
+/// Vocabulary size: the 256 byte values.
+let V: i64 = 256;
+/// Adam's decay rates, unused: the step below is SGD with momentum.
 let BETAS = [0.9, 0.999];
-/// A quarter turn, as used by rotary position embeddings.
-let ROT90 = [[0.0, -1.0], [1.0, 0.0]];
 let CONFIG = Config(d_model: D, n_heads: 8, dropout: 0.1_f32);
 
-/// The token embedding, also used to turn the last hidden state into logits.
+/// The byte embedding, also used to turn the last hidden state into logits,
+/// and a learned embedding for each position in the context.
 layer Embedding {
     param table: tensor[bf16; V, D] = normal(V, D, std: 0.02);
+    param pos: tensor[bf16; T, D] = normal(T, D, std: 0.02);
 }
 
 /// A batch of training data: `B` sequences of `N` tokens, and for each
@@ -42,7 +74,7 @@ struct Batch[B, N] {
     targets: tensor[i32; B, N];
 }
 
-/// Causal multi-head self-attention.
+/// Causal self-attention.
 layer Attention {
     /// Query, key and value projections.
     param W_q: tensor[bf16; D, D] = normal(D, D, std: 0.02);
@@ -53,8 +85,6 @@ layer Attention {
     /// 0 where a position may attend, a large negative number where it may
     /// not.
     buffer causal_mask: tensor[bf16; T, T] = future_mask();
-    /// Rotary frequencies, one per pair of dimensions in a 64-wide head.
-    buffer rope_freqs: tensor[f32; 32] = rope_frequencies();
 
     /// x: [B, n, D] -> [B, n, D], for any n up to T.
     fn forward(self, x: tensor[bf16; B, _, D], cfg: Config) -> tensor[bf16; B, _, D] {
@@ -92,7 +122,7 @@ layer Model {
 
     /// tokens: [B, T] -> logits: [B, T, V].
     fn forward(self, tokens: tensor[i32; B, T]) -> tensor[bf16; B, T, V] {
-        let x = embed(self.emb.table, tokens);
+        let x = embed(self.emb.table, tokens) + self.emb.pos;
         let h = x + self.attn.forward(x, CONFIG);
         h + self.mlp.forward(h) |> unembed(self.emb.table)
     }
@@ -108,15 +138,6 @@ fn future_mask() -> tensor[bf16; T, T] {
         }
     }
     m
-}
-
-/// Rotary frequencies: 10000 to the power of -2i/64, for i up to 32.
-fn rope_frequencies() -> tensor[f32; 32] {
-    let mut θ = zeros(32);
-    for i in 0..32 {
-        θ[i] = 1.0 / 10000.0 ** (f32(2 * i) / 64.0);
-    }
-    θ
 }
 
 /// Scales a tensor of any shape and float type down so its norm is at most
@@ -161,26 +182,32 @@ fn report(step: i64, loss: f32) {
     print("step", step, loss: shown);
 }
 
-/// Training batch number `step % 8`: each sequence's first `T` tokens, and
-/// the `T` tokens after them, one position later.
-fn load(step: i64) -> Batch[_, T] {
-    let all = batch(i32(step % 8));
+/// The windows of `text` that start at `starts`: each one's first `T` bytes,
+/// and the `T` bytes after them, one position later.
+fn windows(text: tensor[u8; _], starts: tensor[i64; B]) -> Batch[B, T] {
+    let mut all = i32(zeros(B, T + 1));
+    for b in 0..B {
+        let s = starts[b];
+        all[b] = i32(text[s..s + T + 1]);
+    }
     Batch(tokens: all[.., ..T], targets: all[.., 1..T + 1])
 }
 
-/// What a training step gives back: the updated model, and the loss it was
-/// trained on.
+/// What a training step gives back: the updated model, its momentum, and
+/// the loss it was trained on.
 struct Step {
     model: Model;
+    velocity: Model;
     loss: f32;
 }
 
-/// One training step: forward pass, loss, gradient and an SGD update.
-fn train_step(model: Model, data: Batch[_, T], step: i64) -> Step {
+/// One training step: forward pass, loss, gradient and an SGD update with
+/// momentum. A step whose loss isn't finite, or is huge, changes nothing.
+fn train_step(model: Model, velocity: Model, data: Batch[_, T], step: i64) -> Step {
     let logits = model.forward(data.tokens);
     let loss = cross_entropy(logits, data.targets);
     if !finite(loss) || loss > 1e4 {
-        return Step(model: model, loss: loss);
+        return Step(model: model, velocity: velocity, loss: loss);
     }
     let g = grad(loss, wrt: model);
     // Linear warmup, then inverse square-root decay.
@@ -189,22 +216,112 @@ fn train_step(model: Model, data: Batch[_, T], step: i64) -> Step {
     } else {
         BASE_LR * (WARMUP / f32(step)) ** 0.5
     };
-    Step(model: model - lr * clip_grad(g, max_norm: 1.0), loss: loss)
+    let v = velocity * MOMENTUM + clip_grad(g, max_norm: 1.0);
+    Step(model: model - lr * v, velocity: v, loss: loss)
 }
 
-/// Builds a model, trains it for `steps` steps and returns the last loss.
-fn train(steps: i64) -> f32 {
-    let mut model = Model();
-    let mut loss = 0.0_f32;
+/// Builds a model, `θ`, and trains it for `steps` steps on random windows
+/// of `text`, or until the mean loss of the last 100 steps falls under
+/// 1e-3 (one lucky batch isn't enough). Prints the mean loss of the last
+/// 100 steps it trained (of all of them, if fewer).
+fn train(text: tensor[u8; _], steps: i64) -> Model {
+    let mut θ = Model();
+    let mut velocity = θ * 0.0;
+    // The last 100 losses: step `k`'s at `k % 100`.
+    let mut recent = zeros(100);
     let mut step = 0;
     let mut done = false;
     while step < steps && !done {
-        let s = train_step(model, load(step), step);
-        model = s.model;
-        loss = s.loss;
-        report(step, loss);
-        done = loss < 1e-3;
+        let data = windows(text, randint(0, len(text) - T, BATCH));
+        let s = train_step(θ, velocity, data, step);
+        θ = s.model;
+        velocity = s.velocity;
+        report(step, s.loss);
+        recent[step % 100] = s.loss;
+        done = step >= 99 && sum(recent) / 100.0 < 1e-3;
         step = step + 1;
     }
-    loss
+    let kept = if step < 100 { step } else { 100 };
+    print("trained", steps: step, last_100_mean_loss: sum(recent) / f32(kept));
+    θ
+}
+
+/// The mean loss over `count` windows spread evenly across `text`, from its
+/// first byte to the last window that fits, with no gradient.
+fn eval_loss(model: Model, text: tensor[u8; _], count: i64) -> f32 {
+    let last = len(text) - T - 1;
+    let spread = if count > 1 { count - 1 } else { 1 };
+    let mut total = 0.0_f32;
+    let mut done = 0;
+    while done < count {
+        let b = if count - done < BATCH { count - done } else { BATCH };
+        let mut starts = i64(zeros(b));
+        for k in 0..b {
+            starts[k] = (done + k) * last / spread;
+        }
+        let data = windows(text, starts);
+        total = total + cross_entropy(model.forward(data.tokens), data.targets) * f32(b);
+        done = done + b;
+    }
+    total / f32(count)
+}
+
+/// How many times each of the 256 byte values occurs in `text`.
+fn byte_counts(text: tensor[u8; _]) -> tensor[i64; 256] {
+    let mut counts = i64(zeros(256));
+    for b in 0..256 {
+        counts[b] = sum(i64(text == u8(b)));
+    }
+    counts
+}
+
+/// The unigram entropy of `text` in nats: `-Σ p ln p` over the byte values
+/// that occur, `p` being the share of the bytes equal to the value. A model
+/// that ignored context could do no better than this loss.
+fn unigram_entropy(text: tensor[u8; N]) -> f64 {
+    let counts = byte_counts(text);
+    let mut h = 0.0_f64;
+    for b in 0..256 {
+        if counts[b] > 0 {
+            let p = f64(counts[b]) / f64(N);
+            h = h - p * log(p);
+        }
+    }
+    h
+}
+
+/// `n` bytes generated after `prompt`, one at a time: each is drawn from the
+/// model's prediction after the last `T` bytes.
+fn generate(model: Model, prompt: tensor[u8; T], n: i64, temperature: f32) -> tensor[u8; _] {
+    let mut out = u8(zeros(T + n));
+    out[..T] = prompt;
+    for i in 0..n {
+        let window = reshape(i32(out[i..i + T]), 1, T);
+        let logits = model.forward(window);
+        out[T + i] = u8(sample(logits[0, T - 1], temperature: temperature));
+    }
+    out[T..]
+}
+
+/// Trains on the first 90% of the text, measures the loss on both parts,
+/// and writes a passage that continues the held-out text's first `T` bytes.
+fn main() {
+    let text = corpus();
+    let n = len(text);
+    let cut = n * 9 / 10;
+    let train_text = text[..cut];
+    let held_out = text[cut..];
+    print("bytes", n, train: cut, held_out: n - cut);
+    print("unigram entropy (nats)", train: unigram_entropy(train_text));
+    let steps = if QUICK { 300 } else { STEPS };
+    let model = train(train_text, steps);
+    let count = (len(held_out) - 1) / T;
+    let train_loss = eval_loss(model, train_text, count);
+    let held_loss = eval_loss(model, held_out, count);
+    print("final", windows: count, train_loss: train_loss, held_out_loss: held_loss);
+    let prompt = held_out[..T];
+    print("prompt:");
+    print_text(prompt);
+    print("sample:", temperature: TEMPERATURE);
+    print_text(generate(model, prompt, if QUICK { 100 } else { SAMPLE_LEN }, TEMPERATURE));
 }

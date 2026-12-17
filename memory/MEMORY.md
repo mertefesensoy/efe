@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-17, Stage 3 complete)
+## State (2026-12-17, Stage 4 implemented)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -127,23 +127,42 @@ What exists (describe content here, not branch status, which goes stale):
     completeness test); the CI training test (`efe_cli/tests/training.rs`);
     `examples/mnist_mlp.efe` reached 94.95% (decision 87).
   - Its record's section 5: all 20 choices accepted (decision 88).
+- **Efe's name** (decision 89): "the language" replaced everywhere; record
+  `2026-12-17-efe-name.md`.
+- **Stage 4 (the tiny transformer runs)** (record
+  `2026-12-17-stage-4-text.md`).
+  - Four special built-ins: `load_bytes` (`efe_interp/src/text.rs`),
+    `randint` (Lemire's method, `Rng::below`), `sample` (`temperature:`),
+    `print_text` (lossy UTF-8; a built-in the interpreter runs as an op).
+    `batch` is gone.
+  - `examples/tiny_transformer.efe` has `main`: a config block, bytes,
+    learned positions, momentum, random windows, fixed-window evaluation,
+    the unigram entropy, generation. Seed 0 (bf16): training 1.9564474,
+    held-out 2.104634, against an entropy of 3.309 (decision 103); 3,000
+    steps in 224 s in release (13.4 steps a second), 231 s in all.
+  - The CI text test (`efe_cli/tests/text.rs`), the `efe ir` determinism
+    test, a composite gradient check of the forward pass.
+  - Its record's section 5: 22 choices made while building (17, then 5
+    from the final review and the 200-seed measurement), pending the
+    owner's sign-off.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 617 in the workspace (Stage 3c, local).
+- **Tests:** 641 in the workspace (Stage 4, local).
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
-  - resolver 99 (8 unit, 90 integration including 8 stack, 2 fuzz and 38
+  - resolver 100 (8 unit, 91 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 114 (10 unit, 48 rules, 18 library, 21 layers, 3 sample, 10
-    stack, 3 fuzz, 1 doctest);
+  - checker 122 (10 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
+    built-ins, 3 sample, 10 stack, 3 fuzz, 1 doctest);
   - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
-  - interpreter 75 (13 unit including 3 gradient checks, 17 ops, 14
-    programs, 10 errors, 5 limits, 12 tape, 3 `load_idx`, 1 doctest); CI also
-    runs `limits.rs` in release;
-  - CLI 27 (5 unit, 21 integration, 1 training).
+  - interpreter 88 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+    decoding; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
+    `load_idx`, 10 Stage 4 built-ins, 1 doctest); CI also runs `limits.rs`
+    in release;
+  - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
@@ -174,6 +193,10 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-16-stage-3c-training.md`. Its section 5's 20 choices are
     all accepted (decision 88). Section 3 has the stack re-measured with the tape; section 6
     the MNIST result and the hand-derived gradient.
+  - `2026-12-17-efe-name.md`: every place "the language" became "Efe".
+  - `2026-12-17-stage-4-text.md`. Section 5 lists 22 choices made while
+    building, pending sign-off, and the TODOs found; section 6 the tuning,
+    the bf16/f32 curves, the speed, the passage and the CI headroom.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -275,7 +298,8 @@ Stage 1 (name resolution):
     - A bare member name gets the hint "write `self.W_q`".
 16. **The prelude is a table** in `crates/efe_resolve/src/prelude.rs`. It holds
     math, activations, reductions, shape ops, `cross_entropy`, `parameters` and
-    `print`, plus the samples' helpers `embed`, `unembed` and `batch`.
+    `print`, plus the samples' helpers `embed`, `unembed` and `batch`
+    (`batch` was removed in Stage 4, decision 92).
     - `log` is the natural logarithm; output is `print`.
     - A file's own names shadow built-ins.
 17. **Dimension variables are implicit in signatures.** An unknown name in a
@@ -675,6 +699,103 @@ Efe's name, decided with the owner (2026-12-17, with the Stage 4 brief):
       organization, website or hashtag), the handle is `efe-lang`, as Go
       uses `golang`. Nothing needs it yet.
 
+Stage 4 (the tiny transformer runs), decided with the owner in the brief
+(2026-12-17):
+
+90. **Byte-level tokens.** `load_bytes(path)` (special) returns the file as
+    `tensor[u8; _]`; the path is a string literal, as for `load_idx`; a
+    `let` annotation's size is checked at runtime (`CheckReason::
+    LoadedBytes`). The vocabulary is the 256 byte values. No strings or maps
+    in this stage.
+91. **Dataset: Tiny Shakespeare,** not committed: the README's download
+    commands (from karpathy/char-rnn on GitHub, the copy nanoGPT fetches)
+    into the git-ignored `data/tinyshakespeare.txt`, stopping at the first
+    failure. CI trains on a small text the test generates.
+92. **Random windows:** `randint(low, high, n)` draws `n` reproducible
+    integers from the seeded generator. It replaced the placeholder
+    `batch(i)`, which left the prelude and every program and golden
+    (`examples/attention.efe`, the frozen lexer fixture, still has the word
+    as a token: it doesn't parse and never resolved).
+93. **Proof of success:** a loss target derived from the data plus
+    generated text; `sample(logits, …)` draws a token; `print_text` prints
+    bytes as text.
+94. **Direction: Efe will self-host its backend.** After Stage 4 come
+    general-purpose stages: strings and bit operations; enums and `match`;
+    lists, maps and type generics with a memory model; modules and file
+    I/O. Then a backend written in Efe, bootstrapped through the
+    interpreter and checked by a fixed-point test. Until then: every new
+    built-in stays forward-compatible with a later string or bytes type (no
+    string semantics a later `str` would contradict), and `efe ir`'s text
+    stays deterministic: it becomes the contract between the Rust front end
+    and the Efe backend. (Found in Stage 4: the text doesn't print a
+    `check` op's reason, so a backend reading it couldn't reproduce those
+    messages; see the Stage 4 record's TODOs.)
+
+Stage 4, decided with the owner before code and after the first measured
+runs (2026-12-17):
+
+95. **Model size:** the sample's one block (attention + MLP) as written,
+    single-head attention as written (`n_heads` only sets the score scale,
+    `1/sqrt(d_model / n_heads)`), `d_model` 64, context `T` 64, batch 16,
+    vocabulary 256, 3,000 steps.
+96. **Two additions beyond what running needs:** a learned position
+    embedding (`param pos: tensor[bf16; T, D]` in `Embedding`, added to the
+    token embeddings) and SGD with momentum 0.9 (`Step` carries
+    `velocity: Model`; `v = velocity * MOMENTUM + clip_grad(g)`, then
+    `model - lr * v`). The finite-loss check stays on every step. The
+    unused `rope_freqs` buffer (and `rope_frequencies`) and `ROT90` were
+    removed. TODOs side by side: multi-head attention, and RoPE instead of
+    learned positions. The momentum run's learning rate is its own,
+    measured: `BASE_LR` 1.0 with `WARMUP` 200 (the warmup then
+    inverse-square-root schedule as written), best of five on the full
+    3,000 steps (record section 6).
+97. **bf16 kept, by measurement** (three seeds, full runs, final settings):
+    training loss bf16 1.956/1.987/1.986, f32 2.012/1.986/1.980; means 1.976
+    and 1.993. The owner's 0.02-nat rule should have been one-sided (firing
+    only if bf16 is worse) and compared seed means, since the seed-to-seed
+    spread (~0.03) is wider than 0.02. All three seeds' curves are in the
+    record. Follow-up: f32 master weights with bf16 compute through explicit
+    casts, the proper mixed-precision recipe, for longer runs with stronger
+    learning-rate decay, where the rounding risk is larger.
+98. **The CI test shrinks the shipped sample:** every setting it changes
+    (sizes, steps, the data path, the quick dev setting) sits in one marked
+    config block at the top of `tiny_transformer.efe`
+    (`// ----- Config: begin` … `// ----- Config: end -----`). The test
+    replaces the whole block in one substitution and fails if the markers
+    are missing, repeated or out of order. The "sample holds the phrase"
+    assertion is measured over seeds 0–49 like the loss threshold.
+99. **`print_text(x)`, lossy UTF-8:** a `u8` scalar or row, decoded as
+    UTF-8 with one U+FFFD per maximal ill-formed subpart (Rust's
+    `from_utf8_lossy`, WHATWG), then a line break like `print`. Raw bytes
+    were ruled out: Rust's stdout on a Windows console refuses invalid
+    UTF-8 (checked: `InvalidData`, "Windows stdio in console mode does not
+    support writing non-UTF-8 byte sequences"), which would end `efe run`
+    with exit 2. `print` with an option was ruled out too: its named
+    arguments already label values (decision 70).
+100. **`sample(logits, temperature: t)`:** one `i64` index per row of the
+     last dimension (`[..S, V]` gives `tensor[i64; ..S]`); `temperature:`
+     is optional (1 by default) and must be finite and above 0 (greedy is
+     `argmax`). `top_k:` is a TODO.
+101. **The config block's data path is a one-line function,** `fn corpus()
+     -> tensor[u8; _] { load_bytes("data/tinyshakespeare.txt") }`: no
+     language change (paths stay string literals). The quick dev setting is
+     `let QUICK = false;`: true runs 300 steps and a 100-byte sample.
+102. **The download ran the README's own command,** exactly as written
+     (PowerShell), so the one download also verified the README. The file:
+     1,115,394 bytes, MD5 `6fb458f1232090904fb40fe944165e91` (equal to the
+     TensorFlow mirror's published hash), SHA-256
+     `86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed`
+     (recorded in the README). GitHub's ETag for the file is not a hash of
+     its content.
+103. **The milestone:** final training loss <= 2.309 nats (1.0 below the
+     training split's unigram entropy, 3.309) and held-out loss <= 2.409
+     (0.9 below), both on fixed windows. **The expected result** is seed
+     0's run with the final settings (bf16): training 1.9564474, held-out
+     2.104634 (Windows, this machine). The run is deterministic on one
+     platform (another system's `exp` and `tanh` may differ in the last
+     bit), so any change that moves them here must be explained in its pull
+     request, as with MNIST's 94.95%.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -766,6 +887,24 @@ Efe's name, decided with the owner (2026-12-17, with the Stage 4 brief):
   differentiable one needs a case in `src/gradcheck.rs` (the completeness
   test fails otherwise). Re-measure the stack shapes (3c record section 3)
   if a change grows `simple`, `invoke` or `record`.
+- **The sample's config block.** Every setting the CI text test changes
+  sits between `// ----- Config: begin` and `// ----- Config: end -----` at
+  the top of `examples/tiny_transformer.efe` (decision 98), the data path
+  inside `fn corpus()`. The test replaces the block in one substitution and
+  fails if a marker is missing, repeated or out of order: keep both
+  markers, and keep anything the test must change inside them.
+- **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
+  and held-out 2.104634 (decision 103), on Windows. The run is
+  deterministic on one platform: a change that moves them there must be
+  explained in its pull request.
+- **CI text test headroom** is remeasured with
+  `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`
+  (a line per seed, about 4.5 minutes). Its phrase has ten distinct bytes on
+  purpose (record section 5, choice 15). Fifty seeds weren't enough to find
+  the early-stop failure (choice 21); 200 were.
+- **Tiny Shakespeare** lives in the git-ignored `data/tinyshakespeare.txt`
+  (downloaded 2026-12-17 with the README's own command; MD5 and SHA-256 in
+  the README). Never commit it.
 - **MNIST data** lives in the git-ignored `data/` (downloaded 2026-12-16 from
   torchvision's first mirror, MD5s checked). Never commit it. Tests of refused
   allocations use sizes past any 47-bit address space (petabytes), since an
@@ -855,9 +994,21 @@ Efe's name, decided with the owner (2026-12-17, with the Stage 4 brief):
 - **Stage 3 is complete:** 3a (the IR, PR #11), 3b (the interpreter, PR
   #12) and 3c (training, PR #13) are merged, and every choice in their
   records is signed off. An MLP written in Efe trains on MNIST
-  (94.95% at seed 0, decision 88). The next stage isn't decided yet: ask
-  the owner. The process stays: a plan and questions first, a record per
-  PR, ask before each PR's first commit and before every push.
+  (94.95% at seed 0, decision 88).
+- **Stage 4** is implemented on branch `stage-4` (two commits: the rename,
+  then the stage). Its record's 22 building choices wait for the owner's
+  sign-off.
+- **After Stage 4** (decision 94): general-purpose stages (strings and bit
+  operations; enums and `match`; lists, maps and type generics with a
+  memory model; modules and file I/O), then a backend written in Efe,
+  bootstrapped through the interpreter and checked by a fixed-point test.
+  The order and scope of each stage is the owner's call: ask. The process
+  stays: a plan and questions first, a record per PR, ask before each PR's
+  first commit and before every push.
+- **Stage 4 TODOs:** print a `check` op's reason in the IR text (before it
+  becomes the backend's contract); multi-head attention; RoPE instead of
+  learned positions; `top_k:` for `sample`; f32 master weights with bf16
+  compute through explicit casts.
 - **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
   return-elimination pass for compile-time AD, checked against the
   interpreter.

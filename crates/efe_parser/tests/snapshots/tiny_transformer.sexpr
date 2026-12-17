@@ -1,28 +1,34 @@
 (file
+  (doc " Context length: the bytes the model sees at once." (const (T: i64) 64))
+  (doc " Width of the residual stream." (const (D: i64) 64))
+  (doc " Training windows per step." (const (BATCH: i64) 16))
+  (doc " Training steps." (const (STEPS: i64) 3_000))
+  (doc " Steps of linear warmup before the learning rate decays." (const WARMUP 200))
+  (doc " The learning rate at the end of warmup." (const BASE_LR 1.0_f32))
+  (doc " How much of the last step's update each step keeps." (const MOMENTUM 0.9))
+  (doc " Bytes generated after training." (const (SAMPLE_LEN: i64) 500))
+  (doc " Sampling temperature: below 1 favours likely bytes." (const (TEMPERATURE: f32) 0.8))
+  (doc " A quick development run: 300 steps and a 100-byte sample." (const QUICK false))
+  (doc " The training text: Tiny Shakespeare, as bytes." (fn corpus () -> (tensor u8 _) (block (call load_bytes "data/tinyshakespeare.txt"))))
   (doc " Model hyperparameters. Structs are built with named arguments." (struct Config
     (doc " Width of the residual stream." (d_model: i64))
-    (doc " Number of attention heads." (n_heads: i64))
+    (doc " Number of attention heads. The attention below is a single head over" " the whole width; this only sets its scale, `1 / sqrt(d_model / n_heads)`." (n_heads: i64))
     (doc " Dropout probability during training." (dropout: f32))))
-  (doc " Context length." (const (T: i64) 256))
-  (doc " Width of the residual stream." (const (D: i64) 512))
-  (doc " Vocabulary size." (const (V: i64) 32_000))
-  (const WARMUP 1_000)
-  (const BASE_LR 3e-4_f32)
-  (doc " Adam's decay rates, unused by the plain SGD step below." (const BETAS (array 0.9 0.999)))
-  (doc " A quarter turn, as used by rotary position embeddings." (const ROT90 (array (array 0.0 (neg 1.0)) (array 1.0 0.0))))
+  (doc " Vocabulary size: the 256 byte values." (const (V: i64) 256))
+  (doc " Adam's decay rates, unused: the step below is SGD with momentum." (const BETAS (array 0.9 0.999)))
   (const CONFIG (call Config (d_model: D) (n_heads: 8) (dropout: 0.1_f32)))
-  (doc " The token embedding, also used to turn the last hidden state into logits." (layer Embedding
-    (param table: (tensor bf16 V D) = (call normal V D (std: 0.02)))))
+  (doc " The byte embedding, also used to turn the last hidden state into logits," " and a learned embedding for each position in the context." (layer Embedding
+    (param table: (tensor bf16 V D) = (call normal V D (std: 0.02)))
+    (param pos: (tensor bf16 T D) = (call normal T D (std: 0.02)))))
   (doc " A batch of training data: `B` sequences of `N` tokens, and for each" " position the token that follows it." (struct Batch [B N]
     (tokens: (tensor i32 B N))
     (targets: (tensor i32 B N))))
-  (doc " Causal multi-head self-attention." (layer Attention
+  (doc " Causal self-attention." (layer Attention
     (doc " Query, key and value projections." (param W_q: (tensor bf16 D D) = (call normal D D (std: 0.02))))
     (param W_k: (tensor bf16 D D) = (call normal D D (std: 0.02)))
     (param W_v: (tensor bf16 D D) = (call normal D D (std: 0.02)))
     (doc " Output projection." (param W_o: (tensor bf16 D D) = (call normal D D (std: 0.02))))
     (doc " 0 where a position may attend, a large negative number where it may" " not." (buffer causal_mask: (tensor bf16 T T) = (call future_mask)))
-    (doc " Rotary frequencies, one per pair of dimensions in a 64-wide head." (buffer rope_freqs: (tensor f32 32) = (call rope_frequencies)))
     (doc " x: [B, n, D] -> [B, n, D], for any n up to T." (fn forward (self (x: (tensor bf16 B _ D)) (cfg: Config)) -> (tensor bf16 B _ D)
       (block
         (let n (call len x (axis: 1)))
@@ -48,7 +54,7 @@
     (param mlp: Mlp = (call Mlp))
     (doc " tokens: [B, T] -> logits: [B, T, V]." (fn forward (self (tokens: (tensor i32 B T))) -> (tensor bf16 B T V)
       (block
-        (let x (call embed (. (. self emb) table) tokens))
+        (let x (+ (call embed (. (. self emb) table) tokens) (. (. self emb) pos)))
         (let h (+ x (call (. (. self attn) forward) x CONFIG)))
         (pipe (+ h (call (. (. self mlp) forward) h)) (call unembed (. (. self emb) table))))))))
   (doc " The attention mask: 0 on and below the diagonal (a position sees itself" " and every earlier one), a large negative number above it." (fn future_mask () -> (tensor bf16 T T)
@@ -60,13 +66,6 @@
             (block
               (= (index m i j) (neg 1e9))))))
       m)))
-  (doc " Rotary frequencies: 10000 to the power of -2i/64, for i up to 32." (fn rope_frequencies () -> (tensor f32 32)
-    (block
-      (let mut θ (call zeros 32))
-      (for i (range 0 32)
-        (block
-          (= (index θ i) (/ 1.0 (** 10000.0 (paren (/ (call f32 (* 2 i)) 64.0)))))))
-      θ)))
   (doc " Scales a tensor of any shape and float type down so its norm is at most" " `max_norm`." (fn clip ((g: (tensor E ..S)) (max_norm: E)) -> (tensor E ..S) (where (E float))
     (block
       (let n (call norm g))
@@ -86,35 +85,109 @@
           (let scale 1_000.0)
           (/ (call round (* loss scale)) scale)))
       (expr (call print "step" step (loss: shown))))))
-  (doc " Training batch number `step % 8`: each sequence's first `T` tokens, and" " the `T` tokens after them, one position later." (fn load ((step: i64)) -> (Batch _ T)
+  (doc " The windows of `text` that start at `starts`: each one's first `T` bytes," " and the `T` bytes after them, one position later." (fn windows ((text: (tensor u8 _)) (starts: (tensor i64 B))) -> (Batch B T)
     (block
-      (let all (call batch (call i32 (% step 8))))
+      (let mut all (call i32 (call zeros B (+ T 1))))
+      (for b (range 0 B)
+        (block
+          (let s (index starts b))
+          (= (index all b) (call i32 (index text (range s (+ (+ s T) 1)))))))
       (call Batch (tokens: (index all (range () ()) (range () T))) (targets: (index all (range () ()) (range 1 (+ T 1))))))))
-  (doc " What a training step gives back: the updated model, and the loss it was" " trained on." (struct Step
+  (doc " What a training step gives back: the updated model, its momentum, and" " the loss it was trained on." (struct Step
     (model: Model)
+    (velocity: Model)
     (loss: f32)))
-  (doc " One training step: forward pass, loss, gradient and an SGD update." (fn train_step ((model: Model) (data: (Batch _ T)) (step: i64)) -> Step
+  (doc " One training step: forward pass, loss, gradient and an SGD update with" " momentum. A step whose loss isn't finite, or is huge, changes nothing." (fn train_step ((model: Model) (velocity: Model) (data: (Batch _ T)) (step: i64)) -> Step
     (block
       (let logits (call (. model forward) (. data tokens)))
       (let loss (call cross_entropy logits (. data targets)))
       (expr (if (|| (not (call finite loss)) (> loss 1e4))
         (block
-          (return (call Step (model: model) (loss: loss))))))
+          (return (call Step (model: model) (velocity: velocity) (loss: loss))))))
       (let g (grad loss (wrt: model)))
       (let lr (if (< step WARMUP) (block (/ (* BASE_LR (call f32 (+ step 1))) WARMUP)) (block (* BASE_LR (** (paren (/ WARMUP (call f32 step))) 0.5)))))
-      (call Step (model: (- model (* lr (call clip_grad g (max_norm: 1.0))))) (loss: loss)))))
-  (doc " Builds a model, trains it for `steps` steps and returns the last loss." (fn train ((steps: i64)) -> f32
+      (let v (+ (* velocity MOMENTUM) (call clip_grad g (max_norm: 1.0))))
+      (call Step (model: (- model (* lr v))) (velocity: v) (loss: loss)))))
+  (doc " Builds a model, `θ`, and trains it for `steps` steps on random windows" " of `text`, or until the mean loss of the last 100 steps falls under" " 1e-3 (one lucky batch isn't enough). Prints the mean loss of the last" " 100 steps it trained (of all of them, if fewer)." (fn train ((text: (tensor u8 _)) (steps: i64)) -> Model
     (block
-      (let mut model (call Model))
-      (let mut loss 0.0_f32)
+      (let mut θ (call Model))
+      (let mut velocity (* θ 0.0))
+      (let mut recent (call zeros 100))
       (let mut step 0)
       (let mut done false)
       (while (&& (< step steps) (not done))
         (block
-          (let s (call train_step model (call load step) step))
-          (= model (. s model))
-          (= loss (. s loss))
-          (expr (call report step loss))
-          (= done (< loss 1e-3))
+          (let data (call windows text (call randint 0 (- (call len text) T) BATCH)))
+          (let s (call train_step θ velocity data step))
+          (= θ (. s model))
+          (= velocity (. s velocity))
+          (expr (call report step (. s loss)))
+          (= (index recent (% step 100)) (. s loss))
+          (= done (&& (>= step 99) (< (/ (call sum recent) 100.0) 1e-3)))
           (= step (+ step 1))))
-      loss))))
+      (let kept (if (< step 100) (block step) (block 100)))
+      (expr (call print "trained" (steps: step) (last_100_mean_loss: (/ (call sum recent) (call f32 kept)))))
+      θ)))
+  (doc " The mean loss over `count` windows spread evenly across `text`, from its" " first byte to the last window that fits, with no gradient." (fn eval_loss ((model: Model) (text: (tensor u8 _)) (count: i64)) -> f32
+    (block
+      (let last (- (- (call len text) T) 1))
+      (let spread (if (> count 1) (block (- count 1)) (block 1)))
+      (let mut total 0.0_f32)
+      (let mut done 0)
+      (while (< done count)
+        (block
+          (let b (if (< (- count done) BATCH) (block (- count done)) (block BATCH)))
+          (let mut starts (call i64 (call zeros b)))
+          (for k (range 0 b)
+            (block
+              (= (index starts k) (/ (* (paren (+ done k)) last) spread))))
+          (let data (call windows text starts))
+          (= total (+ total (* (call cross_entropy (call (. model forward) (. data tokens)) (. data targets)) (call f32 b))))
+          (= done (+ done b))))
+      (/ total (call f32 count)))))
+  (doc " How many times each of the 256 byte values occurs in `text`." (fn byte_counts ((text: (tensor u8 _))) -> (tensor i64 256)
+    (block
+      (let mut counts (call i64 (call zeros 256)))
+      (for b (range 0 256)
+        (block
+          (= (index counts b) (call sum (call i64 (== text (call u8 b)))))))
+      counts)))
+  (doc " The unigram entropy of `text` in nats: `-Σ p ln p` over the byte values" " that occur, `p` being the share of the bytes equal to the value. A model" " that ignored context could do no better than this loss." (fn unigram_entropy ((text: (tensor u8 N))) -> f64
+    (block
+      (let counts (call byte_counts text))
+      (let mut h 0.0_f64)
+      (for b (range 0 256) (block (if (> (index counts b) 0)
+        (block
+          (let p (/ (call f64 (index counts b)) (call f64 N)))
+          (= h (- h (* p (call log p))))))))
+      h)))
+  (doc " `n` bytes generated after `prompt`, one at a time: each is drawn from the" " model's prediction after the last `T` bytes." (fn generate ((model: Model) (prompt: (tensor u8 T)) (n: i64) (temperature: f32)) -> (tensor u8 _)
+    (block
+      (let mut out (call u8 (call zeros (+ T n))))
+      (= (index out (range () T)) prompt)
+      (for i (range 0 n)
+        (block
+          (let window (call reshape (call i32 (index out (range i (+ i T)))) 1 T))
+          (let logits (call (. model forward) window))
+          (= (index out (+ T i)) (call u8 (call sample (index logits 0 (- T 1)) (temperature: temperature))))))
+      (index out (range T ())))))
+  (doc " Trains on the first 90% of the text, measures the loss on both parts," " and writes a passage that continues the held-out text's first `T` bytes." (fn main ()
+    (block
+      (let text (call corpus))
+      (let n (call len text))
+      (let cut (/ (* n 9) 10))
+      (let train_text (index text (range () cut)))
+      (let held_out (index text (range cut ())))
+      (expr (call print "bytes" n (train: cut) (held_out: (- n cut))))
+      (expr (call print "unigram entropy (nats)" (train: (call unigram_entropy train_text))))
+      (let steps (if QUICK (block 300) (block STEPS)))
+      (let model (call train train_text steps))
+      (let count (/ (paren (- (call len held_out) 1)) T))
+      (let train_loss (call eval_loss model train_text count))
+      (let held_loss (call eval_loss model held_out count))
+      (expr (call print "final" (windows: count) (train_loss: train_loss) (held_out_loss: held_loss)))
+      (let prompt (index held_out (range () T)))
+      (expr (call print "prompt:"))
+      (expr (call print_text prompt))
+      (expr (call print "sample:" (temperature: TEMPERATURE)))
+      (expr (call print_text (call generate model prompt (if QUICK (block 100) (block SAMPLE_LEN)) TEMPERATURE)))))))

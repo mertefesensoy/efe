@@ -29,6 +29,10 @@ pub const SPECIAL: &[&str] = &[
     "parameters",
     "print",
     "load_idx",
+    "load_bytes",
+    "randint",
+    "sample",
+    "print_text",
 ];
 
 /// Every built-in function: the standard library's, in source order, then
@@ -113,7 +117,6 @@ mod tests {
                 "cross_entropy",
                 "embed",
                 "unembed",
-                "batch",
             ]
         );
         for name in SPECIAL {

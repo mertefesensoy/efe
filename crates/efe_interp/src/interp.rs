@@ -55,7 +55,9 @@ use crate::index;
 use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
-use crate::value::{Agg, Data, Tensor, Value, adopt, convert, is_float, type_text};
+use crate::value::{
+    Agg, Data, Tensor, Value, adopt, convert, is_float, tensor_type_text, type_text,
+};
 use crate::{Options, Stats};
 
 /// What a region ended with.
@@ -1215,6 +1217,17 @@ impl<'m, 'o> Interp<'m, 'o> {
                 self.construct(*def, vals, layer, at)
             }
             OpKind::Builtin {
+                func: Builtin::PrintText,
+                args,
+                ..
+            } => {
+                let x = match args.first() {
+                    Some(v) => self.get(fr, *v, at)?,
+                    None => Value::Unit,
+                };
+                self.print_text(&x, at)
+            }
+            OpKind::Builtin {
                 func: b,
                 args,
                 options,
@@ -1482,6 +1495,40 @@ impl<'m, 'o> Interp<'m, 'o> {
         })
     }
 
+    /// `print_text(x)` (decision 93): a `u8` scalar or row, decoded as
+    /// UTF-8 with U+FFFD for each ill-formed subpart, then a line break. A
+    /// weak integer takes `u8` (an error when it doesn't fit).
+    #[inline(never)]
+    fn print_text(&mut self, x: &Value, at: Span) -> R<Value> {
+        let Value::Tensor(t) = x else {
+            return Err(self.fail(Fail::new("`print_text` prints a `u8` tensor of bytes"), at));
+        };
+        let t = if t.weak {
+            adopt(t, ElemType::Num(Dtype::U8)).map_err(|e| self.fail(e, at))?
+        } else {
+            t.clone()
+        };
+        let Data::U8(bytes) = &*t.data else {
+            let f = Fail::new(format!(
+                "`print_text` prints bytes, a `u8` tensor, not `{}`",
+                tensor_type_text(&t)
+            ))
+            .hint("convert it to bytes first, as in `u8(x)`");
+            return Err(self.fail(f, at));
+        };
+        if t.rank() > 1 {
+            let f = Fail::new(format!(
+                "`print_text` prints a scalar or a row of bytes, not `{}`",
+                tensor_type_text(&t)
+            ))
+            .hint("print one row at a time, as in `print_text(x[0])`");
+            return Err(self.fail(f, at));
+        }
+        let text = crate::text::decode(bytes);
+        writeln!(self.out, "{text}").map_err(output_error)?;
+        Ok(Value::Unit)
+    }
+
     fn check_op(
         &mut self,
         v: Value,
@@ -1498,6 +1545,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let what = match reason {
                     CheckReason::Annotation => "this value".to_owned(),
                     CheckReason::Loaded => "the data `load_idx` read".to_owned(),
+                    CheckReason::LoadedBytes => "the data `load_bytes` read".to_owned(),
                     CheckReason::ScalarLogic => {
                         "the right side of a short-circuit, beside a scalar left side,".to_owned()
                     }
@@ -1508,6 +1556,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                         "annotate what the file holds, then convert or reshape it, \
                          as in `let x: tensor[u8; 60000, 28, 28] = load_idx(…);` and then \
                          `reshape(x, 60000, 784)`",
+                    );
+                }
+                if reason == CheckReason::LoadedBytes {
+                    fail = fail.hint(
+                        "a file's length is known only when it is read: annotate \
+                         `tensor[u8; _]` to take any length",
                     );
                 }
                 Err(self.fail(fail, at))

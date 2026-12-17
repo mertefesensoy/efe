@@ -69,9 +69,11 @@ pub(crate) enum Class {
     /// Its float result doesn't depend smoothly on its input: the gradient
     /// through it is zero, so its result isn't tracked.
     Zero,
-    /// Its result isn't a float (`argmax`, `finite`, `len`).
+    /// Its result isn't a float (`argmax`, `finite`, `len`, `sample`), or
+    /// isn't a value at all (`print_text`).
     NotFloat,
-    /// It takes no tensor to differentiate (`zeros`, `normal`, `load_idx`).
+    /// It takes no tensor to differentiate (`zeros`, `normal`, `randint`,
+    /// `load_idx`, `load_bytes`).
     NoInput,
 }
 
@@ -110,14 +112,17 @@ pub(crate) const fn builtin_class(b: Builtin) -> Class {
         | Builtin::Ceil
         | Builtin::ZerosLike
         | Builtin::OnesLike => Class::Zero,
-        Builtin::Argmax | Builtin::Finite | Builtin::Len => Class::NotFloat,
-        Builtin::Batch
-        | Builtin::Zeros
+        Builtin::Argmax | Builtin::Finite | Builtin::Len | Builtin::Sample | Builtin::PrintText => {
+            Class::NotFloat
+        }
+        Builtin::Zeros
         | Builtin::Ones
         | Builtin::Normal
         | Builtin::Uniform
         | Builtin::Parameters
-        | Builtin::LoadIdx => Class::NoInput,
+        | Builtin::LoadIdx
+        | Builtin::LoadBytes
+        | Builtin::Randint => Class::NoInput,
     }
 }
 

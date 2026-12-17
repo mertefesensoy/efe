@@ -1,10 +1,15 @@
 T: i64
 D: i64
-V: i64
+BATCH: i64
+STEPS: i64
 WARMUP: i64
 BASE_LR: f32
+MOMENTUM: f32
+SAMPLE_LEN: i64
+TEMPERATURE: f32
+QUICK: bool
+V: i64
 BETAS: tensor[f32; 2]
-ROT90: tensor[f32; 2, 2]
 CONFIG: Config
 n: i64
 q: tensor[bf16; B, _, D]
@@ -16,18 +21,46 @@ h: tensor[bf16; B, _, 4 * D]
 x: tensor[bf16; B, T, D]
 h: tensor[bf16; B, T, D]
 m: tensor[bf16; T, T]
-θ: tensor[f32; 32]
 n: E
 n: f32
 shown: f32
 scale: f32
-all: tensor[i32; _, _]
+all: tensor[i32; B, T + 1]
+s: i64
 logits: tensor[bf16; _, T, V]
 loss: f32
 g: Model
 lr: f32
-model: Model
-loss: f32
+v: Model
+θ: Model
+velocity: Model
+recent: tensor[f32; 100]
 step: i64
 done: bool
+data: Batch[BATCH, T]
 s: Step
+kept: i64
+last: i64
+spread: i64
+total: f32
+done: i64
+b: i64
+starts: tensor[i64; _]
+data: Batch[_, T]
+counts: tensor[i64; 256]
+counts: tensor[i64; 256]
+h: f64
+out: tensor[u8; _]
+window: tensor[i32; 1, T]
+logits: tensor[bf16; 1, T, V]
+text: tensor[u8; _]
+n: i64
+cut: i64
+train_text: tensor[u8; _]
+held_out: tensor[u8; _]
+steps: i64
+model: Model
+count: i64
+train_loss: f32
+held_loss: f32
+prompt: tensor[u8; T]

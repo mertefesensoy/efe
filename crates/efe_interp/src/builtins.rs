@@ -12,6 +12,12 @@
 //! - `softmax` subtracts each slice's maximum before `exp`, so large logits
 //!   don't overflow; `cross_entropy` uses the same log-sum-exp.
 //! - `max`, `min`, `maximum` and `minimum` give NaN when a NaN takes part.
+//! - `randint(low, high, n)` draws from `low..high` with [`Rng::below`],
+//!   unbiased and integer-only, so a seed gives the same draws everywhere.
+//! - `sample(logits, temperature: t)` draws one index per row from
+//!   `softmax(logits / t)` with one `f64` uniform per row (see [`sample`]).
+//! - `load_bytes` and `print_text`'s decoding live in [`crate::text`];
+//!   `print_text` itself writes to the output, so the interpreter runs it.
 
 use efe_ir::{Builtin, BuiltinOpt};
 use efe_parser::{Dtype, ElemType};
@@ -91,11 +97,6 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
             let table = transpose(t(1)?, None)?;
             ops::matmul(t(0)?, &table)?
         }
-        Builtin::Batch => {
-            return Err(Fail::new(
-                "`batch` has no data source yet: it stands in for training data in the sample programs",
-            ));
-        }
         Builtin::Parameters => {
             return Err(Fail::new(
                 "`parameters` isn't supported: a layer's gradient has the layer's own type",
@@ -153,6 +154,17 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
             Some(Value::Str(path)) => crate::idx::load(path)?,
             _ => return Err(Fail::new("`load_idx` takes its path as a string")),
         },
+        Builtin::LoadBytes => match c.args.first() {
+            Some(Value::Str(path)) => crate::text::load_bytes(path)?,
+            _ => return Err(Fail::new("`load_bytes` takes its path as a string")),
+        },
+        Builtin::Randint => randint(c.args, rng)?,
+        Builtin::Sample => sample(t(0)?, temperature(c.options)?, rng)?,
+        Builtin::PrintText => {
+            return Err(Fail::new(
+                "internal error: `print_text` writes output and runs as an op of its own",
+            ));
+        }
     };
     Ok(Value::Tensor(out))
 }
@@ -246,6 +258,121 @@ fn option(
         ))),
         None => Ok(default),
     }
+}
+
+// ----- Random draws -----
+
+/// `randint(low, high, n)`: `n` integers drawn from `low..high`, as an `i64`
+/// tensor (decision 92).
+fn randint(args: &[Value], rng: &mut Rng) -> Result<Tensor, Fail> {
+    let name = "randint";
+    let (Some(low), Some(high), Some(n)) = (args.first(), args.get(1), args.get(2)) else {
+        return Err(Fail::new(
+            "`randint` takes a low bound, a high bound and a count",
+        ));
+    };
+    let (low, high) = (int(low, name)?, int(high, name)?);
+    if low >= high {
+        return Err(Fail::new(format!(
+            "`randint` draws from `low..high`, and `{low}..{high}` is empty"
+        ))
+        .hint("the high bound is excluded: `randint(0, 10, n)` draws 0 to 9"));
+    }
+    // Every draw is below `high`, so `high` may be one past `i64::MAX`.
+    if low < i128::from(i64::MIN) || high > i128::from(i64::MAX) + 1 {
+        return Err(Fail::new(format!(
+            "`randint` gives `i64` values, and `{low}..{high}` reaches past `i64`'s range"
+        )));
+    }
+    let shape = sizes(std::slice::from_ref(n), name)?;
+    let count = element_count(&shape)?;
+    // At most 2^64 values. A span that fits a `u64` is drawn with `below`;
+    // the whole range, `i64::MIN..2^63`, is exactly 2^64 values, one per
+    // 64-bit draw.
+    let span = u64::try_from(high - low).ok();
+    let mut out: Vec<i64> = try_vec_with_capacity(count, &shape)?;
+    for _ in 0..count {
+        let x = match span {
+            Some(s) => rng.below(s),
+            None => rng.next_u64(),
+        };
+        let v = low + i128::from(x);
+        out.push(i64::try_from(v).unwrap_or(i64::MAX));
+    }
+    Ok(Tensor::new(shape, Data::I64(out)))
+}
+
+/// `sample`'s `temperature:` (1 by default): finite and above 0.
+fn temperature(options: &[(BuiltinOpt, Value)]) -> Result<f64, Fail> {
+    let t = option(options, BuiltinOpt::Temperature, 1.0, "sample")?;
+    if t.is_finite() && t > 0.0 {
+        Ok(t)
+    } else {
+        Err(Fail::new(format!(
+            "`sample`'s `temperature:` must be finite and above 0, not {t}"
+        ))
+        .hint("for the most likely index, use `argmax`"))
+    }
+}
+
+/// `sample(logits, temperature: t)` (decision 93): for each row of the last
+/// dimension, in row-major order, one index `i` drawn with probability
+/// `softmax(logits / t)ᵢ`, as an `i64` tensor of the other dimensions.
+///
+/// Per row, in `f64`: `m` is the largest finite logit and the weights are
+/// `wᵢ = exp((xᵢ − m) / t)` (0 for `-inf`), so the largest is 1 and none
+/// overflows. One uniform `u` in `[0, 1)` gives the target `u · Σw`; the
+/// result is the first `i` whose running sum passes it, or the last index
+/// with a weight if rounding leaves none. NaN and `+inf` are errors, and so
+/// is a row with no finite logit.
+pub fn sample(x: &Tensor, t: f64, rng: &mut Rng) -> Result<Tensor, Fail> {
+    let Some((&v, rows_shape)) = x.shape.split_last() else {
+        return Err(Fail::new(
+            "`sample` needs logits with at least one dimension, not a scalar",
+        ));
+    };
+    if !x.is_float() {
+        return Err(Fail::new(format!(
+            "`sample` needs float logits, not `{}`",
+            tensor_type_text(x)
+        )));
+    }
+    let rows = element_count(rows_shape)?;
+    let mut out: Vec<i64> = try_vec_with_capacity(rows, rows_shape)?;
+    let mut weights = Vec::with_capacity(v);
+    for r in 0..rows {
+        let row = (0..v).map(|j| x.data.f64_at(r * v + j));
+        let mut m = f64::NEG_INFINITY;
+        for (j, l) in row.clone().enumerate() {
+            if l.is_nan() || l == f64::INFINITY {
+                return Err(Fail::new(format!(
+                    "`sample` can't draw from a logit of {l} (row {r}, index {j})"
+                ))
+                .hint("logits must be finite, or `-inf` for an index that can't be drawn"));
+            }
+            m = m.max(l);
+        }
+        if m == f64::NEG_INFINITY {
+            return Err(Fail::new(format!(
+                "`sample` needs a finite logit in every row, and row {r} has none"
+            )));
+        }
+        weights.clear();
+        weights.extend(row.map(|l| ((l - m) / t).exp()));
+        let total: f64 = weights.iter().sum();
+        let target = rng.unit(true) * total;
+        let mut acc = 0.0;
+        let mut pick = weights.iter().rposition(|&w| w > 0.0).unwrap_or(0);
+        for (j, w) in weights.iter().enumerate() {
+            acc += w;
+            if target < acc {
+                pick = j;
+                break;
+            }
+        }
+        out.push(i64::try_from(pick).unwrap_or(i64::MAX));
+    }
+    Ok(Tensor::new(rows_shape.to_vec(), Data::I64(out)))
 }
 
 /// The element type of a float result: the op's, or a weak `f64` (C4).

@@ -462,7 +462,6 @@ pub enum Builtin {
     CrossEntropy,
     Embed,
     Unembed,
-    Batch,
     Len,
     Transpose,
     Reshape,
@@ -475,11 +474,15 @@ pub enum Builtin {
     Minimum,
     Parameters,
     LoadIdx,
+    LoadBytes,
+    Randint,
+    Sample,
+    PrintText,
 }
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 42] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -506,7 +509,6 @@ impl Builtin {
         Self::CrossEntropy,
         Self::Embed,
         Self::Unembed,
-        Self::Batch,
         Self::Len,
         Self::Transpose,
         Self::Reshape,
@@ -519,6 +521,10 @@ impl Builtin {
         Self::Minimum,
         Self::Parameters,
         Self::LoadIdx,
+        Self::LoadBytes,
+        Self::Randint,
+        Self::Sample,
+        Self::PrintText,
     ];
 
     /// The built-in's name, as called.
@@ -551,7 +557,6 @@ impl Builtin {
             Self::CrossEntropy => "cross_entropy",
             Self::Embed => "embed",
             Self::Unembed => "unembed",
-            Self::Batch => "batch",
             Self::Len => "len",
             Self::Transpose => "transpose",
             Self::Reshape => "reshape",
@@ -564,6 +569,10 @@ impl Builtin {
             Self::Minimum => "minimum",
             Self::Parameters => "parameters",
             Self::LoadIdx => "load_idx",
+            Self::LoadBytes => "load_bytes",
+            Self::Randint => "randint",
+            Self::Sample => "sample",
+            Self::PrintText => "print_text",
         }
     }
 
@@ -575,7 +584,7 @@ impl Builtin {
 }
 
 /// A named option of a built-in call: `axis:`, `mean:`, `std:`, `low:`,
-/// `high:`.
+/// `high:`, `temperature:`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltinOpt {
     /// `axis:` on `len`, the reductions, `argmax` and `softmax`.
@@ -588,6 +597,8 @@ pub enum BuiltinOpt {
     Low,
     /// `high:` on `uniform`.
     High,
+    /// `temperature:` on `sample`.
+    Temperature,
 }
 
 impl BuiltinOpt {
@@ -600,15 +611,23 @@ impl BuiltinOpt {
             Self::Std => "std",
             Self::Low => "low",
             Self::High => "high",
+            Self::Temperature => "temperature",
         }
     }
 
     /// The option labelled `name`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Axis, Self::Mean, Self::Std, Self::Low, Self::High]
-            .into_iter()
-            .find(|o| o.name() == name)
+        [
+            Self::Axis,
+            Self::Mean,
+            Self::Std,
+            Self::Low,
+            Self::High,
+            Self::Temperature,
+        ]
+        .into_iter()
+        .find(|o| o.name() == name)
     }
 }
 
@@ -623,6 +642,9 @@ pub enum CheckReason {
     /// What `load_idx` read, against the `let` annotation it initializes
     /// (decision 58).
     Loaded,
+    /// What `load_bytes` read, against the `let` annotation it initializes
+    /// (decision 90).
+    LoadedBytes,
 }
 
 /// What an op does. Operands are [`ValueId`]s of the same function.

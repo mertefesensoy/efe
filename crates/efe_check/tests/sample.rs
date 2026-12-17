@@ -72,8 +72,8 @@ fn undoing_a_sample_fix_is_an_error() {
         ),
         // The update scales the gradient by a float; an integer is an error.
         (
-            "model - lr * clip_grad(",
-            "model - step * clip_grad(",
+            "model - lr * v",
+            "model - step * v",
             "a layer scales by a float, not `i64`",
         ),
     ];

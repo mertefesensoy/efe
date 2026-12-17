@@ -325,6 +325,12 @@ pub fn f32_ty() -> ElemType {
     ElemType::from_name("f32").unwrap_or(ElemType::Bool)
 }
 
+/// `u8`, a byte: what `load_bytes` reads and `print_text` prints.
+#[must_use]
+pub fn u8_ty() -> ElemType {
+    ElemType::from_name("u8").unwrap_or(ElemType::Bool)
+}
+
 /// `i64`, the default for an integer literal.
 #[must_use]
 pub fn i64_ty() -> ElemType {

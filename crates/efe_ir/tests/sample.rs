@@ -59,6 +59,9 @@ fn the_sample_has_the_expected_functions() {
         "future_mask",
         "train_step",
         "train",
+        "windows",
+        "generate",
+        "corpus",
         "WARMUP.init",
     ] {
         assert!(names.contains(&want), "no `{want}` in {names:?}");
@@ -71,6 +74,7 @@ fn the_sample_has_the_expected_functions() {
         .map(|f| f.name.as_str())
         .collect();
     assert_eq!(taped, ["train_step"]);
-    // The sample has no `main`.
-    assert_eq!(m.main, None);
+    // Since Stage 4 the sample runs: it has a `main`.
+    let main = m.main.expect("the sample has a `main`");
+    assert_eq!(m.functions[main.0 as usize].name, "main");
 }

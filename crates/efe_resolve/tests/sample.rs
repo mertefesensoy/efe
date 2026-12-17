@@ -88,12 +88,12 @@ fn the_sample_names_point_at_their_declarations() {
     assert_eq!(at(&out, "softmax", 0).0, DefKind::BuiltinFn);
     assert_eq!(at(&out, "print(", 0).0, DefKind::BuiltinFn);
     assert_eq!(at(&out, "clip_grad(g, max_norm", 0).0, DefKind::Fn);
-    assert_eq!(at(&out, "θ[i] =", 0).0, DefKind::Local { mutable: true });
+    assert_eq!(at(&out, "m[i, j] =", 0).0, DefKind::Local { mutable: true });
     assert!(matches!(
         at(&out, "step < WARMUP", 0).0,
         DefKind::Param { .. }
     ));
-    assert_eq!(at(&out, "i] =", 0).0, DefKind::LoopVar);
+    assert_eq!(at(&out, "i, j] =", 0).0, DefKind::LoopVar);
     assert_eq!(
         at(&out, "Attention = Attention", 0),
         (DefKind::Layer, Some("layer Attention {"), Role::Type)

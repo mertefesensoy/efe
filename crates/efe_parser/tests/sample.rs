@@ -60,7 +60,7 @@ fn sample_matches_the_golden_snapshot() {
 fn sample_spans_nest_and_lie_on_char_boundaries() {
     // `check_invariants` walks every node: each span is in bounds and on char
     // boundaries, and each parent span contains its children. The sample has
-    // non-ASCII names (`θ`, `∇θ`, `W₁`), so the boundary check is not trivial.
+    // non-ASCII names (`θ`, `W₁`), so the boundary check is not trivial.
     let out = parsed(SAMPLE);
     check_invariants(SAMPLE, &out);
     assert!(SAMPLE.contains('θ') && SAMPLE.contains('₁'));
@@ -96,7 +96,9 @@ fn sample_uses_every_node_kind() {
         "lit:bool",
         "lit:suffix",
         "expr:array",
-        "expr:array-nested",
+        // Nested arrays left the sample with `ROT90` (Stage 4, at the
+        // owner's request); `exprs.rs` and the IR's `programs/builtins.efe`
+        // cover them.
         "expr:block",
         "expr:paren",
         "expr:unary",
