@@ -66,10 +66,6 @@ pub enum LexErrorKind {
         /// How many characters the run holds.
         count: u32,
     },
-    /// A `|` that is not part of `||` or `|>`.
-    LonePipe,
-    /// A `&` that is not part of `&&`.
-    LoneAmpersand,
     /// A string with no closing `"` before the end of its line or of the file.
     UnterminatedString,
     /// A backslash escape other than `\n \t \r \0 \\ \"` and `\u{…}`. Holds the
@@ -87,8 +83,44 @@ pub enum LexErrorKind {
     TrailingUnderscore,
     /// An `_suffix` that is not one of the 15 dtype suffixes, as in `3_f128`.
     UnknownSuffix,
-    /// Identifier characters glued directly onto a number, as in `3abc` or `0x1F`.
+    /// Identifier characters glued directly onto a number, as in `3abc`.
     IdentAfterNumber,
+    /// A radix prefix with no digit of its base after it, as in `0x` or
+    /// `0b_1`. Holds the base: 16, 8 or 2.
+    MissingRadixDigits(u32),
+    /// A character that isn't a digit of the literal's base, as in `0b102`,
+    /// `0o8` or `0xFG`.
+    InvalidDigit {
+        /// The base: 16, 8 or 2.
+        base: u32,
+        /// The first character that isn't a digit of it.
+        digit: char,
+    },
+    /// A fraction or a float suffix on a hex, octal or binary literal, as in
+    /// `0x1.5` or `0x1_f32` (where `_f32` would otherwise read as hex
+    /// digits). Such literals are integers. Holds the base.
+    RadixNotInteger(u32),
+    /// An uppercase radix prefix, as in `0X1F`, `0B1` or `0O7`. Holds the
+    /// letter as written.
+    UppercaseRadixPrefix(char),
+}
+
+/// The name of a radix in messages: "hex", "octal" or "binary".
+fn radix_name(base: u32) -> &'static str {
+    match base {
+        16 => "hex",
+        8 => "octal",
+        _ => "binary",
+    }
+}
+
+/// A radix's prefix: `0x`, `0o` or `0b`.
+fn radix_prefix(base: u32) -> &'static str {
+    match base {
+        16 => "0x",
+        8 => "0o",
+        _ => "0b",
+    }
 }
 
 /// What is wrong with a `\u{…}` escape in a string literal.
@@ -146,8 +178,6 @@ impl LexErrorKind {
             Self::InvalidWhitespace { .. } => {
                 "only space, tab, CR and LF are whitespace; this often comes from text copied out of a PDF or web page"
             }
-            Self::LonePipe => "did you mean || or |>?",
-            Self::LoneAmpersand => "did you mean &&?",
             Self::UnterminatedString => "close the string with `\"` on the same line",
             Self::InvalidEscape(_) => r#"valid escapes are \n \t \r \0 \\ \" and \u{…}"#,
             Self::InvalidUnicodeEscape(e) => match e {
@@ -174,6 +204,21 @@ impl LexErrorKind {
             Self::IdentAfterNumber => {
                 "put a space between the number and the name, or use a dtype suffix such as `_f32`"
             }
+            Self::MissingRadixDigits(base) | Self::InvalidDigit { base, .. } => match base {
+                16 => "hex digits are 0 to 9 and a to f (or A to F), as in `0x3F`",
+                8 => "octal digits are 0 to 7, as in `0o17`",
+                _ => "binary digits are 0 and 1, as in `0b1010`",
+            },
+            Self::RadixNotInteger(base) => match base {
+                16 => "it is an integer; convert it, as in `f32(0x3F)`",
+                8 => "it is an integer; convert it, as in `f32(0o17)`",
+                _ => "it is an integer; convert it, as in `f32(0b1010)`",
+            },
+            Self::UppercaseRadixPrefix(c) => match c {
+                'X' => "write the prefix in lowercase: `0x`",
+                'O' => "write the prefix in lowercase: `0o`",
+                _ => "write the prefix in lowercase: `0b`",
+            },
         }))
     }
 }
@@ -210,8 +255,6 @@ impl fmt::Display for LexErrorKind {
                     )
                 }
             }
-            Self::LonePipe => f.write_str("unexpected `|`"),
-            Self::LoneAmpersand => f.write_str("unexpected `&`"),
             Self::UnterminatedString => f.write_str("unterminated string literal"),
             Self::InvalidEscape(c) => {
                 write!(f, "invalid escape sequence `\\{}`", Shown(*c))
@@ -242,6 +285,21 @@ impl fmt::Display for LexErrorKind {
             }
             Self::UnknownSuffix => f.write_str("unknown dtype suffix"),
             Self::IdentAfterNumber => f.write_str("identifier characters directly after a number"),
+            Self::MissingRadixDigits(base) => write!(
+                f,
+                "`{}` has no {} digits after it",
+                radix_prefix(*base),
+                radix_name(*base)
+            ),
+            Self::InvalidDigit { base, digit } => {
+                write!(f, "`{}` isn't a {} digit", Shown(*digit), radix_name(*base))
+            }
+            Self::RadixNotInteger(base) => write!(
+                f,
+                "a {} literal can't have a fraction or a float suffix",
+                radix_name(*base)
+            ),
+            Self::UppercaseRadixPrefix(c) => write!(f, "the prefix `0{c}` must be lowercase"),
         }
     }
 }
@@ -286,13 +344,19 @@ mod tests {
 
     #[test]
     fn display_includes_position_message_and_hint() {
-        let e = err(LexErrorKind::LonePipe);
+        let e = err(LexErrorKind::InvalidDigit {
+            base: 2,
+            digit: '2',
+        });
         assert_eq!(
             e.to_string(),
-            "2:3: unexpected `|`; help: did you mean || or |>?"
+            "2:3: `2` isn't a binary digit; help: binary digits are 0 and 1, as in `0b1010`"
         );
-        let e = err(LexErrorKind::LoneAmpersand);
-        assert_eq!(e.to_string(), "2:3: unexpected `&`; help: did you mean &&?");
+        let e = err(LexErrorKind::UppercaseRadixPrefix('X'));
+        assert_eq!(
+            e.to_string(),
+            "2:3: the prefix `0X` must be lowercase; help: write the prefix in lowercase: `0x`"
+        );
     }
 
     #[test]
@@ -345,8 +409,6 @@ mod tests {
                 first: '\u{2003}',
                 count: 2,
             },
-            LexErrorKind::LonePipe,
-            LexErrorKind::LoneAmpersand,
             LexErrorKind::UnterminatedString,
             LexErrorKind::InvalidEscape('q'),
             LexErrorKind::InvalidUnicodeEscape(UnicodeEscapeError::NoBrace),
@@ -360,6 +422,13 @@ mod tests {
             LexErrorKind::TrailingUnderscore,
             LexErrorKind::UnknownSuffix,
             LexErrorKind::IdentAfterNumber,
+            LexErrorKind::MissingRadixDigits(16),
+            LexErrorKind::InvalidDigit {
+                base: 8,
+                digit: '9',
+            },
+            LexErrorKind::RadixNotInteger(2),
+            LexErrorKind::UppercaseRadixPrefix('O'),
         ];
         for kind in kinds {
             assert!(!kind.to_string().is_empty());

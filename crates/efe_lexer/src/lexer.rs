@@ -232,22 +232,30 @@ impl<'a> Lexer<'a> {
             '*' => self.pick('*', TokenKind::StarStar, TokenKind::Star),
             '=' => self.pick('=', TokenKind::EqEq, TokenKind::Eq),
             '!' => self.pick('=', TokenKind::BangEq, TokenKind::Bang),
-            '<' => self.pick('=', TokenKind::LtEq, TokenKind::Lt),
-            '>' => self.pick('=', TokenKind::GtEq, TokenKind::Gt),
+            '<' => match self.peek() {
+                Some('=') => self.take(TokenKind::LtEq),
+                Some('<') => self.take(TokenKind::LtLt),
+                _ => TokenKind::Lt,
+            },
+            '>' => match self.peek() {
+                Some('=') => self.take(TokenKind::GtEq),
+                Some('>') => self.take(TokenKind::GtGt),
+                _ => TokenKind::Gt,
+            },
+            '^' => TokenKind::Caret,
             '.' => match self.peek() {
                 Some('.') => self.take(TokenKind::DotDot),
                 Some('*') => self.take(TokenKind::DotStar),
                 _ => TokenKind::Dot,
             },
+            // Maximal munch: `||` and `|>` before `|`, `&&` before `&`
+            // (decision 107), so `a | |> f` is `a`, `|`, `|>`, `f`.
             '|' => match self.peek() {
                 Some('|') => self.take(TokenKind::PipePipe),
                 Some('>') => self.take(TokenKind::PipeGt),
-                _ => self.fail(LexErrorKind::LonePipe, start),
+                _ => TokenKind::Pipe,
             },
-            '&' => match self.peek() {
-                Some('&') => self.take(TokenKind::AmpAmp),
-                _ => self.fail(LexErrorKind::LoneAmpersand, start),
-            },
+            '&' => self.pick('&', TokenKind::AmpAmp, TokenKind::Amp),
             '"' => self.scan_string(start),
             c if c.is_ascii_digit() => self.scan_number(start),
             c if is_ident_start(c) => self.scan_ident(start),
@@ -288,7 +296,7 @@ impl<'a> Lexer<'a> {
     ///
     /// The run continues while chars stay invalid and stay in the same class:
     /// non-ASCII whitespace and other invalid chars form separate runs so each
-    /// gets the right message. `|`, `&` and every valid token start end a run.
+    /// gets the right message. Every valid token start ends a run.
     fn scan_invalid_run(&mut self, first: char, start: Mark) -> TokenKind<'a> {
         let whitespace_run = first.is_whitespace();
         let mut count: u32 = 1;
@@ -424,6 +432,20 @@ impl<'a> Lexer<'a> {
     /// identifier-like run glued to the number is swallowed too, and the whole run
     /// becomes one `Error` token with one error.
     fn scan_number(&mut self, start: Mark) -> TokenKind<'a> {
+        // `0x`, `0o`, `0b` (decision 116). A leading zero alone stays
+        // decimal: `017` is seventeen, as in Rust.
+        if self.slice(start.pos, self.pos) == "0" {
+            match self.peek() {
+                Some('x') => return self.scan_radix(start, 16),
+                Some('o') => return self.scan_radix(start, 8),
+                Some('b') => return self.scan_radix(start, 2),
+                Some(c @ ('X' | 'O' | 'B')) => {
+                    self.eat_while(is_ident_continue);
+                    return self.fail(LexErrorKind::UppercaseRadixPrefix(c), start);
+                }
+                _ => {}
+            }
+        }
         self.eat_digit_run();
         let mut is_float = false;
         let mut problem = None;
@@ -490,6 +512,105 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// A hex, octal or binary literal; `0` is consumed and the cursor is on
+    /// the prefix letter.
+    ///
+    /// ```text
+    /// radix  = "0" ("x" | "o" | "b") R { ["_"] R } [ "_" int-suffix ]
+    /// ```
+    ///
+    /// with `R` a digit of the base. An `_` followed by a whole dtype
+    /// suffix that ends the literal is the suffix, even in hex, where `f32`
+    /// would otherwise read as digits: an integer suffix is kept, a float
+    /// one is an error (`0x1_f32`). Otherwise an `_` is a separator when a
+    /// digit of the base follows it. Like a decimal literal, the whole
+    /// glued run becomes one `Error` token on any problem.
+    fn scan_radix(&mut self, start: Mark, base: u32) -> TokenKind<'a> {
+        self.advance(); // x, o or b
+        match self.peek() {
+            Some(c) if c.is_digit(base) => {}
+            Some(c) if c.is_ascii_alphanumeric() => {
+                self.eat_while(is_ident_continue);
+                return self.fail(LexErrorKind::InvalidDigit { base, digit: c }, start);
+            }
+            _ => {
+                self.eat_while(is_ident_continue);
+                return self.fail(LexErrorKind::MissingRadixDigits(base), start);
+            }
+        }
+        let mut problem = None;
+        let mut suffix = None;
+        let mut digits_end;
+        loop {
+            digits_end = self.pos;
+            match self.peek() {
+                Some(c) if c.is_digit(base) => {
+                    self.advance();
+                }
+                Some('_') => {
+                    // A suffix is at most 6 chars (`f8e4m3`); 7 are read so a
+                    // longer run is never one. Bounded, so a literal with many
+                    // separators stays linear.
+                    let word: String = self
+                        .rest()
+                        .chars()
+                        .skip(1)
+                        .take(7)
+                        .take_while(|&c| is_ident_continue(c))
+                        .collect();
+                    if let Some(d) = Dtype::from_suffix(&word) {
+                        self.advance(); // _
+                        self.eat_while(is_ident_continue);
+                        if d.is_float() {
+                            problem = Some(LexErrorKind::RadixNotInteger(base));
+                        } else {
+                            suffix = Some(d);
+                        }
+                        break;
+                    }
+                    match self.peek_next() {
+                        Some(c) if c.is_digit(base) => {
+                            self.advance(); // a separator
+                        }
+                        Some(c) if is_suffix_start(c) => {
+                            self.advance();
+                            self.eat_while(is_ident_continue);
+                            problem = Some(LexErrorKind::UnknownSuffix);
+                            break;
+                        }
+                        _ => {
+                            self.advance();
+                            problem = Some(LexErrorKind::TrailingUnderscore);
+                            break;
+                        }
+                    }
+                }
+                Some('.') if self.peek_next().is_some_and(|c| c.is_ascii_digit()) => {
+                    self.advance();
+                    self.eat_while(|c| c.is_ascii_alphanumeric() || c == '_');
+                    problem = Some(LexErrorKind::RadixNotInteger(base));
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if let Some(c) = self.peek().filter(|&c| is_ident_continue(c)) {
+            self.eat_while(is_ident_continue);
+            problem.get_or_insert(if suffix.is_none() && c.is_ascii_alphanumeric() {
+                LexErrorKind::InvalidDigit { base, digit: c }
+            } else {
+                LexErrorKind::IdentAfterNumber
+            });
+        }
+        if let Some(kind) = problem {
+            return self.fail(kind, start);
+        }
+        TokenKind::Int {
+            digits: self.slice(start.pos, digits_end),
+            suffix,
+        }
+    }
+
     /// Consumes digits and `_` separators. An `_` counts as a separator only when
     /// a digit follows it; any other `_` is left for the suffix logic. Called with
     /// the cursor on or just after a digit.
@@ -509,7 +630,7 @@ impl<'a> Lexer<'a> {
     }
 }
 
-/// Can `c` begin a token (valid or a lone `|`/`&`)? Used to end invalid-char runs.
+/// Can `c` begin a token? Used to end invalid-char runs.
 fn starts_token(c: char) -> bool {
     matches!(
         c,
@@ -534,6 +655,7 @@ fn starts_token(c: char) -> bool {
             | '.'
             | '|'
             | '&'
+            | '^'
             | '"'
     ) || c.is_ascii_digit()
         || is_ident_start(c)

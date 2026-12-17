@@ -10,6 +10,7 @@ use common::{golden, ir, root};
 
 /// The programs, so that a missing file fails instead of being skipped.
 const PROGRAMS: &[&str] = &[
+    "bits",
     "builtins",
     "constants",
     "early_return",

@@ -844,7 +844,12 @@ pub(crate) fn rule(op: Op<'_>, inputs: &[&Tensor], out: &Tensor) -> Result<Optio
             | BinOp::Le
             | BinOp::Ge
             | BinOp::And
-            | BinOp::Or => None,
+            | BinOp::Or
+            | BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor
+            | BinOp::Shl
+            | BinOp::Shr => None,
         },
         // Only float to float reaches here: an integer result returned above.
         Op::Convert => Some(Rule::Same),

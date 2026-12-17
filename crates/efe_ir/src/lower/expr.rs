@@ -426,6 +426,11 @@ impl<'a> Fb<'_, '_, 'a> {
             BinaryOp::Ge => BinOp::Ge,
             BinaryOp::And => BinOp::And,
             BinaryOp::Or => BinOp::Or,
+            BinaryOp::BitAnd => BinOp::BitAnd,
+            BinaryOp::BitOr => BinOp::BitOr,
+            BinaryOp::BitXor => BinOp::BitXor,
+            BinaryOp::Shl => BinOp::Shl,
+            BinaryOp::Shr => BinOp::Shr,
             BinaryOp::Pipe => BinOp::Add,
         };
         if let Ty::Layer { def, .. } = ty {
@@ -823,7 +828,9 @@ fn pop_n(values: &mut Vec<ValueId>, n: usize) -> Vec<ValueId> {
 /// `i128::MAX`, which no type holds, so storing it fails when the program
 /// runs.
 fn parse_int(digits: &str) -> i128 {
-    digits.replace('_', "").parse::<i128>().unwrap_or(i128::MAX)
+    efe_lexer::int_value(digits)
+        .and_then(|v| i128::try_from(v).ok())
+        .unwrap_or(i128::MAX)
 }
 
 /// True if two types have the same element type.

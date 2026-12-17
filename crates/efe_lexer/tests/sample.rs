@@ -37,7 +37,21 @@ fn sample_spans_match_token_text_and_never_overlap() {
 fn sample_uses_every_token_kind() {
     let out = lex(SAMPLE);
     let seen: BTreeSet<&str> = out.tokens.iter().map(|t| t.kind.name()).collect();
-    let mut wanted: Vec<&str> = TokenKind::FIXED.iter().map(|k| k.name()).collect();
+    // The fixture is frozen (its bytes are what these tests check), so the
+    // bit operators that came later (Stage G1, decision 107) are exempt;
+    // `operators.rs` covers them.
+    let later = [
+        TokenKind::Amp,
+        TokenKind::Pipe,
+        TokenKind::Caret,
+        TokenKind::LtLt,
+        TokenKind::GtGt,
+    ];
+    let mut wanted: Vec<&str> = TokenKind::FIXED
+        .iter()
+        .filter(|k| !later.contains(k))
+        .map(|k| k.name())
+        .collect();
     wanted.extend(["Ident", "Int", "Float", "Str", "DocComment", "Eof"]);
     let missing: Vec<_> = wanted.iter().filter(|name| !seen.contains(*name)).collect();
     assert!(missing.is_empty(), "attention.efe lacks {missing:?}");

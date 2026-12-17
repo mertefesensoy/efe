@@ -126,7 +126,123 @@ impl<'a> Checker<'a, '_> {
             | BinaryOp::Rem
             | BinaryOp::ElemMul
             | BinaryOp::Pow => self.arithmetic(op, &lt, &rt, span, lhs, rhs),
+            BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr => self.bitwise(op, &lt, &rt, span, lhs, rhs),
         }
+    }
+
+    /// `& | ^ << >>` (decisions 107 and 117; decision 120, D3): integers
+    /// only, elementwise, shapes broadcasting as for `+`. `& | ^` need one
+    /// element type on both sides, as arithmetic does. A shift's count may
+    /// be any integer type, and the result has the left side's type; a
+    /// count known here is checked against that type's width once
+    /// inference is done (`shift_counts`).
+    #[inline(never)]
+    fn bitwise(
+        &mut self,
+        op: BinaryOp,
+        lt: &TensorTy,
+        rt: &TensorTy,
+        span: Span,
+        lhs: &Expr<'a>,
+        rhs: &Expr<'a>,
+    ) -> Ty {
+        for (t, e) in [(lt, lhs), (rt, rhs)] {
+            if !self.integer_operand(op, t.dtype, e, lhs, rhs) {
+                return Ty::Error;
+            }
+        }
+        let shift = matches!(op, BinaryOp::Shl | BinaryOp::Shr);
+        let dtype = if shift {
+            lt.dtype
+        } else {
+            match self.combine(op, lt, rt, lhs, rhs) {
+                Some(dt) => dt,
+                None => return Ty::Error,
+            }
+        };
+        let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        let Some(shape) = self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides))
+        else {
+            return Ty::Error;
+        };
+        let count = rt.value.as_ref().and_then(|p| self.fold(p));
+        if shift {
+            if let Some(n) = count {
+                self.shifts.push((lhs.span, rhs.span, n));
+            }
+        }
+        // A value computed from known integers keeps its value, as `T - 1`
+        // does, but only where it is the value the program computes: `<<`
+        // depends on the width, which an untyped left side doesn't have yet
+        // (it may become an `i4`), except in an untyped constant, which runs
+        // as an `i64`.
+        let left = lt.value.as_ref().and_then(|p| self.fold(p));
+        let width = match self.infer.resolve(lt.dtype) {
+            Dt::Known(ElemType::Num(d)) => {
+                crate::bits::width(d).map(|w| (w, crate::bits::is_signed(d)))
+            }
+            Dt::Var(_) if self.untyped_init => Some((64, true)),
+            _ => None,
+        };
+        let value = match (left, count) {
+            (Some(a), Some(b)) if shape.is_scalar() => {
+                fold_bits(op, a, b, width).map(Poly::constant)
+            }
+            _ => None,
+        };
+        Ty::from_tensor(TensorTy {
+            dtype,
+            shape,
+            value,
+        })
+    }
+
+    /// Reports an operand of a bit operator that isn't an integer, with a
+    /// hint for the likely intent (`&&` for `&` on `bool`, `**` for `^` on
+    /// floats); true if it is one, or may be. An untyped number becomes an
+    /// integer here.
+    fn integer_operand(
+        &mut self,
+        op: BinaryOp,
+        dt: Dt,
+        e: &Expr<'a>,
+        lhs: &Expr<'a>,
+        rhs: &Expr<'a>,
+    ) -> bool {
+        let sym = op.as_str();
+        let dt = self.infer.resolve(dt);
+        let hint = match dt {
+            Dt::Known(ElemType::Bool) => match op {
+                BinaryOp::BitAnd => Some("for logic on `bool`, use `&&`".to_owned()),
+                BinaryOp::BitOr => Some("for logic on `bool`, use `||`".to_owned()),
+                BinaryOp::BitXor => Some("for exclusive or on `bool`, use `!=`".to_owned()),
+                _ => None,
+            },
+            _ if self.float_like(dt) => (op == BinaryOp::BitXor)
+                .then(|| crate::bits::caret_hint(self.arg_text(lhs), self.arg_text(rhs))),
+            Dt::Param(_) => {
+                return !self.lacks_kind(dt, Kind::Int, &format!("`{sym}`"), e.span);
+            }
+            Dt::Var(_) => {
+                // An untyped number (`1 << n`) is an integer here.
+                let int = self.infer.fresh(Kind::Int);
+                return self.infer.unify(dt, int).is_ok();
+            }
+            _ => return true,
+        };
+        let shown = self.show_dt(dt);
+        self.error(
+            CheckErrorKind::WrongOperand,
+            e.span,
+            format!("`{sym}` works on integers, not `{shown}`"),
+            None,
+            hint,
+        );
+        false
     }
 
     /// An operator with a `str` on at least one side (decisions 105–106,
@@ -902,6 +1018,32 @@ impl<'a> Checker<'a, '_> {
 }
 
 /// True if the rank is known and not 0.
+/// `a op b` on two known integers, as the program computes it. `& | ^` and
+/// `>>` give the same value in every type that holds `a` and `b`; `<<`
+/// keeps the low bits of its type's `width` (bits, signed), so it folds
+/// only when that width is known (decision 117: bits pushed out are
+/// discarded).
+fn fold_bits(op: BinaryOp, a: i64, b: i64, width: Option<(u32, bool)>) -> Option<i64> {
+    match op {
+        BinaryOp::BitAnd => Some(a & b),
+        BinaryOp::BitOr => Some(a | b),
+        BinaryOp::BitXor => Some(a ^ b),
+        BinaryOp::Shr => u32::try_from(b).ok().filter(|&n| n < 64).map(|n| a >> n),
+        BinaryOp::Shl => {
+            let (bits, signed) = width?;
+            let n = u32::try_from(b).ok().filter(|&n| n < bits)?;
+            let raw = (i128::from(a) << n) & ((1_i128 << bits) - 1);
+            let v = if signed && raw >> (bits - 1) & 1 == 1 {
+                raw - (1_i128 << bits)
+            } else {
+                raw
+            };
+            i64::try_from(v).ok()
+        }
+        _ => None,
+    }
+}
+
 fn has_rank(shape: &Shape) -> bool {
     shape.rest.is_none() && !shape.prefix.is_empty()
 }

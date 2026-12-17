@@ -406,7 +406,7 @@ pub enum Lit<'a> {
 pub enum UnaryOp {
     /// `-` negation
     Neg,
-    /// `!` logical not
+    /// `!`: logical not on a `bool`, bitwise not on an integer
     Not,
 }
 
@@ -431,6 +431,16 @@ pub enum BinaryOp {
     Ge,
     /// `|>`: `x |> f` passes `x` through `f`.
     Pipe,
+    /// `|` bitwise or
+    BitOr,
+    /// `^` bitwise exclusive or
+    BitXor,
+    /// `&` bitwise and
+    BitAnd,
+    /// `<<` shift left
+    Shl,
+    /// `>>` shift right (arithmetic on signed integers)
+    Shr,
     /// `+`
     Add,
     /// `-`
@@ -463,6 +473,11 @@ impl BinaryOp {
             Self::Le => "<=",
             Self::Ge => ">=",
             Self::Pipe => "|>",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::BitAnd => "&",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
             Self::Add => "+",
             Self::Sub => "-",
             Self::Mul => "*",

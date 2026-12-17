@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-17, Stage G1a implemented)
+## State (2026-12-17, Stage G1b implemented)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -166,23 +166,40 @@ What exists (describe content here, not branch status, which goes stale):
   - Went through PR #16 (`g1a`): the stage commit and a sign-off commit.
     CI was green on all four jobs: 683 tests on Linux, Windows and macOS
     (678 plus `limits.rs` in release), and a Rust 1.85.1 build.
+- **Stage G1b (bit operations and integer literals)** (record
+  `2026-12-17-g1b-bit-operations.md`).
+  - The lexer: `& | ^ << >>` tokens (`Amp`, `Pipe`, `Caret`, `LtLt`,
+    `GtGt`; `LonePipe`/`LoneAmpersand` gone); hex, octal and binary literals
+    with four new errors; `int_value`, the one reader of literal values.
+  - The parser: the five operators between `|>` and `+ -` (D2).
+  - The checker (`efe_check::bits`, shared with the interpreter): integers
+    only, one type for `& | ^`, any integer count for shifts, counts known
+    while checking judged after inference (`shift_counts`), `!` bitwise on
+    integers, constants folding through them.
+  - The IR: `bitand bitor bitxor shl shr`. The interpreter: every integer
+    type, `i4` included; `<<` discards bits, `>>` is arithmetic on signed.
+  - Its record's section 5 lists 20 choices made while building, waiting
+    for the owner's sign-off. Choice 18: in untyped code a bit operator on
+    an untyped number computes it as an `i64` (`x & !0x0F` with a `u8` `x`
+    fails there, works typed); the workaround is `!u8(0x0F)`.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 678 in the workspace (Stage G1a, local; 641 at Stage 4).
-  - lexer 139 (37 unit, 97 integration including 16 string tests, 5
+- **Tests:** 720 in the workspace (Stage G1b, local; 678 at G1a, 641 at
+  Stage 4).
+  - lexer 146 (39 unit, 101 integration including 16 string and 17 number
+    tests, 6 doctests);
+  - parser 145 (8 unit, 134 integration including the 20-test stack suite, 3
     doctests);
-  - parser 135 (8 unit, 124 integration including the 19-test stack suite, 3
-    doctests);
-  - resolver 100 (8 unit, 91 integration including 8 stack, 2 fuzz and 38
+  - resolver 101 (8 unit, 92 integration including 9 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 134 (12 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
-    built-ins, 10 `str`, 3 sample, 10 stack, 3 fuzz, 1 doctest);
+  - checker 147 (14 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
+    built-ins, 10 `str`, 10 bits, 3 sample, 11 stack, 3 fuzz, 1 doctest);
   - IR 39 (12 constructs, 3 sample, 15 verifier, 8 stack, 1 doctest);
-  - interpreter 102 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+  - interpreter 113 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
     decoding; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
-    `load_idx`, 10 Stage 4 built-ins, 14 `str`, 1 doctest); CI also runs
+    `load_idx`, 10 Stage 4 built-ins, 14 `str`, 11 bits, 1 doctest); CI also runs
     `limits.rs` in release;
   - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
@@ -224,6 +241,9 @@ What exists (describe content here, not branch status, which goes stale):
     made while building, all accepted (decision 121), choice 19 with the
     blocker; section 4 the UTF-8 and append arithmetic; section 6 the
     golden-diff check and the regression check of the append tests.
+  - `2026-12-17-g1b-bit-operations.md`. Section 5 lists 20 choices made
+    while building, **pending sign-off**; section 4 the two's-complement
+    arithmetic within a width and the tests' reference.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -1015,6 +1035,15 @@ Stage G1a, decided with the owner at its review (2026-12-17):
   through `efe_lexer::escape`. A new `CheckReason` needs a name and must
   appear in some golden (`constructs.rs` checks both); a new op that holds
   text must print it through `escape`.
+- **Integer literal values** come only from `efe_lexer::int_value` (any
+  base, `_` ignored). Never parse an `Int` token's digits with `parse`: they
+  may be `0x3F`.
+- **Bit operator rules** (widths, shift counts, their messages) live in
+  `efe_check::bits`, used by the checker and the interpreter. A shift count
+  known while checking is judged in `shift_counts`, after inference.
+- **The lexer's sample fixture is frozen,** so its every-token-kind test
+  exempts the operators added in G1 (`Amp`, `Pipe`, `Caret`, `LtLt`,
+  `GtGt`); a later token needs the same exemption and its own tests.
 - **`str` offsets** have one set of rules and messages, `efe_check::text`,
   used by the checker (constant text and offsets) and the interpreter
   (everything else). Change them there only.
@@ -1172,11 +1201,17 @@ Stage G1a, decided with the owner at its review (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–123): after G1a, G1b (bit operations
-  and integer literals), then G1c (conversions, the bytes bridge,
-  interpolation, `examples/strings.efe`, re-timing against a same-day
-  baseline), then G1d (moves on last use, decision 122). Ask before each
-  PR's first commit and every push.
+- **Stage G1 next** (decisions 105–123): after G1b, G1c (conversions, the
+  bytes bridge, interpolation, `examples/strings.efe` with a bit-packing
+  routine, re-timing against a same-day baseline), then G1d (moves on last
+  use, decision 122). Ask before each PR's first commit and every push.
+- **TODO from G1b:** a bit-pattern conversion between signed and unsigned
+  types (record choice 8), if a backend needs one.
+- **Timing needs free memory.** On 2026-12-17 this machine had 2.5 GiB of
+  15.6 GiB free: Tiny Shakespeare beside the test suite ran out of memory
+  (step 2,200), and alone took 384 s (273 s for `main` earlier that day).
+  Re-time with `main`'s binary and the branch's back to back, nothing else
+  running, and note the free memory.
 - **Blocker before the backend stage** (decision 121): appends and tensor
   writes through a helper (`out = emit(out, x)`) or a struct field
   (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land

@@ -336,7 +336,7 @@ pub enum Const {
 pub enum UnOp {
     /// `-x`
     Neg,
-    /// `!x`
+    /// `!x`: logical not on a `bool`, bitwise not on an integer.
     Not,
 }
 
@@ -374,6 +374,17 @@ pub enum BinOp {
     And,
     /// `||` on tensors: elementwise, both sides evaluated.
     Or,
+    /// `&`: bitwise and of two integers of one type.
+    BitAnd,
+    /// `|`: bitwise or of two integers of one type.
+    BitOr,
+    /// `^`: bitwise exclusive or of two integers of one type.
+    BitXor,
+    /// `<<`: shift left by a count of any integer type; bits pushed out are
+    /// discarded (decision 117).
+    Shl,
+    /// `>>`: shift right, arithmetic on signed integers (decision 107).
+    Shr,
 }
 
 impl BinOp {
@@ -396,6 +407,11 @@ impl BinOp {
             Self::Ge => "ge",
             Self::And => "and",
             Self::Or => "or",
+            Self::BitAnd => "bitand",
+            Self::BitOr => "bitor",
+            Self::BitXor => "bitxor",
+            Self::Shl => "shl",
+            Self::Shr => "shr",
         }
     }
 
@@ -418,6 +434,11 @@ impl BinOp {
             Self::Ge => ">=",
             Self::And => "&&",
             Self::Or => "||",
+            Self::BitAnd => "&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
         }
     }
 }

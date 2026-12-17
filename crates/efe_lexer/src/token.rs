@@ -97,12 +97,22 @@ pub enum TokenKind<'a> {
     PipeGt,
     /// `.*` elementwise multiplication
     DotStar,
-    /// `!` logical not
+    /// `!` logical not on a `bool`, bitwise not on an integer
     Bang,
     /// `&&` logical and
     AmpAmp,
     /// `||` logical or
     PipePipe,
+    /// `&` bitwise and
+    Amp,
+    /// `|` bitwise or
+    Pipe,
+    /// `^` bitwise exclusive or
+    Caret,
+    /// `<<` shift left
+    LtLt,
+    /// `>>` shift right (arithmetic on signed integers)
+    GtGt,
 
     // ----- Delimiters -----
     /// `(`
@@ -131,8 +141,10 @@ pub enum TokenKind<'a> {
     Ident(&'a str),
     /// An integer literal.
     Int {
-        /// The digits exactly as written, `_` separators included (`1_000`).
-        /// The lexer does not compute the value, so it never overflows.
+        /// The digits exactly as written, `_` separators and a radix prefix
+        /// included (`1_000`, `0x3F`, `0b1010`, `0o17`). The lexer does not
+        /// compute the value, so it never overflows; [`int_value`](crate::int_value)
+        /// does.
         digits: &'a str,
         /// The dtype suffix, if any (`8_i4` has `Some(Dtype::I4)`).
         suffix: Option<Dtype>,
@@ -159,9 +171,9 @@ pub enum TokenKind<'a> {
 }
 
 impl TokenKind<'static> {
-    /// Every fixed-spelling kind, in declaration order: 13 keywords, 21 operators,
+    /// Every fixed-spelling kind, in declaration order: 13 keywords, 26 operators,
     /// then 10 delimiters.
-    pub const FIXED: [TokenKind<'static>; 44] = [
+    pub const FIXED: [TokenKind<'static>; 49] = [
         Self::Fn,
         Self::Let,
         Self::Mut,
@@ -196,6 +208,11 @@ impl TokenKind<'static> {
         Self::Bang,
         Self::AmpAmp,
         Self::PipePipe,
+        Self::Amp,
+        Self::Pipe,
+        Self::Caret,
+        Self::LtLt,
+        Self::GtGt,
         Self::LParen,
         Self::RParen,
         Self::LBrace,
@@ -271,6 +288,11 @@ impl TokenKind<'_> {
             Self::Bang => "!",
             Self::AmpAmp => "&&",
             Self::PipePipe => "||",
+            Self::Amp => "&",
+            Self::Pipe => "|",
+            Self::Caret => "^",
+            Self::LtLt => "<<",
+            Self::GtGt => ">>",
             Self::LParen => "(",
             Self::RParen => ")",
             Self::LBrace => "{",
@@ -329,6 +351,11 @@ impl TokenKind<'_> {
             Self::Bang => "Bang",
             Self::AmpAmp => "AmpAmp",
             Self::PipePipe => "PipePipe",
+            Self::Amp => "Amp",
+            Self::Pipe => "Pipe",
+            Self::Caret => "Caret",
+            Self::LtLt => "LtLt",
+            Self::GtGt => "GtGt",
             Self::LParen => "LParen",
             Self::RParen => "RParen",
             Self::LBrace => "LBrace",
@@ -451,6 +478,15 @@ impl Dtype {
         }
     }
 
+    /// True for the six float dtypes, false for the nine integer ones.
+    #[must_use]
+    pub const fn is_float(self) -> bool {
+        matches!(
+            self,
+            Self::F16 | Self::Bf16 | Self::F32 | Self::F64 | Self::F8E4M3 | Self::F8E5M2
+        )
+    }
+
     /// Parses a suffix spelling without the underscore (`"f32"`); exact and
     /// case-sensitive, so `"F32"` is `None`.
     #[must_use]
@@ -493,7 +529,7 @@ mod tests {
             let text = kind.fixed_text().expect("fixed kinds have a spelling");
             assert!(seen.insert(text), "duplicate spelling {text:?}");
         }
-        assert_eq!(seen.len(), 13 + 21 + 10);
+        assert_eq!(seen.len(), 13 + 26 + 10);
     }
 
     #[test]

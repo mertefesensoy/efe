@@ -199,9 +199,12 @@ mod tests {
 
     #[test]
     fn caret_under_span() {
-        let src = "x = a | b";
-        let out = render_error(src, &err(LexErrorKind::LonePipe, 6, 7, 1, 7));
-        let expected = "error: unexpected `|`\n --> 1:7\n  |\n1 | x = a | b\n  |       ^\n  = help: did you mean || or |>?\n";
+        let src = "x = 0X1F";
+        let out = render_error(
+            src,
+            &err(LexErrorKind::UppercaseRadixPrefix('X'), 4, 8, 1, 5),
+        );
+        let expected = "error: the prefix `0X` must be lowercase\n --> 1:5\n  |\n1 | x = 0X1F\n  |     ^^^^\n  = help: write the prefix in lowercase: `0x`\n";
         assert_eq!(out, expected);
     }
 
@@ -244,9 +247,13 @@ mod tests {
 
     #[test]
     fn tabs_are_copied_into_the_padding() {
-        let src = "\tx = &y";
-        let out = render_error(src, &err(LexErrorKind::LoneAmpersand, 5, 6, 1, 6));
-        assert!(out.contains("1 | \tx = &y\n  | \t    ^\n"), "{out}");
+        let src = "\tx = $y";
+        let dollar = LexErrorKind::UnexpectedChar {
+            first: '$',
+            count: 1,
+        };
+        let out = render_error(src, &err(dollar, 5, 6, 1, 6));
+        assert!(out.contains("1 | \tx = $y\n  | \t    ^\n"), "{out}");
     }
 
     #[test]
@@ -294,8 +301,8 @@ mod tests {
 
     #[test]
     fn render_report_matches_render_error_part_for_part() {
-        let src = "x = a | b";
-        let e = err(LexErrorKind::LonePipe, 6, 7, 1, 7);
+        let src = "x = 0X1F";
+        let e = err(LexErrorKind::UppercaseRadixPrefix('X'), 4, 8, 1, 5);
         let message = e.kind.to_string();
         let hint = e.hint();
         assert_eq!(
@@ -303,10 +310,10 @@ mod tests {
             render_error(src, &e)
         );
         // Without a hint there is no help line; an empty span still gets a caret.
-        let out = render_report(src, Span::new(9, 9), 1, 10, "expected `;`", None);
+        let out = render_report(src, Span::new(8, 8), 1, 9, "expected `;`", None);
         assert_eq!(
             out,
-            "error: expected `;`\n --> 1:10\n  |\n1 | x = a | b\n  |          ^\n"
+            "error: expected `;`\n --> 1:9\n  |\n1 | x = 0X1F\n  |         ^\n"
         );
     }
 

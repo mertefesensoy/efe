@@ -443,30 +443,50 @@ impl<'a> Checker<'a, '_> {
                 value: t.value.as_ref().and_then(|v| v.neg().ok()),
                 ..*t
             }),
-            UnaryOp::Not => {
-                // No bound makes `E` a `bool`.
-                let numeric =
-                    matches!(dt, Dt::Known(e) if e != ElemType::Bool) || matches!(dt, Dt::Param(_));
-                if numeric
-                    || matches!(
-                        self.infer.kind(dt),
-                        Some(Kind::Number | Kind::Int | Kind::Float)
-                    )
-                {
-                    let shown = self.show_dt(dt);
-                    self.error(
-                        CheckErrorKind::WrongOperand,
-                        span,
-                        format!("`!` needs a `bool`, not `{shown}`"),
-                        None,
-                        Some("use `-` to negate a number".to_owned()),
-                    );
-                    Ty::Error
-                } else {
-                    Ty::from_tensor(TensorTy { value: None, ..*t })
-                }
-            }
+            UnaryOp::Not => self.not(&t, dt, span),
         }
+    }
+
+    /// `!x`: logical not on a `bool`, bitwise not on an integer (decision
+    /// 107); an untyped number becomes an integer. Floats, and a dtype
+    /// variable not bound to `int`, are errors.
+    #[inline(never)]
+    fn not(&mut self, t: &TensorTy, dt: Dt, span: Span) -> Ty {
+        let ok = match dt {
+            Dt::Known(e) => e == ElemType::Bool || is_int(e),
+            Dt::Param(p) => self.infer.param_within(p, Kind::Int),
+            Dt::Var(_) => match self.infer.kind(dt) {
+                Some(Kind::Number | Kind::Int) => {
+                    let int = self.infer.fresh(Kind::Int);
+                    self.infer.unify(dt, int).is_ok()
+                }
+                Some(Kind::Float) => false,
+                // No bound makes `E` a `bool`, and an open variable of any
+                // kind is left to the program's run.
+                _ => true,
+            },
+            Dt::Unknown => true,
+        };
+        if ok {
+            return Ty::from_tensor(TensorTy {
+                value: None,
+                ..t.clone()
+            });
+        }
+        let shown = self.show_dt(dt);
+        let hint = if matches!(dt, Dt::Param(_)) {
+            "bound it in the signature, as in `where E: int`, for bitwise not"
+        } else {
+            "use `-` to negate a number"
+        };
+        self.error(
+            CheckErrorKind::WrongOperand,
+            span,
+            format!("`!` needs a `bool` or an integer, not `{shown}`"),
+            None,
+            Some(hint.to_owned()),
+        );
+        Ty::Error
     }
 
     /// An `if` at `span`. In statement position (see `discard_at`) its value
