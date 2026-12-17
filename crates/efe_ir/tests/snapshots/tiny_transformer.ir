@@ -28,1077 +28,1077 @@ layer @Model {
   fn forward = @Model.forward
 }
 
-global @T: i64 @18:1 {
-  %0 = const 64 : i64 @19:14
-  return %0 @19:14
+global @T: i64 @18:1..19:17 {
+  %0 = const 64 : i64 @19:14..19:16
+  return %0 @19:14..19:16
 }
 
-global @D: i64 @20:1 {
-  %0 = const 64 : i64 @21:14
-  return %0 @21:14
+global @D: i64 @20:1..21:17 {
+  %0 = const 64 : i64 @21:14..21:16
+  return %0 @21:14..21:16
 }
 
-global @BATCH: i64 @22:1 {
-  %0 = const 16 : i64 @23:18
-  return %0 @23:18
+global @BATCH: i64 @22:1..23:21 {
+  %0 = const 16 : i64 @23:18..23:20
+  return %0 @23:18..23:20
 }
 
-global @STEPS: i64 @24:1 {
-  %0 = const 3000 : i64 @25:18
-  return %0 @25:18
+global @STEPS: i64 @24:1..25:24 {
+  %0 = const 3000 : i64 @25:18..25:23
+  return %0 @25:18..25:23
 }
 
-global @WARMUP: i64 untyped @26:1 {
-  %0 = const 200 : i64 @27:14
-  return %0 @27:14
+global @WARMUP: i64 untyped @26:1..27:18 {
+  %0 = const 200 : i64 @27:14..27:17
+  return %0 @27:14..27:17
 }
 
-global @BASE_LR: f32 @28:1 {
-  %0 = const 1.0 : f32 @29:15
-  return %0 @29:15
+global @BASE_LR: f32 @28:1..29:23 {
+  %0 = const 1.0 : f32 @29:15..29:22
+  return %0 @29:15..29:22
 }
 
-global @MOMENTUM: f64 untyped @30:1 {
-  %0 = const 0.9 : f64 @31:16
-  return %0 @31:16
+global @MOMENTUM: f64 untyped @30:1..31:20 {
+  %0 = const 0.9 : f64 @31:16..31:19
+  return %0 @31:16..31:19
 }
 
-global @SAMPLE_LEN: i64 @32:1 {
-  %0 = const 500 : i64 @33:23
-  return %0 @33:23
+global @SAMPLE_LEN: i64 @32:1..33:27 {
+  %0 = const 500 : i64 @33:23..33:26
+  return %0 @33:23..33:26
 }
 
-global @TEMPERATURE: f32 @34:1 {
-  %0 = const 0.8 : f32 @35:24
-  return %0 @35:24
+global @TEMPERATURE: f32 @34:1..35:28 {
+  %0 = const 0.8 : f32 @35:24..35:27
+  return %0 @35:24..35:27
 }
 
-global @QUICK: bool @36:1 {
-  %0 = const false : bool @37:13
-  return %0 @37:13
+global @QUICK: bool @36:1..37:19 {
+  %0 = const false : bool @37:13..37:18
+  return %0 @37:13..37:18
 }
 
-global @V: i64 @57:1 {
-  %0 = const 256 : i64 @58:14
-  return %0 @58:14
+global @V: i64 @57:1..58:18 {
+  %0 = const 256 : i64 @58:14..58:17
+  return %0 @58:14..58:17
 }
 
-global @BETAS: tensor[f32; 2] @59:1 {
-  %0 = const 0.9 : f32 @60:14
-  %1 = const 0.999 : f32 @60:19
-  %2 = array %0, %1 : tensor[f32; 2] @60:13
-  return %2 @60:13
+global @BETAS: tensor[f32; 2] @59:1..60:26 {
+  %0 = const 0.9 : f32 @60:14..60:17
+  %1 = const 0.999 : f32 @60:19..60:24
+  %2 = array %0, %1 : tensor[f32; 2] @60:13..60:25
+  return %2 @60:13..60:25
 }
 
-global @CONFIG: Config @61:1 {
-  %0 = global.get @D : i64 @61:30
-  %1 = const 8 : i64 @61:42
-  %2 = const 0.1 : f32 @61:54
-  %3 = struct.new @Config(%0, %1, %2) : Config @61:14
-  return %3 @61:14
+global @CONFIG: Config @61:1..61:63 {
+  %0 = global.get @D : i64 @61:30..61:31
+  %1 = const 8 : i64 @61:42..61:43
+  %2 = const 0.1 : f32 @61:54..61:61
+  %3 = struct.new @Config(%0, %1, %2) : Config @61:14..61:62
+  return %3 @61:14..61:62
 }
 
-fn @corpus() -> tensor[u8; _] @39:1 {
-  %0 = const "data/tinyshakespeare.txt" : str @41:16
-  %1 = load_bytes %0 : tensor[u8; _] @41:5
-  return %1 @41:5
+fn @corpus() -> tensor[u8; _] @39:1..42:2 {
+  %0 = const "data/tinyshakespeare.txt" : str @41:16..41:42
+  %1 = load_bytes %0 : tensor[u8; _] @41:5..41:43
+  return %1 @41:5..41:43
 }
 
-fn @Embedding.init.table() -> tensor[bf16; V, D] @66:5 {
-  %0 = global.get @V : i64 @66:46
-  %1 = global.get @D : i64 @66:49
-  %2 = const 0.02 : bf16 @66:57
-  %3 = normal %0, %1, std: %2 : tensor[bf16; V, D] @66:39
-  return %3 @66:39
+fn @Embedding.init.table() -> tensor[bf16; V, D] @66:5..66:63 {
+  %0 = global.get @V : i64 @66:46..66:47
+  %1 = global.get @D : i64 @66:49..66:50
+  %2 = const 0.02 : bf16 @66:57..66:61
+  %3 = normal %0, %1, std: %2 : tensor[bf16; V, D] @66:39..66:62
+  return %3 @66:39..66:62
 }
 
-fn @Embedding.init.pos() -> tensor[bf16; T, D] @67:5 {
-  %0 = global.get @T : i64 @67:44
-  %1 = global.get @D : i64 @67:47
-  %2 = const 0.02 : bf16 @67:55
-  %3 = normal %0, %1, std: %2 : tensor[bf16; T, D] @67:37
-  return %3 @67:37
+fn @Embedding.init.pos() -> tensor[bf16; T, D] @67:5..67:61 {
+  %0 = global.get @T : i64 @67:44..67:45
+  %1 = global.get @D : i64 @67:47..67:48
+  %2 = const 0.02 : bf16 @67:55..67:59
+  %3 = normal %0, %1, std: %2 : tensor[bf16; T, D] @67:37..67:60
+  return %3 @67:37..67:60
 }
 
-fn @Attention.init.W_q() -> tensor[bf16; D, D] @79:5 {
-  %0 = global.get @D : i64 @80:44
-  %1 = global.get @D : i64 @80:47
-  %2 = const 0.02 : bf16 @80:55
-  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @80:37
-  return %3 @80:37
+fn @Attention.init.W_q() -> tensor[bf16; D, D] @79:5..80:61 {
+  %0 = global.get @D : i64 @80:44..80:45
+  %1 = global.get @D : i64 @80:47..80:48
+  %2 = const 0.02 : bf16 @80:55..80:59
+  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @80:37..80:60
+  return %3 @80:37..80:60
 }
 
-fn @Attention.init.W_k() -> tensor[bf16; D, D] @81:5 {
-  %0 = global.get @D : i64 @81:44
-  %1 = global.get @D : i64 @81:47
-  %2 = const 0.02 : bf16 @81:55
-  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @81:37
-  return %3 @81:37
+fn @Attention.init.W_k() -> tensor[bf16; D, D] @81:5..81:61 {
+  %0 = global.get @D : i64 @81:44..81:45
+  %1 = global.get @D : i64 @81:47..81:48
+  %2 = const 0.02 : bf16 @81:55..81:59
+  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @81:37..81:60
+  return %3 @81:37..81:60
 }
 
-fn @Attention.init.W_v() -> tensor[bf16; D, D] @82:5 {
-  %0 = global.get @D : i64 @82:44
-  %1 = global.get @D : i64 @82:47
-  %2 = const 0.02 : bf16 @82:55
-  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @82:37
-  return %3 @82:37
+fn @Attention.init.W_v() -> tensor[bf16; D, D] @82:5..82:61 {
+  %0 = global.get @D : i64 @82:44..82:45
+  %1 = global.get @D : i64 @82:47..82:48
+  %2 = const 0.02 : bf16 @82:55..82:59
+  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @82:37..82:60
+  return %3 @82:37..82:60
 }
 
-fn @Attention.init.W_o() -> tensor[bf16; D, D] @83:5 {
-  %0 = global.get @D : i64 @84:44
-  %1 = global.get @D : i64 @84:47
-  %2 = const 0.02 : bf16 @84:55
-  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @84:37
-  return %3 @84:37
+fn @Attention.init.W_o() -> tensor[bf16; D, D] @83:5..84:61 {
+  %0 = global.get @D : i64 @84:44..84:45
+  %1 = global.get @D : i64 @84:47..84:48
+  %2 = const 0.02 : bf16 @84:55..84:59
+  %3 = normal %0, %1, std: %2 : tensor[bf16; D, D] @84:37..84:60
+  return %3 @84:37..84:60
 }
 
-fn @Attention.init.causal_mask() -> tensor[bf16; T, T] @85:5 {
-  %0 = call @future_mask() : tensor[bf16; T, T] @87:46
-  return %0 @87:46
+fn @Attention.init.causal_mask() -> tensor[bf16; T, T] @85:5..87:60 {
+  %0 = call @future_mask() : tensor[bf16; T, T] @87:46..87:59
+  return %0 @87:46..87:59
 }
 
-fn @Attention.forward(%self: Attention, %x: tensor[bf16; B, _, D], %cfg: Config) -> tensor[bf16; B, _, D] @89:5 {
-  %0 = const 1 : _ @91:30
-  %1 = len %x, axis: %0 : i64 @91:17
-  %2 = field %self.W_q : tensor[bf16; D, D] @92:21
-  %3 = matmul %x, %2 : tensor[bf16; B, _, D] @92:17
-  %4 = field %self.W_k : tensor[bf16; D, D] @93:21
-  %5 = matmul %x, %4 : tensor[bf16; B, _, D] @93:17
-  %6 = field %self.W_v : tensor[bf16; D, D] @94:21
-  %7 = matmul %x, %6 : tensor[bf16; B, _, D] @94:17
-  %8 = field %cfg.d_model : i64 @95:22
-  %9 = field %cfg.n_heads : i64 @95:36
-  %10 = div %8, %9 : i64 @95:22
-  %11 = const -2 : _ @96:39
-  %12 = const -1 : _ @96:43
-  %13 = transpose %5, %11, %12 : tensor[bf16; B, D, _] @96:26
-  %14 = matmul %3, %13 : tensor[bf16; B, _, _] @96:22
-  %15 = convert %10 : f32 @96:49
-  %16 = const 0.5 : f32 @96:64
-  %17 = pow %15, %16 : f32 @96:49
-  %18 = div %14, %17 : tensor[bf16; B, _, _] @96:22
-  %19 = field %self.causal_mask : tensor[bf16; T, T] @96:70
-  %20 = range ..%1 : range @96:87
-  %21 = range ..%1 : range @96:92
-  %22 = index %19[%20, %21] : tensor[bf16; _, _] @96:70
-  %23 = add %18, %22 : tensor[bf16; B, _, _] @96:22
-  %24 = softmax %23 : tensor[bf16; B, _, _] @97:10
-  %25 = matmul %24, %7 : tensor[bf16; B, _, D] @97:9
-  %26 = field %self.W_o : tensor[bf16; D, D] @97:35
-  %27 = matmul %25, %26 : tensor[bf16; B, _, D] @97:9
-  return %27 @97:9
+fn @Attention.forward(%self: Attention, %x: tensor[bf16; B, _, D], %cfg: Config) -> tensor[bf16; B, _, D] @89:5..98:6 {
+  %0 = const 1 : _ @91:30..91:31
+  %1 = len %x, axis: %0 : i64 @91:17..91:32
+  %2 = field %self.W_q : tensor[bf16; D, D] @92:21..92:29
+  %3 = matmul %x, %2 : tensor[bf16; B, _, D] @92:17..92:29
+  %4 = field %self.W_k : tensor[bf16; D, D] @93:21..93:29
+  %5 = matmul %x, %4 : tensor[bf16; B, _, D] @93:17..93:29
+  %6 = field %self.W_v : tensor[bf16; D, D] @94:21..94:29
+  %7 = matmul %x, %6 : tensor[bf16; B, _, D] @94:17..94:29
+  %8 = field %cfg.d_model : i64 @95:22..95:33
+  %9 = field %cfg.n_heads : i64 @95:36..95:47
+  %10 = div %8, %9 : i64 @95:22..95:47
+  %11 = const -2 : _ @96:39..96:41
+  %12 = const -1 : _ @96:43..96:45
+  %13 = transpose %5, %11, %12 : tensor[bf16; B, D, _] @96:26..96:46
+  %14 = matmul %3, %13 : tensor[bf16; B, _, _] @96:22..96:46
+  %15 = convert %10 : f32 @96:49..96:60
+  %16 = const 0.5 : f32 @96:64..96:67
+  %17 = pow %15, %16 : f32 @96:49..96:67
+  %18 = div %14, %17 : tensor[bf16; B, _, _] @96:22..96:67
+  %19 = field %self.causal_mask : tensor[bf16; T, T] @96:70..96:86
+  %20 = range ..%1 : range @96:87..96:90
+  %21 = range ..%1 : range @96:92..96:95
+  %22 = index %19[%20, %21] : tensor[bf16; _, _] @96:70..96:96
+  %23 = add %18, %22 : tensor[bf16; B, _, _] @96:22..96:96
+  %24 = softmax %23 : tensor[bf16; B, _, _] @97:10..97:27
+  %25 = matmul %24, %7 : tensor[bf16; B, _, D] @97:9..97:32
+  %26 = field %self.W_o : tensor[bf16; D, D] @97:35..97:43
+  %27 = matmul %25, %26 : tensor[bf16; B, _, D] @97:9..97:43
+  return %27 @97:9..97:43
 }
 
-fn @Mlp.init.W₁() -> tensor[bf16; D, 4 * D] @103:5 {
-  %0 = global.get @D : i64 @103:47
-  %1 = const 4 : i64 @103:50
-  %2 = global.get @D : i64 @103:54
-  %3 = mul %1, %2 : i64 @103:50
-  %4 = const 0.02 : bf16 @103:62
-  %5 = normal %0, %3, std: %4 : tensor[bf16; D, 4 * D] @103:40
-  return %5 @103:40
+fn @Mlp.init.W₁() -> tensor[bf16; D, 4 * D] @103:5..103:68 {
+  %0 = global.get @D : i64 @103:47..103:48
+  %1 = const 4 : i64 @103:50..103:51
+  %2 = global.get @D : i64 @103:54..103:55
+  %3 = mul %1, %2 : i64 @103:50..103:55
+  %4 = const 0.02 : bf16 @103:62..103:66
+  %5 = normal %0, %3, std: %4 : tensor[bf16; D, 4 * D] @103:40..103:67
+  return %5 @103:40..103:67
 }
 
-fn @Mlp.init.b₁() -> tensor[bf16; 4 * D] @104:5 {
-  %0 = const 4 : i64 @104:43
-  %1 = global.get @D : i64 @104:47
-  %2 = mul %0, %1 : i64 @104:43
-  %3 = zeros %2 : tensor[bf16; 4 * D] @104:37
-  return %3 @104:37
+fn @Mlp.init.b₁() -> tensor[bf16; 4 * D] @104:5..104:50 {
+  %0 = const 4 : i64 @104:43..104:44
+  %1 = global.get @D : i64 @104:47..104:48
+  %2 = mul %0, %1 : i64 @104:43..104:48
+  %3 = zeros %2 : tensor[bf16; 4 * D] @104:37..104:49
+  return %3 @104:37..104:49
 }
 
-fn @Mlp.init.W₂() -> tensor[bf16; 4 * D, D] @105:5 {
-  %0 = const 4 : i64 @105:47
-  %1 = global.get @D : i64 @105:51
-  %2 = mul %0, %1 : i64 @105:47
-  %3 = global.get @D : i64 @105:54
-  %4 = const 0.02 : bf16 @105:62
-  %5 = normal %2, %3, std: %4 : tensor[bf16; 4 * D, D] @105:40
-  return %5 @105:40
+fn @Mlp.init.W₂() -> tensor[bf16; 4 * D, D] @105:5..105:68 {
+  %0 = const 4 : i64 @105:47..105:48
+  %1 = global.get @D : i64 @105:51..105:52
+  %2 = mul %0, %1 : i64 @105:47..105:52
+  %3 = global.get @D : i64 @105:54..105:55
+  %4 = const 0.02 : bf16 @105:62..105:66
+  %5 = normal %2, %3, std: %4 : tensor[bf16; 4 * D, D] @105:40..105:67
+  return %5 @105:40..105:67
 }
 
-fn @Mlp.init.b₂() -> tensor[bf16; D] @106:5 {
-  %0 = global.get @D : i64 @106:39
-  %1 = zeros %0 : tensor[bf16; D] @106:33
-  return %1 @106:33
+fn @Mlp.init.b₂() -> tensor[bf16; D] @106:5..106:42 {
+  %0 = global.get @D : i64 @106:39..106:40
+  %1 = zeros %0 : tensor[bf16; D] @106:33..106:41
+  return %1 @106:33..106:41
 }
 
-fn @Mlp.init.keep() -> tensor[bool; 4 * D] @107:5 {
-  %0 = const 4 : i64 @108:50
-  %1 = global.get @D : i64 @108:54
-  %2 = mul %0, %1 : i64 @108:50
-  %3 = ones %2 : tensor[_; 4 * D] @108:45
-  %4 = convert %3 : tensor[bool; 4 * D] @108:40
-  return %4 @108:40
+fn @Mlp.init.keep() -> tensor[bool; 4 * D] @107:5..108:58 {
+  %0 = const 4 : i64 @108:50..108:51
+  %1 = global.get @D : i64 @108:54..108:55
+  %2 = mul %0, %1 : i64 @108:50..108:55
+  %3 = ones %2 : tensor[_; 4 * D] @108:45..108:56
+  %4 = convert %3 : tensor[bool; 4 * D] @108:40..108:57
+  return %4 @108:40..108:57
 }
 
-fn @Mlp.forward(%self: Mlp, %x: tensor[bf16; B, _, D]) -> tensor[bf16; B, _, D] @110:5 {
-  %0 = field %self.W₁ : tensor[bf16; D, 4 * D] @111:21
-  %1 = matmul %x, %0 : tensor[bf16; B, _, 4 * D] @111:17
-  %2 = field %self.b₁ : tensor[bf16; 4 * D] @111:31
-  %3 = add %1, %2 : tensor[bf16; B, _, 4 * D] @111:17
-  %4 = gelu %3 : tensor[bf16; B, _, 4 * D] @111:17
-  %5 = field %self.keep : tensor[bool; 4 * D] @112:20
-  %6 = convert %5 : tensor[bf16; 4 * D] @112:15
-  %7 = mul %4, %6 : tensor[bf16; B, _, 4 * D] @112:10
-  %8 = field %self.W₂ : tensor[bf16; 4 * D, D] @112:34
-  %9 = matmul %7, %8 : tensor[bf16; B, _, D] @112:9
-  %10 = field %self.b₂ : tensor[bf16; D] @112:44
-  %11 = add %9, %10 : tensor[bf16; B, _, D] @112:9
-  return %11 @112:9
+fn @Mlp.forward(%self: Mlp, %x: tensor[bf16; B, _, D]) -> tensor[bf16; B, _, D] @110:5..113:6 {
+  %0 = field %self.W₁ : tensor[bf16; D, 4 * D] @111:21..111:28
+  %1 = matmul %x, %0 : tensor[bf16; B, _, 4 * D] @111:17..111:28
+  %2 = field %self.b₁ : tensor[bf16; 4 * D] @111:31..111:38
+  %3 = add %1, %2 : tensor[bf16; B, _, 4 * D] @111:17..111:38
+  %4 = gelu %3 : tensor[bf16; B, _, 4 * D] @111:17..111:46
+  %5 = field %self.keep : tensor[bool; 4 * D] @112:20..112:29
+  %6 = convert %5 : tensor[bf16; 4 * D] @112:15..112:30
+  %7 = mul %4, %6 : tensor[bf16; B, _, 4 * D] @112:10..112:30
+  %8 = field %self.W₂ : tensor[bf16; 4 * D, D] @112:34..112:41
+  %9 = matmul %7, %8 : tensor[bf16; B, _, D] @112:9..112:41
+  %10 = field %self.b₂ : tensor[bf16; D] @112:44..112:51
+  %11 = add %9, %10 : tensor[bf16; B, _, D] @112:9..112:51
+  return %11 @112:9..112:51
 }
 
-fn @Model.init.emb() -> Embedding @119:5 {
-  %0 = call @Embedding.init.table() : tensor[bf16; V, D] @119:28
-  %1 = call @Embedding.init.pos() : tensor[bf16; T, D] @119:28
-  %2 = layer.new @Embedding(%0, %1) : Embedding @119:28
-  return %2 @119:28
+fn @Model.init.emb() -> Embedding @119:5..119:40 {
+  %0 = call @Embedding.init.table() : tensor[bf16; V, D] @119:28..119:39
+  %1 = call @Embedding.init.pos() : tensor[bf16; T, D] @119:28..119:39
+  %2 = layer.new @Embedding(%0, %1) : Embedding @119:28..119:39
+  return %2 @119:28..119:39
 }
 
-fn @Model.init.attn() -> Attention @120:5 {
-  %0 = call @Attention.init.W_q() : tensor[bf16; D, D] @120:29
-  %1 = call @Attention.init.W_k() : tensor[bf16; D, D] @120:29
-  %2 = call @Attention.init.W_v() : tensor[bf16; D, D] @120:29
-  %3 = call @Attention.init.W_o() : tensor[bf16; D, D] @120:29
-  %4 = call @Attention.init.causal_mask() : tensor[bf16; T, T] @120:29
-  %5 = layer.new @Attention(%0, %1, %2, %3, %4) : Attention @120:29
-  return %5 @120:29
+fn @Model.init.attn() -> Attention @120:5..120:41 {
+  %0 = call @Attention.init.W_q() : tensor[bf16; D, D] @120:29..120:40
+  %1 = call @Attention.init.W_k() : tensor[bf16; D, D] @120:29..120:40
+  %2 = call @Attention.init.W_v() : tensor[bf16; D, D] @120:29..120:40
+  %3 = call @Attention.init.W_o() : tensor[bf16; D, D] @120:29..120:40
+  %4 = call @Attention.init.causal_mask() : tensor[bf16; T, T] @120:29..120:40
+  %5 = layer.new @Attention(%0, %1, %2, %3, %4) : Attention @120:29..120:40
+  return %5 @120:29..120:40
 }
 
-fn @Model.init.mlp() -> Mlp @121:5 {
-  %0 = call @Mlp.init.W₁() : tensor[bf16; D, 4 * D] @121:22
-  %1 = call @Mlp.init.b₁() : tensor[bf16; 4 * D] @121:22
-  %2 = call @Mlp.init.W₂() : tensor[bf16; 4 * D, D] @121:22
-  %3 = call @Mlp.init.b₂() : tensor[bf16; D] @121:22
-  %4 = call @Mlp.init.keep() : tensor[bool; 4 * D] @121:22
-  %5 = layer.new @Mlp(%0, %1, %2, %3, %4) : Mlp @121:22
-  return %5 @121:22
+fn @Model.init.mlp() -> Mlp @121:5..121:28 {
+  %0 = call @Mlp.init.W₁() : tensor[bf16; D, 4 * D] @121:22..121:27
+  %1 = call @Mlp.init.b₁() : tensor[bf16; 4 * D] @121:22..121:27
+  %2 = call @Mlp.init.W₂() : tensor[bf16; 4 * D, D] @121:22..121:27
+  %3 = call @Mlp.init.b₂() : tensor[bf16; D] @121:22..121:27
+  %4 = call @Mlp.init.keep() : tensor[bool; 4 * D] @121:22..121:27
+  %5 = layer.new @Mlp(%0, %1, %2, %3, %4) : Mlp @121:22..121:27
+  return %5 @121:22..121:27
 }
 
-fn @Model.forward(%self: Model, %tokens: tensor[i32; B, T]) -> tensor[bf16; B, T, V] @123:5 {
-  %0 = field %self.emb : Embedding @125:23
-  %1 = field %0.table : tensor[bf16; V, D] @125:23
-  %2 = embed %1, %tokens : tensor[bf16; B, T, D] @125:17
-  %3 = field %self.emb : Embedding @125:49
-  %4 = field %3.pos : tensor[bf16; T, D] @125:49
-  %5 = add %2, %4 : tensor[bf16; B, T, D] @125:17
-  %6 = field %self.attn : Attention @126:21
-  %7 = global.get @CONFIG : Config @126:42
-  %8 = call @Attention.forward(%6, %5, %7) : tensor[bf16; B, _, D] @126:21
-  %9 = add %5, %8 : tensor[bf16; B, T, D] @126:17
-  %10 = field %self.mlp : Mlp @127:13
-  %11 = call @Mlp.forward(%10, %9) : tensor[bf16; B, _, D] @127:13
-  %12 = add %9, %11 : tensor[bf16; B, T, D] @127:9
-  %13 = field %self.emb : Embedding @127:44
-  %14 = field %13.table : tensor[bf16; V, D] @127:44
-  %15 = unembed %12, %14 : tensor[bf16; B, T, V] @127:9
-  return %15 @127:9
+fn @Model.forward(%self: Model, %tokens: tensor[i32; B, T]) -> tensor[bf16; B, T, V] @123:5..128:6 {
+  %0 = field %self.emb : Embedding @125:23..125:31
+  %1 = field %0.table : tensor[bf16; V, D] @125:23..125:37
+  %2 = embed %1, %tokens : tensor[bf16; B, T, D] @125:17..125:46
+  %3 = field %self.emb : Embedding @125:49..125:57
+  %4 = field %3.pos : tensor[bf16; T, D] @125:49..125:61
+  %5 = add %2, %4 : tensor[bf16; B, T, D] @125:17..125:61
+  %6 = field %self.attn : Attention @126:21..126:30
+  %7 = global.get @CONFIG : Config @126:42..126:48
+  %8 = call @Attention.forward(%6, %5, %7) : tensor[bf16; B, _, D] @126:21..126:49
+  %9 = add %5, %8 : tensor[bf16; B, T, D] @126:17..126:49
+  %10 = field %self.mlp : Mlp @127:13..127:21
+  %11 = call @Mlp.forward(%10, %9) : tensor[bf16; B, _, D] @127:13..127:32
+  %12 = add %9, %11 : tensor[bf16; B, T, D] @127:9..127:32
+  %13 = field %self.emb : Embedding @127:44..127:52
+  %14 = field %13.table : tensor[bf16; V, D] @127:44..127:58
+  %15 = unembed %12, %14 : tensor[bf16; B, T, V] @127:9..127:59
+  return %15 @127:9..127:59
 }
 
-fn @future_mask() -> tensor[bf16; T, T] @131:1 {
+fn @future_mask() -> tensor[bf16; T, T] @131:1..141:2 {
   local $m: tensor[bf16; T, T]
-  %0 = global.get @T : i64 @134:28
-  %1 = global.get @T : i64 @134:31
-  %2 = zeros %0, %1 : tensor[_; T, T] @134:22
-  %3 = convert %2 : tensor[bf16; T, T] @134:17
-  local.set $m, %3 @134:5
-  %4 = const 0 : i64 @135:14
-  %5 = global.get @T : i64 @135:17
-  %6 = range %4..%5 : range @135:14
-  for %7 in %6 @135:5 {
-    %8 = const 1 : i64 @136:22
-    %9 = add %7, %8 : i64 @136:18
-    %10 = global.get @T : i64 @136:25
-    %11 = range %9..%10 : range @136:18
-    for %12 in %11 @136:9 {
-      %13 = const -1e9 : bf16 @137:23
-      %14 = local.get $m : tensor[bf16; T, T] @137:13
-      %15 = index_set %14[%7, %12], %13 : tensor[bf16; T, T] @137:13
-      local.set $m, %15 @137:13
-      yield @136:27
+  %0 = global.get @T : i64 @134:28..134:29
+  %1 = global.get @T : i64 @134:31..134:32
+  %2 = zeros %0, %1 : tensor[_; T, T] @134:22..134:33
+  %3 = convert %2 : tensor[bf16; T, T] @134:17..134:34
+  local.set $m, %3 @134:5..134:35
+  %4 = const 0 : i64 @135:14..135:15
+  %5 = global.get @T : i64 @135:17..135:18
+  %6 = range %4..%5 : range @135:14..135:18
+  for %7 in %6 @135:5..139:6 {
+    %8 = const 1 : i64 @136:22..136:23
+    %9 = add %7, %8 : i64 @136:18..136:23
+    %10 = global.get @T : i64 @136:25..136:26
+    %11 = range %9..%10 : range @136:18..136:26
+    for %12 in %11 @136:9..138:10 {
+      %13 = const -1e9 : bf16 @137:23..137:27
+      %14 = local.get $m : tensor[bf16; T, T] @137:13..137:14
+      %15 = index_set %14[%7, %12], %13 : tensor[bf16; T, T] @137:13..137:20
+      local.set $m, %15 @137:13..137:28
+      yield @136:27..138:10
     }
-    yield @135:19
+    yield @135:19..139:6
   }
-  %16 = local.get $m : tensor[bf16; T, T] @140:5
-  return %16 @140:5
+  %16 = local.get $m : tensor[bf16; T, T] @140:5..140:6
+  return %16 @140:5..140:6
 }
 
-fn @clip(%g: tensor[E; ..S], %max_norm: E) -> tensor[E; ..S] @143:1 {
-  %0 = norm %g : E @146:13
-  %1 = finite %0 : bool @147:9
-  %2 = not %1 : bool @147:8
-  %3 = if %2 : tensor[E] @147:5 {
-    %4 = zeros_like %g : tensor[E] @148:9
-    yield %4 @147:19
+fn @clip(%g: tensor[E; ..S], %max_norm: E) -> tensor[E; ..S] @143:1..154:2 {
+  %0 = norm %g : E @146:13..146:20
+  %1 = finite %0 : bool @147:9..147:18
+  %2 = not %1 : bool @147:8..147:18
+  %3 = if %2 : tensor[E] @147:5..153:6 {
+    %4 = zeros_like %g : tensor[E] @148:9..148:22
+    yield %4 @147:19..149:6
   } else {
-    %5 = le %0, %max_norm : bool @149:15
-    %6 = if %5 : tensor[E; ..S] @149:12 {
-      yield %g @149:29
+    %5 = le %0, %max_norm : bool @149:15..149:28
+    %6 = if %5 : tensor[E; ..S] @149:12..153:6 {
+      yield %g @149:29..151:6
     } else {
-      %7 = div %max_norm, %0 : E @152:14
-      %8 = mul %g, %7 : tensor[E; ..S] @152:9
-      yield %8 @151:12
+      %7 = div %max_norm, %0 : E @152:14..152:26
+      %8 = mul %g, %7 : tensor[E; ..S] @152:9..152:27
+      yield %8 @151:12..153:6
     }
-    yield %6 @149:12
+    yield %6 @149:12..153:6
   }
-  return %3 @147:5
+  return %3 @147:5..153:6
 }
 
-fn @clip_grad(%g: Model, %max_norm: f32) -> Model @156:1 {
-  %0 = field %g.emb : Embedding @158:13
-  %1 = field %0.table : tensor[bf16; V, D] @158:13
-  %2 = convert %1 : tensor[f32; V, D] @158:13
-  %3 = mul %2, %2 : tensor[f32; V, D] @158:13
-  %4 = sum %3 : f32 @158:13
-  %5 = field %0.pos : tensor[bf16; T, D] @158:13
-  %6 = convert %5 : tensor[f32; T, D] @158:13
-  %7 = mul %6, %6 : tensor[f32; T, D] @158:13
-  %8 = sum %7 : f32 @158:13
-  %9 = add %4, %8 : f32 @158:13
-  %10 = field %g.attn : Attention @158:13
-  %11 = field %10.W_q : tensor[bf16; D, D] @158:13
-  %12 = convert %11 : tensor[f32; D, D] @158:13
-  %13 = mul %12, %12 : tensor[f32; D, D] @158:13
-  %14 = sum %13 : f32 @158:13
-  %15 = add %9, %14 : f32 @158:13
-  %16 = field %10.W_k : tensor[bf16; D, D] @158:13
-  %17 = convert %16 : tensor[f32; D, D] @158:13
-  %18 = mul %17, %17 : tensor[f32; D, D] @158:13
-  %19 = sum %18 : f32 @158:13
-  %20 = add %15, %19 : f32 @158:13
-  %21 = field %10.W_v : tensor[bf16; D, D] @158:13
-  %22 = convert %21 : tensor[f32; D, D] @158:13
-  %23 = mul %22, %22 : tensor[f32; D, D] @158:13
-  %24 = sum %23 : f32 @158:13
-  %25 = add %20, %24 : f32 @158:13
-  %26 = field %10.W_o : tensor[bf16; D, D] @158:13
-  %27 = convert %26 : tensor[f32; D, D] @158:13
-  %28 = mul %27, %27 : tensor[f32; D, D] @158:13
-  %29 = sum %28 : f32 @158:13
-  %30 = add %25, %29 : f32 @158:13
-  %31 = field %g.mlp : Mlp @158:13
-  %32 = field %31.W₁ : tensor[bf16; D, 4 * D] @158:13
-  %33 = convert %32 : tensor[f32; D, 4 * D] @158:13
-  %34 = mul %33, %33 : tensor[f32; D, 4 * D] @158:13
-  %35 = sum %34 : f32 @158:13
-  %36 = add %30, %35 : f32 @158:13
-  %37 = field %31.b₁ : tensor[bf16; 4 * D] @158:13
-  %38 = convert %37 : tensor[f32; 4 * D] @158:13
-  %39 = mul %38, %38 : tensor[f32; 4 * D] @158:13
-  %40 = sum %39 : f32 @158:13
-  %41 = add %36, %40 : f32 @158:13
-  %42 = field %31.W₂ : tensor[bf16; 4 * D, D] @158:13
-  %43 = convert %42 : tensor[f32; 4 * D, D] @158:13
-  %44 = mul %43, %43 : tensor[f32; 4 * D, D] @158:13
-  %45 = sum %44 : f32 @158:13
-  %46 = add %41, %45 : f32 @158:13
-  %47 = field %31.b₂ : tensor[bf16; D] @158:13
-  %48 = convert %47 : tensor[f32; D] @158:13
-  %49 = mul %48, %48 : tensor[f32; D] @158:13
-  %50 = sum %49 : f32 @158:13
-  %51 = add %46, %50 : f32 @158:13
-  %52 = sqrt %51 : f32 @158:13
-  %53 = finite %52 : bool @159:9
-  %54 = not %53 : bool @159:8
-  %55 = if %54 : Model @159:5 {
-    %56 = const 0.0 : _ @160:13
-    %57 = field %g.emb : Embedding @160:9
-    %58 = field %57.table : tensor[bf16; V, D] @160:9
-    %59 = mul %58, %56 : tensor[bf16; V, D] @160:9
-    %60 = field %57.pos : tensor[bf16; T, D] @160:9
-    %61 = mul %60, %56 : tensor[bf16; T, D] @160:9
-    %62 = layer.new @Embedding(%59, %61) : Embedding @160:9
-    %63 = field %g.attn : Attention @160:9
-    %64 = field %63.W_q : tensor[bf16; D, D] @160:9
-    %65 = mul %64, %56 : tensor[bf16; D, D] @160:9
-    %66 = field %63.W_k : tensor[bf16; D, D] @160:9
-    %67 = mul %66, %56 : tensor[bf16; D, D] @160:9
-    %68 = field %63.W_v : tensor[bf16; D, D] @160:9
-    %69 = mul %68, %56 : tensor[bf16; D, D] @160:9
-    %70 = field %63.W_o : tensor[bf16; D, D] @160:9
-    %71 = mul %70, %56 : tensor[bf16; D, D] @160:9
-    %72 = field %63.causal_mask : tensor[bf16; T, T] @160:9
-    %73 = layer.new @Attention(%65, %67, %69, %71, %72) : Attention @160:9
-    %74 = field %g.mlp : Mlp @160:9
-    %75 = field %74.W₁ : tensor[bf16; D, 4 * D] @160:9
-    %76 = mul %75, %56 : tensor[bf16; D, 4 * D] @160:9
-    %77 = field %74.b₁ : tensor[bf16; 4 * D] @160:9
-    %78 = mul %77, %56 : tensor[bf16; 4 * D] @160:9
-    %79 = field %74.W₂ : tensor[bf16; 4 * D, D] @160:9
-    %80 = mul %79, %56 : tensor[bf16; 4 * D, D] @160:9
-    %81 = field %74.b₂ : tensor[bf16; D] @160:9
-    %82 = mul %81, %56 : tensor[bf16; D] @160:9
-    %83 = field %74.keep : tensor[bool; 4 * D] @160:9
-    %84 = layer.new @Mlp(%76, %78, %80, %82, %83) : Mlp @160:9
-    %85 = layer.new @Model(%62, %73, %84) : Model @160:9
-    yield %85 @159:19
+fn @clip_grad(%g: Model, %max_norm: f32) -> Model @156:1..166:2 {
+  %0 = field %g.emb : Embedding @158:13..158:20
+  %1 = field %0.table : tensor[bf16; V, D] @158:13..158:20
+  %2 = convert %1 : tensor[f32; V, D] @158:13..158:20
+  %3 = mul %2, %2 : tensor[f32; V, D] @158:13..158:20
+  %4 = sum %3 : f32 @158:13..158:20
+  %5 = field %0.pos : tensor[bf16; T, D] @158:13..158:20
+  %6 = convert %5 : tensor[f32; T, D] @158:13..158:20
+  %7 = mul %6, %6 : tensor[f32; T, D] @158:13..158:20
+  %8 = sum %7 : f32 @158:13..158:20
+  %9 = add %4, %8 : f32 @158:13..158:20
+  %10 = field %g.attn : Attention @158:13..158:20
+  %11 = field %10.W_q : tensor[bf16; D, D] @158:13..158:20
+  %12 = convert %11 : tensor[f32; D, D] @158:13..158:20
+  %13 = mul %12, %12 : tensor[f32; D, D] @158:13..158:20
+  %14 = sum %13 : f32 @158:13..158:20
+  %15 = add %9, %14 : f32 @158:13..158:20
+  %16 = field %10.W_k : tensor[bf16; D, D] @158:13..158:20
+  %17 = convert %16 : tensor[f32; D, D] @158:13..158:20
+  %18 = mul %17, %17 : tensor[f32; D, D] @158:13..158:20
+  %19 = sum %18 : f32 @158:13..158:20
+  %20 = add %15, %19 : f32 @158:13..158:20
+  %21 = field %10.W_v : tensor[bf16; D, D] @158:13..158:20
+  %22 = convert %21 : tensor[f32; D, D] @158:13..158:20
+  %23 = mul %22, %22 : tensor[f32; D, D] @158:13..158:20
+  %24 = sum %23 : f32 @158:13..158:20
+  %25 = add %20, %24 : f32 @158:13..158:20
+  %26 = field %10.W_o : tensor[bf16; D, D] @158:13..158:20
+  %27 = convert %26 : tensor[f32; D, D] @158:13..158:20
+  %28 = mul %27, %27 : tensor[f32; D, D] @158:13..158:20
+  %29 = sum %28 : f32 @158:13..158:20
+  %30 = add %25, %29 : f32 @158:13..158:20
+  %31 = field %g.mlp : Mlp @158:13..158:20
+  %32 = field %31.W₁ : tensor[bf16; D, 4 * D] @158:13..158:20
+  %33 = convert %32 : tensor[f32; D, 4 * D] @158:13..158:20
+  %34 = mul %33, %33 : tensor[f32; D, 4 * D] @158:13..158:20
+  %35 = sum %34 : f32 @158:13..158:20
+  %36 = add %30, %35 : f32 @158:13..158:20
+  %37 = field %31.b₁ : tensor[bf16; 4 * D] @158:13..158:20
+  %38 = convert %37 : tensor[f32; 4 * D] @158:13..158:20
+  %39 = mul %38, %38 : tensor[f32; 4 * D] @158:13..158:20
+  %40 = sum %39 : f32 @158:13..158:20
+  %41 = add %36, %40 : f32 @158:13..158:20
+  %42 = field %31.W₂ : tensor[bf16; 4 * D, D] @158:13..158:20
+  %43 = convert %42 : tensor[f32; 4 * D, D] @158:13..158:20
+  %44 = mul %43, %43 : tensor[f32; 4 * D, D] @158:13..158:20
+  %45 = sum %44 : f32 @158:13..158:20
+  %46 = add %41, %45 : f32 @158:13..158:20
+  %47 = field %31.b₂ : tensor[bf16; D] @158:13..158:20
+  %48 = convert %47 : tensor[f32; D] @158:13..158:20
+  %49 = mul %48, %48 : tensor[f32; D] @158:13..158:20
+  %50 = sum %49 : f32 @158:13..158:20
+  %51 = add %46, %50 : f32 @158:13..158:20
+  %52 = sqrt %51 : f32 @158:13..158:20
+  %53 = finite %52 : bool @159:9..159:18
+  %54 = not %53 : bool @159:8..159:18
+  %55 = if %54 : Model @159:5..165:6 {
+    %56 = const 0.0 : _ @160:13..160:16
+    %57 = field %g.emb : Embedding @160:9..160:16
+    %58 = field %57.table : tensor[bf16; V, D] @160:9..160:16
+    %59 = mul %58, %56 : tensor[bf16; V, D] @160:9..160:16
+    %60 = field %57.pos : tensor[bf16; T, D] @160:9..160:16
+    %61 = mul %60, %56 : tensor[bf16; T, D] @160:9..160:16
+    %62 = layer.new @Embedding(%59, %61) : Embedding @160:9..160:16
+    %63 = field %g.attn : Attention @160:9..160:16
+    %64 = field %63.W_q : tensor[bf16; D, D] @160:9..160:16
+    %65 = mul %64, %56 : tensor[bf16; D, D] @160:9..160:16
+    %66 = field %63.W_k : tensor[bf16; D, D] @160:9..160:16
+    %67 = mul %66, %56 : tensor[bf16; D, D] @160:9..160:16
+    %68 = field %63.W_v : tensor[bf16; D, D] @160:9..160:16
+    %69 = mul %68, %56 : tensor[bf16; D, D] @160:9..160:16
+    %70 = field %63.W_o : tensor[bf16; D, D] @160:9..160:16
+    %71 = mul %70, %56 : tensor[bf16; D, D] @160:9..160:16
+    %72 = field %63.causal_mask : tensor[bf16; T, T] @160:9..160:16
+    %73 = layer.new @Attention(%65, %67, %69, %71, %72) : Attention @160:9..160:16
+    %74 = field %g.mlp : Mlp @160:9..160:16
+    %75 = field %74.W₁ : tensor[bf16; D, 4 * D] @160:9..160:16
+    %76 = mul %75, %56 : tensor[bf16; D, 4 * D] @160:9..160:16
+    %77 = field %74.b₁ : tensor[bf16; 4 * D] @160:9..160:16
+    %78 = mul %77, %56 : tensor[bf16; 4 * D] @160:9..160:16
+    %79 = field %74.W₂ : tensor[bf16; 4 * D, D] @160:9..160:16
+    %80 = mul %79, %56 : tensor[bf16; 4 * D, D] @160:9..160:16
+    %81 = field %74.b₂ : tensor[bf16; D] @160:9..160:16
+    %82 = mul %81, %56 : tensor[bf16; D] @160:9..160:16
+    %83 = field %74.keep : tensor[bool; 4 * D] @160:9..160:16
+    %84 = layer.new @Mlp(%76, %78, %80, %82, %83) : Mlp @160:9..160:16
+    %85 = layer.new @Model(%62, %73, %84) : Model @160:9..160:16
+    yield %85 @159:19..161:6
   } else {
-    %86 = le %52, %max_norm : bool @161:15
-    %87 = if %86 : Model @161:12 {
-      yield %g @161:29
+    %86 = le %52, %max_norm : bool @161:15..161:28
+    %87 = if %86 : Model @161:12..165:6 {
+      yield %g @161:29..163:6
     } else {
-      %88 = div %max_norm, %52 : f32 @164:14
-      %89 = field %g.emb : Embedding @164:9
-      %90 = field %89.table : tensor[bf16; V, D] @164:9
-      %91 = mul %90, %88 : tensor[bf16; V, D] @164:9
-      %92 = field %89.pos : tensor[bf16; T, D] @164:9
-      %93 = mul %92, %88 : tensor[bf16; T, D] @164:9
-      %94 = layer.new @Embedding(%91, %93) : Embedding @164:9
-      %95 = field %g.attn : Attention @164:9
-      %96 = field %95.W_q : tensor[bf16; D, D] @164:9
-      %97 = mul %96, %88 : tensor[bf16; D, D] @164:9
-      %98 = field %95.W_k : tensor[bf16; D, D] @164:9
-      %99 = mul %98, %88 : tensor[bf16; D, D] @164:9
-      %100 = field %95.W_v : tensor[bf16; D, D] @164:9
-      %101 = mul %100, %88 : tensor[bf16; D, D] @164:9
-      %102 = field %95.W_o : tensor[bf16; D, D] @164:9
-      %103 = mul %102, %88 : tensor[bf16; D, D] @164:9
-      %104 = field %95.causal_mask : tensor[bf16; T, T] @164:9
-      %105 = layer.new @Attention(%97, %99, %101, %103, %104) : Attention @164:9
-      %106 = field %g.mlp : Mlp @164:9
-      %107 = field %106.W₁ : tensor[bf16; D, 4 * D] @164:9
-      %108 = mul %107, %88 : tensor[bf16; D, 4 * D] @164:9
-      %109 = field %106.b₁ : tensor[bf16; 4 * D] @164:9
-      %110 = mul %109, %88 : tensor[bf16; 4 * D] @164:9
-      %111 = field %106.W₂ : tensor[bf16; 4 * D, D] @164:9
-      %112 = mul %111, %88 : tensor[bf16; 4 * D, D] @164:9
-      %113 = field %106.b₂ : tensor[bf16; D] @164:9
-      %114 = mul %113, %88 : tensor[bf16; D] @164:9
-      %115 = field %106.keep : tensor[bool; 4 * D] @164:9
-      %116 = layer.new @Mlp(%108, %110, %112, %114, %115) : Mlp @164:9
-      %117 = layer.new @Model(%94, %105, %116) : Model @164:9
-      yield %117 @163:12
+      %88 = div %max_norm, %52 : f32 @164:14..164:26
+      %89 = field %g.emb : Embedding @164:9..164:27
+      %90 = field %89.table : tensor[bf16; V, D] @164:9..164:27
+      %91 = mul %90, %88 : tensor[bf16; V, D] @164:9..164:27
+      %92 = field %89.pos : tensor[bf16; T, D] @164:9..164:27
+      %93 = mul %92, %88 : tensor[bf16; T, D] @164:9..164:27
+      %94 = layer.new @Embedding(%91, %93) : Embedding @164:9..164:27
+      %95 = field %g.attn : Attention @164:9..164:27
+      %96 = field %95.W_q : tensor[bf16; D, D] @164:9..164:27
+      %97 = mul %96, %88 : tensor[bf16; D, D] @164:9..164:27
+      %98 = field %95.W_k : tensor[bf16; D, D] @164:9..164:27
+      %99 = mul %98, %88 : tensor[bf16; D, D] @164:9..164:27
+      %100 = field %95.W_v : tensor[bf16; D, D] @164:9..164:27
+      %101 = mul %100, %88 : tensor[bf16; D, D] @164:9..164:27
+      %102 = field %95.W_o : tensor[bf16; D, D] @164:9..164:27
+      %103 = mul %102, %88 : tensor[bf16; D, D] @164:9..164:27
+      %104 = field %95.causal_mask : tensor[bf16; T, T] @164:9..164:27
+      %105 = layer.new @Attention(%97, %99, %101, %103, %104) : Attention @164:9..164:27
+      %106 = field %g.mlp : Mlp @164:9..164:27
+      %107 = field %106.W₁ : tensor[bf16; D, 4 * D] @164:9..164:27
+      %108 = mul %107, %88 : tensor[bf16; D, 4 * D] @164:9..164:27
+      %109 = field %106.b₁ : tensor[bf16; 4 * D] @164:9..164:27
+      %110 = mul %109, %88 : tensor[bf16; 4 * D] @164:9..164:27
+      %111 = field %106.W₂ : tensor[bf16; 4 * D, D] @164:9..164:27
+      %112 = mul %111, %88 : tensor[bf16; 4 * D, D] @164:9..164:27
+      %113 = field %106.b₂ : tensor[bf16; D] @164:9..164:27
+      %114 = mul %113, %88 : tensor[bf16; D] @164:9..164:27
+      %115 = field %106.keep : tensor[bool; 4 * D] @164:9..164:27
+      %116 = layer.new @Mlp(%108, %110, %112, %114, %115) : Mlp @164:9..164:27
+      %117 = layer.new @Model(%94, %105, %116) : Model @164:9..164:27
+      yield %117 @163:12..165:6
     }
-    yield %87 @161:12
+    yield %87 @161:12..165:6
   }
-  return %55 @159:5
+  return %55 @159:5..165:6
 }
 
-fn @finite_share(%x: tensor[f32]) -> f32 @168:1 {
-  %0 = finite %x : tensor[bool] @170:14
-  %1 = convert %0 : tensor[f32] @170:10
-  %2 = mean %1 : f32 @170:5
-  return %2 @170:5
+fn @finite_share(%x: tensor[f32]) -> f32 @168:1..171:2 {
+  %0 = finite %x : tensor[bool] @170:14..170:23
+  %1 = convert %0 : tensor[f32] @170:10..170:24
+  %2 = mean %1 : f32 @170:5..170:25
+  return %2 @170:5..170:25
 }
 
-fn @report(%step: i64, %loss: f32) @173:1 {
-  %0 = const 100 : i64 @175:15
-  %1 = rem %step, %0 : i64 @175:8
-  %2 = const 0 : i64 @175:22
-  %3 = ne %1, %2 : bool @175:8
-  if %3 @175:5 {
-    return @176:9
+fn @report(%step: i64, %loss: f32) @173:1..183:2 {
+  %0 = const 100 : i64 @175:15..175:18
+  %1 = rem %step, %0 : i64 @175:8..175:18
+  %2 = const 0 : i64 @175:22..175:23
+  %3 = ne %1, %2 : bool @175:8..175:23
+  if %3 @175:5..177:6 {
+    return @176:9..176:16
   } else {
-    yield @175:5
+    yield @175:5..177:6
   }
-  %4 = const 1000.0 : f32 @179:21
-  %5 = mul %loss, %4 : f32 @180:15
-  %6 = round %5 : f32 @180:9
-  %7 = div %6, %4 : f32 @180:9
-  %8 = const "step" : str @182:11
-  print %8, %step, loss: %7 @182:5
-  return @174:33
+  %4 = const 1000.0 : f32 @179:21..179:28
+  %5 = mul %loss, %4 : f32 @180:15..180:27
+  %6 = round %5 : f32 @180:9..180:28
+  %7 = div %6, %4 : f32 @180:9..180:36
+  %8 = const "step" : str @182:11..182:17
+  print %8, %step, loss: %7 @182:5..182:37
+  return @174:33..183:2
 }
 
-fn @windows(%text: tensor[u8; _], %starts: tensor[i64; B]) -> Batch[B, T] @185:1 {
+fn @windows(%text: tensor[u8; _], %starts: tensor[i64; B]) -> Batch[B, T] @185:1..194:2 {
   local $all: tensor[i32; B, T + 1]
-  %0 = dim %starts, 0 : _ @188:29
-  %1 = global.get @T : i64 @188:32
-  %2 = const 1 : i64 @188:36
-  %3 = add %1, %2 : i64 @188:32
-  %4 = zeros %0, %3 : tensor[_; B, T + 1] @188:23
-  %5 = convert %4 : tensor[i32; B, T + 1] @188:19
-  local.set $all, %5 @188:5
-  %6 = const 0 : i64 @189:14
-  %7 = dim %starts, 0 : i64 @189:17
-  %8 = range %6..%7 : range @189:14
-  for %9 in %8 @189:5 {
-    %10 = index %starts[%9] : i64 @190:17
-    %11 = global.get @T : i64 @191:34
-    %12 = add %10, %11 : i64 @191:30
-    %13 = const 1 : i64 @191:38
-    %14 = add %12, %13 : i64 @191:30
-    %15 = range %10..%14 : range @191:27
-    %16 = index %text[%15] : tensor[u8; _] @191:22
-    %17 = convert %16 : tensor[i32; _] @191:18
-    %18 = local.get $all : tensor[i32; B, T + 1] @191:9
-    %19 = index_set %18[%9], %17 : tensor[i32; B, T + 1] @191:9
-    local.set $all, %19 @191:9
-    yield @189:19
+  %0 = dim %starts, 0 : _ @188:29..188:30
+  %1 = global.get @T : i64 @188:32..188:33
+  %2 = const 1 : i64 @188:36..188:37
+  %3 = add %1, %2 : i64 @188:32..188:37
+  %4 = zeros %0, %3 : tensor[_; B, T + 1] @188:23..188:38
+  %5 = convert %4 : tensor[i32; B, T + 1] @188:19..188:39
+  local.set $all, %5 @188:5..188:40
+  %6 = const 0 : i64 @189:14..189:15
+  %7 = dim %starts, 0 : i64 @189:17..189:18
+  %8 = range %6..%7 : range @189:14..189:18
+  for %9 in %8 @189:5..192:6 {
+    %10 = index %starts[%9] : i64 @190:17..190:26
+    %11 = global.get @T : i64 @191:34..191:35
+    %12 = add %10, %11 : i64 @191:30..191:35
+    %13 = const 1 : i64 @191:38..191:39
+    %14 = add %12, %13 : i64 @191:30..191:39
+    %15 = range %10..%14 : range @191:27..191:39
+    %16 = index %text[%15] : tensor[u8; _] @191:22..191:40
+    %17 = convert %16 : tensor[i32; _] @191:18..191:41
+    %18 = local.get $all : tensor[i32; B, T + 1] @191:9..191:12
+    %19 = index_set %18[%9], %17 : tensor[i32; B, T + 1] @191:9..191:15
+    local.set $all, %19 @191:9..191:42
+    yield @189:19..192:6
   }
-  %20 = local.get $all : tensor[i32; B, T + 1] @193:19
-  %21 = range .. : range @193:23
-  %22 = global.get @T : i64 @193:29
-  %23 = range ..%22 : range @193:27
-  %24 = index %20[%21, %23] : tensor[i32; B, T] @193:19
-  %25 = local.get $all : tensor[i32; B, T + 1] @193:42
-  %26 = range .. : range @193:46
-  %27 = const 1 : _ @193:50
-  %28 = global.get @T : i64 @193:53
-  %29 = const 1 : i64 @193:57
-  %30 = add %28, %29 : i64 @193:53
-  %31 = range %27..%30 : range @193:50
-  %32 = index %25[%26, %31] : tensor[i32; B, T] @193:42
-  %33 = struct.new @Batch(%24, %32) : Batch[B, T] @193:5
-  return %33 @193:5
+  %20 = local.get $all : tensor[i32; B, T + 1] @193:19..193:22
+  %21 = range .. : range @193:23..193:25
+  %22 = global.get @T : i64 @193:29..193:30
+  %23 = range ..%22 : range @193:27..193:30
+  %24 = index %20[%21, %23] : tensor[i32; B, T] @193:19..193:31
+  %25 = local.get $all : tensor[i32; B, T + 1] @193:42..193:45
+  %26 = range .. : range @193:46..193:48
+  %27 = const 1 : _ @193:50..193:51
+  %28 = global.get @T : i64 @193:53..193:54
+  %29 = const 1 : i64 @193:57..193:58
+  %30 = add %28, %29 : i64 @193:53..193:58
+  %31 = range %27..%30 : range @193:50..193:58
+  %32 = index %25[%26, %31] : tensor[i32; B, T] @193:42..193:59
+  %33 = struct.new @Batch(%24, %32) : Batch[B, T] @193:5..193:60
+  return %33 @193:5..193:60
 }
 
-fn @train_step(%model: Model, %velocity: Model, %data: Batch[_, T], %step: i64) -> Step tape @204:1 {
-  %0 = field %data.tokens : tensor[i32; _, T] @207:32
-  %1 = call @Model.forward(%model, %0) : tensor[bf16; _, T, V] @207:18
-  %2 = field %data.targets : tensor[i32; _, T] @208:38
-  %3 = cross_entropy %1, %2 : f32 @208:16
-  %4 = finite %3 : bool @209:9
-  %5 = not %4 : bool @209:8
-  %6 = if %5 : bool @209:8 {
-    %7 = const true : bool @209:8
-    yield %7 @209:8
+fn @train_step(%model: Model, %velocity: Model, %data: Batch[_, T], %step: i64) -> Step tape @204:1..221:2 {
+  %0 = field %data.tokens : tensor[i32; _, T] @207:32..207:43
+  %1 = call @Model.forward(%model, %0) : tensor[bf16; _, T, V] @207:18..207:44
+  %2 = field %data.targets : tensor[i32; _, T] @208:38..208:50
+  %3 = cross_entropy %1, %2 : f32 @208:16..208:51
+  %4 = finite %3 : bool @209:9..209:21
+  %5 = not %4 : bool @209:8..209:21
+  %6 = if %5 : bool @209:8..209:35 {
+    %7 = const true : bool @209:8..209:35
+    yield %7 @209:8..209:35
   } else {
-    %8 = const 1e4 : f32 @209:32
-    %9 = gt %3, %8 : bool @209:25
-    yield %9 @209:25
+    %8 = const 1e4 : f32 @209:32..209:35
+    %9 = gt %3, %8 : bool @209:25..209:35
+    yield %9 @209:25..209:35
   }
-  if %6 @209:5 {
-    %10 = struct.new @Step(%model, %velocity, %3) : Step @210:16
-    return %10 @210:9
+  if %6 @209:5..211:6 {
+    %10 = struct.new @Step(%model, %velocity, %3) : Step @210:16..210:66
+    return %10 @210:9..210:67
   } else {
-    yield @209:5
+    yield @209:5..211:6
   }
-  %11 = grad %3, wrt: %model : Model @212:13
-  %12 = global.get @WARMUP : i64 @214:24
-  %13 = lt %step, %12 : bool @214:17
-  %14 = if %13 : f32 @214:14 {
-    %15 = global.get @BASE_LR : f32 @215:9
-    %16 = const 1 : i64 @215:30
-    %17 = add %step, %16 : i64 @215:23
-    %18 = convert %17 : f32 @215:19
-    %19 = mul %15, %18 : f32 @215:9
-    %20 = global.get @WARMUP : f32 @215:35
-    %21 = div %19, %20 : f32 @215:9
-    yield %21 @214:31
+  %11 = grad %3, wrt: %model : Model @212:13..212:35
+  %12 = global.get @WARMUP : i64 @214:24..214:30
+  %13 = lt %step, %12 : bool @214:17..214:30
+  %14 = if %13 : f32 @214:14..218:6 {
+    %15 = global.get @BASE_LR : f32 @215:9..215:16
+    %16 = const 1 : i64 @215:30..215:31
+    %17 = add %step, %16 : i64 @215:23..215:31
+    %18 = convert %17 : f32 @215:19..215:32
+    %19 = mul %15, %18 : f32 @215:9..215:32
+    %20 = global.get @WARMUP : f32 @215:35..215:41
+    %21 = div %19, %20 : f32 @215:9..215:41
+    yield %21 @214:31..216:6
   } else {
-    %22 = global.get @BASE_LR : f32 @217:9
-    %23 = global.get @WARMUP : f32 @217:20
-    %24 = convert %step : f32 @217:29
-    %25 = div %23, %24 : f32 @217:20
-    %26 = const 0.5 : f32 @217:43
-    %27 = pow %25, %26 : f32 @217:19
-    %28 = mul %22, %27 : f32 @217:9
-    yield %28 @216:12
+    %22 = global.get @BASE_LR : f32 @217:9..217:16
+    %23 = global.get @WARMUP : f32 @217:20..217:26
+    %24 = convert %step : f32 @217:29..217:38
+    %25 = div %23, %24 : f32 @217:20..217:38
+    %26 = const 0.5 : f32 @217:43..217:46
+    %27 = pow %25, %26 : f32 @217:19..217:46
+    %28 = mul %22, %27 : f32 @217:9..217:46
+    yield %28 @216:12..218:6
   }
-  %29 = global.get @MOMENTUM : _ @219:24
-  %30 = field %velocity.emb : Embedding @219:13
-  %31 = field %30.table : tensor[bf16; V, D] @219:13
-  %32 = mul %31, %29 : tensor[bf16; V, D] @219:13
-  %33 = field %30.pos : tensor[bf16; T, D] @219:13
-  %34 = mul %33, %29 : tensor[bf16; T, D] @219:13
-  %35 = layer.new @Embedding(%32, %34) : Embedding @219:13
-  %36 = field %velocity.attn : Attention @219:13
-  %37 = field %36.W_q : tensor[bf16; D, D] @219:13
-  %38 = mul %37, %29 : tensor[bf16; D, D] @219:13
-  %39 = field %36.W_k : tensor[bf16; D, D] @219:13
-  %40 = mul %39, %29 : tensor[bf16; D, D] @219:13
-  %41 = field %36.W_v : tensor[bf16; D, D] @219:13
-  %42 = mul %41, %29 : tensor[bf16; D, D] @219:13
-  %43 = field %36.W_o : tensor[bf16; D, D] @219:13
-  %44 = mul %43, %29 : tensor[bf16; D, D] @219:13
-  %45 = field %36.causal_mask : tensor[bf16; T, T] @219:13
-  %46 = layer.new @Attention(%38, %40, %42, %44, %45) : Attention @219:13
-  %47 = field %velocity.mlp : Mlp @219:13
-  %48 = field %47.W₁ : tensor[bf16; D, 4 * D] @219:13
-  %49 = mul %48, %29 : tensor[bf16; D, 4 * D] @219:13
-  %50 = field %47.b₁ : tensor[bf16; 4 * D] @219:13
-  %51 = mul %50, %29 : tensor[bf16; 4 * D] @219:13
-  %52 = field %47.W₂ : tensor[bf16; 4 * D, D] @219:13
-  %53 = mul %52, %29 : tensor[bf16; 4 * D, D] @219:13
-  %54 = field %47.b₂ : tensor[bf16; D] @219:13
-  %55 = mul %54, %29 : tensor[bf16; D] @219:13
-  %56 = field %47.keep : tensor[bool; 4 * D] @219:13
-  %57 = layer.new @Mlp(%49, %51, %53, %55, %56) : Mlp @219:13
-  %58 = layer.new @Model(%35, %46, %57) : Model @219:13
-  %59 = const 1.0 : f32 @219:58
-  %60 = call @clip_grad(%11, %59) : Model @219:35
-  %61 = field %58.emb : Embedding @219:13
-  %62 = field %60.emb : Embedding @219:13
-  %63 = field %61.table : tensor[bf16; V, D] @219:13
-  %64 = field %62.table : tensor[bf16; V, D] @219:13
-  %65 = add %63, %64 : tensor[bf16; V, D] @219:13
-  %66 = field %61.pos : tensor[bf16; T, D] @219:13
-  %67 = field %62.pos : tensor[bf16; T, D] @219:13
-  %68 = add %66, %67 : tensor[bf16; T, D] @219:13
-  %69 = layer.new @Embedding(%65, %68) : Embedding @219:13
-  %70 = field %58.attn : Attention @219:13
-  %71 = field %60.attn : Attention @219:13
-  %72 = field %70.W_q : tensor[bf16; D, D] @219:13
-  %73 = field %71.W_q : tensor[bf16; D, D] @219:13
-  %74 = add %72, %73 : tensor[bf16; D, D] @219:13
-  %75 = field %70.W_k : tensor[bf16; D, D] @219:13
-  %76 = field %71.W_k : tensor[bf16; D, D] @219:13
-  %77 = add %75, %76 : tensor[bf16; D, D] @219:13
-  %78 = field %70.W_v : tensor[bf16; D, D] @219:13
-  %79 = field %71.W_v : tensor[bf16; D, D] @219:13
-  %80 = add %78, %79 : tensor[bf16; D, D] @219:13
-  %81 = field %70.W_o : tensor[bf16; D, D] @219:13
-  %82 = field %71.W_o : tensor[bf16; D, D] @219:13
-  %83 = add %81, %82 : tensor[bf16; D, D] @219:13
-  %84 = field %70.causal_mask : tensor[bf16; T, T] @219:13
-  %85 = layer.new @Attention(%74, %77, %80, %83, %84) : Attention @219:13
-  %86 = field %58.mlp : Mlp @219:13
-  %87 = field %60.mlp : Mlp @219:13
-  %88 = field %86.W₁ : tensor[bf16; D, 4 * D] @219:13
-  %89 = field %87.W₁ : tensor[bf16; D, 4 * D] @219:13
-  %90 = add %88, %89 : tensor[bf16; D, 4 * D] @219:13
-  %91 = field %86.b₁ : tensor[bf16; 4 * D] @219:13
-  %92 = field %87.b₁ : tensor[bf16; 4 * D] @219:13
-  %93 = add %91, %92 : tensor[bf16; 4 * D] @219:13
-  %94 = field %86.W₂ : tensor[bf16; 4 * D, D] @219:13
-  %95 = field %87.W₂ : tensor[bf16; 4 * D, D] @219:13
-  %96 = add %94, %95 : tensor[bf16; 4 * D, D] @219:13
-  %97 = field %86.b₂ : tensor[bf16; D] @219:13
-  %98 = field %87.b₂ : tensor[bf16; D] @219:13
-  %99 = add %97, %98 : tensor[bf16; D] @219:13
-  %100 = field %86.keep : tensor[bool; 4 * D] @219:13
-  %101 = layer.new @Mlp(%90, %93, %96, %99, %100) : Mlp @219:13
-  %102 = layer.new @Model(%69, %85, %101) : Model @219:13
-  %103 = field %102.emb : Embedding @220:25
-  %104 = field %103.table : tensor[bf16; V, D] @220:25
-  %105 = mul %14, %104 : tensor[bf16; V, D] @220:25
-  %106 = field %103.pos : tensor[bf16; T, D] @220:25
-  %107 = mul %14, %106 : tensor[bf16; T, D] @220:25
-  %108 = layer.new @Embedding(%105, %107) : Embedding @220:25
-  %109 = field %102.attn : Attention @220:25
-  %110 = field %109.W_q : tensor[bf16; D, D] @220:25
-  %111 = mul %14, %110 : tensor[bf16; D, D] @220:25
-  %112 = field %109.W_k : tensor[bf16; D, D] @220:25
-  %113 = mul %14, %112 : tensor[bf16; D, D] @220:25
-  %114 = field %109.W_v : tensor[bf16; D, D] @220:25
-  %115 = mul %14, %114 : tensor[bf16; D, D] @220:25
-  %116 = field %109.W_o : tensor[bf16; D, D] @220:25
-  %117 = mul %14, %116 : tensor[bf16; D, D] @220:25
-  %118 = field %109.causal_mask : tensor[bf16; T, T] @220:25
-  %119 = layer.new @Attention(%111, %113, %115, %117, %118) : Attention @220:25
-  %120 = field %102.mlp : Mlp @220:25
-  %121 = field %120.W₁ : tensor[bf16; D, 4 * D] @220:25
-  %122 = mul %14, %121 : tensor[bf16; D, 4 * D] @220:25
-  %123 = field %120.b₁ : tensor[bf16; 4 * D] @220:25
-  %124 = mul %14, %123 : tensor[bf16; 4 * D] @220:25
-  %125 = field %120.W₂ : tensor[bf16; 4 * D, D] @220:25
-  %126 = mul %14, %125 : tensor[bf16; 4 * D, D] @220:25
-  %127 = field %120.b₂ : tensor[bf16; D] @220:25
-  %128 = mul %14, %127 : tensor[bf16; D] @220:25
-  %129 = field %120.keep : tensor[bool; 4 * D] @220:25
-  %130 = layer.new @Mlp(%122, %124, %126, %128, %129) : Mlp @220:25
-  %131 = layer.new @Model(%108, %119, %130) : Model @220:25
-  %132 = field %model.emb : Embedding @220:17
-  %133 = field %131.emb : Embedding @220:17
-  %134 = field %132.table : tensor[bf16; V, D] @220:17
-  %135 = field %133.table : tensor[bf16; V, D] @220:17
-  %136 = sub %134, %135 : tensor[bf16; V, D] @220:17
-  %137 = field %132.pos : tensor[bf16; T, D] @220:17
-  %138 = field %133.pos : tensor[bf16; T, D] @220:17
-  %139 = sub %137, %138 : tensor[bf16; T, D] @220:17
-  %140 = layer.new @Embedding(%136, %139) : Embedding @220:17
-  %141 = field %model.attn : Attention @220:17
-  %142 = field %131.attn : Attention @220:17
-  %143 = field %141.W_q : tensor[bf16; D, D] @220:17
-  %144 = field %142.W_q : tensor[bf16; D, D] @220:17
-  %145 = sub %143, %144 : tensor[bf16; D, D] @220:17
-  %146 = field %141.W_k : tensor[bf16; D, D] @220:17
-  %147 = field %142.W_k : tensor[bf16; D, D] @220:17
-  %148 = sub %146, %147 : tensor[bf16; D, D] @220:17
-  %149 = field %141.W_v : tensor[bf16; D, D] @220:17
-  %150 = field %142.W_v : tensor[bf16; D, D] @220:17
-  %151 = sub %149, %150 : tensor[bf16; D, D] @220:17
-  %152 = field %141.W_o : tensor[bf16; D, D] @220:17
-  %153 = field %142.W_o : tensor[bf16; D, D] @220:17
-  %154 = sub %152, %153 : tensor[bf16; D, D] @220:17
-  %155 = field %141.causal_mask : tensor[bf16; T, T] @220:17
-  %156 = layer.new @Attention(%145, %148, %151, %154, %155) : Attention @220:17
-  %157 = field %model.mlp : Mlp @220:17
-  %158 = field %131.mlp : Mlp @220:17
-  %159 = field %157.W₁ : tensor[bf16; D, 4 * D] @220:17
-  %160 = field %158.W₁ : tensor[bf16; D, 4 * D] @220:17
-  %161 = sub %159, %160 : tensor[bf16; D, 4 * D] @220:17
-  %162 = field %157.b₁ : tensor[bf16; 4 * D] @220:17
-  %163 = field %158.b₁ : tensor[bf16; 4 * D] @220:17
-  %164 = sub %162, %163 : tensor[bf16; 4 * D] @220:17
-  %165 = field %157.W₂ : tensor[bf16; 4 * D, D] @220:17
-  %166 = field %158.W₂ : tensor[bf16; 4 * D, D] @220:17
-  %167 = sub %165, %166 : tensor[bf16; 4 * D, D] @220:17
-  %168 = field %157.b₂ : tensor[bf16; D] @220:17
-  %169 = field %158.b₂ : tensor[bf16; D] @220:17
-  %170 = sub %168, %169 : tensor[bf16; D] @220:17
-  %171 = field %157.keep : tensor[bool; 4 * D] @220:17
-  %172 = layer.new @Mlp(%161, %164, %167, %170, %171) : Mlp @220:17
-  %173 = layer.new @Model(%140, %156, %172) : Model @220:17
-  %174 = struct.new @Step(%173, %102, %3) : Step @220:5
-  return %174 @220:5
+  %29 = global.get @MOMENTUM : _ @219:24..219:32
+  %30 = field %velocity.emb : Embedding @219:13..219:32
+  %31 = field %30.table : tensor[bf16; V, D] @219:13..219:32
+  %32 = mul %31, %29 : tensor[bf16; V, D] @219:13..219:32
+  %33 = field %30.pos : tensor[bf16; T, D] @219:13..219:32
+  %34 = mul %33, %29 : tensor[bf16; T, D] @219:13..219:32
+  %35 = layer.new @Embedding(%32, %34) : Embedding @219:13..219:32
+  %36 = field %velocity.attn : Attention @219:13..219:32
+  %37 = field %36.W_q : tensor[bf16; D, D] @219:13..219:32
+  %38 = mul %37, %29 : tensor[bf16; D, D] @219:13..219:32
+  %39 = field %36.W_k : tensor[bf16; D, D] @219:13..219:32
+  %40 = mul %39, %29 : tensor[bf16; D, D] @219:13..219:32
+  %41 = field %36.W_v : tensor[bf16; D, D] @219:13..219:32
+  %42 = mul %41, %29 : tensor[bf16; D, D] @219:13..219:32
+  %43 = field %36.W_o : tensor[bf16; D, D] @219:13..219:32
+  %44 = mul %43, %29 : tensor[bf16; D, D] @219:13..219:32
+  %45 = field %36.causal_mask : tensor[bf16; T, T] @219:13..219:32
+  %46 = layer.new @Attention(%38, %40, %42, %44, %45) : Attention @219:13..219:32
+  %47 = field %velocity.mlp : Mlp @219:13..219:32
+  %48 = field %47.W₁ : tensor[bf16; D, 4 * D] @219:13..219:32
+  %49 = mul %48, %29 : tensor[bf16; D, 4 * D] @219:13..219:32
+  %50 = field %47.b₁ : tensor[bf16; 4 * D] @219:13..219:32
+  %51 = mul %50, %29 : tensor[bf16; 4 * D] @219:13..219:32
+  %52 = field %47.W₂ : tensor[bf16; 4 * D, D] @219:13..219:32
+  %53 = mul %52, %29 : tensor[bf16; 4 * D, D] @219:13..219:32
+  %54 = field %47.b₂ : tensor[bf16; D] @219:13..219:32
+  %55 = mul %54, %29 : tensor[bf16; D] @219:13..219:32
+  %56 = field %47.keep : tensor[bool; 4 * D] @219:13..219:32
+  %57 = layer.new @Mlp(%49, %51, %53, %55, %56) : Mlp @219:13..219:32
+  %58 = layer.new @Model(%35, %46, %57) : Model @219:13..219:32
+  %59 = const 1.0 : f32 @219:58..219:61
+  %60 = call @clip_grad(%11, %59) : Model @219:35..219:62
+  %61 = field %58.emb : Embedding @219:13..219:62
+  %62 = field %60.emb : Embedding @219:13..219:62
+  %63 = field %61.table : tensor[bf16; V, D] @219:13..219:62
+  %64 = field %62.table : tensor[bf16; V, D] @219:13..219:62
+  %65 = add %63, %64 : tensor[bf16; V, D] @219:13..219:62
+  %66 = field %61.pos : tensor[bf16; T, D] @219:13..219:62
+  %67 = field %62.pos : tensor[bf16; T, D] @219:13..219:62
+  %68 = add %66, %67 : tensor[bf16; T, D] @219:13..219:62
+  %69 = layer.new @Embedding(%65, %68) : Embedding @219:13..219:62
+  %70 = field %58.attn : Attention @219:13..219:62
+  %71 = field %60.attn : Attention @219:13..219:62
+  %72 = field %70.W_q : tensor[bf16; D, D] @219:13..219:62
+  %73 = field %71.W_q : tensor[bf16; D, D] @219:13..219:62
+  %74 = add %72, %73 : tensor[bf16; D, D] @219:13..219:62
+  %75 = field %70.W_k : tensor[bf16; D, D] @219:13..219:62
+  %76 = field %71.W_k : tensor[bf16; D, D] @219:13..219:62
+  %77 = add %75, %76 : tensor[bf16; D, D] @219:13..219:62
+  %78 = field %70.W_v : tensor[bf16; D, D] @219:13..219:62
+  %79 = field %71.W_v : tensor[bf16; D, D] @219:13..219:62
+  %80 = add %78, %79 : tensor[bf16; D, D] @219:13..219:62
+  %81 = field %70.W_o : tensor[bf16; D, D] @219:13..219:62
+  %82 = field %71.W_o : tensor[bf16; D, D] @219:13..219:62
+  %83 = add %81, %82 : tensor[bf16; D, D] @219:13..219:62
+  %84 = field %70.causal_mask : tensor[bf16; T, T] @219:13..219:62
+  %85 = layer.new @Attention(%74, %77, %80, %83, %84) : Attention @219:13..219:62
+  %86 = field %58.mlp : Mlp @219:13..219:62
+  %87 = field %60.mlp : Mlp @219:13..219:62
+  %88 = field %86.W₁ : tensor[bf16; D, 4 * D] @219:13..219:62
+  %89 = field %87.W₁ : tensor[bf16; D, 4 * D] @219:13..219:62
+  %90 = add %88, %89 : tensor[bf16; D, 4 * D] @219:13..219:62
+  %91 = field %86.b₁ : tensor[bf16; 4 * D] @219:13..219:62
+  %92 = field %87.b₁ : tensor[bf16; 4 * D] @219:13..219:62
+  %93 = add %91, %92 : tensor[bf16; 4 * D] @219:13..219:62
+  %94 = field %86.W₂ : tensor[bf16; 4 * D, D] @219:13..219:62
+  %95 = field %87.W₂ : tensor[bf16; 4 * D, D] @219:13..219:62
+  %96 = add %94, %95 : tensor[bf16; 4 * D, D] @219:13..219:62
+  %97 = field %86.b₂ : tensor[bf16; D] @219:13..219:62
+  %98 = field %87.b₂ : tensor[bf16; D] @219:13..219:62
+  %99 = add %97, %98 : tensor[bf16; D] @219:13..219:62
+  %100 = field %86.keep : tensor[bool; 4 * D] @219:13..219:62
+  %101 = layer.new @Mlp(%90, %93, %96, %99, %100) : Mlp @219:13..219:62
+  %102 = layer.new @Model(%69, %85, %101) : Model @219:13..219:62
+  %103 = field %102.emb : Embedding @220:25..220:31
+  %104 = field %103.table : tensor[bf16; V, D] @220:25..220:31
+  %105 = mul %14, %104 : tensor[bf16; V, D] @220:25..220:31
+  %106 = field %103.pos : tensor[bf16; T, D] @220:25..220:31
+  %107 = mul %14, %106 : tensor[bf16; T, D] @220:25..220:31
+  %108 = layer.new @Embedding(%105, %107) : Embedding @220:25..220:31
+  %109 = field %102.attn : Attention @220:25..220:31
+  %110 = field %109.W_q : tensor[bf16; D, D] @220:25..220:31
+  %111 = mul %14, %110 : tensor[bf16; D, D] @220:25..220:31
+  %112 = field %109.W_k : tensor[bf16; D, D] @220:25..220:31
+  %113 = mul %14, %112 : tensor[bf16; D, D] @220:25..220:31
+  %114 = field %109.W_v : tensor[bf16; D, D] @220:25..220:31
+  %115 = mul %14, %114 : tensor[bf16; D, D] @220:25..220:31
+  %116 = field %109.W_o : tensor[bf16; D, D] @220:25..220:31
+  %117 = mul %14, %116 : tensor[bf16; D, D] @220:25..220:31
+  %118 = field %109.causal_mask : tensor[bf16; T, T] @220:25..220:31
+  %119 = layer.new @Attention(%111, %113, %115, %117, %118) : Attention @220:25..220:31
+  %120 = field %102.mlp : Mlp @220:25..220:31
+  %121 = field %120.W₁ : tensor[bf16; D, 4 * D] @220:25..220:31
+  %122 = mul %14, %121 : tensor[bf16; D, 4 * D] @220:25..220:31
+  %123 = field %120.b₁ : tensor[bf16; 4 * D] @220:25..220:31
+  %124 = mul %14, %123 : tensor[bf16; 4 * D] @220:25..220:31
+  %125 = field %120.W₂ : tensor[bf16; 4 * D, D] @220:25..220:31
+  %126 = mul %14, %125 : tensor[bf16; 4 * D, D] @220:25..220:31
+  %127 = field %120.b₂ : tensor[bf16; D] @220:25..220:31
+  %128 = mul %14, %127 : tensor[bf16; D] @220:25..220:31
+  %129 = field %120.keep : tensor[bool; 4 * D] @220:25..220:31
+  %130 = layer.new @Mlp(%122, %124, %126, %128, %129) : Mlp @220:25..220:31
+  %131 = layer.new @Model(%108, %119, %130) : Model @220:25..220:31
+  %132 = field %model.emb : Embedding @220:17..220:31
+  %133 = field %131.emb : Embedding @220:17..220:31
+  %134 = field %132.table : tensor[bf16; V, D] @220:17..220:31
+  %135 = field %133.table : tensor[bf16; V, D] @220:17..220:31
+  %136 = sub %134, %135 : tensor[bf16; V, D] @220:17..220:31
+  %137 = field %132.pos : tensor[bf16; T, D] @220:17..220:31
+  %138 = field %133.pos : tensor[bf16; T, D] @220:17..220:31
+  %139 = sub %137, %138 : tensor[bf16; T, D] @220:17..220:31
+  %140 = layer.new @Embedding(%136, %139) : Embedding @220:17..220:31
+  %141 = field %model.attn : Attention @220:17..220:31
+  %142 = field %131.attn : Attention @220:17..220:31
+  %143 = field %141.W_q : tensor[bf16; D, D] @220:17..220:31
+  %144 = field %142.W_q : tensor[bf16; D, D] @220:17..220:31
+  %145 = sub %143, %144 : tensor[bf16; D, D] @220:17..220:31
+  %146 = field %141.W_k : tensor[bf16; D, D] @220:17..220:31
+  %147 = field %142.W_k : tensor[bf16; D, D] @220:17..220:31
+  %148 = sub %146, %147 : tensor[bf16; D, D] @220:17..220:31
+  %149 = field %141.W_v : tensor[bf16; D, D] @220:17..220:31
+  %150 = field %142.W_v : tensor[bf16; D, D] @220:17..220:31
+  %151 = sub %149, %150 : tensor[bf16; D, D] @220:17..220:31
+  %152 = field %141.W_o : tensor[bf16; D, D] @220:17..220:31
+  %153 = field %142.W_o : tensor[bf16; D, D] @220:17..220:31
+  %154 = sub %152, %153 : tensor[bf16; D, D] @220:17..220:31
+  %155 = field %141.causal_mask : tensor[bf16; T, T] @220:17..220:31
+  %156 = layer.new @Attention(%145, %148, %151, %154, %155) : Attention @220:17..220:31
+  %157 = field %model.mlp : Mlp @220:17..220:31
+  %158 = field %131.mlp : Mlp @220:17..220:31
+  %159 = field %157.W₁ : tensor[bf16; D, 4 * D] @220:17..220:31
+  %160 = field %158.W₁ : tensor[bf16; D, 4 * D] @220:17..220:31
+  %161 = sub %159, %160 : tensor[bf16; D, 4 * D] @220:17..220:31
+  %162 = field %157.b₁ : tensor[bf16; 4 * D] @220:17..220:31
+  %163 = field %158.b₁ : tensor[bf16; 4 * D] @220:17..220:31
+  %164 = sub %162, %163 : tensor[bf16; 4 * D] @220:17..220:31
+  %165 = field %157.W₂ : tensor[bf16; 4 * D, D] @220:17..220:31
+  %166 = field %158.W₂ : tensor[bf16; 4 * D, D] @220:17..220:31
+  %167 = sub %165, %166 : tensor[bf16; 4 * D, D] @220:17..220:31
+  %168 = field %157.b₂ : tensor[bf16; D] @220:17..220:31
+  %169 = field %158.b₂ : tensor[bf16; D] @220:17..220:31
+  %170 = sub %168, %169 : tensor[bf16; D] @220:17..220:31
+  %171 = field %157.keep : tensor[bool; 4 * D] @220:17..220:31
+  %172 = layer.new @Mlp(%161, %164, %167, %170, %171) : Mlp @220:17..220:31
+  %173 = layer.new @Model(%140, %156, %172) : Model @220:17..220:31
+  %174 = struct.new @Step(%173, %102, %3) : Step @220:5..220:57
+  return %174 @220:5..220:57
 }
 
-fn @train(%text: tensor[u8; _], %steps: i64) -> Model @223:1 {
+fn @train(%text: tensor[u8; _], %steps: i64) -> Model @223:1..247:2 {
   local $θ: Model
   local $velocity: Model
   local $recent: tensor[f32; 100]
   local $step: i64
   local $done: bool
-  %0 = call @Model.init.emb() : Embedding @228:17
-  %1 = call @Model.init.attn() : Attention @228:17
-  %2 = call @Model.init.mlp() : Mlp @228:17
-  %3 = layer.new @Model(%0, %1, %2) : Model @228:17
-  local.set $θ, %3 @228:5
-  %4 = local.get $θ : Model @229:24
-  %5 = const 0.0 : _ @229:28
-  %6 = field %4.emb : Embedding @229:24
-  %7 = field %6.table : tensor[bf16; V, D] @229:24
-  %8 = mul %7, %5 : tensor[bf16; V, D] @229:24
-  %9 = field %6.pos : tensor[bf16; T, D] @229:24
-  %10 = mul %9, %5 : tensor[bf16; T, D] @229:24
-  %11 = layer.new @Embedding(%8, %10) : Embedding @229:24
-  %12 = field %4.attn : Attention @229:24
-  %13 = field %12.W_q : tensor[bf16; D, D] @229:24
-  %14 = mul %13, %5 : tensor[bf16; D, D] @229:24
-  %15 = field %12.W_k : tensor[bf16; D, D] @229:24
-  %16 = mul %15, %5 : tensor[bf16; D, D] @229:24
-  %17 = field %12.W_v : tensor[bf16; D, D] @229:24
-  %18 = mul %17, %5 : tensor[bf16; D, D] @229:24
-  %19 = field %12.W_o : tensor[bf16; D, D] @229:24
-  %20 = mul %19, %5 : tensor[bf16; D, D] @229:24
-  %21 = field %12.causal_mask : tensor[bf16; T, T] @229:24
-  %22 = layer.new @Attention(%14, %16, %18, %20, %21) : Attention @229:24
-  %23 = field %4.mlp : Mlp @229:24
-  %24 = field %23.W₁ : tensor[bf16; D, 4 * D] @229:24
-  %25 = mul %24, %5 : tensor[bf16; D, 4 * D] @229:24
-  %26 = field %23.b₁ : tensor[bf16; 4 * D] @229:24
-  %27 = mul %26, %5 : tensor[bf16; 4 * D] @229:24
-  %28 = field %23.W₂ : tensor[bf16; 4 * D, D] @229:24
-  %29 = mul %28, %5 : tensor[bf16; 4 * D, D] @229:24
-  %30 = field %23.b₂ : tensor[bf16; D] @229:24
-  %31 = mul %30, %5 : tensor[bf16; D] @229:24
-  %32 = field %23.keep : tensor[bool; 4 * D] @229:24
-  %33 = layer.new @Mlp(%25, %27, %29, %31, %32) : Mlp @229:24
-  %34 = layer.new @Model(%11, %22, %33) : Model @229:24
-  local.set $velocity, %34 @229:5
-  %35 = const 100 : _ @231:28
-  %36 = zeros %35 : tensor[f32; 100] @231:22
-  local.set $recent, %36 @231:5
-  %37 = const 0 : i64 @232:20
-  local.set $step, %37 @232:5
-  %38 = const false : bool @233:20
-  local.set $done, %38 @233:5
-  while @234:5 {
-    %39 = local.get $step : i64 @234:11
-    %40 = lt %39, %steps : bool @234:11
-    %41 = if %40 : bool @234:11 {
-      %42 = local.get $done : bool @234:28
-      %43 = not %42 : bool @234:27
-      yield %43 @234:27
+  %0 = call @Model.init.emb() : Embedding @228:17..228:24
+  %1 = call @Model.init.attn() : Attention @228:17..228:24
+  %2 = call @Model.init.mlp() : Mlp @228:17..228:24
+  %3 = layer.new @Model(%0, %1, %2) : Model @228:17..228:24
+  local.set $θ, %3 @228:5..228:25
+  %4 = local.get $θ : Model @229:24..229:25
+  %5 = const 0.0 : _ @229:28..229:31
+  %6 = field %4.emb : Embedding @229:24..229:31
+  %7 = field %6.table : tensor[bf16; V, D] @229:24..229:31
+  %8 = mul %7, %5 : tensor[bf16; V, D] @229:24..229:31
+  %9 = field %6.pos : tensor[bf16; T, D] @229:24..229:31
+  %10 = mul %9, %5 : tensor[bf16; T, D] @229:24..229:31
+  %11 = layer.new @Embedding(%8, %10) : Embedding @229:24..229:31
+  %12 = field %4.attn : Attention @229:24..229:31
+  %13 = field %12.W_q : tensor[bf16; D, D] @229:24..229:31
+  %14 = mul %13, %5 : tensor[bf16; D, D] @229:24..229:31
+  %15 = field %12.W_k : tensor[bf16; D, D] @229:24..229:31
+  %16 = mul %15, %5 : tensor[bf16; D, D] @229:24..229:31
+  %17 = field %12.W_v : tensor[bf16; D, D] @229:24..229:31
+  %18 = mul %17, %5 : tensor[bf16; D, D] @229:24..229:31
+  %19 = field %12.W_o : tensor[bf16; D, D] @229:24..229:31
+  %20 = mul %19, %5 : tensor[bf16; D, D] @229:24..229:31
+  %21 = field %12.causal_mask : tensor[bf16; T, T] @229:24..229:31
+  %22 = layer.new @Attention(%14, %16, %18, %20, %21) : Attention @229:24..229:31
+  %23 = field %4.mlp : Mlp @229:24..229:31
+  %24 = field %23.W₁ : tensor[bf16; D, 4 * D] @229:24..229:31
+  %25 = mul %24, %5 : tensor[bf16; D, 4 * D] @229:24..229:31
+  %26 = field %23.b₁ : tensor[bf16; 4 * D] @229:24..229:31
+  %27 = mul %26, %5 : tensor[bf16; 4 * D] @229:24..229:31
+  %28 = field %23.W₂ : tensor[bf16; 4 * D, D] @229:24..229:31
+  %29 = mul %28, %5 : tensor[bf16; 4 * D, D] @229:24..229:31
+  %30 = field %23.b₂ : tensor[bf16; D] @229:24..229:31
+  %31 = mul %30, %5 : tensor[bf16; D] @229:24..229:31
+  %32 = field %23.keep : tensor[bool; 4 * D] @229:24..229:31
+  %33 = layer.new @Mlp(%25, %27, %29, %31, %32) : Mlp @229:24..229:31
+  %34 = layer.new @Model(%11, %22, %33) : Model @229:24..229:31
+  local.set $velocity, %34 @229:5..229:32
+  %35 = const 100 : _ @231:28..231:31
+  %36 = zeros %35 : tensor[f32; 100] @231:22..231:32
+  local.set $recent, %36 @231:5..231:33
+  %37 = const 0 : i64 @232:20..232:21
+  local.set $step, %37 @232:5..232:22
+  %38 = const false : bool @233:20..233:25
+  local.set $done, %38 @233:5..233:26
+  while @234:5..243:6 {
+    %39 = local.get $step : i64 @234:11..234:15
+    %40 = lt %39, %steps : bool @234:11..234:23
+    %41 = if %40 : bool @234:11..234:32 {
+      %42 = local.get $done : bool @234:28..234:32
+      %43 = not %42 : bool @234:27..234:32
+      yield %43 @234:27..234:32
     } else {
-      %44 = const false : bool @234:11
-      yield %44 @234:11
+      %44 = const false : bool @234:11..234:32
+      yield %44 @234:11..234:32
     }
-    condition %41 @234:11
+    condition %41 @234:11..234:32
   } do {
-    %45 = const 0 : _ @235:42
-    %46 = len %text : i64 @235:45
-    %47 = global.get @T : i64 @235:57
-    %48 = sub %46, %47 : i64 @235:45
-    %49 = global.get @BATCH : i64 @235:60
-    %50 = randint %45, %48, %49 : tensor[i64; BATCH] @235:34
-    %51 = call @windows(%text, %50) : Batch[BATCH, T] @235:20
-    %52 = local.get $θ : Model @236:28
-    %53 = local.get $velocity : Model @236:31
-    %54 = local.get $step : i64 @236:47
-    %55 = call @train_step(%52, %53, %51, %54) : Step @236:17
-    %56 = field %55.model : Model @237:13
-    local.set $θ, %56 @237:9
-    %57 = field %55.velocity : Model @238:20
-    local.set $velocity, %57 @238:9
-    %58 = local.get $step : i64 @239:16
-    %59 = field %55.loss : f32 @239:22
-    call @report(%58, %59) @239:9
-    %60 = field %55.loss : f32 @240:30
-    %61 = local.get $step : i64 @240:16
-    %62 = const 100 : i64 @240:23
-    %63 = rem %61, %62 : i64 @240:16
-    %64 = local.get $recent : tensor[f32; 100] @240:9
-    %65 = index_set %64[%63], %60 : tensor[f32; 100] @240:9
-    local.set $recent, %65 @240:9
-    %66 = local.get $step : i64 @241:16
-    %67 = const 99 : i64 @241:24
-    %68 = ge %66, %67 : bool @241:16
-    %69 = if %68 : bool @241:16 {
-      %70 = local.get $recent : tensor[f32; 100] @241:34
-      %71 = sum %70 : f32 @241:30
-      %72 = const 100.0 : f32 @241:44
-      %73 = div %71, %72 : f32 @241:30
-      %74 = const 1e-3 : f32 @241:52
-      %75 = lt %73, %74 : bool @241:30
-      yield %75 @241:30
+    %45 = const 0 : _ @235:42..235:43
+    %46 = len %text : i64 @235:45..235:54
+    %47 = global.get @T : i64 @235:57..235:58
+    %48 = sub %46, %47 : i64 @235:45..235:58
+    %49 = global.get @BATCH : i64 @235:60..235:65
+    %50 = randint %45, %48, %49 : tensor[i64; BATCH] @235:34..235:66
+    %51 = call @windows(%text, %50) : Batch[BATCH, T] @235:20..235:67
+    %52 = local.get $θ : Model @236:28..236:29
+    %53 = local.get $velocity : Model @236:31..236:39
+    %54 = local.get $step : i64 @236:47..236:51
+    %55 = call @train_step(%52, %53, %51, %54) : Step @236:17..236:52
+    %56 = field %55.model : Model @237:13..237:20
+    local.set $θ, %56 @237:9..237:21
+    %57 = field %55.velocity : Model @238:20..238:30
+    local.set $velocity, %57 @238:9..238:31
+    %58 = local.get $step : i64 @239:16..239:20
+    %59 = field %55.loss : f32 @239:22..239:28
+    call @report(%58, %59) @239:9..239:29
+    %60 = field %55.loss : f32 @240:30..240:36
+    %61 = local.get $step : i64 @240:16..240:20
+    %62 = const 100 : i64 @240:23..240:26
+    %63 = rem %61, %62 : i64 @240:16..240:26
+    %64 = local.get $recent : tensor[f32; 100] @240:9..240:15
+    %65 = index_set %64[%63], %60 : tensor[f32; 100] @240:9..240:27
+    local.set $recent, %65 @240:9..240:37
+    %66 = local.get $step : i64 @241:16..241:20
+    %67 = const 99 : i64 @241:24..241:26
+    %68 = ge %66, %67 : bool @241:16..241:26
+    %69 = if %68 : bool @241:16..241:56 {
+      %70 = local.get $recent : tensor[f32; 100] @241:34..241:40
+      %71 = sum %70 : f32 @241:30..241:41
+      %72 = const 100.0 : f32 @241:44..241:49
+      %73 = div %71, %72 : f32 @241:30..241:49
+      %74 = const 1e-3 : f32 @241:52..241:56
+      %75 = lt %73, %74 : bool @241:30..241:56
+      yield %75 @241:30..241:56
     } else {
-      %76 = const false : bool @241:16
-      yield %76 @241:16
+      %76 = const false : bool @241:16..241:56
+      yield %76 @241:16..241:56
     }
-    local.set $done, %69 @241:9
-    %77 = local.get $step : i64 @242:16
-    %78 = const 1 : i64 @242:23
-    %79 = add %77, %78 : i64 @242:16
-    local.set $step, %79 @242:9
-    yield @234:33
+    local.set $done, %69 @241:9..241:57
+    %77 = local.get $step : i64 @242:16..242:20
+    %78 = const 1 : i64 @242:23..242:24
+    %79 = add %77, %78 : i64 @242:16..242:24
+    local.set $step, %79 @242:9..242:25
+    yield @234:33..243:6
   }
-  %80 = local.get $step : i64 @244:19
-  %81 = const 100 : i64 @244:26
-  %82 = lt %80, %81 : bool @244:19
-  %83 = if %82 : i64 @244:16 {
-    %84 = local.get $step : i64 @244:32
-    yield %84 @244:30
+  %80 = local.get $step : i64 @244:19..244:23
+  %81 = const 100 : i64 @244:26..244:29
+  %82 = lt %80, %81 : bool @244:19..244:29
+  %83 = if %82 : i64 @244:16..244:51 {
+    %84 = local.get $step : i64 @244:32..244:36
+    yield %84 @244:30..244:38
   } else {
-    %85 = const 100 : i64 @244:46
-    yield %85 @244:44
+    %85 = const 100 : i64 @244:46..244:49
+    yield %85 @244:44..244:51
   }
-  %86 = const "trained" : str @245:11
-  %87 = local.get $step : i64 @245:29
-  %88 = local.get $recent : tensor[f32; 100] @245:59
-  %89 = sum %88 : f32 @245:55
-  %90 = convert %83 : f32 @245:69
-  %91 = div %89, %90 : f32 @245:55
-  print %86, steps: %87, last_100_mean_loss: %91 @245:5
-  %92 = local.get $θ : Model @246:5
-  return %92 @246:5
+  %86 = const "trained" : str @245:11..245:20
+  %87 = local.get $step : i64 @245:29..245:33
+  %88 = local.get $recent : tensor[f32; 100] @245:59..245:65
+  %89 = sum %88 : f32 @245:55..245:66
+  %90 = convert %83 : f32 @245:69..245:78
+  %91 = div %89, %90 : f32 @245:55..245:78
+  print %86, steps: %87, last_100_mean_loss: %91 @245:5..245:79
+  %92 = local.get $θ : Model @246:5..246:6
+  return %92 @246:5..246:6
 }
 
-fn @eval_loss(%model: Model, %text: tensor[u8; _], %count: i64) -> f32 @249:1 {
+fn @eval_loss(%model: Model, %text: tensor[u8; _], %count: i64) -> f32 @249:1..267:2 {
   local $total: f32
   local $done: i64
   local $starts: tensor[i64; _]
-  %0 = len %text : i64 @252:16
-  %1 = global.get @T : i64 @252:28
-  %2 = sub %0, %1 : i64 @252:16
-  %3 = const 1 : i64 @252:32
-  %4 = sub %2, %3 : i64 @252:16
-  %5 = const 1 : i64 @253:29
-  %6 = gt %count, %5 : bool @253:21
-  %7 = if %6 : i64 @253:18 {
-    %8 = const 1 : i64 @253:41
-    %9 = sub %count, %8 : i64 @253:33
-    yield %9 @253:31
+  %0 = len %text : i64 @252:16..252:25
+  %1 = global.get @T : i64 @252:28..252:29
+  %2 = sub %0, %1 : i64 @252:16..252:29
+  %3 = const 1 : i64 @252:32..252:33
+  %4 = sub %2, %3 : i64 @252:16..252:33
+  %5 = const 1 : i64 @253:29..253:30
+  %6 = gt %count, %5 : bool @253:21..253:30
+  %7 = if %6 : i64 @253:18..253:55 {
+    %8 = const 1 : i64 @253:41..253:42
+    %9 = sub %count, %8 : i64 @253:33..253:42
+    yield %9 @253:31..253:44
   } else {
-    %10 = const 1 : i64 @253:52
-    yield %10 @253:50
+    %10 = const 1 : i64 @253:52..253:53
+    yield %10 @253:50..253:55
   }
-  %11 = const 0.0 : f32 @254:21
-  local.set $total, %11 @254:5
-  %12 = const 0 : i64 @255:20
-  local.set $done, %12 @255:5
-  while @256:5 {
-    %13 = local.get $done : i64 @256:11
-    %14 = lt %13, %count : bool @256:11
-    condition %14 @256:11
+  %11 = const 0.0 : f32 @254:21..254:28
+  local.set $total, %11 @254:5..254:29
+  %12 = const 0 : i64 @255:20..255:21
+  local.set $done, %12 @255:5..255:22
+  while @256:5..265:6 {
+    %13 = local.get $done : i64 @256:11..256:15
+    %14 = lt %13, %count : bool @256:11..256:23
+    condition %14 @256:11..256:23
   } do {
-    %15 = local.get $done : i64 @257:28
-    %16 = sub %count, %15 : i64 @257:20
-    %17 = global.get @BATCH : i64 @257:35
-    %18 = lt %16, %17 : bool @257:20
-    %19 = if %18 : i64 @257:17 {
-      %20 = local.get $done : i64 @257:51
-      %21 = sub %count, %20 : i64 @257:43
-      yield %21 @257:41
+    %15 = local.get $done : i64 @257:28..257:32
+    %16 = sub %count, %15 : i64 @257:20..257:32
+    %17 = global.get @BATCH : i64 @257:35..257:40
+    %18 = lt %16, %17 : bool @257:20..257:40
+    %19 = if %18 : i64 @257:17..257:72 {
+      %20 = local.get $done : i64 @257:51..257:55
+      %21 = sub %count, %20 : i64 @257:43..257:55
+      yield %21 @257:41..257:57
     } else {
-      %22 = global.get @BATCH : i64 @257:65
-      yield %22 @257:63
+      %22 = global.get @BATCH : i64 @257:65..257:70
+      yield %22 @257:63..257:72
     }
-    %23 = zeros %19 : tensor[_; _] @258:30
-    %24 = convert %23 : tensor[i64; _] @258:26
-    local.set $starts, %24 @258:9
-    %25 = const 0 : i64 @259:18
-    %26 = range %25..%19 : range @259:18
-    for %27 in %26 @259:9 {
-      %28 = local.get $done : i64 @260:26
-      %29 = add %28, %27 : i64 @260:26
-      %30 = mul %29, %4 : i64 @260:25
-      %31 = div %30, %7 : i64 @260:25
-      %32 = local.get $starts : tensor[i64; _] @260:13
-      %33 = index_set %32[%27], %31 : tensor[i64; _] @260:13
-      local.set $starts, %33 @260:13
-      yield @259:23
+    %23 = zeros %19 : tensor[_; _] @258:30..258:38
+    %24 = convert %23 : tensor[i64; _] @258:26..258:39
+    local.set $starts, %24 @258:9..258:40
+    %25 = const 0 : i64 @259:18..259:19
+    %26 = range %25..%19 : range @259:18..259:22
+    for %27 in %26 @259:9..261:10 {
+      %28 = local.get $done : i64 @260:26..260:30
+      %29 = add %28, %27 : i64 @260:26..260:34
+      %30 = mul %29, %4 : i64 @260:25..260:42
+      %31 = div %30, %7 : i64 @260:25..260:51
+      %32 = local.get $starts : tensor[i64; _] @260:13..260:19
+      %33 = index_set %32[%27], %31 : tensor[i64; _] @260:13..260:22
+      local.set $starts, %33 @260:13..260:52
+      yield @259:23..261:10
     }
-    %34 = local.get $starts : tensor[i64; _] @262:34
-    %35 = call @windows(%text, %34) : Batch[_, T] @262:20
-    %36 = local.get $total : f32 @263:17
-    %37 = field %35.tokens : tensor[i32; _, T] @263:53
-    %38 = call @Model.forward(%model, %37) : tensor[bf16; _, T, V] @263:39
-    %39 = field %35.targets : tensor[i32; _, T] @263:67
-    %40 = cross_entropy %38, %39 : f32 @263:25
-    %41 = convert %19 : f32 @263:83
-    %42 = mul %40, %41 : f32 @263:25
-    %43 = add %36, %42 : f32 @263:17
-    local.set $total, %43 @263:9
-    %44 = local.get $done : i64 @264:16
-    %45 = add %44, %19 : i64 @264:16
-    local.set $done, %45 @264:9
-    yield @256:24
+    %34 = local.get $starts : tensor[i64; _] @262:34..262:40
+    %35 = call @windows(%text, %34) : Batch[_, T] @262:20..262:41
+    %36 = local.get $total : f32 @263:17..263:22
+    %37 = field %35.tokens : tensor[i32; _, T] @263:53..263:64
+    %38 = call @Model.forward(%model, %37) : tensor[bf16; _, T, V] @263:39..263:65
+    %39 = field %35.targets : tensor[i32; _, T] @263:67..263:79
+    %40 = cross_entropy %38, %39 : f32 @263:25..263:80
+    %41 = convert %19 : f32 @263:83..263:89
+    %42 = mul %40, %41 : f32 @263:25..263:89
+    %43 = add %36, %42 : f32 @263:17..263:89
+    local.set $total, %43 @263:9..263:90
+    %44 = local.get $done : i64 @264:16..264:20
+    %45 = add %44, %19 : i64 @264:16..264:24
+    local.set $done, %45 @264:9..264:25
+    yield @256:24..265:6
   }
-  %46 = local.get $total : f32 @266:5
-  %47 = convert %count : f32 @266:13
-  %48 = div %46, %47 : f32 @266:5
-  return %48 @266:5
+  %46 = local.get $total : f32 @266:5..266:10
+  %47 = convert %count : f32 @266:13..266:23
+  %48 = div %46, %47 : f32 @266:5..266:23
+  return %48 @266:5..266:23
 }
 
-fn @byte_counts(%text: tensor[u8; _]) -> tensor[i64; 256] @269:1 {
+fn @byte_counts(%text: tensor[u8; _]) -> tensor[i64; 256] @269:1..276:2 {
   local $counts: tensor[i64; 256]
-  %0 = const 256 : _ @271:32
-  %1 = zeros %0 : tensor[_; 256] @271:26
-  %2 = convert %1 : tensor[i64; 256] @271:22
-  local.set $counts, %2 @271:5
-  %3 = const 0 : i64 @272:14
-  %4 = const 256 : i64 @272:17
-  %5 = range %3..%4 : range @272:14
-  for %6 in %5 @272:5 {
-    %7 = convert %6 : u8 @273:37
-    %8 = eq %text, %7 : tensor[bool; _] @273:29
-    %9 = convert %8 : tensor[i64; _] @273:25
-    %10 = sum %9 : i64 @273:21
-    %11 = local.get $counts : tensor[i64; 256] @273:9
-    %12 = index_set %11[%6], %10 : tensor[i64; 256] @273:9
-    local.set $counts, %12 @273:9
-    yield @272:21
+  %0 = const 256 : _ @271:32..271:35
+  %1 = zeros %0 : tensor[_; 256] @271:26..271:36
+  %2 = convert %1 : tensor[i64; 256] @271:22..271:37
+  local.set $counts, %2 @271:5..271:38
+  %3 = const 0 : i64 @272:14..272:15
+  %4 = const 256 : i64 @272:17..272:20
+  %5 = range %3..%4 : range @272:14..272:20
+  for %6 in %5 @272:5..274:6 {
+    %7 = convert %6 : u8 @273:37..273:42
+    %8 = eq %text, %7 : tensor[bool; _] @273:29..273:42
+    %9 = convert %8 : tensor[i64; _] @273:25..273:43
+    %10 = sum %9 : i64 @273:21..273:44
+    %11 = local.get $counts : tensor[i64; 256] @273:9..273:15
+    %12 = index_set %11[%6], %10 : tensor[i64; 256] @273:9..273:18
+    local.set $counts, %12 @273:9..273:45
+    yield @272:21..274:6
   }
-  %13 = local.get $counts : tensor[i64; 256] @275:5
-  return %13 @275:5
+  %13 = local.get $counts : tensor[i64; 256] @275:5..275:11
+  return %13 @275:5..275:11
 }
 
-fn @unigram_entropy(%text: tensor[u8; N]) -> f64 @278:1 {
+fn @unigram_entropy(%text: tensor[u8; N]) -> f64 @278:1..291:2 {
   local $h: f64
-  %0 = call @byte_counts(%text) : tensor[i64; 256] @282:18
-  %1 = const 0.0 : f64 @283:17
-  local.set $h, %1 @283:5
-  %2 = const 0 : i64 @284:14
-  %3 = const 256 : i64 @284:17
-  %4 = range %2..%3 : range @284:14
-  for %5 in %4 @284:5 {
-    %6 = index %0[%5] : i64 @285:12
-    %7 = const 0 : i64 @285:24
-    %8 = gt %6, %7 : bool @285:12
-    if %8 @285:9 {
-      %9 = index %0[%5] : i64 @286:25
-      %10 = convert %9 : f64 @286:21
-      %11 = dim %text, 0 : _ @286:42
-      %12 = convert %11 : f64 @286:38
-      %13 = div %10, %12 : f64 @286:21
-      %14 = local.get $h : f64 @287:17
-      %15 = log %13 : f64 @287:25
-      %16 = mul %13, %15 : f64 @287:21
-      %17 = sub %14, %16 : f64 @287:17
-      local.set $h, %17 @287:13
-      yield @285:26
+  %0 = call @byte_counts(%text) : tensor[i64; 256] @282:18..282:35
+  %1 = const 0.0 : f64 @283:17..283:24
+  local.set $h, %1 @283:5..283:25
+  %2 = const 0 : i64 @284:14..284:15
+  %3 = const 256 : i64 @284:17..284:20
+  %4 = range %2..%3 : range @284:14..284:20
+  for %5 in %4 @284:5..289:6 {
+    %6 = index %0[%5] : i64 @285:12..285:21
+    %7 = const 0 : i64 @285:24..285:25
+    %8 = gt %6, %7 : bool @285:12..285:25
+    if %8 @285:9..288:10 {
+      %9 = index %0[%5] : i64 @286:25..286:34
+      %10 = convert %9 : f64 @286:21..286:35
+      %11 = dim %text, 0 : _ @286:42..286:43
+      %12 = convert %11 : f64 @286:38..286:44
+      %13 = div %10, %12 : f64 @286:21..286:44
+      %14 = local.get $h : f64 @287:17..287:18
+      %15 = log %13 : f64 @287:25..287:31
+      %16 = mul %13, %15 : f64 @287:21..287:31
+      %17 = sub %14, %16 : f64 @287:17..287:31
+      local.set $h, %17 @287:13..287:32
+      yield @285:26..288:10
     } else {
-      yield @285:9
+      yield @285:9..288:10
     }
-    yield @284:21
+    yield @284:21..289:6
   }
-  %18 = local.get $h : f64 @290:5
-  return %18 @290:5
+  %18 = local.get $h : f64 @290:5..290:6
+  return %18 @290:5..290:6
 }
 
-fn @generate(%model: Model, %prompt: tensor[u8; T], %n: i64, %temperature: f32) -> tensor[u8; _] @293:1 {
+fn @generate(%model: Model, %prompt: tensor[u8; T], %n: i64, %temperature: f32) -> tensor[u8; _] @293:1..304:2 {
   local $out: tensor[u8; _]
-  %0 = global.get @T : i64 @296:28
-  %1 = add %0, %n : i64 @296:28
-  %2 = zeros %1 : tensor[_; _] @296:22
-  %3 = convert %2 : tensor[u8; _] @296:19
-  local.set $out, %3 @296:5
-  %4 = global.get @T : i64 @297:11
-  %5 = range ..%4 : range @297:9
-  %6 = local.get $out : tensor[u8; _] @297:5
-  %7 = index_set %6[%5], %prompt : tensor[u8; _] @297:5
-  local.set $out, %7 @297:5
-  %8 = const 0 : i64 @298:14
-  %9 = range %8..%n : range @298:14
-  for %10 in %9 @298:5 {
-    %11 = local.get $out : tensor[u8; _] @299:34
-    %12 = global.get @T : i64 @299:45
-    %13 = add %10, %12 : i64 @299:41
-    %14 = range %10..%13 : range @299:38
-    %15 = index %11[%14] : tensor[u8; _] @299:34
-    %16 = convert %15 : tensor[i32; _] @299:30
-    %17 = const 1 : _ @299:50
-    %18 = global.get @T : i64 @299:53
-    %19 = reshape %16, %17, %18 : tensor[i32; 1, T] @299:22
-    %20 = call @Model.forward(%model, %19) : tensor[bf16; 1, T, V] @300:22
-    %21 = const 0 : _ @301:39
-    %22 = global.get @T : i64 @301:42
-    %23 = const 1 : i64 @301:46
-    %24 = sub %22, %23 : i64 @301:42
-    %25 = index %20[%21, %24] : tensor[bf16; V] @301:32
-    %26 = sample %25, temperature: %temperature : i64 @301:25
-    %27 = convert %26 : u8 @301:22
-    %28 = global.get @T : i64 @301:13
-    %29 = add %28, %10 : i64 @301:13
-    %30 = local.get $out : tensor[u8; _] @301:9
-    %31 = index_set %30[%29], %27 : tensor[u8; _] @301:9
-    local.set $out, %31 @301:9
-    yield @298:19
+  %0 = global.get @T : i64 @296:28..296:29
+  %1 = add %0, %n : i64 @296:28..296:33
+  %2 = zeros %1 : tensor[_; _] @296:22..296:34
+  %3 = convert %2 : tensor[u8; _] @296:19..296:35
+  local.set $out, %3 @296:5..296:36
+  %4 = global.get @T : i64 @297:11..297:12
+  %5 = range ..%4 : range @297:9..297:12
+  %6 = local.get $out : tensor[u8; _] @297:5..297:8
+  %7 = index_set %6[%5], %prompt : tensor[u8; _] @297:5..297:13
+  local.set $out, %7 @297:5..297:23
+  %8 = const 0 : i64 @298:14..298:15
+  %9 = range %8..%n : range @298:14..298:18
+  for %10 in %9 @298:5..302:6 {
+    %11 = local.get $out : tensor[u8; _] @299:34..299:37
+    %12 = global.get @T : i64 @299:45..299:46
+    %13 = add %10, %12 : i64 @299:41..299:46
+    %14 = range %10..%13 : range @299:38..299:46
+    %15 = index %11[%14] : tensor[u8; _] @299:34..299:47
+    %16 = convert %15 : tensor[i32; _] @299:30..299:48
+    %17 = const 1 : _ @299:50..299:51
+    %18 = global.get @T : i64 @299:53..299:54
+    %19 = reshape %16, %17, %18 : tensor[i32; 1, T] @299:22..299:55
+    %20 = call @Model.forward(%model, %19) : tensor[bf16; 1, T, V] @300:22..300:43
+    %21 = const 0 : _ @301:39..301:40
+    %22 = global.get @T : i64 @301:42..301:43
+    %23 = const 1 : i64 @301:46..301:47
+    %24 = sub %22, %23 : i64 @301:42..301:47
+    %25 = index %20[%21, %24] : tensor[bf16; V] @301:32..301:48
+    %26 = sample %25, temperature: %temperature : i64 @301:25..301:75
+    %27 = convert %26 : u8 @301:22..301:76
+    %28 = global.get @T : i64 @301:13..301:14
+    %29 = add %28, %10 : i64 @301:13..301:18
+    %30 = local.get $out : tensor[u8; _] @301:9..301:12
+    %31 = index_set %30[%29], %27 : tensor[u8; _] @301:9..301:19
+    local.set $out, %31 @301:9..301:77
+    yield @298:19..302:6
   }
-  %32 = local.get $out : tensor[u8; _] @303:5
-  %33 = global.get @T : i64 @303:9
-  %34 = range %33.. : range @303:9
-  %35 = index %32[%34] : tensor[u8; _] @303:5
-  return %35 @303:5
+  %32 = local.get $out : tensor[u8; _] @303:5..303:8
+  %33 = global.get @T : i64 @303:9..303:10
+  %34 = range %33.. : range @303:9..303:12
+  %35 = index %32[%34] : tensor[u8; _] @303:5..303:13
+  return %35 @303:5..303:13
 }
 
-fn @main() @306:1 {
-  %0 = call @corpus() : tensor[u8; _] @309:16
-  %1 = len %0 : i64 @310:13
-  %2 = const 9 : i64 @311:19
-  %3 = mul %1, %2 : i64 @311:15
-  %4 = const 10 : i64 @311:23
-  %5 = div %3, %4 : i64 @311:15
-  %6 = range ..%5 : range @312:27
-  %7 = index %0[%6] : tensor[u8; _] @312:22
-  %8 = range %5.. : range @313:25
-  %9 = index %0[%8] : tensor[u8; _] @313:20
-  %10 = const "bytes" : str @314:11
-  %11 = sub %1, %5 : i64 @314:45
-  print %10, %1, train: %5, held_out: %11 @314:5
-  %12 = const "unigram entropy (nats)" : str @315:11
-  %13 = call @unigram_entropy(%7) : f64 @315:44
-  print %12, train: %13 @315:5
-  %14 = global.get @QUICK : bool @316:20
-  %15 = if %14 : i64 @316:17 {
-    %16 = const 300 : i64 @316:28
-    yield %16 @316:26
+fn @main() @306:1..327:2 {
+  %0 = call @corpus() : tensor[u8; _] @309:16..309:24
+  %1 = len %0 : i64 @310:13..310:22
+  %2 = const 9 : i64 @311:19..311:20
+  %3 = mul %1, %2 : i64 @311:15..311:20
+  %4 = const 10 : i64 @311:23..311:25
+  %5 = div %3, %4 : i64 @311:15..311:25
+  %6 = range ..%5 : range @312:27..312:32
+  %7 = index %0[%6] : tensor[u8; _] @312:22..312:33
+  %8 = range %5.. : range @313:25..313:30
+  %9 = index %0[%8] : tensor[u8; _] @313:20..313:31
+  %10 = const "bytes" : str @314:11..314:18
+  %11 = sub %1, %5 : i64 @314:45..314:52
+  print %10, %1, train: %5, held_out: %11 @314:5..314:53
+  %12 = const "unigram entropy (nats)" : str @315:11..315:35
+  %13 = call @unigram_entropy(%7) : f64 @315:44..315:71
+  print %12, train: %13 @315:5..315:72
+  %14 = global.get @QUICK : bool @316:20..316:25
+  %15 = if %14 : i64 @316:17..316:48 {
+    %16 = const 300 : i64 @316:28..316:31
+    yield %16 @316:26..316:33
   } else {
-    %17 = global.get @STEPS : i64 @316:41
-    yield %17 @316:39
+    %17 = global.get @STEPS : i64 @316:41..316:46
+    yield %17 @316:39..316:48
   }
-  %18 = call @train(%7, %15) : Model @317:17
-  %19 = len %9 : i64 @318:18
-  %20 = const 1 : i64 @318:34
-  %21 = sub %19, %20 : i64 @318:18
-  %22 = global.get @T : i64 @318:39
-  %23 = div %21, %22 : i64 @318:17
-  %24 = call @eval_loss(%18, %7, %23) : f32 @319:22
-  %25 = call @eval_loss(%18, %9, %23) : f32 @320:21
-  %26 = const "final" : str @321:11
-  print %26, windows: %23, train_loss: %24, held_out_loss: %25 @321:5
-  %27 = global.get @T : i64 @322:29
-  %28 = range ..%27 : range @322:27
-  %29 = index %9[%28] : tensor[u8; T] @322:18
-  %30 = const "prompt:" : str @323:11
-  print %30 @323:5
-  print_text %29 @324:5
-  %31 = const "sample:" : str @325:11
-  %32 = global.get @TEMPERATURE : f32 @325:35
-  print %31, temperature: %32 @325:5
-  %33 = global.get @QUICK : bool @326:43
-  %34 = if %33 : i64 @326:40 {
-    %35 = const 100 : i64 @326:51
-    yield %35 @326:49
+  %18 = call @train(%7, %15) : Model @317:17..317:41
+  %19 = len %9 : i64 @318:18..318:31
+  %20 = const 1 : i64 @318:34..318:35
+  %21 = sub %19, %20 : i64 @318:18..318:35
+  %22 = global.get @T : i64 @318:39..318:40
+  %23 = div %21, %22 : i64 @318:17..318:40
+  %24 = call @eval_loss(%18, %7, %23) : f32 @319:22..319:57
+  %25 = call @eval_loss(%18, %9, %23) : f32 @320:21..320:54
+  %26 = const "final" : str @321:11..321:18
+  print %26, windows: %23, train_loss: %24, held_out_loss: %25 @321:5..321:85
+  %27 = global.get @T : i64 @322:29..322:30
+  %28 = range ..%27 : range @322:27..322:30
+  %29 = index %9[%28] : tensor[u8; T] @322:18..322:31
+  %30 = const "prompt:" : str @323:11..323:20
+  print %30 @323:5..323:21
+  print_text %29 @324:5..324:23
+  %31 = const "sample:" : str @325:11..325:20
+  %32 = global.get @TEMPERATURE : f32 @325:35..325:46
+  print %31, temperature: %32 @325:5..325:47
+  %33 = global.get @QUICK : bool @326:43..326:48
+  %34 = if %33 : i64 @326:40..326:76 {
+    %35 = const 100 : i64 @326:51..326:54
+    yield %35 @326:49..326:56
   } else {
-    %36 = global.get @SAMPLE_LEN : i64 @326:64
-    yield %36 @326:62
+    %36 = global.get @SAMPLE_LEN : i64 @326:64..326:74
+    yield %36 @326:62..326:76
   }
-  %37 = global.get @TEMPERATURE : f32 @326:78
-  %38 = call @generate(%18, %29, %34, %37) : tensor[u8; _] @326:16
-  print_text %38 @326:5
-  return @308:11
+  %37 = global.get @TEMPERATURE : f32 @326:78..326:89
+  %38 = call @generate(%18, %29, %34, %37) : tensor[u8; _] @326:16..326:90
+  print_text %38 @326:5..326:91
+  return @308:11..327:2
 }

@@ -127,3 +127,91 @@ fn non_ascii_whitespace_inside_strings_is_content() {
 fn escaped_quote_does_not_close() {
     assert_eq!(kinds(r#""say \"hi\"" + 1"#)[0], K::Str(r#"say \"hi\""#));
 }
+
+// ----- `\u{…}` escapes (Stage G1a) -----
+
+#[test]
+fn unicode_escapes_are_valid() {
+    for src in [
+        r#""\u{41}""#,
+        r#""\u{15e}ensoy""#,
+        r#""\u{15E}""#,
+        r#""\u{1F600}""#,
+        r#""\u{10FFFF}""#,
+        r#""\u{0}""#,
+        r#""\u{00000A}""#,
+    ] {
+        let [K::Str(raw)] = kinds(src)[..] else {
+            panic!("{src} should lex as one string")
+        };
+        assert!(lex(src).errors.is_empty(), "{src}");
+        assert!(!unescape(raw).contains('\\'), "{src}");
+    }
+    let [K::Str(raw)] = kinds(r#""\u{15e}ensoy""#)[..] else {
+        panic!()
+    };
+    assert_eq!(unescape(raw), "Şensoy");
+}
+
+#[test]
+fn each_bad_unicode_escape_has_its_own_error() {
+    use efe_lexer::UnicodeEscapeError as U;
+    let cases: [(&str, U, &str); 7] = [
+        (r#""\u41""#, U::NoBrace, r"\u"),
+        (r#""\u{}""#, U::Empty, r"\u{}"),
+        (r#""\u{1234567}""#, U::TooLong, r"\u{1234567}"),
+        (r#""\u{4g1}""#, U::BadChar('g'), r"\u{4g"),
+        (r#""\u{41""#, U::Unclosed, r"\u{41"),
+        (r#""\u{D800}""#, U::Surrogate(0xD800), r"\u{D800}"),
+        (r#""\u{110000}""#, U::TooLarge(0x11_0000), r"\u{110000}"),
+    ];
+    for (src, problem, covered) in cases {
+        assert_eq!(kinds(src), [K::Error], "{src}");
+        assert_eq!(
+            errs(src),
+            [(E::InvalidUnicodeEscape(problem), covered)],
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn an_unclosed_unicode_escape_at_the_line_end_is_also_an_open_string() {
+    assert_eq!(
+        errs("\"\\u{41\nx"),
+        [
+            (E::UnterminatedString, "\"\\u{41"),
+            (
+                E::InvalidUnicodeEscape(efe_lexer::UnicodeEscapeError::Unclosed),
+                "\\u{41"
+            )
+        ]
+    );
+}
+
+#[test]
+fn escape_is_the_inverse_of_unescape() {
+    use efe_lexer::escape;
+    let mut samples: Vec<String> = (0u32..0x250)
+        .chain([
+            0x2028, 0x2029, 0x200B, 0x202E, 0xFEFF, 0xFE0F, 0xE000, 0x1F600, 0x10FFFF,
+        ])
+        .filter_map(char::from_u32)
+        .map(|c| format!("a{c}b"))
+        .collect();
+    samples
+        .extend(["", "\\", "\"", "\\u{41}", "{x}", "Şensoy", "\r\n", "\\\"\\"].map(str::to_owned));
+    for text in samples {
+        let escaped = escape(&text);
+        assert_eq!(unescape(&escaped), text, "{text:?}");
+        let src = format!("\"{escaped}\"");
+        let out = lex(&src);
+        assert!(
+            out.errors.is_empty(),
+            "{text:?} -> {src:?}: {:?}",
+            out.errors
+        );
+        assert_eq!(out.tokens.len(), 2, "{src:?}");
+        assert!(matches!(out.tokens[0].kind, K::Str(raw) if unescape(raw) == text));
+    }
+}

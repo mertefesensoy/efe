@@ -107,6 +107,9 @@ pub(crate) struct Checker<'a, 'r> {
     pub(crate) consts: HashMap<DefId, ConstInfo>,
     /// The integer value of each constant that has one.
     pub(crate) const_values: HashMap<DefId, i64>,
+    /// The text of each constant whose value is a string literal (or
+    /// another such constant): what compile-time slice checks read.
+    pub(crate) const_texts: HashMap<DefId, String>,
     /// The current function's return type, while a body is checked.
     pub(crate) ret: Option<Ty>,
     /// Numbers for fresh sizes and rests, one per callee variable per call.
@@ -163,6 +166,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             layers: HashMap::new(),
             consts: HashMap::new(),
             const_values: HashMap::new(),
+            const_texts: HashMap::new(),
             ret: None,
             fresh: 0,
             var_owners,
@@ -1002,6 +1006,11 @@ impl<'a, 'r> Checker<'a, 'r> {
                     }
                 }
             }
+            if matches!(info.ty, Ty::Str) {
+                if let Some(text) = self.known_text(&decl.value) {
+                    self.const_texts.insert(def, text);
+                }
+            }
             self.consts.insert(def, info);
         }
         self.sizes_from_constants();
@@ -1429,7 +1438,44 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
         let place = self.expr(target);
         let got = self.expr(value);
+        if self.indexes_text(target) {
+            return;
+        }
         self.expect(&got, &place, value.span, "the assigned value");
+    }
+
+    /// Reports `s[i] = v` (or `s[a..b] = v`) on a `str`, whose bytes can't
+    /// be written one by one (that could break its UTF-8); true if it did.
+    /// Run after the target is typed, so its parts have their types.
+    #[inline(never)]
+    fn indexes_text(&mut self, target: &Expr<'a>) -> bool {
+        let mut place = target;
+        loop {
+            place = match &place.kind {
+                ExprKind::Index { base, .. } => {
+                    let is_text = self
+                        .types
+                        .iter()
+                        .rev()
+                        .find(|(s, _)| *s == base.span)
+                        .is_some_and(|(_, t)| matches!(t, Ty::Str));
+                    if is_text {
+                        self.error(
+                            CheckErrorKind::NotMutable,
+                            place.span,
+                            "a `str` can't be changed byte by byte".to_owned(),
+                            None,
+                            Some("build a new one: `s = s[..i] + t + s[i + 1..]`".to_owned()),
+                        );
+                        return true;
+                    }
+                    base
+                }
+                ExprKind::Field { base, .. } => base,
+                ExprKind::Paren(inner) => inner,
+                _ => return false,
+            };
+        }
     }
 
     // ----- Fitting one type into another -----
@@ -1608,6 +1654,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     fn named_ty(&mut self, def: DefId, dims: Vec<Dim>) -> Ty {
         let d = self.res.def(def);
         match d.kind {
+            DefKind::BuiltinType if d.name == "str" => Ty::Str,
             DefKind::BuiltinType => match ElemType::from_name(d.name) {
                 Some(e) => Ty::scalar(Dt::Known(e)),
                 None => Ty::Error,

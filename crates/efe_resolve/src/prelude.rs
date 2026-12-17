@@ -49,10 +49,11 @@ pub fn functions() -> &'static [&'static str] {
 }
 
 /// Built-in types: `bool` and the fifteen numeric dtypes, spelled as in literal
-/// suffixes and tensor element types.
+/// suffixes and tensor element types, then `str`, the type of text (decision
+/// 105), which is not an element type: there is no `tensor[str]`.
 pub const TYPES: &[&str] = &[
     "bool", "f16", "bf16", "f32", "f64", "f8e4m3", "f8e5m2", "i4", "i8", "i16", "i32", "i64", "u8",
-    "u16", "u32", "u64",
+    "u16", "u32", "u64", "str",
 ];
 
 #[cfg(test)]
@@ -68,9 +69,10 @@ mod tests {
     }
 
     #[test]
-    fn the_types_are_bool_and_every_dtype() {
+    fn the_types_are_bool_every_dtype_and_str() {
         let mut dtypes: Vec<&str> = efe_parser::Dtype::ALL.iter().map(|d| d.as_str()).collect();
         dtypes.insert(0, "bool");
+        dtypes.push("str");
         assert_eq!(TYPES, dtypes.as_slice());
     }
 

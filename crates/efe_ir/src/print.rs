@@ -2,18 +2,26 @@
 //! it.
 //!
 //! ```text
-//! fn @report(%step: i64, %loss: f32) @153:1 {
-//!   %0 = const 100 : i64 @154:15
-//!   %1 = rem %step, %0 : i64 @154:8
+//! fn @report(%step: i64, %loss: f32) @173:1..183:2 {
+//!   %0 = const 100 : i64 @175:15..175:18
+//!   %1 = rem %step, %0 : i64 @175:8..175:18
 //!   …
-//!   print %8, %step, loss: %7 @161:5
-//!   return @153:1
+//!   print %8, %step, loss: %7 @182:5..182:37
+//!   return @174:33..183:2
 //! }
 //! ```
 //!
-//! - Each op is `%n = name operands : type @line:col`, the position being
-//!   where its source starts. Values are numbered in the order the text
-//!   defines them; parameters keep their names.
+//! - Each op is `%n = name operands : type @line:col..line:col`: where its
+//!   source starts, and the position just after its last char, so a reader
+//!   of the text can underline what a runtime error underlines (decision
+//!   111). Columns count chars, as the lexer's do. Values are numbered in
+//!   the order the text defines them; parameters keep their names.
+//! - A string constant is written as a source literal would be, through
+//!   `efe_lexer::escape`: `"` and `\` and `\n \t \r \0` escaped, other
+//!   control and invisible characters as `\u{…}`, everything else as
+//!   itself. It reads back with `efe_lexer::unescape`.
+//! - A `check` names its reason after its operand: `check %3, loaded_bytes`
+//!   (`annotation`, `scalar_logic`, `loaded`, `loaded_bytes`).
 //! - An op of type `()` whose value nothing uses (`local.set`, `print`,
 //!   `for`, a terminator) is printed without `%n =` and without a type.
 //! - Slots are `$name` (`$name.1` for a second variable of one name).
@@ -69,9 +77,13 @@ struct Local {
 }
 
 impl Printer<'_, '_> {
+    /// `@line:col..line:col`: where the span starts and where it ends (the
+    /// position just after its last char), so a reader of the text can
+    /// underline the same source a runtime error underlines (decision 111).
     fn pos(&self, span: Span) -> String {
         let (line, col) = self.lines.position(span.start);
-        format!("@{line}:{col}")
+        let (end_line, end_col) = self.lines.position(span.end);
+        format!("@{line}:{col}..{end_line}:{end_col}")
     }
 
     fn ty(&self, ty: &Ty) -> String {
@@ -288,16 +300,15 @@ impl Printer<'_, '_> {
                 Const::Int(n) => format!(" {n}"),
                 Const::Float(t) => format!(" {t}"),
                 Const::Bool(b) => format!(" {b}"),
-                Const::Str(s) => format!(" {s:?}"),
+                Const::Str(s) => format!(" \"{}\"", efe_lexer::escape(s)),
                 Const::Unit => " ()".to_owned(),
             },
             OpKind::GlobalGet(g) => format!(" @{}", self.m.globals[g.0 as usize].name),
             OpKind::Dim { value, axis } => format!(" {}, {axis}", v(*value)),
             OpKind::DimUnbound { name, layer } if layer.is_empty() => format!(" {name}"),
             OpKind::DimUnbound { name, layer } => format!(" {name} of {layer}"),
-            OpKind::Unary(_, a) | OpKind::Convert(a) | OpKind::Check { value: a, .. } => {
-                format!(" {}", v(*a))
-            }
+            OpKind::Unary(_, a) | OpKind::Convert(a) => format!(" {}", v(*a)),
+            OpKind::Check { value, reason } => format!(" {}, {}", v(*value), reason.name()),
             OpKind::Binary(_, a, b) => format!(" {}, {}", v(*a), v(*b)),
             OpKind::Array(items) => format!(" {}", Self::values(local, items)),
             OpKind::Range { start, end } => format!(

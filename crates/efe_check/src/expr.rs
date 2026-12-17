@@ -57,7 +57,8 @@ pub(crate) struct Subst {
 
 /// An index of `x[…]`: one position, or a slice of known bounds.
 enum IndexItem {
-    At,
+    /// One position, with its value when it is known at compile time.
+    At(Option<Poly>),
     Slice {
         lo: Option<Poly>,
         hi: Option<Option<Poly>>,
@@ -818,6 +819,17 @@ impl<'a> Checker<'a, '_> {
             DefKind::Struct => {
                 let (positional, named) = split_args(args, arg_tys, first);
                 self.construct(def, positional, named, span)
+            }
+            DefKind::BuiltinType if name == "str" => {
+                // TODO(G1c): `str(x)` formats a number (decision 108).
+                self.error(
+                    CheckErrorKind::NotCallable,
+                    callee.span,
+                    "`str(…)` isn't supported yet".to_owned(),
+                    None,
+                    None,
+                );
+                Ty::Error
             }
             DefKind::BuiltinType => {
                 let target = ElemType::from_name(name).map_or(Dt::Unknown, Dt::Known);
@@ -1627,7 +1639,7 @@ impl<'a> Checker<'a, '_> {
             } else {
                 let t = self.expr(idx);
                 self.index_item(&t, idx.span);
-                items.push(IndexItem::At);
+                items.push(IndexItem::At(value_of(&t)));
             }
         }
         self.index_apply(base, base_expr, &items, span)
@@ -1693,6 +1705,7 @@ impl<'a> Checker<'a, '_> {
         let t = match base {
             Ty::Tensor(t) => t,
             Ty::Unknown | Ty::Error => return base,
+            Ty::Str => return self.index_text(base_expr, items, span),
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -1729,7 +1742,7 @@ impl<'a> Checker<'a, '_> {
         for (i, d) in dims.iter().enumerate() {
             match items.get(i) {
                 None => out.push(d.clone()),
-                Some(IndexItem::At) => {}
+                Some(IndexItem::At(_)) => {}
                 Some(IndexItem::Slice { lo, hi }) => {
                     let hi = match hi {
                         Some(h) => h.clone(),
@@ -1744,6 +1757,73 @@ impl<'a> Checker<'a, '_> {
             }
         }
         Ty::tensor(t.dtype, Shape::known(out))
+    }
+
+    /// `s[i]` or `s[a..b]` on a `str` (decisions 105 and 113). One integer,
+    /// a byte offset, gives the byte there as a `u8`; one range gives the
+    /// `str` between two byte offsets, which must both lie on character
+    /// boundaries. When the text and the offsets are all known here (a
+    /// literal, or a constant holding one; integer literals or constants),
+    /// an offset out of range or inside a character is a compile error;
+    /// otherwise the interpreter checks it when the program runs.
+    #[inline(never)]
+    fn index_text(&mut self, base_expr: &Expr<'a>, items: &[IndexItem], span: Span) -> Ty {
+        let [item] = items else {
+            self.error(
+                CheckErrorKind::Index,
+                span,
+                format!("a `str` takes one index or one range, not {}", items.len()),
+                None,
+                Some("read a byte as `s[i]`, or a part as `s[a..b]`".to_owned()),
+            );
+            return Ty::Error;
+        };
+        let text = self.known_text(base_expr);
+        match item {
+            IndexItem::At(v) => {
+                let at = v.as_ref().and_then(|p| self.fold(p));
+                if let (Some(text), Some(i)) = (&text, at) {
+                    if let Some(message) = crate::text::byte_error(text, i) {
+                        self.error(CheckErrorKind::Index, span, message, None, None);
+                        return Ty::Error;
+                    }
+                }
+                Ty::scalar(Dt::Known(ElemType::Num(efe_parser::Dtype::U8)))
+            }
+            IndexItem::Slice { lo, hi } => {
+                if let Some(text) = &text {
+                    let len = i64::try_from(text.len()).unwrap_or(i64::MAX);
+                    let lo = lo.as_ref().and_then(|p| self.fold(p));
+                    let hi = match hi {
+                        None => Some(len),
+                        Some(h) => h.as_ref().and_then(|p| self.fold(p)),
+                    };
+                    if let Some((message, hint)) = crate::text::slice_error(text, lo, hi) {
+                        self.error(CheckErrorKind::Index, span, message, None, hint);
+                        return Ty::Error;
+                    }
+                }
+                Ty::Str
+            }
+        }
+    }
+
+    /// The text of a `str` expression when it is known here: a literal, a
+    /// constant whose value is one, or either in parentheses (looked
+    /// through in a loop: they may be 256 deep).
+    pub(crate) fn known_text(&self, e: &Expr<'a>) -> Option<String> {
+        let mut e = e;
+        while let ExprKind::Paren(inner) = &e.kind {
+            e = inner;
+        }
+        match &e.kind {
+            ExprKind::Lit(Lit::Str(raw)) => Some(efe_lexer::unescape(raw).into_owned()),
+            ExprKind::Name(_) => {
+                let def = self.use_def(e.span)?;
+                self.const_texts.get(&def).cloned()
+            }
+            _ => None,
+        }
     }
 
     // ----- Instantiating and binding signatures -----

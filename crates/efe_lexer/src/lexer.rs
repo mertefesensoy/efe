@@ -14,7 +14,7 @@
 //! line/column counters saturate instead of overflowing. No input can panic it.
 
 use crate::chars::{is_ident_continue, is_ident_start, is_line_break, is_whitespace};
-use crate::{Dtype, LexError, LexErrorKind, LexOutput, Span, Token, TokenKind};
+use crate::{Dtype, LexError, LexErrorKind, LexOutput, Span, Token, TokenKind, UnicodeEscapeError};
 
 /// A saved cursor position: byte offset plus 1-based line and char column.
 #[derive(Debug, Clone, Copy)]
@@ -343,6 +343,16 @@ impl<'a> Lexer<'a> {
                         Some('n' | 't' | 'r' | '0' | '\\' | '"') => {
                             self.advance();
                         }
+                        Some('u') => {
+                            self.advance();
+                            if let Some(problem) = self.scan_unicode_escape() {
+                                self.error(
+                                    LexErrorKind::InvalidUnicodeEscape(problem),
+                                    escape_start,
+                                );
+                                bad_escape = true;
+                            }
+                        }
                         // A backslash right before the end of the line escapes
                         // nothing; the next iteration reports the open string.
                         None | Some('\n' | '\r') => {}
@@ -357,6 +367,46 @@ impl<'a> Lexer<'a> {
                     self.advance();
                 }
             }
+        }
+    }
+
+    /// The rest of a `\u{…}` escape, after its `\u`; `None` if it names a
+    /// character. On a problem it stops where the problem is: before a quote
+    /// or line break (which end the string), after any other wrong char. The
+    /// rest of the string is then scanned as usual.
+    fn scan_unicode_escape(&mut self) -> Option<UnicodeEscapeError> {
+        if self.peek() != Some('{') {
+            return Some(UnicodeEscapeError::NoBrace);
+        }
+        self.advance();
+        let mut value: u32 = 0;
+        let mut digits: u32 = 0;
+        loop {
+            match self.peek() {
+                Some('}') => {
+                    self.advance();
+                    break;
+                }
+                Some(c) if c.is_ascii_hexdigit() => {
+                    self.advance();
+                    digits = digits.saturating_add(1);
+                    if digits <= 6 {
+                        value = value * 16 + c.to_digit(16).unwrap_or(0);
+                    }
+                }
+                None | Some('"' | '\n' | '\r') => return Some(UnicodeEscapeError::Unclosed),
+                Some(c) => {
+                    self.advance();
+                    return Some(UnicodeEscapeError::BadChar(c));
+                }
+            }
+        }
+        match (digits, value) {
+            (0, _) => Some(UnicodeEscapeError::Empty),
+            (7.., _) => Some(UnicodeEscapeError::TooLong),
+            (_, 0xD800..=0xDFFF) => Some(UnicodeEscapeError::Surrogate(value)),
+            (_, 0x11_0000..) => Some(UnicodeEscapeError::TooLarge(value)),
+            _ => None,
         }
     }
 

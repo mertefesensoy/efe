@@ -1,0 +1,59 @@
+struct @Row { label: str, count: i64 }
+
+global @NAME: str @7:1..7:26 {
+  %0 = const "Şensoy" : str @7:17..7:25
+  return %0 @7:17..7:25
+}
+
+fn @escapes() -> str @14:1..16:2 {
+  %0 = const "tab\there \"quoted\" back\\slash zero\u{200b}width" : str @15:5..15:57
+  return %0 @15:5..15:57
+}
+
+fn @build(%n: i64, %sep: str) -> str @18:1..24:2 {
+  local $out: str
+  %0 = const "" : str @19:19..19:21
+  local.set $out, %0 @19:5..19:22
+  %1 = const 0 : i64 @20:14..20:15
+  %2 = range %1..%n : range @20:14..20:18
+  for %3 in %2 @20:5..22:6 {
+    %4 = global.get @NAME : str @21:21..21:25
+    %5 = const 2 : _ @21:26..21:27
+    %6 = range %5.. : range @21:26..21:29
+    %7 = index %4[%6] : str @21:21..21:30
+    %8 = local.get $out : str @21:15..21:18
+    %9 = add %8, %7 : str @21:15..21:30
+    %10 = add %9, %sep : str @21:15..21:36
+    local.set $out, %10 @21:9..21:37
+    yield @20:19..22:6
+  }
+  %11 = local.get $out : str @23:5..23:8
+  return %11 @23:5..23:8
+}
+
+fn @compare(%a: str, %b: str) -> bool @26:1..28:2 {
+  %0 = lt %a, %b : bool @27:5..27:10
+  %1 = if %0 : bool @27:5..27:20 {
+    %2 = ne %a, %b : bool @27:14..27:20
+    yield %2 @27:14..27:20
+  } else {
+    %3 = const false : bool @27:5..27:20
+    yield %3 @27:5..27:20
+  }
+  return %1 @27:5..27:20
+}
+
+fn @first(%row: Row) -> u8 @30:1..32:2 {
+  %0 = field %row.label : str @31:5..31:14
+  %1 = const 0 : _ @31:15..31:16
+  %2 = index %0[%1] : u8 @31:5..31:17
+  return %2 @31:5..31:17
+}
+
+fn @loaded(%x: unknown) -> tensor[f32; 3] @34:1..38:2 {
+  %0 = const "data/images" : str @35:45..35:58
+  %1 = load_idx %0 : tensor[_] @35:36..35:59
+  %2 = check %1, loaded : tensor[u8; 2, 2] @35:5..35:60
+  %3 = check %x, annotation : tensor[f32; 3] @36:5..36:31
+  return %3 @37:5..37:6
+}

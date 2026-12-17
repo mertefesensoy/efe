@@ -72,6 +72,7 @@ fn named(
 ) -> Ty {
     let d = res.def(def);
     match d.kind {
+        DefKind::BuiltinType if d.name == "str" => Ty::Str,
         DefKind::BuiltinType => {
             Ty::scalar(ElemType::from_name(d.name).map_or(Dt::Unknown, Dt::Known))
         }

@@ -12,8 +12,8 @@
 //! let module = efe_ir::lower_source(src).expect("checks clean");
 //! assert!(efe_ir::verify(&module).is_empty());
 //! let text = efe_ir::print(&module, src);
-//! assert!(text.contains("%0 = const 2.0 : f32 @1:54"));
-//! assert!(text.contains("%1 = mul %x, %0 : tensor[f32; N] @1:50"));
+//! assert!(text.contains("%0 = const 2.0 : f32 @1:54..1:57"));
+//! assert!(text.contains("%1 = mul %x, %0 : tensor[f32; N] @1:50..1:57"));
 //! ```
 //!
 //! # The IR

@@ -64,6 +64,27 @@ fn a_chain_of_1000_terms() {
 }
 
 #[test]
+fn a_long_append_and_deep_parentheses_around_text() {
+    // Decision 106: lowering walks an append's `+` spine in a loop.
+    fits_in_one_mib(
+        format!(
+            "fn f(t: str) -> str {{ let mut s = t; s = s{}; s }}",
+            " + t".repeat(1000)
+        ),
+        true,
+    );
+    // The checker looks through parentheses for known text in a loop.
+    fits_in_one_mib(
+        format!(
+            "fn f() -> u8 {{ {}\"abc\"{}[1] }}",
+            "(".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+}
+
+#[test]
 fn a_long_chain_inside_nested_if_statements() {
     let mut body = format!("let s = {}c;", "c + ".repeat(760));
     for _ in 0..250 {

@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-17, Stage 4 implemented)
+## State (2026-12-17, Stage G1a implemented)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -148,23 +148,42 @@ What exists (describe content here, not branch status, which goes stale):
     and a wrap-up commit with the CI results. CI was green on all four
     jobs: 646 tests on Linux, Windows and macOS (641 plus `limits.rs` in
     release), and a Rust 1.85.1 build.
+- **Stage G1a (the IR contract fix and the `str` core)** (record
+  `2026-12-17-g1a-ir-contract-and-str.md`).
+  - The IR text: span ends (`@l:c..l:c`), `check %v, reason`, string
+    constants through `efe_lexer::escape` (decisions 111, 118).
+  - The lexer: `\u{…}` escapes (`InvalidUnicodeEscape`), `escape`.
+  - `str`: a built-in type (`prelude::TYPES`), `+`, comparisons by bytes,
+    `len`, `s[i]` a `u8`, slices by byte offset with boundary checks
+    (`efe_check::text`, at compile time for constant text and offsets),
+    no byte writes; in-place appends (lowering reads `s` after the parts;
+    `analyze`'s `take_text` and slot rule); `Value::Str(Rc<String>)`.
+  - Its record's section 5 lists 19 choices made while building, all
+    accepted (decision 121). Choice 19 is a **blocker before the backend
+    stage**: appends are linear only for `s = s + …` on a local, while
+    `out = emit(out, x)` and `st.out = st.out + x` copy every time
+    (quadratic, measured); G1d fixes it (decision 122).
+  - Went through PR #16 (`g1a`): the stage commit and a sign-off commit.
+    CI was green on all four jobs: 683 tests on Linux, Windows and macOS
+    (678 plus `limits.rs` in release), and a Rust 1.85.1 build.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 641 in the workspace (Stage 4, local).
-  - lexer 132 (35 unit, 93 integration, 4 doctests);
-  - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
+- **Tests:** 678 in the workspace (Stage G1a, local; 641 at Stage 4).
+  - lexer 139 (37 unit, 97 integration including 16 string tests, 5
+    doctests);
+  - parser 135 (8 unit, 124 integration including the 19-test stack suite, 3
     doctests);
   - resolver 100 (8 unit, 91 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 122 (10 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
-    built-ins, 3 sample, 10 stack, 3 fuzz, 1 doctest);
-  - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
-  - interpreter 88 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+  - checker 134 (12 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
+    built-ins, 10 `str`, 3 sample, 10 stack, 3 fuzz, 1 doctest);
+  - IR 39 (12 constructs, 3 sample, 15 verifier, 8 stack, 1 doctest);
+  - interpreter 102 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
     decoding; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
-    `load_idx`, 10 Stage 4 built-ins, 1 doctest); CI also runs `limits.rs`
-    in release;
+    `load_idx`, 10 Stage 4 built-ins, 14 `str`, 1 doctest); CI also runs
+    `limits.rs` in release;
   - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
@@ -201,6 +220,10 @@ What exists (describe content here, not branch status, which goes stale):
     building, all accepted (decision 104), and the TODOs found, the
     IR-contract ones first; section 6 the tuning,
     the bf16/f32 curves, the speed, the passage and the CI headroom.
+  - `2026-12-17-g1a-ir-contract-and-str.md`. Section 5 lists 19 choices
+    made while building, all accepted (decision 121), choice 19 with the
+    blocker; section 4 the UTF-8 and append arithmetic; section 6 the
+    golden-diff check and the regression check of the append tests.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -230,7 +253,8 @@ What exists (describe content here, not branch status, which goes stale):
   `efe_resolve` with `include_str!`.
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
 - `lex` and `parse` never panic, on any input.
-- **The lexer is frozen** apart from additive helpers that the owner approves:
+- **The lexer is frozen** apart from additive helpers that the owner approves
+  (Stage G1 lifts it for its listed changes only, decision 120 D1):
   - its keyword list must not change (`struct`, `param`, `buffer` and `in` stay
     identifiers);
   - `examples/attention.efe` must not change, because the lexer's tests depend
@@ -809,6 +833,124 @@ runs (2026-12-17):
      reason in the IR text" first, since a self-hosted backend needs it. No
      Stage 4 choice is pending.
 
+Stage G1 (strings and bit operations), decided with the owner in the brief
+(2026-12-17):
+
+105. **`str` is validated UTF-8,** like Rust's: always valid, stored as
+     bytes; `len` and slices use byte offsets. Slicing at a non-character
+     boundary is a runtime error (a compile error when the offsets are
+     constant). Invalid bytes enter only through an explicit, checked
+     conversion.
+106. **`str` has value semantics,** under C10: `s = s + t` appends in place
+     when `s` has a single owner and copies only when shared. Building
+     output in a loop must be amortized linear, with a test that measures it.
+107. **Bit operations use Rust's symbols:** `& | ^ << >>` on integer scalars
+     and tensors, with Rust's precedence (shifts bind tighter than `&`, then
+     `^`, then `|`, all above comparisons, below `+ -`). `!x` is bitwise not
+     on integers and logical not on `bool`. A shift count that is negative
+     or at least the bit width is a runtime error (a compile error when
+     constant), consistent with decision 67. `>>` on signed integers is
+     arithmetic. The lexer's lone-`&`/`|` errors and hints are replaced;
+     `&&`, `||` and `|>` keep their meaning by maximal munch (`a | |> f`,
+     `a|b` tested).
+108. **Number to text:** `str(x)` for integers, floats and bools, in the
+     shortest round-trip form `print` uses; `parse_i64(s)`, `parse_f64(s)`
+     and friends back, with a runtime error naming the text and the target
+     type. `print` and `str(x)` must agree.
+109. **The bytes bridge (amended before code):** `bytes(s) -> tensor[u8;
+     _]`, and **`from_utf8(b)`** from a `u8` tensor, checked (invalid UTF-8
+     is a runtime error naming the byte offset), mirroring `bytes(s)`.
+     `str(x)` only formats and never decodes, so a `str(b[0])` against
+     `str(b[0..1])` trap can't exist. The Stage 4 TODOs retire: `print(s)`
+     prints a `str` as text, `print_text` is deprecated (kept working,
+     marked in the docs), `tiny_transformer.efe`'s data path (`fn corpus()`;
+     the brief said `fn text()`, which doesn't exist) becomes a string
+     constant, and `load_bytes`/`load_idx` take any `str` expression.
+110. **String interpolation** (`"step {i} loss {l}"`); details in decision
+     112.
+111. **The IR contract fix:** `efe ir` prints each `check` op's reason, so a
+     backend reading the text can reproduce every runtime error message;
+     the text stays deterministic, and every string op prints its operands
+     unambiguously (escaped string constants).
+
+Stage G1, decided with the owner before code (2026-12-17; the answers came
+partly as messages, partly through the question dialogs):
+
+112. **Interpolation:** only `f"…"` strings interpolate; `{{` and `}}` are
+     literal braces. The braces hold any one-line expression without a
+     string literal. An optional spec, a Rust-style subset (fill and align
+     `< > ^`, width, `0` padding, `.N` for floats, `x X b o` for integers),
+     starts at the first `:` outside parentheses and brackets, so named
+     arguments work (the test: `{mean(softmax(x, axis: 1)):.3}`, decision
+     123). Specs are allowed on scalars and `str` only in G1; a spec on a
+     tensor is a compile error.
+113. **`s[i]` is the `u8` byte at offset `i`;** `s[a..b]` is a `str`.
+114. **`<` on `str` compares bytes,** which is code-point order. The docs say
+     it isn't locale-aware: Turkish `ı`/`İ` don't sort as a dictionary would.
+115. **Iterating over characters waits for G3** (lists).
+116. **Integer literals:** hex `0x3F`, binary `0b1010`, octal `0o17`, with
+     `_` separators, lowercase prefixes. `017` stays decimal, as in Rust.
+117. **Shifts:** `<<` discards the bits it pushes out; only the count is
+     checked. The count may be any integer type; the result has the left
+     side's type. The principle, for the record: **arithmetic operators are
+     checked, bit operators work on bits.** The README must say `<<` is not
+     multiplication (use `*` for checked multiplication).
+118. **`efe ir` prints span ends:** `@9:5..9:24`, so a backend can draw the
+     carets a runtime error draws.
+119. **`from_utf8_lossy(b)`** prints the sample's generated text (one U+FFFD
+     per ill-formed part, as `print_text` does), so `str` stays valid.
+120. **The plan's defaults are accepted, D4 replaced by decision 109:**
+     - D1: the lexer freeze is lifted for G1's changes only (five operator
+       tokens, `FIXED` 44→49; radix literals; `\u{…}`; interpolated
+       strings; `LonePipe`/`LoneAmpersand` removed; new error kinds). The
+       keyword list and `examples/attention.efe` don't change.
+     - D2: precedence, loosest first: `||` < `&&` < comparisons < `..` <
+       `|>` < `|` < `^` < `&` < `<< >>` < `+ -` < `* / % @ .*` < `**`.
+     - D3: `& | ^` on `bool` is an error with hints (`&&`, `||`, `!=`); on
+       floats an error, and `x ^ 2` on a float hints `**`.
+     - D5: `parse_<dtype>` for the 15 dtypes plus `parse_bool`, accepting
+       exactly what `str(x)` prints plus a leading `+` (no whitespace, `_`
+       or radix); errors name the text and the type; narrow floats round as
+       literals do, tested exhaustively for 8- and 16-bit types.
+     - D6: radix literals take integer suffixes only; `0x1_f32` and
+       `0xA_bf16` are lexer errors (not Rust's silent `0x1F32`); `0X1F` is
+       an error with a hint.
+     - D7: IR string escapes are the source's (`efe_lexer::escape`).
+     - D8: `check %v, reason` (`annotation`, `scalar_logic`, `loaded`,
+       `loaded_bytes`).
+     - D9: boundary errors at compile time only for constant text and
+       offsets.
+     - D10: `fn corpus()` becomes `let CORPUS = "…";` inside the config
+       block, read with `load_bytes(CORPUS)`; the CI test follows.
+     - D11: appends stay in place by lowering `s = s + e1 + … + en` with the
+       parts first, then `local.get`, the adds and `local.set` in a row.
+     - **The split:** three PRs, G1a (the IR contract fix and the `str`
+       core), G1b (bit operations and integer literals), G1c (conversions,
+       the bytes bridge, interpolation, `examples/strings.efe`, re-timing).
+     - **Baseline before G1** (2026-12-17, release, this machine, `main`):
+       MNIST 8.9 s (94.95%), Tiny Shakespeare 272.9 s (1.9564474 and
+       2.104634, as recorded). The Stage 4 record says 231 s; the cause of
+       the difference isn't established (other commands ran during the
+       baseline). Compare G1c against a same-day baseline, run alone.
+
+Stage G1a, decided with the owner at its review (2026-12-17):
+
+121. **G1a's 19 building choices are accepted.** Choice 19 stays as is for
+     G1a and is a **blocker before the backend stage**: appends are linear
+     only for `s = s + …` on a local variable. The owner's measurement:
+     through a helper, 100k → 200k appends took 0.20 s → 0.71 s
+     (quadratic), against 0.024 s → 0.044 s for a local. A backend written
+     in Efe would build its output through helpers and state structs, so
+     this must be fixed first (decision 122).
+122. **A small G1d, after G1c: liveness-based moves on last use.** A value
+     read for the last time moves instead of being shared, so
+     `out = emit(out, x)`, `st.out = st.out + p`, and tensors the same way
+     (`x = f(x)`, `st.w[i] = v`), write in place. Those shapes are its
+     acceptance tests.
+123. **G1c's format test is `{mean(softmax(x, axis: 1)):.3}`:** the colon
+     rule (the spec starts at the first `:` outside parentheses and
+     brackets) on a scalar.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -868,6 +1010,18 @@ runs (2026-12-17):
   `efe ir`'s output with. Bless both with `EFE_BLESS=1 cargo test -p efe_ir
   --test sample --test constructs`, after reviewing the diff by hand.
   `verify.rs` breaks one rule per test: add one for every new verifier rule.
+- **The IR text is a contract** (decisions 94, 111, 118). Every op prints
+  `@l:c..l:c`; a `check` prints its reason's `name()`; string constants go
+  through `efe_lexer::escape`. A new `CheckReason` needs a name and must
+  appear in some golden (`constructs.rs` checks both); a new op that holds
+  text must print it through `escape`.
+- **`str` offsets** have one set of rules and messages, `efe_check::text`,
+  used by the checker (constant text and offsets) and the interpreter
+  (everything else). Change them there only.
+- **In-place appends** rely on two things staying together: lowering's
+  `append` (parts first, then `local.get`, `add`s, `local.set` in a row) and
+  `analyze`'s `take_text` and slot rule. `strings.rs` in `efe_interp` fails
+  on copies (`Stats::copies`) and on quadratic time if either breaks.
 - **Stdout in the CLI** goes only through `write_stdout` or the `Stdout`
   writer (decision 82); never `print!`/`println!`, which panic on a closed
   pipe. The CLI test `a_closed_pipe_ends_the_command_quietly` fails if one
@@ -1018,11 +1172,19 @@ runs (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
+- **Stage G1 next** (decisions 105–123): after G1a, G1b (bit operations
+  and integer literals), then G1c (conversions, the bytes bridge,
+  interpolation, `examples/strings.efe`, re-timing against a same-day
+  baseline), then G1d (moves on last use, decision 122). Ask before each
+  PR's first commit and every push.
+- **Blocker before the backend stage** (decision 121): appends and tensor
+  writes through a helper (`out = emit(out, x)`) or a struct field
+  (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land
+  before the backend is written in Efe.
 - **IR-contract TODOs** (decision 94: `efe ir`'s text becomes the contract
   with a backend written in Efe), most urgent first:
-  1. print a `check` op's reason in the IR text (`Annotation`, `Loaded`,
-     `LoadedBytes`, `ScalarLogic`): a self-hosted backend reading the text
-     can't reproduce those messages without it (found in Stage 4);
+  1. ~~print a `check` op's reason~~: done in G1a, with span ends and
+     escaped strings (decisions 111, 118);
   2. a return-elimination pass into single-exit regions (decision 73),
      checked by running both forms through the interpreter.
 - **Model TODOs (Stage 4):** multi-head attention; RoPE instead of learned
