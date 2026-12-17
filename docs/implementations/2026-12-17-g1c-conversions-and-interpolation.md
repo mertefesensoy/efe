@@ -1,7 +1,7 @@
 # Stage G1c: conversions, the bytes bridge and interpolation
 
 - **Date:** 2026-12-17
-- **Status:** implemented
+- **Status:** implemented; its 22 choices accepted (decision 127)
 - **Scope:** `efe_lexer` (`f"…"` strings: `FStr`, `fstr_parts`,
   `unescape_fstr`, three errors), `efe_parser` (`ExprKind::Interp`),
   `efe_resolve` (`_` as a type; holes), `efe_check` (`str(x)`, any-`str`
@@ -216,7 +216,7 @@ a NaN). The unit tests check:
 ## 5. Design Decisions
 
 The design is decisions 108–110, 112, 119, 123, 125 and 126. The choices
-below were made while building and **await the owner's sign-off**:
+below were made while building; the owner accepted all 22 (decision 127):
 
 1. **The hint is carried by the value** (`Tensor::bits`), set by a bit
    operator on a weak result and kept by any op computing a weak result

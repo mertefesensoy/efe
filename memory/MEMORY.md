@@ -206,8 +206,8 @@ What exists (describe content here, not branch status, which goes stale):
     `print(from_utf8_lossy(…))`; `print_text` is deprecated in the docs.
   - `examples/strings.efe`: word counts, a formatted table, characters
     against bytes, packing three fields into a `u32` and back.
-  - Its record's section 5 lists 22 choices made while building, waiting
-    for the owner's sign-off.
+  - Its record's section 5 lists 22 choices made while building, all
+    accepted (decision 127).
   - Timing (release, alone, same day): MNIST medians `main` 7.75 s, G1c
     7.85 s (final build, 12 alternating each; an earlier rotation of 9 each
     gave `main` 7.85, G1b 7.66, G1c 7.54) (94.95%); Tiny Shakespeare back to back `main` 229.9 s,
@@ -282,7 +282,7 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-17-g1b-bit-operations.md`. Section 5 lists 20 choices made
     while building, all accepted (decision 124), and G1c's two follow-ups;
   - `2026-12-17-g1c-conversions-and-interpolation.md`. Section 5 lists 22
-    choices made while building, **pending sign-off**; section 4 the radix,
+    choices made while building, all accepted (decision 127); section 4 the radix,
     precision and round-trip arithmetic; section 6 the timing against
     `main` before G1. section 4 the two's-complement
     arithmetic within a width and the tests' reference.
@@ -1034,6 +1034,22 @@ Stage G1b, decided with the owner at its review (2026-12-17):
      program runs, as an untyped parameter is), and the error's hint offers
      it.
 
+Stage G1c, decided with the owner at its review (2026-12-17):
+
+127. **G1c's 22 building choices are accepted.**
+128. **G1d's scope, planned after G1c merges, two items:**
+     1. **Last-use moves** (decision 122): `out = emit(out, x)` and
+        `st.out = st.out + p` append in place, which removes the blocker
+        of decision 121. The acceptance test is the owner's measurement:
+        through a helper, 100k → 200k appends took 0.20 s → 0.71 s
+        (quadratic), against 0.024 s → 0.044 s for a local; the helper
+        and field shapes must scale linearly like the local.
+     2. **An immutable local `let` bound to an unannotated literal or
+        constant expression adapts per use,** like a top-level constant:
+        `let mask = 0x3F; w & mask` with a `u32` `w` is a compile error
+        today, while a top-level `let MASK = 0x3F;` works. `let mut` keeps
+        a fixed type (decision 40).
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1270,9 +1286,11 @@ Stage G1b, decided with the owner at its review (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–126): after G1c, G1d (moves on last use,
-  decision 122), which the backend stage waits for (decision 121). Ask
-  before each PR's first commit and every push.
+- **Stage G1 next** (decisions 105–128): once G1c's pull request merges,
+  plan G1d with its two items (decision 128): last-use moves, which the
+  backend stage waits for (decision 121), and immutable local `let`s of
+  literals that adapt per use. Show the plan and ask before its first
+  commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside
