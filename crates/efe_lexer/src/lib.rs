@@ -1,5 +1,5 @@
 //! The lexer for `.efe` source files: the first stage of the `efe` toolchain for
-//! the language, an AI-focused systems programming language.
+//! Efe, an AI-focused systems programming language.
 //!
 //! The lexer turns source text into [`Token`]s. It is zero-copy (identifier,
 //! literal and doc comment payloads are slices of the source), records byte

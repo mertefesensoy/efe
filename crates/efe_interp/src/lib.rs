@@ -28,8 +28,10 @@
 //! - **Errors.** A [`RuntimeError`] carries the op's span and the active
 //!   calls; [`render`] prints it as the other diagnostics are printed, headed
 //!   `runtime error:`. Nothing panics.
-//! - **Randomness.** `normal` and `uniform` draw from xoshiro256** seeded by
-//!   [`Options::seed`]: one seed, one stream.
+//! - **Randomness.** `normal`, `uniform`, `randint` and `sample` draw from
+//!   xoshiro256** seeded by [`Options::seed`]: one seed, one stream.
+//!   `randint` is unbiased and uses integers only, so its draws are the same
+//!   on every system.
 //! - **Depth.** At most [`Options::max_calls`] calls (1,000) and
 //!   [`Options::max_blocks`] blocks (`if`/`else`, loop bodies, `&&`/`||`
 //!   right sides; 5,000) may be open at once; one more is an error. Both
@@ -43,7 +45,11 @@
 //!   are the leaves, every float op records while the call runs, and the
 //!   tape is dropped when the call returns. Its size (nodes and saved
 //!   tensors) is capped at [`Options::tape_budget`].
-//! - **Data.** `load_idx(path)` reads an uncompressed IDX file.
+//! - **Data.** `load_idx(path)` reads an uncompressed IDX file, and
+//!   `load_bytes(path)` any file as a `tensor[u8; n]`.
+//! - **Text.** `print_text(x)` prints a `u8` scalar or row as UTF-8 text,
+//!   each ill-formed sequence shown as U+FFFD, so the output is always valid
+//!   UTF-8.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -60,6 +66,7 @@ mod ops;
 mod rng;
 mod round;
 mod tape;
+mod text;
 mod value;
 
 pub use error::{RuntimeError, Stop, render};

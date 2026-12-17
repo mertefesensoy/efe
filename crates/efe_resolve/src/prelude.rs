@@ -1,7 +1,7 @@
 //! The prelude: names every file can use without declaring them.
 //!
 //! - **Functions.** The standard library, `std/prelude.efe`, declares most of
-//!   them as signatures written in the language (see [`crate::library`]). A
+//!   them as signatures written in Efe (see [`crate::library`]). A
 //!   few can't be written as one signature, and the type checker types them by
 //!   its own rules: [`SPECIAL`]. Together they are [`functions`].
 //! - **Types.** `bool` and the dtypes, in [`TYPES`].
@@ -29,6 +29,10 @@ pub const SPECIAL: &[&str] = &[
     "parameters",
     "print",
     "load_idx",
+    "load_bytes",
+    "randint",
+    "sample",
+    "print_text",
 ];
 
 /// Every built-in function: the standard library's, in source order, then
@@ -113,7 +117,6 @@ mod tests {
                 "cross_entropy",
                 "embed",
                 "unembed",
-                "batch",
             ]
         );
         for name in SPECIAL {

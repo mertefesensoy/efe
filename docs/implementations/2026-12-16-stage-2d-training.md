@@ -15,7 +15,7 @@
 
 ## 1. Problem / Motivation
 
-Through Stage 2c a training step couldn't be written in the language:
+Through Stage 2c a training step couldn't be written in Efe:
 
 - **Layers couldn't be built.** `Attention()` was "not supported yet"
   (accepted as a 2b choice in decision 48), so layers only arrived as

@@ -304,6 +304,33 @@ fn ir_prints_the_lowered_module_on_stdout() {
     assert_eq!(text, golden);
 }
 
+/// Decision 94: `efe ir`'s text will be the contract between the Rust front
+/// end and a backend written in Efe, so it must not depend on anything but
+/// the file. Each process gets its own random hash seed, so a printer that
+/// iterated a hash map would differ between runs; every program the IR's
+/// tests keep, and the sample, print the same text five times.
+#[test]
+fn ir_text_is_the_same_in_every_process() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe_ir/tests/programs");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .expect("read the IR's test programs")
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            (p.extension()? == "efe").then(|| p.to_str().map(str::to_owned))?
+        })
+        .collect();
+    files.sort();
+    files.push(sample());
+    assert!(files.len() > 10, "{files:?}");
+    for file in &files {
+        let first = stdout(&efe(&["ir", file]));
+        assert!(!first.is_empty(), "{file}");
+        for _ in 0..4 {
+            assert_eq!(stdout(&efe(&["ir", file])), first, "{file}");
+        }
+    }
+}
+
 #[test]
 fn ir_of_a_file_with_errors_prints_them_and_exits_1() {
     let file = Scratch::new("ir_bad", b"fn f(a: f32, b: i64) -> f32 { a + b }\n");
@@ -391,7 +418,8 @@ fn run_s_exit_codes_follow_decision_65() {
         "{}",
         stderr(&out)
     );
-    let out = efe(&["run", &sample()]);
+    let no_main = Scratch::new("run_no_main", b"fn f() -> i64 {\n    1\n}\n");
+    let out = efe(&["run", no_main.path()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         stderr(&out).contains("has no `fn main()` to run"),

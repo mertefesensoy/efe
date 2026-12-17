@@ -1,9 +1,9 @@
 # efe
 
-The toolchain for the language: a new systems programming language for building
-AI systems (LLMs, ML models, neural networks). The language's public name is not
-decided yet. Source files use the `.efe` extension, and the toolchain is called
-`efe`: crates are named `efe_*`, and the command-line tool is `efe`.
+The toolchain for Efe, a new systems programming language for building AI
+systems (LLMs, ML models, neural networks). Source files use the `.efe`
+extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
+command-line tool is `efe`.
 
 This repository holds the toolchain so far:
 
@@ -17,7 +17,7 @@ This repository holds the toolchain so far:
 - **`crates/efe_interp`** interprets the IR: `efe run file.efe` calls the
   program's `fn main()`.
 - **`std/prelude.efe`** is the standard library: the built-in functions,
-  declared in the language itself. The resolver takes their names from it,
+  declared in Efe itself. The resolver takes their names from it,
   and the checker their signatures.
 - **`crates/efe_cli`** builds the `efe` command. `efe check file.efe` runs every
   checking stage and prints its diagnostics; `efe ir file.efe` also lowers the
@@ -265,11 +265,12 @@ type checking lists what each takes.
 | Reductions | `sum` `mean` `max` `min` `norm` `argmax` |
 | Elementwise pairs | `maximum` `minimum` |
 | Shapes and creation | `len` `transpose` `reshape` `expand` `zeros` `ones` `normal` `uniform` `zeros_like` `ones_like` |
+| Random draws | `randint` `sample` |
 | Checks | `finite` |
 | Training | `cross_entropy` `parameters` |
-| Data | `load_idx` |
-| Model helpers the samples use | `embed` `unembed` `batch` |
-| Output | `print` |
+| Data | `load_idx` `load_bytes` |
+| Model helpers the samples use | `embed` `unembed` |
+| Output | `print` `print_text` |
 | Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
 
 `log` is the natural logarithm; progress output uses `print`.
@@ -477,7 +478,7 @@ error: `*` needs a scalar on one side
 ### Built-ins
 
 The standard library, `std/prelude.efe`, declares most built-ins as
-signatures in the language, and each call is checked like a call of your own
+signatures written in Efe, and each call is checked like a call of your own
 function:
 
 ```text
@@ -491,7 +492,6 @@ fn mean(x: tensor[E; ..]) -> E where E: float;                // also norm
 fn cross_entropy(logits: tensor[E; ..S, _], targets: tensor[I; ..S]) -> f32 where E: float, I: int;
 fn embed(table: tensor[E; _, D], tokens: tensor[I; ..S]) -> tensor[E; ..S, D] where I: int;
 fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
-fn batch(i: i32) -> tensor[i32; _, _];
 ```
 
 `cross_entropy` gives an `f32` loss whatever the logits' type, as in
@@ -499,8 +499,8 @@ mixed-precision training. The library's variables are its own: a call
 renames each for that call, so none can reach your types.
 
 The rest can't be one signature, because their result's shape depends on an
-argument's value, or they take any number of arguments. They are typed by
-rule:
+argument's value, they take any number of arguments, or they read a file or
+the random generator. They are typed by rule:
 
 | Call | Type |
 |------|------|
@@ -512,11 +512,15 @@ rule:
 | `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
 | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
-| `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until the language has lists |
+| `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until Efe has lists |
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
 | `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
 | `load_idx("path")` | a tensor whose element type and shape are known only when the file is read: `tensor[_]`. The path must be a string literal. A `let` annotation is checked against the data when the program runs |
+| `load_bytes("path")` | the file's bytes, `tensor[u8; _]`: the element type and rank are known, the length only when the file is read. The path must be a string literal; a `let` annotation's size is checked when the program runs |
+| `randint(low, high, n)` | `n` integers drawn from `low..high` (the high bound excluded, like a range): `tensor[i64; n]`. The bounds are integer scalars; when both are known, the range must not be empty |
+| `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`, an `i64` for a single row. The logits are floats with at least one dimension; `temperature:` is an optional float (1 by default) |
+| `print_text(x)` | `()`: prints a `u8` scalar or row as UTF-8 text. Another element type is an error with the hint `u8(x)`, a matrix one with the hint to print a row |
 
 An axis counts from the end when negative (`-1` is the last), and its value
 must be known: a literal, `-1`, or a constant. When it or the tensor's rank
@@ -697,12 +701,21 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **Sizes.** A tensor whose sizes multiply past a machine word (even with a
   size of 0 among them), or whose memory the system refuses, is an error,
   not a crash.
-- **Randomness.** xoshiro256**, seeded through SplitMix64 from `--seed`.
+- **Randomness.** xoshiro256**, seeded through SplitMix64 from `--seed`;
+  every random built-in draws from that one stream, in program order.
   `uniform` is exact (the top 24 bits of a draw for an `f32`, 53 for an
-  `f64`); `normal` is Box–Muller, both values of each pair in order. One seed
-  gives the same numbers on one platform every time; `normal` uses the
-  platform's `ln`, `cos` and `sin`, which can differ in the last bit between
-  systems.
+  `f64`); `normal` is Box–Muller, both values of each pair in order.
+  `randint(low, high, n)` uses Lemire's multiply-and-reject method, which is
+  unbiased and uses integers only, so its draws are the same on every
+  system. `sample(logits, temperature: t)` draws each row's index with
+  probability `softmax(logits / t)`, from one 53-bit uniform per row. One
+  seed gives the same numbers on one platform every time; `normal` and
+  `sample` use the platform's `ln`, `exp`, `cos` and `sin`, which can differ
+  in the last bit between systems.
+- **`sample`'s errors.** A NaN or `+inf` logit, a row with no finite logit,
+  and a temperature that isn't finite and above 0 are errors (for the most
+  likely index, use `argmax`). A `-inf` logit is an index that can't be
+  drawn.
 - **`print`** separates its arguments by one space and prints a named one as
   `name: value`. Tensors print as nested brackets; past 1,000 elements each
   dimension shows its first and last 3 entries around `...`, a matrix's rows
@@ -739,11 +752,23 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   the file's length is checked against its header before anything is
   allocated. Annotate what the file holds (`let x: tensor[u8; 60000, 28,
   28] = load_idx(…)`): the annotation is checked when the file is read.
+  `load_bytes("path")` reads a whole file as a `tensor[u8; n]`: every file
+  is valid bytes, so its only errors are a missing file, a directory, a
+  file that can't be read, and memory running out (its buffer is reserved
+  from the file's length, fallibly, before reading).
+- **`print_text(x)`** prints a `u8` scalar or row as text and ends the line,
+  as `print` does. The bytes are decoded as UTF-8, and each ill-formed
+  sequence shows as U+FFFD (`�`), one per maximal ill-formed subpart, as
+  Rust's `from_utf8_lossy` and the WHATWG Encoding Standard do. So the
+  output is always valid UTF-8, and a Windows console, which refuses other
+  bytes, shows the same text as a pipe or a file. A weak integer takes
+  `u8` (`print_text(65)` prints `A`).
 - **`argmax(x)`** is the flat index of the largest element, and `argmax(x,
   axis: k)` the index along `k`: the first of ties, and a NaN beats every
   number.
-- **Not yet.** `batch` has no data source and `parameters` was replaced by
-  layer-shaped gradients; both say so when called.
+- **Not yet.** `parameters` was replaced by layer-shaped gradients; it says
+  so when called. (`batch`, the samples' stand-in for training data, was
+  removed in Stage 4: `load_bytes` and `randint` windows replace it.)
 - **Built-ins.** `gelu` is the tanh approximation, `0.5 x (1 + tanh(√(2/π)
   (x + 0.044715 x³)))`. `softmax` and `cross_entropy` subtract the maximum
   before `exp`. `max`, `min`, `maximum` and `minimum` give NaN when a NaN
@@ -753,7 +778,7 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 ## Training on MNIST
 
 `examples/mnist_mlp.efe` trains a 784→128→10 MLP on MNIST with minibatch
-SGD, written entirely in the language: batches of 100, learning rate 0.1,
+SGD, written entirely in Efe: batches of 100, learning rate 0.1,
 3 epochs, He-normal weights, zero biases, no shuffling, pixels scaled to
 [0, 1]. MNIST isn't in the repository (decision 63): download it into
 `data/`, which git ignores.
@@ -815,6 +840,95 @@ because the setup is the plainest one: SGD with no momentum, no shuffling,
 and pixels scaled to [0, 1] but not normalized. An independent reference
 (the same weights, 20 SGD steps in `f64`) matched every step's loss, which
 rules out a gradient bug.
+
+## Training on Tiny Shakespeare
+
+`examples/tiny_transformer.efe` trains a one-block, byte-level transformer
+on Tiny Shakespeare (about 1.1 MB of plays), then writes a passage of its
+own. The text isn't in the repository: download it into `data/`, which git
+ignores.
+
+**1. Download** the file from Andrej Karpathy's char-rnn repository, the
+copy nanoGPT's preparation script fetches (checked on 2026-12-17):
+
+```powershell
+New-Item -ItemType Directory -Force data
+Invoke-WebRequest "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt" -OutFile data/tinyshakespeare.txt
+```
+
+```sh
+mkdir -p data && curl -fLo data/tinyshakespeare.txt "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
+```
+
+Each stops at its first failure: `Invoke-WebRequest` and `curl -f` fail on
+an HTTP error instead of saving the error page.
+
+**2. Check** it (`Get-FileHash -Algorithm SHA256 data/tinyshakespeare.txt`
+in PowerShell, `sha256sum data/tinyshakespeare.txt` elsewhere):
+
+| File | Bytes | SHA-256 |
+|------|------:|---------|
+| `tinyshakespeare.txt` | 1,115,394 | `86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed` |
+
+Its MD5, `6fb458f1232090904fb40fe944165e91`, is also the hash the
+TensorFlow mirror (`storage.googleapis.com/download.tensorflow.org/data/shakespeare.txt`)
+publishes for its copy.
+
+**3. Run**, from the repository's root, in a release build:
+
+```powershell
+cargo run --release --bin efe -- run examples/tiny_transformer.efe
+```
+
+It trains on the first 90% of the bytes, with random 64-byte windows
+drawn by `randint`, and keeps the last 10% held out. It prints the
+training text's unigram entropy (the best loss a model that ignores context
+can reach), the loss of every 100th step, the training and held-out losses
+over fixed windows, and then a 500-byte passage that continues the first
+64 bytes of the held-out text. The settings sit in the config block at the
+top of the file; `let QUICK = true;` makes a 300-step run for development.
+
+The model: one block (single-head attention and an MLP, `bf16` weights),
+`d_model` 64, a learned position embedding, the byte embedding tied to the
+output; SGD with momentum 0.9, a learning rate warming up to 1.0 over 200
+steps and then decaying as `1/sqrt(step)`, gradients clipped to norm 1.
+Batches of 16, 3,000 steps.
+
+On an Intel Core i7-13650HX under Windows 11 (rustc 1.95.0; one thread)
+the run takes about 3 minutes 50 seconds: 13.4 steps per second, plus 3
+seconds to load and measure the text and 4 to evaluate and write.
+
+| Measure | Seed 0 (default) | Seed 1 | Seed 2 |
+|---|---:|---:|---:|
+| Unigram entropy of the training text | 3.309 | 3.309 | 3.309 |
+| Final training loss | 1.956 | 1.987 | 1.986 |
+| Held-out loss | 2.105 | 2.116 | 2.119 |
+
+The milestone is a training loss at most 2.309 nats (1.0 below the
+entropy) and a held-out loss at most 2.409 (0.9 below). The expected result
+is seed 0's, 1.9564474 and 2.104634, on this machine: the run is
+deterministic on one platform, so a change that moves them is a change to
+explain. Another system's `exp` and `tanh` may differ in the last bit, which
+can move the last digits and change the sampled passage. Seed 0 writes:
+
+```text
+e:
+Would weat sit theeminess, cour stoinsstaintir reamolesn's unfatest falll UCLETIO:
+The mally not.
+
+
+COPENTIXERSS:
+'Comitisy, you, nothat, lothat buth, ant leman to to my no steall worese of me or dron walll cold crown iren fore ath tho takety noth's lik nothink
+peay conpe's we inst ire browhall halllony Romallannd not ire day know willl,
+What seed hise and fromenleaty
+Ou to maden to my ant to thiman:
+Thimant o't, lath'd Rican cond if Marde,
+How deagalt to prant streaths of wegir my bre ir wil
+```
+
+It has learned the shape of a play (speakers' names in capitals with a
+colon, line breaks, punctuation) and many short words, but not yet
+sentences: about what a model of this size reaches in 3,000 steps.
 
 ## Parser API
 
@@ -1399,7 +1513,8 @@ The following are deliberately left out of v1:
   a stack overflow aborts the whole process. If it aborts, rerun it with
   `--test-threads=1` to see which shape was running.
 - **Resolver tests** in `crates/efe_resolve/tests/`. They cover:
-  - every rule above, plus isolation between items, in `resolve.rs`;
+  - every rule above, plus isolation between items, in `resolve.rs` (Stage
+    4's special built-ins among them, and `batch` no longer resolving);
   - the Stage 2a names (dtype and rank variables, struct dimensions,
     arithmetic, conversions, dimensions as values, missing bodies, the guard
     for every kind of variable) and `where` bounds, in `signatures.rs`;
@@ -1424,6 +1539,11 @@ The following are deliberately left out of v1:
   - the standard library and the built-ins, in `library.rs`: the library
     checks clean, each signature types its calls, bounds at calls and in
     generic bodies, every special rule, and the axis rule;
+  - Stage 4's built-ins, in `text.rs`: the types `load_bytes`, `randint`,
+    `sample` and `print_text` give, and each of their errors (a path that
+    isn't a literal, float bounds, an empty known range, integer or scalar
+    logits, a non-float temperature, bytes that aren't `u8`, a matrix to
+    print);
   - layers as values, in `layers.rs`: building from initializers and named
     members, the `param` rule, cycles, gradients, layer arithmetic, `norm` of
     a layer, `normal` and `uniform`, constant values in labels, and the
@@ -1432,7 +1552,8 @@ The following are deliberately left out of v1:
     constant has the type in the golden snapshot
     `tests/snapshots/tiny_transformer.types`, and undoing one of its
     conversions (the `bf16` mask, `bf16(self.keep)`), passing a transposed
-    embedding table, or dropping the mask's initializer is an error;
+    embedding table, dropping the mask's initializer, or scaling the update
+    by an integer is an error;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
     parse cleanly: chains, nested calls and pipes into calls, nested library
     calls, a precedence ladder inside calls, and nested parentheses, blocks,
@@ -1468,9 +1589,11 @@ The following are deliberately left out of v1:
   clean, so it feeds the IR too). The CLI's tests do the same for the sample.
 - **Interpreter tests** in `crates/efe_interp/tests/`, plus unit tests of
   the rounding (every pattern of every narrow float round-trips; ties,
-  overflow, NaN and subnormals by bit pattern) and of the generator (the
-  SplitMix64 and xoshiro256** reference outputs, Box–Muller's pairs). They
-  cover:
+  overflow, NaN and subnormals by bit pattern), of the generator (the
+  SplitMix64 and xoshiro256** reference outputs, Box–Muller's pairs,
+  `randint`'s bounded draws against an independent Python reference and a
+  χ² test of their evenness) and of `print_text`'s decoding (one U+FFFD per
+  maximal ill-formed subpart). They cover:
   - every op and built-in against hand-computed values, at inputs whose
     results are exact on every platform, in `ops.rs`;
   - whole programs with their expected output: constants, layers, structs,
@@ -1491,13 +1614,23 @@ The following are deliberately left out of v1:
     the runtime checks of an untyped `wrt:`, and gradients' types, in
     `tape.rs`;
   - `load_idx` for every IDX element type, the annotation check, and each
-    bad file, in `idx.rs`.
+    bad file, in `idx.rs`;
+  - Stage 4's built-ins, in `text.rs`: `load_bytes` (every byte value, an
+    empty file, the annotation check, a missing file, a directory),
+    `print_text` (valid and invalid UTF-8, weak and untyped values),
+    `randint` (exact draws, the same on every system, from the whole `i64`
+    range too; an empty range, a range past `i64`, a negative count) and
+    `sample` (exact only where the distribution leaves no choice; otherwise
+    the shares of 20,000 draws against the softmax, at two temperatures;
+    and each bad logit and temperature).
 
   Gradient checks are unit tests (`src/gradcheck.rs`): every differentiable
   op (every `@` rank and batch case, broadcasting, indexing, loops and
   `if`s included) against central finite differences in `f64`, relative
   error below 1e-6, through programs that take `grad`; `cross_entropy` on
-  its `f64` kernel as well. A completeness test fails if an op the tape
+  its `f64` kernel as well; and the tiny transformer's forward pass in small
+  (tied embeddings, broadcast positions, a sliced causal mask, `transpose`
+  over a batch dimension, `softmax`, `unembed`). A completeness test fails if an op the tape
   calls differentiable has no check.
 
   Every interpreter test runs its program on a 64 MiB thread, as `efe run`
@@ -1506,20 +1639,32 @@ The following are deliberately left out of v1:
   for clean, broken, unreadable, non-UTF-8 and deeply nested files, for name
   errors, for resolution waiting on a clean parse, for type checking waiting on
   a clean resolve, for a shape error's exact output (the label after the
-  carets), for `efe ir` (the sample's IR equals the golden snapshot, a file
-  with errors exits 1, usage errors exit 2), for `efe run` (the output,
+  carets), for `efe ir` (the sample's IR equals the golden snapshot, every
+  test program and the sample print the same text in five separate
+  processes, a file with errors exits 1, usage errors exit 2), for `efe run` (the output,
   `--seed`, exit codes 0 to 3, and `examples/hello.efe`), for a reader that closes the pipe early
   (`efe ir` and `efe run` exit 0 quietly), and for usage errors, `--help` and
   `--version`. The CLI's unit tests also run a program into the stack
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
 - **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):
-  a 2→8→2 MLP written in the language trains with SGD, under the debug
+  a 2→8→2 MLP written in Efe trains with SGD, under the debug
   `efe` binary, on 64 linearly separable 2-D points the test writes as IDX
   files and the program reads with `load_idx`. For seeds 0 to 4, the loss
   after 200 steps must be at most 10% of the first and the training
   accuracy 100%. Measured over seeds 0 to 49, the worst ratio was 0.011
   (9× under the threshold) and every seed reached 100%.
+- **The text test** in `crates/efe_cli/tests/text.rs` (decision 91): the
+  shipped `examples/tiny_transformer.efe`, its config block replaced in one
+  substitution (a 16-wide model, a 16-byte context, 150 steps), trains under
+  the debug `efe` binary on `Efe runs!` and a line break, repeated 400
+  times. For seeds 0 to 4, run as concurrent processes, the final training
+  and held-out losses must be at most 0.023 nats (a hundredth of the
+  text's unigram entropy, `ln 10`), and the 60-byte sample must hold the
+  phrase at least 3 times. Measured over seeds 0 to 199
+  (`EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`):
+  the worst losses were 0.0003 and 0.0005 (46× under), and every seed wrote
+  the phrase 5 times, the most that fits.
 - **Doc tests** in the crate documentation.
 
 Each crate has a shared invariant checker in `tests/common/mod.rs`, run on every
@@ -1623,7 +1768,7 @@ crates/efe_check/          type and shape checking
   src/dim.rs               sizes as polynomials: Dim, Poly, Atom
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
-  tests/                   rules, library, layers, sample, stack and fuzz tests, golden snapshot
+  tests/                   rules, library, layers, Stage 4's built-ins, sample, stack and fuzz tests, golden snapshot
 crates/efe_ir/             the IR
   src/lib.rs               public API: lower, lower_source, verify, print
   src/ir.rs                Module, Function, Region, Op, OpKind and the rest
@@ -1644,22 +1789,25 @@ crates/efe_interp/         the interpreter
   src/index.rs             indexing and index assignment
   src/format.rs            how print shows values
   src/round.rs             rounding to bf16, f16 and FP8
-  src/rng.rs               xoshiro256**, SplitMix64, Box-Muller
+  src/rng.rs               xoshiro256**, SplitMix64, Box-Muller, Lemire's bounded draw
   src/error.rs             RuntimeError, Stop, render
   src/tape.rs              the tape for `grad`: marks, the recording table, backward rules
   src/idx.rs               load_idx: the IDX reader
+  src/text.rs              load_bytes, and print_text's lossy UTF-8 decoding
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
-  tests/                   ops, programs, errors, depth limits, the tape, load_idx
+  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
   tests/cli.rs             runs the built binary
+  tests/training.rs        the CI training test: an MLP on generated IDX data
+  tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind (predates the grammar)
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
-examples/tiny_transformer.efe  sample using every construct of the grammar (struct dims, rests, dtype variables, bounds and initializers included) and a training step; checks clean
-std/prelude.efe            the standard library: built-in functions as signatures in the language
+examples/tiny_transformer.efe  a byte-level transformer that trains on Tiny Shakespeare and writes text (data in `data/`); uses nearly every construct of the grammar
+std/prelude.efe            the standard library: built-in functions as signatures written in Efe
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```

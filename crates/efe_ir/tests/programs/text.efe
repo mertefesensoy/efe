@@ -1,0 +1,16 @@
+// Stage 4's built-ins: `load_bytes` with and without an annotation (the
+// annotation becomes a `check`), `randint` with a size from a constant and
+// from a dimension, `sample` with and without `temperature:`, and
+// `print_text` as an effect with no value.
+let B: i64 = 4;
+
+fn text(logits: tensor[f32; N, 256]) -> tensor[i64; N] {
+    let raw = load_bytes("data/a.txt");
+    let sized: tensor[u8; 100] = load_bytes("data/b.txt");
+    let starts = randint(0, len(raw) - 8, B);
+    let picks = randint(-1, 1, N);
+    print_text(sized[..10]);
+    print_text(raw[starts[0]]);
+    let one = sample(logits[0]);
+    sample(logits, temperature: 0.7) + picks + one
+}

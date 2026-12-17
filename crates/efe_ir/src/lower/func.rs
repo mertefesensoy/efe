@@ -111,25 +111,19 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         result
     }
 
-    /// Why an annotation checks `v`: what `load_idx` read gets its own
-    /// message.
+    /// Why an annotation checks `v`: what `load_idx` or `load_bytes` read
+    /// gets its own message.
     pub(crate) fn annotation_reason(&self, v: ValueId) -> CheckReason {
-        let loaded = self.regions.last().is_some_and(|r| {
-            r.iter().rev().any(|op| {
-                op.result == v
-                    && matches!(
-                        op.kind,
-                        OpKind::Builtin {
-                            func: Builtin::LoadIdx,
-                            ..
-                        }
-                    )
+        let loaded = self.regions.last().and_then(|r| {
+            r.iter().rev().find_map(|op| match op.kind {
+                OpKind::Builtin { func, .. } if op.result == v => Some(func),
+                _ => None,
             })
         });
-        if loaded {
-            CheckReason::Loaded
-        } else {
-            CheckReason::Annotation
+        match loaded {
+            Some(Builtin::LoadIdx) => CheckReason::Loaded,
+            Some(Builtin::LoadBytes) => CheckReason::LoadedBytes,
+            _ => CheckReason::Annotation,
         }
     }
 

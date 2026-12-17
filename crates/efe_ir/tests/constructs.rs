@@ -22,6 +22,7 @@ const PROGRAMS: &[&str] = &[
     "places",
     "short_circuit",
     "sizes",
+    "text",
     "values",
 ];
 

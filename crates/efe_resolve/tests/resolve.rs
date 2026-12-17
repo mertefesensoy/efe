@@ -533,6 +533,20 @@ fn built_ins_resolve_and_can_be_shadowed() {
         target("fn relu(x) { x }\nfn f(x) { relu(x) }", "relu(x) }", 0).0,
         DefKind::Fn
     );
+    // Stage 4's special built-ins (decisions 90-93).
+    for name in ["load_bytes", "randint", "sample", "print_text"] {
+        let src = format!("fn f(x) {{ {name}(x) }}");
+        assert_eq!(target(&src, name, 0).0, DefKind::BuiltinFn, "{name}");
+    }
+}
+
+#[test]
+fn batch_is_no_longer_a_built_in() {
+    // Decision 92: `randint` windows replace the sample's placeholder.
+    let found = errors("fn f() { batch(0_i32) }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, K::Undefined);
+    assert_eq!(found[0].1, "`batch` is not defined");
 }
 
 #[test]

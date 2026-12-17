@@ -4,9 +4,10 @@ Read this first in any new session. Keep it current; stale memory misleads.
 
 ## What this is
 
-This repo holds the toolchain for **the language**: a new, AI-focused systems
-programming language. Its public name is **not decided**, so never invent one
-(README and docs included). It is the `efe` toolchain, planned as follows:
+This repo holds the toolchain for **Efe**, a new, AI-focused systems
+programming language. The name is settled and final (decision 89): write
+"Efe" in prose (README, records, this file, doc comments, messages), never
+"the language". It is the `efe` toolchain, planned as follows:
 
 - source files use the `.efe` extension;
 - crates are named `efe_*`;
@@ -14,7 +15,7 @@ programming language. Its public name is **not decided**, so never invent one
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-17, Stage 3 complete)
+## State (2026-12-17, Stage 4 implemented)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -66,7 +67,7 @@ What exists (describe content here, not branch status, which goes stale):
   - `efe_resolve` now exports `LineIndex` and `closest` for the checker.
   - Merged through PR #6 (`ebdccf3`), green on all four CI jobs.
 - **Stage 2c (the library)** (record `2026-12-16-stage-2c-library.md`).
-  - `std/prelude.efe` declares 26 built-ins as signatures in the language,
+  - `std/prelude.efe` declares 26 built-ins as signatures written in Efe,
     with `where` bounds. `efe_resolve::library()` parses and resolves it once
     (library mode); the prelude's function names come from it plus
     `prelude::SPECIAL`.
@@ -126,23 +127,45 @@ What exists (describe content here, not branch status, which goes stale):
     completeness test); the CI training test (`efe_cli/tests/training.rs`);
     `examples/mnist_mlp.efe` reached 94.95% (decision 87).
   - Its record's section 5: all 20 choices accepted (decision 88).
+- **Efe's name** (decision 89): "the language" replaced everywhere; record
+  `2026-12-17-efe-name.md`.
+- **Stage 4 (the tiny transformer runs)** (record
+  `2026-12-17-stage-4-text.md`).
+  - Four special built-ins: `load_bytes` (`efe_interp/src/text.rs`),
+    `randint` (Lemire's method, `Rng::below`), `sample` (`temperature:`),
+    `print_text` (lossy UTF-8; a built-in the interpreter runs as an op).
+    `batch` is gone.
+  - `examples/tiny_transformer.efe` has `main`: a config block, bytes,
+    learned positions, momentum, random windows, fixed-window evaluation,
+    the unigram entropy, generation. Seed 0 (bf16): training 1.9564474,
+    held-out 2.104634, against an entropy of 3.309 (decision 103); 3,000
+    steps in 224 s in release (13.4 steps a second), 231 s in all.
+  - The CI text test (`efe_cli/tests/text.rs`), the `efe ir` determinism
+    test, a composite gradient check of the forward pass.
+  - Its record's section 5: 22 choices made while building, all accepted
+    (decision 104).
+  - Went through PR #15 (`stage-4`): the rename commit, the stage commit
+    and a wrap-up commit with the CI results. CI was green on all four
+    jobs: 646 tests on Linux, Windows and macOS (641 plus `limits.rs` in
+    release), and a Rust 1.85.1 build.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 617 in the workspace (Stage 3c, local).
+- **Tests:** 641 in the workspace (Stage 4, local).
   - lexer 132 (35 unit, 93 integration, 4 doctests);
   - parser 134 (8 unit, 123 integration including the 19-test stack suite, 3
     doctests);
-  - resolver 99 (8 unit, 90 integration including 8 stack, 2 fuzz and 38
+  - resolver 100 (8 unit, 91 integration including 8 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 114 (10 unit, 48 rules, 18 library, 21 layers, 3 sample, 10
-    stack, 3 fuzz, 1 doctest);
+  - checker 122 (10 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
+    built-ins, 3 sample, 10 stack, 3 fuzz, 1 doctest);
   - IR 36 (10 constructs, 3 sample, 15 verifier, 7 stack, 1 doctest);
-  - interpreter 75 (13 unit including 3 gradient checks, 17 ops, 14
-    programs, 10 errors, 5 limits, 12 tape, 3 `load_idx`, 1 doctest); CI also
-    runs `limits.rs` in release;
-  - CLI 27 (5 unit, 21 integration, 1 training).
+  - interpreter 88 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+    decoding; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
+    `load_idx`, 10 Stage 4 built-ins, 1 doctest); CI also runs `limits.rs`
+    in release;
+  - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
 - **Sizes on 64-bit targets:** `Token` 56 bytes, `Expr` 64, `Stmt` 200, `Item`
@@ -173,6 +196,11 @@ What exists (describe content here, not branch status, which goes stale):
   - `2026-12-16-stage-3c-training.md`. Its section 5's 20 choices are
     all accepted (decision 88). Section 3 has the stack re-measured with the tape; section 6
     the MNIST result and the hand-derived gradient.
+  - `2026-12-17-efe-name.md`: every place "the language" became "Efe".
+  - `2026-12-17-stage-4-text.md`. Section 5 lists 22 choices made while
+    building, all accepted (decision 104), and the TODOs found, the
+    IR-contract ones first; section 6 the tuning,
+    the bf16/f32 curves, the speed, the passage and the CI headroom.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -274,7 +302,8 @@ Stage 1 (name resolution):
     - A bare member name gets the hint "write `self.W_q`".
 16. **The prelude is a table** in `crates/efe_resolve/src/prelude.rs`. It holds
     math, activations, reductions, shape ops, `cross_entropy`, `parameters` and
-    `print`, plus the samples' helpers `embed`, `unembed` and `batch`.
+    `print`, plus the samples' helpers `embed`, `unembed` and `batch`
+    (`batch` was removed in Stage 4, decision 92).
     - `log` is the natural logarithm; output is `print`.
     - A file's own names shadow built-ins.
 17. **Dimension variables are implicit in signatures.** An unknown name in a
@@ -325,7 +354,7 @@ Stage 2 (type and shape checking), decided before any code:
 24. **Unknowns match anything** (gradual checking). `_` matches any size, a
     missing rank (`tensor[f32]`) any rank, and an untyped parameter isn't
     checked. Two known sizes that differ are errors.
-25. **Built-ins are a library in the language:** `std/prelude.efe`, built into
+25. **Built-ins are a library written in Efe:** `std/prelude.efe`, built into
     the checker.
     - The parser gains body-less `fn …;` (library only), rank variables `..S`,
       and dtype variables (a capitalized name in the dtype slot, as in
@@ -356,8 +385,7 @@ Stage 2 (type and shape checking), decided before any code:
       golden snapshot.
 
 Stage 2 defaults, announced to the owner before 2b and since implemented and
-accepted (decision 48), except the name rule, which stands until the owner
-names the language:
+accepted (decision 48). The name rule among them ended with decision 89:
 
 - **Constants are compared by value** (`D` equals 512). A constant evaluator
   also reports cycles like `let A = A;`.
@@ -369,8 +397,8 @@ names the language:
 - **The sample changes for strict dtypes.** It needs about six conversions,
   among them the LR schedule's `WARMUP / step`, which is integer division
   today, and a bf16 `causal_mask`.
-- **The language's name.** The owner's Stage 2 text says "Efe". Keep writing
-  "the language" in docs until the owner says the name is decided.
+- **Efe's name.** The owner's Stage 2 text said "Efe", and docs wrote "the
+  language" until the owner settled the name. Decision 89 settled it: Efe.
 
 Stage 2a (grammar), decided with the owner:
 
@@ -434,7 +462,7 @@ Stage 2c (the library), decided with the owner:
     the size-1 broadcast hint), and the sample shows the 2a forms (generic
     bounded `clip`, `struct Batch[B, N]`).
 46. **Announced with the plan:** `zeros`/`ones` adapt like `0.0`, and
-    `parameters(…)` is `tensor[_]` until the language has lists.
+    `parameters(…)` is `tensor[_]` until Efe has lists.
 47. **Four 2c choices are accepted:** `len` is an untyped integer (adapts
     like a size); an element type no argument determines is unknown in the
     result (also when only a literal sits beside an untyped argument), for
@@ -661,6 +689,126 @@ Stage 3b, decided with the owner when it started (2026-12-16):
     the low edge of 95–97%, and the independent 20-step reference rules out
     a gradient bug. A run well below it is a regression to investigate.
 
+Efe's name, decided with the owner (2026-12-17, with the Stage 4 brief):
+
+89. **The name is settled: Efe.** It is final, not a working title.
+    - In prose (README, design records, this file, doc comments, error
+      messages that name the language) write "Efe". Every "the language"
+      written while the name was undecided was replaced; the record
+      `2026-12-17-efe-name.md` lists each place. Never fall back to "the
+      language" as a stand-in for the name.
+    - The command, the extension and the crates stay `efe`, `.efe` and
+      `efe_*`.
+    - Where the bare word is ambiguous or taken (a future GitHub
+      organization, website or hashtag), the handle is `efe-lang`, as Go
+      uses `golang`. Nothing needs it yet.
+
+Stage 4 (the tiny transformer runs), decided with the owner in the brief
+(2026-12-17):
+
+90. **Byte-level tokens.** `load_bytes(path)` (special) returns the file as
+    `tensor[u8; _]`; the path is a string literal, as for `load_idx`; a
+    `let` annotation's size is checked at runtime (`CheckReason::
+    LoadedBytes`). The vocabulary is the 256 byte values. No strings or maps
+    in this stage.
+91. **Dataset: Tiny Shakespeare,** not committed: the README's download
+    commands (from karpathy/char-rnn on GitHub, the copy nanoGPT fetches)
+    into the git-ignored `data/tinyshakespeare.txt`, stopping at the first
+    failure. CI trains on a small text the test generates.
+92. **Random windows:** `randint(low, high, n)` draws `n` reproducible
+    integers from the seeded generator. It replaced the placeholder
+    `batch(i)`, which left the prelude and every program and golden
+    (`examples/attention.efe`, the frozen lexer fixture, still has the word
+    as a token: it doesn't parse and never resolved).
+93. **Proof of success:** a loss target derived from the data plus
+    generated text; `sample(logits, …)` draws a token; `print_text` prints
+    bytes as text.
+94. **Direction: Efe will self-host its backend.** After Stage 4 come
+    general-purpose stages: strings and bit operations; enums and `match`;
+    lists, maps and type generics with a memory model; modules and file
+    I/O. Then a backend written in Efe, bootstrapped through the
+    interpreter and checked by a fixed-point test. Until then: every new
+    built-in stays forward-compatible with a later string or bytes type (no
+    string semantics a later `str` would contradict), and `efe ir`'s text
+    stays deterministic: it becomes the contract between the Rust front end
+    and the Efe backend. (Found in Stage 4: the text doesn't print a
+    `check` op's reason, so a backend reading it couldn't reproduce those
+    messages; see the Stage 4 record's TODOs.)
+
+Stage 4, decided with the owner before code and after the first measured
+runs (2026-12-17):
+
+95. **Model size:** the sample's one block (attention + MLP) as written,
+    single-head attention as written (`n_heads` only sets the score scale,
+    `1/sqrt(d_model / n_heads)`), `d_model` 64, context `T` 64, batch 16,
+    vocabulary 256, 3,000 steps.
+96. **Two additions beyond what running needs:** a learned position
+    embedding (`param pos: tensor[bf16; T, D]` in `Embedding`, added to the
+    token embeddings) and SGD with momentum 0.9 (`Step` carries
+    `velocity: Model`; `v = velocity * MOMENTUM + clip_grad(g)`, then
+    `model - lr * v`). The finite-loss check stays on every step. The
+    unused `rope_freqs` buffer (and `rope_frequencies`) and `ROT90` were
+    removed. TODOs side by side: multi-head attention, and RoPE instead of
+    learned positions. The momentum run's learning rate is its own,
+    measured: `BASE_LR` 1.0 with `WARMUP` 200 (the warmup then
+    inverse-square-root schedule as written), best of five on the full
+    3,000 steps (record section 6).
+97. **bf16 kept, by measurement** (three seeds, full runs, final settings):
+    training loss bf16 1.956/1.987/1.986, f32 2.012/1.986/1.980; means 1.976
+    and 1.993. The owner's 0.02-nat rule should have been one-sided (firing
+    only if bf16 is worse) and compared seed means, since the seed-to-seed
+    spread (~0.03) is wider than 0.02. All three seeds' curves are in the
+    record. Follow-up: f32 master weights with bf16 compute through explicit
+    casts, the proper mixed-precision recipe, for longer runs with stronger
+    learning-rate decay, where the rounding risk is larger.
+98. **The CI test shrinks the shipped sample:** every setting it changes
+    (sizes, steps, the data path, the quick dev setting) sits in one marked
+    config block at the top of `tiny_transformer.efe`
+    (`// ----- Config: begin` … `// ----- Config: end -----`). The test
+    replaces the whole block in one substitution and fails if the markers
+    are missing, repeated or out of order. The "sample holds the phrase"
+    assertion is measured over seeds 0–49 like the loss threshold.
+99. **`print_text(x)`, lossy UTF-8:** a `u8` scalar or row, decoded as
+    UTF-8 with one U+FFFD per maximal ill-formed subpart (Rust's
+    `from_utf8_lossy`, WHATWG), then a line break like `print`. Raw bytes
+    were ruled out: Rust's stdout on a Windows console refuses invalid
+    UTF-8 (checked: `InvalidData`, "Windows stdio in console mode does not
+    support writing non-UTF-8 byte sequences"), which would end `efe run`
+    with exit 2. `print` with an option was ruled out too: its named
+    arguments already label values (decision 70).
+100. **`sample(logits, temperature: t)`:** one `i64` index per row of the
+     last dimension (`[..S, V]` gives `tensor[i64; ..S]`); `temperature:`
+     is optional (1 by default) and must be finite and above 0 (greedy is
+     `argmax`). `top_k:` is a TODO.
+101. **The config block's data path is a one-line function,** `fn corpus()
+     -> tensor[u8; _] { load_bytes("data/tinyshakespeare.txt") }`: no
+     language change (paths stay string literals). The quick dev setting is
+     `let QUICK = false;`: true runs 300 steps and a 100-byte sample.
+102. **The download ran the README's own command,** exactly as written
+     (PowerShell), so the one download also verified the README. The file:
+     1,115,394 bytes, MD5 `6fb458f1232090904fb40fe944165e91` (equal to the
+     TensorFlow mirror's published hash), SHA-256
+     `86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed`
+     (recorded in the README). GitHub's ETag for the file is not a hash of
+     its content.
+103. **The milestone:** final training loss <= 2.309 nats (1.0 below the
+     training split's unigram entropy, 3.309) and held-out loss <= 2.409
+     (0.9 below), both on fixed windows. **The expected result** is seed
+     0's run with the final settings (bf16): training 1.9564474, held-out
+     2.104634 (Windows, this machine). The run is deterministic on one
+     platform (another system's `exp` and `tanh` may differ in the last
+     bit), so any change that moves them here must be explained in its pull
+     request, as with MNIST's 94.95%.
+104. **All 22 Stage 4 building choices are accepted** (2026-12-17; record
+     section 5), among them: `randint` is half-open with `i64` values;
+     `print_text` is a built-in the interpreter runs, not a new op kind;
+     `load_bytes` is typed `tensor[u8; _]`; nested arrays left the sample;
+     the CI phrase has ten distinct bytes; the sample's early stop waits
+     for a 100-step mean; the CI loss limit is 0.023. The owner also asked
+     that the IR-contract TODOs be ordered with "print a `check` op's
+     reason in the IR text" first, since a self-hosted backend needs it. No
+     Stage 4 choice is pending.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -752,6 +900,24 @@ Stage 3b, decided with the owner when it started (2026-12-16):
   differentiable one needs a case in `src/gradcheck.rs` (the completeness
   test fails otherwise). Re-measure the stack shapes (3c record section 3)
   if a change grows `simple`, `invoke` or `record`.
+- **The sample's config block.** Every setting the CI text test changes
+  sits between `// ----- Config: begin` and `// ----- Config: end -----` at
+  the top of `examples/tiny_transformer.efe` (decision 98), the data path
+  inside `fn corpus()`. The test replaces the block in one substitution and
+  fails if a marker is missing, repeated or out of order: keep both
+  markers, and keep anything the test must change inside them.
+- **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
+  and held-out 2.104634 (decision 103), on Windows. The run is
+  deterministic on one platform: a change that moves them there must be
+  explained in its pull request.
+- **CI text test headroom** is remeasured with
+  `EFE_TEXT_SEEDS=200 cargo test -p efe_cli --test text -- --nocapture`
+  (a line per seed, about 4.5 minutes). Its phrase has ten distinct bytes on
+  purpose (record section 5, choice 15). Fifty seeds weren't enough to find
+  the early-stop failure (choice 21); 200 were.
+- **Tiny Shakespeare** lives in the git-ignored `data/tinyshakespeare.txt`
+  (downloaded 2026-12-17 with the README's own command; MD5 and SHA-256 in
+  the README). Never commit it.
 - **MNIST data** lives in the git-ignored `data/` (downloaded 2026-12-16 from
   torchvision's first mirror, MD5s checked). Never commit it. Tests of refused
   allocations use sizes past any 47-bit address space (petabytes), since an
@@ -840,13 +1006,29 @@ Stage 3b, decided with the owner when it started (2026-12-16):
   and `x.0.1` as "numeric fields are not supported".
 - **Stage 3 is complete:** 3a (the IR, PR #11), 3b (the interpreter, PR
   #12) and 3c (training, PR #13) are merged, and every choice in their
-  records is signed off. An MLP written in the language trains on MNIST
-  (94.95% at seed 0, decision 88). The next stage isn't decided yet: ask
-  the owner. The process stays: a plan and questions first, a record per
-  PR, ask before each PR's first commit and before every push.
-- **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
-  return-elimination pass for compile-time AD, checked against the
-  interpreter.
+  records is signed off. An MLP written in Efe trains on MNIST
+  (94.95% at seed 0, decision 88).
+- **Stage 4 is complete** (PR #15) and every choice in its record is
+  signed off (decision 104). The tiny transformer trains on Tiny
+  Shakespeare and writes text.
+- **After Stage 4** (decision 94): general-purpose stages (strings and bit
+  operations; enums and `match`; lists, maps and type generics with a
+  memory model; modules and file I/O), then a backend written in Efe,
+  bootstrapped through the interpreter and checked by a fixed-point test.
+  The order and scope of each stage is the owner's call: ask. The process
+  stays: a plan and questions first, a record per PR, ask before each PR's
+  first commit and before every push.
+- **IR-contract TODOs** (decision 94: `efe ir`'s text becomes the contract
+  with a backend written in Efe), most urgent first:
+  1. print a `check` op's reason in the IR text (`Annotation`, `Loaded`,
+     `LoadedBytes`, `ScalarLogic`): a self-hosted backend reading the text
+     can't reproduce those messages without it (found in Stage 4);
+  2. a return-elimination pass into single-exit regions (decision 73),
+     checked by running both forms through the interpreter.
+- **Model TODOs (Stage 4):** multi-head attention; RoPE instead of learned
+  positions; `top_k:` for `sample`; f32 master weights with bf16 compute
+  through explicit casts.
+- **Stage 3 TODOs** (decision 66): `wrt:` on locals and on slices.
 - Known gaps from Stage 2: declared layer sizes (`layer Lin[I, O]`,
   decision 50's TODO), bounds and generics are function-only, and
   `parameters(…)` is `tensor[_]` until there are lists.

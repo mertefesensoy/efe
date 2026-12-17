@@ -15,10 +15,14 @@
 //! | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0` |
 //! | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
 //! | `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
-//! | `parameters(l1, …)` | every parameter of those layers: `tensor[_; ..]` until the language has lists |
+//! | `parameters(l1, …)` | every parameter of those layers: `tensor[_; ..]` until Efe has lists |
 //! | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`) |
 //! | `argmax(x, axis: k)` | an `i64` tensor: `x`'s shape without dimension `k` |
 //! | `load_idx("path")` | a tensor whose element type and shape are known only once the file is read (`tensor[_; ..]`); the path must be a string literal |
+//! | `load_bytes("path")` | the file's bytes, `tensor[u8; _]`: the length is known only once the file is read; the path must be a string literal |
+//! | `randint(low, high, n)` | `n` integers drawn from `low..high`, a `tensor[i64; n]` |
+//! | `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`; `temperature:` is an optional float |
+//! | `print_text(x)` | `()`; `x` is a `u8` tensor of rank 0 or 1, printed as UTF-8 text |
 //!
 //! An axis counts from the end when negative (`-1` is the last), and must have
 //! a known value: a literal, `-1`, or a constant. When it or the tensor's rank
@@ -37,7 +41,7 @@ use crate::expr::{Subst, value_of};
 use crate::infer::Kind;
 use crate::library::{LibFn, VarSort, library_fn};
 use crate::ops::{Sides, same_kind};
-use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, f32_ty, i64_ty, shape_text};
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, f32_ty, i64_ty, shape_text, u8_ty};
 
 /// The built-ins that take `axis:`.
 const AXIS_FNS: &[&str] = &["sum", "mean", "max", "min", "norm", "softmax", "argmax"];
@@ -74,6 +78,10 @@ impl<'a> Checker<'a, '_> {
             "maximum" | "minimum" => self.extremum_rule(name, &positional, &named, span),
             "parameters" => self.parameters_rule(&positional, &named, span),
             "load_idx" => self.load_idx_rule(&positional, &named, span),
+            "load_bytes" => self.load_bytes_rule(&positional, &named, span),
+            "randint" => self.randint_rule(&positional, &named, span),
+            "sample" => self.sample_rule(&positional, &named, span),
+            "print_text" => self.print_text_rule(&positional, &named, span),
             _ => {
                 let Some(f) = library_fn(name) else {
                     return Ty::Unknown;
@@ -679,8 +687,42 @@ impl<'a> Checker<'a, '_> {
         span: Span,
     ) -> Ty {
         let example = "load_idx(\"data/train-labels-idx1-ubyte\")";
+        if !self.path_arg("load_idx", example, positional, named, span) {
+            return Ty::Error;
+        }
+        Ty::tensor(Dt::Unknown, Shape::unknown())
+    }
+
+    /// `load_bytes(path)` (decision 90): the file's bytes as `tensor[u8; _]`.
+    /// The element type and rank are known; the length only once the file
+    /// is read, so a `let` annotation's size is checked when the program
+    /// runs.
+    fn load_bytes_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let example = "load_bytes(\"data/tinyshakespeare.txt\")";
+        if !self.path_arg("load_bytes", example, positional, named, span) {
+            return Ty::Error;
+        }
+        Ty::tensor(Dt::Known(u8_ty()), Shape::known(vec![Dim::Unknown]))
+    }
+
+    /// The one argument of `load_idx` and `load_bytes`: a path written as a
+    /// string literal (recognized by its source text). False if it isn't,
+    /// after reporting it.
+    fn path_arg(
+        &mut self,
+        name: &str,
+        example: &str,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> bool {
         if !self.rule_args(
-            "load_idx",
+            name,
             positional,
             named,
             1..=1,
@@ -689,7 +731,7 @@ impl<'a> Checker<'a, '_> {
             example,
             span,
         ) {
-            return Ty::Error;
+            return false;
         }
         let (ty, at) = &positional[0];
         let literal = matches!(ty, Ty::Str) && self.text(*at).starts_with('"');
@@ -697,13 +739,192 @@ impl<'a> Checker<'a, '_> {
             self.error(
                 CheckErrorKind::WrongOperand,
                 *at,
-                "`load_idx` takes its path as a string literal".to_owned(),
+                format!("`{name}` takes its path as a string literal"),
                 None,
                 Some(format!("write the path in quotes, as in `{example}`")),
             );
+            return false;
+        }
+        true
+    }
+
+    /// `randint(low, high, n)` (decision 92): `n` integers drawn from
+    /// `low..high` (half-open, like a range), as `tensor[i64; n]`. `low` and
+    /// `high` are integer scalars; when both are known, the range must not
+    /// be empty.
+    fn randint_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let example = "randint(0, len(text) - T, B)";
+        if !self.rule_args(
+            "randint",
+            positional,
+            named,
+            3..=3,
+            &[],
+            "a low bound, a high bound and a count",
+            example,
+            span,
+        ) {
             return Ty::Error;
         }
-        Ty::tensor(Dt::Unknown, Shape::unknown())
+        let mut bounds = [None, None];
+        for (k, which) in ["low", "high"].into_iter().enumerate() {
+            let (ty, at) = &positional[k];
+            if !self.is_int_scalar(ty) {
+                if self.lacks_int(ty, &format!("`{which}` of `randint`"), *at) {
+                    return Ty::Error;
+                }
+                let shown = self.show(ty);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    *at,
+                    format!("`{which}` of `randint` is an integer, not `{shown}`"),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+            bounds[k] = value_of(ty).and_then(|p| self.fold(&p));
+        }
+        if let [Some(low), Some(high)] = bounds {
+            if low >= high {
+                self.error(
+                    CheckErrorKind::Arguments,
+                    span,
+                    format!("`randint` draws from `low..high`, and `{low}..{high}` is empty"),
+                    None,
+                    Some("the high bound is excluded: `randint(0, 10, n)` draws 0 to 9".to_owned()),
+                );
+                return Ty::Error;
+            }
+        }
+        let n = self.size_arg("randint", &positional[2]);
+        Ty::tensor(Dt::Known(i64_ty()), Shape::known(vec![n]))
+    }
+
+    /// `sample(logits, temperature: t)` (decision 93): one index drawn from
+    /// `softmax(logits / t)` along the last dimension, for each position of
+    /// the others: `[..S, V]` gives `tensor[i64; ..S]`. The logits are
+    /// floats with at least one dimension; `temperature:` is an optional
+    /// float scalar.
+    fn sample_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        if !self.rule_args(
+            "sample",
+            positional,
+            named,
+            1..=1,
+            &["temperature"],
+            "logits, and optionally `temperature:`",
+            "sample(logits, temperature: 0.8)",
+            span,
+        ) {
+            return Ty::Error;
+        }
+        for (label, ty, at) in named {
+            let fits = match ty {
+                Ty::Tensor(t) if t.shape.is_scalar() => {
+                    let want = self.infer.fresh(Kind::Float);
+                    self.infer.unify(want, t.dtype).is_ok()
+                }
+                Ty::Unknown | Ty::Error => true,
+                _ => false,
+            };
+            if !fits {
+                let shown = self.show(ty);
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    *at,
+                    format!("`{}` of `sample` is a float, not `{shown}`", label.name),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+        }
+        let x = match self.tensor_arg("sample", &positional[0]) {
+            Ok(x) => x,
+            Err(Ty::Error) => return Ty::Error,
+            Err(_) => return Ty::tensor(Dt::Known(i64_ty()), Shape::unknown()),
+        };
+        let want = self.infer.fresh(Kind::Float);
+        if self.infer.unify(want, x.dtype).is_err() {
+            self.element_error("sample", "logits", Kind::Float, x.dtype, positional[0].1);
+            return Ty::Error;
+        }
+        let Some(dims) = x.shape.dims() else {
+            return Ty::tensor(Dt::Known(i64_ty()), Shape::unknown());
+        };
+        let Some((_, rows)) = dims.split_last() else {
+            self.error(
+                CheckErrorKind::WrongOperand,
+                positional[0].1,
+                "`sample` needs logits with at least one dimension, not a scalar".to_owned(),
+                None,
+                None,
+            );
+            return Ty::Error;
+        };
+        Ty::tensor(Dt::Known(i64_ty()), Shape::known(rows.to_vec()))
+    }
+
+    /// `print_text(x)` (decision 93): prints a `u8` tensor of rank 0 or 1 as
+    /// UTF-8 text, each invalid sequence shown as U+FFFD.
+    fn print_text_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        let example = "print_text(text[0..100])";
+        if !self.rule_args(
+            "print_text",
+            positional,
+            named,
+            1..=1,
+            &[],
+            "one `u8` tensor of bytes",
+            example,
+            span,
+        ) {
+            return Ty::Unit;
+        }
+        let x = match self.tensor_arg("print_text", &positional[0]) {
+            Ok(x) => x,
+            Err(_) => return Ty::Unit,
+        };
+        let at = positional[0].1;
+        if self.infer.unify(Dt::Known(u8_ty()), x.dtype).is_err() {
+            let shown = self.show(&positional[0].0);
+            let hint = format!("convert it to bytes first: `u8({})`", self.text(at));
+            self.error(
+                CheckErrorKind::WrongOperand,
+                at,
+                format!("`print_text` prints bytes, a `u8` tensor, not `{shown}`"),
+                None,
+                Some(hint),
+            );
+            return Ty::Unit;
+        }
+        if x.shape.dims().is_some_and(|d| d.len() > 1) {
+            let shown = self.show(&positional[0].0);
+            self.error(
+                CheckErrorKind::WrongOperand,
+                at,
+                format!("`print_text` prints a scalar or a row of bytes, not `{shown}`"),
+                None,
+                Some("print one row at a time, as in `print_text(x[0])`".to_owned()),
+            );
+        }
+        Ty::Unit
     }
 
     /// `sum(x, axis: k)` and the others of [`AXIS_FNS`]: `x` without dimension
