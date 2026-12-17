@@ -1,7 +1,8 @@
 # Stage G1d: last-use moves and local constants that adapt
 
 - **Date:** 2026-12-17
-- **Status:** implemented
+- **Status:** implemented; choices 1–14 accepted (decision 133), 15–20
+  from the owner's two review fixes pending
 - **Scope:** `efe_interp` (the move analysis, `moves.rs`; its use in
   `interp.rs`; `Value::Moved`; `Options::moves`; the decision-125 hint for
   untyped constants; `adapt`), `efe_check` (adaptive locals), `efe_ir` (the
@@ -44,10 +45,27 @@ The owner's answers to the plan, recorded as decisions 129–132:
 - **Decision 132:** untyped code follows the same rule. The differential
   test gains a value returned through `-> _`.
 
+The owner's review (decision 133) accepted choices 1–14 and asked for two
+fixes before merging:
+1. **An integer constant computed with `/` is never a float.** `let q = 7 /
+   2;` is 3, so `x * q` with an `f32` `x = 3.0` gave 9.0, while `x * (7 /
+   2)` gives 10.5, and nothing warned. Used as a float, such a constant, local
+   or top-level, directly or through a constant it names (`let r = q + 1;`),
+   is now a compile error suggesting `7.0 / 2.0` or `f32(q)`. In untyped code
+   it is a runtime error at the use. Integer uses don't change, and constants
+   without `/` (`WARMUP`) still work with floats.
+2. **A literal past `u64` fails to compile again.** On `main`, `let big =
+   99999999999999999999;` didn't compile; on G1d it failed only when the
+   `let` ran. It fails to compile again, in typed and untyped functions.
+
 ## 2. What Changed
 
 | File | Change |
 |------|--------|
+| `crates/efe_check/src/checker.rs` (fixes) | `int_div`, `has_division`, `note_division_use`, `division_uses`: the integer-division error; `literal_ranges` rejects a weak literal past `u64` or below `i64`. |
+| `crates/efe_check/src/error.rs` | `CheckErrorKind::IntegerDivision`. |
+| `crates/efe_interp/src/value.rs`, `ops.rs`, `builtins.rs` (fixes) | `Tensor::idiv`: set by `/` on weak integers and carried like `bits`; `adopt` and `common_dtype` refuse to make it a float (`idiv_as_float`). |
+| `crates/efe_interp/src/interp.rs` (fixes) | `provenance` replaces `returns_bits`: a constant's bit and division flags from its IR, following constants it names. |
 | `crates/efe_interp/src/moves.rs` (new) | The move analysis: single reads ([`OWN`]), slot liveness ([`LAST_READ`]), fields replaced in a struct value ([`FIELD_OUT`], [`TAKE_BASE`]) or in a slot's struct ([`PLACE_OUT`]). |
 | `crates/efe_interp/src/interp.rs` | A frame carries its function's moves. `get` moves a value on its last read. `local.get` takes the slot on its last read. `field` moves a field out of a struct held once, and `field_out`/`place_out` move one out to be replaced. Item 0: `returns_bits` marks a stored untyped constant built with bit operators. `adapt` is implemented here. The old pattern-based moves are gone. |
 | `crates/efe_interp/src/value.rs` | `Value::Moved`, a field moved out to be replaced. |
@@ -159,6 +177,38 @@ With these, each shape keeps one reference:
   - so is a float too large for it (decision 85);
   - a bit result gets the decision-125 hint, from the weak value's own flag.
 
+### The two review fixes
+
+- **The compile error.** An integer constant whose value a `/` computed is
+  recorded in `int_div`. That covers a top-level untyped constant of kind
+  `Number` or `Int`, and an adaptive local not of kind `Float`, either with
+  a `/` in its expression (call arguments included) or naming such a
+  constant. Each use's type variable is noted. When inference is done, a
+  use whose type is a float, or still open but of float kind (`q * 1.5`,
+  `sqrt(q)`), is an `IntegerDivision` error: "`q` is an integer computed
+  with `/`, which rounds toward zero, so it can't be used as `f32`", hint
+  "write the division with floats, as in `7.0 / 2.0`, or convert it:
+  `f32(q)`". An explicit `f32(q)` takes any number, so it never unifies the
+  use with a float.
+- **The runtime error.** Untyped code has no types to check, so the value
+  carries a flag, as `bits` does for decision 125.
+  - `/` on two weak integers sets `Tensor::idiv`, and any weak integer
+    computed from such a value keeps it.
+  - `adopt` (a weak value taking a type) and `common_dtype` (two weak
+    values whose result is a float) refuse a flagged value with "an integer
+    computed with `/` can't become `f32`: integer division rounds toward
+    zero". `convert`, an explicit `f32(q)`, accepts it.
+  - A top-level constant's initializer runs typed `i64` ops, so its flags
+    come from its IR: `provenance` walks it, now also through the constants
+    it names. That also gives `let K2 = K + 0;` the bit hint, which it
+    lacked.
+- **The literal bound.** `literal_ranges` used to skip weak literals except
+  those past `i128`. A weak literal whose type, after defaults, is an
+  integer type, and which lies past `u64::MAX` or below `i64::MIN`, fits no
+  integer type, so it is now an error while compiling. A literal of a float
+  type variable (`x * 99999999999999999999` with `E: float`) isn't weak and
+  isn't checked.
+
 ## 4. Mathematical / Statistical Details
 
 **Why each loop needs one or two extra passes.** Slot liveness is a gen/kill
@@ -200,8 +250,9 @@ Rounding once from `f64` is at least as accurate as rounding each step.
 
 ## 5. Design Decisions
 
-The design is decisions 122 and 128–132. The choices below were made while
-building and **await the owner's sign-off**.
+The design is decisions 122 and 128–133. Choices 1–14 were made while
+building and are accepted (decision 133); choices 15–20 come from the
+review fixes and **await the owner's sign-off**.
 
 1. **Item 0 takes the bit flag from the IR** (`returns_bits`), since an
    untyped constant's initializer runs typed `i64` ops. The alternative,
@@ -256,6 +307,28 @@ building and **await the owner's sign-off**.
     test it with `let mut`: `let s = 2; s` in an `i32` function, `let k = 3`
     being weak, and the two literals past `i64`.
 
+15. **In untyped code the division rule covers any `/` of two untyped
+    integers, not only constants.** The runtime flag can't tell a
+    constant's `/` from an inline one. So untyped `x * (7 / 2)` with an
+    `f32` `x`, 9.0 on `main`, is now the same error, where typed code gives
+    10.5. That keeps decision 125's property: untyped code gives typed
+    code's value, or fails with a hint. Limiting it to constants would need
+    the IR to mark them.
+16. **"Used as a float" is the use's settled type:** a float type, or an
+    open variable of float kind. A use nothing types gets `i64` and prints
+    as an integer, as before.
+17. **"Computed with `/`" is syntactic:** any `/` in the constant's
+    expression or a call's arguments in it, or a constant it names. A
+    float-kind constant (`7.0 / 2`) divides floats and isn't one.
+18. **The untyped refusal sits in `adopt` and `common_dtype`,** the two
+    places a weak integer becomes a float. `convert`, the explicit
+    conversion, accepts it.
+19. **`provenance` follows named constants,** for the bit hint too
+    (`let K2 = K + 0;`).
+20. **The literal bound covers inline weak literals as well as `let`s**
+    (`u + 99999999999999999999` in untyped code no longer compiles; it was
+    a runtime error), and negative literals below `i64::MIN`.
+
 **The top-level and local rules differ** (decision 131). A top-level `let C
 = sqrt(2.0);` adapts, because its rule looks at the type: a scalar of an
 open number kind. The same line in a function doesn't, because its rule
@@ -283,7 +356,7 @@ cargo test --release -p efe_interp --test limits
 $env:RUSTDOCFLAGS = "-D warnings"; cargo doc --workspace --no-deps
 ```
 
-All pass: **777 tests** (762 after G1c). The release depth-limit test, the
+All pass: **779 tests** (762 after G1c; 777 before the review fixes). The release depth-limit test, the
 parser, checker and IR stack suites, and `moves.rs` also pass in release.
 
 | Crate | Tests | Change |
@@ -291,9 +364,9 @@ parser, checker and IR stack suites, and `moves.rs` also pass in release.
 | lexer | 150 | unchanged |
 | parser | 149 | unchanged |
 | resolver | 101 | unchanged |
-| checker | 158 | +1: the adaptive-let rule |
+| checker | 159 | +2: the adaptive-let rule, the integer-division error (the literal bound joins an existing test) |
 | IR | 40 | unchanged: the `lets` golden runs in `constructs.rs` |
-| interpreter | 150 | +14: `moves.rs` (6), `lets.rs` (5), `untyped_bits.rs` (+3) |
+| interpreter | 151 | +15: `moves.rs` (6), `lets.rs` (5), `untyped_bits.rs` (+4) |
 | CLI | 29 | unchanged |
 
 **The owner's measurement** (release, best of 5, 0.010 s of it process
@@ -337,6 +410,10 @@ exactly:
     that single runs of the same code differ by.
 - **The cause isn't known.** I didn't profile. No per-op cost in G1d
   explains 1%: each operand read checks one flag in a vector.
+
+**After the review fixes,** one run of each, release: MNIST 94.95% in
+7.2 s and Tiny Shakespeare in 225.8 s, each output byte-identical to
+`main`'s.
 
 **Not verified here:** the Rust 1.85 build, and Linux and macOS (CI only).
 

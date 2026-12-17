@@ -149,11 +149,16 @@ impl<'m, 'o> Interp<'m, 'o> {
         self.stack_base = stack_address();
         for (i, g) in self.m.globals.iter().enumerate() {
             let mut v = self.invoke(g.init, Vec::new(), g.span, None)?;
-            if let (true, Value::Tensor(t)) = (g.untyped, &mut v) {
+            if g.untyped {
                 // Lowered as typed `i64` ops, an untyped constant's value
                 // carries no flag of its own: take it from the IR, so a use
-                // it doesn't fit gets the decision-125 hint.
-                t.bits = t.is_int() && returns_bits(self.m.function(g.init));
+                // it doesn't fit gets the decision-125 hint, and one that
+                // `/` computed never silently becomes a float.
+                let (bits, idiv) = provenance(self.m.function(g.init), &self.globals);
+                if let Value::Tensor(t) = &mut v {
+                    t.bits = t.is_int() && bits;
+                    t.idiv = t.is_int() && idiv;
+                }
             }
             self.globals[i] = Some(v);
         }
@@ -1197,6 +1202,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     shape: b.shape.clone(),
                     weak: b.weak,
                     bits: b.bits,
+                    idiv: b.idiv,
                     mark: b.mark,
                 });
                 let mut copied = false;
@@ -2252,37 +2258,70 @@ fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
     Ok(t)
 }
 
-/// True if a value `f` returns was computed by a bit operator (`& | ^ << >>
-/// !`), or from a value one computed: an untyped constant such as `1 << 7`
-/// or `(1 << 6) - 1`, whose stored `i64` must still say so where a use's
-/// type can't hold it (decision 125). Its result is an integer, so a `!`
-/// here is the bitwise one.
-fn returns_bits(f: &Function) -> bool {
-    fn walk(r: &Region, bits: &mut HashSet<ValueId>) -> bool {
-        let mut found = false;
+/// Whether a value `f` returns was computed by a bit operator (`& | ^ << >>
+/// !`), and whether by an integer `/`, or from a value that was, a constant
+/// named included (`globals`, computed in order): an untyped constant such
+/// as `1 << 7`, `7 / 2` or `Q + 1`, whose stored `i64` must still say so
+/// where it is used (decision 125, and decision 133's fix). Its result is an
+/// integer, so a `!` here is the bitwise one. An explicit conversion ends
+/// the chain.
+fn provenance(f: &Function, globals: &[Option<Value>]) -> (bool, bool) {
+    fn int(ty: &Ty) -> bool {
+        matches!(ty, Ty::Tensor(t) if matches!(t.dtype, Dt::Known(e) if !efe_check::ty::is_float(e)))
+    }
+    fn walk(
+        r: &Region,
+        globals: &[Option<Value>],
+        flags: &mut HashMap<ValueId, (bool, bool)>,
+        found: &mut (bool, bool),
+    ) {
         for op in &r.ops {
-            let from_bits = matches!(
-                op.kind,
-                OpKind::Unary(UnOp::Not, _)
-                    | OpKind::Binary(
-                        BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr,
-                        _,
-                        _
-                    )
-            ) || op.kind.operands().iter().any(|v| bits.contains(v));
-            if from_bits {
-                bits.insert(op.result);
+            let mut from = (false, false);
+            match &op.kind {
+                OpKind::Convert(_) => {}
+                OpKind::GlobalGet(g) => {
+                    if let Some(Some(Value::Tensor(t))) = globals.get(g.0 as usize) {
+                        from = (t.bits, t.idiv);
+                    }
+                }
+                kind => {
+                    for v in kind.operands() {
+                        if let Some(&(b, d)) = flags.get(&v) {
+                            from = (from.0 || b, from.1 || d);
+                        }
+                    }
+                    from.0 |= matches!(
+                        kind,
+                        OpKind::Unary(UnOp::Not, _)
+                            | OpKind::Binary(
+                                BinOp::BitAnd
+                                    | BinOp::BitOr
+                                    | BinOp::BitXor
+                                    | BinOp::Shl
+                                    | BinOp::Shr,
+                                _,
+                                _
+                            )
+                    );
+                    from.1 |= matches!(kind, OpKind::Binary(BinOp::Div, _, _)) && int(&op.ty);
+                }
+            }
+            if from != (false, false) {
+                flags.insert(op.result, from);
             }
             if let OpKind::Return(Some(v)) = &op.kind {
-                found |= bits.contains(v);
+                if let Some(&(b, d)) = flags.get(v) {
+                    *found = (found.0 || b, found.1 || d);
+                }
             }
             for inner in op.kind.regions() {
-                found |= walk(inner, bits);
+                walk(inner, globals, flags, found);
             }
         }
-        found
     }
-    walk(&f.body, &mut HashSet::new())
+    let mut found = (false, false);
+    walk(&f.body, globals, &mut HashMap::new(), &mut found);
+    found
 }
 
 /// The address of a local of this call, as a number: how deep the stack is.

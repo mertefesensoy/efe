@@ -56,6 +56,9 @@ pub fn common_dtype(symbol: &str, a: &Tensor, b: &Tensor) -> Result<(ElemType, b
     let kind = |t: &Tensor| (t.is_float(), t.is_int());
     if a.weak && b.weak {
         let float = a.is_float() || b.is_float();
+        if float && ((a.idiv && a.is_int()) || (b.idiv && b.is_int())) {
+            return Err(crate::value::idiv_as_float("a float"));
+        }
         let dt = if da == ElemType::Bool && db == ElemType::Bool {
             ElemType::Bool
         } else if float {
@@ -127,6 +130,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let symbol = op.symbol();
     let shape = broadcast(symbol, &a.shape, &b.shape)?;
     let bits = a.bits || b.bits || matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor);
+    let idiv = a.idiv || b.idiv || op == BinOp::Div;
     let (dt, weak) = common_dtype(symbol, a, b)?;
     let (a, b) = (settle(a, dt, weak)?, settle(b, dt, weak)?);
     let (a, b) = (a.as_ref(), b.as_ref());
@@ -197,6 +201,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     // A comparison or a logic op gives a plain `bool`: a `bool` is never weak.
     t.weak = weak && t.dtype() != ElemType::Bool;
     t.bits = t.weak && bits;
+    t.idiv = t.weak && idiv && t.is_int();
     Ok(t)
 }
 
@@ -370,6 +375,7 @@ pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
     let mut t = Tensor::new(x.shape.clone(), data);
     t.weak = x.weak;
     t.bits = t.weak && (x.bits || op == UnOp::Not);
+    t.idiv = t.weak && x.idiv;
     Ok(t)
 }
 
@@ -448,6 +454,7 @@ pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let mut t = Tensor::new(shape, data);
     t.weak = a.weak;
     t.bits = t.weak;
+    t.idiv = t.weak && a.idiv;
     Ok(t)
 }
 

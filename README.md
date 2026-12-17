@@ -422,11 +422,26 @@ error: matmul inner dimensions don't match
     - Its literal is weak, so it holds `u64` values too: `let all =
       0xFFFF_FFFF_FFFF_FFFF;` serves a `u64`, which a top-level constant,
       computed as an `i64`, can't.
+  - **An integer constant computed with `/` is never a float** (decision
+    133). `let q = 7 / 2;` is 3, while `x * (7 / 2)` with an `f32` `x`
+    divides exactly (10.5). So `x * q` is a compile error, "`q` is an
+    integer computed with `/`, which rounds toward zero, so it can't be used
+    as `f32`", hint "write the division with floats, as in `7.0 / 2.0`, or
+    convert it: `f32(q)`".
+    - That holds local or top-level, and through a constant that names one
+      (`let r = q + 1;`).
+    - Integer uses don't change, `f32(q)` converts, and constants without
+      `/` (`WARMUP`) work with floats as before.
+    - Untyped code stops at the use instead: "an integer computed with `/`
+      can't become `f32`". That covers any `/` of two untyped integers, so
+      untyped `x * (7 / 2)` stops too, where typed code gives 10.5.
   - **An integer literal must fit its type.** `300` as an `i8` is an error
     ("integer literal `300` doesn't fit `i8`, which holds -128 to 127"), and
     so are `-1` as a `u8` and any literal beyond `i128`. A `-` written right
     before a literal is part of it, so `-8_i4` fits. A weak literal is
-    checked when the program runs.
+    checked when the program runs, except one past `u64` or below `i64`,
+    which fits no integer type and is an error while compiling, typed or
+    untyped (`let big = 99999999999999999999;`).
   - **A literal of a float type must stay finite.** `1e5` as an `f16` is an
     error ("float literal `1e5` is beyond the finite range of `f16`", with
     the hint that the largest finite `f16` is 65504), and so is `500.0` as an
@@ -1897,8 +1912,11 @@ The following are deliberately left out of v1:
     from bit operators, floats, sizes, computed where the `let` is (`1 / 0`
     in a function never called), the deliberate `0.21`, and errors at the
     use. In `untyped_bits.rs`, also 200 let-bound masks against typed and
-    inline code, a value returned through `-> _`, and the hint for a
-    top-level constant built with bit operators;
+    inline code, a value returned through `-> _`, the hint for a top-level
+    constant built with bit operators (and one naming it), and constants
+    from `/` (local, top-level, `HALF`, through a constant) with five types
+    each, typed and untyped: the same integer, or a compile error and a
+    runtime error as floats;
   - the bit operators, in `bits.rs`: `& | ^ !` on every pair of a value set
     for every integer type and `<< >>` for every count from 0 to the width
     minus one, against Rust's own integer types (and a two's-complement

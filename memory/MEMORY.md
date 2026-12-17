@@ -243,13 +243,21 @@ What exists (describe content here, not branch status, which goes stale):
     constant expression of an open number kind adapts per use
     (`CheckOutput::adaptive_locals`; IR `adapt %v : T`; the value weak,
     computed where the `let` is). Untyped code too.
-  - Its record's section 5 lists 14 choices made while building, pending
-    the owner's sign-off.
+  - Its record's section 5 lists 14 choices made while building, all
+    accepted (decision 133), and 6 more (15–20) from the review fixes,
+    pending.
+  - The review fixes (decision 133): an integer constant computed with `/`
+    (local or top-level, or naming one) used as a float is a compile error
+    (`CheckErrorKind::IntegerDivision`), a runtime error in untyped code
+    (`Tensor::idiv`, refused in `adopt` and `common_dtype`; any untyped
+    `int / int`, so untyped `x * (7 / 2)` too); a weak literal past `u64` or
+    below `i64` fails to compile again. `provenance` (was `returns_bits`)
+    follows named constants. 779 tests.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 777 in the workspace (Stage G1d, local; 762 at G1c, 720 at
+- **Tests:** 779 in the workspace (Stage G1d, local; 762 at G1c, 720 at
   G1b, 678 at G1a, 641 at Stage 4).
   - lexer 150 (41 unit, 103 integration including 18 string and 17 number
     tests, 6 doctests);
@@ -257,14 +265,14 @@ What exists (describe content here, not branch status, which goes stale):
     doctests);
   - resolver 101 (8 unit, 92 integration including 9 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 158 (18 unit, 50 rules, 18 library, 21 layers, 8 Stage 4
+  - checker 159 (18 unit, 51 rules, 18 library, 21 layers, 8 Stage 4
     built-ins, 10 `str`, 10 bits, 4 conversions, 3 sample, 12 stack, 3 fuzz,
     1 doctest);
   - IR 40 (12 constructs, 3 sample, 15 verifier, 9 stack, 1 doctest);
-  - interpreter 150 (19 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+  - interpreter 151 (19 unit: 3 gradient checks, 6 generator, 6 rounding, 1
     decoding, 3 parse; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
     `load_idx`, 10 Stage 4 built-ins, 14 `str`, 11 bits, 13 conversions, 5
-    returns, 5 untyped bits, 6 moves, 5 lets, 1 doctest); CI also runs
+    returns, 6 untyped bits, 6 moves, 5 lets, 1 doctest); CI also runs
     `limits.rs` in release;
   - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
@@ -315,7 +323,8 @@ What exists (describe content here, not branch status, which goes stale):
     radix, precision and round-trip arithmetic; section 6 the timing against
     `main` before G1 and PR #18's CI.
   - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
-    made while building, **pending sign-off**, and the TODOs; section 4 why
+    made while building, accepted (decision 133), 6 more from the review
+    fixes, **pending**, and the TODOs; section 4 why
     each loop's liveness needs one or two passes, and the deliberate float
     change; section 6 the owner's measurement before and after.
 - **Repos.**
@@ -1105,6 +1114,41 @@ Stage G1d, decided with the owner at its plan (2026-12-17):
      with `x + k()` for a `u8` `x` gives 16, as `fn k() -> _ { M }` and
      `fn k() -> _ { 15 }` do on `main`.
 
+Stage G1d, decided with the owner at its review (2026-12-17):
+
+133. **G1d's 14 building choices are accepted, with two fixes before the
+     merge:**
+     1. An integer constant (local or top-level) whose value comes from a
+        `/`, in its expression or through a constant it names (`let r = q +
+        1;`), used as a float type is a compile error suggesting `7.0 / 2.0`
+        or `f32(q)`: `let q = 7 / 2; x * q` gave 9.0 for an `f32` `x = 3.0`
+        while `x * (7 / 2)` gives 10.5, without a warning. In untyped code,
+        a runtime error at the use. Integer uses don't change; constants
+        without `/` (`WARMUP`) still work with floats. Tests: local and
+        top-level `q`, `let HALF = 1 / 2;`, a constant naming `q`, `WARMUP`,
+        typed/untyped pairs in the differential test.
+     2. A literal past `u64` is a compile error again (`let big =
+        99999999999999999999;` compiled on G1d, failing only when run), in
+        typed and untyped functions.
+     Then push, and merge once all four CI jobs pass.
+134. **G1e, a short stage before G2, planned after G1d merges, with
+     questions:**
+     1. Moves for state passed through a struct: `fn step(st: St) -> St {
+        St(out: st.out + "x", n: st.n + 1) }` takes 0.30 → 0.88 s for 100k →
+        200k steps, since `st` is read twice (choice 3). Fields each read
+        only once should move. Acceptance: this shape and the `let n = st.n
+        + 1;` version run in linear time.
+     2. Moves across branches (choice 4), including `st.out = if c { st.out
+        + p } else { q }`; G2's `match` will use the same path.
+     3. Top-level integer constants work like local ones, so `let ALL =
+        0xFFFF_FFFF_FFFF_FFFF;` works with a `u64` (choice 11's TODO).
+     4. Constant errors at compile time: when a constant's value is known
+        while compiling and a typed use can't hold it, report it then, as
+        `x + 300` is (`let k = 300;` with a `u8`; `let full = !0;` with a
+        `u32`).
+     5. The test suite's peak memory on Windows (asked again; measured in
+        G1b's record, to confirm with the owner).
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1345,11 +1389,10 @@ Stage G1d, decided with the owner at its plan (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–132): G1d is built on branch `g1d`; it
-  closes decision 121's blocker. Commit it (three commits: the hint gap,
-  moves, adaptive lets) only when the owner says so, then ask before the
-  push. After G1d, the owner decides what comes next (G2: enums and
-  `match`, per the G1 brief's out-of-scope list).
+- **Stage G1 next** (decisions 105–134): G1d (PR #19) merges once its CI is
+  green, with the two review fixes (decision 133). Then plan G1e (decision
+  134) with questions, before G2 (enums and `match`). Ask before each PR's
+  first commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside
