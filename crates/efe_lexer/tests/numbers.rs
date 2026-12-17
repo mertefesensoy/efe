@@ -140,11 +140,6 @@ fn trailing_underscore() {
 fn identifier_chars_glued_to_a_number() {
     assert_eq!(kinds("3abc"), [K::Error]);
     assert_eq!(errs("3abc"), [(E::IdentAfterNumber, "3abc")]);
-    assert_eq!(
-        errs("0x1F"),
-        [(E::IdentAfterNumber, "0x1F")],
-        "no hex literals in v1"
-    );
     assert_eq!(errs("2else"), [(E::IdentAfterNumber, "2else")]);
     assert_eq!(errs("1ex"), [(E::IdentAfterNumber, "1ex")]);
     assert_eq!(errs("3θ"), [(E::IdentAfterNumber, "3θ")]);
@@ -171,4 +166,127 @@ fn exponent_without_digits() {
 fn superscript_after_a_number_is_separate() {
     // `²` is not an identifier char, so it is not glued onto the number.
     assert_eq!(kinds("3²"), [int("3"), K::Error]);
+}
+
+// ----- Hex, octal and binary literals (decision 116) -----
+
+#[test]
+fn radix_literals_keep_their_prefix_and_separators() {
+    use efe_lexer::{Dtype, int_value};
+    let cases: [(&str, &str, Option<Dtype>, u128); 9] = [
+        ("0x3F", "0x3F", None, 0x3F),
+        ("0xdead_BEEF", "0xdead_BEEF", None, 0xDEAD_BEEF),
+        ("0b1010", "0b1010", None, 10),
+        ("0b1010_0101", "0b1010_0101", None, 0xA5),
+        ("0o17", "0o17", None, 15),
+        ("0xFF_u8", "0xFF", Some(Dtype::U8), 255),
+        ("0b111_i4", "0b111", Some(Dtype::I4), 7),
+        (
+            "0x8000_0000_u32",
+            "0x8000_0000",
+            Some(Dtype::U32),
+            0x8000_0000,
+        ),
+        ("0x1_f3", "0x1_f3", None, 0x1F3),
+    ];
+    for (src, digits, suffix, value) in cases {
+        assert_eq!(kinds(src), [K::Int { digits, suffix }], "{src}");
+        assert_eq!(int_value(digits), Some(value), "{src}");
+    }
+    // A leading zero alone is decimal, as in Rust.
+    assert_eq!(kinds("017"), [int("017")]);
+    assert_eq!(int_value("017"), Some(17));
+    // `.` after a radix literal is a field or a range, not a fraction.
+    assert_eq!(kinds("0x1..4"), [int("0x1"), K::DotDot, int("4")]);
+    assert_eq!(kinds("0b1.x"), [int("0b1"), K::Dot, ident("x")]);
+}
+
+#[test]
+fn radix_literal_errors() {
+    let cases: [(&str, E); 16] = [
+        ("0x", E::MissingRadixDigits(16)),
+        ("0b", E::MissingRadixDigits(2)),
+        ("0o_7", E::MissingRadixDigits(8)),
+        (
+            "0b102",
+            E::InvalidDigit {
+                base: 2,
+                digit: '2',
+            },
+        ),
+        (
+            "0b2",
+            E::InvalidDigit {
+                base: 2,
+                digit: '2',
+            },
+        ),
+        (
+            "0o18",
+            E::InvalidDigit {
+                base: 8,
+                digit: '8',
+            },
+        ),
+        (
+            "0xFG",
+            E::InvalidDigit {
+                base: 16,
+                digit: 'G',
+            },
+        ),
+        (
+            "0xg",
+            E::InvalidDigit {
+                base: 16,
+                digit: 'g',
+            },
+        ),
+        ("0x1.5", E::RadixNotInteger(16)),
+        ("0x1_f32", E::RadixNotInteger(16)),
+        ("0xA_bf16", E::RadixNotInteger(16)),
+        ("0b1_f64", E::RadixNotInteger(2)),
+        ("0x1_", E::TrailingUnderscore),
+        ("0x1__2", E::TrailingUnderscore),
+        ("0b1_u8x", E::UnknownSuffix),
+        ("0X1F", E::UppercaseRadixPrefix('X')),
+    ];
+    for (src, kind) in cases {
+        assert_eq!(kinds(src), [K::Error], "{src}");
+        assert_eq!(errs(src), [(kind, src)], "{src}");
+    }
+    assert_eq!(errs("0B1"), [(E::UppercaseRadixPrefix('B'), "0B1")]);
+    assert_eq!(errs("0O7"), [(E::UppercaseRadixPrefix('O'), "0O7")]);
+    // As `1_f32x` is in decimal: the run after `_` isn't a suffix.
+    assert_eq!(errs("0xFF_u8θ"), [(E::UnknownSuffix, "0xFF_u8θ")]);
+    assert_eq!(errs("0xFFθ"), [(E::IdentAfterNumber, "0xFFθ")]);
+    // The bad literal is one token; lexing goes on after it.
+    assert_eq!(kinds("0b12 + 1"), [K::Error, K::Plus, int("1")]);
+}
+
+#[test]
+fn a_long_radix_literal_lexes_in_linear_time() {
+    // Each `_` looks at most 7 chars ahead for a suffix, so 100,000
+    // separators take one pass (a look at the whole rest at every `_` would
+    // be 10^10 steps).
+    let src = format!("0x{}1", "1_".repeat(100_000));
+    let start = std::time::Instant::now();
+    let out = efe_lexer::lex(&src);
+    assert!(out.errors.is_empty());
+    assert!(matches!(out.tokens[0].kind, K::Int { suffix: None, .. }));
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    // A suffix after many separators is still found.
+    let src = format!("0b{}1_u64", "1_".repeat(10_000));
+    let out = efe_lexer::lex(&src);
+    assert!(matches!(
+        out.tokens[0].kind,
+        K::Int {
+            suffix: Some(efe_lexer::Dtype::U64),
+            ..
+        }
+    ));
 }

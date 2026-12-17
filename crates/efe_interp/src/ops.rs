@@ -121,6 +121,9 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     if op == BinOp::MatMul {
         return matmul(a, b);
     }
+    if matches!(op, BinOp::Shl | BinOp::Shr) {
+        return shift(op, a, b);
+    }
     let symbol = op.symbol();
     let shape = broadcast(symbol, &a.shape, &b.shape)?;
     let (dt, weak) = common_dtype(symbol, a, b)?;
@@ -148,6 +151,10 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
         }
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
             compare(op, dt, a, b, n)?
+        }
+        BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor if !is_integer(dt) => {
+            let bad = if is_integer(a.dtype()) { b } else { a };
+            return Err(not_integer(symbol, bad));
         }
         _ => match dt {
             ElemType::Bool => {
@@ -281,6 +288,11 @@ fn int_op(op: BinOp, x: i128, y: i128, d: Dtype) -> Result<i128, Fail> {
                 x.checked_rem(y)
             }
         }
+        // Within the type's range on both sides, so within it after:
+        // two's complement `& | ^` of sign-extended values stays in range.
+        BinOp::BitAnd => Some(x & y),
+        BinOp::BitOr => Some(x | y),
+        BinOp::BitXor => Some(x ^ y),
         BinOp::Pow => {
             if y < 0 {
                 return Err(Fail::new(format!(
@@ -314,15 +326,31 @@ pub fn overflow(symbol: &str, value: i128, d: Dtype) -> Fail {
     .hint("convert to a wider type first, as in `i64(x)`")
 }
 
-/// `-x` or `!x`.
+/// `-x` or `!x`: `!` is logical not on a `bool` and bitwise not on an
+/// integer (decision 107), within the type's width.
 pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
     let n = x.len();
     let data = match (op, x.dtype()) {
         (UnOp::Not, ElemType::Bool) => Data::Bool((0..n).map(|i| !x.data.bool_at(i)).collect()),
-        (UnOp::Not, other) => {
+        (UnOp::Not, ElemType::Num(d)) if !is_float(d) => {
+            let bits = efe_check::bits::width(d).unwrap_or(64);
+            let signed = crate::value::int_range(d).0 < 0;
+            let v: Vec<i128> = (0..n)
+                .map(|i| {
+                    let x = x.data.i128_at(i);
+                    if signed {
+                        !x
+                    } else {
+                        x ^ ((1_i128 << bits) - 1)
+                    }
+                })
+                .collect();
+            Data::from_i128(d, &v).map_err(|bad| overflow("!", bad, d))?
+        }
+        (UnOp::Not, _) => {
             return Err(Fail::new(format!(
-                "`!` needs a `bool`, not `{}`",
-                other.as_str()
+                "`!` needs a `bool` or an integer, not `{}`",
+                elem_text(x)
             )));
         }
         (UnOp::Neg, ElemType::Bool) => return Err(Fail::new("`-` needs a number, not `bool`")),
@@ -339,6 +367,83 @@ pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
     };
     let mut t = Tensor::new(x.shape.clone(), data);
     t.weak = x.weak;
+    Ok(t)
+}
+
+/// True for an integer element type.
+fn is_integer(dt: ElemType) -> bool {
+    matches!(dt, ElemType::Num(d) if !is_float(d))
+}
+
+/// The error for a bit operator on something other than integers, as the
+/// checker words it, naming the element type (`{float}` for a weak one).
+fn not_integer(symbol: &str, t: &Tensor) -> Fail {
+    Fail::new(format!(
+        "`{symbol}` works on integers, not `{}`",
+        elem_text(t)
+    ))
+}
+
+/// A tensor's element type as messages name it: `f32`, or `{float}` and
+/// `{integer}` for a weak value, as `tensor_type_text` writes it.
+fn elem_text(t: &Tensor) -> String {
+    if t.weak && t.dtype() != ElemType::Bool {
+        if t.is_float() { "{float}" } else { "{integer}" }.to_owned()
+    } else {
+        t.dtype().as_str().to_owned()
+    }
+}
+
+/// `a << b` or `a >> b` (decisions 107 and 117), elementwise with
+/// broadcasting. The result has `a`'s type (weak if `a` is); the count may
+/// be any integer type. Each count must lie in `0..width` of `a`'s type
+/// (`efe_check::bits`). `<<` keeps the low `width` bits of the shifted value
+/// and reads them back in the type, so bits pushed out are discarded and a
+/// signed result may change sign (`1_i8 << 7` is -128); `>>` copies the sign
+/// bit in on a signed type (arithmetic shift).
+pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
+    let symbol = op.symbol();
+    let shape = broadcast(symbol, &a.shape, &b.shape)?;
+    for t in [a, b] {
+        if !is_integer(t.dtype()) {
+            return Err(not_integer(symbol, t));
+        }
+    }
+    let ElemType::Num(d) = a.dtype() else {
+        return Err(not_integer(symbol, a));
+    };
+    let bits = efe_check::bits::width(d).unwrap_or(64);
+    let signed = crate::value::int_range(d).0 < 0;
+    let mask: u128 = (1_u128 << bits) - 1;
+    let n: usize = shape.iter().product();
+    let (la, lb) = (a.len().max(1), b.len().max(1));
+    let mut v = Vec::with_capacity(n);
+    for i in 0..n {
+        let x = a.data.i128_at(i % la);
+        let count = b.data.i128_at(i % lb);
+        if let Some(message) = efe_check::bits::shift_error(count, d.as_str(), bits) {
+            return Err(Fail::new(message));
+        }
+        // In range: 0 <= count < bits <= 64.
+        let c = u32::try_from(count).unwrap_or(0);
+        v.push(if op == BinOp::Shl {
+            // Two's complement bits, shifted, cut to the width.
+            #[allow(clippy::cast_sign_loss)]
+            let raw = ((x as u128) << c) & mask;
+            #[allow(clippy::cast_possible_wrap)]
+            let raw = raw as i128;
+            if signed && raw >> (bits - 1) & 1 == 1 {
+                raw - (1_i128 << bits)
+            } else {
+                raw
+            }
+        } else {
+            x >> c
+        });
+    }
+    let data = Data::from_i128(d, &v).map_err(|bad| overflow(symbol, bad, d))?;
+    let mut t = Tensor::new(shape, data);
+    t.weak = a.weak;
     Ok(t)
 }
 

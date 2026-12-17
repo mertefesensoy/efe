@@ -110,6 +110,14 @@ pub(crate) struct Checker<'a, 'r> {
     /// The text of each constant whose value is a string literal (or
     /// another such constant): what compile-time slice checks read.
     pub(crate) const_texts: HashMap<DefId, String>,
+    /// Every shift whose count is known while checking: the left side's
+    /// span, the count's span and value. Checked against the left side's
+    /// width once inference is done (`shift_counts`).
+    pub(crate) shifts: Vec<(Span, Span, i64)>,
+    /// True while an untyped constant's value is typed: its integers are
+    /// `i64`s when the program runs, so a `<<` of untyped numbers folds as
+    /// one.
+    pub(crate) untyped_init: bool,
     /// The current function's return type, while a body is checked.
     pub(crate) ret: Option<Ty>,
     /// Numbers for fresh sizes and rests, one per callee variable per call.
@@ -167,6 +175,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             consts: HashMap::new(),
             const_values: HashMap::new(),
             const_texts: HashMap::new(),
+            shifts: Vec::new(),
+            untyped_init: false,
             ret: None,
             fresh: 0,
             var_owners,
@@ -229,6 +239,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         types.dedup_by_key(|(span, _)| (span.start, span.end));
         // Literals once their types are settled.
         self.literal_ranges(file, &types, &weak);
+        self.shift_counts(&types, &weak);
         self.errors.sort_by_key(|e| e.span.start);
         let mut untyped: Vec<DefId> = self
             .consts
@@ -402,6 +413,45 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
+    // ----- Shift counts -----
+
+    /// Reports every shift count known while checking that is out of range
+    /// for its left side's type (decision 107): negative, or at least the
+    /// type's width. A weak left side is an `i64` when the program runs.
+    /// Messages come from `crate::bits`, which the interpreter shares.
+    #[inline(never)]
+    fn shift_counts(&mut self, types: &[(Span, Ty)], weak: &[Span]) {
+        let shifts = std::mem::take(&mut self.shifts);
+        for (lhs, at, count) in shifts {
+            let key = (lhs.start, lhs.end);
+            let is_weak = weak
+                .binary_search_by_key(&key, |s| (s.start, s.end))
+                .is_ok();
+            let ty = types
+                .binary_search_by_key(&key, |(s, _)| (s.start, s.end))
+                .ok()
+                .map(|i| &types[i].1);
+            let d = match ty {
+                _ if is_weak => Some(efe_parser::Dtype::I64),
+                Some(Ty::Tensor(t)) => match t.dtype {
+                    Dt::Known(ElemType::Num(d)) => Some(d),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let message = match d.and_then(|d| crate::bits::width(d).map(|w| (d, w))) {
+                Some((d, w)) => crate::bits::shift_error(i128::from(count), d.as_str(), w),
+                // The type isn't known here: only a negative count is wrong
+                // whatever it turns out to be.
+                None if count < 0 => crate::bits::shift_error(i128::from(count), "", 64),
+                None => None,
+            };
+            if let Some(message) = message {
+                self.error(CheckErrorKind::WrongOperand, at, message, None, None);
+            }
+        }
+    }
+
     // ----- Integer literals -----
 
     /// Reports every literal that doesn't fit the type it has once inference
@@ -468,11 +518,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                 }
                 continue;
             }
-            let value = lit
-                .digits
-                .replace('_', "")
-                .parse::<i128>()
-                .ok()
+            let value = efe_lexer::int_value(lit.digits)
+                .and_then(|v| i128::try_from(v).ok())
                 .and_then(|v| {
                     if lit.negative {
                         v.checked_neg()
@@ -522,7 +569,14 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// A literal of float type `d` whose value rounds past `d`'s largest
     /// finite value: an error naming that value.
     fn float_range(&mut self, lit: &IntLit<'a>, d: efe_parser::Dtype) {
-        let digits = lit.digits.replace('_', "");
+        // An integer literal may be hex, octal or binary: its value, in
+        // decimal, is what reads as a float.
+        let digits = if lit.float {
+            lit.digits.replace('_', "")
+        } else {
+            efe_lexer::int_value(lit.digits)
+                .map_or_else(|| lit.digits.replace('_', ""), |v| v.to_string())
+        };
         if !float_overflows(&digits, d) {
             return;
         }
@@ -973,7 +1027,11 @@ impl<'a, 'r> Checker<'a, 'r> {
         for i in order {
             let (def, decl) = consts[i];
             self.ret = None;
+            // An untyped constant is computed as an `i64` (or `f64`) when the
+            // program runs, whatever each use converts it to.
+            self.untyped_init = decl.ty.is_none();
             let value = self.expr(&decl.value);
+            self.untyped_init = false;
             let info = match &decl.ty {
                 Some(ann) => {
                     let expected = self.ty_of(ann);
@@ -985,6 +1043,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                     let untyped = match &value {
                         Ty::Tensor(t) if t.shape.is_scalar() => match self.infer.kind(t.dtype) {
                             Some(Kind::Number) => Some(Kind::Number),
+                            // An untyped integer from bit operators (`1 << 6`):
+                            // still untyped, like `64` (decision 40).
+                            Some(Kind::Int) => Some(Kind::Int),
                             Some(Kind::Float) => Some(Kind::Float),
                             _ => None,
                         },
@@ -1030,7 +1091,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             };
             let integer = match &info.ty {
                 Ty::Tensor(t) if t.shape.is_scalar() => match (info.untyped, t.dtype) {
-                    (Some(kind), _) => kind == Kind::Number,
+                    (Some(kind), _) => matches!(kind, Kind::Number | Kind::Int),
                     (None, Dt::Known(e)) => is_int(e),
                     (None, _) => true,
                 },
@@ -1895,8 +1956,7 @@ fn keep_value(expected: &Ty, got: &Ty) -> Ty {
 
 /// Parses an integer literal's digits (`1_024`). `None` if it doesn't fit.
 pub(crate) fn parse_int(digits: &str) -> Option<i64> {
-    let clean: String = digits.chars().filter(|&c| c != '_').collect();
-    clean.parse().ok()
+    efe_lexer::int_value(digits).and_then(|v| i64::try_from(v).ok())
 }
 
 /// The sizes, rests and dtypes a parameter of type `ty` lets a call bind.

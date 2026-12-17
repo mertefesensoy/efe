@@ -43,7 +43,7 @@ use crate::error::{Found, ParseErrorKind};
 /// Binding powers of the non-associative and pseudo levels.
 const CMP: (u8, u8) = (6, 7);
 const RANGE: (u8, u8) = (8, 9);
-const ADD: (u8, u8) = (12, 13);
+const ADD: (u8, u8) = (20, 21);
 
 const GRAD_HINT: &str = "write `grad(expr, wrt: x)`";
 
@@ -52,8 +52,8 @@ const GRAD_HINT: &str = "write `grad(expr, wrt: x)`";
 pub(super) enum Infix {
     Op(BinaryOp),
     Range,
-    /// A lexer `Error` token between two operands, such as the lone `|` in
-    /// `a | b`. The lexer already reported it, so it is folded into a silent
+    /// A lexer `Error` token between two operands, such as the `$` in
+    /// `a $ b`. The lexer already reported it, so it is folded into a silent
     /// `Error` node instead of cascading into "expected `;`".
     Junk,
 }
@@ -77,6 +77,11 @@ fn infix(tok: Token<'_>) -> Option<(Infix, u8, u8)> {
         TokenKind::Percent => BinaryOp::Rem,
         TokenKind::At => BinaryOp::MatMul,
         TokenKind::DotStar => BinaryOp::ElemMul,
+        TokenKind::Pipe => BinaryOp::BitOr,
+        TokenKind::Caret => BinaryOp::BitXor,
+        TokenKind::Amp => BinaryOp::BitAnd,
+        TokenKind::LtLt => BinaryOp::Shl,
+        TokenKind::GtGt => BinaryOp::Shr,
         TokenKind::DotDot => return Some((Infix::Range, RANGE.0, RANGE.1)),
         TokenKind::Error if !tok.preceded_by_newline => {
             return Some((Infix::Junk, ADD.0, ADD.1));
@@ -90,9 +95,16 @@ fn infix(tok: Token<'_>) -> Option<(Infix, u8, u8)> {
             CMP
         }
         BinaryOp::Pipe => (10, 11),
+        // Rust's order among the bit operators (decision 107), all above
+        // `..` and `|>`, below `+ -` (decision 120, D2): `a & b |> f` is
+        // `(a & b) |> f`, as `a + b |> f` is `(a + b) |> f`.
+        BinaryOp::BitOr => (12, 13),
+        BinaryOp::BitXor => (14, 15),
+        BinaryOp::BitAnd => (16, 17),
+        BinaryOp::Shl | BinaryOp::Shr => (18, 19),
         BinaryOp::Add | BinaryOp::Sub => ADD,
         BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem | BinaryOp::MatMul | BinaryOp::ElemMul => {
-            (14, 15)
+            (22, 23)
         }
         // `**` is handled by `parse_power`, never by the loop.
         BinaryOp::Pow => return None,
@@ -203,6 +215,11 @@ impl<'a> Parser<'a, '_> {
                 | TokenKind::PipeGt
                 | TokenKind::AmpAmp
                 | TokenKind::PipePipe
+                | TokenKind::Amp
+                | TokenKind::Pipe
+                | TokenKind::Caret
+                | TokenKind::LtLt
+                | TokenKind::GtGt
                 | TokenKind::EqEq
                 | TokenKind::BangEq
                 | TokenKind::Lt
@@ -908,7 +925,11 @@ impl<'a> Parser<'a, '_> {
     fn report_unexpected_operand(&mut self) -> Option<usize> {
         let tok = self.cur();
         let hint = match tok.kind {
-            TokenKind::PipePipe => Some("closures are not supported"),
+            // `|x| x + 1` and `|| x` are closures, which Efe doesn't have.
+            TokenKind::PipePipe | TokenKind::Pipe => Some("closures are not supported"),
+            TokenKind::Amp | TokenKind::AmpAmp => {
+                Some("there are no references: values are passed as they are")
+            }
             TokenKind::Tensor => Some("`tensor` is a type and cannot be used as a value"),
             TokenKind::DotDot => Some("put the range in parentheses"),
             _ => None,

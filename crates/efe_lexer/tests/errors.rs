@@ -103,35 +103,22 @@ fn runs_end_at_any_token_start() {
 }
 
 #[test]
-fn lone_pipe_and_ampersand_never_join_a_run() {
+fn bit_operators_end_an_invalid_run() {
+    // `|`, `&` and `^` are operators now (decision 107): each ends a run of
+    // invalid characters and lexes as its own token.
     assert_eq!(
-        errs("$|$&$"),
+        kinds("$|$&$^$"),
         [
-            (
-                E::UnexpectedChar {
-                    first: '$',
-                    count: 1
-                },
-                "$"
-            ),
-            (E::LonePipe, "|"),
-            (
-                E::UnexpectedChar {
-                    first: '$',
-                    count: 1
-                },
-                "$"
-            ),
-            (E::LoneAmpersand, "&"),
-            (
-                E::UnexpectedChar {
-                    first: '$',
-                    count: 1
-                },
-                "$"
-            ),
+            K::Error,
+            K::Pipe,
+            K::Error,
+            K::Amp,
+            K::Error,
+            K::Caret,
+            K::Error
         ]
     );
+    assert_eq!(errs("$|$&$^$").len(), 4);
 }
 
 #[test]
@@ -338,7 +325,7 @@ fn messages_show_quotes_and_backslashes_unescaped() {
 
 #[test]
 fn all_error_kinds_in_one_pass() {
-    let src = "$ \u{A0} | & \"\\q\" \"\\u{D800}\" 1e 1_ 3_f128 3abc \"open";
+    let src = "$ \u{A0} \"\\q\" \"\\u{D800}\" 1e 1_ 3_f128 3abc 0x 0b12 0x1.5 0X1 \"open";
     let kinds: Vec<_> = lex(src).errors.iter().map(|e| e.kind).collect();
     assert_eq!(
         kinds,
@@ -351,14 +338,19 @@ fn all_error_kinds_in_one_pass() {
                 first: '\u{A0}',
                 count: 1
             },
-            E::LonePipe,
-            E::LoneAmpersand,
             E::InvalidEscape('q'),
             E::InvalidUnicodeEscape(efe_lexer::UnicodeEscapeError::Surrogate(0xD800)),
             E::MissingExponentDigits,
             E::TrailingUnderscore,
             E::UnknownSuffix,
             E::IdentAfterNumber,
+            E::MissingRadixDigits(16),
+            E::InvalidDigit {
+                base: 2,
+                digit: '2'
+            },
+            E::RadixNotInteger(16),
+            E::UppercaseRadixPrefix('X'),
             E::UnterminatedString,
         ]
     );
@@ -366,7 +358,7 @@ fn all_error_kinds_in_one_pass() {
 
 #[test]
 fn render_error_draws_carets_under_the_span() {
-    let src = "let x = 3abc;\nlet y = a | b;";
+    let src = "let x = 3abc;\nlet y = 0b102;";
     let out = lex(src);
     assert_eq!(out.errors.len(), 2);
     assert_eq!(
@@ -375,7 +367,7 @@ fn render_error_draws_carets_under_the_span() {
     );
     assert_eq!(
         render_error(src, &out.errors[1]),
-        "error: unexpected `|`\n --> 2:11\n  |\n2 | let y = a | b;\n  |           ^\n  = help: did you mean || or |>?\n"
+        "error: `2` isn't a binary digit\n --> 2:9\n  |\n2 | let y = 0b102;\n  |         ^^^^^\n  = help: binary digits are 0 and 1, as in `0b1010`\n"
     );
 }
 
@@ -395,9 +387,9 @@ fn tokenize_is_ok_only_without_errors() {
     let ok = tokenize("let x = 1;").expect("valid source");
     assert_eq!(ok.last().unwrap().kind, K::Eof);
     assert_eq!(ok, lex("let x = 1;").tokens);
-    let err = tokenize("let x = $ | 1;").expect_err("invalid source");
+    let err = tokenize("let x = $ # 1;").expect_err("invalid source");
     assert_eq!(err.len(), 2);
-    assert_eq!(err, lex("let x = $ | 1;").errors);
+    assert_eq!(err, lex("let x = $ # 1;").errors);
 }
 
 #[test]

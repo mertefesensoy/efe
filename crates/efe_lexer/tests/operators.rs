@@ -1,9 +1,10 @@
-//! Operators and delimiters, including maximal munch and the lone `|` / `&` errors.
+//! Operators and delimiters, including maximal munch among `|`, `||`, `|>`,
+//! `&`, `&&`, `<<` and `>>`.
 
 mod common;
 
-use common::{errs, float, ident, int, kinds};
-use efe_lexer::{LexErrorKind, TokenKind as K, lex};
+use common::{float, ident, int, kinds};
+use efe_lexer::{TokenKind as K, lex};
 
 #[test]
 fn every_fixed_token_lexes_alone() {
@@ -70,27 +71,46 @@ fn pipe_pipe_beats_pipe_gt() {
 }
 
 #[test]
-fn lone_ampersand_is_an_error_with_hint() {
-    assert_eq!(kinds("a & b"), [ident("a"), K::Error, ident("b")]);
-    assert_eq!(errs("a & b"), [(LexErrorKind::LoneAmpersand, "&")]);
-    let out = lex("a & b");
-    assert_eq!(out.errors[0].hint().as_deref(), Some("did you mean &&?"));
-    assert_eq!(
-        out.errors[0].to_string(),
-        "1:3: unexpected `&`; help: did you mean &&?"
-    );
+fn bit_operators() {
+    // Decision 107: `& | ^ << >>`, Rust's symbols.
+    assert_eq!(kinds("a & b"), [ident("a"), K::Amp, ident("b")]);
+    assert_eq!(kinds("a | b"), [ident("a"), K::Pipe, ident("b")]);
+    assert_eq!(kinds("a ^ b"), [ident("a"), K::Caret, ident("b")]);
+    assert_eq!(kinds("a << b"), [ident("a"), K::LtLt, ident("b")]);
+    assert_eq!(kinds("a >> b"), [ident("a"), K::GtGt, ident("b")]);
+    assert_eq!(kinds("!x"), [K::Bang, ident("x")]);
+    assert!(lex("a & b | c ^ d << 1 >> 2").errors.is_empty());
 }
 
 #[test]
-fn lone_pipe_is_an_error_with_hint() {
-    assert_eq!(kinds("a | b"), [ident("a"), K::Error, ident("b")]);
-    assert_eq!(errs("a | b"), [(LexErrorKind::LonePipe, "|")]);
-    let out = lex("a | b");
+fn pipes_and_ampersands_by_maximal_munch() {
+    // `||` and `|>` win over `|`; `&&` over `&` (decision 107).
+    assert_eq!(kinds("a|b"), [ident("a"), K::Pipe, ident("b")]);
     assert_eq!(
-        out.errors[0].hint().as_deref(),
-        Some("did you mean || or |>?")
+        kinds("a | |> f"),
+        [ident("a"), K::Pipe, K::PipeGt, ident("f")]
     );
-    assert!(out.errors[0].to_string().contains("did you mean || or |>?"));
+    assert_eq!(kinds("a||b"), [ident("a"), K::PipePipe, ident("b")]);
+    assert_eq!(kinds("a|>f"), [ident("a"), K::PipeGt, ident("f")]);
+    assert_eq!(kinds("a| |b"), [ident("a"), K::Pipe, K::Pipe, ident("b")]);
+    assert_eq!(kinds("a&b"), [ident("a"), K::Amp, ident("b")]);
+    assert_eq!(kinds("a&&b"), [ident("a"), K::AmpAmp, ident("b")]);
+    assert_eq!(kinds("a& &b"), [ident("a"), K::Amp, K::Amp, ident("b")]);
+    assert_eq!(kinds("a&&&b"), [ident("a"), K::AmpAmp, K::Amp, ident("b")]);
+}
+
+#[test]
+fn shifts_by_maximal_munch() {
+    assert_eq!(kinds("a<<b"), [ident("a"), K::LtLt, ident("b")]);
+    assert_eq!(kinds("a>>b"), [ident("a"), K::GtGt, ident("b")]);
+    assert_eq!(kinds("<<="), [K::LtLt, K::Eq]);
+    assert_eq!(kinds(">>="), [K::GtGt, K::Eq]);
+    assert_eq!(kinds("<<<"), [K::LtLt, K::Lt]);
+    assert_eq!(kinds(">>>"), [K::GtGt, K::Gt]);
+    assert_eq!(kinds("< <"), [K::Lt, K::Lt]);
+    assert_eq!(kinds("a<-1"), [ident("a"), K::Lt, K::Minus, int("1")]);
+    assert_eq!(kinds("a<<-1"), [ident("a"), K::LtLt, K::Minus, int("1")]);
+    assert_eq!(kinds("x->y"), [ident("x"), K::Arrow, ident("y")]);
 }
 
 #[test]
@@ -108,8 +128,8 @@ fn maximal_munch() {
     assert_eq!(kinds("<-"), [K::Lt, K::Minus]);
     assert_eq!(kinds("-->"), [K::Minus, K::Arrow]);
     assert_eq!(kinds("|>>"), [K::PipeGt, K::Gt]);
-    assert_eq!(kinds("|||"), [K::PipePipe, K::Error]);
-    assert_eq!(kinds("&&&"), [K::AmpAmp, K::Error]);
+    assert_eq!(kinds("|||"), [K::PipePipe, K::Pipe]);
+    assert_eq!(kinds("&&&"), [K::AmpAmp, K::Amp]);
     assert_eq!(kinds("a/b"), [ident("a"), K::Slash, ident("b")]);
     assert_eq!(kinds("a/ /b"), [ident("a"), K::Slash, K::Slash, ident("b")]);
 }

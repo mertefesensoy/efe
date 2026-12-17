@@ -123,6 +123,16 @@ fn calls_holding_a_precedence_ladder() {
     ));
 }
 
+/// Calls holding the bit operators: 127 rungs, as the ladder above.
+#[test]
+fn calls_holding_the_bit_operator_ladder() {
+    fits_in_one_mib(format!(
+        "fn g(x: i64) -> i64 {{ x }}\nfn f(a: i64) -> i64 {{ {}a{} }}",
+        "g(a | a ^ a & a << a + a * ".repeat(127),
+        ")".repeat(127)
+    ));
+}
+
 /// The constructs that still recurse (nested indices, arrays and `if`
 /// values), and nested `grad`, which doesn't.
 #[test]

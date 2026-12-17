@@ -326,6 +326,27 @@ error: matmul inner dimensions don't match
     Otherwise the same message comes when the program runs.
   - A `str` is never changed byte by byte: `s[0] = 65` is an error with the
     hint `s = s[..i] + t + s[i + 1..]`.
+- **Bit operators** (Stage G1b, decisions 107 and 117): `& | ^ << >>` on
+  integer scalars and tensors, elementwise with the same broadcasting as `+`,
+  and `!x`, which is bitwise not on an integer and logical not on a `bool`.
+  - `& | ^` need one element type on both sides, as `+` does: `i32 & i64`
+    is an error with the hint to convert one side. An untyped literal adapts
+    (`x & 0x0F` with a `u8` `x` is a `u8`), and `let m: u8 = !0;` is 255.
+  - A shift has its left side's type, and its count may be any integer type:
+    `x << i` with a `u8` `x` and an `i64` loop variable `i` is a `u8`.
+  - A shift count that is negative, or at least the left type's width (`i4`
+    has 4 bits), is a compile error when the count is known while checking:
+    "shift count 8 is out of range for `u8`, which has 8 bits: it must be 0 to
+    7". Otherwise the same message comes when the program runs. The width is
+    the left side's final type, so `let x: i4 = 1 << 5;` is caught.
+  - On `bool` they are errors with hints (`&&`, `||`, `!=` for `^`), and on
+    floats too; `x ^ 2.0` gets "`^` is exclusive or; for a power, write
+    `x ** 2.0`".
+  - Constants fold through them, so `let K = 1 << 3;` is a size of 8, and
+    stay untyped: `let MASK = (1 << 6) - 1;` adapts to a `u32` as `63`
+    would. A `<<` folds only with the width it will have when the program
+    runs (a known integer type, or an untyped constant's `i64`), so
+    `"abc"[0x80_u8 << 1]` is `"abc"[0]`.
 - **Sizes** are polynomials over names with integer coefficients, compared in a
   normal form: `B * T` equals `T * B`, and `4 * D` equals `2048` when `D` is
   512. Messages keep the names you wrote, and when a constant's value decides
@@ -719,6 +740,19 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
+- **Bit operators work on bits; arithmetic is checked** (decision 117).
+  `<<` is **not multiplication**: it keeps the low bits of the shifted value
+  and discards the bits it pushes out, so `0x80_u8 << 1` is 0 and
+  `1_i32 << 31` is -2147483648, where `0x80_u8 * 2` is an overflow error. Use
+  `*` for checked multiplication. `>>` on a signed integer copies the sign
+  bit in (arithmetic shift): `-128_i8 >> 7` is -1. Only the shift count is
+  checked (`0` to the width minus one). `& | ^ !` work within the type's
+  width, `i4` included.
+- **One exception to weak values matching typed code:** a bit operator on an
+  untyped number alone computes it as an `i64`. With a `u8` `x`, typed code
+  reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
+  `i64` -16, which no `u8` holds, so it fails; likewise `1 << 7` meeting an
+  `i8`. Convert first (`!u8(0x0F)`) to get the same value in both.
 - **A `str` is a value too** (decision 106). `s = s + t` appends in place
   when `s` has one owner and copies only when it is shared, so building
   output in a loop takes linear time: lowering evaluates the parts first and
@@ -1138,11 +1172,22 @@ From loosest to tightest:
 | 3 | `== != < > <= >=` | none: `a < b < c` is an error, hint `use a < b && b < c` |
 | 4 | `..` | none; either side may be omitted: `a..b`, `a..`, `..b`, `..` |
 | 5 | `\|>` | left: `a + b \|> relu` is `(a + b) \|> relu`, and `x \|> f == y` is `(x \|> f) == y` |
-| 6 | `+ -` | left |
-| 7 | `* / % @ .*` | left |
-| 8 | prefix `- !` | |
-| 9 | `**` | right, and tighter than a prefix on its left: `-x ** 2` is `-(x ** 2)`, `2 ** 3 ** 2` is `2 ** (3 ** 2)`, and `2 ** -1` works |
-| 10 | call `f(args)`, index `x[i, j]`, field `x.name` | postfix |
+| 6 | `\|` (bitwise or) | left |
+| 7 | `^` (bitwise exclusive or) | left |
+| 8 | `&` (bitwise and) | left |
+| 9 | `<< >>` (shifts) | left |
+| 10 | `+ -` | left |
+| 11 | `* / % @ .*` | left |
+| 12 | prefix `- !` | |
+| 13 | `**` | right, and tighter than a prefix on its left: `-x ** 2` is `-(x ** 2)`, `2 ** 3 ** 2` is `2 ** (3 ** 2)`, and `2 ** -1` works |
+| 14 | call `f(args)`, index `x[i, j]`, field `x.name` | postfix |
+
+The bit operators (Stage G1b) keep Rust's order among themselves: shifts
+bind tighter than `&`, then `^`, then `|`, all tighter than comparisons and
+looser than `+ -` (decision 107). So `a & b == c` is `(a & b) == c` (not C's
+`a & (b == c)`), `1 << n - 1` is `1 << (n - 1)`, and `0..n & m` is
+`0..(n & m)`. They are tighter than `|>`, so `a & b |> f` is `(a & b) |> f`,
+as `a + b |> f` is (decision 120).
 
 - **Calls.** Arguments are positional, then named: `f(a, b, key: v)`. A
   positional argument after a named one is an error. Structs and layers are
@@ -1282,6 +1327,7 @@ let tokens = tokenize(src);            // Ok(tokens) only if there were no error
 | `render_report(src, span, line, col, message, hint) -> String` | The same format for any message at any span. `render_error` is built on it, and the parser uses it for its own errors. |
 | `render_labeled_report(src, span, line, col, message, label, hint) -> String` | The same, with a short label after the carets (`^^^^ [B, T, D] @ [V, D]: D ≠ V`). For the type checker's shape errors. An empty label gives `render_report`'s output exactly. |
 | `unescape(raw) -> Cow<str>` | Processes a string payload's escapes. Stays `Borrowed` when there is no backslash. |
+| `int_value(digits) -> Option<u128>` | The value of an `Int` token's digits, decimal or radix (`0x3F`, `0o17`, `0b1010`), `_` ignored; `None` past `u128`. Every stage reads literal values through it. |
 | `escape(text) -> Cow<str>` | The inverse: writes text as a string payload (`"`, `\`, `\n \t \r \0`, and every other control or invisible character as `\u{…}`). `unescape(&escape(t)) == t`, and the result lexes as one `Str`. `efe ir` writes string constants with it. |
 
 ## Token reference
@@ -1320,9 +1366,14 @@ Keywords are ASCII and must match exactly: `Fn` and `layers` are identifiers.
 | `>` | `Gt` | greater than |
 | `<=` | `LtEq` | less than or equal |
 | `>=` | `GtEq` | greater than or equal |
-| `!` | `Bang` | logical not |
+| `!` | `Bang` | logical not on a `bool`, bitwise not on an integer |
 | `&&` | `AmpAmp` | logical and |
 | `\|\|` | `PipePipe` | logical or |
+| `&` | `Amp` | bitwise and |
+| `\|` | `Pipe` | bitwise or |
+| `^` | `Caret` | bitwise exclusive or |
+| `<<` | `LtLt` | shift left |
+| `>>` | `GtGt` | shift right |
 | `->` | `Arrow` | return type |
 | `..` | `DotDot` | range |
 
@@ -1442,6 +1493,15 @@ Approximations, stated plainly:
   followed by a digit is a separator. An `_` followed by a letter starts a
   dtype suffix. Any other `_` is an error, as in `1_`, `1__000` and `1_+2`. The
   same separator rule applies to the fraction and exponent digits of floats.
+- **Hex, octal and binary integers** (Stage G1b, decision 116): `0x3F`,
+  `0o17`, `0b1010`, with `_` separators between digits (`0xdead_beef`,
+  `0b1010_0101`) and an optional integer suffix (`0xFF_u8`). The prefix is
+  lowercase; hex digits may be either case. A leading zero alone is decimal:
+  `017` is 17, as in Rust. The token's digits keep the prefix (`Int {
+  digits: "0x3F" }`), and `int_value` gives the value. An `_` followed by a
+  whole dtype suffix that ends the literal is the suffix even in hex, so a
+  float suffix is an error rather than more hex digits: `0x1_f32` doesn't
+  silently mean `0x1F32`, as it does in Rust.
 - **Floats** are `digits.digits` with an optional exponent, or `digits`
   followed by an exponent. An exponent is `[eE][+-]?digits`, and an exponent
   with no digits (`1e`, `1e+`) is an error.
@@ -1461,9 +1521,10 @@ Approximations, stated plainly:
   slice. The lexer does not check that a suffix fits its literal, so `3_f32` is
   an `Int` with suffix `F32`. It also never computes the value, so there are no
   overflow checks at this stage.
-- **One error per bad run.** An unknown suffix (`3_f128`), or identifier
-  characters glued directly onto a number (`3abc`, `0x1F`, `2else`), is one
-  error covering the whole run.
+- **One error per bad run.** An unknown suffix (`3_f128`), identifier
+  characters glued directly onto a number (`3abc`, `2else`), or a bad radix
+  literal (`0x`, `0b102`, `0x1.5`, `0X1F`) is one error covering the whole
+  run.
 - **Known quirk, shared with Rust:** `x.0.1` lexes as `x`, `.`, `0.1`. A parser
   that wants tuple indexing has to split the float.
 
@@ -1494,7 +1555,11 @@ The longest operator wins:
 | `!=` | `!=` (not `!` then `=`) |
 | `\|\|>` | `\|\|` then `>` |
 | `**` | `**` (not two `*`) |
-| `&&&` | `&&` then a lone-`&` error |
+| `&&&` | `&&` then `&` |
+| `a\|b` | `a`, `\|`, `b` |
+| `a \| \|> f` | `a`, `\|`, `\|>`, `f` (a missing operand for the parser) |
+| `<<=` | `<<` then `=` |
+| `>>>` | `>>` then `>` |
 
 ### Errors and recovery
 
@@ -1506,29 +1571,30 @@ The longest operator wins:
   one error.
 - **Runs.** A run of consecutive invalid characters is one error, not one per
   character. Non-ASCII whitespace and other invalid characters form separate
-  runs, so each gets the right message. A lone `|` or `&` is always its own
-  error.
+  runs, so each gets the right message. Any character that starts a token,
+  `|`, `&` and `^` included, ends a run.
 
 | Error | Example | Hint |
 |-------|---------|------|
 | `UnexpectedChar` | `$`, `#?`, `²`, `🦀`, `a` U+200B `b` | depends on the first character: a combining mark gets the NFD hint, an invisible character (zero-width, bidi control, mid-file BOM, control) is named by code point, plus hints for superscripts and `'` |
 | `InvalidWhitespace` | NBSP, U+2003 | only space, tab, CR and LF are whitespace |
-| `LonePipe` | `a \| b` | did you mean \|\| or \|>? |
-| `LoneAmpersand` | `a & b` | did you mean &&? |
 | `UnterminatedString` | `"abc` + end of line | close the string on the same line |
 | `InvalidEscape(c)` | `"\q"` | the list of valid escapes |
 | `InvalidUnicodeEscape(e)` | `"\u{D800}"`, `"\u41"`, `"\u{}"` | depends on the problem: braces, at most six digits, no surrogates, at most U+10FFFF |
 | `MissingExponentDigits` | `1e`, `1e+` | write digits after the exponent |
 | `TrailingUnderscore` | `1_`, `1__0` | remove the `_` or add a digit or suffix |
 | `UnknownSuffix` | `3_f128` | the list of valid suffixes |
-| `IdentAfterNumber` | `3abc`, `0x1F` | add a space or use a suffix |
+| `IdentAfterNumber` | `3abc`, `2else` | add a space or use a suffix |
+| `MissingRadixDigits(base)` | `0x`, `0b_1` | the base's digits, as in `0x3F` |
+| `InvalidDigit { base, digit }` | `0b102`, `0o8`, `0xFG` | the base's digits |
+| `RadixNotInteger(base)` | `0x1.5`, `0x1_f32` | it is an integer: convert it, as in `f32(0x3F)` |
+| `UppercaseRadixPrefix(c)` | `0X1F`, `0B1` | write the prefix in lowercase |
 
 ## Out of scope for the v1 lexer
 
 The following are deliberately left out of v1:
 
 - compound assignment (`+=`)
-- hex and binary literals
 - char literals
 - raw strings
 - string interpolation
@@ -1586,6 +1652,11 @@ The following are deliberately left out of v1:
     isn't a literal, float bounds, an empty known range, integer or scalar
     logits, a non-float temperature, bytes that aren't `u8`, a matrix to
     print);
+  - the bit operators and radix literals, in `bits.rs`: the types of `& | ^
+    << >> !`, one integer type for `& | ^` and any for a count, the `bool`
+    and float errors with their hints, a known shift count against every
+    integer type's width (`i4` too, and a width set by the context), radix
+    literals' ranges, and constants folding through them;
   - `str`, in `strings.rs`: the type in annotations, parameters, returns,
     fields and constants; `+` and the comparisons; every operator that
     doesn't apply; `len`; bytes and slices; every compile-time offset
@@ -1666,6 +1737,13 @@ The following are deliberately left out of v1:
     `tape.rs`;
   - `load_idx` for every IDX element type, the annotation check, and each
     bad file, in `idx.rs`;
+  - the bit operators, in `bits.rs`: `& | ^ !` on every pair of a value set
+    for every integer type and `<< >>` for every count from 0 to the width
+    minus one, against Rust's own integer types (and a two's-complement
+    reference for `i4`, which agrees with Rust's on the others); a count out
+    of range for every type, with its span; bits pushed out against checked
+    `*`; untyped values; broadcasting; gradual code's errors; packing three
+    fields into a `u32`;
   - `str`, in `strings.rs`: joining, code-point order, bytes and slices of
     `"Şensoy"`, every offset error with its rendered span, value semantics
     (`Stats::copies`), appends to themselves and through a block, 100,000
@@ -1794,6 +1872,7 @@ crates/efe_lexer/          the lexer crate
   src/chars.rs             character classes, superscript/subscript tables
   src/render.rs            render_error, render_report, render_labeled_report
   src/unescape.rs          unescape, escape
+  src/number.rs            int_value
   tests/                   integration and fuzz tests
 crates/efe_parser/         the parser crate
   src/lib.rs               public API: parse, parse_tokens, ParseOutput
@@ -1828,6 +1907,7 @@ crates/efe_check/          type and shape checking
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
   src/text.rs              byte offsets into a `str`: the rules and messages the interpreter shares
+  src/bits.rs              integer widths and shift counts: the rules and messages the interpreter shares
   tests/                   rules, library, layers, Stage 4's built-ins, `str`, sample, stack and fuzz tests, golden snapshot
 crates/efe_ir/             the IR
   src/lib.rs               public API: lower, lower_source, verify, print

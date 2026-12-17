@@ -1,0 +1,17 @@
+// Stage G1b: the bit operators (decisions 107, 116, 117). `&`, `|`, `^`
+// keep one integer type; a shift has its left side's type and a count of
+// any integer type; `!` on an integer is bitwise. Radix literals lower to
+// their values.
+let MASK: u32 = 0x3F;
+
+fn pack(op: u32, rd: u32, imm: u32) -> u32 {
+    (op & MASK) << 26 | (rd & 0b1_1111) << 21 | imm & 0xFFFF
+}
+
+fn unpack_rd(word: u32, n: i64) -> u32 {
+    word >> 21 & 0o37 ^ !0 >> n
+}
+
+fn sign(x: tensor[i8; 4]) -> tensor[i8; 4] {
+    x >> 7 | x << 1
+}

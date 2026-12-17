@@ -169,7 +169,7 @@ let ALSO_OK = Config(d: 512);
 fn lexer_errors_pass_through_without_duplicates() {
     let cases = [
         "let x = $;",
-        "let x = a | b;",
+        "let x = a ` b;",
         "let x = 3abc + 1;",
         "let s = \"bad \\q escape\";",
         "let y = x² + 1;",

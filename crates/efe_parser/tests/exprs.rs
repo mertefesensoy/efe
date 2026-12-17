@@ -32,6 +32,90 @@ fn range_is_looser_than_pipe() {
 }
 
 #[test]
+fn pipe_is_looser_than_bit_or() {
+    // Decision 120, D2: the bit operators sit between `|>` and `+ -`.
+    assert_eq!(expr("a | b |> f"), "(pipe (| a b) f)");
+    assert_eq!(expr("x |> f | g"), "(pipe x (| f g))");
+    assert_eq!(expr("a & b |> f"), "(pipe (& a b) f)");
+}
+
+#[test]
+fn bit_operators_are_tighter_than_range_and_comparison() {
+    // As in Rust: `0..n & m` is `0..(n & m)`, and `a & b == c` is
+    // `(a & b) == c`, not C's `a & (b == c)`.
+    assert_eq!(expr("0..n & m"), "(range 0 (& n m))");
+    assert_eq!(expr("a & b == c"), "(== (& a b) c)");
+    assert_eq!(expr("a | b < c ^ d"), "(< (| a b) (^ c d))");
+    assert_eq!(expr("x >> 4 == 0"), "(== (>> x 4) 0)");
+    assert_eq!(expr("a && b | c"), "(&& a (| b c))");
+    assert_eq!(expr("a | b || c"), "(|| (| a b) c)");
+}
+
+#[test]
+fn bit_or_is_looser_than_bit_xor() {
+    assert_eq!(expr("a | b ^ c"), "(| a (^ b c))");
+    assert_eq!(expr("a ^ b | c"), "(| (^ a b) c)");
+}
+
+#[test]
+fn bit_xor_is_looser_than_bit_and() {
+    assert_eq!(expr("a ^ b & c"), "(^ a (& b c))");
+    assert_eq!(expr("a & b ^ c"), "(^ (& a b) c)");
+}
+
+#[test]
+fn bit_and_is_looser_than_shifts() {
+    assert_eq!(expr("a & b << c"), "(& a (<< b c))");
+    assert_eq!(expr("a >> b & c"), "(& (>> a b) c)");
+}
+
+#[test]
+fn shifts_are_looser_than_additive() {
+    // Rust's order: `1 << n - 1` is `1 << (n - 1)`.
+    assert_eq!(expr("1 << n - 1"), "(<< 1 (- n 1))");
+    assert_eq!(expr("a + b >> c"), "(>> (+ a b) c)");
+    assert_eq!(expr("x << 2 * k"), "(<< x (* 2 k))");
+}
+
+#[test]
+fn bit_operators_are_left_associative() {
+    assert_eq!(expr("a | b | c"), "(| (| a b) c)");
+    assert_eq!(expr("a ^ b ^ c"), "(^ (^ a b) c)");
+    assert_eq!(expr("a & b & c"), "(& (& a b) c)");
+    assert_eq!(expr("a << b >> c"), "(>> (<< a b) c)");
+    // `!` on the left binds tighter than any of them.
+    assert_eq!(expr("!a & b"), "(& (not a) b)");
+    assert_eq!(expr("a | !b"), "(| a (not b))");
+}
+
+#[test]
+fn the_full_ladder_in_one_expression() {
+    assert_eq!(
+        expr("a || b && c == d..e |> f | g ^ h & i << j + k * l"),
+        "(|| a (&& b (== c (range d (pipe e (| f (^ g (& h (<< i (+ j (* k l)))))))))))"
+    );
+}
+
+#[test]
+fn a_bit_operator_needs_both_sides() {
+    // One error each; `a | |> f` lexes unambiguously (decision 107) and is
+    // a missing operand, not a confusion of `|` with `|>`.
+    for src in [
+        "fn f() { let x = a & ; }",
+        "fn f() { let x = | a; }",
+        "fn f() { let x = a | |> g; }",
+        "fn f() { let x = a << ; }",
+    ] {
+        let found = diags(src);
+        assert_eq!(found.len(), 1, "{src}: {found:?}");
+        assert!(
+            found[0].0.contains("expected an expression"),
+            "{src}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn pipe_is_looser_than_additive() {
     assert_eq!(expr("a + b |> relu"), "(pipe (+ a b) relu)");
     assert_eq!(expr("x |> f + g"), "(pipe x (+ f g))");
@@ -335,6 +419,15 @@ fn a_stray_operator_is_one_error() {
     let found = diags("let y = || x;");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].2.as_deref(), Some("closures are not supported"));
+    // The lone `|` and `&` hints the lexer gave before G1b, now the parser's.
+    let found = diags("let y = |x| x + 1;");
+    assert_eq!(found[0].2.as_deref(), Some("closures are not supported"));
+    let found = diags("let y = &x;");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].2.as_deref(),
+        Some("there are no references: values are passed as they are")
+    );
 }
 
 #[test]

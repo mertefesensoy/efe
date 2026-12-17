@@ -150,10 +150,8 @@ pub(crate) fn dim(d: &AstDim<'_>, res: &ResolveOutput<'_>) -> Dim {
                 values.push(v);
             }
             DimKind::Fixed(digits) => {
-                let v = digits
-                    .replace('_', "")
-                    .parse::<i64>()
-                    .ok()
+                let v = efe_lexer::int_value(digits)
+                    .and_then(|v| i64::try_from(v).ok())
                     .map(Poly::constant);
                 values.push(v);
             }

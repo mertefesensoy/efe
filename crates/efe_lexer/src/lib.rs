@@ -31,12 +31,12 @@
 //! Errors come with positions and can be rendered with a caret line:
 //!
 //! ```
-//! let src = "a | b";
+//! let src = "a $ b";
 //! let out = efe_lexer::lex(src);
 //! assert_eq!(out.errors.len(), 1);
 //! let report = efe_lexer::render_error(src, &out.errors[0]);
-//! assert!(report.contains("1 | a | b\n  |   ^\n"));
-//! assert!(report.contains("did you mean || or |>?"));
+//! assert!(report.contains("1 | a $ b\n  |   ^\n"));
+//! assert!(report.contains("unexpected character `$`"));
 //! ```
 
 #![forbid(unsafe_code)]
@@ -45,12 +45,14 @@
 mod chars;
 mod error;
 mod lexer;
+mod number;
 mod render;
 mod span;
 mod token;
 mod unescape;
 
 pub use error::{LexError, LexErrorKind, UnicodeEscapeError};
+pub use number::int_value;
 pub use render::{render_error, render_labeled_report, render_report};
 pub use span::Span;
 pub use token::{Dtype, Token, TokenKind};

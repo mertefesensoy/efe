@@ -66,6 +66,17 @@ fn nested_calls_with_a_precedence_ladder() {
 }
 
 #[test]
+fn nested_calls_with_the_bit_operator_ladder() {
+    // Stage G1b's five operators add five levels to the operator loop's heap
+    // stack, not to the call stack.
+    fits_in_one_mib(format!(
+        "let x = {}x{};",
+        "f(a || a && a == a..a |> a | a ^ a & a << a >> a + a * ".repeat(N),
+        ")".repeat(N)
+    ));
+}
+
+#[test]
 fn nested_indexes() {
     fits_in_one_mib(format!("let x = {}x{};", "a[".repeat(N), "]".repeat(N)));
 }

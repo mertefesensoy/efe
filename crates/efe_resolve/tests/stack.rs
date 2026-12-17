@@ -94,6 +94,16 @@ fn calls_holding_a_precedence_ladder() {
     ));
 }
 
+#[test]
+fn calls_holding_the_bit_operator_ladder() {
+    // 80 rungs of 12 levels stay under the 1,024 total depth.
+    fits_in_one_mib(format!(
+        "fn f(a) {{ {}a{} }}",
+        "f(a || a && a == a..a |> a | a ^ a & a << a >> a + a * ".repeat(80),
+        ")".repeat(80)
+    ));
+}
+
 /// Dimension arithmetic is walked with a work list, so the deepest valid
 /// dimensions (250 nested parentheses, a 1000-term chain) resolve in a few
 /// frames.
