@@ -169,6 +169,7 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                 data: x.data.clone(),
                 weak: x.weak,
                 bits: x.bits,
+                idiv: x.idiv,
                 mark: None,
             }
         }

@@ -392,6 +392,10 @@ with its own copy of the sample:
 
 **Not verified here:** the Rust 1.85 build, and Linux and macOS (CI only).
 
+**CI** (pull request #18) was green on all four jobs: 767 tests on Linux,
+Windows and macOS (the 762 above plus `limits.rs` in release), and a Rust
+1.85.1 build. Recorded in G1d's first commit.
+
 ## 7. Related Docs
 
 - `docs/implementations/2026-12-17-g1a-ir-contract-and-str.md` and

@@ -190,8 +190,9 @@ fn radix_literals_are_values_in_any_integer_type() {
         e.1,
         "integer literal `0x1FF` is beyond the finite range of `f8e4m3`"
     );
-    // 2**64 is an `i64` literal that doesn't fit, as in decimal.
-    let e = one_error("fn f() { let a = 0x1_0000_0000_0000_0000; }");
+    // 2**64 is an `i64` literal that doesn't fit, as in decimal (a `let
+    // mut` is an `i64`; an immutable `let` would adapt, decision 128).
+    let e = one_error("fn f() { let mut a = 0x1_0000_0000_0000_0000; }");
     assert!(e.1.contains("doesn't fit `i64`"), "{}", e.1);
     // 2**128 is beyond every integer type; reported as its decimal
     // spelling is, with the text as written.

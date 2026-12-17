@@ -338,6 +338,14 @@ impl<'a> Fb<'_, '_, 'a> {
             | DefKind::Param { .. }
             | DefKind::SelfParam { .. }
             | DefKind::LoopVar => match self.env.get(&def).copied() {
+                // An adaptive local takes each typed use's type; a weak use
+                // keeps it weak (decision 128).
+                Some(Bind::Value(v)) if self.cx.adaptive.contains(&def) => match &ty {
+                    Ty::Tensor(t) if t.dtype != efe_check::ty::Dt::Unknown => {
+                        self.emit(OpKind::Adapt(v), super::strip_value(&ty), span)
+                    }
+                    _ => v,
+                },
                 Some(Bind::Value(v)) => v,
                 Some(Bind::Slot(s)) => {
                     self.emit(OpKind::LocalGet(s), super::strip_value(&ty), span)

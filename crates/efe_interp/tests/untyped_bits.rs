@@ -122,6 +122,150 @@ fn untyped_bit_expressions_match_typed_ones_or_say_how_to() {
     assert!(hinted > 10, "only {hinted} failed with the hint");
 }
 
+#[test]
+fn let_bound_masks_agree_too() {
+    // Decision 128: `let m = 0x0F;` adapts to each use like a constant. With
+    // a mask bound by an immutable `let`, typed and untyped code still give
+    // the same value, or untyped code fails with the hint; and the typed
+    // code prints what the same mask written inline prints.
+    let types = [
+        ("u8", "165", "165_u8"),
+        ("i8", "-91", "-91_i8"),
+        ("u16", "42405", "42405_u16"),
+        ("i32", "-1234567", "-1234567_i32"),
+        ("u64", "12345678901", "12345678901_u64"),
+    ];
+    let mut rng = Lcg(0x0EFE_0000_0000_0128);
+    let (mut matched, mut inline) = (0, 0);
+    for case in 0..200 {
+        let (ty, value, typed_value) = types[case % types.len()];
+        let mask = LITERALS[rng.below(LITERALS.len())];
+        let op = ["&", "|", "^"][rng.below(3)];
+        let e = expr(&mut rng, 2);
+        let body = format!("let m = {mask};\n    print(({e}) {op} m);");
+        let typed =
+            format!("fn t(x: {ty}) {{\n    {body}\n}}\n\nfn main() {{\n    t({value});\n}}\n");
+        let untyped =
+            format!("fn u(x) {{\n    {body}\n}}\n\nfn main() {{\n    u({typed_value});\n}}\n");
+        let written = format!(
+            "fn t(x: {ty}) {{\n    print(({e}) {op} {mask});\n}}\n\nfn main() {{\n    t({value});\n}}\n"
+        );
+        let Some(Ok(want)) = try_run(&typed) else {
+            continue;
+        };
+        match try_run(&untyped).expect("untyped code always checks") {
+            Ok(got) => {
+                assert_eq!(got, want, "{ty}: `{body}` differs");
+                matched += 1;
+            }
+            Err(error) => assert!(
+                error.contains("can't convert") && error.contains(HINT),
+                "{ty}: `{body}` failed without the hint:\n{error}"
+            ),
+        }
+        if let Some(Ok(out)) = try_run(&written) {
+            assert_eq!(
+                out, want,
+                "{ty}: `{body}` differs from the mask written inline"
+            );
+            inline += 1;
+        }
+    }
+    assert!(matched > 80, "only {matched} matched");
+    assert!(inline > 80, "only {inline} compared with the inline mask");
+}
+
+#[test]
+fn a_returned_adaptive_local_adapts_where_it_lands() {
+    // The owner's case: a value returned through `-> _` stays weak, so
+    // `x + k()` with a `u8` `x` is 16 whether `k` returns a local constant,
+    // a top-level one or a literal.
+    for body in ["let m = 15;\n    m", "M", "15"] {
+        let src = format!(
+            "let M = 15;\n\nfn k() -> _ {{\n    {body}\n}}\n\nfn main() {{\n    let x = 1_u8;\n    print(x + k());\n}}\n"
+        );
+        assert_eq!(
+            try_run(&src).expect("checks").as_deref(),
+            Ok("16\n"),
+            "{body}"
+        );
+    }
+    // And an untyped function's local constant meets a `u8` the same way.
+    let src = "fn g(x) {\n    let m = 15;\n    print(x + m);\n}\n\nfn main() {\n    g(1_u8);\n}\n";
+    assert_eq!(try_run(src).expect("checks").as_deref(), Ok("16\n"));
+}
+
+#[test]
+fn constants_from_division_agree_or_refuse_to_become_floats() {
+    // Decision 133's fix. Each constant form, typed and untyped, with each
+    // type for `x`: as an integer both print the same; as a float typed code
+    // doesn't compile and untyped code stops at the use, with the hint.
+    let forms = [
+        ("", "let q = 7 / 2;\n    ", "q"),
+        ("let Q = 7 / 2;\n\n", "", "Q"),
+        ("let HALF = 1 / 2;\n\n", "", "HALF"),
+        ("", "let q = 7 / 2;\n    let r = q + 1;\n    ", "r"),
+        ("let Q = 7 / 2;\nlet R = Q + 1;\n\n", "", "R"),
+    ];
+    let types = [
+        ("i32", "3", "3_i32"),
+        ("u8", "3", "3_u8"),
+        ("f32", "3.0", "3.0_f32"),
+        ("f64", "3.0", "3.0_f64"),
+        ("bf16", "3.0", "3.0_bf16"),
+    ];
+    for (top, local, name) in forms {
+        for (ty, value, typed_value) in types {
+            let typed = format!(
+                "{top}fn t(x: {ty}) {{\n    {local}print(x * {name});\n}}\n\nfn main() {{\n    t({value});\n}}\n"
+            );
+            let untyped = format!(
+                "{top}fn u(x) {{\n    {local}print(x * {name});\n}}\n\nfn main() {{\n    u({typed_value});\n}}\n"
+            );
+            match try_run(&typed) {
+                Some(Ok(want)) => {
+                    let got = try_run(&untyped).expect("checks");
+                    assert_eq!(got, Ok(want), "{ty} `{name}`");
+                }
+                Some(Err(e)) => panic!("{ty} `{name}`: {e}"),
+                None => {
+                    let e = try_run(&untyped).expect("checks").expect_err("refuses");
+                    assert!(
+                        e.contains(&format!("an integer computed with `/` can't become `{ty}`"))
+                            && e.contains("as in `7.0 / 2.0`"),
+                        "{ty} `{name}`: {e}"
+                    );
+                }
+            }
+        }
+        // The integer results, by value: 3 * 3, or 3 * 0 for `HALF`, or
+        // 3 * 4 for `r`.
+        let want = match name {
+            "HALF" => "0\n",
+            "r" | "R" => "12\n",
+            _ => "9\n",
+        };
+        let typed = format!(
+            "{top}fn t(x: i32) {{\n    {local}print(x * {name});\n}}\n\nfn main() {{\n    t(3);\n}}\n"
+        );
+        assert_eq!(
+            try_run(&typed).expect("checks").as_deref(),
+            Ok(want),
+            "{name}"
+        );
+    }
+    // Untyped code divides two untyped integers the same way inline, where
+    // typed code divides as floats (10.5): it refuses too.
+    let src = "fn u(x) {\n    print(x * (7 / 2));\n}\n\nfn main() {\n    u(3.0_f32);\n}\n";
+    let e = try_run(src).expect("checks").expect_err("refuses");
+    assert!(e.contains("can't become `f32`"), "{e}");
+    let src = "fn t(x: f32) {\n    print(x * (7 / 2));\n}\n\nfn main() {\n    t(3.0);\n}\n";
+    assert_eq!(try_run(src).expect("checks").as_deref(), Ok("10.5\n"));
+    // An explicit conversion is always fine.
+    let src = "fn u(x) {\n    let q = 7 / 2;\n    print(x * f32(q));\n}\n\nfn main() {\n    u(3.0_f32);\n}\n";
+    assert_eq!(try_run(src).expect("checks").as_deref(), Ok("9.0\n"));
+}
+
 /// The hint goes with the value, not with one op: wherever a weak value a bit
 /// operator computed meets a type it doesn't fit (an argument, an annotation,
 /// a return, a store, a conversion, an array, a built-in, any operator), the
@@ -179,5 +323,44 @@ fn the_hint_follows_a_bit_result_to_every_conversion() {
     assert!(
         error.contains("can't convert 301 to `u8`") && !error.contains("help:"),
         "{error}"
+    );
+}
+
+/// An untyped top-level constant built with bit operators is computed as an
+/// `i64` too, by typed ops in its initializer, so the hint comes from the
+/// IR: where a use's type can't hold it, the error says to write the type.
+/// One built without them gets the plain message.
+#[test]
+fn the_hint_reaches_untyped_constants_built_with_bit_operators() {
+    for k in ["1 << 7", "(1 << 7) + 0", "0xFF & 0x80", "-(!127)"] {
+        let src = format!("let K = {k};\nfn main() {{\n    let x = 1_i8;\n    print(x & K);\n}}\n");
+        let error = try_run(&src)
+            .expect("checks clean")
+            .expect_err("fails when it runs");
+        assert!(
+            error.contains("can't convert 128 to `i8`")
+                && error.contains(&format!("{HINT}, as in `!i8(0x0F)`")),
+            "{k}\n{error}"
+        );
+    }
+    let src = "let K = 100 + 28;\nfn main() {\n    let x = 1_i8;\n    print(x & K);\n}\n";
+    match try_run(src) {
+        // Checked when compiling, or when running without the hint.
+        None => {}
+        Some(Ok(out)) => panic!("printed {out}"),
+        Some(Err(error)) => assert!(!error.contains("help:"), "{error}"),
+    }
+    // Through a constant it names, too.
+    let src =
+        "let K = 1 << 7;\nlet K2 = K + 0;\nfn main() {\n    let x = 1_i8;\n    print(x & K2);\n}\n";
+    let error = try_run(src).expect("checks clean").expect_err("fails");
+    assert!(
+        error.contains(&format!("{HINT}, as in `!i8(0x0F)`")),
+        "{error}"
+    );
+    let src = "let K = (1 << 6) - 1;\nfn main() {\n    print(0xFF_u8 & K, 0xFFFF_u32 & K);\n}\n";
+    assert_eq!(
+        try_run(src).expect("checks clean").as_deref(),
+        Ok("63 63\n")
     );
 }

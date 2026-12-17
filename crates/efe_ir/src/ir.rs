@@ -762,6 +762,12 @@ pub enum OpKind {
     Binary(BinOp, ValueId, ValueId),
     /// Converts to the op's element type, keeping the shape: `f32(x)`.
     Convert(ValueId),
+    /// A use of an adaptive local (`let mask = 0x3F;`, decision 128): its
+    /// weak value, computed as an `i64` or `f64` where the `let` is, takes
+    /// the op's element type as a weak value does, the conversion a
+    /// `global.get` of an untyped constant performs. An integer the type
+    /// can't hold, or a float too large for it, is a runtime error.
+    Adapt(ValueId),
     /// `[a, b, …]`: the items stacked along a new first dimension.
     Array(Vec<ValueId>),
     /// `a..b`, `a..`, `..b` or `..`: for a loop or a slice.
@@ -948,6 +954,7 @@ impl OpKind {
             Self::Unary(UnOp::Not, _) => "not",
             Self::Binary(op, ..) => op.name(),
             Self::Convert(_) => "convert",
+            Self::Adapt(_) => "adapt",
             Self::Array(_) => "array",
             Self::Range { .. } => "range",
             Self::Index { .. } => "index",
@@ -989,6 +996,7 @@ impl OpKind {
             Self::Dim { value, .. }
             | Self::Unary(_, value)
             | Self::Convert(value)
+            | Self::Adapt(value)
             | Self::Check { value, .. }
             | Self::LocalSet(_, value)
             | Self::Condition(value) => vec![*value],

@@ -127,6 +127,8 @@ pub(crate) struct Cx<'s, 'a> {
     pub(crate) globals: Vec<Global>,
     pub(crate) global_ids: HashMap<DefId, GlobalId>,
     pub(crate) untyped: HashSet<DefId>,
+    /// The adaptive locals: each typed use is an `adapt` (decision 128).
+    pub(crate) adaptive: HashSet<DefId>,
     /// The layer sizes each initializer reads: its parameters.
     pub(crate) init_dims: HashMap<(DefId, u32), Vec<DefId>>,
     /// The dimension, rank and element-type variables each item declares.
@@ -183,6 +185,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             globals: Vec::new(),
             global_ids: HashMap::new(),
             untyped: checked.untyped_constants.iter().copied().collect(),
+            adaptive: checked.adaptive_locals.iter().copied().collect(),
             init_dims: HashMap::new(),
             vars,
             lib_params,

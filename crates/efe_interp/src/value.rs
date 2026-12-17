@@ -429,6 +429,11 @@ pub fn largest_finite(d: Dtype) -> &'static str {
 /// (decision 79). Explicit conversions (`f16(x)`) use [`convert`] and round
 /// (decision 69).
 pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
+    if let (true, ElemType::Num(d)) = (t.weak && t.idiv && t.is_int(), dt) {
+        if is_float(d) {
+            return Err(idiv_as_float(d.as_str()));
+        }
+    }
     if let (true, ElemType::Num(d)) = (t.weak, dt) {
         if is_float(d) {
             for i in 0..t.len() {
@@ -449,6 +454,18 @@ pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
         }
     }
     keep_mark(t, convert(t, dt)?)
+}
+
+/// The error for a weak integer computed with `/` meeting a float type
+/// `ty`: `x * q` with `let q = 7 / 2;` in untyped code, where typed code
+/// refuses it while compiling (decision 133's fix).
+pub fn idiv_as_float(ty: &str) -> Fail {
+    Fail::new(format!(
+        "an integer computed with `/` can't become `{ty}`: integer division rounds toward zero"
+    ))
+    .hint(format!(
+        "write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `{ty}(…)`"
+    ))
 }
 
 /// `out`, a float `t` taking another float type implicitly, with `t`'s
@@ -551,6 +568,11 @@ pub struct Tensor {
     /// a value. Untyped code computes it as an `i64` (`!0x0F` is -16), so a
     /// conversion it fails says to write the type explicitly (decision 125).
     pub bits: bool,
+    /// A weak integer that `/` computed, or one computed from such a value
+    /// (`let q = 7 / 2;`). Integer division rounds toward zero, where the
+    /// same expression in a float context divides exactly, so it never
+    /// becomes a float implicitly; `f32(q)` converts it.
+    pub idiv: bool,
     /// Its node on the recording tape, while `grad` records (3c).
     pub mark: Option<crate::tape::Mark>,
 }
@@ -564,6 +586,7 @@ impl Tensor {
             data: Rc::new(data),
             weak: false,
             bits: false,
+            idiv: false,
             mark: None,
         }
     }
@@ -682,6 +705,10 @@ pub enum Value {
     Range(Option<i64>, Option<i64>),
     /// `()`.
     Unit,
+    /// A struct's field whose value moved out to be replaced (C10,
+    /// decision 122): the assignment that refills it comes before any read.
+    /// Never seen by a program; reading one is an internal error.
+    Moved,
 }
 
 impl Value {
@@ -704,6 +731,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Struct(a) | Value::Layer(a) => name(a.def),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
+        Value::Moved => "<moved>".to_owned(),
     }
 }
 
@@ -749,6 +777,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
         return Ok(Tensor {
             weak: false,
             bits: false,
+            idiv: false,
             mark: None,
             ..t.clone()
         });

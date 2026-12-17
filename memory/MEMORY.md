@@ -219,26 +219,61 @@ What exists (describe content here, not branch status, which goes stale):
     16.3 s run is explained. Single MNIST runs vary 7.1–9.5 s, so compare
     medians of rotated runs. A freshly copied binary's first launch costs
     1–4 s more (likely Defender): launch a new copy once before timing.
+- **Stage G1d (last-use moves, adaptive local constants)** (record
+  `2026-12-17-g1d-moves-and-adaptive-lets.md`).
+  - Item 0: the decision-125 hint for an untyped top-level constant built
+    with bit operators (`let K = 1 << 7;` meeting an `i8`), from the IR
+    (`returns_bits`), since its initializer runs typed `i64` ops.
+  - Item 1 (decision 122): `efe_interp::moves` (new). A value read once
+    moves into its reader (`OWN`); a slot's last read takes it
+    (`LAST_READ`, backward liveness, closed-form loop heads since there is
+    no `break`/`continue`); a field about to be replaced moves out of its
+    struct (`FIELD_OUT`/`TAKE_BASE`) or the slot's struct (`PLACE_OUT`, a
+    forward scan in the region). `Value::Moved` marks a hole (reading it is
+    an internal error); `Options::moves` turns it all off. The owner's
+    measurement, release: helper 0.267 → 0.800 s before, 0.061 → 0.115 s
+    after; field 0.216 → 0.760 s, then 0.038 → 0.065 s.
+  - Timing against `main` (G1c): MNIST 7.71 s and 7.96 s (no difference,
+    94.95% both); Tiny Shakespeare 231.3/236.6 s and 224.9/235.0 s, output
+    byte-identical. Quick mode (300 steps): +0.36 s (1.2%) by wall time
+    over 8 pairs, equal by CPU time (28.70 vs 28.67 s; moves off 29.81 s).
+    A possible ~1% on Shakespeare, not established; cause unknown, not
+    profiled.
+  - Item 2 (decisions 128–132): an immutable, unannotated `let` of a
+    constant expression of an open number kind adapts per use
+    (`CheckOutput::adaptive_locals`; IR `adapt %v : T`; the value weak,
+    computed where the `let` is). Untyped code too.
+  - Its record's section 5 lists 14 choices made while building, all
+    accepted (decision 133), and 6 more (15–20) from the review fixes,
+    pending.
+  - The review fixes (decision 133): an integer constant computed with `/`
+    (local or top-level, or naming one) used as a float is a compile error
+    (`CheckErrorKind::IntegerDivision`), a runtime error in untyped code
+    (`Tensor::idiv`, refused in `adopt` and `common_dtype`; any untyped
+    `int / int`, so untyped `x * (7 / 2)` too); a weak literal past `u64` or
+    below `i64` fails to compile again. `provenance` (was `returns_bits`)
+    follows named constants. 779 tests.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 762 in the workspace (Stage G1c, local; 720 at G1b, 678 at
-  G1a, 641 at Stage 4).
+- **Tests:** 779 in the workspace (Stage G1d, local; 762 at G1c, 720 at
+  G1b, 678 at G1a, 641 at Stage 4).
   - lexer 150 (41 unit, 103 integration including 18 string and 17 number
     tests, 6 doctests);
   - parser 149 (8 unit, 138 integration including the 21-test stack suite, 3
     doctests);
   - resolver 101 (8 unit, 92 integration including 9 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 157 (18 unit, 49 rules, 18 library, 21 layers, 8 Stage 4
+  - checker 159 (18 unit, 51 rules, 18 library, 21 layers, 8 Stage 4
     built-ins, 10 `str`, 10 bits, 4 conversions, 3 sample, 12 stack, 3 fuzz,
     1 doctest);
   - IR 40 (12 constructs, 3 sample, 15 verifier, 9 stack, 1 doctest);
-  - interpreter 136 (19 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+  - interpreter 151 (19 unit: 3 gradient checks, 6 generator, 6 rounding, 1
     decoding, 3 parse; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
     `load_idx`, 10 Stage 4 built-ins, 14 `str`, 11 bits, 13 conversions, 5
-    returns, 2 untyped bits, 1 doctest); CI also runs `limits.rs` in release;
+    returns, 6 untyped bits, 6 moves, 5 lets, 1 doctest); CI also runs
+    `limits.rs` in release;
   - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
@@ -281,11 +316,17 @@ What exists (describe content here, not branch status, which goes stale):
     golden-diff check and the regression check of the append tests.
   - `2026-12-17-g1b-bit-operations.md`. Section 5 lists 20 choices made
     while building, all accepted (decision 124), and G1c's two follow-ups;
+    section 4 the two's-complement arithmetic within a width and the tests'
+    reference.
   - `2026-12-17-g1c-conversions-and-interpolation.md`. Section 5 lists 22
-    choices made while building, all accepted (decision 127); section 4 the radix,
-    precision and round-trip arithmetic; section 6 the timing against
-    `main` before G1. section 4 the two's-complement
-    arithmetic within a width and the tests' reference.
+    choices made while building, all accepted (decision 127); section 4 the
+    radix, precision and round-trip arithmetic; section 6 the timing against
+    `main` before G1 and PR #18's CI.
+  - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
+    made while building, accepted (decision 133), 6 more from the review
+    fixes, **pending**, and the TODOs; section 4 why
+    each loop's liveness needs one or two passes, and the deliberate float
+    change; section 6 the owner's measurement before and after.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -1050,6 +1091,64 @@ Stage G1c, decided with the owner at its review (2026-12-17):
         today, while a top-level `let MASK = 0x3F;` works. `let mut` keeps
         a fixed type (decision 40).
 
+Stage G1d, decided with the owner at its plan (2026-12-17):
+
+129. **An adaptive local stays local, with an IR op `adapt`** (option B).
+     Hoisting it to a hidden global would move its evaluation to program
+     start: `fn never() { let d = 1 / 0; print(d); } fn main() { print(1); }`
+     prints 1 on `main` and must still (a test). `adapt` is the conversion
+     `global.get @X : T` already performs, split out.
+130. **A use nothing constrains gets the default, `i64` or `f32`** (option
+     A), as a top-level constant does (`let T = 1.0 / 3.0; print(T)` prints
+     0.33333334). Computed in `f64`, a float `let` with several operations
+     changes in the last bit: `let t = 0.1 * 0.1 + 0.2; print(t)` in a
+     function printed 0.21000001 and now prints 0.21, as at top level. A
+     deliberate change, tested; MNIST (94.95%) and the Shakespeare output
+     must stay unchanged.
+131. **Only literals, operators and constants adapt** (option A), never a
+     call. The record notes that a top-level `let C = sqrt(2.0);` adapts
+     while the same line in a function doesn't; that fails at compile time,
+     never silently.
+132. **Untyped code follows the same rule** (option A), and the
+     differential test gains a returned value: `fn k() -> _ { let m = 15; m }`
+     with `x + k()` for a `u8` `x` gives 16, as `fn k() -> _ { M }` and
+     `fn k() -> _ { 15 }` do on `main`.
+
+Stage G1d, decided with the owner at its review (2026-12-17):
+
+133. **G1d's 14 building choices are accepted, with two fixes before the
+     merge:**
+     1. An integer constant (local or top-level) whose value comes from a
+        `/`, in its expression or through a constant it names (`let r = q +
+        1;`), used as a float type is a compile error suggesting `7.0 / 2.0`
+        or `f32(q)`: `let q = 7 / 2; x * q` gave 9.0 for an `f32` `x = 3.0`
+        while `x * (7 / 2)` gives 10.5, without a warning. In untyped code,
+        a runtime error at the use. Integer uses don't change; constants
+        without `/` (`WARMUP`) still work with floats. Tests: local and
+        top-level `q`, `let HALF = 1 / 2;`, a constant naming `q`, `WARMUP`,
+        typed/untyped pairs in the differential test.
+     2. A literal past `u64` is a compile error again (`let big =
+        99999999999999999999;` compiled on G1d, failing only when run), in
+        typed and untyped functions.
+     Then push, and merge once all four CI jobs pass.
+134. **G1e, a short stage before G2, planned after G1d merges, with
+     questions:**
+     1. Moves for state passed through a struct: `fn step(st: St) -> St {
+        St(out: st.out + "x", n: st.n + 1) }` takes 0.30 → 0.88 s for 100k →
+        200k steps, since `st` is read twice (choice 3). Fields each read
+        only once should move. Acceptance: this shape and the `let n = st.n
+        + 1;` version run in linear time.
+     2. Moves across branches (choice 4), including `st.out = if c { st.out
+        + p } else { q }`; G2's `match` will use the same path.
+     3. Top-level integer constants work like local ones, so `let ALL =
+        0xFFFF_FFFF_FFFF_FFFF;` works with a `u64` (choice 11's TODO).
+     4. Constant errors at compile time: when a constant's value is known
+        while compiling and a typed use can't hold it, report it then, as
+        `x + 300` is (`let k = 300;` with a `u8`; `let full = !0;` with a
+        `u32`).
+     5. The test suite's peak memory on Windows (asked again; measured in
+        G1b's record, to confirm with the owner).
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1118,6 +1217,10 @@ Stage G1c, decided with the owner at its review (2026-12-17):
   by the lexer's checks (through the same rules in `scan_hole`) and the
   parser; the lexer tests' invariant checker asserts the parts tile every
   clean one. A format spec is read and checked only by `efe_check::fmt`.
+- **Moves live in `efe_interp::moves`;** a new op that reads or writes a
+  slot or a struct field needs its case there. A moved slot is `None` and a
+  moved field `Value::Moved`: reading either must stay an internal error,
+  and `moves.rs`'s on/off test must keep passing.
 - **A `check` reason needs a golden;** unit-typed `check` ops print without
   `%n =` (`check %1, dropped_tail`), which `constructs.rs` reads too.
 - **Integer literal values** come only from `efe_lexer::int_value` (any
@@ -1286,11 +1389,10 @@ Stage G1c, decided with the owner at its review (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–128): once G1c's pull request merges,
-  plan G1d with its two items (decision 128): last-use moves, which the
-  backend stage waits for (decision 121), and immutable local `let`s of
-  literals that adapt per use. Show the plan and ask before its first
-  commit and every push.
+- **Stage G1 next** (decisions 105–134): G1d (PR #19) merges once its CI is
+  green, with the two review fixes (decision 133). Then plan G1e (decision
+  134) with questions, before G2 (enums and `match`). Ask before each PR's
+  first commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside

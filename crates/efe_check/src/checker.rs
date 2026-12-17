@@ -15,7 +15,7 @@
 //! 4. **Defaults.** Open literal types take their defaults, and the type table
 //!    is sorted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use efe_parser::{
     Block, BoundKind, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl,
@@ -35,6 +35,7 @@ pub(crate) struct Checked {
     pub(crate) types: Vec<(Span, Ty)>,
     pub(crate) errors: Vec<CheckError>,
     pub(crate) untyped: Vec<DefId>,
+    pub(crate) adaptive: Vec<DefId>,
     pub(crate) weak: Vec<Span>,
 }
 
@@ -101,6 +102,17 @@ pub(crate) struct Checker<'a, 'r> {
     def_at: HashMap<usize, DefId>,
     /// Types of locals, parameters and loop variables.
     pub(crate) locals: HashMap<DefId, Ty>,
+    /// The locals that adapt to each use, like an untyped constant
+    /// (decision 128), with their kind: an immutable `let` without an
+    /// annotation whose value is a constant expression of a number kind
+    /// no context fixed (`let mask = 0x3F;`).
+    pub(crate) adaptive: HashMap<DefId, Kind>,
+    /// The integer constants, top-level and adaptive locals, whose value a
+    /// `/` computed, in their own expression or through a constant they
+    /// name: never used as a float (decision 133's fix).
+    pub(crate) int_div: HashSet<DefId>,
+    /// Each use of one of them, with its type, checked once types settle.
+    pub(crate) div_uses: Vec<(Span, Dt, DefId)>,
     pub(crate) fns: HashMap<DefId, FnSig<'a>>,
     pub(crate) structs: HashMap<DefId, StructInfo<'a>>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -169,6 +181,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             types: Vec::new(),
             def_at,
             locals: HashMap::new(),
+            adaptive: HashMap::new(),
+            int_div: HashSet::new(),
+            div_uses: Vec::new(),
             fns: HashMap::new(),
             structs: HashMap::new(),
             layers: HashMap::new(),
@@ -217,6 +232,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
 
+        self.division_uses();
         // What is still open now, no context determined: a weak value. Found
         // before any default is given, since defaulting one value settles
         // every value that shares its variable.
@@ -248,10 +264,13 @@ impl<'a, 'r> Checker<'a, 'r> {
             .map(|(def, _)| *def)
             .collect();
         untyped.sort_unstable();
+        let mut adaptive: Vec<DefId> = self.adaptive.keys().copied().collect();
+        adaptive.sort_unstable();
         Checked {
             types,
             errors: self.errors,
             untyped,
+            adaptive,
             weak,
         }
     }
@@ -561,6 +580,26 @@ impl<'a, 'r> Checker<'a, 'r> {
                     None,
                     None,
                 ),
+                // A weak integer literal takes its type when the program
+                // runs, but one past every integer type fits none, typed
+                // code or untyped (decision 133's fix).
+                (None, Some(v)) if is_weak && weak_int(ty) => {
+                    let message = if v > i128::from(u64::MAX) {
+                        format!(
+                            "integer literal `{text}` is too large for any integer type; the widest, `u64`, holds 0 to {}",
+                            u64::MAX
+                        )
+                    } else if v < i128::from(i64::MIN) {
+                        format!(
+                            "integer literal `{text}` is too small for any integer type; the widest signed one, `i64`, holds {} to {}",
+                            i64::MIN,
+                            i64::MAX
+                        )
+                    } else {
+                        continue;
+                    };
+                    self.error(CheckErrorKind::LiteralRange, lit.at, message, None, None);
+                }
                 (None, Some(_)) => {}
             }
         }
@@ -1052,6 +1091,11 @@ impl<'a, 'r> Checker<'a, 'r> {
                         _ => None,
                     };
                     let ty = self.zonk(&value, untyped.is_none());
+                    if matches!(untyped, Some(Kind::Number | Kind::Int))
+                        && self.has_division(&decl.value)
+                    {
+                        self.int_div.insert(def);
+                    }
                     ConstInfo { ty, untyped }
                 }
             };
@@ -1231,10 +1275,15 @@ impl<'a, 'r> Checker<'a, 'r> {
     fn stmt(&mut self, stmt: &Stmt<'a>) -> Ty {
         match &stmt.kind {
             StmtKind::Let {
-                name, ty, value, ..
+                mutable,
+                name,
+                ty,
+                value,
             } => {
                 let got = self.expr(value);
-                self.bind_let(*name, ty.as_ref(), got, value.span);
+                let constant = !*mutable && ty.is_none() && self.constant_expr(value);
+                let division = constant && self.has_division(value);
+                self.bind_let(*name, ty.as_ref(), got, value.span, (constant, division));
                 Ty::Unit
             }
             StmtKind::Assign { target, value } => {
@@ -1269,9 +1318,43 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
-    /// Binds a `let`, once its value is typed.
+    /// Binds a `let`, once its value is typed. An immutable `let` of a
+    /// constant expression whose number kind no context fixed adapts to each
+    /// use, like an untyped constant (decision 128): it keeps its kind,
+    /// computed as an `i64` or `f64` where it is, and each use takes its own
+    /// type. Otherwise it gets its default now, as decision 40 says (`let mut
+    /// k = 3;` is an `i64`).
     #[inline(never)]
-    fn bind_let(&mut self, name: Ident<'a>, ty: Option<&Type<'a>>, got: Ty, at: Span) {
+    fn bind_let(
+        &mut self,
+        name: Ident<'a>,
+        ty: Option<&Type<'a>>,
+        got: Ty,
+        at: Span,
+        (constant, division): (bool, bool),
+    ) {
+        let Some(def) = self.def_of(name) else {
+            return;
+        };
+        if constant {
+            if let Ty::Tensor(t) = &got {
+                // Still open: no suffix, annotation or context fixed it.
+                let open = matches!(self.infer.resolve(t.dtype), Dt::Var(_));
+                let kind = match self.infer.kind(t.dtype) {
+                    Some(k @ (Kind::Number | Kind::Int | Kind::Float)) if open => Some(k),
+                    _ => None,
+                };
+                if let (Some(kind), true) = (kind, t.shape.is_scalar()) {
+                    let open = self.zonk(&got, false);
+                    self.adaptive.insert(def, kind);
+                    if division && kind != Kind::Float {
+                        self.int_div.insert(def);
+                    }
+                    self.locals.insert(def, open);
+                    return;
+                }
+            }
+        }
         let bound = match ty {
             Some(ann) => {
                 let expected = self.ty_of(ann);
@@ -1281,8 +1364,103 @@ impl<'a, 'r> Checker<'a, 'r> {
             None => got,
         };
         let bound = self.zonk(&bound, true);
-        if let Some(def) = self.def_of(name) {
-            self.locals.insert(def, bound);
+        self.locals.insert(def, bound);
+    }
+
+    /// True if `e` divides with `/`, or names a constant whose value a `/`
+    /// computed: the integer constants that must never become floats.
+    fn has_division(&self, e: &Expr<'a>) -> bool {
+        use efe_parser::{BinaryOp as B, ExprKind as E};
+        match &e.kind {
+            E::Binary { op, lhs, rhs } => {
+                *op == B::Div || self.has_division(lhs) || self.has_division(rhs)
+            }
+            E::Paren(inner) => self.has_division(inner),
+            E::Unary { operand, .. } => self.has_division(operand),
+            E::Call { args, .. } => args.iter().any(|a| self.has_division(&a.value)),
+            E::Name(_) => self
+                .use_def(e.span)
+                .is_some_and(|d| self.int_div.contains(&d)),
+            _ => false,
+        }
+    }
+
+    /// Records a use of a constant whose value a `/` computed, to check its
+    /// type once inference is done.
+    pub(crate) fn note_division_use(&mut self, def: DefId, span: Span, ty: &Ty) {
+        if let (true, Ty::Tensor(t)) = (self.int_div.contains(&def), ty) {
+            self.div_uses.push((span, t.dtype, def));
+        }
+    }
+
+    /// Reports each use, as a float, of an integer constant a `/` computed:
+    /// `let q = 7 / 2;` is 3, so `x * q` with an `f32` `x` would give 9.0
+    /// where `x * (7 / 2)` gives 10.5. A use whose type is a float, or still
+    /// open but of float kind, is an error; `f32(q)` converts explicitly.
+    #[inline(never)]
+    fn division_uses(&mut self) {
+        for (span, dt, _) in std::mem::take(&mut self.div_uses) {
+            let shown = match self.infer.resolve(dt) {
+                Dt::Known(ElemType::Num(d)) if is_float(ElemType::Num(d)) => Some(d.as_str()),
+                r @ Dt::Var(_) if self.infer.kind(r) == Some(Kind::Float) => Some("f32"),
+                _ => None,
+            };
+            let Some(ty) = shown else {
+                continue;
+            };
+            let name = self.text(span);
+            let used = if matches!(self.infer.resolve(dt), Dt::Var(_)) {
+                "a float".to_owned()
+            } else {
+                format!("`{ty}`")
+            };
+            self.error(
+                CheckErrorKind::IntegerDivision,
+                span,
+                format!(
+                    "`{name}` is an integer computed with `/`, which rounds toward zero, so it can't be used as {used}"
+                ),
+                None,
+                Some(format!(
+                    "write the division with floats, as in `7.0 / 2.0`, or convert it: `{ty}({name})`"
+                )),
+            );
+        }
+    }
+
+    /// True if `e` is built only from number literals, arithmetic and bit
+    /// operators, and constants: top-level ones and adaptive locals
+    /// (decision 128). A call, even of `sqrt`, is not one.
+    fn constant_expr(&self, e: &Expr<'a>) -> bool {
+        use efe_parser::{BinaryOp as B, ExprKind as E, Lit};
+        match &e.kind {
+            E::Lit(Lit::Int { .. } | Lit::Float { .. }) => true,
+            E::Paren(inner) => self.constant_expr(inner),
+            E::Unary { operand, .. } => self.constant_expr(operand),
+            E::Binary { op, lhs, rhs } => {
+                matches!(
+                    op,
+                    B::Add
+                        | B::Sub
+                        | B::Mul
+                        | B::Div
+                        | B::Rem
+                        | B::Pow
+                        | B::BitAnd
+                        | B::BitOr
+                        | B::BitXor
+                        | B::Shl
+                        | B::Shr
+                ) && self.constant_expr(lhs)
+                    && self.constant_expr(rhs)
+            }
+            E::Name(_) => match self.use_def(e.span) {
+                Some(def) => {
+                    matches!(self.kind(def), DefKind::Const) || self.adaptive.contains_key(&def)
+                }
+                None => false,
+            },
+            _ => false,
         }
     }
 
@@ -2262,4 +2440,10 @@ fn largest_finite(d: efe_parser::Dtype) -> &'static str {
         D::F8E4M3 => "448",
         _ => "?",
     }
+}
+
+/// True if `ty`, a weak literal's type after defaults, is an integer type:
+/// the literal is an integer that no context made a float.
+fn weak_int(ty: Option<&Ty>) -> bool {
+    matches!(ty, Some(Ty::Tensor(t)) if matches!(t.dtype, Dt::Known(e) if is_int(e)))
 }

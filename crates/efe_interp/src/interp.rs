@@ -19,14 +19,14 @@
 //!
 //! A weak value (C4) takes the type it is checked against.
 //!
-//! # In-place writes (C10)
+//! # In-place writes (C10, decisions 106 and 122)
 //!
-//! `x[i] = v` lowers to `local.get`, `index_set`, `local.set` on one slot.
-//! When those three ops follow each other and nothing else reads the two
-//! values in between, the tensor moves out of the slot, is written, and
-//! moves back: if nothing else shares its storage, no copy is made. Another
-//! owner (`let mut a = b;` shares `b`'s storage) makes the write copy first,
-//! so `b` never changes.
+//! Values are shared until written, and a value moves on its last use
+//! instead of being shared ([`crate::moves`]): `x[i] = v`, `s = s + t`,
+//! `out = emit(out, t)`, `st.out = st.out + t` and `st.w[i] = v` then write
+//! in place when nothing else holds the value. Another owner (`let mut a =
+//! b;` shares `b`'s storage) makes the write copy first, so `b` never
+//! changes.
 //!
 //! # Stack
 //!
@@ -43,7 +43,7 @@ use efe_check::dim::{Atom, Dim, Poly};
 use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
 use efe_ir::{
     BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MemberRole, Module, Op, OpKind,
-    Region, ValueId,
+    Region, UnOp, ValueId,
 };
 use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
@@ -52,6 +52,7 @@ use crate::builtins;
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
+use crate::moves::{self, FIELD_OUT, LAST_READ, Moves, OWN, PLACE_OUT, TAKE_BASE};
 use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
@@ -85,20 +86,8 @@ struct Frame {
     values: Vec<Option<Value>>,
     slots: Vec<Option<Value>>,
     env: Env,
-}
-
-/// Which ops of a function move values instead of copying them (C10).
-#[derive(Default)]
-struct Moves {
-    /// `local.get` results taken out of their slot.
-    take_slot: HashSet<ValueId>,
-    /// `index_set` results whose base is moved, not shared.
-    take_base: HashSet<ValueId>,
-    /// Values a `local.set` moves into its slot.
-    take_set: HashSet<ValueId>,
-    /// `str` `add` results whose left operand is moved, not shared, so an
-    /// append with one owner writes in place (decision 106).
-    take_text: HashSet<ValueId>,
+    /// Which of this function's values move on their last use.
+    moves: Rc<Moves>,
 }
 
 pub(crate) struct Interp<'m, 'o> {
@@ -118,6 +107,8 @@ pub(crate) struct Interp<'m, 'o> {
     stack_budget: usize,
     pub(crate) stats: Stats,
     moves: Vec<Option<Rc<Moves>>>,
+    /// False to share every value instead of moving it (`Options::moves`).
+    moving: bool,
     /// The recording tape, while a function containing `grad` runs.
     tape: Option<Tape>,
     /// The generation of the latest tape: marks of others are stale.
@@ -144,6 +135,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             stack_budget: options.stack_budget,
             stats: Stats::default(),
             moves: vec![None; m.functions.len()],
+            moving: options.moves,
             tape: None,
             tape_gen: 0,
             tape_budget: options.tape_budget,
@@ -156,7 +148,18 @@ impl<'m, 'o> Interp<'m, 'o> {
     pub(crate) fn run(&mut self) -> R<()> {
         self.stack_base = stack_address();
         for (i, g) in self.m.globals.iter().enumerate() {
-            let v = self.invoke(g.init, Vec::new(), g.span, None)?;
+            let mut v = self.invoke(g.init, Vec::new(), g.span, None)?;
+            if g.untyped {
+                // Lowered as typed `i64` ops, an untyped constant's value
+                // carries no flag of its own: take it from the IR, so a use
+                // it doesn't fit gets the decision-125 hint, and one that
+                // `/` computed never silently becomes a float.
+                let (bits, idiv) = provenance(self.m.function(g.init), &self.globals);
+                if let Value::Tensor(t) = &mut v {
+                    t.bits = t.is_int() && bits;
+                    t.idiv = t.is_int() && idiv;
+                }
+            }
             self.globals[i] = Some(v);
         }
         let Some(main) = self.m.main else {
@@ -396,6 +399,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             values: vec![None; f.values.len()],
             slots: vec![None; f.slots.len()],
             env: Env::default(),
+            moves: self.moves(func),
         };
         self.enter(f, &mut fr, args, at)?;
         if let Some(s) = site {
@@ -613,7 +617,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             OpKind::Unreachable => Err(self.internal("reached `unreachable`", op.span)),
             _ => {
-                let v = self.simple(func, f, fr, op)?;
+                let v = self.simple(f, fr, op)?;
                 fr.values[op.result.0 as usize] = Some(v);
                 Ok(Flow::Next)
             }
@@ -927,11 +931,16 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     // ----- Values -----
 
-    fn get(&self, fr: &Frame, v: ValueId, at: Span) -> R<Value> {
-        match fr.values.get(v.0 as usize) {
-            Some(Some(x)) => Ok(x.clone()),
-            _ => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
-        }
+    /// The value `v`: moved out of the frame on its last use (an [`OWN`]
+    /// value), shared otherwise.
+    fn get(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
+        let own = fr.moves.has(v, OWN);
+        let found = match fr.values.get_mut(v.0 as usize) {
+            Some(x) if own => x.take(),
+            Some(x) => x.clone(),
+            None => None,
+        };
+        found.ok_or_else(|| self.internal(&format!("value %{} is used before it has one", v.0), at))
     }
 
     fn take(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
@@ -941,7 +950,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
     }
 
-    fn tensor(&self, fr: &Frame, v: ValueId, at: Span, what: &str) -> R<Tensor> {
+    fn tensor(&self, fr: &mut Frame, v: ValueId, at: Span, what: &str) -> R<Tensor> {
         match self.get(fr, v, at)? {
             Value::Tensor(t) => Ok(t),
             other => {
@@ -954,7 +963,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
     }
 
-    fn scalar_bool(&self, fr: &Frame, v: ValueId, at: Span, what: &str) -> R<bool> {
+    fn scalar_bool(&self, fr: &mut Frame, v: ValueId, at: Span, what: &str) -> R<bool> {
         let t = self.tensor(fr, v, at, what)?;
         t.as_bool().ok_or_else(|| {
             self.fail(
@@ -972,7 +981,11 @@ impl<'m, 'o> Interp<'m, 'o> {
         if let Some(Some(m)) = self.moves.get(i) {
             return m.clone();
         }
-        let m = Rc::new(analyze(self.m.function(func)));
+        let m = Rc::new(if self.moving {
+            moves::analyze(self.m.function(func))
+        } else {
+            Moves::none()
+        });
         if let Some(slot) = self.moves.get_mut(i) {
             *slot = Some(m.clone());
         }
@@ -1008,7 +1021,7 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     #[inline(never)]
     #[allow(clippy::too_many_lines)]
-    fn simple(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Value> {
+    fn simple(&mut self, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Value> {
         let at = op.span;
         let fail = |s: &Self, e: Fail| s.fail(e, at);
         match &op.kind {
@@ -1077,7 +1090,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             OpKind::Binary(b, x, y) => {
                 if Self::is_text(fr, *x) || Self::is_text(fr, *y) {
-                    return self.text_binary(func, fr, op, *b, *x, *y);
+                    return self.text_binary(fr, op, *b, *x, *y);
                 }
                 let what = format!("an operand of `{}`", b.symbol());
                 let (l, r) = (
@@ -1089,6 +1102,21 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .map_err(|e| fail(self, e))?;
                 self.record(Diff::Binary(*b), &[&l, &r], &mut v, at)?;
                 Ok(v)
+            }
+            OpKind::Adapt(x) => {
+                // An adaptive local's weak value takes this use's type, as
+                // an untyped constant's does at `global.get` (decision 128).
+                let t = self.tensor(fr, *x, at, "an adaptive local")?;
+                let weak = Tensor {
+                    weak: t.dtype() != ElemType::Bool,
+                    ..t
+                };
+                match Self::dtype_of(&op.ty, &fr.env) {
+                    Some(e) => adopt(&weak, e)
+                        .map(Value::Tensor)
+                        .map_err(|e| fail(self, e)),
+                    None => Ok(Value::Tensor(weak)),
+                }
             }
             OpKind::Convert(x) if matches!(op.ty, Ty::Str) => {
                 // `str(x)`: `print`'s text of one value (decision 108).
@@ -1123,7 +1151,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(v)
             }
             OpKind::Range { start, end } => {
-                let bound = |s: &Self, fr: &Frame, v: &Option<ValueId>| -> R<Option<i64>> {
+                let bound = |s: &Self, fr: &mut Frame, v: &Option<ValueId>| -> R<Option<i64>> {
                     match v {
                         Some(v) => {
                             let t = s.tensor(fr, *v, at, "a range's bound")?;
@@ -1157,12 +1185,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 indices,
                 value,
             } => {
-                let moves = self.moves(func);
-                let b = if moves.take_base.contains(&op.result) {
-                    self.take(fr, *base, at)?
-                } else {
-                    self.get(fr, *base, at)?
-                };
+                let b = self.get(fr, *base, at)?;
                 let Value::Tensor(b) = b else {
                     return Err(fail(self, Fail::new("only a tensor can be indexed")));
                 };
@@ -1179,6 +1202,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     shape: b.shape.clone(),
                     weak: b.weak,
                     bits: b.bits,
+                    idiv: b.idiv,
                     mark: b.mark,
                 });
                 let mut copied = false;
@@ -1192,6 +1216,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                     self.record(Diff::IndexSet(&items), &[&base, &given], &mut out, at)?;
                 }
                 Ok(out)
+            }
+            OpKind::Field { base, name, index } if fr.moves.has(op.result, PLACE_OUT) => {
+                self.place_out(fr, op, *base, name)
+            }
+            OpKind::Field { base, name, index } if fr.moves.has(op.result, FIELD_OUT) => {
+                self.field_out(fr, *base, name, *index, at)
             }
             OpKind::Field { base, name, index } => {
                 let b = self.get(fr, *base, at)?;
@@ -1220,7 +1250,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                 index,
                 value,
             } => {
-                let b = self.get(fr, *base, at)?;
+                let b = if fr.moves.has(op.result, TAKE_BASE) {
+                    self.take(fr, *base, at)?
+                } else {
+                    self.get(fr, *base, at)?
+                };
                 let v = self.get(fr, *value, at)?;
                 self.field_set(b, name, *index, v, at)
             }
@@ -1323,9 +1357,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 self.check_op(v, &op.ty, *reason, &mut fr.env, at)
             }
             OpKind::LocalGet(s) => {
-                let moves = self.moves(func);
+                let last = fr.moves.has(op.result, LAST_READ);
                 let slot = fr.slots.get_mut(s.0 as usize);
-                let v = if moves.take_slot.contains(&op.result) {
+                let v = if last {
                     slot.and_then(Option::take)
                 } else {
                     slot.and_then(|x| x.clone())
@@ -1335,12 +1369,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 })
             }
             OpKind::LocalSet(s, v) => {
-                let moves = self.moves(func);
-                let val = if moves.take_set.contains(v) {
-                    self.take(fr, *v, at)?
-                } else {
-                    self.get(fr, *v, at)?
-                };
+                let val = self.get(fr, *v, at)?;
                 if let Some(slot) = fr.slots.get_mut(s.0 as usize) {
                     *slot = Some(val);
                 }
@@ -1393,7 +1422,6 @@ impl<'m, 'o> Interp<'m, 'o> {
     #[inline(never)]
     fn text_binary(
         &mut self,
-        func: FuncId,
         fr: &mut Frame,
         op: &Op,
         b: BinOp,
@@ -1401,12 +1429,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         y: ValueId,
     ) -> R<Value> {
         let at = op.span;
-        let moves = self.moves(func);
-        let l = if b == BinOp::Add && moves.take_text.contains(&op.result) {
-            self.take(fr, x, at)?
-        } else {
-            self.get(fr, x, at)?
-        };
+        let l = self.get(fr, x, at)?;
         let r = self.get(fr, y, at)?;
         let (mut l, r) = match (l, r) {
             (Value::Str(l), Value::Str(r)) => (l, r),
@@ -1454,7 +1477,13 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// between two character boundaries (decisions 105 and 113). The rules
     /// and messages are the checker's (`efe_check::text`).
     #[inline(never)]
-    fn text_index(&mut self, fr: &Frame, base: ValueId, indices: &[ValueId], at: Span) -> R<Value> {
+    fn text_index(
+        &mut self,
+        fr: &mut Frame,
+        base: ValueId,
+        indices: &[ValueId],
+        at: Span,
+    ) -> R<Value> {
         let Value::Str(s) = self.get(fr, base, at)? else {
             return Err(self.internal("a `str` index without a `str`", at));
         };
@@ -1579,26 +1608,35 @@ impl<'m, 'o> Interp<'m, 'o> {
     }
 
     fn field(&self, b: Value, name: &str, index: Option<u32>, at: Span) -> R<Value> {
-        match &b {
+        match b {
             Value::Struct(a) | Value::Layer(a) => {
                 let i = match index {
                     Some(i) => Some(i as usize),
                     None => self.field_position(a.def, name),
                 };
-                i.and_then(|i| a.fields.get(i).cloned()).ok_or_else(|| {
-                    self.fail(
-                        Fail::new(format!(
-                            "`{}` has no field `{name}`",
-                            self.m.def_name(a.def)
-                        )),
+                let def = a.def;
+                // A struct held only here gives its field up; a shared one
+                // shares it (C10).
+                let got = match (i, Rc::try_unwrap(a)) {
+                    (Some(i), Ok(mut agg)) if i < agg.fields.len() => {
+                        Some(std::mem::replace(&mut agg.fields[i], Value::Unit))
+                    }
+                    (Some(i), Err(a)) => a.fields.get(i).cloned(),
+                    _ => None,
+                };
+                match got {
+                    Some(Value::Moved) => Err(self.moved(name, at)),
+                    Some(v) => Ok(v),
+                    None => Err(self.fail(
+                        Fail::new(format!("`{}` has no field `{name}`", self.m.def_name(def))),
                         at,
-                    )
-                })
+                    )),
+                }
             }
             Value::Tensor(t) if name == "T" => {
                 let call = builtins::Call {
                     func: Builtin::Transpose,
-                    args: &[Value::Tensor(t.clone())],
+                    args: &[Value::Tensor(t)],
                     options: &[],
                     dtype: None,
                 };
@@ -1606,7 +1644,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 builtins::call(&call, &mut rng).map_err(|e| self.fail(e, at))
             }
             other => {
-                let shown = type_text(other, &|d| self.m.def_name(d).to_owned());
+                let shown = type_text(&other, &|d| self.m.def_name(d).to_owned());
                 Err(self.fail(Fail::new(format!("`{shown}` has no field `{name}`")), at))
             }
         }
@@ -1641,6 +1679,76 @@ impl<'m, 'o> Interp<'m, 'o> {
         } else {
             Value::Struct(agg)
         })
+    }
+
+    /// A field read after a move left it empty: a fault of the move
+    /// analysis, never of the program.
+    fn moved(&self, name: &str, at: Span) -> Stop {
+        self.internal(&format!("field `{name}` read after it was moved"), at)
+    }
+
+    /// A [`FIELD_OUT`] read: the field moves out of the struct value `base`,
+    /// whose only other reader, a `field_set` of the same field, refills it.
+    #[inline(never)]
+    fn field_out(
+        &mut self,
+        fr: &mut Frame,
+        base: ValueId,
+        name: &str,
+        index: Option<u32>,
+        at: Span,
+    ) -> R<Value> {
+        let i = index.map(|i| i as usize);
+        let got = match fr.values.get_mut(base.0 as usize) {
+            Some(Some(Value::Struct(a) | Value::Layer(a))) => i.and_then(|i| {
+                Rc::make_mut(a)
+                    .fields
+                    .get_mut(i)
+                    .map(|f| std::mem::replace(f, Value::Moved))
+            }),
+            _ => None,
+        };
+        match got {
+            Some(Value::Moved) => Err(self.moved(name, at)),
+            Some(v) => Ok(v),
+            None => Err(self.internal(&format!("no field `{name}` to move out"), at)),
+        }
+    }
+
+    /// A [`PLACE_OUT`] read, the end of `local.get $s` and `field`s: the field
+    /// moves out of the struct in slot `s`, which the assignment after it
+    /// refills. Copies the structs on the way down only where shared.
+    #[inline(never)]
+    fn place_out(&mut self, fr: &mut Frame, op: &Op, base: ValueId, name: &str) -> R<Value> {
+        let at = op.span;
+        // The struct read so far: dropped first, so the slot's is unshared.
+        drop(self.take(fr, base, at)?);
+        let moves = Rc::clone(&fr.moves);
+        let Some((s, path)) = moves.place(op.result) else {
+            return Err(self.internal("a moved field without its path", at));
+        };
+        let mut cur = fr.slots.get_mut(s.0 as usize).and_then(Option::as_mut);
+        let (last, down) = path
+            .split_last()
+            .ok_or_else(|| self.internal("an empty field path", at))?;
+        for i in down {
+            cur = match cur {
+                Some(Value::Struct(a) | Value::Layer(a)) => Rc::make_mut(a).fields.get_mut(*i),
+                _ => None,
+            };
+        }
+        let got = match cur {
+            Some(Value::Struct(a) | Value::Layer(a)) => Rc::make_mut(a)
+                .fields
+                .get_mut(*last)
+                .map(|f| std::mem::replace(f, Value::Moved)),
+            _ => None,
+        };
+        match got {
+            Some(Value::Moved) => Err(self.moved(name, at)),
+            Some(v) => Ok(v),
+            None => Err(self.internal(&format!("no field `{name}` to move out"), at)),
+        }
     }
 
     /// A struct or layer from its fields, each checked against its declared
@@ -2150,102 +2258,70 @@ fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
     Ok(t)
 }
 
-/// Which values of `f` can move instead of being shared: a value a
-/// `local.set` alone reads, defined in its region; and the
-/// `local.get`/`index_set`/`local.set` chains on one slot, each value read
-/// once.
-fn analyze(f: &Function) -> Moves {
-    let mut uses: HashMap<ValueId, usize> = HashMap::new();
-    count_uses(&f.body, &mut uses);
-    let mut m = Moves::default();
-    mark(&f.body, &uses, &mut m);
-    m
-}
-
-fn count_uses(r: &Region, uses: &mut HashMap<ValueId, usize>) {
-    for op in &r.ops {
-        for v in op.kind.operands() {
-            *uses.entry(v).or_insert(0) += 1;
-        }
-        for inner in op.kind.regions() {
-            count_uses(inner, uses);
-        }
+/// Whether a value `f` returns was computed by a bit operator (`& | ^ << >>
+/// !`), and whether by an integer `/`, or from a value that was, a constant
+/// named included (`globals`, computed in order): an untyped constant such
+/// as `1 << 7`, `7 / 2` or `Q + 1`, whose stored `i64` must still say so
+/// where it is used (decision 125, and decision 133's fix). Its result is an
+/// integer, so a `!` here is the bitwise one. An explicit conversion ends
+/// the chain.
+fn provenance(f: &Function, globals: &[Option<Value>]) -> (bool, bool) {
+    fn int(ty: &Ty) -> bool {
+        matches!(ty, Ty::Tensor(t) if matches!(t.dtype, Dt::Known(e) if !efe_check::ty::is_float(e)))
     }
-}
-
-fn mark(r: &Region, uses: &HashMap<ValueId, usize>, m: &mut Moves) {
-    // A value defined in this region and read once, by a `local.set` here,
-    // moves into the slot: each run of the region defines it afresh.
-    let defined: HashSet<ValueId> = r.ops.iter().map(|op| op.result).collect();
-    for op in &r.ops {
-        if let OpKind::LocalSet(_, v) = &op.kind {
-            if defined.contains(v) && uses.get(v).copied() == Some(1) {
-                m.take_set.insert(*v);
-            }
-        }
-    }
-    // A `str` `+` whose left operand is defined in this region and read
-    // only here takes it, so appending to text with one owner writes in
-    // place (decision 106): `a + b + c` copies `a` once, not twice.
-    for op in &r.ops {
-        if let OpKind::Binary(BinOp::Add, x, _) = &op.kind {
-            if matches!(op.ty, Ty::Str) && defined.contains(x) && uses.get(x).copied() == Some(1) {
-                m.take_text.insert(op.result);
-            }
-        }
-    }
-    // `local.get $s`, then `add`s each taking the one before, then
-    // `local.set $s`, in a row: what lowering makes of `s = s + e1 + … + en`
-    // (it evaluates the `e`s first). The text moves out of its slot, is
-    // appended to in place, and moves back.
-    for (k, op) in r.ops.iter().enumerate() {
-        let OpKind::LocalGet(s) = &op.kind else {
-            continue;
-        };
-        let mut last = op.result;
-        let mut j = k + 1;
-        while let Some(next) = r.ops.get(j) {
-            match &next.kind {
-                OpKind::Binary(BinOp::Add, x, _)
-                    if *x == last && m.take_text.contains(&next.result) =>
-                {
-                    last = next.result;
-                    j += 1;
+    fn walk(
+        r: &Region,
+        globals: &[Option<Value>],
+        flags: &mut HashMap<ValueId, (bool, bool)>,
+        found: &mut (bool, bool),
+    ) {
+        for op in &r.ops {
+            let mut from = (false, false);
+            match &op.kind {
+                OpKind::Convert(_) => {}
+                OpKind::GlobalGet(g) => {
+                    if let Some(Some(Value::Tensor(t))) = globals.get(g.0 as usize) {
+                        from = (t.bits, t.idiv);
+                    }
                 }
-                _ => break,
+                kind => {
+                    for v in kind.operands() {
+                        if let Some(&(b, d)) = flags.get(&v) {
+                            from = (from.0 || b, from.1 || d);
+                        }
+                    }
+                    from.0 |= matches!(
+                        kind,
+                        OpKind::Unary(UnOp::Not, _)
+                            | OpKind::Binary(
+                                BinOp::BitAnd
+                                    | BinOp::BitOr
+                                    | BinOp::BitXor
+                                    | BinOp::Shl
+                                    | BinOp::Shr,
+                                _,
+                                _
+                            )
+                    );
+                    from.1 |= matches!(kind, OpKind::Binary(BinOp::Div, _, _)) && int(&op.ty);
+                }
+            }
+            if from != (false, false) {
+                flags.insert(op.result, from);
+            }
+            if let OpKind::Return(Some(v)) = &op.kind {
+                if let Some(&(b, d)) = flags.get(v) {
+                    *found = (found.0 || b, found.1 || d);
+                }
+            }
+            for inner in op.kind.regions() {
+                walk(inner, globals, flags, found);
             }
         }
-        let closes = matches!(
-            r.ops.get(j).map(|o| &o.kind),
-            Some(OpKind::LocalSet(s2, v)) if s2 == s && *v == last
-        );
-        if j > k + 1 && closes && m.take_set.contains(&last) {
-            m.take_slot.insert(op.result);
-        }
     }
-    for w in r.ops.windows(3) {
-        let (OpKind::LocalGet(s1), OpKind::IndexSet { base, .. }, OpKind::LocalSet(s2, set)) =
-            (&w[0].kind, &w[1].kind, &w[2].kind)
-        else {
-            continue;
-        };
-        let once = |v: &ValueId| uses.get(v).copied() == Some(1);
-        if s1 == s2
-            && *base == w[0].result
-            && *set == w[1].result
-            && once(&w[0].result)
-            && once(&w[1].result)
-        {
-            m.take_slot.insert(w[0].result);
-            m.take_base.insert(w[1].result);
-            m.take_set.insert(w[1].result);
-        }
-    }
-    for op in &r.ops {
-        for inner in op.kind.regions() {
-            mark(inner, uses, m);
-        }
-    }
+    let mut found = (false, false);
+    walk(&f.body, globals, &mut HashMap::new(), &mut found);
+    found
 }
 
 /// The address of a local of this call, as a number: how deep the stack is.

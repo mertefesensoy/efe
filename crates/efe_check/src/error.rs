@@ -90,6 +90,9 @@ pub enum CheckErrorKind {
     /// An integer literal outside the range of the type it has, or beyond
     /// what any integer type holds.
     LiteralRange,
+    /// An integer constant computed with `/` used as a float: `let q = 7 /
+    /// 2;` is 3, where `x * (7 / 2)` with a float `x` divides exactly.
+    IntegerDivision,
     /// A layer built without any member that gives a size one of the
     /// initializers it runs reads.
     LayerSize,
