@@ -44,6 +44,7 @@
 
 mod chars;
 mod error;
+mod fstr;
 mod lexer;
 mod number;
 mod render;
@@ -52,6 +53,7 @@ mod token;
 mod unescape;
 
 pub use error::{LexError, LexErrorKind, UnicodeEscapeError};
+pub use fstr::{FStrPart, fstr_parts, unescape_fstr};
 pub use number::int_value;
 pub use render::{render_error, render_labeled_report, render_report};
 pub use span::Span;

@@ -293,19 +293,17 @@ fn argmax_gives_i64_positions() {
 }
 
 #[test]
-fn load_idx_takes_a_string_literal_and_gives_a_tensor_of_unknown_type() {
+fn load_idx_takes_a_str_and_gives_a_tensor_of_unknown_type() {
     let src = "fn f() {\n    let a = load_idx(\"data/t10k-labels-idx1-ubyte\");\n    let b: tensor[u8; 10000] = load_idx(\"data/t10k-labels-idx1-ubyte\");\n}";
     clean(src);
     assert_eq!(
         type_of(src, "load_idx(\"data/t10k-labels-idx1-ubyte\")", 0),
         "tensor[_]"
     );
-    let e = one_error("fn f() {\n    let p = \"data/x\";\n    let a = load_idx(p);\n}");
-    assert_eq!(e.1, "`load_idx` takes its path as a string literal");
-    assert_eq!(
-        e.4.as_deref(),
-        Some("write the path in quotes, as in `load_idx(\"data/train-labels-idx1-ubyte\")`")
-    );
+    // Any `str` is a path (decision 109, Stage G1c).
+    clean("fn f() {\n    let p = \"data/x\";\n    let a = load_idx(p);\n}");
+    let e = one_error("fn f(x: f32) { let a = load_idx(x); }");
+    assert_eq!(e.1, "`load_idx` takes its path as a `str`, not `f32`");
     one_error("fn f() { let a = load_idx(3); }");
     one_error("fn f() { let a = load_idx(); }");
 }

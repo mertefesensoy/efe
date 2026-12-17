@@ -415,6 +415,21 @@ impl SpanCheck<'_> {
                 self.expr(span, expr);
                 self.expr(span, wrt);
             }
+            ExprKind::Interp(parts) => {
+                for part in parts {
+                    match part {
+                        efe_parser::InterpPart::Text { span: at, .. } => {
+                            self.node(span, *at, "text")
+                        }
+                        efe_parser::InterpPart::Hole { expr, spec } => {
+                            self.expr(span, expr);
+                            if let Some((_, at)) = spec {
+                                self.node(span, *at, "spec");
+                            }
+                        }
+                    }
+                }
+            }
             ExprKind::If(if_expr) => {
                 self.expr(span, &if_expr.cond);
                 self.block(span, &if_expr.then_block);

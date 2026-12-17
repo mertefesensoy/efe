@@ -37,7 +37,7 @@ use std::borrow::Cow;
 use efe_lexer::{Span, Token, TokenKind};
 
 use super::{ListCtx, Parser};
-use crate::ast::{Arg, BinaryOp, Block, Expr, ExprKind, Ident, IfExpr, Lit, UnaryOp};
+use crate::ast::{Arg, BinaryOp, Block, Expr, ExprKind, Ident, IfExpr, InterpPart, Lit, UnaryOp};
 use crate::error::{Found, ParseErrorKind};
 
 /// Binding powers of the non-associative and pseudo levels.
@@ -187,6 +187,7 @@ impl<'a> Parser<'a, '_> {
             | TokenKind::Int { .. }
             | TokenKind::Float { .. }
             | TokenKind::Str(_)
+            | TokenKind::FStr(_)
             | TokenKind::True
             | TokenKind::False
             | TokenKind::LParen
@@ -857,10 +858,85 @@ impl<'a> Parser<'a, '_> {
             TokenKind::LBrace => self.parse_block_expr(),
             TokenKind::If => self.parse_if(),
             TokenKind::Grad => self.parse_grad(),
+            TokenKind::FStr(raw) => self.parse_fstring(raw),
             TokenKind::Error => self.absorb_lex_error(),
             TokenKind::Ident(_) if self.struct_literal_ahead() => self.struct_literal(),
             _ => self.parse_leaf(),
         }
+    }
+
+    /// An `f"…"` string (decisions 110 and 112): its text and holes. Each
+    /// hole's expression is lexed on its own (the lexer already checked it)
+    /// and parsed by a parser of its own that starts at this depth, with the
+    /// hole counted as one nesting level, as a parenthesis is: a hole can't
+    /// hold another `f"…"` (no string can go inside one), so this recursion
+    /// is at most one level of parsers deep.
+    #[inline(never)]
+    fn parse_fstring(&mut self, raw: &'a str) -> Expr<'a> {
+        if !self.enter() {
+            return self.group_too_deep();
+        }
+        let tok = self.bump();
+        // The text starts after `f"`.
+        let base = tok.span.start + 2;
+        let mut parts = Vec::new();
+        for part in efe_lexer::fstr_parts(raw) {
+            match part {
+                efe_lexer::FStrPart::Text { start, end } => parts.push(InterpPart::Text {
+                    raw: raw.get(start..end).unwrap_or(""),
+                    span: Span::new(base + start, base + end),
+                }),
+                efe_lexer::FStrPart::Hole { start, end, spec } => {
+                    let expr = self.parse_hole(tok, raw, base, start, end);
+                    let spec = spec
+                        .map(|(a, b)| (raw.get(a..b).unwrap_or(""), Span::new(base + a, base + b)));
+                    parts.push(InterpPart::Hole { expr, spec });
+                }
+            }
+        }
+        self.leave();
+        Expr {
+            kind: ExprKind::Interp(parts),
+            span: tok.span,
+        }
+    }
+
+    /// The expression of one hole, at `raw[start..end]`, parsed on its own
+    /// tokens with spans and positions placed in the source.
+    #[inline(never)]
+    fn parse_hole(
+        &mut self,
+        tok: Token<'a>,
+        raw: &'a str,
+        base: usize,
+        start: usize,
+        end: usize,
+    ) -> Expr<'a> {
+        let text = raw.get(start..end).unwrap_or("");
+        let col = tok.col
+            + 2
+            + u32::try_from(raw.get(..start).unwrap_or("").chars().count()).unwrap_or(0);
+        let mut toks = efe_lexer::lex(text).tokens;
+        for t in &mut toks {
+            t.span = Span::new(t.span.start + base + start, t.span.end + base + start);
+            t.col = col + t.col - 1;
+            t.line = tok.line;
+            t.preceded_by_newline = false;
+        }
+        let mut sub = Box::new(super::Parser::new(self.src, &toks));
+        sub.depth = self.depth;
+        sub.peak = self.depth;
+        let expr = sub.parse_expr();
+        if !sub.at_eof() {
+            sub.expected_hint("`}` after the value", Some("a hole holds one expression"));
+        }
+        self.peak = self.peak.max(sub.peak);
+        for e in std::mem::take(&mut sub.errors) {
+            if self.reported.insert(e.span.start) {
+                self.errors.push(e);
+            }
+        }
+        expr
     }
 
     /// A name or a literal, or an unexpected token.

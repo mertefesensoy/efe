@@ -48,9 +48,7 @@ let SAMPLE_LEN: i64 = 60;
 let TEMPERATURE: f32 = 0.5;
 let QUICK = false;
 
-fn corpus() -> tensor[u8; _] {
-    load_bytes("PATH")
-}
+let CORPUS = "PATH";
 
 // ----- Config: end -----"#;
 

@@ -373,8 +373,31 @@ pub enum ExprKind<'a> {
     If(Box<IfExpr<'a>>),
     /// A block used as a value: `{ stmts; tail }`.
     Block(Box<Block<'a>>),
+    /// An interpolated string, `f"step {i} loss {l:.3}"` (decisions 110 and
+    /// 112): its text and holes in order.
+    Interp(Vec<InterpPart<'a>>),
     /// Source that could not be parsed as an expression.
     Error,
+}
+
+/// One part of an interpolated string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterpPart<'a> {
+    /// Text, as written: escapes and `{{`/`}}` unprocessed
+    /// (`efe_lexer::unescape_fstr` processes them).
+    Text {
+        /// The raw text.
+        raw: &'a str,
+        /// Where it is.
+        span: Span,
+    },
+    /// A `{value}` or `{value:spec}` hole.
+    Hole {
+        /// The value.
+        expr: Expr<'a>,
+        /// The format spec after the `:`, as written, and where it is.
+        spec: Option<(&'a str, Span)>,
+    },
 }
 
 /// A literal, keeping the lexer's payload.

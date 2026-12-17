@@ -17,6 +17,10 @@
 
 use efe_ir::Module;
 
+use efe_check::fmt::{Kind, Radix};
+use efe_parser::{Dtype, ElemType};
+
+use crate::error::Fail;
 use crate::round::{self, BF16, F8E4M3, F8E5M2, F16, Fmt};
 use crate::value::{Data, Tensor, Value};
 
@@ -182,4 +186,91 @@ fn narrow_text(code: u16, fmt: Fmt) -> String {
         }
     }
     format!("{v:?}")
+}
+
+// ----- Text from values: `str(x)` and interpolation (decisions 108, 112) -----
+
+/// `str(x)`: the text `print` shows for one value (a number, a `bool`, or a
+/// `str` itself), so the two always agree (decision 108).
+///
+/// # Errors
+///
+/// A tensor of rank 1 or more, a struct, a layer or a range: `str` formats
+/// one value. A `u8` row gets the hint to decode it with `from_utf8`.
+pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
+    match v {
+        Value::Str(s) => Ok(s.to_string()),
+        Value::Tensor(t) if t.shape.is_empty() => Ok(tensor_text(&t.settled())),
+        other => {
+            let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());
+            let fail = Fail::new(format!("`str` formats one value, not `{shown}`"));
+            Err(match other {
+                Value::Tensor(t) if t.rank() == 1 && t.dtype() == ElemType::Num(Dtype::U8) => {
+                    fail.hint("decode bytes with `from_utf8(b)`")
+                }
+                _ => fail,
+            })
+        }
+    }
+}
+
+/// One interpolated value, `{v}` or `{v:spec}` (decisions 112 and 123).
+/// With no spec, `print`'s text of any value. With one, which the checker
+/// has read and checked when it could, a scalar or a `str`: a float to
+/// `.precision` digits, an integer in a radix (two's complement within its
+/// type's width when negative, as in Rust), then padded to the width.
+///
+/// # Errors
+///
+/// A spec that can't be read, or that doesn't fit the value (only when the
+/// value's type wasn't known while checking).
+pub fn interpolate(v: &Value, spec: &str, m: &Module) -> Result<String, Fail> {
+    if spec.is_empty() {
+        return Ok(value_text(v, m));
+    }
+    let s = efe_check::fmt::parse(spec).map_err(Fail::new)?;
+    let (kind, body) = match v {
+        Value::Str(text) => (Kind::Text, text.to_string()),
+        Value::Tensor(t) if t.shape.is_empty() => {
+            let t = t.settled();
+            match t.dtype() {
+                ElemType::Bool => (Kind::Bool, elem_text(&t.data, 0)),
+                ElemType::Num(d) if crate::value::is_float(d) => {
+                    let x = t.data.f64_at(0);
+                    let body = match (s.precision, special(x)) {
+                        (_, Some(text)) => text,
+                        (Some(p), None) => format!("{x:.p$}"),
+                        (None, None) => elem_text(&t.data, 0),
+                    };
+                    (Kind::Float, body)
+                }
+                ElemType::Num(d) => (Kind::Int, int_text(t.data.i128_at(0), d, s.radix)),
+            }
+        }
+        other => {
+            let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());
+            return Err(Fail::new(format!(
+                "a format spec applies to one value or a `str`, not `{shown}`"
+            )));
+        }
+    };
+    s.check(kind).map_err(Fail::new)?;
+    Ok(s.pad(&body, matches!(kind, Kind::Int | Kind::Float)))
+}
+
+/// An integer in a radix: a negative one as its two's complement within
+/// `d`'s width, as Rust writes `{:x}` of an `i8` -1 as `ff`.
+fn int_text(v: i128, d: Dtype, radix: Option<Radix>) -> String {
+    let Some(radix) = radix else {
+        return v.to_string();
+    };
+    let bits = efe_check::bits::width(d).unwrap_or(64);
+    #[allow(clippy::cast_sign_loss)]
+    let u = (v as u128) & ((1_u128 << bits) - 1);
+    match radix {
+        Radix::Hex => format!("{u:x}"),
+        Radix::UpperHex => format!("{u:X}"),
+        Radix::Binary => format!("{u:b}"),
+        Radix::Octal => format!("{u:o}"),
+    }
 }

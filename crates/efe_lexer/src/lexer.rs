@@ -285,10 +285,14 @@ impl<'a> Lexer<'a> {
         TokenKind::Error
     }
 
-    /// Identifier or keyword. The first char is consumed.
+    /// Identifier or keyword, or an `f"…"` string. The first char is
+    /// consumed.
     fn scan_ident(&mut self, start: Mark) -> TokenKind<'a> {
         self.eat_while(is_ident_continue);
         let text = self.slice(start.pos, self.pos);
+        if text == "f" && self.peek() == Some('"') {
+            return self.scan_fstring(start);
+        }
         TokenKind::keyword(text).unwrap_or(TokenKind::Ident(text))
     }
 
@@ -376,6 +380,161 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
+    }
+
+    /// An `f"…"` string (decisions 110 and 112); `f` is consumed and the
+    /// cursor is on the quote. Text is scanned as in a string (the same
+    /// escapes), with `{{` and `}}` for literal braces; each `{` opens a hole
+    /// (`scan_hole`). As for a string, one line at most, and on any problem
+    /// the whole literal becomes one `Error` token with one error per
+    /// problem. [`crate::fstr_parts`] splits a clean one the same way.
+    fn scan_fstring(&mut self, start: Mark) -> TokenKind<'a> {
+        self.advance(); // "
+        let content_start = self.pos;
+        let first_error = self.errors.len();
+        let mut bad = false;
+        loop {
+            match self.peek() {
+                None | Some('\n' | '\r') => {
+                    let err = self.error_at(LexErrorKind::UnterminatedString, start);
+                    self.errors.insert(first_error, err);
+                    return TokenKind::Error;
+                }
+                Some('"') => {
+                    let raw = self.slice(content_start, self.pos);
+                    self.advance();
+                    return if bad {
+                        TokenKind::Error
+                    } else {
+                        TokenKind::FStr(raw)
+                    };
+                }
+                Some('\\') => bad |= !self.scan_escape(),
+                Some('{') if self.peek_next() == Some('{') => {
+                    self.advance();
+                    self.advance();
+                }
+                Some('}') if self.peek_next() == Some('}') => {
+                    self.advance();
+                    self.advance();
+                }
+                Some('}') => {
+                    let at = self.mark();
+                    self.advance();
+                    self.error(LexErrorKind::LoneCloseBrace, at);
+                    bad = true;
+                }
+                Some('{') => bad |= !self.scan_hole(),
+                Some(_) => {
+                    self.advance();
+                }
+            }
+        }
+    }
+
+    /// One escape in a string's text; the cursor is on the backslash. False
+    /// if it was reported as bad.
+    fn scan_escape(&mut self) -> bool {
+        let escape_start = self.mark();
+        self.advance();
+        match self.peek() {
+            Some('n' | 't' | 'r' | '0' | '\\' | '"') => {
+                self.advance();
+                true
+            }
+            Some('u') => {
+                self.advance();
+                match self.scan_unicode_escape() {
+                    Some(problem) => {
+                        self.error(LexErrorKind::InvalidUnicodeEscape(problem), escape_start);
+                        false
+                    }
+                    None => true,
+                }
+            }
+            // A backslash right before the end of the line escapes nothing;
+            // the caller reports the open string.
+            None | Some('\n' | '\r') => true,
+            Some(other) => {
+                self.advance();
+                self.error(LexErrorKind::InvalidEscape(other), escape_start);
+                false
+            }
+        }
+    }
+
+    /// A `{…}` hole of an `f"…"` string; the cursor is on the `{`. The hole
+    /// ends at the `}` that closes it, counting `(`, `[` and `{` inside, and
+    /// its first `:` outside any of those starts the format spec, which runs
+    /// to the `}` (decision 112). A `"` or a line break ends the string, so
+    /// the hole is unclosed: a string can't go inside one. The expression's
+    /// own lexer errors are reported where they are. False on any problem.
+    fn scan_hole(&mut self) -> bool {
+        let open = self.mark();
+        self.advance(); // {
+        let expr_start = self.mark();
+        let mut depth: u32 = 0;
+        let mut expr_end = None;
+        loop {
+            match self.peek() {
+                None | Some('\n' | '\r' | '"') => {
+                    let err = LexError {
+                        kind: LexErrorKind::UnclosedInterpolation,
+                        span: Span::new(open.pos, open.pos + 1),
+                        line: open.line,
+                        col: open.col,
+                    };
+                    self.errors.push(err);
+                    return false;
+                }
+                Some('}') if depth == 0 || expr_end.is_some() => {
+                    let end = expr_end.unwrap_or(self.pos);
+                    self.advance();
+                    return self.check_hole(open, expr_start, end);
+                }
+                // In the spec, only `}` matters.
+                Some(_) if expr_end.is_some() => {
+                    self.advance();
+                }
+                Some(':') if depth == 0 => {
+                    expr_end = Some(self.pos);
+                    self.advance();
+                }
+                Some('(' | '[' | '{') => {
+                    depth += 1;
+                    self.advance();
+                }
+                Some(')' | ']' | '}') => {
+                    depth = depth.saturating_sub(1);
+                    self.advance();
+                }
+                Some(_) => {
+                    self.advance();
+                }
+            }
+        }
+    }
+
+    /// The expression of a closed hole, from `expr_start` to `end`: an error
+    /// if it is empty, and its own lexer errors, placed in the source.
+    fn check_hole(&mut self, open: Mark, expr_start: Mark, end: usize) -> bool {
+        let text = self.slice(expr_start.pos, end);
+        if text.trim().is_empty() {
+            self.error(LexErrorKind::EmptyInterpolation, open);
+            return false;
+        }
+        let inner = crate::lex(text);
+        let mut ok = true;
+        for e in inner.errors {
+            ok = false;
+            self.errors.push(LexError {
+                kind: e.kind,
+                span: Span::new(e.span.start + expr_start.pos, e.span.end + expr_start.pos),
+                line: expr_start.line,
+                col: expr_start.col + e.col - 1,
+            });
+        }
+        ok
     }
 
     /// The rest of a `\u{…}` escape, after its `\u`; `None` if it names a

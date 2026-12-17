@@ -1090,6 +1090,13 @@ impl<'m, 'o> Interp<'m, 'o> {
                 self.record(Diff::Binary(*b), &[&l, &r], &mut v, at)?;
                 Ok(v)
             }
+            OpKind::Convert(x) if matches!(op.ty, Ty::Str) => {
+                // `str(x)`: `print`'s text of one value (decision 108).
+                let v = self.get(fr, *x, at)?;
+                format::str_of(&v, self.m)
+                    .map(|s| Value::Str(Rc::new(s)))
+                    .map_err(|e| fail(self, e))
+            }
             OpKind::Convert(x) => {
                 let t = self.tensor(fr, *x, at, "a conversion's operand")?;
                 match Self::dtype_of(&op.ty, &fr.env) {
@@ -1171,6 +1178,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     data: Rc::new(Data::Bool(Vec::new())),
                     shape: b.shape.clone(),
                     weak: b.weak,
+                    bits: b.bits,
                     mark: b.mark,
                 });
                 let mut copied = false;
@@ -1229,6 +1237,24 @@ impl<'m, 'o> Interp<'m, 'o> {
                 self.construct(*def, vals, layer, at)
             }
             OpKind::Builtin {
+                func: Builtin::Format,
+                args,
+                ..
+            } => {
+                // One interpolated value with its spec (decision 112).
+                let v = match args.first() {
+                    Some(a) => self.get(fr, *a, at)?,
+                    None => Value::Unit,
+                };
+                let spec = match args.get(1).map(|a| self.get(fr, *a, at)).transpose()? {
+                    Some(Value::Str(s)) => s,
+                    _ => Rc::new(String::new()),
+                };
+                format::interpolate(&v, &spec, self.m)
+                    .map(|s| Value::Str(Rc::new(s)))
+                    .map_err(|e| fail(self, e))
+            }
+            OpKind::Builtin {
                 func: Builtin::PrintText,
                 args,
                 ..
@@ -1285,6 +1311,13 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(Value::Unit)
             }
             OpKind::Grad { loss, wrt } => self.grad_op(f, fr, *loss, *wrt, at),
+            OpKind::Check {
+                value,
+                reason: reason @ (CheckReason::DroppedTail | CheckReason::DroppedReturn),
+            } => {
+                let v = self.get(fr, *value, at)?;
+                self.dropped(f, v, *reason, at)
+            }
             OpKind::Check { value, reason } => {
                 let v = self.get(fr, *value, at)?;
                 self.check_op(v, &op.ty, *reason, &mut fr.env, at)
@@ -1318,6 +1351,31 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Err(self.internal("an op with a region reached the simple path", at))
             }
         }
+    }
+
+    /// A value a function without `->` drops, which must be `()` (decision
+    /// 126): anything else is an error worded as the compile error for the
+    /// same code with types, with the hint to write `-> _`.
+    #[inline(never)]
+    fn dropped(&self, f: &Function, v: Value, reason: CheckReason, at: Span) -> R<Value> {
+        if matches!(v, Value::Unit) {
+            return Ok(Value::Unit);
+        }
+        let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
+        // A method is `Layer.method` in the IR; the source calls it `method`.
+        let name = f.name.rsplit('.').next().unwrap_or(&f.name);
+        let fail = if reason == CheckReason::DroppedTail {
+            Fail::new(format!(
+                "`{name}` has no `->`, but its body ends with a value of type `{shown}`"
+            ))
+            .hint("add `-> _` to the signature to return it, or end the body with `;`")
+        } else {
+            Fail::new(format!(
+                "`{name}` has no `->`, so `return` takes no value, but this is a value of type `{shown}`"
+            ))
+            .hint("add `-> _` to the signature to return it")
+        };
+        Err(self.fail(fail, at))
     }
 
     // ----- Text (decisions 105, 106, 113, 114) -----
@@ -1693,6 +1751,10 @@ impl<'m, 'o> Interp<'m, 'o> {
                     CheckReason::LoadedBytes => "the data `load_bytes` read".to_owned(),
                     CheckReason::ScalarLogic => {
                         "the right side of a short-circuit, beside a scalar left side,".to_owned()
+                    }
+                    // `dropped` handles these before `check_op`.
+                    CheckReason::DroppedTail | CheckReason::DroppedReturn => {
+                        "the dropped value".to_owned()
                     }
                 };
                 let mut fail = self.mismatch(e, &what, ty, &shown, env);

@@ -443,3 +443,57 @@ fn newline_before_call_or_index_starts_a_new_statement() {
         "(block\n      (let h (pipe x (. norm T))))"
     );
 }
+
+// ----- `f"…"` strings (Stage G1c, decisions 110, 112 and 123) -----
+
+#[test]
+fn an_fstring_is_text_and_holes() {
+    assert_eq!(
+        expr(r#"f"step {i} loss {l:.3}""#),
+        r#"(fstr "step " (hole i) " loss " (hole l :.3))"#
+    );
+    assert_eq!(
+        expr(r#"f"{mean(softmax(x, axis: 1)):.3}""#),
+        "(fstr (hole (call mean (call softmax x (axis: 1))) :.3))"
+    );
+    assert_eq!(
+        expr(r#"f"{{lit}} {a + b * 2} {x[1..]}{y.z}""#),
+        r#"(fstr "{{lit}} " (hole (+ a (* b 2))) " " (hole (index x (range 1 ()))) (hole (. y z)))"#
+    );
+    assert_eq!(expr(r#"f"""#), "(fstr)");
+    assert_eq!(
+        expr(r#"f"{if c { 1 } else { 2 }:>3}""#),
+        "(fstr (hole (if c (block 1) (block 2)) :>3))"
+    );
+    // An f-string is a value like any other.
+    assert_eq!(
+        expr(r#"s + f"{n}" + "!""#),
+        r#"(+ (+ s (fstr (hole n))) "!")"#
+    );
+}
+
+#[test]
+fn a_hole_holds_one_expression() {
+    let found = diags(r#"fn f() { let s = f"{a b}"; }"#);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found[0].0,
+        "expected `}` after the value, found an identifier"
+    );
+    assert_eq!(found[0].1, "b");
+    assert_eq!(found[0].2.as_deref(), Some("a hole holds one expression"));
+    // An expression's own error inside a hole is placed in the source.
+    let found = diags(r#"fn f() { let s = f"{a + }"; }"#);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].0.contains("expected an expression"), "{found:?}");
+}
+
+#[test]
+fn a_hole_counts_toward_the_nesting_limit() {
+    // 255 parentheses, then the f-string: the hole is the 256th level, so
+    // the parentheses inside it go past the limit.
+    let deep = format!("{}f\"{{(x)}}\"{}", "(".repeat(255), ")".repeat(255));
+    assert!(parse_error_kinds(&format!("let y = {deep};")).contains(&K::NestingTooDeep));
+    let fits = format!("{}f\"{{x}}\"{}", "(".repeat(254), ")".repeat(254));
+    assert!(parse_error_kinds(&format!("let y = {fits};")).is_empty());
+}

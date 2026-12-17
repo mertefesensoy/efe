@@ -14,6 +14,7 @@ const PROGRAMS: &[&str] = &[
     "builtins",
     "constants",
     "early_return",
+    "fstrings",
     "generics",
     "grad",
     "gradual",
@@ -21,6 +22,7 @@ const PROGRAMS: &[&str] = &[
     "named_args",
     "pipes",
     "places",
+    "returns",
     "short_circuit",
     "sizes",
     "strings",
@@ -213,7 +215,11 @@ fn check_reasons_have_distinct_names_that_read_back() {
     let mut seen = Vec::new();
     for name in PROGRAMS {
         let text = std::fs::read_to_string(dir.join(format!("{name}.ir"))).expect("read a golden");
-        for line in text.lines().filter(|l| l.contains(" = check ")) {
+        // A `check` of type `()` prints without `%n =` (`check %1, dropped_tail`).
+        let checks = text
+            .lines()
+            .filter(|l| l.contains(" = check ") || l.trim_start().starts_with("check "));
+        for line in checks {
             let reason = line
                 .split(", ")
                 .nth(1)

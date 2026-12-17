@@ -133,6 +133,17 @@ fn calls_holding_the_bit_operator_ladder() {
     ));
 }
 
+/// An f-string hole holding 250 nested parentheses: a hole is one more
+/// level, as an array is.
+#[test]
+fn parentheses_inside_an_fstring_hole() {
+    fits_in_one_mib(format!(
+        "fn f(a: f32) -> str {{ f\"{{{}a{}:.2}}\" }}",
+        "(".repeat(250),
+        ")".repeat(250)
+    ));
+}
+
 /// The constructs that still recurse (nested indices, arrays and `if`
 /// values), and nested `grad`, which doesn't.
 #[test]

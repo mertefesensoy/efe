@@ -85,6 +85,18 @@ fn a_long_append_and_deep_parentheses_around_text() {
 }
 
 #[test]
+fn an_fstring_with_deep_holes() {
+    fits_in_one_mib(
+        format!(
+            "fn f(a: f32) -> str {{ f\"{{{}a{}:.2}} {{a}}\" }}",
+            "(".repeat(250),
+            ")".repeat(250)
+        ),
+        true,
+    );
+}
+
+#[test]
 fn a_long_chain_inside_nested_if_statements() {
     let mut body = format!("let s = {}c;", "c + ".repeat(760));
     for _ in 0..250 {

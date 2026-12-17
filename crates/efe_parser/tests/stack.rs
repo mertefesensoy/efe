@@ -77,6 +77,17 @@ fn nested_calls_with_the_bit_operator_ladder() {
 }
 
 #[test]
+fn parentheses_inside_an_fstring_hole() {
+    // A hole is parsed by a parser of its own, boxed, at the outer depth:
+    // the parentheses inside go down to the limit on 1 MiB.
+    fits_in_one_mib(format!(
+        "let x = f\"{{{}x{}}}\";",
+        "(".repeat(N),
+        ")".repeat(N)
+    ));
+}
+
+#[test]
 fn nested_indexes() {
     fits_in_one_mib(format!("let x = {}x{};", "a[".repeat(N), "]".repeat(N)));
 }

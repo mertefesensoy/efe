@@ -119,6 +119,26 @@ mod tests {
                 "cross_entropy",
                 "embed",
                 "unembed",
+                // Text, Stage G1c.
+                "bytes",
+                "from_utf8",
+                "from_utf8_lossy",
+                "parse_i4",
+                "parse_i8",
+                "parse_i16",
+                "parse_i32",
+                "parse_i64",
+                "parse_u8",
+                "parse_u16",
+                "parse_u32",
+                "parse_u64",
+                "parse_f16",
+                "parse_bf16",
+                "parse_f32",
+                "parse_f64",
+                "parse_f8e4m3",
+                "parse_f8e5m2",
+                "parse_bool",
             ]
         );
         for name in SPECIAL {

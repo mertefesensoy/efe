@@ -690,8 +690,8 @@ impl<'a> Checker<'a, '_> {
         Ty::tensor(Dt::Unknown, Shape::unknown())
     }
 
-    /// `load_idx(path)` (decisions 58 and 71): the path is a string literal,
-    /// and the result's element type and shape are known only when the file
+    /// `load_idx(path)` (decisions 58 and 71): the path is any `str` (decision
+    /// 109), and the result's element type and shape are known only when the file
     /// is read. Unannotated, it stays unknown (gradual); a `let` annotation
     /// is checked against the data when the program runs.
     fn load_idx_rule(
@@ -724,9 +724,9 @@ impl<'a> Checker<'a, '_> {
         Ty::tensor(Dt::Known(u8_ty()), Shape::known(vec![Dim::Unknown]))
     }
 
-    /// The one argument of `load_idx` and `load_bytes`: a path written as a
-    /// string literal (recognized by its source text). False if it isn't,
-    /// after reporting it.
+    /// The one argument of `load_idx` and `load_bytes`: a path, any `str`
+    /// expression (decision 109; it was a literal before Stage G1c). False
+    /// if it isn't one, after reporting it.
     fn path_arg(
         &mut self,
         name: &str,
@@ -741,21 +741,21 @@ impl<'a> Checker<'a, '_> {
             named,
             1..=1,
             &[],
-            "a path, as a string literal",
+            "a path, as a `str`",
             example,
             span,
         ) {
             return false;
         }
         let (ty, at) = &positional[0];
-        let literal = matches!(ty, Ty::Str) && self.text(*at).starts_with('"');
-        if !literal && !matches!(ty, Ty::Error) {
+        if !matches!(ty, Ty::Str | Ty::Unknown | Ty::Error | Ty::Never) {
+            let shown = self.show(ty);
             self.error(
                 CheckErrorKind::WrongOperand,
                 *at,
-                format!("`{name}` takes its path as a string literal"),
+                format!("`{name}` takes its path as a `str`, not `{shown}`"),
                 None,
-                Some(format!("write the path in quotes, as in `{example}`")),
+                Some(format!("as in `{example}`")),
             );
             return false;
         }

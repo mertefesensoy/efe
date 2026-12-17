@@ -1180,7 +1180,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                     )),
                 );
             }
-        } else if got == Ty::Unit {
+        } else if got == Ty::Unit && !ret.is_gradual() {
             let shown = self.show(&ret);
             self.error(
                 CheckErrorKind::Return,
@@ -1675,6 +1675,9 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// The type a written type stands for.
     pub(crate) fn ty_of(&mut self, ty: &Type<'a>) -> Ty {
         match &ty.kind {
+            // `_`: a type not written down, checked when the program runs
+            // (decision 126).
+            TypeKind::Named("_") => Ty::Unknown,
             TypeKind::Named(_) => match self.use_def(ty.span) {
                 Some(def) => self.named_ty(def, Vec::new()),
                 None => Ty::Error,
@@ -2028,8 +2031,19 @@ pub(crate) fn names_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
                 work.extend(if_expr.else_branch.iter());
             }
             ExprKind::Block(block) => block_exprs(block, &mut work),
+            ExprKind::Interp(parts) => work.extend(hole_exprs(parts)),
         }
     }
+}
+
+/// The expressions of an interpolated string's holes.
+pub(crate) fn hole_exprs<'e, 'a>(
+    parts: &'e [efe_parser::InterpPart<'a>],
+) -> impl Iterator<Item = &'e Expr<'a>> {
+    parts.iter().filter_map(|p| match p {
+        efe_parser::InterpPart::Hole { expr, .. } => Some(expr),
+        efe_parser::InterpPart::Text { .. } => None,
+    })
 }
 
 fn block_exprs<'e, 'a>(block: &'e Block<'a>, work: &mut Vec<&'e Expr<'a>>) {
@@ -2173,6 +2187,7 @@ fn int_literals<'a>(expr: &Expr<'a>, out: &mut Vec<IntLit<'a>>) {
                 block_exprs(&if_expr.then_block, &mut work);
                 work.extend(if_expr.else_branch.iter());
             }
+            ExprKind::Interp(parts) => work.extend(hole_exprs(parts)),
             ExprKind::Block(block) => block_exprs(block, &mut work),
         }
     }

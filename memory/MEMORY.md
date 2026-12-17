@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-17, Stage G1b implemented)
+## State (2026-12-17, Stage G1c implemented)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -186,25 +186,59 @@ What exists (describe content here, not branch status, which goes stale):
   - Went through PR #17 (`g1b`): the stage commit and a sign-off commit.
     CI was green on all four jobs: 725 tests on Linux, Windows and macOS
     (720 plus `limits.rs` in release), and a Rust 1.85.1 build.
+- **Stage G1c (conversions, the bytes bridge, interpolation)** (record
+  `2026-12-17-g1c-conversions-and-interpolation.md`).
+  - First, the owner's follow-ups: the `!u8(0x0F)` hint on an untyped bit
+    result that doesn't fit, carried by the value (`Tensor::bits`, added in
+    `value::convert`) so it reaches every conversion, with a differential
+    test of 400 random expressions (decision 125); a body without `->` that ends with (or
+    `return`s) a value of unknown type is a runtime error (`check`
+    reasons `dropped_tail`, `dropped_return`), and `_` is a type (`-> _`)
+    (decision 126).
+  - `str(x)` (a `convert` to `str`, `print`'s text); `parse_<type>` ×15 and
+    `parse_bool` (one IR built-in `parse`); `bytes`, `from_utf8` (naming
+    the bad byte), `from_utf8_lossy`; all in `std/prelude.efe`.
+  - `f"…"`: one `FStr` token (`efe_lexer::fstr_parts` shared with the
+    parser), `ExprKind::Interp`, holes parsed by a boxed sub-parser at the
+    outer depth, specs read and checked by `efe_check::fmt` (shared with
+    the interpreter), lowered to `add`s and `format %v, %spec`.
+  - Paths are any `str`; the sample has `let CORPUS = "…";` and prints with
+    `print(from_utf8_lossy(…))`; `print_text` is deprecated in the docs.
+  - `examples/strings.efe`: word counts, a formatted table, characters
+    against bytes, packing three fields into a `u32` and back.
+  - Its record's section 5 lists 22 choices made while building, all
+    accepted (decision 127).
+  - Timing (release, alone, same day): MNIST medians `main` 7.75 s, G1c
+    7.85 s (final build, 12 alternating each; an earlier rotation of 9 each
+    gave `main` 7.85, G1b 7.66, G1c 7.54) (94.95%); Tiny Shakespeare back to back `main` 229.9 s,
+    G1c 230.4 s (final build, G1c first; an earlier pair, `main` first,
+    gave 247.2 s and 232.7 s; one lone run 252.1 s), outputs
+    byte-identical (1.9564474 and 2.104634). Ten
+    alternating MNIST pairs had shown G1c +0.29 s (t ≈ 2.1); the rotation
+    put it fastest. No difference beyond noise; neither that gap nor one
+    16.3 s run is explained. Single MNIST runs vary 7.1–9.5 s, so compare
+    medians of rotated runs. A freshly copied binary's first launch costs
+    1–4 s more (likely Defender): launch a new copy once before timing.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 720 in the workspace (Stage G1b, local; 678 at G1a, 641 at
-  Stage 4).
-  - lexer 146 (39 unit, 101 integration including 16 string and 17 number
+- **Tests:** 762 in the workspace (Stage G1c, local; 720 at G1b, 678 at
+  G1a, 641 at Stage 4).
+  - lexer 150 (41 unit, 103 integration including 18 string and 17 number
     tests, 6 doctests);
-  - parser 145 (8 unit, 134 integration including the 20-test stack suite, 3
+  - parser 149 (8 unit, 138 integration including the 21-test stack suite, 3
     doctests);
   - resolver 101 (8 unit, 92 integration including 9 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 147 (14 unit, 48 rules, 18 library, 21 layers, 8 Stage 4
-    built-ins, 10 `str`, 10 bits, 3 sample, 11 stack, 3 fuzz, 1 doctest);
-  - IR 39 (12 constructs, 3 sample, 15 verifier, 8 stack, 1 doctest);
-  - interpreter 113 (16 unit: 3 gradient checks, 6 generator, 6 rounding, 1
-    decoding; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
-    `load_idx`, 10 Stage 4 built-ins, 14 `str`, 11 bits, 1 doctest); CI also runs
-    `limits.rs` in release;
+  - checker 157 (18 unit, 49 rules, 18 library, 21 layers, 8 Stage 4
+    built-ins, 10 `str`, 10 bits, 4 conversions, 3 sample, 12 stack, 3 fuzz,
+    1 doctest);
+  - IR 40 (12 constructs, 3 sample, 15 verifier, 9 stack, 1 doctest);
+  - interpreter 136 (19 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+    decoding, 3 parse; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
+    `load_idx`, 10 Stage 4 built-ins, 14 `str`, 11 bits, 13 conversions, 5
+    returns, 2 untyped bits, 1 doctest); CI also runs `limits.rs` in release;
   - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
@@ -246,7 +280,11 @@ What exists (describe content here, not branch status, which goes stale):
     blocker; section 4 the UTF-8 and append arithmetic; section 6 the
     golden-diff check and the regression check of the append tests.
   - `2026-12-17-g1b-bit-operations.md`. Section 5 lists 20 choices made
-    while building, all accepted (decision 124), and G1c's two follow-ups; section 4 the two's-complement
+    while building, all accepted (decision 124), and G1c's two follow-ups;
+  - `2026-12-17-g1c-conversions-and-interpolation.md`. Section 5 lists 22
+    choices made while building, all accepted (decision 127); section 4 the radix,
+    precision and round-trip arithmetic; section 6 the timing against
+    `main` before G1. section 4 the two's-complement
     arithmetic within a width and the tests' reference.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
@@ -830,7 +868,9 @@ runs (2026-12-17):
      `argmax`). `top_k:` is a TODO.
 101. **The config block's data path is a one-line function,** `fn corpus()
      -> tensor[u8; _] { load_bytes("data/tinyshakespeare.txt") }`: no
-     language change (paths stay string literals). The quick dev setting is
+     language change (paths stay string literals). **Superseded in G1c**
+     (decision 120's D10): `let CORPUS = "…";`, a `str` constant, now
+     that `load_bytes` takes any `str` path. The quick dev setting is
      `let QUICK = false;`: true runs 300 steps and a 100-byte sample.
 102. **The download ran the README's own command,** exactly as written
      (PowerShell), so the one download also verified the README. The file:
@@ -994,6 +1034,22 @@ Stage G1b, decided with the owner at its review (2026-12-17):
      program runs, as an untyped parameter is), and the error's hint offers
      it.
 
+Stage G1c, decided with the owner at its review (2026-12-17):
+
+127. **G1c's 22 building choices are accepted.**
+128. **G1d's scope, planned after G1c merges, two items:**
+     1. **Last-use moves** (decision 122): `out = emit(out, x)` and
+        `st.out = st.out + p` append in place, which removes the blocker
+        of decision 121. The acceptance test is the owner's measurement:
+        through a helper, 100k → 200k appends took 0.20 s → 0.71 s
+        (quadratic), against 0.024 s → 0.044 s for a local; the helper
+        and field shapes must scale linearly like the local.
+     2. **An immutable local `let` bound to an unannotated literal or
+        constant expression adapts per use,** like a top-level constant:
+        `let mask = 0x3F; w & mask` with a `u32` `w` is a compile error
+        today, while a top-level `let MASK = 0x3F;` works. `let mut` keeps
+        a fixed type (decision 40).
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1058,6 +1114,12 @@ Stage G1b, decided with the owner at its review (2026-12-17):
   through `efe_lexer::escape`. A new `CheckReason` needs a name and must
   appear in some golden (`constructs.rs` checks both); a new op that holds
   text must print it through `escape`.
+- **`f"…"` strings** are split in one place, `efe_lexer::fstr_parts`, used
+  by the lexer's checks (through the same rules in `scan_hole`) and the
+  parser; the lexer tests' invariant checker asserts the parts tile every
+  clean one. A format spec is read and checked only by `efe_check::fmt`.
+- **A `check` reason needs a golden;** unit-typed `check` ops print without
+  `%n =` (`check %1, dropped_tail`), which `constructs.rs` reads too.
 - **Integer literal values** come only from `efe_lexer::int_value` (any
   base, `_` ignored). Never parse an `Int` token's digits with `parse`: they
   may be `0x3F`.
@@ -1109,7 +1171,7 @@ Stage G1b, decided with the owner at its review (2026-12-17):
 - **The sample's config block.** Every setting the CI text test changes
   sits between `// ----- Config: begin` and `// ----- Config: end -----` at
   the top of `examples/tiny_transformer.efe` (decision 98), the data path
-  inside `fn corpus()`. The test replaces the block in one substitution and
+  in `let CORPUS = "…";` (since G1c; it was `fn corpus()`, decision 101). The test replaces the block in one substitution and
   fails if a marker is missing, repeated or out of order: keep both
   markers, and keep anything the test must change inside them.
 - **The expected Tiny Shakespeare result** is seed 0's training 1.9564474
@@ -1224,11 +1286,10 @@ Stage G1b, decided with the owner at its review (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–126): G1c, starting with decisions 125
-  (the hint and the differential test) and 126 (the dropped value, `-> _`),
-  then conversions, the bytes bridge, interpolation, `examples/strings.efe`
-  with a bit-packing routine, and re-timing against `main` back to back;
-  then G1d (moves on last use, decision 122). Ask before each PR's first
+- **Stage G1 next** (decisions 105–128): once G1c's pull request merges,
+  plan G1d with its two items (decision 128): last-use moves, which the
+  backend stage waits for (decision 121), and immutable local `let`s of
+  literals that adapt per use. Show the plan and ask before its first
   commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.

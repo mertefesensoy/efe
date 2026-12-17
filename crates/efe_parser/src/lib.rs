@@ -42,8 +42,8 @@ mod sexpr;
 
 pub use ast::{
     Arg, BinaryOp, Block, Bound, BoundKind, ConstDecl, Dim, DimKind, DimOp, Elem, ElemType, Expr,
-    ExprKind, Field, File, FnDecl, Ident, IfExpr, Item, ItemKind, LayerDecl, LayerMember, Lit,
-    MemberKind, Param, Stmt, StmtKind, StructDecl, Type, TypeKind, UnaryOp,
+    ExprKind, Field, File, FnDecl, Ident, IfExpr, InterpPart, Item, ItemKind, LayerDecl,
+    LayerMember, Lit, MemberKind, Param, Stmt, StmtKind, StructDecl, Type, TypeKind, UnaryOp,
 };
 pub use efe_lexer::{Dtype, LexError, Span, Token, TokenKind};
 pub use error::{Diagnostic, Found, ParseError, ParseErrorKind};

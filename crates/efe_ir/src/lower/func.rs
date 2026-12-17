@@ -315,12 +315,47 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             None => None,
         };
         let v = if matches!(self.ret, Ty::Unit) {
+            // A value of a type known here was a compile error; one whose
+            // type isn't must be `()` when the program runs (decision 126).
+            if let (Some(v), Some(e)) = (v, value) {
+                self.dropped(v, e, CheckReason::DroppedReturn);
+            }
             None
         } else {
             v
         };
         self.emit(OpKind::Return(v), types::unit(), span);
         None
+    }
+
+    /// A `check` that `v`, the value of `e` that a function without `->`
+    /// drops, is `()`, when `e`'s type isn't known statically.
+    fn dropped(&mut self, v: ValueId, e: &Expr<'a>, reason: CheckReason) {
+        if self.ty_at(e.span).is_gradual() {
+            self.emit(OpKind::Check { value: v, reason }, types::unit(), e.span);
+        }
+    }
+
+    /// The body of a function without `->`: its statements, then its tail,
+    /// whose value is dropped. An `if` or a block there is lowered without
+    /// a value (decision 41); any other tail whose type isn't known
+    /// statically is checked to be `()` (decision 126). `None` if the body
+    /// left the region.
+    fn unit_body(&mut self, b: &Block<'a>) -> Option<()> {
+        for stmt in &b.stmts {
+            self.stmt(stmt)?;
+        }
+        match &b.tail {
+            Some(tail) if matches!(tail.kind, ExprKind::If(_) | ExprKind::Block(_)) => {
+                self.discard(tail)
+            }
+            Some(tail) => {
+                let v = self.expr(tail)?;
+                self.dropped(v, tail, CheckReason::DroppedTail);
+                Some(())
+            }
+            None => Some(()),
+        }
     }
 
     /// `for var in iter { body }`. On the recursion path: the setup and the
@@ -691,10 +726,18 @@ pub(crate) fn lower_fn<'a>(
         .unwrap_or_default();
     fb.find_dim_sources(&params, &vars);
     if let Some(body) = &decl.body {
-        let discard = matches!(fb.ret, Ty::Unit);
-        if let Some(tail) = fb.block(body, discard) {
-            let v = if discard { None } else { tail };
-            let at = body.tail.as_ref().map_or(body.span, |t| t.span);
+        let at = body.tail.as_ref().map_or(body.span, |t| t.span);
+        if matches!(fb.ret, Ty::Unit) {
+            if fb.unit_body(body).is_some() {
+                fb.emit(OpKind::Return(None), types::unit(), at);
+            }
+        } else if let Some(tail) = fb.block(body, false) {
+            // `-> _` with no value at the end returns `()`, a value like any
+            // other (decision 126).
+            let v = match tail {
+                None if fb.ret.is_gradual() => Some(fb.unit(at)),
+                v => v,
+            };
             fb.emit(OpKind::Return(v), types::unit(), at);
         }
     } else {
@@ -815,6 +858,13 @@ fn holds_statements(e: &Expr<'_>) -> bool {
             ExprKind::Grad { expr, wrt } => {
                 work.push(expr);
                 work.push(wrt);
+            }
+            ExprKind::Interp(parts) => {
+                for part in parts {
+                    if let efe_parser::InterpPart::Hole { expr, .. } = part {
+                        work.push(expr);
+                    }
+                }
             }
         }
     }

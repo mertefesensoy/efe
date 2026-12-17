@@ -808,3 +808,22 @@ fn a_literal_must_stay_within_its_float_types_finite_range() {
     let e = one_error("let Z: f64 = 340282366920938463463374607431768211456;");
     assert!(e.1.contains("is too large for any integer type"), "{}", e.1);
 }
+
+// ----- `_` as a type (decision 126) -----
+
+#[test]
+fn an_underscore_type_is_unknown() {
+    // `-> _` returns a value of a type not written down; `_` works wherever
+    // a type is written, as an unknown one.
+    clean(
+        "fn twice(x) -> _ {\n    x * 2\n}\n\nfn f(a: _, b: i64) -> i64 {\n    let c: _ = a;\n    b\n}\n\nstruct S {\n    v: _;\n}\n",
+    );
+    // A body ending without a value is fine for `-> _`: `()` is a type too.
+    clean("fn f(x) -> _ {\n    print(x);\n}");
+    // Without `->`, a value of a known type is still a compile error.
+    let e = one_error("fn g(x: i64) { x + 1 }");
+    assert_eq!(
+        e.1,
+        "`g` has no `->`, but its body ends with a value of type `i64`"
+    );
+}

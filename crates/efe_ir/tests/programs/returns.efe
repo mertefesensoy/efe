@@ -1,0 +1,23 @@
+// Decision 126: a function without `->` drops the value its body ends with,
+// or that `return` is given. Where the type is known that is a compile
+// error; where it isn't, a `check` that the value is `()` when the program
+// runs (`dropped_tail`, `dropped_return`). An `if` there has no value
+// (decision 41). `-> _` returns a value of a type not written down.
+fn drops(x) {
+    x + 1
+}
+
+fn returns_early(x) {
+    if x > 0 {
+        return x;
+    }
+    print(x)
+}
+
+fn branches(x) {
+    if x > 0 { x } else { x + 1 }
+}
+
+fn any(x) -> _ {
+    x * 2
+}

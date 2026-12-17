@@ -47,6 +47,34 @@ pub struct Call<'v> {
 pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
     let name = c.func.name();
     let t = |i: usize| tensor(c.args, i, name);
+    // The text built-ins (decisions 108, 109, 119).
+    match c.func {
+        Builtin::Bytes => {
+            let s = text_arg(c.args, name)?;
+            let n = s.len();
+            return Ok(Value::Tensor(Tensor::new(
+                vec![n],
+                Data::U8(s.as_bytes().to_vec()),
+            )));
+        }
+        Builtin::FromUtf8 | Builtin::FromUtf8Lossy => {
+            let bytes = byte_row(c.args, name)?;
+            let text = if c.func == Builtin::FromUtf8Lossy {
+                crate::text::decode(&bytes)
+            } else {
+                utf8(bytes)?
+            };
+            return Ok(Value::Str(std::rc::Rc::new(text)));
+        }
+        Builtin::Parse => {
+            let s = text_arg(c.args, name)?;
+            let to = c
+                .dtype
+                .ok_or_else(|| Fail::new("internal error: `parse` without its type"))?;
+            return crate::parse::parse(&s, to).map(Value::Tensor);
+        }
+        _ => {}
+    }
     let out = match c.func {
         Builtin::Exp => map_float(t(0)?, name, f32::exp, f64::exp)?,
         Builtin::Log => map_float(t(0)?, name, f32::ln, f64::ln)?,
@@ -140,6 +168,7 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                 shape,
                 data: x.data.clone(),
                 weak: x.weak,
+                bits: x.bits,
                 mark: None,
             }
         }
@@ -169,6 +198,16 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         Builtin::PrintText => {
             return Err(Fail::new(
                 "internal error: `print_text` writes output and runs as an op of its own",
+            ));
+        }
+        Builtin::Format => {
+            return Err(Fail::new(
+                "internal error: `format` names structs, so the interpreter runs it",
+            ));
+        }
+        Builtin::Bytes | Builtin::FromUtf8 | Builtin::FromUtf8Lossy | Builtin::Parse => {
+            return Err(Fail::new(
+                "internal error: a text built-in reached the tensor path",
             ));
         }
     };
@@ -972,4 +1011,47 @@ fn random(c: &Call<'_>, rng: &mut Rng) -> Result<Tensor, Fail> {
     let mut t = Tensor::new(shape, Data::from_f64(d, v));
     t.weak = weak;
     Ok(t)
+}
+
+/// The `str` argument of a text built-in.
+fn text_arg(args: &[Value], name: &str) -> Result<std::rc::Rc<String>, Fail> {
+    match args.first() {
+        Some(Value::Str(s)) => Ok(s.clone()),
+        Some(other) => Err(Fail::new(format!(
+            "`{name}` takes a `str`, not `{}`",
+            crate::value::type_text(other, &|_| "a struct".to_owned())
+        ))),
+        None => Err(Fail::new(format!(
+            "internal error: `{name}` without its argument"
+        ))),
+    }
+}
+
+/// The bytes of a `u8` row, for `from_utf8` and `from_utf8_lossy`.
+fn byte_row(args: &[Value], name: &str) -> Result<Vec<u8>, Fail> {
+    let t = tensor(args, 0, name)?;
+    match (&*t.data, t.rank()) {
+        (Data::U8(v), 1) => Ok(v.clone()),
+        _ => Err(Fail::new(format!(
+            "`{name}` takes a `tensor[u8; _]`, not `{}`",
+            tensor_type_text(t)
+        ))),
+    }
+}
+
+/// `bytes` as text, if they are valid UTF-8 (decision 109); otherwise an
+/// error naming the offset of the first bad byte.
+fn utf8(bytes: Vec<u8>) -> Result<String, Fail> {
+    String::from_utf8(bytes).map_err(|e| {
+        let at = e.utf8_error().valid_up_to();
+        let byte = e.as_bytes().get(at).copied().unwrap_or(0);
+        let what = match e.utf8_error().error_len() {
+            Some(_) => "doesn't start or continue a character there",
+            None => "starts a character the bytes end before finishing",
+        };
+        Fail::new(format!(
+            "the bytes aren't valid UTF-8: byte {at} (0x{byte:02X}) {what}"
+        ))
+        .hint("`from_utf8_lossy(b)` replaces each bad part with U+FFFD")
+    })
 }

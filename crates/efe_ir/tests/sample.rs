@@ -61,7 +61,6 @@ fn the_sample_has_the_expected_functions() {
         "train",
         "windows",
         "generate",
-        "corpus",
         "WARMUP.init",
     ] {
         assert!(names.contains(&want), "no `{want}` in {names:?}");
