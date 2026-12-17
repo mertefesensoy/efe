@@ -178,10 +178,14 @@ What exists (describe content here, not branch status, which goes stale):
     integers, constants folding through them.
   - The IR: `bitand bitor bitxor shl shr`. The interpreter: every integer
     type, `i4` included; `<<` discards bits, `>>` is arithmetic on signed.
-  - Its record's section 5 lists 20 choices made while building, waiting
-    for the owner's sign-off. Choice 18: in untyped code a bit operator on
+  - Its record's section 5 lists 20 choices made while building, all
+    accepted (decision 124). Choice 18: in untyped code a bit operator on
     an untyped number computes it as an `i64` (`x & !0x0F` with a `u8` `x`
-    fails there, works typed); the workaround is `!u8(0x0F)`.
+    fails there, works typed); the workaround is `!u8(0x0F)`, and G1c adds
+    it as a hint (decision 125).
+  - Went through PR #17 (`g1b`): the stage commit and a sign-off commit.
+    CI was green on all four jobs: 725 tests on Linux, Windows and macOS
+    (720 plus `limits.rs` in release), and a Rust 1.85.1 build.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
@@ -242,7 +246,7 @@ What exists (describe content here, not branch status, which goes stale):
     blocker; section 4 the UTF-8 and append arithmetic; section 6 the
     golden-diff check and the regression check of the append tests.
   - `2026-12-17-g1b-bit-operations.md`. Section 5 lists 20 choices made
-    while building, **pending sign-off**; section 4 the two's-complement
+    while building, all accepted (decision 124), and G1c's two follow-ups; section 4 the two's-complement
     arithmetic within a width and the tests' reference.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
@@ -971,6 +975,25 @@ Stage G1a, decided with the owner at its review (2026-12-17):
      rule (the spec starts at the first `:` outside parentheses and
      brackets) on a scalar.
 
+Stage G1b, decided with the owner at its review (2026-12-17):
+
+124. **G1b's 20 building choices are accepted.**
+125. **G1c's first item: a hint for an untyped bit result that doesn't fit.**
+     The runtime error ("can't convert -16 to `u8`", choice 18) gets the
+     hint to write the type explicitly (`!u8(0x0F)`). The owner's
+     differential test of 400 random expressions: 370 matches, 30 such
+     errors with no hint, 0 different values. G1c keeps that property
+     (typed and untyped give the same value, or untyped fails with the
+     hint) as a test.
+126. **G1c's second item: a value an untyped function drops.** A
+     pre-existing bug, also on `main`: `fn g(x) { x + 1 }` returns `()`,
+     silently dropping the value, while the typed version is a compile
+     error. When a function with no `->` ends with a value other than `()`
+     at runtime, that is a runtime error worded like the compile error.
+     **`-> _` declares an unknown return type** (gradual, checked when the
+     program runs, as an untyped parameter is), and the error's hint offers
+     it.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1201,17 +1224,21 @@ Stage G1a, decided with the owner at its review (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–123): after G1b, G1c (conversions, the
-  bytes bridge, interpolation, `examples/strings.efe` with a bit-packing
-  routine, re-timing against a same-day baseline), then G1d (moves on last
-  use, decision 122). Ask before each PR's first commit and every push.
+- **Stage G1 next** (decisions 105–126): G1c, starting with decisions 125
+  (the hint and the differential test) and 126 (the dropped value, `-> _`),
+  then conversions, the bytes bridge, interpolation, `examples/strings.efe`
+  with a bit-packing routine, and re-timing against `main` back to back;
+  then G1d (moves on last use, decision 122). Ask before each PR's first
+  commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
-- **Timing needs free memory.** On 2026-12-17 this machine had 2.5 GiB of
-  15.6 GiB free: Tiny Shakespeare beside the test suite ran out of memory
-  (step 2,200), and alone took 384 s (273 s for `main` earlier that day).
-  Re-time with `main`'s binary and the branch's back to back, nothing else
-  running, and note the free memory.
+- **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside
+  `cargo test` ran out of memory (step 2,200). Shakespeare peaks at 45.6 MiB
+  (owner, Linux), and the built test suite adds 0.30 GiB committed, but a
+  rebuild adds 3.05 GiB (several `rustc`s), on a machine at 22.5 of a 30.6
+  GiB commit limit before any work. Never time or train while cargo builds.
+  Alone it took 384 s (273 s for `main` earlier that day): re-time with
+  `main`'s binary and the branch's back to back, nothing else running.
 - **Blocker before the backend stage** (decision 121): appends and tensor
   writes through a helper (`out = emit(out, x)`) or a struct field
   (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land

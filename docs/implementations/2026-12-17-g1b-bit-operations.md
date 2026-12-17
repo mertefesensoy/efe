@@ -1,7 +1,7 @@
 # Stage G1b: bit operations and integer literal forms
 
 - **Date:** 2026-12-17
-- **Status:** implemented
+- **Status:** implemented; all 20 building choices accepted (decision 124)
 - **Scope:** `efe_lexer` (five operator tokens, radix literals, `int_value`,
   `Dtype::is_float`), `efe_parser` (five binary operators and their
   precedence), `efe_check` (`efe_check::bits`, the operator rules, `!` on
@@ -181,9 +181,9 @@ cross-checked against the eight.
 ## 5. Design Decisions
 
 Decisions 107, 116, 117 and 120 (D1–D3, D6) settled the design. The choices
-below were made while building and **await the owner's sign-off**. Choices
-11, 17, 18, 19 and 20 came out of the review before the commit; 3 differs
-from Rust (`0x_FF` is an error):
+below were made while building; **the owner accepted all 20** (decision
+124). Choices 11, 17, 18, 19 and 20 came out of the review before the
+commit; 3 differs from Rust (`0x_FF` is an error):
 
 1. **Names.**
    - Tokens are named by spelling: `Amp`, `Pipe`, `Caret`, `LtLt`, `GtGt`
@@ -251,8 +251,8 @@ from Rust (`0x_FF` is an error):
     narrowing its literals to `int` made `let MASK = (1 << 6) - 1;` an
     `i64`, so `op & MASK` with a `u32` `op` failed). The untyped kinds are
     now `number`, `int` and `float`.
-18. **Untyped code computes an untyped bit operand as an `i64`** (pending
-    the owner's choice). With a `u8` `x`:
+18. **Untyped code computes an untyped bit operand as an `i64`** (accepted;
+    G1c adds a hint to its error, decision 125). With a `u8` `x`:
     - typed code reads `x & !0x0F` as `x & 0xF0`;
     - in untyped code `!0x0F` is the weak `i64` -16, which no `u8` holds,
       so it fails at runtime (as `1 << 7` meeting an `i8` does).
@@ -267,6 +267,18 @@ from Rust (`0x_FF` is an error):
 20. **The radix suffix lookahead reads at most 7 chars** (found in review:
     reading the whole run at every `_` was quadratic). A 100,000-separator
     literal lexes in one pass (tested).
+
+**Follow-ups the owner set as G1c's first items** (decisions 125 and 126):
+
+- **A hint for choice 18's error.** The runtime error for an untyped bit
+  result that doesn't fit ("can't convert -16 to `u8`") gets the hint to
+  write the type (`!u8(0x0F)`). The owner's differential test of 400 random
+  expressions found 370 matches, 30 such errors without the hint, and no
+  different values; G1c keeps that property as a test.
+- **A pre-existing bug, also on `main`:** `fn g(x) { x + 1 }` returns `()`,
+  silently dropping the value, while the typed version is a compile error.
+  It becomes a runtime error worded like the compile error, and `-> _`
+  declares an unknown return type.
 
 **TODOs:**
 
@@ -316,16 +328,25 @@ The release depth-limit test passes too.
     decision 103's figures exactly.
 
   The first Shakespeare attempt ran beside the test suite and stopped at
-  step 2,200 with "memory allocation of 1048576 bytes failed". The machine
-  had 2.5 GiB of its 15.6 GiB free, so it ran out of memory. Run alone, it
-  completed. Its 384 s is not a speed figure, under that memory pressure;
-  G1c re-times both examples against `main`'s binary, back to back.
+  step 2,200 with "memory allocation of 1048576 bytes failed". Run alone,
+  it completed; its 384 s is not a speed figure. G1c re-times both examples
+  against `main`'s binary, back to back.
 
-**Not verified here:**
+  **The cause, measured afterwards.** Shakespeare itself peaks at 45.6 MiB
+  (the owner's measurement, on Linux), and the test binaries peak at 258
+  MiB committed at most (the interpreter's `errors`; the rest 76 MiB or
+  less, each sampled every 20 ms). The suite, already built, added 0.30 GiB
+  committed to the whole machine (sampled every 250 ms). Rebuilding first,
+  which that run did, added 3.05 GiB, from several `rustc`s at once. That
+  is on a machine at 22.5 GiB committed of a 30.6 GiB limit before any
+  work. The rebuild, not the tests, ran the machine out of memory.
 
-- the Rust 1.85 build, and Linux and macOS (CI only);
-- Shakespeare's speed on this build (see above);
-- a stack bisection of the new paths.
+**CI** (pull request #17) was green on all four jobs: 725 tests on Linux,
+Windows and macOS (the 720 above plus `limits.rs` in release), and a Rust
+1.85.1 build.
+
+**Not verified:** Shakespeare's speed on this build (see above), and a
+stack bisection of the new paths.
 
 ## 7. Related Docs
 
