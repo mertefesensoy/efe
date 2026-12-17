@@ -6,7 +6,7 @@
 //!   %0 = const 100 : i64 @173:15..173:18
 //!   %1 = rem %step, %0 : i64 @173:8..173:18
 //!   …
-//!   print %8, %step, loss: %7 @180:5..180:37
+//!   print %10, %step, loss: %9 @180:5..180:37
 //!   return @172:33..181:2
 //! }
 //! ```
@@ -308,7 +308,7 @@ impl Printer<'_, '_> {
             OpKind::Dim { value, axis } => format!(" {}, {axis}", v(*value)),
             OpKind::DimUnbound { name, layer } if layer.is_empty() => format!(" {name}"),
             OpKind::DimUnbound { name, layer } => format!(" {name} of {layer}"),
-            OpKind::Unary(_, a) | OpKind::Convert(a) => format!(" {}", v(*a)),
+            OpKind::Unary(_, a) | OpKind::Convert(a) | OpKind::Adapt(a) => format!(" {}", v(*a)),
             OpKind::Check { value, reason } => format!(" {}, {}", v(*value), reason.name()),
             OpKind::Binary(_, a, b) => format!(" {}, {}", v(*a), v(*b)),
             OpKind::Array(items) => format!(" {}", Self::values(local, items)),

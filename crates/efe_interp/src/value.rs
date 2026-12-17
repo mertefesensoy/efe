@@ -682,6 +682,10 @@ pub enum Value {
     Range(Option<i64>, Option<i64>),
     /// `()`.
     Unit,
+    /// A struct's field whose value moved out to be replaced (C10,
+    /// decision 122): the assignment that refills it comes before any read.
+    /// Never seen by a program; reading one is an internal error.
+    Moved,
 }
 
 impl Value {
@@ -704,6 +708,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Struct(a) | Value::Layer(a) => name(a.def),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
+        Value::Moved => "<moved>".to_owned(),
     }
 }
 

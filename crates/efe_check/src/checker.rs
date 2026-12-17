@@ -35,6 +35,7 @@ pub(crate) struct Checked {
     pub(crate) types: Vec<(Span, Ty)>,
     pub(crate) errors: Vec<CheckError>,
     pub(crate) untyped: Vec<DefId>,
+    pub(crate) adaptive: Vec<DefId>,
     pub(crate) weak: Vec<Span>,
 }
 
@@ -101,6 +102,11 @@ pub(crate) struct Checker<'a, 'r> {
     def_at: HashMap<usize, DefId>,
     /// Types of locals, parameters and loop variables.
     pub(crate) locals: HashMap<DefId, Ty>,
+    /// The locals that adapt to each use, like an untyped constant
+    /// (decision 128), with their kind: an immutable `let` without an
+    /// annotation whose value is a constant expression of a number kind
+    /// no context fixed (`let mask = 0x3F;`).
+    pub(crate) adaptive: HashMap<DefId, Kind>,
     pub(crate) fns: HashMap<DefId, FnSig<'a>>,
     pub(crate) structs: HashMap<DefId, StructInfo<'a>>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -169,6 +175,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             types: Vec::new(),
             def_at,
             locals: HashMap::new(),
+            adaptive: HashMap::new(),
             fns: HashMap::new(),
             structs: HashMap::new(),
             layers: HashMap::new(),
@@ -248,10 +255,13 @@ impl<'a, 'r> Checker<'a, 'r> {
             .map(|(def, _)| *def)
             .collect();
         untyped.sort_unstable();
+        let mut adaptive: Vec<DefId> = self.adaptive.keys().copied().collect();
+        adaptive.sort_unstable();
         Checked {
             types,
             errors: self.errors,
             untyped,
+            adaptive,
             weak,
         }
     }
@@ -1231,10 +1241,14 @@ impl<'a, 'r> Checker<'a, 'r> {
     fn stmt(&mut self, stmt: &Stmt<'a>) -> Ty {
         match &stmt.kind {
             StmtKind::Let {
-                name, ty, value, ..
+                mutable,
+                name,
+                ty,
+                value,
             } => {
                 let got = self.expr(value);
-                self.bind_let(*name, ty.as_ref(), got, value.span);
+                let constant = !*mutable && ty.is_none() && self.constant_expr(value);
+                self.bind_let(*name, ty.as_ref(), got, value.span, constant);
                 Ty::Unit
             }
             StmtKind::Assign { target, value } => {
@@ -1269,9 +1283,40 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
-    /// Binds a `let`, once its value is typed.
+    /// Binds a `let`, once its value is typed. An immutable `let` of a
+    /// constant expression whose number kind no context fixed adapts to each
+    /// use, like an untyped constant (decision 128): it keeps its kind,
+    /// computed as an `i64` or `f64` where it is, and each use takes its own
+    /// type. Otherwise it gets its default now, as decision 40 says (`let mut
+    /// k = 3;` is an `i64`).
     #[inline(never)]
-    fn bind_let(&mut self, name: Ident<'a>, ty: Option<&Type<'a>>, got: Ty, at: Span) {
+    fn bind_let(
+        &mut self,
+        name: Ident<'a>,
+        ty: Option<&Type<'a>>,
+        got: Ty,
+        at: Span,
+        constant: bool,
+    ) {
+        let Some(def) = self.def_of(name) else {
+            return;
+        };
+        if constant {
+            if let Ty::Tensor(t) = &got {
+                // Still open: no suffix, annotation or context fixed it.
+                let open = matches!(self.infer.resolve(t.dtype), Dt::Var(_));
+                let kind = match self.infer.kind(t.dtype) {
+                    Some(k @ (Kind::Number | Kind::Int | Kind::Float)) if open => Some(k),
+                    _ => None,
+                };
+                if let (Some(kind), true) = (kind, t.shape.is_scalar()) {
+                    let open = self.zonk(&got, false);
+                    self.adaptive.insert(def, kind);
+                    self.locals.insert(def, open);
+                    return;
+                }
+            }
+        }
         let bound = match ty {
             Some(ann) => {
                 let expected = self.ty_of(ann);
@@ -1281,8 +1326,42 @@ impl<'a, 'r> Checker<'a, 'r> {
             None => got,
         };
         let bound = self.zonk(&bound, true);
-        if let Some(def) = self.def_of(name) {
-            self.locals.insert(def, bound);
+        self.locals.insert(def, bound);
+    }
+
+    /// True if `e` is built only from number literals, arithmetic and bit
+    /// operators, and constants: top-level ones and adaptive locals
+    /// (decision 128). A call, even of `sqrt`, is not one.
+    fn constant_expr(&self, e: &Expr<'a>) -> bool {
+        use efe_parser::{BinaryOp as B, ExprKind as E, Lit};
+        match &e.kind {
+            E::Lit(Lit::Int { .. } | Lit::Float { .. }) => true,
+            E::Paren(inner) => self.constant_expr(inner),
+            E::Unary { operand, .. } => self.constant_expr(operand),
+            E::Binary { op, lhs, rhs } => {
+                matches!(
+                    op,
+                    B::Add
+                        | B::Sub
+                        | B::Mul
+                        | B::Div
+                        | B::Rem
+                        | B::Pow
+                        | B::BitAnd
+                        | B::BitOr
+                        | B::BitXor
+                        | B::Shl
+                        | B::Shr
+                ) && self.constant_expr(lhs)
+                    && self.constant_expr(rhs)
+            }
+            E::Name(_) => match self.use_def(e.span) {
+                Some(def) => {
+                    matches!(self.kind(def), DefKind::Const) || self.adaptive.contains_key(&def)
+                }
+                None => false,
+            },
+            _ => false,
         }
     }
 

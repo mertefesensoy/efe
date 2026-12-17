@@ -396,9 +396,32 @@ error: matmul inner dimensions don't match
     hint `f32(step)`.
   - Unsuffixed literals, sizes read as numbers (`1.0 / sqrt(D)`), and top-level
     constants without an annotation take their type from context, or `i64` and
-    `f32` when there is none. A local `let k = 3;` is an `i64`, fixed where it
-    is bound. A value no context typed (`300` in `u * 300` with an untyped
-    `u`) is weak: when the program runs it takes the type of what it meets.
+    `f32` when there is none. A value no context typed (`300` in `u * 300`
+    with an untyped `u`) is weak: when the program runs it takes the type of
+    what it meets.
+  - **A local constant adapts to each use** (Stage G1d, decision 128): an
+    immutable `let` without an annotation whose value is a constant
+    expression (number literals, arithmetic and bit operators, top-level
+    constants and other such locals) works like a top-level constant.
+    `let mask = 0x3F;` then serves `w & mask` with a `u32` `w` and `b & mask`
+    with a `u8` `b`. Its value is computed where the `let` is, weak (an
+    `i64` or `f64`), and each use converts it, so a value a use can't hold
+    (`let k = 300;` meeting a `u8`) is an error when the program runs, at
+    the use, as for a top-level constant. A use nothing types keeps the
+    default, `i64` or `f32`.
+    - `let mut k = 3;` is an `i64`, fixed where it is bound (decision 40), and
+      so is a `let` with an annotation, a suffix (`0x3F_i64`) or a call:
+      `let c = sqrt(2.0);` in a function is an `f32`, so `w * c` with a
+      `bf16` `w` is a compile error, though a top-level `let C = sqrt(2.0);`
+      adapts (the top-level rule looks at the type, the local one at the
+      expression). Never a silent difference.
+    - A float expression rounds once, from its `f64` value, where it used
+      to round at each step in `f32`: `let t = 0.1 * 0.1 + 0.2; print(t)`
+      prints `0.21`, as the same top-level constant does, where it printed
+      `0.21000001` before G1d.
+    - Its literal is weak, so it holds `u64` values too: `let all =
+      0xFFFF_FFFF_FFFF_FFFF;` serves a `u64`, which a top-level constant,
+      computed as an `i64`, can't.
   - **An integer literal must fit its type.** `300` as an `i8` is an error
     ("integer literal `300` doesn't fit `i8`, which holds -128 to 127"), and
     so are `-1` as a `u8` and any literal beyond `i128`. A `-` written right
@@ -618,12 +641,14 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   } else {
     yield @173:5..175:6
   }
-  %4 = const 1000.0 : f32 @177:21..177:28
-  %5 = mul %loss, %4 : f32 @178:15..178:27
-  %6 = round %5 : f32 @178:9..178:28
-  %7 = div %6, %4 : f32 @178:9..178:36
-  %8 = const "step" : str @180:11..180:17
-  print %8, %step, loss: %7 @180:5..180:37
+  %4 = const 1000.0 : _ @177:21..177:28
+  %5 = adapt %4 : f32 @178:22..178:27
+  %6 = mul %loss, %5 : f32 @178:15..178:27
+  %7 = round %6 : f32 @178:9..178:28
+  %8 = adapt %4 : f32 @178:31..178:36
+  %9 = div %7, %8 : f32 @178:9..178:36
+  %10 = const "step" : str @180:11..180:17
+  print %10, %step, loss: %9 @180:5..180:37
   return @172:33..181:2
 }
 ```
@@ -659,6 +684,10 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
     `\u{…}`, everything else as itself.
 - **`let mut` variables live in slots,** `local.get $x` and `local.set $x, %v`;
   everything else is SSA.
+- **A local constant** (decision 128) is a weak value, typed `_`, computed
+  where its `let` is: `%0 = const 63 : _`. Each use whose type is known is
+  `%5 = adapt %0 : u32`, the conversion `global.get` of an untyped constant
+  performs, split out; a use no context types reads `%0` itself.
 - **Control flow is structured.** `if` has two regions, which yield its value;
   `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
   has a condition region and a body. `return` ends any region and leaves the
@@ -772,6 +801,22 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
+- **A value moves on its last use** (Stage G1d, decision 122), so building
+  text or a tensor writes in place wherever it is held: `s = s + t`,
+  `out = emit(out, t)`, `st.out = st.out + t`, `st.a.out = st.a.out + t`,
+  `x = step(x)` and `st.w[i] = v` each make no copy, and take linear time
+  (`crates/efe_interp/src/moves.rs`).
+  - A value read once moves into its reader: an argument into the callee,
+    a parameter into what reads it, an operand into its op. Not into a
+    loop it was defined outside of.
+  - A variable's last read before it is assigned again, or the function
+    returns, takes its value: a backward liveness pass over the regions.
+  - A struct field about to be replaced moves out of its struct, and out of
+    the variable's struct when `st.out` is read on the right side of the
+    assignment that replaces it, if nothing reads `st.out` in between.
+  - Anything else that holds the value keeps it: the write copies.
+    `Options::moves` turns moving off; a test runs the IR's programs and the
+    examples both ways and requires the same output.
 - **Bit operators work on bits; arithmetic is checked** (decision 117).
   `<<` is **not multiplication**: it keeps the low bits of the shifted value
   and discards the bits it pushes out, so `0x80_u8 << 1` is 0 and
@@ -801,9 +846,10 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **A `str` is a value too** (decision 106). `s = s + t` appends in place
   when `s` has one owner and copies only when it is shared, so building
   output in a loop takes linear time: lowering evaluates the parts first and
-  reads `s` right before the appends, and the interpreter moves the text out
-  of its slot, appends, and moves it back. `Stats::copies` counts the copies
-  `+` had to make, as it does for `x[i] = v`.
+  reads `s` right before the appends, and the read is its last before the
+  assignment, so the text moves out of its slot, is appended to, and moves
+  back. `Stats::copies` counts the copies `+` had to make, as it does for
+  `x[i] = v`.
 - **Short-circuits.** A scalar `a && b` evaluates `b` only when `a` is true.
 - **Depth.** At most 1,000 calls and 5,000 blocks (`if`/`else` branches,
   loop bodies and conditions, `&&`/`||` right sides) may be open at once;
@@ -1841,6 +1887,18 @@ The following are deliberately left out of v1:
     value and `return` errors (tails of partly known type included) and
     `-> _`; in `untyped_bits.rs`, the differential test of 400 random bit
     expressions and the hint at each of ten conversions;
+  - Stage G1d, in `moves.rs`: every shape of decision 122 (a local, a
+    helper, a field, a nested field, a tensor through a helper, a tensor
+    field) with no copy in 100,000 steps and in linear time; sharing still
+    copies; values read again aren't moved (`emit(out, out)`, the field read
+    whole on the right side, loops, branches, `while`); gradients through
+    moved values; and every IR test program and example run with moves on
+    and off, printing the same. In `lets.rs`, local constants at two types,
+    from bit operators, floats, sizes, computed where the `let` is (`1 / 0`
+    in a function never called), the deliberate `0.21`, and errors at the
+    use. In `untyped_bits.rs`, also 200 let-bound masks against typed and
+    inline code, a value returned through `-> _`, and the hint for a
+    top-level constant built with bit operators;
   - the bit operators, in `bits.rs`: `& | ^ !` on every pair of a value set
     for every integer type and `<< >>` for every count from 0 to the width
     minus one, against Rust's own integer types (and a two's-complement
@@ -2028,7 +2086,8 @@ crates/efe_ir/             the IR
   tests/                   constructs, sample, verifier and stack tests; golden IR
 crates/efe_interp/         the interpreter
   src/lib.rs               public API: run, Options, Stats, Stop, RuntimeError, render
-  src/interp.rs            frames, regions, ops, calls, runtime type checks, in-place moves
+  src/interp.rs            frames, regions, ops, calls, runtime type checks
+  src/moves.rs             which values move on their last use: single reads, slot liveness, fields
   src/value.rs             Value, Tensor, Data (storage per element type), conversions
   src/ops.rs               elementwise operators, broadcasting, matmul
   src/builtins.rs          the built-in functions

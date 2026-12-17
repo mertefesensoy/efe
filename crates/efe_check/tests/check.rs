@@ -97,9 +97,41 @@ fn arithmetic_needs_numbers() {
 #[test]
 fn a_let_defaults_its_literal() {
     clean("fn f() -> f32 { let s = 2.0; s }");
-    // `let s = 2;` is an `i64` from then on.
-    let e = one_error("fn f() -> i32 { let s = 2; s }");
+    // An immutable `let` of a constant adapts to each use (decision 128);
+    // `let mut s = 2;` is an `i64` from then on (decision 40).
+    clean("fn f() -> i32 { let s = 2; s }");
+    let e = one_error("fn f() -> i32 { let mut s = 2; s }");
     assert_eq!(e.0, K::Mismatch);
+    // A value that isn't a constant expression gets its default too.
+    let e = one_error("fn f(x: tensor[f32; 4]) -> i32 { let s = len(x); s }");
+    assert_eq!(e.0, K::Mismatch);
+}
+
+#[test]
+fn an_immutable_let_of_a_constant_adapts_to_each_use() {
+    // Decision 128: the owner's mask, at two types and with nothing around.
+    clean(
+        "fn f(w: u32, b: u8) -> u32 {\n    let mask = 0x3F;\n    print(b & mask, mask);\n    w & mask\n}",
+    );
+    // Built from operators, other adaptive locals and constants.
+    clean(
+        "let TOP = 0x30;\nfn f(w: u32, b: u8) -> u8 {\n    let low = 0x0F;\n    let both = (low | TOP) + 1;\n    print(w & both);\n    b & !both\n}",
+    );
+    clean("fn f(w: bf16, x: f32) -> f32 {\n    let lr = 0.1;\n    print(w * lr);\n    x * lr\n}");
+    // `let mut`, an annotation, a suffix or a call keeps one type.
+    for src in [
+        "fn f(w: u32) -> u32 {\n    let mut mask = 0x3F;\n    w & mask\n}",
+        "fn f(w: u32) -> u32 {\n    let mask: i64 = 0x3F;\n    w & mask\n}",
+        "fn f(w: u32) -> u32 {\n    let mask = 0x3F_i64;\n    w & mask\n}",
+        "fn f(w: bf16) -> bf16 {\n    let c = sqrt(2.0);\n    w * c\n}",
+    ] {
+        let e = one_error(src);
+        assert_eq!(e.0, K::DtypeMismatch, "{src}");
+    }
+    // A top-level `let C = sqrt(2.0);` adapts, since its rule looks at the
+    // type; the same line in a function doesn't, which is a compile error,
+    // never a silent difference (the owner's note on decision 128).
+    clean("let C = sqrt(2.0);\nfn f(w: bf16) -> bf16 {\n    w * C\n}");
 }
 
 // ----- Shapes -----
@@ -671,7 +703,10 @@ fn an_integer_literal_must_fit_its_type() {
         e.1,
         "integer literal `256_u8` doesn't fit `u8`, which holds 0 to 255"
     );
-    one_error("fn f() { let k = 9_223_372_036_854_775_808; }");
+    one_error("fn f() { let mut k = 9_223_372_036_854_775_808; }");
+    // An adaptive local's literal is weak: checked where a use's type is
+    // known, when the program runs (decision 128).
+    clean("fn f() { let k = 9_223_372_036_854_775_808; }");
     // The `-` is folded first, so the most negative value fits; the edges of
     // every range fit.
     clean("let X: i4 = -8;\nlet Y = -8_i4;\nlet Z: i4 = 7;");
@@ -722,7 +757,9 @@ fn weak_values_are_those_no_context_determined() {
         "fn f(x: tensor[f32; 4]) -> tensor[f32; 4] { x * 2 }",
         "2"
     ));
-    assert!(!is_weak("fn f() { let k = 3; print(k); }", "3"));
+    assert!(!is_weak("fn f() { let mut k = 3; print(k); }", "3"));
+    // An adaptive local's value is weak where the `let` is (decision 128).
+    assert!(is_weak("fn f() { let k = 3; print(k); }", "3"));
     assert!(!is_weak("fn f() -> i8 { 100 }", "100"));
     assert_eq!(type_of("fn f(u) { u * 300; }", "300", 0), "i64");
 }

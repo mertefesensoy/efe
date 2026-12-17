@@ -62,6 +62,7 @@ mod gradcheck;
 mod idx;
 mod index;
 mod interp;
+mod moves;
 mod ops;
 mod parse;
 mod rng;
@@ -96,6 +97,11 @@ pub struct Options {
     /// error rather than overflow. Keep it at least 1 MiB below the thread's
     /// size.
     pub stack_budget: usize,
+    /// Move a value on its last use instead of sharing it, so a write to a
+    /// value nothing else holds happens in place (C10, decisions 106 and
+    /// 122). On by default; off only to check that moving never changes
+    /// what a program computes.
+    pub moves: bool,
 }
 
 /// The stack a run needs: run [`run`] on a thread of at least this many bytes
@@ -106,8 +112,7 @@ pub const STACK_SIZE: usize = 64 * 1024 * 1024;
 
 impl Default for Options {
     /// Seed 0 (decision 60), 1,000 calls (C21), 5,000 blocks, a 2 GiB tape
-    /// (decision 66), and a
-    /// backstop 4 MiB below [`STACK_SIZE`].
+    /// (decision 66), a backstop 4 MiB below [`STACK_SIZE`], and moves on.
     fn default() -> Self {
         Self {
             seed: 0,
@@ -115,6 +120,7 @@ impl Default for Options {
             max_blocks: 5_000,
             tape_budget: 2 << 30,
             stack_budget: STACK_SIZE - 4 * 1024 * 1024,
+            moves: true,
         }
     }
 }

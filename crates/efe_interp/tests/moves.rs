@@ -1,0 +1,243 @@
+//! Decision 122 (Stage G1d): a value moves on its last use, so building text
+//! or a tensor through a helper or a struct field writes in place, as a
+//! local does. The owner's measurement before G1d: through a helper, 100k →
+//! 200k appends took 0.20 s → 0.71 s (quadratic), against 0.024 s → 0.044 s
+//! for a local. Each shape now makes no copy, and takes linear time.
+//!
+//! Moving never changes what a program computes: every test here also runs
+//! with moves off and must print the same.
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::outcome;
+use efe_interp::Options;
+
+fn off() -> Options {
+    Options {
+        moves: false,
+        ..Options::default()
+    }
+}
+
+/// What `src` prints with moves on, after checking it prints the same with
+/// them off; and the copies made with moves on.
+fn both(src: &str) -> (String, u64) {
+    let (on, stats) = outcome(src, &Options::default()).expect("runs");
+    let (without, _) = outcome(src, &off()).expect("runs with moves off");
+    assert_eq!(on, without, "moves changed the output of\n{src}");
+    (on, stats.copies)
+}
+
+/// The five shapes of decision 122, each `n` times with a `piece` of text
+/// (or, for the tensors, a write per step), printing a length or a sum.
+fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
+    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\n";
+    let body = |name: &'static str, init: &str, each: &str, show: &str| {
+        (
+            name,
+            format!(
+                "{header}fn main() {{\n    let piece = \"{piece}\";\n    {init}\n    for i in 0..{n} {{\n        {each}\n    }}\n    print({show});\n}}\n"
+            ),
+        )
+    };
+    vec![
+        body(
+            "a local",
+            "let mut out = \"\";",
+            "out = out + piece;",
+            "len(out)",
+        ),
+        body(
+            "a helper",
+            "let mut out = \"\";",
+            "out = emit(out, piece);",
+            "len(out)",
+        ),
+        body(
+            "a field",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st.out = st.out + piece;",
+            "len(st.out)",
+        ),
+        body(
+            "a nested field",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st.a.out = st.a.out + piece;",
+            "len(st.a.out)",
+        ),
+        body(
+            "a tensor through a helper",
+            "let mut x = zeros(4);",
+            "x = step(x);",
+            "i64(x[0])",
+        ),
+        body(
+            "a tensor field",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st.w[1] = st.w[1] + 1.0;",
+            "i64(st.w[1])",
+        ),
+    ]
+}
+
+#[test]
+fn every_shape_writes_in_place() {
+    // 100,000 steps each: one copy per step would move gigabytes; the count
+    // proves there is none.
+    for (name, src) in shapes(100_000, "x") {
+        let (out, stats) = outcome(&src, &Options::default()).expect("runs");
+        assert_eq!(out, "100000\n", "{name}");
+        assert_eq!(stats.copies, 0, "{name} copied");
+        // With moves off, every step copies: the counts measure something.
+        let (out, stats) = outcome(&src, &off()).expect("runs");
+        assert_eq!(out, "100000\n", "{name}, moves off");
+        assert!(
+            stats.copies >= 99_999,
+            "{name}, moves off: {} copies",
+            stats.copies
+        );
+    }
+}
+
+#[test]
+fn every_shape_takes_linear_time() {
+    // The owner's measurement as the test: twice the appends take about
+    // twice as long, not 3.5 times. With a copy per append, 40,000 appends
+    // of 256 bytes take about sixteen times as long as 10,000; in place,
+    // about four. The best of three runs, against a generous bound.
+    let piece = "0123456789abcdef".repeat(16);
+    let time = |src: &str| -> Duration {
+        (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                outcome(src, &Options::default()).expect("runs");
+                start.elapsed()
+            })
+            .min()
+            .unwrap_or_default()
+    };
+    let small = shapes(10_000, &piece);
+    let large = shapes(40_000, &piece);
+    for ((name, s), (_, l)) in small.iter().zip(&large).take(4) {
+        let (ts, tl) = (time(s), time(l));
+        let ratio = tl.as_secs_f64() / ts.as_secs_f64().max(1e-9);
+        assert!(
+            ratio < 8.0,
+            "{name}: 40,000 appends took {tl:?}, 10,000 took {ts:?}: {ratio:.1}x, not linear"
+        );
+    }
+}
+
+#[test]
+fn sharing_still_copies() {
+    // Another owner of the value keeps its old contents.
+    let src = "fn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn main() {\n    let mut out = \"ab\";\n    let keep = out;\n    out = emit(out, \"c\");\n    print(keep, out);\n}\n";
+    assert_eq!(both(src), ("ab abc\n".to_owned(), 1));
+    let src = "struct St {\n    out: str;\n}\n\nfn main() {\n    let mut st = St(out: \"ab\");\n    let keep = st;\n    st.out = st.out + \"c\";\n    print(keep.out, st.out);\n}\n";
+    assert_eq!(both(src), ("ab abc\n".to_owned(), 1));
+    let src = "struct St {\n    w: tensor[f32; 2];\n}\n\nfn main() {\n    let mut st = St(w: zeros(2));\n    let keep = st.w;\n    st.w[0] = 1.0;\n    print(keep, st.w);\n}\n";
+    assert_eq!(both(src), ("[0.0, 0.0] [1.0, 0.0]\n".to_owned(), 1));
+}
+
+#[test]
+fn a_value_read_again_is_not_moved() {
+    let cases = [
+        // The same value twice in one call.
+        (
+            "fn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn main() {\n    let mut out = \"ab\";\n    out = emit(out, out);\n    print(out);\n}\n",
+            "abab\n",
+        ),
+        // The field read again on the right side, whole or through the struct.
+        (
+            "struct St {\n    out: str;\n}\n\nfn whole(st: St) -> str {\n    st.out\n}\n\nfn main() {\n    let mut st = St(out: \"ab\");\n    st.out = st.out + whole(st);\n    st.out = st.out + st.out;\n    print(st.out);\n}\n",
+            "abababab\n",
+        ),
+        // Another field read in between moves nothing it shouldn't.
+        (
+            "struct St {\n    out: str;\n    n: str;\n}\n\nfn main() {\n    let mut st = St(out: \"a\", n: \"b\");\n    for i in 0..3 {\n        st.out = st.out + st.n;\n    }\n    print(st.out, st.n);\n}\n",
+            "abbb b\n",
+        ),
+        // A loop that only reads keeps the value for the next pass.
+        (
+            "fn main() {\n    let out = \"ab\";\n    let mut n = 0;\n    for i in 0..3 {\n        n = n + len(out);\n    }\n    print(n, out);\n}\n",
+            "6 ab\n",
+        ),
+        // A read in one branch only, then after the branch.
+        (
+            "fn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn main() {\n    let mut out = \"a\";\n    for i in 0..4 {\n        if i % 2 == 0 {\n            out = emit(out, \"b\");\n        } else {\n            print(out);\n        }\n    }\n    print(out);\n}\n",
+            "ab\nabb\nabb\n",
+        ),
+        // A parameter read in a loop is shared, not moved, each pass.
+        (
+            "fn many(piece: str, n: i64) -> str {\n    let mut out = \"\";\n    for i in 0..n {\n        out = out + piece;\n    }\n    out\n}\n\nfn main() {\n    print(many(\"ab\", 3));\n}\n",
+            "ababab\n",
+        ),
+        // A `while` whose condition reads the slot the body writes.
+        (
+            "fn main() {\n    let mut out = \"\";\n    while len(out) < 5 {\n        out = out + \"ab\";\n    }\n    print(out);\n}\n",
+            "ababab\n",
+        ),
+    ];
+    for (src, want) in cases {
+        assert_eq!(both(src).0, want, "{src}");
+    }
+}
+
+#[test]
+fn moving_leaves_gradients_alone() {
+    // `x = step(x)` and a field write inside a function `grad` records.
+    let src = "struct St {\n    w: tensor[f32; 2];\n}\n\nfn step(x: tensor[f32; 2]) -> tensor[f32; 2] {\n    let mut y = x;\n    y[0] = y[0] * 3.0;\n    y\n}\n\nfn loss(w: tensor[f32; 2]) -> f32 {\n    let mut x = w * 1.0;\n    x = step(x);\n    let mut st = St(w: x);\n    st.w[1] = st.w[1] * 2.0;\n    sum(st.w .* st.w)\n}\n\nfn slope(w: tensor[f32; 2]) -> tensor[f32; 2] {\n    grad(loss(w), wrt: w)\n}\n\nfn main() {\n    let w = ones(2);\n    print(loss(w), slope(w));\n}\n";
+    let (out, _) = both(src);
+    assert_eq!(out, "13.0 [18.0, 8.0]\n");
+}
+
+/// What running `src` gives with `options`: its output or its rendered
+/// error; `None` if it doesn't lower.
+fn result(src: &str, options: &Options) -> Option<Result<String, String>> {
+    let module = efe_ir::lower_source(src)?;
+    let run = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, || {
+                let mut out = Vec::new();
+                efe_interp::run(&module, &mut out, options).map(|_| out)
+            })
+            .expect("spawn the interpreter's thread")
+            .join()
+            .expect("the interpreter's thread finished")
+    });
+    Some(match run {
+        Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
+        Err(efe_interp::Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
+        Err(other) => Err(format!("{other:?}")),
+    })
+}
+
+#[test]
+fn every_program_runs_the_same_with_moves_off() {
+    // The IR's test programs and the examples that need no data: the same
+    // output, or the same error, either way.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files: Vec<_> = std::fs::read_dir(root.join("crates/efe_ir/tests/programs"))
+        .expect("the IR's programs")
+        .map(|e| e.expect("an entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "efe"))
+        .collect();
+    files.extend(
+        ["strings.efe", "attention.efe", "hello.efe"].map(|f| root.join("examples").join(f)),
+    );
+    files.sort();
+    let mut ran = 0;
+    for path in files {
+        let src = std::fs::read_to_string(&path).expect("read");
+        let Some(on) = result(&src, &Options::default()) else {
+            continue;
+        };
+        let without = result(&src, &off()).expect("lowers");
+        assert_eq!(on, without, "{}", path.display());
+        ran += 1;
+    }
+    assert!(ran >= 20, "only {ran} programs ran");
+}

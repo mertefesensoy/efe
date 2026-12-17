@@ -1,0 +1,23 @@
+// Decision 128: an immutable `let` of a constant expression adapts to each
+// use. Its value is weak (`_`), computed where the `let` is; each typed use
+// is an `adapt`; a use no context types keeps it weak.
+let TOP = 0x30;
+
+fn masks(w: u32, b: u8) -> u32 {
+    let mask = 0x3F;
+    let both = mask | TOP;
+    print(b & mask, mask);
+    w & both
+}
+
+fn rates(w: bf16) -> f32 {
+    let lr = 0.1;
+    print(w * lr);
+    let mut fixed = 2.0;
+    fixed = fixed * lr;
+    fixed
+}
+
+fn main() {
+    print(masks(0xFFFF_u32, 0xFF_u8), rates(1.0_bf16));
+}

@@ -94,6 +94,13 @@ pub struct CheckOutput {
     /// to its context, so the type table gives each use its own type.
     /// Sorted.
     pub untyped_constants: Vec<DefId>,
+    /// The locals that adapt to each use like an untyped constant (decision
+    /// 128): an immutable `let` without an annotation whose value is a
+    /// constant expression (number literals, arithmetic and bit operators,
+    /// constants) of a number kind no context fixed, such as `let mask =
+    /// 0x3F;`. Its value is weak, computed as an `i64` or `f64` where the
+    /// `let` is; the type table gives each use its own type. Sorted.
+    pub adaptive_locals: Vec<DefId>,
     /// The weak values: those whose element type no context determined, so
     /// the table gives them their default (`i64`, or `f32` for a float), as
     /// a literal beside an untyped value (`u * 300`) or with nothing around
@@ -140,6 +147,7 @@ pub fn check<'a>(src: &'a str, file: &File<'a>, resolved: &ResolveOutput<'a>) ->
         types: out.types,
         diagnostics: out.errors,
         untyped_constants: out.untyped,
+        adaptive_locals: out.adaptive,
         weak: out.weak,
     }
 }

@@ -74,6 +74,8 @@ pub fn value_text(v: &Value, m: &Module) -> String {
             b.map(|x| x.to_string()).unwrap_or_default()
         ),
         Value::Unit => "()".to_owned(),
+        // Never printed: a moved field is refilled before any read.
+        Value::Moved => "<moved>".to_owned(),
     }
 }
 

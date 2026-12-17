@@ -346,7 +346,17 @@ impl<'a> Checker<'a, '_> {
         };
         match self.kind(def) {
             DefKind::Local { .. } | DefKind::Param { .. } | DefKind::LoopVar => {
-                self.locals.get(&def).cloned().unwrap_or(Ty::Unknown)
+                let ty = self.locals.get(&def).cloned().unwrap_or(Ty::Unknown);
+                match (ty, self.adaptive.get(&def).copied()) {
+                    // An adaptive local: each use its own type of the kind,
+                    // as an untyped constant's (decision 128).
+                    (Ty::Tensor(t), Some(kind)) => Ty::from_tensor(TensorTy {
+                        dtype: self.infer.fresh(kind),
+                        shape: t.shape,
+                        value: t.value,
+                    }),
+                    (ty, _) => ty,
+                }
             }
             DefKind::SelfParam { layer } => Ty::Layer {
                 def: layer,
