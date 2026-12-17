@@ -142,9 +142,12 @@ What exists (describe content here, not branch status, which goes stale):
     steps in 224 s in release (13.4 steps a second), 231 s in all.
   - The CI text test (`efe_cli/tests/text.rs`), the `efe ir` determinism
     test, a composite gradient check of the forward pass.
-  - Its record's section 5: 22 choices made while building (17, then 5
-    from the final review and the 200-seed measurement), pending the
-    owner's sign-off.
+  - Its record's section 5: 22 choices made while building, all accepted
+    (decision 104).
+  - Went through PR #15 (`stage-4`): the rename commit, the stage commit
+    and a wrap-up commit with the CI results. CI was green on all four
+    jobs: 646 tests on Linux, Windows and macOS (641 plus `limits.rs` in
+    release), and a Rust 1.85.1 build.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
@@ -195,7 +198,8 @@ What exists (describe content here, not branch status, which goes stale):
     the MNIST result and the hand-derived gradient.
   - `2026-12-17-efe-name.md`: every place "the language" became "Efe".
   - `2026-12-17-stage-4-text.md`. Section 5 lists 22 choices made while
-    building, pending sign-off, and the TODOs found; section 6 the tuning,
+    building, all accepted (decision 104), and the TODOs found, the
+    IR-contract ones first; section 6 the tuning,
     the bf16/f32 curves, the speed, the passage and the CI headroom.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
@@ -795,6 +799,15 @@ runs (2026-12-17):
      platform (another system's `exp` and `tanh` may differ in the last
      bit), so any change that moves them here must be explained in its pull
      request, as with MNIST's 94.95%.
+104. **All 22 Stage 4 building choices are accepted** (2026-12-17; record
+     section 5), among them: `randint` is half-open with `i64` values;
+     `print_text` is a built-in the interpreter runs, not a new op kind;
+     `load_bytes` is typed `tensor[u8; _]`; nested arrays left the sample;
+     the CI phrase has ten distinct bytes; the sample's early stop waits
+     for a 100-step mean; the CI loss limit is 0.023. The owner also asked
+     that the IR-contract TODOs be ordered with "print a `check` op's
+     reason in the IR text" first, since a self-hosted backend needs it. No
+     Stage 4 choice is pending.
 
 ## Conventions
 
@@ -995,9 +1008,9 @@ runs (2026-12-17):
   #12) and 3c (training, PR #13) are merged, and every choice in their
   records is signed off. An MLP written in Efe trains on MNIST
   (94.95% at seed 0, decision 88).
-- **Stage 4** is implemented on branch `stage-4` (two commits: the rename,
-  then the stage). Its record's 22 building choices wait for the owner's
-  sign-off.
+- **Stage 4 is complete** (PR #15) and every choice in its record is
+  signed off (decision 104). The tiny transformer trains on Tiny
+  Shakespeare and writes text.
 - **After Stage 4** (decision 94): general-purpose stages (strings and bit
   operations; enums and `match`; lists, maps and type generics with a
   memory model; modules and file I/O), then a backend written in Efe,
@@ -1005,13 +1018,17 @@ runs (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage 4 TODOs:** print a `check` op's reason in the IR text (before it
-  becomes the backend's contract); multi-head attention; RoPE instead of
-  learned positions; `top_k:` for `sample`; f32 master weights with bf16
-  compute through explicit casts.
-- **Stage 3 TODOs** (decisions 66, 73): `wrt:` on locals and on slices; a
-  return-elimination pass for compile-time AD, checked against the
-  interpreter.
+- **IR-contract TODOs** (decision 94: `efe ir`'s text becomes the contract
+  with a backend written in Efe), most urgent first:
+  1. print a `check` op's reason in the IR text (`Annotation`, `Loaded`,
+     `LoadedBytes`, `ScalarLogic`): a self-hosted backend reading the text
+     can't reproduce those messages without it (found in Stage 4);
+  2. a return-elimination pass into single-exit regions (decision 73),
+     checked by running both forms through the interpreter.
+- **Model TODOs (Stage 4):** multi-head attention; RoPE instead of learned
+  positions; `top_k:` for `sample`; f32 master weights with bf16 compute
+  through explicit casts.
+- **Stage 3 TODOs** (decision 66): `wrt:` on locals and on slices.
 - Known gaps from Stage 2: declared layer sizes (`layer Lin[I, O]`,
   decision 50's TODO), bounds and generics are function-only, and
   `parameters(…)` is `tensor[_]` until there are lists.
