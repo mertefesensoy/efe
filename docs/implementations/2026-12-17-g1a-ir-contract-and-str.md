@@ -1,7 +1,7 @@
 # Stage G1a: the IR contract fix and the `str` core
 
 - **Date:** 2026-12-17
-- **Status:** implemented
+- **Status:** implemented; all 19 building choices accepted (decision 121)
 - **Scope:** `efe_lexer` (the `\u{…}` escape, `escape`), `efe_parser` (one
   hint), `efe_resolve` (`str` in the built-in types), `efe_check` (`str` as a
   type, its operators, `len`, bytes and slices, `efe_check::text`), `efe_ir`
@@ -214,8 +214,8 @@ the slot move disabled, 6.0 s and 96.6 s, a ratio of 16.1, which fails.
 
 The decisions behind this PR are 105, 106, 109 (amended), 111, 113, 114,
 118 and the accepted defaults of decision 120 (D1–D3 and D5–D11,
-`memory/MEMORY.md`). The choices below were made while building and **await
-the owner's sign-off**:
+`memory/MEMORY.md`). The choices below were made while building; **the owner
+accepted all 19** (decision 121):
 
 1. **`escape` lives in `efe_lexer`, beside `unescape`.** It is the
    inverse, and one test keeps both in step with `scan_string`. It escapes
@@ -308,15 +308,25 @@ the owner's sign-off**:
     - A field's case needs `local.get` → `field` → `add` → `field_set` →
       `local.set` to move through the struct, which is shared by `Rc`.
 
-    Both fit C10's move analysis, but each is a larger change. **The
-    owner's choice:** do both in G1, leave them as a TODO for G3's memory
-    model, or document the local shape as the way to build text until then.
+    Both fit C10's move analysis, but each is a larger change.
 
-**Left for G1b and G1c** (the owner's split): `str(x)` and the `parse_*`
-functions, `bytes(s)`, `from_utf8` and `from_utf8_lossy`, `print_text`'s
-deprecation, `load_idx` and `load_bytes` taking any `str` expression, the
-sample's `CORPUS` constant, interpolation, and every bit operation and
-integer literal form.
+    **Accepted as is for G1a** (decision 121), and recorded as a **blocker
+    before the backend stage**. The owner's own measurement: through a
+    helper, 100k → 200k appends took 0.20 s → 0.71 s (quadratic), against
+    0.024 s → 0.044 s for a local. A small **G1d**, after G1c, makes moves
+    liveness-based, on a value's last use (decision 122). Its acceptance
+    tests are these shapes: `out = emit(out, x)`, `st.out = st.out + p`,
+    and tensors the same way.
+
+**Left for G1b, G1c and G1d** (the owner's split):
+
+- **G1b:** every bit operation and integer literal form.
+- **G1c:** `str(x)` and the `parse_*` functions; `bytes(s)`, `from_utf8`
+  and `from_utf8_lossy`; `print_text`'s deprecation; `load_idx` and
+  `load_bytes` taking any `str` expression; the sample's `CORPUS` constant;
+  interpolation, whose format test is `{mean(softmax(x, axis: 1)):.3}`
+  (decision 123).
+- **G1d:** moves on last use (decision 122).
 
 ## 6. Verification
 
@@ -385,11 +395,11 @@ training 1.9564474 and held-out 2.104634, exactly decision 103's figures.
 That run took 287.3 s while the test suite ran beside it, so it is not a
 speed measurement; G1c re-times both examples on their own.
 
-**Not verified here:**
+**CI** (pull request #16) was green on all four jobs: 683 tests on Linux,
+Windows and macOS (the 678 above plus `limits.rs` in release, which also
+covers the timing test's margin there), and a Rust 1.85.1 build.
 
-- the Rust 1.85 build, and Linux and macOS (CI only);
-- the timing test's margin on CI's machines;
-- a stack bisection of the new paths.
+**Not verified:** a stack bisection of the new paths.
 
 ## 7. Related Docs
 

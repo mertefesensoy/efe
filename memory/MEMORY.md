@@ -158,10 +158,14 @@ What exists (describe content here, not branch status, which goes stale):
     (`efe_check::text`, at compile time for constant text and offsets),
     no byte writes; in-place appends (lowering reads `s` after the parts;
     `analyze`'s `take_text` and slot rule); `Value::Str(Rc<String>)`.
-  - Its record's section 5 lists 19 choices made while building, waiting
-    for the owner's sign-off. Choice 19: appends are linear only for
-    `s = s + …` on a local; `out = emit(out, x)` and `st.out = st.out + x`
-    copy every time (quadratic, measured).
+  - Its record's section 5 lists 19 choices made while building, all
+    accepted (decision 121). Choice 19 is a **blocker before the backend
+    stage**: appends are linear only for `s = s + …` on a local, while
+    `out = emit(out, x)` and `st.out = st.out + x` copy every time
+    (quadratic, measured); G1d fixes it (decision 122).
+  - Went through PR #16 (`g1a`): the stage commit and a sign-off commit.
+    CI was green on all four jobs: 683 tests on Linux, Windows and macOS
+    (678 plus `limits.rs` in release), and a Rust 1.85.1 build.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
@@ -217,9 +221,9 @@ What exists (describe content here, not branch status, which goes stale):
     IR-contract ones first; section 6 the tuning,
     the bf16/f32 curves, the speed, the passage and the CI headroom.
   - `2026-12-17-g1a-ir-contract-and-str.md`. Section 5 lists 19 choices
-    made while building, **pending sign-off**; section 4 the UTF-8 and
-    append arithmetic; section 6 the golden-diff check and the regression
-    check of the append tests.
+    made while building, all accepted (decision 121), choice 19 with the
+    blocker; section 4 the UTF-8 and append arithmetic; section 6 the
+    golden-diff check and the regression check of the append tests.
 - **Repos.**
   - The work lives in `github.com/mertefesensoy/efe` (private, renamed from
     `efe_parser`; the old URL redirects), cloned at
@@ -877,12 +881,9 @@ partly as messages, partly through the question dialogs):
      string literal. An optional spec, a Rust-style subset (fill and align
      `< > ^`, width, `0` padding, `.N` for floats, `x X b o` for integers),
      starts at the first `:` outside parentheses and brackets, so named
-     arguments work (the owner's test: `{softmax(x, axis: 1):.3}`). Specs
-     are allowed on scalars and `str` only in G1; a spec on a tensor is a
-     compile error. **Open, ask before G1c:** as written,
-     `softmax(x, axis: 1)` is a tensor, so the same rule makes that spec a
-     compile error: should the test show that error, use a scalar form
-     (`{softmax(x, axis: 1)[0]:.3}`), or both?
+     arguments work (the test: `{mean(softmax(x, axis: 1)):.3}`, decision
+     123). Specs are allowed on scalars and `str` only in G1; a spec on a
+     tensor is a compile error.
 113. **`s[i]` is the `u8` byte at offset `i`;** `s[a..b]` is a `str`.
 114. **`<` on `str` compares bytes,** which is code-point order. The docs say
      it isn't locale-aware: Turkish `ı`/`İ` don't sort as a dictionary would.
@@ -931,6 +932,24 @@ partly as messages, partly through the question dialogs):
        2.104634, as recorded). The Stage 4 record says 231 s; the cause of
        the difference isn't established (other commands ran during the
        baseline). Compare G1c against a same-day baseline, run alone.
+
+Stage G1a, decided with the owner at its review (2026-12-17):
+
+121. **G1a's 19 building choices are accepted.** Choice 19 stays as is for
+     G1a and is a **blocker before the backend stage**: appends are linear
+     only for `s = s + …` on a local variable. The owner's measurement:
+     through a helper, 100k → 200k appends took 0.20 s → 0.71 s
+     (quadratic), against 0.024 s → 0.044 s for a local. A backend written
+     in Efe would build its output through helpers and state structs, so
+     this must be fixed first (decision 122).
+122. **A small G1d, after G1c: liveness-based moves on last use.** A value
+     read for the last time moves instead of being shared, so
+     `out = emit(out, x)`, `st.out = st.out + p`, and tensors the same way
+     (`x = f(x)`, `st.w[i] = v`), write in place. Those shapes are its
+     acceptance tests.
+123. **G1c's format test is `{mean(softmax(x, axis: 1)):.3}`:** the colon
+     rule (the spec starts at the first `:` outside parentheses and
+     brackets) on a scalar.
 
 ## Conventions
 
@@ -1153,11 +1172,15 @@ partly as messages, partly through the question dialogs):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–120): after G1a, G1b (bit operations
+- **Stage G1 next** (decisions 105–123): after G1a, G1b (bit operations
   and integer literals), then G1c (conversions, the bytes bridge,
   interpolation, `examples/strings.efe`, re-timing against a same-day
-  baseline). Ask before each PR's first commit and every push. Before G1c,
-  ask the open question in decision 112 (the `softmax` spec test).
+  baseline), then G1d (moves on last use, decision 122). Ask before each
+  PR's first commit and every push.
+- **Blocker before the backend stage** (decision 121): appends and tensor
+  writes through a helper (`out = emit(out, x)`) or a struct field
+  (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land
+  before the backend is written in Efe.
 - **IR-contract TODOs** (decision 94: `efe ir`'s text becomes the contract
   with a backend written in Efe), most urgent first:
   1. ~~print a `check` op's reason~~: done in G1a, with span ends and
