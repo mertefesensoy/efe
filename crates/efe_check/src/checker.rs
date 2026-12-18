@@ -55,6 +55,8 @@ pub(crate) struct FnSig<'a> {
 pub(crate) struct StructInfo<'a> {
     pub(crate) name: &'a str,
     pub(crate) dims: Vec<DefId>,
+    /// Its type parameters (Stage G3a).
+    pub(crate) type_params: Vec<DefId>,
     pub(crate) fields: Vec<(&'a str, Ty)>,
 }
 
@@ -127,6 +129,31 @@ pub(crate) struct Checker<'a, 'r> {
     /// The value of each constant and immutable local known while compiling
     /// (decision 154), which a pattern may name.
     pub(crate) known: HashMap<DefId, crate::patterns::Known>,
+    /// The holes (decision 171): what fills each, if anything has, and
+    /// where it was opened, what it is, and the annotation its hint shows.
+    pub(crate) holes: Vec<Option<Ty>>,
+    pub(crate) hole_origins: Vec<(Span, String, String)>,
+    /// The bound of each type variable, its own `where` or implied by a
+    /// declaration it is an argument of (decision 173).
+    pub(crate) type_bounds: HashMap<DefId, BoundKind>,
+    /// True while a function's signature is read: a type variable used as
+    /// a bounded place takes the bound (implied bounds, decision 173).
+    pub(crate) implying: bool,
+    /// The type variables each function, enum and struct declares, in
+    /// order (Stage G3a).
+    pub(crate) type_vars: HashMap<DefId, Vec<DefId>>,
+    /// Bounds to check once every type has settled (decision 167): a type
+    /// argument, where it was given, and the parameter it fills.
+    pub(crate) obligations: Vec<crate::generics::Obligation>,
+    /// The function whose body is being checked.
+    pub(crate) current_fn: Option<DefId>,
+    /// Every call of a function: caller, callee, the holes standing for the
+    /// callee's type variables, and where (decision 176).
+    pub(crate) calls: Vec<crate::generics::CallSite>,
+    /// `==` and `!=` on a record whose type arguments weren't all fixed
+    /// yet: the record, the operator and its left side, checked once types
+    /// settle.
+    pub(crate) deferred_eq: Vec<(Ty, &'static str, Span)>,
     /// Each literal, range or constant pattern alternative's folded value.
     pub(crate) pattern_values: Vec<(Span, crate::patterns::PatternValue)>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -174,10 +201,14 @@ impl<'a, 'r> Checker<'a, 'r> {
     pub(crate) fn new(src: &'a str, res: &'r ResolveOutput<'a>) -> Self {
         let mut def_at = HashMap::new();
         let mut var_owners: HashMap<DefId, Vec<DefId>> = HashMap::new();
+        let mut type_vars: HashMap<DefId, Vec<DefId>> = HashMap::new();
         for (i, def) in res.defs.iter().enumerate() {
             let id = DefId(u32::try_from(i).unwrap_or(u32::MAX));
             if let Some(span) = def.span {
                 def_at.insert(span.start, id);
+            }
+            if let DefKind::TypeVar { owner } = def.kind {
+                type_vars.entry(owner).or_default().push(id);
             }
             if let DefKind::DimVar { owner }
             | DefKind::RankVar { owner }
@@ -204,6 +235,15 @@ impl<'a, 'r> Checker<'a, 'r> {
             structs: HashMap::new(),
             enums: HashMap::new(),
             known: HashMap::new(),
+            holes: Vec::new(),
+            hole_origins: Vec::new(),
+            type_bounds: HashMap::new(),
+            implying: false,
+            type_vars,
+            obligations: Vec::new(),
+            current_fn: None,
+            calls: Vec::new(),
+            deferred_eq: Vec::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -225,6 +265,8 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// untyped constants, and the weak values (see [`crate::CheckOutput`]).
     pub(crate) fn run(mut self, file: &File<'a>) -> Checked {
         self.signatures(file);
+        // Before any walk over a generic type's fields, so none runs forever.
+        self.regular_recursion();
         self.struct_cycles(file);
         self.hidden_sizes();
         self.constants(file);
@@ -233,6 +275,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                 ItemKind::Fn(decl) => {
                     if let Some(def) = self.def_of(decl.name) {
                         self.check_fn(decl, def, None);
+                        // Calls outside a body belong to no function.
+                        self.current_fn = None;
                     }
                 }
                 ItemKind::Layer(layer) => {
@@ -244,6 +288,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                         if let MemberKind::Fn(decl) = &member.kind {
                             if let Some(def) = self.def_of(decl.name) {
                                 self.check_fn(decl, def, Some(layer_def));
+                                self.current_fn = None;
                             }
                         }
                     }
@@ -256,11 +301,41 @@ impl<'a, 'r> Checker<'a, 'r> {
         // What is still open now, no context determined: a weak value. Found
         // before any default is given, since defaulting one value settles
         // every value that shares its variable.
+        self.report_open_holes();
+        for (record, sym, at) in std::mem::take(&mut self.deferred_eq) {
+            let record = self.zonk(&record, false);
+            self.report_uncomparable(&record, sym, at);
+        }
+        self.check_obligations();
+        self.regular_calls();
         let mut types = std::mem::take(&mut self.types);
+        // An element type that became a type argument (`Option.Some(v: 1)`)
+        // takes its default with the argument, so the value and its type
+        // agree: not weak (Stage G3a).
+        let mut in_args: HashSet<Dt> = HashSet::new();
+        for (_, ty) in &types {
+            let mut work: Vec<Ty> = match self.resolve_holes(ty.clone()) {
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } => args,
+                _ => continue,
+            };
+            while let Some(t) = work.pop() {
+                match self.resolve_holes(t) {
+                    Ty::Tensor(tt) => {
+                        let dt = self.infer.resolve(tt.dtype);
+                        if matches!(dt, Dt::Var(_)) {
+                            in_args.insert(dt);
+                        }
+                    }
+                    Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                    _ => {}
+                }
+            }
+        }
         let mut weak: Vec<Span> = Vec::new();
         for (span, ty) in &types {
             if let Ty::Tensor(t) = ty {
-                if matches!(self.infer.resolve(t.dtype), Dt::Var(_)) {
+                let dt = self.infer.resolve(t.dtype);
+                if matches!(dt, Dt::Var(_)) && !in_args.contains(&dt) {
                     weak.push(*span);
                 }
             }
@@ -318,7 +393,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 .iter()
                 .chain(&t.shape.suffix)
                 .any(|x| is_bare(x, d)),
-            Ty::Struct { def, dims } => dims
+            Ty::Struct { def, dims, .. } => dims
                 .iter()
                 .enumerate()
                 .any(|(k, x)| is_bare(x, d) && self.struct_dim_readable(*def, k, seen)),
@@ -692,6 +767,55 @@ impl<'a, 'r> Checker<'a, 'r> {
     // ----- Signatures -----
 
     fn signatures(&mut self, file: &File<'a>) {
+        // First every enum's and struct's parameters and bounds, the
+        // prelude's enums included (Stage G3a), so a field naming one
+        // declared later knows its places.
+        self.prelude_enum_signatures();
+        for item in &file.items {
+            match &item.kind {
+                ItemKind::Struct(decl) => {
+                    let Some(def) = self.def_of(decl.name) else {
+                        continue;
+                    };
+                    let dims = decl.dims.iter().filter_map(|d| self.def_of(*d)).collect();
+                    let type_params = decl
+                        .type_params
+                        .iter()
+                        .filter_map(|t| self.def_of(*t))
+                        .collect();
+                    self.structs.insert(
+                        def,
+                        StructInfo {
+                            name: decl.name.name,
+                            dims,
+                            type_params,
+                            fields: Vec::new(),
+                        },
+                    );
+                    self.note_bounds(&decl.bounds);
+                }
+                ItemKind::Enum(decl) => {
+                    let Some(def) = self.def_of(decl.name) else {
+                        continue;
+                    };
+                    let type_params = decl
+                        .type_params
+                        .iter()
+                        .filter_map(|t| self.def_of(*t))
+                        .collect();
+                    self.enums.insert(
+                        def,
+                        crate::enums::EnumInfo {
+                            name: decl.name.name,
+                            type_params,
+                            variants: Vec::new(),
+                        },
+                    );
+                    self.note_bounds(&decl.bounds);
+                }
+                _ => {}
+            }
+        }
         for item in &file.items {
             match &item.kind {
                 ItemKind::Fn(decl) => {
@@ -706,20 +830,14 @@ impl<'a, 'r> Checker<'a, 'r> {
                     let Some(def) = self.def_of(decl.name) else {
                         continue;
                     };
-                    let dims = decl.dims.iter().filter_map(|d| self.def_of(*d)).collect();
-                    let fields = decl
+                    let fields: Vec<(&'a str, Ty)> = decl
                         .fields
                         .iter()
                         .map(|f| (f.name.name, self.ty_of(&f.ty)))
                         .collect();
-                    self.structs.insert(
-                        def,
-                        StructInfo {
-                            name: decl.name.name,
-                            dims,
-                            fields,
-                        },
-                    );
+                    if let Some(info) = self.structs.get_mut(&def) {
+                        info.fields = fields;
+                    }
                 }
                 ItemKind::Layer(layer) => {
                     let Some(layer_def) = self.def_of(layer.name) else {
@@ -940,11 +1058,19 @@ impl<'a, 'r> Checker<'a, 'r> {
     pub(crate) fn fn_sig(&mut self, decl: &FnDecl<'a>, layer: Option<DefId>) -> FnSig<'a> {
         for bound in &decl.bounds {
             if let Some(def) = self.use_def(bound.var.span) {
+                if bound.kind.on_types() {
+                    // `eq`, `key` on a type variable (Stage G3a).
+                    self.add_bound(def, bound.kind);
+                    continue;
+                }
                 self.bounds.insert(def, bound.kind);
                 self.infer
                     .bound_param(def, Kind::of_bound(Some(bound.kind)));
             }
         }
+        // A type variable used as a generic type's argument takes that
+        // type's bound on the place (implied bounds, decision 173).
+        self.implying = true;
         let params = decl
             .params
             .iter()
@@ -955,6 +1081,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             })
             .collect();
         let ret = decl.ret.as_ref().map_or(Ty::Unit, |t| self.ty_of(t));
+        self.implying = false;
         FnSig {
             name: decl.name.name,
             params,
@@ -1201,6 +1328,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         let Some(sig) = self.fns.get(&def) else {
             return;
         };
+        self.current_fn = Some(def);
         let ret = sig.ret.clone();
         let params: Vec<Ty> = sig.params.iter().map(|(_, t)| t.clone()).collect();
         let mut typed = params.into_iter();
@@ -1958,18 +2086,198 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// and already-reported types fit anything; `never` fits anywhere.
     pub(crate) fn fits(&mut self, got: &Ty, expected: &Ty) -> bool {
         match (got, expected) {
-            (g, e) if g.is_gradual() || e.is_gradual() => true,
+            // A typed position fixes a type argument nothing else did
+            // (decision 171).
+            (Ty::Hole(h), e) => self.fill_hole(*h, e, true),
+            (g, Ty::Hole(h)) => self.fill_hole(*h, g, false),
+            (g, e) if g.is_gradual() || e.is_gradual() => {
+                // A value of unknown type fixes nothing, and makes what it
+                // meets unknown too: gradual in, gradual out.
+                self.holes_unknown(g);
+                self.holes_unknown(e);
+                true
+            }
             (Ty::Never, _) => true,
             (Ty::Tensor(g), Ty::Tensor(e)) => {
                 self.infer.unify(g.dtype, e.dtype).is_ok() && self.shapes_fit(&g.shape, &e.shape)
             }
-            (Ty::Struct { def: a, dims: x }, Ty::Struct { def: b, dims: y }) => {
-                a == b && x.iter().zip(y).all(|(p, q)| self.dim_eq(p, q))
-            }
+            (
+                Ty::Struct {
+                    def: a,
+                    dims: x,
+                    args: p,
+                },
+                Ty::Struct {
+                    def: b,
+                    dims: y,
+                    args: q,
+                },
+            ) => a == b && x.iter().zip(y).all(|(m, n)| self.dim_eq(m, n)) && self.args_fit(p, q),
             (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
-            (Ty::Enum { def: a }, Ty::Enum { def: b }) => a == b,
+            (Ty::Enum { def: a, args: p }, Ty::Enum { def: b, args: q }) => {
+                a == b && self.args_fit(p, q)
+            }
+            (Ty::Param(a), Ty::Param(b)) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
+        }
+    }
+
+    /// Type arguments, pairwise; a list left out (`Option` alone) fits any.
+    fn args_fit(&mut self, got: &[Ty], expected: &[Ty]) -> bool {
+        if got.is_empty() || expected.is_empty() {
+            return true;
+        }
+        got.len() == expected.len() && got.iter().zip(expected).all(|(g, e)| self.fits(g, e))
+    }
+
+    /// A new hole (decision 171): a type argument at `at` that only a typed
+    /// position can fix; `what` names it in the error if none does, and
+    /// `example` is the annotation its hint suggests.
+    pub(crate) fn new_hole(&mut self, at: Span, what: String, example: String) -> Ty {
+        let h = u32::try_from(self.holes.len()).unwrap_or(u32::MAX);
+        self.holes.push(None);
+        self.hole_origins.push((at, what, example));
+        Ty::Hole(h)
+    }
+
+    /// `other` with the holes it starts with followed to what fills them.
+    fn follow(&self, other: &Ty) -> Ty {
+        let mut t = other.clone();
+        for _ in 0..=self.holes.len() {
+            match t {
+                Ty::Hole(h) => match self.holes.get(h as usize).cloned().flatten() {
+                    Some(next) => t = next,
+                    None => return t,
+                },
+                _ => return t,
+            }
+        }
+        t
+    }
+
+    /// Hole `h` meets `other`: filled by it if open, else what fills it must
+    /// fit (`got_side`: the hole is the value's side). `never` fills
+    /// nothing.
+    pub(crate) fn fill_hole(&mut self, h: u32, other: &Ty, got_side: bool) -> bool {
+        let other = self.follow(other);
+        match self.holes.get(h as usize).cloned().flatten() {
+            Some(bound) => {
+                if got_side {
+                    self.fits(&bound, &other)
+                } else {
+                    self.fits(&other, &bound)
+                }
+            }
+            None => {
+                if matches!(other, Ty::Never) || other == Ty::Hole(h) {
+                    return true;
+                }
+                // No hole may contain itself: `Option[T]` can't be `T`.
+                if self.occurs(h, &other) {
+                    return false;
+                }
+                // A type argument is a type, not a value: `Option.Some(v: 3)`
+                // holds an `i64`, not the size 3.
+                self.holes[h as usize] = Some(crate::generics::without_values(&other));
+                true
+            }
+        }
+    }
+
+    /// True if hole `h` appears in `ty`, through the holes filled so far.
+    fn occurs(&self, h: u32, ty: &Ty) -> bool {
+        let mut work = vec![ty.clone()];
+        let mut steps = 0usize;
+        while let Some(t) = work.pop() {
+            steps += 1;
+            if steps > 1_000_000 {
+                return true;
+            }
+            match t {
+                Ty::Hole(x) if x == h => return true,
+                Ty::Hole(x) => {
+                    if let Some(Some(next)) = self.holes.get(x as usize) {
+                        work.push(next.clone());
+                    }
+                }
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `ty` with each filled hole replaced by what fills it; open holes
+    /// stay. Cheap for a type without type arguments.
+    pub(crate) fn resolve_holes(&self, ty: Ty) -> Ty {
+        match ty {
+            Ty::Hole(_) => match self.follow(&ty) {
+                Ty::Hole(h) => Ty::Hole(h),
+                filled => self.resolve_holes(filled),
+            },
+            Ty::Enum { def, args } if !args.is_empty() => Ty::Enum {
+                def,
+                args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
+            },
+            Ty::Struct { def, dims, args } if !args.is_empty() => Ty::Struct {
+                def,
+                dims,
+                args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
+            },
+            other => other,
+        }
+    }
+
+    /// True if `ty` holds a hole nothing has filled.
+    pub(crate) fn has_open_hole(&self, ty: &Ty) -> bool {
+        let mut work = vec![ty.clone()];
+        while let Some(t) = work.pop() {
+            match self.resolve_holes(t) {
+                Ty::Hole(_) => return true,
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Fills every open hole in `ty` with the unknown type.
+    pub(crate) fn holes_unknown(&mut self, ty: &Ty) {
+        let mut work = vec![ty.clone()];
+        while let Some(t) = work.pop() {
+            match t {
+                Ty::Hole(x) => match self.holes.get(x as usize).cloned() {
+                    Some(Some(next)) => work.push(next),
+                    Some(None) => self.holes[x as usize] = Some(Ty::Unknown),
+                    None => {}
+                },
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                _ => {}
+            }
+        }
+    }
+
+    /// Reports each hole nothing fixed (decision 171), once, at the value
+    /// that left it open, with the hint to annotate it.
+    #[inline(never)]
+    fn report_open_holes(&mut self) {
+        for h in 0..self.holes.len() {
+            let t = self.follow(&Ty::Hole(u32::try_from(h).unwrap_or(u32::MAX)));
+            if !matches!(t, Ty::Hole(_)) {
+                continue;
+            }
+            let (at, what, example) = self.hole_origins[h].clone();
+            self.error(
+                CheckErrorKind::CannotInfer,
+                at,
+                format!("nothing here says what {what} is"),
+                None,
+                Some(format!("annotate the value, as in `let x: {example} = …`")),
+            );
+            if let Ty::Hole(open) = t {
+                self.holes[open as usize] = Some(Ty::Error);
+            }
         }
     }
 
@@ -2039,14 +2347,11 @@ impl<'a, 'r> Checker<'a, 'r> {
             // (decision 126).
             TypeKind::Named("_") => Ty::Unknown,
             TypeKind::Named(_) => match self.use_def(ty.span) {
-                Some(def) => self.named_ty(def, Vec::new()),
+                Some(def) => self.named_ty(def, Vec::new(), Vec::new()),
                 None => Ty::Error,
             },
             TypeKind::Applied { name, args } => match self.use_def(name.span) {
-                Some(def) => {
-                    let dims = args.iter().map(|d| self.dim_of(d)).collect();
-                    self.named_ty(def, dims)
-                }
+                Some(def) => self.applied_ty(def, args, ty.span),
                 None => Ty::Error,
             },
             TypeKind::Tensor {
@@ -2075,7 +2380,44 @@ impl<'a, 'r> Checker<'a, 'r> {
     }
 
     /// The type a declaration names, with struct dimensions if given.
-    fn named_ty(&mut self, def: DefId, dims: Vec<Dim>) -> Ty {
+    /// `Name[…]`: a struct's dimensions, then its or an enum's type
+    /// arguments, each read by the declaration's parameter at its place
+    /// (Stage G3a); the declaration's bounds are checked against them
+    /// (decision 173).
+    #[inline(never)]
+    fn applied_ty(&mut self, def: DefId, args: &[efe_parser::TypeArg<'a>], at: Span) -> Ty {
+        use efe_parser::TypeArg;
+        let n_dims = match self.kind(def) {
+            DefKind::Struct => self.structs.get(&def).map_or(0, |s| s.dims.len()),
+            _ => 0,
+        };
+        let mut dims = Vec::new();
+        let mut types = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            if i < n_dims {
+                dims.push(match arg {
+                    TypeArg::Dim(d) => self.dim_of(d),
+                    TypeArg::Type(_) => Dim::Unknown,
+                });
+                continue;
+            }
+            types.push(match arg {
+                TypeArg::Type(t) => self.ty_of(t),
+                TypeArg::Dim(d) => match &d.kind {
+                    DimKind::Named(_) => match self.use_def(d.span) {
+                        Some(td) => self.named_ty(td, Vec::new(), Vec::new()),
+                        None => Ty::Error,
+                    },
+                    _ => Ty::Unknown,
+                },
+            });
+        }
+        let ty = self.named_ty(def, dims, types);
+        self.check_bounds_of(&ty, at);
+        ty
+    }
+
+    fn named_ty(&mut self, def: DefId, dims: Vec<Dim>, args: Vec<Ty>) -> Ty {
         let d = self.res.def(def);
         match d.kind {
             DefKind::BuiltinType if d.name == "str" => Ty::Str,
@@ -2084,17 +2426,31 @@ impl<'a, 'r> Checker<'a, 'r> {
                 None => Ty::Error,
             },
             DefKind::DtypeVar { .. } => Ty::scalar(Dt::Param(def)),
+            DefKind::TypeVar { .. } => Ty::Param(def),
             DefKind::Struct => {
-                let n = self.structs.get(&def).map_or(0, |s| s.dims.len());
+                let (n, t) = self
+                    .structs
+                    .get(&def)
+                    .map_or((0, 0), |s| (s.dims.len(), s.type_params.len()));
                 let dims = if dims.len() == n {
                     dims
                 } else {
                     vec![Dim::Unknown; n]
                 };
-                Ty::Struct { def, dims }
+                Ty::Struct {
+                    def,
+                    dims,
+                    args: pad_args(args, t),
+                }
             }
             DefKind::Layer => Ty::Layer { def, own: false },
-            DefKind::Enum => Ty::Enum { def },
+            DefKind::Enum => {
+                let t = self.enums.get(&def).map_or(0, |e| e.type_params.len());
+                Ty::Enum {
+                    def,
+                    args: pad_args(args, t),
+                }
+            }
             _ => Ty::Error,
         }
     }
@@ -2230,6 +2586,19 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// their defaults.
     pub(crate) fn zonk(&mut self, ty: &Ty, default: bool) -> Ty {
         match ty {
+            Ty::Hole(_) => match self.follow(ty) {
+                Ty::Hole(h) => Ty::Hole(h),
+                filled => self.zonk(&filled, default),
+            },
+            Ty::Enum { def, args } => Ty::Enum {
+                def: *def,
+                args: args.iter().map(|a| self.zonk(a, default)).collect(),
+            },
+            Ty::Struct { def, dims, args } => Ty::Struct {
+                def: *def,
+                dims: dims.clone(),
+                args: args.iter().map(|a| self.zonk(a, default)).collect(),
+            },
             Ty::Tensor(t) => {
                 let dtype = if default {
                     self.infer.default_dt(t.dtype)
@@ -2250,11 +2619,20 @@ impl<'a, 'r> Checker<'a, 'r> {
     pub(crate) fn show(&mut self, ty: &Ty) -> String {
         let ty = self.zonk(ty, false);
         let mut kinds = HashMap::new();
-        if let Ty::Tensor(t) = &ty {
-            if let Dt::Var(v) = t.dtype {
-                if let Some(k) = self.infer.kind(t.dtype) {
-                    kinds.insert(v, k);
+        // Every element type still being inferred, type arguments' included
+        // (`Option[{float}]`).
+        let mut work = vec![&ty];
+        while let Some(t) = work.pop() {
+            match t {
+                Ty::Tensor(t) => {
+                    if let Dt::Var(v) = t.dtype {
+                        if let Some(k) = self.infer.kind(t.dtype) {
+                            kinds.insert(v, k);
+                        }
+                    }
                 }
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                _ => {}
             }
         }
         let names = Namer {
@@ -2438,12 +2816,18 @@ fn block_exprs<'e, 'a>(block: &'e Block<'a>, work: &mut Vec<&'e Expr<'a>>) {
 /// The spans of the names in a written type's dimensions (constants used as
 /// sizes).
 fn spans_in_type(ty: &Type<'_>, out: &mut Vec<Span>) {
-    let dims: &[AstDim<'_>] = match &ty.kind {
-        TypeKind::Tensor { dims: Some(d), .. } => d,
-        TypeKind::Applied { args, .. } => args,
+    let dims: Vec<&AstDim<'_>> = match &ty.kind {
+        TypeKind::Tensor { dims: Some(d), .. } => d.iter().collect(),
+        TypeKind::Applied { args, .. } => args
+            .iter()
+            .filter_map(|a| match a {
+                efe_parser::TypeArg::Dim(d) => Some(d),
+                efe_parser::TypeArg::Type(_) => None,
+            })
+            .collect(),
         _ => return,
     };
-    let mut work: Vec<&AstDim<'_>> = dims.iter().collect();
+    let mut work: Vec<&AstDim<'_>> = dims;
     while let Some(d) = work.pop() {
         match &d.kind {
             DimKind::Named(_) => out.push(d.span),
@@ -2669,5 +3053,15 @@ fn show_float(v: f64) -> String {
         format!("{v:e}")
     } else {
         plain
+    }
+}
+
+/// `args`, or as many unknown type arguments as the declaration has when
+/// they weren't all written (`Option` alone).
+fn pad_args(args: Vec<Ty>, n: usize) -> Vec<Ty> {
+    if args.len() == n {
+        args
+    } else {
+        vec![Ty::Unknown; n]
     }
 }

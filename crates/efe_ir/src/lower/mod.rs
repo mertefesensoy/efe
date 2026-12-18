@@ -15,6 +15,7 @@ use efe_check::CheckOutput;
 use efe_check::ty::Ty;
 use efe_parser::{
     ConstDecl, Expr, File, FnDecl, Ident, ItemKind, LayerDecl, MemberKind, Span, StructDecl, Type,
+    TypeKind,
 };
 use efe_resolve::{DefId, DefKind, ResolveOutput, Role};
 
@@ -135,6 +136,9 @@ pub(crate) struct Cx<'s, 'a> {
     pub(crate) init_dims: HashMap<(DefId, u32), Vec<DefId>>,
     /// The dimension, rank and element-type variables each item declares.
     pub(crate) vars: HashMap<DefId, Vec<DefId>>,
+    /// The type parameters each function, struct and enum declares, in
+    /// order (Stage G3a).
+    pub(crate) type_params: HashMap<DefId, Vec<DefId>>,
     /// Each standard-library function's parameter names.
     pub(crate) lib_params: HashMap<&'static str, Vec<&'static str>>,
 }
@@ -156,7 +160,12 @@ impl<'s, 'a> Cx<'s, 'a> {
             })
             .collect();
         let mut vars: HashMap<DefId, Vec<DefId>> = HashMap::new();
+        let mut type_params: HashMap<DefId, Vec<DefId>> = HashMap::new();
         for (i, d) in res.defs.iter().enumerate() {
+            if let (DefKind::TypeVar { owner }, Ok(i)) = (d.kind, u32::try_from(i)) {
+                type_params.entry(owner).or_default().push(DefId(i));
+                continue;
+            }
             let owner = match d.kind {
                 DefKind::DimVar { owner }
                 | DefKind::RankVar { owner }
@@ -191,6 +200,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             adaptive: checked.adaptive_locals.iter().copied().collect(),
             init_dims: HashMap::new(),
             vars,
+            type_params,
             lib_params,
         };
         cx.structs(file);
@@ -248,13 +258,32 @@ impl<'s, 'a> Cx<'s, 'a> {
     /// The type a written annotation stands for.
     pub(crate) fn annotation(&self, ty: &Type<'a>) -> Ty {
         let structs = &self.structs;
-        let dims = |def: DefId| {
-            structs
+        let type_params = &self.type_params;
+        let params = |def: DefId| {
+            let dims = structs
                 .iter()
                 .find(|s| s.def == def)
-                .map_or(0, |s| s.dims.len())
+                .map_or(0, |s| s.dims.len());
+            (dims, type_params.get(&def).map_or(0, Vec::len))
         };
-        types::annotation(ty, self.res, &dims)
+        types::annotation(ty, self.res, &params)
+    }
+
+    /// The type parameters `def` (a function, struct or enum) declares.
+    pub(crate) fn type_params_of(&self, def: DefId) -> Vec<DefId> {
+        self.type_params.get(&def).cloned().unwrap_or_default()
+    }
+
+    /// The type of an enum value built at `span`: the checker's, with its
+    /// type arguments, or `def` with unknown ones.
+    pub(crate) fn enum_ty_at(&self, span: Span, def: DefId) -> Ty {
+        match self.raw_ty_at(span) {
+            t @ Ty::Enum { def: d, .. } if d == def => t,
+            _ => Ty::Enum {
+                def,
+                args: vec![Ty::Unknown; self.type_params_of(def).len()],
+            },
+        }
     }
 
     /// The layout of struct `def`.
@@ -272,10 +301,11 @@ impl<'s, 'a> Cx<'s, 'a> {
     /// member (its sizes unknown from outside the layer).
     pub(crate) fn field_info(&self, base: &Ty, index: u32) -> Option<(String, Ty)> {
         match base {
-            Ty::Struct { def, dims } => {
+            Ty::Struct { def, dims, args } => {
                 let s = self.struct_layout(*def)?;
                 let f = s.fields.get(index as usize)?;
-                Some((f.name.clone(), types::instantiate(&f.ty, &s.dims, dims)))
+                let ty = types::subst_params(&f.ty, &s.type_params, args);
+                Some((f.name.clone(), types::instantiate(&ty, &s.dims, dims)))
             }
             Ty::Layer { def, own } => {
                 let l = self.layer_layout(*def)?;
@@ -328,6 +358,7 @@ impl<'s, 'a> Cx<'s, 'a> {
                 def,
                 name: s.name.name.to_owned(),
                 dims,
+                type_params: self.type_params_of(def),
                 fields: Vec::new(),
                 span: *span,
             });
@@ -353,6 +384,7 @@ impl<'s, 'a> Cx<'s, 'a> {
     /// Every enum's layout, in source order, after the structs (a field may
     /// be a struct, and a struct's field an enum).
     fn enums(&mut self, file: &'s File<'a>) {
+        self.prelude_enums();
         for item in &file.items {
             let ItemKind::Enum(e) = &item.kind else {
                 continue;
@@ -381,9 +413,97 @@ impl<'s, 'a> Cx<'s, 'a> {
             self.enums.push(EnumLayout {
                 def,
                 name: e.name.name.to_owned(),
+                type_params: self.type_params_of(def),
+                prelude: false,
                 variants,
                 span: item.span,
             });
+        }
+    }
+
+    /// The standard library's enums the program uses (decision 174): first,
+    /// in the prelude's order, so where a program first mentions `Option`
+    /// doesn't move the text. Their field types are read from the library's
+    /// own declarations, by name.
+    fn prelude_enums(&mut self) {
+        let lib = efe_resolve::library::library();
+        let used: HashSet<DefId> = self.res.uses.iter().map(|u| u.def).collect();
+        for pe in &self.res.prelude_enums {
+            let mentioned =
+                used.contains(&pe.def) || pe.variants.iter().any(|(v, _)| used.contains(v));
+            if !mentioned {
+                continue;
+            }
+            let Some(decl) = lib
+                .parsed
+                .file
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    ItemKind::Enum(d) if d.name.name == pe.name => Some(d),
+                    _ => None,
+                })
+            else {
+                continue;
+            };
+            let names: Vec<(&str, DefId)> = decl
+                .type_params
+                .iter()
+                .map(|t| t.name)
+                .zip(pe.type_params.iter().copied())
+                .collect();
+            let variants = decl
+                .variants
+                .iter()
+                .zip(&pe.variants)
+                .map(|(v, (vdef, _))| VariantLayout {
+                    def: *vdef,
+                    name: v.name.name.to_owned(),
+                    fields: v
+                        .fields
+                        .iter()
+                        .map(|f| FieldLayout {
+                            name: f.name.name.to_owned(),
+                            ty: self.library_ty(&f.ty, &names),
+                        })
+                        .collect(),
+                })
+                .collect();
+            self.enums.push(EnumLayout {
+                def: pe.def,
+                name: pe.name.to_owned(),
+                type_params: pe.type_params.clone(),
+                prelude: true,
+                variants,
+                span: Span::new(0, 0),
+            });
+        }
+    }
+
+    /// A type written in the standard library, read by name: a parameter
+    /// of the declaration, a built-in type, or a prelude enum.
+    fn library_ty(&self, ty: &Type<'static>, names: &[(&str, DefId)]) -> Ty {
+        let by_name = |name: &str| -> Ty {
+            if let Some((_, d)) = names.iter().find(|(n, _)| *n == name) {
+                return Ty::Param(*d);
+            }
+            if name == "str" {
+                return Ty::Str;
+            }
+            if let Some(e) = efe_parser::ElemType::from_name(name) {
+                return Ty::scalar(efe_check::ty::Dt::Known(e));
+            }
+            match self.res.prelude_enums.iter().find(|p| p.name == name) {
+                Some(p) => Ty::Enum {
+                    def: p.def,
+                    args: vec![Ty::Unknown; p.type_params.len()],
+                },
+                None => Ty::Unknown,
+            }
+        };
+        match &ty.kind {
+            TypeKind::Named(name) => by_name(name),
+            _ => Ty::Unknown,
         }
     }
 

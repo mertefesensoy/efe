@@ -1,0 +1,63 @@
+// Stage G3a: a generic function keeps its type parameters, `fn
+// @first[type T]`, and a backend may specialize it later (decision 167). The
+// prelude's `Option` and `Result` are printed first, in the prelude's order,
+// though this program names `Result` first (decision 174).
+fn flag(s: str) -> Result[bool, str] {
+    if s == "on" {
+        Result.Ok(v: true)
+    } else {
+        Result.Err(e: s)
+    }
+}
+
+struct Pair[type A, type B] {
+    a: A;
+    b: B;
+}
+
+// Sizes first, then types, in the layout as in the source.
+struct Batch[B, type T] {
+    x: tensor[f32; B];
+    tag: T;
+}
+
+fn tag_of[type T](b: Batch[_, T]) -> T {
+    b.tag
+}
+
+enum List[type T] {
+    Cons(head: T, tail: List[T]),
+    Nil,
+}
+
+fn first[type T](l: List[T]) -> Option[T] {
+    match l {
+        List.Cons(head, ..) => Option.Some(v: head),
+        List.Nil => Option.None,
+    }
+}
+
+fn swap[type A, type B](p: Pair[A, B]) -> Pair[B, A] {
+    Pair(a: p.b, b: p.a)
+}
+
+fn has[type T](l: List[T], x: T) -> bool where T: eq {
+    match l {
+        List.Cons(head, tail) => head == x || has(tail, x),
+        List.Nil => false,
+    }
+}
+
+// A type variable's value formats as `print` shows it (decision 175), and so
+// does an enum's in `main` (decision 177): both lower to `format`.
+fn label[type T](x: T) -> str {
+    f"<{x}>" + str(x)
+}
+
+fn main() {
+    let xs = List.Cons(head: 1, tail: List.Nil);
+    let o: Option[i64] = first(xs);
+    print(o, swap(Pair(a: 1, b: "one")), has(xs, 1), label(o));
+    let b = Batch(x: zeros(4), tag: "t");
+    print(tag_of(b), b.x, flag("on"), str(o));
+}

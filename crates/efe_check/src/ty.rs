@@ -133,12 +133,14 @@ pub enum Ty {
     /// types in the frames of its recursive functions.
     Tensor(Box<TensorTy>),
     /// A struct, with its dimensions in declared order (unknown when a plain
-    /// `Batch` does not name them).
+    /// `Batch` does not name them), then its type arguments (Stage G3a).
     Struct {
         /// The struct.
         def: DefId,
         /// Its dimensions.
         dims: Vec<Dim>,
+        /// Its type arguments, one per type parameter.
+        args: Vec<Ty>,
     },
     /// A layer. `own` is true for `self` inside the layer's own methods, where
     /// the layer's dimension variables are fixed sizes; from outside they are
@@ -153,7 +155,16 @@ pub enum Ty {
     Enum {
         /// The enum.
         def: DefId,
+        /// Its type arguments, one per type parameter (Stage G3a).
+        args: Vec<Ty>,
     },
+    /// A type variable, `T` of `[type T]`, inside the generic code that
+    /// declares it (Stage G3a): opaque, unless a bound allows more.
+    Param(DefId),
+    /// A type argument nothing has fixed yet (Stage G3a, decision 171): the
+    /// `T` of `Option.None`, filled in by the typed position the value
+    /// meets. One left open when its function is checked is an error.
+    Hole(u32),
     /// A string literal.
     Str,
     /// The value of a statement, or of a function without `->`.
@@ -213,21 +224,52 @@ pub trait Names {
 pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
     match ty {
         Ty::Tensor(t) => write_tensor(out, t, names),
-        Ty::Struct { def, dims } => {
+        Ty::Struct { def, dims, args } => {
             out.push_str(&names.def_name(*def));
-            if !dims.is_empty() && dims.iter().any(|d| *d != Dim::Unknown) {
+            let dims_known = dims.iter().any(|d| *d != Dim::Unknown);
+            let args_known = args.iter().any(|a| !matches!(a, Ty::Unknown));
+            if dims_known || args_known {
                 out.push('[');
                 write_dims(out, dims, names);
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 || !dims.is_empty() {
+                        out.push_str(", ");
+                    }
+                    write_arg(out, a, names);
+                }
                 out.push(']');
             }
         }
-        Ty::Layer { def, .. } | Ty::Enum { def } => out.push_str(&names.def_name(*def)),
+        Ty::Enum { def, args } => {
+            out.push_str(&names.def_name(*def));
+            if args.iter().any(|a| !matches!(a, Ty::Unknown)) {
+                out.push('[');
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    write_arg(out, a, names);
+                }
+                out.push(']');
+            }
+        }
+        Ty::Param(def) => out.push_str(&names.def_name(*def)),
+        Ty::Hole(_) => out.push('_'),
+        Ty::Layer { def, .. } => out.push_str(&names.def_name(*def)),
         Ty::Str => out.push_str("str"),
         Ty::Unit => out.push_str("()"),
         Ty::Range => out.push_str("range"),
         Ty::Never => out.push_str("never"),
         Ty::Unknown => out.push_str("unknown"),
         Ty::Error => out.push_str("{error}"),
+    }
+}
+
+/// A type argument: `_` for an unknown one.
+fn write_arg(out: &mut String, a: &Ty, names: &impl Names) {
+    match a {
+        Ty::Unknown => out.push('_'),
+        other => write_ty(out, other, names),
     }
 }
 

@@ -268,3 +268,19 @@ fn nested_matches_with_blocks() {
 fn matches_in_the_matched_value() {
     fits_in_one_mib(format!("let x = {}1;", "match ".repeat(N)));
 }
+
+/// Stage G3a: type arguments nested in type arguments, as in
+/// `Option[Option[…]]`, and the values that build them.
+#[test]
+fn nested_type_arguments_and_variant_values() {
+    fits_in_one_mib(format!(
+        "fn f(x: {}i64{}) {{}}",
+        "Option[".repeat(N),
+        "]".repeat(N)
+    ));
+    fits_in_one_mib(format!(
+        "let x = {}1{};",
+        "Option.Some(v: ".repeat(N),
+        ")".repeat(N)
+    ));
+}

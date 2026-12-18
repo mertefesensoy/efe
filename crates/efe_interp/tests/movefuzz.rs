@@ -8,8 +8,11 @@
 //! structs and a tensor, and `match` statements bind its fields, read the
 //! matched value in an arm, reassign it there, and assign through arms (as
 //! `st.out = match t { … }`); `Mode` is compared with `==`. Statements 36 to
-//! 45 and the nested `match` (50 and 51) are new; the rest are as given.
-//! Stage G2b adds literal, range, constant and or-patterns (46 and 47).
+//! 45 and the nested `match` (54 and 55 since G3a) are new; the rest are as
+//! given. Stage G2b adds literal, range, constant and or-patterns (46 and
+//! 47). Stage G3a adds generic functions (48 to 51): strings, structs and
+//! tensors passed through `idg`, and wrapped in and read out of the
+//! prelude's `Option`.
 //!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
@@ -41,10 +44,13 @@ enum Tok { Word(s: str, n: i64), Num(v: tensor[f32; 4]), Pair(a: In, b: St), End
 enum Mode { On(k: i64, tag: str), Off }
 let KW = \"kw\";
 fn label(t: Tok) -> str { match t { Tok.Word(s, ..) => s, Tok.Pair(b: y, ..) => y.out, _ => \"-\" } }
+fn idg[type T](x: T) -> T { x }
+fn wrapg[type T](x: T) -> Option[T] { Option.Some(v: x) }
+fn getg[type T](o: Option[T], d: T) -> T { match o { Option.Some(v) => v, Option.None => d } }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 54 } else { 48 };
+    let choices = if depth < 2 { 58 } else { 52 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -119,7 +125,11 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         47 => out.push_str(
             "a = match b { \"b\" => a + \"B\", KW => emit(a, b), _ => a };",
         ),
-        48 | 49 => {
+        48 => out.push_str("a = idg(a) + \"g\";"),
+        49 => out.push_str("st = idg(st); st.out = idg(st.out) + a;"),
+        50 => out.push_str("w = idg(w); w[0] = w[0] + 1.0;"),
+        51 => out.push_str("a = getg(wrapg(a), b) + \"o\"; o = getg(Option.Some(v: o), st.inner);"),
+        52 | 53 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -132,7 +142,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        50 | 51 => {
+        54 | 55 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);

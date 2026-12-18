@@ -30,6 +30,7 @@ const PROGRAMS: &[&str] = &[
     "sizes",
     "strings",
     "text",
+    "type_params",
     "values",
 ];
 

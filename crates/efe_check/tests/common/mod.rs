@@ -349,7 +349,11 @@ fn closed(ty: &Ty) -> bool {
                 && t.shape.prefix.iter().chain(&t.shape.suffix).all(dim_closed)
                 && t.value.as_ref().is_none_or(poly_closed)
         }
-        Ty::Struct { dims, .. } => dims.iter().all(dim_closed),
+        Ty::Struct { dims, args, .. } => dims.iter().all(dim_closed) && args.iter().all(closed),
+        Ty::Enum { args, .. } => args.iter().all(closed),
+        // No type argument is left waiting for a typed position (decision
+        // 171): one nothing fixed was reported, and reads as an error.
+        Ty::Hole(_) => false,
         _ => true,
     }
 }
@@ -388,12 +392,22 @@ fn ids_in(ty: &Ty) -> Vec<DefId> {
                 dim(&Dim::Known(v.clone()), &mut ids);
             }
         }
-        Ty::Struct { def, dims } => {
+        Ty::Struct { def, dims, args } => {
             ids.push(*def);
             for d in dims {
                 dim(d, &mut ids);
             }
+            for a in args {
+                ids.extend(ids_in(a));
+            }
         }
+        Ty::Enum { def, args } => {
+            ids.push(*def);
+            for a in args {
+                ids.extend(ids_in(a));
+            }
+        }
+        Ty::Param(def) => ids.push(*def),
         Ty::Layer { def, .. } => ids.push(*def),
         _ => {}
     }

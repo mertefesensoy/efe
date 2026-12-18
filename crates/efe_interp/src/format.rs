@@ -244,17 +244,20 @@ fn narrow_text(code: u16, fmt: Fmt) -> String {
 
 // ----- Text from values: `str(x)` and interpolation (decisions 108, 112) -----
 
-/// `str(x)`: the text `print` shows for one value (a number, a `bool`, or a
-/// `str` itself), so the two always agree (decision 108).
+/// `str(x)`: the text `print` shows for one value (a number, a `bool`, a
+/// `str` itself, and since Stage G3a an enum or a struct), so the two always
+/// agree (decisions 108 and 177).
 ///
 /// # Errors
 ///
-/// A tensor of rank 1 or more, a struct, a layer or a range: `str` formats
-/// one value. A `u8` row gets the hint to decode it with `from_utf8`.
+/// A tensor of rank 1 or more, a layer or a range: `str` formats one value.
+/// A `u8` row gets the hint to decode it with `from_utf8` (decision 109).
 pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
     match v {
-        Value::Str(s) => Ok(s.to_string()),
-        Value::Tensor(t) if t.shape.is_empty() => Ok(tensor_text(&t.settled())),
+        // One routine for `print`, `str` and `f"{v}"`, so they always agree
+        // (decision 175).
+        Value::Str(_) | Value::Enum(_) | Value::Struct(_) => Ok(value_text(v, m)),
+        Value::Tensor(t) if t.shape.is_empty() => Ok(value_text(v, m)),
         other => {
             let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());
             let fail = Fail::new(format!("`str` formats one value, not `{shown}`"));

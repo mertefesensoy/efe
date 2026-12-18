@@ -63,7 +63,8 @@ impl Kind {
             Some(BoundKind::Float) => Self::Float,
             Some(BoundKind::Int) => Self::Int,
             Some(BoundKind::Number) => Self::Number,
-            None => Self::Any,
+            // `eq` and `key` bound type variables, not element types.
+            Some(BoundKind::Eq | BoundKind::Key) | None => Self::Any,
         }
     }
 

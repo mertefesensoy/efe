@@ -98,16 +98,8 @@ fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
         ItemKind::Struct(decl) => {
             out.push_str("(struct ");
             out.push_str(decl.name.name);
-            if !decl.dims.is_empty() {
-                out.push_str(" [");
-                for (i, dim) in decl.dims.iter().enumerate() {
-                    if i > 0 {
-                        out.push(' ');
-                    }
-                    out.push_str(dim.name);
-                }
-                out.push(']');
-            }
+            write_decl_params(out, &decl.dims, &decl.type_params);
+            write_bounds(out, &decl.bounds);
             for field in &decl.fields {
                 newline(out, indent + 2);
                 write_field(out, field);
@@ -117,6 +109,8 @@ fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
         ItemKind::Enum(decl) => {
             out.push_str("(enum ");
             out.push_str(decl.name.name);
+            write_decl_params(out, &[], &decl.type_params);
+            write_bounds(out, &decl.bounds);
             for v in &decl.variants {
                 newline(out, indent + 2);
                 let wrapped = open_docs(out, &v.docs);
@@ -223,26 +217,63 @@ fn write_params(out: &mut String, params: &[Param<'_>]) {
     out.push(')');
 }
 
+/// ` [B T type E]`: a declaration's dimensions, then its type parameters
+/// (Stage G3a); nothing when it has neither.
+fn write_decl_params(
+    out: &mut String,
+    dims: &[crate::ast::Ident<'_>],
+    types: &[crate::ast::Ident<'_>],
+) {
+    if dims.is_empty() && types.is_empty() {
+        return;
+    }
+    out.push_str(" [");
+    let mut first = true;
+    for d in dims {
+        if !first {
+            out.push(' ');
+        }
+        first = false;
+        out.push_str(d.name);
+    }
+    for t in types {
+        if !first {
+            out.push(' ');
+        }
+        first = false;
+        out.push_str("type ");
+        out.push_str(t.name);
+    }
+    out.push(']');
+}
+
+/// ` (where (E float) (K key))`, or nothing without bounds.
+fn write_bounds(out: &mut String, bounds: &[crate::ast::Bound<'_>]) {
+    if bounds.is_empty() {
+        return;
+    }
+    out.push_str(" (where");
+    for b in bounds {
+        out.push_str(" (");
+        out.push_str(b.var.name);
+        out.push(' ');
+        out.push_str(b.kind.as_str());
+        out.push(')');
+    }
+    out.push(')');
+}
+
 fn write_fn(out: &mut String, decl: &FnDecl<'_>, indent: usize) {
     out.push_str("(fn ");
     out.push_str(decl.name.name);
+    write_decl_params(out, &[], &decl.type_params);
     out.push(' ');
     write_params(out, &decl.params);
     if let Some(ret) = &decl.ret {
         out.push_str(" -> ");
         write_type(out, ret);
     }
-    if !decl.bounds.is_empty() {
-        out.push_str(" (where");
-        for b in &decl.bounds {
-            out.push_str(" (");
-            out.push_str(b.var.name);
-            out.push(' ');
-            out.push_str(b.kind.as_str());
-            out.push(')');
-        }
-        out.push(')');
-    }
+    write_bounds(out, &decl.bounds);
     if let Some(body) = &decl.body {
         write_block_child(out, body, indent);
     }
@@ -255,9 +286,12 @@ fn write_type(out: &mut String, ty: &Type<'_>) {
         TypeKind::Applied { name, args } => {
             out.push('(');
             out.push_str(name.name);
-            for dim in args {
+            for arg in args {
                 out.push(' ');
-                write_dim(out, dim);
+                match arg {
+                    crate::ast::TypeArg::Dim(dim) => write_dim(out, dim),
+                    crate::ast::TypeArg::Type(ty) => write_type(out, ty),
+                }
             }
             out.push(')');
         }

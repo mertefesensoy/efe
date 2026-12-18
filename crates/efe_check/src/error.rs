@@ -112,6 +112,10 @@ pub enum CheckErrorKind {
     /// A name in a pattern that isn't a constant known while compiling
     /// (decision 154).
     NotConstant,
+    /// A type argument that doesn't meet its parameter's bound (`eq`,
+    /// `key`; Stage G3a, decision 173), or a type variable used in a way
+    /// its bounds don't allow.
+    Bound,
 }
 
 /// Renders `err` in the lexer's caret format, with its label after the carets.

@@ -66,6 +66,9 @@ pub enum ResolveErrorKind {
     /// A name bound in an alternative of an or-pattern, which binds no names
     /// in G2 (decision 143).
     OrPatternBinding,
+    /// `first[i64](xs)`: a call naming type arguments, which are inferred
+    /// (Stage G3a, decision 172).
+    TypeArgsInCall,
     /// `self` declared where it is not allowed: anywhere but the first parameter
     /// of a layer method, or with a type annotation.
     InvalidSelf,

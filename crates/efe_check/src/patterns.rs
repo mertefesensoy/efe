@@ -229,6 +229,17 @@ impl<'a> Checker<'a, '_> {
                 };
                 let (vdef, enum_def) = owner;
                 let ok = self.fix_domain(scrut, Domain::Enum(enum_def), None, alt.span, cover);
+                // The fields' types with the value's type arguments (Stage
+                // G3a): `v: T` of `Option[i64]` binds an `i64`.
+                let args = match scrut {
+                    Ty::Enum { def, args } if *def == enum_def => args.clone(),
+                    _ => Vec::new(),
+                };
+                let params = self.type_params_of(enum_def);
+                let declared: Vec<(&'a str, Ty)> = declared
+                    .into_iter()
+                    .map(|(n, t)| (n, self.subst(&t, &params, &args)))
+                    .collect();
                 self.bind_fields(&full, &declared, fields, *rest, alt.span);
                 ok.then_some(Alt::Variant(vdef))
             }
@@ -537,7 +548,7 @@ impl<'a> Checker<'a, '_> {
     /// The kind of value a `match` matches, from its type.
     fn domain_of(&mut self, scrut: &Ty) -> Domain {
         match scrut {
-            Ty::Enum { def } => Domain::Enum(*def),
+            Ty::Enum { def, .. } => Domain::Enum(*def),
             Ty::Str => Domain::Str,
             Ty::Tensor(t) if t.shape.is_scalar() => match self.infer.resolve(t.dtype) {
                 Dt::Known(ElemType::Bool) => Domain::Bool,

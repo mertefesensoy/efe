@@ -68,6 +68,7 @@ mod enums;
 mod error;
 mod expr;
 pub mod fmt;
+mod generics;
 mod infer;
 mod library;
 mod ops;

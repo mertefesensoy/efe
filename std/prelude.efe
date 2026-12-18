@@ -136,3 +136,21 @@ fn parse_f8e4m3(s: str) -> f8e4m3;
 fn parse_f8e5m2(s: str) -> f8e5m2;
 /// `s` read as a `bool`: `true` or `false`.
 fn parse_bool(s: str) -> bool;
+
+// ----- Optional values and results (Stage G3a, decision 166) -----
+//
+// Ordinary enums, written in Efe: matched like any other. A file's own enum
+// named `Option` or `Result` hides these instead of clashing with them.
+
+/// A value that may be missing: `Option.Some(v: x)` or `Option.None`.
+enum Option[type T] {
+    Some(v: T),
+    None,
+}
+
+/// The outcome of something that can fail: `Result.Ok(v: x)` or
+/// `Result.Err(e: why)`.
+enum Result[type T, type E] {
+    Ok(v: T),
+    Err(e: E),
+}

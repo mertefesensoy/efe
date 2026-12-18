@@ -239,7 +239,7 @@ impl<'a> Fb<'_, '_, 'a> {
         };
         let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
         let fields = pair(&names, None, args, &values);
-        let ty = Ty::Enum { def };
+        let ty = self.cx.enum_ty_at(span, def);
         self.emit(
             OpKind::EnumNew {
                 def,
@@ -757,6 +757,34 @@ impl<'a> Fb<'_, '_, 'a> {
                     DefKind::BuiltinType | DefKind::DtypeVar { .. } => {
                         let x = first.or_else(|| arg_values.first().copied());
                         match x {
+                            // `str(x)` of a type variable's, an enum's or a
+                            // struct's value: formatted as `f"{x}"` does
+                            // (decisions 175 and 177), so a backend
+                            // specializing `T` keeps one meaning.
+                            Some(x)
+                                if matches!(ty, Ty::Str)
+                                    && args.first().is_some_and(|a| {
+                                        matches!(
+                                            self.ty_at(a.value.span),
+                                            Ty::Param(_) | Ty::Enum { .. } | Ty::Struct { .. }
+                                        )
+                                    }) =>
+                            {
+                                let none = self.emit(
+                                    OpKind::Const(Const::Str(String::new())),
+                                    Ty::Str,
+                                    span,
+                                );
+                                self.emit(
+                                    OpKind::Builtin {
+                                        func: Builtin::Format,
+                                        args: vec![x, none],
+                                        options: Vec::new(),
+                                    },
+                                    Ty::Str,
+                                    span,
+                                )
+                            }
                             Some(x) => self.emit(OpKind::Convert(x), ty, span),
                             None => self.unit(span),
                         }

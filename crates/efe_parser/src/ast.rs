@@ -76,6 +76,9 @@ pub enum ItemKind<'a> {
 pub struct FnDecl<'a> {
     /// The function's name.
     pub name: Ident<'a>,
+    /// Its type parameters, `fn first[type T](…)` (Stage G3a, decision 161),
+    /// in order; empty without `[...]`.
+    pub type_params: Vec<Ident<'a>>,
     /// The parameters, in order.
     pub params: Vec<Param<'a>>,
     /// The return type after `->`, if written.
@@ -88,10 +91,10 @@ pub struct FnDecl<'a> {
     pub body: Option<Block<'a>>,
 }
 
-/// One bound of a `where` clause: `E: float`.
+/// One bound of a `where` clause: `E: float`, or `K: key` (Stage G3a).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound<'a> {
-    /// The element-type variable it limits.
+    /// The element-type or type variable it limits.
     pub var: Ident<'a>,
     /// What the variable must be.
     pub kind: BoundKind,
@@ -109,11 +112,24 @@ pub enum BoundKind {
     Int,
     /// `number`: any numeric type, but not `bool`.
     Number,
+    /// `eq`: a type variable whose values `==` compares (Stage G3a,
+    /// decision 167).
+    Eq,
+    /// `key`: a type variable whose values can be a map's keys: comparable,
+    /// with no float anywhere inside (decisions 163, 167).
+    Key,
 }
 
 impl BoundKind {
     /// Every bound, in the order they are listed in messages.
-    pub const ALL: [Self; 3] = [Self::Float, Self::Int, Self::Number];
+    pub const ALL: [Self; 5] = [Self::Float, Self::Int, Self::Number, Self::Eq, Self::Key];
+
+    /// True for a bound on a type variable (`eq`, `key`); false for one on
+    /// an element-type variable (`float`, `int`, `number`).
+    #[must_use]
+    pub const fn on_types(self) -> bool {
+        matches!(self, Self::Eq | Self::Key)
+    }
 
     /// The bound named `name`, if there is one.
     #[must_use]
@@ -128,6 +144,8 @@ impl BoundKind {
             Self::Float => "float",
             Self::Int => "int",
             Self::Number => "number",
+            Self::Eq => "eq",
+            Self::Key => "key",
         }
     }
 }
@@ -198,6 +216,11 @@ pub struct StructDecl<'a> {
     /// there is no `[...]`. Field shapes use them, and a use of the struct as a
     /// type may name them: `Batch[B, T]`.
     pub dims: Vec<Ident<'a>>,
+    /// Its type parameters, after the dimensions: `struct Pair[type A, type
+    /// B]` (Stage G3a, decision 161).
+    pub type_params: Vec<Ident<'a>>,
+    /// The bounds of its `where` clause (decision 173); empty without one.
+    pub bounds: Vec<Bound<'a>>,
     /// The fields, in source order.
     pub fields: Vec<Field<'a>>,
 }
@@ -207,6 +230,11 @@ pub struct StructDecl<'a> {
 pub struct EnumDecl<'a> {
     /// The enum's name.
     pub name: Ident<'a>,
+    /// Its type parameters: `enum Option[type T]` (Stage G3a, decision
+    /// 161).
+    pub type_params: Vec<Ident<'a>>,
+    /// The bounds of its `where` clause (decision 173); empty without one.
+    pub bounds: Vec<Bound<'a>>,
     /// The variants, in source order.
     pub variants: Vec<Variant<'a>>,
 }
@@ -688,12 +716,15 @@ pub enum TypeKind<'a> {
     /// A named type: `f32`, `bool`, a struct or a layer name, or a dtype
     /// variable declared in the same signature.
     Named(&'a str),
-    /// A struct named with its dimensions: `Batch[B, T]`.
+    /// A struct, enum or generic type named with its arguments: `Batch[B,
+    /// T]`, `Option[i64]`, `Pair[str, Option[T]]` (Stage G3a). A bare name
+    /// is parsed as a dimension; the declaration's parameter at its place
+    /// decides whether it is a size or a type.
     Applied {
-        /// The struct's name.
+        /// The type's name.
         name: Ident<'a>,
-        /// The dimensions, in the order the struct declares them.
-        args: Vec<Dim<'a>>,
+        /// The arguments, in the order the type declares its parameters.
+        args: Vec<TypeArg<'a>>,
     },
     /// `tensor[dtype]` or `tensor[dtype; dims]`.
     Tensor {
@@ -707,6 +738,17 @@ pub enum TypeKind<'a> {
     },
     /// Source that could not be parsed as a type.
     Error,
+}
+
+/// One argument of `Name[…]` (Stage G3a): a size, or a type that can't be
+/// read as a size (`tensor[…]`, `Option[i64]`). A bare name is a `Dim`,
+/// which the declaration may take as a type instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeArg<'a> {
+    /// A dimension, or a bare name.
+    Dim(Dim<'a>),
+    /// A type.
+    Type(Type<'a>),
 }
 
 /// What the element-type slot of a tensor type holds.

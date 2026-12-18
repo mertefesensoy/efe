@@ -108,6 +108,11 @@ impl<'a> Parser<'a, '_> {
     pub(super) fn parse_fn(&mut self) -> Option<FnDecl<'a>> {
         self.bump(); // fn
         let name = self.expect_ident("a function name")?;
+        let type_params = if self.at(TokenKind::LBracket) {
+            self.parse_decl_params(DeclKind::Fn).1
+        } else {
+            Vec::new()
+        };
         if !self.at(TokenKind::LParen) {
             self.expected_hint(
                 "`(`",
@@ -140,6 +145,7 @@ impl<'a> Parser<'a, '_> {
         if self.eat(TokenKind::Semi).is_some() {
             return Some(FnDecl {
                 name,
+                type_params,
                 params,
                 ret,
                 bounds,
@@ -153,6 +159,7 @@ impl<'a> Parser<'a, '_> {
         let body = self.parse_block(true);
         Some(FnDecl {
             name,
+            type_params,
             params,
             ret,
             bounds,
@@ -168,7 +175,8 @@ impl<'a> Parser<'a, '_> {
         self.bump(); // where
         let mut bounds = Vec::new();
         loop {
-            let Some(var) = self.expect_ident("an element-type variable, as in `where E: float`")
+            let Some(var) =
+                self.expect_ident("a variable, as in `where E: float` or `where K: key`")
             else {
                 self.skip_to_body();
                 break;
@@ -223,7 +231,7 @@ impl<'a> Parser<'a, '_> {
     /// name.
     #[inline(never)]
     fn unknown_bound(&mut self, tok: Token<'a>) {
-        let hint = "the bounds are `float`, `int` and `number`";
+        let hint = "the bounds are `float`, `int` and `number` on an element type, and `eq` and `key` on a type";
         if matches!(tok.kind, TokenKind::Ident(_)) {
             self.error_at(tok, ParseErrorKind::UnknownBound, Some(Cow::Borrowed(hint)));
             self.bump();
@@ -379,16 +387,13 @@ impl<'a> Parser<'a, '_> {
     fn parse_struct(&mut self) -> Option<StructDecl<'a>> {
         self.bump(); // struct
         let name = self.expect_ident("a struct name")?;
-        let dims = if self.at(TokenKind::LBracket) {
-            let open = self.bump();
-            let (dims, _) = self.parse_list(
-                open,
-                TokenKind::RBracket,
-                ListCtx::Dims,
-                "`,` or `]`",
-                Self::parse_struct_dim,
-            );
-            dims
+        let (dims, type_params) = if self.at(TokenKind::LBracket) {
+            self.parse_decl_params(DeclKind::Struct)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let bounds = if self.at_word("where") {
+            self.parse_where()
         } else {
             Vec::new()
         };
@@ -422,13 +427,29 @@ impl<'a> Parser<'a, '_> {
             }
         }
         self.open.pop();
-        Some(StructDecl { name, dims, fields })
+        Some(StructDecl {
+            name,
+            dims,
+            type_params,
+            bounds,
+            fields,
+        })
     }
 
     /// `enum_decl`, with the cursor on `enum` (Stage G2).
     fn parse_enum(&mut self) -> Option<EnumDecl<'a>> {
         self.bump(); // enum
         let name = self.expect_ident("an enum name")?;
+        let type_params = if self.at(TokenKind::LBracket) {
+            self.parse_decl_params(DeclKind::Enum).1
+        } else {
+            Vec::new()
+        };
+        let bounds = if self.at_word("where") {
+            self.parse_where()
+        } else {
+            Vec::new()
+        };
         if !self.at(TokenKind::LBrace) {
             self.expected_hint(
                 "`{`",
@@ -444,7 +465,12 @@ impl<'a> Parser<'a, '_> {
             "`,` or `}`",
             Self::parse_variant,
         );
-        Some(EnumDecl { name, variants })
+        Some(EnumDecl {
+            name,
+            type_params,
+            bounds,
+            variants,
+        })
     }
 
     /// `DOC* IDENT [ "(" fields ")" ]`: one variant.
@@ -510,6 +536,77 @@ impl<'a> Parser<'a, '_> {
     }
 
     /// One dimension parameter of `struct Name[B, T]`: a name, not `_`.
+    /// `[…]` after a declaration's name (Stage G3a, decision 161): a
+    /// struct's dimensions, then its type parameters `type T`; a function's
+    /// or an enum's type parameters only. Returns the dimensions and the type
+    /// parameters; a dimension out of place is reported and dropped.
+    fn parse_decl_params(&mut self, kind: DeclKind) -> (Vec<Ident<'a>>, Vec<Ident<'a>>) {
+        let open = self.bump();
+        let (items, _) = self.parse_list(
+            open,
+            TokenKind::RBracket,
+            ListCtx::Dims,
+            "`,` or `]`",
+            Self::parse_decl_param,
+        );
+        let mut dims = Vec::new();
+        let mut types = Vec::new();
+        for item in items {
+            match item {
+                DeclParam::Type(t) => types.push(t),
+                DeclParam::Dim(d) => {
+                    let hint = match kind {
+                        // `[type]`: in a declaration's list, `type` starts a
+                        // type parameter, so it isn't a size's name.
+                        _ if d.name == "type" => {
+                            Some("write the type parameter's name after `type`, as in `[type T]`")
+                        }
+                        DeclKind::Fn => Some(
+                            "a function's sizes are declared where its signature first uses them; `[…]` declares its type parameters, as in `fn first[type T](xs: list[T]) -> T`",
+                        ),
+                        DeclKind::Enum => {
+                            Some("an enum's parameters are types, as in `enum Option[type T]`")
+                        }
+                        DeclKind::Struct if !types.is_empty() => Some(
+                            "a struct's sizes come before its type parameters, as in `struct Batch[B, type E]`",
+                        ),
+                        DeclKind::Struct => None,
+                    };
+                    match hint {
+                        Some(hint) => self.error_span(
+                            d.span,
+                            ParseErrorKind::Unexpected {
+                                expected: "`type` and a name",
+                                found: crate::error::Found::Ident,
+                            },
+                            Some(Cow::Borrowed(hint)),
+                        ),
+                        None => dims.push(d),
+                    }
+                }
+            }
+        }
+        (dims, types)
+    }
+
+    /// One entry of a declaration's `[…]`: `type T`, or a dimension's name.
+    /// `type` is contextual: special only here.
+    fn parse_decl_param(&mut self) -> Option<DeclParam<'a>> {
+        if self.at_word("type") {
+            if let TokenKind::Ident(name) = self.nth(1).kind {
+                if name != "_" {
+                    self.bump(); // type
+                    let tok = self.bump();
+                    return Some(DeclParam::Type(Ident {
+                        name,
+                        span: tok.span,
+                    }));
+                }
+            }
+        }
+        self.parse_struct_dim().map(DeclParam::Dim)
+    }
+
     fn parse_struct_dim(&mut self) -> Option<Ident<'a>> {
         let tok = self.cur();
         match tok.kind {
@@ -616,4 +713,18 @@ impl<'a> Parser<'a, '_> {
         self.expect_semi(Self::recover_stmt);
         Some(ConstDecl { name, ty, value })
     }
+}
+
+/// Which declaration a `[…]` belongs to.
+#[derive(Clone, Copy)]
+enum DeclKind {
+    Fn,
+    Struct,
+    Enum,
+}
+
+/// One entry of a declaration's `[…]`.
+enum DeclParam<'a> {
+    Dim(Ident<'a>),
+    Type(Ident<'a>),
 }
