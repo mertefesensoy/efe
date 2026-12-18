@@ -64,6 +64,7 @@ mod builtins;
 mod checker;
 mod consts;
 pub mod dim;
+mod enums;
 mod error;
 mod expr;
 pub mod fmt;

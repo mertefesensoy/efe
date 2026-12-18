@@ -63,6 +63,8 @@ pub enum ItemKind<'a> {
     Layer(LayerDecl<'a>),
     /// `struct Name { fields }` or `struct Name[B, T] { fields }`
     Struct(StructDecl<'a>),
+    /// `enum Name { Variant(field: type, …), Variant, … }` (Stage G2)
+    Enum(EnumDecl<'a>),
     /// A top-level constant: `let NAME [: type] = value;`
     Const(ConstDecl<'a>),
     /// Source that could not be parsed as an item.
@@ -198,6 +200,39 @@ pub struct StructDecl<'a> {
     pub dims: Vec<Ident<'a>>,
     /// The fields, in source order.
     pub fields: Vec<Field<'a>>,
+}
+
+/// An enum (Stage G2, decision 142): `enum Shape { Circle(r: f32), Empty }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumDecl<'a> {
+    /// The enum's name.
+    pub name: Ident<'a>,
+    /// The variants, in source order.
+    pub variants: Vec<Variant<'a>>,
+}
+
+/// One variant of an enum: `Circle(r: f32)`, or `Empty` without fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant<'a> {
+    /// The `///` doc comments right before the variant.
+    pub docs: Vec<&'a str>,
+    /// The variant's name.
+    pub name: Ident<'a>,
+    /// Its fields, named, in source order; empty without `( … )`.
+    pub fields: Vec<VariantField<'a>>,
+    /// From the first doc comment (or the name) to the end of the variant.
+    pub span: Span,
+}
+
+/// One field of a variant: `name: type`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantField<'a> {
+    /// The field's name.
+    pub name: Ident<'a>,
+    /// The field's type.
+    pub ty: Type<'a>,
+    /// From the name to the end of the type.
+    pub span: Span,
 }
 
 /// One struct field: `name: type;`
@@ -371,6 +406,8 @@ pub enum ExprKind<'a> {
     },
     /// `if cond { … } [else …]`
     If(Box<IfExpr<'a>>),
+    /// `match value { pattern => value, … }` (Stage G2)
+    Match(Box<MatchExpr<'a>>),
     /// A block used as a value: `{ stmts; tail }`.
     Block(Box<Block<'a>>),
     /// An interpolated string, `f"step {i} loss {l:.3}"` (decisions 110 and
@@ -544,6 +581,68 @@ pub struct IfExpr<'a> {
     /// `else if`) or [`ExprKind::Block`], or [`ExprKind::Error`] where it could
     /// not be parsed (an `else if` past the nesting limit).
     pub else_branch: Option<Expr<'a>>,
+}
+
+/// `match value { pattern => value, … }` (Stage G2, decisions 142–148).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchExpr<'a> {
+    /// The value matched.
+    pub scrutinee: Expr<'a>,
+    /// The arms, in source order: the first that matches is taken.
+    pub arms: Vec<Arm<'a>>,
+}
+
+/// One arm of a `match`: `pattern => value`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arm<'a> {
+    /// What the arm matches.
+    pub pattern: Pattern<'a>,
+    /// Its value.
+    pub body: Expr<'a>,
+    /// From the pattern to the end of the value.
+    pub span: Span,
+}
+
+/// A pattern of a `match` arm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pattern<'a> {
+    /// What it is.
+    pub kind: PatternKind<'a>,
+    /// Where it is.
+    pub span: Span,
+}
+
+/// The kinds of pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatternKind<'a> {
+    /// `_`: anything.
+    Wild,
+    /// A variant, qualified, binding fields by name: `Shape.Rect(w, h:
+    /// height)`, `Shape.Rect(w, ..)`, `Shape.Empty` (decision 148).
+    Variant {
+        /// The enum's name, as written.
+        enum_name: Ident<'a>,
+        /// The variant's name.
+        variant: Ident<'a>,
+        /// The fields bound, each by name.
+        fields: Vec<FieldPattern<'a>>,
+        /// True if `..` stands for the fields not named.
+        rest: bool,
+    },
+    /// A pattern that could not be parsed (already reported).
+    Error,
+}
+
+/// One field of a variant pattern: `w` (bound as `w`), `w: width` (bound as
+/// `width`), or `w: _` (not bound).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldPattern<'a> {
+    /// The field's name.
+    pub field: Ident<'a>,
+    /// The name it is bound to; `_` for none.
+    pub bind: Ident<'a>,
+    /// From the field's name to the end of the binding.
+    pub span: Span,
 }
 
 // ----- Types -----

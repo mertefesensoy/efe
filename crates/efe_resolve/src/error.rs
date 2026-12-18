@@ -61,6 +61,8 @@ pub enum ResolveErrorKind {
     DuplicateArgument,
     /// `self.name` where the layer has no member `name`.
     UnknownMember,
+    /// `Shape.Name` where the enum `Shape` has no variant `Name` (Stage G2).
+    UnknownVariant,
     /// `self` declared where it is not allowed: anywhere but the first parameter
     /// of a layer method, or with a type annotation.
     InvalidSelf,

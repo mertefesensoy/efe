@@ -1,0 +1,29 @@
+// Token kinds added after `examples/attention.efe` was frozen (decision
+// 150): the bit operators of Stage G1 (decision 107), and `match` and `=>`
+// of Stage G2. `enum` is contextual, an identifier to the lexer.
+
+/// A field of three, packed into one word.
+enum Field {
+    Tag(bits: u32),
+    Len(bits: u32),
+    Empty,
+}
+
+/// Packs a tag (6 bits) and a length (10 bits) into one `u32`.
+fn pack(tag: u32, len: u32) -> u32 {
+    (tag & 0x3F) << 10 | (len & 0x3FF)
+}
+
+/// Reads one field back, or flips every bit of an empty one.
+fn unpack(word: u32, f: Field) -> u32 {
+    match f {
+        Field.Tag(..) => word >> 10 & 0x3F,
+        Field.Len(bits) => word & bits,
+        Field.Empty => word ^ 0xFFFF_FFFF,
+    }
+}
+
+fn main() {
+    let w = pack(5, 300);
+    print(unpack(w, Field.Tag(bits: 6)), unpack(w, Field.Len(bits: 0x3FF)), unpack(w, Field.Empty));
+}

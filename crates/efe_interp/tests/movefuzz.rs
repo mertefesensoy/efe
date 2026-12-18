@@ -4,6 +4,12 @@
 //! (G1e's shapes added, and a seed), kept as given but for the count, the
 //! seed's variable and the dump of programs, and run as a test.
 //!
+//! Stage G2a extends it with enums (decision 145): `Tok` holds strings,
+//! structs and a tensor, and `match` statements bind its fields, read the
+//! matched value in an arm, reassign it there, and assign through arms (as
+//! `st.out = match t { … }`); `Mode` is compared with `==`. Statements 36 to
+//! 45 and the nested `match` (50 and 51) are new; the rest are as given.
+//!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
 //! --test movefuzz -- --nocapture`.
@@ -30,10 +36,13 @@ fn mutate(s: St) -> i64 { let mut t = s; t.out = t.out + \"q\"; t.inner.s = t.in
 fn bump(x: tensor[f32; 4]) -> tensor[f32; 4] { let mut y = x; y[0] = y[0] + 1.0; y }
 fn grow(s: In, p: str) -> In { In(s: s.s + p) }
 fn whole(st: St) -> str { st.out }
+enum Tok { Word(s: str, n: i64), Num(v: tensor[f32; 4]), Pair(a: In, b: St), End }
+enum Mode { On(k: i64, tag: str), Off }
+fn label(t: Tok) -> str { match t { Tok.Word(s, ..) => s, Tok.Pair(b: y, ..) => y.out, _ => \"-\" } }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 40 } else { 36 };
+    let choices = if depth < 2 { 52 } else { 46 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -82,7 +91,27 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         35 => {
             out.push_str("st = St(out: st.inner.s, n: len(st.out), inner: In(s: st.out), w: st.w);")
         }
-        36 | 37 => {
+        36 => out.push_str("t = Tok.Word(s: a, n: n);"),
+        37 => out.push_str("t = Tok.Num(v: w);"),
+        38 => out.push_str("t = Tok.Pair(a: o, b: st);"),
+        39 => out.push_str(
+            "match t { Tok.Word(s, n: k) => { a = a + s; n = n + k; } Tok.Num(v) => { w = v; } Tok.Pair(a: x, b: y) => { o = x; ks = y; } Tok.End => {} }",
+        ),
+        40 => out.push_str("st.out = match t { Tok.Word(s, ..) => st.out + s, _ => st.out + \"m\" };"),
+        41 => out.push_str(
+            "a = match t { Tok.Word(..) => emit(a, \"w\"), Tok.Pair(b: y, ..) => a + y.out, _ => a };",
+        ),
+        42 => out.push_str(
+            "match t { Tok.Pair(a: x, ..) => { st.inner = x; t = Tok.End; } _ => { b = b + label(t); } }",
+        ),
+        43 => out.push_str(
+            "n = n + match t { Tok.Num(v) => len(v), Tok.Word(s, ..) => len(s), _ => 0 };",
+        ),
+        44 => out.push_str("ks = match t { Tok.Pair(b: y, ..) => y, _ => st };"),
+        45 => out.push_str(
+            "m = if n % 2 == 0 { Mode.On(k: n, tag: a) } else { Mode.Off }; if m == Mode.Off { n = n + 1; } if m != mk { mk = m; }",
+        ),
+        46 | 47 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -94,6 +123,24 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
                 out.push(' ');
             }
             out.push('}');
+        }
+        50 | 51 => {
+            out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
+            for _ in 0..r.n(3) {
+                stmt(r, depth + 1, keeps, out);
+                out.push(' ');
+            }
+            out.push_str("} Tok.Pair(b: y, ..) => { ");
+            for _ in 0..r.n(3) {
+                stmt(r, depth + 1, keeps, out);
+                out.push(' ');
+            }
+            out.push_str("b = b + y.out; } _ => { ");
+            for _ in 0..r.n(2) {
+                stmt(r, depth + 1, keeps, out);
+                out.push(' ');
+            }
+            out.push_str("} }");
         }
         _ => {
             write!(out, "for i{depth} in 0..{} {{ ", 1 + r.n(3)).unwrap();
@@ -108,7 +155,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
 
 fn program(r: &mut R) -> String {
     let mut s = String::from(HEADER);
-    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n");
+    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n    let mut t = Tok.End;\n    let mut m = Mode.Off;\n    let mut mk = Mode.Off;\n");
     for k in 0..6 {
         writeln!(s, "    let mut k{k} = \"\";").unwrap();
     }
@@ -119,7 +166,8 @@ fn program(r: &mut R) -> String {
         s.push('\n');
     }
     s.push_str("    print(a, b, n, w, kw, o.s, st.out, st.n, st.inner.s, st.w, ks.out, ks.inner.s, ks.w);\n");
-    s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n}\n");
+    s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n");
+    s.push_str("    print(t, m, mk);\n}\n");
     s
 }
 

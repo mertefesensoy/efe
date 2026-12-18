@@ -149,6 +149,11 @@ pub enum Ty {
         /// True for `self` in the layer's methods.
         own: bool,
     },
+    /// An enum's value (Stage G2): one of its variants, with its fields.
+    Enum {
+        /// The enum.
+        def: DefId,
+    },
     /// A string literal.
     Str,
     /// The value of a statement, or of a function without `->`.
@@ -216,7 +221,7 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
                 out.push(']');
             }
         }
-        Ty::Layer { def, .. } => out.push_str(&names.def_name(*def)),
+        Ty::Layer { def, .. } | Ty::Enum { def } => out.push_str(&names.def_name(*def)),
         Ty::Str => out.push_str("str"),
         Ty::Unit => out.push_str("()"),
         Ty::Range => out.push_str("range"),

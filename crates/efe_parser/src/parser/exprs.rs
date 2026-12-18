@@ -37,7 +37,10 @@ use std::borrow::Cow;
 use efe_lexer::{Span, Token, TokenKind};
 
 use super::{ListCtx, Parser};
-use crate::ast::{Arg, BinaryOp, Block, Expr, ExprKind, Ident, IfExpr, InterpPart, Lit, UnaryOp};
+use crate::ast::{
+    Arg, Arm, BinaryOp, Block, Expr, ExprKind, FieldPattern, Ident, IfExpr, InterpPart, Lit,
+    MatchExpr, Pattern, PatternKind, UnaryOp,
+};
 use crate::error::{Found, ParseErrorKind};
 
 /// Binding powers of the non-associative and pseudo levels.
@@ -195,6 +198,7 @@ impl<'a> Parser<'a, '_> {
             | TokenKind::Minus
             | TokenKind::Bang
             | TokenKind::If
+            | TokenKind::Match
             | TokenKind::Grad
             | TokenKind::Error => true,
             TokenKind::LBrace => !self.no_struct,
@@ -857,6 +861,7 @@ impl<'a> Parser<'a, '_> {
             TokenKind::LBracket => self.parse_array(),
             TokenKind::LBrace => self.parse_block_expr(),
             TokenKind::If => self.parse_if(),
+            TokenKind::Match => self.parse_match(),
             TokenKind::Grad => self.parse_grad(),
             TokenKind::FStr(raw) => self.parse_fstring(raw),
             TokenKind::Error => self.absorb_lex_error(),
@@ -1189,6 +1194,306 @@ impl<'a> Parser<'a, '_> {
         expr
     }
 
+    /// `"match" expr "{" ( pattern "=>" expr [","] )* "}"`, with the cursor on
+    /// `match` (Stage G2). The `match` and its arms count as one nesting
+    /// level, as an `if` does; an arm's value is a `,`-ended expression, or a
+    /// block, after which the `,` may be left out.
+    ///
+    /// On the recursion path (through each arm's value), so this one frame
+    /// holds only what lives across that call; a pattern is parsed, and an
+    /// arm finished, in helpers that return before it (record section 4 of
+    /// Stage G2a: a nested `match` costs no more stack than a nested `if`).
+    pub(super) fn parse_match(&mut self) -> Expr<'a> {
+        if !self.enter() {
+            return self.rest_too_deep(self.cur().span.start);
+        }
+        let start = self.bump().span.start;
+        let scrutinee = self.parse_header_expr();
+        if !self.at(TokenKind::LBrace) {
+            let e = self.match_without_arms(start);
+            self.leave();
+            return e;
+        }
+        let (open, saved) = self.open_arms();
+        let mut arms: Vec<Arm<'a>> = Vec::new();
+        // True once an arm was written, even one skipped after an error.
+        let mut tried = false;
+        let end = loop {
+            let before = self.pos;
+            match self.arm_head(open, !tried) {
+                ArmHead::Done(end) => break end,
+                ArmHead::Skip => tried = true,
+                ArmHead::Arm(head) => {
+                    tried = true;
+                    if self.at(TokenKind::Return) {
+                        self.statement_arm(None);
+                    } else {
+                        let body = self.parse_expr();
+                        if self.at(TokenKind::Eq) {
+                            self.statement_arm(Some(body.span.start));
+                        } else {
+                            self.finish_arm(&mut arms, head, body);
+                        }
+                    }
+                }
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        };
+        self.close_arms(saved);
+        self.leave();
+        match_expr(start, end, scrutinee, arms)
+    }
+
+    /// The `{` before the arms: the open bracket and the saved struct-literal
+    /// flag (a struct literal is allowed again inside).
+    #[inline(never)]
+    fn open_arms(&mut self) -> (Token<'a>, bool) {
+        let open = self.bump();
+        self.open.push(open.kind);
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        (open, saved)
+    }
+
+    #[inline(never)]
+    fn close_arms(&mut self, saved: bool) {
+        self.open.pop();
+        self.no_struct = saved;
+    }
+
+    /// The next arm's `pattern =>`, the `}` that ends the arms, or an arm
+    /// skipped after an error. A `match` has at least one arm (`first` is
+    /// true while it has none).
+    #[inline(never)]
+    fn arm_head(&mut self, open: Token<'a>, first: bool) -> ArmHead<'a> {
+        if self.at(TokenKind::RBrace) {
+            if first {
+                self.expected_hint(
+                    "a `match` arm",
+                    Some("a `match` has at least one arm, as in `_ => value`"),
+                );
+            }
+            return ArmHead::Done(self.bump().span.end);
+        }
+        if self.at_eof() || matches!(self.kind(), TokenKind::RParen | TokenKind::RBracket) {
+            return ArmHead::Done(self.missing_close(open, TokenKind::RBrace));
+        }
+        let start = self.cur().span.start;
+        let Some(pattern) = self.parse_pattern() else {
+            self.arm_junk();
+            return ArmHead::Skip;
+        };
+        if self.eat(TokenKind::FatArrow).is_none() {
+            self.expected_hint("`=>`", Some("a `match` arm is `pattern => value`"));
+            self.arm_junk();
+            return ArmHead::Skip;
+        }
+        ArmHead::Arm(Box::new((pattern, start)))
+    }
+
+    /// An arm whose value is parsed: kept, then the `,` after it, which a
+    /// block value may leave out. The head stays boxed until here, so the
+    /// pattern never sits in [`Self::parse_match`]'s frame, which is on the
+    /// recursion path.
+    #[inline(never)]
+    #[allow(clippy::boxed_local)]
+    fn finish_arm(
+        &mut self,
+        arms: &mut Vec<Arm<'a>>,
+        head: Box<(Pattern<'a>, usize)>,
+        body: Expr<'a>,
+    ) {
+        let (pattern, start) = *head;
+        let block = matches!(body.kind, ExprKind::Block(_));
+        arms.push(Arm {
+            pattern,
+            body,
+            span: self.span_from(start),
+        });
+        if self.eat(TokenKind::Comma).is_none() && !block && !self.at(TokenKind::RBrace) {
+            self.arm_junk();
+        }
+    }
+
+    /// A statement where an arm's value goes: a `return`, or an assignment
+    /// (starting at `start`, with the cursor on its `=`). An arm's value is
+    /// an expression, so it is reported with the hint to put the statement in
+    /// a block, quoting it (decision 151); the arm is skipped to the next
+    /// `,`.
+    #[inline(never)]
+    fn statement_arm(&mut self, start: Option<usize>) {
+        let tok = self.cur();
+        let from = start.unwrap_or(tok.span.start);
+        self.skip_to(|_, t| t.kind == TokenKind::Comma);
+        let text = self.src.get(from..self.prev_end()).unwrap_or("").trim();
+        let text = if text.is_empty() || text.contains('\n') || text.len() > 60 {
+            "…"
+        } else {
+            text
+        };
+        let (expected, what) = if tok.kind == TokenKind::Return {
+            ("an expression", "`return`")
+        } else {
+            ("`,` or `}`", "an assignment")
+        };
+        let kind = ParseErrorKind::Unexpected {
+            expected,
+            found: Found::of(tok.kind),
+        };
+        let hint = format!("{what} is a statement: put it in a block, as in `=> {{ {text}; }}`");
+        self.error_at(tok, kind, Some(Cow::Owned(hint)));
+        self.eat(TokenKind::Comma);
+    }
+
+    /// Something unexpected after an arm: reported once, then skipped to the
+    /// next `,` (taken) or the `}`.
+    #[inline(never)]
+    fn arm_junk(&mut self) {
+        if !matches!(self.kind(), TokenKind::Error) {
+            self.expected_hint(
+                "`,` or `}`",
+                Some("separate the arms of a `match` with `,`"),
+            );
+        }
+        self.skip_to(|_, t| t.kind == TokenKind::Comma);
+        self.eat(TokenKind::Comma);
+    }
+
+    /// A pattern: `_`, or a variant `Enum.Variant`, with its fields bound by
+    /// name in parentheses (decisions 142 and 148).
+    #[inline(never)]
+    fn parse_pattern(&mut self) -> Option<Pattern<'a>> {
+        let tok = self.cur();
+        match tok.kind {
+            TokenKind::Ident("_") => {
+                self.bump();
+                Some(Pattern {
+                    kind: PatternKind::Wild,
+                    span: tok.span,
+                })
+            }
+            TokenKind::Ident(_) if self.nth(1).kind == TokenKind::Dot => {
+                let enum_name = self.expect_ident("an enum name")?;
+                self.bump(); // .
+                let variant = self.expect_ident("a variant name")?;
+                let (fields, rest) = if self.at(TokenKind::LParen) {
+                    self.parse_field_patterns()
+                } else {
+                    (Vec::new(), false)
+                };
+                Some(Pattern {
+                    kind: PatternKind::Variant {
+                        enum_name,
+                        variant,
+                        fields,
+                        rest,
+                    },
+                    span: self.span_from(tok.span.start),
+                })
+            }
+            TokenKind::Error => {
+                self.bump();
+                None
+            }
+            _ => {
+                self.expected_hint(
+                    "a pattern",
+                    Some("a pattern is a variant, as in `Shape.Circle(r)`, or `_`"),
+                );
+                None
+            }
+        }
+    }
+
+    /// `( field ("," field)* [","] )` of a variant pattern, where a field is
+    /// `name`, `name: binding` or `name: _`, and a last `..` stands for the
+    /// rest.
+    fn parse_field_patterns(&mut self) -> (Vec<FieldPattern<'a>>, bool) {
+        let open = self.bump();
+        let mut rest = false;
+        let (items, _) = self.parse_list(
+            open,
+            TokenKind::RParen,
+            ListCtx::Params,
+            "`,` or `)`",
+            |p: &mut Self| {
+                let tok = p.cur();
+                if tok.kind == TokenKind::DotDot {
+                    p.bump();
+                    return Some(None);
+                }
+                p.parse_field_pattern().map(Some)
+            },
+        );
+        let mut fields = Vec::new();
+        let mut after_rest = false;
+        for item in items {
+            match item {
+                None => {
+                    if rest {
+                        after_rest = true;
+                    }
+                    rest = true;
+                }
+                Some(f) => {
+                    if rest {
+                        after_rest = true;
+                    }
+                    fields.push(f);
+                }
+            }
+        }
+        if after_rest {
+            self.rest_not_last();
+        }
+        (fields, rest)
+    }
+
+    #[inline(never)]
+    fn rest_not_last(&mut self) {
+        self.expected_hint(
+            "`..` last",
+            Some("`..` stands for the fields not named, once, at the end"),
+        );
+    }
+
+    /// `name`, `name: binding` or `name: _`.
+    fn parse_field_pattern(&mut self) -> Option<FieldPattern<'a>> {
+        let tok = self.cur();
+        let TokenKind::Ident(_) = tok.kind else {
+            if tok.kind == TokenKind::Error {
+                self.bump();
+            } else {
+                self.expected_hint(
+                    "a field",
+                    Some("a variant pattern names its fields: `Shape.Rect(w, h: height, ..)`"),
+                );
+            }
+            return None;
+        };
+        let field = self.expect_ident("a field name")?;
+        let bind = if self.eat(TokenKind::Colon).is_some() {
+            self.expect_ident("a name to bind, or `_`")?
+        } else {
+            field
+        };
+        Some(FieldPattern {
+            field,
+            bind,
+            span: self.span_from(tok.span.start),
+        })
+    }
+
+    #[inline(never)]
+    fn match_without_arms(&mut self, start: usize) -> Expr<'a> {
+        self.expected_hint(
+            "`{`",
+            Some("a `match` value is followed by its arms in braces: `match v { A => 1, _ => 0 }`"),
+        );
+        error_expr(self.span_from(start))
+    }
+
     /// The optional `else` branch, and the finished `if`.
     fn parse_else(&mut self, start: usize, cond: Expr<'a>, then_block: Block<'a>) -> Expr<'a> {
         if self.eat(TokenKind::Else).is_none() {
@@ -1391,6 +1696,14 @@ fn block_expr(block: Block<'_>) -> Expr<'_> {
 }
 
 #[inline(never)]
+fn match_expr<'a>(start: usize, end: usize, scrutinee: Expr<'a>, arms: Vec<Arm<'a>>) -> Expr<'a> {
+    Expr {
+        kind: ExprKind::Match(Box::new(MatchExpr { scrutinee, arms })),
+        span: Span::new(start, end),
+    }
+}
+
+#[inline(never)]
 fn if_expr<'a>(
     start: usize,
     end: usize,
@@ -1406,4 +1719,14 @@ fn if_expr<'a>(
         })),
         span: Span::new(start, end.max(start)),
     }
+}
+
+/// What [`Parser::arm_head`] found.
+enum ArmHead<'a> {
+    /// The `}` (or where it is missing): the arms' end.
+    Done(usize),
+    /// An arm's pattern and where the arm starts; its value comes next.
+    Arm(Box<(Pattern<'a>, usize)>),
+    /// An arm skipped after an error.
+    Skip,
 }

@@ -100,6 +100,15 @@ pub enum CheckErrorKind {
     /// or a path of field and member accesses from one, or that names a
     /// buffer (decision 66).
     WrtPath,
+    /// A `match` arm that can never match: a variant matched by an earlier
+    /// arm, or any arm after `_` (decision 147).
+    Unreachable,
+    /// A `match` that doesn't cover every variant of its enum and has no `_`
+    /// arm, or one on another type without `_` (decisions 143 and 145).
+    NotExhaustive,
+    /// A struct that contains itself without an enum in between, so no value
+    /// of it can be built (decision 144).
+    StructCycle,
 }
 
 /// Renders `err` in the lexer's caret format, with its label after the carets.

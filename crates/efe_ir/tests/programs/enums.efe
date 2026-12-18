@@ -1,0 +1,56 @@
+/// Stage G2a: enum layouts, `enum.new`, `match` with the fields each arm
+/// binds, and `==` on enums and structs.
+enum Shape {
+    Circle(r: f32),
+    Rect(w: f32, h: f32),
+    Empty,
+}
+
+enum List {
+    Cons(head: i64, tail: List),
+    Nil,
+}
+
+struct Named {
+    name: str;
+    shape: Shape;
+}
+
+fn area(s: Shape) -> f32 {
+    match s {
+        Shape.Circle(r) => 3.0 * r * r,
+        Shape.Rect(h, w: width) => width * h,
+        Shape.Empty => 0.0,
+    }
+}
+
+fn first(l: List) -> i64 {
+    match l {
+        List.Cons(head, ..) => head,
+        List.Nil => {
+            return -1;
+        }
+    }
+}
+
+fn describe(s) -> _ {
+    match s {
+        Shape.Rect(w: _, h) => h,
+        _ => 0.0,
+    }
+}
+
+fn main() {
+    let s = Shape.Rect(w: 2.0, h: 3.0);
+    let e = Shape.Empty;
+    let l = List.Cons(head: 1, tail: List.Nil);
+    match s {
+        Shape.Circle(r) => print(r),
+        _ => {
+            print("not round");
+        }
+    }
+    let n = Named(name: "box", shape: s);
+    print(area(n.shape), first(l), describe(e));
+    print(s == e, n != n);
+}

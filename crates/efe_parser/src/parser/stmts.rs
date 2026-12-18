@@ -135,15 +135,16 @@ impl<'a> Parser<'a, '_> {
             TokenKind::Return => self.parse_return(block),
             TokenKind::For => self.parse_for(block),
             TokenKind::While => self.parse_while(block),
-            TokenKind::If | TokenKind::LBrace => self.parse_block_like(block),
+            TokenKind::If | TokenKind::LBrace | TokenKind::Match => self.parse_block_like(block),
             TokenKind::Else => self.stray_else(),
             TokenKind::Fn => self.nested_item(block, "fn"),
             TokenKind::Layer => self.nested_item(block, "layer"),
-            TokenKind::Ident("struct")
+            TokenKind::Ident(word @ ("struct" | "enum"))
                 if matches!(self.nth(1).kind, TokenKind::Ident(_))
                     && self.nth(2).kind == TokenKind::LBrace =>
             {
-                self.nested_item(block, "struct");
+                let what = if word == "enum" { "enum" } else { "struct" };
+                self.nested_item(block, what);
             }
             _ => self.parse_expr_stmt(block, after_block_like),
         }
@@ -323,10 +324,10 @@ impl<'a> Parser<'a, '_> {
     /// following `;` is accepted, and right before the block's `}` it becomes the
     /// block's value.
     fn parse_block_like(&mut self, block: &mut BlockBuilder<'a>) {
-        let expr = if self.at(TokenKind::If) {
-            self.parse_if()
-        } else {
-            self.parse_block_expr()
+        let expr = match self.kind() {
+            TokenKind::If => self.parse_if(),
+            TokenKind::Match => self.parse_match(),
+            _ => self.parse_block_expr(),
         };
         self.finish_block_like(block, expr);
     }

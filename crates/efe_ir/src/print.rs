@@ -114,6 +114,24 @@ impl Printer<'_, '_> {
                 fields.join(", ")
             );
         }
+        for e in &m.enums {
+            let variants: Vec<String> = e
+                .variants
+                .iter()
+                .map(|v| {
+                    if v.fields.is_empty() {
+                        return v.name.clone();
+                    }
+                    let fields: Vec<String> = v
+                        .fields
+                        .iter()
+                        .map(|f| format!("{}: {}", f.name, self.ty(&f.ty)))
+                        .collect();
+                    format!("{}({})", v.name, fields.join(", "))
+                })
+                .collect();
+            let _ = writeln!(self.out, "enum @{} {{ {} }}", e.name, variants.join(", "));
+        }
         for l in &m.layers {
             let dims = if l.dims.is_empty() {
                 String::new()
@@ -280,9 +298,44 @@ impl Printer<'_, '_> {
             OpKind::For { body: r, .. } | OpKind::LogicThen { rhs: r, .. } => {
                 self.region(r, local, depth + 1);
             }
+            OpKind::Match { arms, .. } => {
+                for arm in arms {
+                    let head = self.arm_head(arm, local);
+                    self.close(depth + 1, &format!("{head} => {{"));
+                    self.region(&arm.body, local, depth + 2);
+                    self.close(depth + 1, "}");
+                }
+            }
             _ => {}
         }
         self.close(depth, "}");
+    }
+
+    /// A `match` arm's pattern: `_`, or `@Shape.Rect(w: %7, h: %8)` with
+    /// the values it binds, which it defines.
+    #[inline(never)]
+    fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local) -> String {
+        let crate::ir::ArmPattern::Variant { def, variant } = arm.pattern else {
+            return "_".to_owned();
+        };
+        let layout = self.m.enum_of(def);
+        let ename = layout.map_or("?", |e| e.name.as_str());
+        let v = layout.and_then(|e| e.variants.get(variant as usize));
+        let vname = v.map_or("?", |v| v.name.as_str());
+        if arm.binds.is_empty() {
+            return format!("@{ename}.{vname}");
+        }
+        let binds: Vec<String> = arm
+            .binds
+            .iter()
+            .map(|(i, val)| {
+                let fname = v
+                    .and_then(|v| v.fields.get(*i as usize))
+                    .map_or("?", |f| f.name.as_str());
+                format!("{fname}: {}", Self::define(local, *val))
+            })
+            .collect();
+        format!("@{ename}.{vname}({})", binds.join(", "))
     }
 
     #[inline(never)]
@@ -354,6 +407,23 @@ impl Printer<'_, '_> {
                     Self::values(local, items)
                 )
             }
+            OpKind::EnumNew {
+                def,
+                variant,
+                fields,
+            } => {
+                let layout = self.m.enum_of(*def);
+                let vname = layout
+                    .and_then(|e| e.variants.get(*variant as usize))
+                    .map_or("?", |v| v.name.as_str());
+                let ename = self.m.def_name(*def);
+                if fields.is_empty() {
+                    format!(" @{ename}.{vname}")
+                } else {
+                    format!(" @{ename}.{vname}({})", Self::values(local, fields))
+                }
+            }
+            OpKind::Match { value, .. } => format!(" {}", v(*value)),
             OpKind::Call { func, args } => format!(
                 " @{}({})",
                 self.m.function(*func).name,

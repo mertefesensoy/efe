@@ -114,6 +114,28 @@ fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
             }
             out.push(')');
         }
+        ItemKind::Enum(decl) => {
+            out.push_str("(enum ");
+            out.push_str(decl.name.name);
+            for v in &decl.variants {
+                newline(out, indent + 2);
+                let wrapped = open_docs(out, &v.docs);
+                out.push('(');
+                out.push_str(v.name.name);
+                for f in &v.fields {
+                    out.push_str(" (");
+                    out.push_str(f.name.name);
+                    out.push_str(": ");
+                    write_type(out, &f.ty);
+                    out.push(')');
+                }
+                out.push(')');
+                if wrapped {
+                    out.push(')');
+                }
+            }
+            out.push(')');
+        }
         ItemKind::Const(decl) => {
             out.push_str("(const ");
             write_binder(out, decl.name, decl.ty.as_ref());
@@ -488,8 +510,56 @@ fn write_expr(out: &mut String, expr: &Expr<'_>, indent: usize) {
             }
             out.push(')');
         }
+        ExprKind::Match(m) => {
+            out.push_str("(match");
+            write_child(out, &m.scrutinee, indent);
+            for arm in &m.arms {
+                newline(out, indent + 2);
+                out.push_str("(arm ");
+                write_pattern(out, &arm.pattern);
+                write_child(out, &arm.body, indent + 2);
+                out.push(')');
+            }
+            out.push(')');
+        }
         ExprKind::Block(block) => write_block(out, block, indent),
         ExprKind::Error => out.push_str("(error)"),
+    }
+}
+
+/// A pattern: `_`, `(Shape.Rect w (h height) ..)`, `(error)`.
+fn write_pattern(out: &mut String, p: &crate::ast::Pattern<'_>) {
+    use crate::ast::PatternKind;
+    match &p.kind {
+        PatternKind::Wild => out.push('_'),
+        PatternKind::Variant {
+            enum_name,
+            variant,
+            fields,
+            rest,
+        } => {
+            out.push('(');
+            out.push_str(enum_name.name);
+            out.push('.');
+            out.push_str(variant.name);
+            for f in fields {
+                out.push(' ');
+                if f.field.name == f.bind.name {
+                    out.push_str(f.field.name);
+                } else {
+                    out.push('(');
+                    out.push_str(f.field.name);
+                    out.push(' ');
+                    out.push_str(f.bind.name);
+                    out.push(')');
+                }
+            }
+            if *rest {
+                out.push_str(" ..");
+            }
+            out.push(')');
+        }
+        PatternKind::Error => out.push_str("(error)"),
     }
 }
 

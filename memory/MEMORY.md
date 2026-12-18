@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-17, Stage G1c implemented)
+## State (2026-12-18, Stage G2a implemented, uncommitted)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -359,6 +359,11 @@ What exists (describe content here, not branch status, which goes stale):
     the dead-branch behaviour change; section 4 why liveness per
     place stays gen/kill and how the constant evaluation mirrors the run;
     section 6 the shapes, the pass's time, the memory and the timing.
+  - `2026-12-18-g2a-enums-and-match.md`. Section 5 lists 23 choices made
+    while building: 1 and 2 decided (decisions 150, 151), the other 21
+    waiting for the owner's review on Linux; section 3 the parser's
+    one-frame `match` and the run-time work lists; section 6 the acceptance
+    test, the stack bisection and the timing.
   - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
     made while building, accepted (decision 133), 6 more from the review
     fixes, accepted (decision 139), and the TODOs; section 4 why
@@ -394,9 +399,10 @@ What exists (describe content here, not branch status, which goes stale):
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves
-  (Stage G1 lifts it for its listed changes only, decision 120 D1):
-  - its keyword list must not change (`struct`, `param`, `buffer` and `in` stay
-    identifiers);
+  (Stage G1 lifts it for its listed changes only, decision 120 D1, and
+  Stage G2 for `match` and `=>`, decision 150):
+  - its keyword list must not change beyond those (`struct`, `param`,
+    `buffer`, `in` and `enum` stay identifiers);
   - `examples/attention.efe` must not change, because the lexer's tests depend
     on its exact bytes.
 - Parser v1 is out of scope for:
@@ -1264,6 +1270,45 @@ Stage G2 (enums and `match`), decided with the owner at its plan
 145. **`match` is an IR op with one region per arm.** The verifier rejects
      a `match` without every variant or a `_` arm. The moves fuzzer gains
      `match` arms.
+146. **Range patterns are open-ended, never past the type:** `0x80..`
+     reaches the type's end and `..0x30` starts at its beginning; a bound
+     outside the type (`0x100` on a `u8`) is a compile error, the rule G1e
+     applies to every other use. `..0x80` and `0x80..` together cover a
+     `u8`, and the exhaustiveness check must see that (so an integer
+     `match` covering its type needs no `_`, amending decision 143).
+147. **No bare binding; constants as patterns.** A bare name as a whole arm
+     (`n =>`) is an error with the hint to write `_`, so `ZERO =>` can't
+     silently bind; a constant whose value is known while compiling is a
+     literal pattern or a range bound. An arm that can never match is a
+     compile error: a repeated literal, or a range earlier arms already
+     cover.
+148. **A variant pattern names every field, or `..` for the rest**
+     (`Shape.Rect(w, ..)`). Patterns are qualified, as construction is.
+149. **`==` and `!=` on enums and structs** give one `bool` when every field
+     compares to one (numbers, `bool`, `str`, and such enums and structs);
+     a tensor field is a compile error naming it. A value with a NaN field
+     isn't equal to itself, as with floats: documented and tested. Compared
+     without recursion, so a long list works.
+
+150. **The lexer freeze is lifted for G2's listed changes only** (G2a's
+     choice 1, as decision 120 D1 did for G1): `match` becomes a keyword and
+     `=>` the token `FatArrow` (`FIXED` 49→51). `enum` stays contextual, an
+     identifier to the lexer like `struct`, `param`, `buffer` and `in`: an
+     item when a name follows it, a name everywhere else (`let enum = 1;`).
+     `examples/attention.efe` doesn't change; the kinds added after it (G1's
+     five bit operators, `match`, `=>`) are covered by a fixture of their
+     own, `crates/efe_lexer/tests/fixtures/later_tokens.efe`.
+151. **An arm's value is an expression** (G2a's choice 2, accepted): an
+     assignment or a `return` goes in a block. Written after `=>` without
+     one, it is an error whose hint quotes it in a block: `` an assignment
+     is a statement: put it in a block, as in `=> { more = false; }` ``.
+     G2a's other 21 choices wait for the owner's review on Linux.
+
+The G2 split (proposed with the plan): the follow-ups of decision 141 as
+G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
+variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,
+the 1,000,000-node acceptance; G2b, literal, range and or-patterns,
+constants as patterns, unreachable arms, and the example.
 
 ## Conventions
 
@@ -1507,12 +1552,24 @@ Stage G2 (enums and `match`), decided with the owner at its plan
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G2 next** (decisions 105–141): G1e merged (PR #20, `0dc3a5b`).
-  Branch `g2` holds decision 141's three follow-ups, uncommitted. Plan G2
-  (enums and `match`, whose `match` uses decision 135's path liveness) with
-  questions; ask before its first commit and every push.
+- **Stage G2** (decisions 142–149): G1e merged (PR #20, `0dc3a5b`).
+  Branch `g2` holds decision 141's three follow-ups (to commit alone first,
+  from `scratchpad/g2-followups.patch` with `git apply --cached`) and G2a
+  (enums, construction, `==`, printing, `match` on variants, the IR op, the
+  moves pass, the fuzzer's arms, the 1,000,000-node acceptance), both
+  uncommitted until the owner says so. Then G2b: literal, range and
+  or-patterns, constants as patterns (decision 147), integer coverage
+  (decision 146), unreachable literals and ranges, `examples/enums.efe`.
+  Ask before each first commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
+- **Measure stack, don't guess it.** A deep construct's stack cost per
+  stage is found by bisecting a thread's size with a small probe binary
+  (`scratchpad/stackprobe`: path dependencies on the crates, a stage name,
+  a size in KiB, a file), since an overflow aborts the process. G2a's
+  first `match` needed 1,095 KiB at depth 250 in debug; one recursive
+  frame with helpers brought it to 646 KiB (an `if` needs 449 KiB; the
+  parser's worst case is 968 KiB).
 - **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside
   `cargo test` ran out of memory (step 2,200). Shakespeare peaks at 45.6 MiB
   (owner, Linux), and the built test suite adds 0.30 GiB committed, but a

@@ -121,6 +121,8 @@ pub(crate) struct Checker<'a, 'r> {
     pub(crate) value_uses: Vec<(Span, Dt, DefId)>,
     pub(crate) fns: HashMap<DefId, FnSig<'a>>,
     pub(crate) structs: HashMap<DefId, StructInfo<'a>>,
+    /// Every enum's variants (Stage G2).
+    pub(crate) enums: HashMap<DefId, crate::enums::EnumInfo<'a>>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
     pub(crate) consts: HashMap<DefId, ConstInfo>,
     /// The integer value of each constant that has one.
@@ -194,6 +196,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             value_uses: Vec::new(),
             fns: HashMap::new(),
             structs: HashMap::new(),
+            enums: HashMap::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
             const_values: HashMap::new(),
@@ -214,6 +217,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// untyped constants, and the weak values (see [`crate::CheckOutput`]).
     pub(crate) fn run(mut self, file: &File<'a>) -> Checked {
         self.signatures(file);
+        self.struct_cycles(file);
         self.hidden_sizes();
         self.constants(file);
         for item in &file.items {
@@ -236,7 +240,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                         }
                     }
                 }
-                ItemKind::Struct(_) | ItemKind::Const(_) | ItemKind::Error => {}
+                ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Const(_) | ItemKind::Error => {}
             }
         }
 
@@ -520,7 +524,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                         }
                     }
                 }
-                ItemKind::Struct(_) | ItemKind::Error => {}
+                ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Error => {}
             }
         }
         for lit in lits {
@@ -645,6 +649,11 @@ impl<'a, 'r> Checker<'a, 'r> {
     // ----- Lookups -----
 
     /// The declaration whose name is `ident`.
+    /// The line and column where `span` starts.
+    pub(crate) fn position(&self, span: Span) -> (u32, u32) {
+        self.lines.position(span.start)
+    }
+
     pub(crate) fn def_of(&self, ident: Ident<'a>) -> Option<DefId> {
         self.def_at.get(&ident.span.start).copied()
     }
@@ -680,6 +689,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                         self.cannot_infer(def);
                     }
                 }
+                ItemKind::Enum(decl) => self.enum_signature(decl),
                 ItemKind::Struct(decl) => {
                     let Some(def) = self.def_of(decl.name) else {
                         continue;
@@ -1901,6 +1911,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 a == b && x.iter().zip(y).all(|(p, q)| self.dim_eq(p, q))
             }
             (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
+            (Ty::Enum { def: a }, Ty::Enum { def: b }) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
         }
@@ -2027,6 +2038,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Struct { def, dims }
             }
             DefKind::Layer => Ty::Layer { def, own: false },
+            DefKind::Enum => Ty::Enum { def },
             _ => Ty::Error,
         }
     }
@@ -2325,6 +2337,10 @@ pub(crate) fn names_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
             }
             ExprKind::Block(block) => block_exprs(block, &mut work),
             ExprKind::Interp(parts) => work.extend(hole_exprs(parts)),
+            ExprKind::Match(m) => {
+                work.push(&m.scrutinee);
+                work.extend(m.arms.iter().map(|a| &a.body));
+            }
         }
     }
 }
@@ -2482,6 +2498,10 @@ fn int_literals<'a>(expr: &Expr<'a>, out: &mut Vec<IntLit<'a>>) {
             }
             ExprKind::Interp(parts) => work.extend(hole_exprs(parts)),
             ExprKind::Block(block) => block_exprs(block, &mut work),
+            ExprKind::Match(m) => {
+                work.push(&m.scrutinee);
+                work.extend(m.arms.iter().map(|a| &a.body));
+            }
         }
     }
 }

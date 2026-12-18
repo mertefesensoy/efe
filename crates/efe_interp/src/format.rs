@@ -42,41 +42,93 @@ pub fn print_line(items: &[(Option<&str>, &Value)], m: &Module) -> String {
     parts.join(" ")
 }
 
-/// The text of one value.
+/// The text of one value. Structs print as they are built, `P(x: 1, y:
+/// 2)`, and enums as theirs, `Shape.Circle(r: 2.0)` or `Shape.Empty`
+/// (Stage G2). With a work list, not recursion: a list of any length
+/// prints in constant stack (decision 145).
 #[must_use]
 pub fn value_text(v: &Value, m: &Module) -> String {
-    match v {
-        Value::Tensor(t) => tensor_text(&t.settled()),
-        Value::Str(s) => s.to_string(),
-        Value::Struct(a) | Value::Layer(a) => {
-            let names: Vec<String> = m
-                .struct_of(a.def)
-                .map(|s| s.fields.iter().map(|f| f.name.clone()).collect())
-                .or_else(|| {
-                    m.layer_of(a.def)
-                        .map(|l| l.members.iter().map(|f| f.name.clone()).collect())
-                })
-                .unwrap_or_default();
-            let fields: Vec<String> = a
-                .fields
-                .iter()
-                .enumerate()
-                .map(|(i, f)| {
-                    let n = names.get(i).map_or("?", String::as_str);
-                    format!("{n}: {}", value_text(f, m))
-                })
-                .collect();
-            format!("{}({})", m.def_name(a.def), fields.join(", "))
-        }
-        Value::Range(a, b) => format!(
-            "{}..{}",
-            a.map(|x| x.to_string()).unwrap_or_default(),
-            b.map(|x| x.to_string()).unwrap_or_default()
-        ),
-        Value::Unit => "()".to_owned(),
-        // Never printed: a moved field is refilled before any read.
-        Value::Moved => "<moved>".to_owned(),
+    /// A piece still to write: a value, or text.
+    enum Piece<'v> {
+        Value(&'v Value),
+        Text(String),
     }
+    let mut out = String::new();
+    let mut work = vec![Piece::Value(v)];
+    while let Some(piece) = work.pop() {
+        let v = match piece {
+            Piece::Text(t) => {
+                out.push_str(&t);
+                continue;
+            }
+            Piece::Value(v) => v,
+        };
+        let (head, names, fields): (String, Vec<String>, &[Value]) = match v {
+            Value::Tensor(t) => {
+                out.push_str(&tensor_text(&t.settled()));
+                continue;
+            }
+            Value::Str(s) => {
+                out.push_str(s);
+                continue;
+            }
+            Value::Range(a, b) => {
+                out.push_str(&format!(
+                    "{}..{}",
+                    a.map(|x| x.to_string()).unwrap_or_default(),
+                    b.map(|x| x.to_string()).unwrap_or_default()
+                ));
+                continue;
+            }
+            Value::Unit => {
+                out.push_str("()");
+                continue;
+            }
+            // Never printed: a moved field is refilled before any read.
+            Value::Moved => {
+                out.push_str("<moved>");
+                continue;
+            }
+            Value::Struct(a) | Value::Layer(a) => {
+                let names = m
+                    .struct_of(a.def)
+                    .map(|s| s.fields.iter().map(|f| f.name.clone()).collect())
+                    .or_else(|| {
+                        m.layer_of(a.def)
+                            .map(|l| l.members.iter().map(|f| f.name.clone()).collect())
+                    })
+                    .unwrap_or_default();
+                (m.def_name(a.def).to_owned(), names, &a.fields)
+            }
+            Value::Enum(e) => {
+                let layout = m.enum_of(e.def);
+                let variant = layout.and_then(|l| l.variants.get(e.variant as usize));
+                let head = format!(
+                    "{}.{}",
+                    m.def_name(e.def),
+                    variant.map_or("?", |v| v.name.as_str())
+                );
+                if e.fields.is_empty() {
+                    out.push_str(&head);
+                    continue;
+                }
+                let names = variant
+                    .map(|v| v.fields.iter().map(|f| f.name.clone()).collect())
+                    .unwrap_or_default();
+                (head, names, &e.fields)
+            }
+        };
+        out.push_str(&head);
+        out.push('(');
+        work.push(Piece::Text(")".to_owned()));
+        for (i, f) in fields.iter().enumerate().rev() {
+            work.push(Piece::Value(f));
+            let n = names.get(i).map_or("?", String::as_str);
+            let sep = if i == 0 { "" } else { ", " };
+            work.push(Piece::Text(format!("{sep}{n}: ")));
+        }
+    }
+    out
 }
 
 /// The text of a tensor or scalar.

@@ -239,3 +239,17 @@ fn the_deepest_valid_dimensions() {
         true,
     );
 }
+
+/// Stage G2: 250 nested `match` arms, each binding a field.
+fn nested_matches(n: usize) -> String {
+    format!(
+        "enum E {{\n    A(x: i64),\n    B,\n}}\n\nfn f(c: E) -> i64 {{ {}1{} }}",
+        "match c { E.A(x) => ".repeat(n),
+        ", _ => 0 }".repeat(n)
+    )
+}
+
+#[test]
+fn matches_just_under_the_nesting_limit() {
+    fits_in_one_mib(nested_matches(250), true);
+}

@@ -86,6 +86,12 @@ impl<'a> Checker<'a, '_> {
             (Ty::Tensor(a), Ty::Tensor(b)) => (a, b),
             (Ty::Unknown | Ty::Never, Ty::Tensor(_) | Ty::Unknown | Ty::Never)
             | (Ty::Tensor(_), Ty::Unknown | Ty::Never) => return Ty::Unknown,
+            (a, b)
+                if matches!(a, Ty::Enum { .. } | Ty::Struct { .. })
+                    || matches!(b, Ty::Enum { .. } | Ty::Struct { .. }) =>
+            {
+                return self.compare_records(op, &a, &b, lhs, rhs);
+            }
             (a, b) if matches!(a, Ty::Layer { .. }) || matches!(b, Ty::Layer { .. }) => {
                 return self.layer_arithmetic(op, &a, &b, span, lhs, rhs);
             }

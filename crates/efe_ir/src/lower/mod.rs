@@ -19,8 +19,8 @@ use efe_parser::{
 use efe_resolve::{DefId, DefKind, ResolveOutput, Role};
 
 use crate::ir::{
-    DefInfo, FieldLayout, FnKind, FuncId, Function, Global, GlobalId, LayerLayout, MemberLayout,
-    MemberRole, Module, StructLayout,
+    DefInfo, EnumLayout, FieldLayout, FnKind, FuncId, Function, Global, GlobalId, LayerLayout,
+    MemberLayout, MemberRole, Module, StructLayout, VariantLayout,
 };
 use crate::types;
 
@@ -71,6 +71,7 @@ pub(crate) fn lower_file<'a>(
         functions,
         globals: cx.globals.clone(),
         structs: cx.structs.clone(),
+        enums: cx.enums.clone(),
         layers: cx.layers.clone(),
         defs: res
             .defs
@@ -123,6 +124,7 @@ pub(crate) struct Cx<'s, 'a> {
     pub(crate) fn_ids: HashMap<DefId, FuncId>,
     pub(crate) fn_decls: HashMap<DefId, &'s FnDecl<'a>>,
     pub(crate) structs: Vec<StructLayout>,
+    pub(crate) enums: Vec<EnumLayout>,
     pub(crate) layers: Vec<LayerLayout>,
     pub(crate) globals: Vec<Global>,
     pub(crate) global_ids: HashMap<DefId, GlobalId>,
@@ -181,6 +183,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             fn_ids: HashMap::new(),
             fn_decls: HashMap::new(),
             structs: Vec::new(),
+            enums: Vec::new(),
             layers: Vec::new(),
             globals: Vec::new(),
             global_ids: HashMap::new(),
@@ -191,6 +194,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             lib_params,
         };
         cx.structs(file);
+        cx.enums(file);
         cx.plan_items(file);
         cx.order_globals(file);
         cx
@@ -346,6 +350,55 @@ impl<'s, 'a> Cx<'s, 'a> {
         }
     }
 
+    /// Every enum's layout, in source order, after the structs (a field may
+    /// be a struct, and a struct's field an enum).
+    fn enums(&mut self, file: &'s File<'a>) {
+        for item in &file.items {
+            let ItemKind::Enum(e) = &item.kind else {
+                continue;
+            };
+            let Some(def) = self.def_of(e.name) else {
+                continue;
+            };
+            let variants = e
+                .variants
+                .iter()
+                .filter_map(|v| {
+                    Some(VariantLayout {
+                        def: self.def_of(v.name)?,
+                        name: v.name.name.to_owned(),
+                        fields: v
+                            .fields
+                            .iter()
+                            .map(|f| FieldLayout {
+                                name: f.name.name.to_owned(),
+                                ty: self.annotation(&f.ty),
+                            })
+                            .collect(),
+                    })
+                })
+                .collect();
+            self.enums.push(EnumLayout {
+                def,
+                name: e.name.name.to_owned(),
+                variants,
+                span: item.span,
+            });
+        }
+    }
+
+    /// The variant named at `span` (the `Circle` of `Shape.Circle`): its
+    /// enum, its index, and its layout.
+    pub(crate) fn variant_at(&self, span: Span) -> Option<(DefId, u32, &VariantLayout)> {
+        let vdef = self.use_def(span)?;
+        let DefKind::Variant { owner } = self.kind(vdef) else {
+            return None;
+        };
+        let layout = self.enums.iter().find(|e| e.def == owner)?;
+        let i = layout.variants.iter().position(|v| v.def == vdef)?;
+        Some((owner, u32::try_from(i).ok()?, &layout.variants[i]))
+    }
+
     /// Assigns every function its id, in module order, and builds the layer
     /// layouts (which name their methods' and initializers' ids).
     fn plan_items(&mut self, file: &'s File<'a>) {
@@ -375,7 +428,7 @@ impl<'s, 'a> Cx<'s, 'a> {
                         span: item.span,
                     });
                 }
-                ItemKind::Struct(_) | ItemKind::Error => {}
+                ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Error => {}
             }
         }
     }

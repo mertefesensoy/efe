@@ -87,6 +87,7 @@ fn named(
             Ty::Struct { def, dims }
         }
         DefKind::Layer => Ty::Layer { def, own: false },
+        DefKind::Enum => Ty::Enum { def },
         _ => Ty::Unknown,
     }
 }
@@ -291,7 +292,8 @@ pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
             dtype && rank
         }
         (Ty::Struct { def: a, .. }, Ty::Struct { def: b, .. })
-        | (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
+        | (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. })
+        | (Ty::Enum { def: a }, Ty::Enum { def: b }) => a == b,
         (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
         _ => false,
     }

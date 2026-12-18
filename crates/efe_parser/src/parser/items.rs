@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! file        = item* EOF
-//! item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
+//! item        = DOC* ( fn_decl | layer_decl | struct_decl | enum_decl | const_decl )
 //! fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
 //! fn_param    = IDENT [ ":" type ]
 //! where_clause= "where" bound ("," bound)* [","]
@@ -10,6 +10,8 @@
 //! layer_decl  = "layer" IDENT "{" layer_member* "}"
 //! layer_member= DOC* ( ("param" | "buffer") IDENT ":" type [ "=" expr ] ";" | fn_decl )
 //! struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
+//! enum_decl   = "enum" IDENT "{" [ variant ("," variant)* [","] ] "}"
+//! variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")" ]
 //! const_decl  = "let" IDENT [ ":" type ] "=" expr ";"
 //! ```
 //!
@@ -22,8 +24,8 @@ use efe_lexer::{Span, Token, TokenKind};
 
 use super::{ListCtx, Parser};
 use crate::ast::{
-    Bound, BoundKind, ConstDecl, Field, File, FnDecl, Ident, Item, ItemKind, LayerDecl,
-    LayerMember, MemberKind, Param, StructDecl,
+    Bound, BoundKind, ConstDecl, EnumDecl, Field, File, FnDecl, Ident, Item, ItemKind, LayerDecl,
+    LayerMember, MemberKind, Param, StructDecl, Variant, VariantField,
 };
 use crate::error::ParseErrorKind;
 
@@ -58,11 +60,14 @@ impl<'a> Parser<'a, '_> {
     }
 
     /// True if the current token starts an item: `fn`, `layer`, `let`, or the
-    /// contextual keyword `struct` followed by a name.
+    /// contextual keyword `struct` or `enum` (decision 150) followed by a
+    /// name.
     pub(super) fn at_item_start(&self) -> bool {
         match self.kind() {
             TokenKind::Fn | TokenKind::Layer | TokenKind::Let => true,
-            TokenKind::Ident("struct") => matches!(self.nth(1).kind, TokenKind::Ident(_)),
+            TokenKind::Ident("struct" | "enum") => {
+                matches!(self.nth(1).kind, TokenKind::Ident(_))
+            }
             _ => false,
         }
     }
@@ -71,14 +76,14 @@ impl<'a> Parser<'a, '_> {
     /// caller then recovers).
     fn parse_item(&mut self) -> Option<Item<'a>> {
         let tok = self.cur();
-        let starts_item = self.at_item_start() || self.at_word("struct");
+        let starts_item = self.at_item_start() || self.at_word("struct") || self.at_word("enum");
         if !starts_item {
             // Doc comments are not taken here, so if any precede this token they
             // are reported as stray when recovery consumes it.
             if tok.kind != TokenKind::Error {
                 self.expected_hint(
                     "an item",
-                    Some("items start with `fn`, `layer`, `struct` or `let`"),
+                    Some("items start with `fn`, `layer`, `struct`, `enum` or `let`"),
                 );
             }
             return None;
@@ -89,6 +94,7 @@ impl<'a> Parser<'a, '_> {
             TokenKind::Fn => ItemKind::Fn(self.parse_fn()?),
             TokenKind::Layer => ItemKind::Layer(self.parse_layer()?),
             TokenKind::Let => ItemKind::Const(self.parse_const()?),
+            TokenKind::Ident("enum") => ItemKind::Enum(self.parse_enum()?),
             _ => ItemKind::Struct(self.parse_struct()?),
         };
         Some(Item {
@@ -417,6 +423,90 @@ impl<'a> Parser<'a, '_> {
         }
         self.open.pop();
         Some(StructDecl { name, dims, fields })
+    }
+
+    /// `enum_decl`, with the cursor on `enum` (Stage G2).
+    fn parse_enum(&mut self) -> Option<EnumDecl<'a>> {
+        self.bump(); // enum
+        let name = self.expect_ident("an enum name")?;
+        if !self.at(TokenKind::LBrace) {
+            self.expected_hint(
+                "`{`",
+                Some("an enum's variants go in braces: `enum Shape { Circle(r: f32), Empty }`"),
+            );
+            return None;
+        }
+        let open = self.bump();
+        let (variants, _) = self.parse_list(
+            open,
+            TokenKind::RBrace,
+            ListCtx::Params,
+            "`,` or `}`",
+            Self::parse_variant,
+        );
+        Some(EnumDecl { name, variants })
+    }
+
+    /// `DOC* IDENT [ "(" fields ")" ]`: one variant.
+    fn parse_variant(&mut self) -> Option<Variant<'a>> {
+        let tok = self.cur();
+        if !matches!(tok.kind, TokenKind::Ident(_)) {
+            if tok.kind == TokenKind::Error {
+                self.bump();
+            } else {
+                self.expected_hint(
+                    "a variant",
+                    Some("a variant is a name, with its fields if it has any: `Circle(r: f32)`"),
+                );
+            }
+            return None;
+        }
+        let (docs, docs_start) = self.take_docs();
+        let start = docs_start.unwrap_or(tok.span.start);
+        let name = self.expect_ident("a variant name")?;
+        let fields = if self.at(TokenKind::LParen) {
+            let open = self.bump();
+            let (fields, _) = self.parse_list(
+                open,
+                TokenKind::RParen,
+                ListCtx::Params,
+                "`,` or `)`",
+                Self::parse_variant_field,
+            );
+            fields
+        } else {
+            Vec::new()
+        };
+        Some(Variant {
+            docs,
+            name,
+            fields,
+            span: self.span_from(start),
+        })
+    }
+
+    /// `IDENT ":" type`: one field of a variant.
+    fn parse_variant_field(&mut self) -> Option<VariantField<'a>> {
+        let tok = self.cur();
+        let TokenKind::Ident(_) = tok.kind else {
+            if tok.kind == TokenKind::Error {
+                self.bump();
+            } else {
+                self.expected_hint("a field", Some("a variant's field is `name: type`"));
+            }
+            return None;
+        };
+        let name = self.expect_ident("a field name")?;
+        if self.eat(TokenKind::Colon).is_none() {
+            self.expected_hint("`:`", Some("a variant's field is `name: type`"));
+            return None;
+        }
+        let ty = self.parse_type();
+        Some(VariantField {
+            name,
+            ty,
+            span: self.span_from(tok.span.start),
+        })
     }
 
     /// One dimension parameter of `struct Name[B, T]`: a name, not `_`.

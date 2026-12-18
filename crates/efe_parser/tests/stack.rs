@@ -242,3 +242,29 @@ fn a_long_dimension_inside_nested_blocks() {
         .expect("the parse thread finished");
     assert!(clean, "the combined shape did not parse cleanly");
 }
+
+/// Stage G2: `match` arms nest like blocks.
+#[test]
+fn nested_matches() {
+    fits_in_one_mib(format!(
+        "fn f() {{ {}1{} }}",
+        "match c { _ => ".repeat(N),
+        " }".repeat(N)
+    ));
+}
+
+/// Stage G2: arms holding blocks, with variant patterns.
+#[test]
+fn nested_matches_with_blocks() {
+    fits_in_one_mib(format!(
+        "fn f() {{ {}1{} }}",
+        "match c { E.A(x, ..) => { ".repeat(N),
+        " } }".repeat(N)
+    ));
+}
+
+/// Stage G2: a `match` as the value matched.
+#[test]
+fn matches_in_the_matched_value() {
+    fits_in_one_mib(format!("let x = {}1;", "match ".repeat(N)));
+}

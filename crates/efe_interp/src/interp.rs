@@ -42,8 +42,8 @@ use std::rc::Rc;
 use efe_check::dim::{Atom, Dim, Poly};
 use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
 use efe_ir::{
-    BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MemberRole, Module, Op, OpKind,
-    Region, ValueId,
+    ArmPattern, BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MatchArm, MemberRole,
+    Module, Op, OpKind, Region, ValueId,
 };
 use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
@@ -57,7 +57,7 @@ use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
 use crate::value::{
-    Agg, Data, Tensor, Value, adopt, convert, is_float, tensor_type_text, type_text,
+    Agg, Data, EnumVal, Tensor, Value, adopt, convert, is_float, tensor_type_text, type_text,
 };
 use crate::{Options, Stats};
 
@@ -598,6 +598,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         fr.at = op.result;
         match &op.kind {
             OpKind::If { .. } => self.if_op(func, f, fr, op),
+            OpKind::Match { .. } => self.match_op(func, f, fr, op),
             OpKind::For { .. } => self.for_op(func, f, fr, op),
             OpKind::While { .. } => self.while_op(func, f, fr, op),
             OpKind::LogicThen { .. } => self.logic_op(func, f, fr, op),
@@ -633,6 +634,41 @@ impl<'m, 'o> Interp<'m, 'o> {
         let r = if c { then_region } else { else_region };
         let flow = self.block(func, f, fr, r, op.span)?;
         self.finish_region_op(fr, op, flow)
+    }
+
+    /// `match value { … }` (Stage G2): the first arm whose pattern matches
+    /// runs, with the fields it binds. The scrutinee, taken when this is its
+    /// last read, gives its fields up when it has one owner. Out of line:
+    /// `op` runs for every op, and enum programs are the rare ones.
+    #[inline(never)]
+    fn match_op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        let OpKind::Match { value, arms } = &op.kind else {
+            return Ok(Flow::Next);
+        };
+        let v = self.get(fr, *value, op.span)?;
+        let Some(arm) = arms.iter().find(|a| arm_matches(&a.pattern, &v)) else {
+            return Err(self.no_arm(&v, arms, op.span));
+        };
+        bind_arm(fr, arm, v);
+        let flow = self.block(func, f, fr, &arm.body, op.span)?;
+        self.finish_region_op(fr, op, flow)
+    }
+
+    /// No arm matches: possible only when the value's type isn't known
+    /// statically, so it is of another type than the arms' enum.
+    #[cold]
+    #[inline(never)]
+    fn no_arm(&self, v: &Value, arms: &[MatchArm], at: Span) -> Stop {
+        let shown = type_text(v, &|d| self.m.def_name(d).to_owned());
+        let wanted = arms.iter().find_map(|a| match a.pattern {
+            ArmPattern::Variant { def, .. } => Some(self.m.def_name(def).to_owned()),
+            ArmPattern::Wild => None,
+        });
+        let message = match wanted {
+            Some(w) => format!("this `match` matches a `{w}`, not `{shown}`"),
+            None => format!("no arm of this `match` matches `{shown}`"),
+        };
+        self.fail(Fail::new(message), at)
     }
 
     /// The value an op with a region gives: what its region yielded, or `()`.
@@ -1085,6 +1121,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(v)
             }
             OpKind::Binary(b, x, y) => {
+                if Self::is_record(fr, *x) || Self::is_record(fr, *y) {
+                    return self.record_binary(fr, op, *b, *x, *y);
+                }
                 if Self::is_text(fr, *x) || Self::is_text(fr, *y) {
                     return self.text_binary(fr, op, *b, *x, *y);
                 }
@@ -1250,6 +1289,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let v = self.get(fr, *value, at)?;
                 self.field_set(b, name, *index, v, at)
             }
+            OpKind::EnumNew {
+                def,
+                variant,
+                fields,
+            } => self.enum_new_op(fr, *def, *variant, fields, at),
             OpKind::StructNew { def, fields }
             | OpKind::LayerNew {
                 def,
@@ -1798,6 +1842,185 @@ impl<'m, 'o> Interp<'m, 'o> {
         })
     }
 
+    /// `enum.new`: its fields' values, then the value. Out of line, as the
+    /// rest of the enum paths are.
+    #[inline(never)]
+    fn enum_new_op(
+        &mut self,
+        fr: &mut Frame,
+        def: DefId,
+        variant: u32,
+        fields: &[ValueId],
+        at: Span,
+    ) -> R<Value> {
+        let mut vals = Vec::with_capacity(fields.len());
+        for v in fields {
+            vals.push(self.get(fr, *v, at)?);
+        }
+        self.construct_enum(def, variant, vals, at)
+    }
+
+    /// `Shape.Circle(r: …)` (Stage G2): each field conforms to its declared
+    /// type, as a struct's do, so an enum value's fields always have them
+    /// and a typed use checks only which enum it is.
+    #[inline(never)]
+    fn construct_enum(&mut self, def: DefId, variant: u32, vals: Vec<Value>, at: Span) -> R<Value> {
+        let layout = self.m.enum_of(def);
+        let v = layout.and_then(|l| l.variants.get(variant as usize));
+        let owner = format!(
+            "{}.{}",
+            self.m.def_name(def),
+            v.map_or("?", |v| v.name.as_str())
+        );
+        let mut env = Env::default();
+        let mut deferred = Vec::new();
+        let mut fields = Vec::with_capacity(vals.len());
+        for (i, val) in vals.into_iter().enumerate() {
+            let field = v.and_then(|v| v.fields.get(i));
+            let ty = field.map_or(Ty::Unknown, |f| f.ty.clone());
+            let shown = type_text(&val, &|d| self.m.def_name(d).to_owned());
+            match self.conform(val, &ty, &mut env, &mut deferred) {
+                Ok(val) => fields.push(val),
+                Err(e) => {
+                    let name = field.map_or("?", |f| f.name.as_str());
+                    let fail = self.mismatch(
+                        e,
+                        &format!("field `{name}` of `{owner}`"),
+                        &ty,
+                        &shown,
+                        &env,
+                    );
+                    return Err(self.fail(fail, at));
+                }
+            }
+        }
+        self.deferred(deferred, &env, &format!("the fields of `{owner}`"))
+            .map_err(|e| self.fail(e, at))?;
+        Ok(Value::Enum(Rc::new(EnumVal {
+            def,
+            variant,
+            fields,
+        })))
+    }
+
+    /// True if `v` holds an enum or a struct now.
+    fn is_record(fr: &Frame, v: ValueId) -> bool {
+        matches!(
+            fr.values.get(v.0 as usize),
+            Some(Some(Value::Enum(_) | Value::Struct(_)))
+        )
+    }
+
+    /// `a == b` or `a != b` with an enum or a struct on a side (decision
+    /// 149); any other operator is an error, as the checker reports.
+    #[inline(never)]
+    fn record_binary(
+        &mut self,
+        fr: &mut Frame,
+        op: &Op,
+        b: BinOp,
+        x: ValueId,
+        y: ValueId,
+    ) -> R<Value> {
+        let at = op.span;
+        let l = self.get(fr, x, at)?;
+        let r = self.get(fr, y, at)?;
+        let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
+        if !matches!(b, BinOp::Eq | BinOp::Ne) {
+            let bad = if matches!(l, Value::Enum(_) | Value::Struct(_)) {
+                &l
+            } else {
+                &r
+            };
+            return Err(self.fail(
+                Fail::new(format!("`{}` doesn't apply to `{}`", b.symbol(), name(bad))),
+                at,
+            ));
+        }
+        let same = self.records_equal(&l, &r).map_err(|e| self.fail(e, at))?;
+        Ok(Value::Tensor(Tensor::bool(same == (b == BinOp::Eq))))
+    }
+
+    /// `a == b` on enums and structs: the same variant and equal fields, with
+    /// numbers compared as `==` compares them (so a `NaN` field is never
+    /// equal, even to itself). With a work list, so a list of any length
+    /// compares in constant stack (decision 145). A field holding a tensor,
+    /// possible only in untyped code, is an error naming it, as the checker
+    /// reports in typed code.
+    pub(crate) fn records_equal(&self, l: &Value, r: &Value) -> Result<bool, Fail> {
+        let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
+        let top = name(l);
+        // Each pair, with the field it is: its owner's name and the field's.
+        let mut work: Vec<Pair<'_>> = vec![(l, r, None)];
+        while let Some((a, b, field)) = work.pop() {
+            match (a, b) {
+                (Value::Enum(p), Value::Enum(q)) if p.def == q.def => {
+                    if p.variant != q.variant {
+                        return Ok(false);
+                    }
+                    let v = self
+                        .m
+                        .enum_of(p.def)
+                        .and_then(|e| e.variants.get(p.variant as usize));
+                    let owner = format!(
+                        "{}.{}",
+                        self.m.def_name(p.def),
+                        v.map_or("?", |v| v.name.as_str())
+                    );
+                    for (i, (x, y)) in p.fields.iter().zip(&q.fields).enumerate().rev() {
+                        let n = v
+                            .and_then(|v| v.fields.get(i))
+                            .map_or("?", |f| f.name.as_str());
+                        work.push((x, y, Some((owner.clone(), n.to_owned()))));
+                    }
+                }
+                (Value::Struct(p), Value::Struct(q)) if p.def == q.def => {
+                    let owner = self.m.def_name(p.def).to_owned();
+                    for (i, (x, y)) in p.fields.iter().zip(&q.fields).enumerate().rev() {
+                        let n = self
+                            .m
+                            .struct_of(p.def)
+                            .and_then(|s| s.fields.get(i))
+                            .map_or("?", |f| f.name.as_str());
+                        work.push((x, y, Some((owner.clone(), n.to_owned()))));
+                    }
+                }
+                (Value::Str(p), Value::Str(q)) => {
+                    if p != q {
+                        return Ok(false);
+                    }
+                }
+                (Value::Tensor(p), Value::Tensor(q))
+                    if p.shape.is_empty() && q.shape.is_empty() =>
+                {
+                    let eq = ops::binary(BinOp::Eq, p, q)?;
+                    if eq.as_bool() != Some(true) {
+                        return Ok(false);
+                    }
+                }
+                (Value::Tensor(_), Value::Tensor(_)) => {
+                    let (owner, f) = field.unwrap_or_default();
+                    let whose = if owner == top {
+                        "its field".to_owned()
+                    } else {
+                        format!("the field of `{owner}`")
+                    };
+                    return Err(Fail::new(format!(
+                        "`==` doesn't apply to `{top}`: {whose} `{f}` is a tensor"
+                    )));
+                }
+                (a, b) => {
+                    return Err(Fail::new(format!(
+                        "`==` compares two values of one type, not `{}` and `{}`",
+                        name(a),
+                        name(b)
+                    )));
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// `print_text(x)` (decision 93): a `u8` scalar or row, decoded as
     /// UTF-8 with U+FFFD for each ill-formed subpart, then a line break. A
     /// weak integer takes `u8` (an error when it doesn't fit).
@@ -1924,6 +2147,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
                 Ok(Value::Struct(a))
             }
+            // An enum value's fields conformed when it was built, so only
+            // the enum is checked: no walk down a list (decision 145).
+            (Ty::Enum { def }, Value::Enum(e)) if e.def == *def => Ok(Value::Enum(e)),
             (Ty::Layer { def, own }, Value::Layer(a)) if a.def == *def => {
                 if *own {
                     if let Some(layout) = self.m.layer_of(*def) {
@@ -2267,5 +2493,52 @@ fn bytes_text(n: usize) -> String {
         format!("{} MiB", n / MIB)
     } else {
         format!("{} KiB", n / 1024)
+    }
+}
+
+/// Two values `==` compares, with the field they are: its owner's name
+/// (`P` or `Shape.Circle`) and the field's.
+type Pair<'v> = (&'v Value, &'v Value, Option<(String, String)>);
+
+/// True if `pattern` matches `v`.
+fn arm_matches(pattern: &ArmPattern, v: &Value) -> bool {
+    match pattern {
+        ArmPattern::Wild => true,
+        ArmPattern::Variant { def, variant } => {
+            matches!(v, Value::Enum(e) if e.def == *def && e.variant == *variant)
+        }
+    }
+}
+
+/// Defines an arm's binds from the matched value's fields: moved out when
+/// the value has one owner, shared otherwise.
+fn bind_arm(fr: &mut Frame, arm: &MatchArm, v: Value) {
+    if arm.binds.is_empty() {
+        return;
+    }
+    let Value::Enum(e) = v else {
+        return;
+    };
+    match Rc::try_unwrap(e) {
+        Ok(mut owned) => {
+            for (i, b) in &arm.binds {
+                let field = owned
+                    .fields
+                    .get_mut(*i as usize)
+                    .map_or(Value::Unit, |f| std::mem::replace(f, Value::Unit));
+                fr.values[b.0 as usize] = Some(field);
+            }
+        }
+        Err(shared) => {
+            for (i, b) in &arm.binds {
+                fr.values[b.0 as usize] = Some(
+                    shared
+                        .fields
+                        .get(*i as usize)
+                        .cloned()
+                        .unwrap_or(Value::Unit),
+                );
+            }
+        }
     }
 }

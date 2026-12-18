@@ -147,9 +147,17 @@ error: layer `Attention` has no member `Wq`
 
 ### Rules
 
-- **Items.** Top-level items (`fn`, `layer`, `struct`, `let` constants) share
-  one namespace and are visible everywhere in the file, in any order. Structs
-  and layers are types, and also constructors: `Config(d: 512)`.
+- **Items.** Top-level items (`fn`, `layer`, `struct`, `enum`, `let`
+  constants) share one namespace and are visible everywhere in the file, in
+  any order. Structs and layers are types, and also constructors:
+  `Config(d: 512)`.
+- **Enums** (Stage G2a). An enum is a type; its variants are reached through
+  it, `Shape.Circle`, which resolves the enum as a type and the variant as a
+  value, at the variant's own name. An unknown variant is an error naming
+  the closest (`` `Shape` has no variant `Circel` `` with the hint ``did you
+  mean `Shape.Circle`?``). A local of the enum's name hides it: `Shape.x` then
+  reads a field of the local. A `match` arm's names are locals of that arm
+  only, each bound once.
 - **Locals.** A `let`, a parameter or a `for` variable is visible from the next
   statement to the end of its block.
   - A `let` is resolved before its name is bound, so `let x = x + 1` reads the
@@ -555,6 +563,36 @@ error: matmul inner dimensions don't match
 - **Fields and methods.** `b.x` is the field's type with the struct's sizes
   filled in. `attn.forward(x)` calls a layer's method. A layer's sizes are
   fixed inside its own methods and unknown from outside.
+- **Enums and `match`** (Stage G2a, decisions 142–149).
+  - `enum Shape { Circle(r: f32), Rect(w: f32, h: f32), Empty }` declares
+    variants with named fields. A variant is built as a struct is, its
+    fields by name: `Shape.Circle(r: 2.0)`; one without fields is
+    `Shape.Empty`. An enum may contain itself (`enum List { Cons(head: i64,
+    tail: List), Nil }`); a struct that contains itself without an enum in
+    between can never be built, so it is an error naming the path
+    (`` struct `Node` contains itself, so no value of it can be built:
+    `Node.next` ``).
+  - `match v { pattern => value, … }` takes the first arm whose pattern
+    matches. A pattern is `_`, or a variant naming the fields it binds by
+    name, in any order: `Shape.Rect(w, h)`, `Shape.Rect(w: width, ..)`
+    renames `w` and stands `..` for the rest, `w: _` binds nothing. Without
+    `..` a pattern names every field. An arm's value is an expression or a
+    block; an assignment or a `return` goes in a block, `=> { x = 1; }`,
+    and written without one it is an error whose hint quotes it in a block
+    (decision 151).
+  - A `match` on an enum covers every variant or has a `_` arm, else it is
+    an error listing what it misses. An arm that can never match (a variant
+    matched before, or anything after `_`) is an error. The arms' values
+    join as an `if`'s branches do; in statement position they are dropped.
+    A value of unknown type is matched against the enum its patterns name.
+  - An enum has no fields to read: `s.r` is an error with the hint to match
+    it.
+  - `==` and `!=` compare two enums or two structs of one type: the same
+    variant and equal fields. Every field must compare to one `bool`
+    (numbers, `bool`, `str`, and such enums and structs); a tensor field is
+    an error naming it. Numbers compare as `==` does, so a value with a
+    `NaN` field is not equal to itself, as a float `NaN` isn't. `<` and the
+    other operators don't apply.
 - **Statements.**
   - An annotated `let` must fit its annotation.
   - Only a `let mut` variable, or a field or index of one, can be assigned.
@@ -723,6 +761,13 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `let` is: `%0 = const 63 : {integer}`. Each use whose type is known is
   `%5 = adapt %0 : u32`, the conversion `global.get` of an untyped constant
   performs, split out; a use no context types reads `%0` itself.
+- **Enums** (Stage G2a). Each enum's layout is a line, `enum @Shape {
+  Circle(r: f32), Rect(w: f32, h: f32), Empty }`; a value is built by
+  `%2 = enum.new @Shape.Rect(%0, %1) : Shape`, its fields in declared order.
+  A `match` is an op with one region per arm, each headed by its pattern:
+  `@Shape.Rect(w: %5, h: %6) => {` defines the fields the arm binds, in
+  field order (a field not bound isn't listed), and `_ => {` matches
+  anything. Each region ends as an `if`'s does.
 - **Control flow is structured.** `if` has two regions, which yield its value;
   `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
   has a condition region and a body. `return` ends any region and leaves the
@@ -809,8 +854,17 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 
 - **Values.** A tensor stores its elements in its own element type: a `u8`
   image takes a byte per pixel, a `bf16` tensor two bytes per element, an
-  `i4` one byte per element. Tensors, structs and layers are values, shared
-  until written (copy-on-write).
+  `i4` one byte per element. Tensors, structs, enums and layers are values,
+  shared until written (copy-on-write).
+- **Enums** (Stage G2a). A variant's fields are checked against their types
+  where it is built, so a typed use checks only which enum a value is. A
+  `match` takes its value when that is its last read, and an arm's fields
+  move out of a value held once, so `t = match t { Tok.Word(s) =>
+  Tok.Word(s: s + "x"), … }` appends in place. Dropping, comparing and
+  printing never recurse once per field: a 1,000,000-node list is built,
+  compared, printed and freed in constant stack (decision 144). A value of
+  another type than a `match`'s arms expect, possible only in untyped code,
+  is a runtime error: `` this `match` matches a `Shape`, not `i64` ``.
 - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
   is rounded to its element type, to nearest with ties to even; `@` and the
   reductions accumulate in `f32` (`f64`) and round once. Integers compute
@@ -1250,7 +1304,7 @@ powers, run as a loop over an explicit stack.
 
 ```text
 file        = item* EOF
-item        = DOC* ( fn_decl | layer_decl | struct_decl | const_decl )
+item        = DOC* ( fn_decl | layer_decl | struct_decl | enum_decl | const_decl )
 fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
 fn_param    = IDENT [ ":" type ]                    // type annotations are optional
 where_clause= "where" bound ("," bound)* [","]
@@ -1259,6 +1313,8 @@ layer_decl  = "layer" IDENT "{" layer_member* "}"
 layer_member= DOC* ( ("param" | "buffer") IDENT ":" type [ "=" expr ] ";" | fn_decl )
 struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
 const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level is an error
+enum_decl   = "enum" IDENT "{" [ variant ("," variant)* [","] ] "}"
+variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")" ]
 ```
 
 - A `fn` ending in `;` has no body. The grammar allows it anywhere; name
@@ -1274,11 +1330,16 @@ const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level 
 - A run of `///` lines documents the item, member or field right after it,
   blank lines included. There is no file-level doc comment: use `//` for a
   header.
-- **Contextual keywords.** `struct`, `param`, `buffer`, `in` and `where` (and
-  the bound names `float`, `int`, `number`) are identifiers to the lexer. They
+- **Contextual keywords.** `struct`, `enum`, `param`, `buffer`, `in` and
+  `where` (and the bound names `float`, `int`, `number`) are identifiers to
+  the lexer. They
   are special only in the positions above (`in` only in a `for` header);
   everywhere else they are ordinary names, so `let param = 1;` is valid.
-- There are no nested `fn` (or `layer`, `struct`) declarations inside blocks.
+- There are no nested `fn` (or `layer`, `struct`, `enum`) declarations inside
+  blocks.
+- `match` is a keyword (Stage G2a, decision 150): `let match = 1;` is an
+  error. `enum` is contextual, as `struct` is: an item when a name follows
+  it, a name everywhere else.
 
 ### Types
 
@@ -1370,8 +1431,14 @@ as `a + b |> f` is (decision 120).
   argument and one `wrt:` argument. Anything else is an error with the hint
   `write grad(expr, wrt: x)`.
 - **Primaries** are literals, names, `( expr )`, array literals (`[a, b]`,
-  `[[1, 2], [3, 4]]`), blocks, `if` expressions, `grad(...)` and `f"…"`
-  strings. Each hole of an `f"…"` is parsed as one expression by a parser of
+  `[[1, 2], [3, 4]]`), blocks, `if` and `match` expressions, `grad(...)` and
+  `f"…"` strings.
+- **`match`** (Stage G2a) is `"match" expr "{" arm ("," arm)* [","] "}"`,
+  with `arm = pattern "=>" expr` and `pattern = "_" | IDENT "." IDENT [ "("
+  [ field ("," field)* ] [ "," ".." ] ")" ]`, a field being `name`, `name:
+  binding` or `name: _`. The `,` after an arm whose value is a block may be
+  left out. A `match` has at least one arm, and counts as one nesting
+  level, as an `if` does. Each hole of an `f"…"` is parsed as one expression by a parser of
   its own, counted as one nesting level, as a parenthesis is.
 - **Newlines.** They matter in one place besides the missing-`;` rule: a call
   `(` or an index `[` must start on the same line as what it applies to. At the
@@ -1407,9 +1474,9 @@ as `a + b |> f` is (decision 120).
 
 ### Depth limits
 
-- **Nesting.** Brackets, blocks, `if` expressions, prefix operators (including a
-  leading `..`), the right side of `**`, and the operand a paren-less `grad`
-  takes along may nest 256 levels deep (`MAX_NESTING`; a function body counts as
+- **Nesting.** Brackets, blocks, `if` and `match` expressions, prefix
+  operators (including a leading `..`), the right side of `**`, and the
+  operand a paren-less `grad` takes along may nest 256 levels deep (`MAX_NESTING`; a function body counts as
   one). One more is a single "nesting too deep" error, and the parser skips to
   the end of that construct, so 10,000 nested parentheses give one error, not a
   stack overflow.
@@ -1426,7 +1493,9 @@ as `a + b |> f` is (decision 120).
   and 968 KiB in a debug build, including building, printing and dropping the
   tree. Binary operators are parsed by a loop over a heap-allocated stack of
   precedence levels, not by recursion, so a ladder of precedences costs no extra
-  stack.
+  stack. Nested `match` arms (Stage G2a) need at most 646 KiB in a debug build
+  at the limit (nested `if`s, 449 KiB), every stage through printing the IR
+  included.
 - **The library spawns no threads.** `parse` runs on the caller's thread. The
   toolchain's own tools (`efe check`, `parse_dump`) parse on an 8 MiB thread, so
   they have ample margin in every build. A caller that parses untrusted input on
@@ -1521,7 +1590,7 @@ Keywords are ASCII and must match exactly: `Fn` and `layers` are identifiers.
 | `tensor` | `Tensor` | | `while` | `While` |
 | `grad` | `Grad` | | `return` | `Return` |
 | `layer` | `Layer` | | `true` | `True` |
-| | | | `false` | `False` |
+| `match` | `Match` | | `false` | `False` |
 
 ### Operators
 
@@ -1552,6 +1621,7 @@ Keywords are ASCII and must match exactly: `Fn` and `layers` are identifiers.
 | `<<` | `LtLt` | shift left |
 | `>>` | `GtGt` | shift right |
 | `->` | `Arrow` | return type |
+| `=>` | `FatArrow` | a `match` arm (Stage G2a) |
 | `..` | `DotDot` | range |
 
 ### Delimiters
@@ -1792,13 +1862,17 @@ The following are deliberately left out of v1:
 - **Unit tests** in each module.
 - **Lexer integration tests** in `crates/efe_lexer/tests/`: operators,
   identifiers, numbers, comments, strings, positions, errors, the sample program,
-  and the fuzz test.
+  and the fuzz test. The sample (`examples/attention.efe`) is frozen, so the
+  token kinds added later (the bit operators, `match`, `=>`) are held to the
+  same rules in a fixture of their own, `tests/fixtures/later_tokens.efe`
+  (decision 150).
 - **Parser integration tests** in `crates/efe_parser/tests/`: expressions
   (every precedence level against its neighbours), statements, types, items and
   doc comments, recovery (missing `;`, many errors in one file, lexer errors,
   delimiters, depth limits, the struct-literal TODO error), the Stage 2a forms
   (dtype variables, rests, dimension arithmetic and its errors, struct
-  dimensions, bodies left out), `where` clauses and their recovery, the sample
+  dimensions, bodies left out), `where` clauses and their recovery, `enum`
+  items and `match` with their errors (Stage G2a, `enums.rs`), the sample
   program, and the fuzz test. They
   assert on `to_sexpr` output, so they read like the grammar.
 - **The parser's stack test** in `crates/efe_parser/tests/stack.rs`: every
@@ -1814,6 +1888,10 @@ The following are deliberately left out of v1:
   - the standard library, in `prelude.rs`'s unit tests: it parses and resolves
     with no diagnostics, and declares exactly the functions that aren't
     special;
+  - enums (Stage G2a), in `enums.rs`: what `Shape.Circle` resolves to, an
+    unknown variant naming the closest, duplicates, a pattern on a struct
+    or an unknown name, an arm's names being its own, a local hiding an
+    enum;
   - the sample program, in `sample.rs`;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still parse
     cleanly. One is a 760-term chain inside 250 nested `if` statements. The
@@ -1851,6 +1929,14 @@ The following are deliberately left out of v1:
     doesn't apply; `len`; bytes and slices; every compile-time offset
     error, with multi-byte text (`"Şensoy"`, `"a😀"`); no writing byte by
     byte; no `str` in an array; no `str(x)` before Stage G1c;
+  - enums and `match` (Stage G2a), in `enums.rs`: building by name and its
+    errors, patterns binding by field name, renaming, `_` and `..`, a
+    pattern leaving fields out, unknown and repeated fields, coverage of
+    every variant, arms that can never match, a pattern of another enum or
+    type, an untyped value matched against its patterns' enum, arm types,
+    a recursive enum, `==` on enums and structs with its errors (a tensor
+    field, two types, `<`), struct cycles, and the hints for `s.r` and
+    `str(s)`;
   - layers as values, in `layers.rs`: building from initializers and named
     members, the `param` rule, cycles, gradients, layer arithmetic, `norm` of
     a layer, `normal` and `uniform`, constant values in labels, and the
@@ -1864,7 +1950,7 @@ The following are deliberately left out of v1:
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
     parse cleanly: chains, nested calls and pipes into calls, nested library
     calls, a precedence ladder inside calls, and nested parentheses, blocks,
-    `if` values, indices, arrays and `grad`;
+    `if` values, indices, arrays and `grad`, and 250 nested `match` arms;
   - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
     soups, mutations of the sample, and random expressions over typed
     parameters and built-in calls. Of those expressions, over 5,000 of 6,000
@@ -1888,7 +1974,9 @@ The following are deliberately left out of v1:
     example that checks clean, in `sample.rs`;
   - the verifier, in `verify.rs`: each test breaks one rule in a module that
     verifies and expects that rule's error, so a verifier that accepted
-    everything would fail;
+    everything would fail (since G2a also a `match` missing a variant or
+    every arm, a bind of a field or a variant that doesn't exist, and an
+    `enum.new` with a field too few);
   - a 1 MiB stack test, in `stack.rs`: the checker's deepest shapes, plus long
     and nested short-circuits, a 1,000-part `str` append and text in 250
     parentheses, lowered, verified and printed.
@@ -1959,11 +2047,19 @@ The following are deliberately left out of v1:
     owner's fuzzer, 400 random programs over strings, nested structs and
     tensors with moves on and off (`EFE_MOVEFUZZ=20000` for more, and
     `EFE_MOVEFUZZ_SEED` for another seed; since G2 the owner's extended
-    generator, with G1e's shapes); in
+    generator, with G1e's shapes, and since G2a enums and `match` arms); in
     `lets.rs`, known values that don't fit a typed use as compile errors and
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Stage G2a, in `enums.rs`: arms with their fields, printing, `==` on
+    variants and fields, a `NaN` field never equal to itself, untyped code's
+    runtime errors (a value of another type, a field's type, a tensor field,
+    two types), and the acceptance test of decision 144, in a debug build:
+    a 1,000,000-node list built, walked, compared, printed and dropped; in
+    `moves.rs`, appends through `match` arms with no copy, and a matched
+    value read again not moved; in `limits.rs`, `match` arms counted as
+    blocks;
   - the bit operators, in `bits.rs`: `& | ^ !` on every pair of a value set
     for every integer type and `<< >>` for every count from 0 to the width
     minus one, against Rust's own integer types (and a two's-complement
@@ -2175,7 +2271,7 @@ crates/efe_cli/            the `efe` command
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
-examples/attention.efe     lexer sample using every token kind (predates the grammar)
+examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
 examples/strings.efe       text and bits: word counts, a formatted table, packing three fields into a u32 and back
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)

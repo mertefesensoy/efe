@@ -155,6 +155,9 @@ impl<'a> Checker<'a, '_> {
             }
             ExprKind::Field { name, .. } => {
                 let b = pop(values);
+                if let Some(v) = self.variant_at(name.span) {
+                    return self.variant_value(v, node.span);
+                }
                 self.field(b, *name, node.span)
             }
             ExprKind::Range { start, end } => {
@@ -246,6 +249,7 @@ impl<'a> Checker<'a, '_> {
                 self.block(block, discard)
             }
             ExprKind::Interp(parts) => self.interp(parts),
+            ExprKind::Match(m) => self.match_expr(m, e.span),
             // `..` alone; a range with a bound is an operator node.
             ExprKind::Range { .. } => Ty::Range,
             ExprKind::Error => Ty::Error,
@@ -379,6 +383,7 @@ impl<'a> Checker<'a, '_> {
                     value: Some(Poly::atom(Atom::Name(def))),
                 })
             }
+            DefKind::Enum => self.enum_name_value(def, span),
             DefKind::Fn | DefKind::BuiltinFn | DefKind::Struct | DefKind::Layer => {
                 let name = self.text(span);
                 self.error(
@@ -588,6 +593,8 @@ impl<'a> Checker<'a, '_> {
                 None,
                 Some(if bytes {
                     "decode bytes with `from_utf8(b)`".to_owned()
+                } else if matches!(ty, Ty::Enum { .. } | Ty::Struct { .. }) {
+                    "`print` shows it, as does `{v}` in an `f\"…\"` string".to_owned()
                 } else {
                     "`print` shows a whole tensor, as does `{t}` in an `f\"…\"` string".to_owned()
                 }),
@@ -652,7 +659,7 @@ impl<'a> Checker<'a, '_> {
                     self.discard_at = Some(other.span);
                 }
                 let o = self.expr(other);
-                self.join(then, o, other.span)
+                self.join(then, o, other.span, "branches of `if`")
             }
             None if discard => Ty::Unit,
             None => self.no_else(&then, span),
@@ -679,8 +686,9 @@ impl<'a> Checker<'a, '_> {
         Ty::Error
     }
 
-    /// The type of an `if` whose branches have types `a` and `b`.
-    fn join(&mut self, a: Ty, b: Ty, span: Span) -> Ty {
+    /// The type of an `if` whose branches (or a `match` whose arms, as
+    /// `what` says) have types `a` and `b`.
+    pub(crate) fn join(&mut self, a: Ty, b: Ty, span: Span, what: &str) -> Ty {
         match (&a, &b) {
             (Ty::Never, _) => b,
             (_, Ty::Never) => a,
@@ -693,7 +701,7 @@ impl<'a> Checker<'a, '_> {
                 self.error(
                     CheckErrorKind::Mismatch,
                     span,
-                    format!("the branches of `if` have different types: `{x}` and `{y}`"),
+                    format!("the {what} have different types: `{x}` and `{y}`"),
                     None,
                     None,
                 );
@@ -955,6 +963,10 @@ impl<'a> Checker<'a, '_> {
         match &callee.kind {
             ExprKind::Name(name) => self.call_name(callee, name, args, arg_tys, first, span),
             ExprKind::Field { name, .. } => {
+                if let Some(v) = self.variant_at(name.span) {
+                    let (positional, named) = split_args(args, arg_tys, first);
+                    return self.construct_variant(v, positional, named, span);
+                }
                 let base = callee_ty.unwrap_or(Ty::Error);
                 match self.method_target(base, *name) {
                     Ok((def, own)) => {
@@ -1307,7 +1319,7 @@ impl<'a> Checker<'a, '_> {
 
     /// Matches arguments to parameters by position, then by label. Reports
     /// extra, unknown, repeated and missing ones; `None` if any are missing.
-    fn pair_args(
+    pub(crate) fn pair_args(
         &mut self,
         callee: &str,
         names: &[&'a str],
@@ -1392,7 +1404,7 @@ impl<'a> Checker<'a, '_> {
     /// passes: plain sizes and element types first, then everything with
     /// those bindings in place. So `f(x: tensor[f32; 2 * N], y: tensor[f32;
     /// N])` checks `x` against `2 * N` after `y` has bound `N`.
-    fn bind_args(
+    pub(crate) fn bind_args(
         &mut self,
         callee: &str,
         names: &[&'a str],
@@ -1750,12 +1762,16 @@ impl<'a> Checker<'a, '_> {
             Ty::Unknown | Ty::Error => base,
             other => {
                 let shown = self.show(&other);
+                let hint = match &other {
+                    Ty::Enum { def } => Some(self.match_hint(*def)),
+                    _ => None,
+                };
                 self.error(
                     CheckErrorKind::NoField,
                     name.span,
                     format!("`{shown}` has no fields"),
                     None,
-                    None,
+                    hint,
                 );
                 Ty::Error
             }
@@ -2001,7 +2017,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// `ty` with the callee's variables renamed for one call.
-    fn instantiate(&self, ty: &Ty, s: &Subst) -> Ty {
+    pub(crate) fn instantiate(&self, ty: &Ty, s: &Subst) -> Ty {
         let dim = |d: &Dim| -> Dim {
             let Dim::Known(p) = d else {
                 return Dim::Unknown;
@@ -2155,6 +2171,7 @@ impl<'a> Checker<'a, '_> {
                 a == b && x.iter().zip(y).all(|(p, q)| self.bind_dim(p, q, s, pass2))
             }
             (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
+            (Ty::Enum { def: a }, Ty::Enum { def: b }) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
         }

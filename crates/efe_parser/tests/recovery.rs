@@ -142,6 +142,7 @@ let ALSO_OK = Config(d: 512);
             ItemKind::Fn(f) => f.name.name,
             ItemKind::Layer(l) => l.name.name,
             ItemKind::Struct(s) => s.name.name,
+            ItemKind::Enum(e) => e.name.name,
             ItemKind::Const(c) => c.name.name,
             ItemKind::Error => "<error>",
         })

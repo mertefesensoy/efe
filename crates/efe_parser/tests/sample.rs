@@ -164,6 +164,14 @@ fn collect_file(file: &File<'_>, seen: &mut BTreeSet<&'static str>) {
                     collect_type(&field.ty, seen);
                 }
             }
+            ItemKind::Enum(decl) => {
+                seen.insert("item:enum");
+                for v in &decl.variants {
+                    for field in &v.fields {
+                        collect_type(&field.ty, seen);
+                    }
+                }
+            }
             ItemKind::Const(decl) => {
                 seen.insert("item:const");
                 if let Some(ty) = &decl.ty {
@@ -315,6 +323,11 @@ fn collect_expr(expr: &Expr<'_>, seen: &mut BTreeSet<&'static str>) {
         ExprKind::Paren(inner) => {
             seen.insert("expr:paren");
             collect_expr(inner, seen);
+        }
+        ExprKind::Match(m) => {
+            seen.insert("expr:match");
+            collect_expr(&m.scrutinee, seen);
+            m.arms.iter().for_each(|a| collect_expr(&a.body, seen));
         }
         ExprKind::Unary { operand, .. } => {
             seen.insert("expr:unary");
