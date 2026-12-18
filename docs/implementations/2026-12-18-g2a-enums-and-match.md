@@ -1,8 +1,8 @@
 # Stage G2a: enums and `match` on variants
 
 - **Date:** 2026-12-18
-- **Status:** implemented (branch `g2`); choices 1 and 2 decided
-  (decisions 150, 151), the other 21 wait for the owner's review on Linux
+- **Status:** merged (PR #21, `79036d5`); choices 1 and 2 decided
+  (decisions 150, 151), 3–23 accepted (decision 152)
 - **Scope:** every crate: the lexer (`match` and `=>`), the parser,
   the resolver, the checker (`enums.rs`), the IR (`enum.new`, `match`, the
   verifier), the interpreter (enum values, `match`, `==`, printing, the
@@ -179,8 +179,10 @@ nested `if`.
 ## 5. Design Decisions
 
 The design is decisions 142–149. These choices were made while building.
-Choices 1 and 2 are decided (decisions 150 and 151); 3–23 wait for the
-owner's review on Linux:
+Choices 1 and 2 are decided (decisions 150 and 151); 3–23 are accepted
+after the owner's review on Linux (decision 152). The review found one
+gap, for G2b (decision 153): a `_` arm after every variant is covered
+compiles, though it can never match.
 
 1. **Decided (decision 150): `match` is a keyword and `=>` a token;
    `enum` stays contextual.** The lexer freeze is lifted for these only.
@@ -329,7 +331,12 @@ MNIST 94.95%, and Tiny Shakespeare's output byte-identical in every run
   matmul kernel show nothing; Windows' CPU clock ticks every 15.6 ms, about
   1% of the small programs.
 
-**Not verified here:** the Rust 1.85 build, and Linux and macOS (CI only).
+**Not verified here:** the Rust 1.85 build, and Linux and macOS (CI only;
+PR #21's four jobs passed).
+
+**Memory** (the owner's measurement on Linux): two 1,000,000-node lists
+and their printed text peaked at about 600 MiB, a few hundred bytes per
+node. Not a G2 requirement; noted for G3's memory model.
 
 ## 7. Related Docs
 

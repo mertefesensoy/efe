@@ -96,3 +96,42 @@ fn a_local_hides_an_enum_of_its_name() {
     // reports; the resolver looks up no variant.
     clean(&format!("{SHAPE}fn f(Shape) {{ Shape.Circle }}"));
 }
+
+#[test]
+fn a_pattern_s_names_are_constants() {
+    // Stage G2b (decisions 147, 154): a name in a pattern is a value, never
+    // a binding.
+    let src = "let ZERO = 0x30;\n\nfn f(b: u8) -> i64 {\n    let nine = 0x3A;\n    match b {\n        ZERO..nine => 1,\n        ZERO => 2,\n        _ => 0,\n    }\n}";
+    let out = clean(src);
+    let _ = out;
+    assert_eq!(target(src, "ZERO..", 0).0, DefKind::Const);
+    assert!(matches!(target(src, "nine =>", 0).0, DefKind::Local { .. }));
+
+    let found = errors("fn f(b) {\n    match b {\n        n => 1,\n    }\n}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, "`n` is not defined");
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("a pattern never binds a name: write `_` to match anything, or name a constant")
+    );
+}
+
+#[test]
+fn an_or_pattern_binds_no_names() {
+    let found = errors(&format!(
+        "{SHAPE}fn f(s: Shape) -> f32 {{\n    match s {{\n        Shape.Circle(r) | Shape.Rect(w: r, ..) => 1.0,\n        _ => 0.0,\n    }}\n}}"
+    ));
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0].0, K::OrPatternBinding);
+    assert_eq!(
+        found[0].1,
+        "an or-pattern binds no names, so `r` isn't bound"
+    );
+    assert_eq!(
+        found[0].3.as_deref(),
+        Some("write `r: _` or `..`, or give the variant an arm of its own")
+    );
+    clean(&format!(
+        "{SHAPE}fn f(s: Shape) -> f32 {{\n    match s {{\n        Shape.Circle(r: _) | Shape.Rect(..) => 1.0,\n        _ => 0.0,\n    }}\n}}"
+    ));
+}

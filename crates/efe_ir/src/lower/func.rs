@@ -688,11 +688,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         let mut arms = Vec::with_capacity(m.arms.len());
         for arm in &m.arms {
             self.begin();
-            let (pattern, binds) = self.arm_pattern(&arm.pattern);
+            let (patterns, binds) = self.arm_pattern(&arm.pattern);
             self.arm_body(&arm.body, has_value);
             let body = self.end();
             arms.push(MatchArm {
-                pattern,
+                patterns,
                 binds,
                 body,
             });
@@ -700,18 +700,28 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         self.finish_match(value, arms, ty, span)
     }
 
-    /// An arm's pattern, and the values it binds, defined at the start of
-    /// the arm's region, in field order.
+    /// An arm's alternatives, and the values it binds, defined at the start
+    /// of the arm's region, in field order (only a lone variant binds).
     #[inline(never)]
-    fn arm_pattern(&mut self, p: &efe_parser::Pattern<'a>) -> (ArmPattern, Vec<(u32, ValueId)>) {
-        let efe_parser::PatternKind::Variant {
+    fn arm_pattern(
+        &mut self,
+        p: &efe_parser::Pattern<'a>,
+    ) -> (Vec<ArmPattern>, Vec<(u32, ValueId)>) {
+        use efe_parser::PatternKind;
+        if let PatternKind::Or(alts) = &p.kind {
+            return (
+                alts.iter().map(|a| self.alternative(a)).collect(),
+                Vec::new(),
+            );
+        }
+        let PatternKind::Variant {
             variant, fields, ..
         } = &p.kind
         else {
-            return (ArmPattern::Wild, Vec::new());
+            return (vec![self.alternative(p)], Vec::new());
         };
         let Some((def, index, layout)) = self.cx.variant_at(variant.span) else {
-            return (ArmPattern::Wild, Vec::new());
+            return (vec![ArmPattern::Wild], Vec::new());
         };
         let declared: Vec<(String, Ty)> = layout
             .fields
@@ -737,12 +747,36 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             binds.push((i, v));
         }
         (
-            ArmPattern::Variant {
+            vec![ArmPattern::Variant {
                 def,
                 variant: index,
-            },
+            }],
             binds,
         )
+    }
+
+    /// One alternative, binding nothing: a variant, `_`, or a literal, range
+    /// or constant folded by the checker (decision 156).
+    fn alternative(&self, p: &efe_parser::Pattern<'a>) -> ArmPattern {
+        use efe_check::PatternValue as V;
+        if let efe_parser::PatternKind::Variant { variant, .. } = &p.kind {
+            if let Some((def, index, _)) = self.cx.variant_at(variant.span) {
+                return ArmPattern::Variant {
+                    def,
+                    variant: index,
+                };
+            }
+        }
+        match self.cx.checked.pattern_at(p.span) {
+            Some(V::Int(n)) => ArmPattern::Int(*n),
+            Some(V::Range { start, end }) => ArmPattern::Range {
+                start: *start,
+                end: *end,
+            },
+            Some(V::Bool(b)) => ArmPattern::Bool(*b),
+            Some(V::Str(s)) => ArmPattern::Str(s.clone()),
+            None => ArmPattern::Wild,
+        }
     }
 
     /// An arm's body, ending in `yield` (with its value if the `match` has

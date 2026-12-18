@@ -265,6 +265,8 @@ pub enum Found {
     Float,
     /// A string literal.
     Str,
+    /// An interpolated string, `f"…"` (Stage G1c).
+    FStr,
     /// A `///` doc comment.
     DocComment,
     /// Source the lexer could not tokenize. Never shown: the parser does not
@@ -286,6 +288,7 @@ impl Found {
             TokenKind::Int { .. } => Self::Int,
             TokenKind::Float { .. } => Self::Float,
             TokenKind::Str(_) => Self::Str,
+            TokenKind::FStr(_) => Self::FStr,
             TokenKind::DocComment(_) => Self::DocComment,
             TokenKind::Eof => Self::Eof,
             _ => Self::LexError,
@@ -301,6 +304,7 @@ impl fmt::Display for Found {
             Self::Int => f.write_str("an integer"),
             Self::Float => f.write_str("a float"),
             Self::Str => f.write_str("a string"),
+            Self::FStr => f.write_str("an f-string"),
             Self::DocComment => f.write_str("a doc comment"),
             Self::LexError => f.write_str("invalid input"),
             Self::Eof => f.write_str("the end of the file"),

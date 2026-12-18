@@ -37,6 +37,7 @@ pub(crate) struct Checked {
     pub(crate) untyped: Vec<DefId>,
     pub(crate) adaptive: Vec<DefId>,
     pub(crate) weak: Vec<Span>,
+    pub(crate) patterns: Vec<(Span, crate::patterns::PatternValue)>,
 }
 
 /// A function's or method's types, as written.
@@ -123,6 +124,11 @@ pub(crate) struct Checker<'a, 'r> {
     pub(crate) structs: HashMap<DefId, StructInfo<'a>>,
     /// Every enum's variants (Stage G2).
     pub(crate) enums: HashMap<DefId, crate::enums::EnumInfo<'a>>,
+    /// The value of each constant and immutable local known while compiling
+    /// (decision 154), which a pattern may name.
+    pub(crate) known: HashMap<DefId, crate::patterns::Known>,
+    /// Each literal, range or constant pattern alternative's folded value.
+    pub(crate) pattern_values: Vec<(Span, crate::patterns::PatternValue)>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
     pub(crate) consts: HashMap<DefId, ConstInfo>,
     /// The integer value of each constant that has one.
@@ -197,6 +203,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             fns: HashMap::new(),
             structs: HashMap::new(),
             enums: HashMap::new(),
+            known: HashMap::new(),
+            pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
             const_values: HashMap::new(),
@@ -278,12 +286,16 @@ impl<'a, 'r> Checker<'a, 'r> {
         untyped.sort_unstable();
         let mut adaptive: Vec<DefId> = self.adaptive.keys().copied().collect();
         adaptive.sort_unstable();
+        let mut patterns = self.pattern_values;
+        patterns.sort_by_key(|(s, _)| (s.start, s.end));
+        patterns.dedup_by_key(|(s, _)| (s.start, s.end));
         Checked {
             types,
             errors: self.errors,
             untyped,
             adaptive,
             weak,
+            patterns,
         }
     }
 
@@ -1137,6 +1149,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                     self.const_texts.insert(def, text);
                 }
             }
+            self.note_known(def, &decl.value);
             self.consts.insert(def, info);
         }
         self.sizes_from_constants();
@@ -1309,6 +1322,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                     if self.adaptive.contains_key(&def) {
                         self.note_value(def, value);
                     }
+                    if !*mutable {
+                        self.note_known(def, value);
+                    }
                 }
                 Ty::Unit
             }
@@ -1425,6 +1441,16 @@ impl<'a, 'r> Checker<'a, 'r> {
     }
 
     /// Computes constant `def`'s value from `value`, if that is certain.
+    /// Records the value of a constant or immutable local when it is known
+    /// while compiling, for patterns (decision 154). Out of line: `stmt` is
+    /// on the recursion path.
+    #[inline(never)]
+    fn note_known(&mut self, def: DefId, value: &Expr<'a>) {
+        if let Some(k) = self.known_value(value) {
+            self.known.insert(def, k);
+        }
+    }
+
     fn note_value(&mut self, def: DefId, value: &Expr<'a>) {
         let known = crate::consts::eval(value, &|e| {
             self.use_def(e.span)
@@ -1556,7 +1582,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// True if `e` is built only from number literals, arithmetic and bit
     /// operators, and constants: top-level ones and adaptive locals
     /// (decision 128). A call, even of `sqrt`, is not one.
-    fn constant_expr(&self, e: &Expr<'a>) -> bool {
+    pub(crate) fn constant_expr(&self, e: &Expr<'a>) -> bool {
         use efe_parser::{BinaryOp as B, ExprKind as E, Lit};
         match &e.kind {
             E::Lit(Lit::Int { .. } | Lit::Float { .. }) => true,
@@ -2420,7 +2446,7 @@ struct IntLit<'a> {
 }
 
 /// The smallest and largest value of an integer dtype.
-fn int_range(d: efe_parser::Dtype) -> (i128, i128) {
+pub(crate) fn int_range(d: efe_parser::Dtype) -> (i128, i128) {
     use efe_parser::Dtype as D;
     match d {
         D::I4 => (-8, 7),

@@ -9,6 +9,7 @@
 //! matched value in an arm, reassign it there, and assign through arms (as
 //! `st.out = match t { … }`); `Mode` is compared with `==`. Statements 36 to
 //! 45 and the nested `match` (50 and 51) are new; the rest are as given.
+//! Stage G2b adds literal, range, constant and or-patterns (46 and 47).
 //!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
@@ -38,11 +39,12 @@ fn grow(s: In, p: str) -> In { In(s: s.s + p) }
 fn whole(st: St) -> str { st.out }
 enum Tok { Word(s: str, n: i64), Num(v: tensor[f32; 4]), Pair(a: In, b: St), End }
 enum Mode { On(k: i64, tag: str), Off }
+let KW = \"kw\";
 fn label(t: Tok) -> str { match t { Tok.Word(s, ..) => s, Tok.Pair(b: y, ..) => y.out, _ => \"-\" } }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 52 } else { 46 };
+    let choices = if depth < 2 { 54 } else { 48 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -111,7 +113,13 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         45 => out.push_str(
             "m = if n % 2 == 0 { Mode.On(k: n, tag: a) } else { Mode.Off }; if m == Mode.Off { n = n + 1; } if m != mk { mk = m; }",
         ),
-        46 | 47 => {
+        46 => out.push_str(
+            "n = n + match n % 7 { 0 | 1 => 2, 2..5 => len(a), _ => 1 };",
+        ),
+        47 => out.push_str(
+            "a = match b { \"b\" => a + \"B\", KW => emit(a, b), _ => a };",
+        ),
+        48 | 49 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);

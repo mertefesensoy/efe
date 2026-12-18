@@ -248,7 +248,8 @@ fn every_program_runs_the_same_with_moves_off() {
         .filter(|p| p.extension().is_some_and(|x| x == "efe"))
         .collect();
     files.extend(
-        ["strings.efe", "attention.efe", "hello.efe"].map(|f| root.join("examples").join(f)),
+        ["strings.efe", "enums.efe", "attention.efe", "hello.efe"]
+            .map(|f| root.join("examples").join(f)),
     );
     files.sort();
     let mut ran = 0;

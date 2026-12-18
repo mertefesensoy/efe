@@ -87,11 +87,13 @@ fn a_match_s_mistakes_are_reported_with_hints() {
         "{found:?}"
     );
 
-    let found = diags("fn f() {\n    match s { A => 1 }\n}");
-    assert_eq!(found[0].1, "A");
+    let found = diags("fn f() {\n    match s { + => 1 }\n}");
+    assert_eq!(found[0].1, "+");
     assert_eq!(
         found[0].2.as_deref(),
-        Some("a pattern is a variant, as in `Shape.Circle(r)`, or `_`")
+        Some(
+            "a pattern is `_`, a variant as in `Shape.Circle(r)`, a literal, a constant, or a range as in `0x30..0x3A`"
+        )
     );
 
     let found = diags("fn f() {\n    match s { _ => 1 _ => 2 }\n}");
@@ -159,4 +161,41 @@ fn a_statement_after_an_arrow_hints_at_a_block() {
         found[0].2.as_deref(),
         Some("`return` is a statement: put it in a block, as in `=> { return; }`")
     );
+}
+
+#[test]
+fn literal_range_constant_and_or_patterns() {
+    // Stage G2b (decisions 143, 146, 154).
+    assert_eq!(
+        expr(
+            "match b { 0x30..0x3A => 1, ..0 | 0x80.. => 2, -1 | DIGIT => 3, \"fn\" | KW => 4, true => 5, _ => 0 }"
+        ),
+        "(match b\n    (arm (range 0x30 0x3A) 1)\n    (arm (| (range _ 0) (range 0x80 _)) 2)\n    (arm (| -1 DIGIT) 3)\n    (arm (| \"fn\" KW) 4)\n    (arm true 5)\n    (arm _ 0))"
+    );
+    assert_eq!(
+        expr("match s { Shape.Circle(..) | Shape.Empty => 1, _ => 0 }"),
+        "(match s\n    (arm (| (Shape.Circle ..) (Shape.Empty)) 1)\n    (arm _ 0))"
+    );
+    // A float parses, for the checker to report.
+    assert_eq!(
+        expr("match x { 1.5 => 1, _ => 0 }"),
+        "(match x\n    (arm 1.5 1)\n    (arm _ 0))"
+    );
+}
+
+#[test]
+fn a_pattern_s_mistakes_are_reported_with_hints() {
+    let found = diags("fn f(b) {\n    match b { .. => 1, _ => 0 }\n}");
+    assert_eq!(
+        found[0].2.as_deref(),
+        Some("a range pattern names at least one bound; `_` matches everything")
+    );
+    let found = diags("fn f(b) {\n    match b { 1 || 2 => 1, _ => 0 }\n}");
+    assert_eq!(found[0].0, "expected `=>`, found `||`");
+    assert_eq!(
+        found[0].2.as_deref(),
+        Some("separate a pattern's alternatives with `|`")
+    );
+    let found = diags("fn f(b) {\n    match b { f\"x\" => 1, _ => 0 }\n}");
+    assert_eq!(found[0].0, "expected a pattern, found an f-string");
 }

@@ -1,0 +1,428 @@
+// A tiny front end: arithmetic text to tokens, tokens to a tree, the tree to
+// a value (Stage G2, decision 157). The tokenizer matches bytes by range and
+// words against `str` constants; the tokens are a recursive enum, since lists
+// come in Stage G3. Every failure is an enum value the program prints: no
+// input makes it stop with an interpreter error.
+
+// ----- Bytes and words -----
+
+/// `0` and the byte after `9`: digits are `ZERO..COLON`.
+let ZERO = 0x30;
+let COLON = 0x3A;
+/// `a` and the byte after `z`: lowercase letters are `LOWER_A..BRACE`.
+let LOWER_A = 0x61;
+let BRACE = 0x7B;
+let SPACE = 0x20;
+let PLUS = 0x2B;
+let MINUS = 0x2D;
+let STAR = 0x2A;
+let SLASH = 0x2F;
+let OPEN = 0x28;
+let CLOSE = 0x29;
+
+/// The words the language reserves.
+let KW_NEG = "neg";
+let KW_ABS = "abs";
+
+// ----- Tokens -----
+
+enum Tok {
+    Num(v: i64),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Open,
+    Close,
+    Neg,
+    Abs,
+    /// After the last token.
+    End,
+}
+
+/// The tokens in order: a list built from an enum.
+enum Toks {
+    Cons(t: Tok, rest: Toks),
+    Nil,
+}
+
+enum Lexed {
+    Ok(toks: Toks),
+    Err(msg: str),
+}
+
+fn is_digit(b: u8) -> bool {
+    match b {
+        ZERO..COLON => true,
+        _ => false,
+    }
+}
+
+fn is_lower(b: u8) -> bool {
+    match b {
+        LOWER_A..BRACE => true,
+        _ => false,
+    }
+}
+
+/// `t` in the other order.
+fn reverse(t: Toks) -> Toks {
+    let mut out = Toks.Nil;
+    let mut cur = t;
+    let mut more = true;
+    while more {
+        match cur {
+            Toks.Cons(t: tok, rest) => {
+                out = Toks.Cons(t: tok, rest: out);
+                cur = rest;
+            }
+            Toks.Nil => {
+                more = false;
+            }
+        }
+    }
+    out
+}
+
+/// The tokens of `src`, or a message naming the first byte or word that
+/// isn't one.
+fn tokenize(src: str) -> Lexed {
+    let n = len(src);
+    let mut toks = Toks.Nil;
+    let mut i = 0;
+    while i < n {
+        let b = src[i];
+        let mut j = i + 1;
+        match b {
+            SPACE => {}
+            ZERO..COLON => {
+                let mut v = 0;
+                j = i;
+                while j < n && is_digit(src[j]) {
+                    v = v * 10 + i64(src[j] - ZERO);
+                    j = j + 1;
+                }
+                toks = Toks.Cons(t: Tok.Num(v: v), rest: toks);
+            }
+            LOWER_A..BRACE => {
+                while j < n && is_lower(src[j]) {
+                    j = j + 1;
+                }
+                let word = src[i..j];
+                match word {
+                    KW_NEG => {
+                        toks = Toks.Cons(t: Tok.Neg, rest: toks);
+                    }
+                    KW_ABS => {
+                        toks = Toks.Cons(t: Tok.Abs, rest: toks);
+                    }
+                    _ => {
+                        return Lexed.Err(msg: f"unknown word `{word}` at byte {i}");
+                    }
+                }
+            }
+            PLUS => {
+                toks = Toks.Cons(t: Tok.Plus, rest: toks);
+            }
+            MINUS => {
+                toks = Toks.Cons(t: Tok.Minus, rest: toks);
+            }
+            STAR => {
+                toks = Toks.Cons(t: Tok.Star, rest: toks);
+            }
+            SLASH => {
+                toks = Toks.Cons(t: Tok.Slash, rest: toks);
+            }
+            OPEN => {
+                toks = Toks.Cons(t: Tok.Open, rest: toks);
+            }
+            CLOSE => {
+                toks = Toks.Cons(t: Tok.Close, rest: toks);
+            }
+            _ => {
+                return Lexed.Err(msg: f"unexpected byte 0x{b:02x} at byte {i}");
+            }
+        }
+        i = j;
+    }
+    Lexed.Ok(toks: reverse(toks))
+}
+
+fn head(t: Toks) -> Tok {
+    match t {
+        Toks.Cons(t: tok, ..) => tok,
+        Toks.Nil => Tok.End,
+    }
+}
+
+fn tail(t: Toks) -> Toks {
+    match t {
+        Toks.Cons(rest, ..) => rest,
+        Toks.Nil => Toks.Nil,
+    }
+}
+
+fn show_tok(t: Tok) -> str {
+    match t {
+        Tok.Num(v) => str(v),
+        Tok.Plus => "`+`",
+        Tok.Minus => "`-`",
+        Tok.Star => "`*`",
+        Tok.Slash => "`/`",
+        Tok.Open => "`(`",
+        Tok.Close => "`)`",
+        Tok.Neg => "`neg`",
+        Tok.Abs => "`abs`",
+        Tok.End => "the end",
+    }
+}
+
+fn show_toks(t: Toks) -> str {
+    let mut out = "";
+    let mut cur = t;
+    let mut more = true;
+    while more {
+        match cur {
+            Toks.Cons(t: tok, rest) => {
+                if len(out) > 0 {
+                    out = out + " ";
+                }
+                out = out + show_tok(tok);
+                cur = rest;
+            }
+            Toks.Nil => {
+                more = false;
+            }
+        }
+    }
+    out
+}
+
+// ----- The tree -----
+
+enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+enum Expr {
+    Num(v: i64),
+    Bin(op: Op, l: Expr, r: Expr),
+    Neg(e: Expr),
+    Abs(e: Expr),
+}
+
+/// A tree and the tokens after it, or a message.
+enum Parsed {
+    Ok(e: Expr, rest: Toks),
+    Err(msg: str),
+}
+
+/// `expr = term (("+" | "-") term)*`
+fn parse_expr(toks: Toks) -> Parsed {
+    let mut acc = parse_term(toks);
+    let mut more = true;
+    while more {
+        match acc {
+            Parsed.Ok(e: left, rest) => match head(rest) {
+                Tok.Plus => {
+                    acc = binary(Op.Add, left, parse_term(tail(rest)));
+                }
+                Tok.Minus => {
+                    acc = binary(Op.Sub, left, parse_term(tail(rest)));
+                }
+                _ => {
+                    more = false;
+                }
+            },
+            Parsed.Err(..) => {
+                more = false;
+            }
+        }
+    }
+    acc
+}
+
+/// `term = unary (("*" | "/") unary)*`
+fn parse_term(toks: Toks) -> Parsed {
+    let mut acc = parse_unary(toks);
+    let mut more = true;
+    while more {
+        match acc {
+            Parsed.Ok(e: left, rest) => match head(rest) {
+                Tok.Star => {
+                    acc = binary(Op.Mul, left, parse_unary(tail(rest)));
+                }
+                Tok.Slash => {
+                    acc = binary(Op.Div, left, parse_unary(tail(rest)));
+                }
+                _ => {
+                    more = false;
+                }
+            },
+            Parsed.Err(..) => {
+                more = false;
+            }
+        }
+    }
+    acc
+}
+
+/// `unary = ("-" | "neg" | "abs") unary | atom`
+fn parse_unary(toks: Toks) -> Parsed {
+    match head(toks) {
+        Tok.Minus | Tok.Neg => wrap(Tok.Neg, parse_unary(tail(toks))),
+        Tok.Abs => wrap(Tok.Abs, parse_unary(tail(toks))),
+        _ => parse_atom(toks),
+    }
+}
+
+/// `atom = NUM | "(" expr ")"`
+fn parse_atom(toks: Toks) -> Parsed {
+    match head(toks) {
+        Tok.Num(v) => Parsed.Ok(e: Expr.Num(v: v), rest: tail(toks)),
+        Tok.Open => close(parse_expr(tail(toks))),
+        _ => Parsed.Err(msg: f"expected a number or `(`, found {show_tok(head(toks))}"),
+    }
+}
+
+/// `left op right`, once `right` parsed.
+fn binary(op: Op, left: Expr, right: Parsed) -> Parsed {
+    match right {
+        Parsed.Ok(e, rest) => Parsed.Ok(e: Expr.Bin(op: op, l: left, r: e), rest: rest),
+        Parsed.Err(..) => right,
+    }
+}
+
+/// `neg` or `abs` around a parsed operand.
+fn wrap(t: Tok, p: Parsed) -> Parsed {
+    match p {
+        Parsed.Ok(e, rest) => match t {
+            Tok.Abs => Parsed.Ok(e: Expr.Abs(e: e), rest: rest),
+            _ => Parsed.Ok(e: Expr.Neg(e: e), rest: rest),
+        },
+        Parsed.Err(..) => p,
+    }
+}
+
+/// The `)` after a parenthesized expression.
+fn close(p: Parsed) -> Parsed {
+    match p {
+        Parsed.Ok(e, rest) => match head(rest) {
+            Tok.Close => Parsed.Ok(e: e, rest: tail(rest)),
+            _ => Parsed.Err(msg: f"expected `)`, found {show_tok(head(rest))}"),
+        },
+        Parsed.Err(..) => p,
+    }
+}
+
+/// A whole input: one expression, then nothing.
+fn parse_all(toks: Toks) -> Parsed {
+    let p = parse_expr(toks);
+    match p {
+        Parsed.Ok(rest, ..) => match head(rest) {
+            Tok.End => p,
+            _ => Parsed.Err(msg: f"unexpected {show_tok(head(rest))} after the expression"),
+        },
+        Parsed.Err(..) => p,
+    }
+}
+
+fn show_op(op: Op) -> str {
+    match op {
+        Op.Add => "+",
+        Op.Sub => "-",
+        Op.Mul => "*",
+        Op.Div => "/",
+    }
+}
+
+/// The tree, written as an S-expression.
+fn show_expr(e: Expr) -> str {
+    match e {
+        Expr.Num(v) => str(v),
+        Expr.Bin(op, l, r) => f"({show_op(op)} {show_expr(l)} {show_expr(r)})",
+        Expr.Neg(e: inner) => f"(neg {show_expr(inner)})",
+        Expr.Abs(e: inner) => f"(abs {show_expr(inner)})",
+    }
+}
+
+// ----- The value -----
+
+enum Evaluated {
+    Ok(v: i64),
+    Err(msg: str),
+}
+
+fn eval(e: Expr) -> Evaluated {
+    match e {
+        Expr.Num(v) => Evaluated.Ok(v: v),
+        Expr.Neg(e: inner) => apply1(false, eval(inner)),
+        Expr.Abs(e: inner) => apply1(true, eval(inner)),
+        Expr.Bin(op, l, r) => apply2(op, eval(l), eval(r)),
+    }
+}
+
+/// `neg`, or `abs` when `abs` holds, of an evaluated operand.
+fn apply1(abs: bool, a: Evaluated) -> Evaluated {
+    match a {
+        Evaluated.Ok(v) => match abs {
+            true => Evaluated.Ok(v: if v < 0 { -v } else { v }),
+            false => Evaluated.Ok(v: -v),
+        },
+        Evaluated.Err(..) => a,
+    }
+}
+
+fn apply2(op: Op, a: Evaluated, b: Evaluated) -> Evaluated {
+    match a {
+        Evaluated.Err(..) => a,
+        Evaluated.Ok(v: x) => match b {
+            Evaluated.Err(..) => b,
+            Evaluated.Ok(v: y) => match op {
+                Op.Add => Evaluated.Ok(v: x + y),
+                Op.Sub => Evaluated.Ok(v: x - y),
+                Op.Mul => Evaluated.Ok(v: x * y),
+                Op.Div => match y {
+                    0 => Evaluated.Err(msg: "division by zero"),
+                    _ => Evaluated.Ok(v: x / y),
+                },
+            },
+        },
+    }
+}
+
+// ----- Driving it -----
+
+fn run(src: str) {
+    print(f"input:  {src}");
+    match tokenize(src) {
+        Lexed.Err(msg) => print(f"error:  {msg}"),
+        Lexed.Ok(toks) => {
+            print(f"tokens: {show_toks(toks)}");
+            match parse_all(toks) {
+                Parsed.Err(msg) => print(f"error:  {msg}"),
+                Parsed.Ok(e, ..) => {
+                    print(f"tree:   {show_expr(e)}");
+                    match eval(e) {
+                        Evaluated.Ok(v) => print(f"value:  {v}"),
+                        Evaluated.Err(msg) => print(f"error:  {msg}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    run("12 * (3 + 4) - 5");
+    run("neg 7 + abs (2 - 9) * 3");
+    run("100 / (4 - 2 * 2)");
+    run("12 * (3 +)");
+    run("2 # 3");
+    run("pow 2 3");
+    run("(1 + 2");
+    run("1 2");
+}

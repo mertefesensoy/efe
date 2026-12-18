@@ -301,7 +301,7 @@ fn a_match_that_misses_a_variant_without_a_wildcard() {
     match_of(&mut m).pop();
     reports(
         &m,
-        "a `match` on `Shape` covers neither every variant nor `_`",
+        "a `match` on `Shape` covers neither every value nor `_`",
     );
 }
 
@@ -330,7 +330,7 @@ fn a_bind_of_a_field_the_variant_lacks() {
 #[test]
 fn a_variant_the_enum_lacks() {
     let mut m = common::lowered(ENUMS);
-    if let efe_ir::ArmPattern::Variant { variant, .. } = &mut match_of(&mut m)[0].pattern {
+    if let efe_ir::ArmPattern::Variant { variant, .. } = &mut match_of(&mut m)[0].patterns[0] {
         *variant = 9;
     }
     reports(&m, "`Shape` has no variant 9");
@@ -350,4 +350,66 @@ fn an_enum_new_with_the_wrong_number_of_fields() {
         fields.pop();
     }
     reports(&m, "`Shape.Rect` has 2 fields, but 1 are given");
+}
+
+// ----- Stage G2b: literal, range and or-patterns -----
+
+const BYTES: &str = "
+fn half(x: u8) -> i64 {
+    match x {
+        ..0x80 => 0,
+        0x80.. => 1,
+    }
+}
+";
+
+fn byte_arms(m: &mut Module) -> &mut Vec<efe_ir::MatchArm> {
+    let i = func(m, "half");
+    let op = m.functions[i]
+        .body
+        .ops
+        .iter_mut()
+        .find(|op| matches!(op.kind, OpKind::Match { .. }))
+        .expect("a match");
+    let OpKind::Match { arms, .. } = &mut op.kind else {
+        unreachable!()
+    };
+    arms
+}
+
+#[test]
+fn an_integer_match_that_misses_values_without_a_wildcard() {
+    let mut m = common::lowered(BYTES);
+    assert!(broken(&m).is_empty(), "{:#?}", broken(&m));
+    byte_arms(&mut m).pop();
+    reports(&m, "a `match` on `u8` covers neither every value nor `_`");
+}
+
+#[test]
+fn a_number_outside_the_value_s_type() {
+    let mut m = common::lowered(BYTES);
+    byte_arms(&mut m)[0].patterns = vec![efe_ir::ArmPattern::Int(300)];
+    reports(&m, "the pattern 300 is outside its type");
+    let mut m = common::lowered(BYTES);
+    byte_arms(&mut m)[1].patterns = vec![efe_ir::ArmPattern::Range {
+        start: Some(0x80),
+        end: Some(0x100),
+    }];
+    reports(&m, "a range pattern's bound is outside its type");
+}
+
+#[test]
+fn a_pattern_of_another_kind_than_the_value() {
+    let mut m = common::lowered(BYTES);
+    byte_arms(&mut m)[0].patterns = vec![efe_ir::ArmPattern::Str("a".to_owned())];
+    reports(&m, "a `match` pattern is of another kind than its value");
+}
+
+#[test]
+fn an_arm_of_alternatives_binds_nothing() {
+    let mut m = common::lowered(ENUMS);
+    let arms = match_of(&mut m);
+    let extra = arms[2].patterns[0].clone();
+    arms[0].patterns.push(extra);
+    reports(&m, "a `match` arm binds a field but isn't one variant");
 }

@@ -71,6 +71,8 @@ pub mod fmt;
 mod infer;
 mod library;
 mod ops;
+mod patterns;
+pub use patterns::PatternValue;
 pub mod text;
 pub mod ty;
 
@@ -110,9 +112,23 @@ pub struct CheckOutput {
     /// they meet, as an unsuffixed literal does. A value a rule fixes (`let
     /// k = 3;` is an `i64`) is not weak. Sorted by span (start, then end).
     pub weak: Vec<Span>,
+    /// Each literal, range or constant alternative of a `match` arm's
+    /// pattern, with its constants folded (Stage G2b, decision 156), sorted
+    /// by span. Variants and `_` aren't listed.
+    pub patterns: Vec<(Span, PatternValue)>,
 }
 
 impl CheckOutput {
+    /// What the pattern alternative at exactly `span` matches, if it is a
+    /// literal, a range or a constant.
+    #[must_use]
+    pub fn pattern_at(&self, span: Span) -> Option<&PatternValue> {
+        self.patterns
+            .binary_search_by_key(&(span.start, span.end), |(s, _)| (s.start, s.end))
+            .ok()
+            .map(|i| &self.patterns[i].1)
+    }
+
     /// The type of the expression whose span is exactly `span`.
     #[must_use]
     pub fn type_at(&self, span: Span) -> Option<&Ty> {
@@ -151,6 +167,7 @@ pub fn check<'a>(src: &'a str, file: &File<'a>, resolved: &ResolveOutput<'a>) ->
         untyped_constants: out.untyped,
         adaptive_locals: out.adaptive,
         weak: out.weak,
+        patterns: out.patterns,
     }
 }
 

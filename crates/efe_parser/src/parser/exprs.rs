@@ -1285,7 +1285,12 @@ impl<'a> Parser<'a, '_> {
             return ArmHead::Skip;
         };
         if self.eat(TokenKind::FatArrow).is_none() {
-            self.expected_hint("`=>`", Some("a `match` arm is `pattern => value`"));
+            let hint = if self.at(TokenKind::PipePipe) {
+                "separate a pattern's alternatives with `|`"
+            } else {
+                "a `match` arm is `pattern => value`"
+            };
+            self.expected_hint("`=>`", Some(hint));
             self.arm_junk();
             return ArmHead::Skip;
         }
@@ -1360,10 +1365,29 @@ impl<'a> Parser<'a, '_> {
         self.eat(TokenKind::Comma);
     }
 
-    /// A pattern: `_`, or a variant `Enum.Variant`, with its fields bound by
-    /// name in parentheses (decisions 142 and 148).
+    /// A pattern: one alternative, or several separated by `|` (Stage G2b,
+    /// decision 143). Off the recursion path: nothing in a pattern nests.
     #[inline(never)]
     fn parse_pattern(&mut self) -> Option<Pattern<'a>> {
+        let start = self.cur().span.start;
+        let first = self.parse_alternative()?;
+        if !self.at(TokenKind::Pipe) {
+            return Some(first);
+        }
+        let mut alts = vec![first];
+        while self.eat(TokenKind::Pipe).is_some() {
+            alts.push(self.parse_alternative()?);
+        }
+        Some(Pattern {
+            kind: PatternKind::Or(alts),
+            span: self.span_from(start),
+        })
+    }
+
+    /// One alternative: `_`; a variant `Enum.Variant`, its fields bound by
+    /// name in parentheses (decisions 142 and 148); a literal; a constant's
+    /// name (decision 154); or a half-open range of them (decision 146).
+    fn parse_alternative(&mut self) -> Option<Pattern<'a>> {
         let tok = self.cur();
         match tok.kind {
             TokenKind::Ident("_") => {
@@ -1392,6 +1416,42 @@ impl<'a> Parser<'a, '_> {
                     span: self.span_from(tok.span.start),
                 })
             }
+            TokenKind::DotDot => {
+                self.bump();
+                if !self.at_pattern_bound() {
+                    self.expected_hint(
+                        "a range's end",
+                        Some("a range pattern names at least one bound; `_` matches everything"),
+                    );
+                    return None;
+                }
+                let end = self.parse_bound()?;
+                Some(Pattern {
+                    kind: PatternKind::Range {
+                        start: None,
+                        end: Some(Box::new(end)),
+                    },
+                    span: self.span_from(tok.span.start),
+                })
+            }
+            _ if self.at_pattern_bound() => {
+                let first = self.parse_bound()?;
+                if self.eat(TokenKind::DotDot).is_none() {
+                    return Some(first);
+                }
+                let end = if self.at_pattern_bound() {
+                    Some(Box::new(self.parse_bound()?))
+                } else {
+                    None
+                };
+                Some(Pattern {
+                    kind: PatternKind::Range {
+                        start: Some(Box::new(first)),
+                        end,
+                    },
+                    span: self.span_from(tok.span.start),
+                })
+            }
             TokenKind::Error => {
                 self.bump();
                 None
@@ -1399,11 +1459,65 @@ impl<'a> Parser<'a, '_> {
             _ => {
                 self.expected_hint(
                     "a pattern",
-                    Some("a pattern is a variant, as in `Shape.Circle(r)`, or `_`"),
+                    Some(
+                        "a pattern is `_`, a variant as in `Shape.Circle(r)`, a literal, a constant, or a range as in `0x30..0x3A`",
+                    ),
                 );
                 None
             }
         }
+    }
+
+    /// True if the cursor is on something a pattern's literal or name, or a
+    /// range's bound, starts with.
+    fn at_pattern_bound(&self) -> bool {
+        match self.kind() {
+            TokenKind::Ident(name) => name != "_",
+            TokenKind::Int { .. }
+            | TokenKind::Float { .. }
+            | TokenKind::Str(_)
+            | TokenKind::True
+            | TokenKind::False => true,
+            TokenKind::Minus => matches!(
+                self.nth(1).kind,
+                TokenKind::Int { .. } | TokenKind::Float { .. }
+            ),
+            _ => false,
+        }
+    }
+
+    /// A literal, with a `-` before a number folded in, or a constant's name.
+    fn parse_bound(&mut self) -> Option<Pattern<'a>> {
+        let start = self.cur().span.start;
+        let negative = self.eat(TokenKind::Minus).is_some();
+        let tok = self.bump();
+        let kind = match tok.kind {
+            TokenKind::Int { digits, suffix } => PatternKind::Lit {
+                lit: Lit::Int { digits, suffix },
+                negative,
+            },
+            TokenKind::Float { digits, suffix } => PatternKind::Lit {
+                lit: Lit::Float { digits, suffix },
+                negative,
+            },
+            TokenKind::Str(raw) => PatternKind::Lit {
+                lit: Lit::Str(raw),
+                negative: false,
+            },
+            TokenKind::True | TokenKind::False => PatternKind::Lit {
+                lit: Lit::Bool(tok.kind == TokenKind::True),
+                negative: false,
+            },
+            TokenKind::Ident(name) => PatternKind::Name(Ident {
+                name,
+                span: tok.span,
+            }),
+            _ => return None,
+        };
+        Some(Pattern {
+            kind,
+            span: self.span_from(start),
+        })
     }
 
     /// `( field ("," field)* [","] )` of a variant pattern, where a field is

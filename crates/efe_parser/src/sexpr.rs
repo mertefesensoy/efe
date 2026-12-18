@@ -559,6 +559,34 @@ fn write_pattern(out: &mut String, p: &crate::ast::Pattern<'_>) {
             }
             out.push(')');
         }
+        PatternKind::Lit { lit, negative } => {
+            if *negative {
+                out.push('-');
+            }
+            write_lit(out, *lit);
+        }
+        PatternKind::Name(name) => out.push_str(name.name),
+        PatternKind::Range { start, end } => {
+            out.push_str("(range ");
+            match start {
+                Some(b) => write_pattern(out, b),
+                None => out.push('_'),
+            }
+            out.push(' ');
+            match end {
+                Some(b) => write_pattern(out, b),
+                None => out.push('_'),
+            }
+            out.push(')');
+        }
+        PatternKind::Or(alts) => {
+            out.push_str("(|");
+            for a in alts {
+                out.push(' ');
+                write_pattern(out, a);
+            }
+            out.push(')');
+        }
         PatternKind::Error => out.push_str("(error)"),
     }
 }
