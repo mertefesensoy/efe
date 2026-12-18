@@ -38,6 +38,7 @@ pub(crate) struct Checked {
     pub(crate) adaptive: Vec<DefId>,
     pub(crate) weak: Vec<Span>,
     pub(crate) patterns: Vec<(Span, crate::patterns::PatternValue)>,
+    pub(crate) type_bounds: Vec<(DefId, efe_parser::BoundKind)>,
 }
 
 /// A function's or method's types, as written.
@@ -370,6 +371,8 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut patterns = self.pattern_values;
         patterns.sort_by_key(|(s, _)| (s.start, s.end));
         patterns.dedup_by_key(|(s, _)| (s.start, s.end));
+        let mut type_bounds: Vec<_> = self.type_bounds.iter().map(|(d, b)| (*d, *b)).collect();
+        type_bounds.sort_unstable_by_key(|(d, _)| *d);
         Checked {
             types,
             errors: self.errors,
@@ -377,6 +380,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             adaptive,
             weak,
             patterns,
+            type_bounds,
         }
     }
 

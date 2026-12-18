@@ -384,6 +384,19 @@ impl<'m, 'e> Checker<'m, 'e> {
             OpKind::GlobalGet(g) if self.m.globals.get(g.0 as usize).is_none() => {
                 self.error(format!("global {} doesn't exist", g.0), Some(span));
             }
+            OpKind::CheckCall { func, args } => match self.m.functions.get(func.0 as usize) {
+                None => self.error(format!("function {} doesn't exist", func.0), Some(span)),
+                Some(callee) if callee.params.len() != args.len() => self.error(
+                    format!(
+                        "`check.call` of `{}` has {} arguments, but it takes {}",
+                        callee.name,
+                        args.len(),
+                        callee.params.len()
+                    ),
+                    Some(span),
+                ),
+                Some(_) => {}
+            },
             OpKind::Call { func, args } => match self.m.functions.get(func.0 as usize) {
                 None => self.error(format!("function {} doesn't exist", func.0), Some(span)),
                 Some(callee) => {

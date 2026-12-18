@@ -51,10 +51,12 @@ fn label(t: Tok) -> str { match t { Tok.Word(s, ..) => s, Tok.Pair(b: y, ..) => 
 fn idg[type T](x: T) -> T { x }
 fn wrapg[type T](x: T) -> Option[T] { Option.Some(v: x) }
 fn getg[type T](o: Option[T], d: T) -> T { match o { Option.Some(v) => v, Option.None => d } }
+fn addl(xs: list[str], x: str) -> list[str] { push(xs, x) }
+fn hide(x) -> _ { x }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 63 } else { 57 };
+    let choices = if depth < 2 { 66 } else { 60 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -138,7 +140,12 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         54 => out.push_str("ll[0] = push(ll[0], a);"),
         55 => out.push_str("ll[k] = push(ll[k], b); k = len(ll[k]) % 2;"),
         56 => out.push_str("ll[k] = push(ll[1 - k], a);"),
-        57 | 58 => {
+        // Stage G3b2: through untyped code, so a `check.call` reads the
+        // arguments between the move and the call.
+        57 => out.push_str("l = addl(hide(l), a);"),
+        58 => out.push_str("ll[0] = addl(hide(ll[0]), b);"),
+        59 => out.push_str("a = idg(hide(a)) + \"h\"; st = idg(hide(st));"),
+        60 | 61 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -151,7 +158,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        59 | 60 => {
+        62 | 63 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);

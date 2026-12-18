@@ -188,6 +188,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             vars,
             prelude: false,
             type_params: Vec::new(),
+            bounds: Vec::new(),
             slots,
             body: Region {
                 ops: regions.pop().unwrap_or_default(),
@@ -312,10 +313,46 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             }
             None
         } else {
-            v
+            let ret = self.ret.clone();
+            let at = value.map_or(span, |e| e.span);
+            v.map(|v| self.boundary(v, &ret, CheckReason::Return, at))
         };
         self.emit(OpKind::Return(v), types::unit(), span);
         None
+    }
+
+    /// `v` checked against `want` where a value of a type not fully known
+    /// statically meets a typed field or return (Stage G3b2, decision 192):
+    /// a `check` when `want` carries something such a value may get wrong,
+    /// else `v` itself, so typed code emits nothing.
+    pub(crate) fn boundary(
+        &mut self,
+        v: ValueId,
+        want: &Ty,
+        reason: CheckReason,
+        span: Span,
+    ) -> ValueId {
+        self.boundary_if(v, want, reason, span, types::carries(want))
+    }
+
+    /// As [`Fb::boundary`], when `wanted`: a field declared as a type
+    /// parameter, or a list item, is checked against what the context
+    /// fixed even where it carries nothing, because the value built is
+    /// stamped with that type (decision 193).
+    pub(crate) fn boundary_if(
+        &mut self,
+        v: ValueId,
+        want: &Ty,
+        reason: CheckReason,
+        span: Span,
+        wanted: bool,
+    ) -> ValueId {
+        let got = self.ty_of(v);
+        if wanted && types::needs_check(&got, want) {
+            self.emit(OpKind::Check { value: v, reason }, want.clone(), span)
+        } else {
+            v
+        }
     }
 
     /// A `check` that `v`, the value of `e` that a function without `->`
@@ -499,6 +536,14 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         for (i, step) in steps.iter().enumerate().rev() {
             let base = bases[i];
             let ty = strip_value(&base_tys[i]);
+            // The value written into a field (Stage G3b2, decision 192).
+            if i + 1 == steps.len() {
+                if let ExprKind::Field { name, .. } = &step.kind {
+                    if let Some(want) = self.cx.field_type(&base_tys[i], name.name) {
+                        new = self.boundary(new, &want, CheckReason::Field, step.span);
+                    }
+                }
+            }
             let write = match &step.kind {
                 ExprKind::Field { name, .. } => OpKind::FieldSet {
                     base,
@@ -878,6 +923,8 @@ pub(crate) fn lower_fn<'a>(
                 None if fb.ret.is_gradual() => Some(fb.unit(at)),
                 v => v,
             };
+            let ret = fb.ret.clone();
+            let v = v.map(|v| fb.boundary(v, &ret, CheckReason::Return, at));
             fb.emit(OpKind::Return(v), types::unit(), at);
         }
     } else {
@@ -889,6 +936,7 @@ pub(crate) fn lower_fn<'a>(
     };
     let mut f = fb.finish(name, kind, params, vars, span);
     f.type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
+    f.bounds = cx.bounds_of(&f.type_params);
     f
 }
 

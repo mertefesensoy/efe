@@ -508,7 +508,7 @@ fn prelude_functions_work_from_any_directory() {
     let bad = dir.join("bad.efe");
     std::fs::write(
         &bad,
-        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn main() {\n    print(g([\"a\"], 1));\n}\n",
+        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn big() -> _ {\n    let mut xs: _ = [];\n    xs = push(xs, 300);\n    xs\n}\n\nfn main() {\n    print(g(big(), 1_u8));\n}\n",
     )
     .expect("write a program");
     let run = |file: &str| {

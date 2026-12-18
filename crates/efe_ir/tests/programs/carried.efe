@@ -1,0 +1,51 @@
+// Stage G3b2: where a value of a type not fully known statically meets a
+// type that carries a list's element type, a generic type's arguments or a
+// type variable, a check: `check.call` before a call, `field` and `return`.
+
+struct Tagged[type T] where T: eq {
+    tags: list[T];
+    n: i64;
+}
+
+struct Names {
+    xs: list[str];
+}
+
+fn same[type T](a: T, b: T) -> bool where T: eq {
+    a == b
+}
+
+fn firsts(xs: list[str]) -> str {
+    xs[0]
+}
+
+fn untyped(x) -> _ {
+    x
+}
+
+fn tagged(x) -> Tagged[str] {
+    Tagged(tags: untyped(x), n: 1)
+}
+
+fn names(x) -> list[str] {
+    untyped(x)
+}
+
+fn named(x) -> Names {
+    Names(xs: untyped(x))
+}
+
+fn wrapped(x) -> Option[i64] {
+    Option.Some(v: untyped(x))
+}
+
+fn main() {
+    let typed = same(1, 2);
+    let mixed = same(untyped(1), 2);
+    let first = firsts(untyped(["a"]));
+    let t = tagged(["a"]);
+    let n = names(["b"]);
+    let w = wrapped(3);
+    let d = named(["c"]);
+    print(typed, mixed, first, t.n, n, w, d);
+}

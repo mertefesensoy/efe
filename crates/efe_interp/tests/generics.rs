@@ -64,22 +64,28 @@ fn a_type_argument_s_size_is_checked_when_the_program_runs() {
 }
 
 #[test]
-fn untyped_callers_reach_a_generic_body_unchecked() {
-    // G3a's choice: a type variable isn't checked when the program runs.
-    // From untyped code, two values of different types reach the body, and
-    // the first operation that can't take them fails there; a float reaches
-    // a `key` function.
+fn untyped_callers_are_checked_at_a_generic_call() {
+    // Stage G3b2 (decisions 181 and 195), replacing G3a's choice: from
+    // untyped code, two values of clashing types fail at the call, not in
+    // the body, and a float stops at a `key` bound.
     let e = error(
         "fn same[type T](a: T, b: T) -> bool where T: eq {\n    a == b\n}\n\nfn g(a, b) -> _ {\n    same(a, b)\n}\n\nfn main() {\n    print(g(1, \"a\"));\n}\n",
     );
     assert!(
-        e.starts_with("runtime error: `==` needs two `str` values, not `{integer}` and `str`\n"),
+        e.starts_with(
+            "runtime error: `same`'s `T` is `{integer}` from its first argument but `str` from its second\n --> t.efe:6:5"
+        ),
         "{e}"
     );
-    let out = run(
+    let e = error(
         "fn count[type K](x: K) -> K where K: key {\n    x\n}\n\nfn h(x) -> _ {\n    count(x)\n}\n\nfn main() {\n    print(h(1.5));\n}\n",
     );
-    assert_eq!(out, "1.5\n");
+    assert!(
+        e.starts_with(
+            "runtime error: `count`'s `K` is `{float}` from its first argument, which isn't `key`\n --> t.efe:6:5"
+        ),
+        "{e}"
+    );
 }
 
 #[test]
@@ -101,23 +107,35 @@ fn a_generic_struct_s_sizes_and_type_arguments_are_checked_at_a_typed_call() {
             "{batch}fn main() {{\n    print(untyped({wrong}));\n}}\n"
         ));
         assert!(
-            e.starts_with("runtime error: argument `b` of `width` should be `Batch[4, str]`, but it is `Batch`\n"),
+            e.starts_with(
+                "runtime error: argument `b` of `width` should be `Batch[4, str]`, but it is `Batch"
+            ),
             "{wrong}: {e}"
         );
     }
+    // The type argument fails at the `check.call`, which shows a struct's
+    // sizes as `_` (they aren't carried); the size at `width`'s own entry.
+    let e = error(&format!(
+        "{batch}fn main() {{\n    print(untyped(Batch(x: zeros(4), tag: 1)));\n}}\n"
+    ));
+    assert!(e.contains("but it is `Batch[_, i64]`\n"), "{e}");
+    let e = error(&format!(
+        "{batch}fn main() {{\n    print(untyped(Batch(x: zeros(3), tag: \"t\")));\n}}\n"
+    ));
+    assert!(e.contains("but it is `Batch`\n"), "{e}");
 }
 
 #[test]
-fn an_enum_s_type_arguments_are_not_checked_when_the_program_runs() {
-    // G3a's choice, after decision 145: an enum value is checked by its
-    // enum only, so untyped code passes an `Option[str]` where a typed
-    // function takes an `Option[i64]`; the field's type shows only when a
-    // check meets it, here `get`'s result.
+fn an_enum_s_type_arguments_are_checked_at_a_typed_call() {
+    // Stage G3b2 (decisions 181 and 192), replacing G3a's choice 18 (decision
+    // 178): a generic enum value carries its type arguments, so untyped code
+    // passing an `Option[str]` where a typed function takes an
+    // `Option[i64]` fails at the call, not at `get`'s result.
     let src = "fn get(o: Option[i64]) -> i64 {\n    match o {\n        Option.Some(v) => v,\n        Option.None => 0,\n    }\n}\n\nfn untyped(o) -> _ {\n    get(o)\n}\n\nfn main() {\n    print(untyped(Option.Some(v: \"a\")));\n}\n";
     let e = error(src);
     assert!(
         e.starts_with(
-            "runtime error: the result of `get` should be `i64`, but it is `str`\n --> t.efe:2:5"
+            "runtime error: argument `o` of `get` should be `Option[i64]`, but it is `Option[str]`\n --> t.efe:9:5"
         ),
         "{e}"
     );

@@ -176,17 +176,19 @@ fn an_untyped_bracket_of_lists_is_a_list() {
 #[test]
 fn an_error_inside_a_prelude_function_points_into_the_prelude() {
     // Decision 187: the prelude's text is compiled in; the calls are noted
-    // in the program.
+    // in the program. Since Stage G3b2 a clash of types stops at the call
+    // (decision 195), so the error inside is a weak item that `x`'s type
+    // can't hold, which passes the call: a weak number takes `u8`.
     let e = error(
-        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn main() {\n    print(g([\"a\"], 1));\n}\n",
+        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn big() -> _ {\n    let mut xs: _ = [];\n    xs = push(xs, 300);\n    xs\n}\n\nfn main() {\n    print(g(big(), 1_u8));\n}\n",
     );
     assert!(
-        e.starts_with("runtime error: `==` needs two `str` values, not `str` and `{integer}`\n"),
+        e.starts_with("runtime error: can't convert 300 to `u8`, which holds 0 to 255\n"),
         "{e}"
     );
     assert!(e.contains("--> std/prelude.efe:"), "{e}");
     assert!(e.contains("= note: called from t.efe:2:5\n"), "{e}");
-    assert!(e.contains("= note: called from t.efe:6:11\n"), "{e}");
+    assert!(e.contains("= note: called from t.efe:12:11\n"), "{e}");
 }
 
 #[test]

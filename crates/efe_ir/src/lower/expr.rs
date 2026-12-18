@@ -238,8 +238,28 @@ impl<'a> Fb<'_, '_, 'a> {
             return self.unit(span);
         };
         let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
+        let declared: Vec<Ty> = layout.fields.iter().map(|f| f.ty.clone()).collect();
         let fields = pair(&names, None, args, &values);
         let ty = self.cx.enum_ty_at(span, def);
+        // Each field against its declared type, the enum's arguments in
+        // place of its type parameters (Stage G3b2, decision 192).
+        let params = self.cx.type_params_of(def);
+        let type_args = match &ty {
+            Ty::Enum { args, .. } => args.clone(),
+            _ => Vec::new(),
+        };
+        let fields = fields
+            .into_iter()
+            .zip(&declared)
+            .map(|(v, d)| {
+                let want = types::subst_params(d, &params, &type_args);
+                // A field declared as a bare type parameter is checked by
+                // its construction only as the parameter, which any value
+                // is: here it is checked as what the context fixed.
+                let wanted = types::carries(&want) || matches!(d, Ty::Param(_));
+                self.boundary_if(v, &want, CheckReason::Field, span, wanted)
+            })
+            .collect();
         self.emit(
             OpKind::EnumNew {
                 def,
@@ -369,7 +389,15 @@ impl<'a> Fb<'_, '_, 'a> {
         let ty = self.ty_at(span);
         // A list by its items or its context, as the checker decided
         // (decision 160).
-        if matches!(ty, Ty::List { .. }) {
+        if let Ty::List { args } = &ty {
+            // An item whose type isn't fully known, against the element
+            // type the context fixed: the list is stamped with it (Stage
+            // G3b2, decision 193).
+            let elem = args.first().cloned().unwrap_or(Ty::Unknown);
+            let values = values
+                .into_iter()
+                .map(|v| self.boundary_if(v, &elem, CheckReason::Annotation, span, true))
+                .collect();
             return self.emit(OpKind::ListNew(values), ty, span);
         }
         self.emit(OpKind::Array(values), ty, span)
@@ -739,6 +767,7 @@ impl<'a> Fb<'_, '_, 'a> {
                         };
                         let names = self.param_names(func, false);
                         let ordered = pair(&names, first, args, &arg_values);
+                        self.check_call(def, func, &ordered, span);
                         self.emit(
                             OpKind::Call {
                                 func,
@@ -756,6 +785,31 @@ impl<'a> Fb<'_, '_, 'a> {
                             .unwrap_or_default();
                         let names: Vec<&str> = names.iter().map(String::as_str).collect();
                         let fields = pair(&names, first, args, &arg_values);
+                        // Each field against its declared type (Stage
+                        // G3b2, decision 192).
+                        let declared: Vec<Option<Ty>> = self
+                            .cx
+                            .struct_layout(def)
+                            .map(|s| s.fields.iter().map(|f| Some(f.ty.clone())).collect())
+                            .unwrap_or_default();
+                        let wants: Vec<Option<Ty>> =
+                            names.iter().map(|n| self.cx.field_type(&ty, n)).collect();
+                        let fields = fields
+                            .into_iter()
+                            .zip(wants)
+                            .enumerate()
+                            .map(|(i, (v, want))| match want {
+                                Some(w) => {
+                                    let named = declared
+                                        .get(i)
+                                        .and_then(Option::as_ref)
+                                        .is_some_and(|d| matches!(d, Ty::Param(_)));
+                                    let wanted = types::carries(&w) || named;
+                                    self.boundary_if(v, &w, CheckReason::Field, span, wanted)
+                                }
+                                None => v,
+                            })
+                            .collect();
                         self.emit(OpKind::StructNew { def, fields }, ty, span)
                     }
                     DefKind::Layer => self.construct(def, args, &arg_values, span),
@@ -806,6 +860,42 @@ impl<'a> Fb<'_, '_, 'a> {
     }
 
     /// A function's parameter names, without `self` for a method.
+    /// A `check.call` before a call of function `def` (Stage G3b2,
+    /// decisions 192 and 195), when an argument's type isn't fully known
+    /// statically and its parameter's type carries something it may get
+    /// wrong: a list's element type, a generic type's arguments or a type
+    /// variable. A call of typed values emits nothing.
+    fn check_call(
+        &mut self,
+        def: efe_resolve::DefId,
+        func: crate::ir::FuncId,
+        args: &[ValueId],
+        span: Span,
+    ) {
+        let Some(decl) = self.cx.fn_decls.get(&def).copied() else {
+            return;
+        };
+        let wants: Vec<Ty> = decl
+            .params
+            .iter()
+            .map(|p| p.ty.as_ref().map_or(Ty::Unknown, |t| self.cx.annotation(t)))
+            .collect();
+        let needed = args.iter().zip(&wants).any(|(a, want)| {
+            let got = self.ty_of(*a);
+            types::carries(want) && types::needs_check(&got, want)
+        });
+        if needed {
+            self.emit(
+                OpKind::CheckCall {
+                    func,
+                    args: args.to_vec(),
+                },
+                types::unit(),
+                span,
+            );
+        }
+    }
+
     fn param_names(&self, func: crate::ir::FuncId, method: bool) -> Vec<&'a str> {
         let decl = self
             .cx

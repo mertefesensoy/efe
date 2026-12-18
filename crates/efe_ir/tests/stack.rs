@@ -328,6 +328,16 @@ fn lists_at_the_nesting_limit() {
             "[".repeat(250),
             "]".repeat(250)
         ),
+        // Stage G3b2: a value 250 levels of `list[…]` deep with an unknown
+        // at the bottom meets a `let` annotation and a parameter of that
+        // depth: `needs_check` walks it to emit a `check` and a
+        // `check.call`.
+        format!(
+            "fn u(x) -> _ {{\n    x\n}}\n\nfn g(x: {strs}) -> i64 {{\n    1\n}}\n\nfn f() {{\n    let x: {strs} = {open}u(\"a\"){close};\n    print(g({open}u(\"b\"){close}));\n}}",
+            strs = format!("{}str{}", "list[".repeat(250), "]".repeat(250)),
+            open = "[".repeat(250),
+            close = "]".repeat(250)
+        ),
     ] {
         fits_in_one_mib(src, true);
     }

@@ -295,10 +295,42 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
             let dtype = weak_or_unknown(v.dtype) && !weak_or_unknown(w.dtype);
             dtype || shape_less_known(&v.shape, &w.shape)
         }
-        (Ty::Struct { dims: v, .. }, Ty::Struct { dims: w, .. }) => v
-            .iter()
-            .zip(w)
-            .any(|(a, b)| *a == Dim::Unknown && *b != Dim::Unknown),
+        (
+            Ty::Struct {
+                dims: v, args: a, ..
+            },
+            Ty::Struct {
+                dims: w, args: b, ..
+            },
+        ) => {
+            v.iter()
+                .zip(w)
+                .any(|(x, y)| *x == Dim::Unknown && *y != Dim::Unknown)
+                || a.iter().zip(b).any(|(x, y)| needs_check(x, y))
+        }
+        // Into type arguments (Stage G3b2): `list[_]` meeting `list[i64]`
+        // checks what the list carries.
+        (Ty::List { args: a }, Ty::List { args: b }) => {
+            a.iter().zip(b).any(|(x, y)| needs_check(x, y))
+        }
+        (Ty::Enum { def: d, args: a }, Ty::Enum { def: e, args: b }) if d == e => {
+            a.iter().zip(b).any(|(x, y)| needs_check(x, y))
+        }
+        _ => false,
+    }
+}
+
+/// True if a value of type `want` carries something a run-time check of a
+/// value of unknown type compares (Stage G3b2, decision 192): a list's
+/// element type, a generic type's arguments, or a type variable. A tensor,
+/// `str` or a non-generic record is checked by the boundary it already has.
+pub(crate) fn carries(want: &Ty) -> bool {
+    let known = |t: &Ty| !matches!(t, Ty::Unknown | Ty::Error | Ty::Hole(_));
+    match want {
+        Ty::Param(_) => true,
+        Ty::List { args } | Ty::Enum { args, .. } | Ty::Struct { args, .. } => {
+            args.iter().any(known)
+        }
         _ => false,
     }
 }

@@ -49,6 +49,7 @@ use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
 
 use crate::builtins;
+use crate::carried::Types;
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
@@ -61,6 +62,8 @@ use crate::value::{
     type_text,
 };
 use crate::{Options, Stats};
+
+mod checks;
 
 /// What a region ended with.
 enum Flow {
@@ -120,6 +123,8 @@ pub(crate) struct Interp<'m, 'o> {
     tape_budget: usize,
     /// How many calls are active, `main` and constants' inits included.
     depth: usize,
+    /// The carried types of lists and generic enums (Stage G3b2).
+    types: Types<'m>,
 }
 
 type R<T> = Result<T, Stop>;
@@ -144,6 +149,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             tape_gen: 0,
             tape_budget: options.tape_budget,
             depth: 0,
+            types: Types::new(m),
         }
     }
 
@@ -1271,7 +1277,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     for v in items {
                         vals.push(self.get(fr, *v, at)?);
                     }
-                    return Ok(Value::List(Rc::new(ListVal::new(vals))));
+                    return self.new_list(None, vals).map_err(|e| self.fail(e, at));
                 }
                 let mut ts = Vec::with_capacity(items.len());
                 for v in items {
@@ -1403,7 +1409,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 def,
                 variant,
                 fields,
-            } => self.enum_new_op(fr, *def, *variant, fields, at),
+            } => self.enum_new_op(fr, *def, *variant, fields, &op.ty, at),
             OpKind::StructNew { def, fields }
             | OpKind::LayerNew {
                 def,
@@ -1458,8 +1464,10 @@ impl<'m, 'o> Interp<'m, 'o> {
                 for v in items {
                     vals.push(self.get(fr, *v, at)?);
                 }
-                Ok(Value::List(Rc::new(ListVal::new(vals))))
+                self.new_list(Some(&op.ty), vals)
+                    .map_err(|e| self.fail(e, at))
             }
+            OpKind::CheckCall { func, args } => self.check_call_op(fr, op, *func, args),
             OpKind::Builtin {
                 func: Builtin::PrintText,
                 args,
@@ -1606,7 +1614,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 .chars()
                 .map(|c| Value::Str(Rc::new(c.to_string())))
                 .collect();
-            return Ok(Value::List(Rc::new(ListVal::new(items))));
+            return Ok(Value::List(Rc::new(ListVal::new(items, self.types.text()))));
         }
         let Some(Value::List(mut list)) = args.next() else {
             return Err(Fail::new(format!("`{name}` takes a list first")));
@@ -1637,7 +1645,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         match b {
             Builtin::Push => {
                 let x = args.next().unwrap_or(Value::Unit);
-                Rc::make_mut(&mut list).items.push(x);
+                // What the list carries after the change, decided before
+                // it is written: a clash leaves it as it was (decision 193).
+                let elem = self.list_add(&list, &x, name)?;
+                let l = Rc::make_mut(&mut list);
+                l.items.push(x);
+                if let Some(e) = elem {
+                    l.elem = e;
+                }
             }
             Builtin::Pop => {
                 if len == 0 {
@@ -1649,7 +1664,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                 // Up to the end: `insert(xs, len(xs), x)` appends.
                 let i = index(args.next(), len + 1)?;
                 let x = args.next().unwrap_or(Value::Unit);
-                Rc::make_mut(&mut list).items.insert(i, x);
+                let elem = self.list_add(&list, &x, name)?;
+                let l = Rc::make_mut(&mut list);
+                l.items.insert(i, x);
+                if let Some(e) = elem {
+                    l.elem = e;
+                }
             }
             Builtin::Remove => {
                 let i = index(args.next(), len)?;
@@ -1659,11 +1679,14 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let Some(Value::List(other)) = args.next() else {
                     return Err(Fail::new("`concat` takes two lists"));
                 };
+                let elem = self.list_join(&list, &other)?;
                 let more = match Rc::try_unwrap(other) {
                     Ok(mut l) => std::mem::take(&mut l.items),
                     Err(shared) => shared.items.clone(),
                 };
-                Rc::make_mut(&mut list).items.extend(more);
+                let l = Rc::make_mut(&mut list);
+                l.items.extend(more);
+                l.elem = elem;
             }
             _ => {
                 return Err(Fail::new(format!(
@@ -1717,6 +1740,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
                 Ok(Value::List(Rc::new(ListVal::new(
                     list.items[a..b].to_vec(),
+                    Rc::clone(&list.elem),
                 ))))
             }
             v => {
@@ -1761,10 +1785,17 @@ impl<'m, 'o> Interp<'m, 'o> {
             ));
         };
         let v = self.get(fr, value, at)?;
+        let elem = self
+            .list_add(&list, &v, "xs[i] = …")
+            .map_err(|e| self.fail(e, at))?;
         if Rc::strong_count(&list) > 1 {
             self.stats.copies += 1;
         }
-        Rc::make_mut(&mut list).items[k] = v;
+        let l = Rc::make_mut(&mut list);
+        l.items[k] = v;
+        if let Some(e) = elem {
+            l.elem = e;
+        }
         Ok(Value::List(list))
     }
 
@@ -2228,20 +2259,28 @@ impl<'m, 'o> Interp<'m, 'o> {
         def: DefId,
         variant: u32,
         fields: &[ValueId],
+        static_ty: &Ty,
         at: Span,
     ) -> R<Value> {
         let mut vals = Vec::with_capacity(fields.len());
         for v in fields {
             vals.push(self.get(fr, *v, at)?);
         }
-        self.construct_enum(def, variant, vals, at)
+        self.construct_enum(def, variant, vals, static_ty, at)
     }
 
     /// `Shape.Circle(r: …)` (Stage G2): each field conforms to its declared
     /// type, as a struct's do, so an enum value's fields always have them
     /// and a typed use checks only which enum it is.
     #[inline(never)]
-    fn construct_enum(&mut self, def: DefId, variant: u32, vals: Vec<Value>, at: Span) -> R<Value> {
+    fn construct_enum(
+        &mut self,
+        def: DefId,
+        variant: u32,
+        vals: Vec<Value>,
+        static_ty: &Ty,
+        at: Span,
+    ) -> R<Value> {
         let layout = self.m.enum_of(def);
         let v = layout.and_then(|l| l.variants.get(variant as usize));
         let owner = format!(
@@ -2273,10 +2312,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
         self.deferred(deferred, &env, &format!("the fields of `{owner}`"))
             .map_err(|e| self.fail(e, at))?;
+        let ty = self
+            .enum_carried(def, variant, static_ty, &fields)
+            .map_err(|e| self.fail(e, at))?;
         Ok(Value::Enum(Rc::new(EnumVal {
             def,
             variant,
             fields,
+            ty,
         })))
     }
 
@@ -2452,9 +2495,15 @@ impl<'m, 'o> Interp<'m, 'o> {
         let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
         let mut deferred = Vec::new();
         match self.conform(v, ty, env, &mut deferred) {
-            Ok(v) => Ok(v),
+            Ok(v) => {
+                self.check_carried(&v, ty, reason, env)
+                    .map_err(|e| self.fail(e, at))?;
+                Ok(v)
+            }
             Err(e) => {
                 let what = match reason {
+                    CheckReason::Field => "this field's value".to_owned(),
+                    CheckReason::Return => "the returned value".to_owned(),
                     CheckReason::Annotation => "this value".to_owned(),
                     CheckReason::Loaded => "the data `load_idx` read".to_owned(),
                     CheckReason::LoadedBytes => "the data `load_bytes` read".to_owned(),

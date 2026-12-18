@@ -123,9 +123,10 @@ impl Printer<'_, '_> {
                 .iter()
                 .map(|f| format!("{}: {}", f.name, self.ty(&f.ty)))
                 .collect();
+            let bounds = where_clause(m, &s.bounds);
             let _ = writeln!(
                 self.out,
-                "struct @{}{dims} {{ {} }}",
+                "struct @{}{dims}{bounds} {{ {} }}",
                 s.name,
                 fields.join(", ")
             );
@@ -205,9 +206,10 @@ impl Printer<'_, '_> {
             })
             .collect();
         let params = decl_params(self.m, &[], &e.type_params);
+        let bounds = where_clause(self.m, &e.bounds);
         let _ = writeln!(
             self.out,
-            "enum @{}{params} {{ {} }}",
+            "enum @{}{params}{bounds} {{ {} }}",
             e.name,
             variants.join(", ")
         );
@@ -226,9 +228,10 @@ impl Printer<'_, '_> {
         };
         let tape = if f.tape { " tape" } else { "" };
         let type_params = decl_params(self.m, &[], &f.type_params);
+        let bounds = where_clause(self.m, &f.bounds);
         let _ = write!(
             self.out,
-            "fn @{}{type_params}({}){ret}{tape} {} ",
+            "fn @{}{type_params}({}){ret}{bounds}{tape} {} ",
             f.name,
             params.join(", "),
             self.pos(f.span)
@@ -487,7 +490,7 @@ impl Printer<'_, '_> {
                 }
             }
             OpKind::Match { value, .. } => format!(" {}", v(*value)),
-            OpKind::Call { func, args } => format!(
+            OpKind::Call { func, args } | OpKind::CheckCall { func, args } => format!(
                 " @{}({})",
                 self.m.function(*func).name,
                 Self::values(local, args)
@@ -569,6 +572,19 @@ fn collect_uses(region: &Region, used: &mut HashSet<ValueId>) {
 
 /// A declaration's parameters as written: `[B, T]` for sizes, `[type T]`
 /// for type parameters (Stage G3a), `[B, type T]` for both; empty for none.
+/// ` where T: eq, K: key`, or nothing (Stage G3b2): the bounds a run-time
+/// check of a call from untyped code holds the arguments to.
+fn where_clause(m: &Module, bounds: &[(DefId, efe_parser::BoundKind)]) -> String {
+    if bounds.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = bounds
+        .iter()
+        .map(|(d, b)| format!("{}: {}", m.def_name(*d), b.as_str()))
+        .collect();
+    format!(" where {}", parts.join(", "))
+}
+
 fn decl_params(m: &Module, dims: &[DefId], types: &[DefId]) -> String {
     if dims.is_empty() && types.is_empty() {
         return String::new();

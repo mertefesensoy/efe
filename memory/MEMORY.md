@@ -1840,12 +1840,21 @@ constants as patterns, unreachable arms, and the example.
   159). G3 is planned (decisions 160–176): G3a generics, G3b lists, G3c
   maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
-  planned (decisions 181–188) and **built** on branch `g3b`, from `main`
-  at `aba2d10`, merged (PR #25, `7dd8ad8`, decision 191). G3b2, decision
-  181's run-time checks, is being planned on branch `g3b2`, from `main` at
-  `7dd8ad8`, planned (decisions 192–196): the rank limit first, then the
-  checks. Ask before each first commit and every push. G3b2 follows with decision 181's run-time checks. Ask
-  before each first commit and every push.
+  planned (decisions 181–188) and merged (PR #25, `7dd8ad8`, decision
+  191). **G3b2 is built** on branch `g3b2`, from `main` at `7dd8ad8`
+  (decisions 192–196): the rank limit (`a567668`), then carried types and
+  their checks. Record `2026-12-18-g3b2-run-time-checks.md`; its 20 choices
+  and both commits wait for the owner's review on Linux before the merge.
+  Then G3c, maps (reusing index-path moves for `m[k] = push(m[k], v)`, and
+  carried types for keys and values), then G3d, compact values. Ask before
+  each first commit and every push.
+- **G3b2's carried types, in short:** lists and generic enum values carry
+  their type arguments (`crates/efe_interp/src/carried.rs`); a closed
+  static type is stamped, interned; a boundary from untyped code is a
+  `check` (`annotation`, `field`, `return`) or a `check.call`, emitted only
+  where the type met carries something (`efe_ir::types::carries`). An
+  untyped value given to a stamped site (a list literal's item, a field
+  declared `T`) is checked first, or the stamp would lie.
 - **G3b's choice 21 is fixed** (decision 190): moves follow index paths.
 - **TODO (from G3b's choice 13): the call graph for prelude calls.** Which
   of the prelude's Efe functions a program uses is found by scanning their
