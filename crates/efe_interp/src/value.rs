@@ -707,22 +707,80 @@ pub struct EnumVal {
 
 impl Drop for EnumVal {
     fn drop(&mut self) {
-        let mut work: Vec<Value> = std::mem::take(&mut self.fields);
-        while let Some(v) = work.pop() {
-            match v {
-                Value::Enum(rc) => {
-                    if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                        work.append(&mut inner.fields);
-                    }
+        drop_values(std::mem::take(&mut self.fields));
+    }
+}
+
+/// Drops `work` and everything only it holds, without recursion: a chain of
+/// enums, structs and lists of any depth (decisions 145 and 183) is taken
+/// apart one value at a time.
+fn drop_values(mut work: Vec<Value>) {
+    while let Some(v) = work.pop() {
+        match v {
+            Value::Enum(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    work.append(&mut inner.fields);
                 }
-                Value::Struct(rc) | Value::Layer(rc) => {
-                    if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                        work.append(&mut inner.fields);
-                    }
-                }
-                _ => {}
             }
+            Value::Struct(rc) | Value::Layer(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    work.append(&mut inner.fields);
+                }
+            }
+            Value::List(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    work.append(&mut inner.items);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// A list's element type, when the program runs. G3b leaves it empty;
+/// G3b2 fills it from construction, so a typed call can check a list at
+/// the same cost at any size (decisions 181 and 186).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ElemSlot;
+
+/// A list (Stage G3b): its items in order, and the slot for its element
+/// type. Shared through an `Rc` until written: a change to a list held once
+/// writes in place (decision 162). Dropped and compared without recursion,
+/// so a list nested 1,000,000 deep is fine (decision 183).
+#[derive(Debug, Clone, Default)]
+pub struct ListVal {
+    /// The items.
+    pub items: Vec<Value>,
+    /// The element type's slot (decision 186).
+    pub elem: ElemSlot,
+}
+
+impl ListVal {
+    /// A list of `items`.
+    #[must_use]
+    pub fn new(items: Vec<Value>) -> Self {
+        Self {
+            items,
+            elem: ElemSlot,
+        }
+    }
+}
+
+impl Drop for ListVal {
+    fn drop(&mut self) {
+        drop_values(std::mem::take(&mut self.items));
+    }
+}
+
+impl PartialEq for ListVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.elem == other.elem
+            && self.items.len() == other.items.len()
+            && self
+                .items
+                .iter()
+                .zip(&other.items)
+                .all(|(a, b)| same_values(a, b))
     }
 }
 
@@ -770,6 +828,12 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                     return false;
                 }
             }
+            (Value::List(p), Value::List(q)) => {
+                if p.items.len() != q.items.len() {
+                    return false;
+                }
+                work.extend(p.items.iter().zip(&q.items));
+            }
             (Value::Range(a1, b1), Value::Range(a2, b2)) => {
                 if a1 != a2 || b1 != b2 {
                     return false;
@@ -797,6 +861,8 @@ pub enum Value {
     Layer(Rc<Agg>),
     /// An enum value (Stage G2).
     Enum(Rc<EnumVal>),
+    /// A list (Stage G3b).
+    List(Rc<ListVal>),
     /// A range: `a..b`, either end missing.
     Range(Option<i64>, Option<i64>),
     /// `()`.
@@ -826,6 +892,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Str(_) => "str".to_owned(),
         Value::Struct(a) | Value::Layer(a) => name(a.def),
         Value::Enum(e) => name(e.def),
+        Value::List(_) => "list".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
         Value::Moved => "<moved>".to_owned(),

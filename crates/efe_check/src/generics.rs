@@ -29,19 +29,9 @@ impl<'a> Checker<'a, '_> {
                 Some(i) => args.get(i).cloned().unwrap_or(Ty::Unknown),
                 None => ty.clone(),
             },
-            Ty::Enum { def, args: inner } => Ty::Enum {
-                def: *def,
-                args: inner.iter().map(|a| self.subst(a, params, args)).collect(),
-            },
-            Ty::Struct {
-                def,
-                dims,
-                args: inner,
-            } => Ty::Struct {
-                def: *def,
-                dims: dims.clone(),
-                args: inner.iter().map(|a| self.subst(a, params, args)).collect(),
-            },
+            Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+                ty.map_type_args(|a| self.subst(a, params, args))
+            }
             other => other.clone(),
         }
     }
@@ -140,6 +130,9 @@ impl<'a> Checker<'a, '_> {
                         work.push(self.subst(&f, &params, args));
                     }
                 }
+                // A list compares, and is a key, when its elements do
+                // (decision 183).
+                Ty::List { args } => work.extend(args.iter().cloned()),
                 _ => return false,
             }
         }
@@ -187,6 +180,7 @@ impl<'a> Checker<'a, '_> {
                 bound,
                 at,
                 param: *p,
+                name: None,
             });
         }
     }
@@ -197,7 +191,14 @@ impl<'a> Checker<'a, '_> {
     #[inline(never)]
     pub(crate) fn check_obligations(&mut self) {
         let all = std::mem::take(&mut self.obligations);
+        // A place's bound once, however often its annotation was read.
+        let mut seen: Vec<(usize, usize, DefId)> = Vec::new();
         for ob in all {
+            let key = (ob.at.start, ob.at.end, ob.param);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
             let a = self.zonk(&ob.ty, false);
             if self.satisfies(&a, ob.bound) {
                 continue;
@@ -205,13 +206,17 @@ impl<'a> Checker<'a, '_> {
             let p = &ob.param;
             let bound = ob.bound;
             let at = ob.at;
-            let owner_def = match self.kind(*p) {
-                efe_resolve::DefKind::TypeVar { owner } => owner,
-                _ => *p,
-            };
             let shown = self.show(&a);
-            let owner = self.res.def(owner_def).name;
-            let param = self.res.def(*p).name;
+            let (owner, param) = match ob.name {
+                Some(names) => names,
+                None => {
+                    let owner_def = match self.kind(*p) {
+                        efe_resolve::DefKind::TypeVar { owner } => owner,
+                        _ => *p,
+                    };
+                    (self.res.def(owner_def).name, self.res.def(*p).name)
+                }
+            };
             // A type variable of the code at hand: its declaration can say.
             let hint = match &a {
                 Ty::Param(v) => format!(
@@ -561,6 +566,9 @@ pub(crate) struct Obligation {
     pub(crate) bound: BoundKind,
     pub(crate) at: Span,
     pub(crate) param: DefId,
+    /// The function's and the variable's names, for a library variable,
+    /// whose id means nothing in the file.
+    pub(crate) name: Option<(&'static str, &'static str)>,
 }
 
 /// `ty` without the values the checker tracks for sizes: a type argument is
@@ -572,15 +580,7 @@ pub(crate) fn without_values(ty: &Ty) -> Ty {
             t.value = None;
             Ty::from_tensor(t)
         }
-        Ty::Enum { def, args } => Ty::Enum {
-            def: *def,
-            args: args.iter().map(without_values).collect(),
-        },
-        Ty::Struct { def, dims, args } => Ty::Struct {
-            def: *def,
-            dims: dims.clone(),
-            args: args.iter().map(without_values).collect(),
-        },
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => ty.map_type_args(without_values),
         other => other.clone(),
     }
 }
@@ -594,6 +594,8 @@ fn named_decls(ty: &Ty, out: &mut Vec<DefId>) {
                 out.push(*def);
             }
             work.extend(args);
+        } else if let Ty::List { args } = t {
+            work.extend(args);
         }
     }
 }
@@ -605,6 +607,8 @@ fn applied_refs(ty: &Ty, out: &mut Vec<(DefId, Vec<Ty>)>) {
         if let Ty::Enum { def, args } | Ty::Struct { def, args, .. } = t {
             out.push((*def, args.clone()));
             work.extend(args);
+        } else if let Ty::List { args } = t {
+            work.extend(args);
         }
     }
 }
@@ -615,7 +619,9 @@ pub(crate) fn mentions_param(ty: &Ty) -> bool {
     while let Some(t) = work.pop() {
         match t {
             Ty::Param(_) => return true,
-            Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+            Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                work.extend(args)
+            }
             _ => {}
         }
     }

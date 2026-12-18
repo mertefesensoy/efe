@@ -57,7 +57,8 @@ use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
 use crate::value::{
-    Agg, Data, EnumVal, Tensor, Value, adopt, convert, is_float, tensor_type_text, type_text,
+    Agg, Data, EnumVal, ListVal, Tensor, Value, adopt, convert, is_float, tensor_type_text,
+    type_text,
 };
 use crate::{Options, Stats};
 
@@ -362,6 +363,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             span,
             hint: f.hint,
             calls: self.calls.iter().rev().copied().collect(),
+            prelude: self.m.prelude.clone(),
         }))
     }
 
@@ -756,6 +758,23 @@ impl<'m, 'o> Interp<'m, 'o> {
         let OpKind::For { range, var, body } = &op.kind else {
             return Ok(Flow::Next);
         };
+        // Over a list: each item as it was when the loop started, since the
+        // list is a value (decision 168).
+        if Self::is_list(fr, *range) {
+            let Value::List(items) = self.get(fr, *range, op.span)? else {
+                return Err(self.internal("a list loop without a list", op.span));
+            };
+            for item in &items.items {
+                fr.values[var.0 as usize] = Some(item.clone());
+                match self.block(func, f, fr, body, op.span)? {
+                    Flow::Return(v) => return Ok(Flow::Return(v)),
+                    Flow::Yield(_) => {}
+                    _ => return Err(self.internal("a loop body ended without `yield`", op.span)),
+                }
+            }
+            fr.values[op.result.0 as usize] = Some(Value::Unit);
+            return Ok(Flow::Next);
+        }
         let (lo, hi, dtype) = self.loop_bounds(f, fr, *range, *var, op.span)?;
         let mut i = lo;
         while i < hi {
@@ -1241,6 +1260,19 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
             }
             OpKind::Array(items) => {
+                // Items of unknown type, in untyped code: a `[…]` holding
+                // anything but tensors is a list (decision 160, decided
+                // when the program runs).
+                let listed = items
+                    .iter()
+                    .any(|v| !matches!(fr.values.get(v.0 as usize), Some(Some(Value::Tensor(_)))));
+                if listed {
+                    let mut vals = Vec::with_capacity(items.len());
+                    for v in items {
+                        vals.push(self.get(fr, *v, at)?);
+                    }
+                    return Ok(Value::List(Rc::new(ListVal::new(vals))));
+                }
                 let mut ts = Vec::with_capacity(items.len());
                 for v in items {
                     ts.push(self.tensor(fr, *v, at, "an array item")?);
@@ -1271,6 +1303,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 if Self::is_text(fr, *base) {
                     return self.text_index(fr, *base, indices, at);
                 }
+                if Self::is_list(fr, *base) {
+                    return self.list_index(fr, *base, indices, at);
+                }
                 let t = self.tensor(fr, *base, at, "an indexed value")?;
                 let mut items = Vec::with_capacity(indices.len());
                 for i in indices {
@@ -1288,6 +1323,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 value,
             } => {
                 let b = self.get(fr, *base, at)?;
+                if let Value::List(l) = b {
+                    return self.list_index_set(fr, l, indices, *value, at);
+                }
                 let Value::Tensor(b) = b else {
                     return Err(fail(self, Fail::new("only a tensor can be indexed")));
                 };
@@ -1390,6 +1428,32 @@ impl<'m, 'o> Interp<'m, 'o> {
                 format::interpolate(&v, &spec, self.m)
                     .map(|s| Value::Str(Rc::new(s)))
                     .map_err(|e| fail(self, e))
+            }
+            OpKind::Builtin {
+                func:
+                    b @ (Builtin::Push
+                    | Builtin::Pop
+                    | Builtin::Insert
+                    | Builtin::Remove
+                    | Builtin::Last
+                    | Builtin::Concat
+                    | Builtin::Chars),
+                args,
+                ..
+            } => {
+                // Taken, not borrowed: a list held once changes in place.
+                let mut vals = Vec::with_capacity(args.len());
+                for v in args {
+                    vals.push(self.get(fr, *v, at)?);
+                }
+                self.list_builtin(*b, vals).map_err(|e| fail(self, e))
+            }
+            OpKind::ListNew(items) => {
+                let mut vals = Vec::with_capacity(items.len());
+                for v in items {
+                    vals.push(self.get(fr, *v, at)?);
+                }
+                Ok(Value::List(Rc::new(ListVal::new(vals))))
             }
             OpKind::Builtin {
                 func: Builtin::PrintText,
@@ -1515,6 +1579,188 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// True if `v` holds a `str` now.
     fn is_text(fr: &Frame, v: ValueId) -> bool {
         matches!(fr.values.get(v.0 as usize), Some(Some(Value::Str(_))))
+    }
+
+    /// True if `v` holds a list now.
+    fn is_list(fr: &Frame, v: ValueId) -> bool {
+        matches!(fr.values.get(v.0 as usize), Some(Some(Value::List(_))))
+    }
+
+    /// The list functions (decisions 162, 165, 168, 184). A list held once
+    /// changes in place; a shared one is copied first, and
+    /// `Stats::copies` counts it.
+    #[inline(never)]
+    fn list_builtin(&mut self, b: Builtin, args: Vec<Value>) -> Result<Value, Fail> {
+        let name = b.name();
+        let mut args = args.into_iter();
+        if b == Builtin::Chars {
+            let Some(Value::Str(s)) = args.next() else {
+                return Err(Fail::new("`chars` takes a `str`"));
+            };
+            let items = s
+                .chars()
+                .map(|c| Value::Str(Rc::new(c.to_string())))
+                .collect();
+            return Ok(Value::List(Rc::new(ListVal::new(items))));
+        }
+        let Some(Value::List(mut list)) = args.next() else {
+            return Err(Fail::new(format!("`{name}` takes a list first")));
+        };
+        let len = list.items.len();
+        let index = |v: Option<Value>, top: usize| -> Result<usize, Fail> {
+            let i = v
+                .as_ref()
+                .and_then(Value::tensor)
+                .and_then(Tensor::as_int)
+                .ok_or_else(|| Fail::new(format!("`{name}` takes an integer index")))?;
+            usize::try_from(i).ok().filter(|&i| i < top).ok_or_else(|| {
+                Fail::new(format!(
+                    "index {i} is out of range for a list of length {len}"
+                ))
+            })
+        };
+        if b == Builtin::Last {
+            return list
+                .items
+                .last()
+                .cloned()
+                .ok_or_else(|| Fail::new("`last` of an empty list"));
+        }
+        if Rc::strong_count(&list) > 1 {
+            self.stats.copies += 1;
+        }
+        match b {
+            Builtin::Push => {
+                let x = args.next().unwrap_or(Value::Unit);
+                Rc::make_mut(&mut list).items.push(x);
+            }
+            Builtin::Pop => {
+                if len == 0 {
+                    return Err(Fail::new("`pop` of an empty list"));
+                }
+                Rc::make_mut(&mut list).items.pop();
+            }
+            Builtin::Insert => {
+                // Up to the end: `insert(xs, len(xs), x)` appends.
+                let i = index(args.next(), len + 1)?;
+                let x = args.next().unwrap_or(Value::Unit);
+                Rc::make_mut(&mut list).items.insert(i, x);
+            }
+            Builtin::Remove => {
+                let i = index(args.next(), len)?;
+                Rc::make_mut(&mut list).items.remove(i);
+            }
+            Builtin::Concat => {
+                let Some(Value::List(other)) = args.next() else {
+                    return Err(Fail::new("`concat` takes two lists"));
+                };
+                let more = match Rc::try_unwrap(other) {
+                    Ok(mut l) => std::mem::take(&mut l.items),
+                    Err(shared) => shared.items.clone(),
+                };
+                Rc::make_mut(&mut list).items.extend(more);
+            }
+            _ => {
+                return Err(Fail::new(format!(
+                    "internal error: `{name}` isn't a list function"
+                )));
+            }
+        }
+        Ok(Value::List(list))
+    }
+
+    /// `xs[i]`, an item, or `xs[a..b]`, a new list (decision 184); an index
+    /// or a bound out of range is an error.
+    #[inline(never)]
+    fn list_index(
+        &mut self,
+        fr: &mut Frame,
+        base: ValueId,
+        indices: &[ValueId],
+        at: Span,
+    ) -> R<Value> {
+        let Value::List(list) = self.get(fr, base, at)? else {
+            return Err(self.internal("a list index without a list", at));
+        };
+        let [i] = indices else {
+            return Err(self.fail(Fail::new("a list takes one index or one range"), at));
+        };
+        let n = list.items.len();
+        let bound = |v: Option<i64>, default: usize| -> Option<usize> {
+            match v {
+                None => Some(default),
+                Some(x) => usize::try_from(x).ok().filter(|&x| x <= n),
+            }
+        };
+        match self.get(fr, *i, at)? {
+            Value::Range(lo, hi) => {
+                let (Some(a), Some(b)) = (bound(lo, 0), bound(hi, n)) else {
+                    return Err(self.fail(
+                        Fail::new(format!(
+                            "the slice {}..{} is out of range for a list of length {n}",
+                            lo.map(|x| x.to_string()).unwrap_or_default(),
+                            hi.map(|x| x.to_string()).unwrap_or_default()
+                        )),
+                        at,
+                    ));
+                };
+                if a > b {
+                    return Err(self.fail(
+                        Fail::new(format!("the slice {a}..{b} ends before it starts")),
+                        at,
+                    ));
+                }
+                Ok(Value::List(Rc::new(ListVal::new(
+                    list.items[a..b].to_vec(),
+                ))))
+            }
+            v => {
+                let k = v.tensor().and_then(Tensor::as_int);
+                match k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) {
+                    Some(k) => Ok(list.items[k].clone()),
+                    None => Err(self.fail(
+                        Fail::new(format!(
+                            "index {} is out of range for a list of length {n}",
+                            k.map_or_else(|| "?".to_owned(), |k| k.to_string())
+                        )),
+                        at,
+                    )),
+                }
+            }
+        }
+    }
+
+    /// `xs[i] = v`: the list with item `i` replaced, in place when held
+    /// once (decision 162).
+    #[inline(never)]
+    fn list_index_set(
+        &mut self,
+        fr: &mut Frame,
+        mut list: Rc<ListVal>,
+        indices: &[ValueId],
+        value: ValueId,
+        at: Span,
+    ) -> R<Value> {
+        let [i] = indices else {
+            return Err(self.fail(Fail::new("a list takes one index"), at));
+        };
+        let n = list.items.len();
+        let k = self.get(fr, *i, at)?.tensor().and_then(Tensor::as_int);
+        let Some(k) = k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) else {
+            return Err(self.fail(
+                Fail::new(format!(
+                    "index {} is out of range for a list of length {n}",
+                    k.map_or_else(|| "?".to_owned(), |k| k.to_string())
+                )),
+                at,
+            ));
+        };
+        let v = self.get(fr, value, at)?;
+        if Rc::strong_count(&list) > 1 {
+            self.stats.copies += 1;
+        }
+        Rc::make_mut(&mut list).items[k] = v;
+        Ok(Value::List(list))
     }
 
     /// `a + b`, `a == b`, `a < b`, … with a `str` on a side. `+` appends to
@@ -1974,7 +2220,7 @@ impl<'m, 'o> Interp<'m, 'o> {
     fn is_record(fr: &Frame, v: ValueId) -> bool {
         matches!(
             fr.values.get(v.0 as usize),
-            Some(Some(Value::Enum(_) | Value::Struct(_)))
+            Some(Some(Value::Enum(_) | Value::Struct(_) | Value::List(_)))
         )
     }
 
@@ -1994,7 +2240,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         let r = self.get(fr, y, at)?;
         let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
         if !matches!(b, BinOp::Eq | BinOp::Ne) {
-            let bad = if matches!(l, Value::Enum(_) | Value::Struct(_)) {
+            let bad = if matches!(l, Value::Enum(_) | Value::Struct(_) | Value::List(_)) {
                 &l
             } else {
                 &r
@@ -2055,6 +2301,15 @@ impl<'m, 'o> Interp<'m, 'o> {
                 (Value::Str(p), Value::Str(q)) => {
                     if p != q {
                         return Ok(false);
+                    }
+                }
+                // Lists by their items (decision 183).
+                (Value::List(p), Value::List(q)) => {
+                    if p.items.len() != q.items.len() {
+                        return Ok(false);
+                    }
+                    for (x, y) in p.items.iter().zip(&q.items).rev() {
+                        work.push((x, y, field.clone()));
                     }
                 }
                 (Value::Tensor(p), Value::Tensor(q))
@@ -2221,6 +2476,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             // An enum value's fields conformed when it was built, so only
             // the enum is checked: no walk down a list (decision 145).
             (Ty::Enum { def, .. }, Value::Enum(e)) if e.def == *def => Ok(Value::Enum(e)),
+            // A list is checked as a list, at the same cost at any size; its
+            // items aren't walked (G3b2 checks the element type it carries).
+            (Ty::List { .. }, v @ Value::List(_)) => Ok(v),
             (Ty::Layer { def, own }, Value::Layer(a)) if a.def == *def => {
                 if *own {
                     if let Some(layout) = self.m.layer_of(*def) {
@@ -2614,25 +2872,9 @@ fn subst_params(ty: &Ty, params: &[DefId], args: &[Ty]) -> Ty {
             .and_then(|i| args.get(i))
             .cloned()
             .unwrap_or(Ty::Unknown),
-        Ty::Enum { def, args: inner } => Ty::Enum {
-            def: *def,
-            args: inner
-                .iter()
-                .map(|a| subst_params(a, params, args))
-                .collect(),
-        },
-        Ty::Struct {
-            def,
-            dims,
-            args: inner,
-        } => Ty::Struct {
-            def: *def,
-            dims: dims.clone(),
-            args: inner
-                .iter()
-                .map(|a| subst_params(a, params, args))
-                .collect(),
-        },
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+            ty.map_type_args(|a| subst_params(a, params, args))
+        }
         other => other.clone(),
     }
 }

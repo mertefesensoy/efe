@@ -33,7 +33,7 @@ fn both(src: &str) -> (String, u64) {
 /// The five shapes of decision 122, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
-    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\n";
+    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\n";
     let body = |name: &'static str, init: &str, each: &str, show: &str| {
         (
             name,
@@ -104,6 +104,31 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "st = idg(next(idg(st), piece));",
             "len(st.out)",
         ),
+        // Stage G3b: a list through `push`, as decisions 162 and 165 ask.
+        body(
+            "a list",
+            "let mut xs: list[i64] = [];",
+            "xs = push(xs, i);",
+            "len(xs)",
+        ),
+        body(
+            "a list through a helper",
+            "let mut xs: list[i64] = [];",
+            "xs = add(xs, i);",
+            "len(xs)",
+        ),
+        body(
+            "a list in a field",
+            "let mut l = L(xs: []);",
+            "l.xs = push(l.xs, i);",
+            "len(l.xs)",
+        ),
+        body(
+            "a stack of `push`, `last` and `pop`",
+            "let mut xs: list[i64] = [];",
+            "xs = push(xs, i);\n        let top = last(xs);\n        xs = pop(xs);\n        xs = push(xs, top);",
+            "len(xs)",
+        ),
         body(
             "a tensor field",
             "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
@@ -117,15 +142,30 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
 fn every_shape_writes_in_place() {
     // 100,000 steps each: one copy per step would move gigabytes; the count
     // proves there is none.
+    // A list copied per step copies every item each time, quadratic in its
+    // length: with moves off, lists run 2,000 steps instead (below).
+    let is_list = |name: &str| name.contains("list") || name.contains("stack");
     for (name, src) in shapes(100_000, "x") {
         let (out, stats) = outcome(&src, &Options::default()).expect("runs");
         assert_eq!(out, "100000\n", "{name}");
         assert_eq!(stats.copies, 0, "{name} copied");
+        if is_list(name) {
+            continue;
+        }
         // With moves off, every step copies: the counts measure something.
         let (out, stats) = outcome(&src, &off()).expect("runs");
         assert_eq!(out, "100000\n", "{name}, moves off");
         assert!(
             stats.copies >= 99_999,
+            "{name}, moves off: {} copies",
+            stats.copies
+        );
+    }
+    for (name, src) in shapes(2_000, "x").into_iter().filter(|(n, _)| is_list(n)) {
+        let (out, stats) = outcome(&src, &off()).expect("runs");
+        assert_eq!(out, "2000\n", "{name}, moves off");
+        assert!(
+            stats.copies >= 1_999,
             "{name}, moves off: {} copies",
             stats.copies
         );
@@ -331,6 +371,6 @@ fn a_matched_value_read_again_is_not_moved() {
     let (out, _) = both(src);
     assert_eq!(
         out,
-        "ab ab Tok.Word(s: ab)\no!\nab! Tok.Word(s: ab) Tok.Word(s: o)\n"
+        "ab ab Tok.Word(s: \"ab\")\no!\nab! Tok.Word(s: \"ab\") Tok.Word(s: \"o\")\n"
     );
 }

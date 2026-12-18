@@ -89,6 +89,11 @@ fn named(
     params: &dyn Fn(DefId) -> (usize, usize),
 ) -> Ty {
     let d = res.def(def);
+    // `list[T]` (Stage G3b): its one type argument, whatever the table of
+    // declared parameters says of a built-in.
+    if matches!(d.kind, DefKind::BuiltinType) && d.name == "list" {
+        return Ty::list(args.into_iter().next().unwrap_or(Ty::Unknown));
+    }
     let (n_dims, n_types) = params(def);
     let args = if args.len() == n_types {
         args
@@ -125,25 +130,9 @@ pub(crate) fn subst_params(ty: &Ty, params: &[DefId], args: &[Ty]) -> Ty {
             Some(i) => args.get(i).cloned().unwrap_or(Ty::Unknown),
             None => ty.clone(),
         },
-        Ty::Enum { def, args: inner } => Ty::Enum {
-            def: *def,
-            args: inner
-                .iter()
-                .map(|a| subst_params(a, params, args))
-                .collect(),
-        },
-        Ty::Struct {
-            def,
-            dims,
-            args: inner,
-        } => Ty::Struct {
-            def: *def,
-            dims: dims.clone(),
-            args: inner
-                .iter()
-                .map(|a| subst_params(a, params, args))
-                .collect(),
-        },
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+            ty.map_type_args(|a| subst_params(a, params, args))
+        }
         other => other.clone(),
     }
 }
@@ -284,10 +273,7 @@ fn map_dims(ty: &Ty, f: &mut dyn FnMut(&Dim) -> Dim) -> Ty {
             dims: dims.iter().map(&mut *f).collect(),
             args: args.iter().map(|a| map_dims(a, &mut *f)).collect(),
         },
-        Ty::Enum { def, args } => Ty::Enum {
-            def: *def,
-            args: args.iter().map(|a| map_dims(a, &mut *f)).collect(),
-        },
+        Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| map_dims(a, &mut *f)),
         other => other.clone(),
     }
 }
@@ -358,6 +344,7 @@ pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
         (Ty::Struct { def: a, .. }, Ty::Struct { def: b, .. })
         | (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. })
         | (Ty::Enum { def: a, .. }, Ty::Enum { def: b, .. }) => a == b,
+        (Ty::List { .. }, Ty::List { .. }) => true,
         (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
         _ => false,
     }

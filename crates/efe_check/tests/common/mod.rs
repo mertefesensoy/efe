@@ -350,7 +350,7 @@ fn closed(ty: &Ty) -> bool {
                 && t.value.as_ref().is_none_or(poly_closed)
         }
         Ty::Struct { dims, args, .. } => dims.iter().all(dim_closed) && args.iter().all(closed),
-        Ty::Enum { args, .. } => args.iter().all(closed),
+        Ty::Enum { args, .. } | Ty::List { args } => args.iter().all(closed),
         // No type argument is left waiting for a typed position (decision
         // 171): one nothing fixed was reported, and reads as an error.
         Ty::Hole(_) => false,
@@ -403,6 +403,11 @@ fn ids_in(ty: &Ty) -> Vec<DefId> {
         }
         Ty::Enum { def, args } => {
             ids.push(*def);
+            for a in args {
+                ids.extend(ids_in(a));
+            }
+        }
+        Ty::List { args } => {
             for a in args {
                 ids.extend(ids_in(a));
             }

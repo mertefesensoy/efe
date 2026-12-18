@@ -84,6 +84,7 @@ pub(crate) fn lower_file<'a>(
             .collect(),
         main: main.and_then(|i| u32::try_from(i).ok()).map(FuncId),
         source_len: src.len(),
+        prelude: Vec::new(),
     }
 }
 

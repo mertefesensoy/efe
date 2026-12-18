@@ -41,9 +41,11 @@ use crate::ir::{Const, FnKind, Function, MemberRole, Module, Op, OpKind, Region,
 /// The text of `m`; `src` is the source it was lowered from (for positions).
 pub(crate) fn print(m: &Module, src: &str) -> String {
     let lines = LineIndex::new(src);
+    let prelude = LineIndex::new(efe_resolve::library::SOURCE);
     let mut p = Printer {
         m,
         lines: &lines,
+        prelude: &prelude,
         out: String::new(),
     };
     p.module();
@@ -53,6 +55,8 @@ pub(crate) fn print(m: &Module, src: &str) -> String {
 struct Printer<'m, 'l> {
     m: &'m Module,
     lines: &'l LineIndex<'l>,
+    /// Positions in `std/prelude.efe`, for its functions (decision 187).
+    prelude: &'l LineIndex<'l>,
     out: String,
 }
 
@@ -82,6 +86,17 @@ impl Printer<'_, '_> {
     /// position just after its last char), so a reader of the text can
     /// underline the same source a runtime error underlines (decision 111).
     fn pos(&self, span: Span) -> String {
+        // A position in one of the prelude's functions is the prelude's,
+        // marked `@std:` (decision 187).
+        let segments = &self.m.prelude;
+        if let (Some(a), Some(b)) = (
+            crate::ir::PreludeSegment::map(segments, span.start),
+            crate::ir::PreludeSegment::map(segments, span.end),
+        ) {
+            let (line, col) = self.prelude.position(a);
+            let (end_line, end_col) = self.prelude.position(b);
+            return format!("@std:{line}:{col}..{end_line}:{end_col}");
+        }
         let (line, col) = self.lines.position(span.start);
         let (end_line, end_col) = self.lines.position(span.end);
         format!("@{line}:{col}..{end_line}:{end_col}")
@@ -159,12 +174,16 @@ impl Printer<'_, '_> {
             );
             self.body(f);
         }
-        for f in &m.functions {
-            if matches!(f.kind, FnKind::GlobalInit(_)) {
-                continue;
+        // The prelude's functions first, in the prelude's order (decision
+        // 185), then the program's.
+        for prelude in [true, false] {
+            for f in &m.functions {
+                if matches!(f.kind, FnKind::GlobalInit(_)) || f.prelude != prelude {
+                    continue;
+                }
+                self.out.push('\n');
+                self.function(f);
             }
-            self.out.push('\n');
-            self.function(f);
         }
     }
 
@@ -407,6 +426,8 @@ impl Printer<'_, '_> {
             OpKind::Check { value, reason } => format!(" {}, {}", v(*value), reason.name()),
             OpKind::Binary(_, a, b) => format!(" {}, {}", v(*a), v(*b)),
             OpKind::Array(items) => format!(" {}", Self::values(local, items)),
+            OpKind::ListNew(items) if items.is_empty() => String::new(),
+            OpKind::ListNew(items) => format!(" {}", Self::values(local, items)),
             OpKind::Range { start, end } => format!(
                 " {}..{}",
                 start.map(v).unwrap_or_default(),

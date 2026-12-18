@@ -1,0 +1,15 @@
+// Stage G3b: a list literal is `list.new` (decision 160), the list functions
+// are built-ins, and a prelude function written in Efe that the program
+// calls is printed first, its positions in the prelude, marked `@std:`
+// (decisions 185, 187).
+fn main() {
+    let mut xs: list[i64] = [3, 1];
+    let e: list[i64] = [];
+    xs = push(xs, 2);
+    xs[0] = 7;
+    let words = ["a", "b"];
+    for w in words {
+        print(w);
+    }
+    print(xs[1..], last(xs), len(xs), xs == e, str(words), contains(words, "b"));
+}

@@ -21,6 +21,7 @@ const PROGRAMS: &[&str] = &[
     "gradual",
     "layers",
     "lets",
+    "lists",
     "named_args",
     "patterns",
     "pipes",

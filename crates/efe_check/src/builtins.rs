@@ -121,7 +121,40 @@ impl<'a> Checker<'a, '_> {
                     let dt = self.infer.fresh(Kind::of_bound(v.bound));
                     s.dtypes.insert(v.def, dt);
                 }
+                // A hole per call (decision 171), as a user function's.
+                VarSort::Type => {
+                    let h = self.new_hole(
+                        span,
+                        format!("`{}`'s `{}`", f.name, v.name),
+                        "i64".to_owned(),
+                    );
+                    s.types.insert(v.def, h);
+                }
             }
+        }
+        s.call_span = Some(span);
+        // A library type variable's bound, checked once types settle: the
+        // hole stands for the variable, so it is recorded before the call.
+        for v in f.vars.iter().filter(|v| v.sort == VarSort::Type) {
+            if let (Some(bound), Some(t)) = (v.bound, s.types.get(&v.def)) {
+                self.obligations.push(crate::generics::Obligation {
+                    ty: t.clone(),
+                    bound,
+                    at: span,
+                    param: v.def,
+                    name: Some((f.name, v.name)),
+                });
+            }
+        }
+        // A prelude enum in the signature is this file's (by name).
+        if f.params.iter().any(|(_, t)| has_library_enum(t)) || has_library_enum(&f.ret) {
+            let params: Vec<(&'static str, Ty)> = f
+                .params
+                .iter()
+                .map(|(n, t)| (*n, self.library_type(t, f.name, span)))
+                .collect();
+            let ret = self.library_type(&f.ret, f.name, span);
+            return self.call_sig(f.name, &params, &ret, s, positional, named, span);
         }
         self.call_sig(f.name, &f.params, &f.ret, s, positional, named, span)
     }
@@ -268,7 +301,7 @@ impl<'a> Checker<'a, '_> {
         named: &[(Ident<'a>, Ty, Span)],
         span: Span,
     ) -> Ty {
-        let takes = "a tensor, and optionally `axis:`; or a `str`";
+        let takes = "a tensor, and optionally `axis:`; or a `str` or a list";
         if !self.rule_args(
             "len",
             positional,
@@ -283,6 +316,19 @@ impl<'a> Checker<'a, '_> {
         }
         // A size read as a number: untyped, like an integer literal.
         let dtype = self.infer.fresh(Kind::Number);
+        // A list's number of elements (Stage G3b), an `i64`.
+        if matches!(positional[0].0, Ty::List { .. }) {
+            if let Some(a) = named.first() {
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    a.2,
+                    "`len` of a list takes no `axis:`: it counts elements".to_owned(),
+                    None,
+                    None,
+                );
+            }
+            return Ty::scalar(Dt::Known(crate::ty::i64_ty()));
+        }
         // A `str`'s length in bytes (decision 105).
         if matches!(positional[0].0, Ty::Str) {
             if let Some(a) = named.first() {
@@ -1015,4 +1061,61 @@ fn product(dims: &[Dim]) -> Option<Poly> {
         p = p.mul(d.poly()?).ok()?;
     }
     Some(p)
+}
+
+/// True if `ty` names an enum by its library id.
+fn has_library_enum(ty: &Ty) -> bool {
+    let mut work = vec![ty];
+    while let Some(t) = work.pop() {
+        if let Ty::Enum { def, .. } = t {
+            if def.0 & crate::library::LIBRARY_BIT != 0 {
+                return true;
+            }
+        }
+        work.extend(t.type_args());
+    }
+    false
+}
+
+impl Checker<'_, '_> {
+    /// `ty` from a library signature with each prelude enum, named by its
+    /// library id, made this file's (Stage G3b: `index_of`'s `Option`).
+    /// One the file hides with its own enum of that name is an error at the
+    /// call.
+    fn library_type(&mut self, ty: &Ty, callee: &str, at: Span) -> Ty {
+        match ty {
+            Ty::Enum { def, args } if def.0 & crate::library::LIBRARY_BIT != 0 => {
+                let lib = efe_resolve::library::library();
+                let name = lib
+                    .resolved
+                    .def(efe_resolve::DefId(def.0 & !crate::library::LIBRARY_BIT))
+                    .name;
+                let args = args
+                    .iter()
+                    .map(|a| self.library_type(a, callee, at))
+                    .collect();
+                match self.res.prelude_enums.iter().find(|p| p.name == name) {
+                    Some(p) => Ty::Enum { def: p.def, args },
+                    None => {
+                        self.error(
+                            CheckErrorKind::Mismatch,
+                            at,
+                            format!(
+                                "`{callee}` uses the prelude's `{name}`, which this file's own `{name}` hides"
+                            ),
+                            None,
+                            Some(format!(
+                                "rename this file's `{name}`, or write `{callee}` here too"
+                            )),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+                ty.map_type_args(|a| self.library_type(a, callee, at))
+            }
+            other => other.clone(),
+        }
+    }
 }

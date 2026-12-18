@@ -1517,6 +1517,17 @@ G3b, decided with the owner (2026-12-18):
      run-time checks and carried type arguments for lists, generic enums
      and type variables, reviewed alone, as G3d's representation change
      is.
+187. **The prelude's Efe functions are checked and lowered once, as their
+     own unit, and linked into the programs that use them;** their ops
+     print positions in the prelude, marked: `@std:13:5..13:20`. A runtime
+     error inside one renders against `std/prelude.efe`, with "called
+     from" notes in the user's file. The prelude's text is compiled into
+     the binary (`include_str!`), not read from `std/` on disk, so programs
+     and their error messages work from any directory; a test runs a
+     program using `contains` from a directory without `std/`.
+188. **`index_of(xs, x)` returns `Option[i64]`.** A program calling it gets
+     `Option`'s layout even if it never names `Option`: "used" (decisions
+     174, 185) counts what the functions a program calls use.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1771,9 +1782,16 @@ constants as patterns, unreachable arms, and the example.
   159). G3 is planned (decisions 160–176): G3a generics, G3b lists, G3c
   maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
-  planned (decisions 181–186) and being built on branch `g3b`, from `main`
-  at `aba2d10`: choice 23's change first, then lists. G3b2 follows with the
-  run-time checks. Ask before each first commit and every push. Ask before each first commit
+  planned (decisions 181–188) and **built** on branch `g3b`, from `main`
+  at `aba2d10`: its first commit (`ba91463`, decision 180) is committed,
+  the lists are not. Record `2026-12-18-g3b-lists.md`, 21 choices waiting
+  for sign-off. G3b2 follows with decision 181's run-time checks. Ask
+  before each first commit and every push.
+- **Open from G3b (choice 21): `xs[i] = push(xs[i], v)` is quadratic**
+  (release: 10,000 steps 1.72 s, 40,000 steps 20.4 s; taking the inner
+  list out, pushing and putting it back is linear, 0.037 s and 0.064 s).
+  Moves follow field paths (G1e), not index paths. A compiler written in
+  Efe will write this shape; the owner decides when to fix it. Ask before each first commit
   and every push.
 - **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
   checked when the program runs, so untyped code calling a generic

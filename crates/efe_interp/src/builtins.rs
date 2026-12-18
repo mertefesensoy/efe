@@ -132,6 +132,12 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
             .hint("take the gradient with respect to the layer, as in `grad(loss, wrt: model)`"));
         }
         Builtin::Len => {
+            // A list's number of items (Stage G3b).
+            if let Some(Value::List(l)) = c.args.first() {
+                return Ok(Value::Tensor(Tensor::i64(
+                    i64::try_from(l.items.len()).unwrap_or(i64::MAX),
+                )));
+            }
             // A `str`'s length in bytes (decision 105).
             if let Some(Value::Str(s)) = c.args.first() {
                 return Ok(Value::Tensor(Tensor::i64(
@@ -209,6 +215,17 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         Builtin::Bytes | Builtin::FromUtf8 | Builtin::FromUtf8Lossy | Builtin::Parse => {
             return Err(Fail::new(
                 "internal error: a text built-in reached the tensor path",
+            ));
+        }
+        Builtin::Push
+        | Builtin::Pop
+        | Builtin::Insert
+        | Builtin::Remove
+        | Builtin::Last
+        | Builtin::Concat
+        | Builtin::Chars => {
+            return Err(Fail::new(
+                "internal error: a list built-in reached the tensor path",
             ));
         }
     };

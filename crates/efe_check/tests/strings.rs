@@ -156,10 +156,10 @@ fn str_is_not_a_tensor() {
 }
 
 #[test]
-fn an_array_holds_no_str() {
-    let e = one_error("fn f() { let a = [\"a\", \"b\"]; }");
-    assert_eq!(e.1, "an array holds numbers or tensors, not `str`");
-    assert_eq!(e.2, "\"a\"");
-    let e = one_error("fn f(s: str) { let a = [s]; }");
-    assert_eq!(e.1, "an array holds numbers or tensors, not `str`");
+fn text_in_brackets_is_a_list() {
+    // Since Stage G3b (decision 160), text items make a list, not an array.
+    let src = "fn f(s: str) {\n    let a = [\"a\", \"b\"];\n    let b = [s];\n}";
+    clean(src);
+    assert_eq!(type_of(src, "[\"a\", \"b\"]", 0), "list[str]");
+    assert_eq!(type_of(src, "[s]", 0), "list[str]");
 }

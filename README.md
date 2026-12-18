@@ -281,6 +281,8 @@ type checking lists what each takes.
 | Model helpers the samples use | `embed` `unembed` |
 | Output | `print` (`print_text`, deprecated) |
 | Enums (Stage G3a) | `Option[type T]` (`Some(v: T)`, `None`) and `Result[type T, type E]` (`Ok(v: T)`, `Err(e: E)`), written in Efe; a file's own `Option` or `Result` hides them |
+| Lists (Stage G3b) | `push` `pop` `insert` `remove` `last` `concat` `chars`, signatures; `contains` `index_of` `reverse`, written in Efe and compiled with a program that calls them (decision 187) |
+| Types | `list`, which takes its element type: `list[i64]` |
 | Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
 
 `log` is the natural logarithm; progress output uses `print`.
@@ -667,6 +669,44 @@ error: matmul inner dimensions don't match
     operation that can't take them fails there. An enum is checked by its
     enum only (decision 145), not by its type arguments; a struct's type
     arguments and sizes are checked at a typed call.
+- **Lists** (Stage G3b, decisions 160, 162, 165, 168, 183, 184, 188).
+  - `list[T]` holds items of one type. `[…]` is a list by its items or its
+    context: text, enums, structs, lists or type variables make one
+    (`["a", "b"]` is a `list[str]`); numbers and tensors make a tensor, as
+    before, unless the literal stands where a list is expected. That
+    context is an annotation, an argument (by place or by label), a field,
+    a return value, a body's value or a `for` header, looking through
+    parentheses, blocks, `if` and `match`, never through an operator:
+    `let xs: list[i64] = [1, 2];` and `total([1, 2])` are lists, while `xs
+    == [1, 2]` compares a list with a tensor, an error whose hint is `let
+    xs: list[i64] = […];`.
+  - `[]` is always a list; its element type comes from a typed position or
+    the other branch of an `if` or `match` (decision 171), and nothing
+    giving it is an error with the hint `let x: list[i64] = …`.
+  - **Changing a list:** `push(xs, x)`, `pop(xs)`, `insert(xs, i, x)` and
+    `remove(xs, i)` return the changed list, written in place when it is
+    held once; there are no methods. Dropping the result is an error with
+    the hint `` keep it: `xs = push(xs, 2)` `` (decision 162). `xs[i] = v`
+    replaces an item. `last(xs)` reads the last item; read an item before
+    removing it (decision 165). `last` and `pop` of an empty list, an index
+    out of range, and a slice out of range are runtime errors.
+  - **Reading a list:** `xs[i]` is an item and `xs[a..b]` a new list (one
+    index or one range); `len(xs)` counts items, an `i64`; `for x in xs`
+    walks the list as it was when the loop started (decision 168);
+    `chars(s)` gives a `str`'s code points as a `list[str]`.
+  - **Joining and comparing:** lists join only with `concat(xs, ys)`; `+`
+    on two lists is an error with the hint `concat(xs, ys)`, so `+` stays
+    arithmetic (decision 184). `==` compares items when they compare
+    (decision 183): a list of tensors is an error, and a list of keys is a
+    `key`. `str(xs)` and `f"{xs}"` format a list as `print` does.
+  - **In the prelude, written in Efe:** `contains(xs, x)` and
+    `index_of(xs, x)` (with `where T: eq`; `index_of` returns an
+    `Option[i64]`, decision 188) and `reverse(xs)`. A file's own item of
+    the name hides each; a file whose own `Option` hides the prelude's
+    can't call `index_of`, an error saying so.
+  - A struct holding a list of itself (`struct S { kids: list[S]; }`) is not
+    a cycle: a list may be empty. Recursion through a list keeps its type
+    variables, as any other (decision 176).
 - **Statements.**
   - An annotated `let` must fit its annotation.
   - Only a `let mut` variable, or a field or index of one, can be assigned.
@@ -758,6 +798,7 @@ the random generator. They are typed by rule:
 | `randint(low, high, n)` | `n` integers drawn from `low..high` (the high bound excluded, like a range): `tensor[i64; n]`. The bounds are integer scalars; when both are known, the range must not be empty |
 | `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`, an `i64` for a single row. The logits are floats with at least one dimension; `temperature:` is an optional float (1 by default) |
 | `str(x)` | `str`: the text `print` shows for one value, a number, a `bool`, a `str`, and since Stage G3a an enum, a struct or a type variable's value (decisions 108, 175, 177). A tensor of rank 1 or more is an error; for a `u8` row the hint is `from_utf8(b)` |
+| `len(xs)`, `push(xs, x)`, `pop(xs)`, `insert(xs, i, x)`, `remove(xs, i)`, `last(xs)`, `concat(xs, ys)`, `chars(s)` | lists (Stage G3b): `len` an `i64`; the changing ones the new `list[T]` (in place when the list is held once); `last` a `T`; `chars` a `list[str]`. Indices are `i64`. Signatures in `std/prelude.efe` except `len`, typed by its rule |
 | `print_text(x)` | **deprecated** (decision 109): use `print(from_utf8_lossy(b))`, which prints the same. It still works: `()`, printing a `u8` scalar or row as UTF-8 text. Another element type is an error with the hint `u8(x)`, a matrix one with the hint to print a row |
 
 An axis counts from the end when negative (`-1` is the last), and its value
@@ -855,6 +896,15 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   value lowers to `format %x, ""`, as `f"{x}"` does. The prelude's `Option` and `Result` appear only in a
   program that uses them, first, in the prelude's order (decision 174),
   so where a program first mentions one doesn't move the text.
+- **Lists** (Stage G3b). A list literal is `%2 = list.new %0, %1 :
+  list[i64]` (`list.new` alone for `[]`); a `[…]` the checker made a tensor
+  stays `array`. The list functions are built-ins, `%6 = push %4, %5 :
+  list[i64]`; `index` and `index_set` read and replace an item or slice a
+  list, and `for %x in %xs { … }` walks a list as it walks a range. The
+  prelude's functions written in Efe that a program calls are compiled with
+  it and printed first, in the prelude's order (decision 185); their
+  positions are in `std/prelude.efe`, marked `@std:167:1..175:2`
+  (decision 187), so a backend knows which text a position is in.
 - **Control flow is structured.** `if` has two regions, which yield its value;
   `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
   has a condition region and a body. `return` ends any region and leaves the
@@ -955,6 +1005,20 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   `match` matches a `Shape`, not `i64` ``), and so is a pattern number its
   type can't hold (`` the pattern `300` doesn't fit `u8` ``); a weak value
   matches by value.
+- **Lists** (Stage G3b). A list is a value, shared until written: `xs =
+  push(xs, x)`, `xs[i] = v` and the other changes write in place when the
+  list is held once, through a local, a helper or a field, and copy it
+  first otherwise (`Stats::copies` counts each copy). A typed parameter
+  checks only that a value is a list, at the same cost at any size (G3b2
+  adds its element type, decision 181). Dropping, comparing and printing
+  never recurse: a list nested 1,000,000 deep is fine (decision 183). In
+  untyped code, a `[…]` whose items aren't all tensors is a list, decided
+  when the program runs. Text inside a list, a struct or an enum prints
+  quoted and escaped, as a literal is written (`["a, b"]`, `Q(s: "x, y")`;
+  decision 182); a `str` on its own prints raw. A runtime error inside one
+  of the prelude's functions points into `std/prelude.efe`, whose text is
+  compiled into the toolchain, with "called from" notes in the program
+  (decision 187).
 - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
   is rounded to its element type, to nearest with ties to even; `@` and the
   reductions accumulate in `f32` (`f64`) and round once. Integers compute
@@ -2099,6 +2163,17 @@ The following are deliberately left out of v1:
     covered literals, ranges and alternatives (by one pattern or several),
     numbers and bounds outside the type, empty ranges, constants of every
     kind (top-level and local) and other names, and kinds that don't fit;
+  - lists (Stage G3b), in `lists.rs`: text and records making a list and
+    numbers a tensor; every typed position making a literal a list, through
+    parentheses, blocks, `if` and `match`; an operator giving no context,
+    with the hint; `[]` and its element type, from context or an error;
+    items of one type; the list functions' types; indexing, slices and
+    `xs[i] = v`; a dropped change, for each of the four functions (and a
+    file's own `push` exempt); `+` with the hint to `concat`; `==` and its
+    tensor errors; a list of keys as a `key`; a struct holding a list of
+    itself; recursion through a list; formatting; and `index_of` with a
+    hidden `Option`. Since G3b `generics.rs` also has a constant naming
+    its type arguments (decision 180), whatever the order of its uses;
   - generics (Stage G3a), in `generics.rs`: types from arguments, fields
     and `match` with type arguments, every typed position fixing a hole and
     the error when none does, operators passing no context, unknown values
@@ -2126,7 +2201,8 @@ The following are deliberately left out of v1:
     longest constant chains the parser accepts (773 terms in a local
     inside 250 nested `if`s, 1,024 in a top-level constant; decision 159),
     and since G3a 256 levels of type arguments and 255 of `Option.Some(…)`
-    through a generic function (as are the resolver's and the IR's);
+    through a generic function, and since G3b 256 levels of `list[…]` and
+    250 nested list literals (as are the resolver's and the IR's);
   - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
     soups, mutations of the sample, and random expressions over typed
     parameters and built-in calls. Of those expressions, over 5,000 of 6,000
@@ -2146,7 +2222,9 @@ The following are deliberately left out of v1:
     Stage G3a `type_params` shows generic functions, layouts with type
     variables and with sizes then types, the prelude's `Option` and
     `Result` printed first in the prelude's order, and `str` of a type
-    variable's value lowered to `format`), plus
+    variable's value lowered to `format`; since G3b `lists` shows
+    `list.new`, the list built-ins, a loop over a list, and `contains`
+    linked from the prelude, printed first with `@std:` positions), plus
     direct checks of short-circuits, size reads, an unbound layer size, the
     order of assignment, the tape mark and the order of constants; and the
     IR contract (decision 111): every `check` reason has a name that reads
@@ -2233,11 +2311,26 @@ The following are deliberately left out of v1:
     tensors with moves on and off (`EFE_MOVEFUZZ=20000` for more, and
     `EFE_MOVEFUZZ_SEED` for another seed; since G2 the owner's extended
     generator, with G1e's shapes, since G2a enums and `match` arms, and
-    since G3a generic functions passing strings, structs and tensors); in
+    since G3a generic functions passing strings, structs and tensors, and
+    since G3b a list pushed onto and walked); in
     `lets.rs`, known values that don't fit a typed use as compile errors and
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Stage G3b, in `lists.rs`: building, reading, changing and printing
+    lists; text in a list printed quoted, so `["a, b"]` and `["a", "b"]`
+    differ; `contains`, `index_of` and `reverse`; every runtime bound error;
+    `==` by items with a `NaN`; decision 168's acceptance (a loop over the
+    list it pushes onto stops after the original length and copies once,
+    and a loop pushing onto another list takes linear time); decision 184's
+    (`contains`, `reverse` and `concat` in linear time); decision 183's (a
+    list nested 1,000,000 deep, untyped and through a recursive enum,
+    compared, printed and dropped in a debug build); an untyped `[…]` of
+    lists; and an error inside a prelude function pointing into
+    `std/prelude.efe`. In `moves.rs`, four list shapes (a local, a helper, a
+    field, and a stack of `push`, `last` and `pop`) write in place for
+    100,000 steps (decisions 162 and 165), copying once per step with moves
+    off (at 2,000 steps, since a list copy is quadratic);
   - Stage G3a, in `moves.rs`: two in-place shapes through a generic
     function (a string, and a struct); in `generics.rs`: the acceptance test
     of decision 145 on a
@@ -2307,7 +2400,9 @@ The following are deliberately left out of v1:
   processes, a file with errors exits 1, usage errors exit 2), for `efe run` (the output,
   `--seed`, exit codes 0 to 3, and `examples/hello.efe`), for a reader that closes the pipe early
   (`efe ir` and `efe run` exit 0 quietly), and for usage errors, `--help` and
-  `--version`. The CLI's unit tests also run a program into the stack
+  `--version`, and since Stage G3b for a program using the prelude's
+  `contains`, run and failing from a directory with no `std/` (decision
+  187). The CLI's unit tests also run a program into the stack
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
 - **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):

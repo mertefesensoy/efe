@@ -71,6 +71,7 @@ pub mod fmt;
 mod generics;
 mod infer;
 mod library;
+mod lists;
 mod ops;
 mod patterns;
 pub use patterns::PatternValue;

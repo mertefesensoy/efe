@@ -367,6 +367,11 @@ impl<'a> Fb<'_, '_, 'a> {
     #[inline(never)]
     fn array_finish(&mut self, values: Vec<ValueId>, span: Span) -> ValueId {
         let ty = self.ty_at(span);
+        // A list by its items or its context, as the checker decided
+        // (decision 160).
+        if matches!(ty, Ty::List { .. }) {
+            return self.emit(OpKind::ListNew(values), ty, span);
+        }
         self.emit(OpKind::Array(values), ty, span)
     }
 
@@ -766,7 +771,10 @@ impl<'a> Fb<'_, '_, 'a> {
                                     && args.first().is_some_and(|a| {
                                         matches!(
                                             self.ty_at(a.value.span),
-                                            Ty::Param(_) | Ty::Enum { .. } | Ty::Struct { .. }
+                                            Ty::Param(_)
+                                                | Ty::Enum { .. }
+                                                | Ty::Struct { .. }
+                                                | Ty::List { .. }
                                         )
                                     }) =>
                             {

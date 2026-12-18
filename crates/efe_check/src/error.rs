@@ -112,6 +112,9 @@ pub enum CheckErrorKind {
     /// A name in a pattern that isn't a constant known while compiling
     /// (decision 154).
     NotConstant,
+    /// The result of `push`, `pop`, `insert` or `remove` dropped (Stage G3b,
+    /// decision 162): it is the changed list, so the change would be lost.
+    DroppedChange,
     /// A type argument that doesn't meet its parameter's bound (`eq`,
     /// `key`; Stage G3a, decision 173), or a type variable used in a way
     /// its bounds don't allow.

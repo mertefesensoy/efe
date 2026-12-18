@@ -165,6 +165,13 @@ pub enum Ty {
     /// `T` of `Option.None`, filled in by the typed position the value
     /// meets. One left open when its function is checked is an error.
     Hole(u32),
+    /// A list, `list[T]` (Stage G3b, decision 160): its one type argument,
+    /// the element type, in `args` as an enum's or a struct's are, so every
+    /// walk over type arguments covers it.
+    List {
+        /// The element type, alone.
+        args: Vec<Ty>,
+    },
     /// A string literal.
     Str,
     /// The value of a statement, or of a function without `->`.
@@ -207,6 +214,53 @@ impl Ty {
     #[must_use]
     pub fn is_gradual(&self) -> bool {
         matches!(self, Self::Unknown | Self::Error)
+    }
+
+    /// `list[elem]`.
+    #[must_use]
+    pub fn list(elem: Ty) -> Self {
+        Self::List { args: vec![elem] }
+    }
+
+    /// A list's element type: unknown for a list whose element type isn't
+    /// written, `None` for anything else.
+    #[must_use]
+    pub fn list_elem(&self) -> Option<&Ty> {
+        match self {
+            Self::List { args } => Some(args.first().unwrap_or(&Self::Unknown)),
+            _ => None,
+        }
+    }
+
+    /// The type arguments of an enum, a struct or a list (a list's element
+    /// type); none for anything else.
+    #[must_use]
+    pub fn type_args(&self) -> &[Ty] {
+        match self {
+            Self::Enum { args, .. } | Self::Struct { args, .. } | Self::List { args } => args,
+            _ => &[],
+        }
+    }
+
+    /// `self` with `f` applied to each type argument of an enum, a struct or
+    /// a list; anything else as it is.
+    #[must_use]
+    pub fn map_type_args(&self, mut f: impl FnMut(&Ty) -> Ty) -> Self {
+        match self {
+            Self::Enum { def, args } => Self::Enum {
+                def: *def,
+                args: args.iter().map(&mut f).collect(),
+            },
+            Self::Struct { def, dims, args } => Self::Struct {
+                def: *def,
+                dims: dims.clone(),
+                args: args.iter().map(&mut f).collect(),
+            },
+            Self::List { args } => Self::List {
+                args: args.iter().map(&mut f).collect(),
+            },
+            other => other.clone(),
+        }
     }
 }
 
@@ -252,6 +306,11 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
                 }
                 out.push(']');
             }
+        }
+        Ty::List { args } => {
+            out.push_str("list[");
+            write_arg(out, args.first().unwrap_or(&Ty::Unknown), names);
+            out.push(']');
         }
         Ty::Param(def) => out.push_str(&names.def_name(*def)),
         Ty::Hole(_) => out.push('_'),
