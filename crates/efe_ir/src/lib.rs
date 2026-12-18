@@ -109,5 +109,95 @@ pub fn lower_source(src: &str) -> Option<Module> {
     if checked.has_errors() {
         return None;
     }
-    Some(lower(src, &parsed.file, &resolved, &checked))
+    // The prelude's functions written in Efe that the program calls
+    // (decision 187): appended to the source, whose own spans don't move,
+    // and compiled with it.
+    let used = prelude_functions_used(&resolved);
+    if used.is_empty() {
+        return Some(lower(src, &parsed.file, &resolved, &checked));
+    }
+    let lib = efe_resolve::library::library();
+    let mut combined = src.to_owned();
+    let mut segments = Vec::new();
+    for item in &lib.parsed.file.items {
+        let efe_parser::ItemKind::Fn(decl) = &item.kind else {
+            continue;
+        };
+        if !used.contains(&decl.name.name) {
+            continue;
+        }
+        combined.push_str("\n\n");
+        let text = &efe_resolve::library::SOURCE[item.span.range()];
+        segments.push(PreludeSegment {
+            at: combined.len(),
+            from: item.span.start,
+            len: text.len(),
+        });
+        combined.push_str(text);
+    }
+    combined.push('\n');
+    let parsed = efe_parser::parse(&combined);
+    if !parsed.diagnostics.is_empty() {
+        return None;
+    }
+    // The appended functions see only the prelude (decision 189).
+    let resolved = efe_resolve::resolve_linked(&combined, &parsed.file, src.len());
+    if resolved.has_errors() {
+        return None;
+    }
+    let checked = efe_check::check(&combined, &parsed.file, &resolved);
+    if checked.has_errors() {
+        return None;
+    }
+    let mut module = lower(&combined, &parsed.file, &resolved, &checked);
+    for f in &mut module.functions {
+        f.prelude = PreludeSegment::map(&segments, f.span.start).is_some();
+    }
+    module.prelude = segments;
+    Some(module)
+}
+
+/// The prelude's functions with bodies a program calls, directly or
+/// through one another, by name: those the file doesn't hide with its own.
+fn prelude_functions_used(resolved: &efe_resolve::ResolveOutput<'_>) -> Vec<&'static str> {
+    let lib = efe_resolve::library::library();
+    let bodied: Vec<(&'static str, &'static str)> = lib
+        .parsed
+        .file
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            efe_parser::ItemKind::Fn(decl) if decl.body.is_some() => Some((
+                decl.name.name,
+                &efe_resolve::library::SOURCE[item.span.range()],
+            )),
+            _ => None,
+        })
+        .collect();
+    let mut used: Vec<&'static str> = Vec::new();
+    for u in &resolved.uses {
+        let d = resolved.def(u.def);
+        if d.kind == efe_resolve::DefKind::BuiltinFn {
+            if let Some((name, _)) = bodied.iter().find(|(n, _)| *n == d.name) {
+                if !used.contains(name) {
+                    used.push(name);
+                }
+            }
+        }
+    }
+    // What their bodies call, until nothing new.
+    let mut i = 0;
+    while i < used.len() {
+        let text = bodied
+            .iter()
+            .find(|(n, _)| *n == used[i])
+            .map_or("", |(_, t)| t);
+        for (name, _) in &bodied {
+            if !used.contains(name) && text.contains(&format!("{name}(")) {
+                used.push(name);
+            }
+        }
+        i += 1;
+    }
+    used
 }

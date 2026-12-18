@@ -80,6 +80,11 @@ const POOL: &[&str] = &[
     "struct B[N, type T] where T: eq {",
     "fn first[type T](l: List[T]) -> T",
     "E[E[T]]",
+    // Stage G3b.
+    "list[",
+    "[]",
+    "xs[1..]",
+    "for x in xs {",
     "param",
     "buffer",
     "in",

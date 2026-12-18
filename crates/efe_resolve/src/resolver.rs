@@ -136,6 +136,16 @@ pub(crate) struct Resolver<'a> {
     /// Top-level items by name (the first, if one is duplicated), and their
     /// names in source order.
     items: HashMap<&'a str, DefId>,
+    /// The other namespace's items (decision 189): the prelude's while the
+    /// program's are current, the program's while the prelude's are.
+    other_items: HashMap<&'a str, DefId>,
+    /// The other namespace's prelude enums, as `other_items`.
+    other_enums: HashMap<&'a str, DefId>,
+    /// Where the prelude's functions appended to a program start (decision
+    /// 187): an item from here on is the prelude's.
+    prelude_from: Option<usize>,
+    /// True while the prelude's namespace is current.
+    in_prelude: bool,
     item_order: Vec<&'a str>,
     /// Every live binding of each local name, innermost last.
     locals: HashMap<&'a str, Vec<DefId>>,
@@ -187,6 +197,10 @@ impl<'a> Resolver<'a> {
             builtins: HashMap::new(),
             builtin_order: Vec::new(),
             items: HashMap::new(),
+            other_items: HashMap::new(),
+            other_enums: HashMap::new(),
+            prelude_from: None,
+            in_prelude: false,
             item_order: Vec::new(),
             locals: HashMap::new(),
             scopes: Vec::new(),
@@ -208,7 +222,13 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn run(mut self, file: &File<'a>) -> ResolveOutput<'a> {
-        if !self.library {
+        if self.library {
+            // The library's bodies (Stage G3b, decision 184) may call the
+            // built-ins typed by rules; its own functions are its items.
+            for &name in prelude::SPECIAL {
+                self.declare_builtin(name, DefKind::BuiltinFn);
+            }
+        } else {
             for &name in prelude::functions() {
                 self.declare_builtin(name, DefKind::BuiltinFn);
             }
@@ -236,6 +256,22 @@ impl<'a> Resolver<'a> {
             };
             self.reject_self(name);
             let def = self.define(name, kind);
+            // One of the prelude's functions appended to the program
+            // (decision 189): its own namespace, named `std.x` where the
+            // program has an `x` of its own.
+            if self.prelude_from.is_some_and(|at| item.span.start >= at) {
+                if self.items.contains_key(name.name) {
+                    self.defs[def.0 as usize].name = std_name(name.name);
+                }
+                match self.other_items.get(name.name) {
+                    Some(&first) => self.duplicate(name, first),
+                    None => {
+                        self.other_items.insert(name.name, def);
+                    }
+                }
+                item_defs.push(Some(def));
+                continue;
+            }
             match self.items.get(name.name) {
                 Some(&first) => self.duplicate(name, first),
                 None => {
@@ -275,9 +311,19 @@ impl<'a> Resolver<'a> {
             }
         }
 
-        // Pass 2: the insides of every item.
+        // The program calls the prelude's functions: its namespace has them
+        // too, unless it has an item of the name (decision 189).
+        let prelude_items: Vec<(&'a str, DefId)> =
+            self.other_items.iter().map(|(n, d)| (*n, *d)).collect();
+        for (name, def) in prelude_items {
+            self.items.entry(name).or_insert(def);
+        }
+
+        // Pass 2: the insides of every item, each in its own namespace.
         for (item, def) in file.items.iter().zip(item_defs) {
             let Some(def) = def else { continue };
+            let prelude = self.prelude_from.is_some_and(|at| item.span.start >= at);
+            self.prelude_scope(prelude);
             match &item.kind {
                 ItemKind::Fn(decl) => self.visit_fn(decl, def, false),
                 ItemKind::Layer(decl) => self.visit_layer(decl, def),
@@ -292,6 +338,7 @@ impl<'a> Resolver<'a> {
                 ItemKind::Error => {}
             }
         }
+        self.prelude_scope(false);
 
         // Stable sorts: a name's use and its error never share a start offset,
         // and every name has one span.
@@ -329,11 +376,12 @@ impl<'a> Resolver<'a> {
                 continue;
             };
             let name: &'static str = decl.name.name;
-            if own.contains(&name) {
-                continue;
-            }
+            // A program's own `Option` hides the prelude's from it, but not
+            // from the prelude's own functions, which name it `std.Option`
+            // (decision 189).
+            let hidden = own.contains(&name);
             let def = self.push_def(Def {
-                name,
+                name: if hidden { std_name(name) } else { name },
                 kind: DefKind::Enum,
                 span: None,
             });
@@ -372,13 +420,32 @@ impl<'a> Resolver<'a> {
             }
             self.item_params.insert(def.0, (0, decl.type_params.len()));
             self.enum_variants.insert(def.0, by_name);
-            self.prelude_enums.insert(name, def);
+            if !hidden {
+                self.prelude_enums.insert(name, def);
+            }
+            self.other_enums.insert(name, def);
             self.prelude_list.push(crate::PreludeEnum {
                 name,
                 def,
                 type_params,
                 variants,
             });
+        }
+    }
+
+    /// Marks the items from byte `at` on as the prelude's (decision 187).
+    pub(crate) fn set_prelude_from(&mut self, at: usize) {
+        self.prelude_from = Some(at);
+    }
+
+    /// Makes the prelude's namespace current (decision 189), or the
+    /// program's: the prelude's functions see only the prelude and the
+    /// built-ins, never the program's items.
+    fn prelude_scope(&mut self, on: bool) {
+        if on != self.in_prelude {
+            std::mem::swap(&mut self.items, &mut self.other_items);
+            std::mem::swap(&mut self.prelude_enums, &mut self.other_enums);
+            self.in_prelude = on;
         }
     }
 
@@ -1818,8 +1885,13 @@ impl<'a> Resolver<'a> {
     /// (a bare name is then a type name, never a new variable: decision 161).
     /// With the wrong number of arguments, or on something that takes none,
     /// the error is at the name, which then has no use.
-    fn resolve_applied(&mut self, name: Ident<'a>, args: &[TypeArg<'a>], mode: DimMode) {
-        let given = args.len();
+    /// The arity check of `Name[…]` with `given` arguments: records the
+    /// name's use, reports a wrong count, and gives the declaration's
+    /// sizes and types when it has places. Out of line: `resolve_applied`
+    /// recurses once per level of nested type arguments, so its own frame
+    /// stays small.
+    #[inline(never)]
+    fn applied_params(&mut self, name: Ident<'a>, given: usize) -> Option<(usize, usize)> {
         let arity_error = |this: &mut Self, message: String, hint: String| {
             this.error(ResolveErrorKind::DimArity, name.span, message, Some(hint));
         };
@@ -1877,6 +1949,22 @@ impl<'a> Resolver<'a> {
                 ),
                 _ => self.wrong_kind(name.name, name.span, def, "a type"),
             },
+            // `list[T]`: one type argument (Stage G3b).
+            (None, Some(&def)) if name.name == "list" => {
+                params = Some((0, 1));
+                if given == 1 {
+                    self.record(name.span, def, Role::Type);
+                } else {
+                    arity_error(
+                        self,
+                        format!(
+                            "`list` takes 1 type argument, but {given} {} given",
+                            if given == 1 { "was" } else { "were" }
+                        ),
+                        "write the element type, as in `list[i64]`".to_owned(),
+                    );
+                }
+            }
             (None, Some(&def)) if self.kind(def) == DefKind::BuiltinType => arity_error(
                 self,
                 format!("`{}` takes no dimensions", name.name),
@@ -1903,62 +1991,87 @@ impl<'a> Resolver<'a> {
             }
             _ => self.resolve_type_name(name.name, name.span),
         }
+        params
+    }
+
+    /// A type where a size goes, as in `Batch[i64, 3]`'s `i64`.
+    #[inline(never)]
+    fn size_not_type(&mut self, name: Ident<'a>, at: Span) {
+        self.error(
+            ResolveErrorKind::WrongKind,
+            at,
+            "a size goes here, not a type".to_owned(),
+            Some(format!("`{}`'s parameter here is a size", name.name)),
+        );
+    }
+
+    /// A type argument at a type's place, written as a size would be: a
+    /// name is a type; `_` is unknown; anything else is an error.
+    #[inline(never)]
+    fn type_place_dim(&mut self, name: Ident<'a>, dim: &efe_parser::Dim<'a>) {
+        match &dim.kind {
+            DimKind::Named(n) => self.resolve_type_name(n, dim.span),
+            DimKind::Unknown => {}
+            _ => self.error(
+                ResolveErrorKind::WrongKind,
+                dim.span,
+                "a type goes here, not a size".to_owned(),
+                Some(format!("`{}`'s parameter here is a type", name.name)),
+            ),
+        }
+    }
+
+    /// An argument at a size's place, or of a name that takes none.
+    #[inline(never)]
+    fn size_place_dim(
+        &mut self,
+        name: Ident<'a>,
+        dim: &efe_parser::Dim<'a>,
+        has_places: bool,
+        mode: DimMode,
+    ) {
+        // `B[i64, 3]`: a type's name where a size goes.
+        let names_type = match &dim.kind {
+            DimKind::Named(n) => {
+                self.builtins
+                    .get(n)
+                    .or_else(|| self.items.get(n))
+                    .is_some_and(|&d| {
+                        matches!(
+                            self.kind(d),
+                            DefKind::BuiltinType | DefKind::Struct | DefKind::Enum
+                        )
+                    })
+                    || self
+                        .find_var(n)
+                        .is_some_and(|v| matches!(v.kind, VarKind::Type))
+            }
+            _ => false,
+        };
+        match (names_type, has_places, &dim.kind) {
+            (true, true, _) => self.size_not_type(name, dim.span),
+            // After an arity error (`T[i64]`), a type's name is read as the
+            // type, not as a new size.
+            (true, false, DimKind::Named(n)) => self.resolve_type_name(n, dim.span),
+            _ => self.resolve_dim(dim, mode),
+        }
+    }
+
+    fn resolve_applied(&mut self, name: Ident<'a>, args: &[TypeArg<'a>], mode: DimMode) {
+        let params = self.applied_params(name, args.len());
         for (i, arg) in args.iter().enumerate() {
             let type_place = params.is_some_and(|(dims, _)| i >= dims);
             match (arg, type_place) {
                 (TypeArg::Type(ty), true) => self.resolve_type(ty, mode),
-                (TypeArg::Dim(dim), true) => match &dim.kind {
-                    DimKind::Named(n) => self.resolve_type_name(n, dim.span),
-                    DimKind::Unknown => {}
-                    _ => self.error(
-                        ResolveErrorKind::WrongKind,
-                        dim.span,
-                        "a type goes here, not a size".to_owned(),
-                        Some(format!("`{}`'s parameter here is a type", name.name)),
-                    ),
-                },
                 (TypeArg::Type(ty), false) => {
                     self.resolve_type(ty, mode);
                     if params.is_some() {
-                        self.error(
-                            ResolveErrorKind::WrongKind,
-                            ty.span,
-                            "a size goes here, not a type".to_owned(),
-                            Some(format!("`{}`'s parameter here is a size", name.name)),
-                        );
+                        self.size_not_type(name, ty.span);
                     }
                 }
+                (TypeArg::Dim(dim), true) => self.type_place_dim(name, dim),
                 (TypeArg::Dim(dim), false) => {
-                    // `B[i64, 3]`: a type's name where a size goes.
-                    let names_type = match &dim.kind {
-                        DimKind::Named(n) => {
-                            self.builtins
-                                .get(n)
-                                .or_else(|| self.items.get(n))
-                                .is_some_and(|&d| {
-                                    matches!(
-                                        self.kind(d),
-                                        DefKind::BuiltinType | DefKind::Struct | DefKind::Enum
-                                    )
-                                })
-                                || self
-                                    .find_var(n)
-                                    .is_some_and(|v| matches!(v.kind, VarKind::Type))
-                        }
-                        _ => false,
-                    };
-                    match (names_type, params.is_some(), &dim.kind) {
-                        (true, true, _) => self.error(
-                            ResolveErrorKind::WrongKind,
-                            dim.span,
-                            "a size goes here, not a type".to_owned(),
-                            Some(format!("`{}`'s parameter here is a size", name.name)),
-                        ),
-                        // After an arity error (`T[i64]`), a type's name is
-                        // read as the type, not as a new size.
-                        (true, false, DimKind::Named(n)) => self.resolve_type_name(n, dim.span),
-                        _ => self.resolve_dim(dim, mode),
-                    }
+                    self.size_place_dim(name, dim, params.is_some(), mode)
                 }
             }
         }
@@ -2261,4 +2374,16 @@ fn describe(kind: DefKind) -> &'static str {
         DefKind::BuiltinFn => "a built-in function",
         DefKind::BuiltinType => "a built-in type",
     }
+}
+
+/// `std.name`, the prelude's `name` where a program has its own (decision
+/// 189). Interned, one string per name for the life of the process.
+fn std_name(name: &str) -> &'static str {
+    use std::sync::{LazyLock, Mutex, PoisonError};
+    static NAMES: LazyLock<Mutex<HashMap<String, &'static str>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    names
+        .entry(name.to_owned())
+        .or_insert_with(|| Box::leak(format!("std.{name}").into_boxed_str()))
 }

@@ -137,6 +137,66 @@ fn parse_f8e5m2(s: str) -> f8e5m2;
 /// `s` read as a `bool`: `true` or `false`.
 fn parse_bool(s: str) -> bool;
 
+// ----- Lists (Stage G3b, decisions 160, 162, 165, 168, 184) -----
+//
+// A list changes through these functions, each returning the new list,
+// written in place when the list is held once (decision 162). Discarding
+// the result of `push`, `pop`, `insert` or `remove` is an error.
+
+/// `xs` with `x` added at the end.
+fn push[type T](xs: list[T], x: T) -> list[T];
+/// `xs` without its last element; an error on an empty list.
+fn pop[type T](xs: list[T]) -> list[T];
+/// `xs` with `x` inserted at index `i`, from 0 to `len(xs)`.
+fn insert[type T](xs: list[T], i: i64, x: T) -> list[T];
+/// `xs` without the element at index `i`.
+fn remove[type T](xs: list[T], i: i64) -> list[T];
+/// The last element of `xs`; an error on an empty list.
+fn last[type T](xs: list[T]) -> T;
+/// `xs` followed by `ys`, the only way two lists join: `+` stays arithmetic.
+fn concat[type T](xs: list[T], ys: list[T]) -> list[T];
+/// The characters of `s`, one code point each.
+fn chars(s: str) -> list[str];
+
+// ----- Lists, written in Efe (Stage G3b, decisions 184, 185, 187, 188) -----
+//
+// Generic functions with bodies. A program that calls one gets it compiled
+// with the program and printed first in its `efe ir`, its positions marked
+// `@std:`; a file's own item of the same name hides it.
+
+/// True if `x` is an element of `xs`.
+fn contains[type T](xs: list[T], x: T) -> bool where T: eq {
+    for y in xs {
+        if y == x {
+            return true;
+        }
+    }
+    false
+}
+
+/// The index of the first element of `xs` equal to `x`, or `Option.None`.
+fn index_of[type T](xs: list[T], x: T) -> Option[i64] where T: eq {
+    let mut i = 0;
+    for y in xs {
+        if y == x {
+            return Option.Some(v: i);
+        }
+        i = i + 1;
+    }
+    Option.None
+}
+
+/// `xs` in the opposite order.
+fn reverse[type T](xs: list[T]) -> list[T] {
+    let mut out: list[T] = [];
+    let mut i = len(xs);
+    while i > 0 {
+        i = i - 1;
+        out = push(out, xs[i]);
+    }
+    out
+}
+
 // ----- Optional values and results (Stage G3a, decision 166) -----
 //
 // Ordinary enums, written in Efe: matched like any other. A file's own enum

@@ -436,7 +436,10 @@ fn if_branches_must_agree() {
 fn for_runs_over_a_range() {
     clean("fn f() { for i in 0..10 { let j = i + 1; } }");
     let e = one_error("fn f(x: tensor[f32; _]) { for i in x { } }");
-    assert_eq!(e.1, "a `for` loop runs over a range, not `tensor[f32; _]`");
+    assert_eq!(
+        e.1,
+        "a `for` loop runs over a range or a list, not `tensor[f32; _]`"
+    );
 }
 
 #[test]

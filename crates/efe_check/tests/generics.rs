@@ -366,3 +366,29 @@ fn a_hole_never_contains_itself() {
         errors("fn main() {\n    let x = Option.None;\n    let y = x == Option.Some(v: x);\n}");
     assert!(!found.is_empty());
 }
+
+#[test]
+fn a_constant_names_its_type_arguments() {
+    // Decision 180: settled where it is declared, so no use and no order of
+    // functions decides it.
+    clean("let N: Option[i64] = Option.None;\n\nfn main() {\n    print(N);\n}");
+    let uses = [
+        "fn a() {\n    let x: Option[i64] = N;\n}",
+        "fn b() {\n    let y: Option[str] = N;\n}",
+    ];
+    for (first, second) in [(uses[0], uses[1]), (uses[1], uses[0])] {
+        let e = one_error(&format!("let N = Option.None;\n\n{first}\n\n{second}"));
+        assert_eq!(e.0, K::CannotInfer);
+        assert_eq!(
+            e.1,
+            "nothing in `N`'s declaration says what `Option.None`'s `T` is"
+        );
+        assert_eq!(e.2, "N");
+        assert_eq!(
+            e.4.as_deref(),
+            Some(
+                "a top-level constant names its type arguments: annotate it, as in `let N: Option[i64] = …`"
+            )
+        );
+    }
+}

@@ -36,6 +36,8 @@ pub(crate) enum VarSort {
     Rank,
     /// An element type.
     Dtype,
+    /// A type variable, `T` of `[type T]` (Stage G3b's list functions).
+    Type,
 }
 
 /// One variable of a library signature.
@@ -44,8 +46,10 @@ pub(crate) struct LibVar {
     /// Its id, with [`LIBRARY_BIT`] set.
     pub(crate) def: DefId,
     pub(crate) sort: VarSort,
-    /// Its `where` bound, for a dtype variable.
+    /// Its `where` bound, for a dtype or type variable.
     pub(crate) bound: Option<BoundKind>,
+    /// Its name, for messages about a type variable.
+    pub(crate) name: &'static str,
 }
 
 /// A library function's signature, ready to instantiate.
@@ -83,6 +87,29 @@ pub(crate) fn library_fn(name: &str) -> Option<&'static LibFn> {
 fn lower_library() -> HashMap<&'static str, LibFn> {
     let lib = library::library();
     let mut checker = Checker::new(library::SOURCE, &lib.resolved);
+    // The library's enums' type parameters first, so `Option[i64]` in a
+    // signature keeps its argument (Stage G3b: `index_of`).
+    for item in &lib.parsed.file.items {
+        let ItemKind::Enum(decl) = &item.kind else {
+            continue;
+        };
+        let Some(def) = checker.def_of(decl.name) else {
+            continue;
+        };
+        let type_params = decl
+            .type_params
+            .iter()
+            .filter_map(|t| checker.def_of(*t))
+            .collect();
+        checker.enums.insert(
+            def,
+            crate::enums::EnumInfo {
+                name: decl.name.name,
+                type_params,
+                variants: Vec::new(),
+            },
+        );
+    }
     let mut fns = HashMap::new();
     for item in &lib.parsed.file.items {
         let ItemKind::Fn(decl) = &item.kind else {
@@ -92,7 +119,7 @@ fn lower_library() -> HashMap<&'static str, LibFn> {
             continue;
         };
         let sig = checker.fn_sig(decl, None);
-        let vars = checker
+        let mut vars: Vec<LibVar> = checker
             .vars_of(def)
             .into_iter()
             .filter_map(|v| {
@@ -106,9 +133,19 @@ fn lower_library() -> HashMap<&'static str, LibFn> {
                     def: lift(v),
                     sort,
                     bound: checker.bounds.get(&v).copied(),
+                    name: lib.resolved.def(v).name,
                 })
             })
             .collect();
+        // Type variables, `[type T]` (Stage G3b), with their `eq` or `key`.
+        for t in checker.type_params_of(def) {
+            vars.push(LibVar {
+                def: lift(t),
+                sort: VarSort::Type,
+                bound: checker.type_bounds.get(&t).copied(),
+                name: lib.resolved.def(t).name,
+            });
+        }
         fns.insert(
             decl.name.name,
             LibFn {
@@ -154,6 +191,14 @@ fn lower(ty: &Ty) -> Ty {
             },
             value: None,
         }),
+        Ty::Param(d) => Ty::Param(lift(*d)),
+        // A prelude enum (`index_of`'s `Option`): lifted too, and found by
+        // name in each file at a call (`Checker::library_type`).
+        Ty::Enum { def, args } => Ty::Enum {
+            def: lift(*def),
+            args: args.iter().map(lower).collect(),
+        },
+        Ty::Struct { .. } | Ty::List { .. } => ty.map_type_args(lower),
         other => other.clone(),
     }
 }

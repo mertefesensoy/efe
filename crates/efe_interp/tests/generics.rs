@@ -38,7 +38,7 @@ fn option_and_result_come_from_the_prelude() {
     let src = "fn div(a: i64, b: i64) -> Result[i64, str] {\n    if b == 0 {\n        Result.Err(e: \"division by zero\")\n    } else {\n        Result.Ok(v: a / b)\n    }\n}\n\nfn get[type T](o: Option[T], d: T) -> T {\n    match o {\n        Option.Some(v) => v,\n        Option.None => d,\n    }\n}\n\nfn main() {\n    print(div(7, 2), div(1, 0));\n    let none: Option[i64] = Option.None;\n    print(get(Option.Some(v: 3), 0), get(none, 9));\n    match div(1, 0) {\n        Result.Ok(v) => print(v),\n        Result.Err(e) => print(f\"failed: {e}\"),\n    }\n}\n";
     assert_eq!(
         run(src),
-        "Result.Ok(v: 3) Result.Err(e: division by zero)\n3 9\nfailed: division by zero\n"
+        "Result.Ok(v: 3) Result.Err(e: \"division by zero\")\n3 9\nfailed: division by zero\n"
     );
 }
 
@@ -129,4 +129,15 @@ fn str_formats_an_enum_or_a_struct_as_print_does() {
     // a struct is `print`'s text.
     let src = "enum Shape {\n    Circle(r: f32),\n    Empty,\n}\n\nstruct P {\n    x: i64;\n}\n\nfn untyped(v) -> _ {\n    str(v)\n}\n\nfn main() {\n    let s = Shape.Circle(r: 2.0);\n    let o: Option[i64] = Option.None;\n    print(str(s) == f\"{s}\", str(P(x: 1)), str(o), untyped(Shape.Empty), untyped(P(x: 2)));\n}\n";
     assert_eq!(run(src), "true P(x: 1) Option.None Shape.Empty P(x: 2)\n");
+}
+
+#[test]
+fn a_string_inside_a_record_prints_quoted_and_escaped() {
+    // Decision 182: as a literal would be written, with the IR's escapes;
+    // a string on its own, and an f-string hole of one, print raw.
+    let src = "struct Q {\n    s: str;\n}\n\nfn main() {\n    let q = Q(s: \"say \\\"hi\\\" \\\\ x\\ny\");\n    print(q);\n    print(Q(s: \"Şensoy\"), Q(s: \"x, y\"));\n    print(\"x, y\", f\"{q}\" == str(q));\n}\n";
+    assert_eq!(
+        run(src),
+        "Q(s: \"say \\\"hi\\\" \\\\ x\\ny\")\nQ(s: \"Şensoy\") Q(s: \"x, y\")\nx, y true\n"
+    );
 }

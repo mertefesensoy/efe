@@ -490,3 +490,42 @@ fn a_closed_pipe_ends_the_command_quietly() {
         assert!(err.is_empty(), "{args:?}: {err}");
     }
 }
+
+/// Decision 187: the prelude's text is compiled into the binary, so a
+/// program using one of its Efe functions runs, and an error inside one
+/// renders, from a directory with no `std/` folder.
+#[test]
+fn prelude_functions_work_from_any_directory() {
+    let dir = std::env::temp_dir().join(format!("efe_cli_{}_no_std", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("make a scratch folder");
+    assert!(!dir.join("std").exists());
+    let ok = dir.join("ok.efe");
+    std::fs::write(
+        &ok,
+        "fn main() {\n    print(contains([\"a\", \"b\"], \"b\"), reverse([\"x\", \"y\"]));\n}\n",
+    )
+    .expect("write a program");
+    let bad = dir.join("bad.efe");
+    std::fs::write(
+        &bad,
+        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn main() {\n    print(g([\"a\"], 1));\n}\n",
+    )
+    .expect("write a program");
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_efe"))
+            .args(["run", file])
+            .current_dir(&dir)
+            .output()
+            .expect("run the efe binary")
+    };
+    let out = run("ok.efe");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "true [\"y\", \"x\"]\n");
+    let out = run("bad.efe");
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("--> std/prelude.efe:"), "{err}");
+    assert!(err.contains("if y == x {"), "{err}");
+    assert!(err.contains("= note: called from bad.efe:2:5"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

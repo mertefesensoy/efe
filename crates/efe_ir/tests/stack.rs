@@ -309,3 +309,24 @@ fn generics_at_the_nesting_limit() {
         fits_in_one_mib(src, true);
     }
 }
+
+/// Stage G3b: 256 levels of `list[…]` through a generic function, and 250
+/// nested list literals under a list annotation. Measured on Windows
+/// (rustc 1.95.0, debug): 710 KiB to resolve, 838 KiB to check and lower.
+#[test]
+fn lists_at_the_nesting_limit() {
+    let ty = format!("{}i64{}", "list[".repeat(256), "]".repeat(256));
+    let inner = format!("{}i64{}", "list[".repeat(250), "]".repeat(250));
+    for src in [
+        format!(
+            "fn id[type T](x: T) -> T {{\n    x\n}}\n\nfn f(x: {ty}) -> {ty} {{\n    let y: {ty} = id(x);\n    y\n}}"
+        ),
+        format!(
+            "fn f() {{\n    let x: {inner} = {}1{};\n    print(x);\n}}",
+            "[".repeat(250),
+            "]".repeat(250)
+        ),
+    ] {
+        fits_in_one_mib(src, true);
+    }
+}

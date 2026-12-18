@@ -493,9 +493,15 @@ fn only_the_library_declares_functions_without_a_body() {
     let parsed = efe_parser::parse(src);
     let lib = efe_resolve::resolve_library(src, &parsed.file);
     assert!(lib.diagnostics.is_empty(), "{:#?}", lib.diagnostics);
-    // The library is where the built-in functions come from, so they are not
-    // in scope there; types are.
-    assert!(lib.defs.iter().all(|d| d.kind != DefKind::BuiltinFn));
+    // The library is where the built-in functions come from, so only those
+    // typed by rules are in scope there (its bodies may call them, Stage
+    // G3b); types are.
+    assert!(
+        lib.defs
+            .iter()
+            .filter(|d| d.kind == DefKind::BuiltinFn)
+            .all(|d| efe_resolve::prelude::SPECIAL.contains(&d.name))
+    );
     assert!(lib.defs.iter().any(|d| d.kind == DefKind::BuiltinType));
     let found = errors(src);
     assert_eq!(found.len(), 1, "{found:#?}");

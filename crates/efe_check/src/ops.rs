@@ -92,6 +92,25 @@ impl<'a> Checker<'a, '_> {
             (a, b) if matches!(a, Ty::Param(_)) || matches!(b, Ty::Param(_)) => {
                 return self.compare_params(op, &a, &b, lhs, rhs);
             }
+            // Lists compare by elements (decision 183) and join only with
+            // `concat` (decision 184).
+            (a, b) if matches!(a, Ty::List { .. }) || matches!(b, Ty::List { .. }) => {
+                if op == BinaryOp::Add {
+                    self.error(
+                        CheckErrorKind::WrongOperand,
+                        span,
+                        "`+` doesn't join lists: it is arithmetic".to_owned(),
+                        None,
+                        Some(format!(
+                            "join them with `concat({}, {})`",
+                            self.text(lhs.span),
+                            self.text(rhs.span)
+                        )),
+                    );
+                    return Ty::Error;
+                }
+                return self.compare_records(op, &a, &b, lhs, rhs);
+            }
             (a, b)
                 if matches!(a, Ty::Enum { .. } | Ty::Struct { .. })
                     || matches!(b, Ty::Enum { .. } | Ty::Struct { .. }) =>

@@ -186,6 +186,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             params,
             ret,
             vars,
+            prelude: false,
             type_params: Vec::new(),
             slots,
             body: Region {

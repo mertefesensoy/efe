@@ -63,6 +63,36 @@ pub struct Module {
     pub main: Option<FuncId>,
     /// The length of the source, in bytes: every span lies within it.
     pub source_len: usize,
+    /// The prelude's functions written in Efe this program uses (Stage G3b,
+    /// decision 187): where each was appended to the source, and where it
+    /// is in `std/prelude.efe`. A span inside one is a position in the
+    /// prelude.
+    pub prelude: Vec<PreludeSegment>,
+}
+
+/// One of the prelude's functions, appended to a program's source: `len`
+/// bytes at `at` in the source lowered are `len` bytes at `from` in
+/// `std/prelude.efe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreludeSegment {
+    /// Where it starts in the source lowered.
+    pub at: usize,
+    /// Where it starts in `std/prelude.efe`.
+    pub from: usize,
+    /// Its length, in bytes.
+    pub len: usize,
+}
+
+impl PreludeSegment {
+    /// `offset` in the source lowered as an offset in `std/prelude.efe`,
+    /// if it lies in one of `segments`.
+    #[must_use]
+    pub fn map(segments: &[Self], offset: usize) -> Option<usize> {
+        segments
+            .iter()
+            .find(|s| s.at <= offset && offset <= s.at + s.len)
+            .map(|s| s.from + (offset - s.at))
+    }
 }
 
 impl Module {
@@ -368,6 +398,9 @@ pub struct Function {
     /// The dimension, rank and element-type variables its signature declares,
     /// bound afresh at each call from the arguments.
     pub vars: Vec<DefId>,
+    /// True for one of the prelude's functions written in Efe (Stage G3b,
+    /// decision 185): printed first, its positions in the prelude.
+    pub prelude: bool,
     /// Its type parameters (`fn first[type T]`; Stage G3a). One function
     /// serves every type: values of a type variable are passed as they are,
     /// and a backend may specialize it per type later (decision 167).
@@ -593,6 +626,14 @@ pub enum Builtin {
     FromUtf8Lossy,
     /// Every `parse_<type>` (decision 108); the type is the op's.
     Parse,
+    /// The list functions (Stage G3b, decisions 162, 165, 168, 184).
+    Push,
+    Pop,
+    Insert,
+    Remove,
+    Last,
+    Concat,
+    Chars,
     /// A value of an interpolated string with its format spec (decisions
     /// 112, 123): `format %v, %spec`. Not callable by name.
     Format,
@@ -600,7 +641,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 54] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -647,6 +688,13 @@ impl Builtin {
         Self::FromUtf8,
         Self::FromUtf8Lossy,
         Self::Parse,
+        Self::Push,
+        Self::Pop,
+        Self::Insert,
+        Self::Remove,
+        Self::Last,
+        Self::Concat,
+        Self::Chars,
         Self::Format,
     ];
 
@@ -700,6 +748,13 @@ impl Builtin {
             Self::FromUtf8 => "from_utf8",
             Self::FromUtf8Lossy => "from_utf8_lossy",
             Self::Parse => "parse",
+            Self::Push => "push",
+            Self::Pop => "pop",
+            Self::Insert => "insert",
+            Self::Remove => "remove",
+            Self::Last => "last",
+            Self::Concat => "concat",
+            Self::Chars => "chars",
             Self::Format => "format",
         }
     }
@@ -859,6 +914,9 @@ pub enum OpKind {
     Adapt(ValueId),
     /// `[a, b, …]`: the items stacked along a new first dimension.
     Array(Vec<ValueId>),
+    /// `[a, b, …]` as a list (Stage G3b, decision 160): `list.new %a, %b`,
+    /// its items in order; `list.new` alone is `[]`.
+    ListNew(Vec<ValueId>),
     /// `a..b`, `a..`, `..b` or `..`: for a loop or a slice.
     Range {
         /// The start, if written.
@@ -1066,6 +1124,7 @@ impl OpKind {
             Self::Convert(_) => "convert",
             Self::Adapt(_) => "adapt",
             Self::Array(_) => "array",
+            Self::ListNew(_) => "list.new",
             Self::Range { .. } => "range",
             Self::Index { .. } => "index",
             Self::IndexSet { .. } => "index_set",
@@ -1113,7 +1172,7 @@ impl OpKind {
             | Self::LocalSet(_, value)
             | Self::Condition(value) => vec![*value],
             Self::Binary(_, a, b) => vec![*a, *b],
-            Self::Array(items) => items.clone(),
+            Self::Array(items) | Self::ListNew(items) => items.clone(),
             Self::Range { start, end } => start.iter().chain(end.iter()).copied().collect(),
             Self::Index { base, indices } => {
                 let mut v = vec![*base];

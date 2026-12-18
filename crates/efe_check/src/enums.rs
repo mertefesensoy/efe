@@ -337,12 +337,13 @@ impl<'a> Checker<'a, '_> {
         }
         if !self.fits(l, r) && !self.fits(r, l) {
             let (a, b) = (self.show(l), self.show(r));
+            let hint = self.list_hint(r, l).or_else(|| self.list_hint(l, r));
             self.error(
                 CheckErrorKind::WrongOperand,
                 rhs.span,
                 format!("`{sym}` compares two values of one type, not `{a}` and `{b}`"),
                 None,
-                None,
+                hint,
             );
             return Ty::Error;
         }
@@ -367,8 +368,32 @@ impl<'a> Checker<'a, '_> {
     /// Reports `==` or `!=` (`sym`) on `record` if a field reached through
     /// it can't compare; true if it did.
     pub(crate) fn report_uncomparable(&mut self, record: &Ty, sym: &str, at: Span) -> bool {
-        if let Some((owner, field, param)) = self.uncomparable(record) {
-            let shown = self.show(record);
+        // A list compares when its elements do (decision 183): look through
+        // its layers to what it holds.
+        let mut inner = record.clone();
+        while let Ty::List { args } = &inner {
+            inner = args.first().cloned().unwrap_or(Ty::Unknown);
+        }
+        let listed = !matches!(record, Ty::Enum { .. } | Ty::Struct { .. });
+        let shown = self.show(record);
+        let found = match &inner {
+            Ty::Enum { .. } | Ty::Struct { .. } => self.uncomparable(&inner),
+            Ty::Param(p) if !self.type_bounds.contains_key(p) => {
+                Some((String::new(), "", Some(*p), "is a tensor"))
+            }
+            Ty::Tensor(t) if !t.shape.is_scalar() && listed => {
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!("`{sym}` doesn't apply to `{shown}`: its elements are tensors"),
+                    None,
+                    Some("compare the elements one by one".to_owned()),
+                );
+                return true;
+            }
+            _ => None,
+        };
+        if let Some((owner, field, param, what)) = found {
             if let Some(p) = param {
                 // A field of a type variable with no bound (Stage G3a).
                 let name = self.res.def(p).name;
@@ -391,7 +416,7 @@ impl<'a> Checker<'a, '_> {
             self.error(
                 CheckErrorKind::WrongOperand,
                 at,
-                format!("`{sym}` doesn't apply to `{shown}`: {whose} `{field}` is a tensor"),
+                format!("`{sym}` doesn't apply to `{shown}`: {whose} `{field}` {what}"),
                 None,
                 Some("compare the fields that hold one value each, one by one".to_owned()),
             );
@@ -400,10 +425,11 @@ impl<'a> Checker<'a, '_> {
         false
     }
 
-    /// The first field, reached through enums and structs, that `==` can't
-    /// compare: its owner's name and the field's. With a work list, as a
-    /// chain of types may be long.
-    fn uncomparable(&self, ty: &Ty) -> Option<(String, &'a str, Option<DefId>)> {
+    /// The first field, reached through enums, structs and lists, that `==`
+    /// can't compare: its owner's name, the field's, the type variable it
+    /// is if unbounded, and what it is ("is a tensor", "holds tensors" for a
+    /// list of them). With a work list, as a chain of types may be long.
+    fn uncomparable(&self, ty: &Ty) -> Option<(String, &'a str, Option<DefId>, &'static str)> {
         if !matches!(ty, Ty::Enum { .. } | Ty::Struct { .. }) {
             return None;
         }
@@ -435,19 +461,30 @@ impl<'a> Checker<'a, '_> {
                 continue;
             };
             for (owner, name, t) in fields {
-                let t = self.subst(&t, &params, &args);
+                let mut t = self.subst(&t, &params, &args);
+                // A list field compares as its elements do.
+                let mut listed = false;
+                while let Ty::List { args } = &t {
+                    t = args.first().cloned().unwrap_or(Ty::Unknown);
+                    listed = true;
+                }
+                let what = if listed {
+                    "holds tensors"
+                } else {
+                    "is a tensor"
+                };
                 match &t {
                     Ty::Tensor(tt) if tt.shape.is_scalar() => {}
                     Ty::Str | Ty::Unknown | Ty::Error | Ty::Hole(_) => {}
                     Ty::Param(p) if self.type_bounds.contains_key(p) => {}
-                    Ty::Param(p) => return Some((owner, name, Some(*p))),
+                    Ty::Param(p) => return Some((owner, name, Some(*p), what)),
                     Ty::Enum { .. } | Ty::Struct { .. } => {
                         if !seen.contains(&t) {
                             seen.push(t.clone());
                             work.push(t);
                         }
                     }
-                    _ => return Some((owner, name, None)),
+                    _ => return Some((owner, name, None, what)),
                 }
             }
         }

@@ -1472,6 +1472,81 @@ G3a, decided with the owner before its checker (2026-12-18):
      call. Its options include values carrying their type arguments from
      construction, so the check costs the same at any size, with "unknown"
      for values untyped code builds without enough information.
+179. **G3a is merged** (PR #24, `aba2d10`) and its choices are signed off
+     after the owner's review on Linux, except choice 23.
+180. **A top-level constant with an unfixed type argument needs an
+     annotation** (G3a's choice 23, changed in G3b's first commit): `let N:
+     Option[i64] = Option.None;`. Taking the type from the first typed use
+     made the function checked second get the error, so reordering
+     functions moved it.
+
+G3b, decided with the owner (2026-12-18):
+
+181. **Lists and generic enums carry their type arguments when the program
+     runs** (decision 178's question). Non-generic enums don't need to:
+     decision 145 covers them, and G3d's 64-byte target is set on G2a's
+     non-generic list. In untyped code a generic enum takes its arguments
+     from its fields, and building an inconsistent one is a runtime error
+     there. Checks are emitted only where a value of unknown static type
+     reaches a typed parameter, so typed code pays nothing; the same check
+     covers generic functions' type variables (`same(1, "a")` from untyped
+     code fails at the call, and a float stops at a `key` bound).
+182. **Strings inside records and lists print quoted and escaped**
+     (`Q(s: "x, y")`, `["a, b"]`); `print(s)` on a plain string stays raw.
+     Tests: `["a, b"]` and `["a", "b"]` print differently, and every
+     example's output is unchanged.
+183. **Lists compare with `==` by elements,** when the element type
+     compares; a list of keys is a `key`. Acceptance: a list nested
+     1,000,000 deep is dropped, compared and printed without a stack
+     overflow, built both untyped (`let mut l: _ = [1];` then `l = [l]`,
+     which also builds a 1,000,000-deep carried type) and typed through
+     `enum Tree { Node(kids: list[Tree]), Leaf }`.
+184. **List operations beyond decision 162:** slices `xs[a..b]`,
+     `concat(xs, ys)`, and `contains`, `index_of` and `reverse` written in
+     Efe in the prelude as generic functions, hidden by a program's own
+     items as `Option` is. Lists join only with `concat`: `+` on two lists
+     is an error with the hint `concat(xs, ys)`, so `+` stays arithmetic.
+     Acceptance: `contains`, `reverse` and `xs = concat(xs, ys)` take
+     linear time.
+185. **The prelude's functions written in Efe appear in `efe ir` only when
+     used,** first, in the prelude's order, as decision 174 does for
+     `Option`.
+186. **G3b splits into two PRs:** G3b, choice 23's change (decision 180)
+     first, then lists, quoted strings and the prelude's functions, with
+     each list holding a slot for its element type; G3b2, decision 181's
+     run-time checks and carried type arguments for lists, generic enums
+     and type variables, reviewed alone, as G3d's representation change
+     is.
+187. **The prelude's Efe functions are checked and lowered once, as their
+     own unit, and linked into the programs that use them;** their ops
+     print positions in the prelude, marked: `@std:13:5..13:20`. A runtime
+     error inside one renders against `std/prelude.efe`, with "called
+     from" notes in the user's file. The prelude's text is compiled into
+     the binary (`include_str!`), not read from `std/` on disk, so programs
+     and their error messages work from any directory; a test runs a
+     program using `contains` from a directory without `std/`.
+188. **`index_of(xs, x)` returns `Option[i64]`.** A program calling it gets
+     `Option`'s layout even if it never names `Option`: "used" (decisions
+     174, 185) counts what the functions a program calls use.
+189. **The prelude's functions resolve names against the prelude and the
+     built-ins only** (G3b's choice 12, changed before its PR): a
+     program's own items never reach inside them. Decision 166 hides the
+     prelude's items in the program, not the other way round. A program
+     with its own `push` still gets the correct `reverse`. Where a
+     program's own `Option` hides the prelude's and it calls `index_of`,
+     the result is the prelude's `Option`, named `std.Option` in messages,
+     values and the IR (`enum @std.Option`).
+190. **Moves follow index paths** (G3b's choice 21, fixed before its PR):
+     `xs[i] = push(xs[i], v)` moves the item out of the list in `xs` and
+     writes it back, as G1d does for fields, when the index is a constant,
+     an SSA value (a loop variable, an immutable `let`), or the same `let
+     mut` variable unwritten between the read and the write. A path step is
+     a field or an index (`moves::Step`, `Key`); an index ends a path. Two
+     index steps may alias unless both are different constants, so a read
+     is checked against every step it may overlap; an item also moves when
+     the next write to the slot refills exactly it before anything reads
+     the slot. Release: 10,000 steps 0.020 s, 40,000 steps 0.036 s (1.72 s
+     and 20.4 s before). G3c reuses it for `m[k] = push(m[k], v)`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1724,10 +1799,15 @@ constants as patterns, unreachable arms, and the example.
 - **Stage G2 is merged** (G2a PR #21, G2b PR #22, `45df68f`). The
   constant-chain stack fix is merged too (PR #23, `8f5d779`, decision
   159). G3 is planned (decisions 160–176): G3a generics, G3b lists, G3c
-  maps, G3d compact values. **G3a is built** on branch `g3a` (from `main`
-  at `8f5d779`), uncommitted: record `2026-12-18-g3a-generics.md`, whose
-  26 choices: 11 and 18 answered (decisions 177, 178), the other 24 wait
-  for the owner's review on Linux. Ask before each first commit
+  maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
+  179); choice 23 changes in G3b's first commit (decision 180). G3b is
+  planned (decisions 181–188) and **built** on branch `g3b`, from `main`
+  at `aba2d10`: commits `ba91463` (decision 180), `a84e153` (lists),
+  `b53b424` (decision 189) and the index-path moves (decision 190). Record
+  `2026-12-18-g3b-lists.md`, choices waiting for the owner's review on
+  Linux. G3b2 follows with decision 181's run-time checks. Ask
+  before each first commit and every push.
+- **G3b's choice 21 is fixed** (decision 190): moves follow index paths. Ask before each first commit
   and every push.
 - **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
   checked when the program runs, so untyped code calling a generic

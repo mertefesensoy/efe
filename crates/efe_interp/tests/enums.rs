@@ -29,7 +29,7 @@ fn values_print_as_they_are_built() {
     );
     assert_eq!(
         run(&src),
-        "Named(name: box, shape: Shape.Rect(w: 1.5, h: 2.0))\nShape.Empty Shape.Circle(r: 1.0)\nshape Shape.Rect(w: 1.5, h: 2.0)\n"
+        "Named(name: \"box\", shape: Shape.Rect(w: 1.5, h: 2.0))\nShape.Empty Shape.Circle(r: 1.0)\nshape Shape.Rect(w: 1.5, h: 2.0)\n"
     );
 }
 

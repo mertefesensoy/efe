@@ -44,28 +44,37 @@ pub fn print_line(items: &[(Option<&str>, &Value)], m: &Module) -> String {
 
 /// The text of one value. Structs print as they are built, `P(x: 1, y:
 /// 2)`, and enums as theirs, `Shape.Circle(r: 2.0)` or `Shape.Empty`
-/// (Stage G2). With a work list, not recursion: a list of any length
-/// prints in constant stack (decision 145).
+/// (Stage G2). A `str` inside one prints quoted and escaped, as a literal
+/// is written (`Q(s: "x, y")`, decision 182); a `str` on its own prints
+/// raw. With a work list, not recursion: a list of any length prints in
+/// constant stack (decision 145).
 #[must_use]
 pub fn value_text(v: &Value, m: &Module) -> String {
     /// A piece still to write: a value, or text.
     enum Piece<'v> {
-        Value(&'v Value),
+        /// A value, and whether it sits inside another.
+        Value(&'v Value, bool),
         Text(String),
     }
     let mut out = String::new();
-    let mut work = vec![Piece::Value(v)];
+    let mut work = vec![Piece::Value(v, false)];
     while let Some(piece) = work.pop() {
-        let v = match piece {
+        let (v, inside) = match piece {
             Piece::Text(t) => {
                 out.push_str(&t);
                 continue;
             }
-            Piece::Value(v) => v,
+            Piece::Value(v, inside) => (v, inside),
         };
         let (head, names, fields): (String, Vec<String>, &[Value]) = match v {
             Value::Tensor(t) => {
                 out.push_str(&tensor_text(&t.settled()));
+                continue;
+            }
+            Value::Str(s) if inside => {
+                out.push('"');
+                out.push_str(&efe_lexer::escape(s));
+                out.push('"');
                 continue;
             }
             Value::Str(s) => {
@@ -87,6 +96,19 @@ pub fn value_text(v: &Value, m: &Module) -> String {
             // Never printed: a moved field is refilled before any read.
             Value::Moved => {
                 out.push_str("<moved>");
+                continue;
+            }
+            // `[1, 2]`, `["a", "b"]`: items as inside a record (decision
+            // 182), so a text item prints quoted.
+            Value::List(l) => {
+                out.push('[');
+                work.push(Piece::Text("]".to_owned()));
+                for (i, item) in l.items.iter().enumerate().rev() {
+                    work.push(Piece::Value(item, true));
+                    if i > 0 {
+                        work.push(Piece::Text(", ".to_owned()));
+                    }
+                }
                 continue;
             }
             Value::Struct(a) | Value::Layer(a) => {
@@ -122,7 +144,7 @@ pub fn value_text(v: &Value, m: &Module) -> String {
         out.push('(');
         work.push(Piece::Text(")".to_owned()));
         for (i, f) in fields.iter().enumerate().rev() {
-            work.push(Piece::Value(f));
+            work.push(Piece::Value(f, true));
             let n = names.get(i).map_or("?", String::as_str);
             let sep = if i == 0 { "" } else { ", " };
             work.push(Piece::Text(format!("{sep}{n}: ")));
@@ -256,7 +278,7 @@ pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
     match v {
         // One routine for `print`, `str` and `f"{v}"`, so they always agree
         // (decision 175).
-        Value::Str(_) | Value::Enum(_) | Value::Struct(_) => Ok(value_text(v, m)),
+        Value::Str(_) | Value::Enum(_) | Value::Struct(_) | Value::List(_) => Ok(value_text(v, m)),
         Value::Tensor(t) if t.shape.is_empty() => Ok(value_text(v, m)),
         other => {
             let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());

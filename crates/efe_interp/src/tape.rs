@@ -120,6 +120,13 @@ pub(crate) const fn builtin_class(b: Builtin) -> Class {
         | Builtin::Bytes
         | Builtin::FromUtf8
         | Builtin::FromUtf8Lossy
+        | Builtin::Push
+        | Builtin::Pop
+        | Builtin::Insert
+        | Builtin::Remove
+        | Builtin::Last
+        | Builtin::Concat
+        | Builtin::Chars
         | Builtin::Format => Class::NotFloat,
         Builtin::Zeros
         | Builtin::Ones

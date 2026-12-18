@@ -44,6 +44,9 @@ pub struct RuntimeError {
     /// The call sites of the functions active when it failed, innermost
     /// first.
     pub calls: Vec<Span>,
+    /// Where the prelude's functions the program uses lie in its source
+    /// (decision 187): a span in one renders against `std/prelude.efe`.
+    pub prelude: Vec<efe_ir::PreludeSegment>,
 }
 
 impl fmt::Display for RuntimeError {
@@ -73,6 +76,9 @@ pub enum Stop {
 /// The most call sites a report lists; the rest are counted.
 const MAX_NOTES: usize = 10;
 
+/// The prelude's path, as an error inside one of its functions names it.
+const PRELUDE_PATH: &str = "std/prelude.efe";
+
 /// Renders `err` in the caret format of the other diagnostics, headed
 /// `runtime error:`, with `path` in the location line and one
 /// `note: called from path:line:col` per active call, innermost first.
@@ -87,10 +93,24 @@ const MAX_NOTES: usize = 10;
 /// ```
 #[must_use]
 pub fn render(src: &str, path: &str, err: &RuntimeError) -> String {
+    let (call_path, call_lines) = (path, LineIndex::new(src));
+    // An error inside one of the prelude's functions points into the
+    // prelude's own text, compiled into the toolchain (decision 187), so it
+    // renders from any directory.
+    let in_prelude = |s: Span| -> Option<Span> {
+        let a = efe_ir::PreludeSegment::map(&err.prelude, s.start)?;
+        let b = efe_ir::PreludeSegment::map(&err.prelude, s.end)?;
+        Some(Span::new(a, b))
+    };
+    let prelude_src = efe_resolve::library::SOURCE;
+    let (src, path, span) = match in_prelude(err.span) {
+        Some(s) => (prelude_src, PRELUDE_PATH, s),
+        None => (src, path, err.span),
+    };
     let lines = LineIndex::new(src);
-    let (line, col) = lines.position(err.span.start);
-    let report =
-        efe_lexer::render_report(src, err.span, line, col, &err.message, err.hint.as_deref());
+    let user_lines = LineIndex::new(prelude_src);
+    let (line, col) = lines.position(span.start);
+    let report = efe_lexer::render_report(src, span, line, col, &err.message, err.hint.as_deref());
     let mut out = String::with_capacity(report.len() + 64);
     for (i, l) in report.split_inclusive('\n').enumerate() {
         match i {
@@ -116,8 +136,11 @@ pub fn render(src: &str, path: &str, err: &RuntimeError) -> String {
             out.push_str(&format!("{gutter}= note: and {more} more call{s}\n"));
             break;
         }
-        let (l, c) = lines.position(call.start);
-        out.push_str(&format!("{gutter}= note: called from {path}:{l}:{c}\n"));
+        let (file, (l, c)) = match in_prelude(*call) {
+            Some(s) => (PRELUDE_PATH, user_lines.position(s.start)),
+            None => (call_path, call_lines.position(call.start)),
+        };
+        out.push_str(&format!("{gutter}= note: called from {file}:{l}:{c}\n"));
     }
     out
 }

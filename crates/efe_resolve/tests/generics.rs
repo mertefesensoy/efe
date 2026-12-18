@@ -157,3 +157,18 @@ fn the_prelude_s_option_and_result_resolve_and_a_program_s_own_hide_them() {
     assert_eq!(e.0, K::UnknownVariant);
     assert_eq!(e.1, "`Option` has no variant `Thing`");
 }
+
+#[test]
+fn list_is_a_built_in_type_of_one_argument() {
+    // Stage G3b (decision 160).
+    clean("fn f(xs: list[i64], ys: list[list[str]]) -> list[i64] { xs }");
+    let e = one("fn f(x: list[i64, i64]) {}");
+    assert_eq!(e.0, K::DimArity);
+    assert_eq!(e.1, "`list` takes 1 type argument, but 2 were given");
+    assert_eq!(
+        e.3.as_deref(),
+        Some("write the element type, as in `list[i64]`")
+    );
+    // Still an ordinary name for a local, as `str` is.
+    clean("fn f() { let list = 3; let n = list; }");
+}

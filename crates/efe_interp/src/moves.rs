@@ -24,6 +24,16 @@
 //!   read once each, or `s.w` before `s.w[i] = v` replaces it), or out of the
 //!   struct in a variable ([`PLACE_OUT`]: `st.out = st.out + p`, also when the
 //!   read is in a branch, `st.out = if c { st.out + p } else { q }`).
+//! - **So does a list item read that is its path's last use** (Stage G3b,
+//!   decision 190): `xs[i] = push(xs[i], v)` moves the item out of the list
+//!   in `xs`, as a field moves out of a struct. A path step is a field or an
+//!   index ([`Step`]); an index names its item by a [`Key`] that is the same
+//!   at the read and the write: a constant, an SSA value, or a `let mut`
+//!   variable not written between them. An index step ends a path, on a
+//!   list. Two index steps may name the same item unless both are different
+//!   constants, so a read is checked against every step it may overlap,
+//!   while a write removes only the path it names exactly. G3c's `m[k]`
+//!   reuses this with a map's key.
 //!
 //! A moved slot is empty and a moved field holds [`Value::Moved`]; reading
 //! either is an internal error, so a wrong analysis fails loudly instead of
@@ -48,8 +58,42 @@ pub(crate) const FIELD_OUT: u8 = 4;
 /// it moves the field out of the struct in the slot (see [`Moves::place`]).
 pub(crate) const PLACE_OUT: u8 = 16;
 
-/// A field path: field positions, outermost first; empty for the whole.
-type Path = Vec<usize>;
+/// A path inside a value: its steps, outermost first; empty for the whole.
+pub(crate) type Path = Vec<Step>;
+
+/// One step of a path (decision 190).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Step {
+    /// A struct's field or a layer's member, by its position.
+    Field(usize),
+    /// A list's item, by a key that is the same wherever this path is read
+    /// or written.
+    Index(Key),
+}
+
+/// What names an item the same at a read and at a write (decision 190).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Key {
+    /// A constant index.
+    Const(i128),
+    /// An SSA value: a loop variable, an immutable `let`, a parameter.
+    Value(u32),
+    /// A `let mut` variable's slot, at one version: no write to it between
+    /// two reads of the same version.
+    Slot(u32, u32),
+}
+
+impl Step {
+    /// True if this step and `other` may name the same field or item.
+    fn may_alias(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Field(a), Self::Field(b)) => a == b,
+            (Self::Index(Key::Const(a)), Self::Index(Key::Const(b))) => a == b,
+            (Self::Index(_), Self::Index(_)) => true,
+            _ => false,
+        }
+    }
+}
 
 /// What holds a place: a variable's slot or an SSA value.
 ///
@@ -117,12 +161,14 @@ pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
         f,
         m,
         def: vec![None; n],
+        versions: HashMap::new(),
         users: vec![Vec::new(); n],
         flags: vec![0; n],
         takes: vec![Vec::new(); n],
         places: HashMap::new(),
     };
     a.index(&f.body);
+    a.version(&f.body, &mut HashMap::new(), &mut 0);
     a.live(&f.body, &Live::new(), true);
     Moves {
         flags: a.flags,
@@ -134,6 +180,9 @@ pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
 struct Analysis<'f> {
     f: &'f Function,
     m: &'f Module,
+    /// The version of each `local.get`'s slot (decision 190): two reads of
+    /// one slot at one version read the same value.
+    versions: HashMap<u32, u32>,
     /// The op defining each value (`None` for a parameter or a loop variable).
     def: Vec<Option<&'f Op>>,
     /// The ops reading each value.
@@ -169,6 +218,86 @@ impl<'f> Analysis<'f> {
         }
     }
 
+    /// Gives each `local.get` its slot's version, in program order: a write
+    /// to the slot, and a region or loop that may write it, starts a new
+    /// one. A loop's body starts with new versions for the slots it writes,
+    /// since a pass may follow another.
+    fn version(&mut self, r: &'f Region, cur: &mut HashMap<u32, u32>, next: &mut u32) {
+        for op in &r.ops {
+            match &op.kind {
+                OpKind::LocalGet(s) => {
+                    let v = *cur.entry(s.0).or_insert(0);
+                    self.versions.insert(op.result.0, v);
+                }
+                OpKind::LocalSet(s, _) => {
+                    *next += 1;
+                    cur.insert(s.0, *next);
+                }
+                _ => {}
+            }
+            let regions = op.kind.regions();
+            if regions.is_empty() {
+                continue;
+            }
+            let mut written = Vec::new();
+            for inner in &regions {
+                slots_written(inner, &mut written);
+            }
+            let fresh = |cur: &mut HashMap<u32, u32>, next: &mut u32| {
+                for s in &written {
+                    *next += 1;
+                    cur.insert(*s, *next);
+                }
+            };
+            if matches!(op.kind, OpKind::For { .. } | OpKind::While { .. }) {
+                fresh(cur, next);
+            }
+            for inner in regions {
+                let mut c = cur.clone();
+                self.version(inner, &mut c, next);
+            }
+            fresh(cur, next);
+        }
+    }
+
+    /// The key of the index value `v`, if it names the same item wherever
+    /// it is read.
+    fn key(&self, v: ValueId) -> Key {
+        match self.def(v).map(|op| &op.kind) {
+            Some(OpKind::Const(efe_ir::Const::Int(n))) => Key::Const(*n),
+            Some(OpKind::LocalGet(s)) => {
+                Key::Slot(s.0, self.versions.get(&v.0).copied().unwrap_or(0))
+            }
+            _ => Key::Value(v.0),
+        }
+    }
+
+    /// True if `v` is a list, whose items an index path may name.
+    fn is_list(&self, v: ValueId) -> bool {
+        matches!(self.f.values.get(v.0 as usize), Some(Ty::List { .. }))
+    }
+
+    /// The step an op reading `base` takes into it: a field, or one index
+    /// of a list.
+    fn step(&self, op: &Op, base: ValueId) -> Option<Step> {
+        match &op.kind {
+            OpKind::Field {
+                base: b,
+                index: Some(i),
+                ..
+            } if *b == base => Some(Step::Field(*i as usize)),
+            OpKind::Index { base: b, indices } if *b == base && self.is_list(base) => {
+                match indices.as_slice() {
+                    [k] if !matches!(self.f.values.get(k.0 as usize), Some(Ty::Range)) => {
+                        Some(Step::Index(self.key(*k)))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// Records each value's definition and readers.
     fn index(&mut self, r: &'f Region) {
         for op in &r.ops {
@@ -198,11 +327,7 @@ impl<'f> Analysis<'f> {
     /// is marked in a last pass with the exact exits, so deep nesting costs
     /// passes linear in the depth, never exponential (record section 4).
     fn live(&mut self, r: &'f Region, exit: &Live, mark: bool) -> Live {
-        let chains = self.chains(&r.ops);
-        let linked: std::collections::HashSet<usize> = chains
-            .iter()
-            .flat_map(|(start, (end, _))| start + 1..=*end)
-            .collect();
+        let (chains, linked) = self.chains(&r.ops);
         let mut live = exit.clone();
         for (k, op) in r.ops.iter().enumerate().rev() {
             match &op.kind {
@@ -294,7 +419,14 @@ impl<'f> Analysis<'f> {
                     live.entry(Root::Held(s.0)).or_default();
                     match chains.get(&k) {
                         Some((end, path)) => {
-                            if mark && !dead && !overlaps_live(&live, slot, path) {
+                            // An item may also move when the next write to
+                            // the slot refills exactly it before anything
+                            // reads the slot (decision 190): a later read of
+                            // an item it may alias then reads the new one.
+                            let free = !overlaps_live(&live, slot, path)
+                                || (matches!(path.last(), Some(Step::Index(_)))
+                                    && self.refilled_next(&r.ops, *end, *s, path));
+                            if mark && !dead && free {
                                 let f = r.ops[*end].result;
                                 self.set(f, PLACE_OUT);
                                 self.places.insert(f, (*s, path.clone()));
@@ -310,12 +442,19 @@ impl<'f> Analysis<'f> {
                         }
                     }
                 }
-                // A field read inside a slot's chain reads the slot, which
-                // its `local.get` accounts for; each link takes the one
-                // before, its only reader.
+                // A field or item read inside a slot's chain reads the slot,
+                // which its `local.get` accounts for; each link takes the
+                // one before, its only reader.
                 OpKind::Field { base, .. } if linked.contains(&k) => {
                     kill(&mut live, Root::Value(op.result.0), &[]);
                     self.read(op, *base, Read::Whole, &mut live, mark);
+                }
+                OpKind::Index { base, indices } if linked.contains(&k) => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    self.read(op, *base, Read::Whole, &mut live, mark);
+                    for i in indices {
+                        self.read(op, *i, Read::Whole, &mut live, mark);
+                    }
                 }
                 OpKind::Field {
                     base,
@@ -323,7 +462,7 @@ impl<'f> Analysis<'f> {
                     ..
                 } => {
                     kill(&mut live, Root::Value(op.result.0), &[]);
-                    let path = vec![*i as usize];
+                    let path = vec![Step::Field(*i as usize)];
                     let dead = !live.contains_key(&Root::Value(base.0));
                     if mark && !dead && !overlaps_live(&live, Root::Value(base.0), &path) {
                         self.set(op.result, FIELD_OUT);
@@ -371,7 +510,7 @@ impl<'f> Analysis<'f> {
             Read::AllBut(i) => match self.field_count(v) {
                 Some(n) => {
                     for j in (0..n).filter(|j| *j != i) {
-                        mark_live(live, root, vec![j]);
+                        mark_live(live, root, vec![Step::Field(j)]);
                     }
                 }
                 None => mark_live(live, root, Vec::new()),
@@ -404,7 +543,7 @@ impl<'f> Analysis<'f> {
     /// paths under `w` end, and a live path holding `w` (all of `st`, read
     /// after `st.out = …`) now observes everything in it but `w`, which is
     /// the new value. Where a layout isn't known, the holding path stays.
-    fn kill_written(&self, live: &mut Live, s: SlotId, w: &[usize]) {
+    fn kill_written(&self, live: &mut Live, s: SlotId, w: &[Step]) {
         let root = Root::Slot(s.0);
         let Some(paths) = live.get(&root).cloned() else {
             return;
@@ -434,57 +573,118 @@ impl<'f> Analysis<'f> {
 
     /// The paths that make up slot `s`'s path `p` but for `w` inside it: at
     /// each level from `p` down to `w`, the other fields.
-    fn all_but(&self, s: SlotId, p: &[usize], w: &[usize]) -> Option<Vec<Path>> {
+    /// A list's items can't be listed, so a path through an index gives
+    /// `None`, and the holding path stays.
+    fn all_but(&self, s: SlotId, p: &[Step], w: &[Step]) -> Option<Vec<Path>> {
+        let field = |step: &Step| match step {
+            Step::Field(i) => Some(*i),
+            Step::Index(_) => None,
+        };
         let mut ty: &'f Ty = &self.f.slots.get(s.0 as usize)?.ty;
-        for i in p {
-            ty = *self.fields(ty)?.get(*i)?;
+        for step in p {
+            ty = *self.fields(ty)?.get(field(step)?)?;
         }
         let mut out = Vec::new();
         for d in p.len()..w.len() {
             let fields = self.fields(ty)?;
-            for j in (0..fields.len()).filter(|j| *j != w[d]) {
+            let wd = field(&w[d])?;
+            for j in (0..fields.len()).filter(|j| *j != wd) {
                 let mut q = w[..d].to_vec();
-                q.push(j);
+                q.push(Step::Field(j));
                 out.push(q);
             }
-            ty = *fields.get(w[d])?;
+            ty = *fields.get(wd)?;
         }
         Some(out)
     }
 
-    /// The slot reads in `ops` that are `local.get` followed right away by
-    /// `field`s, each read only by the next: start → (last position, path).
-    fn chains(&self, ops: &'f [Op]) -> HashMap<usize, (usize, Path)> {
-        let mut found = HashMap::new();
-        for (k, op) in ops.iter().enumerate() {
-            if !matches!(op.kind, OpKind::LocalGet(_)) {
-                continue;
+    /// True if, after position `end` in `ops`, the next op touching slot `s`
+    /// is a write that replaces exactly `path` (the item read), with nothing
+    /// between reading the slot but that write's own base, and no region
+    /// between. Values read from the slot before are safe: a write to a
+    /// list one of them shares copies it first.
+    fn refilled_next(&self, ops: &'f [Op], end: usize, s: SlotId, path: &Path) -> bool {
+        for op in ops.iter().skip(end + 1) {
+            match &op.kind {
+                OpKind::LocalSet(s2, v) if *s2 == s => {
+                    let mut written = Vec::new();
+                    self.replaced(*v, &[], s, &mut written);
+                    return written.iter().any(|w| w == path);
+                }
+                OpKind::LocalGet(s2) if *s2 == s => {
+                    let mut seen = Vec::new();
+                    self.observed(op.result, &[], s, &mut HashMap::new(), &mut seen);
+                    if !seen.is_empty() {
+                        return false;
+                    }
+                }
+                kind if !kind.regions().is_empty() => return false,
+                _ => {}
             }
+        }
+        false
+    }
+
+    /// The slot reads in `ops` that are `local.get` followed by `field`s and
+    /// at most one final `index`, each read only by the next: start → (last
+    /// position, path), and every link's position. Between two links may
+    /// come ops that neither write the slot nor hold regions, such as an
+    /// index's own computation (`const 0` before `index %6[%7]`).
+    fn chains(
+        &self,
+        ops: &'f [Op],
+    ) -> (
+        HashMap<usize, (usize, Path)>,
+        std::collections::HashSet<usize>,
+    ) {
+        let mut found = HashMap::new();
+        let mut linked = std::collections::HashSet::new();
+        for (k, op) in ops.iter().enumerate() {
+            let OpKind::LocalGet(slot) = op.kind else {
+                continue;
+            };
             let mut cur = op.result;
             let mut path = Vec::new();
+            let mut links = Vec::new();
             let mut j = k + 1;
-            while let Some(next) = ops.get(j) {
-                let OpKind::Field {
-                    base,
-                    index: Some(i),
-                    ..
-                } = &next.kind
-                else {
+            'chain: loop {
+                // The next link: the only reader of `cur`, later here, past
+                // ops that leave the slot alone.
+                let next = loop {
+                    let Some(next) = ops.get(j) else {
+                        break 'chain;
+                    };
+                    if next.kind.operands().contains(&cur) {
+                        break next;
+                    }
+                    let writes = matches!(next.kind, OpKind::LocalSet(s2, _) if s2 == slot);
+                    if writes || !next.kind.regions().is_empty() {
+                        break 'chain;
+                    }
+                    j += 1;
+                };
+                let Some(step) = self.step(next, cur) else {
                     break;
                 };
                 let only = matches!(self.users(cur), [u] if std::ptr::eq(*u, next));
-                if *base != cur || !only {
+                if !only {
                     break;
                 }
-                path.push(*i as usize);
+                path.push(step);
+                links.push(j);
                 cur = next.result;
                 j += 1;
+                // An index ends a chain (decision 190).
+                if matches!(step, Step::Index(_)) {
+                    break;
+                }
             }
-            if !path.is_empty() {
-                found.insert(k, (j - 1, path));
+            if let Some(&end) = links.last() {
+                found.insert(k, (end, path));
+                linked.extend(links);
             }
         }
-        found
+        (found, linked)
     }
 
     /// The paths of slot `s` that the value `v` (the slot's value at `at`)
@@ -494,54 +694,59 @@ impl<'f> Analysis<'f> {
     fn observed(
         &self,
         v: ValueId,
-        at: &[usize],
+        at: &[Step],
         s: SlotId,
         paths: &mut HashMap<ValueId, Path>,
         out: &mut Vec<Path>,
     ) {
         paths.insert(v, at.to_vec());
         for u in self.users(v) {
-            match &u.kind {
-                OpKind::Field {
-                    base,
-                    index: Some(i),
-                    ..
-                } if *base == v => {
-                    self.observed(u.result, &extend(at, *i), s, paths, out);
+            if let (Some(step), true) = (self.step(u, v), at.len() < MAX_PATH) {
+                // A field, or an index of a list ending the path.
+                if !at.iter().any(|x| matches!(x, Step::Index(_))) {
+                    self.observed(u.result, &extend(at, step), s, paths, out);
+                    continue;
                 }
-                OpKind::FieldSet {
-                    base,
-                    index: Some(i),
-                    value,
-                    ..
-                } if *base == v && *value != v => {
-                    // The other fields go on in the new struct; this one
-                    // comes from `value`.
+            }
+            match &u.kind {
+                kind @ (OpKind::FieldSet { base, value, .. }
+                | OpKind::IndexSet { base, value, .. })
+                    if *base == v && *value != v && self.set_step(kind, v).is_some() =>
+                {
+                    // The other fields or items go on in the new value;
+                    // this one comes from `value`.
+                    let step = self.set_step(kind, v).unwrap_or(Step::Field(usize::MAX));
                     let mut sub = Vec::new();
                     self.observed(u.result, at, s, paths, &mut sub);
-                    let field = extend(at, *i);
+                    let field = extend(at, step);
                     out.extend(sub.into_iter().filter(|q| !q.starts_with(&field)));
                 }
-                OpKind::FieldSet {
-                    base,
-                    index: Some(i),
-                    value,
-                    ..
-                } if *value == v && *base != v => match paths.get(base) {
-                    Some(bp) if extend(bp, *i) == at => {
-                        let bp = bp.clone();
-                        let mut sub = Vec::new();
-                        self.observed(u.result, &bp, s, paths, &mut sub);
-                        for q in sub {
-                            if q.starts_with(at) {
-                                out.push(q);
-                            } else if at.starts_with(&q) {
-                                out.push(at.to_vec());
+                kind @ (OpKind::FieldSet { base, value, .. }
+                | OpKind::IndexSet { base, value, .. })
+                    if *value == v && *base != v && self.set_step(kind, *base).is_some() =>
+                {
+                    match paths.get(base) {
+                        Some(bp)
+                            if extend(
+                                bp,
+                                self.set_step(kind, *base)
+                                    .unwrap_or(Step::Field(usize::MAX)),
+                            ) == at =>
+                        {
+                            let bp = bp.clone();
+                            let mut sub = Vec::new();
+                            self.observed(u.result, &bp, s, paths, &mut sub);
+                            for q in sub {
+                                if q.starts_with(at) {
+                                    out.push(q);
+                                } else if at.starts_with(&q) {
+                                    out.push(at.to_vec());
+                                }
                             }
                         }
+                        _ => out.push(at.to_vec()),
                     }
-                    _ => out.push(at.to_vec()),
-                },
+                }
                 OpKind::LocalSet(s2, x) if *s2 == s && *x == v && at.is_empty() => {}
                 _ => out.push(at.to_vec()),
             }
@@ -551,34 +756,56 @@ impl<'f> Analysis<'f> {
     /// The paths of slot `s` that writing `v` to it replaces: none where `v`
     /// is the slot's old value at `at`, the replaced fields where it is that
     /// value with fields replaced, all of `at` otherwise.
-    fn replaced(&self, v: ValueId, at: &[usize], s: SlotId, out: &mut Vec<Path>) {
+    fn replaced(&self, v: ValueId, at: &[Step], s: SlotId, out: &mut Vec<Path>) {
         if self.is_old(v, at, s) {
             return;
         }
-        match self.def(v).map(|op| &op.kind) {
-            Some(OpKind::FieldSet {
-                base,
-                index: Some(i),
-                value,
-                ..
-            }) => {
-                self.replaced(*base, at, s, out);
-                self.replaced(*value, &extend(at, *i), s, out);
-            }
+        let op = self.def(v);
+        match op.map(|op| &op.kind) {
+            Some(
+                kind
+                @ (OpKind::FieldSet { base, value, .. } | OpKind::IndexSet { base, value, .. }),
+            ) => match self.set_step(kind, *base) {
+                Some(step) => {
+                    self.replaced(*base, at, s, out);
+                    self.replaced(*value, &extend(at, step), s, out);
+                }
+                None => out.push(at.to_vec()),
+            },
             _ => out.push(at.to_vec()),
         }
     }
 
-    /// True if `v` is slot `s`'s value at path `at`, read and unchanged.
-    fn is_old(&self, v: ValueId, at: &[usize], s: SlotId) -> bool {
-        match self.def(v).map(|op| &op.kind) {
-            Some(OpKind::LocalGet(s2)) => *s2 == s && at.is_empty(),
-            Some(OpKind::Field {
-                base,
+    /// The step a `field_set` or `index_set` of `base` replaces: a field,
+    /// or one index of a list (decision 190).
+    fn set_step(&self, kind: &OpKind, base: ValueId) -> Option<Step> {
+        match kind {
+            OpKind::FieldSet {
+                base: b,
                 index: Some(i),
                 ..
-            }) => match at.split_last() {
-                Some((last, rest)) => *last == *i as usize && self.is_old(*base, rest, s),
+            } if *b == base => Some(Step::Field(*i as usize)),
+            OpKind::IndexSet {
+                base: b, indices, ..
+            } if *b == base && self.is_list(base) => match indices.as_slice() {
+                [k] => Some(Step::Index(self.key(*k))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// True if `v` is slot `s`'s value at path `at`, read and unchanged.
+    fn is_old(&self, v: ValueId, at: &[Step], s: SlotId) -> bool {
+        let Some(op) = self.def(v) else {
+            return false;
+        };
+        match &op.kind {
+            OpKind::LocalGet(s2) => *s2 == s && at.is_empty(),
+            OpKind::Field { base, .. } | OpKind::Index { base, .. } => match at.split_last() {
+                Some((last, rest)) => {
+                    self.step(op, *base) == Some(*last) && self.is_old(*base, rest, s)
+                }
                 None => false,
             },
             _ => false,
@@ -593,8 +820,9 @@ fn mark_live(live: &mut Live, root: Root, path: Path) {
     }
 }
 
-/// Removes the places of `root` under `at` (all of them for the empty path).
-fn kill(live: &mut Live, root: Root, at: &[usize]) {
+/// Removes the places of `root` under `at` (all of them for the empty path):
+/// only those it names exactly, since a write replaces only its own path.
+fn kill(live: &mut Live, root: Root, at: &[Step]) {
     if let Some(paths) = live.get_mut(&root) {
         paths.retain(|p| !p.starts_with(at));
         if paths.is_empty() {
@@ -604,7 +832,7 @@ fn kill(live: &mut Live, root: Root, at: &[usize]) {
 }
 
 /// True if a live place of `root` overlaps `path`: one holds the other.
-fn overlaps_live(live: &Live, root: Root, path: &[usize]) -> bool {
+fn overlaps_live(live: &Live, root: Root, path: &[Step]) -> bool {
     live.get(&root)
         .is_some_and(|ps| ps.iter().any(|p| overlaps(p, path)))
 }
@@ -620,15 +848,36 @@ fn union(a: &Live, b: &Live) -> Live {
     out
 }
 
-fn extend(at: &[usize], i: u32) -> Path {
+fn extend(at: &[Step], step: Step) -> Path {
     let mut p = at.to_vec();
-    p.push(i as usize);
+    p.push(step);
     p
 }
 
-/// True if one path holds the other: reading either reads part of both.
-fn overlaps(a: &[usize], b: &[usize]) -> bool {
-    a.starts_with(b) || b.starts_with(a)
+/// The longest path the analysis follows; deeper reads observe the whole.
+const MAX_PATH: usize = 64;
+
+/// True if one path may hold the other: reading either may read part of
+/// both. Index steps may alias unless both are different constants.
+fn overlaps(a: &[Step], b: &[Step]) -> bool {
+    let may_prefix = |short: &[Step], long: &[Step]| {
+        short.len() <= long.len() && short.iter().zip(long).all(|(x, y)| x.may_alias(*y))
+    };
+    may_prefix(a, b) || may_prefix(b, a)
+}
+
+/// Every slot `r` writes, at any depth.
+fn slots_written(r: &Region, out: &mut Vec<u32>) {
+    for op in &r.ops {
+        if let OpKind::LocalSet(s, _) = &op.kind {
+            if !out.contains(&s.0) {
+                out.push(s.0);
+            }
+        }
+        for inner in op.kind.regions() {
+            slots_written(inner, out);
+        }
+    }
 }
 
 #[cfg(test)]

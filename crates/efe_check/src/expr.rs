@@ -131,6 +131,9 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 ExprKind::Call { callee, args } => {
+                    // A literal argument where the callee wants a list is
+                    // one (decision 160).
+                    self.expect_call_args(callee, args);
                     tasks.push((node, true));
                     push_call_operands(&mut tasks, callee, args);
                 }
@@ -481,10 +484,22 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn array(&mut self, items: &[Expr<'a>], span: Span) -> Ty {
-        let Some((first_expr, rest)) = items.split_first() else {
+        // The items first: this is the recursion path, so nothing else
+        // holds a frame across it.
+        let mut types: Vec<Ty> = Vec::with_capacity(items.len());
+        for item in items {
+            types.push(self.expr(item));
+        }
+        // A list by its items or its context (Stage G3b, decision 160).
+        if let Some(list) = self.list_literal(items, &types, span) {
+            return list;
+        }
+        let Some(((first_expr, rest), (first, rest_types))) =
+            items.split_first().zip(types.split_first())
+        else {
             return Ty::tensor(Dt::Unknown, Shape::known(vec![Dim::constant(0)]));
         };
-        let first = self.expr(first_expr);
+        let first = first.clone();
         let ok = match &first {
             Ty::Tensor(_) | Ty::Unknown | Ty::Error => true,
             other => {
@@ -500,8 +515,8 @@ impl<'a> Checker<'a, '_> {
             }
         };
         let mut failed = !ok;
-        for item in rest {
-            let t = self.expr(item);
+        for (item, t) in rest.iter().zip(rest_types) {
+            let t = t.clone();
             if failed {
                 continue;
             }
@@ -610,15 +625,16 @@ impl<'a> Checker<'a, '_> {
         };
         let one = match ty {
             Ty::Tensor(t) => t.shape.is_scalar() || t.shape.dims().is_none(),
-            // A type variable's, an enum's or a struct's value formats as
-            // `print` shows it (decisions 175 and 177).
+            // A type variable's, an enum's, a struct's or a list's value
+            // formats as `print` shows it (decisions 175 and 177).
             Ty::Str
             | Ty::Unknown
             | Ty::Error
             | Ty::Never
             | Ty::Param(_)
             | Ty::Enum { .. }
-            | Ty::Struct { .. } => true,
+            | Ty::Struct { .. }
+            | Ty::List { .. } => true,
             _ => false,
         };
         if !one {
@@ -1424,6 +1440,7 @@ impl<'a> Checker<'a, '_> {
                 bound: kind,
                 at: s.call_span.unwrap_or(Span::new(0, 0)),
                 param: p,
+                name: None,
             });
         }
     }
@@ -1551,7 +1568,7 @@ impl<'a> Checker<'a, '_> {
                     (Ty::Tensor(e), Ty::Tensor(g)) if self.shapes_fit(&g.shape, &e.shape) => {
                         self.fill_hint(*at, e.dtype)
                     }
-                    _ => None,
+                    _ => self.list_hint(got, &expected),
                 };
                 self.error(
                     CheckErrorKind::Mismatch,
@@ -2005,6 +2022,7 @@ impl<'a> Checker<'a, '_> {
             Ty::Tensor(t) => t,
             Ty::Unknown | Ty::Error => return base,
             Ty::Str => return self.index_text(base_expr, items, span),
+            Ty::List { .. } => return self.index_list(base, items, span),
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -2056,6 +2074,27 @@ impl<'a> Checker<'a, '_> {
             }
         }
         Ty::tensor(t.dtype, Shape::known(out))
+    }
+
+    /// `xs[i]`, an element, or `xs[a..b]`, a list (Stage G3b, decision
+    /// 184); one index or one range. Bounds are checked when the program
+    /// runs.
+    #[inline(never)]
+    fn index_list(&mut self, list: Ty, items: &[IndexItem], span: Span) -> Ty {
+        let [item] = items else {
+            self.error(
+                CheckErrorKind::Index,
+                span,
+                format!("a list takes one index or one range, not {}", items.len()),
+                None,
+                Some("read an element as `xs[i]`, or a part as `xs[a..b]`".to_owned()),
+            );
+            return Ty::Error;
+        };
+        match item {
+            IndexItem::At(_) => list.list_elem().cloned().unwrap_or(Ty::Unknown),
+            IndexItem::Slice { .. } => list,
+        }
     }
 
     /// `s[i]` or `s[a..b]` on a `str` (decisions 105 and 113). One integer,
@@ -2179,10 +2218,7 @@ impl<'a> Checker<'a, '_> {
                 dims: dims.iter().map(dim).collect(),
                 args: args.iter().map(|a| self.instantiate(a, s)).collect(),
             },
-            Ty::Enum { def, args } => Ty::Enum {
-                def: *def,
-                args: args.iter().map(|a| self.instantiate(a, s)).collect(),
-            },
+            Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| self.instantiate(a, s)),
             Ty::Param(p) => s.types.get(p).cloned().unwrap_or(Ty::Param(*p)),
             other => other.clone(),
         }
@@ -2260,10 +2296,7 @@ impl<'a> Checker<'a, '_> {
                 dims: dims.iter().map(|d| self.apply_dim(d, s, finish)).collect(),
                 args: args.iter().map(|a| self.apply(a, s, finish)).collect(),
             },
-            Ty::Enum { def, args } => Ty::Enum {
-                def: *def,
-                args: args.iter().map(|a| self.apply(a, s, finish)).collect(),
-            },
+            Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| self.apply(a, s, finish)),
             other => other.clone(),
         }
     }
@@ -2336,6 +2369,7 @@ impl<'a> Checker<'a, '_> {
             (Ty::Enum { def: a, args: ta }, Ty::Enum { def: b, args: ga }) => {
                 a == b && self.bind_type_args(ta, ga, s, pass2)
             }
+            (Ty::List { args: ta }, Ty::List { args: ga }) => self.bind_type_args(ta, ga, s, pass2),
             (Ty::Param(a), Ty::Param(b)) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
@@ -2456,10 +2490,7 @@ impl<'a> Checker<'a, '_> {
                 dims: dims.iter().map(dim).collect(),
                 args: args.iter().map(|a| self.subst_dims(a, map)).collect(),
             },
-            Ty::Enum { def, args } => Ty::Enum {
-                def: *def,
-                args: args.iter().map(|a| self.subst_dims(a, map)).collect(),
-            },
+            Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| self.subst_dims(a, map)),
             other => other.clone(),
         }
     }

@@ -51,6 +51,11 @@ const POOL: &[&str] = &[
     "where T: key",
     "E[E[T]]",
     "id[i64](",
+    // Stage G3b.
+    "let xs: list[i64] = [",
+    "push(xs, ",
+    "contains(xs, ",
+    "for x in [",
     "E.A(x: ",
     "E.C",
     "E.Q",

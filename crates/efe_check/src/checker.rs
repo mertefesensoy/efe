@@ -154,6 +154,9 @@ pub(crate) struct Checker<'a, 'r> {
     /// yet: the record, the operator and its left side, checked once types
     /// settle.
     pub(crate) deferred_eq: Vec<(Ty, &'static str, Span)>,
+    /// The list type a typed position expects of each `[…]` literal, by
+    /// span (decision 160).
+    pub(crate) list_ctx: HashMap<(usize, usize), Ty>,
     /// Each literal, range or constant pattern alternative's folded value.
     pub(crate) pattern_values: Vec<(Span, crate::patterns::PatternValue)>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -244,6 +247,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             current_fn: None,
             calls: Vec::new(),
             deferred_eq: Vec::new(),
+            list_ctx: HashMap::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -315,7 +319,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut in_args: HashSet<Dt> = HashSet::new();
         for (_, ty) in &types {
             let mut work: Vec<Ty> = match self.resolve_holes(ty.clone()) {
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } => args,
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => args,
                 _ => continue,
             };
             while let Some(t) = work.pop() {
@@ -326,7 +330,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                             in_args.insert(dt);
                         }
                     }
-                    Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                    Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                        work.extend(args)
+                    }
                     _ => {}
                 }
             }
@@ -1259,6 +1265,26 @@ impl<'a, 'r> Checker<'a, 'r> {
                     ConstInfo { ty, untyped }
                 }
             };
+            // A constant's type is settled where it is declared (decision
+            // 180): a type argument nothing there fixed needs an annotation,
+            // so no use, and no order of functions, decides it.
+            if let Some(h) = self.first_open_hole(&info.ty) {
+                let (_, what, example) = self.hole_origins[h as usize].clone();
+                self.error(
+                    CheckErrorKind::CannotInfer,
+                    decl.name.span,
+                    format!(
+                        "nothing in `{}`'s declaration says what {what} is",
+                        decl.name.name
+                    ),
+                    None,
+                    Some(format!(
+                        "a top-level constant names its type arguments: annotate it, as in `let {}: {example} = …`",
+                        decl.name.name
+                    )),
+                );
+                self.fill_open_holes(&info.ty, &Ty::Error);
+            }
             if let Ty::Tensor(t) = &info.ty {
                 if let Some(v) = &t.value {
                     let values = &self.const_values;
@@ -1361,6 +1387,10 @@ impl<'a, 'r> Checker<'a, 'r> {
         };
         self.readable = Some(self.readable_sizes(def, layer));
         self.ret = Some(ret.clone());
+        // The body's value is a typed position (decision 160).
+        if let Some(tail) = &body.tail {
+            self.expect_list(tail, &ret);
+        }
         // Without `->`, the body's value is dropped.
         let got = self.block(body, ret == Ty::Unit);
         self.ret = None;
@@ -1442,6 +1472,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                 ty,
                 value,
             } => {
+                if let Some(ann) = ty {
+                    let want = self.ty_of(ann);
+                    self.expect_list(value, &want);
+                }
                 let got = self.expr(value);
                 let constant = !*mutable && ty.is_none() && self.constant_expr(value);
                 let division = constant && self.has_division(value);
@@ -1465,6 +1499,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Never
             }
             StmtKind::Expr(e) => {
+                self.dropped_change(e);
                 self.discard_at = Some(e.span);
                 if self.expr(e) == Ty::Never {
                     Ty::Never
@@ -1794,6 +1829,8 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// integer type of the range's bounds, `i64` when they are literals.
     fn loop_range(&mut self, iter: &Expr<'a>) -> Ty {
         let ExprKind::Range { start, end } = &iter.kind else {
+            // `for x in [1, 2, 3]`: a `for` header takes a range or a list.
+            self.expect_list(iter, &Ty::list(Ty::Unknown));
             let it = self.expr(iter);
             return self.loop_over(it, iter.span);
         };
@@ -1837,13 +1874,16 @@ impl<'a, 'r> Checker<'a, 'r> {
     fn loop_over(&mut self, it: Ty, at: Span) -> Ty {
         match it {
             Ty::Range => Ty::scalar(Dt::Known(i64_ty())),
+            // Each element of a list, as it was when the loop started
+            // (decision 168).
+            Ty::List { .. } => it.list_elem().cloned().unwrap_or(Ty::Unknown),
             Ty::Unknown | Ty::Error => Ty::Unknown,
             other => {
                 let shown = self.show(&other);
                 self.error(
                     CheckErrorKind::WrongOperand,
                     at,
-                    format!("a `for` loop runs over a range, not `{shown}`"),
+                    format!("a `for` loop runs over a range or a list, not `{shown}`"),
                     None,
                     Some("loop over indices, as in `for i in 0..n`".to_owned()),
                 );
@@ -1912,6 +1952,9 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     fn ret_stmt(&mut self, value: Option<&Expr<'a>>, span: Span) {
         let expected = self.ret.clone();
+        if let (Some(v), Some(want)) = (value, &expected) {
+            self.expect_list(v, want);
+        }
         match (value, expected) {
             (Some(v), Some(Ty::Unit)) => {
                 let got = self.expr(v);
@@ -2040,7 +2083,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             (Ty::Tensor(g), Ty::Tensor(e)) if self.shapes_fit(&g.shape, &e.shape) => {
                 self.fill_hint(span, e.dtype)
             }
-            _ => None,
+            _ => self.list_hint(got, expected),
         };
         self.error(
             CheckErrorKind::Mismatch,
@@ -2117,6 +2160,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             (Ty::Enum { def: a, args: p }, Ty::Enum { def: b, args: q }) => {
                 a == b && self.args_fit(p, q)
             }
+            (Ty::List { args: p }, Ty::List { args: q }) => self.args_fit(p, q),
             (Ty::Param(a), Ty::Param(b)) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
@@ -2201,7 +2245,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                         work.push(next.clone());
                     }
                 }
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                    work.extend(args)
+                }
                 _ => {}
             }
         }
@@ -2216,6 +2262,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Hole(h) => Ty::Hole(h),
                 filled => self.resolve_holes(filled),
             },
+            // Direct matches, not `map_type_args`: a type nested 255 deep
+            // walks here, one frame per level.
             Ty::Enum { def, args } if !args.is_empty() => Ty::Enum {
                 def,
                 args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
@@ -2223,6 +2271,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             Ty::Struct { def, dims, args } if !args.is_empty() => Ty::Struct {
                 def,
                 dims,
+                args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
+            },
+            Ty::List { args } => Ty::List {
                 args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
             },
             other => other,
@@ -2235,7 +2286,9 @@ impl<'a, 'r> Checker<'a, 'r> {
         while let Some(t) = work.pop() {
             match self.resolve_holes(t) {
                 Ty::Hole(_) => return true,
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                    work.extend(args)
+                }
                 _ => {}
             }
         }
@@ -2244,18 +2297,40 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// Fills every open hole in `ty` with the unknown type.
     pub(crate) fn holes_unknown(&mut self, ty: &Ty) {
+        self.fill_open_holes(ty, &Ty::Unknown);
+    }
+
+    /// Fills every open hole in `ty` with `with`.
+    pub(crate) fn fill_open_holes(&mut self, ty: &Ty, with: &Ty) {
         let mut work = vec![ty.clone()];
         while let Some(t) = work.pop() {
             match t {
                 Ty::Hole(x) => match self.holes.get(x as usize).cloned() {
                     Some(Some(next)) => work.push(next),
-                    Some(None) => self.holes[x as usize] = Some(Ty::Unknown),
+                    Some(None) => self.holes[x as usize] = Some(with.clone()),
                     None => {}
                 },
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                    work.extend(args)
+                }
                 _ => {}
             }
         }
+    }
+
+    /// The first hole in `ty` nothing has filled, in its arguments' order.
+    pub(crate) fn first_open_hole(&self, ty: &Ty) -> Option<u32> {
+        let mut work = vec![ty.clone()];
+        while let Some(t) = work.pop() {
+            match self.resolve_holes(t) {
+                Ty::Hole(h) => return Some(h),
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                    work.extend(args.into_iter().rev());
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Reports each hole nothing fixed (decision 171), once, at the value
@@ -2421,6 +2496,10 @@ impl<'a, 'r> Checker<'a, 'r> {
         let d = self.res.def(def);
         match d.kind {
             DefKind::BuiltinType if d.name == "str" => Ty::Str,
+            // `list[T]`; `list` alone has an unknown element type.
+            DefKind::BuiltinType if d.name == "list" => {
+                Ty::list(args.into_iter().next().unwrap_or(Ty::Unknown))
+            }
             DefKind::BuiltinType => match ElemType::from_name(d.name) {
                 Some(e) => Ty::scalar(Dt::Known(e)),
                 None => Ty::Error,
@@ -2590,6 +2669,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Hole(h) => Ty::Hole(h),
                 filled => self.zonk(&filled, default),
             },
+            // Direct matches, as in `resolve_holes`.
             Ty::Enum { def, args } => Ty::Enum {
                 def: *def,
                 args: args.iter().map(|a| self.zonk(a, default)).collect(),
@@ -2597,6 +2677,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             Ty::Struct { def, dims, args } => Ty::Struct {
                 def: *def,
                 dims: dims.clone(),
+                args: args.iter().map(|a| self.zonk(a, default)).collect(),
+            },
+            Ty::List { args } => Ty::List {
                 args: args.iter().map(|a| self.zonk(a, default)).collect(),
             },
             Ty::Tensor(t) => {
@@ -2631,7 +2714,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                         }
                     }
                 }
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                    work.extend(args)
+                }
                 _ => {}
             }
         }
