@@ -506,101 +506,189 @@ impl<'m, 'e> Checker<'m, 'e> {
         }
     }
 
-    /// A `match`'s arms: one enum, real variants and fields, and every
-    /// variant covered or a `_`.
+    /// A `match`'s arms: alternatives of the value's kind (an enum's real
+    /// variants, integers its type holds, `bool`s, texts), binds only on an
+    /// arm that is one variant, and coverage: `_`, or every variant, every
+    /// integer of the type, or both `bool`s (decisions 145, 146, 156).
     #[inline(never)]
     fn match_arms(&mut self, value: ValueId, arms: &[crate::ir::MatchArm], span: Span) {
-        use crate::ir::ArmPattern;
+        use crate::ir::ArmPattern as P;
         if arms.is_empty() {
             self.error("a `match` has no arms".to_owned(), Some(span));
             return;
         }
-        let mut enum_def = match self.ty(value) {
-            Ty::Enum { def } => Some(*def),
-            _ => None,
-        };
-        let known = enum_def.is_some();
-        let mut covered: Vec<u32> = Vec::new();
+        let mut kind = MatchKind::of(self.ty(value));
+        let known = kind != MatchKind::Unknown;
+        let mut variants: Vec<u32> = Vec::new();
+        let mut ints: Vec<(i128, i128)> = Vec::new();
+        let mut bools = [false; 2];
         let mut wild = false;
         for arm in arms {
-            let ArmPattern::Variant { def, variant } = arm.pattern else {
-                wild = true;
-                if !arm.binds.is_empty() {
-                    self.error("a `_` arm binds a field".to_owned(), Some(span));
-                }
+            if arm.patterns.is_empty() {
+                self.error("a `match` arm has no pattern".to_owned(), Some(span));
                 continue;
-            };
-            match enum_def {
-                None => enum_def = Some(def),
-                Some(e) if e == def => {}
-                Some(_) => {
-                    let message = if known {
-                        "a `match` arm names a variant of another enum than its value's"
-                    } else {
-                        "the arms of a `match` name variants of two enums"
-                    };
-                    self.error(message.to_owned(), Some(span));
-                    continue;
-                }
             }
-            let Some(layout) = self.m.enum_of(def) else {
+            let lone_variant = matches!(arm.patterns.as_slice(), [P::Variant { .. }]);
+            if !arm.binds.is_empty() && !lone_variant {
                 self.error(
-                    "a `match` arm names something that isn't an enum".to_owned(),
+                    "a `match` arm binds a field but isn't one variant".to_owned(),
                     Some(span),
                 );
-                continue;
-            };
-            let Some(v) = layout.variants.get(variant as usize) else {
-                self.error(
-                    format!("`{}` has no variant {variant}", layout.name),
-                    Some(span),
-                );
-                continue;
-            };
-            if !covered.contains(&variant) {
-                covered.push(variant);
             }
-            let mut last: Option<u32> = None;
-            for (i, b) in &arm.binds {
-                if last.is_some_and(|l| l >= *i) {
-                    self.error(
-                        "a `match` arm's binds are not in field order, or repeat one".to_owned(),
-                        Some(span),
-                    );
-                }
-                last = Some(*i);
-                match v.fields.get(*i as usize) {
-                    Some(f)
-                        if types::fits(self.ty(*b), &f.ty) && types::fits(&f.ty, self.ty(*b)) => {}
-                    Some(f) => self.error(
-                        format!(
-                            "a bind of field `{}` of `{}.{}` has another type",
-                            f.name, layout.name, v.name
-                        ),
-                        Some(span),
-                    ),
-                    None => self.error(
-                        format!("`{}.{}` has no field {i}", layout.name, v.name),
-                        Some(span),
-                    ),
+            for p in &arm.patterns {
+                let want = match p {
+                    P::Variant { def, .. } => MatchKind::Enum(*def),
+                    P::Int(_) | P::Range { .. } => MatchKind::Int(None),
+                    P::Bool(_) => MatchKind::Bool,
+                    P::Str(_) => MatchKind::Str,
+                    P::Wild => {
+                        wild = true;
+                        continue;
+                    }
+                };
+                kind = match (kind, want) {
+                    (MatchKind::Unknown, w) => w,
+                    (MatchKind::Enum(a), MatchKind::Enum(b)) if a == b => kind,
+                    (MatchKind::Int(_), MatchKind::Int(_))
+                    | (MatchKind::Bool, MatchKind::Bool)
+                    | (MatchKind::Str, MatchKind::Str) => kind,
+                    _ => {
+                        let message = if known {
+                            "a `match` pattern is of another kind than its value"
+                        } else {
+                            "the patterns of a `match` are of two kinds"
+                        };
+                        self.error(message.to_owned(), Some(span));
+                        continue;
+                    }
+                };
+                let (min, max) = match kind {
+                    MatchKind::Int(Some(d)) => int_range(d),
+                    _ => (i128::from(i64::MIN), i128::from(u64::MAX)),
+                };
+                match p {
+                    P::Variant { def, variant } => {
+                        if let Some(v) = self.variant_arm(
+                            *def,
+                            *variant,
+                            lone_variant.then_some(&arm.binds),
+                            span,
+                        ) {
+                            if !variants.contains(&v) {
+                                variants.push(v);
+                            }
+                        }
+                    }
+                    P::Int(n) => {
+                        if !(min..=max).contains(n) {
+                            self.error(format!("the pattern {n} is outside its type"), Some(span));
+                        }
+                        ints.push((*n, *n));
+                    }
+                    P::Range { start, end } => {
+                        let lo = start.unwrap_or(min);
+                        let hi = end.map_or(max, |e| e - 1);
+                        let outside = start.is_some_and(|s| !(min..=max).contains(&s))
+                            || end.is_some_and(|e| !(min..=max).contains(&e));
+                        if outside {
+                            self.error(
+                                "a range pattern's bound is outside its type".to_owned(),
+                                Some(span),
+                            );
+                        }
+                        if lo > hi {
+                            self.error("a range pattern is empty".to_owned(), Some(span));
+                        }
+                        ints.push((lo, hi));
+                    }
+                    P::Bool(b) => bools[usize::from(*b)] = true,
+                    P::Str(_) | P::Wild => {}
                 }
             }
         }
         if wild {
             return;
         }
-        let Some(layout) = enum_def.and_then(|d| self.m.enum_of(d)) else {
-            return;
+        let covered = match kind {
+            MatchKind::Enum(def) => self
+                .m
+                .enum_of(def)
+                .is_none_or(|l| variants.len() >= l.variants.len()),
+            MatchKind::Int(Some(d)) => {
+                let (min, max) = int_range(d);
+                ints.sort_unstable();
+                let mut next = min;
+                for (a, b) in ints {
+                    if a > next {
+                        break;
+                    }
+                    next = next.max(b.saturating_add(1));
+                }
+                next > max
+            }
+            MatchKind::Bool => bools[0] && bools[1],
+            _ => false,
         };
-        if covered.len() < layout.variants.len() {
+        if !covered {
             self.error(
                 format!(
-                    "a `match` on `{}` covers neither every variant nor `_`",
-                    layout.name
+                    "a `match` on {} covers neither every value nor `_`",
+                    kind.text(self.m)
                 ),
                 Some(span),
             );
         }
+    }
+
+    /// A variant alternative: the enum and variant exist, and the binds (of
+    /// an arm that is this variant alone) name its fields once each, in
+    /// field order, with their types. The variant's index if it exists.
+    fn variant_arm(
+        &mut self,
+        def: efe_resolve::DefId,
+        variant: u32,
+        binds: Option<&Vec<(u32, ValueId)>>,
+        span: Span,
+    ) -> Option<u32> {
+        let Some(layout) = self.m.enum_of(def) else {
+            self.error(
+                "a `match` arm names something that isn't an enum".to_owned(),
+                Some(span),
+            );
+            return None;
+        };
+        let Some(v) = layout.variants.get(variant as usize) else {
+            self.error(
+                format!("`{}` has no variant {variant}", layout.name),
+                Some(span),
+            );
+            return None;
+        };
+        let mut last: Option<u32> = None;
+        for (i, b) in binds.map_or(&[][..], Vec::as_slice) {
+            if last.is_some_and(|l| l >= *i) {
+                self.error(
+                    "a `match` arm's binds are not in field order, or repeat one".to_owned(),
+                    Some(span),
+                );
+            }
+            last = Some(*i);
+            match v.fields.get(*i as usize) {
+                Some(f) if types::fits(self.ty(*b), &f.ty) && types::fits(&f.ty, self.ty(*b)) => {}
+                Some(f) => self.error(
+                    format!(
+                        "a bind of field `{}` of `{}.{}` has another type",
+                        f.name, layout.name, v.name
+                    ),
+                    Some(span),
+                ),
+                None => self.error(
+                    format!("`{}.{}` has no field {i}", layout.name, v.name),
+                    Some(span),
+                ),
+            }
+        }
+        Some(variant)
     }
 
     fn is_bool(&mut self, v: ValueId, span: Span) {
@@ -611,5 +699,68 @@ impl<'m, 'e> Checker<'m, 'e> {
                 Some(span),
             );
         }
+    }
+}
+
+/// What a `match` matches, from its value's type or its patterns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MatchKind {
+    Unknown,
+    Enum(efe_resolve::DefId),
+    /// Integers, of a known type or (`None`) of one known only at run time.
+    Int(Option<efe_parser::Dtype>),
+    Bool,
+    Str,
+    Other,
+}
+
+impl MatchKind {
+    fn of(ty: &Ty) -> Self {
+        use efe_check::ty::{Dt, WeakKind};
+        use efe_parser::ElemType;
+        match ty {
+            Ty::Enum { def } => Self::Enum(*def),
+            Ty::Str => Self::Str,
+            Ty::Tensor(t) if t.shape.is_scalar() => match t.dtype {
+                Dt::Known(ElemType::Bool) => Self::Bool,
+                Dt::Known(ElemType::Num(d)) if int_range(d) != FLOAT_RANGE => Self::Int(Some(d)),
+                Dt::Weak(WeakKind::Int) => Self::Int(None),
+                Dt::Known(_) | Dt::Weak(_) => Self::Other,
+                _ => Self::Unknown,
+            },
+            Ty::Tensor(_) | Ty::Unknown | Ty::Error | Ty::Never => Self::Unknown,
+            _ => Self::Other,
+        }
+    }
+
+    fn text(self, m: &Module) -> String {
+        match self {
+            Self::Enum(def) => format!("`{}`", m.def_name(def)),
+            Self::Int(Some(d)) => format!("`{}`", d.as_str()),
+            Self::Int(None) => "an integer".to_owned(),
+            Self::Bool => "`bool`".to_owned(),
+            Self::Str => "`str`".to_owned(),
+            Self::Unknown | Self::Other => "a value".to_owned(),
+        }
+    }
+}
+
+/// `int_range`'s answer for a type that isn't an integer.
+const FLOAT_RANGE: (i128, i128) = (i128::MIN, i128::MAX);
+
+/// The values an integer type holds.
+fn int_range(d: efe_parser::Dtype) -> (i128, i128) {
+    use efe_parser::Dtype as D;
+    match d {
+        D::I4 => (-8, 7),
+        D::I8 => (i8::MIN.into(), i8::MAX.into()),
+        D::I16 => (i16::MIN.into(), i16::MAX.into()),
+        D::I32 => (i32::MIN.into(), i32::MAX.into()),
+        D::I64 => (i64::MIN.into(), i64::MAX.into()),
+        D::U8 => (0, u8::MAX.into()),
+        D::U16 => (0, u16::MAX.into()),
+        D::U32 => (0, u32::MAX.into()),
+        D::U64 => (0, u64::MAX.into()),
+        _ => FLOAT_RANGE,
     }
 }

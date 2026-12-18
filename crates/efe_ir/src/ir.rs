@@ -200,7 +200,8 @@ pub struct VariantLayout {
     pub fields: Vec<FieldLayout>,
 }
 
-/// What a `match` arm matches.
+/// One alternative of a `match` arm's pattern. Literals, ranges and
+/// constants are folded to their values (decision 156).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArmPattern {
     /// Variant `variant` (its index in the layout) of enum `def`.
@@ -210,17 +211,34 @@ pub enum ArmPattern {
         /// The variant's index.
         variant: u32,
     },
+    /// One integer (Stage G2b).
+    Int(i128),
+    /// The integers from `start` (included) to `end` (excluded); a bound
+    /// left out is the matched value's type's own.
+    Range {
+        /// The first integer matched, if written.
+        start: Option<i128>,
+        /// The first integer after the range, if written.
+        end: Option<i128>,
+    },
+    /// `true` or `false`.
+    Bool(bool),
+    /// A text.
+    Str(String),
     /// `_`: anything.
     Wild,
 }
 
-/// One arm of a `match`: its pattern, the fields it binds, and its body.
+/// One arm of a `match`: its pattern's alternatives, the fields it binds,
+/// and its body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
-    /// What the arm matches.
-    pub pattern: ArmPattern,
+    /// What the arm matches: one alternative, or several (`A | B`), any of
+    /// which matching runs the arm.
+    pub patterns: Vec<ArmPattern>,
     /// The fields the arm binds: each field's index in the variant, and the
-    /// value defined at the start of `body` that holds it. In field order.
+    /// value defined at the start of `body` that holds it. In field order;
+    /// only an arm whose one alternative is a variant binds any.
     pub binds: Vec<(u32, ValueId)>,
     /// Run when the pattern matches. It ends as an `if`'s region does.
     pub body: Region,

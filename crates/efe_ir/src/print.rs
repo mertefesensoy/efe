@@ -311,13 +311,17 @@ impl Printer<'_, '_> {
         self.close(depth, "}");
     }
 
-    /// A `match` arm's pattern: `_`, or `@Shape.Rect(w: %7, h: %8)` with
+    /// A `match` arm's pattern: its alternatives joined by ` | ` (`48 |
+    /// 50..58`, `"fn"`, `true`, `_`), or `@Shape.Rect(w: %7, h: %8)` with
     /// the values it binds, which it defines.
     #[inline(never)]
     fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local) -> String {
-        let crate::ir::ArmPattern::Variant { def, variant } = arm.pattern else {
-            return "_".to_owned();
+        use crate::ir::ArmPattern as P;
+        let [P::Variant { def, variant }] = arm.patterns.as_slice() else {
+            let alts: Vec<String> = arm.patterns.iter().map(|p| self.alternative(p)).collect();
+            return alts.join(" | ");
         };
+        let (def, variant) = (*def, *variant);
         let layout = self.m.enum_of(def);
         let ename = layout.map_or("?", |e| e.name.as_str());
         let v = layout.and_then(|e| e.variants.get(variant as usize));
@@ -336,6 +340,31 @@ impl Printer<'_, '_> {
             })
             .collect();
         format!("@{ename}.{vname}({})", binds.join(", "))
+    }
+
+    /// One alternative without binds: `@Shape.Empty`, `48`, `50..58`,
+    /// `..0`, `128..`, `true`, `"fn"` (escaped as a string constant is), `_`.
+    fn alternative(&self, p: &crate::ir::ArmPattern) -> String {
+        use crate::ir::ArmPattern as P;
+        match p {
+            P::Variant { def, variant } => {
+                let layout = self.m.enum_of(*def);
+                let ename = layout.map_or("?", |e| e.name.as_str());
+                let vname = layout
+                    .and_then(|e| e.variants.get(*variant as usize))
+                    .map_or("?", |v| v.name.as_str());
+                format!("@{ename}.{vname}")
+            }
+            P::Int(n) => n.to_string(),
+            P::Range { start, end } => format!(
+                "{}..{}",
+                start.map(|n| n.to_string()).unwrap_or_default(),
+                end.map(|n| n.to_string()).unwrap_or_default()
+            ),
+            P::Bool(b) => b.to_string(),
+            P::Str(s) => format!("\"{}\"", efe_lexer::escape(s)),
+            P::Wild => "_".to_owned(),
+        }
     }
 
     #[inline(never)]

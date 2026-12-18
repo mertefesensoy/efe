@@ -14,9 +14,7 @@
 //! - A struct that contains itself without an enum in between can never be
 //!   built, so it is an error (decision 144).
 
-use efe_parser::{
-    BinaryOp, EnumDecl, Expr, FieldPattern, File, Ident, ItemKind, MatchExpr, PatternKind, Span,
-};
+use efe_parser::{BinaryOp, EnumDecl, Expr, FieldPattern, File, Ident, ItemKind, Span};
 use efe_resolve::{DefId, DefKind, Role, closest};
 
 use crate::checker::{Checker, bool_scalar};
@@ -25,7 +23,7 @@ use crate::expr::Subst;
 use crate::ty::Ty;
 
 /// A variant's enum, its written name (`Shape.Circle`), and its fields.
-type VariantOf<'a> = (DefId, String, Vec<(&'a str, Ty)>);
+pub(crate) type VariantOf<'a> = (DefId, String, Vec<(&'a str, Ty)>);
 
 /// A struct's fields of struct type: each field's name, the struct it holds,
 /// and the field's span.
@@ -84,7 +82,7 @@ impl<'a> Checker<'a, '_> {
 
     /// The enum a variant belongs to, its written name (`Shape.Circle`), and
     /// its fields.
-    fn variant_info(&self, vdef: DefId) -> Option<VariantOf<'a>> {
+    pub(crate) fn variant_info(&self, vdef: DefId) -> Option<VariantOf<'a>> {
         let DefKind::Variant { owner } = self.kind(vdef) else {
             return None;
         };
@@ -197,134 +195,10 @@ impl<'a> Checker<'a, '_> {
         Ty::Error
     }
 
-    /// A `match` at `span`: its value, then each arm's pattern and body in
-    /// order. Its type joins the arms' as `if` joins its branches; in
-    /// statement position (see `discard_at`) every arm's value is dropped.
-    pub(crate) fn match_expr(&mut self, m: &MatchExpr<'a>, span: Span) -> Ty {
-        let discard = self.take_discard(span);
-        let scrut = self.expr(&m.scrutinee);
-        let mut arms = Arms {
-            scrut_enum: match &scrut {
-                Ty::Enum { def } => Some(*def),
-                _ => None,
-            },
-            covered: Vec::new(),
-            wild: None,
-            variants_named: false,
-            failed: matches!(scrut, Ty::Error),
-        };
-        let mut ty = Ty::Never;
-        for arm in &m.arms {
-            self.arm_pattern(&scrut, &arm.pattern.kind, arm.pattern.span, &mut arms);
-            if discard {
-                self.discard_at = Some(arm.body.span);
-            }
-            let t = self.expr(&arm.body);
-            ty = self.join(ty, t, arm.body.span, "arms of `match`");
-        }
-        self.exhaustive(&scrut, &arms, m.scrutinee.span);
-        if discard { Ty::Unit } else { ty }
-    }
-
-    /// One arm's pattern: an unreachable arm is reported, and a variant's
-    /// fields are bound to their types.
-    #[inline(never)]
-    fn arm_pattern(&mut self, scrut: &Ty, kind: &PatternKind<'a>, at: Span, arms: &mut Arms) {
-        if let Some(wild) = arms.wild {
-            let (line, col) = self.position(wild);
-            self.error(
-                CheckErrorKind::Unreachable,
-                at,
-                "this arm can never match".to_owned(),
-                None,
-                Some(format!(
-                    "the `_` at {line}:{col} already matches everything"
-                )),
-            );
-        }
-        match kind {
-            PatternKind::Wild => {
-                if arms.wild.is_none() {
-                    arms.wild = Some(at);
-                }
-            }
-            PatternKind::Variant {
-                variant,
-                fields,
-                rest,
-                ..
-            } => {
-                arms.variants_named = true;
-                let Some(vdef) = self.variant_at(variant.span) else {
-                    arms.failed = true;
-                    self.bind_unknown(fields);
-                    return;
-                };
-                let Some((owner, full, declared)) = self.variant_info(vdef) else {
-                    arms.failed = true;
-                    self.bind_unknown(fields);
-                    return;
-                };
-                self.pattern_type(scrut, owner, at, arms);
-                if let Some(&(_, first)) = arms.covered.iter().find(|(v, _)| *v == vdef) {
-                    let (line, col) = self.position(first);
-                    self.error(
-                        CheckErrorKind::Unreachable,
-                        at,
-                        "this arm can never match".to_owned(),
-                        None,
-                        Some(format!("`{full}` is already matched at {line}:{col}")),
-                    );
-                } else if arms.wild.is_none() {
-                    arms.covered.push((vdef, at));
-                }
-                self.bind_fields(&full, &declared, fields, *rest, at);
-            }
-            PatternKind::Error => arms.failed = true,
-        }
-    }
-
-    /// A variant pattern of the enum `owner` against the value's type.
-    fn pattern_type(&mut self, scrut: &Ty, owner: DefId, at: Span, arms: &mut Arms) {
-        let ename = self.enums.get(&owner).map_or("?", |e| e.name);
-        match scrut {
-            Ty::Enum { def } if *def == owner => {}
-            Ty::Error | Ty::Never => {}
-            t if t.is_gradual() => {
-                match arms.scrut_enum {
-                    None => arms.scrut_enum = Some(owner),
-                    Some(e) if e == owner => {}
-                    Some(e) => {
-                        let earlier = self.enums.get(&e).map_or("?", |i| i.name);
-                        arms.failed = true;
-                        self.error(
-                        CheckErrorKind::Mismatch,
-                        at,
-                        format!("this pattern is a `{ename}`, but an earlier arm matches a `{earlier}`"),
-                        None,
-                        None,
-                    );
-                    }
-                }
-            }
-            other => {
-                arms.failed = true;
-                let shown = self.show(other);
-                self.error(
-                    CheckErrorKind::Mismatch,
-                    at,
-                    format!("this pattern is a `{ename}`, but the value matched is a `{shown}`"),
-                    None,
-                    None,
-                );
-            }
-        }
-    }
-
     /// A variant pattern's fields, each named once and bound to its type
     /// (`w`, `w: width`, or `w: _` to bind nothing); without `..` every field
     /// is named (decision 148).
-    fn bind_fields(
+    pub(crate) fn bind_fields(
         &mut self,
         full: &str,
         declared: &[(&'a str, Ty)],
@@ -386,55 +260,12 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// Binds a pattern's names when its variant isn't known.
-    fn bind_unknown(&mut self, fields: &[FieldPattern<'a>]) {
+    pub(crate) fn bind_unknown(&mut self, fields: &[FieldPattern<'a>]) {
         for f in fields {
             if let Some(def) = self.def_of(f.bind) {
                 self.locals.insert(def, Ty::Error);
             }
         }
-    }
-
-    /// A `match` without `_` covers every variant of its enum (decision 145);
-    /// one on anything else needs a `_` arm (decision 143).
-    #[inline(never)]
-    fn exhaustive(&mut self, scrut: &Ty, arms: &Arms, at: Span) {
-        if arms.wild.is_some() || arms.failed {
-            return;
-        }
-        let Some(def) = arms.scrut_enum else {
-            if !arms.variants_named && !scrut.is_gradual() && !matches!(scrut, Ty::Never) {
-                let shown = self.show(scrut);
-                self.error(
-                    CheckErrorKind::NotExhaustive,
-                    at,
-                    format!("a `match` on `{shown}` needs a `_` arm"),
-                    None,
-                    None,
-                );
-            }
-            return;
-        };
-        let Some(info) = self.enums.get(&def) else {
-            return;
-        };
-        let missing: Vec<String> = info
-            .variants
-            .iter()
-            .filter(|v| !arms.covered.iter().any(|(c, _)| *c == v.def))
-            .map(|v| format!("{}.{}", info.name, v.name))
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let refs: Vec<&str> = missing.iter().map(String::as_str).collect();
-        let list = name_list(&refs);
-        self.error(
-            CheckErrorKind::NotExhaustive,
-            at,
-            format!("this `match` doesn't cover {list}"),
-            None,
-            Some("add an arm for each, or `_ =>` for the rest".to_owned()),
-        );
     }
 
     /// `a == b` or `a != b` with an enum or a struct on either side (decision
@@ -641,23 +472,8 @@ impl<'a> Checker<'a, '_> {
     }
 }
 
-/// What a `match`'s arms have covered so far.
-struct Arms {
-    /// The enum matched: the value's type, or for a value of unknown type,
-    /// the enum the first variant pattern names.
-    scrut_enum: Option<DefId>,
-    /// The variants matched before any `_`, each with its pattern.
-    covered: Vec<(DefId, Span)>,
-    /// The first `_` arm.
-    wild: Option<Span>,
-    /// True once an arm names a variant.
-    variants_named: bool,
-    /// True once a pattern failed to check, so coverage isn't reported too.
-    failed: bool,
-}
-
 /// `` `a` ``, `` `a` and `b` ``, or `` `a`, `b` and 2 more ``.
-fn name_list(names: &[&str]) -> String {
+pub(crate) fn name_list(names: &[&str]) -> String {
     let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
     match quoted.len() {
         0 => String::new(),

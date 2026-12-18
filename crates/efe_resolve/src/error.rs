@@ -63,6 +63,9 @@ pub enum ResolveErrorKind {
     UnknownMember,
     /// `Shape.Name` where the enum `Shape` has no variant `Name` (Stage G2).
     UnknownVariant,
+    /// A name bound in an alternative of an or-pattern, which binds no names
+    /// in G2 (decision 143).
+    OrPatternBinding,
     /// `self` declared where it is not allowed: anywhere but the first parameter
     /// of a layer method, or with a type annotation.
     InvalidSelf,

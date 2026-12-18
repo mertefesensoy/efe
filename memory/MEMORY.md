@@ -360,10 +360,14 @@ What exists (describe content here, not branch status, which goes stale):
     place stays gen/kill and how the constant evaluation mirrors the run;
     section 6 the shapes, the pass's time, the memory and the timing.
   - `2026-12-18-g2a-enums-and-match.md`. Section 5 lists 23 choices made
-    while building: 1 and 2 decided (decisions 150, 151), the other 21
-    waiting for the owner's review on Linux; section 3 the parser's
+    while building: 1 and 2 decided (decisions 150, 151), 3–23 accepted
+    (decision 152); section 3 the parser's
     one-frame `match` and the run-time work lists; section 6 the acceptance
     test, the stack bisection and the timing.
+  - `2026-12-18-g2b-patterns.md`. Section 5 lists 20 choices made while
+    building, waiting for the owner's sign-off; section 4 the interval
+    arithmetic of coverage; section 6 the stack regression caught and the
+    older constant-chain gap found.
   - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
     made while building, accepted (decision 133), 6 more from the review
     fixes, accepted (decision 139), and the TODOs; section 4 why
@@ -1303,6 +1307,37 @@ Stage G2 (enums and `match`), decided with the owner at its plan
      one, it is an error whose hint quotes it in a block: `` an assignment
      is a statement: put it in a block, as in `=> { more = false; }` ``.
      G2a's other 21 choices wait for the owner's review on Linux.
+152. **G2a merges (PR #21, `79036d5`) and its choices 3–23 are accepted**
+     after the owner's review on Linux.
+153. **A `_` arm after every value is already covered is unreachable**
+     (decision 147 applied, found in the review): `Shape.Circle(r) => r,
+     Shape.Rect(..) => 1.0, Shape.Empty => 2.0, _ => 0.0` compiles on G2a,
+     and in G2b it is an error whose hint says every variant is already
+     covered. The same rule holds for G2b's integer coverage: a `_` after
+     `..0x80` and `0x80..` on a `u8`.
+
+Stage G2b, decided with the owner at its plan (2026-12-18):
+
+154. **Constants as patterns, top-level and local:** a top-level constant
+     or an immutable local `let` whose value is known while compiling,
+     integer, `bool` or `str` (`let KW_FN = "fn";`), so a lexer can name
+     its keywords as well as its bytes. Any other name in a pattern is an
+     error with the hint to compare it in an `if`.
+155. **Or-pattern alternatives that can never match are errors, each:**
+     an alternative fully covered by earlier arms, or by earlier
+     alternatives of its own arm, is an error at that alternative. Partial
+     overlap is fine, and the first arm wins.
+156. **`efe ir` prints patterns in the arm header, folded:** each
+     alternative with constants replaced by their values, as literals
+     (`48 | 50..58 | ..0 => {`, `"fn" => {`, `true => {`). The verifier
+     checks coverage with intervals.
+157. **`examples/enums.efe` is a tiny front end,** using only what exists
+     after G2: a tokenizer matching bytes by range, its tokens in a
+     recursive enum (`Toks.Cons(t: Tok, rest: Toks)`, not a list), a
+     recursive-descent parser into an `Expr` enum, and an evaluator. Bad
+     input (`12 * (3 +)`) ends with a message from the program, not an
+     interpreter error. A test checks its output, and it joins the
+     examples in the moves on/off test.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1552,15 +1587,25 @@ constants as patterns, unreachable arms, and the example.
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G2** (decisions 142–149): G1e merged (PR #20, `0dc3a5b`).
-  Branch `g2` holds decision 141's three follow-ups (to commit alone first,
-  from `scratchpad/g2-followups.patch` with `git apply --cached`) and G2a
-  (enums, construction, `==`, printing, `match` on variants, the IR op, the
-  moves pass, the fuzzer's arms, the 1,000,000-node acceptance), both
-  uncommitted until the owner says so. Then G2b: literal, range and
-  or-patterns, constants as patterns (decision 147), integer coverage
-  (decision 146), unreachable literals and ranges, `examples/enums.efe`.
-  Ask before each first commit and every push.
+- **Stage G2b** (decisions 142–157): G2a merged (PR #21, `79036d5`).
+  Branch `g2b` holds G2b, uncommitted until the owner says so: literal,
+  range, constant and or-patterns, integer and `bool` coverage, unreachable
+  arms and alternatives (a `_` after full coverage too), and
+  `examples/enums.efe`. Ask before its first commit and every push. Then
+  G3 (lists, maps, generics over types, the memory model): plan it with
+  questions.
+- **An older stack gap, found in G2b, not fixed** (present on `main` since
+  G1d): a long chain of literals in an adaptive local (`let s = 1 + 1 + …`,
+  760 terms) inside 250 nested `if`s needs 1,730 KiB to check in a debug
+  build, over the 1 MiB the stack tests promise, because `constant_expr`,
+  `consts::eval`, `has_bits` and `has_division` recurse down the chain. No
+  test covers the shape. A fix makes them walk with work lists, as the
+  rest of the checker does.
+- **For G3's memory model:** two 1,000,000-node lists and their printed
+  text peaked at about 600 MiB on Linux (the owner's measurement, G2a's
+  acceptance test), a few hundred bytes per node: each `EnumVal` is an
+  `Rc` with a `Vec` of `Value`s, and a `Value` holds a whole tensor
+  header. A compact layout for enums and small structs belongs there.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Measure stack, don't guess it.** A deep construct's stack cost per

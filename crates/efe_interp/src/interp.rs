@@ -646,29 +646,95 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Ok(Flow::Next);
         };
         let v = self.get(fr, *value, op.span)?;
-        let Some(arm) = arms.iter().find(|a| arm_matches(&a.pattern, &v)) else {
-            return Err(self.no_arm(&v, arms, op.span));
+        let mut chosen = None;
+        'arms: for arm in arms {
+            for p in &arm.patterns {
+                if self.alt_matches(p, &v, op.span)? {
+                    chosen = Some(arm);
+                    break 'arms;
+                }
+            }
+        }
+        let Some(arm) = chosen else {
+            return Err(self.no_arm(&v, op.span));
         };
         bind_arm(fr, arm, v);
         let flow = self.block(func, f, fr, &arm.body, op.span)?;
         self.finish_region_op(fr, op, flow)
     }
 
-    /// No arm matches: possible only when the value's type isn't known
-    /// statically, so it is of another type than the arms' enum.
+    /// True if alternative `p` matches `v`. A value of another kind than
+    /// `p` expects, possible only in untyped code, is an error where typed
+    /// code would get one while compiling (Stage G2b).
+    fn alt_matches(&self, p: &ArmPattern, v: &Value, at: Span) -> R<bool> {
+        match p {
+            ArmPattern::Wild => Ok(true),
+            ArmPattern::Variant { def, variant } => match v {
+                Value::Enum(e) if e.def == *def => Ok(e.variant == *variant),
+                _ => Err(self.wrong_kind(&format!("a `{}`", self.m.def_name(*def)), v, at)),
+            },
+            ArmPattern::Int(n) => Ok(self.match_int(v, &[Some(*n)], at)? == *n),
+            ArmPattern::Range { start, end } => {
+                let x = self.match_int(v, &[*start, *end], at)?;
+                Ok(start.is_none_or(|s| x >= s) && end.is_none_or(|e| x < e))
+            }
+            ArmPattern::Bool(b) => match v {
+                Value::Tensor(t) if t.as_bool().is_some() => Ok(t.as_bool() == Some(*b)),
+                _ => Err(self.wrong_kind("a `bool`", v, at)),
+            },
+            ArmPattern::Str(s) => match v {
+                Value::Str(x) => Ok(x.as_str() == s),
+                _ => Err(self.wrong_kind("a `str`", v, at)),
+            },
+        }
+    }
+
+    /// The integer an integer or range pattern tests. A pattern number the
+    /// value's type can't hold is an error, as it is while compiling in
+    /// typed code (decision 146); a weak value has no type to hold to.
+    fn match_int(&self, v: &Value, numbers: &[Option<i128>], at: Span) -> R<i128> {
+        let Value::Tensor(t) = v else {
+            return Err(self.wrong_kind("an integer", v, at));
+        };
+        let Some(x) = t.as_int() else {
+            return Err(self.wrong_kind("an integer", v, at));
+        };
+        if !t.weak {
+            if let ElemType::Num(d) = t.dtype() {
+                let (lo, hi) = crate::value::int_range(d);
+                if let Some(n) = numbers.iter().flatten().find(|n| !(lo..=hi).contains(*n)) {
+                    let f = Fail::new(format!(
+                        "the pattern `{n}` doesn't fit `{}`, which holds {lo} to {hi}",
+                        d.as_str()
+                    ));
+                    return Err(self.fail(f, at));
+                }
+            }
+        }
+        Ok(x)
+    }
+
+    /// A value of another kind than a pattern expects.
     #[cold]
     #[inline(never)]
-    fn no_arm(&self, v: &Value, arms: &[MatchArm], at: Span) -> Stop {
+    fn wrong_kind(&self, wanted: &str, v: &Value, at: Span) -> Stop {
         let shown = type_text(v, &|d| self.m.def_name(d).to_owned());
-        let wanted = arms.iter().find_map(|a| match a.pattern {
-            ArmPattern::Variant { def, .. } => Some(self.m.def_name(def).to_owned()),
-            ArmPattern::Wild => None,
-        });
-        let message = match wanted {
-            Some(w) => format!("this `match` matches a `{w}`, not `{shown}`"),
-            None => format!("no arm of this `match` matches `{shown}`"),
-        };
-        self.fail(Fail::new(message), at)
+        self.fail(
+            Fail::new(format!("this `match` matches {wanted}, not `{shown}`")),
+            at,
+        )
+    }
+
+    /// No arm matched: the arms' coverage, which the checker and the
+    /// verifier both require, makes this unreachable; kept as a backstop.
+    #[cold]
+    #[inline(never)]
+    fn no_arm(&self, v: &Value, at: Span) -> Stop {
+        let shown = type_text(v, &|d| self.m.def_name(d).to_owned());
+        self.fail(
+            Fail::new(format!("no arm of this `match` matches `{shown}`")),
+            at,
+        )
     }
 
     /// The value an op with a region gives: what its region yielded, or `()`.
@@ -2499,16 +2565,6 @@ fn bytes_text(n: usize) -> String {
 /// Two values `==` compares, with the field they are: its owner's name
 /// (`P` or `Shape.Circle`) and the field's.
 type Pair<'v> = (&'v Value, &'v Value, Option<(String, String)>);
-
-/// True if `pattern` matches `v`.
-fn arm_matches(pattern: &ArmPattern, v: &Value) -> bool {
-    match pattern {
-        ArmPattern::Wild => true,
-        ArmPattern::Variant { def, variant } => {
-            matches!(v, Value::Enum(e) if e.def == *def && e.variant == *variant)
-        }
-    }
-}
 
 /// Defines an arm's binds from the matched value's fields: moved out when
 /// the value has one owner, shared otherwise.

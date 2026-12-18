@@ -105,3 +105,81 @@ fn a_million_node_list_is_built_compared_printed_and_dropped() {
     assert!(printed.ends_with(&format!("List.Nil{}", ")".repeat(1_000_000))));
     assert_eq!(printed.matches("List.Cons(").count(), 1_000_000);
 }
+
+// ----- Stage G2b: literal, range, constant and or-patterns -----
+
+#[test]
+fn literals_ranges_constants_and_alternatives_match_in_order() {
+    let src = "let DIGIT0 = 0x30;\nlet KW_FN = \"fn\";\nlet ON = true;\n\nfn class(b: u8) -> str {\n    match b {\n        DIGIT0..0x3A => \"digit\",\n        0x41..0x5B | 0x61..0x7B => \"letter\",\n        0x20 | 0x09 | 0x0A => \"space\",\n        ..0x20 => \"control\",\n        0x80.. => \"high\",\n        _ => \"other\",\n    }\n}\n\nfn word(w: str) -> i64 {\n    let kw_let = \"let\";\n    match w {\n        KW_FN => 1,\n        kw_let | \"mut\" => 2,\n        _ => 0,\n    }\n}\n\nfn flag(b: bool) -> i64 {\n    match b {\n        ON => 1,\n        false => 0,\n    }\n}\n\nfn sign(x: i8) -> i64 {\n    match x {\n        ..0 => -1,\n        0 => 0,\n        1.. => 1,\n    }\n}\n\nfn first(x: i64) -> i64 {\n    // Partial overlap is fine; the first arm wins (decision 155).\n    match x {\n        0..10 => 1,\n        5..20 => 2,\n        _ => 3,\n    }\n}\n\nfn main() {\n    print(class(0x35), class(0x61), class(0x20), class(0x05), class(0xC3), class(0x2B), class(0x7F));\n    print(word(\"fn\"), word(\"let\"), word(\"mut\"), word(\"x\"));\n    print(flag(true), flag(false), sign(-128), sign(0), sign(127));\n    print(first(7), first(12), first(-1), first(20));\n}\n";
+    assert_eq!(
+        run(src),
+        "digit letter space control high other other\n1 2 2 0\n1 0 -1 0 1\n1 2 3 3\n"
+    );
+}
+
+#[test]
+fn untyped_patterns_check_at_run_time_as_typed_code_compiles() {
+    // A value of another kind, and a number its type can't hold: errors
+    // when the program runs, where typed code fails to compile.
+    let e = error(
+        "fn f(x) -> _ {\n    match x {\n        0x30..0x3A => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    print(f(\"a\"));\n}\n",
+    );
+    assert!(
+        e.starts_with("runtime error: this `match` matches an integer, not `str`\n"),
+        "{e}"
+    );
+    let e = error(
+        "fn f(x) -> _ {\n    match x {\n        300 => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    print(f(u8(3)));\n}\n",
+    );
+    assert!(
+        e.starts_with("runtime error: the pattern `300` doesn't fit `u8`, which holds 0 to 255\n"),
+        "{e}"
+    );
+    // A weak value has no type to hold to; it matches by value.
+    let out = run(
+        "fn f(x) -> _ {\n    match x {\n        300 => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    print(f(300), f(3), f(u16(300)));\n}\n",
+    );
+    assert_eq!(out, "1 0 1\n");
+    let e = error(
+        "fn f(x) -> _ {\n    match x {\n        \"a\" => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    print(f(true));\n}\n",
+    );
+    assert!(
+        e.starts_with("runtime error: this `match` matches a `str`, not `bool`\n"),
+        "{e}"
+    );
+}
+
+/// `examples/enums.efe` (Stage G2b, decision 157) prints exactly this:
+/// every failure is the program's own message, not an interpreter error.
+#[test]
+fn the_enums_example_tokenizes_parses_and_evaluates() {
+    let src = include_str!("../../../examples/enums.efe");
+    let expected = "\
+input:  12 * (3 + 4) - 5
+tokens: 12 `*` `(` 3 `+` 4 `)` `-` 5
+tree:   (- (* 12 (+ 3 4)) 5)
+value:  79
+input:  neg 7 + abs (2 - 9) * 3
+tokens: `neg` 7 `+` `abs` `(` 2 `-` 9 `)` `*` 3
+tree:   (+ (neg 7) (* (abs (- 2 9)) 3))
+value:  14
+input:  100 / (4 - 2 * 2)
+tokens: 100 `/` `(` 4 `-` 2 `*` 2 `)`
+tree:   (/ 100 (- 4 (* 2 2)))
+error:  division by zero
+input:  12 * (3 +)
+tokens: 12 `*` `(` 3 `+` `)`
+error:  expected a number or `(`, found `)`
+input:  2 # 3
+error:  unexpected byte 0x23 at byte 2
+input:  pow 2 3
+error:  unknown word `pow` at byte 0
+input:  (1 + 2
+tokens: `(` 1 `+` 2
+error:  expected `)`, found the end
+input:  1 2
+tokens: 1 2
+error:  unexpected 2 after the expression
+";
+    assert_eq!(run(&src.replace("\r\n", "\n")), expected);
+}

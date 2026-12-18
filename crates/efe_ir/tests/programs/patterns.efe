@@ -1,0 +1,50 @@
+/// Stage G2b: literal, range, constant and or-patterns in arm headers, each
+/// folded to its value (decision 156).
+let ZERO = 0x30;
+let KW_FN = "fn";
+let ON = true;
+
+fn class(b: u8) -> i64 {
+    let nine = 0x3A;
+    match b {
+        ZERO..nine => 0,
+        0x41..0x5B | 0x61..0x7B => 1,
+        ..0x20 | 0x7F => 2,
+        0x80.. => 3,
+        _ => 4,
+    }
+}
+
+fn sign(x: i8) -> i64 {
+    match x {
+        ..0 => -1,
+        0 => 0,
+        1.. => 1,
+    }
+}
+
+fn word(w: str) -> i64 {
+    match w {
+        KW_FN | "let" => 1,
+        "a\tb" => 2,
+        _ => 0,
+    }
+}
+
+fn flag(b: bool) -> i64 {
+    match b {
+        ON => 1,
+        false => 0,
+    }
+}
+
+fn any(x) -> _ {
+    match x {
+        -5..5 => 0,
+        _ => 1,
+    }
+}
+
+fn main() {
+    print(class(0x35), sign(-3), word("fn"), flag(true), any(7));
+}

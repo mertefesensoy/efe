@@ -629,6 +629,32 @@ pub enum PatternKind<'a> {
         /// True if `..` stands for the fields not named.
         rest: bool,
     },
+    /// A literal (Stage G2b, decision 143): an integer, a `str`, `true` or
+    /// `false`. A float is kept so the checker can report it: there are no
+    /// float patterns.
+    Lit {
+        /// The literal.
+        lit: Lit<'a>,
+        /// True if a `-` was written right before it.
+        negative: bool,
+    },
+    /// A constant's name (decision 154): a top-level constant or an
+    /// immutable local whose value is known while compiling. A pattern never
+    /// binds a bare name.
+    Name(Ident<'a>),
+    /// A half-open integer range (decision 146): `0x30..0x3A` (start
+    /// included, end excluded), `0x80..` to the type's end, `..0x30` from
+    /// its start. Each bound is a `Lit` or `Name` pattern; at least one is
+    /// written.
+    Range {
+        /// The first value matched, if written.
+        start: Option<Box<Pattern<'a>>>,
+        /// The first value after the range, if written.
+        end: Option<Box<Pattern<'a>>>,
+    },
+    /// Alternatives, at least two: `A | B` (decision 143). They bind no
+    /// names in G2, and none is itself an `Or`.
+    Or(Vec<Pattern<'a>>),
     /// A pattern that could not be parsed (already reported).
     Error,
 }

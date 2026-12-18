@@ -576,13 +576,30 @@ error: matmul inner dimensions don't match
     matches. A pattern is `_`, or a variant naming the fields it binds by
     name, in any order: `Shape.Rect(w, h)`, `Shape.Rect(w: width, ..)`
     renames `w` and stands `..` for the rest, `w: _` binds nothing. Without
-    `..` a pattern names every field. An arm's value is an expression or a
+    `..` a pattern names every field.
+  - **Literal, range, constant and or-patterns** (Stage G2b, decisions
+    143, 146, 154, 155). On an integer: a number (`0x41`, `-1`), a
+    half-open range (`0x30..0x3A` includes its start and stops before its
+    end; `0x80..` runs to the type's end and `..0x30` from its start), or a
+    constant. On a `bool`: `true`, `false`. On a `str`: a text. A constant
+    is a top-level constant or an immutable local whose value is known
+    while compiling (`let KW_FN = "fn";`); any other name is an error with
+    the hint to compare in an `if`, and a name never binds, so `n =>` is an
+    error with the hint to write `_`. `A | B` takes either; it binds no
+    names. There are no float patterns. A number or bound the value's type
+    can't hold, and an empty range (`5..5`), are errors. An arm's value is an expression or a
     block; an assignment or a `return` goes in a block, `=> { x = 1; }`,
     and written without one it is an error whose hint quotes it in a block
     (decision 151).
-  - A `match` on an enum covers every variant or has a `_` arm, else it is
-    an error listing what it misses. An arm that can never match (a variant
-    matched before, or anything after `_`) is an error. The arms' values
+  - Without `_`, a `match` covers its value's type: every variant of an
+    enum, every integer of its type (`..0x80` and `0x80..` cover a `u8`;
+    a gap is named as a pattern, `` this `match` doesn't cover `58..` ``),
+    or `true` and `false`. A `str`, and an integer whose type is known only
+    when the program runs, need `_`. An arm, or one alternative of an arm,
+    that earlier ones already cover can never match and is an error: a
+    repeated variant or literal, a covered range, anything after `_`, and a
+    `_` after everything is covered (`every variant of `Shape` is already
+    covered`). Partial overlap is fine; the first arm wins. The arms' values
     join as an `if`'s branches do; in statement position they are dropped.
     A value of unknown type is matched against the enum its patterns name.
   - An enum has no fields to read: `s.r` is an error with the hint to match
@@ -767,7 +784,9 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   A `match` is an op with one region per arm, each headed by its pattern:
   `@Shape.Rect(w: %5, h: %6) => {` defines the fields the arm binds, in
   field order (a field not bound isn't listed), and `_ => {` matches
-  anything. Each region ends as an `if`'s does.
+  anything. Since Stage G2b an arm's alternatives are folded to values and
+  joined by ` | ` (decision 156): `48..58 | 65 => {`, `..0 => {`, `"fn" |
+  "let" => {`, `true => {`. Each region ends as an `if`'s does.
 - **Control flow is structured.** `if` has two regions, which yield its value;
   `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
   has a condition region and a body. `return` ends any region and leaves the
@@ -863,8 +882,11 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   Tok.Word(s: s + "x"), … }` appends in place. Dropping, comparing and
   printing never recurse once per field: a 1,000,000-node list is built,
   compared, printed and freed in constant stack (decision 144). A value of
-  another type than a `match`'s arms expect, possible only in untyped code,
-  is a runtime error: `` this `match` matches a `Shape`, not `i64` ``.
+  another kind than an arm's pattern expects, possible only in untyped
+  code, is a runtime error where typed code fails to compile (`` this
+  `match` matches a `Shape`, not `i64` ``), and so is a pattern number its
+  type can't hold (`` the pattern `300` doesn't fit `u8` ``); a weak value
+  matches by value.
 - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
   is rounded to its element type, to nearest with ties to even; `@` and the
   reductions accumulate in `f32` (`f64`) and round once. Integers compute
@@ -1228,6 +1250,52 @@ text and back: -41 0.1
 A test in `crates/efe_interp/tests/conversions.rs` checks this output
 exactly.
 
+## A tiny front end: `examples/enums.efe`
+
+`examples/enums.efe` (Stage G2b, decision 157) needs no data. It turns
+arithmetic text into tokens, tokens into a tree, and the tree into a value,
+using only what Stage G2 has: the tokenizer matches bytes by range against
+named constants (`ZERO..COLON => …`) and words against `str` constants
+(`KW_NEG => …`); the tokens are a recursive enum (`Toks.Cons(t: Tok, rest:
+Toks)`), since lists come in Stage G3; a recursive-descent parser builds an
+`Expr` enum; and every failure is an enum value the program prints, so no
+input stops it with an interpreter error:
+
+```sh
+cargo run --release --bin efe -- run examples/enums.efe
+```
+
+```text
+input:  12 * (3 + 4) - 5
+tokens: 12 `*` `(` 3 `+` 4 `)` `-` 5
+tree:   (- (* 12 (+ 3 4)) 5)
+value:  79
+input:  neg 7 + abs (2 - 9) * 3
+tokens: `neg` 7 `+` `abs` `(` 2 `-` 9 `)` `*` 3
+tree:   (+ (neg 7) (* (abs (- 2 9)) 3))
+value:  14
+input:  100 / (4 - 2 * 2)
+tokens: 100 `/` `(` 4 `-` 2 `*` 2 `)`
+tree:   (/ 100 (- 4 (* 2 2)))
+error:  division by zero
+input:  12 * (3 +)
+tokens: 12 `*` `(` 3 `+` `)`
+error:  expected a number or `(`, found `)`
+input:  2 # 3
+error:  unexpected byte 0x23 at byte 2
+input:  pow 2 3
+error:  unknown word `pow` at byte 0
+input:  (1 + 2
+tokens: `(` 1 `+` 2
+error:  expected `)`, found the end
+input:  1 2
+tokens: 1 2
+error:  unexpected 2 after the expression
+```
+
+A test in `crates/efe_interp/tests/enums.rs` checks this output exactly, and
+the example runs with moves on and off in `moves.rs`.
+
 ## Parser API
 
 ```rust
@@ -1434,9 +1502,11 @@ as `a + b |> f` is (decision 120).
   `[[1, 2], [3, 4]]`), blocks, `if` and `match` expressions, `grad(...)` and
   `f"…"` strings.
 - **`match`** (Stage G2a) is `"match" expr "{" arm ("," arm)* [","] "}"`,
-  with `arm = pattern "=>" expr` and `pattern = "_" | IDENT "." IDENT [ "("
-  [ field ("," field)* ] [ "," ".." ] ")" ]`, a field being `name`, `name:
-  binding` or `name: _`. The `,` after an arm whose value is a block may be
+  with `arm = pattern "=>" expr`, `pattern = alt ("|" alt)*` and `alt = "_"
+  | IDENT "." IDENT [ "(" [ field ("," field)* ] [ "," ".." ] ")" ] | bound
+  | [bound] ".." [bound]` (a range names at least one bound), a field being
+  `name`, `name: binding` or `name: _`, and a bound a literal (`-` allowed
+  before a number) or a name (Stage G2b). The `,` after an arm whose value is a block may be
   left out. A `match` has at least one arm, and counts as one nesting
   level, as an `if` does. Each hole of an `f"…"` is parsed as one expression by a parser of
   its own, counted as one nesting level, as a parenthesis is.
@@ -1872,7 +1942,8 @@ The following are deliberately left out of v1:
   delimiters, depth limits, the struct-literal TODO error), the Stage 2a forms
   (dtype variables, rests, dimension arithmetic and its errors, struct
   dimensions, bodies left out), `where` clauses and their recovery, `enum`
-  items and `match` with their errors (Stage G2a, `enums.rs`), the sample
+  items and `match` with their errors (Stage G2a, `enums.rs`; since G2b
+  literal, range, constant and or-patterns, and their errors), the sample
   program, and the fuzz test. They
   assert on `to_sexpr` output, so they read like the grammar.
 - **The parser's stack test** in `crates/efe_parser/tests/stack.rs`: every
@@ -1891,7 +1962,8 @@ The following are deliberately left out of v1:
   - enums (Stage G2a), in `enums.rs`: what `Shape.Circle` resolves to, an
     unknown variant naming the closest, duplicates, a pattern on a struct
     or an unknown name, an arm's names being its own, a local hiding an
-    enum;
+    enum; and since G2b, names in patterns resolving to constants (an
+    unknown one with the hint to write `_`) and or-patterns binding none;
   - the sample program, in `sample.rs`;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still parse
     cleanly. One is a 760-term chain inside 250 nested `if` statements. The
@@ -1937,6 +2009,11 @@ The following are deliberately left out of v1:
     a recursive enum, `==` on enums and structs with its errors (a tensor
     field, two types, `<`), struct cycles, and the hints for `s.r` and
     `str(s)`;
+  - Stage G2b's patterns, in `patterns.rs`: coverage of `bool`, `i8`, `u8`
+    and `i4` without `_`, gaps named as patterns, `_` after full coverage,
+    covered literals, ranges and alternatives (by one pattern or several),
+    numbers and bounds outside the type, empty ranges, constants of every
+    kind (top-level and local) and other names, and kinds that don't fit;
   - layers as values, in `layers.rs`: building from initializers and named
     members, the `param` rule, cycles, gradients, layer arithmetic, `norm` of
     a layer, `normal` and `uniform`, constant values in labels, and the
@@ -1976,7 +2053,9 @@ The following are deliberately left out of v1:
     verifies and expects that rule's error, so a verifier that accepted
     everything would fail (since G2a also a `match` missing a variant or
     every arm, a bind of a field or a variant that doesn't exist, and an
-    `enum.new` with a field too few);
+    `enum.new` with a field too few; since G2b an integer `match` missing
+    values, a number or bound outside its type, a pattern of another kind,
+    and binds on an arm of alternatives);
   - a 1 MiB stack test, in `stack.rs`: the checker's deepest shapes, plus long
     and nested short-circuits, a 1,000-part `str` append and text in 250
     parentheses, lowered, verified and printed.
@@ -2052,6 +2131,10 @@ The following are deliberately left out of v1:
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Stage G2b, in `enums.rs`: literal, range, constant and or-patterns in
+    order (partial overlap, first arm wins), untyped code's runtime errors
+    (another kind, a number its type can't hold) and weak values matching
+    by value, and `examples/enums.efe`'s exact output;
   - Stage G2a, in `enums.rs`: arms with their fields, printing, `==` on
     variants and fields, a `NaN` field never equal to itself, untyped code's
     runtime errors (a value of another type, a field's type, a tensor field,
@@ -2274,6 +2357,7 @@ examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe
 examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
 examples/strings.efe       text and bits: word counts, a formatted table, packing three fields into a u32 and back
+examples/enums.efe         a tiny front end: arithmetic text to tokens to a tree to a value, with enums and `match`
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  a byte-level transformer that trains on Tiny Shakespeare and writes text (data in `data/`); uses nearly every construct of the grammar
 std/prelude.efe            the standard library: built-in functions as signatures written in Efe

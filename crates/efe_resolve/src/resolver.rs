@@ -816,20 +816,59 @@ impl<'a> Resolver<'a> {
     /// A `match`: its value, then each arm in a scope of its own, holding the
     /// names its pattern binds (each once).
     fn visit_match(&mut self, m: &efe_parser::MatchExpr<'a>) {
+        use efe_parser::PatternKind;
         self.visit_expr(&m.scrutinee);
         for arm in &m.arms {
             self.push_scope();
-            if let efe_parser::PatternKind::Variant {
+            let alts: &[efe_parser::Pattern<'a>] = match &arm.pattern.kind {
+                PatternKind::Or(alts) => alts,
+                _ => std::slice::from_ref(&arm.pattern),
+            };
+            let or = alts.len() > 1;
+            let mut bound: Vec<Ident<'a>> = Vec::new();
+            for alt in alts {
+                self.visit_alternative(alt, or, &mut bound);
+            }
+            self.visit_expr(&arm.body);
+            self.pop_scope();
+        }
+    }
+
+    /// One alternative of an arm's pattern: its enum and variant, the names
+    /// it binds (each once; none in an or-pattern, decision 143), and its
+    /// constants (decision 154).
+    fn visit_alternative(
+        &mut self,
+        alt: &efe_parser::Pattern<'a>,
+        or: bool,
+        bound: &mut Vec<Ident<'a>>,
+    ) {
+        use efe_parser::PatternKind;
+        match &alt.kind {
+            PatternKind::Variant {
                 enum_name,
                 variant,
                 fields,
                 ..
-            } = &arm.pattern.kind
-            {
+            } => {
                 self.resolve_pattern_variant(*enum_name, *variant);
-                let mut bound: Vec<Ident<'a>> = Vec::new();
                 for f in fields {
                     if f.bind.name == "_" {
+                        continue;
+                    }
+                    if or {
+                        self.error(
+                            ResolveErrorKind::OrPatternBinding,
+                            f.bind.span,
+                            format!(
+                                "an or-pattern binds no names, so `{}` isn't bound",
+                                f.bind.name
+                            ),
+                            Some(format!(
+                                "write `{}: _` or `..`, or give the variant an arm of its own",
+                                f.field.name
+                            )),
+                        );
                         continue;
                     }
                     if let Some(first) = bound.iter().find(|b| b.name == f.bind.name).copied() {
@@ -840,9 +879,41 @@ impl<'a> Resolver<'a> {
                     self.bind_new(f.bind, DefKind::Local { mutable: false });
                 }
             }
-            self.visit_expr(&arm.body);
-            self.pop_scope();
+            PatternKind::Name(name) => self.resolve_pattern_name(*name),
+            PatternKind::Range { start, end } => {
+                for b in [start, end].into_iter().flatten() {
+                    if let PatternKind::Name(name) = &b.kind {
+                        self.resolve_pattern_name(*name);
+                    }
+                }
+            }
+            PatternKind::Wild
+            | PatternKind::Lit { .. }
+            | PatternKind::Or(_)
+            | PatternKind::Error => {}
         }
+    }
+
+    /// A constant's name in a pattern (decision 154). A pattern never binds
+    /// a bare name, so one that names nothing gets decision 147's hint.
+    fn resolve_pattern_name(&mut self, name: Ident<'a>) {
+        let known = self.lookup_local(name.name).is_some()
+            || self.items.contains_key(name.name)
+            || self.builtins.contains_key(name.name)
+            || self.find_var(name.name).is_some();
+        if known {
+            self.resolve_value(name.name, name.span);
+            return;
+        }
+        self.error(
+            ResolveErrorKind::Undefined,
+            name.span,
+            format!("`{}` is not defined", name.name),
+            Some(
+                "a pattern never binds a name: write `_` to match anything, or name a constant"
+                    .to_owned(),
+            ),
+        );
     }
 
     fn visit_struct(&mut self, decl: &StructDecl<'a>, def: DefId) {

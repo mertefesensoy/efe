@@ -109,6 +109,9 @@ pub enum CheckErrorKind {
     /// A struct that contains itself without an enum in between, so no value
     /// of it can be built (decision 144).
     StructCycle,
+    /// A name in a pattern that isn't a constant known while compiling
+    /// (decision 154).
+    NotConstant,
 }
 
 /// Renders `err` in the lexer's caret format, with its label after the carets.
