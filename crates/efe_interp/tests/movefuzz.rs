@@ -13,7 +13,10 @@
 //! 47). Stage G3a adds generic functions (48 to 51): strings, structs and
 //! tensors passed through `idg`, and wrapped in and read out of the
 //! prelude's `Option`. Stage G3b adds a list (52 and 53): pushed onto, and
-//! walked by a loop that appends to a string.
+//! walked by a loop that appends to a string; and a list of lists (54 to
+//! 56): an item pushed onto and written back at a constant, at a `let mut`
+//! index that then changes, and from another index that may be the same
+//! (decision 190). The nested statements are 57 to 60 since.
 //!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
@@ -51,7 +54,7 @@ fn getg[type T](o: Option[T], d: T) -> T { match o { Option.Some(v) => v, Option
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 60 } else { 54 };
+    let choices = if depth < 2 { 63 } else { 57 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -132,7 +135,10 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         51 => out.push_str("a = getg(wrapg(a), b) + \"o\"; o = getg(Option.Some(v: o), st.inner);"),
         52 => out.push_str("l = push(l, a);"),
         53 => out.push_str("for y in l { b = b + y; } l = push(l, b);"),
-        54 | 55 => {
+        54 => out.push_str("ll[0] = push(ll[0], a);"),
+        55 => out.push_str("ll[k] = push(ll[k], b); k = len(ll[k]) % 2;"),
+        56 => out.push_str("ll[k] = push(ll[1 - k], a);"),
+        57 | 58 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -145,7 +151,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        56 | 57 => {
+        59 | 60 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -176,7 +182,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
 
 fn program(r: &mut R) -> String {
     let mut s = String::from(HEADER);
-    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n    let mut t = Tok.End;\n    let mut m = Mode.Off;\n    let mut mk = Mode.Off;\n    let mut l: list[str] = [];\n");
+    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n    let mut t = Tok.End;\n    let mut m = Mode.Off;\n    let mut mk = Mode.Off;\n    let mut l: list[str] = [];\n    let mut ll: list[list[str]] = [[], []];\n    let mut k = 0;\n");
     for k in 0..6 {
         writeln!(s, "    let mut k{k} = \"\";").unwrap();
     }
@@ -188,7 +194,7 @@ fn program(r: &mut R) -> String {
     }
     s.push_str("    print(a, b, n, w, kw, o.s, st.out, st.n, st.inner.s, st.w, ks.out, ks.inner.s, ks.w);\n");
     s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n");
-    s.push_str("    print(t, m, mk);\n}\n");
+    s.push_str("    print(t, m, mk, len(l), len(ll[0]), len(ll[1]), k);\n}\n");
     s
 }
 

@@ -52,7 +52,7 @@ use crate::builtins;
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
-use crate::moves::{self, FIELD_OUT, LAST_READ, Moves, PLACE_OUT};
+use crate::moves::{self, FIELD_OUT, LAST_READ, Moves, PLACE_OUT, Step};
 use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
@@ -1299,6 +1299,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                 };
                 Ok(Value::Range(bound(self, fr, start)?, bound(self, fr, end)?))
             }
+            OpKind::Index { base, indices }
+                if fr.moves.has(op.result, PLACE_OUT) && indices.len() == 1 =>
+            {
+                self.place_out_index(fr, op, *base, indices[0])
+            }
             OpKind::Index { base, indices } => {
                 if Self::is_text(fr, *base) {
                     return self.text_index(fr, *base, indices, at);
@@ -2076,20 +2081,16 @@ impl<'m, 'o> Interp<'m, 'o> {
         let Some((s, path)) = moves.place(op.result) else {
             return Err(self.internal("a moved field without its path", at));
         };
-        let mut cur = fr.slots.get_mut(s.0 as usize).and_then(Option::as_mut);
         let (last, down) = path
             .split_last()
             .ok_or_else(|| self.internal("an empty field path", at))?;
-        for i in down {
-            cur = match cur {
-                Some(Value::Struct(a) | Value::Layer(a)) => Rc::make_mut(a).fields.get_mut(*i),
-                _ => None,
-            };
-        }
-        let got = match cur {
+        let Step::Field(last) = *last else {
+            return Err(self.internal("a field path ending in an index", at));
+        };
+        let got = match Self::walk_place(fr, *s, down) {
             Some(Value::Struct(a) | Value::Layer(a)) => Rc::make_mut(a)
                 .fields
-                .get_mut(*last)
+                .get_mut(last)
                 .map(|f| std::mem::replace(f, Value::Moved)),
             _ => None,
         };
@@ -2097,6 +2098,69 @@ impl<'m, 'o> Interp<'m, 'o> {
             Some(Value::Moved) => Err(self.moved(name, at)),
             Some(v) => Ok(v),
             None => Err(self.internal(&format!("no field `{name}` to move out"), at)),
+        }
+    }
+
+    /// The value at the field path `down` inside slot `s`, each struct on
+    /// the way unshared (copied only where shared).
+    fn walk_place<'v>(
+        fr: &'v mut Frame,
+        s: efe_ir::SlotId,
+        down: &[Step],
+    ) -> Option<&'v mut Value> {
+        let mut cur = fr.slots.get_mut(s.0 as usize).and_then(Option::as_mut);
+        for step in down {
+            cur = match (cur, step) {
+                (Some(Value::Struct(a) | Value::Layer(a)), Step::Field(i)) => {
+                    Rc::make_mut(a).fields.get_mut(*i)
+                }
+                _ => None,
+            };
+        }
+        cur
+    }
+
+    /// A [`PLACE_OUT`] read of a list item (decision 190), the end of
+    /// `local.get $s`, `field`s and one `index`: the item moves out of the
+    /// list in slot `s`, which the assignment after it refills, so a list
+    /// inside a list changes in place (`xs[i] = push(xs[i], v)`). An index
+    /// out of range is the error a plain read gives.
+    #[inline(never)]
+    fn place_out_index(
+        &mut self,
+        fr: &mut Frame,
+        op: &Op,
+        base: ValueId,
+        key: ValueId,
+    ) -> R<Value> {
+        let at = op.span;
+        let k = self.get(fr, key, at)?.tensor().and_then(Tensor::as_int);
+        // The list read so far: dropped first, so the slot's is unshared.
+        drop(self.take(fr, base, at)?);
+        let moves = Rc::clone(&fr.moves);
+        let Some((s, path)) = moves.place(op.result) else {
+            return Err(self.internal("a moved item without its path", at));
+        };
+        let down = path.split_last().map_or(&[][..], |(_, d)| d);
+        let Some(Value::List(list)) = Self::walk_place(fr, *s, down) else {
+            return Err(self.internal("a moved item outside a list", at));
+        };
+        let n = list.items.len();
+        let Some(i) = k.and_then(|k| usize::try_from(k).ok()).filter(|&i| i < n) else {
+            return Err(self.fail(
+                Fail::new(format!(
+                    "index {} is out of range for a list of length {n}",
+                    k.map_or_else(|| "?".to_owned(), |k| k.to_string())
+                )),
+                at,
+            ));
+        };
+        if Rc::strong_count(list) > 1 {
+            self.stats.copies += 1;
+        }
+        match std::mem::replace(&mut Rc::make_mut(list).items[i], Value::Moved) {
+            Value::Moved => Err(self.internal("a list item read after it was moved", at)),
+            v => Ok(v),
         }
     }
 

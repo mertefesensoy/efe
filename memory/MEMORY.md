@@ -1536,6 +1536,17 @@ G3b, decided with the owner (2026-12-18):
      program's own `Option` hides the prelude's and it calls `index_of`,
      the result is the prelude's `Option`, named `std.Option` in messages,
      values and the IR (`enum @std.Option`).
+190. **Moves follow index paths** (G3b's choice 21, fixed before its PR):
+     `xs[i] = push(xs[i], v)` moves the item out of the list in `xs` and
+     writes it back, as G1d does for fields, when the index is a constant,
+     an SSA value (a loop variable, an immutable `let`), or the same `let
+     mut` variable unwritten between the read and the write. A path step is
+     a field or an index (`moves::Step`, `Key`); an index ends a path. Two
+     index steps may alias unless both are different constants, so a read
+     is checked against every step it may overlap; an item also moves when
+     the next write to the slot refills exactly it before anything reads
+     the slot. Release: 10,000 steps 0.020 s, 40,000 steps 0.036 s (1.72 s
+     and 20.4 s before). G3c reuses it for `m[k] = push(m[k], v)`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1791,15 +1802,12 @@ constants as patterns, unreachable arms, and the example.
   maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
   planned (decisions 181–188) and **built** on branch `g3b`, from `main`
-  at `aba2d10`: its first commit (`ba91463`, decision 180) is committed,
-  the lists are not. Record `2026-12-18-g3b-lists.md`, 21 choices waiting
-  for sign-off. G3b2 follows with decision 181's run-time checks. Ask
+  at `aba2d10`: commits `ba91463` (decision 180), `a84e153` (lists),
+  `b53b424` (decision 189) and the index-path moves (decision 190). Record
+  `2026-12-18-g3b-lists.md`, choices waiting for the owner's review on
+  Linux. G3b2 follows with decision 181's run-time checks. Ask
   before each first commit and every push.
-- **Open from G3b (choice 21): `xs[i] = push(xs[i], v)` is quadratic**
-  (release: 10,000 steps 1.72 s, 40,000 steps 20.4 s; taking the inner
-  list out, pushing and putting it back is linear, 0.037 s and 0.064 s).
-  Moves follow field paths (G1e), not index paths. A compiler written in
-  Efe will write this shape; the owner decides when to fix it. Ask before each first commit
+- **G3b's choice 21 is fixed** (decision 190): moves follow index paths. Ask before each first commit
   and every push.
 - **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
   checked when the program runs, so untyped code calling a generic

@@ -1010,7 +1010,11 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **Lists** (Stage G3b). A list is a value, shared until written: `xs =
   push(xs, x)`, `xs[i] = v` and the other changes write in place when the
   list is held once, through a local, a helper or a field, and copy it
-  first otherwise (`Stats::copies` counts each copy). A typed parameter
+  first otherwise (`Stats::copies` counts each copy). A list inside a list
+  changes in place too: `xs[i] = push(xs[i], v)` moves the item out and
+  writes it back when the index is a constant, an immutable value or the
+  same `let mut` variable at the read and the write (decision 190), as a
+  field does. A typed parameter
   checks only that a value is a list, at the same cost at any size (G3b2
   adds its element type, decision 181). Dropping, comparing and printing
   never recurse: a list nested 1,000,000 deep is fine (decision 183). In
@@ -2314,7 +2318,8 @@ The following are deliberately left out of v1:
     `EFE_MOVEFUZZ_SEED` for another seed; since G2 the owner's extended
     generator, with G1e's shapes, since G2a enums and `match` arms, and
     since G3a generic functions passing strings, structs and tensors, and
-    since G3b a list pushed onto and walked); in
+    since G3b a list pushed onto and walked, and a list of lists changed at
+    keys that may alias); in
     `lets.rs`, known values that don't fit a typed use as compile errors and
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
@@ -2329,10 +2334,15 @@ The following are deliberately left out of v1:
     list nested 1,000,000 deep, untyped and through a recursive enum,
     compared, printed and dropped in a debug build); an untyped `[…]` of
     lists; and an error inside a prelude function pointing into
-    `std/prelude.efe`. In `moves.rs`, four list shapes (a local, a helper, a
-    field, and a stack of `push`, `last` and `pop`) write in place for
-    100,000 steps (decisions 162 and 165), copying once per step with moves
-    off (at 2,000 steps, since a list copy is quadratic);
+    `std/prelude.efe`, and a prelude function untouched by the program's
+    own `push` and `Option` (decision 189). In `moves.rs`, seven list shapes
+    (a local, a helper, a field, a stack of `push`, `last` and `pop`, and a
+    list inside a list at a constant, a `let` and a `let mut` index) write
+    in place for 100,000 steps (decisions 162, 165 and 190), copying once
+    per step with moves off (at 2,000 steps, since a list copy is
+    quadratic); and the edges of index paths (an item read between that may
+    be the same, the index variable written between, another index written
+    back);
   - Stage G3a, in `moves.rs`: two in-place shapes through a generic
     function (a string, and a struct); in `generics.rs`: the acceptance test
     of decision 145 on a

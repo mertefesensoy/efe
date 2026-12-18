@@ -123,6 +123,26 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "l.xs = push(l.xs, i);",
             "len(l.xs)",
         ),
+        // Decision 190: an item of a list in a variable, by a constant, an
+        // immutable `let` and a `let mut` index, as G1d's fields.
+        body(
+            "a list in a list, at a constant",
+            "let mut xs: list[list[i64]] = [[]];",
+            "xs[0] = push(xs[0], i);",
+            "len(xs[0])",
+        ),
+        body(
+            "a list in a list, at a `let`",
+            "let mut xs: list[list[i64]] = [[], []];\n    let j = 1;",
+            "xs[j] = push(xs[j], i);",
+            "len(xs[1])",
+        ),
+        body(
+            "a list in a list, at a `let mut`",
+            "let mut xs: list[list[i64]] = [[], []];\n    let mut k = 0;",
+            "xs[k] = push(xs[k], i);",
+            "len(xs[0])",
+        ),
         body(
             "a stack of `push`, `last` and `pop`",
             "let mut xs: list[i64] = [];",
@@ -373,4 +393,40 @@ fn a_matched_value_read_again_is_not_moved() {
         out,
         "ab ab Tok.Word(s: \"ab\")\no!\nab! Tok.Word(s: \"ab\") Tok.Word(s: \"o\")\n"
     );
+}
+
+#[test]
+fn an_item_moves_only_when_the_read_and_the_write_name_it() {
+    // Decision 190's edges, each the same with moves off: another item read
+    // between (it may be the same one), the index variable written between,
+    // a different index written back, and the whole list read after.
+    let cases = [
+        // `xs[k]` and `xs[0]` may be one item: nothing moves.
+        (
+            "let mut k = 0;\n    xs[k] = push(xs[k], len(xs[0]));",
+            "[[1, 2, 2], [3]]",
+        ),
+        // `k` changes between the read and the write.
+        (
+            "let mut k = 0;\n    let t = xs[k];\n    k = 1;\n    xs[k] = push(t, 9);",
+            "[[1, 2], [1, 2, 9]]",
+        ),
+        // Read one item, write another.
+        (
+            "let mut k = 1;\n    xs[k] = push(xs[0], 5);",
+            "[[1, 2], [1, 2, 5]]",
+        ),
+        // A constant read, a variable write of the same item.
+        (
+            "let mut k = 0;\n    xs[k] = push(xs[0], 7);",
+            "[[1, 2, 7], [3]]",
+        ),
+    ];
+    for (body, want) in cases {
+        let src = format!(
+            "fn main() {{\n    let mut xs: list[list[i64]] = [[1, 2], [3]];\n    {body}\n    print(xs);\n}}\n"
+        );
+        let (out, _) = both(&src);
+        assert_eq!(out, format!("{want}\n"), "{body}");
+    }
 }
