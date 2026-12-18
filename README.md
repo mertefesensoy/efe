@@ -630,7 +630,9 @@ error: matmul inner dimensions don't match
     need nothing more; `let x = Option.None;` is an error, ``nothing here
     says what `Option.None`'s `T` is``, with the hint to annotate it.
     Operators pass no context. A value of unknown type fixes nothing and
-    leaves the arguments it meets unknown.
+    leaves the arguments it meets unknown. A top-level constant settles its
+    type where it is declared (decision 180): `let N = Option.None;` is an
+    error with the hint `let N: Option[i64] = …`, whatever uses it.
   - Inside generic code a value of type `T` may be stored, passed,
     returned and matched; `print(x)`, `str(x)` and `f"{x}"` format it as
     `print` shows any value, through one routine (decision 175), and a

@@ -1,8 +1,10 @@
 # Stage G3a: generic functions, enums and structs
 
 - **Date:** 2026-12-18
-- **Status:** built on branch `g3a`; choices 11 and 18 answered (decisions
-  177 and 178), the other 24 wait for the owner's review on Linux
+- **Status:** merged (PR #24, `aba2d10`). Choices 11 and 18 were answered
+  before the commit (decisions 177 and 178); the rest are signed off
+  (decision 179) except choice 23, which G3b's first commit changes
+  (decision 180)
 - **Scope:** the parser (`[type T]`, type arguments, `where` on
   declarations), the resolver (type variables, the prelude's enums, type
   arguments by place, calls naming type arguments), the checker (holes,

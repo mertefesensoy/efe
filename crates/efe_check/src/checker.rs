@@ -1259,6 +1259,26 @@ impl<'a, 'r> Checker<'a, 'r> {
                     ConstInfo { ty, untyped }
                 }
             };
+            // A constant's type is settled where it is declared (decision
+            // 180): a type argument nothing there fixed needs an annotation,
+            // so no use, and no order of functions, decides it.
+            if let Some(h) = self.first_open_hole(&info.ty) {
+                let (_, what, example) = self.hole_origins[h as usize].clone();
+                self.error(
+                    CheckErrorKind::CannotInfer,
+                    decl.name.span,
+                    format!(
+                        "nothing in `{}`'s declaration says what {what} is",
+                        decl.name.name
+                    ),
+                    None,
+                    Some(format!(
+                        "a top-level constant names its type arguments: annotate it, as in `let {}: {example} = …`",
+                        decl.name.name
+                    )),
+                );
+                self.fill_open_holes(&info.ty, &Ty::Error);
+            }
             if let Ty::Tensor(t) = &info.ty {
                 if let Some(v) = &t.value {
                     let values = &self.const_values;
@@ -2244,18 +2264,38 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// Fills every open hole in `ty` with the unknown type.
     pub(crate) fn holes_unknown(&mut self, ty: &Ty) {
+        self.fill_open_holes(ty, &Ty::Unknown);
+    }
+
+    /// Fills every open hole in `ty` with `with`.
+    pub(crate) fn fill_open_holes(&mut self, ty: &Ty, with: &Ty) {
         let mut work = vec![ty.clone()];
         while let Some(t) = work.pop() {
             match t {
                 Ty::Hole(x) => match self.holes.get(x as usize).cloned() {
                     Some(Some(next)) => work.push(next),
-                    Some(None) => self.holes[x as usize] = Some(Ty::Unknown),
+                    Some(None) => self.holes[x as usize] = Some(with.clone()),
                     None => {}
                 },
                 Ty::Enum { args, .. } | Ty::Struct { args, .. } => work.extend(args),
                 _ => {}
             }
         }
+    }
+
+    /// The first hole in `ty` nothing has filled, in its arguments' order.
+    pub(crate) fn first_open_hole(&self, ty: &Ty) -> Option<u32> {
+        let mut work = vec![ty.clone()];
+        while let Some(t) = work.pop() {
+            match self.resolve_holes(t) {
+                Ty::Hole(h) => return Some(h),
+                Ty::Enum { args, .. } | Ty::Struct { args, .. } => {
+                    work.extend(args.into_iter().rev());
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Reports each hole nothing fixed (decision 171), once, at the value
