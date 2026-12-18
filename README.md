@@ -872,8 +872,9 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
   `i64` -16, which no `u8` holds, so it fails; likewise `1 << 7` meeting an
   `i8`. Convert first (`!u8(0x0F)`) to get the same value in both. The
-  error says so (decision 125): "an untyped bit operation computes as an
-  `i64`; write the type explicitly, as in `!u8(0x0F)`", wherever the value
+  error says so (decision 125): "an untyped bit operation works on 64 bits
+  before it meets a type; write the type explicitly, as in `!u8(0x0F)`"
+  (worded so since G2, as weak values reach `u64`), wherever the value
   meets the type: an operand, an argument, an annotation, a return, a
   store, an array, a built-in or `u8(!x)`. A differential test
   of 400 random bit expressions checks that untyped code gives typed code's
@@ -1956,7 +1957,9 @@ The following are deliberately left out of v1:
     liveness (a whole read after a write, a real share, assigning
     `st.inner`, values a loop's next pass needs); in `movefuzz.rs`, the
     owner's fuzzer, 400 random programs over strings, nested structs and
-    tensors with moves on and off (`EFE_MOVEFUZZ=20000` for more); in
+    tensors with moves on and off (`EFE_MOVEFUZZ=20000` for more, and
+    `EFE_MOVEFUZZ_SEED` for another seed; since G2 the owner's extended
+    generator, with G1e's shapes); in
     `lets.rs`, known values that don't fit a typed use as compile errors and
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on

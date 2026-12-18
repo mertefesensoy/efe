@@ -833,7 +833,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                     // Decision 125: typed code computes `!0x0F` as the
                     // type it meets; untyped code as an `i64`.
                     fail.hint(format!(
-                        "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!{}(0x0F)`",
+                        "an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!{}(0x0F)`",
                         d.as_str()
                     ))
                 } else {

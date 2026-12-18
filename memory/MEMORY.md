@@ -272,9 +272,9 @@ What exists (describe content here, not branch status, which goes stale):
     1.031 s before, 0.155 → 0.299 s after; with a `let` 0.368 → 1.080 s,
     then 0.152 → 0.292 s; a field in a branch 0.299 → 0.857 s, then
     0.095 → 0.177 s. The pass: 20 ms (release) on a 4,023-line function.
-  - Its record's section 5 lists 11 choices made while building: 11
-    accepted and `{integer}` kept (decision 140); the other ten after the
-    owner's review on Linux.
+  - Its record's section 5 lists 11 choices made while building, all
+    accepted (decisions 140 and 141). Merged as PR #20 (`0dc3a5b`); CI ran
+    789 tests on Linux, Windows and macOS, and a Rust 1.85.1 build.
   - Memory, as in G1b: largest test binary 258.6 MiB committed (unchanged);
     the built suite +0.80 GiB committed; a rebuild from a removed debug
     build +6.06 GiB (330 s), with `-j 2` +0.76 GiB (308 s). The rebuild was
@@ -355,8 +355,8 @@ What exists (describe content here, not branch status, which goes stale):
     radix, precision and round-trip arithmetic; section 6 the timing against
     `main` before G1 and PR #18's CI.
   - `2026-12-18-g1e-path-liveness-and-constants.md`. Section 5 lists 11
-    choices made while building: 11 accepted and 6's `{integer}` kept
-    (decision 140), the rest **pending the owner's review on Linux**; section 4 why liveness per
+    choices made while building, all accepted (decisions 140 and 141), and
+    the dead-branch behaviour change; section 4 why liveness per
     place stays gen/kill and how the constant evaluation mirrors the run;
     section 6 the shapes, the pass's time, the memory and the timing.
   - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
@@ -1225,6 +1225,46 @@ Stage G1e, decided with the owner at its review (2026-12-18):
      constants together. Choice 7 and the remaining nine wait for the
      owner's review on Linux; G1e's PR is not merged before that review.
 
+G1e, decided with the owner after the review on Linux (2026-12-18):
+
+141. **G1e merges (PR #20, `0dc3a5b`) and its choices 1–10 are accepted.**
+     Follow-ups for G2's first commit, not blocking the merge:
+     1. The fuzz test takes the owner's extended generator (`movefuzz2.rs`:
+        ten G1e shapes and a seed; 100,000 programs showed no difference on
+        G1e), 400 programs by default, an `EFE_MOVEFUZZ_SEED` variable, no
+        `/tmp` dump.
+     2. Two hints: an overflow past `u64` (`0xFFFF_FFFF_FFFF_FFFF + 1`)
+        suggested `i64(x)`, a narrower type (also on `main`), so suggest a
+        type that holds the result, or a float past every integer type;
+        and the `!0` hint said untyped bit operations "compute as an
+        `i64`", but weak values now reach `u64`, so it is reworded.
+     3. The G1e record notes that a typed use in a dead branch (`if false {
+        x + k }`, `k = 300`, a `u8` `x`) now fails to compile, as `x + 300`
+        already did; on `main` it ran.
+     Then plan G2 (enums and `match`) with questions.
+
+Stage G2 (enums and `match`), decided with the owner at its plan
+(2026-12-18):
+
+142. **Variants have named fields and are written `Shape.Circle`:**
+     `enum Shape { Circle(r: f32), Rect(w: f32, h: f32), Empty }`, built
+     `Shape.Circle(r: 2.0)` as structs are. Pattern fields bind by name, not
+     position: `Shape.Rect(w, h)` binds the fields called `w` and `h` in any
+     order, `Rect(w: width)` renames, and an unknown name is an error. G4's
+     module paths will also use `.`.
+143. **Patterns:** variants, literals (integers, `bool`, `str`) and `|`,
+     plus half-open integer range patterns (`0x30..0x3A =>`), since a lexer
+     matches bytes by range. Or-patterns don't bind names in G2. A `match`
+     on integers or `str` needs a `_` arm; no float patterns.
+144. **Recursive enums, no `Option` yet** (it waits for G3's generics).
+     Acceptance: a 1,000,000-node `Cons` list can be built, dropped,
+     compared and printed without a stack overflow, so none of these
+     recurse once per node. A struct that contains itself without an enum
+     in between is a compile error.
+145. **`match` is an IR op with one region per arm.** The verifier rejects
+     a `match` without every variant or a `_` arm. The moves fuzzer gains
+     `match` arms.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1467,11 +1507,10 @@ Stage G1e, decided with the owner at its review (2026-12-18):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–140): G1d merged (PR #19, `53b0b6e`).
-  G1e is committed and pushed on `g1e` with its PR open; **don't merge it
-  until the owner's review on Linux is in** (decision 140), then settle its
-  ten pending choices. Then G2 (enums and `match`), whose `match` uses the
-  path liveness of decision 135.
+- **Stage G2 next** (decisions 105–141): G1e merged (PR #20, `0dc3a5b`).
+  Branch `g2` holds decision 141's three follow-ups, uncommitted. Plan G2
+  (enums and `match`, whose `match` uses decision 135's path liveness) with
+  questions; ask before its first commit and every push.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside

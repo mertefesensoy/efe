@@ -1,7 +1,8 @@
 # Stage G1e: path liveness, weak kinds in the IR, and constants
 
 - **Date:** 2026-12-18
-- **Status:** implemented
+- **Status:** implemented and merged (PR #20, `0dc3a5b`); all 11 choices
+  accepted (decisions 140 and 141)
 - **Scope:** `efe_interp` (the move analysis rewritten as one backward
   liveness pass over field paths; the owner's fuzzer as a test; weak
   top-level constants at runtime), `efe_check` (`Dt::Weak`; constant values
@@ -203,8 +204,8 @@ to the use's type `d`:
 
 The design is decisions 134–138. The choices below were made while
 building. Choice 11 is accepted (decision 140), and `{integer}` stays
-(choice 6, decision 140). The rest **await the owner's sign-off after the
-review on Linux**:
+(choice 6, decision 140); after the owner's review on Linux, choices 1–10
+are accepted too (decision 141):
 
 1. **Held versus observed.** Taking a whole variable or value needs it
    unheld; moving a field out needs only that field's path unobserved.
@@ -245,6 +246,13 @@ review on Linux**:
     140):* an inline `u8(300)` is already a runtime error, so `u8(k)`
     matching it is consistent. If explicit conversions are ever checked
     while compiling, literals and constants change together.
+
+**A behaviour change to know** (noted at the owner's review, decision 141):
+a typed use in a dead branch now fails to compile. With `let k = 300;` and
+a `u8` `x`, `if false { print(x + k); }` is "`k` is 300, and `u8` holds only
+0 to 255", as `if false { print(x + 300); }` already was. On `main` before
+G1e it ran, since the conversion that fails is never reached. Checked on
+the G1d and G1e builds.
 
 **TODO:** none new. G1d's choices 15–20 are accepted (decision 139).
 

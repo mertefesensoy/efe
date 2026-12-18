@@ -1,7 +1,12 @@
-//! The owner's move fuzzer (decision 135): random programs over strings,
-//! nested structs and tensors, each run with moves on and off, must give
-//! the same output or the same error. From `movefuzz.rs`, kept as given
-//! but for the count and the dump, and run as a test.
+//! The owner's move fuzzer (decisions 135 and 141): random programs over
+//! strings, nested structs and tensors, each run with moves on and off, must
+//! give the same output or the same error. From the owner's `movefuzz2.rs`
+//! (G1e's shapes added, and a seed), kept as given but for the count, the
+//! seed's variable and the dump of programs, and run as a test.
+//!
+//! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
+//! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
+//! --test movefuzz -- --nocapture`.
 
 use efe_interp::Options;
 use std::fmt::Write;
@@ -24,10 +29,11 @@ fn step1(st: St) -> St { let mut s = st; s.out = s.out + \"y\"; s }
 fn mutate(s: St) -> i64 { let mut t = s; t.out = t.out + \"q\"; t.inner.s = t.inner.s + \"q\"; t.w[2] = 9.0; len(t.out) + len(t.inner.s) }
 fn bump(x: tensor[f32; 4]) -> tensor[f32; 4] { let mut y = x; y[0] = y[0] + 1.0; y }
 fn grow(s: In, p: str) -> In { In(s: s.s + p) }
+fn whole(st: St) -> str { st.out }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 30 } else { 26 };
+    let choices = if depth < 2 { 40 } else { 36 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -62,7 +68,21 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         23 => out.push_str("ks = st;"),
         24 => out.push_str("st.n = st.n + len(st.out);"),
         25 => out.push_str("a = if n % 2 == 0 { emit(a, \"m\") } else { a + st.out };"),
-        26 | 27 => {
+        26 => {
+            out.push_str("st.out = if len(a) % 2 == 0 { st.out + \"p\" } else { st.out + \"q\" };")
+        }
+        27 => out.push_str("if len(a) % 2 == 0 { b = st.out + \"r\"; } st.out = a;"),
+        28 => out.push_str("st.out = st.out + \"c\"; n = n + len(whole(st));"),
+        29 => out.push_str("ks = st; st.out = st.out + \"z\";"),
+        30 => out.push_str("for j in 0..2 { b = b + st.out; st.n = st.n + 1; }"),
+        31 => out.push_str("st = St(out: st.out + a, n: st.n + 1, inner: st.inner, w: st.w);"),
+        32 => out.push_str("st = step2(st); ks = st;"),
+        33 => out.push_str("st.w = bump(st.w);"),
+        34 => out.push_str("o = if len(b) % 2 == 0 { st.inner } else { grow(o, \"h\") };"),
+        35 => {
+            out.push_str("st = St(out: st.inner.s, n: len(st.out), inner: In(s: st.out), w: st.w);")
+        }
+        36 | 37 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -125,13 +145,15 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     }
 }
 
+fn env(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
 #[test]
 fn random_programs_run_the_same_with_moves_off() {
-    let count: u64 = std::env::var("EFE_MOVEFUZZ")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(400);
-    let mut r = R(0x9E37_79B9_7F4A_7C15);
+    let count = env("EFE_MOVEFUZZ").unwrap_or(400);
+    let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut r = R(seed);
     let off = Options {
         moves: false,
         ..Options::default()
@@ -145,7 +167,10 @@ fn random_programs_run_the_same_with_moves_off() {
             continue;
         }
         let without = result(&src, &off);
-        assert_eq!(on, without, "program {i} differs with moves off:\n{src}");
+        assert_eq!(
+            on, without,
+            "program {i} (seed {seed}) differs with moves off:\n{src}"
+        );
         if on.is_ok() {
             ok += 1;
         } else {
@@ -153,7 +178,7 @@ fn random_programs_run_the_same_with_moves_off() {
         }
     }
     eprintln!(
-        "{count} programs: {ok} same output, {errs} same error, {nolower} did not lower, 0 different"
+        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different"
     );
     assert_eq!(nolower, 0, "every generated program lowers");
     assert!(ok > count * 9 / 10, "only {ok} ran to the end");

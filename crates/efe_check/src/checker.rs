@@ -1474,7 +1474,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                     }
                     let hint = bits.then(|| {
                         format!(
-                            "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!{ty}(0x0F)`"
+                            "an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!{ty}(0x0F)`"
                         )
                     });
                     (
