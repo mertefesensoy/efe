@@ -365,7 +365,7 @@ What exists (describe content here, not branch status, which goes stale):
     one-frame `match` and the run-time work lists; section 6 the acceptance
     test, the stack bisection and the timing.
   - `2026-12-18-g2b-patterns.md`. Section 5 lists 20 choices made while
-    building, waiting for the owner's sign-off; section 4 the interval
+    building, all accepted (decision 158); section 4 the interval
     arithmetic of coverage; section 6 the stack regression caught and the
     older constant-chain gap found.
   - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
@@ -1339,6 +1339,14 @@ Stage G2b, decided with the owner at its plan (2026-12-18):
      interpreter error. A test checks its output, and it joins the
      examples in the moves on/off test.
 
+158. **G2b merges (PR #22, `45df68f`) and its 20 choices are accepted**
+     after the owner's review on Linux.
+159. **The older stack gap is fixed in a small change of its own, before
+     G3** (branch `const-worklists`): `constant_expr`, `consts::eval`,
+     `has_bits` and `has_division` walk with work lists, and a stack test
+     checks the shape with the longest chain the parser accepts inside 250
+     nested `if`s, on 1 MiB in debug and release.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,
@@ -1587,20 +1595,25 @@ constants as patterns, unreachable arms, and the example.
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G2b** (decisions 142–157): G2a merged (PR #21, `79036d5`).
-  Branch `g2b` holds G2b, uncommitted until the owner says so: literal,
-  range, constant and or-patterns, integer and `bool` coverage, unreachable
-  arms and alternatives (a `_` after full coverage too), and
-  `examples/enums.efe`. Ask before its first commit and every push. Then
+- **Stage G2 is merged** (G2a PR #21, G2b PR #22, `45df68f`). Next: the
+  constant-chain stack fix (decision 159, branch `const-worklists`), then
   G3 (lists, maps, generics over types, the memory model): plan it with
-  questions.
-- **An older stack gap, found in G2b, not fixed** (present on `main` since
-  G1d): a long chain of literals in an adaptive local (`let s = 1 + 1 + …`,
-  760 terms) inside 250 nested `if`s needs 1,730 KiB to check in a debug
-  build, over the 1 MiB the stack tests promise, because `constant_expr`,
-  `consts::eval`, `has_bits` and `has_division` recurse down the chain. No
-  test covers the shape. A fix makes them walk with work lists, as the
-  rest of the checker does.
+  questions. Ask before each first commit and every push.
+- **The older stack gap is fixed on `const-worklists`** (decision 159,
+  record `2026-12-18-const-worklists.md`, uncommitted until the owner says
+  so): a long chain of literals in an adaptive local inside 250 nested
+  `if`s needed 1,730 KiB to check in a debug build; the four constant
+  helpers now walk with work lists, and the shape needs 643 KiB.
+- **TODO: arithmetic over typed known constants** (from G2b's choice 4):
+  `let c: u8 = a + 9;` isn't a known constant today, while `let c = a +
+  9;` is, because `constant_expr` accepts names of top-level constants and
+  adaptive locals only. A typed local constant should fold through
+  arithmetic too, so it can be a pattern.
+- **TODO: sort coverage intervals once** (from G2b's choice 19): coverage
+  re-sorts and re-merges the intervals for every alternative, quadratic in
+  an arm's alternatives; 20,000 integer arms take 4.8 s to check on Linux
+  (the owner's measurement), which a generated table could reach. Keep one
+  sorted, merged set and insert into it.
 - **For G3's memory model:** two 1,000,000-node lists and their printed
   text peaked at about 600 MiB on Linux (the owner's measurement, G2a's
   acceptance test), a few hundred bytes per node: each `EnumVal` is an

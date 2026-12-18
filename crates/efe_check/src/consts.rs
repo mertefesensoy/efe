@@ -23,43 +23,79 @@ pub(crate) enum ConstVal {
 }
 
 /// The value of `e`, if the evaluation is certain; `name` gives the value of
-/// a name (another constant), if it has one.
+/// a name (another constant), if it has one. Operands are evaluated left
+/// first, with a work list rather than recursion, as an operator chain may
+/// be 1,024 deep (decision 159).
 pub(crate) fn eval(e: &Expr<'_>, name: &dyn Fn(&Expr<'_>) -> Option<ConstVal>) -> Option<ConstVal> {
-    match &e.kind {
-        E::Lit(Lit::Int {
-            digits,
-            suffix: None,
-        }) => int(i128::try_from(efe_lexer::int_value(digits)?).ok()?),
-        E::Lit(Lit::Float {
-            digits,
-            suffix: None,
-        }) => digits.replace('_', "").parse().ok().map(ConstVal::Float),
-        E::Paren(inner) => eval(inner, name),
-        E::Name(_) => name(e),
-        E::Unary { op, operand } => match (op, eval(operand, name)?) {
-            (U::Neg, ConstVal::Int(x)) => int(x.checked_neg()?),
-            (U::Neg, ConstVal::Float(x)) => Some(ConstVal::Float(-x)),
-            (U::Not, ConstVal::Int(x)) => {
-                let (bits, signed) = storage(x);
-                int(if signed {
-                    !x
-                } else {
-                    x ^ ((1_i128 << bits) - 1)
-                })
-            }
-            _ => None,
-        },
-        E::Binary { op, lhs, rhs } => {
-            let (a, b) = (eval(lhs, name)?, eval(rhs, name)?);
-            match (a, b) {
-                (ConstVal::Int(x), ConstVal::Int(y)) => int_op(*op, x, y),
-                (ConstVal::Int(_), ConstVal::Float(_)) | (ConstVal::Float(_), ConstVal::Int(_)) => {
-                    float_op(*op, as_f64(a), as_f64(b))
+    // A node is met twice: first to push its operands (`false`), then, once
+    // their values are on `values`, to apply its operator (`true`).
+    let mut tasks: Vec<(&Expr<'_>, bool)> = vec![(e, false)];
+    let mut values: Vec<ConstVal> = Vec::new();
+    while let Some((node, apply)) = tasks.pop() {
+        if apply {
+            let v = match &node.kind {
+                E::Unary { op, .. } => unary(*op, values.pop()?)?,
+                E::Binary { op, .. } => {
+                    let b = values.pop()?;
+                    let a = values.pop()?;
+                    binary(*op, a, b)?
                 }
-                (ConstVal::Float(x), ConstVal::Float(y)) => float_op(*op, x, y),
+                _ => return None,
+            };
+            values.push(v);
+            continue;
+        }
+        match &node.kind {
+            E::Lit(Lit::Int {
+                digits,
+                suffix: None,
+            }) => values.push(int(i128::try_from(efe_lexer::int_value(digits)?).ok()?)?),
+            E::Lit(Lit::Float {
+                digits,
+                suffix: None,
+            }) => values.push(ConstVal::Float(digits.replace('_', "").parse().ok()?)),
+            E::Paren(inner) => tasks.push((inner, false)),
+            E::Name(_) => values.push(name(node)?),
+            E::Unary { operand, .. } => {
+                tasks.push((node, true));
+                tasks.push((operand, false));
             }
+            E::Binary { lhs, rhs, .. } => {
+                tasks.push((node, true));
+                tasks.push((rhs, false));
+                tasks.push((lhs, false));
+            }
+            _ => return None,
+        }
+    }
+    values.pop()
+}
+
+/// A prefix operator on a known value.
+fn unary(op: U, v: ConstVal) -> Option<ConstVal> {
+    match (op, v) {
+        (U::Neg, ConstVal::Int(x)) => int(x.checked_neg()?),
+        (U::Neg, ConstVal::Float(x)) => Some(ConstVal::Float(-x)),
+        (U::Not, ConstVal::Int(x)) => {
+            let (bits, signed) = storage(x);
+            int(if signed {
+                !x
+            } else {
+                x ^ ((1_i128 << bits) - 1)
+            })
         }
         _ => None,
+    }
+}
+
+/// A binary operator on two known values.
+fn binary(op: B, a: ConstVal, b: ConstVal) -> Option<ConstVal> {
+    match (a, b) {
+        (ConstVal::Int(x), ConstVal::Int(y)) => int_op(op, x, y),
+        (ConstVal::Int(_), ConstVal::Float(_)) | (ConstVal::Float(_), ConstVal::Int(_)) => {
+            float_op(op, as_f64(a), as_f64(b))
+        }
+        (ConstVal::Float(x), ConstVal::Float(y)) => float_op(op, x, y),
     }
 }
 

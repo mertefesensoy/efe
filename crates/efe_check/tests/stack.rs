@@ -208,3 +208,33 @@ fn nested_matches(n: usize) -> String {
 fn matches_just_under_the_nesting_limit() {
     fits_in_one_mib(nested_matches(250));
 }
+
+/// Decision 159: the longest chains of literals the parser accepts, which
+/// the constant helpers (`constant_expr`, `consts::eval`, `has_bits`,
+/// `has_division`) walk to the bottom: 773 terms in an adaptive local inside
+/// 250 nested `if`s (the 1,024-level expression limit counts the `if`s), and
+/// 1,024 terms in a top-level constant. Before the work lists the first
+/// needed 1,730 KiB in a debug build.
+fn constant_chains() -> [String; 3] {
+    let mut local = format!("let s = {}1;", "1 + ".repeat(772));
+    let mut typed = format!("let s: i64 = {}1;", "1 + ".repeat(772));
+    for _ in 0..250 {
+        local = format!("if t {{ {local} }} t;");
+        typed = format!("if t {{ {typed} }} t;");
+    }
+    [
+        format!("fn f(t: bool) {{ {local} }}"),
+        format!("fn f(t: bool) {{ {typed} }}"),
+        format!(
+            "let S = {}1;\n\nfn f() -> i64 {{\n    S\n}}",
+            "1 + ".repeat(1023)
+        ),
+    ]
+}
+
+#[test]
+fn constant_chains_at_the_expression_limit() {
+    for src in constant_chains() {
+        fits_in_one_mib(src);
+    }
+}
