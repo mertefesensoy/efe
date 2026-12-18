@@ -126,7 +126,9 @@ fn a_list_holds_one_kind_element_type_and_rank() {
     let src = with_u(
         "fn main() {\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    xs = push(xs, 1);\n    xs = insert(xs, 0, 1.5_f32);\n    print(xs);\n}\n",
     );
-    assert_eq!(run(&src), "[1.5, 1]\n");
+    // Since decision 197 the earlier weak `1` converts too, as typed code's
+    // `[1.5, 1]` in a `list[f32]` holds `1.0`.
+    assert_eq!(run(&src), "[1.5, 1.0]\n");
     let e = error(&with_u(
         "fn main() {\n    let mut xs: _ = u([\"a\"]);\n    xs[0] = 2;\n}\n",
     ));
@@ -250,5 +252,169 @@ fn typed_code_emits_no_check_and_a_typed_push_shares_one_node() {
     assert!(
         big < small * 8 + Duration::from_millis(200),
         "80000 took {big:?}, 20000 took {small:?}: not linear"
+    );
+}
+
+/// An untyped list of `n` weak numbers, each a literal `7` (a loop
+/// variable is a typed `i64`, so it wouldn't be weak).
+const WEAK: &str = "fn weak(n) -> _ {\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    for i in 0..n {\n        xs = push(xs, 7);\n    }\n    xs\n}\n\n";
+
+#[test]
+fn weak_numbers_convert_at_the_change() {
+    // Decision 197: an item joining a list of known element type takes it;
+    // one it can't hold fails at the change, naming the item and value.
+    let e = error(&with_u(
+        "fn f(xs: list[u8], x) -> list[u8] {\n    push(xs, x)\n}\n\nfn main() {\n    print(f([1_u8, 2_u8, 3_u8], 300));\n}\n",
+    ));
+    assert!(
+        e.starts_with("runtime error: item 3 is 300, and `u8` holds only 0 to 255\n --> t.efe:6:5"),
+        "{e}"
+    );
+    // A list whose type turns known converts its earlier weak items once;
+    // a weak field takes the type its sibling fixed.
+    let src = with_u(
+        "enum Two[type T] {\n    Both(a: T, b: T),\n}\n\nfn both(a, b) -> _ {\n    Two.Both(a: a, b: b)\n}\n\nfn main() {\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    xs = push(xs, 1);\n    xs = push(xs, 2.5_f32);\n    print(xs, both(1, 2.5_f32));\n}\n",
+    );
+    assert_eq!(run(&src), "[1.0, 2.5] Two.Both(a: 1.0, b: 2.5)\n");
+}
+
+#[test]
+fn weak_numbers_convert_once_at_a_typed_boundary() {
+    // Decision 197's error names the item and its value.
+    let e = error(&with_u(&format!(
+        "{WEAK}fn g(xs: list[u8]) -> i64 {{\n    len(xs)\n}}\n\nfn main() {{\n    let mut xs = weak(3);\n    xs = push(xs, 300);\n    print(g(xs));\n}}\n"
+    )));
+    assert!(
+        e.starts_with("runtime error: item 3 is 300, and `u8` holds only 0 to 255\n"),
+        "{e}"
+    );
+    // A generic struct's weak list, and a weak number at a type variable a
+    // typed argument bound.
+    let e = error(&with_u(
+        "struct Box[type T] {\n    v: T;\n}\n\nfn boxed(x) -> _ {\n    Box(v: x)\n}\n\nfn same[type T](a: T, b: T) -> i64 {\n    1\n}\n\nfn main() {\n    print(same(Box(v: 5_u8), u(boxed(7))));\n    print(same(Box(v: 5_u8), u(boxed(300))));\n}\n",
+    ));
+    assert!(
+        e.starts_with(
+            "runtime error: field `v` is 300, and `u8` holds only 0 to 255\n  --> t.efe:19:11"
+        ),
+        "{e}"
+    );
+    // Condition 4: a weak float rounds once to the target, as typed code
+    // rounds its literal: through `f32` first would give 1.0.
+    let src = with_u(
+        "fn h(xs: list[f16]) -> list[f16] {\n    xs\n}\n\nfn main() {\n    let typed: list[f16] = [1.0004882812509095];\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    xs = push(xs, 1.0004882812509095);\n    print(typed, h(xs), f16(f32(1.0004882812509095)));\n}\n",
+    );
+    assert_eq!(run(&src), "[1.001] [1.001] 1.0\n");
+}
+
+#[test]
+fn a_weak_list_converts_once_for_a_loop_of_calls() {
+    // Decision 197's acceptance: an untyped loop calling a typed function
+    // on a weak list converts it once, keeping the copy for that target, so
+    // `n` calls on `n` items take linear time, not quadratic.
+    let src = |n: usize| {
+        with_u(&format!(
+            "{WEAK}fn peek(xs: list[u8], i: i64) -> u8 {{\n    xs[i]\n}}\n\nfn walk(xs, n) -> _ {{\n    let mut s = 0;\n    for i in 0..n {{\n        s = s + i64(peek(xs, i));\n    }}\n    s\n}}\n\nfn main() {{\n    print(walk(weak({n}), {n}));\n}}\n"
+        ))
+    };
+    let time = |n: usize| {
+        let t = Instant::now();
+        let (out, _) = outcome(&src(n), &Options::default()).expect("runs");
+        assert_eq!(out, format!("{}\n", 7 * n));
+        t.elapsed()
+    };
+    let (small, big) = (time(25_000), time(100_000));
+    assert!(
+        big < small * 8 + Duration::from_millis(300),
+        "100000 calls took {big:?}, 25000 took {small:?}: not linear"
+    );
+}
+
+#[test]
+fn a_weak_list_a_million_deep_passes_a_typed_boundary() {
+    // Decision 197's acceptance: nothing converts by recursion. The list's
+    // innermost item is weak, so every level carries a weak type.
+    let src = with_u(
+        "fn outer(x: list[list[str]]) -> i64 {\n    len(x)\n}\n\nfn top(x: list[str]) -> i64 {\n    len(x)\n}\n\nfn deep(n) -> _ {\n    let mut l: _ = u([\"a\"]);\n    l = [];\n    l = push(l, 7);\n    for i in 0..n {\n        l = [l];\n    }\n    l\n}\n\nfn takes(x) -> _ {\n    outer(x)\n}\n\nfn main() {\n    let l = deep(1000000);\n    print(len(l));\n    print(takes(l));\n}\n",
+    );
+    let e = error(&src);
+    assert!(
+        e.starts_with("1\n") || e.contains("argument `x` of `outer` should be"),
+        "{e}"
+    );
+    // A boundary that knows nothing about the numbers converts nothing.
+    let src = with_u(
+        "fn any_list[type T](x: list[T]) -> i64 {\n    len(x)\n}\n\nfn deep(n) -> _ {\n    let mut l: _ = u([\"a\"]);\n    l = [];\n    l = push(l, 7);\n    for i in 0..n {\n        l = [l];\n    }\n    l\n}\n\nfn main() {\n    print(any_list(deep(1000000)));\n}\n",
+    );
+    assert_eq!(run(&src), "1\n");
+}
+
+/// An untyped list of integers, where `list[str]` is declared below.
+const NUMS: &str = "fn nums() -> _ {\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    xs = push(xs, 7);\n    xs\n}\n\n";
+
+#[test]
+fn calls_and_fields_found_by_name_are_checked_too() {
+    // A layer's method has a `check.call`; a method or a field found by
+    // name, of a value whose type wasn't known statically, is checked where
+    // the interpreter finds it.
+    let layer =
+        "layer L {\n    fn count(self, xs: list[str]) -> i64 {\n        len(xs)\n    }\n}\n\n";
+    for (body, want) in [
+        (
+            "    let l = L();\n    print(l.count(nums()));",
+            "runtime error: argument `xs` of `L.count` should be `list[str]`, but it is `list[{integer}]`\n",
+        ),
+        (
+            "    print(go(L()));",
+            "runtime error: argument `xs` of `L.count` should be `list[str]`, but it is `list[{integer}]`\n",
+        ),
+        (
+            "    print(set(S(xs: [\"a\"])));",
+            "runtime error: field `xs` of `S` should be `list[str]`, but it is `list[{integer}]`\n",
+        ),
+    ] {
+        let e = error(&with_u(&format!(
+            "{NUMS}{layer}fn go(l) -> _ {{\n    l.count(nums())\n}}\n\nstruct S {{\n    xs: list[str];\n}}\n\nfn set(s) -> _ {{\n    let mut t = s;\n    t.xs = nums();\n    t\n}}\n\nfn main() {{\n{body}\n}}\n"
+        )));
+        assert!(e.starts_with(want), "{body}\n{e}");
+    }
+}
+
+#[test]
+fn a_type_variable_binds_one_size() {
+    // Typed `same(zeros(2), zeros(3))` is a compile error: a type variable
+    // is one type, so its binding doesn't widen sizes as a list's does.
+    let e = error(&with_u(
+        "fn same[type T](a: T, b: T) -> i64 {\n    1\n}\n\nfn main() {\n    print(same(zeros(2), u(zeros(3))));\n}\n",
+    ));
+    assert!(
+        e.starts_with(
+            "runtime error: `same`'s `T` is `tensor[{float}; 2]` from its first argument but `tensor[{float}; 3]` from its second\n"
+        ),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_weak_number_takes_only_a_type_of_its_kind() {
+    // As typed code refuses `let b: bool = 300;` and `let n: i64 = 2.5;`.
+    for (body, want) in [
+        (
+            "    let b: bool = u(300);",
+            "runtime error: this value should be `bool`, but it is `{integer}`\n",
+        ),
+        (
+            "    let n: i64 = u(2.5);",
+            "runtime error: this value should be `i64`, but it is `{float}`\n",
+        ),
+    ] {
+        let e = error(&with_u(&format!("fn main() {{\n{body}\n}}\n")));
+        assert!(e.starts_with(want), "{body}\n{e}");
+    }
+    assert_eq!(
+        run(&with_u(
+            "fn main() {\n    let f: f32 = u(7);\n    let k: u8 = u(7);\n    print(f, k);\n}\n"
+        )),
+        "7.0 7\n"
     );
 }

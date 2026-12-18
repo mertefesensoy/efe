@@ -1,9 +1,10 @@
 # Stage G3b2: carried types and their run-time checks
 
 - **Date:** 2026-12-18
-- **Status:** on branch `g3b2` in two commits: the rank limit (`a567668`,
-  decision 194) and the run-time checks. The choices in section 5 wait for
-  the owner's review on Linux.
+- **Status:** on branch `g3b2` in three commits: the rank limit
+  (`a567668`, decision 194), the run-time checks (`aa50565`), and the fixes
+  from a review before the push, with decision 197's conversions. The
+  choices in section 5 wait for the owner's review on Linux.
 - **Scope:** the rank limit; carried types on lists and generic enum
   values; `check.call` and the `field` and `return` checks; bounds in the
   IR; tests in every crate, a differential fuzzer, the moves shapes and
@@ -23,6 +24,15 @@ only its outer kind checked:
   reached the body, and a float reached a `key` function.
 
 Each of these lets an error appear later, in code that did nothing wrong.
+
+A review before the push (third commit) found what the first version
+missed, each a case where untyped code ran on where typed code fails to
+compile: weak numbers inside a list or an enum (`f([], 300)` with `fn
+f(xs: list[u8], x)` printed `[300]`), sizes at a type variable
+(`same(zeros(2), u(zeros(3)))` ran), and three boundaries lowering never
+sees (a layer's method, a method and a field found by name). The owner
+settled the weak numbers as decision 197: convert, at the change and once at
+a typed boundary, so untyped code matches typed code exactly.
 Decision 181 settled that lists and generic enums carry their type
 arguments from construction, so a boundary checks them at the same cost at
 any size; decisions 192–196 fixed where and how (an IR op at the caller,
@@ -54,7 +64,13 @@ tensor's rank without limit, in quadratic time.
 | `crates/efe_interp/tests/{generics,lists}.rs`, `crates/efe_cli/tests/cli.rs` | G3a's two pinned behaviours replaced; the prelude-error tests fail inside `contains` another way. |
 | `crates/efe_ir/tests/programs/carried.{efe,ir}` | New golden; `lists.ir` and `type_params.ir` gain `where T: eq`. |
 | `crates/efe_ir/tests/{constructs,stack}.rs` | The new golden; a 250-level `list[…]` meeting a `let` and a parameter at 1 MiB. |
-| `README.md`, `memory/MEMORY.md` | Carried types, the IR's new text, the tests; decisions 191–196 and the state. |
+| `crates/efe_interp/src/carried.rs` (third commit) | `unify` for type variables (sizes don't widen); flags for weak numbers and known element types; `target`; shared scalar and enum nodes, a per-site cache. |
+| `crates/efe_interp/src/interp/checks.rs` (third commit) | `check_args`, shared by `check.call` and a method found by name; the iterative converter; weak items and fields converting at a change. |
+| `crates/efe_interp/src/value.rs` (third commit) | A list keeps its converted copy for one target, dropped when it changes. |
+| `crates/efe_interp/src/interp.rs` (third commit) | A method and a field found by name are checked; `conform` converts and rebuilds a struct whose fields changed; a weak number takes only a type of its kind; list changes convert and drop the copy. |
+| `crates/efe_ir/src/lower/expr.rs` (third commit) | A layer's method gets a `check.call`. |
+| `crates/efe_interp/tests/{carried,boundaryfuzz}.rs`, `{lists.rs, cli.rs}` (third commit) | Decision 197's acceptance; the review's holes pinned; weak literals and lists of numbers in the fuzzer; the prelude-error tests stop inside `contains` by the block limit. |
+| `README.md`, `memory/MEMORY.md` | Carried types, the IR's new text, the tests; decisions 191–197 and the state. |
 
 ## 3. Implementation Approach
 
@@ -102,6 +118,41 @@ arguments seed the type variables and the unknown ones are checked
 against them; then it holds each bound variable to its bound by the node's
 flags. It borrows its arguments in the frame, neither taking nor cloning
 them, so a value moved into the call is still held once there.
+
+**The review's fixes (third commit).**
+
+- **Weak numbers convert** (decision 197). Two flags say, in constant time,
+  whether a carried type holds a weak number and whether a target knows an
+  element type. `convert` walks a value against a target with a work list
+  of values to convert and records to rebuild, never recursing; a value
+  held only there converts in place, and a shared list keeps its converted
+  copy keyed by the target's shared node, dropped when the list changes. A
+  rebuilt list or enum takes its carried type from what it now holds, never
+  from the target. At a change (`push`, `insert`, `concat`, `xs[i] = v`, an
+  untyped `[…]`, a generic enum's fields), a weak item takes the list's
+  known type, and a list whose type turns known converts its earlier weak
+  items once. At a boundary, `conform` converts what the static type
+  knows; a `check` compares the carried type first, so a weak float meeting
+  `u8` is a mismatch, not a conversion. At a type variable, `check.call`
+  converts a copy to what the variable bound, so `300` meeting a `u8` the
+  first argument bound fails at the call.
+- **A weak scalar takes only a type of its kind** everywhere a boundary
+  converts one: an integer any number type, a float a float type. `let b:
+  bool = u(300)` and `let n: i64 = u(2.5)` ran before G3b2 and now fail at
+  the `let`, as typed code fails to compile them.
+- **A type variable binds one type:** `unify` is the join without widening
+  sizes, a `_` on the left staying `_` as typed inference leaves it.
+- **Every boundary:** a layer's method gets a `check.call` in lowering; a
+  method found by name has the same check where the interpreter finds it,
+  and a field written by name is checked against its declared type there.
+  These two have no op: the name is resolved only when the program runs.
+  An assignment to an annotated `let mut` is not one of the four
+  boundaries.
+- **Cost:** one shared node per scalar element type, closed types sharing
+  their inner nodes, enum nodes of shared arguments shared (bounded by the
+  program's types, so a deep chain never pins memory), a site cache by the
+  op's address, a `Cons` reusing its tail's node, and an enum's bindings on
+  the stack.
 
 **Bounds in the IR.** The checker exports each bounded type variable's
 bound; lowering puts the bounds of a function's, struct's or enum's type
@@ -154,7 +205,7 @@ builds new nodes only when the type changes, at most a few times per list.
 
 ## 5. Design Decisions
 
-The design is decisions 181 and 192–196. These choices were made while
+The design is decisions 181 and 192–197. These choices were made while
 building and wait for the owner's sign-off:
 
 1. **Stamping and interning.** A `[…]` or a generic enum whose static type
@@ -171,11 +222,11 @@ building and wait for the owner's sign-off:
 4. **A typed boundary only checks.** It never fills in an unknown carried
    part: an empty untyped list passed as `list[i64]` still carries unknown,
    and takes any first item.
-5. **Weak numbers.** A weak item joins a known type of its kind, as typed
-   `same(1_u8, 1)` compiles; weak items already in a list stay weak when a
-   known type joins (an untyped `[1]` joined by `1.5_f32` prints `[1.5,
-   1]`). Messages write `{integer}` and `{float}`, as the interpreter's
-   other messages do, not the default `i64`.
+5. **Weak numbers** (now decision 197's): a weak item joins a known type
+   of its kind, as typed `same(1_u8, 1)` compiles, and converts to it; an
+   untyped `[1]` joined by `1.5_f32` prints `[1.5, 1.0]`. Messages write
+   `{integer}` and `{float}`, as the interpreter's other messages do, not
+   the default `i64`.
 6. **One `_` for sizes.** A `_` written in a type and sizes that differed
    are the same `_`; neither is filled in later.
 7. **Item reads aren't checked.** A size variable meeting `_` sizes stays
@@ -213,22 +264,70 @@ building and wait for the owner's sign-off:
 16. **`carries`** asks for a known type argument: `list[_]` and `Option[_]`
     emit nothing, since `conform` already checks the kind.
 17. **The fuzzer's twin** erases a value's static type through `u`, writes
-    `[]` and `Option.None` as untyped helpers, and builds no list of
-    numbers or `bool` (an untyped `[…]` of numbers is a tensor). Its model
-    decides on values: an empty list fits any list type, `None` any
-    `Option`. With the checks switched off it reports twins that run where
+    `[]` and `Option.None` as untyped helpers, builds its records with
+    untyped helpers (`some`, `boxed`) so weak fields stay weak, and a list of
+    numbers by untyped pushes (`app`), since an untyped `[…]` of numbers is
+    a tensor. Values include weak literals (`7`, `300`, `2.5`) and `u8`. A
+    list of numbers appears only where a list type reaches it directly:
+    typed code gives `[7]` inside `Option.Some(v: …)` or `Box(v: …)` no list
+    context. The generic and `key` kinds use suffixed literals only, and a
+    `u8` place never gets `300`, so a twin's list never fails while it is
+    built. The model decides on values: an empty list fits any list type,
+    `None` any `Option`, `7` any number type, `300` any but `u8`, `2.5` a
+    float type. With the checks switched off it reports twins that run where
     typed code fails to compile, so the oracle can fail.
 18. **`EnumVal` grows by one pointer** (8 bytes), filled only for generic
     enums; G3d's 64-byte target is measured on G2a's non-generic list.
 19. **G3a's pinned behaviours are replaced:** the two tests are renamed for
-    what they check now, and the prelude-error tests fail inside `contains`
-    by a weak `300` meeting a `u8`, which passes the call.
+    what they check now. Since decision 197 nothing a value can do fails
+    inside `contains` (every type and range error stops at the call), so
+    the prelude-error tests open 4,998 blocks first and stop at the block
+    limit where `y == x` opens the 5,001st.
 20. **Rank limit** (first commit): the resolver's error with the hint
     ``use `..` for any number of dimensions``; the checker's for a `[…]`, a
     list of sizes (`zeros`, `ones`, `normal`, `uniform`, `reshape`,
     `expand`) and a built-in's result through one check where a signature's
     result is built; two stack tests that nested 250 numeric `[…]` now nest
     lists of text, and the checker keeps the numeric case as an error.
+
+Choices of the third commit (the review's fixes and decision 197):
+
+21. **A weak scalar takes only a type of its kind at any boundary**, an
+    integer any number type and a float a float type. Before G3b2 a weak
+    `300` became `true` at a `bool` and a weak `2.5` became an `i64`; typed
+    code refuses both while compiling, and the fuzzer's weak literals found
+    it. This changes behaviour older than G3b2.
+22. **A converted copy is kept per list for one target**, keyed by the
+    target's shared node: a closed target. A target with an unknown or
+    variable part converts each time. The copy goes when the list changes,
+    including a move out through an index path.
+23. **Enums keep no copy:** a generic enum carrying a weak type converts at
+    each boundary (in place when held once). The owner's condition names
+    lists; an enum chain meeting a typed boundary in a loop pays its length
+    each time.
+24. **At a type variable, `check.call` converts a copy** to what the
+    variable bound, to fail where typed code fails; the callee takes the
+    value as it is (one function serves every type), and the next typed
+    boundary converts it, reusing a list's copy.
+25. **A `check` compares the carried type before it converts**, so a value
+    the target can't describe is a mismatch, and a rebuilt list or enum
+    takes its type from what it holds; a clash while rebuilding is the
+    boundary's mismatch.
+26. **"item 3"** counts from 0, as `xs[3]` does; a field is named
+    (``field `v` is 300``); a nested item names its innermost place only.
+27. **A struct holds a weak number** if one of its fields does, looked at
+    shallowly; `conform` rebuilds a struct whose fields converted, which it
+    didn't before (a generic struct's weak list reached typed code as it
+    was).
+28. **A type variable binds one type:** sizes that differ clash; `_` stays
+    `_` on the left, as typed inference leaves a gradual size.
+29. **The by-name boundaries have no op:** a method or a field found by
+    name is checked where the interpreter resolves it. The IR contract says
+    so; a backend resolving names does the same.
+30. **Cost work:** shared scalar nodes, shared inner nodes of closed types,
+    enum nodes shared when every argument is shared (bounded by the
+    program's types), a per-site cache by address, a `Cons` reusing its
+    tail's node, bindings on the stack for up to four type parameters.
 
 ## 6. Verification
 
@@ -240,7 +339,7 @@ cargo test --release -p efe_interp --test limits
 cargo doc --workspace --no-deps
 ```
 
-All pass on Windows 11 with rustc 1.95.0: **952 tests** (939 at G3b). The
+All pass on Windows 11 with rustc 1.95.0: **959 tests** (939 at G3b). The
 release depth-limit and stack tests pass.
 
 | Crate | Tests | Change from G3b |
@@ -250,18 +349,34 @@ release depth-limit and stack tests pass.
 | resolver | 122 | +1: a tensor type past 64 dimensions |
 | checker | 225 | +1: a literal, sizes and `embed` past 64 dimensions |
 | IR | 55 | unchanged in number: the `carried` golden, and a 250-level shape in the lists stack test |
-| interpreter | 201 | +11: `carried.rs` (9), `boundaryfuzz.rs` (1), the rank limit (1); three shapes join `moves.rs` |
+| interpreter | 208 | +18: `carried.rs` (16), `boundaryfuzz.rs` (1), the rank limit (1); three shapes join `moves.rs` |
 | CLI | 30 | unchanged |
 
 **The acceptance tests.**
 
 - Decision 196's named cases fail at the call: `same(1, "a")`, a float at
   a `key` bound, an `Option[str]` into `fn get(o: Option[i64])`.
-- The differential test, `boundaryfuzz.rs`: 200 programs in CI; 20,000 in
-  release under each of two seeds (the default and 12345): 12,288 and
-  12,440 fit and printed the same typed and untyped; 7,712 and 7,560 failed
-  on the boundary's line in both forms; no finding. Each of the six
-  boundary kinds is about a sixth of them.
+- The differential test, `boundaryfuzz.rs`, with weak literals and lists of
+  numbers since the review: 200 programs in CI; 20,000 in release under
+  each of two seeds (the default and 12345): 12,963 and 12,920 fit and
+  printed the same typed and untyped; 7,037 and 7,080 failed on the
+  boundary's line in both forms; no finding. Each of the six boundary
+  kinds is about a sixth of them. The first version of the extended
+  generator found three things, all fixed: the converter labelled a list
+  with its target's type when an item didn't fit (`[7, 2.5]` meeting
+  `list[u8]`), weak scalars took a type of another kind, and the model
+  gave typed `[7]` list context inside `Box(v: …)`, which it doesn't have.
+- Decision 197: `f([], 300)` with `fn f(xs: list[u8], x)` fails at the
+  `push`, "item 3 is 300, and `u8` holds only 0 to 255" in its test; a list
+  whose type turns known converts its earlier weak items; an untyped loop
+  calling `fn peek(xs: list[u8], i: i64) -> u8` 25,000 and 100,000 times on
+  as many weak items takes linear time (the converted copy is reused); a
+  weak list nested 1,000,000 deep passes a typed boundary; a weak float
+  rounds once (`1.0004882812509095` gives `1.001` as `f16`, as typed code
+  does, where through `f32` it would give `1.0`).
+- The review's holes: a layer's method, a method and a field found by
+  name, sizes at a type variable, and weak scalars of another kind each fail
+  at their boundary.
 - Moves: three shapes through untyped code (a list through a helper, a list
   in a field through a helper, text through a generic helper), each with a
   `check.call` before the call, make no copy in 100,000 steps and take
@@ -300,6 +415,23 @@ slowdown. Neither example builds a list or a generic enum, so the new
 paths don't run in them. The second MNIST series used the final build,
 after the last change (a list function's name no longer formatted per
 call).
+
+**After the review's fixes** (the third commit), against the same `main`
+binary, with the machine back to its usual speed:
+
+| Program | `main` | G3b2 |
+|---------|-------:|-----:|
+| `mnist_mlp.efe`, 4 alternating runs | 8.55–8.96 s | 8.47–9.15 s |
+| quick mode, CPU, 4 alternating runs | 32.02–33.19 s | 32.16–33.89 s |
+| G3a's 1,000,000-node generic `List[T]`, built twice and compared, CPU | 3.33–3.47 s | 3.59–3.77 s |
+| 1,000,000 `push`es of `Option.Some` through a typed helper and through untyped code, CPU | 2.34–2.41 s | 2.72–2.73 s |
+| peak memory of those two | 583 and 557 MiB | 583 and 557 MiB |
+
+The examples are unchanged within their spread, with identical output.
+The two microbenchmarks run the new paths on every value: the generic list
+costs 3–13% more CPU, the pushes 13–17%, and peak memory is the same. The
+first version of the checks cost 30% and 20–28% on them, and 77 MiB more on
+the pushes; sharing nodes (choice 30) brought that down.
 
 **Not verified here:** the Rust 1.85 build, and Linux and macOS (CI only).
 

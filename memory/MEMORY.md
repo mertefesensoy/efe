@@ -1586,6 +1586,22 @@ G3b2, decided with the owner (2026-12-18):
      and a small count in CI, environment variables for a larger count and
      another seed. The named cases: `same(1, "a")`, a float at a `key`
      bound, and `Option[str]` into `fn get(o: Option[i64])`.
+197. **Weak numbers in a list or enum convert, at the change and once at a
+     typed boundary** (the owner, after the advisor's review found that
+     `f([], 300)` with `fn f(xs: list[u8], x)` printed `[300]`): an item
+     joining a list of known element type converts at the change, and a
+     list or enum still carrying a weak type converts once where it meets a
+     known one, so untyped code matches typed code exactly (refusing or
+     tracking ranges would both fail decision 196's test). Conditions:
+     (1) in place when the argument is the caller's last use, else the weak
+     list keeps its converted copy for that target type, dropped when the
+     list changes; acceptance: an untyped loop calling `fn peek(xs:
+     list[u8], i: i64) -> u8` 100,000 times on a 100,000-item weak list
+     takes linear time; (2) nested lists convert without recursion: a weak
+     list nested 1,000,000 deep passes a typed boundary without a stack
+     overflow; (3) an error names the item and its value: "item 3 is 300,
+     and `u8` holds only 0 to 255"; (4) weak floats round once to the
+     target dtype, as typed code rounds its literals.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1842,9 +1858,12 @@ constants as patterns, unreachable arms, and the example.
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
   planned (decisions 181–188) and merged (PR #25, `7dd8ad8`, decision
   191). **G3b2 is built** on branch `g3b2`, from `main` at `7dd8ad8`
-  (decisions 192–196): the rank limit (`a567668`), then carried types and
-  their checks. Record `2026-12-18-g3b2-run-time-checks.md`; its 20 choices
-  and both commits wait for the owner's review on Linux before the merge.
+  (decisions 192–197): the rank limit (`a567668`), carried types and their
+  checks (`aa50565`), then a review's fixes and decision 197's conversions.
+  Record `2026-12-18-g3b2-run-time-checks.md`; its 30 choices and the three
+  commits wait for the owner's review on Linux before the merge. Choice 21
+  changes older behaviour: a weak scalar takes only a type of its kind at a
+  boundary.
   Then G3c, maps (reusing index-path moves for `m[k] = push(m[k], v)`, and
   carried types for keys and values), then G3d, compact values. Ask before
   each first commit and every push.
@@ -1855,6 +1874,12 @@ constants as patterns, unreachable arms, and the example.
   where the type met carries something (`efe_ir::types::carries`). An
   untyped value given to a stamped site (a list literal's item, a field
   declared `T`) is checked first, or the stamp would lie.
+- **Weak numbers (decision 197), in short:** flags `WEAK` and `HAS_DT` on
+  carried nodes decide in constant time; `Interp::convert` (in
+  `interp/checks.rs`) walks a value against a target with a work list; a
+  shared list keeps one converted copy (`ListVal::converted`, keyed by the
+  target's shared node, dropped by `ListVal::changed`). Every list mutation
+  must call `changed()`.
 - **G3b's choice 21 is fixed** (decision 190): moves follow index paths.
 - **TODO (from G3b's choice 13): the call graph for prelude calls.** Which
   of the prelude's Efe functions a program uses is found by scanning their

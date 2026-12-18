@@ -506,11 +506,7 @@ fn prelude_functions_work_from_any_directory() {
     )
     .expect("write a program");
     let bad = dir.join("bad.efe");
-    std::fs::write(
-        &bad,
-        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn big() -> _ {\n    let mut xs: _ = [];\n    xs = push(xs, 300);\n    xs\n}\n\nfn main() {\n    print(g(big(), 1_u8));\n}\n",
-    )
-    .expect("write a program");
+    std::fs::write(&bad, stops_inside_contains()).expect("write a program");
     let run = |file: &str| {
         Command::new(env!("CARGO_BIN_EXE_efe"))
             .args(["run", file])
@@ -526,6 +522,24 @@ fn prelude_functions_work_from_any_directory() {
     let err = stderr(&out);
     assert!(err.contains("--> std/prelude.efe:"), "{err}");
     assert!(err.contains("if y == x {"), "{err}");
-    assert!(err.contains("= note: called from bad.efe:2:5"), "{err}");
+    assert!(err.contains("= note: called from bad.efe:5:"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program whose run stops inside the prelude's `contains`: it opens
+/// 4,998 blocks (19 calls of 250 nested `if`s, then 248 more) before the
+/// call, so the block `contains` opens where `y == x` is the 5,001st, past
+/// the default limit. Since Stage G3b2 nothing a value can do fails inside
+/// `contains`: every type and range error stops at the call (decisions 195
+/// and 197).
+fn stops_inside_contains() -> String {
+    let open = |k: usize| "if n >= 0 { ".repeat(k);
+    let close = |k: usize| "} ".repeat(k);
+    format!(
+        "fn burn(n, xs) -> _ {{\n    if n > 0 {{\n        {}return burn(n - 1, xs); {}\n    }} else {{\n        {}return contains(xs, \"b\"); {}\n    }}\n    false\n}}\n\nfn main() {{\n    print(burn(19, [\"a\", \"b\"]));\n}}\n",
+        open(249),
+        close(249),
+        open(248),
+        close(248)
+    )
 }

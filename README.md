@@ -871,7 +871,11 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
     by `check.call @f(%a, %b)` (Stage G3b2, decision 195), and a function's,
     struct's or enum's bounds print after its signature (`fn @same[type
     T](%a: T, %b: T) -> bool where T: eq`), so a backend reading the text
-    reproduces every runtime error;
+    reproduces every runtime error. A `call.method` or `field.set` found by
+    name has no check op, since its callee or field is known only when the
+    program runs: the interpreter checks it where it resolves the name,
+    with `check.call`'s rules and the field's declared type, and a backend
+    resolving names must do the same;
   - a string constant is written as a source literal would be: `"`, `\` and
     `\n \t \r \0` escaped, other control and invisible characters as
     `\u{…}`, everything else as itself.
@@ -1053,17 +1057,32 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     untyped code keep one kind, element type and rank: anything else is an
     error where it happens (``` `push` can't put a `str` in a `list[i64]` ```).
     Sizes that differ widen to `_` (a list of variable-length sequences is
-    normal), and a weak number takes a known type of its kind. A typed
-    parameter with a size variable that meets `_` sizes checks element type
-    and rank only, leaving the sizes to the item reads.
+    normal). A typed parameter with a size variable that meets `_` sizes
+    checks element type and rank only, leaving the sizes to the item reads.
+  - **Weak numbers convert** (decision 197), so untyped code matches typed
+    code exactly. A weak number takes only a type of its kind (an integer
+    any number type, a float a float type), at a change and at a boundary:
+    one joining a list of known type converts there (`300` pushed onto a
+    `list[u8]` fails with "item 3 is 300, and `u8` holds only 0 to 255"),
+    a list whose type turns known converts its earlier weak items once, and
+    a list or enum still carrying a weak type converts where it meets a
+    known one. It converts in place when it is held only there; otherwise a
+    list keeps its converted copy for that type until it changes, so a
+    typed function called on it in a loop converts it once. Floats round
+    once to the target, as typed code rounds its literals.
   - **The checks** are IR ops, emitted only where a value's static type
     isn't fully known and the type it meets carries a list's element type,
     a generic type's arguments or a type variable, so typed code runs none:
     `check %v, field` and `check %v, return` (and `annotation` for a `let`
     or a list literal's item), and `check.call @f(…)` before a call, which
     binds `f`'s type variables once across the arguments and holds them to
-    `f`'s bounds (`where T: eq` in the IR). A `check.call` only reads its
-    arguments, so a value moved into the call is still held once.
+    `f`'s bounds (`where T: eq` in the IR), as one type: sizes that differ
+    clash there, as `same(zeros(2), zeros(3))` fails to compile. A
+    `check.call` only reads its arguments, so a value moved into the call
+    is still held once. A method or a field found by name, of a value whose
+    type wasn't known statically, is checked the same way where the name is
+    resolved, with no op before it. An assignment to an annotated `let mut`
+    isn't one of these boundaries.
   - Bounds are held at calls, not where a value is built. A carried type
     as deep as a million nested lists is built, joined, compared and
     dropped without recursion; a check walks only the type it is given.
@@ -2375,6 +2394,13 @@ The following are deliberately left out of v1:
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Stage G3b2, decision 197 and the review's fixes, in `carried.rs`: weak
+    numbers converting at a change and at a boundary, with the item named;
+    an untyped loop of 100,000 calls on a weak list in linear time; a weak
+    list a million deep at a typed boundary; a float rounding once; a
+    layer's method, a method and a field found by name; one size at a type
+    variable; a weak number refused a type of another kind; and the
+    fuzzer's weak literals (`7`, `300`, `2.5`), `u8` and lists of numbers;
   - Stage G3b2, in `carried.rs`: decision 196's named cases (`same(1,
     "a")`, a float at a `key` bound, an `Option[str]` into `get(o:
     Option[i64])`) failing at the call; the typed arguments seeding a

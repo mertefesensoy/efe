@@ -46,6 +46,7 @@ impl R {
 enum Ty {
     I64,
     F32,
+    U8,
     Str,
     Bool,
     List(Box<Ty>),
@@ -57,6 +58,12 @@ enum Ty {
 enum Val {
     I64,
     F32,
+    U8,
+    /// Weak literals (decision 197): `7` takes any number type, `300` any
+    /// but `u8`, `2.5` a float type.
+    W7,
+    W300,
+    WF,
     Str,
     Bool,
     List(Vec<Val>),
@@ -69,6 +76,7 @@ fn ty_text(t: &Ty) -> String {
     match t {
         Ty::I64 => "i64".to_owned(),
         Ty::F32 => "f32".to_owned(),
+        Ty::U8 => "u8".to_owned(),
         Ty::Str => "str".to_owned(),
         Ty::Bool => "bool".to_owned(),
         Ty::List(e) => format!("list[{}]", ty_text(e)),
@@ -77,39 +85,48 @@ fn ty_text(t: &Ty) -> String {
     }
 }
 
-/// A random type; `in_list` for a list's element, which is never a tensor.
-fn ty(r: &mut R, depth: u32, in_list: bool) -> Ty {
-    let leaves: &[Ty] = if in_list {
-        &[Ty::Str]
-    } else {
-        &[Ty::I64, Ty::F32, Ty::Str, Ty::Bool]
+const NUMBERS: [Ty; 3] = [Ty::I64, Ty::F32, Ty::U8];
+
+/// A random type; `in_list` for a list's element, a number only if `nums`
+/// (a typed context makes `[7, 300]` a list; in a generic call it would be
+/// a tensor), never `bool`.
+fn ty(r: &mut R, depth: u32, in_list: bool, nums: bool) -> Ty {
+    let leaves: &[Ty] = match (in_list, nums) {
+        (true, false) => &[Ty::Str],
+        (true, true) => &[Ty::Str, Ty::I64, Ty::F32, Ty::U8],
+        (false, _) => &[Ty::I64, Ty::F32, Ty::U8, Ty::Str, Ty::Bool],
     };
     if depth >= 3 || r.n(3) == 0 {
         return leaves[r.n(leaves.len() as u64) as usize].clone();
     }
+    // A list of numbers only where a list type reaches it directly: inside
+    // `Option.Some(v: …)` or `Box(v: …)` typed code gives `[7]` no list
+    // context, so it would be a tensor.
     match r.n(3) {
-        0 => Ty::List(Box::new(ty(r, depth + 1, true))),
-        1 => Ty::Opt(Box::new(ty(r, depth + 1, false))),
-        _ => Ty::Boxed(Box::new(ty(r, depth + 1, false))),
+        0 => Ty::List(Box::new(ty(r, depth + 1, true, nums))),
+        1 => Ty::Opt(Box::new(ty(r, depth + 1, false, false))),
+        _ => Ty::Boxed(Box::new(ty(r, depth + 1, false, false))),
     }
 }
 
 /// `t` with one part changed: a different type of the same place.
-fn mutate(t: &Ty, r: &mut R, depth: u32, in_list: bool) -> Ty {
+fn mutate(t: &Ty, r: &mut R, depth: u32, in_list: bool, nums: bool) -> Ty {
     if r.n(3) == 0 {
-        let other = ty(r, depth, in_list);
+        let other = ty(r, depth, in_list, nums);
         if other != *t {
             return other;
         }
     }
     match t {
-        Ty::List(e) => Ty::List(Box::new(mutate(e, r, depth + 1, true))),
-        Ty::Opt(e) => Ty::Opt(Box::new(mutate(e, r, depth + 1, false))),
-        Ty::Boxed(e) => Ty::Boxed(Box::new(mutate(e, r, depth + 1, false))),
+        Ty::List(e) => Ty::List(Box::new(mutate(e, r, depth + 1, true, nums))),
+        Ty::Opt(e) => Ty::Opt(Box::new(mutate(e, r, depth + 1, false, false))),
+        Ty::Boxed(e) => Ty::Boxed(Box::new(mutate(e, r, depth + 1, false, false))),
         leaf => {
-            let others: Vec<Ty> = [Ty::I64, Ty::F32, Ty::Str, Ty::Bool]
+            let others: Vec<Ty> = [Ty::I64, Ty::F32, Ty::U8, Ty::Str, Ty::Bool]
                 .into_iter()
-                .filter(|x| x != leaf && (!in_list || *x == Ty::Str))
+                .filter(|x| {
+                    x != leaf && (!in_list || *x == Ty::Str || (nums && NUMBERS.contains(x)))
+                })
                 .collect();
             if others.is_empty() {
                 Ty::Opt(Box::new(Ty::Str))
@@ -120,12 +137,23 @@ fn mutate(t: &Ty, r: &mut R, depth: u32, in_list: bool) -> Ty {
     }
 }
 
-/// A random value of `t`; `closed` values have no `[]` or `Option.None`,
-/// so a generic call can infer its type variable from them.
+/// A random value of `t`; `closed` values have no `[]`, `Option.None` or
+/// weak literal, so a generic call infers its type variable from them as
+/// the model does. A `u8` place never gets `300`, so a list's own items
+/// agree (`[300, 5_u8]` fails while it is built, before any boundary).
 fn val(t: &Ty, r: &mut R, closed: bool) -> Val {
+    let pick = |r: &mut R, typed: Val, weak: &[Val]| {
+        let k = r.n(1 + weak.len() as u64) as usize;
+        if closed || k == 0 {
+            typed
+        } else {
+            weak[k - 1].clone()
+        }
+    };
     match t {
-        Ty::I64 => Val::I64,
-        Ty::F32 => Val::F32,
+        Ty::I64 => pick(r, Val::I64, &[Val::W7, Val::W300]),
+        Ty::F32 => pick(r, Val::F32, &[Val::W7, Val::W300, Val::WF]),
+        Ty::U8 => pick(r, Val::U8, &[Val::W7]),
         Ty::Str => Val::Str,
         Ty::Bool => Val::Bool,
         Ty::List(e) => {
@@ -146,9 +174,14 @@ fn val(t: &Ty, r: &mut R, closed: bool) -> Val {
 /// The model: whether value `v` fits type `t`.
 fn fits(v: &Val, t: &Ty) -> bool {
     match (v, t) {
-        (Val::I64, Ty::I64) | (Val::F32, Ty::F32) | (Val::Str, Ty::Str) | (Val::Bool, Ty::Bool) => {
-            true
-        }
+        (Val::I64, Ty::I64)
+        | (Val::F32, Ty::F32)
+        | (Val::U8, Ty::U8)
+        | (Val::W7, Ty::I64 | Ty::F32 | Ty::U8)
+        | (Val::W300, Ty::I64 | Ty::F32)
+        | (Val::WF, Ty::F32)
+        | (Val::Str, Ty::Str)
+        | (Val::Bool, Ty::Bool) => true,
         (Val::List(items), Ty::List(e)) => items.iter().all(|i| fits(i, e)),
         (Val::Some(x), Ty::Opt(e)) | (Val::Boxed(x), Ty::Boxed(e)) => fits(x, e),
         (Val::None, Ty::Opt(_)) => true,
@@ -158,33 +191,53 @@ fn fits(v: &Val, t: &Ty) -> bool {
 
 fn has_float(v: &Val) -> bool {
     match v {
-        Val::F32 => true,
+        Val::F32 | Val::WF => true,
         Val::List(items) => items.iter().any(has_float),
         Val::Some(x) | Val::Boxed(x) => has_float(x),
         _ => false,
     }
 }
 
-/// `v` as typed code writes it (`untyped` false), or as the twin does.
+fn number(v: &Val) -> bool {
+    matches!(
+        v,
+        Val::I64 | Val::F32 | Val::U8 | Val::W7 | Val::W300 | Val::WF
+    )
+}
+
+/// `v` as typed code writes it (`untyped` false), or as the twin does: its
+/// records built by untyped helpers, so weak fields stay weak, and a list
+/// of numbers by untyped pushes, since an untyped `[7]` is a tensor.
 fn lit(v: &Val, untyped: bool) -> String {
     match v {
         Val::I64 => "7_i64".to_owned(),
         Val::F32 => "1.5_f32".to_owned(),
+        Val::U8 => "5_u8".to_owned(),
+        Val::W7 => "7".to_owned(),
+        Val::W300 => "300".to_owned(),
+        Val::WF => "2.5".to_owned(),
         Val::Str => "\"s\"".to_owned(),
         Val::Bool => "true".to_owned(),
         Val::List(items) if items.is_empty() && untyped => "empty()".to_owned(),
+        Val::List(items) if untyped && items.iter().any(number) => {
+            items.iter().fold("empty()".to_owned(), |xs, i| {
+                format!("app({xs}, {})", lit(i, true))
+            })
+        }
         Val::List(items) => {
             let parts: Vec<String> = items.iter().map(|i| lit(i, untyped)).collect();
             format!("[{}]", parts.join(", "))
         }
+        Val::Some(x) if untyped => format!("some({})", lit(x, true)),
         Val::Some(x) => format!("Option.Some(v: {})", lit(x, untyped)),
         Val::None if untyped => "none()".to_owned(),
         Val::None => "Option.None".to_owned(),
+        Val::Boxed(x) if untyped => format!("boxed({})", lit(x, true)),
         Val::Boxed(x) => format!("Box(v: {})", lit(x, untyped)),
     }
 }
 
-const HEADER: &str = "struct Box[type T] {\n    v: T;\n}\n\nfn u(x) -> _ {\n    x\n}\n\nfn empty() -> _ {\n    []\n}\n\nfn none() -> _ {\n    Option.None\n}\n\n";
+const HEADER: &str = "struct Box[type T] {\n    v: T;\n}\n\nfn u(x) -> _ {\n    x\n}\n\nfn empty() -> _ {\n    []\n}\n\nfn none() -> _ {\n    Option.None\n}\n\nfn some(x) -> _ {\n    Option.Some(v: x)\n}\n\nfn boxed(x) -> _ {\n    Box(v: x)\n}\n\nfn app(xs, x) -> _ {\n    push(xs, x)\n}\n\n";
 
 /// A case: the typed program, its twin, the boundary's line, and whether
 /// the value fits.
@@ -202,13 +255,13 @@ fn line_of(src: &str, marker: &str) -> u32 {
 }
 
 fn case(r: &mut R) -> Case {
-    let want = ty(r, 0, false);
     let kind = r.n(6);
     let closed = kind >= 4;
+    let want = ty(r, 0, false, !closed);
     let of = if r.n(2) == 0 {
         want.clone()
     } else {
-        mutate(&want, r, 0, false)
+        mutate(&want, r, 0, false, !closed)
     };
     let v = val(&of, r, closed);
     let (t, u) = (lit(&v, false), format!("u({})", lit(&v, true)));

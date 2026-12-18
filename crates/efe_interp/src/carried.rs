@@ -42,6 +42,16 @@ pub(crate) const FLOAT: u8 = 1;
 pub(crate) const NOT_EQ: u8 = 2;
 /// A part isn't known yet. A bound passes it: only what is known fails.
 pub(crate) const UNKNOWN: u8 = 4;
+/// A shared node, one per type in the run (a scalar, a declaration, a
+/// closed static type), so an enum of shared arguments can be shared too.
+/// Not a property of the type: bounds ignore it.
+pub(crate) const SHARED: u8 = 8;
+/// A weak number is inside: the value converts where it meets a known
+/// number type (decision 197). Bounds ignore it.
+pub(crate) const WEAK: u8 = 16;
+/// A known element type is inside: as a conversion's target, something to
+/// convert to. Bounds ignore it.
+pub(crate) const HAS_DT: u8 = 32;
 
 /// The deepest a carried type is rebuilt or printed. Past it, a join gives
 /// unknown and text gives `…`: the check stops there instead of using the
@@ -49,7 +59,7 @@ pub(crate) const UNKNOWN: u8 = 4;
 const MAX_DEPTH: usize = 256;
 
 /// A carried element type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RtDt {
     /// A concrete element type.
     Known(ElemType),
@@ -171,20 +181,38 @@ pub(crate) struct Types<'m> {
     plain: RefCell<HashMap<DefId, Rc<RtTy>>>,
     /// One node per closed static type, so sites of one type share it.
     interned: RefCell<HashMap<Ty, Option<Rc<RtTy>>>>,
+    /// The same, by the address of a type in the module (an op's), so a
+    /// site looks its node up without hashing the type.
+    sites: RefCell<HashMap<usize, Option<Rc<RtTy>>>>,
+    /// One node per scalar element type, shared by every scalar.
+    scalars: RefCell<HashMap<RtDt, Rc<RtTy>>>,
+    /// One node per enum of at most two shared arguments, so values built
+    /// where their type isn't closed (`Option.Some(v: x)` in untyped code)
+    /// share it. Bounded by the program's types: only shared arguments key
+    /// it.
+    enums: RefCell<HashMap<(DefId, usize, usize), Rc<RtTy>>>,
 }
 
 impl<'m> Types<'m> {
     pub(crate) fn new(m: &'m Module) -> Self {
-        let leaf = |kind, flags| Rc::new(RtTy { kind, flags });
+        let leaf = |kind, flags| {
+            Rc::new(RtTy {
+                kind,
+                flags: flags | SHARED,
+            })
+        };
         Self {
             m,
             def_flags: declaration_flags(m),
-            unknown: Rc::new(RtTy::default()),
+            unknown: leaf(RtKind::Unknown, UNKNOWN),
             text: leaf(RtKind::Str, 0),
             unit: leaf(RtKind::Unit, NOT_EQ),
             range: leaf(RtKind::Range, NOT_EQ),
             plain: RefCell::new(HashMap::new()),
             interned: RefCell::new(HashMap::new()),
+            sites: RefCell::new(HashMap::new()),
+            scalars: RefCell::new(HashMap::new()),
+            enums: RefCell::new(HashMap::new()),
         }
     }
 
@@ -198,15 +226,80 @@ impl<'m> Types<'m> {
         Rc::clone(&self.text)
     }
 
-    /// A node of `kind`, with its flags.
+    /// A node of `kind`, with its flags; a scalar's is shared.
     pub(crate) fn node(&self, kind: RtKind) -> Rc<RtTy> {
+        if let RtKind::Tensor { dt, dims: Some(d) } = &kind {
+            if d.is_empty() {
+                return self.scalar(*dt);
+            }
+        }
+        self.fresh(kind)
+    }
+
+    /// The shared node of a scalar of element type `dt`.
+    fn scalar(&self, dt: RtDt) -> Rc<RtTy> {
+        if let Some(n) = self.scalars.borrow().get(&dt) {
+            return Rc::clone(n);
+        }
+        let n = self.shared(RtKind::Tensor {
+            dt,
+            dims: Some(Box::new([])),
+        });
+        self.scalars.borrow_mut().insert(dt, Rc::clone(&n));
+        n
+    }
+
+    /// A fresh node marked shared.
+    fn shared(&self, kind: RtKind) -> Rc<RtTy> {
+        let mut n = self.fresh(kind);
+        if let Some(t) = Rc::get_mut(&mut n) {
+            t.flags |= SHARED;
+        }
+        n
+    }
+
+    /// The node of enum `def` with `args`: shared when every argument is
+    /// and there are at most two; marked shared itself only for a closed
+    /// static type (`closed`), so a chain of derived nodes never keys the
+    /// cache and nothing is held past its values.
+    pub(crate) fn enum_node(&self, def: DefId, args: Box<[Rc<RtTy>]>, closed: bool) -> Rc<RtTy> {
+        let key = match &*args {
+            [a] if a.flags & SHARED != 0 => Some((def, Rc::as_ptr(a) as usize, 0)),
+            [a, b] if a.flags & b.flags & SHARED != 0 => {
+                Some((def, Rc::as_ptr(a) as usize, Rc::as_ptr(b) as usize))
+            }
+            _ => None,
+        };
+        let Some(key) = key else {
+            return if closed {
+                self.shared(RtKind::Enum(def, args))
+            } else {
+                self.fresh(RtKind::Enum(def, args))
+            };
+        };
+        if let Some(n) = self.enums.borrow().get(&key) {
+            if !closed || n.flags & SHARED != 0 {
+                return Rc::clone(n);
+            }
+        }
+        let n = if closed {
+            self.shared(RtKind::Enum(def, args))
+        } else {
+            self.fresh(RtKind::Enum(def, args))
+        };
+        self.enums.borrow_mut().insert(key, Rc::clone(&n));
+        n
+    }
+
+    fn fresh(&self, kind: RtKind) -> Rc<RtTy> {
         let flags = match &kind {
             RtKind::Unknown => UNKNOWN,
             RtKind::Tensor { dt, dims } => {
                 let mut f = match dt {
-                    RtDt::Known(ElemType::Num(d)) if crate::value::is_float(*d) => FLOAT,
-                    RtDt::WeakFloat => FLOAT,
-                    _ => 0,
+                    RtDt::Known(ElemType::Num(d)) if crate::value::is_float(*d) => FLOAT | HAS_DT,
+                    RtDt::Known(_) => HAS_DT,
+                    RtDt::WeakFloat => FLOAT | WEAK,
+                    RtDt::WeakInt => WEAK,
                 };
                 match dims {
                     None => f |= UNKNOWN,
@@ -220,9 +313,9 @@ impl<'m> Types<'m> {
             RtKind::Struct(def, args) | RtKind::Enum(def, args) => args
                 .iter()
                 .fold(self.def_flags.get(def).copied().unwrap_or(0), |f, a| {
-                    f | a.flags
+                    f | (a.flags & !SHARED)
                 }),
-            RtKind::List(elem) => elem.flags,
+            RtKind::List(elem) => elem.flags & !SHARED,
         };
         Rc::new(RtTy { kind, flags })
     }
@@ -239,7 +332,7 @@ impl<'m> Types<'m> {
         } else {
             RtKind::Struct(def, Box::new([]))
         };
-        let n = self.node(kind);
+        let n = self.shared(kind);
         self.plain.borrow_mut().insert(def, Rc::clone(&n));
         n
     }
@@ -248,10 +341,26 @@ impl<'m> Types<'m> {
     /// part is unknown or variable (a type parameter, a dimension variable,
     /// a rest, a weak or unknown element type).
     pub(crate) fn closed(&self, ty: &Ty) -> Option<Rc<RtTy>> {
+        self.closed_at(ty, 0)
+    }
+
+    /// [`Types::closed`] of a type that lives as long as the module (an
+    /// op's), looked up by its address.
+    pub(crate) fn closed_site(&self, ty: &'m Ty) -> Option<Rc<RtTy>> {
+        let key = std::ptr::from_ref(ty) as usize;
+        if let Some(n) = self.sites.borrow().get(&key) {
+            return n.clone();
+        }
+        let n = self.closed(ty);
+        self.sites.borrow_mut().insert(key, n.clone());
+        n
+    }
+
+    fn closed_at(&self, ty: &Ty, depth: usize) -> Option<Rc<RtTy>> {
         if let Some(n) = self.interned.borrow().get(ty) {
             return n.clone();
         }
-        let n = self.closed_uncached(ty, 0);
+        let n = self.closed_uncached(ty, depth);
         self.interned.borrow_mut().insert(ty.clone(), n.clone());
         n
     }
@@ -285,18 +394,101 @@ impl<'m> Types<'m> {
             Ty::Enum { def, args } | Ty::Struct { def, args, .. } if args.is_empty() => {
                 return Some(self.plain(*def, false));
             }
-            Ty::Enum { def, args } => RtKind::Enum(*def, self.closed_args(args, depth)?),
+            Ty::Enum { def, args } => {
+                return Some(self.enum_node(*def, self.closed_args(args, depth)?, true));
+            }
             Ty::Struct { def, args, .. } => RtKind::Struct(*def, self.closed_args(args, depth)?),
-            Ty::List { args } => RtKind::List(self.closed_uncached(args.first()?, depth + 1)?),
+            Ty::List { args } => RtKind::List(self.closed_at(args.first()?, depth + 1)?),
             _ => return None,
         };
-        Some(self.node(kind))
+        Some(match kind {
+            RtKind::Tensor {
+                dims: Some(ref d), ..
+            } if d.is_empty() => self.node(kind),
+            kind => self.shared(kind),
+        })
     }
 
     fn closed_args(&self, args: &[Ty], depth: usize) -> Option<Box<[Rc<RtTy>]>> {
-        args.iter()
-            .map(|a| self.closed_uncached(a, depth + 1))
-            .collect()
+        args.iter().map(|a| self.closed_at(a, depth + 1)).collect()
+    }
+
+    /// What a value of static type `ty` converts to (decision 197): its
+    /// known parts, with `params` read as `args` and anything not known
+    /// unknown. A closed type is its interned node.
+    pub(crate) fn target(
+        &self,
+        ty: &Ty,
+        params: &[DefId],
+        args: &[Rc<RtTy>],
+        depth: usize,
+    ) -> Rc<RtTy> {
+        if depth > MAX_DEPTH {
+            return self.unknown();
+        }
+        if params.is_empty() {
+            if let Some(n) = self.closed(ty) {
+                return n;
+            }
+        }
+        match ty {
+            Ty::Param(p) => params
+                .iter()
+                .position(|q| q == p)
+                .and_then(|i| args.get(i))
+                .map_or_else(|| self.unknown(), Rc::clone),
+            Ty::Tensor(t) => {
+                let Dt::Known(e) = t.dtype else {
+                    return self.unknown();
+                };
+                let dims = if t.shape.rest.is_some() {
+                    None
+                } else {
+                    Some(
+                        t.shape
+                            .prefix
+                            .iter()
+                            .map(|d| match d {
+                                Dim::Known(p) => {
+                                    p.as_constant().and_then(|n| usize::try_from(n).ok())
+                                }
+                                Dim::Unknown => None,
+                            })
+                            .collect(),
+                    )
+                };
+                self.node(RtKind::Tensor {
+                    dt: RtDt::Known(e),
+                    dims,
+                })
+            }
+            Ty::Str => self.text(),
+            Ty::Unit => Rc::clone(&self.unit),
+            Ty::Range => Rc::clone(&self.range),
+            Ty::Layer { def, .. } => self.plain(*def, true),
+            Ty::Enum { def, args: a } | Ty::Struct { def, args: a, .. } if a.is_empty() => {
+                self.plain(*def, false)
+            }
+            Ty::Enum { def, args: a } => {
+                let a = a
+                    .iter()
+                    .map(|x| self.target(x, params, args, depth + 1))
+                    .collect();
+                self.enum_node(*def, a, false)
+            }
+            Ty::Struct { def, args: a, .. } => {
+                let a = a
+                    .iter()
+                    .map(|x| self.target(x, params, args, depth + 1))
+                    .collect();
+                self.node(RtKind::Struct(*def, a))
+            }
+            Ty::List { args: a } => match a.first() {
+                Some(x) => self.node(RtKind::List(self.target(x, params, args, depth + 1))),
+                None => self.unknown(),
+            },
+            _ => self.unknown(),
+        }
     }
 
     /// The carried element type of a tensor.
@@ -374,7 +566,7 @@ impl<'m> Types<'m> {
                 };
                 let joined = match &binds[i] {
                     None => Rc::clone(got),
-                    Some(old) => self.join(old, got).map_err(|Clash| i)?,
+                    Some(old) => self.unify(old, got).map_err(|Clash| i)?,
                 };
                 binds[i] = Some(joined);
                 Ok(())
@@ -405,10 +597,27 @@ impl<'m> Types<'m> {
         if holds(a, b)? {
             return Ok(Rc::clone(a));
         }
-        self.join_at(a, b, 0)
+        self.join_at(a, b, 0, false)
     }
 
-    fn join_at(&self, a: &Rc<RtTy>, b: &Rc<RtTy>, depth: usize) -> Result<Rc<RtTy>, Clash> {
+    /// The one type a type variable binds when `a` meets `b`, as typed
+    /// inference has it: as [`Types::join`], except that two known sizes
+    /// that differ clash instead of widening (`same(zeros(2), zeros(3))`
+    /// is a compile error), and a `_` on the left stays `_`.
+    pub(crate) fn unify(&self, a: &Rc<RtTy>, b: &Rc<RtTy>) -> Result<Rc<RtTy>, Clash> {
+        if holds(a, b)? {
+            return Ok(Rc::clone(a));
+        }
+        self.join_at(a, b, 0, true)
+    }
+
+    fn join_at(
+        &self,
+        a: &Rc<RtTy>,
+        b: &Rc<RtTy>,
+        depth: usize,
+        strict: bool,
+    ) -> Result<Rc<RtTy>, Clash> {
         if Rc::ptr_eq(a, b) {
             return Ok(Rc::clone(a));
         }
@@ -427,12 +636,17 @@ impl<'m> Types<'m> {
                         if p.len() != q.len() {
                             return Err(Clash);
                         }
-                        Some(
-                            p.iter()
-                                .zip(q.iter())
-                                .map(|(x, y)| if x == y { *x } else { None })
-                                .collect(),
-                        )
+                        let mut sizes = Vec::with_capacity(p.len());
+                        for (x, y) in p.iter().zip(q.iter()) {
+                            sizes.push(match (x, y) {
+                                _ if x == y => *x,
+                                (Some(_), Some(_)) if strict => return Err(Clash),
+                                (None, _) if strict => None,
+                                (Some(_), None) if strict => *x,
+                                _ => None,
+                            });
+                        }
+                        Some(sizes.into_boxed_slice())
                     }
                 };
                 RtKind::Tensor { dt, dims }
@@ -448,7 +662,7 @@ impl<'m> Types<'m> {
                 let args = x
                     .iter()
                     .zip(y.iter())
-                    .map(|(p, q)| self.join_at(p, q, depth + 1))
+                    .map(|(p, q)| self.join_at(p, q, depth + 1, strict))
                     .collect::<Result<Box<[_]>, Clash>>()?;
                 if matches!(a.kind, RtKind::Enum(..)) {
                     RtKind::Enum(*d, args)
@@ -456,7 +670,9 @@ impl<'m> Types<'m> {
                     RtKind::Struct(*d, args)
                 }
             }
-            (RtKind::List(x), RtKind::List(y)) => RtKind::List(self.join_at(x, y, depth + 1)?),
+            (RtKind::List(x), RtKind::List(y)) => {
+                RtKind::List(self.join_at(x, y, depth + 1, strict)?)
+            }
             (RtKind::Layer(d), RtKind::Layer(e)) if d == e => return Ok(Rc::clone(a)),
             (RtKind::Str, RtKind::Str)
             | (RtKind::Unit, RtKind::Unit)

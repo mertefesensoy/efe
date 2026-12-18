@@ -727,6 +727,16 @@ impl<'a> Fb<'_, '_, 'a> {
                         let names = self.param_names(func, true);
                         let mut ordered = vec![receiver];
                         ordered.extend(pair(&names, first, args, &arg_values));
+                        // A layer's method, as a function (Stage G3b2).
+                        let def = self
+                            .cx
+                            .fn_ids
+                            .iter()
+                            .find(|(_, f)| **f == func)
+                            .map(|(d, _)| *d);
+                        if let Some(def) = def {
+                            self.check_call(def, func, &ordered, span);
+                        }
                         self.emit(
                             OpKind::Call {
                                 func,

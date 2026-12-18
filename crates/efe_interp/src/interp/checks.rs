@@ -13,7 +13,7 @@ use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
 use super::{Env, Frame, Interp, R};
-use crate::carried::{Clash, RtDt, RtKind, RtTy};
+use crate::carried::{Clash, HAS_DT, RtDt, RtKind, RtTy, SHARED, WEAK};
 use crate::error::Fail;
 use crate::value::{ListVal, Value};
 
@@ -73,7 +73,7 @@ fn dt_fits(dt: RtDt, e: ElemType) -> bool {
     }
 }
 
-impl Interp<'_, '_> {
+impl<'m> Interp<'m, '_> {
     // ----- What a value carries when it is built -----
 
     /// The element type a new list carries: its site's static type when
@@ -82,11 +82,11 @@ impl Interp<'_, '_> {
     /// rank are an error (decision 193).
     pub(super) fn new_list(
         &self,
-        static_ty: Option<&Ty>,
+        static_ty: Option<&'m Ty>,
         items: Vec<Value>,
     ) -> Result<Value, Fail> {
         if let Some(Ty::List { args }) = static_ty {
-            if let Some(elem) = args.first().and_then(|a| self.types.closed(a)) {
+            if let Some(elem) = args.first().and_then(|a| self.types.closed_site(a)) {
                 return Ok(Value::List(Rc::new(ListVal::new(items, elem))));
             }
         }
@@ -106,7 +106,17 @@ impl Interp<'_, '_> {
                 }
             }
         }
-        Ok(Value::List(Rc::new(ListVal::new(items, elem))))
+        let mut list = ListVal::new(items, Rc::clone(&elem));
+        // Items joined to a known type convert to it, as `retype` does.
+        if elem.flags & HAS_DT != 0 {
+            for (i, it) in list.items.iter_mut().enumerate() {
+                if holds_weak(it) {
+                    let v = std::mem::replace(it, Value::Unit);
+                    *it = self.convert(v, &elem, Spot::Item(i))?;
+                }
+            }
+        }
+        Ok(Value::List(Rc::new(list)))
     }
 
     /// The carried element type after `item` joins `list`, or `None` if it
@@ -115,18 +125,42 @@ impl Interp<'_, '_> {
     pub(super) fn list_add(
         &self,
         list: &ListVal,
-        item: &Value,
+        item: Value,
+        at: usize,
         what: &str,
-    ) -> Result<Option<Rc<RtTy>>, Fail> {
-        self.types.add(&list.elem, item).map_err(|Clash| {
-            let got = self.types.of_value(item);
+    ) -> Result<(Value, Option<Rc<RtTy>>), Fail> {
+        // A weak number takes the list's known type at the change (decision
+        // 197): 300 into a `list[u8]` fails here, naming the item.
+        let item = if list.elem.flags & HAS_DT != 0 && holds_weak(&item) {
+            self.convert(item, &list.elem, Spot::Item(at))?
+        } else {
+            item
+        };
+        let elem = self.types.add(&list.elem, &item).map_err(|Clash| {
+            let got = self.types.of_value(&item);
             Fail::new(format!(
                 "`{what}` can't put a `{}` in a `list[{}]`",
                 self.types.show(&got),
                 self.types.show(&list.elem)
             ))
             .hint(ONE_KIND)
-        })
+        })?;
+        Ok((item, elem))
+    }
+
+    /// `list` now carrying `elem`: where it carried weak numbers that
+    /// `elem` gives a type, its items convert, once (decision 197).
+    pub(super) fn retype(&self, list: &mut ListVal, elem: Rc<RtTy>) -> Result<(), Fail> {
+        if list.elem.flags & WEAK != 0 && elem.flags & HAS_DT != 0 {
+            for (i, it) in list.items.iter_mut().enumerate() {
+                if holds_weak(it) {
+                    let v = std::mem::replace(it, Value::Unit);
+                    *it = self.convert(v, &elem, Spot::Item(i))?;
+                }
+            }
+        }
+        list.elem = elem;
+        Ok(())
     }
 
     /// The carried element type of `concat(a, b)`.
@@ -153,8 +187,8 @@ impl Interp<'_, '_> {
         &self,
         def: DefId,
         variant: u32,
-        static_ty: &Ty,
-        fields: &[Value],
+        static_ty: &'m Ty,
+        fields: &mut [Value],
     ) -> Result<Option<Rc<RtTy>>, Fail> {
         let Some(layout) = self.m.enum_of(def) else {
             return Ok(None);
@@ -162,23 +196,49 @@ impl Interp<'_, '_> {
         if layout.type_params.is_empty() {
             return Ok(None);
         }
-        if let Some(closed) = self.types.closed(static_ty) {
+        if let Some(closed) = self.types.closed_site(static_ty) {
             return Ok(Some(closed));
         }
         let params = &layout.type_params;
-        let mut binds: Vec<Option<Rc<RtTy>>> = vec![None; params.len()];
-        let mut from: Vec<Option<usize>> = vec![None; params.len()];
+        // On the stack for up to four type parameters: this runs for every
+        // value built where its type isn't closed.
+        let n = params.len();
+        let (mut small, mut small_from): ([Option<Rc<RtTy>>; 4], [Option<usize>; 4]) =
+            Default::default();
+        let mut big: Vec<Option<Rc<RtTy>>> = Vec::new();
+        let mut big_from: Vec<Option<usize>> = Vec::new();
+        if n > 4 {
+            big.resize(n, None);
+            big_from.resize(n, None);
+        }
+        let (binds, from): (&mut [Option<Rc<RtTy>>], &mut [Option<usize>]) = if n <= 4 {
+            (&mut small[..n], &mut small_from[..n])
+        } else {
+            (&mut big, &mut big_from)
+        };
         if let Ty::Enum { args, .. } = static_ty {
             for (b, a) in binds.iter_mut().zip(args) {
-                *b = self.types.closed(a);
+                *b = self.types.closed_site(a);
             }
         }
         let names = layout.variants.get(variant as usize);
         let declared = names.map(|v| v.fields.as_slice()).unwrap_or_default();
-        for (i, (f, val)) in declared.iter().zip(fields).enumerate() {
+        // A field of this enum (a list's tail) whose arguments end up the
+        // same lends its node, so a chain shares one.
+        let mut same: Option<Rc<RtTy>> = None;
+        for (i, (f, val)) in declared.iter().zip(fields.iter()).enumerate() {
             let got = self.types.of_value(val);
-            let before: Vec<bool> = binds.iter().map(Option::is_some).collect();
-            if let Err(k) = self.types.bind_params(&f.ty, &got, params, &mut binds, 0) {
+            if let Value::Enum(e) = val {
+                if e.def == def {
+                    same.clone_from(&e.ty);
+                }
+            }
+            // Which parameters were bound before this field (a mask: an enum
+            // has a handful), to say where a clash's first binding came from.
+            let before = binds.iter().enumerate().fold(0u128, |m, (k, b)| {
+                if b.is_some() { m | 1 << (k % 128) } else { m }
+            });
+            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, 0) {
                 let owner = format!("{}.{}", layout.name, names.map_or("?", |v| v.name.as_str()));
                 let earlier = match from[k] {
                     Some(j) => format!("field `{}`", declared[j].name),
@@ -194,19 +254,49 @@ impl Interp<'_, '_> {
                     f.name
                 )));
             }
-            for (k, was) in before.into_iter().enumerate() {
-                if !was && binds[k].is_some() {
+            for (k, b) in binds.iter().enumerate() {
+                if b.is_some() && before & (1 << (k % 128)) == 0 {
                     from[k] = Some(i);
                 }
             }
         }
         // A bound is held at a typed call (decision 181), as a struct's is,
         // not where the value is built.
-        let args: Box<[Rc<RtTy>]> = binds
-            .into_iter()
-            .map(|b| b.unwrap_or_else(|| self.types.unknown()))
-            .collect();
-        Ok(Some(self.types.node(RtKind::Enum(def, args))))
+        let reused = same.filter(|t| match &t.kind {
+            RtKind::Enum(_, theirs) => {
+                theirs.len() == binds.len()
+                    && theirs
+                        .iter()
+                        .zip(binds.iter())
+                        .all(|(x, b)| b.as_ref().is_some_and(|b| Rc::ptr_eq(x, b)))
+            }
+            _ => false,
+        });
+        let ty = match reused {
+            Some(t) => t,
+            None => {
+                let args: Box<[Rc<RtTy>]> = binds
+                    .iter_mut()
+                    .map(|b| b.take().unwrap_or_else(|| self.types.unknown()))
+                    .collect();
+                self.types.enum_node(def, args, false)
+            }
+        };
+        // A weak field takes the type the other fields fixed, as typed code
+        // gives a literal its type (decision 197): `Two.Both(a: 1, b:
+        // 2_u8)` holds two `u8`s.
+        if let RtKind::Enum(_, args) = &ty.kind {
+            if args.iter().any(|a| a.flags & HAS_DT != 0) {
+                for (f, val) in declared.iter().zip(fields.iter_mut()) {
+                    if holds_weak(val) {
+                        let t = self.types.target(&f.ty, params, args, 0);
+                        let v = std::mem::replace(val, Value::Unit);
+                        *val = self.convert(v, &t, Spot::Field(f.name.as_str()))?;
+                    }
+                }
+            }
+        }
+        Ok(Some(ty))
     }
 
     // ----- Checking a value against a type -----
@@ -236,7 +326,7 @@ impl Interp<'_, '_> {
                     binds.insert(*p, (Rc::clone(got), src));
                     Ok(())
                 }
-                Some((old, from)) => match self.types.join(old, got) {
+                Some((old, from)) => match self.types.unify(old, got) {
                     Ok(joined) => {
                         let from = *from;
                         binds.insert(*p, (joined, from));
@@ -352,6 +442,7 @@ impl Interp<'_, '_> {
         want: &Ty,
         reason: CheckReason,
         env: &mut Env,
+        named: Option<&str>,
     ) -> Result<(), Fail> {
         if !carries(want) {
             return Ok(());
@@ -362,9 +453,10 @@ impl Interp<'_, '_> {
         match self.fit(want, &got, env, &mut deferred, &mut binds, 0, 0) {
             Ok(()) => Ok(()),
             Err(_) => {
-                let what = match reason {
-                    CheckReason::Field => "this field's value",
-                    CheckReason::Return => "the returned value",
+                let what = match (named, reason) {
+                    (Some(what), _) => what,
+                    (None, CheckReason::Field) => "this field's value",
+                    (None, CheckReason::Return) => "the returned value",
                     _ => "this value",
                 };
                 Err(self.mismatch(Fail::new(""), what, want, &self.types.show(&got), env))
@@ -372,10 +464,9 @@ impl Interp<'_, '_> {
         }
     }
 
-    /// `check.call @f(…)` (decision 195): every argument against its
-    /// parameter's type, with one binding of `f`'s type variables, the
-    /// typed arguments seeding it; then the bounds of what they bound.
-    /// Arguments are borrowed, so a value moved into the call stays moved.
+    /// `check.call @f(…)` (decision 195): the arguments checked by
+    /// [`Interp::check_args`]. They are borrowed, so a value moved into
+    /// the call is still held once.
     #[inline(never)]
     pub(super) fn check_call_op(
         &mut self,
@@ -385,26 +476,38 @@ impl Interp<'_, '_> {
         args: &[ValueId],
     ) -> R<Value> {
         let at = op.span;
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            let Some(Some(v)) = fr.values.get(a.0 as usize) else {
+                return Err(self.internal(&format!("value %{} is used before it has one", a.0), at));
+            };
+            vals.push(v);
+        }
+        self.check_args(func, &vals).map_err(|e| self.fail(e, at))?;
+        Ok(Value::Unit)
+    }
+
+    /// Every argument of a call of `func` against its parameter's type,
+    /// with one binding of `func`'s type variables, the typed arguments
+    /// seeding it; then the bounds of what they bound. For `check.call`,
+    /// and for a method found by name, which no op could check before.
+    pub(super) fn check_args(&self, func: FuncId, vals: &[&Value]) -> Result<(), Fail> {
         let f = self.m.function(func);
         let mut env = Env::default();
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
-        for (k, (p, a)) in f.params.iter().zip(args).enumerate() {
-            let Some(Some(v)) = fr.values.get(a.0 as usize) else {
-                return Err(self.internal(&format!("value %{} is used before it has one", a.0), at));
-            };
+        for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
             let got = self.types.of_value(v);
             match self.fit(&p.ty, &got, &mut env, &mut deferred, &mut binds, k, 0) {
                 Ok(()) => {}
                 Err(Misfit::Type) => {
-                    let fail = self.mismatch(
+                    return Err(self.mismatch(
                         Fail::new(""),
                         &format!("argument `{}` of `{}`", p.name, f.name),
                         &p.ty,
                         &self.types.show(&got),
                         &env,
-                    );
-                    return Err(self.fail(fail, at));
+                    ));
                 }
                 Err(Misfit::Var {
                     param,
@@ -412,7 +515,7 @@ impl Interp<'_, '_> {
                     src,
                     second,
                 }) => {
-                    let fail = Fail::new(format!(
+                    return Err(Fail::new(format!(
                         "`{}`'s `{}` is `{}` from its {} argument but `{}` from its {}",
                         f.name,
                         self.m.def_name(param),
@@ -420,8 +523,29 @@ impl Interp<'_, '_> {
                         ordinal(src),
                         self.types.show(&second),
                         ordinal(k)
-                    ));
-                    return Err(self.fail(fail, at));
+                    )));
+                }
+            }
+        }
+        // A weak argument meets what its type variables bound (decision
+        // 197): a number they can't hold fails at the call, as typed code
+        // refuses it while compiling. The callee takes the value as it is
+        // (one function serves every type); the next typed boundary
+        // converts it, and a list keeps the copy made here for it.
+        if !f.type_params.is_empty() && vals.iter().any(|v| holds_weak(v)) {
+            let args: Vec<Rc<RtTy>> = f
+                .type_params
+                .iter()
+                .map(|p| {
+                    binds
+                        .get(p)
+                        .map_or_else(|| self.types.unknown(), |(t, _)| Rc::clone(t))
+                })
+                .collect();
+            for (p, v) in f.params.iter().zip(vals) {
+                if holds_weak(v) {
+                    let target = self.types.target(&p.ty, &f.type_params, &args, 0);
+                    self.convert((*v).clone(), &target, Spot::Whole)?;
                 }
             }
         }
@@ -430,7 +554,7 @@ impl Interp<'_, '_> {
                 continue;
             };
             if !t.satisfies(*bound) {
-                let fail = Fail::new(format!(
+                return Err(Fail::new(format!(
                     "`{}`'s `{}` is `{}` from its {} argument, which isn't `{}`",
                     f.name,
                     self.m.def_name(*p),
@@ -438,11 +562,10 @@ impl Interp<'_, '_> {
                     ordinal(*src),
                     bound.as_str()
                 ))
-                .hint(bound_hint(*bound));
-                return Err(self.fail(fail, at));
+                .hint(bound_hint(*bound)));
             }
         }
-        Ok(Value::Unit)
+        Ok(())
     }
 }
 
@@ -460,5 +583,268 @@ fn bound_hint(bound: BoundKind) -> &'static str {
         _ => {
             "`==` compares numbers, `bool`, `str`, and enums, structs and lists of them (decision 149)"
         }
+    }
+}
+
+// ----- Converting weak numbers (decision 197) -----
+
+/// Where a converted number sits, for its error.
+#[derive(Clone, Copy)]
+pub(super) enum Spot<'m> {
+    /// The value itself: the conversion's own message stands.
+    Whole,
+    /// Item `i` of a list.
+    Item(usize),
+    /// A field of a record.
+    Field(&'m str),
+}
+
+impl std::fmt::Display for Spot<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Spot::Whole => write!(f, "the value"),
+            Spot::Item(i) => write!(f, "item {i}"),
+            Spot::Field(n) => write!(f, "field `{n}`"),
+        }
+    }
+}
+
+/// One step of a conversion: a value to convert, or a list, enum or struct
+/// to rebuild from the last `n` values converted.
+enum Job<'m> {
+    Go(Value, Rc<RtTy>, Spot<'m>),
+    List {
+        /// The shared original, to keep the copy in, and the copy's key.
+        cache: Option<(Rc<ListVal>, usize)>,
+        n: usize,
+    },
+    Enum {
+        def: DefId,
+        variant: u32,
+        n: usize,
+    },
+    Struct {
+        def: DefId,
+        n: usize,
+    },
+}
+
+/// True if `v` holds a weak number where a conversion could reach it: a
+/// struct's fields are looked at, a struct inside a struct too (bounded by
+/// the declarations, which can't nest without an enum or a list between).
+pub(super) fn holds_weak(v: &Value) -> bool {
+    match v {
+        Value::Tensor(t) => t.weak,
+        Value::List(l) => l.elem.flags & WEAK != 0,
+        Value::Enum(e) => e.ty.as_ref().is_some_and(|t| t.flags & WEAK != 0),
+        Value::Struct(a) => a.fields.iter().any(holds_weak),
+        _ => false,
+    }
+}
+
+impl<'m> Interp<'m, '_> {
+    /// `v` with its weak numbers converted to what `target` knows of them
+    /// (decision 197), without recursion: a work list of values to convert
+    /// and of records to rebuild. A list or an enum held only here
+    /// converts in place; a shared list keeps its converted copy for this
+    /// target. A number its target can't hold is an error naming its
+    /// place and value.
+    pub(super) fn convert(
+        &self,
+        v: Value,
+        target: &Rc<RtTy>,
+        spot: Spot<'m>,
+    ) -> Result<Value, Fail> {
+        let mut todo: Vec<Job<'m>> = vec![Job::Go(v, Rc::clone(target), spot)];
+        let mut done: Vec<Value> = Vec::new();
+        while let Some(job) = todo.pop() {
+            match job {
+                Job::Go(v, target, spot) => {
+                    self.convert_one(v, target, spot, &mut todo, &mut done)?
+                }
+                Job::List { cache, n } => {
+                    let items = done.split_off(done.len() - n);
+                    // What the items are now, not the target: an item the
+                    // target doesn't describe stays as it was, and the
+                    // check after the conversion must see it.
+                    let mut elem = self.types.unknown();
+                    for it in &items {
+                        // A clash: an item the target couldn't take, in a
+                        // value nothing checked first. The caller reports
+                        // the mismatch.
+                        if let Some(j) = self.types.add(&elem, it).map_err(|Clash| Fail::new(""))? {
+                            elem = j;
+                        }
+                    }
+                    let list = Rc::new(ListVal::new(items, elem));
+                    if let Some((orig, key)) = cache {
+                        *orig.converted.borrow_mut() = Some((key, Rc::clone(&list)));
+                    }
+                    done.push(Value::List(list));
+                }
+                Job::Enum { def, variant, n } => {
+                    let mut fields = done.split_off(done.len() - n);
+                    // From the fields as converted, as for a list.
+                    let ty = self.enum_carried(def, variant, &UNKNOWN_TY, &mut fields)?;
+                    done.push(Value::Enum(Rc::new(crate::value::EnumVal {
+                        def,
+                        variant,
+                        fields,
+                        ty,
+                    })));
+                }
+                Job::Struct { def, n } => {
+                    let fields = done.split_off(done.len() - n);
+                    done.push(Value::Struct(Rc::new(crate::value::Agg { def, fields })));
+                }
+            }
+        }
+        Ok(done.pop().unwrap_or(Value::Unit))
+    }
+
+    fn convert_one(
+        &self,
+        v: Value,
+        target: Rc<RtTy>,
+        spot: Spot<'m>,
+        todo: &mut Vec<Job<'m>>,
+        done: &mut Vec<Value>,
+    ) -> Result<(), Fail> {
+        if target.flags & HAS_DT == 0 || !holds_weak(&v) {
+            done.push(v);
+            return Ok(());
+        }
+        match (v, &target.kind) {
+            // Only a type of its kind: a weak integer any number type, a weak
+            // float a float type. Anything else stays, for the check after.
+            (
+                Value::Tensor(t),
+                RtKind::Tensor {
+                    dt: RtDt::Known(e), ..
+                },
+            ) if dt_fits(crate::carried::Types::tensor_dt(&t), *e) => {
+                done.push(Value::Tensor(self.adopt_at(&t, *e, spot)?));
+            }
+            (Value::List(l), RtKind::List(elem)) => {
+                let key = (elem.flags & SHARED != 0).then_some(Rc::as_ptr(elem) as usize);
+                if let Some(k) = key {
+                    if let Some((kk, copy)) = &*l.converted.borrow() {
+                        if *kk == k {
+                            done.push(Value::List(Rc::clone(copy)));
+                            return Ok(());
+                        }
+                    }
+                }
+                let (items, cache) = match Rc::try_unwrap(l) {
+                    Ok(mut owned) => (std::mem::take(&mut owned.items), None),
+                    Err(shared) => {
+                        let items = shared.items.clone();
+                        (items, key.map(|k| (shared, k)))
+                    }
+                };
+                todo.push(Job::List {
+                    cache,
+                    n: items.len(),
+                });
+                for (i, it) in items.into_iter().enumerate().rev() {
+                    todo.push(Job::Go(it, Rc::clone(elem), Spot::Item(i)));
+                }
+            }
+            (Value::Enum(e), RtKind::Enum(d, args)) if e.def == *d => {
+                let Some(layout) = self.m.enum_of(e.def) else {
+                    done.push(Value::Enum(e));
+                    return Ok(());
+                };
+                let (variant, fields) = match Rc::try_unwrap(e) {
+                    Ok(mut owned) => (owned.variant, std::mem::take(&mut owned.fields)),
+                    Err(shared) => (shared.variant, shared.fields.clone()),
+                };
+                let declared = layout
+                    .variants
+                    .get(variant as usize)
+                    .map(|v| v.fields.as_slice())
+                    .unwrap_or_default();
+                todo.push(Job::Enum {
+                    def: *d,
+                    variant,
+                    n: fields.len(),
+                });
+                for (f, val) in declared.iter().zip(fields).rev() {
+                    let t = self.types.target(&f.ty, &layout.type_params, args, 0);
+                    todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
+                }
+            }
+            (Value::Struct(a), RtKind::Struct(d, args)) if a.def == *d && !args.is_empty() => {
+                let Some(layout) = self.m.struct_of(a.def) else {
+                    done.push(Value::Struct(a));
+                    return Ok(());
+                };
+                let fields = match Rc::try_unwrap(a) {
+                    Ok(owned) => owned.fields,
+                    Err(shared) => shared.fields.clone(),
+                };
+                todo.push(Job::Struct {
+                    def: *d,
+                    n: fields.len(),
+                });
+                for (f, val) in layout.fields.iter().zip(fields).rev() {
+                    let t = self.types.target(&f.ty, &layout.type_params, args, 0);
+                    todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
+                }
+            }
+            (v, _) => done.push(v),
+        }
+        Ok(())
+    }
+
+    /// A weak number converted to `e`; where it sits in a list or a record,
+    /// a failure names the place and the value (decision 197).
+    fn adopt_at(
+        &self,
+        t: &crate::value::Tensor,
+        e: ElemType,
+        spot: Spot<'m>,
+    ) -> Result<crate::value::Tensor, Fail> {
+        crate::value::adopt(t, e).map_err(|err| {
+            let (Spot::Item(_) | Spot::Field(_), ElemType::Num(d), true) =
+                (spot, e, t.shape.is_empty() && !t.idiv)
+            else {
+                return err;
+            };
+            let shown = if t.is_float() {
+                crate::format::float_text(t.data.f64_at(0))
+            } else {
+                t.data.i128_at(0).to_string()
+            };
+            if crate::value::is_float(d) {
+                Fail::new(format!(
+                    "{spot} is {shown}, and `{}`'s largest finite value is {}",
+                    d.as_str(),
+                    crate::value::largest_finite(d)
+                ))
+            } else {
+                let (lo, hi) = crate::value::int_range(d);
+                Fail::new(format!(
+                    "{spot} is {shown}, and `{}` holds only {lo} to {hi}",
+                    d.as_str()
+                ))
+            }
+        })
+    }
+}
+
+/// An unknown static type with the module's lifetime, for a rebuilt enum
+/// that derives its type from its fields.
+static UNKNOWN_TY: Ty = Ty::Unknown;
+
+/// True if a conversion gave `new` for `old`: another value, or a weak
+/// number that took a type.
+pub(super) fn differs(old: &Value, new: &Value) -> bool {
+    match (old, new) {
+        (Value::Tensor(a), Value::Tensor(b)) => a.weak != b.weak || a.dtype() != b.dtype(),
+        (Value::List(a), Value::List(b)) => !Rc::ptr_eq(a, b),
+        (Value::Enum(a), Value::Enum(b)) => !Rc::ptr_eq(a, b),
+        (Value::Struct(a), Value::Struct(b)) => !Rc::ptr_eq(a, b),
+        _ => false,
     }
 }

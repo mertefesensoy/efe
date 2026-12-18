@@ -966,7 +966,13 @@ impl<'m, 'o> Interp<'m, 'o> {
                 (*func, vals)
             }
             OpKind::CallMethod { base, name, args } => {
-                self.method_call(fr, *base, name, args, op.span)?
+                let (func, vals) = self.method_call(fr, *base, name, args, op.span)?;
+                // Found by name, so no `check.call` could go before it: the
+                // same check here (Stage G3b2, decision 192).
+                let refs: Vec<&Value> = vals.iter().collect();
+                self.check_args(func, &refs)
+                    .map_err(|e| self.fail(e, op.span))?;
+                (func, vals)
             }
             _ => return Ok(Flow::Next),
         };
@@ -1647,46 +1653,64 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let x = args.next().unwrap_or(Value::Unit);
                 // What the list carries after the change, decided before
                 // it is written: a clash leaves it as it was (decision 193).
-                let elem = self.list_add(&list, &x, name)?;
+                let (x, elem) = self.list_add(&list, x, len, name)?;
                 let l = Rc::make_mut(&mut list);
-                l.items.push(x);
+                l.changed();
                 if let Some(e) = elem {
-                    l.elem = e;
+                    self.retype(l, e)?;
                 }
+                l.items.push(x);
             }
             Builtin::Pop => {
                 if len == 0 {
                     return Err(Fail::new("`pop` of an empty list"));
                 }
-                Rc::make_mut(&mut list).items.pop();
+                let l = Rc::make_mut(&mut list);
+                l.changed();
+                l.items.pop();
             }
             Builtin::Insert => {
                 // Up to the end: `insert(xs, len(xs), x)` appends.
                 let i = index(args.next(), len + 1)?;
                 let x = args.next().unwrap_or(Value::Unit);
-                let elem = self.list_add(&list, &x, name)?;
+                let (x, elem) = self.list_add(&list, x, i, name)?;
                 let l = Rc::make_mut(&mut list);
-                l.items.insert(i, x);
+                l.changed();
                 if let Some(e) = elem {
-                    l.elem = e;
+                    self.retype(l, e)?;
                 }
+                l.items.insert(i, x);
             }
             Builtin::Remove => {
                 let i = index(args.next(), len)?;
-                Rc::make_mut(&mut list).items.remove(i);
+                let l = Rc::make_mut(&mut list);
+                l.changed();
+                l.items.remove(i);
             }
             Builtin::Concat => {
                 let Some(Value::List(other)) = args.next() else {
                     return Err(Fail::new("`concat` takes two lists"));
                 };
                 let elem = self.list_join(&list, &other)?;
-                let more = match Rc::try_unwrap(other) {
+                let other_weak = other.elem.flags & crate::carried::WEAK != 0;
+                let mut more = match Rc::try_unwrap(other) {
                     Ok(mut l) => std::mem::take(&mut l.items),
                     Err(shared) => shared.items.clone(),
                 };
                 let l = Rc::make_mut(&mut list);
+                l.changed();
+                let start = l.items.len();
+                self.retype(l, Rc::clone(&elem))?;
+                // The other side's weak numbers take the joined type too.
+                if other_weak && elem.flags & crate::carried::HAS_DT != 0 {
+                    for (i, it) in more.iter_mut().enumerate() {
+                        if checks::holds_weak(it) {
+                            let v = std::mem::replace(it, Value::Unit);
+                            *it = self.convert(v, &elem, checks::Spot::Item(start + i))?;
+                        }
+                    }
+                }
                 l.items.extend(more);
-                l.elem = elem;
             }
             _ => {
                 return Err(Fail::new(format!(
@@ -1785,17 +1809,18 @@ impl<'m, 'o> Interp<'m, 'o> {
             ));
         };
         let v = self.get(fr, value, at)?;
-        let elem = self
-            .list_add(&list, &v, "xs[i] = …")
+        let (v, elem) = self
+            .list_add(&list, v, k, "xs[i] = …")
             .map_err(|e| self.fail(e, at))?;
         if Rc::strong_count(&list) > 1 {
             self.stats.copies += 1;
         }
         let l = Rc::make_mut(&mut list);
-        l.items[k] = v;
+        l.changed();
         if let Some(e) = elem {
-            l.elem = e;
+            self.retype(l, e).map_err(|e| self.fail(e, at))?;
         }
+        l.items[k] = v;
         Ok(Value::List(list))
     }
 
@@ -2035,6 +2060,43 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
     }
 
+    /// `v` checked against field `i` (`name`) of struct or layer `def`.
+    fn field_by_name(
+        &self,
+        def: DefId,
+        layer: bool,
+        i: usize,
+        name: &str,
+        v: Value,
+        at: Span,
+    ) -> R<Value> {
+        let ty = if layer {
+            self.m
+                .layer_of(def)
+                .and_then(|l| l.members.get(i))
+                .map(|m| m.ty.clone())
+        } else {
+            self.m
+                .struct_of(def)
+                .and_then(|s| s.fields.get(i))
+                .map(|f| f.ty.clone())
+        };
+        let Some(ty) = ty else { return Ok(v) };
+        let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
+        let mut env = Env::default();
+        let mut deferred = Vec::new();
+        let what = format!("field `{name}` of `{}`", self.m.def_name(def));
+        self.check_carried(&v, &ty, CheckReason::Field, &mut env, Some(&what))
+            .map_err(|e| self.fail(e, at))?;
+        match self.conform(v, &ty, &mut env, &mut deferred) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                let fail = self.mismatch(e, &what, &ty, &shown, &env);
+                Err(self.fail(fail, at))
+            }
+        }
+    }
+
     fn field_position(&self, def: DefId, name: &str) -> Option<usize> {
         self.m
             .struct_of(def)
@@ -2054,6 +2116,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         let i = index
             .map(|i| i as usize)
             .or_else(|| self.field_position(agg.def, name));
+        // A field found by name, of a value whose type wasn't known
+        // statically, is checked against its declared type, carried types
+        // included (Stage G3b2, decision 192); one found statically was
+        // checked by the checker or a `check` op.
+        let v = match (index, i) {
+            (None, Some(i)) => self.field_by_name(agg.def, layer, i, name, v, at)?,
+            _ => v,
+        };
         let a = Rc::make_mut(&mut agg);
         match i.and_then(|i| a.fields.get_mut(i)) {
             Some(slot) => *slot = v,
@@ -2189,7 +2259,9 @@ impl<'m, 'o> Interp<'m, 'o> {
         if Rc::strong_count(list) > 1 {
             self.stats.copies += 1;
         }
-        match std::mem::replace(&mut Rc::make_mut(list).items[i], Value::Moved) {
+        let l = Rc::make_mut(list);
+        l.changed();
+        match std::mem::replace(&mut l.items[i], Value::Moved) {
             Value::Moved => Err(self.internal("a list item read after it was moved", at)),
             v => Ok(v),
         }
@@ -2259,7 +2331,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         def: DefId,
         variant: u32,
         fields: &[ValueId],
-        static_ty: &Ty,
+        static_ty: &'m Ty,
         at: Span,
     ) -> R<Value> {
         let mut vals = Vec::with_capacity(fields.len());
@@ -2278,7 +2350,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         def: DefId,
         variant: u32,
         vals: Vec<Value>,
-        static_ty: &Ty,
+        static_ty: &'m Ty,
         at: Span,
     ) -> R<Value> {
         let layout = self.m.enum_of(def);
@@ -2313,7 +2385,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         self.deferred(deferred, &env, &format!("the fields of `{owner}`"))
             .map_err(|e| self.fail(e, at))?;
         let ty = self
-            .enum_carried(def, variant, static_ty, &fields)
+            .enum_carried(def, variant, static_ty, &mut fields)
             .map_err(|e| self.fail(e, at))?;
         Ok(Value::Enum(Rc::new(EnumVal {
             def,
@@ -2493,13 +2565,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         at: Span,
     ) -> R<Value> {
         let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
+        // What the value carries first, as it came: a weak float meeting a
+        // `list[u8]` is a mismatch, not a conversion (decision 197). Then
+        // `conform`, which converts what fits.
+        self.check_carried(&v, ty, reason, env, None)
+            .map_err(|e| self.fail(e, at))?;
         let mut deferred = Vec::new();
         match self.conform(v, ty, env, &mut deferred) {
-            Ok(v) => {
-                self.check_carried(&v, ty, reason, env)
-                    .map_err(|e| self.fail(e, at))?;
-                Ok(v)
-            }
+            Ok(v) => Ok(v),
             Err(e) => {
                 let what = match reason {
                     CheckReason::Field => "this field's value".to_owned(),
@@ -2574,24 +2647,53 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .ok_or_else(|| Fail::new("unknown struct"))?;
                 let mut inner = Env::default();
                 let mut inner_deferred = Vec::new();
-                for (f, val) in layout.fields.iter().zip(&a.fields) {
+                // A field a conversion changed (a weak number reaching a
+                // known type, decision 197) is rebuilt into a new struct.
+                let mut changed: Option<Vec<Value>> = None;
+                for (k, (f, val)) in layout.fields.iter().zip(&a.fields).enumerate() {
                     // A field of type `T` is checked as the type argument.
                     let fty = subst_params(&f.ty, &layout.type_params, args);
-                    self.conform(val.clone(), &fty, &mut inner, &mut inner_deferred)?;
+                    let new = self.conform(val.clone(), &fty, &mut inner, &mut inner_deferred)?;
+                    if checks::differs(val, &new) {
+                        changed.get_or_insert_with(|| a.fields.clone())[k] = new;
+                    }
                 }
                 for (k, var) in layout.dims.iter().enumerate() {
                     if let (Some(&size), Some(dim)) = (inner.dims.get(var), dims.get(k)) {
                         self.dim(dim, size, env, deferred)?;
                     }
                 }
-                Ok(Value::Struct(a))
+                Ok(match changed {
+                    Some(fields) => Value::Struct(Rc::new(Agg { def: a.def, fields })),
+                    None => Value::Struct(a),
+                })
             }
             // An enum value's fields conformed when it was built, so only
-            // the enum is checked: no walk down a list (decision 145).
-            (Ty::Enum { def, .. }, Value::Enum(e)) if e.def == *def => Ok(Value::Enum(e)),
+            // the enum is checked: no walk down a list (decision 145). One
+            // carrying weak numbers converts to what the type knows
+            // (decision 197).
+            (Ty::Enum { def, .. }, Value::Enum(e)) if e.def == *def => {
+                if e.ty
+                    .as_ref()
+                    .is_some_and(|t| t.flags & crate::carried::WEAK != 0)
+                {
+                    let target = self.types.target(ty, &[], &[], 0);
+                    self.convert(Value::Enum(e), &target, checks::Spot::Whole)
+                } else {
+                    Ok(Value::Enum(e))
+                }
+            }
             // A list is checked as a list, at the same cost at any size; its
-            // items aren't walked (G3b2 checks the element type it carries).
-            (Ty::List { .. }, v @ Value::List(_)) => Ok(v),
+            // items aren't walked (the carried checks compare its element
+            // type). One carrying weak numbers converts (decision 197).
+            (Ty::List { .. }, Value::List(l)) => {
+                if l.elem.flags & crate::carried::WEAK != 0 {
+                    let target = self.types.target(ty, &[], &[], 0);
+                    self.convert(Value::List(l), &target, checks::Spot::Whole)
+                } else {
+                    Ok(Value::List(l))
+                }
+            }
             (Ty::Layer { def, own }, Value::Layer(a)) if a.def == *def => {
                 if *own {
                     if let Some(layout) = self.m.layer_of(*def) {
@@ -2616,6 +2718,19 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Ok(t);
         }
         if t.weak {
+            // Only a type of its kind, as typed code gives a literal one
+            // (Stage G3b2, decision 197): a weak integer any number type, a
+            // weak float a float type. `let b: bool = u(300)` and `let n:
+            // i64 = u(2.5)` fail here as they fail to compile typed.
+            let float = |e: ElemType| matches!(e, ElemType::Num(d) if is_float(d));
+            let kind_fits = match t.dtype() {
+                ElemType::Bool => e == ElemType::Bool,
+                _ if t.is_float() => float(e),
+                _ => matches!(e, ElemType::Num(_)),
+            };
+            if !kind_fits {
+                return Err(Fail::new(""));
+            }
             return adopt(&t, e);
         }
         Err(Fail::new(""))
