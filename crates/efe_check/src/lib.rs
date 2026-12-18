@@ -62,6 +62,7 @@
 pub mod bits;
 mod builtins;
 mod checker;
+mod consts;
 pub mod dim;
 mod error;
 mod expr;

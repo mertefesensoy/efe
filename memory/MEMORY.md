@@ -245,7 +245,7 @@ What exists (describe content here, not branch status, which goes stale):
     computed where the `let` is). Untyped code too.
   - Its record's section 5 lists 14 choices made while building, all
     accepted (decision 133), and 6 more (15–20) from the review fixes,
-    pending.
+    accepted (decision 139).
   - The review fixes (decision 133): an integer constant computed with `/`
     (local or top-level, or naming one) used as a float is a compile error
     (`CheckErrorKind::IntegerDivision`), a runtime error in untyped code
@@ -253,27 +253,59 @@ What exists (describe content here, not branch status, which goes stale):
     `int / int`, so untyped `x * (7 / 2)` too); a weak literal past `u64` or
     below `i64` fails to compile again. `provenance` (was `returns_bits`)
     follows named constants. 779 tests.
+- **Stage G1e (path liveness, weak kinds, constants)** (record
+  `2026-12-18-g1e-path-liveness-and-constants.md`), on branch `g1e`.
+  - `efe_interp::moves` is one backward liveness pass over places (a slot
+    or a value, and a field path; `Held` slots apart from observed paths):
+    a value's last use takes it (`Moves::takes`, read with `Frame::at`),
+    `LAST_READ`, `FIELD_OUT` (a field of a struct value, its path's last
+    use), `PLACE_OUT` (a slot's chain read). `kill_written` subtracts a
+    written path from a live path holding it, by the layout. The fuzzer is
+    a test (`movefuzz.rs`, 400 by default, `EFE_MOVEFUZZ`).
+  - `Dt::Weak(WeakKind)`, written `{integer}`/`{float}`, made only by
+    lowering; untyped constants compute weakly (`provenance` gone).
+  - `efe_check::consts` evaluates constants' values as the run's weak
+    arithmetic does, or gives up; `constant_ranges` reports typed uses that
+    can't hold them (`LiteralRange`); `narrow_overflows` is shared with
+    literals.
+  - The shapes, release, 100k → 200k: state through a struct 0.355 →
+    1.031 s before, 0.155 → 0.299 s after; with a `let` 0.368 → 1.080 s,
+    then 0.152 → 0.292 s; a field in a branch 0.299 → 0.857 s, then
+    0.095 → 0.177 s. The pass: 20 ms (release) on a 4,023-line function.
+  - Its record's section 5 lists 11 choices made while building: 11
+    accepted and `{integer}` kept (decision 140); the other ten after the
+    owner's review on Linux.
+  - Memory, as in G1b: largest test binary 258.6 MiB committed (unchanged);
+    the built suite +0.80 GiB committed; a rebuild from a removed debug
+    build +6.06 GiB (330 s), with `-j 2` +0.76 GiB (308 s). The rebuild was
+    forced with `cargo clean --profile dev -q`, then `cargo test --workspace
+    -q` (`-j 2` added for the second); repeat it that way. README line
+    added under the Shakespeare run (decision 138).
+  - Timing against `main` (G1d): MNIST medians 7.29/7.27 s (94.95% both);
+    Shakespeare full runs 216.1/222.7 s and 223.2/261.4 s (the last with
+    the least free memory), outputs byte-identical; quick mode CPU medians
+    27.14/27.30 s, G1e 0.09 s less on average over 8 pairs: no difference.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
   locally, so the 1.85 build is checked only in CI.
-- **Tests:** 779 in the workspace (Stage G1d, local; 762 at G1c, 720 at
-  G1b, 678 at G1a, 641 at Stage 4).
+- **Tests:** 784 in the workspace (Stage G1e, local; 779 at G1d, 762 at
+  G1c, 720 at G1b, 678 at G1a, 641 at Stage 4).
   - lexer 150 (41 unit, 103 integration including 18 string and 17 number
     tests, 6 doctests);
   - parser 149 (8 unit, 138 integration including the 21-test stack suite, 3
     doctests);
   - resolver 101 (8 unit, 92 integration including 9 stack, 2 fuzz and 38
     signature tests, 1 doctest);
-  - checker 159 (18 unit, 51 rules, 18 library, 21 layers, 8 Stage 4
+  - checker 160 (18 unit, 52 rules, 18 library, 21 layers, 8 Stage 4
     built-ins, 10 `str`, 10 bits, 4 conversions, 3 sample, 12 stack, 3 fuzz,
     1 doctest);
   - IR 40 (12 constructs, 3 sample, 15 verifier, 9 stack, 1 doctest);
-  - interpreter 151 (19 unit: 3 gradient checks, 6 generator, 6 rounding, 1
-    decoding, 3 parse; 17 ops, 14 programs, 10 errors, 5 limits, 12 tape, 3
-    `load_idx`, 10 Stage 4 built-ins, 14 `str`, 11 bits, 13 conversions, 5
-    returns, 6 untyped bits, 6 moves, 5 lets, 1 doctest); CI also runs
-    `limits.rs` in release;
+  - interpreter 155 (20 unit: 3 gradient checks, 6 generator, 6 rounding, 1
+    decoding, 3 parse, 1 move-analysis timing; 17 ops, 14 programs, 10
+    errors, 5 limits, 12 tape, 3 `load_idx`, 10 Stage 4 built-ins, 14 `str`,
+    11 bits, 13 conversions, 5 returns, 6 untyped bits, 7 moves, 1 movefuzz,
+    6 lets, 1 doctest); CI also runs `limits.rs` in release;
   - CLI 29 (5 unit, 22 integration, 1 training, 1 text).
   - The parser's, resolver's and checker's helpers also lower every program
     that checks clean (about 3,000 per run, fuzz included).
@@ -322,9 +354,14 @@ What exists (describe content here, not branch status, which goes stale):
     choices made while building, all accepted (decision 127); section 4 the
     radix, precision and round-trip arithmetic; section 6 the timing against
     `main` before G1 and PR #18's CI.
+  - `2026-12-18-g1e-path-liveness-and-constants.md`. Section 5 lists 11
+    choices made while building: 11 accepted and 6's `{integer}` kept
+    (decision 140), the rest **pending the owner's review on Linux**; section 4 why liveness per
+    place stays gen/kill and how the constant evaluation mirrors the run;
+    section 6 the shapes, the pass's time, the memory and the timing.
   - `2026-12-17-g1d-moves-and-adaptive-lets.md`. Section 5 lists 14 choices
     made while building, accepted (decision 133), 6 more from the review
-    fixes, **pending**, and the TODOs; section 4 why
+    fixes, accepted (decision 139), and the TODOs; section 4 why
     each loop's liveness needs one or two passes, and the deliberate float
     change; section 6 the owner's measurement before and after.
 - **Repos.**
@@ -1149,6 +1186,45 @@ Stage G1d, decided with the owner at its review (2026-12-17):
      5. The test suite's peak memory on Windows (asked again; measured in
         G1b's record, to confirm with the owner).
 
+Stage G1e, decided with the owner at its plan (2026-12-18):
+
+135. **One backward liveness pass over field paths** (option A) replaces
+     G1d's forward scan and also fixes item 1 (in `St(out: st.out + "x",
+     n: st.n + 1)` the read of `st.out` is that path's last use).
+     Acceptance: G1d's six shapes still make no copy; the state-passing and
+     branch shapes run in linear time; the on/off test passes, plus the
+     owner's fuzzer (`movefuzz.rs`) as a test. Edges: reading all of `st`
+     keeps every `st.…` path live, assigning `st.inner` ends `st.inner.s`,
+     a value the next loop iteration needs never moves. Report the pass's
+     own time on a large file.
+136. **Top-level constants are weak like local ones, integers and floats**
+     (option A), but weak values don't print as `_` in the IR, which means
+     "type unknown": they print their kind, as the checker's messages do,
+     for top-level constants and G1d's local ones alike. The backend needs
+     the kind. (The owner wrote `{int}`; the messages write `{integer}`,
+     which the IR uses: G1e record choice 6.)
+137. **Constant values are checked against typed uses while compiling,
+     integers and floats** (option A), reusing the literal range check's
+     code so they can't drift: `1e39` as `f32` is refused, `1e-50` stays
+     allowed and gives 0.0 as `x * 1e-50` does. A value depending on a
+     constant computed by a call keeps the runtime check.
+138. **Re-measure the suite's peak memory on G1e's final suite,** the same
+     way as G1b (option A). If a rebuild still adds about 3 GiB, the README
+     says: build before a long training run, or limit cargo's parallel jobs
+     with `-j`.
+
+Stage G1e, decided with the owner at its review (2026-12-18):
+
+139. **G1d's choices 15–20 are accepted.** Choice 15 is the right trade:
+     untyped `x * (7 / 2)` fails with an explanation instead of giving 9.0,
+     and typed code still gives 10.5.
+140. **G1e's choice 11 is accepted, and `{integer}` stays** (choice 6),
+     since the checker already writes it. An inline `u8(300)` is already a
+     runtime error, so `u8(k)` matching it is consistent; if explicit
+     conversions are ever checked while compiling, change literals and
+     constants together. Choice 7 and the remaining nine wait for the
+     owner's review on Linux; G1e's PR is not merged before that review.
+
 ## Conventions
 
 - Every meaningful change gets `docs/implementations/YYYY-MM-DD-<slug>.md`,
@@ -1218,7 +1294,9 @@ Stage G1d, decided with the owner at its review (2026-12-17):
   parser; the lexer tests' invariant checker asserts the parts tile every
   clean one. A format spec is read and checked only by `efe_check::fmt`.
 - **Moves live in `efe_interp::moves`;** a new op that reads or writes a
-  slot or a struct field needs its case there. A moved slot is `None` and a
+  slot or a struct field needs its case there (a new region op: its
+  liveness, like `If`'s or `For`'s; G2's `match` is one). Run the fuzzer
+  with `EFE_MOVEFUZZ=20000` in release after changing the pass. A moved slot is `None` and a
   moved field `Value::Moved`: reading either must stay an internal error,
   and `moves.rs`'s on/off test must keep passing.
 - **A `check` reason needs a golden;** unit-typed `check` ops print without
@@ -1389,17 +1467,19 @@ Stage G1d, decided with the owner at its review (2026-12-17):
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G1 next** (decisions 105–134): G1d (PR #19) merges once its CI is
-  green, with the two review fixes (decision 133). Then plan G1e (decision
-  134) with questions, before G2 (enums and `match`). Ask before each PR's
-  first commit and every push.
+- **Stage G1 next** (decisions 105–140): G1d merged (PR #19, `53b0b6e`).
+  G1e is committed and pushed on `g1e` with its PR open; **don't merge it
+  until the owner's review on Linux is in** (decision 140), then settle its
+  ten pending choices. Then G2 (enums and `match`), whose `match` uses the
+  path liveness of decision 135.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Timing needs a quiet machine.** On 2026-12-17 Tiny Shakespeare beside
   `cargo test` ran out of memory (step 2,200). Shakespeare peaks at 45.6 MiB
   (owner, Linux), and the built test suite adds 0.30 GiB committed, but a
   rebuild adds 3.05 GiB (several `rustc`s), on a machine at 22.5 of a 30.6
-  GiB commit limit before any work. Never time or train while cargo builds.
+  GiB commit limit before any work (G1e: a clean debug rebuild +6.06 GiB,
+  with `-j 2` +0.76 GiB). Never time or train while cargo builds.
   Alone it took 384 s (273 s for `main` earlier that day): re-time with
   `main`'s binary and the branch's back to back, nothing else running.
 - **Blocker before the backend stage** (decision 121): appends and tensor

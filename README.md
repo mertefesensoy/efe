@@ -419,9 +419,24 @@ error: matmul inner dimensions don't match
       to round at each step in `f32`: `let t = 0.1 * 0.1 + 0.2; print(t)`
       prints `0.21`, as the same top-level constant does, where it printed
       `0.21000001` before G1d.
-    - Its literal is weak, so it holds `u64` values too: `let all =
-      0xFFFF_FFFF_FFFF_FFFF;` serves a `u64`, which a top-level constant,
-      computed as an `i64`, can't.
+    - Its value is weak, so it holds `u64` values too: `let all =
+      0xFFFF_FFFF_FFFF_FFFF;` serves a `u64`. Since Stage G1e a top-level
+      constant is weak the same way (decision 136), so `let ALL = …;` does
+      too.
+  - **A constant's value is checked against typed uses while compiling**
+    (Stage G1e, decision 137), as a literal's is. Where the value is known
+    then (literals, operators, constants), a typed use that can't hold it is
+    an error:
+    - "`k` is 300, and `u8` holds only 0 to 255" (`let k = 300;` meeting a
+      `u8`);
+    - "`full` is -1, and `u32` holds only 0 to 4294967295", with the
+      `!u32(0x0F)` hint (`let full = !0;`);
+    - "`big` is 1e39, beyond the finite range of `f32`" (`let big = 1e39;`),
+      while `1e-50` gives 0.0, as `x * 1e-50` does.
+    - The literal check's rules decide, from the same code. A value that
+      depends on a call, or whose computation the run would stop (an
+      overflow, `1 / 0`), is checked when the program runs, where it
+      happens; so is any use in untyped code.
   - **An integer constant computed with `/` is never a float** (decision
     133). `let q = 7 / 2;` is 3, while `x * (7 / 2)` with an `f32` `x`
     divides exactly (10.5). So `x * q` is a compile error, "`q` is an
@@ -699,8 +714,13 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
     `\u{…}`, everything else as itself.
 - **`let mut` variables live in slots,** `local.get $x` and `local.set $x, %v`;
   everything else is SSA.
-- **A local constant** (decision 128) is a weak value, typed `_`, computed
-  where its `let` is: `%0 = const 63 : _`. Each use whose type is known is
+- **A weak value's type names its kind** (Stage G1e, decision 136):
+  `{integer}` or `{float}`, as messages write them. `_` stays for an element
+  type nothing knows, and `unknown` for a whole type nothing knows.
+  `print(7)` lowers `const 7 : {integer}`, and `ones(O)` with nothing around
+  it is `tensor[{float}; O]`.
+- **A local constant** (decision 128) is a weak value computed where its
+  `let` is: `%0 = const 63 : {integer}`. Each use whose type is known is
   `%5 = adapt %0 : u32`, the conversion `global.get` of an untyped constant
   performs, split out; a use no context types reads `%0` itself.
 - **Control flow is structured.** `if` has two regions, which yield its value;
@@ -712,9 +732,9 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `field_set` the same way. The value is evaluated first, then the indices,
   as in Rust.
 - **Constants** are evaluated once, before `main`, in dependency order with
-  ties in source order. An untyped constant (`let WARMUP = 1_000;`) is
-  computed as `i64` or `f64`, and each use converts it to the type the
-  checker gave that use.
+  ties in source order. An untyped constant (`let WARMUP = 1_000;`) is weak
+  (`global @WARMUP: {integer} untyped`), computed as a local constant is,
+  and each use converts it to the type the checker gave that use.
 
 ### What lowering removes
 
@@ -816,22 +836,29 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
-- **A value moves on its last use** (Stage G1d, decision 122), so building
-  text or a tensor writes in place wherever it is held: `s = s + t`,
-  `out = emit(out, t)`, `st.out = st.out + t`, `st.a.out = st.a.out + t`,
-  `x = step(x)` and `st.w[i] = v` each make no copy, and take linear time
-  (`crates/efe_interp/src/moves.rs`).
-  - A value read once moves into its reader: an argument into the callee,
-    a parameter into what reads it, an operand into its op. Not into a
-    loop it was defined outside of.
+- **A value moves on its last use** (Stages G1d and G1e, decisions 122 and
+  135), so building text or a tensor writes in place wherever it is held:
+  `s = s + t`, `out = emit(out, t)`, `st.out = st.out + t`,
+  `st.a.out = st.a.out + t`, `x = step(x)`, `st.w[i] = v`, state passed
+  through a struct (`St(out: st.out + "x", n: st.n + 1)`), and a field
+  read in a branch (`st.out = if c { st.out + p } else { q }`) each make no
+  copy and take linear time.
+  - One backward liveness pass over field paths finds every last use
+    (`crates/efe_interp/src/moves.rs`). Its places are a variable or a
+    value, and a field path in it. Along every path through the regions,
+    the next pass of a loop included, it knows what may still be read.
+  - A value's last use takes it: an argument into the callee, a parameter
+    into what reads it, an operand into its op.
   - A variable's last read before it is assigned again, or the function
-    returns, takes its value: a backward liveness pass over the regions.
-  - A struct field about to be replaced moves out of its struct, and out of
-    the variable's struct when `st.out` is read on the right side of the
-    assignment that replaces it, if nothing reads `st.out` in between.
+    returns, takes its value.
+  - A field read that is its path's last use moves the field out, of a
+    struct value or of a variable's struct. Reading all of `st` keeps every
+    `st.…` path live; assigning `st.inner` ends `st.inner.s`; a value the
+    next pass of a loop needs never moves.
   - Anything else that holds the value keeps it: the write copies.
-    `Options::moves` turns moving off; a test runs the IR's programs and the
-    examples both ways and requires the same output.
+    `Options::moves` turns moving off. A test runs the IR's programs and the
+    examples both ways, and the owner's fuzzer (`movefuzz.rs`) random
+    programs, and each requires the same output.
 - **Bit operators work on bits; arithmetic is checked** (decision 117).
   `<<` is **not multiplication**: it keeps the low bits of the shifted value
   and discards the bits it pushes out, so `0x80_u8 << 1` is 0 and
@@ -1056,6 +1083,13 @@ publishes for its copy.
 ```powershell
 cargo run --release --bin efe -- run examples/tiny_transformer.efe
 ```
+
+**Build before a long training run** (decision 138). A rebuild of the
+tests with cargo's default parallel jobs added 6.1 GiB of committed memory
+on the development machine (Windows, 2026-12-18), and on 2026-12-17 a
+training run beside one ran out of memory. Run `cargo build --release`
+first, or limit cargo's parallel jobs with `-j`: the same rebuild with
+`-j 2` added 0.8 GiB and took no longer there (308 s against 330 s).
 
 It trains on the first 90% of the bytes, with random 64-byte windows
 drawn by `randint`, and keeps the last 10% held out. It prints the
@@ -1917,6 +1951,16 @@ The following are deliberately left out of v1:
     from `/` (local, top-level, `HALF`, through a constant) with five types
     each, typed and untyped: the same integer, or a compile error and a
     runtime error as floats;
+  - Stage G1e: in `moves.rs`, three more shapes (state through a struct,
+    with a `let`, a field in a branch) with no copy, and the edges of path
+    liveness (a whole read after a write, a real share, assigning
+    `st.inner`, values a loop's next pass needs); in `movefuzz.rs`, the
+    owner's fuzzer, 400 random programs over strings, nested structs and
+    tensors with moves on and off (`EFE_MOVEFUZZ=20000` for more); in
+    `lets.rs`, known values that don't fit a typed use as compile errors and
+    untyped ones as runtime errors, and weak top-level constants holding
+    `u64` values; and, in the crate's own tests, the move analysis timed on
+    a 4,000-line function;
   - the bit operators, in `bits.rs`: `& | ^ !` on every pair of a value set
     for every integer type and `<< >>` for every count from 0 to the width
     minus one, against Rust's own integer types (and a two's-complement
@@ -2089,6 +2133,7 @@ crates/efe_check/          type and shape checking
   src/error.rs             CheckError, CheckErrorKind, render_check_error
   src/text.rs              byte offsets into a `str`: the rules and messages the interpreter shares
   src/bits.rs              integer widths and shift counts: the rules and messages the interpreter shares
+  src/consts.rs            a constant's value while compiling, mirroring the run's weak arithmetic
   src/fmt.rs               format specs of f"…" holes: read, checked, padded; shared with the interpreter
   tests/                   rules, library, layers, Stage 4's built-ins, `str`, sample, stack and fuzz tests, golden snapshot
 crates/efe_ir/             the IR
@@ -2105,7 +2150,7 @@ crates/efe_ir/             the IR
 crates/efe_interp/         the interpreter
   src/lib.rs               public API: run, Options, Stats, Stop, RuntimeError, render
   src/interp.rs            frames, regions, ops, calls, runtime type checks
-  src/moves.rs             which values move on their last use: single reads, slot liveness, fields
+  src/moves.rs             which values move on their last use: one backward liveness pass over field paths
   src/value.rs             Value, Tensor, Data (storage per element type), conversions
   src/ops.rs               elementwise operators, broadcasting, matmul
   src/builtins.rs          the built-in functions

@@ -101,7 +101,7 @@ fn sizes_are_read_from_their_arguments() {
     // `f32(N)`, nothing determines it, so it is weak.
     let f = function("sizes", "scale");
     assert!(f.contains("dim %x, 0 : f32"), "{f}");
-    assert!(f.contains("dim %x, 0 : _"), "{f}");
+    assert!(f.contains("dim %x, 0 : {integer}"), "{f}");
 }
 
 #[test]
@@ -144,13 +144,16 @@ fn a_size_with_no_source_is_a_runtime_backstop() {
 }
 
 #[test]
-fn a_weak_literal_has_an_unknown_element_type() {
+fn a_weak_literal_has_a_weak_element_type() {
     // `u * 2.5` beside an untyped value: the literal takes its type when the
-    // program runs (C4). A literal a context types keeps that type.
-    let src =
-        "fn f(u, x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let a = u * 2.5;\n    x * 2.0\n}\n";
+    // program runs (C4), and the IR says of which kind (decision 136);
+    // `unknown` (and `_` for an element type) stays for what nothing knows,
+    // as the untyped `u`. A literal a context types keeps that type.
+    let src = "fn f(u, x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let a = u * 2.5;\n    print(7);\n    x * 2.0\n}\n";
     let text = ir(src);
-    assert!(text.contains("const 2.5 : _"), "{text}");
+    assert!(text.contains("const 2.5 : {float}"), "{text}");
+    assert!(text.contains("const 7 : {integer}"), "{text}");
+    assert!(text.contains("fn @f(%u: unknown,"), "{text}");
     assert!(text.contains("const 2.0 : f32"), "{text}");
 }
 
@@ -160,7 +163,7 @@ fn assignment_evaluates_the_value_first() {
     // `q.a[0, 1] = 3.0`: the value, the indices, then the read and the writes.
     let after = &f[f.find("const 3.0").expect("the value")..];
     // The indices are weak literals: no context types them (C4).
-    let index = after.find("const 0 : _").expect("an index");
+    let index = after.find("const 0 : {integer}").expect("an index");
     let read = after.find("local.get $q").expect("the read");
     let write = after.find("index_set").expect("the write");
     assert!(index < read && read < write, "{f}");
@@ -194,9 +197,10 @@ fn constants_are_ordered_by_dependency_then_source() {
         .map(|g| g.name.as_str())
         .collect();
     assert_eq!(untyped, ["B", "A", "EPS"]);
-    // An untyped float is computed in f64.
+    // An untyped constant is weak, of its kind (decision 136): computed as
+    // an `f64` (or an integer) and converted at each use.
     let text = efe_ir::print(&m, &src);
-    assert!(text.contains("global @EPS: f64 untyped"), "{text}");
+    assert!(text.contains("global @EPS: {float} untyped"), "{text}");
 }
 
 /// Decision 111: a `check` names its reason, by a name that reads back to

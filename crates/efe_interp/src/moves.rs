@@ -1,61 +1,82 @@
 //! Which values of a function move instead of being shared (C10, decisions
-//! 106 and 122).
+//! 106, 122 and 135).
 //!
 //! Values are shared until written: a tensor's storage, a `str`'s bytes and a
 //! struct's fields are reference-counted, and a write to one that something
 //! else also holds copies it first. Writing in place therefore needs the
 //! writer to hold the only reference, which this analysis arranges by moving
-//! a value on its last use instead of sharing it:
+//! a value, or a struct's field, on its last use instead of sharing it.
 //!
-//! - **A value read once moves into its reader** ([`OWN`]): a call's argument
-//!   into the callee's parameter, a parameter into what reads it, the left
-//!   side of a `str` `+`, the base of `x[i] = v`, a field's struct. Not into a
-//!   loop that its definition is outside of, where the read repeats.
-//! - **The last read of a slot takes its value** ([`LAST_READ`]): a
-//!   `local.get` after which the slot is written, or the function returns,
-//!   before any other read. A backward liveness pass over the regions finds
-//!   them.
-//! - **A field about to be replaced moves out of its struct** ([`FIELD_OUT`]
-//!   and [`TAKE_BASE`]): `s.w[i] = v` and `s.a.out = …` read the field from the
-//!   struct value, then write the struct back with the field replaced.
-//! - **A field about to be replaced moves out of the slot's struct**
-//!   ([`PLACE_OUT`]): in `st.out = st.out + p` the right side reads `st.out`
-//!   while `st` stays in its slot. When the next access to `st.out` is the
-//!   assignment that replaces it, the read moves it out.
+//! One backward liveness pass finds every last use. Its facts are *places*: a
+//! variable's slot or an SSA value, and a field path inside it (`$st.out`,
+//! `%st.inner.s`; the empty path is the whole). After each op, a place is
+//! live if something may still read it, along any path through the regions,
+//! the next pass of a loop included.
+//!
+//! - **A value's last use takes it** ([`Moves::takes`]): a call's argument
+//!   moves into the callee's parameter, a parameter into what reads it, the
+//!   left side of a `str` `+`, the base of `x[i] = v`.
+//! - **A variable's last read takes its value** ([`LAST_READ`]): a
+//!   `local.get` after which nothing reads the slot before it is written, or
+//!   the function returns.
+//! - **A field read that is its path's last use moves the field out**: out of
+//!   a struct value ([`FIELD_OUT`]: `st.out` and `st.n` of a parameter `st`
+//!   read once each, or `s.w` before `s.w[i] = v` replaces it), or out of the
+//!   struct in a variable ([`PLACE_OUT`]: `st.out = st.out + p`, also when the
+//!   read is in a branch, `st.out = if c { st.out + p } else { q }`).
 //!
 //! A moved slot is empty and a moved field holds [`Value::Moved`]; reading
 //! either is an internal error, so a wrong analysis fails loudly instead of
 //! computing with a stand-in. Moving never changes what a program computes,
-//! only whether a write copies: [`crate::Options::moves`] turns it off, and a
-//! test runs programs both ways.
+//! only whether a write copies: [`crate::Options::moves`] turns it off, and
+//! tests (the owner's fuzzer among them) run programs both ways.
 //!
 //! [`Value::Moved`]: crate::value::Value::Moved
 
 use std::collections::HashMap;
 
-use efe_ir::{Function, Op, OpKind, Region, SlotId, ValueId};
+use efe_check::ty::Ty;
+use efe_ir::{Function, Module, Op, OpKind, Region, SlotId, ValueId};
 
-/// The value moves into its one reader instead of being copied.
-pub(crate) const OWN: u8 = 1;
 /// A `local.get`: the slot's last read before it is written, so it takes the
 /// slot's value and leaves the slot empty.
 pub(crate) const LAST_READ: u8 = 2;
-/// A `field`: moves the field out of its struct, which a later `field_set` of
-/// the same field (marked [`TAKE_BASE`]) fills again.
+/// A `field` of a struct value: its path's last use, so it moves the field
+/// out of the struct, which nothing reads whole again.
 pub(crate) const FIELD_OUT: u8 = 4;
-/// A `field_set`: takes its struct, the last use of a value whose field a
-/// [`FIELD_OUT`] read moved out.
-pub(crate) const TAKE_BASE: u8 = 8;
-/// A `field` ending a read of a slot's field path: moves the field out of the
-/// struct in the slot, which an assignment fills again (see [`Moves::place`]).
+/// A `field` ending a read of a slot's field path: that path's last use, so
+/// it moves the field out of the struct in the slot (see [`Moves::place`]).
 pub(crate) const PLACE_OUT: u8 = 16;
 
-/// A field path inside a slot's value: field positions, outermost first.
+/// A field path: field positions, outermost first; empty for the whole.
 type Path = Vec<usize>;
 
-/// What the analysis found for one function: flags per value.
+/// What holds a place: a variable's slot or an SSA value.
+///
+/// Two questions differ: whether a slot or value is still *held* (some
+/// later op reads it at all, even only to write it back with a field
+/// replaced, which observes none of its paths), and which of its paths are
+/// still *observed*. Taking a whole slot or value needs the first to be no;
+/// moving a field out needs only the second, for that field's path.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Root {
+    /// The paths of a slot later readers observe.
+    Slot(u32),
+    /// That a slot is read again before it is written (no paths).
+    Held(u32),
+    /// A value: present as a key while it is held, with the paths observed.
+    Value(u32),
+}
+
+/// The live places: for each root, the paths something may still read. A
+/// value or `Held` slot is held while its key is present, paths or not.
+type Live = HashMap<Root, Vec<Path>>;
+
+/// What the analysis found for one function.
 pub(crate) struct Moves {
     flags: Vec<u8>,
+    /// For each op (by its result), the values whose last use it is.
+    takes: Vec<Vec<ValueId>>,
     places: HashMap<ValueId, (SlotId, Path)>,
 }
 
@@ -64,6 +85,7 @@ impl Moves {
     pub(crate) fn none() -> Self {
         Self {
             flags: Vec::new(),
+            takes: Vec::new(),
             places: HashMap::new(),
         }
     }
@@ -74,49 +96,66 @@ impl Moves {
         self.flags.get(v.0 as usize).is_some_and(|f| f & flag != 0)
     }
 
+    /// True if op `at` (its result) is the last use of `v`, so it takes `v`.
+    #[inline]
+    pub(crate) fn takes(&self, at: ValueId, v: ValueId) -> bool {
+        self.takes
+            .get(at.0 as usize)
+            .is_some_and(|vs| vs.contains(&v))
+    }
+
     /// For a [`PLACE_OUT`] read: the slot and the field path it moves out.
     pub(crate) fn place(&self, v: ValueId) -> Option<&(SlotId, Path)> {
         self.places.get(&v)
     }
 }
 
-/// The moves of `f`.
-pub(crate) fn analyze(f: &Function) -> Moves {
+/// The moves of `f`, a function of `m`.
+pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
     let n = f.values.len();
     let mut a = Analysis {
-        slots: f.slots.len(),
+        f,
+        m,
         def: vec![None; n],
-        depth: vec![0; n],
         users: vec![Vec::new(); n],
         flags: vec![0; n],
+        takes: vec![Vec::new(); n],
         places: HashMap::new(),
     };
-    a.index(&f.body, 0);
-    a.own();
-    let none = vec![false; a.slots];
-    a.live(&f.body, &none, true);
-    a.fields(&f.body);
-    a.places_in(&f.body);
+    a.index(&f.body);
+    a.live(&f.body, &Live::new(), true);
     Moves {
         flags: a.flags,
+        takes: a.takes,
         places: a.places,
     }
 }
 
 struct Analysis<'f> {
-    slots: usize,
+    f: &'f Function,
+    m: &'f Module,
     /// The op defining each value (`None` for a parameter or a loop variable).
     def: Vec<Option<&'f Op>>,
-    /// How many loops enclose each value's definition.
-    depth: Vec<u32>,
-    /// The ops reading each value, with how many loops enclose them.
-    users: Vec<Vec<(&'f Op, u32)>>,
+    /// The ops reading each value.
+    users: Vec<Vec<&'f Op>>,
     flags: Vec<u8>,
+    takes: Vec<Vec<ValueId>>,
     places: HashMap<ValueId, (SlotId, Path)>,
 }
 
+/// How one op uses one of its operands, for liveness.
+enum Read {
+    /// The whole value.
+    Whole,
+    /// One field path of it.
+    Path(Path),
+    /// Every field but one (a `field_set`'s struct), or the whole if the
+    /// struct's layout isn't known.
+    AllBut(usize),
+}
+
 impl<'f> Analysis<'f> {
-    fn users(&self, v: ValueId) -> &[(&'f Op, u32)] {
+    fn users(&self, v: ValueId) -> &[&'f Op] {
         self.users.get(v.0 as usize).map_or(&[], Vec::as_slice)
     }
 
@@ -130,105 +169,85 @@ impl<'f> Analysis<'f> {
         }
     }
 
-    /// Records each value's definition, readers and loop depth.
-    fn index(&mut self, r: &'f Region, depth: u32) {
+    /// Records each value's definition and readers.
+    fn index(&mut self, r: &'f Region) {
         for op in &r.ops {
-            let i = op.result.0 as usize;
-            if i < self.def.len() {
-                self.def[i] = Some(op);
-                self.depth[i] = depth;
+            if let Some(d) = self.def.get_mut(op.result.0 as usize) {
+                *d = Some(op);
             }
             for v in op.kind.operands() {
                 if let Some(u) = self.users.get_mut(v.0 as usize) {
-                    u.push((op, depth));
+                    u.push(op);
                 }
             }
-            match &op.kind {
-                OpKind::For { var, body, .. } => {
-                    if let Some(d) = self.depth.get_mut(var.0 as usize) {
-                        *d = depth + 1;
-                    }
-                    self.index(body, depth + 1);
-                }
-                OpKind::While { cond, body } => {
-                    self.index(cond, depth + 1);
-                    self.index(body, depth + 1);
-                }
-                kind => {
-                    for inner in kind.regions() {
-                        self.index(inner, depth);
-                    }
-                }
+            for inner in op.kind.regions() {
+                self.index(inner);
             }
         }
     }
 
-    /// [`OWN`]: one reader, which reads it once, at its definition's loop
-    /// depth (so the read happens at most once per definition).
-    fn own(&mut self) {
-        for v in 0..self.users.len() {
-            let [(op, d)] = self.users[v][..] else {
-                continue;
-            };
-            let id = ValueId(u32::try_from(v).unwrap_or(u32::MAX));
-            let once = op.kind.operands().iter().filter(|x| **x == id).count() == 1;
-            if once && d == self.depth[v] {
-                self.flags[v] |= OWN;
-            }
-        }
-    }
-
-    /// The slots live at the start of `r`, given those live where it ends
+    /// The places live at the start of `r`, given those live where it ends
     /// (`exit`, for a region ending in `yield` or `condition`), marking each
-    /// `local.get` that is its slot's last read when `mark` is set.
+    /// last use when `mark` is set.
     ///
-    /// Liveness is a gen/kill problem (`local.get` generates, `local.set`
-    /// kills) and the regions nest without `break` or `continue`, so a loop's
-    /// fixed point has a closed form: the head of a `for` is what is live
-    /// after it, plus what its body needs given that (one pass); a `while`
-    /// takes one more pass for its condition. Each loop is marked in a last
-    /// pass with the exact exits, so deep nesting costs passes linear in the
-    /// depth, never exponential.
-    fn live(&mut self, r: &'f Region, exit: &[bool], mark: bool) -> Vec<bool> {
-        let mut live = exit.to_vec();
-        for op in r.ops.iter().rev() {
+    /// Liveness is a gen/kill problem per place (a read generates, a write or
+    /// a definition kills), and the regions nest without `break` or
+    /// `continue`, so a loop's fixed point has a closed form: the head of a
+    /// `for` is what is live after it plus what its body needs given that
+    /// (one pass); a `while` takes one more pass for its condition. Each loop
+    /// is marked in a last pass with the exact exits, so deep nesting costs
+    /// passes linear in the depth, never exponential (record section 4).
+    fn live(&mut self, r: &'f Region, exit: &Live, mark: bool) -> Live {
+        let chains = self.chains(&r.ops);
+        let linked: std::collections::HashSet<usize> = chains
+            .iter()
+            .flat_map(|(start, (end, _))| start + 1..=*end)
+            .collect();
+        let mut live = exit.clone();
+        for (k, op) in r.ops.iter().enumerate().rev() {
             match &op.kind {
-                OpKind::Yield(_) | OpKind::Condition(_) => live = exit.to_vec(),
-                OpKind::Return(_) | OpKind::Unreachable => live = vec![false; self.slots],
-                OpKind::LocalSet(s, _) => {
-                    if let Some(l) = live.get_mut(s.0 as usize) {
-                        *l = false;
+                OpKind::Yield(v) | OpKind::Return(v) => {
+                    live = if matches!(op.kind, OpKind::Yield(_)) {
+                        exit.clone()
+                    } else {
+                        Live::new()
+                    };
+                    if let Some(v) = v {
+                        self.read(op, *v, Read::Whole, &mut live, mark);
                     }
                 }
-                OpKind::LocalGet(s) => {
-                    if let Some(l) = live.get_mut(s.0 as usize) {
-                        if mark && !*l {
-                            self.set(op.result, LAST_READ);
-                        }
-                        *l = true;
-                    }
+                OpKind::Condition(v) => {
+                    live = exit.clone();
+                    self.read(op, *v, Read::Whole, &mut live, mark);
                 }
+                OpKind::Unreachable => live = Live::new(),
                 OpKind::If {
+                    cond,
                     then_region,
                     else_region,
-                    ..
                 } => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
                     let a = self.live(then_region, &live, mark);
                     let b = self.live(else_region, &live, mark);
                     live = union(&a, &b);
+                    self.read(op, *cond, Read::Whole, &mut live, mark);
                 }
-                OpKind::LogicThen { rhs, .. } => {
+                OpKind::LogicThen { lhs, rhs, .. } => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
                     let a = self.live(rhs, &live, mark);
                     live = union(&live, &a);
+                    self.read(op, *lhs, Read::Whole, &mut live, mark);
                 }
-                OpKind::For { body, .. } => {
+                OpKind::For { range, var, body } => {
                     let after = live;
-                    let entry = self.live(body, &after, false);
+                    let mut entry = self.live(body, &after, false);
+                    kill(&mut entry, Root::Value(var.0), &[]);
                     let head = union(&after, &entry);
                     if mark {
                         self.live(body, &head, true);
                     }
                     live = head;
+                    self.read(op, *range, Read::Whole, &mut live, mark);
                 }
                 OpKind::While { cond, body } => {
                     let after = live;
@@ -241,141 +260,216 @@ impl<'f> Analysis<'f> {
                     }
                     live = head;
                 }
-                _ => {}
+                OpKind::LocalSet(s, v) => {
+                    live.remove(&Root::Held(s.0));
+                    let mut written = Vec::new();
+                    self.replaced(*v, &[], *s, &mut written);
+                    for w in &written {
+                        self.kill_written(&mut live, *s, w);
+                    }
+                    self.read(op, *v, Read::Whole, &mut live, mark);
+                }
+                OpKind::LocalGet(s) => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    let slot = Root::Slot(s.0);
+                    let dead = !live.contains_key(&Root::Held(s.0));
+                    if mark && dead {
+                        self.set(op.result, LAST_READ);
+                    }
+                    live.entry(Root::Held(s.0)).or_default();
+                    match chains.get(&k) {
+                        Some((end, path)) => {
+                            if mark && !dead && !overlaps_live(&live, slot, path) {
+                                let f = r.ops[*end].result;
+                                self.set(f, PLACE_OUT);
+                                self.places.insert(f, (*s, path.clone()));
+                            }
+                            mark_live(&mut live, slot, path.clone());
+                        }
+                        None => {
+                            let mut seen = Vec::new();
+                            self.observed(op.result, &[], *s, &mut HashMap::new(), &mut seen);
+                            for q in seen {
+                                mark_live(&mut live, slot, q);
+                            }
+                        }
+                    }
+                }
+                // A field read inside a slot's chain reads the slot, which
+                // its `local.get` accounts for; each link takes the one
+                // before, its only reader.
+                OpKind::Field { base, .. } if linked.contains(&k) => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    self.read(op, *base, Read::Whole, &mut live, mark);
+                }
+                OpKind::Field {
+                    base,
+                    index: Some(i),
+                    ..
+                } => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    let path = vec![*i as usize];
+                    let dead = !live.contains_key(&Root::Value(base.0));
+                    if mark && !dead && !overlaps_live(&live, Root::Value(base.0), &path) {
+                        self.set(op.result, FIELD_OUT);
+                    }
+                    self.read(op, *base, Read::Path(path), &mut live, mark);
+                }
+                OpKind::FieldSet {
+                    base,
+                    index: Some(i),
+                    value,
+                    ..
+                } => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    self.read(op, *base, Read::AllBut(*i as usize), &mut live, mark);
+                    self.read(op, *value, Read::Whole, &mut live, mark);
+                }
+                kind => {
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    for v in kind.operands() {
+                        self.read(op, v, Read::Whole, &mut live, mark);
+                    }
+                }
             }
         }
         live
     }
 
-    /// [`FIELD_OUT`] and [`TAKE_BASE`]: a `field` of a struct value whose only
-    /// other reader, later in the same region, replaces that field.
-    fn fields(&mut self, r: &'f Region) {
-        for (k, op) in r.ops.iter().enumerate() {
-            if let OpKind::Field {
-                base,
-                index: Some(i),
-                ..
-            } = &op.kind
-            {
-                let depth = self.depth.get(base.0 as usize).copied();
-                let users = self.users(*base);
-                let set = match users {
-                    [(a, da), (b, db)] if Some(*da) == depth && Some(*db) == depth => {
-                        let other = if std::ptr::eq(*a, op) { *b } else { *a };
-                        match &other.kind {
-                            OpKind::FieldSet {
-                                base: b2,
-                                index: Some(i2),
-                                value,
-                                ..
-                            } if b2 == base && i2 == i && value != base => {
-                                let later = r.ops[k + 1..].iter().any(|o| std::ptr::eq(o, other));
-                                later.then_some(other.result)
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                if let Some(set) = set {
-                    self.set(op.result, FIELD_OUT);
-                    self.set(set, TAKE_BASE);
+    /// `op` reads `v` as `how`: if nothing reads `v` after `op` (and `op`
+    /// names it once), `op` takes it; then the read makes its places live.
+    fn read(&mut self, op: &'f Op, v: ValueId, how: Read, live: &mut Live, mark: bool) {
+        let root = Root::Value(v.0);
+        if mark && !live.contains_key(&root) {
+            let once = op.kind.operands().iter().filter(|x| **x == v).count() == 1;
+            if once {
+                if let Some(t) = self.takes.get_mut(op.result.0 as usize) {
+                    t.push(v);
                 }
             }
-            for inner in op.kind.regions() {
-                self.fields(inner);
-            }
+        }
+        // Held until this op, whatever it observes.
+        live.entry(root).or_default();
+        match how {
+            Read::Whole => mark_live(live, root, Vec::new()),
+            Read::Path(p) => mark_live(live, root, p),
+            Read::AllBut(i) => match self.field_count(v) {
+                Some(n) => {
+                    for j in (0..n).filter(|j| *j != i) {
+                        mark_live(live, root, vec![j]);
+                    }
+                }
+                None => mark_live(live, root, Vec::new()),
+            },
         }
     }
 
-    /// [`PLACE_OUT`]: a read of a slot's field path, `local.get` then `field`s,
-    /// not the slot's last read, after which the next access to that path in
-    /// the region is an assignment replacing it.
-    fn places_in(&mut self, r: &'f Region) {
-        for (k, op) in r.ops.iter().enumerate() {
-            if let OpKind::LocalGet(s) = op.kind {
-                if !self.flags_of(op.result, LAST_READ) {
-                    if let Some((end, path)) = self.chain(&r.ops, k) {
-                        if self.replaced_first(&r.ops, end + 1, s, &path) {
-                            let f = r.ops[end].result;
-                            self.set(f, PLACE_OUT);
-                            self.places.insert(f, (s, path));
-                        }
-                    }
-                }
-            }
-            for inner in op.kind.regions() {
-                self.places_in(inner);
-            }
+    /// How many fields the struct or layer value `v` has, if its type says.
+    fn field_count(&self, v: ValueId) -> Option<usize> {
+        self.fields(self.f.values.get(v.0 as usize)?)
+            .map(|f| f.len())
+    }
+
+    /// The types of a struct's fields or a layer's members.
+    fn fields(&self, ty: &Ty) -> Option<Vec<&'f Ty>> {
+        match ty {
+            Ty::Struct { def, .. } => self
+                .m
+                .struct_of(*def)
+                .map(|s| s.fields.iter().map(|f| &f.ty).collect()),
+            Ty::Layer { def, .. } => self
+                .m
+                .layer_of(*def)
+                .map(|l| l.members.iter().map(|m| &m.ty).collect()),
+            _ => None,
         }
     }
 
-    fn flags_of(&self, v: ValueId, flag: u8) -> bool {
-        self.flags.get(v.0 as usize).is_some_and(|f| f & flag != 0)
-    }
-
-    /// The read starting at `ops[k]`, a `local.get`, if it is followed right
-    /// away by `field`s, each reading the one before as its only reader: the
-    /// last one's position and the path read.
-    fn chain(&self, ops: &'f [Op], k: usize) -> Option<(usize, Path)> {
-        let mut cur = ops.get(k)?.result;
-        let mut path = Vec::new();
-        let mut j = k + 1;
-        while let Some(op) = ops.get(j) {
-            let OpKind::Field {
-                base,
-                index: Some(i),
-                ..
-            } = &op.kind
-            else {
-                break;
+    /// Writing slot `s`'s path `w` (an assignment replacing it): the live
+    /// paths under `w` end, and a live path holding `w` (all of `st`, read
+    /// after `st.out = …`) now observes everything in it but `w`, which is
+    /// the new value. Where a layout isn't known, the holding path stays.
+    fn kill_written(&self, live: &mut Live, s: SlotId, w: &[usize]) {
+        let root = Root::Slot(s.0);
+        let Some(paths) = live.get(&root).cloned() else {
+            return;
+        };
+        let mut out: Vec<Path> = Vec::new();
+        for p in paths {
+            if p.starts_with(w) {
+                continue;
+            }
+            let rest = if w.starts_with(&p) {
+                self.all_but(s, &p, w)
+            } else {
+                None
             };
-            let only = matches!(self.users(cur), [(u, _)] if std::ptr::eq(*u, op));
-            if *base != cur || !only {
-                break;
+            for q in rest.unwrap_or_else(|| vec![p]) {
+                if !out.contains(&q) {
+                    out.push(q);
+                }
             }
-            path.push(*i as usize);
-            cur = op.result;
-            j += 1;
         }
-        (!path.is_empty()).then(|| (j - 1, path))
+        if out.is_empty() {
+            live.remove(&root);
+        } else {
+            live.insert(root, out);
+        }
     }
 
-    /// True if, from `ops[from]` on, slot `s`'s `path` is replaced by an
-    /// assignment before anything reads it: other paths of `s` may be read,
-    /// and nested regions must not touch `s`.
-    fn replaced_first(&self, ops: &'f [Op], from: usize, s: SlotId, path: &[usize]) -> bool {
-        let mut j = from;
-        while let Some(op) = ops.get(j) {
-            match &op.kind {
-                OpKind::LocalGet(s2) if *s2 == s => {
-                    if let Some((end, q)) = self.chain(ops, j) {
-                        if !overlaps(&q, path) {
-                            j = end + 1;
-                            continue;
-                        }
-                    }
-                    let mut seen = Vec::new();
-                    self.observed(op.result, &[], s, &mut HashMap::new(), &mut seen);
-                    if seen.iter().any(|q| overlaps(q, path)) {
-                        return false;
-                    }
-                }
-                OpKind::LocalSet(s2, v) if *s2 == s => {
-                    let mut written = Vec::new();
-                    self.replaced(*v, &[], s, &mut written);
-                    return written.iter().any(|w| path.starts_with(w));
-                }
-                kind if kind.is_terminator() => return false,
-                kind => {
-                    if kind.regions().iter().any(|r| touches(r, s)) {
-                        return false;
-                    }
-                }
-            }
-            j += 1;
+    /// The paths that make up slot `s`'s path `p` but for `w` inside it: at
+    /// each level from `p` down to `w`, the other fields.
+    fn all_but(&self, s: SlotId, p: &[usize], w: &[usize]) -> Option<Vec<Path>> {
+        let mut ty: &'f Ty = &self.f.slots.get(s.0 as usize)?.ty;
+        for i in p {
+            ty = *self.fields(ty)?.get(*i)?;
         }
-        false
+        let mut out = Vec::new();
+        for d in p.len()..w.len() {
+            let fields = self.fields(ty)?;
+            for j in (0..fields.len()).filter(|j| *j != w[d]) {
+                let mut q = w[..d].to_vec();
+                q.push(j);
+                out.push(q);
+            }
+            ty = *fields.get(w[d])?;
+        }
+        Some(out)
+    }
+
+    /// The slot reads in `ops` that are `local.get` followed right away by
+    /// `field`s, each read only by the next: start → (last position, path).
+    fn chains(&self, ops: &'f [Op]) -> HashMap<usize, (usize, Path)> {
+        let mut found = HashMap::new();
+        for (k, op) in ops.iter().enumerate() {
+            if !matches!(op.kind, OpKind::LocalGet(_)) {
+                continue;
+            }
+            let mut cur = op.result;
+            let mut path = Vec::new();
+            let mut j = k + 1;
+            while let Some(next) = ops.get(j) {
+                let OpKind::Field {
+                    base,
+                    index: Some(i),
+                    ..
+                } = &next.kind
+                else {
+                    break;
+                };
+                let only = matches!(self.users(cur), [u] if std::ptr::eq(*u, next));
+                if *base != cur || !only {
+                    break;
+                }
+                path.push(*i as usize);
+                cur = next.result;
+                j += 1;
+            }
+            if !path.is_empty() {
+                found.insert(k, (j - 1, path));
+            }
+        }
+        found
     }
 
     /// The paths of slot `s` that the value `v` (the slot's value at `at`)
@@ -391,7 +485,7 @@ impl<'f> Analysis<'f> {
         out: &mut Vec<Path>,
     ) {
         paths.insert(v, at.to_vec());
-        for (u, _) in self.users(v) {
+        for u in self.users(v) {
             match &u.kind {
                 OpKind::Field {
                     base,
@@ -477,8 +571,38 @@ impl<'f> Analysis<'f> {
     }
 }
 
-fn union(a: &[bool], b: &[bool]) -> Vec<bool> {
-    a.iter().zip(b).map(|(x, y)| *x || *y).collect()
+fn mark_live(live: &mut Live, root: Root, path: Path) {
+    let paths = live.entry(root).or_default();
+    if !paths.contains(&path) {
+        paths.push(path);
+    }
+}
+
+/// Removes the places of `root` under `at` (all of them for the empty path).
+fn kill(live: &mut Live, root: Root, at: &[usize]) {
+    if let Some(paths) = live.get_mut(&root) {
+        paths.retain(|p| !p.starts_with(at));
+        if paths.is_empty() {
+            live.remove(&root);
+        }
+    }
+}
+
+/// True if a live place of `root` overlaps `path`: one holds the other.
+fn overlaps_live(live: &Live, root: Root, path: &[usize]) -> bool {
+    live.get(&root)
+        .is_some_and(|ps| ps.iter().any(|p| overlaps(p, path)))
+}
+
+fn union(a: &Live, b: &Live) -> Live {
+    let mut out = a.clone();
+    for (root, paths) in b {
+        out.entry(*root).or_default();
+        for p in paths {
+            mark_live(&mut out, *root, p.clone());
+        }
+    }
+    out
 }
 
 fn extend(at: &[usize], i: u32) -> Path {
@@ -492,10 +616,72 @@ fn overlaps(a: &[usize], b: &[usize]) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
-/// True if `r`, or a region inside it, reads or writes slot `s`.
-fn touches(r: &Region, s: SlotId) -> bool {
-    r.ops.iter().any(|op| {
-        matches!(&op.kind, OpKind::LocalGet(x) | OpKind::LocalSet(x, _) if *x == s)
-            || op.kind.regions().iter().any(|inner| touches(inner, s))
-    })
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+    use std::time::Instant;
+
+    /// One function of `n` statements: field writes and reads, appends,
+    /// branches and loops nested up to four deep, over a struct variable.
+    fn large(n: usize) -> String {
+        let mut s = String::from(
+            "struct In {\n    s: str;\n}\n\nstruct St {\n    out: str;\n    n: i64;\n    inner: In;\n}\n\nfn emit(out: str, p: str) -> str {\n    out + p\n}\n\nfn main() {\n    let mut st = St(out: \"\", n: 0, inner: In(s: \"\"));\n    let mut a = \"a\";\n",
+        );
+        let mut depth = 0;
+        let mut seed: u64 = 0x0EFE_0001;
+        for i in 0..n {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let pad = "    ".repeat(depth + 1);
+            match seed % 10 {
+                0 if depth < 4 => {
+                    writeln!(s, "{pad}if len(a) % 2 == 0 {{").unwrap();
+                    depth += 1;
+                }
+                1 if depth < 4 => {
+                    writeln!(s, "{pad}for i{i} in 0..2 {{").unwrap();
+                    depth += 1;
+                }
+                2 if depth > 0 => {
+                    depth -= 1;
+                    writeln!(s, "{}}}", "    ".repeat(depth + 1)).unwrap();
+                }
+                3 => writeln!(s, "{pad}st.out = st.out + a;").unwrap(),
+                4 => writeln!(s, "{pad}st.inner.s = emit(st.inner.s, \"x\");").unwrap(),
+                5 => writeln!(s, "{pad}a = a + st.out;").unwrap(),
+                6 => writeln!(s, "{pad}st.n = st.n + len(st.inner.s);").unwrap(),
+                7 => writeln!(
+                    s,
+                    "{pad}st.out = if st.n % 2 == 0 {{ st.out + \"p\" }} else {{ a }};"
+                )
+                .unwrap(),
+                8 => writeln!(s, "{pad}st.inner = In(s: st.inner.s + \"y\");").unwrap(),
+                _ => writeln!(s, "{pad}a = emit(a, \"z\");").unwrap(),
+            }
+        }
+        while depth > 0 {
+            depth -= 1;
+            writeln!(s, "{}}}", "    ".repeat(depth + 1)).unwrap();
+        }
+        s.push_str("    print(len(st.out), st.n, len(a));\n}\n");
+        s
+    }
+
+    #[test]
+    fn the_pass_is_fast_on_a_large_function() {
+        let src = large(4_000);
+        let module = efe_ir::lower_source(&src).expect("the generated program lowers");
+        let ops: usize = module.functions.iter().map(|f| f.values.len()).sum();
+        let start = Instant::now();
+        for f in &module.functions {
+            let _ = super::analyze(f, &module);
+        }
+        let took = start.elapsed();
+        eprintln!(
+            "{} lines, {ops} values: the move analysis took {took:?}",
+            src.lines().count()
+        );
+        assert!(took.as_secs_f64() < 10.0, "{took:?}");
+    }
 }

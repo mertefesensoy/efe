@@ -332,32 +332,51 @@ fn the_hint_follows_a_bit_result_to_every_conversion() {
 /// One built without them gets the plain message.
 #[test]
 fn the_hint_reaches_untyped_constants_built_with_bit_operators() {
-    for k in ["1 << 7", "(1 << 7) + 0", "0xFF & 0x80", "-(!127)"] {
-        let src = format!("let K = {k};\nfn main() {{\n    let x = 1_i8;\n    print(x & K);\n}}\n");
-        let error = try_run(&src)
+    // Each constant meets an `i8` in typed code, where its value is known
+    // while compiling (a compile error, decision 137), and in untyped code,
+    // where the run checks it; with the hint both times, the value weak
+    // either way (decision 136), directly or through a constant it names.
+    let cases = [
+        ("let K = 1 << 7;", "K"),
+        ("let K = (1 << 7) + 0;", "K"),
+        ("let K = 0xFF & 0x80;", "K"),
+        ("let K = -(!127);", "K"),
+        ("let K = 1 << 7;\nlet K2 = K + 0;", "K2"),
+    ];
+    for (top, name) in cases {
+        let typed = format!("{top}\nfn main() {{\n    let x = 1_i8;\n    print(x & {name});\n}}\n");
+        assert!(try_run(&typed).is_none(), "{top}: compiles");
+        let parsed = efe_parser::parse(&typed);
+        let resolved = efe_resolve::resolve(&typed, &parsed.file);
+        let checked = efe_check::check(&typed, &parsed.file, &resolved);
+        let e = &checked.diagnostics[0];
+        assert!(
+            e.message
+                .contains("is 128, and `i8` holds only -128 to 127"),
+            "{top}: {e:?}"
+        );
+        assert_eq!(
+            e.hint.as_deref(),
+            Some(
+                "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!i8(0x0F)`"
+            ),
+            "{top}"
+        );
+        let untyped = format!(
+            "{top}\nfn u(x) {{\n    print(x & {name});\n}}\nfn main() {{\n    u(1_i8);\n}}\n"
+        );
+        let error = try_run(&untyped)
             .expect("checks clean")
             .expect_err("fails when it runs");
         assert!(
             error.contains("can't convert 128 to `i8`")
                 && error.contains(&format!("{HINT}, as in `!i8(0x0F)`")),
-            "{k}\n{error}"
+            "{top}\n{error}"
         );
     }
+    // Built without bit operators: the plain message, while compiling.
     let src = "let K = 100 + 28;\nfn main() {\n    let x = 1_i8;\n    print(x & K);\n}\n";
-    match try_run(src) {
-        // Checked when compiling, or when running without the hint.
-        None => {}
-        Some(Ok(out)) => panic!("printed {out}"),
-        Some(Err(error)) => assert!(!error.contains("help:"), "{error}"),
-    }
-    // Through a constant it names, too.
-    let src =
-        "let K = 1 << 7;\nlet K2 = K + 0;\nfn main() {\n    let x = 1_i8;\n    print(x & K2);\n}\n";
-    let error = try_run(src).expect("checks clean").expect_err("fails");
-    assert!(
-        error.contains(&format!("{HINT}, as in `!i8(0x0F)`")),
-        "{error}"
-    );
+    assert!(try_run(src).is_none(), "compiles");
     let src = "let K = (1 << 6) - 1;\nfn main() {\n    print(0xFF_u8 & K, 0xFFFF_u32 & K);\n}\n";
     assert_eq!(
         try_run(src).expect("checks clean").as_deref(),

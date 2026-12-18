@@ -1,8 +1,8 @@
 # Stage G1d: last-use moves and local constants that adapt
 
 - **Date:** 2026-12-17
-- **Status:** implemented; choices 1–14 accepted (decision 133), 15–20
-  from the owner's two review fixes pending
+- **Status:** implemented and merged (PR #19); choices 1–14 accepted
+  (decision 133), 15–20 from the review fixes accepted (decision 139)
 - **Scope:** `efe_interp` (the move analysis, `moves.rs`; its use in
   `interp.rs`; `Value::Moved`; `Options::moves`; the decision-125 hint for
   untyped constants; `adapt`), `efe_check` (adaptive locals), `efe_ir` (the
@@ -252,7 +252,7 @@ Rounding once from `f64` is at least as accurate as rounding each step.
 
 The design is decisions 122 and 128–133. Choices 1–14 were made while
 building and are accepted (decision 133); choices 15–20 come from the
-review fixes and **await the owner's sign-off**.
+review fixes and are accepted too (decision 139).
 
 1. **Item 0 takes the bit flag from the IR** (`returns_bits`), since an
    untyped constant's initializer runs typed `i64` ops. The alternative,

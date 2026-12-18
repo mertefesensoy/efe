@@ -10,6 +10,15 @@ mod common;
 use common::{error, outcome, run};
 use efe_interp::Options;
 
+/// The first compile error of `src`, with its hint: `message | hint`.
+fn compile_error(src: &str) -> String {
+    let parsed = efe_parser::parse(src);
+    let resolved = efe_resolve::resolve(src, &parsed.file);
+    let checked = efe_check::check(src, &parsed.file, &resolved);
+    let e = checked.diagnostics.first().expect("a compile error");
+    format!("{} | {}", e.message, e.hint.clone().unwrap_or_default())
+}
+
 fn main_body(body: &str) -> String {
     format!("fn main() {{\n{body}\n}}\n")
 }
@@ -72,27 +81,39 @@ fn a_float_expression_rounds_once_from_f64() {
 }
 
 #[test]
-fn a_value_that_doesnt_fit_its_use_fails_there() {
-    // As a top-level constant does: when the program runs, at the use.
+fn a_value_that_doesnt_fit_its_use_is_an_error_there() {
+    // Typed, the value is known while compiling, so the use is a compile
+    // error, as `b + 300` is (decision 137), local or top-level.
     let local = main_body("    let b = 1_u8;\n    let k = 300;\n    print(b + k);");
-    let e = error(&local);
-    assert!(
-        e.starts_with("runtime error: can't convert 300 to `u8`, which holds 0 to 255"),
-        "{e}"
+    assert_eq!(
+        compile_error(&local),
+        "`k` is 300, and `u8` holds only 0 to 255 | "
     );
-    assert!(e.contains("t.efe:4:15") && !e.contains("help:"), "{e}");
-    // A constant from bit operators gets the decision-125 hint, local or
-    // top-level.
+    // A constant from bit operators gets the decision-125 hint.
     for src in [
         main_body("    let x = 1_i8;\n    let k = 1 << 7;\n    print(x & k);"),
         "let K = 1 << 7;\n\nfn main() {\n    let x = 1_i8;\n    print(x & K);\n}\n".to_owned(),
     ] {
-        let e = error(&src);
-        assert!(
-            e.contains("can't convert 128 to `i8`") && e.contains("as in `!i8(0x0F)`"),
-            "{e}"
-        );
+        let e = compile_error(&src);
+        assert!(e.contains("is 128, and `i8` holds only -128 to 127"), "{e}");
+        assert!(e.contains("as in `!i8(0x0F)`"), "{e}");
     }
+    // Untyped, the use's type is known only when the program runs: an error
+    // there, at the use, with the hint where bit operators made the value.
+    let src = "fn u(x) {\n    let k = 300;\n    print(x + k);\n}\n\nfn main() {\n    u(1_u8);\n}\n";
+    let e = error(src);
+    assert!(
+        e.starts_with("runtime error: can't convert 300 to `u8`, which holds 0 to 255"),
+        "{e}"
+    );
+    assert!(e.contains("t.efe:3:11") && !e.contains("help:"), "{e}");
+    let src =
+        "let K = 1 << 7;\n\nfn u(x) {\n    print(x & K);\n}\n\nfn main() {\n    u(1_i8);\n}\n";
+    let e = error(src);
+    assert!(
+        e.contains("can't convert 128 to `i8`") && e.contains("as in `!i8(0x0F)`"),
+        "{e}"
+    );
     // A weak literal holds `u64` values too: a full 64-bit mask works locally.
     let src = main_body(
         "    let all = 0xFFFF_FFFF_FFFF_FFFF;\n    let x = 12345678901_u64;\n    print(x & all);",
@@ -119,4 +140,18 @@ fn adaptive_locals_move_like_any_value() {
     .0;
     assert_eq!(on, "6 48\n");
     assert_eq!(on, off);
+}
+
+#[test]
+fn a_top_level_constant_is_weak_like_a_local_one() {
+    // Decision 136: computed as a weak value, so it holds `u64` values and
+    // `i64::MAX + 1`, which a typed `i64` computation refused at start.
+    let src = "let ALL = 0xFFFF_FFFF_FFFF_FFFF;\nlet K = 9223372036854775807 + 1;\n\nfn main() {\n    let x = 12345678901_u64;\n    print(x & ALL, K, 1_u64 + K);\n}\n";
+    assert_eq!(
+        run(src),
+        "12345678901 9223372036854775808 9223372036854775809\n"
+    );
+    // Floats are computed in `f64` as before, and convert at each use.
+    let src = "let LR = 0.1;\nlet T = 0.1 * 0.1 + 0.2;\n\nfn main() {\n    print(1.0_bf16 * LR, 1.0_f32 * LR, LR, T);\n}\n";
+    assert_eq!(run(src), "0.1 0.1 0.1 0.21\n");
 }

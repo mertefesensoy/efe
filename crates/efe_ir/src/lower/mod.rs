@@ -219,15 +219,15 @@ impl<'s, 'a> Cx<'s, 'a> {
     }
 
     /// The type the checker gave the expression at `span`; a weak value
-    /// (one no context determined, as `300` in `u * 300`) has an unknown
-    /// element type, which it takes from what it meets when the program
-    /// runs (C4).
+    /// (one no context determined, as `300` in `u * 300`) has a weak element
+    /// type of its kind, `{integer}` or `{float}`, which takes the type it
+    /// meets when the program runs (C4, decision 136).
     pub(crate) fn ty_at(&self, span: Span) -> Ty {
         let ty = self.raw_ty_at(span);
         match &ty {
             Ty::Tensor(t) if self.checked.is_weak(span) => {
                 Ty::from_tensor(efe_check::ty::TensorTy {
-                    dtype: efe_check::ty::Dt::Unknown,
+                    dtype: weak_dt(t.dtype),
                     shape: t.shape.clone(),
                     value: t.value.clone(),
                 })
@@ -566,17 +566,26 @@ pub(crate) fn strip_value(ty: &Ty) -> Ty {
     }
 }
 
-/// An untyped constant's type: `f64` for a float, `i64` for an integer, so
-/// each use converts from the widest of its kind (C3).
+/// An untyped constant's type: weak, of its kind (`{integer}` or
+/// `{float}`), computed as an `i64` (or `u64`) or `f64` and converted to each
+/// use's type, as a local constant is (decisions 128 and 136).
 pub(crate) fn widen(ty: &Ty) -> Ty {
     match ty {
-        Ty::Tensor(t) => match t.dtype {
-            efe_check::ty::Dt::Known(e) if efe_check::ty::is_float(e) => {
-                types::with_dtype(ty, "f64")
-            }
-            efe_check::ty::Dt::Known(_) => types::with_dtype(ty, "i64"),
-            _ => ty.clone(),
-        },
+        Ty::Tensor(t) => Ty::from_tensor(efe_check::ty::TensorTy {
+            dtype: weak_dt(t.dtype),
+            ..(**t).clone()
+        }),
         other => other.clone(),
+    }
+}
+
+/// The weak element type for a value whose default type is `dt`: a float's
+/// is `{float}`, any other number's `{integer}`.
+fn weak_dt(dt: efe_check::ty::Dt) -> efe_check::ty::Dt {
+    use efe_check::ty::{Dt, WeakKind};
+    match dt {
+        Dt::Known(e) if efe_check::ty::is_float(e) => Dt::Weak(WeakKind::Float),
+        Dt::Known(_) => Dt::Weak(WeakKind::Int),
+        other => other,
     }
 }

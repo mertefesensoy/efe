@@ -230,6 +230,12 @@ fn map_dims(ty: &Ty, f: &mut dyn FnMut(&Dim) -> Dim) -> Ty {
     }
 }
 
+/// True for an element type the program learns only when it runs: unknown
+/// (`_`), or weak (`{integer}`, `{float}`), which takes what it meets.
+pub(crate) fn weak_or_unknown(dt: Dt) -> bool {
+    matches!(dt, Dt::Unknown | Dt::Weak(_))
+}
+
 /// True if `value`'s type leaves unknown something `want` knows, so a value
 /// of it must be checked against `want` when the program runs: an element
 /// type, a rank, a size, or the whole type.
@@ -238,7 +244,7 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
         (_, Ty::Unknown | Ty::Error) => false,
         (Ty::Unknown | Ty::Error, _) => true,
         (Ty::Tensor(v), Ty::Tensor(w)) => {
-            let dtype = v.dtype == Dt::Unknown && w.dtype != Dt::Unknown;
+            let dtype = weak_or_unknown(v.dtype) && !weak_or_unknown(w.dtype);
             dtype || shape_less_known(&v.shape, &w.shape)
         }
         (Ty::Struct { dims: v, .. }, Ty::Struct { dims: w, .. }) => v

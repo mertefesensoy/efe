@@ -341,7 +341,7 @@ impl<'a> Fb<'_, '_, 'a> {
                 // An adaptive local takes each typed use's type; a weak use
                 // keeps it weak (decision 128).
                 Some(Bind::Value(v)) if self.cx.adaptive.contains(&def) => match &ty {
-                    Ty::Tensor(t) if t.dtype != efe_check::ty::Dt::Unknown => {
+                    Ty::Tensor(t) if !types::weak_or_unknown(t.dtype) => {
                         self.emit(OpKind::Adapt(v), super::strip_value(&ty), span)
                     }
                     _ => v,
@@ -375,7 +375,7 @@ impl<'a> Fb<'_, '_, 'a> {
             // it) takes it as it is: a size is an integer, and a weak one
             // is an `i64` unless it meets another type.
             Some(DimSource::Value(v)) => {
-                let weak = matches!(&ty, Ty::Tensor(t) if t.dtype == efe_check::ty::Dt::Unknown);
+                let weak = matches!(&ty, Ty::Tensor(t) if types::weak_or_unknown(t.dtype));
                 if weak || same_dtype(&self.ty_of(v), &ty) {
                     v
                 } else {

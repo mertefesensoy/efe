@@ -4,7 +4,7 @@ layer @Scale {
 }
 
 fn @Scale.init.s() -> tensor[f32; 3] @3:5..3:39 {
-  %0 = const 3 : _ @3:36..3:37
+  %0 = const 3 : {integer} @3:36..3:37
   %1 = ones %0 : tensor[f32; 3] @3:31..3:38
   return %1 @3:31..3:38
 }

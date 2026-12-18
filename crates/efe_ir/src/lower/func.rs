@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use efe_check::ty::{Dt, Ty};
+use efe_check::ty::Ty;
 use efe_parser::{Block, ConstDecl, Expr, ExprKind, FnDecl, Ident, IfExpr, Span, Stmt, StmtKind};
 use efe_resolve::{DefId, DefKind};
 
@@ -64,9 +64,6 @@ pub(crate) struct Fb<'c, 's, 'a> {
     pub(crate) ret: Ty,
     /// Set by a `grad` in the body.
     pub(crate) tape: bool,
-    /// While lowering an untyped constant's value: types are the table's
-    /// defaults, floats widened to `f64` (C3), and nothing is weak.
-    pub(crate) untyped_init: bool,
     /// The layer whose method or initializer this is.
     pub(crate) layer: Option<DefId>,
 }
@@ -82,7 +79,6 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             dims: HashMap::new(),
             ret: Ty::Unit,
             tape: false,
-            untyped_init: false,
             layer: None,
         }
     }
@@ -147,21 +143,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         )
     }
 
-    /// The type the checker gave the expression at `span` (unknown element
-    /// type for a weak value); inside an untyped constant, the table's
-    /// default with floats widened to `f64`.
+    /// The type the checker gave the expression at `span`: a weak value's is
+    /// `{integer}` or `{float}`. An untyped constant's value is weak too, so
+    /// it computes as a local constant does (decision 136).
     pub(crate) fn ty_at(&self, span: Span) -> Ty {
-        if self.untyped_init {
-            let ty = self.cx.raw_ty_at(span);
-            match &ty {
-                Ty::Tensor(t) if matches!(t.dtype, Dt::Known(e) if efe_check::ty::is_float(e)) => {
-                    types::with_dtype(&ty, "f64")
-                }
-                _ => ty,
-            }
-        } else {
-            self.cx.ty_at(span)
-        }
+        self.cx.ty_at(span)
     }
 
     /// The type of value `v`.
@@ -807,7 +793,6 @@ pub(crate) fn lower_global<'a>(
     let mut fb = Fb::new(cx);
     let global = cx.global_ids.get(&def).map(|g| &cx.globals[g.0 as usize]);
     fb.ret = global.map_or(Ty::Unknown, |g| g.ty.clone());
-    fb.untyped_init = global.is_some_and(|g| g.untyped);
     if let Some(v) = fb.expr(&decl.value) {
         // An annotated constant whose value is less precise: checked.
         let got = fb.ty_of(v);

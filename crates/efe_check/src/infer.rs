@@ -204,7 +204,7 @@ impl Infer {
                 let allowed = match fixed {
                     Dt::Known(e) => admits(kind, e),
                     Dt::Param(p) => within(self.param_kind(p), kind),
-                    Dt::Var(_) | Dt::Unknown => false,
+                    Dt::Var(_) | Dt::Unknown | Dt::Weak(_) => false,
                 };
                 if allowed {
                     self.vars[x as usize].bound = Some(fixed);
