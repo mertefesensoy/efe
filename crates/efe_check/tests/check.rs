@@ -994,3 +994,43 @@ fn an_underscore_type_is_unknown() {
         "`g` has no `->`, but its body ends with a value of type `i64`"
     );
 }
+
+#[test]
+fn a_tensor_has_at_most_64_dimensions() {
+    // Stage G3b2 (decision 194): a literal and a list of sizes.
+    let nest = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+    let ones = |n: usize| vec!["1"; n].join(", ");
+    clean(&format!(
+        "fn f() {{\n    let a = {};\n    let z = zeros({});\n}}",
+        nest(64),
+        ones(64)
+    ));
+    let e = one_error(&format!("fn f() {{\n    let a = {};\n}}", nest(65)));
+    assert_eq!(e.0, K::RankLimit);
+    assert_eq!(
+        e.1,
+        "a tensor has at most 64 dimensions, and this array would have 65"
+    );
+    let e = one_error(&format!("fn f() {{\n    let z = zeros({});\n}}", ones(65)));
+    assert_eq!(
+        e.1,
+        "a tensor has at most 64 dimensions, and `zeros` was given 65 sizes"
+    );
+    let e = one_error(&format!(
+        "fn f(x: f32) {{\n    let z = reshape(x, {});\n}}",
+        ones(65)
+    ));
+    assert_eq!(
+        e.1,
+        "a tensor has at most 64 dimensions, and `reshape` was given 65 sizes"
+    );
+    // A built-in's result past the limit: `embed` adds one dimension.
+    let e = one_error(&format!(
+        "fn f(w: tensor[f32; 5, 2], t: tensor[i64; {}]) {{\n    let e = embed(w, t);\n}}",
+        ones(64)
+    ));
+    assert_eq!(
+        e.1,
+        "a tensor has at most 64 dimensions, and `embed` would give 65"
+    );
+}

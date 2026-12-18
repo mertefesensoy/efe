@@ -43,6 +43,9 @@ impl std::error::Error for ResolveError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ResolveErrorKind {
+    /// A tensor type with more than 64 dimensions (Stage G3b2, decision
+    /// 194).
+    RankLimit,
     /// A name used as a value that nothing declares.
     Undefined,
     /// A name used as a type that nothing declares.

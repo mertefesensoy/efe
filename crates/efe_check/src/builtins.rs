@@ -66,6 +66,25 @@ impl<'a> Checker<'a, '_> {
                 return Ty::scalar(Dt::Known(f32_ty()));
             }
         }
+        // At most 64 sizes (decision 194).
+        let sizes = match name {
+            "zeros" | "ones" | "normal" | "uniform" => positional.len(),
+            "reshape" | "expand" => positional.len().saturating_sub(1),
+            _ => 0,
+        };
+        if sizes > efe_parser::MAX_RANK {
+            self.error(
+                CheckErrorKind::RankLimit,
+                span,
+                format!(
+                    "a tensor has at most {} dimensions, and `{name}` was given {sizes} sizes",
+                    efe_parser::MAX_RANK
+                ),
+                None,
+                None,
+            );
+            return Ty::Error;
+        }
         match name {
             "print" => Ty::Unit,
             "normal" => self.random_rule(name, &positional, &named, &["mean", "std"], span),
@@ -156,7 +175,30 @@ impl<'a> Checker<'a, '_> {
             let ret = self.library_type(&f.ret, f.name, span);
             return self.call_sig(f.name, &params, &ret, s, positional, named, span);
         }
-        self.call_sig(f.name, &f.params, &f.ret, s, positional, named, span)
+        let ty = self.call_sig(f.name, &f.params, &f.ret, s, positional, named, span);
+        self.within_rank_limit(ty, f.name, span)
+    }
+
+    /// A built-in's result past 64 dimensions, as `embed` of 64-dimension
+    /// tokens gives (decision 194), is an error; any other type passes.
+    #[inline(never)]
+    fn within_rank_limit(&mut self, ty: Ty, name: &str, span: Span) -> Ty {
+        let Ty::Tensor(t) = &ty else { return ty };
+        let rank = t.shape.prefix.len() + t.shape.suffix.len();
+        if t.shape.rest.is_some() || rank <= efe_parser::MAX_RANK {
+            return ty;
+        }
+        self.error(
+            CheckErrorKind::RankLimit,
+            span,
+            format!(
+                "a tensor has at most {} dimensions, and `{name}` would give {rank}",
+                efe_parser::MAX_RANK
+            ),
+            None,
+            None,
+        );
+        Ty::Error
     }
 
     // ----- Arguments -----

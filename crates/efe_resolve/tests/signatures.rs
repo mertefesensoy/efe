@@ -542,3 +542,18 @@ fn initializers_see_constants_built_ins_and_the_layers_sizes() {
     );
     assert_eq!(found[1].1, "`self` isn't available in an initializer");
 }
+
+#[test]
+fn a_tensor_type_has_at_most_64_dimensions() {
+    // Stage G3b2 (decision 194); a rest counts none.
+    let dims = |n: usize| vec!["1"; n].join(", ");
+    clean(&format!("fn f(x: tensor[f32; {}]) {{ }}", dims(64)));
+    clean(&format!("fn f(x: tensor[f32; {}, ..]) {{ }}", dims(64)));
+    let found = errors(&format!("fn f(x: tensor[f32; {}]) {{ }}", dims(65)));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].0, K::RankLimit);
+    assert_eq!(
+        found[0].1,
+        "a tensor has at most 64 dimensions, and this type has 65"
+    );
+}

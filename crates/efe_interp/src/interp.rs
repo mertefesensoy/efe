@@ -2824,6 +2824,13 @@ fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
         let d = dtype.unwrap_or(ElemType::Num(Dtype::F32));
         return Ok(Tensor::new(vec![0], Data::filled(d, 0, false)));
     };
+    // At most 64 dimensions (decision 194): untyped `l = [l]` from a number
+    // stops here instead of growing without limit.
+    if first.rank() + 1 > efe_parser::MAX_RANK {
+        return Err(builtins::rank_limit(first.rank() + 1).hint(
+            "a `[…]` of tensors adds a dimension; for a list of them, start from a list, as in `[\"x\"]`",
+        ));
+    }
     let all_weak = items.iter().all(|t| t.weak);
     let target = match dtype {
         Some(d) => d,

@@ -188,9 +188,11 @@ fn nested_indices_arrays_ifs_and_grads() {
         ),
         true,
     );
+    // Since Stage G3b2 a tensor has at most 64 dimensions (decision 194),
+    // so the 250 nested `[…]` are lists of text, which have no rank.
     fits_in_one_mib(
         format!(
-            "fn f() {{ let x = {}1{}; }}",
+            "fn f() {{ let x = {}\"a\"{}; }}",
             "[".repeat(250),
             "]".repeat(250)
         ),

@@ -1547,6 +1547,45 @@ G3b, decided with the owner (2026-12-18):
      the next write to the slot refills exactly it before anything reads
      the slot. Release: 10,000 steps 0.020 s, 40,000 steps 0.036 s (1.72 s
      and 20.4 s before). G3c reuses it for `m[k] = push(m[k], v)`.
+191. **G3b is merged** (PR #25, `7dd8ad8`) and its 21 choices are signed
+     off after the owner's review on Linux (choices 12 and 21 as decisions
+     189 and 190).
+
+G3b2, decided with the owner (2026-12-18):
+
+192. **A check of carried type arguments is an IR op at the caller,**
+     emitted at every boundary decision 181 names (an argument, a `let`, a
+     field, a return) only where the value's static type is unknown or has
+     unknown parts. Typed code emits nothing, and `efe ir` shows every
+     check, so a backend reproduces each runtime error (decision 111).
+193. **A list or generic enum carries its element type's dtype, rank and
+     sizes,** the first item fixing the carried type, except for sizes: an
+     untyped list's sizes widen to `_` when items differ (a list of
+     variable-length sequences is normal in ML), while a different kind,
+     dtype or rank is a runtime error at the change. Unknown parts are
+     filled in by later items. A typed parameter with a size variable that
+     meets `_` sizes checks dtype and rank at the call and leaves sizes to
+     the item reads. Boundary checks walk only the parameter's type; `push`
+     compares carried types by pointer first, so items of one deep type
+     aren't walked again.
+194. **G3b2's first commit is the rank limit:** a tensor's rank stops at
+     64, as NumPy's does, with a clean error (the TODO below).
+195. **A call's checks are one op per call,** `check.call @same(%a, %b)`,
+     emitted when any argument's static type is unknown. The typed
+     arguments seed the call's binding of its type variables, and the
+     unknown ones are checked against it (`same(x, u)` with `x: i64` checks
+     `u` against `i64`), with the variables' bounds. The error names the
+     clash by argument: "`same`'s `T` is `i64` from its first argument but
+     `str` from its second".
+196. **Acceptance: a differential test plus the named cases.** Random
+     programs pass lists, generic enums and values of type variables across
+     calls, `let`s, fields and returns: each typed program that fails to
+     compile has an untyped twin whose runtime error is at the same call,
+     `let`, field or return (not later inside the callee), and each that
+     compiles runs the same untyped. Run like the moves fuzzer: a fixed seed
+     and a small count in CI, environment variables for a larger count and
+     another seed. The named cases: `same(1, "a")`, a float at a `key`
+     bound, and `Option[str]` into `fn get(o: Option[i64])`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1802,12 +1841,27 @@ constants as patterns, unreachable arms, and the example.
   maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
   planned (decisions 181–188) and **built** on branch `g3b`, from `main`
-  at `aba2d10`: commits `ba91463` (decision 180), `a84e153` (lists),
-  `b53b424` (decision 189) and the index-path moves (decision 190). Record
-  `2026-12-18-g3b-lists.md`, choices waiting for the owner's review on
-  Linux. G3b2 follows with decision 181's run-time checks. Ask
+  at `aba2d10`, merged (PR #25, `7dd8ad8`, decision 191). G3b2, decision
+  181's run-time checks, is being planned on branch `g3b2`, from `main` at
+  `7dd8ad8`, planned (decisions 192–196): the rank limit first, then the
+  checks. Ask before each first commit and every push. G3b2 follows with decision 181's run-time checks. Ask
   before each first commit and every push.
-- **G3b's choice 21 is fixed** (decision 190): moves follow index paths. Ask before each first commit
+- **G3b's choice 21 is fixed** (decision 190): moves follow index paths.
+- **TODO (from G3b's choice 13): the call graph for prelude calls.** Which
+  of the prelude's Efe functions a program uses is found by scanning their
+  text for `name(`; when G4 adds modules, use the resolver's call graph.
+- **TODO (from G3b's choice 14): link every prelude function at once.**
+  `efe check` checks calls against the signatures and skips the prelude's
+  bodies; add a test that links all of them into one program, so a body
+  that stops compiling is caught without a program that calls it.
+- **Done in G3b2's first commit (decision 194): a rank limit.** Untyped
+  `l = [l]` starting from a number stacked tensors, growing the rank
+  without limit in quadratic time (rank 20,000 in 0.28 s on Linux, `main`
+  and G3b alike). A tensor now has at most 64 dimensions
+  (`efe_parser::MAX_RANK`): the resolver refuses a type with more, the
+  checker a `[…]` literal, a list of sizes or a built-in's result, and the
+  interpreter a tensor growing past it (stack, sizes, `embed`, IDX
+  headers). Ask before each first commit
   and every push.
 - **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
   checked when the program runs, so untyped code calling a generic

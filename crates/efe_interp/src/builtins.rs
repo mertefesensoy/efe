@@ -256,6 +256,9 @@ pub fn int(v: &Value, name: &str) -> Result<i128, Fail> {
 
 /// Sizes, as `zeros(B, T)` and `reshape(x, 4, 6)` take them.
 fn sizes(args: &[Value], name: &str) -> Result<Vec<usize>, Fail> {
+    if args.len() > efe_parser::MAX_RANK {
+        return Err(rank_limit(args.len()));
+    }
     args.iter()
         .map(|a| {
             let n = int(a, name)?;
@@ -872,6 +875,9 @@ fn embed(table: &Tensor, tokens: &Tensor) -> Result<Tensor, Fail> {
             tensor_type_text(tokens)
         )));
     }
+    if tokens.rank() + 1 > efe_parser::MAX_RANK {
+        return Err(rank_limit(tokens.rank() + 1));
+    }
     let (rows, d) = (table.shape[0], table.shape[1]);
     let mut starts = Vec::with_capacity(tokens.len());
     for p in 0..tokens.len() {
@@ -1072,4 +1078,12 @@ fn utf8(bytes: Vec<u8>) -> Result<String, Fail> {
         ))
         .hint("`from_utf8_lossy(b)` replaces each bad part with U+FFFD")
     })
+}
+
+/// A tensor that would have `n` dimensions, past the limit (decision 194).
+pub(crate) fn rank_limit(n: usize) -> Fail {
+    Fail::new(format!(
+        "a tensor has at most {} dimensions, and this one would have {n}",
+        efe_parser::MAX_RANK
+    ))
 }

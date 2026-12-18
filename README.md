@@ -1458,6 +1458,7 @@ assert_eq!(to_sexpr(&out.file), "(file\n  (const y (pipe (+ (@ x W₁) b) relu))
 | `to_sexpr(&file) -> String` | A compact, deterministic S-expression view of the tree, for tests and tools. |
 | `File`, `Item`, `Stmt`, `Expr`, `Type`, … | The tree. Every node has a `span`, and a parent's span contains its children's. |
 | `MAX_NESTING`, `MAX_EXPR_DEPTH` | The depth limits: 256 and 1024. |
+| `MAX_RANK` | The most dimensions a tensor has: 64 (Stage G3b2). |
 
 ### The syntax tree
 
@@ -1580,6 +1581,14 @@ DTYPE       = bool | f16 | bf16 | f32 | f64 | f8e4m3 | f8e5m2 | i4 | i8 | i16 | 
 - **Rests.** `..S` and `..` stand for any number of dimensions, possibly none;
   `..S` names them (a rank variable). A shape holds at most one, anywhere:
   `tensor[E; ..S, V]`. A struct's dimension arguments take none.
+- **At most 64 dimensions** (`MAX_RANK`, NumPy's limit; Stage G3b2, decision
+  194). A type with more is an error from the resolver, with the hint to use
+  `..`; a `[…]` literal, a list of sizes (`zeros`, `ones`, `normal`,
+  `uniform`, `reshape`, `expand`) or a built-in's result (`embed`) past it
+  is a compile error; and a tensor that would grow past it when the program
+  runs is a runtime error. Untyped `l = [l]` starting from a number used to
+  grow a tensor's rank without limit, in quadratic time; it now stops at 65,
+  with the hint to start from a list (`["x"]`).
 - **Dimension arithmetic.** A dimension may use `+`, `-` and `*` over names and
   integers, with the usual precedence, left-associative, and parentheses:
   `tensor[f16; B * T, 4 * D]`.

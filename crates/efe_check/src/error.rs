@@ -51,6 +51,9 @@ pub enum CheckErrorKind {
     /// A value of one type where another is expected (an annotation, an
     /// argument, a return value, a branch of `if`).
     Mismatch,
+    /// A tensor with more than 64 dimensions: a literal or a list of sizes
+    /// (Stage G3b2, decision 194).
+    RankLimit,
     /// Two element types that must be the same are not: `bf16 + f32`, or an
     /// integer mixed with a float.
     DtypeMismatch,

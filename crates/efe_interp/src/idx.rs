@@ -74,6 +74,9 @@ pub fn parse(path: &str, bytes: &[u8]) -> Result<Tensor, Fail> {
             )
         });
     }
+    if rank > efe_parser::MAX_RANK {
+        return Err(crate::builtins::rank_limit(rank));
+    }
     let header = 4 + 4 * rank;
     if bytes.len() < header {
         return Err(truncated(format!(
