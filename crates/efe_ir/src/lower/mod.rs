@@ -472,7 +472,8 @@ impl<'s, 'a> Cx<'s, 'a> {
                 .collect();
             self.enums.push(EnumLayout {
                 def: pe.def,
-                name: pe.name.to_owned(),
+                // `std.Option` where the program has its own (decision 189).
+                name: self.res.def(pe.def).name.to_owned(),
                 type_params: pe.type_params.clone(),
                 prelude: true,
                 variants,

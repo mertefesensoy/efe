@@ -140,7 +140,8 @@ pub fn lower_source(src: &str) -> Option<Module> {
     if !parsed.diagnostics.is_empty() {
         return None;
     }
-    let resolved = efe_resolve::resolve(&combined, &parsed.file);
+    // The appended functions see only the prelude (decision 189).
+    let resolved = efe_resolve::resolve_linked(&combined, &parsed.file, src.len());
     if resolved.has_errors() {
         return None;
     }

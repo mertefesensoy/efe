@@ -702,8 +702,10 @@ error: matmul inner dimensions don't match
   - **In the prelude, written in Efe:** `contains(xs, x)` and
     `index_of(xs, x)` (with `where T: eq`; `index_of` returns an
     `Option[i64]`, decision 188) and `reverse(xs)`. A file's own item of
-    the name hides each; a file whose own `Option` hides the prelude's
-    can't call `index_of`, an error saying so.
+    the name hides each. Inside them, names resolve against the prelude and
+    the built-ins only, never the program's items (decision 189): a
+    program's own `push` doesn't change `reverse`, and where it has its own
+    `Option`, `index_of` returns the prelude's, named `std.Option`.
   - A struct holding a list of itself (`struct S { kids: list[S]; }`) is not
     a cycle: a list may be empty. Recursion through a list keeps its type
     variables, as any other (decision 176).

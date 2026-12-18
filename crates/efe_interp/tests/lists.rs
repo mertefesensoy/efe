@@ -188,3 +188,16 @@ fn an_error_inside_a_prelude_function_points_into_the_prelude() {
     assert!(e.contains("= note: called from t.efe:2:5\n"), "{e}");
     assert!(e.contains("= note: called from t.efe:6:11\n"), "{e}");
 }
+
+#[test]
+fn a_prelude_function_never_sees_the_program_s_items() {
+    // Decision 189: a program's own `push`, returning the list unchanged,
+    // doesn't reach inside the prelude's `reverse`; a program's own
+    // `Option` doesn't reach inside `index_of`, whose result is the
+    // prelude's, `std.Option`.
+    let src = "enum Option {\n    Some(v: i64),\n    None,\n}\n\nfn push(xs: list[i64], x: i64) -> list[i64] {\n    xs\n}\n\nfn main() {\n    let xs: list[i64] = [1, 2, 3];\n    print(reverse(xs), push(xs, 9));\n    print(index_of(xs, 2), Option.Some(v: 1));\n}\n";
+    assert_eq!(
+        run(src),
+        "[3, 2, 1] [1, 2, 3]\nstd.Option.Some(v: 1) Option.Some(v: 1)\n"
+    );
+}

@@ -281,7 +281,8 @@ impl<'a> Checker<'a, '_> {
             self.enums.insert(
                 pe.def,
                 crate::enums::EnumInfo {
-                    name: pe.name,
+                    // `std.Option` where the file has its own (decision 189).
+                    name: self.res.def(pe.def).name,
                     type_params: pe.type_params.clone(),
                     variants,
                 },

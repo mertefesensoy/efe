@@ -136,6 +136,16 @@ pub(crate) struct Resolver<'a> {
     /// Top-level items by name (the first, if one is duplicated), and their
     /// names in source order.
     items: HashMap<&'a str, DefId>,
+    /// The other namespace's items (decision 189): the prelude's while the
+    /// program's are current, the program's while the prelude's are.
+    other_items: HashMap<&'a str, DefId>,
+    /// The other namespace's prelude enums, as `other_items`.
+    other_enums: HashMap<&'a str, DefId>,
+    /// Where the prelude's functions appended to a program start (decision
+    /// 187): an item from here on is the prelude's.
+    prelude_from: Option<usize>,
+    /// True while the prelude's namespace is current.
+    in_prelude: bool,
     item_order: Vec<&'a str>,
     /// Every live binding of each local name, innermost last.
     locals: HashMap<&'a str, Vec<DefId>>,
@@ -187,6 +197,10 @@ impl<'a> Resolver<'a> {
             builtins: HashMap::new(),
             builtin_order: Vec::new(),
             items: HashMap::new(),
+            other_items: HashMap::new(),
+            other_enums: HashMap::new(),
+            prelude_from: None,
+            in_prelude: false,
             item_order: Vec::new(),
             locals: HashMap::new(),
             scopes: Vec::new(),
@@ -242,6 +256,22 @@ impl<'a> Resolver<'a> {
             };
             self.reject_self(name);
             let def = self.define(name, kind);
+            // One of the prelude's functions appended to the program
+            // (decision 189): its own namespace, named `std.x` where the
+            // program has an `x` of its own.
+            if self.prelude_from.is_some_and(|at| item.span.start >= at) {
+                if self.items.contains_key(name.name) {
+                    self.defs[def.0 as usize].name = std_name(name.name);
+                }
+                match self.other_items.get(name.name) {
+                    Some(&first) => self.duplicate(name, first),
+                    None => {
+                        self.other_items.insert(name.name, def);
+                    }
+                }
+                item_defs.push(Some(def));
+                continue;
+            }
             match self.items.get(name.name) {
                 Some(&first) => self.duplicate(name, first),
                 None => {
@@ -281,9 +311,19 @@ impl<'a> Resolver<'a> {
             }
         }
 
-        // Pass 2: the insides of every item.
+        // The program calls the prelude's functions: its namespace has them
+        // too, unless it has an item of the name (decision 189).
+        let prelude_items: Vec<(&'a str, DefId)> =
+            self.other_items.iter().map(|(n, d)| (*n, *d)).collect();
+        for (name, def) in prelude_items {
+            self.items.entry(name).or_insert(def);
+        }
+
+        // Pass 2: the insides of every item, each in its own namespace.
         for (item, def) in file.items.iter().zip(item_defs) {
             let Some(def) = def else { continue };
+            let prelude = self.prelude_from.is_some_and(|at| item.span.start >= at);
+            self.prelude_scope(prelude);
             match &item.kind {
                 ItemKind::Fn(decl) => self.visit_fn(decl, def, false),
                 ItemKind::Layer(decl) => self.visit_layer(decl, def),
@@ -298,6 +338,7 @@ impl<'a> Resolver<'a> {
                 ItemKind::Error => {}
             }
         }
+        self.prelude_scope(false);
 
         // Stable sorts: a name's use and its error never share a start offset,
         // and every name has one span.
@@ -335,11 +376,12 @@ impl<'a> Resolver<'a> {
                 continue;
             };
             let name: &'static str = decl.name.name;
-            if own.contains(&name) {
-                continue;
-            }
+            // A program's own `Option` hides the prelude's from it, but not
+            // from the prelude's own functions, which name it `std.Option`
+            // (decision 189).
+            let hidden = own.contains(&name);
             let def = self.push_def(Def {
-                name,
+                name: if hidden { std_name(name) } else { name },
                 kind: DefKind::Enum,
                 span: None,
             });
@@ -378,13 +420,32 @@ impl<'a> Resolver<'a> {
             }
             self.item_params.insert(def.0, (0, decl.type_params.len()));
             self.enum_variants.insert(def.0, by_name);
-            self.prelude_enums.insert(name, def);
+            if !hidden {
+                self.prelude_enums.insert(name, def);
+            }
+            self.other_enums.insert(name, def);
             self.prelude_list.push(crate::PreludeEnum {
                 name,
                 def,
                 type_params,
                 variants,
             });
+        }
+    }
+
+    /// Marks the items from byte `at` on as the prelude's (decision 187).
+    pub(crate) fn set_prelude_from(&mut self, at: usize) {
+        self.prelude_from = Some(at);
+    }
+
+    /// Makes the prelude's namespace current (decision 189), or the
+    /// program's: the prelude's functions see only the prelude and the
+    /// built-ins, never the program's items.
+    fn prelude_scope(&mut self, on: bool) {
+        if on != self.in_prelude {
+            std::mem::swap(&mut self.items, &mut self.other_items);
+            std::mem::swap(&mut self.prelude_enums, &mut self.other_enums);
+            self.in_prelude = on;
         }
     }
 
@@ -2313,4 +2374,16 @@ fn describe(kind: DefKind) -> &'static str {
         DefKind::BuiltinFn => "a built-in function",
         DefKind::BuiltinType => "a built-in type",
     }
+}
+
+/// `std.name`, the prelude's `name` where a program has its own (decision
+/// 189). Interned, one string per name for the life of the process.
+fn std_name(name: &str) -> &'static str {
+    use std::sync::{LazyLock, Mutex, PoisonError};
+    static NAMES: LazyLock<Mutex<HashMap<String, &'static str>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    names
+        .entry(name.to_owned())
+        .or_insert_with(|| Box::leak(format!("std.{name}").into_boxed_str()))
 }

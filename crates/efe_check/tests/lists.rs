@@ -183,14 +183,18 @@ fn a_list_formats_as_print_shows_it() {
 }
 
 #[test]
-fn index_of_needs_the_prelude_s_option() {
+fn a_program_s_own_option_meets_the_prelude_s_as_std_option() {
+    // Decision 189: `index_of` returns the prelude's `Option`, named
+    // `std.Option` where the program has its own.
     let e = one_error(
-        "enum Option {\n    Some(v: i64),\n    None,\n}\n\nfn f(xs: list[str]) {\n    let i = index_of(xs, \"a\");\n}",
+        "enum Option {\n    Some(v: i64),\n    None,\n}\n\nfn f(xs: list[str]) -> Option {\n    index_of(xs, \"a\")\n}",
     );
+    assert_eq!(e.0, K::Mismatch);
     assert_eq!(
         e.1,
-        "`index_of` uses the prelude's `Option`, which this file's own `Option` hides"
+        "mismatched types: the result of `f` should be `Option`, but this is `std.Option[i64]`"
     );
+    // A file's own `index_of` hides the prelude's.
     let found = errors(
         "fn index_of(xs: list[str], x: str) -> i64 {\n    0\n}\n\nfn f(xs: list[str]) -> i64 {\n    index_of(xs, \"a\")\n}",
     );

@@ -1528,6 +1528,14 @@ G3b, decided with the owner (2026-12-18):
 188. **`index_of(xs, x)` returns `Option[i64]`.** A program calling it gets
      `Option`'s layout even if it never names `Option`: "used" (decisions
      174, 185) counts what the functions a program calls use.
+189. **The prelude's functions resolve names against the prelude and the
+     built-ins only** (G3b's choice 12, changed before its PR): a
+     program's own items never reach inside them. Decision 166 hides the
+     prelude's items in the program, not the other way round. A program
+     with its own `push` still gets the correct `reverse`. Where a
+     program's own `Option` hides the prelude's and it calls `index_of`,
+     the result is the prelude's `Option`, named `std.Option` in messages,
+     values and the IR (`enum @std.Option`).
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

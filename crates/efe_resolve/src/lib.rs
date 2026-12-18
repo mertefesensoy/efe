@@ -285,6 +285,17 @@ pub fn resolve<'a>(src: &'a str, file: &File<'a>) -> ResolveOutput<'a> {
     resolver::Resolver::new(src, false).run(file)
 }
 
+/// Resolves a program with the prelude's functions it calls appended from
+/// byte `prelude_from` on (decision 187): those resolve against the prelude
+/// and the built-ins only, never the program's items, and the program sees
+/// them where it has no item of the name (decision 189).
+#[must_use]
+pub fn resolve_linked<'a>(src: &'a str, file: &File<'a>, prelude_from: usize) -> ResolveOutput<'a> {
+    let mut r = resolver::Resolver::new(src, false);
+    r.set_prelude_from(prelude_from);
+    r.run(file)
+}
+
 /// Resolves a file of the standard library: like [`resolve`], but functions may
 /// have no body, and the built-in functions are not in scope, since this is
 /// where they are declared. [`library::library`] resolves `std/prelude.efe`
