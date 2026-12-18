@@ -339,7 +339,7 @@ impl<'a> Fb<'_, '_, 'a> {
                         }
                     }
                 }
-                Ty::Struct { def, dims } => {
+                Ty::Struct { def, dims, .. } => {
                     for (k, dim) in dims.iter().enumerate() {
                         let Some(d) = plain_atom(dim) else { continue };
                         if !vars.contains(&d) || self.dims.contains_key(&d) {
@@ -392,7 +392,7 @@ impl<'a> Fb<'_, '_, 'a> {
     pub(crate) fn source_in(&self, ty: &Ty, d: DefId) -> Option<(Vec<u32>, i64)> {
         match ty {
             Ty::Tensor(_) => plain_axis(ty, d).map(|axis| (Vec::new(), axis)),
-            Ty::Struct { def, dims } => dims.iter().enumerate().find_map(|(k, dim)| {
+            Ty::Struct { def, dims, .. } => dims.iter().enumerate().find_map(|(k, dim)| {
                 if plain_atom(dim) != Some(d) {
                     return None;
                 }
@@ -425,7 +425,9 @@ impl<'a> Fb<'_, '_, 'a> {
                         return Some((vec![f], axis));
                     }
                 }
-                Ty::Struct { def: inner, dims } => {
+                Ty::Struct {
+                    def: inner, dims, ..
+                } => {
                     for (k2, dim) in dims.iter().enumerate() {
                         if plain_atom(dim) == Some(var) {
                             if let Some((mut path, axis)) = self.struct_source(*inner, k2, seen) {

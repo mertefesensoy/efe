@@ -160,6 +160,9 @@ pub struct StructLayout {
     pub name: String,
     /// Its dimension variables (`struct Batch[B, T]`), in order.
     pub dims: Vec<DefId>,
+    /// Its type parameters (`struct Box[type T]`; Stage G3a), in order: a
+    /// field's type may name them, and each value fills them in.
+    pub type_params: Vec<DefId>,
     /// Its fields, in declared order.
     pub fields: Vec<FieldLayout>,
     /// The declaration's span.
@@ -183,6 +186,11 @@ pub struct EnumLayout {
     pub def: DefId,
     /// Its name.
     pub name: String,
+    /// Its type parameters (`enum Option[type T]`; Stage G3a), in order.
+    pub type_params: Vec<DefId>,
+    /// True for the standard library's `Option` and `Result`, present only
+    /// when the program uses them and printed first (decision 174).
+    pub prelude: bool,
     /// Its variants, in declared order: a variant's index is its place here.
     pub variants: Vec<VariantLayout>,
     /// The declaration's span.
@@ -360,6 +368,10 @@ pub struct Function {
     /// The dimension, rank and element-type variables its signature declares,
     /// bound afresh at each call from the arguments.
     pub vars: Vec<DefId>,
+    /// Its type parameters (`fn first[type T]`; Stage G3a). One function
+    /// serves every type: values of a type variable are passed as they are,
+    /// and a backend may specialize it per type later (decision 167).
+    pub type_params: Vec<DefId>,
     /// Its `let mut` slots.
     pub slots: Vec<Slot>,
     /// Its body. It ends in `return` (or `unreachable`).

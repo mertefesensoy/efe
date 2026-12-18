@@ -44,7 +44,7 @@ pub use ast::{
     Arg, Arm, BinaryOp, Block, Bound, BoundKind, ConstDecl, Dim, DimKind, DimOp, Elem, ElemType,
     EnumDecl, Expr, ExprKind, Field, FieldPattern, File, FnDecl, Ident, IfExpr, InterpPart, Item,
     ItemKind, LayerDecl, LayerMember, Lit, MatchExpr, MemberKind, Param, Pattern, PatternKind,
-    Stmt, StmtKind, StructDecl, Type, TypeKind, UnaryOp, Variant, VariantField,
+    Stmt, StmtKind, StructDecl, Type, TypeArg, TypeKind, UnaryOp, Variant, VariantField,
 };
 pub use efe_lexer::{Dtype, LexError, Span, Token, TokenKind};
 pub use error::{Diagnostic, Found, ParseError, ParseErrorKind};
@@ -127,13 +127,16 @@ mod tests {
             ("Diagnostic", size_of::<Diagnostic>()),
         ];
         println!("{sizes:?}");
-        // Measured with rustc 1.95 on x86_64: 64, 200, 248, 80, 48, 88. Stage
+        // Measured with rustc 1.95 on x86_64: 64, 200, 272, 80, 48, 88. Stage
         // 2a grew `Type` by 16 bytes (struct dimension arguments and dtype
         // variables), and with it `Stmt` and `Item`. Stage 2c grew `Item` by
         // 24 (a function's `where` bounds); items are not on a recursion path.
+        // Stage G3a grew `Item` by 24 more (a function's type parameters,
+        // `fn first[type T]`), to 272; `Expr`, `Stmt` and `Type` kept their
+        // sizes.
         assert!(size_of::<Expr<'_>>() <= 64, "{sizes:?}");
         assert!(size_of::<Stmt<'_>>() <= 200, "{sizes:?}");
-        assert!(size_of::<Item<'_>>() <= 248, "{sizes:?}");
+        assert!(size_of::<Item<'_>>() <= 272, "{sizes:?}");
         assert!(size_of::<Type<'_>>() <= 80, "{sizes:?}");
         assert!(size_of::<Block<'_>>() <= 48, "{sizes:?}");
         assert!(size_of::<Diagnostic>() <= 88, "{sizes:?}");

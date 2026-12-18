@@ -186,6 +186,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             params,
             ret,
             vars,
+            type_params: Vec::new(),
             slots,
             body: Region {
                 ops: regions.pop().unwrap_or_default(),
@@ -885,7 +886,9 @@ pub(crate) fn lower_fn<'a>(
         Some(l) => format!("{}.{}", cx.name(l), decl.name.name),
         None => decl.name.name.to_owned(),
     };
-    fb.finish(name, kind, params, vars, span)
+    let mut f = fb.finish(name, kind, params, vars, span);
+    f.type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
+    f
 }
 
 /// Lowers member `member` of `layer`'s initializer: a function of the

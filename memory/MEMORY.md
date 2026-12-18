@@ -1347,6 +1347,132 @@ Stage G2b, decided with the owner at its plan (2026-12-18):
      checks the shape with the longest chain the parser accepts inside 250
      nested `if`s, on 1 MiB in debug and release.
 
+Stage G3 (lists, maps, generics over types, the memory model), decided
+with the owner at its plan (2026-12-18):
+
+160. **A list is written `[…]`, by its items and its context; its type is
+     `list[T]`.** Numbers or tensors make a tensor, as before, unless the
+     literal stands where a list is expected; any other items make a list.
+     The context reaches only a literal in a typed position (an
+     annotation, an argument, a field, a return value), never through an
+     operator: `let a: list[i64] = [1, 2] + [3, 4];` is a type error, not
+     a join. `[]` without an expected type is an error. A tensor literal
+     where a list is needed gets the hint `let xs: list[i64] = …`.
+161. **Type parameters are declared `[type T]`,** on functions, enums and
+     structs alike: `fn first[type T](xs: list[T]) -> T`, `enum
+     Option[type T] { Some(v: T), None }`. Sizes and dtypes keep their
+     declaration by first use (`T` is the transformer's size variable), so
+     an undeclared, misspelled type (`Shap`) stays an error rather than
+     becoming a generic. A declared type variable used as a size is an
+     error.
+162. **Lists change through functions and `xs[i] = v`:** `push`, `pop`,
+     `insert` and `remove` return the new list, written in place when it
+     is held once (as `s = s + t` is); there are no methods. Discarding
+     their result is a compile error with the hint `xs = push(xs, x)`.
+     Acceptance: `xs = push(xs, x)` runs in linear time through a local,
+     a helper and a field, as G1d's shapes do.
+163. **Map keys are comparable values, iterated in insertion order:**
+     integers, `bool`, `str`, and enums and structs whose fields all
+     compare (decision 149's set), with no float anywhere inside a key,
+     nested fields included, since a `NaN` key could be stored but never
+     found. Replacing a value keeps the key's position; a key removed and
+     inserted again goes to the end.
+164. **`m[k]` on a missing key is a runtime error naming the key; `get(m,
+     k)` returns `Option[V]`; `has(m, k)` is for code that isn't sure.**
+     `m[k] = v` inserts or replaces. Removing a missing key is a runtime
+     error naming it, as reading one is; decision 162's discarded-result
+     rule covers `remove(m, k)`. Acceptance: counting words with `m[w] =
+     m[w] + 1` takes linear time through a local and a field.
+165. **`pop` and `remove` return the list without the element; read it
+     first:** `let x = last(xs); xs = pop(xs);`, `let x = xs[i]; xs =
+     remove(xs, i);`. `last` and `pop` on an empty list are runtime errors.
+     Acceptance: a stack loop of `push`, `last` and `pop` takes linear
+     time.
+166. **`Option` and `Result` are written in Efe in `std/prelude.efe`:**
+     `enum Option[type T] { Some(v: T), None }`, `enum Result[type T, type
+     E] { Ok(v: T), Err(e: E) }`, matched as any other enum. A program's
+     own `Option` or `Result` hides the prelude's instead of clashing with
+     it.
+167. **A generic body is checked once, with bounds:** `T` may be stored,
+     passed, returned and matched, nothing more, unless a bound allows it.
+     The bounds are a small built-in set for now, `eq` (compares with `==`)
+     and `key` (a map key, decision 163), with no user traits: `fn
+     count[type K](xs: list[K]) -> map[K, i64] where K: key`. `where`
+     stays contextual after a return type, as `enum` is, so the lexer
+     freeze needs no new lift. G3a's record states how generics appear in
+     the IR before the contract freezes: one generic function that keeps
+     its type parameters, which a backend may specialize later.
+168. **Iteration: `for x in xs` walks a list** (the value it had when the
+     loop started, by value semantics); `keys(m)` and `values(m)` return
+     lists in insertion order; `chars(s)` returns `list[str]`, one code
+     point each (decision 115). Acceptance: `for x in xs { xs = push(xs,
+     x); }` stops after the original length and copies once, not per step;
+     `for x in xs { ys = push(ys, x); }` takes linear time.
+169. **Compact values, with targets:** enums and small structs store their
+     fields without a whole tensor header each, and lists of scalars store
+     plain numbers. Acceptance, measured on Linux and Windows: G2a's
+     1,000,000-node list at most 64 bytes per node; a `list[i64]` of
+     1,000,000 items at most 16 MB; MNIST at 94.95%, Tiny Shakespeare
+     byte-identical, and quick-mode pairs showing no slowdown.
+170. **G3 splits into four PRs:** G3a, type parameters, generic enums and
+     structs, bounds, `Option` and `Result` in the prelude; G3b, lists,
+     `for x in xs`, `chars`, and their acceptance; G3c, maps and their
+     acceptance; G3d, the compact values, a PR of its own after maps, so
+     the representation change is reviewed alone with its memory, output
+     and speed measurements.
+
+G3a, decided with the owner before its checker (2026-12-18):
+
+171. **A type argument nothing else fixes comes from a typed position:**
+     an annotation, an argument, a field, a return value, the other
+     branch of an `if` or `match`, or the other side of `==` (`if found {
+     Option.Some(v: i) } else { Option.None }` and `x == Option.None` need
+     no annotation). Anywhere else, a variant that leaves a type parameter
+     unfixed is an error with the hint to annotate, as in `let x:
+     Option[i64] = …`. The same holds for `[]` (`if c { xs } else { [] }`,
+     decision 160); arithmetic operators still pass no context.
+172. **Type arguments are inferred only;** a call never names them.
+     `first[i64](xs)` gets a hint that type arguments are inferred and to
+     annotate the value, not a generic indexing error.
+173. **`where` bounds go on functions and on enum and struct
+     declarations, with implied bounds:** `struct Counter[type K] where K:
+     key { … }`; using `Counter[f32]` is an error at the use; a function
+     taking `c: Counter[K]` gets `K: key` from `Counter`'s declaration
+     without repeating it.
+174. **The prelude's enums appear in `efe ir` only when used,** printed in
+     a fixed place: first, in prelude order, so goldens don't depend on
+     where a program first mentions `Option`.
+175. **A value of a type variable formats like any value** (G3a, asked
+     while building): `print(x)`, `str(x)` and `f"{x}"` accept a `T` and go
+     through one formatting routine, so they always agree. A format spec on
+     a `T` (`f"{x:.3}"`) is a compile error: a spec needs a number or a
+     `str` known while compiling, and `T` isn't gradual.
+176. **Recursion keeps its type variables,** in types and in calls (G3a,
+     asked while building). Inside a generic enum or struct, a type on a
+     cycle back to it takes only bare type variables or closed types as
+     arguments (`List[T]`, `List[i64]`; `Nest[Option[T]]` is an error with
+     the hint `Nest[T]`). A call that can reach its caller again, directly
+     or through other functions, likewise gives the callee's type variables
+     only bare type variables or closed types (`fn f[type T](x: T) {
+     f(Option.Some(v: x)) }` is an error). Otherwise the checker's walks
+     never end and decision 167's promise that a backend may specialize
+     every generic function can't hold.
+177. **`str` formats enums and structs too** (G3a's choice 11, answered
+     before its commit): `str(x)` accepts an enum or a struct directly, as
+     `print` and `f"{x}"` do, so decision 175's three agree on every enum,
+     struct and type variable. G2's rule (`str(s)` an error with the hint
+     that `print` shows it) goes. `str` of an enum, a struct or a `T`
+     lowers to `format`, as `f"{x}"` does. A tensor of rank 1 or more stays
+     an error (decision 109 keeps decoding in `from_utf8`).
+178. **Run-time checks of type arguments are G3b's planning question**
+     (G3a's choice 18): G3a keeps its behaviour, pinned by its test (an
+     enum is checked by its enum only, decision 145; a type variable not at
+     all). G3b's plan asks it, since lists face the same question and a
+     one-level field check would scan every element of a list on each typed
+     call. Its options include values carrying their type arguments from
+     construction, so the check costs the same at any size, with "unknown"
+     for values untyped code builds without enough information.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,
@@ -1595,15 +1721,28 @@ constants as patterns, unreachable arms, and the example.
   The order and scope of each stage is the owner's call: ask. The process
   stays: a plan and questions first, a record per PR, ask before each PR's
   first commit and before every push.
-- **Stage G2 is merged** (G2a PR #21, G2b PR #22, `45df68f`). Next: the
-  constant-chain stack fix (decision 159, branch `const-worklists`), then
-  G3 (lists, maps, generics over types, the memory model): plan it with
-  questions. Ask before each first commit and every push.
-- **The older stack gap is fixed on `const-worklists`** (decision 159,
-  record `2026-12-18-const-worklists.md`, uncommitted until the owner says
-  so): a long chain of literals in an adaptive local inside 250 nested
-  `if`s needed 1,730 KiB to check in a debug build; the four constant
-  helpers now walk with work lists, and the shape needs 643 KiB.
+- **Stage G2 is merged** (G2a PR #21, G2b PR #22, `45df68f`). The
+  constant-chain stack fix is merged too (PR #23, `8f5d779`, decision
+  159). G3 is planned (decisions 160–176): G3a generics, G3b lists, G3c
+  maps, G3d compact values. **G3a is built** on branch `g3a` (from `main`
+  at `8f5d779`), uncommitted: record `2026-12-18-g3a-generics.md`, whose
+  26 choices: 11 and 18 answered (decisions 177, 178), the other 24 wait
+  for the owner's review on Linux. Ask before each first commit
+  and every push.
+- **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
+  checked when the program runs, so untyped code calling a generic
+  function reaches the body with mismatched values (`same(1, "a")` fails at
+  the `==` inside) and a float reaches a `key` function. G3c's maps rely on
+  `key` from typed code; untyped code would need a check at the map. An
+  enum's type arguments aren't checked at run time either (decision 145
+  checks the enum only). Decision 178: ask it in G3b's plan, with the
+  option of values carrying their type arguments. G3c must also count a
+  built-in's result as a use of `Option` (decision 174 counts names).
+- **The older stack gap is fixed** (decision 159, PR #23, record
+  `2026-12-18-const-worklists.md`): a long chain of literals in an
+  adaptive local inside 250 nested `if`s needed 1,730 KiB to check in a
+  debug build; the four constant helpers now walk with work lists, and the
+  shape needs 643 KiB.
 - **TODO: arithmetic over typed known constants** (from G2b's choice 4):
   `let c: u8 = a + 9;` isn't a known constant today, while `let c = a +
   9;` is, because `constant_expr` accepts names of top-level constants and

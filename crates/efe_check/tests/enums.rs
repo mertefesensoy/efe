@@ -281,10 +281,7 @@ fn an_enum_s_fields_are_read_by_matching_it() {
             "match it to read a variant's fields, as in `match v { Shape.Circle(r) => …, _ => … }`"
         )
     );
-    let e = one_error(&with_shape("fn f(s: Shape) -> str {\n    str(s)\n}"));
-    assert_eq!(e.1, "`str` formats one value, not `Shape`");
-    assert_eq!(
-        e.4.as_deref(),
-        Some("`print` shows it, as does `{v}` in an `f\"…\"` string")
-    );
+    // Since G3a, `str` formats an enum or a struct as `print` does
+    // (decision 177).
+    clean(&with_shape("fn f(s: Shape) -> str {\n    str(s)\n}"));
 }

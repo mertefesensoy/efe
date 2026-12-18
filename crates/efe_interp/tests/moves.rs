@@ -33,7 +33,7 @@ fn both(src: &str) -> (String, u64) {
 /// The five shapes of decision 122, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
-    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\n";
+    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\n";
     let body = |name: &'static str, init: &str, each: &str, show: &str| {
         (
             name,
@@ -89,6 +89,19 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "a field in a branch",
             "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
             "st.out = if i % 2 == 0 { st.out + piece } else { emit(st.out, piece) };",
+            "len(st.out)",
+        ),
+        // Stage G3a: through a generic function, as G3b's lists will be.
+        body(
+            "a generic helper",
+            "let mut out = \"\";",
+            "out = idg(out) + piece;",
+            "len(out)",
+        ),
+        body(
+            "a struct through a generic helper",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st = idg(next(idg(st), piece));",
             "len(st.out)",
         ),
         body(

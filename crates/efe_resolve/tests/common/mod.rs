@@ -4,7 +4,7 @@
 
 use efe_parser::{
     Block, Dim, DimKind, Elem, Expr, ExprKind, File, FnDecl, ItemKind, MemberKind, ParseOutput,
-    Span, Stmt, StmtKind, Type, TypeKind, parse,
+    Span, Stmt, StmtKind, Type, TypeArg, TypeKind, parse,
 };
 use efe_resolve::{DefKind, ResolveErrorKind, ResolveOutput, Role, render_resolve_error, resolve};
 
@@ -221,11 +221,25 @@ fn collect_file(file: &File<'_>, out: &mut Vec<Name>) {
                 for dim in &decl.dims {
                     out.push((dim.span, None));
                 }
+                // So does its type parameter list (Stage G3a), and a bound
+                // names its variable.
+                for t in &decl.type_params {
+                    out.push((t.span, None));
+                }
+                for bound in &decl.bounds {
+                    out.push((bound.var.span, None));
+                }
                 for field in &decl.fields {
                     collect_type(&field.ty, out);
                 }
             }
             ItemKind::Enum(decl) => {
+                for t in &decl.type_params {
+                    out.push((t.span, None));
+                }
+                for bound in &decl.bounds {
+                    out.push((bound.var.span, None));
+                }
                 for v in &decl.variants {
                     for field in &v.fields {
                         collect_type(&field.ty, out);
@@ -244,6 +258,9 @@ fn collect_file(file: &File<'_>, out: &mut Vec<Name>) {
 }
 
 fn collect_fn(decl: &FnDecl<'_>, out: &mut Vec<Name>) {
+    for t in &decl.type_params {
+        out.push((t.span, None));
+    }
     for param in &decl.params {
         if let Some(ty) = &param.ty {
             collect_type(ty, out);
@@ -268,8 +285,11 @@ fn collect_type(ty: &Type<'_>, out: &mut Vec<Name>) {
         TypeKind::Named(_) => out.push((ty.span, None)),
         TypeKind::Applied { name, args } => {
             out.push((name.span, None));
-            for dim in args {
-                collect_dim(dim, out);
+            for arg in args {
+                match arg {
+                    TypeArg::Dim(dim) => collect_dim(dim, out),
+                    TypeArg::Type(inner) => collect_type(inner, out),
+                }
             }
         }
         TypeKind::Tensor {

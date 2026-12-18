@@ -32,6 +32,8 @@ type StructEdges<'a> = Vec<(&'a str, DefId, Span)>;
 /// An enum's variants, in declared order.
 pub(crate) struct EnumInfo<'a> {
     pub(crate) name: &'a str,
+    /// Its type parameters (Stage G3a).
+    pub(crate) type_params: Vec<DefId>,
     pub(crate) variants: Vec<VariantInfo<'a>>,
 }
 
@@ -64,13 +66,36 @@ impl<'a> Checker<'a, '_> {
                 fields,
             });
         }
+        // Its type parameters were registered first, with its bounds.
+        let type_params = self
+            .enums
+            .get(&def)
+            .map(|e| e.type_params.clone())
+            .unwrap_or_default();
         self.enums.insert(
             def,
             EnumInfo {
                 name: decl.name.name,
+                type_params,
                 variants,
             },
         );
+    }
+
+    /// An enum value of `owner` whose type arguments nothing fixed yet: a
+    /// hole per parameter (decision 171), named in an error if no typed
+    /// position fills it.
+    fn open_enum(&mut self, owner: DefId, full: &str, at: Span) -> Ty {
+        let params = self.type_params_of(owner);
+        let example = self.example_annotation(owner);
+        let args = params
+            .iter()
+            .map(|p| {
+                let param = self.res.def(*p).name;
+                self.new_hole(at, format!("`{full}`'s `{param}`"), example.clone())
+            })
+            .collect();
+        Ty::Enum { def: owner, args }
     }
 
     /// The variant named at `span` (the `Circle` of `Shape.Circle`), if the
@@ -105,7 +130,7 @@ impl<'a> Checker<'a, '_> {
                 Some(format!("write `{full}({first}: …)`")),
             );
         }
-        Ty::Enum { def: owner }
+        self.open_enum(owner, &full, span)
     }
 
     /// `Shape.Circle(r: 2.0)`: a variant built with its fields, given by name
@@ -120,7 +145,11 @@ impl<'a> Checker<'a, '_> {
         let Some((owner, full, fields)) = self.variant_info(vdef) else {
             return Ty::Error;
         };
-        let built = Ty::Enum { def: owner };
+        let params = self.type_params_of(owner);
+        let built = Ty::Enum {
+            def: owner,
+            args: vec![Ty::Unknown; params.len()],
+        };
         if fields.is_empty() {
             self.error(
                 CheckErrorKind::Arguments,
@@ -146,13 +175,23 @@ impl<'a> Checker<'a, '_> {
         let Some(slots) = self.pair_args(&full, &names, Vec::new(), named, span) else {
             return built;
         };
-        let mut s = Subst::default();
+        let mut s = Subst::at(span);
+        // Each parameter a hole (decision 171): the fields fill it, and one
+        // no field fixes (`Result.Ok(v: 1)`'s `E`) waits for the typed
+        // position the value meets.
+        let example = self.example_annotation(owner);
+        self.open_type_vars(owner, &full, span, &example, &mut s);
         let templates: Vec<Ty> = fields
             .iter()
             .map(|(_, t)| self.instantiate(t, &s))
             .collect();
         self.bind_args(&full, &names, &templates, &slots, &mut s, "field");
-        built
+        self.record_obligations(&s);
+        let args = params
+            .iter()
+            .map(|p| s.types.get(p).cloned().unwrap_or(Ty::Unknown))
+            .collect();
+        Ty::Enum { def: owner, args }
     }
 
     /// The hint for reading an enum's fields: match it, naming a variant
@@ -312,8 +351,38 @@ impl<'a> Checker<'a, '_> {
         } else {
             r
         };
-        if let Some((owner, field)) = self.uncomparable(record) {
+        let record = self.resolve_holes(record.clone());
+        // A type argument not fixed yet may still be a tensor: checked once
+        // types settle, as bounds are (Stage G3a).
+        if self.has_open_hole(&record) {
+            self.deferred_eq.push((record, sym, lhs.span));
+            return bool_scalar();
+        }
+        if self.report_uncomparable(&record, sym, lhs.span) {
+            return Ty::Error;
+        }
+        bool_scalar()
+    }
+
+    /// Reports `==` or `!=` (`sym`) on `record` if a field reached through
+    /// it can't compare; true if it did.
+    pub(crate) fn report_uncomparable(&mut self, record: &Ty, sym: &str, at: Span) -> bool {
+        if let Some((owner, field, param)) = self.uncomparable(record) {
             let shown = self.show(record);
+            if let Some(p) = param {
+                // A field of a type variable with no bound (Stage G3a).
+                let name = self.res.def(p).name;
+                self.error(
+                    CheckErrorKind::Bound,
+                    at,
+                    format!(
+                        "`{sym}` on `{shown}` needs `{name}` to compare, which its declaration doesn't say"
+                    ),
+                    None,
+                    Some(format!("add `where {name}: eq` after the signature")),
+                );
+                return true;
+            }
             let whose = if owner == shown {
                 "its field".to_owned()
             } else {
@@ -321,31 +390,37 @@ impl<'a> Checker<'a, '_> {
             };
             self.error(
                 CheckErrorKind::WrongOperand,
-                lhs.span,
+                at,
                 format!("`{sym}` doesn't apply to `{shown}`: {whose} `{field}` is a tensor"),
                 None,
                 Some("compare the fields that hold one value each, one by one".to_owned()),
             );
-            return Ty::Error;
+            return true;
         }
-        bool_scalar()
+        false
     }
 
     /// The first field, reached through enums and structs, that `==` can't
     /// compare: its owner's name and the field's. With a work list, as a
     /// chain of types may be long.
-    fn uncomparable(&self, ty: &Ty) -> Option<(String, &'a str)> {
-        let start = match ty {
-            Ty::Enum { def } | Ty::Struct { def, .. } => *def,
-            _ => return None,
-        };
-        let mut work = vec![start];
-        let mut seen = vec![start];
-        while let Some(def) = work.pop() {
-            let fields: Vec<(String, &'a str, &Ty)> = if let Some(s) = self.structs.get(&def) {
+    fn uncomparable(&self, ty: &Ty) -> Option<(String, &'a str, Option<DefId>)> {
+        if !matches!(ty, Ty::Enum { .. } | Ty::Struct { .. }) {
+            return None;
+        }
+        // Each enum or struct with its type arguments (Stage G3a): a field
+        // of type `T` compares as the argument does.
+        let mut work = vec![ty.clone()];
+        let mut seen = vec![ty.clone()];
+        while let Some(record) = work.pop() {
+            let (def, args) = match &record {
+                Ty::Enum { def, args } | Ty::Struct { def, args, .. } => (*def, args.clone()),
+                _ => continue,
+            };
+            let params = self.type_params_of(def);
+            let fields: Vec<(String, &'a str, Ty)> = if let Some(s) = self.structs.get(&def) {
                 s.fields
                     .iter()
-                    .map(|(n, t)| (s.name.to_owned(), *n, t))
+                    .map(|(n, t)| (s.name.to_owned(), *n, t.clone()))
                     .collect()
             } else if let Some(e) = self.enums.get(&def) {
                 e.variants
@@ -353,27 +428,59 @@ impl<'a> Checker<'a, '_> {
                     .flat_map(|v| {
                         v.fields
                             .iter()
-                            .map(move |(n, t)| (format!("{}.{}", e.name, v.name), *n, t))
+                            .map(move |(n, t)| (format!("{}.{}", e.name, v.name), *n, t.clone()))
                     })
                     .collect()
             } else {
                 continue;
             };
             for (owner, name, t) in fields {
-                match t {
+                let t = self.subst(&t, &params, &args);
+                match &t {
                     Ty::Tensor(tt) if tt.shape.is_scalar() => {}
-                    Ty::Str | Ty::Unknown | Ty::Error => {}
-                    Ty::Enum { def } | Ty::Struct { def, .. } => {
-                        if !seen.contains(def) {
-                            seen.push(*def);
-                            work.push(*def);
+                    Ty::Str | Ty::Unknown | Ty::Error | Ty::Hole(_) => {}
+                    Ty::Param(p) if self.type_bounds.contains_key(p) => {}
+                    Ty::Param(p) => return Some((owner, name, Some(*p))),
+                    Ty::Enum { .. } | Ty::Struct { .. } => {
+                        if !seen.contains(&t) {
+                            seen.push(t.clone());
+                            work.push(t);
                         }
                     }
-                    _ => return Some((owner, name)),
+                    _ => return Some((owner, name, None)),
                 }
             }
         }
         None
+    }
+
+    /// The structs a field of type `ty` holds directly, with no enum in
+    /// between: the struct itself, and a type argument it stores in a field
+    /// of the parameter's type (`Box[S]` holds `S` if `Box` has `v: T`).
+    fn held_structs(&self, ty: &Ty) -> Vec<DefId> {
+        let mut out = Vec::new();
+        let mut work = vec![ty.clone()];
+        let mut seen: Vec<Ty> = Vec::new();
+        while let Some(t) = work.pop() {
+            let Ty::Struct { def, args, .. } = &t else {
+                continue;
+            };
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t.clone());
+            if !out.contains(def) {
+                out.push(*def);
+            }
+            let params = self.type_params_of(*def);
+            for f in self.field_types(*def) {
+                let held = self.subst(&f, &params, args);
+                if matches!(held, Ty::Struct { .. }) {
+                    work.push(held);
+                }
+            }
+        }
+        out
     }
 
     /// A struct that contains itself through struct fields alone can never be
@@ -395,9 +502,10 @@ impl<'a> Checker<'a, '_> {
                 .fields
                 .iter()
                 .zip(&info.fields)
-                .filter_map(|(f, (_, t))| match t {
-                    Ty::Struct { def: target, .. } => Some((f.name.name, *target, f.name.span)),
-                    _ => None,
+                .flat_map(|(f, (_, t))| {
+                    self.held_structs(t)
+                        .into_iter()
+                        .map(move |target| (f.name.name, target, f.name.span))
                 })
                 .collect();
             edges.push((def, out));

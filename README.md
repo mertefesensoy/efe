@@ -280,6 +280,7 @@ type checking lists what each takes.
 | Text (Stage G1c) | `bytes` `from_utf8` `from_utf8_lossy` `parse_bool` and `parse_<type>` for each numeric dtype (`parse_i64` `parse_f32` …); `str(x)` is the type `str` called |
 | Model helpers the samples use | `embed` `unembed` |
 | Output | `print` (`print_text`, deprecated) |
+| Enums (Stage G3a) | `Option[type T]` (`Some(v: T)`, `None`) and `Result[type T, type E]` (`Ok(v: T)`, `Err(e: E)`), written in Efe; a file's own `Option` or `Result` hides them |
 | Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
 
 `log` is the natural logarithm; progress output uses `print`.
@@ -358,7 +359,9 @@ error: matmul inner dimensions don't match
     `"abc"[0x80_u8 << 1]` is `"abc"[0]`.
 - **Text from values and back** (Stage G1c, decisions 108, 109, 119):
   - `str(x)` is `print`'s text of one value: `str(0.1_bf16)` is `0.1`, the
-    shortest text that reads back. It never decodes bytes: that is
+    shortest text that reads back. Since Stage G3a it formats an enum or a
+    struct too, `str(Option.Some(v: 1))` is `Option.Some(v: 1)` (decision
+    177). It never decodes bytes: that is
     `from_utf8(b)`, checked, and `from_utf8_lossy(b)`, which replaces each
     bad part with U+FFFD. `bytes(s)` gives a `str`'s bytes.
   - `parse_<type>(s)` for each of the 15 types, and `parse_bool(s)`, read
@@ -610,6 +613,58 @@ error: matmul inner dimensions don't match
     an error naming it. Numbers compare as `==` does, so a value with a
     `NaN` field is not equal to itself, as a float `NaN` isn't. `<` and the
     other operators don't apply.
+- **Generics** (Stage G3a, decisions 161, 166, 167, 171–176).
+  - `fn first[type T](l: List[T]) -> Option[T]`, `enum List[type T] { …
+    }` and `struct Batch[B, type T] { … }` declare type variables in `[…]`
+    after the name; a struct lists its sizes first. A name that is neither
+    declared nor a type stays an error (`Shap` never becomes a generic), and
+    a type variable is not a size.
+  - A type names its arguments by place, `List[i64]`, `Pair[str, f32]`,
+    `Batch[4, i64]`; a type named alone (`Option`) has unknown ones.
+  - A call's type arguments are inferred, never written: `first[i64](xs)`
+    is an error with the hint to drop the brackets and annotate the value.
+    A type argument the arguments don't fix comes from a typed position:
+    an annotation, an argument, a field, a return value, the other branch of
+    an `if` or a `match`, or the other side of `==`. `let o: Option[i64] =
+    Option.None;` and `if found { Option.Some(v: i) } else { Option.None }`
+    need nothing more; `let x = Option.None;` is an error, ``nothing here
+    says what `Option.None`'s `T` is``, with the hint to annotate it.
+    Operators pass no context. A value of unknown type fixes nothing and
+    leaves the arguments it meets unknown.
+  - Inside generic code a value of type `T` may be stored, passed,
+    returned and matched; `print(x)`, `str(x)` and `f"{x}"` format it as
+    `print` shows any value, through one routine (decision 175), and a
+    format spec on it (`f"{x:.3}"`) is an error. Since decision 177 `str`
+    formats an enum or a struct directly too. `==` and `!=` need
+    `where T: eq`, or `key`; any other operation is an error.
+  - **Bounds.** `where T: eq` allows `==` on `T`; `where K: key` also
+    rules out a float anywhere inside, struct and enum fields included,
+    since a `NaN` key could be stored but never found. They go on functions
+    and on enum and struct declarations, `struct Counter[type K] where K:
+    key { … }`; a function taking a `Counter[K]` gets `K: key` without
+    writing it. Every bound is checked once types have settled, so a hole a
+    later annotation fills is checked as what filled it: `` `Option[f32]`
+    can't be `wrap`'s `K`, which must be `key` ``. So is `==` on a value
+    whose type arguments weren't fixed yet. A bound failing on a bare type
+    variable hints `` add `where T: key` after the signature ``.
+  - **Recursion keeps its type variables** (decision 176). A generic type
+    on a cycle back to itself takes bare type variables or closed types as
+    arguments: `Tree[T]` and `Tree[i64]` inside `Tree`, not
+    `Nest[Option[T]]` inside `Nest`. A call that can reach its caller again,
+    directly or through other functions, gives the callee's type variables
+    bare type variables or closed types too: `fn f[type T](x: T) {
+    f(Option.Some(v: x)) }` is an error. Otherwise the types a program runs
+    at would never end, and a backend couldn't specialize it.
+  - A struct holding itself through a type argument (`struct S { b:
+    Box[S]; }` with `struct Box[type T] { v: T; }`) is the error above; an
+    enum in between ends the chain.
+  - **When the program runs**, one function serves every type: a value of
+    a type variable is passed as it is, and isn't checked against the
+    variable. Untyped code calling a generic function isn't stopped at the
+    call: two values of different types reach the body, and the first
+    operation that can't take them fails there. An enum is checked by its
+    enum only (decision 145), not by its type arguments; a struct's type
+    arguments and sizes are checked at a typed call.
 - **Statements.**
   - An annotated `let` must fit its annotation.
   - Only a `let mut` variable, or a field or index of one, can be assigned.
@@ -700,7 +755,7 @@ the random generator. They are typed by rule:
 | `load_bytes(path)` | the file's bytes, `tensor[u8; _]`: the element type and rank are known, the length only when the file is read. The path is any `str`; a `let` annotation's size is checked when the program runs |
 | `randint(low, high, n)` | `n` integers drawn from `low..high` (the high bound excluded, like a range): `tensor[i64; n]`. The bounds are integer scalars; when both are known, the range must not be empty |
 | `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`, an `i64` for a single row. The logits are floats with at least one dimension; `temperature:` is an optional float (1 by default) |
-| `str(x)` | `str`: the text `print` shows for one value, a number, a `bool` or a `str` (decision 108). A tensor of rank 1 or more is an error; for a `u8` row the hint is `from_utf8(b)` |
+| `str(x)` | `str`: the text `print` shows for one value, a number, a `bool`, a `str`, and since Stage G3a an enum, a struct or a type variable's value (decisions 108, 175, 177). A tensor of rank 1 or more is an error; for a `u8` row the hint is `from_utf8(b)` |
 | `print_text(x)` | **deprecated** (decision 109): use `print(from_utf8_lossy(b))`, which prints the same. It still works: `()`, printing a `u8` scalar or row as UTF-8 text. Another element type is an error with the hint `u8(x)`, a matrix one with the hint to print a row |
 
 An axis counts from the end when negative (`-1` is the last), and its value
@@ -787,6 +842,17 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   anything. Since Stage G2b an arm's alternatives are folded to values and
   joined by ` | ` (decision 156): `48..58 | 65 => {`, `..0 => {`, `"fn" |
   "let" => {`, `true => {`. Each region ends as an `if`'s does.
+- **Generics** (Stage G3a, decision 167). A generic function stays one
+  function that keeps its type variables, `fn @first[type T](%l: List[T])
+  -> Option[T]`; values of a type variable are passed as they are, and a
+  backend may specialize the function per type later, which decision 176
+  keeps finite. Layouts list their type variables as declared, `struct
+  @Pair[type A, type B] { a: A, b: B }` and `enum @List[type T] { Cons(head:
+  T, tail: List[T]), Nil }`, and a value's type names its arguments,
+  `Option[i64]`. `str(x)` of a type variable's, an enum's or a struct's
+  value lowers to `format %x, ""`, as `f"{x}"` does. The prelude's `Option` and `Result` appear only in a
+  program that uses them, first, in the prelude's order (decision 174),
+  so where a program first mentions one doesn't move the text.
 - **Control flow is structured.** `if` has two regions, which yield its value;
   `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
   has a condition region and a body. `return` ends any region and leaves the
@@ -1373,15 +1439,17 @@ powers, run as a loop over an explicit stack.
 ```text
 file        = item* EOF
 item        = DOC* ( fn_decl | layer_decl | struct_decl | enum_decl | const_decl )
-fn_decl     = "fn" IDENT "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
+fn_decl     = "fn" IDENT [ type_params ] "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
+type_params = "[" "type" IDENT ("," "type" IDENT)* [","] "]"
 fn_param    = IDENT [ ":" type ]                    // type annotations are optional
 where_clause= "where" bound ("," bound)* [","]
-bound       = IDENT ":" ( "float" | "int" | "number" )
+bound       = IDENT ":" ( "float" | "int" | "number" | "eq" | "key" )
 layer_decl  = "layer" IDENT "{" layer_member* "}"
 layer_member= DOC* ( ("param" | "buffer") IDENT ":" type [ "=" expr ] ";" | fn_decl )
-struct_decl = "struct" IDENT [ "[" IDENT ("," IDENT)* [","] "]" ] "{" ( DOC* IDENT ":" type ";" )* "}"
+struct_decl = "struct" IDENT [ "[" decl_param ("," decl_param)* [","] "]" ] [ where_clause ] "{" ( DOC* IDENT ":" type ";" )* "}"
+decl_param  = IDENT | "type" IDENT                  // sizes first, then types
 const_decl  = "let" IDENT [ ":" type ] "=" expr ";"   // `let mut` at top level is an error
-enum_decl   = "enum" IDENT "{" [ variant ("," variant)* [","] ] "}"
+enum_decl   = "enum" IDENT [ type_params ] [ where_clause ] "{" [ variant ("," variant)* [","] ] "}"
 variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")" ]
 ```
 
@@ -1391,15 +1459,21 @@ variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")
 - `struct Batch[B, T]` declares the struct's dimensions; see "Struct
   dimensions" under name resolution.
 - A `where` clause bounds the function's element-type variables:
-  `fn half(x: tensor[E; N]) -> tensor[E; N] where E: float { x * 0.5 }`. An
-  unknown bound is an error listing the three; after any error in the clause
-  the parser skips to the body, so the function survives.
+  `fn half(x: tensor[E; N]) -> tensor[E; N] where E: float { x * 0.5 }`, and
+  since Stage G3a its type variables, `where T: eq` or `where K: key`, on
+  functions, enums and structs. An unknown bound is an error listing the
+  five; after any error in the clause the parser skips to the body, so the
+  function survives.
+- `[type T]` declares type variables (Stage G3a, decision 161): after a
+  function's or an enum's name, and after a struct's sizes. `type` is
+  contextual: special only there, an ordinary name elsewhere.
 
 - A run of `///` lines documents the item, member or field right after it,
   blank lines included. There is no file-level doc comment: use `//` for a
   header.
-- **Contextual keywords.** `struct`, `enum`, `param`, `buffer`, `in` and
-  `where` (and the bound names `float`, `int`, `number`) are identifiers to
+- **Contextual keywords.** `struct`, `enum`, `param`, `buffer`, `in`,
+  `where` and `type` (and the bound names `float`, `int`, `number`, `eq`,
+  `key`) are identifiers to
   the lexer. They
   are special only in the positions above (`in` only in a `for` header);
   everywhere else they are ordinary names, so `let param = 1;` is valid.
@@ -1413,7 +1487,8 @@ variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")
 
 ```text
 type        = "tensor" "[" elem [ ";" shape ] "]"
-            | IDENT "[" dim ("," dim)* [","] "]"   // a struct's dimensions: Batch[B, T]
+            | IDENT "[" type_arg ("," type_arg)* [","] "]"   // Batch[B, T], Option[i64], Pair[str, List[T]]
+type_arg    = type | dim                            // a size or a type, by the declaration's place
             | IDENT                                 // f32, bool, struct or layer names
 elem        = DTYPE | UPPER_IDENT | "_"             // f16, a dtype variable E, any
 shape       = item ("," item)* [","]                // at most one rest
@@ -1943,7 +2018,9 @@ The following are deliberately left out of v1:
   (dtype variables, rests, dimension arithmetic and its errors, struct
   dimensions, bodies left out), `where` clauses and their recovery, `enum`
   items and `match` with their errors (Stage G2a, `enums.rs`; since G2b
-  literal, range, constant and or-patterns, and their errors), the sample
+  literal, range, constant and or-patterns, and their errors), type
+  parameters on functions, enums and structs, type arguments and `where` on
+  declarations with their errors (Stage G3a, `generics.rs`), the sample
   program, and the fuzz test. They
   assert on `to_sexpr` output, so they read like the grammar.
 - **The parser's stack test** in `crates/efe_parser/tests/stack.rs`: every
@@ -1964,6 +2041,12 @@ The following are deliberately left out of v1:
     or an unknown name, an arm's names being its own, a local hiding an
     enum; and since G2b, names in patterns resolving to constants (an
     unknown one with the hint to write `_`) and or-patterns binding none;
+  - generics (Stage G3a), in `generics.rs`: type variables and what they
+    resolve to, a misspelled type staying an error, a type variable as a
+    size and a type where a size goes, argument counts, duplicates and
+    clashes with items, bounds on the right kind of variable, a call naming
+    type arguments, and the prelude's `Option` and `Result` with a file's
+    own hiding them;
   - the sample program, in `sample.rs`;
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still parse
     cleanly. One is a 760-term chain inside 250 nested `if` statements. The
@@ -1971,7 +2054,7 @@ The following are deliberately left out of v1:
     needs more stack than the parser does for the same input (the record has
     the measurements, release included);
   - a fuzz test, in `fuzz.rs`, on 12,000 inputs, including trees full of
-    `Error` nodes.
+    `Error` nodes (since G3a its pool holds generic snippets too).
 
   Their invariant checker walks the tree on its own and asserts that every name
   has exactly one of a resolved use or an error: nothing is silently skipped.
@@ -2007,13 +2090,23 @@ The following are deliberately left out of v1:
     every variant, arms that can never match, a pattern of another enum or
     type, an untyped value matched against its patterns' enum, arm types,
     a recursive enum, `==` on enums and structs with its errors (a tensor
-    field, two types, `<`), struct cycles, and the hints for `s.r` and
-    `str(s)`;
+    field, two types, `<`), struct cycles, the hint for `s.r`, and since
+    G3a `str(s)` checking clean (decision 177);
   - Stage G2b's patterns, in `patterns.rs`: coverage of `bool`, `i8`, `u8`
     and `i4` without `_`, gaps named as patterns, `_` after full coverage,
     covered literals, ranges and alternatives (by one pattern or several),
     numbers and bounds outside the type, empty ranges, constants of every
     kind (top-level and local) and other names, and kinds that don't fit;
+  - generics (Stage G3a), in `generics.rs`: types from arguments, fields
+    and `match` with type arguments, every typed position fixing a hole and
+    the error when none does, operators passing no context, unknown values
+    leaving holes unknown, type arguments carrying no values, `==` and its
+    bounds, what a `T` value allows (formatting yes, a format spec no),
+    `key` with floats nested anywhere, bounds checked once types settle,
+    declaration bounds at uses and implied inside, recursion keeping type
+    variables in types and calls, a struct cycle through a type argument,
+    a file's own `Option`, and a hole that would contain itself. Every
+    checker test also checks that no hole is left in the type table;
   - layers as values, in `layers.rs`: building from initializers and named
     members, the `param` rule, cycles, gradients, layer arithmetic, `norm` of
     a layer, `normal` and `uniform`, constant values in labels, and the
@@ -2027,15 +2120,19 @@ The following are deliberately left out of v1:
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
     parse cleanly: chains, nested calls and pipes into calls, nested library
     calls, a precedence ladder inside calls, and nested parentheses, blocks,
-    `if` values, indices, arrays and `grad`, 250 nested `match` arms, and
-    the longest constant chains the parser accepts (773 terms in a local
-    inside 250 nested `if`s, 1,024 in a top-level constant; decision 159);
+    `if` values, indices, arrays and `grad`, 250 nested `match` arms, the
+    longest constant chains the parser accepts (773 terms in a local
+    inside 250 nested `if`s, 1,024 in a top-level constant; decision 159),
+    and since G3a 256 levels of type arguments and 255 of `Option.Some(…)`
+    through a generic function (as are the resolver's and the IR's);
   - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
     soups, mutations of the sample, and random expressions over typed
     parameters and built-in calls. Of those expressions, over 5,000 of 6,000
     must reach the
     checker; more than a quarter of those must be type errors, and some must
-    check clean, so the generator exercises both paths.
+    check clean, so the generator exercises both paths. Since G3a the pool
+    holds generic snippets: type parameters, `Option` values, a polymorphic
+    `Nest`, a recursive call wrapping its argument.
 
   Their invariant checker asserts that the type table is sorted and has one
   entry per span, that no inference variable is left in it, that every value
@@ -2043,7 +2140,11 @@ The following are deliberately left out of v1:
   diagnostic is sorted, positioned right, and renders with its label.
 - **IR tests** in `crates/efe_ir/tests/`. They cover:
   - one small program per construct, each with its golden IR, in
-    `constructs.rs` (`tests/programs/NAME.efe` lowers to `NAME.ir`), plus
+    `constructs.rs` (`tests/programs/NAME.efe` lowers to `NAME.ir`; since
+    Stage G3a `type_params` shows generic functions, layouts with type
+    variables and with sizes then types, the prelude's `Option` and
+    `Result` printed first in the prelude's order, and `str` of a type
+    variable's value lowered to `format`), plus
     direct checks of short-circuits, size reads, an unbound layer size, the
     order of assignment, the tape mark and the order of constants; and the
     IR contract (decision 111): every `check` reason has a name that reads
@@ -2129,11 +2230,25 @@ The following are deliberately left out of v1:
     owner's fuzzer, 400 random programs over strings, nested structs and
     tensors with moves on and off (`EFE_MOVEFUZZ=20000` for more, and
     `EFE_MOVEFUZZ_SEED` for another seed; since G2 the owner's extended
-    generator, with G1e's shapes, and since G2a enums and `match` arms); in
+    generator, with G1e's shapes, since G2a enums and `match` arms, and
+    since G3a generic functions passing strings, structs and tensors); in
     `lets.rs`, known values that don't fit a typed use as compile errors and
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Stage G3a, in `moves.rs`: two in-place shapes through a generic
+    function (a string, and a struct); in `generics.rs`: the acceptance test
+    of decision 145 on a
+    generic `List[T]` (1,000,000 nodes built through a generic `push`,
+    measured by a generic `len`, compared, printed and dropped, in a debug
+    build); one function over text, enums, structs, floats and `Option`;
+    `Option` and `Result` from the prelude; `print`, `str` and `f"{x}"`
+    agreeing on every kind of value; a size through a type argument checked
+    when the program runs; a generic struct with sizes and a type, checked
+    at a typed call from untyped code; untyped callers reaching a generic
+    body unchecked; an enum's type arguments not checked when the
+    program runs; and `str` of an enum or a struct, typed and untyped,
+    equal to `print`'s text;
   - Stage G2b, in `enums.rs`: literal, range, constant and or-patterns in
     order (partial overlap, first arm wins), untyped code's runtime errors
     (another kind, a number its type can't hold) and weak values matching

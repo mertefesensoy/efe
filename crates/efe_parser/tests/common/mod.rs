@@ -6,8 +6,8 @@
 
 use efe_parser::{
     Block, Diagnostic, Dim, DimKind, Expr, ExprKind, File, FnDecl, ItemKind, MemberKind,
-    ParseErrorKind, ParseOutput, Span, Stmt, StmtKind, Type, TypeKind, parse, render_diagnostic,
-    to_sexpr,
+    ParseErrorKind, ParseOutput, Span, Stmt, StmtKind, Type, TypeArg, TypeKind, parse,
+    render_diagnostic, to_sexpr,
 };
 
 /// Parses `src`, checks every invariant, and returns the output.
@@ -237,6 +237,13 @@ impl SpanCheck<'_> {
                     for dim in &decl.dims {
                         self.node(item.span, dim.span, "struct dimension");
                     }
+                    for t in &decl.type_params {
+                        self.node(item.span, t.span, "type parameter");
+                    }
+                    for bound in &decl.bounds {
+                        self.node(item.span, bound.span, "bound");
+                        self.node(bound.span, bound.var.span, "bound variable");
+                    }
                     for field in &decl.fields {
                         self.node(item.span, field.span, "field");
                         self.node(field.span, field.name.span, "field name");
@@ -245,6 +252,13 @@ impl SpanCheck<'_> {
                 }
                 ItemKind::Enum(decl) => {
                     self.node(item.span, decl.name.span, "enum name");
+                    for t in &decl.type_params {
+                        self.node(item.span, t.span, "type parameter");
+                    }
+                    for bound in &decl.bounds {
+                        self.node(item.span, bound.span, "bound");
+                        self.node(bound.span, bound.var.span, "bound variable");
+                    }
                     for v in &decl.variants {
                         self.node(item.span, v.span, "variant");
                         self.node(v.span, v.name.span, "variant name");
@@ -269,6 +283,9 @@ impl SpanCheck<'_> {
 
     fn fn_decl(&mut self, parent: Span, decl: &FnDecl<'_>) {
         self.node(parent, decl.name.span, "fn name");
+        for t in &decl.type_params {
+            self.node(parent, t.span, "type parameter");
+        }
         for param in &decl.params {
             self.node(parent, param.span, "param");
             self.node(param.span, param.name.span, "param name");
@@ -306,12 +323,17 @@ impl SpanCheck<'_> {
             }
             TypeKind::Applied { name, args } => {
                 self.node(ty.span, name.span, "type name");
-                for dim in args {
-                    assert!(
-                        !matches!(dim.kind, DimKind::Rest(_)),
-                        "a rest among dimension arguments"
-                    );
-                    self.dim(ty.span, dim);
+                for arg in args {
+                    match arg {
+                        TypeArg::Dim(dim) => {
+                            assert!(
+                                !matches!(dim.kind, DimKind::Rest(_)),
+                                "a rest among dimension arguments"
+                            );
+                            self.dim(ty.span, dim);
+                        }
+                        TypeArg::Type(inner) => self.ty(ty.span, inner),
+                    }
                 }
             }
             TypeKind::Named(_) | TypeKind::Error => {}

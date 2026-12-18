@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 use efe_parser::{
     Arg, BinaryOp, Block, Dim, DimKind, Elem, Expr, ExprKind, File, FnDecl, Ident, ItemKind,
-    LayerDecl, MemberKind, Span, Stmt, StmtKind, StructDecl, Type, TypeKind,
+    LayerDecl, MemberKind, Span, Stmt, StmtKind, StructDecl, Type, TypeArg, TypeKind,
 };
 
 use crate::error::{ResolveError, ResolveErrorKind};
@@ -59,6 +59,9 @@ enum VarKind {
     Rank,
     /// An element type: `E` in `tensor[E; ..S]`.
     Dtype,
+    /// A type, declared `[type T]` (Stage G3a). Declared explicitly, so the
+    /// single-use guard leaves it alone.
+    Type,
 }
 
 impl VarKind {
@@ -68,6 +71,7 @@ impl VarKind {
             Self::Dim => "dimension",
             Self::Rank => "rank variable",
             Self::Dtype => "dtype variable",
+            Self::Type => "type variable",
         }
     }
 
@@ -77,6 +81,7 @@ impl VarKind {
             Self::Dim => "`_` for an unconstrained dimension",
             Self::Rank => "`..` for any number of dimensions",
             Self::Dtype => "`_` for any element type",
+            Self::Type => "`_` for any type",
         }
     }
 }
@@ -99,7 +104,7 @@ struct SigVar<'a> {
 /// name doesn't start with `_`. A leading underscore (`_T`) marks a name used
 /// once on purpose, as `_x` does for an unused variable in Rust.
 fn single_use(v: &SigVar<'_>) -> bool {
-    v.uses == 1 && !v.name.starts_with('_')
+    v.kind != VarKind::Type && v.uses == 1 && !v.name.starts_with('_')
 }
 
 /// Which list of signature variables a report or a declaration is about.
@@ -141,8 +146,14 @@ pub(crate) struct Resolver<'a> {
     layer_vars: Vec<SigVar<'a>>,
     fn_vars: Vec<SigVar<'a>>,
     struct_vars: Vec<SigVar<'a>>,
-    /// How many dimensions each struct declares, by the struct's `DefId`.
-    struct_dims: HashMap<u32, usize>,
+    /// How many dimensions, then type parameters, each struct and enum
+    /// declares, by its `DefId` (Stage G3a): a `Name[…]` argument is a size
+    /// or a type by its place.
+    item_params: HashMap<u32, (usize, usize)>,
+    /// The standard library's enums declared for this file, by name (Stage
+    /// G3a, decision 166); an item of the same name hides one.
+    prelude_enums: HashMap<&'a str, DefId>,
+    prelude_list: Vec<crate::PreludeEnum>,
     /// Each enum's variants in declared order, by the enum's `DefId`: a
     /// repeated name keeps its own entry, and lookups find the first.
     enum_variants: HashMap<u32, Vec<(&'a str, DefId)>>,
@@ -182,7 +193,9 @@ impl<'a> Resolver<'a> {
             layer_vars: Vec::new(),
             fn_vars: Vec::new(),
             struct_vars: Vec::new(),
-            struct_dims: HashMap::new(),
+            item_params: HashMap::new(),
+            prelude_enums: HashMap::new(),
+            prelude_list: Vec::new(),
             enum_variants: HashMap::new(),
             in_fn: false,
             current_struct: None,
@@ -202,6 +215,9 @@ impl<'a> Resolver<'a> {
         }
         for &name in prelude::TYPES {
             self.declare_builtin(name, DefKind::BuiltinType);
+        }
+        if !self.library {
+            self.declare_prelude_enums(file);
         }
 
         // Pass 1: every top-level item, so they are visible in any order.
@@ -227,8 +243,15 @@ impl<'a> Resolver<'a> {
                     self.item_order.push(name.name);
                 }
             }
-            if let ItemKind::Struct(decl) = &item.kind {
-                self.struct_dims.insert(def.0, decl.dims.len());
+            match &item.kind {
+                ItemKind::Struct(decl) => {
+                    self.item_params
+                        .insert(def.0, (decl.dims.len(), decl.type_params.len()));
+                }
+                ItemKind::Enum(decl) => {
+                    self.item_params.insert(def.0, (0, decl.type_params.len()));
+                }
+                _ => {}
             }
             item_defs.push(Some(def));
         }
@@ -278,10 +301,86 @@ impl<'a> Resolver<'a> {
             defs: self.defs,
             uses: self.uses,
             diagnostics: self.errors,
+            prelude_enums: self.prelude_list,
         }
     }
 
     // ----- Declarations -----
+
+    /// Declares the standard library's enums (`Option`, `Result`; Stage G3a,
+    /// decision 166) for this file, with no span, unless the file declares a
+    /// top-level item of the same name, which hides it.
+    fn declare_prelude_enums(&mut self, file: &File<'a>) {
+        let own: Vec<&str> = file
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Fn(d) => Some(d.name.name),
+                ItemKind::Layer(d) => Some(d.name.name),
+                ItemKind::Struct(d) => Some(d.name.name),
+                ItemKind::Enum(d) => Some(d.name.name),
+                ItemKind::Const(d) => Some(d.name.name),
+                ItemKind::Error => None,
+            })
+            .collect();
+        let lib = crate::library::library();
+        for item in &lib.parsed.file.items {
+            let ItemKind::Enum(decl) = &item.kind else {
+                continue;
+            };
+            let name: &'static str = decl.name.name;
+            if own.contains(&name) {
+                continue;
+            }
+            let def = self.push_def(Def {
+                name,
+                kind: DefKind::Enum,
+                span: None,
+            });
+            let type_params = decl
+                .type_params
+                .iter()
+                .map(|t| {
+                    self.push_def(Def {
+                        name: t.name,
+                        kind: DefKind::TypeVar { owner: def },
+                        span: None,
+                    })
+                })
+                .collect();
+            let mut variants = Vec::new();
+            let mut by_name = Vec::new();
+            for v in &decl.variants {
+                let vdef = self.push_def(Def {
+                    name: v.name.name,
+                    kind: DefKind::Variant { owner: def },
+                    span: None,
+                });
+                let fields = v
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        self.push_def(Def {
+                            name: f.name.name,
+                            kind: DefKind::Field { owner: vdef },
+                            span: None,
+                        })
+                    })
+                    .collect();
+                variants.push((vdef, fields));
+                by_name.push((v.name.name, vdef));
+            }
+            self.item_params.insert(def.0, (0, decl.type_params.len()));
+            self.enum_variants.insert(def.0, by_name);
+            self.prelude_enums.insert(name, def);
+            self.prelude_list.push(crate::PreludeEnum {
+                name,
+                def,
+                type_params,
+                variants,
+            });
+        }
+    }
 
     fn declare_builtin(&mut self, name: &'static str, kind: DefKind) {
         let id = self.push_def(Def {
@@ -391,6 +490,7 @@ impl<'a> Resolver<'a> {
             layer: false,
         };
         self.signature_params = decl.params.iter().map(|p| p.name.name).collect();
+        self.declare_type_params(&decl.type_params, def, Scope::Fn);
         self.declare_dtype_vars(decl, def);
         for param in &decl.params {
             if let Some(ty) = &param.ty {
@@ -400,7 +500,7 @@ impl<'a> Resolver<'a> {
         if let Some(ret) = &decl.ret {
             self.resolve_type(ret, mode);
         }
-        self.resolve_bounds(decl);
+        self.resolve_bounds(&decl.bounds, decl.name.name, Scope::Fn);
         self.signature_params.clear();
 
         self.push_scope();
@@ -443,17 +543,45 @@ impl<'a> Resolver<'a> {
     /// that appears once in the types and once in a bound is not reported by
     /// the single-use guard (`fn finite(x: tensor[E; ..S]) -> tensor[bool;
     /// ..S] where E: float`).
-    fn resolve_bounds(&mut self, decl: &FnDecl<'a>) {
+    fn resolve_bounds(&mut self, bounds: &[efe_parser::Bound<'a>], owner: &str, scope: Scope) {
         let mut bounded: Vec<&'a str> = Vec::new();
-        for bound in &decl.bounds {
+        for bound in bounds {
             let name = bound.var;
-            let found = self
-                .fn_vars
+            let vars = match scope {
+                Scope::Struct => &self.struct_vars,
+                _ => &self.fn_vars,
+            };
+            let found = vars
                 .iter()
                 .position(|v| v.name == name.name)
-                .map(|i| (i, self.fn_vars[i].kind, self.fn_vars[i].def));
+                .map(|i| (i, vars[i].kind, vars[i].def));
+            // `eq` and `key` bound a type variable; `float`, `int` and
+            // `number` an element-type one (Stage G3a, decision 167).
+            let fits = |kind: VarKind| match kind {
+                VarKind::Dtype => !bound.kind.on_types(),
+                VarKind::Type => bound.kind.on_types(),
+                VarKind::Dim | VarKind::Rank => false,
+            };
             match found {
-                Some((i, VarKind::Dtype, def)) => {
+                Some((_, kind @ (VarKind::Dtype | VarKind::Type), _)) if !fits(kind) => {
+                    let (want, example) = if kind == VarKind::Type {
+                        ("`eq` or `key`", "`where T: eq`")
+                    } else {
+                        ("`float`, `int` or `number`", "`where E: float`")
+                    };
+                    self.error(
+                        ResolveErrorKind::BadBound,
+                        bound.span,
+                        format!(
+                            "`{}` is a {}, which takes {want}, not `{}`",
+                            name.name,
+                            kind.noun(),
+                            bound.kind.as_str()
+                        ),
+                        Some(format!("as in {example}")),
+                    );
+                }
+                Some((i, VarKind::Dtype | VarKind::Type, def)) => {
                     if bounded.contains(&name.name) {
                         self.error(
                             ResolveErrorKind::BadBound,
@@ -464,39 +592,99 @@ impl<'a> Resolver<'a> {
                         continue;
                     }
                     bounded.push(name.name);
-                    self.fn_vars[i].uses += 1;
+                    match scope {
+                        Scope::Struct => self.struct_vars[i].uses += 1,
+                        _ => self.fn_vars[i].uses += 1,
+                    }
                     self.record(name.span, def, Role::Type);
                 }
                 Some((_, kind, _)) => self.error(
                     ResolveErrorKind::BadBound,
                     name.span,
                     format!(
-                        "`{}` is a {}; only an element-type variable takes a bound",
+                        "`{}` is a {}; only a type or element-type variable takes a bound",
                         name.name,
                         kind.noun()
                     ),
-                    Some("a bound limits an element type, as in `tensor[E; N]` with `where E: float`".to_owned()),
+                    Some("a bound limits a type, as in `where T: eq`, or an element type, as in `where E: float`".to_owned()),
                 ),
                 None => {
-                    let dtypes = self
-                        .fn_vars
+                    let vars = match scope {
+                        Scope::Struct => &self.struct_vars,
+                        _ => &self.fn_vars,
+                    };
+                    let dtypes = vars
                         .iter()
-                        .filter(|v| v.kind == VarKind::Dtype)
+                        .filter(|v| matches!(v.kind, VarKind::Dtype | VarKind::Type))
                         .map(|v| v.name);
                     let hint = closest(name.name, dtypes).map_or_else(
-                        || "an element-type variable is a capitalized name in a tensor's element slot, as in `tensor[E; N]`".to_owned(),
+                        || match scope {
+                            // An enum's or struct's variables are declared in
+                            // its `[…]`.
+                            Scope::Struct => format!(
+                                "a type parameter is declared in `{owner}`'s `[…]`, as in `[type {}]`",
+                                name.name
+                            ),
+                            _ => "an element-type variable is a capitalized name in a tensor's element slot, as in `tensor[E; N]`".to_owned(),
+                        },
                         |best| format!("did you mean `{best}`?"),
                     );
                     self.error(
                         ResolveErrorKind::BadBound,
                         name.span,
                         format!(
-                            "`{}` is not an element-type variable of `{}`",
-                            name.name, decl.name.name
+                            "`{}` is not a type or element-type variable of `{owner}`",
+                            name.name
                         ),
                         Some(hint),
                     );
                 }
+            }
+        }
+    }
+
+    /// Declares a function's, enum's or struct's type parameters, `[type T]`
+    /// (Stage G3a, decision 161), as type variables of `scope`. Each name
+    /// once, and not an item's: `[type Shape]` would hide the type.
+    fn declare_type_params(&mut self, params: &[Ident<'a>], owner: DefId, scope: Scope) {
+        let mut seen: Vec<Ident<'a>> = Vec::new();
+        for &name in params {
+            if self.reject_self(name) {
+                continue;
+            }
+            if let Some(first) = seen.iter().find(|s| s.name == name.name).copied() {
+                self.duplicate_at(name, first.span);
+                continue;
+            }
+            let item = self
+                .items
+                .get(name.name)
+                .or_else(|| self.builtins.get(name.name))
+                .copied();
+            if let Some(item) = item {
+                let is = describe(self.kind(item));
+                self.error(
+                    ResolveErrorKind::Duplicate,
+                    name.span,
+                    format!("`{}` is already {is}", name.name),
+                    Some("give the type parameter another name, such as `T`".to_owned()),
+                );
+                continue;
+            }
+            seen.push(name);
+            let def = self.define(name, DefKind::TypeVar { owner });
+            self.record(name.span, def, Role::Type);
+            let var = SigVar {
+                name: name.name,
+                def,
+                span: name.span,
+                uses: 1,
+                kind: VarKind::Type,
+                in_expr: false,
+            };
+            match scope {
+                Scope::Struct => self.struct_vars.push(var),
+                _ => self.fn_vars.push(var),
             }
         }
     }
@@ -785,6 +973,8 @@ impl<'a> Resolver<'a> {
     fn visit_enum(&mut self, decl: &efe_parser::EnumDecl<'a>, def: DefId) {
         self.struct_vars.clear();
         self.current_struct = Some(decl.name.name);
+        self.declare_type_params(&decl.type_params, def, Scope::Struct);
+        self.resolve_bounds(&decl.bounds, decl.name.name, Scope::Struct);
         let mut variants: Vec<Ident<'a>> = Vec::new();
         let defs = self.enum_variants.get(&def.0).cloned().unwrap_or_default();
         for (variant, &(_, vdef)) in decl.variants.iter().zip(&defs) {
@@ -954,6 +1144,9 @@ impl<'a> Resolver<'a> {
             });
         }
 
+        self.declare_type_params(&decl.type_params, def, Scope::Struct);
+        self.resolve_bounds(&decl.bounds, decl.name.name, Scope::Struct);
+
         let mut seen: Vec<Ident<'a>> = Vec::new();
         for field in &decl.fields {
             let name = field.name;
@@ -1096,7 +1289,7 @@ impl<'a> Resolver<'a> {
                 }
                 ExprKind::Call { callee, args } => {
                     self.visit_args(args);
-                    if self.resolve_conversion(callee) {
+                    if self.resolve_conversion(callee) || self.type_args_in_call(callee) {
                         return;
                     }
                     callee
@@ -1129,6 +1322,47 @@ impl<'a> Resolver<'a> {
                 }
             };
         }
+    }
+
+    /// `first[i64](xs)`: a function called with type arguments, which are
+    /// inferred (Stage G3a, decision 172). Reported with the hint to annotate
+    /// the value, and the function's name resolved; the brackets aren't read
+    /// as an index. True if it was one.
+    fn type_args_in_call(&mut self, callee: &Expr<'a>) -> bool {
+        let ExprKind::Index { base, indices } = &callee.kind else {
+            return false;
+        };
+        let ExprKind::Name(name) = base.kind else {
+            return false;
+        };
+        if self.lookup_local(name).is_some() {
+            return false;
+        }
+        let function = self
+            .items
+            .get(name)
+            .or_else(|| self.builtins.get(name))
+            .is_some_and(|&d| matches!(self.kind(d), DefKind::Fn | DefKind::BuiltinFn));
+        if !function {
+            return false;
+        }
+        self.resolve_value(name, base.span);
+        for index in indices {
+            match &index.kind {
+                ExprKind::Name(t) => self.resolve_type_name(t, index.span),
+                _ => self.visit_expr(index),
+            }
+        }
+        // From the `[` to the `]`, so it never starts where a name does.
+        self.error(
+            ResolveErrorKind::TypeArgsInCall,
+            Span::new(base.span.end, callee.span.end),
+            format!("a call doesn't name `{name}`'s type arguments; they are inferred"),
+            Some(format!(
+                "drop the brackets, and annotate the value if its type isn't clear, as in `let x: i64 = {name}(…);`"
+            )),
+        );
+        true
     }
 
     /// The expression kinds that are not part of a left spine.
@@ -1237,7 +1471,11 @@ impl<'a> Resolver<'a> {
         if self.lookup_local(enum_name).is_some() {
             return false;
         }
-        let Some(&def) = self.items.get(enum_name) else {
+        let Some(&def) = self
+            .items
+            .get(enum_name)
+            .or_else(|| self.prelude_enums.get(enum_name))
+        else {
             return false;
         };
         if self.kind(def) != DefKind::Enum {
@@ -1250,7 +1488,11 @@ impl<'a> Resolver<'a> {
 
     /// A pattern's `Shape.Circle`: `Shape` must name an enum.
     fn resolve_pattern_variant(&mut self, enum_name: Ident<'a>, variant: Ident<'a>) {
-        match self.items.get(enum_name.name) {
+        let found = self
+            .items
+            .get(enum_name.name)
+            .or_else(|| self.prelude_enums.get(enum_name.name));
+        match found {
             Some(&def) if self.kind(def) == DefKind::Enum => {
                 self.record(enum_name.span, def, Role::Type);
                 self.resolve_variant(def, enum_name.name, variant);
@@ -1347,8 +1589,13 @@ impl<'a> Resolver<'a> {
                     let hint = format!("to convert a value, call it: `{name}(x)`");
                     self.wrong_kind_hint(name, span, def, "a value", Some(hint));
                 }
-                VarKind::Rank => self.wrong_kind(name, span, def, "a value"),
+                VarKind::Rank | VarKind::Type => self.wrong_kind(name, span, def, "a value"),
             }
+            return;
+        }
+        if let Some(&def) = self.prelude_enums.get(name) {
+            // `Option` alone: the checker says it is an enum, not a value.
+            self.record(span, def, Role::Value);
             return;
         }
         let hint = self.value_hint(name);
@@ -1524,11 +1771,15 @@ impl<'a> Resolver<'a> {
             return;
         }
         if let Some((def, kind)) = self.use_var(name) {
-            if kind == VarKind::Dtype {
+            if matches!(kind, VarKind::Dtype | VarKind::Type) {
                 self.record(span, def, Role::Type);
             } else {
                 self.wrong_kind(name, span, def, "a type");
             }
+            return;
+        }
+        if let Some(&def) = self.prelude_enums.get(name) {
+            self.record(span, def, Role::Type);
             return;
         }
         let types = self
@@ -1544,7 +1795,14 @@ impl<'a> Resolver<'a> {
                 })
             })
             .chain(prelude::TYPES.iter().copied());
-        let hint = closest(name, types).map(|best| format!("did you mean `{best}`?"));
+        let hint = closest(name, types)
+            .map(|best| format!("did you mean `{best}`?"))
+            .or_else(|| {
+                // A name that looks like a type parameter (decision 161): a
+                // misspelled type is never declared by its first use.
+                (self.in_fn && name.len() <= 2 && name.starts_with(|c: char| c.is_ascii_uppercase()))
+                    .then(|| format!("to make the function generic, declare it: `[type {name}]` after the function's name"))
+            });
         self.error(
             ResolveErrorKind::UndefinedType,
             span,
@@ -1553,38 +1811,58 @@ impl<'a> Resolver<'a> {
         );
     }
 
-    /// `Name[dims]`: a struct named with its dimensions. The arguments are
-    /// resolved like any dimensions of the same position (so in a signature
-    /// they declare variables). With the wrong number of arguments, or on
-    /// something that takes none, the error is at the name, which then has no
-    /// use.
-    fn resolve_applied(&mut self, name: Ident<'a>, args: &[Dim<'a>], mode: DimMode) {
+    /// `Name[args]`: a struct, enum or generic type named with its
+    /// arguments (Stage G3a). Each argument is read by the declaration's
+    /// parameter at its place: a size (resolved like any dimension of the
+    /// same position, so in a signature it may declare a variable) or a type
+    /// (a bare name is then a type name, never a new variable: decision 161).
+    /// With the wrong number of arguments, or on something that takes none,
+    /// the error is at the name, which then has no use.
+    fn resolve_applied(&mut self, name: Ident<'a>, args: &[TypeArg<'a>], mode: DimMode) {
         let given = args.len();
-        let plural = |n: usize| if n == 1 { "dimension" } else { "dimensions" };
         let arity_error = |this: &mut Self, message: String, hint: String| {
             this.error(ResolveErrorKind::DimArity, name.span, message, Some(hint));
         };
-        match (self.items.get(name.name), self.builtins.get(name.name)) {
-            (Some(&def), _) => match self.kind(def) {
-                DefKind::Struct => {
-                    let wanted = self.struct_dims.get(&def.0).copied().unwrap_or(0);
+        let generic = self
+            .items
+            .get(name.name)
+            .copied()
+            .or_else(|| self.prelude_enums.get(name.name).copied());
+        let mut params: Option<(usize, usize)> = None;
+        match (generic, self.builtins.get(name.name)) {
+            (Some(def), _) => match self.kind(def) {
+                DefKind::Struct | DefKind::Enum => {
+                    let (dims, types) = self.item_params.get(&def.0).copied().unwrap_or((0, 0));
+                    params = Some((dims, types));
+                    let wanted = dims + types;
                     if wanted == given {
                         self.record(name.span, def, Role::Type);
                     } else if wanted == 0 {
                         arity_error(
                             self,
-                            format!("`{}` takes no dimensions", name.name),
+                            format!("`{}` takes no arguments", name.name),
                             format!("write `{}`", name.name),
                         );
                     } else {
                         let was = if given == 1 { "was" } else { "were" };
+                        let what = match (dims, types) {
+                            (d, 0) => {
+                                format!("{d} {}", if d == 1 { "dimension" } else { "dimensions" })
+                            }
+                            (0, t) => format!(
+                                "{t} type {}",
+                                if t == 1 { "argument" } else { "arguments" }
+                            ),
+                            (d, t) => format!(
+                                "{} arguments ({d} {}, then {t} {})",
+                                d + t,
+                                if d == 1 { "size" } else { "sizes" },
+                                if t == 1 { "type" } else { "types" }
+                            ),
+                        };
                         arity_error(
                             self,
-                            format!(
-                                "`{}` takes {wanted} {}, but {given} {was} given",
-                                name.name,
-                                plural(wanted)
-                            ),
+                            format!("`{}` takes {what}, but {given} {was} given", name.name),
                             format!(
                                 "write all of them, `_` for any you don't need to name, or `{}` alone",
                                 name.name
@@ -1606,21 +1884,83 @@ impl<'a> Resolver<'a> {
             ),
             _ if self
                 .find_var(name.name)
-                .is_some_and(|v| v.kind == VarKind::Dtype) =>
+                .is_some_and(|v| matches!(v.kind, VarKind::Dtype | VarKind::Type)) =>
             {
                 // `E[N]`: counted as a use of `E`, so the guard stays quiet,
-                // but the name carries the error, not a use.
+                // but the name carries the error, not a use. An element type
+                // makes a tensor with `tensor[E; …]`; a type variable stands
+                // alone.
+                let dtype = self
+                    .find_var(name.name)
+                    .is_some_and(|v| matches!(v.kind, VarKind::Dtype));
                 self.use_var(name.name);
-                arity_error(
-                    self,
-                    format!("`{}` takes no dimensions", name.name),
-                    format!("for a tensor, write `tensor[{}; …]`", name.name),
-                );
+                let hint = if dtype {
+                    format!("for a tensor, write `tensor[{}; …]`", name.name)
+                } else {
+                    format!("write `{}` alone", name.name)
+                };
+                arity_error(self, format!("`{}` takes no arguments", name.name), hint);
             }
             _ => self.resolve_type_name(name.name, name.span),
         }
-        for dim in args {
-            self.resolve_dim(dim, mode);
+        for (i, arg) in args.iter().enumerate() {
+            let type_place = params.is_some_and(|(dims, _)| i >= dims);
+            match (arg, type_place) {
+                (TypeArg::Type(ty), true) => self.resolve_type(ty, mode),
+                (TypeArg::Dim(dim), true) => match &dim.kind {
+                    DimKind::Named(n) => self.resolve_type_name(n, dim.span),
+                    DimKind::Unknown => {}
+                    _ => self.error(
+                        ResolveErrorKind::WrongKind,
+                        dim.span,
+                        "a type goes here, not a size".to_owned(),
+                        Some(format!("`{}`'s parameter here is a type", name.name)),
+                    ),
+                },
+                (TypeArg::Type(ty), false) => {
+                    self.resolve_type(ty, mode);
+                    if params.is_some() {
+                        self.error(
+                            ResolveErrorKind::WrongKind,
+                            ty.span,
+                            "a size goes here, not a type".to_owned(),
+                            Some(format!("`{}`'s parameter here is a size", name.name)),
+                        );
+                    }
+                }
+                (TypeArg::Dim(dim), false) => {
+                    // `B[i64, 3]`: a type's name where a size goes.
+                    let names_type = match &dim.kind {
+                        DimKind::Named(n) => {
+                            self.builtins
+                                .get(n)
+                                .or_else(|| self.items.get(n))
+                                .is_some_and(|&d| {
+                                    matches!(
+                                        self.kind(d),
+                                        DefKind::BuiltinType | DefKind::Struct | DefKind::Enum
+                                    )
+                                })
+                                || self
+                                    .find_var(n)
+                                    .is_some_and(|v| matches!(v.kind, VarKind::Type))
+                        }
+                        _ => false,
+                    };
+                    match (names_type, params.is_some(), &dim.kind) {
+                        (true, true, _) => self.error(
+                            ResolveErrorKind::WrongKind,
+                            dim.span,
+                            "a size goes here, not a type".to_owned(),
+                            Some(format!("`{}`'s parameter here is a size", name.name)),
+                        ),
+                        // After an arity error (`T[i64]`), a type's name is
+                        // read as the type, not as a new size.
+                        (true, false, DimKind::Named(n)) => self.resolve_type_name(n, dim.span),
+                        _ => self.resolve_dim(dim, mode),
+                    }
+                }
+            }
         }
     }
 
@@ -1917,6 +2257,7 @@ fn describe(kind: DefKind) -> &'static str {
         DefKind::DimVar { .. } => "a dimension variable",
         DefKind::RankVar { .. } => "a rank variable",
         DefKind::DtypeVar { .. } => "a dtype variable",
+        DefKind::TypeVar { .. } => "a type variable",
         DefKind::BuiltinFn => "a built-in function",
         DefKind::BuiltinType => "a built-in type",
     }

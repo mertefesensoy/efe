@@ -226,7 +226,7 @@ fn dimension_arity_is_checked() {
     assert_eq!(found[0].1, "`Batch` takes 2 dimensions, but 1 was given");
     assert_eq!(found[0].2, "Batch");
     let found = errors("struct Config { d: i64; }\nfn f(c: Config[_]) { }");
-    assert_eq!(found[0].1, "`Config` takes no dimensions");
+    assert_eq!(found[0].1, "`Config` takes no arguments");
     let found = errors("layer L { }\nfn f(l: L[_]) { }");
     assert_eq!(found[0].1, "layer `L` takes no dimensions");
     let found = errors("fn f(x: f32[_]) { }");
@@ -396,7 +396,7 @@ fn a_dtype_variable_takes_no_dimensions() {
     let found = errors("fn e(x: tensor[E; N]) -> E[N] { x }");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, K::DimArity);
-    assert_eq!(found[0].1, "`E` takes no dimensions");
+    assert_eq!(found[0].1, "`E` takes no arguments");
     assert_eq!(
         found[0].3.as_deref(),
         Some("for a tensor, write `tensor[E; …]`")
@@ -473,11 +473,14 @@ fn a_where_bound_on_anything_else_is_an_error() {
     assert_eq!(found[0].0, K::BadBound);
     assert_eq!(
         found[0].1,
-        "`N` is a dimension; only an element-type variable takes a bound"
+        "`N` is a dimension; only a type or element-type variable takes a bound"
     );
     let found = errors("fn f(x: tensor[Elem; N]) -> tensor[Elem; N] where Elm: float { x }");
     assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].1, "`Elm` is not an element-type variable of `f`");
+    assert_eq!(
+        found[0].1,
+        "`Elm` is not a type or element-type variable of `f`"
+    );
     assert_eq!(found[0].3.as_deref(), Some("did you mean `Elem`?"));
     let found = errors("fn f(x: tensor[E; N]) -> tensor[E; N] where E: float, E: number { x }");
     assert_eq!(found.len(), 1, "{found:#?}");

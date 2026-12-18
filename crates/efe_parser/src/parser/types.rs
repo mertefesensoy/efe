@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! type      = "tensor" "[" elem [ ";" shape ] "]"
-//!           | IDENT "[" dim ("," dim)* [","] "]"   // a struct's dimensions: Batch[B, T]
+//!           | IDENT "[" arg ("," arg)* [","] "]"   // Batch[B, T], Option[i64]
+//! arg       = type | dim                            // a bare name is a dim (G3a)
 //!           | IDENT                                 // f32, bool, struct or layer names
 //! elem      = DTYPE                                 // a dtype or `bool`
 //!           | UPPER_IDENT                           // a dtype variable, such as E
@@ -35,7 +36,7 @@ use std::borrow::Cow;
 use efe_lexer::{Dtype, Span, TokenKind};
 
 use super::{ListCtx, Parser};
-use crate::ast::{Dim, DimKind, DimOp, Elem, ElemType, Ident, Type, TypeKind};
+use crate::ast::{Dim, DimKind, DimOp, Elem, ElemType, Ident, Type, TypeArg, TypeKind};
 use crate::error::ParseErrorKind;
 
 /// The hint for an unknown element type: every valid spelling.
@@ -119,7 +120,7 @@ impl<'a> Parser<'a, '_> {
             TokenKind::RBracket,
             ListCtx::Dims,
             "`,` or `]`",
-            |p| p.parse_dim_arg(&mut bad),
+            |p| p.parse_type_arg(&mut bad),
         );
         let span = Span::new(name.span.start, end.max(name.span.end));
         if bad {
@@ -132,6 +133,32 @@ impl<'a> Parser<'a, '_> {
             kind: TypeKind::Applied { name, args },
             span,
         }
+    }
+
+    /// One argument of `Name[…]` (Stage G3a): a type that can't be read as a
+    /// size (`tensor[…]`, `Option[i64]`), or a dimension; a bare name is a
+    /// dimension, which the declaration may take as a type. A nested type
+    /// counts as one nesting level.
+    fn parse_type_arg(&mut self, bad: &mut bool) -> Option<TypeArg<'a>> {
+        let nested = self.at(TokenKind::Tensor)
+            || (matches!(self.kind(), TokenKind::Ident(_))
+                && self.nth(1).kind == TokenKind::LBracket);
+        if !nested {
+            return self.parse_dim_arg(bad).map(TypeArg::Dim);
+        }
+        if !self.enter() {
+            let tok = self.cur();
+            self.too_deep(tok);
+            self.skip_to(|_, t| t.kind == TokenKind::Comma);
+            *bad = true;
+            return None;
+        }
+        let ty = self.parse_type();
+        self.leave();
+        if matches!(ty.kind, TypeKind::Error) {
+            *bad = true;
+        }
+        Some(TypeArg::Type(ty))
     }
 
     /// One dimension argument of `Name[…]`: a dimension, never `..`.

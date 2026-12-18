@@ -7,7 +7,7 @@
 
 use efe_check::dim::{Atom, Dim, Poly};
 use efe_check::ty::{Dt, Rest, Shape, TensorTy, Ty};
-use efe_parser::{Dim as AstDim, DimKind, DimOp, Elem, ElemType, Type, TypeKind};
+use efe_parser::{Dim as AstDim, DimKind, DimOp, Elem, ElemType, Type, TypeArg, TypeKind};
 use efe_resolve::{DefId, DefKind, ResolveOutput};
 
 /// `()`.
@@ -23,21 +23,38 @@ pub(crate) fn scalar(e: &str) -> Ty {
 }
 
 /// The type a written annotation stands for, as the checker reads it: dtype
-/// and rank variables, sizes as polynomials over names. `structs` gives each
-/// struct's number of dimensions, so a plain `Batch` has unknown ones.
+/// and rank variables, sizes as polynomials over names, and type variables
+/// and arguments (Stage G3a). `params` gives each struct's or enum's number
+/// of dimensions and of type parameters, so a plain `Batch` has unknown
+/// ones, and `Name[…]`'s arguments are read by their places.
 pub(crate) fn annotation(
     ty: &Type<'_>,
     res: &ResolveOutput<'_>,
-    struct_dims: &dyn Fn(DefId) -> usize,
+    params: &dyn Fn(DefId) -> (usize, usize),
 ) -> Ty {
     let def_at = |span: efe_parser::Span| res.use_at(span).map(|u| u.def);
     match &ty.kind {
-        TypeKind::Named(_) => {
-            def_at(ty.span).map_or(Ty::Unknown, |def| named(def, Vec::new(), res, struct_dims))
-        }
+        TypeKind::Named(_) => def_at(ty.span).map_or(Ty::Unknown, |def| {
+            named(def, Vec::new(), Vec::new(), res, params)
+        }),
         TypeKind::Applied { name, args } => def_at(name.span).map_or(Ty::Unknown, |def| {
-            let dims = args.iter().map(|d| dim(d, res)).collect();
-            named(def, dims, res, struct_dims)
+            let (n_dims, _) = params(def);
+            let mut dims = Vec::new();
+            let mut types = Vec::new();
+            for (i, arg) in args.iter().enumerate() {
+                match arg {
+                    TypeArg::Dim(d) if i < n_dims => dims.push(dim(d, res)),
+                    TypeArg::Type(_) if i < n_dims => dims.push(Dim::Unknown),
+                    TypeArg::Type(t) => types.push(annotation(t, res, params)),
+                    TypeArg::Dim(d) => types.push(match &d.kind {
+                        DimKind::Named(_) => def_at(d.span).map_or(Ty::Unknown, |td| {
+                            named(td, Vec::new(), Vec::new(), res, params)
+                        }),
+                        _ => Ty::Unknown,
+                    }),
+                }
+            }
+            named(def, dims, types, res, params)
         }),
         TypeKind::Tensor {
             elem,
@@ -67,28 +84,67 @@ pub(crate) fn annotation(
 fn named(
     def: DefId,
     dims: Vec<Dim>,
+    args: Vec<Ty>,
     res: &ResolveOutput<'_>,
-    struct_dims: &dyn Fn(DefId) -> usize,
+    params: &dyn Fn(DefId) -> (usize, usize),
 ) -> Ty {
     let d = res.def(def);
+    let (n_dims, n_types) = params(def);
+    let args = if args.len() == n_types {
+        args
+    } else {
+        vec![Ty::Unknown; n_types]
+    };
     match d.kind {
         DefKind::BuiltinType if d.name == "str" => Ty::Str,
         DefKind::BuiltinType => {
             Ty::scalar(ElemType::from_name(d.name).map_or(Dt::Unknown, Dt::Known))
         }
         DefKind::DtypeVar { .. } => Ty::scalar(Dt::Param(def)),
+        DefKind::TypeVar { .. } => Ty::Param(def),
         DefKind::Struct => {
-            let n = struct_dims(def);
-            let dims = if dims.len() == n {
+            let dims = if dims.len() == n_dims {
                 dims
             } else {
-                vec![Dim::Unknown; n]
+                vec![Dim::Unknown; n_dims]
             };
-            Ty::Struct { def, dims }
+            Ty::Struct { def, dims, args }
         }
         DefKind::Layer => Ty::Layer { def, own: false },
-        DefKind::Enum => Ty::Enum { def },
+        DefKind::Enum => Ty::Enum { def, args },
         _ => Ty::Unknown,
+    }
+}
+
+/// `ty` with each type parameter in `params` replaced by the argument at
+/// its place (a value's type arguments); with none given, unknown.
+#[must_use]
+pub(crate) fn subst_params(ty: &Ty, params: &[DefId], args: &[Ty]) -> Ty {
+    match ty {
+        Ty::Param(p) => match params.iter().position(|q| q == p) {
+            Some(i) => args.get(i).cloned().unwrap_or(Ty::Unknown),
+            None => ty.clone(),
+        },
+        Ty::Enum { def, args: inner } => Ty::Enum {
+            def: *def,
+            args: inner
+                .iter()
+                .map(|a| subst_params(a, params, args))
+                .collect(),
+        },
+        Ty::Struct {
+            def,
+            dims,
+            args: inner,
+        } => Ty::Struct {
+            def: *def,
+            dims: dims.clone(),
+            args: inner
+                .iter()
+                .map(|a| subst_params(a, params, args))
+                .collect(),
+        },
+        other => other.clone(),
     }
 }
 
@@ -223,9 +279,14 @@ fn map_dims(ty: &Ty, f: &mut dyn FnMut(&Dim) -> Dim) -> Ty {
                 value: None,
             })
         }
-        Ty::Struct { def, dims } => Ty::Struct {
+        Ty::Struct { def, dims, args } => Ty::Struct {
             def: *def,
-            dims: dims.iter().map(f).collect(),
+            dims: dims.iter().map(&mut *f).collect(),
+            args: args.iter().map(|a| map_dims(a, &mut *f)).collect(),
+        },
+        Ty::Enum { def, args } => Ty::Enum {
+            def: *def,
+            args: args.iter().map(|a| map_dims(a, &mut *f)).collect(),
         },
         other => other.clone(),
     }
@@ -279,6 +340,9 @@ fn shape_less_known(v: &Shape, w: &Shape) -> bool {
 pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
     match (got, want) {
         (g, w) if g.is_gradual() || w.is_gradual() => true,
+        // A type variable may be any type: one function serves them all
+        // (Stage G3a). The checker has checked each use.
+        (Ty::Param(_) | Ty::Hole(_), _) | (_, Ty::Param(_) | Ty::Hole(_)) => true,
         (Ty::Never, _) => true,
         (Ty::Tensor(g), Ty::Tensor(w)) => {
             let dtype = match (g.dtype, w.dtype) {
@@ -293,7 +357,7 @@ pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
         }
         (Ty::Struct { def: a, .. }, Ty::Struct { def: b, .. })
         | (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. })
-        | (Ty::Enum { def: a }, Ty::Enum { def: b }) => a == b,
+        | (Ty::Enum { def: a, .. }, Ty::Enum { def: b, .. }) => a == b,
         (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
         _ => false,
     }

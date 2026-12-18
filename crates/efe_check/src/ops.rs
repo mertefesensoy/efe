@@ -86,6 +86,12 @@ impl<'a> Checker<'a, '_> {
             (Ty::Tensor(a), Ty::Tensor(b)) => (a, b),
             (Ty::Unknown | Ty::Never, Ty::Tensor(_) | Ty::Unknown | Ty::Never)
             | (Ty::Tensor(_), Ty::Unknown | Ty::Never) => return Ty::Unknown,
+            // A value whose type nothing fixed: operators pass no context
+            // (decision 171), so the hole is reported where it was opened.
+            (Ty::Hole(_), _) | (_, Ty::Hole(_)) => return Ty::Error,
+            (a, b) if matches!(a, Ty::Param(_)) || matches!(b, Ty::Param(_)) => {
+                return self.compare_params(op, &a, &b, lhs, rhs);
+            }
             (a, b)
                 if matches!(a, Ty::Enum { .. } | Ty::Struct { .. })
                     || matches!(b, Ty::Enum { .. } | Ty::Struct { .. }) =>

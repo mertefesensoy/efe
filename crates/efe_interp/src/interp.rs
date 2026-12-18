@@ -1220,7 +1220,8 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
             }
             OpKind::Convert(x) if matches!(op.ty, Ty::Str) => {
-                // `str(x)`: `print`'s text of one value (decision 108).
+                // `str(x)`: `print`'s text of one value (decision 108). Of a
+                // type variable's value it lowers to `format` (decision 175).
                 let v = self.get(fr, *x, at)?;
                 format::str_of(&v, self.m)
                     .map(|s| Value::Str(Rc::new(s)))
@@ -2179,7 +2180,9 @@ impl<'m, 'o> Interp<'m, 'o> {
         deferred: &mut Vec<(Poly, i64)>,
     ) -> Result<Value, Fail> {
         match (ty, v) {
-            (Ty::Unknown | Ty::Error | Ty::Never, v) => Ok(v),
+            // A type variable may be any value: one function serves every
+            // type (Stage G3a), and the checker checked each use.
+            (Ty::Unknown | Ty::Error | Ty::Never | Ty::Param(_) | Ty::Hole(_), v) => Ok(v),
             (Ty::Tensor(tt), Value::Tensor(t)) => {
                 let t = match tt.dtype {
                     Dt::Known(e) => self.element(t, e)?,
@@ -2196,7 +2199,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 self.shape(&tt.shape, &t.shape, env, deferred)?;
                 Ok(Value::Tensor(t))
             }
-            (Ty::Struct { def, dims }, Value::Struct(a)) if a.def == *def => {
+            (Ty::Struct { def, dims, args }, Value::Struct(a)) if a.def == *def => {
                 let layout = self
                     .m
                     .struct_of(*def)
@@ -2204,7 +2207,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let mut inner = Env::default();
                 let mut inner_deferred = Vec::new();
                 for (f, val) in layout.fields.iter().zip(&a.fields) {
-                    self.conform(val.clone(), &f.ty, &mut inner, &mut inner_deferred)?;
+                    // A field of type `T` is checked as the type argument.
+                    let fty = subst_params(&f.ty, &layout.type_params, args);
+                    self.conform(val.clone(), &fty, &mut inner, &mut inner_deferred)?;
                 }
                 for (k, var) in layout.dims.iter().enumerate() {
                     if let (Some(&size), Some(dim)) = (inner.dims.get(var), dims.get(k)) {
@@ -2215,7 +2220,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             // An enum value's fields conformed when it was built, so only
             // the enum is checked: no walk down a list (decision 145).
-            (Ty::Enum { def }, Value::Enum(e)) if e.def == *def => Ok(Value::Enum(e)),
+            (Ty::Enum { def, .. }, Value::Enum(e)) if e.def == *def => Ok(Value::Enum(e)),
             (Ty::Layer { def, own }, Value::Layer(a)) if a.def == *def => {
                 if *own {
                     if let Some(layout) = self.m.layer_of(*def) {
@@ -2596,5 +2601,38 @@ fn bind_arm(fr: &mut Frame, arm: &MatchArm, v: Value) {
                 );
             }
         }
+    }
+}
+
+/// `ty` with each type parameter in `params` replaced by the argument at
+/// its place; with no arguments given, left as it is (any value fits it).
+fn subst_params(ty: &Ty, params: &[DefId], args: &[Ty]) -> Ty {
+    match ty {
+        Ty::Param(p) => params
+            .iter()
+            .position(|q| q == p)
+            .and_then(|i| args.get(i))
+            .cloned()
+            .unwrap_or(Ty::Unknown),
+        Ty::Enum { def, args: inner } => Ty::Enum {
+            def: *def,
+            args: inner
+                .iter()
+                .map(|a| subst_params(a, params, args))
+                .collect(),
+        },
+        Ty::Struct {
+            def,
+            dims,
+            args: inner,
+        } => Ty::Struct {
+            def: *def,
+            dims: dims.clone(),
+            args: inner
+                .iter()
+                .map(|a| subst_params(a, params, args))
+                .collect(),
+        },
+        other => other.clone(),
     }
 }

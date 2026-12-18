@@ -439,7 +439,7 @@ impl<'m, 'e> Checker<'m, 'e> {
                 .map(|e| (e, e.variants.get(*variant as usize)))
             {
                 Some((e, Some(v))) if v.fields.len() == fields.len() => {
-                    if !matches!(&op.ty, Ty::Enum { def: d } if d == def) {
+                    if !matches!(&op.ty, Ty::Enum { def: d, .. } if d == def) {
                         self.error(
                             format!("`enum.new` of `{}` has another type", e.name),
                             Some(span),
@@ -719,7 +719,7 @@ impl MatchKind {
         use efe_check::ty::{Dt, WeakKind};
         use efe_parser::ElemType;
         match ty {
-            Ty::Enum { def } => Self::Enum(*def),
+            Ty::Enum { def, .. } => Self::Enum(*def),
             Ty::Str => Self::Str,
             Ty::Tensor(t) if t.shape.is_scalar() => match t.dtype {
                 Dt::Known(ElemType::Bool) => Self::Bool,

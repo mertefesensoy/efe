@@ -95,13 +95,14 @@ impl Printer<'_, '_> {
 
     fn module(&mut self) {
         let m = self.m;
+        // The standard library's enums first, in the prelude's order, so
+        // where a program first mentions `Option` doesn't move the text
+        // (decision 174).
+        for e in m.enums.iter().filter(|e| e.prelude) {
+            self.enum_layout(e);
+        }
         for s in &m.structs {
-            let dims = if s.dims.is_empty() {
-                String::new()
-            } else {
-                let names: Vec<&str> = s.dims.iter().map(|d| m.def_name(*d)).collect();
-                format!("[{}]", names.join(", "))
-            };
+            let dims = decl_params(m, &s.dims, &s.type_params);
             let fields: Vec<String> = s
                 .fields
                 .iter()
@@ -114,23 +115,8 @@ impl Printer<'_, '_> {
                 fields.join(", ")
             );
         }
-        for e in &m.enums {
-            let variants: Vec<String> = e
-                .variants
-                .iter()
-                .map(|v| {
-                    if v.fields.is_empty() {
-                        return v.name.clone();
-                    }
-                    let fields: Vec<String> = v
-                        .fields
-                        .iter()
-                        .map(|f| format!("{}: {}", f.name, self.ty(&f.ty)))
-                        .collect();
-                    format!("{}({})", v.name, fields.join(", "))
-                })
-                .collect();
-            let _ = writeln!(self.out, "enum @{} {{ {} }}", e.name, variants.join(", "));
+        for e in m.enums.iter().filter(|e| !e.prelude) {
+            self.enum_layout(e);
         }
         for l in &m.layers {
             let dims = if l.dims.is_empty() {
@@ -182,6 +168,32 @@ impl Printer<'_, '_> {
         }
     }
 
+    /// `enum @Name[type T] { A(x: T), B }`.
+    fn enum_layout(&mut self, e: &crate::ir::EnumLayout) {
+        let variants: Vec<String> = e
+            .variants
+            .iter()
+            .map(|v| {
+                if v.fields.is_empty() {
+                    return v.name.clone();
+                }
+                let fields: Vec<String> = v
+                    .fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, self.ty(&f.ty)))
+                    .collect();
+                format!("{}({})", v.name, fields.join(", "))
+            })
+            .collect();
+        let params = decl_params(self.m, &[], &e.type_params);
+        let _ = writeln!(
+            self.out,
+            "enum @{}{params} {{ {} }}",
+            e.name,
+            variants.join(", ")
+        );
+    }
+
     fn function(&mut self, f: &Function) {
         let params: Vec<String> = f
             .params
@@ -194,9 +206,10 @@ impl Printer<'_, '_> {
             format!(" -> {}", self.ty(&f.ret))
         };
         let tape = if f.tape { " tape" } else { "" };
+        let type_params = decl_params(self.m, &[], &f.type_params);
         let _ = write!(
             self.out,
-            "fn @{}({}){ret}{tape} {} ",
+            "fn @{}{type_params}({}){ret}{tape} {} ",
             f.name,
             params.join(", "),
             self.pos(f.span)
@@ -531,4 +544,18 @@ fn collect_uses(region: &Region, used: &mut HashSet<ValueId>) {
             collect_uses(r, used);
         }
     }
+}
+
+/// A declaration's parameters as written: `[B, T]` for sizes, `[type T]`
+/// for type parameters (Stage G3a), `[B, type T]` for both; empty for none.
+fn decl_params(m: &Module, dims: &[DefId], types: &[DefId]) -> String {
+    if dims.is_empty() && types.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = dims
+        .iter()
+        .map(|d| m.def_name(*d).to_owned())
+        .chain(types.iter().map(|t| format!("type {}", m.def_name(*t))))
+        .collect();
+    format!("[{}]", names.join(", "))
 }

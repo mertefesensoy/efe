@@ -53,6 +53,21 @@ pub(crate) struct Subst {
     /// literals determined one of these, it is unknown too: the unknown
     /// argument might be any type the literal adapts to.
     spoiled: Vec<Dt>,
+    /// What the call bound each of the callee's type variables to (Stage
+    /// G3a).
+    pub(crate) types: HashMap<DefId, Ty>,
+    /// The call's span, for errors found once its arguments are bound.
+    pub(crate) call_span: Option<Span>,
+}
+
+impl Subst {
+    /// An empty substitution for the call or construction at `span`.
+    pub(crate) fn at(span: Span) -> Self {
+        Self {
+            call_span: Some(span),
+            ..Self::default()
+        }
+    }
 }
 
 /// An index of `x[…]`: one position, or a slice of known bounds.
@@ -80,6 +95,8 @@ impl<'a> Checker<'a, '_> {
         while let Some((node, apply)) = tasks.pop() {
             if apply {
                 let ty = self.apply_node(node, &mut values);
+                // Holes filled so far read as what fills them (Stage G3a).
+                let ty = self.resolve_holes(ty);
                 self.record(node.span, &ty);
                 values.push(ty);
                 continue;
@@ -324,6 +341,21 @@ impl<'a> Checker<'a, '_> {
                 }
             }
             Ty::Unknown | Ty::Error | Ty::Never => None,
+            // A type variable isn't gradual: a spec needs a number or a
+            // `str` known here (decision 175).
+            Ty::Param(p) => {
+                let name = self.res.def(*p).name;
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    format!(
+                        "a format spec applies to a number or a `str`, and a value of type variable `{name}` may be anything"
+                    ),
+                    None,
+                    Some("drop the spec, as in `{x}`, which formats any value as `print` does".to_owned()),
+                );
+                return;
+            }
             other => {
                 let shown = self.show(other);
                 self.error(
@@ -578,7 +610,15 @@ impl<'a> Checker<'a, '_> {
         };
         let one = match ty {
             Ty::Tensor(t) => t.shape.is_scalar() || t.shape.dims().is_none(),
-            Ty::Str | Ty::Unknown | Ty::Error | Ty::Never => true,
+            // A type variable's, an enum's or a struct's value formats as
+            // `print` shows it (decisions 175 and 177).
+            Ty::Str
+            | Ty::Unknown
+            | Ty::Error
+            | Ty::Never
+            | Ty::Param(_)
+            | Ty::Enum { .. }
+            | Ty::Struct { .. } => true,
             _ => false,
         };
         if !one {
@@ -593,8 +633,6 @@ impl<'a> Checker<'a, '_> {
                 None,
                 Some(if bytes {
                     "decode bytes with `from_utf8(b)`".to_owned()
-                } else if matches!(ty, Ty::Enum { .. } | Ty::Struct { .. }) {
-                    "`print` shows it, as does `{v}` in an `f\"…\"` string".to_owned()
                 } else {
                     "`print` shows a whole tensor, as does `{t}` in an `f\"…\"` string".to_owned()
                 }),
@@ -692,8 +730,16 @@ impl<'a> Checker<'a, '_> {
         match (&a, &b) {
             (Ty::Never, _) => b,
             (_, Ty::Never) => a,
-            (Ty::Unknown | Ty::Error, _) => b,
-            (_, Ty::Unknown | Ty::Error) => a,
+            // A branch of unknown type fixes nothing, and leaves the holes
+            // of the other unknown (Stage G3a, as `fits` does).
+            (Ty::Unknown | Ty::Error, _) => {
+                self.holes_unknown(&b);
+                b
+            }
+            (_, Ty::Unknown | Ty::Error) => {
+                self.holes_unknown(&a);
+                a
+            }
             _ if self.fits(&b, &a) => a,
             _ if self.fits(&a, &b) => b,
             _ => {
@@ -1271,7 +1317,52 @@ impl<'a> Checker<'a, '_> {
         if let (Some(layer), false) = (layer, own) {
             s.unknown = self.vars_of(layer);
         }
+        s.call_span = Some(span);
+        // Each type variable a hole for this call (decision 171), filled by
+        // the arguments or by the typed position the result meets.
+        let example = self.result_example(def, &ret);
+        self.open_type_vars(def, name, span, &example, &mut s);
+        if let Some(caller) = self.current_fn {
+            let mut types: Vec<(DefId, Ty)> =
+                s.types.iter().map(|(p, t)| (*p, t.clone())).collect();
+            types.sort_by_key(|(p, _)| p.0);
+            self.calls.push(crate::generics::CallSite {
+                caller,
+                callee: def,
+                types,
+                at: span,
+            });
+        }
         self.call_sig(name, &params, &ret, s, positional, named, span)
+    }
+
+    /// A hole in `s` for each of `owner`'s type variables, named in the
+    /// error if nothing fixes it: `` `first`'s `T` ``.
+    pub(crate) fn open_type_vars(
+        &mut self,
+        owner: DefId,
+        name: &str,
+        at: Span,
+        example: &str,
+        s: &mut Subst,
+    ) {
+        for p in self.type_params_of(owner) {
+            let param = self.res.def(p).name;
+            let h = self.new_hole(at, format!("`{name}`'s `{param}`"), example.to_owned());
+            s.types.insert(p, h);
+        }
+    }
+
+    /// The annotation a hole's hint suggests for a call of `callee`: its
+    /// return type with `i64` for each type variable (`Option[i64]`).
+    fn result_example(&mut self, callee: DefId, ret: &Ty) -> String {
+        let params = self.type_params_of(callee);
+        if params.is_empty() {
+            return "i64".to_owned();
+        }
+        let ints = vec![Ty::scalar(Dt::Known(crate::ty::i64_ty())); params.len()];
+        let t = self.subst(ret, &params, &ints);
+        self.show(&t)
     }
 
     /// A call of a signature whose variables `s` renames for this call: pair
@@ -1314,7 +1405,27 @@ impl<'a> Checker<'a, '_> {
         for d in open {
             s.dtypes.insert(d, Dt::Unknown);
         }
+        self.record_obligations(s);
         self.finish(ret, s)
+    }
+
+    /// Records each bounded type variable's argument, checked once types
+    /// settle (decision 167): `count(xs)` with `K: key` and a list of
+    /// floats.
+    pub(crate) fn record_obligations(&mut self, s: &Subst) {
+        let mut bound: Vec<(DefId, Ty)> = s.types.iter().map(|(p, t)| (*p, t.clone())).collect();
+        bound.sort_by_key(|(p, _)| p.0);
+        for (p, ty) in bound {
+            let Some(&kind) = self.type_bounds.get(&p) else {
+                continue;
+            };
+            self.obligations.push(crate::generics::Obligation {
+                ty,
+                bound: kind,
+                at: s.call_span.unwrap_or(Span::new(0, 0)),
+                param: p,
+            });
+        }
     }
 
     /// Matches arguments to parameters by position, then by label. Reports
@@ -1528,12 +1639,15 @@ impl<'a> Checker<'a, '_> {
         };
         let name = info.name;
         let dims = info.dims.clone();
+        let type_params = info.type_params.clone();
         let fields: Vec<(&'a str, Ty)> = info.fields.clone();
-        let mut s = Subst::default();
+        let mut s = Subst::at(span);
         for &d in &dims {
             let n = self.next_fresh();
             s.atoms.insert(d, Atom::Fresh(n));
         }
+        let example = self.example_annotation(def);
+        self.open_type_vars(def, name, span, &example, &mut s);
         if let Some((_, at)) = positional.first() {
             let example = fields.first().map_or("x", |f| f.0);
             self.error(
@@ -1561,7 +1675,12 @@ impl<'a> Checker<'a, '_> {
                 None => Dim::Unknown,
             })
             .collect();
-        Ty::Struct { def, dims }
+        self.record_obligations(&s);
+        let args: Vec<Ty> = type_params
+            .iter()
+            .map(|p| s.types.get(p).cloned().unwrap_or(Ty::Unknown))
+            .collect();
+        Ty::Struct { def, dims, args }
     }
 
     /// A conversion: `f32(x)` keeps `x`'s shape and changes its element type.
@@ -1687,15 +1806,17 @@ impl<'a> Checker<'a, '_> {
     /// `base.name`: a struct's field, a layer's member, or a tensor's `.T`.
     fn field(&mut self, base: Ty, name: Ident<'a>, span: Span) -> Ty {
         match base {
-            Ty::Struct { def, dims } => {
+            Ty::Struct { def, dims, args } => {
                 let Some(info) = self.structs.get(&def) else {
                     return Ty::Unknown;
                 };
                 let struct_name = info.name;
+                let params = info.type_params.clone();
                 let map: HashMap<DefId, Dim> = info.dims.iter().copied().zip(dims).collect();
                 match info.fields.iter().find(|(n, _)| *n == name.name) {
                     Some((_, ty)) => {
                         let ty = ty.clone();
+                        let ty = self.subst(&ty, &params, &args);
                         self.subst_dims(&ty, &map)
                     }
                     None => {
@@ -1763,7 +1884,7 @@ impl<'a> Checker<'a, '_> {
             other => {
                 let shown = self.show(&other);
                 let hint = match &other {
-                    Ty::Enum { def } => Some(self.match_hint(*def)),
+                    Ty::Enum { def, .. } => Some(self.match_hint(*def)),
                     _ => None,
                 };
                 self.error(
@@ -2053,10 +2174,16 @@ impl<'a> Checker<'a, '_> {
                     value: None,
                 })
             }
-            Ty::Struct { def, dims } => Ty::Struct {
+            Ty::Struct { def, dims, args } => Ty::Struct {
                 def: *def,
                 dims: dims.iter().map(dim).collect(),
+                args: args.iter().map(|a| self.instantiate(a, s)).collect(),
             },
+            Ty::Enum { def, args } => Ty::Enum {
+                def: *def,
+                args: args.iter().map(|a| self.instantiate(a, s)).collect(),
+            },
+            Ty::Param(p) => s.types.get(p).cloned().unwrap_or(Ty::Param(*p)),
             other => other.clone(),
         }
     }
@@ -2128,9 +2255,14 @@ impl<'a> Checker<'a, '_> {
                 }
                 Ty::tensor(t.dtype, shape)
             }
-            Ty::Struct { def, dims } => Ty::Struct {
+            Ty::Struct { def, dims, args } => Ty::Struct {
                 def: *def,
                 dims: dims.iter().map(|d| self.apply_dim(d, s, finish)).collect(),
+                args: args.iter().map(|a| self.apply(a, s, finish)).collect(),
+            },
+            Ty::Enum { def, args } => Ty::Enum {
+                def: *def,
+                args: args.iter().map(|a| self.apply(a, s, finish)).collect(),
             },
             other => other.clone(),
         }
@@ -2148,11 +2280,28 @@ impl<'a> Checker<'a, '_> {
     fn bind_ty(&mut self, t: &Ty, got: &Ty, s: &mut Subst, pass2: bool) -> bool {
         match (t, got) {
             (a, b) if a.is_gradual() || b.is_gradual() => {
+                // A value of unknown type fixes nothing, and makes the holes
+                // it meets unknown too: gradual in, gradual out.
+                self.holes_unknown(a);
+                self.holes_unknown(b);
                 if let (Ty::Tensor(t), false) = (a, pass2) {
                     s.spoiled.push(t.dtype);
                 }
                 true
             }
+            // A type variable of the callee, a hole for this call (Stage
+            // G3a): the arguments fill it, and must agree.
+            (Ty::Hole(h), g) => {
+                let h = Ty::Hole(*h);
+                self.fits(g, &h)
+            }
+            // A value whose type argument nothing fixed yet meets a typed
+            // position (decision 171).
+            (t, Ty::Hole(h)) => {
+                let inst = self.instantiate(t, s);
+                self.fill_hole(*h, &inst, true)
+            }
+
             (_, Ty::Never) => true,
             (Ty::Tensor(t), Ty::Tensor(g)) => {
                 if !pass2 {
@@ -2167,14 +2316,38 @@ impl<'a> Checker<'a, '_> {
                 }
                 self.bind_shape(&t.shape, &g.shape, s, pass2)
             }
-            (Ty::Struct { def: a, dims: x }, Ty::Struct { def: b, dims: y }) => {
-                a == b && x.iter().zip(y).all(|(p, q)| self.bind_dim(p, q, s, pass2))
+            (
+                Ty::Struct {
+                    def: a,
+                    dims: x,
+                    args: ta,
+                },
+                Ty::Struct {
+                    def: b,
+                    dims: y,
+                    args: ga,
+                },
+            ) => {
+                a == b
+                    && x.iter().zip(y).all(|(p, q)| self.bind_dim(p, q, s, pass2))
+                    && self.bind_type_args(ta, ga, s, pass2)
             }
             (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. }) => a == b,
-            (Ty::Enum { def: a }, Ty::Enum { def: b }) => a == b,
+            (Ty::Enum { def: a, args: ta }, Ty::Enum { def: b, args: ga }) => {
+                a == b && self.bind_type_args(ta, ga, s, pass2)
+            }
+            (Ty::Param(a), Ty::Param(b)) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
         }
+    }
+
+    /// Type arguments, pairwise; a list left out (`Option` alone) fits any.
+    fn bind_type_args(&mut self, t: &[Ty], g: &[Ty], s: &mut Subst, pass2: bool) -> bool {
+        if t.is_empty() || g.is_empty() {
+            return true;
+        }
+        t.len() == g.len() && t.iter().zip(g).all(|(a, b)| self.bind_ty(a, b, s, pass2))
     }
 
     fn bind_shape(&mut self, t: &Shape, g: &Shape, s: &mut Subst, pass2: bool) -> bool {
@@ -2278,9 +2451,14 @@ impl<'a> Checker<'a, '_> {
                 },
                 value: None,
             }),
-            Ty::Struct { def, dims } => Ty::Struct {
+            Ty::Struct { def, dims, args } => Ty::Struct {
                 def: *def,
                 dims: dims.iter().map(dim).collect(),
+                args: args.iter().map(|a| self.subst_dims(a, map)).collect(),
+            },
+            Ty::Enum { def, args } => Ty::Enum {
+                def: *def,
+                args: args.iter().map(|a| self.subst_dims(a, map)).collect(),
             },
             other => other.clone(),
         }
@@ -2362,4 +2540,16 @@ fn split_args<'a>(
         }
     }
     (positional, named)
+}
+
+/// The hint for a type that doesn't meet a bound.
+pub(crate) fn bound_hint(kind: efe_parser::BoundKind) -> &'static str {
+    match kind {
+        efe_parser::BoundKind::Key => {
+            "a `key` compares with `==` and has no float anywhere inside: an integer, `bool`, `str`, or an enum or struct of those"
+        }
+        _ => {
+            "an `eq` type compares with `==`: a number, `bool`, `str`, or an enum or struct of those"
+        }
+    }
 }

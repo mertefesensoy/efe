@@ -73,7 +73,9 @@ fn where_clause_errors_keep_the_function() {
     assert_eq!(found[0].0, "unknown bound");
     assert_eq!(
         found[0].2.as_deref(),
-        Some("the bounds are `float`, `int` and `number`")
+        Some(
+            "the bounds are `float`, `int` and `number` on an element type, and `eq` and `key` on a type"
+        )
     );
     assert_eq!(
         parse_error_kinds("fn f(x) where E: real {}\nfn g() {}"),

@@ -144,3 +144,29 @@ fn nested_matches(n: usize) -> String {
 fn matches_just_under_the_nesting_limit() {
     fits_in_one_mib(nested_matches(250));
 }
+
+/// Stage G3a: the deepest type arguments the parser accepts, 256 levels of
+/// `Option[…]` through a generic call, and 255 levels of `Option.Some(…)`
+/// whose type is inferred, compared and passed through a generic function.
+/// Measured on Windows (rustc 1.95.0, debug): the types need 900 KiB to
+/// resolve, the values 964 KiB to parse; no later stage needs more.
+fn deepest_generics() -> [String; 2] {
+    let ty = format!("{}i64{}", "Option[".repeat(256), "]".repeat(256));
+    [
+        format!(
+            "fn id[type T](x: T) -> T {{\n    x\n}}\n\nfn f(x: {ty}) -> {ty} {{\n    let y: {ty} = id(x);\n    y\n}}"
+        ),
+        format!(
+            "fn id[type T](x: T) -> T {{\n    x\n}}\n\nfn main() {{\n    let x = {}1{};\n    let y = id(x);\n    print(y == x);\n}}",
+            "Option.Some(v: ".repeat(255),
+            ")".repeat(255)
+        ),
+    ]
+}
+
+#[test]
+fn generics_at_the_nesting_limit() {
+    for src in deepest_generics() {
+        fits_in_one_mib(src);
+    }
+}

@@ -155,6 +155,12 @@ pub enum DefKind {
         /// The function or method whose signature declares it.
         owner: DefId,
     },
+    /// A type variable, declared `[type T]` on a function, an enum or a
+    /// struct (Stage G3a, decision 161).
+    TypeVar {
+        /// The function, enum or struct that declares it.
+        owner: DefId,
+    },
     /// A dtype variable, such as the `E` of `tensor[E; ..S]`: declared by its
     /// first use in the element slot of a function's signature.
     DtypeVar {
@@ -220,6 +226,25 @@ pub struct ResolveOutput<'a> {
     pub uses: Vec<Use>,
     /// Every problem found, sorted by span start.
     pub diagnostics: Vec<ResolveError>,
+    /// The standard library's enums (`Option`, `Result`; Stage G3a, decision
+    /// 166), declared for this file unless it declares an item of the same
+    /// name, which hides it. In prelude order. Their declarations have no
+    /// span in this file; their fields' types are in
+    /// [`library::library`]'s parsed file.
+    pub prelude_enums: Vec<PreludeEnum>,
+}
+
+/// One of the standard library's enums, as declared for a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreludeEnum {
+    /// Its name.
+    pub name: &'static str,
+    /// The enum's declaration.
+    pub def: DefId,
+    /// Its type parameters, in order.
+    pub type_params: Vec<DefId>,
+    /// Its variants, in order, each with its fields' declarations in order.
+    pub variants: Vec<(DefId, Vec<DefId>)>,
 }
 
 impl<'a> ResolveOutput<'a> {
