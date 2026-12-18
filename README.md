@@ -2027,7 +2027,9 @@ The following are deliberately left out of v1:
   - a 1 MiB stack test, in `stack.rs`, on the deepest programs that still
     parse cleanly: chains, nested calls and pipes into calls, nested library
     calls, a precedence ladder inside calls, and nested parentheses, blocks,
-    `if` values, indices, arrays and `grad`, and 250 nested `match` arms;
+    `if` values, indices, arrays and `grad`, 250 nested `match` arms, and
+    the longest constant chains the parser accepts (773 terms in a local
+    inside 250 nested `if`s, 1,024 in a top-level constant; decision 159);
   - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
     soups, mutations of the sample, and random expressions over typed
     parameters and built-in calls. Of those expressions, over 5,000 of 6,000
@@ -2058,7 +2060,8 @@ The following are deliberately left out of v1:
     and binds on an arm of alternatives);
   - a 1 MiB stack test, in `stack.rs`: the checker's deepest shapes, plus long
     and nested short-circuits, a 1,000-part `str` append and text in 250
-    parentheses, lowered, verified and printed.
+    parentheses, lowered, verified and printed (the longest constant chains
+    among them, decision 159).
 - **Every program the other suites check also lowers.** The parser, resolver
   and checker have `efe_ir` as a dev-dependency, and their invariant checkers
   call `lowers(src)`: when a test input checks clean, it is lowered, verified

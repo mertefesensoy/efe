@@ -1410,21 +1410,31 @@ impl<'a, 'r> Checker<'a, 'r> {
     }
 
     /// True if `e` divides with `/`, or names a constant whose value a `/`
-    /// computed: the integer constants that must never become floats.
+    /// computed: the integer constants that must never become floats. With a
+    /// work list, as an operator chain may be 1,024 deep (decision 159).
     fn has_division(&self, e: &Expr<'a>) -> bool {
         use efe_parser::{BinaryOp as B, ExprKind as E};
-        match &e.kind {
-            E::Binary { op, lhs, rhs } => {
-                *op == B::Div || self.has_division(lhs) || self.has_division(rhs)
+        let mut work = vec![e];
+        while let Some(e) = work.pop() {
+            match &e.kind {
+                E::Binary { op: B::Div, .. } => return true,
+                E::Binary { lhs, rhs, .. } => {
+                    work.push(rhs);
+                    work.push(lhs);
+                }
+                E::Paren(inner) | E::Unary { operand: inner, .. } => work.push(inner),
+                E::Call { args, .. } => work.extend(args.iter().map(|a| &a.value)),
+                E::Name(_)
+                    if self
+                        .use_def(e.span)
+                        .is_some_and(|d| self.int_div.contains(&d)) =>
+                {
+                    return true;
+                }
+                _ => {}
             }
-            E::Paren(inner) => self.has_division(inner),
-            E::Unary { operand, .. } => self.has_division(operand),
-            E::Call { args, .. } => args.iter().any(|a| self.has_division(&a.value)),
-            E::Name(_) => self
-                .use_def(e.span)
-                .is_some_and(|d| self.int_div.contains(&d)),
-            _ => false,
         }
+        false
     }
 
     /// Records a use of a constant whose value a `/` computed, or whose
@@ -1466,20 +1476,32 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// True if a bit operator computed `e`, or a constant it names.
     fn has_bits(&self, e: &Expr<'a>) -> bool {
         use efe_parser::{BinaryOp as B, ExprKind as E, UnaryOp as U};
-        match &e.kind {
-            E::Binary { op, lhs, rhs } => {
-                matches!(op, B::BitAnd | B::BitOr | B::BitXor | B::Shl | B::Shr)
-                    || self.has_bits(lhs)
-                    || self.has_bits(rhs)
+        // A work list, as an operator chain may be 1,024 deep (decision 159).
+        let mut work = vec![e];
+        while let Some(e) = work.pop() {
+            match &e.kind {
+                E::Binary { op, lhs, rhs } => {
+                    if matches!(op, B::BitAnd | B::BitOr | B::BitXor | B::Shl | B::Shr) {
+                        return true;
+                    }
+                    work.push(rhs);
+                    work.push(lhs);
+                }
+                E::Unary { op: U::Not, .. } => return true,
+                E::Unary { operand: inner, .. } | E::Paren(inner) => work.push(inner),
+                E::Name(_) => {
+                    let bits = self
+                        .use_def(e.span)
+                        .and_then(|d| self.const_vals.get(&d))
+                        .is_some_and(|(_, b)| *b);
+                    if bits {
+                        return true;
+                    }
+                }
+                _ => {}
             }
-            E::Unary { op, operand } => *op == U::Not || self.has_bits(operand),
-            E::Paren(inner) => self.has_bits(inner),
-            E::Name(_) => self
-                .use_def(e.span)
-                .and_then(|d| self.const_vals.get(&d))
-                .is_some_and(|(_, b)| *b),
-            _ => false,
         }
+        false
     }
 
     /// Reports each typed use of a constant whose known value the use's type
@@ -1581,17 +1603,18 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// True if `e` is built only from number literals, arithmetic and bit
     /// operators, and constants: top-level ones and adaptive locals
-    /// (decision 128). A call, even of `sqrt`, is not one.
+    /// (decision 128). A call, even of `sqrt`, is not one. With a work list,
+    /// as an operator chain may be 1,024 deep (decision 159).
     pub(crate) fn constant_expr(&self, e: &Expr<'a>) -> bool {
         use efe_parser::{BinaryOp as B, ExprKind as E, Lit};
-        match &e.kind {
-            E::Lit(Lit::Int { .. } | Lit::Float { .. }) => true,
-            E::Paren(inner) => self.constant_expr(inner),
-            E::Unary { operand, .. } => self.constant_expr(operand),
-            E::Binary { op, lhs, rhs } => {
-                matches!(
-                    op,
-                    B::Add
+        let mut work = vec![e];
+        while let Some(e) = work.pop() {
+            match &e.kind {
+                E::Lit(Lit::Int { .. } | Lit::Float { .. }) => {}
+                E::Paren(inner) | E::Unary { operand: inner, .. } => work.push(inner),
+                E::Binary {
+                    op:
+                        B::Add
                         | B::Sub
                         | B::Mul
                         | B::Div
@@ -1601,18 +1624,25 @@ impl<'a, 'r> Checker<'a, 'r> {
                         | B::BitOr
                         | B::BitXor
                         | B::Shl
-                        | B::Shr
-                ) && self.constant_expr(lhs)
-                    && self.constant_expr(rhs)
-            }
-            E::Name(_) => match self.use_def(e.span) {
-                Some(def) => {
-                    matches!(self.kind(def), DefKind::Const) || self.adaptive.contains_key(&def)
+                        | B::Shr,
+                    lhs,
+                    rhs,
+                } => {
+                    work.push(rhs);
+                    work.push(lhs);
                 }
-                None => false,
-            },
-            _ => false,
+                E::Name(_) => {
+                    let constant = self.use_def(e.span).is_some_and(|def| {
+                        matches!(self.kind(def), DefKind::Const) || self.adaptive.contains_key(&def)
+                    });
+                    if !constant {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
         }
+        true
     }
 
     /// True if the expression at `span` is in statement position (see

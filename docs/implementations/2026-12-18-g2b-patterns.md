@@ -1,8 +1,8 @@
 # Stage G2b: literal, range, constant and or-patterns
 
 - **Date:** 2026-12-18
-- **Status:** implemented (branch `g2b`, not committed); the choices in
-  section 5 wait for the owner's sign-off
+- **Status:** merged (PR #22, `45df68f`); the 20 choices in section 5 are
+  accepted (decision 158)
 - **Scope:** the parser (patterns), the resolver (names in patterns,
   or-patterns), the checker (`patterns.rs`: constants, kinds, coverage,
   unreachable alternatives), the IR (folded alternatives, the verifier), the
@@ -127,7 +127,10 @@ the texts `==` calls equal.
 ## 5. Design Decisions
 
 The design is decisions 143, 146, 147 and 153–157. These choices were made
-while building and wait for the owner's sign-off:
+while building, and all are accepted after the owner's review on Linux
+(decision 158). Two became TODOs: arithmetic over typed known constants
+(choice 4), and sorting coverage intervals once (choice 19: 20,000 integer
+arms take 4.8 s to check on Linux, the owner's measurement):
 
 1. **A bound is a literal or a name;** `-` may stand only before a number.
    `..` alone is an error (`_` matches everything), and `||` between
