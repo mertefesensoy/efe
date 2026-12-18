@@ -230,7 +230,11 @@ impl<'a> Lexer<'a> {
             '/' => TokenKind::Slash,
             '-' => self.pick('>', TokenKind::Arrow, TokenKind::Minus),
             '*' => self.pick('*', TokenKind::StarStar, TokenKind::Star),
-            '=' => self.pick('=', TokenKind::EqEq, TokenKind::Eq),
+            '=' => match self.peek() {
+                Some('=') => self.take(TokenKind::EqEq),
+                Some('>') => self.take(TokenKind::FatArrow),
+                _ => TokenKind::Eq,
+            },
             '!' => self.pick('=', TokenKind::BangEq, TokenKind::Bang),
             '<' => match self.peek() {
                 Some('=') => self.take(TokenKind::LtEq),

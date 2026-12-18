@@ -243,6 +243,18 @@ impl SpanCheck<'_> {
                         self.ty(field.span, &field.ty);
                     }
                 }
+                ItemKind::Enum(decl) => {
+                    self.node(item.span, decl.name.span, "enum name");
+                    for v in &decl.variants {
+                        self.node(item.span, v.span, "variant");
+                        self.node(v.span, v.name.span, "variant name");
+                        for field in &v.fields {
+                            self.node(v.span, field.span, "variant field");
+                            self.node(field.span, field.name.span, "variant field name");
+                            self.ty(field.span, &field.ty);
+                        }
+                    }
+                }
                 ItemKind::Const(decl) => {
                     self.node(item.span, decl.name.span, "const name");
                     if let Some(ty) = &decl.ty {
@@ -428,6 +440,29 @@ impl SpanCheck<'_> {
                             }
                         }
                     }
+                }
+            }
+            ExprKind::Match(m) => {
+                self.expr(span, &m.scrutinee);
+                for arm in &m.arms {
+                    self.node(span, arm.span, "arm");
+                    self.node(arm.span, arm.pattern.span, "pattern");
+                    if let efe_parser::PatternKind::Variant {
+                        enum_name,
+                        variant,
+                        fields,
+                        ..
+                    } = &arm.pattern.kind
+                    {
+                        self.node(arm.pattern.span, enum_name.span, "pattern enum");
+                        self.node(arm.pattern.span, variant.span, "pattern variant");
+                        for f in fields {
+                            self.node(arm.pattern.span, f.span, "field pattern");
+                            self.node(f.span, f.field.span, "field pattern name");
+                            self.node(f.span, f.bind.span, "field pattern bind");
+                        }
+                    }
+                    self.expr(arm.span, &arm.body);
                 }
             }
             ExprKind::If(if_expr) => {

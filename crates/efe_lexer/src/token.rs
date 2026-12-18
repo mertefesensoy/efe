@@ -59,6 +59,8 @@ pub enum TokenKind<'a> {
     True,
     /// `false`
     False,
+    /// `match`
+    Match,
 
     // ----- Operators -----
     /// `+` addition
@@ -89,6 +91,8 @@ pub enum TokenKind<'a> {
     GtEq,
     /// `->` return-type arrow
     Arrow,
+    /// `=>` between a `match` arm's pattern and its value
+    FatArrow,
     /// `..` range
     DotDot,
     /// `**` power
@@ -176,9 +180,9 @@ pub enum TokenKind<'a> {
 }
 
 impl TokenKind<'static> {
-    /// Every fixed-spelling kind, in declaration order: 13 keywords, 26 operators,
+    /// Every fixed-spelling kind, in declaration order: 14 keywords, 27 operators,
     /// then 10 delimiters.
-    pub const FIXED: [TokenKind<'static>; 49] = [
+    pub const FIXED: [TokenKind<'static>; 51] = [
         Self::Fn,
         Self::Let,
         Self::Mut,
@@ -192,6 +196,7 @@ impl TokenKind<'static> {
         Self::Return,
         Self::True,
         Self::False,
+        Self::Match,
         Self::Plus,
         Self::Minus,
         Self::Star,
@@ -206,6 +211,7 @@ impl TokenKind<'static> {
         Self::LtEq,
         Self::GtEq,
         Self::Arrow,
+        Self::FatArrow,
         Self::DotDot,
         Self::StarStar,
         Self::PipeGt,
@@ -248,6 +254,7 @@ impl TokenKind<'static> {
             "return" => Self::Return,
             "true" => Self::True,
             "false" => Self::False,
+            "match" => Self::Match,
             _ => return None,
         })
     }
@@ -272,6 +279,7 @@ impl TokenKind<'_> {
             Self::Return => "return",
             Self::True => "true",
             Self::False => "false",
+            Self::Match => "match",
             Self::Plus => "+",
             Self::Minus => "-",
             Self::Star => "*",
@@ -286,6 +294,7 @@ impl TokenKind<'_> {
             Self::LtEq => "<=",
             Self::GtEq => ">=",
             Self::Arrow => "->",
+            Self::FatArrow => "=>",
             Self::DotDot => "..",
             Self::StarStar => "**",
             Self::PipeGt => "|>",
@@ -336,6 +345,7 @@ impl TokenKind<'_> {
             Self::Return => "Return",
             Self::True => "True",
             Self::False => "False",
+            Self::Match => "Match",
             Self::Plus => "Plus",
             Self::Minus => "Minus",
             Self::Star => "Star",
@@ -350,6 +360,7 @@ impl TokenKind<'_> {
             Self::LtEq => "LtEq",
             Self::GtEq => "GtEq",
             Self::Arrow => "Arrow",
+            Self::FatArrow => "FatArrow",
             Self::DotDot => "DotDot",
             Self::StarStar => "StarStar",
             Self::PipeGt => "PipeGt",
@@ -536,7 +547,7 @@ mod tests {
             let text = kind.fixed_text().expect("fixed kinds have a spelling");
             assert!(seen.insert(text), "duplicate spelling {text:?}");
         }
-        assert_eq!(seen.len(), 13 + 26 + 10);
+        assert_eq!(seen.len(), 14 + 27 + 10);
     }
 
     #[test]

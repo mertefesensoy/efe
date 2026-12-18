@@ -104,6 +104,13 @@ pub enum DefKind {
     Layer,
     /// A top-level struct.
     Struct,
+    /// A top-level enum (Stage G2).
+    Enum,
+    /// A variant of an enum, reached as `Shape.Circle`.
+    Variant {
+        /// The enum.
+        owner: DefId,
+    },
     /// A top-level `let` constant.
     Const,
     /// A member of a layer: a `param`, a `buffer` or a method.
@@ -113,9 +120,9 @@ pub enum DefKind {
         /// Which kind of member.
         role: MemberRole,
     },
-    /// A field of a struct.
+    /// A field of a struct, or of an enum's variant.
     Field {
-        /// The struct.
+        /// The struct, or the variant.
         owner: DefId,
     },
     /// A function parameter (other than `self`).

@@ -16,8 +16,13 @@
 //!   arguments fit the callee's parameters (element type and rank, where
 //!   both are known).
 //! - **References.** Functions, globals, slots, layouts and field indices
-//!   exist; calls, struct and layer constructions have one value per
+//!   exist; calls, struct, enum and layer constructions have one value per
 //!   parameter, field or member.
+//! - **`match`** (Stage G2). Its arms are `_` or variants of one enum, the
+//!   enum of its value when that is known; together they cover every
+//!   variant or include `_`. An arm's binds are fields of its variant, each
+//!   once, defined at the start of its region with the field's type. Each
+//!   arm's region ends as an `if`'s does.
 //! - **Spans** lie in the source and inside their function's span.
 //! - **The tape.** A function is marked `tape` exactly when it contains a
 //!   `grad`.
@@ -253,6 +258,17 @@ impl<'m, 'e> Checker<'m, 'e> {
                 self.region(body, Kind::Loop);
             }
             OpKind::LogicThen { rhs, .. } => self.region(rhs, Kind::Logic),
+            OpKind::Match { arms, .. } => {
+                for arm in arms {
+                    for (_, v) in &arm.binds {
+                        self.loop_var(*v, op.span);
+                    }
+                    self.region(&arm.body, Kind::Arm(&op.ty));
+                    for (_, v) in &arm.binds {
+                        self.hide(*v);
+                    }
+                }
+            }
             _ => {}
         }
         self.define_result(op);
@@ -413,6 +429,42 @@ impl<'m, 'e> Checker<'m, 'e> {
                     Some(span),
                 ),
             },
+            OpKind::EnumNew {
+                def,
+                variant,
+                fields,
+            } => match self
+                .m
+                .enum_of(*def)
+                .map(|e| (e, e.variants.get(*variant as usize)))
+            {
+                Some((e, Some(v))) if v.fields.len() == fields.len() => {
+                    if !matches!(&op.ty, Ty::Enum { def: d } if d == def) {
+                        self.error(
+                            format!("`enum.new` of `{}` has another type", e.name),
+                            Some(span),
+                        );
+                    }
+                }
+                Some((e, Some(v))) => self.error(
+                    format!(
+                        "`{}.{}` has {} fields, but {} are given",
+                        e.name,
+                        v.name,
+                        v.fields.len(),
+                        fields.len()
+                    ),
+                    Some(span),
+                ),
+                Some((e, None)) => {
+                    self.error(format!("`{}` has no variant {variant}", e.name), Some(span))
+                }
+                None => self.error(
+                    "`enum.new` of something that isn't an enum".to_owned(),
+                    Some(span),
+                ),
+            },
+            OpKind::Match { value, arms } => self.match_arms(*value, arms, span),
             OpKind::LayerNew { def, members } => match self.m.layer_of(*def) {
                 Some(l) if l.members.len() == members.len() => {}
                 Some(l) => self.error(
@@ -451,6 +503,103 @@ impl<'m, 'e> Checker<'m, 'e> {
             OpKind::Grad { .. } => self.grads += 1,
             OpKind::If { cond, .. } => self.is_bool(*cond, span),
             _ => {}
+        }
+    }
+
+    /// A `match`'s arms: one enum, real variants and fields, and every
+    /// variant covered or a `_`.
+    #[inline(never)]
+    fn match_arms(&mut self, value: ValueId, arms: &[crate::ir::MatchArm], span: Span) {
+        use crate::ir::ArmPattern;
+        if arms.is_empty() {
+            self.error("a `match` has no arms".to_owned(), Some(span));
+            return;
+        }
+        let mut enum_def = match self.ty(value) {
+            Ty::Enum { def } => Some(*def),
+            _ => None,
+        };
+        let known = enum_def.is_some();
+        let mut covered: Vec<u32> = Vec::new();
+        let mut wild = false;
+        for arm in arms {
+            let ArmPattern::Variant { def, variant } = arm.pattern else {
+                wild = true;
+                if !arm.binds.is_empty() {
+                    self.error("a `_` arm binds a field".to_owned(), Some(span));
+                }
+                continue;
+            };
+            match enum_def {
+                None => enum_def = Some(def),
+                Some(e) if e == def => {}
+                Some(_) => {
+                    let message = if known {
+                        "a `match` arm names a variant of another enum than its value's"
+                    } else {
+                        "the arms of a `match` name variants of two enums"
+                    };
+                    self.error(message.to_owned(), Some(span));
+                    continue;
+                }
+            }
+            let Some(layout) = self.m.enum_of(def) else {
+                self.error(
+                    "a `match` arm names something that isn't an enum".to_owned(),
+                    Some(span),
+                );
+                continue;
+            };
+            let Some(v) = layout.variants.get(variant as usize) else {
+                self.error(
+                    format!("`{}` has no variant {variant}", layout.name),
+                    Some(span),
+                );
+                continue;
+            };
+            if !covered.contains(&variant) {
+                covered.push(variant);
+            }
+            let mut last: Option<u32> = None;
+            for (i, b) in &arm.binds {
+                if last.is_some_and(|l| l >= *i) {
+                    self.error(
+                        "a `match` arm's binds are not in field order, or repeat one".to_owned(),
+                        Some(span),
+                    );
+                }
+                last = Some(*i);
+                match v.fields.get(*i as usize) {
+                    Some(f)
+                        if types::fits(self.ty(*b), &f.ty) && types::fits(&f.ty, self.ty(*b)) => {}
+                    Some(f) => self.error(
+                        format!(
+                            "a bind of field `{}` of `{}.{}` has another type",
+                            f.name, layout.name, v.name
+                        ),
+                        Some(span),
+                    ),
+                    None => self.error(
+                        format!("`{}.{}` has no field {i}", layout.name, v.name),
+                        Some(span),
+                    ),
+                }
+            }
+        }
+        if wild {
+            return;
+        }
+        let Some(layout) = enum_def.and_then(|d| self.m.enum_of(d)) else {
+            return;
+        };
+        if covered.len() < layout.variants.len() {
+            self.error(
+                format!(
+                    "a `match` on `{}` covers neither every variant nor `_`",
+                    layout.name
+                ),
+                Some(span),
+            );
         }
     }
 

@@ -287,6 +287,10 @@ fn values_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
                 block_values(b, &mut inner);
                 out.extend(inner);
             }
+            ExprKind::Match(m) => {
+                work.push((&m.scrutinee, true));
+                work.extend(m.arms.iter().map(|a| (&a.body, true)));
+            }
         }
     }
 }

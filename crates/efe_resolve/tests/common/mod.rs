@@ -225,6 +225,13 @@ fn collect_file(file: &File<'_>, out: &mut Vec<Name>) {
                     collect_type(&field.ty, out);
                 }
             }
+            ItemKind::Enum(decl) => {
+                for v in &decl.variants {
+                    for field in &v.fields {
+                        collect_type(&field.ty, out);
+                    }
+                }
+            }
             ItemKind::Const(decl) => {
                 if let Some(ty) = &decl.ty {
                     collect_type(ty, out);
@@ -377,6 +384,17 @@ fn collect_expr(expr: &Expr<'_>, out: &mut Vec<Name>) {
             }
         }
         ExprKind::Block(block) => collect_block(block, out),
+        ExprKind::Match(m) => {
+            collect_expr(&m.scrutinee, out);
+            for arm in &m.arms {
+                // A pattern's enum is a name used as a type; its variant is
+                // looked up only once the enum resolved.
+                if let efe_parser::PatternKind::Variant { enum_name, .. } = &arm.pattern.kind {
+                    out.push((enum_name.span, None));
+                }
+                collect_expr(&arm.body, out);
+            }
+        }
         ExprKind::Interp(parts) => {
             for part in parts {
                 if let efe_parser::InterpPart::Hole { expr, .. } = part {

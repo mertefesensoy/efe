@@ -688,6 +688,100 @@ pub struct Agg {
     pub fields: Vec<Value>,
 }
 
+/// An enum value (Stage G2): its enum, its variant's index in the layout,
+/// and that variant's fields in declared order.
+///
+/// Dropped without recursion: a long chain (`List.Cons(head: …, tail: …)`)
+/// frees one link at a time, through structs as well as enums, so a list of
+/// any length is freed in constant stack (decision 145). Compared the same
+/// way ([`same_values`]).
+#[derive(Debug, Clone)]
+pub struct EnumVal {
+    /// The enum.
+    pub def: DefId,
+    /// The variant's index.
+    pub variant: u32,
+    /// One value per field of the variant.
+    pub fields: Vec<Value>,
+}
+
+impl Drop for EnumVal {
+    fn drop(&mut self) {
+        let mut work: Vec<Value> = std::mem::take(&mut self.fields);
+        while let Some(v) = work.pop() {
+            match v {
+                Value::Enum(rc) => {
+                    if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                        work.append(&mut inner.fields);
+                    }
+                }
+                Value::Struct(rc) | Value::Layer(rc) => {
+                    if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                        work.append(&mut inner.fields);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl PartialEq for EnumVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.def == other.def
+            && self.variant == other.variant
+            && self.fields.len() == other.fields.len()
+            && self
+                .fields
+                .iter()
+                .zip(&other.fields)
+                .all(|(a, b)| same_values(a, b))
+    }
+}
+
+/// Structural equality of two values, as Rust's `==` on [`Value`] would be,
+/// without recursion: aggregates are taken apart with a work list, so a
+/// chain of any length compares in constant stack. For the interpreter's
+/// own bookkeeping and tests; a program's `==` is `Interp::records_equal`.
+#[must_use]
+pub fn same_values(a: &Value, b: &Value) -> bool {
+    let mut work: Vec<(&Value, &Value)> = vec![(a, b)];
+    while let Some((x, y)) = work.pop() {
+        match (x, y) {
+            (Value::Enum(p), Value::Enum(q)) => {
+                if p.def != q.def || p.variant != q.variant || p.fields.len() != q.fields.len() {
+                    return false;
+                }
+                work.extend(p.fields.iter().zip(&q.fields));
+            }
+            (Value::Struct(p), Value::Struct(q)) | (Value::Layer(p), Value::Layer(q)) => {
+                if p.def != q.def || p.fields.len() != q.fields.len() {
+                    return false;
+                }
+                work.extend(p.fields.iter().zip(&q.fields));
+            }
+            (Value::Tensor(p), Value::Tensor(q)) => {
+                if p != q {
+                    return false;
+                }
+            }
+            (Value::Str(p), Value::Str(q)) => {
+                if p != q {
+                    return false;
+                }
+            }
+            (Value::Range(a1, b1), Value::Range(a2, b2)) => {
+                if a1 != a2 || b1 != b2 {
+                    return false;
+                }
+            }
+            (Value::Unit, Value::Unit) | (Value::Moved, Value::Moved) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// A runtime value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -701,6 +795,8 @@ pub enum Value {
     Struct(Rc<Agg>),
     /// A layer.
     Layer(Rc<Agg>),
+    /// An enum value (Stage G2).
+    Enum(Rc<EnumVal>),
     /// A range: `a..b`, either end missing.
     Range(Option<i64>, Option<i64>),
     /// `()`.
@@ -729,6 +825,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Tensor(t) => tensor_type_text(t),
         Value::Str(_) => "str".to_owned(),
         Value::Struct(a) | Value::Layer(a) => name(a.def),
+        Value::Enum(e) => name(e.def),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
         Value::Moved => "<moved>".to_owned(),
@@ -833,7 +930,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                     // Decision 125: typed code computes `!0x0F` as the
                     // type it meets; untyped code as an `i64`.
                     fail.hint(format!(
-                        "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!{}(0x0F)`",
+                        "an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!{}(0x0F)`",
                         d.as_str()
                     ))
                 } else {

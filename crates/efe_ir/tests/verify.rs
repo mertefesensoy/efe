@@ -252,3 +252,102 @@ fn a_value_defined_twice() {
     f.body.ops[1].ty = ty;
     reports(&m, "is defined twice");
 }
+
+// ----- Stage G2a: `enum.new` and `match` -----
+
+const ENUMS: &str = "
+enum Shape {
+    Circle(r: f32),
+    Rect(w: f32, h: f32),
+    Empty,
+}
+
+fn area(s: Shape) -> f32 {
+    match s {
+        Shape.Circle(r) => r,
+        Shape.Rect(w, ..) => w,
+        Shape.Empty => 0.0,
+    }
+}
+
+fn make() -> Shape {
+    Shape.Rect(w: 1.0, h: 2.0)
+}
+";
+
+/// The `match` of `area` in a module that verifies.
+fn match_of(m: &mut Module) -> &mut Vec<efe_ir::MatchArm> {
+    let i = func(m, "area");
+    let op = m.functions[i]
+        .body
+        .ops
+        .iter_mut()
+        .find(|op| matches!(op.kind, OpKind::Match { .. }))
+        .expect("a match");
+    let OpKind::Match { arms, .. } = &mut op.kind else {
+        unreachable!()
+    };
+    arms
+}
+
+#[test]
+fn the_unbroken_enum_module_verifies() {
+    assert!(broken(&common::lowered(ENUMS)).is_empty());
+}
+
+#[test]
+fn a_match_that_misses_a_variant_without_a_wildcard() {
+    let mut m = common::lowered(ENUMS);
+    match_of(&mut m).pop();
+    reports(
+        &m,
+        "a `match` on `Shape` covers neither every variant nor `_`",
+    );
+}
+
+#[test]
+fn a_match_with_a_wildcard_may_miss_variants() {
+    let src = format!(
+        "{ENUMS}\nfn round(s: Shape) -> bool {{\n    match s {{\n        Shape.Circle(..) => true,\n        _ => false,\n    }}\n}}\n"
+    );
+    assert!(broken(&common::lowered(&src)).is_empty());
+}
+
+#[test]
+fn a_match_without_arms() {
+    let mut m = common::lowered(ENUMS);
+    match_of(&mut m).clear();
+    reports(&m, "a `match` has no arms");
+}
+
+#[test]
+fn a_bind_of_a_field_the_variant_lacks() {
+    let mut m = common::lowered(ENUMS);
+    match_of(&mut m)[0].binds[0].0 = 5;
+    reports(&m, "`Shape.Circle` has no field 5");
+}
+
+#[test]
+fn a_variant_the_enum_lacks() {
+    let mut m = common::lowered(ENUMS);
+    if let efe_ir::ArmPattern::Variant { variant, .. } = &mut match_of(&mut m)[0].pattern {
+        *variant = 9;
+    }
+    reports(&m, "`Shape` has no variant 9");
+}
+
+#[test]
+fn an_enum_new_with_the_wrong_number_of_fields() {
+    let mut m = common::lowered(ENUMS);
+    let i = func(&mut m, "make");
+    let op = m.functions[i]
+        .body
+        .ops
+        .iter_mut()
+        .find(|op| matches!(op.kind, OpKind::EnumNew { .. }))
+        .expect("an enum.new");
+    if let OpKind::EnumNew { fields, .. } = &mut op.kind {
+        fields.pop();
+    }
+    reports(&m, "`Shape.Rect` has 2 fields, but 1 are given");
+}

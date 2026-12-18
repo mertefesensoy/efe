@@ -232,6 +232,21 @@ impl<'f> Analysis<'f> {
                     live = union(&a, &b);
                     self.read(op, *cond, Read::Whole, &mut live, mark);
                 }
+                OpKind::Match { value, arms } => {
+                    // As an `if` with one region per arm; each arm's binds
+                    // are defined at its start.
+                    kill(&mut live, Root::Value(op.result.0), &[]);
+                    let mut entry = Live::new();
+                    for arm in arms {
+                        let mut a = self.live(&arm.body, &live, mark);
+                        for (_, b) in &arm.binds {
+                            kill(&mut a, Root::Value(b.0), &[]);
+                        }
+                        entry = union(&entry, &a);
+                    }
+                    live = entry;
+                    self.read(op, *value, Read::Whole, &mut live, mark);
+                }
                 OpKind::LogicThen { lhs, rhs, .. } => {
                     kill(&mut live, Root::Value(op.result.0), &[]);
                     let a = self.live(rhs, &live, mark);

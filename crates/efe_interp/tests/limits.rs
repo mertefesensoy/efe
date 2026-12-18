@@ -119,3 +119,30 @@ fn the_limits_are_options() {
         "{e}"
     );
 }
+
+/// Stage G2: a `match` arm is a block like an `if` branch, counted the same
+/// way: five nested arms per call reach the limit where five `if`s do.
+#[test]
+fn match_arms_count_as_blocks() {
+    let mut inner = "r = down(n - 1) + 1;".to_owned();
+    for _ in 1..5 {
+        inner = format!("match E.A(x: 1) {{\nE.A(x) => {{\n{inner}\n}}\n_ => {{}}\n}}");
+    }
+    let program = |outer: usize| {
+        let mut call = "print(down(999));".to_owned();
+        for _ in 0..outer {
+            call = format!("match E.B {{\n_ => {{\n{call}\n}}\n}}");
+        }
+        format!(
+            "enum E {{\n    A(x: i64),\n    B,\n}}\n\nfn down(n: i64) -> i64 {{\nlet mut r = 0;\nif n > 0 {{\n{inner}\n}}\nr\n}}\n\nfn main() {{\n{call}\n}}\n"
+        )
+    };
+    assert_eq!(run(&program(4)), "999\n");
+    let e = error(&program(5));
+    assert!(
+        e.starts_with(
+            "runtime error: too deeply nested: more than 5000 blocks are open at once in the active calls\n"
+        ),
+        "{e}"
+    );
+}

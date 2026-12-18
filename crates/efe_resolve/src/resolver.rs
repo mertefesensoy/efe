@@ -143,6 +143,9 @@ pub(crate) struct Resolver<'a> {
     struct_vars: Vec<SigVar<'a>>,
     /// How many dimensions each struct declares, by the struct's `DefId`.
     struct_dims: HashMap<u32, usize>,
+    /// Each enum's variants in declared order, by the enum's `DefId`: a
+    /// repeated name keeps its own entry, and lookups find the first.
+    enum_variants: HashMap<u32, Vec<(&'a str, DefId)>>,
     /// True while a function or method is being visited.
     in_fn: bool,
     /// The name of the struct whose fields are being visited, if any.
@@ -180,6 +183,7 @@ impl<'a> Resolver<'a> {
             fn_vars: Vec::new(),
             struct_vars: Vec::new(),
             struct_dims: HashMap::new(),
+            enum_variants: HashMap::new(),
             in_fn: false,
             current_struct: None,
             layer: None,
@@ -207,6 +211,7 @@ impl<'a> Resolver<'a> {
                 ItemKind::Fn(decl) => (decl.name, DefKind::Fn),
                 ItemKind::Layer(decl) => (decl.name, DefKind::Layer),
                 ItemKind::Struct(decl) => (decl.name, DefKind::Struct),
+                ItemKind::Enum(decl) => (decl.name, DefKind::Enum),
                 ItemKind::Const(decl) => (decl.name, DefKind::Const),
                 ItemKind::Error => {
                     item_defs.push(None);
@@ -228,6 +233,25 @@ impl<'a> Resolver<'a> {
             item_defs.push(Some(def));
         }
 
+        // Pass 1b: every enum's variants, so `Shape.Circle` resolves in an
+        // item before the enum. They follow the items, so items keep the
+        // first ids in source order.
+        for (item, def) in file.items.iter().zip(&item_defs) {
+            if let (ItemKind::Enum(decl), Some(def)) = (&item.kind, def) {
+                let variants = decl
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        (
+                            v.name.name,
+                            self.define(v.name, DefKind::Variant { owner: *def }),
+                        )
+                    })
+                    .collect();
+                self.enum_variants.insert(def.0, variants);
+            }
+        }
+
         // Pass 2: the insides of every item.
         for (item, def) in file.items.iter().zip(item_defs) {
             let Some(def) = def else { continue };
@@ -235,6 +259,7 @@ impl<'a> Resolver<'a> {
                 ItemKind::Fn(decl) => self.visit_fn(decl, def, false),
                 ItemKind::Layer(decl) => self.visit_layer(decl, def),
                 ItemKind::Struct(decl) => self.visit_struct(decl, def),
+                ItemKind::Enum(decl) => self.visit_enum(decl, def),
                 ItemKind::Const(decl) => {
                     if let Some(ty) = &decl.ty {
                         self.resolve_type(ty, DimMode::Lookup);
@@ -754,6 +779,72 @@ impl<'a> Resolver<'a> {
             .collect()
     }
 
+    /// An enum's variants and their fields (Stage G2): each name once, and
+    /// the field types resolved as a struct's are, with no dimensions of the
+    /// enum's own.
+    fn visit_enum(&mut self, decl: &efe_parser::EnumDecl<'a>, def: DefId) {
+        self.struct_vars.clear();
+        self.current_struct = Some(decl.name.name);
+        let mut variants: Vec<Ident<'a>> = Vec::new();
+        let defs = self.enum_variants.get(&def.0).cloned().unwrap_or_default();
+        for (variant, &(_, vdef)) in decl.variants.iter().zip(&defs) {
+            let name = variant.name;
+            self.reject_self(name);
+            if let Some(first) = variants.iter().find(|s| s.name == name.name).copied() {
+                self.duplicate_at(name, first.span);
+            } else {
+                variants.push(name);
+            }
+            let mut seen: Vec<Ident<'a>> = Vec::new();
+            for field in &variant.fields {
+                let fname = field.name;
+                self.reject_self(fname);
+                if let Some(first) = seen.iter().find(|s| s.name == fname.name).copied() {
+                    self.duplicate_at(fname, first.span);
+                } else {
+                    seen.push(fname);
+                }
+                self.define(fname, DefKind::Field { owner: vdef });
+                self.resolve_type(&field.ty, DimMode::Struct);
+            }
+        }
+        self.report_single_use(Scope::Struct);
+        self.struct_vars.clear();
+        self.current_struct = None;
+    }
+
+    /// A `match`: its value, then each arm in a scope of its own, holding the
+    /// names its pattern binds (each once).
+    fn visit_match(&mut self, m: &efe_parser::MatchExpr<'a>) {
+        self.visit_expr(&m.scrutinee);
+        for arm in &m.arms {
+            self.push_scope();
+            if let efe_parser::PatternKind::Variant {
+                enum_name,
+                variant,
+                fields,
+                ..
+            } = &arm.pattern.kind
+            {
+                self.resolve_pattern_variant(*enum_name, *variant);
+                let mut bound: Vec<Ident<'a>> = Vec::new();
+                for f in fields {
+                    if f.bind.name == "_" {
+                        continue;
+                    }
+                    if let Some(first) = bound.iter().find(|b| b.name == f.bind.name).copied() {
+                        self.duplicate_at(f.bind, first.span);
+                        continue;
+                    }
+                    bound.push(f.bind);
+                    self.bind_new(f.bind, DefKind::Local { mutable: false });
+                }
+            }
+            self.visit_expr(&arm.body);
+            self.pop_scope();
+        }
+    }
+
     fn visit_struct(&mut self, decl: &StructDecl<'a>, def: DefId) {
         self.struct_vars.clear();
         self.current_struct = Some(decl.name.name);
@@ -944,6 +1035,9 @@ impl<'a> Resolver<'a> {
                     base
                 }
                 ExprKind::Field { base, name } => {
+                    if self.resolve_variant_path(base, *name) {
+                        return;
+                    }
                     self.visit_field_name(base, *name);
                     base
                 }
@@ -989,6 +1083,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             ExprKind::Block(block) => self.visit_block(block),
+            ExprKind::Match(m) => self.visit_match(m),
             ExprKind::Interp(parts) => {
                 for part in parts {
                     if let efe_parser::InterpPart::Hole { expr, .. } = part {
@@ -1061,6 +1156,65 @@ impl<'a> Resolver<'a> {
 
     /// The `name` of `base.name`: checked only for `self.name`, and only when
     /// `self` is in scope (otherwise `self` itself is the error).
+    /// `Shape.Circle`, where `Shape` names an enum (no local hides it): the
+    /// enum is recorded as a type and the variant as a value, at its own
+    /// name. True if `base` named an enum, so it isn't a value to resolve.
+    fn resolve_variant_path(&mut self, base: &Expr<'a>, name: Ident<'a>) -> bool {
+        let ExprKind::Name(enum_name) = base.kind else {
+            return false;
+        };
+        if self.lookup_local(enum_name).is_some() {
+            return false;
+        }
+        let Some(&def) = self.items.get(enum_name) else {
+            return false;
+        };
+        if self.kind(def) != DefKind::Enum {
+            return false;
+        }
+        self.record(base.span, def, Role::Type);
+        self.resolve_variant(def, enum_name, name);
+        true
+    }
+
+    /// A pattern's `Shape.Circle`: `Shape` must name an enum.
+    fn resolve_pattern_variant(&mut self, enum_name: Ident<'a>, variant: Ident<'a>) {
+        match self.items.get(enum_name.name) {
+            Some(&def) if self.kind(def) == DefKind::Enum => {
+                self.record(enum_name.span, def, Role::Type);
+                self.resolve_variant(def, enum_name.name, variant);
+            }
+            Some(&def) => self.wrong_kind_hint(
+                enum_name.name,
+                enum_name.span,
+                def,
+                "an enum",
+                Some(
+                    "a pattern names an enum's variant, as in `Shape.Circle(r)`, or is `_`"
+                        .to_owned(),
+                ),
+            ),
+            None => self.resolve_type_name(enum_name.name, enum_name.span),
+        }
+    }
+
+    /// The variant `name` of the enum `def`, or an error naming the closest.
+    fn resolve_variant(&mut self, def: DefId, enum_name: &str, name: Ident<'a>) {
+        let variants = self.enum_variants.get(&def.0).cloned().unwrap_or_default();
+        if let Some(&(_, v)) = variants.iter().find(|(n, _)| *n == name.name) {
+            self.record(name.span, v, Role::Value);
+            return;
+        }
+        let hint = closest(name.name, variants.iter().map(|(n, _)| *n))
+            .map(|best| format!("did you mean `{enum_name}.{best}`?"));
+        self.error(
+            ResolveErrorKind::UnknownVariant,
+            name.span,
+            format!("`{enum_name}` has no variant `{}`", name.name),
+            hint,
+        );
+    }
+
     fn visit_field_name(&mut self, base: &Expr<'a>, name: Ident<'a>) {
         if matches!(base.kind, ExprKind::Name("self")) && self.self_def.is_some() {
             self.resolve_member(name);
@@ -1280,7 +1434,10 @@ impl<'a> Resolver<'a> {
             return;
         }
         if let Some(&def) = self.items.get(name) {
-            if matches!(self.kind(def), DefKind::Struct | DefKind::Layer) {
+            if matches!(
+                self.kind(def),
+                DefKind::Struct | DefKind::Layer | DefKind::Enum
+            ) {
                 self.record(span, def, Role::Type);
             } else {
                 self.wrong_kind(name, span, def, "a type");
@@ -1308,9 +1465,12 @@ impl<'a> Resolver<'a> {
             .iter()
             .copied()
             .filter(|n| {
-                self.items
-                    .get(n)
-                    .is_some_and(|&d| matches!(self.kind(d), DefKind::Struct | DefKind::Layer))
+                self.items.get(n).is_some_and(|&d| {
+                    matches!(
+                        self.kind(d),
+                        DefKind::Struct | DefKind::Layer | DefKind::Enum
+                    )
+                })
             })
             .chain(prelude::TYPES.iter().copied());
         let hint = closest(name, types).map(|best| format!("did you mean `{best}`?"));
@@ -1675,6 +1835,8 @@ fn describe(kind: DefKind) -> &'static str {
         DefKind::Fn => "a function",
         DefKind::Layer => "a layer",
         DefKind::Struct => "a struct",
+        DefKind::Enum => "an enum",
+        DefKind::Variant { .. } => "a variant",
         DefKind::Const => "a constant",
         DefKind::Member { .. } => "a layer member",
         DefKind::Field { .. } => "a struct field",

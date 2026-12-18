@@ -52,6 +52,8 @@ pub struct Module {
     pub globals: Vec<Global>,
     /// Every struct, in source order.
     pub structs: Vec<StructLayout>,
+    /// Every enum, in source order (Stage G2).
+    pub enums: Vec<EnumLayout>,
     /// Every layer, in source order.
     pub layers: Vec<LayerLayout>,
     /// The name and kind of every declaration of the source, indexed by
@@ -96,6 +98,12 @@ impl Module {
     #[must_use]
     pub fn struct_of(&self, def: DefId) -> Option<&StructLayout> {
         self.structs.iter().find(|s| s.def == def)
+    }
+
+    /// The layout of enum `def`.
+    #[must_use]
+    pub fn enum_of(&self, def: DefId) -> Option<&EnumLayout> {
+        self.enums.iter().find(|e| e.def == def)
     }
 
     /// The layout of layer `def`.
@@ -165,6 +173,57 @@ pub struct FieldLayout {
     pub name: String,
     /// Its type, in terms of the struct's own dimensions.
     pub ty: Ty,
+}
+
+/// An enum's variants, in declared order (Stage G2). A value is one variant,
+/// with that variant's fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumLayout {
+    /// The enum's declaration.
+    pub def: DefId,
+    /// Its name.
+    pub name: String,
+    /// Its variants, in declared order: a variant's index is its place here.
+    pub variants: Vec<VariantLayout>,
+    /// The declaration's span.
+    pub span: Span,
+}
+
+/// One variant of an enum.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantLayout {
+    /// The variant's declaration.
+    pub def: DefId,
+    /// Its name.
+    pub name: String,
+    /// Its fields, in declared order.
+    pub fields: Vec<FieldLayout>,
+}
+
+/// What a `match` arm matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArmPattern {
+    /// Variant `variant` (its index in the layout) of enum `def`.
+    Variant {
+        /// The enum.
+        def: DefId,
+        /// The variant's index.
+        variant: u32,
+    },
+    /// `_`: anything.
+    Wild,
+}
+
+/// One arm of a `match`: its pattern, the fields it binds, and its body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchArm {
+    /// What the arm matches.
+    pub pattern: ArmPattern,
+    /// The fields the arm binds: each field's index in the variant, and the
+    /// value defined at the start of `body` that holds it. In field order.
+    pub binds: Vec<(u32, ValueId)>,
+    /// Run when the pattern matches. It ends as an `if`'s region does.
+    pub body: Region,
 }
 
 /// A layer's members and methods.
@@ -824,6 +883,16 @@ pub enum OpKind {
         /// One value per field.
         fields: Vec<ValueId>,
     },
+    /// An enum value (Stage G2): variant `variant` of enum `def`, with one
+    /// value per field of that variant, in declared order.
+    EnumNew {
+        /// The enum.
+        def: DefId,
+        /// The variant's index in the enum's layout.
+        variant: u32,
+        /// One value per field.
+        fields: Vec<ValueId>,
+    },
     /// A layer value, its params and buffers in declared order.
     LayerNew {
         /// The layer.
@@ -890,6 +959,17 @@ pub enum OpKind {
         then_region: Region,
         /// Run otherwise.
         else_region: Region,
+    },
+    /// `match value { … }` (Stage G2): the first arm whose pattern matches
+    /// `value` runs, with its binds defined; it ends as an `if`'s region
+    /// does. The arms cover every variant of their enum or include `_`; a
+    /// value of another type, possible only when `value`'s type isn't known
+    /// statically, is a runtime error.
+    Match {
+        /// The value matched.
+        value: ValueId,
+        /// The arms, in source order.
+        arms: Vec<MatchArm>,
     },
     /// `for var in range { body }`.
     For {
@@ -962,6 +1042,7 @@ impl OpKind {
             Self::Field { .. } => "field",
             Self::FieldSet { .. } => "field_set",
             Self::StructNew { .. } => "struct.new",
+            Self::EnumNew { .. } => "enum.new",
             Self::LayerNew { .. } => "layer.new",
             Self::Call { .. } => "call",
             Self::CallMethod { .. } => "call.method",
@@ -972,6 +1053,7 @@ impl OpKind {
             Self::LocalGet(_) => "local.get",
             Self::LocalSet(..) => "local.set",
             Self::If { .. } => "if",
+            Self::Match { .. } => "match",
             Self::For { .. } => "for",
             Self::While { .. } => "while",
             Self::LogicThen { op: Logic::And, .. } => "and_then",
@@ -1021,6 +1103,7 @@ impl OpKind {
             Self::Field { base, .. } => vec![*base],
             Self::FieldSet { base, value, .. } => vec![*base, *value],
             Self::StructNew { fields: items, .. }
+            | Self::EnumNew { fields: items, .. }
             | Self::LayerNew { members: items, .. }
             | Self::Call { args: items, .. } => items.clone(),
             Self::CallMethod { base, args, .. } => {
@@ -1036,6 +1119,7 @@ impl OpKind {
             Self::Print(args) => args.iter().map(|(_, a)| *a).collect(),
             Self::Grad { loss, wrt } => vec![*loss, *wrt],
             Self::If { cond, .. } => vec![*cond],
+            Self::Match { value, .. } => vec![*value],
             Self::For { range, .. } => vec![*range],
             Self::LogicThen { lhs, .. } => vec![*lhs],
             Self::Yield(v) | Self::Return(v) => v.iter().copied().collect(),
@@ -1051,6 +1135,7 @@ impl OpKind {
                 else_region,
                 ..
             } => vec![then_region, else_region],
+            Self::Match { arms, .. } => arms.iter().map(|a| &a.body).collect(),
             Self::For { body, .. } => vec![body],
             Self::While { cond, body } => vec![cond, body],
             Self::LogicThen { rhs, .. } => vec![rhs],

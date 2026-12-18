@@ -72,7 +72,8 @@ fn expr(rng: &mut Lcg, depth: u32) -> String {
     }
 }
 
-const HINT: &str = "an untyped bit operation computes as an `i64`; write the type explicitly";
+const HINT: &str =
+    "an untyped bit operation works on 64 bits before it meets a type; write the type explicitly";
 
 #[test]
 fn untyped_bit_expressions_match_typed_ones_or_say_how_to() {
@@ -358,7 +359,7 @@ fn the_hint_reaches_untyped_constants_built_with_bit_operators() {
         assert_eq!(
             e.hint.as_deref(),
             Some(
-                "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!i8(0x0F)`"
+                "an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!i8(0x0F)`"
             ),
             "{top}"
         );

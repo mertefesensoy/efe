@@ -22,7 +22,8 @@ use efe_resolve::{DefId, DefKind};
 
 use super::{Cx, strip_value};
 use crate::ir::{
-    BinOp, Builtin, CheckReason, FnKind, Function, Op, OpKind, Param, Region, Slot, SlotId, ValueId,
+    ArmPattern, BinOp, Builtin, CheckReason, FnKind, Function, MatchArm, Op, OpKind, Param, Region,
+    Slot, SlotId, ValueId,
 };
 use crate::types;
 
@@ -238,6 +239,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
     pub(crate) fn discard(&mut self, e: &Expr<'a>) -> Option<()> {
         match &e.kind {
             ExprKind::If(ie) => self.if_expr(ie, e.span, true).map(|_| ()),
+            ExprKind::Match(m) => self.match_expr(m, e.span, true).map(|_| ()),
             ExprKind::Block(b) => self.block(b, true).map(|_| ()),
             _ => self.expr(e).map(|_| ()),
         }
@@ -664,6 +666,122 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         Some(v)
     }
 
+    // ----- `match` -----
+
+    /// `match value { … }` (Stage G2): one region per arm, each starting
+    /// with the values its pattern binds. With `discard` it has no value. If
+    /// every arm leaves the region, so does the `match`. On the recursion
+    /// path (through the arms), so the work around them runs in helpers.
+    pub(crate) fn match_expr(
+        &mut self,
+        m: &efe_parser::MatchExpr<'a>,
+        span: Span,
+        discard: bool,
+    ) -> Option<ValueId> {
+        let value = self.expr(&m.scrutinee)?;
+        let ty = if discard {
+            types::unit()
+        } else {
+            self.ty_at(span)
+        };
+        let has_value = !matches!(ty, Ty::Unit | Ty::Never);
+        let mut arms = Vec::with_capacity(m.arms.len());
+        for arm in &m.arms {
+            self.begin();
+            let (pattern, binds) = self.arm_pattern(&arm.pattern);
+            self.arm_body(&arm.body, has_value);
+            let body = self.end();
+            arms.push(MatchArm {
+                pattern,
+                binds,
+                body,
+            });
+        }
+        self.finish_match(value, arms, ty, span)
+    }
+
+    /// An arm's pattern, and the values it binds, defined at the start of
+    /// the arm's region, in field order.
+    #[inline(never)]
+    fn arm_pattern(&mut self, p: &efe_parser::Pattern<'a>) -> (ArmPattern, Vec<(u32, ValueId)>) {
+        let efe_parser::PatternKind::Variant {
+            variant, fields, ..
+        } = &p.kind
+        else {
+            return (ArmPattern::Wild, Vec::new());
+        };
+        let Some((def, index, layout)) = self.cx.variant_at(variant.span) else {
+            return (ArmPattern::Wild, Vec::new());
+        };
+        let declared: Vec<(String, Ty)> = layout
+            .fields
+            .iter()
+            .map(|f| (f.name.clone(), f.ty.clone()))
+            .collect();
+        let mut wanted: Vec<(u32, Ident<'a>, Ty)> = Vec::new();
+        for f in fields {
+            if f.bind.name == "_" {
+                continue;
+            }
+            let Some(i) = declared.iter().position(|(n, _)| n == f.field.name) else {
+                continue;
+            };
+            let i = u32::try_from(i).unwrap_or(u32::MAX);
+            wanted.push((i, f.bind, declared[i as usize].1.clone()));
+        }
+        wanted.sort_by_key(|(i, _, _)| *i);
+        let mut binds = Vec::with_capacity(wanted.len());
+        for (i, ident, ty) in wanted {
+            let v = self.new_value(ty);
+            self.bind(ident, Bind::Value(v));
+            binds.push((i, v));
+        }
+        (
+            ArmPattern::Variant {
+                def,
+                variant: index,
+            },
+            binds,
+        )
+    }
+
+    /// An arm's body, ending in `yield` (with its value if the `match` has
+    /// one) unless it left the region.
+    fn arm_body(&mut self, body: &Expr<'a>, has_value: bool) {
+        match &body.kind {
+            ExprKind::Block(b) => self.branch_block(b, has_value),
+            _ if has_value => {
+                if let Some(v) = self.expr(body) {
+                    self.yield_value(Some(v), body.span);
+                }
+            }
+            _ => {
+                if self.discard(body).is_some() {
+                    self.yield_value(None, body.span);
+                }
+            }
+        }
+    }
+
+    /// Emits the `match`; `unreachable` after it if every arm left the
+    /// region.
+    #[inline(never)]
+    fn finish_match(
+        &mut self,
+        value: ValueId,
+        arms: Vec<MatchArm>,
+        ty: Ty,
+        span: Span,
+    ) -> Option<ValueId> {
+        let all = arms.iter().all(|a| Self::diverged(&a.body));
+        let v = self.emit(OpKind::Match { value, arms }, ty, span);
+        if all {
+            self.emit(OpKind::Unreachable, types::unit(), span);
+            return None;
+        }
+        Some(v)
+    }
+
     /// A branch's block, ending in `yield` (with its value if the `if` has
     /// one) unless it left the region.
     fn branch_block(&mut self, b: &Block<'a>, has_value: bool) {
@@ -821,7 +939,7 @@ fn holds_statements(e: &Expr<'_>) -> bool {
     let mut work = vec![e];
     while let Some(e) = work.pop() {
         match &e.kind {
-            ExprKind::If(_) | ExprKind::Block(_) => return true,
+            ExprKind::If(_) | ExprKind::Block(_) | ExprKind::Match(_) => return true,
             ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
             ExprKind::Array(items) => work.extend(items),
             ExprKind::Paren(inner) => work.push(inner),

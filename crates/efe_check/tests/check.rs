@@ -785,7 +785,7 @@ fn a_constant_value_a_typed_use_cant_hold_is_an_error() {
             "fn f(w: u32) -> u32 {\n    let full = !0;\n    w & full\n}",
             "`full` is -1, and `u32` holds only 0 to 4294967295",
             Some(
-                "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!u32(0x0F)`",
+                "an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u32(0x0F)`",
             ),
         ),
         (

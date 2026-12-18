@@ -381,3 +381,43 @@ runtime error: can't convert 1e39 to `f32`, whose largest finite value is 3.4028
         "runtime error: the literal 1e400 is too large for any float type"
     );
 }
+
+/// An overflow's hint names a type that holds the result (G2's follow-up to
+/// G1e): a wider one for a narrow type, `u64` or `i64` across the two 64-bit
+/// types, and a float past them all, since no integer type is wider than
+/// `u64`.
+#[test]
+fn an_overflow_hint_names_a_type_that_holds_the_result() {
+    let hint = |body: &str| {
+        let e = error(&format!("fn main() {{\n{body}\n}}\n"));
+        e.lines()
+            .find_map(|l| l.trim().strip_prefix("= help: ").map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let float = "no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable";
+    let cases = [
+        (
+            "    let a = 200_u8;\n    print(a + a);",
+            "convert to a wider type first, as in `i64(x)`",
+        ),
+        (
+            "    let a = 9223372036854775807_i64;\n    print(a + 1);",
+            "convert first to a type that holds it, as in `u64(x)`",
+        ),
+        (
+            "    let a = 0_u64;\n    print(a - 1);",
+            "convert first to a type that holds it, as in `i64(x)`",
+        ),
+        (
+            "    let a = -9223372036854775807_i64;\n    print(a * 2);",
+            float,
+        ),
+        (
+            "    let x = 0xFFFF_FFFF_FFFF_FFFF + 1;\n    print(x);",
+            float,
+        ),
+    ];
+    for (body, want) in cases {
+        assert_eq!(hint(body), want, "{body}");
+    }
+}

@@ -60,6 +60,11 @@ impl<'a> Fb<'_, '_, 'a> {
                 }
                 // A parenthesized expression is its inner value.
                 ExprKind::Paren(inner) => tasks.push((inner, false)),
+                // `Shape.Empty`: a variant without fields, not a field.
+                ExprKind::Field { name, .. } if self.cx.variant_at(name.span).is_some() => {
+                    let v = self.enum_new(name.span, &[], Vec::new(), node.span);
+                    values.push(v);
+                }
                 ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => {
                     tasks.push((node, true));
                     tasks.push((base, false));
@@ -75,7 +80,14 @@ impl<'a> Fb<'_, '_, 'a> {
                 }
                 ExprKind::Call { callee, args } => {
                     tasks.push((node, true));
-                    push_call_operands(&mut tasks, callee, args);
+                    if self.variant_callee(callee).is_some() {
+                        // `Shape.Circle(r: …)`: the enum's name is no value.
+                        for a in args.iter().rev() {
+                            tasks.push((&a.value, false));
+                        }
+                    } else {
+                        push_call_operands(&mut tasks, callee, args);
+                    }
                 }
                 ExprKind::Grad { expr, wrt } => {
                     tasks.push((node, true));
@@ -181,6 +193,9 @@ impl<'a> Fb<'_, '_, 'a> {
             }
             ExprKind::Call { callee, args } => {
                 let arg_values = pop_n(values, args.len());
+                if let Some(at) = self.variant_callee(callee) {
+                    return self.enum_new(at, args, arg_values, span);
+                }
                 let base = match &callee.kind {
                     ExprKind::Field { .. } => Some(pop(values)),
                     _ => None,
@@ -196,6 +211,44 @@ impl<'a> Fb<'_, '_, 'a> {
             }
             _ => self.unit(span),
         }
+    }
+
+    /// The span of the variant a callee names (`Shape.Circle`), if it is one.
+    fn variant_callee(&self, callee: &Expr<'a>) -> Option<Span> {
+        match &callee.kind {
+            ExprKind::Field { name, .. } if self.cx.variant_at(name.span).is_some() => {
+                Some(name.span)
+            }
+            _ => None,
+        }
+    }
+
+    /// `Shape.Circle(r: …)` or `Shape.Empty`: the variant named at `at`, its
+    /// fields paired by label in declared order (the checker made sure each
+    /// is given once).
+    #[inline(never)]
+    fn enum_new(
+        &mut self,
+        at: Span,
+        args: &[Arg<'a>],
+        values: Vec<ValueId>,
+        span: Span,
+    ) -> ValueId {
+        let Some((def, variant, layout)) = self.cx.variant_at(at) else {
+            return self.unit(span);
+        };
+        let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
+        let fields = pair(&names, None, args, &values);
+        let ty = Ty::Enum { def };
+        self.emit(
+            OpKind::EnumNew {
+                def,
+                variant,
+                fields,
+            },
+            ty,
+            span,
+        )
     }
 
     /// `x[i, a..b]`: the items recurse.
@@ -223,6 +276,7 @@ impl<'a> Fb<'_, '_, 'a> {
         match &e.kind {
             ExprKind::Array(items) => self.array(items, e.span),
             ExprKind::If(ie) => self.if_expr(ie, e.span, false),
+            ExprKind::Match(m) => self.match_expr(m, e.span, false),
             ExprKind::Block(b) => self.block_value(b, e.span),
             ExprKind::Interp(parts) => self.interp(parts, e.span),
             _ => Some(self.flat_leaf(e)),

@@ -289,3 +289,34 @@ fn the_edges_of_path_liveness() {
     let src = "struct St {\n    out: str;\n}\n\nfn shout(st: St) -> str {\n    let mut all = \"\";\n    for i in 0..3 {\n        all = all + st.out + \"!\";\n    }\n    all + st.out\n}\n\nfn main() {\n    let st = St(out: \"ab\");\n    let mut t = St(out: \"x\");\n    for i in 0..2 {\n        print(t.out + \"y\");\n    }\n    print(shout(st), t.out);\n}\n";
     assert_eq!(both(src).0, "xy\nxy\nab!ab!ab!ab x\n");
 }
+
+/// Stage G2a: a `match` arm is a branch like an `if`'s, so an append in an
+/// arm, or through one (`st.out = match t { … }`), writes in place; and the
+/// fields an arm binds move out of a matched value held once, so a value
+/// rebuilt from its own fields appends in place too.
+#[test]
+fn appends_through_match_arms_write_in_place() {
+    let src = "enum Tok {\n    Word(s: str),\n    End,\n}\n\nstruct St {\n    out: str;\n}\n\nfn main() {\n    let mut st = St(out: \"\");\n    let mut t = Tok.Word(s: \"\");\n    for i in 0..1000 {\n        let u = if i % 2 == 0 { Tok.Word(s: \"ab\") } else { Tok.End };\n        st.out = match u {\n            Tok.Word(s) => st.out + s,\n            Tok.End => st.out + \"-\",\n        };\n        t = match t {\n            Tok.Word(s) => Tok.Word(s: s + \"x\"),\n            Tok.End => Tok.End,\n        };\n    }\n    print(len(st.out), t == Tok.End);\n}\n";
+    let (out, copies) = both(src);
+    assert_eq!(out, "1500 false\n");
+    assert_eq!(copies, 0);
+    // On the `_` path `out` keeps its text, so the field built from it
+    // shares it, and the append in the other arm copies: correct, not a
+    // missed move.
+    let src = "enum Tok {\n    Word(s: str),\n    End,\n}\n\nfn main() {\n    let mut out = \"\";\n    for i in 0..10 {\n        match Tok.Word(s: out) {\n            Tok.Word(s) => {\n                out = s + \"x\";\n            }\n            _ => {}\n        }\n    }\n    print(len(out));\n}\n";
+    let (out, copies) = both(src);
+    assert_eq!(out, "10\n");
+    assert_eq!(copies, 10);
+}
+
+/// Stage G2a: a matched value that an arm reads again is not moved into the
+/// `match`, nor are its fields moved out; nor is a top-level enum constant.
+#[test]
+fn a_matched_value_read_again_is_not_moved() {
+    let src = "enum Tok {\n    Word(s: str),\n    End,\n}\n\nlet ORIGIN = Tok.Word(s: \"o\");\n\nfn show(t: Tok) -> str {\n    match t {\n        Tok.Word(s) => s,\n        _ => \"-\",\n    }\n}\n\nfn main() {\n    let u = Tok.Word(s: \"ab\");\n    match u {\n        Tok.Word(s) => print(s, show(u), u),\n        _ => {}\n    }\n    match ORIGIN {\n        Tok.Word(s) => print(s + \"!\"),\n        _ => {}\n    }\n    let v = u;\n    match v {\n        Tok.Word(s) => {\n            let w = s + \"!\";\n            print(w, v, ORIGIN);\n        }\n        _ => {}\n    }\n}\n";
+    let (out, _) = both(src);
+    assert_eq!(
+        out,
+        "ab ab Tok.Word(s: ab)\no!\nab! Tok.Word(s: ab) Tok.Word(s: o)\n"
+    );
+}

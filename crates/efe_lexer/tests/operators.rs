@@ -123,7 +123,12 @@ fn maximal_munch() {
     assert_eq!(kinds("!=="), [K::BangEq, K::Eq]);
     assert_eq!(kinds("! ="), [K::Bang, K::Eq]);
     assert_eq!(kinds("==="), [K::EqEq, K::Eq]);
-    assert_eq!(kinds("=>"), [K::Eq, K::Gt]);
+    // `=>` is one token since Stage G2 (a `match` arm).
+    assert_eq!(kinds("=>"), [K::FatArrow]);
+    assert_eq!(kinds("==>"), [K::EqEq, K::Gt]);
+    assert_eq!(kinds("=>="), [K::FatArrow, K::Eq]);
+    assert_eq!(kinds("= >"), [K::Eq, K::Gt]);
+    assert_eq!(kinds("a=>b"), [ident("a"), K::FatArrow, ident("b")]);
     assert_eq!(kinds("<=>"), [K::LtEq, K::Gt]);
     assert_eq!(kinds("<-"), [K::Lt, K::Minus]);
     assert_eq!(kinds("-->"), [K::Minus, K::Arrow]);
@@ -171,6 +176,22 @@ fn arrow_in_signature() {
             K::RParen,
             K::Arrow,
             K::Tensor,
+        ]
+    );
+}
+
+#[test]
+fn match_is_a_keyword_and_enum_a_name() {
+    // Stage G2 (decision 150): `match` is a keyword, exact spelling only;
+    // `enum` stays an identifier, contextual like `struct`.
+    assert_eq!(kinds("match enum"), [K::Match, ident("enum")]);
+    assert_eq!(
+        kinds("enums matched Match _match"),
+        [
+            ident("enums"),
+            ident("matched"),
+            ident("Match"),
+            ident("_match")
         ]
     );
 }
