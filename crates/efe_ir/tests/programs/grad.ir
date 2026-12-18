@@ -5,8 +5,8 @@ layer @Lin {
 }
 
 fn @Lin.init.W() -> tensor[f32; 4, 2] @3:5..3:57 {
-  %0 = const 4 : _ @3:41..3:42
-  %1 = const 2 : _ @3:44..3:45
+  %0 = const 4 : {integer} @3:41..3:42
+  %1 = const 2 : {integer} @3:44..3:45
   %2 = const 0.5 : f32 @3:52..3:55
   %3 = normal %0, %1, std: %2 : tensor[f32; 4, 2] @3:34..3:56
   return %3 @3:34..3:56
@@ -22,7 +22,7 @@ fn @step(%model: Lin, %x: tensor[f32; B, 4], %y: tensor[i64; B]) -> Step tape @9
   %0 = call @Lin.forward(%model, %x) : tensor[f32; B, 2] @10:30..10:46
   %1 = cross_entropy %0, %y : f32 @10:16..10:50
   %2 = grad %1, wrt: %model : Lin @11:13..11:35
-  %3 = const 0.1 : _ @12:25..12:28
+  %3 = const 0.1 : {float} @12:25..12:28
   %4 = field %2.W : tensor[f32; 4, 2] @12:25..12:32
   %5 = mul %3, %4 : tensor[f32; 4, 2] @12:25..12:32
   %6 = layer.new @Lin(%5) : Lin @12:25..12:32

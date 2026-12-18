@@ -43,7 +43,7 @@ use efe_check::dim::{Atom, Dim, Poly};
 use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
 use efe_ir::{
     BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MemberRole, Module, Op, OpKind,
-    Region, UnOp, ValueId,
+    Region, ValueId,
 };
 use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
@@ -52,7 +52,7 @@ use crate::builtins;
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
-use crate::moves::{self, FIELD_OUT, LAST_READ, Moves, OWN, PLACE_OUT, TAKE_BASE};
+use crate::moves::{self, FIELD_OUT, LAST_READ, Moves, PLACE_OUT};
 use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
@@ -88,6 +88,9 @@ struct Frame {
     env: Env,
     /// Which of this function's values move on their last use.
     moves: Rc<Moves>,
+    /// The op running now (its result): a read of a value whose last use
+    /// it is takes the value.
+    at: ValueId,
 }
 
 pub(crate) struct Interp<'m, 'o> {
@@ -148,18 +151,9 @@ impl<'m, 'o> Interp<'m, 'o> {
     pub(crate) fn run(&mut self) -> R<()> {
         self.stack_base = stack_address();
         for (i, g) in self.m.globals.iter().enumerate() {
-            let mut v = self.invoke(g.init, Vec::new(), g.span, None)?;
-            if g.untyped {
-                // Lowered as typed `i64` ops, an untyped constant's value
-                // carries no flag of its own: take it from the IR, so a use
-                // it doesn't fit gets the decision-125 hint, and one that
-                // `/` computed never silently becomes a float.
-                let (bits, idiv) = provenance(self.m.function(g.init), &self.globals);
-                if let Value::Tensor(t) = &mut v {
-                    t.bits = t.is_int() && bits;
-                    t.idiv = t.is_int() && idiv;
-                }
-            }
+            // An untyped constant's value is weak (decision 136): the bit
+            // and division flags come from the operators that computed it.
+            let v = self.invoke(g.init, Vec::new(), g.span, None)?;
             self.globals[i] = Some(v);
         }
         let Some(main) = self.m.main else {
@@ -400,6 +394,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             slots: vec![None; f.slots.len()],
             env: Env::default(),
             moves: self.moves(func),
+            at: ValueId(u32::MAX),
         };
         self.enter(f, &mut fr, args, at)?;
         if let Some(s) = site {
@@ -600,6 +595,7 @@ impl<'m, 'o> Interp<'m, 'o> {
     }
 
     fn op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
+        fr.at = op.result;
         match &op.kind {
             OpKind::If { .. } => self.if_op(func, f, fr, op),
             OpKind::For { .. } => self.for_op(func, f, fr, op),
@@ -931,10 +927,10 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     // ----- Values -----
 
-    /// The value `v`: moved out of the frame on its last use (an [`OWN`]
-    /// value), shared otherwise.
+    /// The value `v`: moved out of the frame on its last use (the op
+    /// running now is its last reader), shared otherwise.
     fn get(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
-        let own = fr.moves.has(v, OWN);
+        let own = fr.moves.takes(fr.at, v);
         let found = match fr.values.get_mut(v.0 as usize) {
             Some(x) if own => x.take(),
             Some(x) => x.clone(),
@@ -982,7 +978,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             return m.clone();
         }
         let m = Rc::new(if self.moving {
-            moves::analyze(self.m.function(func))
+            moves::analyze(self.m.function(func), self.m)
         } else {
             Moves::none()
         });
@@ -1250,11 +1246,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 index,
                 value,
             } => {
-                let b = if fr.moves.has(op.result, TAKE_BASE) {
-                    self.take(fr, *base, at)?
-                } else {
-                    self.get(fr, *base, at)?
-                };
+                let b = self.get(fr, *base, at)?;
                 let v = self.get(fr, *value, at)?;
                 self.field_set(b, name, *index, v, at)
             }
@@ -1910,7 +1902,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                             t
                         }
                     },
-                    Dt::Var(_) | Dt::Unknown => t,
+                    Dt::Var(_) | Dt::Unknown | Dt::Weak(_) => t,
                 };
                 self.shape(&tt.shape, &t.shape, env, deferred)?;
                 Ok(Value::Tensor(t))
@@ -2256,72 +2248,6 @@ fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
     let mut t = Tensor::new(shape, data);
     t.weak = all_weak && dtype.is_none() && target != ElemType::Bool;
     Ok(t)
-}
-
-/// Whether a value `f` returns was computed by a bit operator (`& | ^ << >>
-/// !`), and whether by an integer `/`, or from a value that was, a constant
-/// named included (`globals`, computed in order): an untyped constant such
-/// as `1 << 7`, `7 / 2` or `Q + 1`, whose stored `i64` must still say so
-/// where it is used (decision 125, and decision 133's fix). Its result is an
-/// integer, so a `!` here is the bitwise one. An explicit conversion ends
-/// the chain.
-fn provenance(f: &Function, globals: &[Option<Value>]) -> (bool, bool) {
-    fn int(ty: &Ty) -> bool {
-        matches!(ty, Ty::Tensor(t) if matches!(t.dtype, Dt::Known(e) if !efe_check::ty::is_float(e)))
-    }
-    fn walk(
-        r: &Region,
-        globals: &[Option<Value>],
-        flags: &mut HashMap<ValueId, (bool, bool)>,
-        found: &mut (bool, bool),
-    ) {
-        for op in &r.ops {
-            let mut from = (false, false);
-            match &op.kind {
-                OpKind::Convert(_) => {}
-                OpKind::GlobalGet(g) => {
-                    if let Some(Some(Value::Tensor(t))) = globals.get(g.0 as usize) {
-                        from = (t.bits, t.idiv);
-                    }
-                }
-                kind => {
-                    for v in kind.operands() {
-                        if let Some(&(b, d)) = flags.get(&v) {
-                            from = (from.0 || b, from.1 || d);
-                        }
-                    }
-                    from.0 |= matches!(
-                        kind,
-                        OpKind::Unary(UnOp::Not, _)
-                            | OpKind::Binary(
-                                BinOp::BitAnd
-                                    | BinOp::BitOr
-                                    | BinOp::BitXor
-                                    | BinOp::Shl
-                                    | BinOp::Shr,
-                                _,
-                                _
-                            )
-                    );
-                    from.1 |= matches!(kind, OpKind::Binary(BinOp::Div, _, _)) && int(&op.ty);
-                }
-            }
-            if from != (false, false) {
-                flags.insert(op.result, from);
-            }
-            if let OpKind::Return(Some(v)) = &op.kind {
-                if let Some(&(b, d)) = flags.get(v) {
-                    *found = (found.0 || b, found.1 || d);
-                }
-            }
-            for inner in op.kind.regions() {
-                walk(inner, globals, flags, found);
-            }
-        }
-    }
-    let mut found = (false, false);
-    walk(&f.body, globals, &mut HashMap::new(), &mut found);
-    found
 }
 
 /// The address of a local of this call, as a number: how deep the stack is.

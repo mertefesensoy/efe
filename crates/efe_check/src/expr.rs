@@ -614,7 +614,7 @@ impl<'a> Checker<'a, '_> {
                 // kind is left to the program's run.
                 _ => true,
             },
-            Dt::Unknown => true,
+            Dt::Unknown | Dt::Weak(_) => true,
         };
         if ok {
             return Ty::from_tensor(TensorTy {
@@ -744,7 +744,7 @@ impl<'a> Checker<'a, '_> {
                     Dt::Known(e) => is_int(e),
                     Dt::Var(_) => self.infer.kind(dt) != Some(Kind::Float),
                     Dt::Param(p) => self.infer.param_within(p, Kind::Int),
-                    Dt::Unknown => true,
+                    Dt::Unknown | Dt::Weak(_) => true,
                 };
                 rank_ok && dt_ok
             }
@@ -763,7 +763,7 @@ impl<'a> Checker<'a, '_> {
                 Dt::Known(e) => is_float(e),
                 Dt::Var(_) => self.infer.kind(t.dtype) != Some(Kind::Int),
                 Dt::Param(p) => self.infer.param_within(p, Kind::Float),
-                Dt::Unknown => true,
+                Dt::Unknown | Dt::Weak(_) => true,
             },
             Ty::Layer { .. } | Ty::Unknown | Ty::Error | Ty::Never => true,
             _ => false,
@@ -1452,7 +1452,7 @@ impl<'a> Checker<'a, '_> {
         let fits = match self.infer.resolve(got) {
             Dt::Known(e) => crate::infer::Infer::admits(need, e),
             Dt::Param(p) => self.infer.param_within(p, need),
-            Dt::Var(_) | Dt::Unknown => true,
+            Dt::Var(_) | Dt::Unknown | Dt::Weak(_) => true,
         };
         (need != Kind::Any && !fits).then_some(need)
     }

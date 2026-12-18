@@ -33,7 +33,7 @@ fn both(src: &str) -> (String, u64) {
 /// The five shapes of decision 122, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
-    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\n";
+    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\n";
     let body = |name: &'static str, init: &str, each: &str, show: &str| {
         (
             name,
@@ -72,6 +72,24 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "let mut x = zeros(4);",
             "x = step(x);",
             "i64(x[0])",
+        ),
+        body(
+            "state through a struct",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st = next(st, piece);",
+            "len(st.out)",
+        ),
+        body(
+            "state through a struct, with a `let`",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st = next2(st, piece);",
+            "len(st.out)",
+        ),
+        body(
+            "a field in a branch",
+            "let mut st = St(out: \"\", a: In(out: \"\"), w: zeros(4), n: 0);",
+            "st.out = if i % 2 == 0 { st.out + piece } else { emit(st.out, piece) };",
+            "len(st.out)",
         ),
         body(
             "a tensor field",
@@ -120,7 +138,11 @@ fn every_shape_takes_linear_time() {
     };
     let small = shapes(10_000, &piece);
     let large = shapes(40_000, &piece);
-    for ((name, s), (_, l)) in small.iter().zip(&large).take(4) {
+    for ((name, s), (_, l)) in small
+        .iter()
+        .zip(&large)
+        .filter(|((n, _), _)| !n.contains("tensor"))
+    {
         let (ts, tl) = (time(s), time(l));
         let ratio = tl.as_secs_f64() / ts.as_secs_f64().max(1e-9);
         assert!(
@@ -240,4 +262,30 @@ fn every_program_runs_the_same_with_moves_off() {
         ran += 1;
     }
     assert!(ran >= 20, "only {ran} programs ran");
+}
+
+#[test]
+fn the_edges_of_path_liveness() {
+    // Decision 135's edges. Reading all of `st` keeps every `st.…` path
+    // live: the field can't move, so each append copies, and the value read
+    // whole sees the old text.
+    let src = "struct St {\n    out: str;\n}\n\nfn whole(st: St) -> i64 {\n    len(st.out)\n}\n\nfn main() {\n    let mut st = St(out: \"ab\");\n    let mut seen = 0;\n    for i in 0..3 {\n        st.out = st.out + \"c\";\n        seen = seen + whole(st);\n    }\n    print(st.out, seen);\n}\n";
+    let (out, copies) = both(src);
+    assert_eq!(out, "abccc 12\n");
+    assert_eq!(copies, 0, "`whole(st)` after the write reads the new text");
+    let src = "struct St {\n    out: str;\n}\n\nfn main() {\n    let mut st = St(out: \"ab\");\n    let mut keep = st;\n    for i in 0..3 {\n        st.out = st.out + \"c\";\n        keep = st;\n    }\n    print(st.out, keep.out);\n}\n";
+    let (out, copies) = both(src);
+    assert_eq!(out, "abccc abccc\n");
+    assert_eq!(
+        copies, 3,
+        "`keep = st` shares the text, so each next append copies"
+    );
+    // Assigning `st.inner` ends `st.inner.s`: the read just before it is the
+    // path's last use, so it moves, and the loop makes no copy.
+    let src = "struct In {\n    s: str;\n}\n\nstruct St {\n    inner: In;\n    n: i64;\n}\n\nfn main() {\n    let mut st = St(inner: In(s: \"\"), n: 0);\n    for i in 0..1000 {\n        let t = st.inner.s + \"x\";\n        st.inner = In(s: t);\n    }\n    print(len(st.inner.s));\n}\n";
+    assert_eq!(both(src), ("1000\n".to_owned(), 0));
+    // A value the next pass of a loop needs never moves: a parameter's field
+    // read in a loop, and a slot's field read without a write.
+    let src = "struct St {\n    out: str;\n}\n\nfn shout(st: St) -> str {\n    let mut all = \"\";\n    for i in 0..3 {\n        all = all + st.out + \"!\";\n    }\n    all + st.out\n}\n\nfn main() {\n    let st = St(out: \"ab\");\n    let mut t = St(out: \"x\");\n    for i in 0..2 {\n        print(t.out + \"y\");\n    }\n    print(shout(st), t.out);\n}\n";
+    assert_eq!(both(src).0, "xy\nxy\nab!ab!ab!ab x\n");
 }

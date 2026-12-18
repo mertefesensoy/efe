@@ -113,6 +113,12 @@ pub(crate) struct Checker<'a, 'r> {
     pub(crate) int_div: HashSet<DefId>,
     /// Each use of one of them, with its type, checked once types settle.
     pub(crate) div_uses: Vec<(Span, Dt, DefId)>,
+    /// The value an untyped constant or adaptive local will have, where it
+    /// is certain while compiling, and whether bit operators computed it
+    /// (decision 137).
+    pub(crate) const_vals: HashMap<DefId, (crate::consts::ConstVal, bool)>,
+    /// Each use of one of them, with its type, checked once types settle.
+    pub(crate) value_uses: Vec<(Span, Dt, DefId)>,
     pub(crate) fns: HashMap<DefId, FnSig<'a>>,
     pub(crate) structs: HashMap<DefId, StructInfo<'a>>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -184,6 +190,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             adaptive: HashMap::new(),
             int_div: HashSet::new(),
             div_uses: Vec::new(),
+            const_vals: HashMap::new(),
+            value_uses: Vec::new(),
             fns: HashMap::new(),
             structs: HashMap::new(),
             layers: HashMap::new(),
@@ -1096,6 +1104,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                     {
                         self.int_div.insert(def);
                     }
+                    if untyped.is_some() {
+                        self.note_value(def, &decl.value);
+                    }
                     ConstInfo { ty, untyped }
                 }
             };
@@ -1284,6 +1295,11 @@ impl<'a, 'r> Checker<'a, 'r> {
                 let constant = !*mutable && ty.is_none() && self.constant_expr(value);
                 let division = constant && self.has_division(value);
                 self.bind_let(*name, ty.as_ref(), got, value.span, (constant, division));
+                if let Some(def) = self.def_of(*name) {
+                    if self.adaptive.contains_key(&def) {
+                        self.note_value(def, value);
+                    }
+                }
                 Ty::Unit
             }
             StmtKind::Assign { target, value } => {
@@ -1385,11 +1401,107 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
     }
 
-    /// Records a use of a constant whose value a `/` computed, to check its
-    /// type once inference is done.
+    /// Records a use of a constant whose value a `/` computed, or whose
+    /// value is known, to check its type once inference is done.
     pub(crate) fn note_division_use(&mut self, def: DefId, span: Span, ty: &Ty) {
-        if let (true, Ty::Tensor(t)) = (self.int_div.contains(&def), ty) {
-            self.div_uses.push((span, t.dtype, def));
+        if let Ty::Tensor(t) = ty {
+            if self.int_div.contains(&def) {
+                self.div_uses.push((span, t.dtype, def));
+            }
+            if self.const_vals.contains_key(&def) {
+                self.value_uses.push((span, t.dtype, def));
+            }
+        }
+    }
+
+    /// Computes constant `def`'s value from `value`, if that is certain.
+    fn note_value(&mut self, def: DefId, value: &Expr<'a>) {
+        let known = crate::consts::eval(value, &|e| {
+            self.use_def(e.span)
+                .and_then(|d| self.const_vals.get(&d))
+                .map(|(v, _)| *v)
+        });
+        if let Some(v) = known {
+            let bits = self.has_bits(value);
+            self.const_vals.insert(def, (v, bits));
+        }
+    }
+
+    /// True if a bit operator computed `e`, or a constant it names.
+    fn has_bits(&self, e: &Expr<'a>) -> bool {
+        use efe_parser::{BinaryOp as B, ExprKind as E, UnaryOp as U};
+        match &e.kind {
+            E::Binary { op, lhs, rhs } => {
+                matches!(op, B::BitAnd | B::BitOr | B::BitXor | B::Shl | B::Shr)
+                    || self.has_bits(lhs)
+                    || self.has_bits(rhs)
+            }
+            E::Unary { op, operand } => *op == U::Not || self.has_bits(operand),
+            E::Paren(inner) => self.has_bits(inner),
+            E::Name(_) => self
+                .use_def(e.span)
+                .and_then(|d| self.const_vals.get(&d))
+                .is_some_and(|(_, b)| *b),
+            _ => false,
+        }
+    }
+
+    /// Reports each typed use of a constant whose known value the use's type
+    /// can't hold, by the literal check's rules (decision 137): an integer
+    /// outside an integer type's range, or a number past a float type's
+    /// finite range. Uses whose type the program learns when it runs are
+    /// checked then.
+    #[inline(never)]
+    fn constant_ranges(&mut self, reported: &HashSet<(usize, usize)>) {
+        use crate::consts::ConstVal;
+        for (span, dt, def) in std::mem::take(&mut self.value_uses) {
+            if reported.contains(&(span.start, span.end)) {
+                continue;
+            }
+            let Dt::Known(ElemType::Num(d)) = self.infer.resolve(dt) else {
+                continue;
+            };
+            let Some(&(value, bits)) = self.const_vals.get(&def) else {
+                continue;
+            };
+            let name = self.text(span);
+            let ty = d.as_str();
+            let (message, hint) = match value {
+                ConstVal::Int(v) if is_int(ElemType::Num(d)) => {
+                    let (lo, hi) = int_range(d);
+                    if (lo..=hi).contains(&v) {
+                        continue;
+                    }
+                    let hint = bits.then(|| {
+                        format!(
+                            "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!{ty}(0x0F)`"
+                        )
+                    });
+                    (
+                        format!("`{name}` is {v}, and `{ty}` holds only {lo} to {hi}"),
+                        hint,
+                    )
+                }
+                ConstVal::Int(_) | ConstVal::Float(_) if is_float(ElemType::Num(d)) => {
+                    #[allow(clippy::cast_precision_loss)]
+                    let (v, shown) = match value {
+                        ConstVal::Int(v) => (v as f64, v.to_string()),
+                        ConstVal::Float(v) => (v, show_float(v)),
+                    };
+                    if !value_overflows(v, d) {
+                        continue;
+                    }
+                    (
+                        format!("`{name}` is {shown}, beyond the finite range of `{ty}`"),
+                        Some(format!(
+                            "the largest finite `{ty}` is {}; use a wider type for larger values",
+                            largest_finite(d)
+                        )),
+                    )
+                }
+                _ => continue,
+            };
+            self.error(CheckErrorKind::LiteralRange, span, message, None, hint);
         }
     }
 
@@ -1399,6 +1511,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// open but of float kind, is an error; `f32(q)` converts explicitly.
     #[inline(never)]
     fn division_uses(&mut self) {
+        let mut reported = HashSet::new();
         for (span, dt, _) in std::mem::take(&mut self.div_uses) {
             let shown = match self.infer.resolve(dt) {
                 Dt::Known(ElemType::Num(d)) if is_float(ElemType::Num(d)) => Some(d.as_str()),
@@ -1414,6 +1527,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             } else {
                 format!("`{ty}`")
             };
+            reported.insert((span.start, span.end));
             self.error(
                 CheckErrorKind::IntegerDivision,
                 span,
@@ -1426,6 +1540,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 )),
             );
         }
+        self.constant_ranges(&reported);
     }
 
     /// True if `e` is built only from number literals, arithmetic and bit
@@ -2409,9 +2524,33 @@ fn ty_dims(ty: &Ty) -> Vec<Dim> {
 /// finite value is itself even (`f8e4m3`'s 448).
 fn float_overflows(digits: &str, d: efe_parser::Dtype) -> bool {
     use efe_parser::Dtype as D;
+    match d {
+        D::F32 => digits.parse::<f32>().is_ok_and(f32::is_infinite),
+        D::F64 => digits.parse::<f64>().is_ok_and(f64::is_infinite),
+        _ => digits.parse::<f64>().is_ok_and(|v| narrow_overflows(v, d)),
+    }
+}
+
+/// True if the `f64` value `v`, a constant's value, rounds past the largest
+/// finite value of float type `d` when the program converts it: the same
+/// rule as [`float_overflows`] for a literal, from the value instead of its
+/// digits, with the same table for the narrow types (decision 137).
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) fn value_overflows(v: f64, d: efe_parser::Dtype) -> bool {
+    use efe_parser::Dtype as D;
+    match d {
+        D::F32 => v.is_finite() && (v as f32).is_infinite(),
+        D::F64 => false,
+        _ => narrow_overflows(v, d),
+    }
+}
+
+/// For a narrow float type `d`: true if `v` lies past the halfway point
+/// between `d`'s largest finite value and the next one up, or on it when
+/// the tie goes up.
+fn narrow_overflows(v: f64, d: efe_parser::Dtype) -> bool {
+    use efe_parser::Dtype as D;
     let (halfway, tie_overflows) = match d {
-        D::F32 => return digits.parse::<f32>().is_ok_and(f32::is_infinite),
-        D::F64 => return digits.parse::<f64>().is_ok_and(f64::is_infinite),
         // 65504 + 32 / 2; its last mantissa bit is odd.
         D::F16 => (65_520.0, true),
         // (2 - 2^-7) * 2^127 + 2^119 = (2 - 2^-8) * 2^127; odd.
@@ -2422,9 +2561,7 @@ fn float_overflows(digits: &str, d: efe_parser::Dtype) -> bool {
         D::F8E4M3 => (464.0, false),
         _ => return false,
     };
-    let Ok(v) = digits.parse::<f64>() else {
-        return false;
-    };
+    let v = v.abs();
     v > halfway || (v == halfway && tie_overflows)
 }
 
@@ -2446,4 +2583,15 @@ fn largest_finite(d: efe_parser::Dtype) -> &'static str {
 /// the literal is an integer that no context made a float.
 fn weak_int(ty: Option<&Ty>) -> bool {
     matches!(ty, Some(Ty::Tensor(t)) if matches!(t.dtype, Dt::Known(e) if is_int(e)))
+}
+
+/// A float for a message: plain unless that is long (`0.5`, `70000.5`,
+/// `1e39`).
+fn show_float(v: f64) -> String {
+    let plain = format!("{v}");
+    if plain.len() > 16 {
+        format!("{v:e}")
+    } else {
+        plain
+    }
 }

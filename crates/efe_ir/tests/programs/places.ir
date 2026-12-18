@@ -3,8 +3,8 @@ struct @Pair[B] { a: tensor[f32; B, 4], b: tensor[f32; B] }
 fn @mask(%n: i64) -> tensor[f32; 4, 4] @6:1..14:2 {
   local $m: tensor[f32; 4, 4]
   local $count: i64
-  %0 = const 4 : _ @7:23..7:24
-  %1 = const 4 : _ @7:26..7:27
+  %0 = const 4 : {integer} @7:23..7:24
+  %1 = const 4 : {integer} @7:26..7:27
   %2 = zeros %0, %1 : tensor[f32; 4, 4] @7:17..7:28
   local.set $m, %2 @7:5..7:29
   %3 = const 0 : i64 @8:21..8:22
@@ -37,8 +37,8 @@ fn @update(%p: Pair[B]) -> Pair[B] @16:1..21:2 {
   %5 = field_set %4.b, %3 : Pair[B] @18:5..18:8
   local.set $q, %5 @18:5..18:21
   %6 = const 3.0 : f32 @19:17..19:20
-  %7 = const 0 : _ @19:9..19:10
-  %8 = const 1 : _ @19:12..19:13
+  %7 = const 0 : {integer} @19:9..19:10
+  %8 = const 1 : {integer} @19:12..19:13
   %9 = local.get $q : Pair[B] @19:5..19:6
   %10 = field %9.a : tensor[f32; B, 4] @19:5..19:8
   %11 = index_set %10[%7, %8], %6 : tensor[f32; B, 4] @19:5..19:14

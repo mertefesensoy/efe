@@ -1,13 +1,13 @@
 
 fn @drops(%x: unknown) @6:1..8:2 {
-  %0 = const 1 : _ @7:9..7:10
+  %0 = const 1 : {integer} @7:9..7:10
   %1 = add %x, %0 : unknown @7:5..7:10
   check %1, dropped_tail @7:5..7:10
   return @7:5..7:10
 }
 
 fn @returns_early(%x: unknown) @10:1..15:2 {
-  %0 = const 0 : _ @11:12..11:13
+  %0 = const 0 : {integer} @11:12..11:13
   %1 = gt %x, %0 : unknown @11:8..11:13
   if %1 @11:5..13:6 {
     check %x, dropped_return @12:16..12:17
@@ -20,12 +20,12 @@ fn @returns_early(%x: unknown) @10:1..15:2 {
 }
 
 fn @branches(%x: unknown) @17:1..19:2 {
-  %0 = const 0 : _ @18:12..18:13
+  %0 = const 0 : {integer} @18:12..18:13
   %1 = gt %x, %0 : unknown @18:8..18:13
   if %1 @18:5..18:34 {
     yield @18:14..18:19
   } else {
-    %2 = const 1 : _ @18:31..18:32
+    %2 = const 1 : {integer} @18:31..18:32
     %3 = add %x, %2 : unknown @18:27..18:32
     yield @18:25..18:34
   }
@@ -33,7 +33,7 @@ fn @branches(%x: unknown) @17:1..19:2 {
 }
 
 fn @any(%x: unknown) -> unknown @21:1..23:2 {
-  %0 = const 2 : _ @22:9..22:10
+  %0 = const 2 : {integer} @22:9..22:10
   %1 = mul %x, %0 : unknown @22:5..22:10
   return %1 @22:5..22:10
 }

@@ -27,6 +27,21 @@ pub enum Dt {
     Var(u32),
     /// Any element type (`_`, or nothing known).
     Unknown,
+    /// A weak value's element type (C4): no context determined it, so it is
+    /// computed as an `i64` or `f64` and takes the type it meets when the
+    /// program runs. Only lowering makes it, from the checker's weak values;
+    /// written `{integer}` or `{float}`, as messages write them (decision
+    /// 136).
+    Weak(WeakKind),
+}
+
+/// The kind of a weak value: what it may become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WeakKind {
+    /// An integer, which may become any number type.
+    Int,
+    /// A float, which may become any float type.
+    Float,
 }
 
 /// What stands for any number of dimensions in a shape.
@@ -242,6 +257,8 @@ pub fn write_dt(out: &mut String, dt: Dt, names: &impl Names) {
         Dt::Param(def) => out.push_str(&names.def_name(def)),
         Dt::Var(v) => out.push_str(&names.var_text(v)),
         Dt::Unknown => out.push('_'),
+        Dt::Weak(WeakKind::Int) => out.push_str("{integer}"),
+        Dt::Weak(WeakKind::Float) => out.push_str("{float}"),
     }
 }
 

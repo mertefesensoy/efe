@@ -1,0 +1,131 @@
+//! A constant's value while compiling (decision 137): the value an untyped
+//! constant or an adaptive local will have when the program runs, so a typed
+//! use that can't hold it is reported while compiling, as `x + 300` with a
+//! `u8` `x` is.
+//!
+//! The evaluation mirrors the interpreter's weak arithmetic exactly, or gives
+//! up: an integer is exact in `i128` and must end in `i64`'s or `u64`'s range,
+//! stored as an `i64` when it fits one and as a `u64` otherwise, which decides
+//! what `!` and `<<` do to it; a float is an `f64`. Anything the run would
+//! report (an overflow, a division by zero, a negative power, a shift count
+//! out of range), a call, or a name without a known value gives up, and the
+//! run checks the value instead, where it happens.
+
+use efe_parser::{BinaryOp as B, Expr, ExprKind as E, Lit, UnaryOp as U};
+
+/// A constant's value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ConstVal {
+    /// A weak integer, within `i64::MIN..=u64::MAX`.
+    Int(i128),
+    /// A weak float.
+    Float(f64),
+}
+
+/// The value of `e`, if the evaluation is certain; `name` gives the value of
+/// a name (another constant), if it has one.
+pub(crate) fn eval(e: &Expr<'_>, name: &dyn Fn(&Expr<'_>) -> Option<ConstVal>) -> Option<ConstVal> {
+    match &e.kind {
+        E::Lit(Lit::Int {
+            digits,
+            suffix: None,
+        }) => int(i128::try_from(efe_lexer::int_value(digits)?).ok()?),
+        E::Lit(Lit::Float {
+            digits,
+            suffix: None,
+        }) => digits.replace('_', "").parse().ok().map(ConstVal::Float),
+        E::Paren(inner) => eval(inner, name),
+        E::Name(_) => name(e),
+        E::Unary { op, operand } => match (op, eval(operand, name)?) {
+            (U::Neg, ConstVal::Int(x)) => int(x.checked_neg()?),
+            (U::Neg, ConstVal::Float(x)) => Some(ConstVal::Float(-x)),
+            (U::Not, ConstVal::Int(x)) => {
+                let (bits, signed) = storage(x);
+                int(if signed {
+                    !x
+                } else {
+                    x ^ ((1_i128 << bits) - 1)
+                })
+            }
+            _ => None,
+        },
+        E::Binary { op, lhs, rhs } => {
+            let (a, b) = (eval(lhs, name)?, eval(rhs, name)?);
+            match (a, b) {
+                (ConstVal::Int(x), ConstVal::Int(y)) => int_op(*op, x, y),
+                (ConstVal::Int(_), ConstVal::Float(_)) | (ConstVal::Float(_), ConstVal::Int(_)) => {
+                    float_op(*op, as_f64(a), as_f64(b))
+                }
+                (ConstVal::Float(x), ConstVal::Float(y)) => float_op(*op, x, y),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `x` as a weak integer, if it is one: within `i64`'s or `u64`'s range.
+fn int(x: i128) -> Option<ConstVal> {
+    (i128::from(i64::MIN)..=i128::from(u64::MAX))
+        .contains(&x)
+        .then_some(ConstVal::Int(x))
+}
+
+/// How the run stores a weak integer: an `i64` if it fits, else a `u64`;
+/// its width and whether it is signed.
+fn storage(x: i128) -> (u32, bool) {
+    (64, i64::try_from(x).is_ok())
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn as_f64(v: ConstVal) -> f64 {
+    match v {
+        ConstVal::Int(x) => x as f64,
+        ConstVal::Float(x) => x,
+    }
+}
+
+fn int_op(op: B, x: i128, y: i128) -> Option<ConstVal> {
+    let r = match op {
+        B::Add => x.checked_add(y)?,
+        B::Sub => x.checked_sub(y)?,
+        B::Mul => x.checked_mul(y)?,
+        B::Div => x.checked_div(y)?,
+        B::Rem => x.checked_rem(y)?,
+        B::Pow => x.checked_pow(u32::try_from(y).ok()?)?,
+        B::BitAnd => x & y,
+        B::BitOr => x | y,
+        B::BitXor => x ^ y,
+        B::Shl | B::Shr => {
+            let (bits, signed) = storage(x);
+            let c = u32::try_from(y).ok().filter(|c| *c < bits)?;
+            if op == B::Shr {
+                x >> c
+            } else {
+                // The low `bits` bits of the shifted value, read back in
+                // the storage type, as the run does.
+                #[allow(clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+                let raw = (((x as u128) << c) & ((1_u128 << bits) - 1)) as i128;
+                if signed && raw >> (bits - 1) & 1 == 1 {
+                    raw - (1_i128 << bits)
+                } else {
+                    raw
+                }
+            }
+        }
+        _ => return None,
+    };
+    int(r)
+}
+
+fn float_op(op: B, x: f64, y: f64) -> Option<ConstVal> {
+    let r = match op {
+        B::Add => x + y,
+        B::Sub => x - y,
+        B::Mul => x * y,
+        B::Div => x / y,
+        B::Rem => x % y,
+        B::Pow => x.powf(y),
+        _ => return None,
+    };
+    Some(ConstVal::Float(r))
+}

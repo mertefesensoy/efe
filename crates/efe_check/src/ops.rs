@@ -431,7 +431,7 @@ impl<'a> Checker<'a, '_> {
                 self.infer.unify(float, tt.dtype).is_ok()
             }
             Dt::Param(_) => return !self.lacks_kind(tt.dtype, Kind::Float, "scaling a layer", at),
-            Dt::Unknown => true,
+            Dt::Unknown | Dt::Weak(_) => true,
         };
         if !fits {
             let shown = self.show_dt(tt.dtype);
@@ -587,7 +587,7 @@ impl<'a> Checker<'a, '_> {
                 ),
                 // No bound makes `E` a `bool`.
                 Dt::Param(_) => true,
-                Dt::Unknown => false,
+                Dt::Unknown | Dt::Weak(_) => false,
             };
             if not_bool {
                 let shown = self.show_dt(dt);

@@ -766,6 +766,65 @@ fn a_literal_whose_type_is_known_only_at_runtime_is_checked_then() {
 }
 
 #[test]
+fn a_constant_value_a_typed_use_cant_hold_is_an_error() {
+    // Decision 137: where a constant's value is known while compiling, a
+    // typed use that can't hold it is reported then, as `b + 300` is, by the
+    // literal check's rules.
+    let cases = [
+        (
+            "fn f(b: u8) -> u8 {\n    let k = 300;\n    b + k\n}",
+            "`k` is 300, and `u8` holds only 0 to 255",
+            None,
+        ),
+        (
+            "let K = 300;\nfn f(b: u8) -> u8 { b + K }",
+            "`K` is 300, and `u8` holds only 0 to 255",
+            None,
+        ),
+        (
+            "fn f(w: u32) -> u32 {\n    let full = !0;\n    w & full\n}",
+            "`full` is -1, and `u32` holds only 0 to 4294967295",
+            Some(
+                "an untyped bit operation computes as an `i64`; write the type explicitly, as in `!u32(0x0F)`",
+            ),
+        ),
+        (
+            "fn f(x: f32) -> f32 {\n    let big = 1e39;\n    x * big\n}",
+            "`big` is 1e39, beyond the finite range of `f32`",
+            Some("the largest finite `f32` is 3.4028235e38; use a wider type for larger values"),
+        ),
+        (
+            "let H = 70000;\nfn f(h: f16) -> f16 { h * H }",
+            "`H` is 70000, beyond the finite range of `f16`",
+            Some("the largest finite `f16` is 65504; use a wider type for larger values"),
+        ),
+        (
+            "let ALL = 0xFFFF_FFFF_FFFF_FFFF;\nfn f(x: i64) -> i64 { x & ALL }",
+            "`ALL` is 18446744073709551615, and `i64` holds only -9223372036854775808 to 9223372036854775807",
+            None,
+        ),
+    ];
+    for (src, message, hint) in cases {
+        let e = one_error(src);
+        assert_eq!(e.0, K::LiteralRange, "{src}");
+        assert_eq!(e.1, message, "{src}");
+        assert_eq!(e.4.as_deref(), hint, "{src}");
+    }
+    // What fits, or isn't known: 1e-50 rounds to 0.0 as `x * 1e-50` does; a
+    // value from a call is checked when the program runs; `1 / 0` in a
+    // function never called stops nothing (decision 129); a `u64` mask
+    // serves a `u64`; untyped code learns the type when it runs.
+    clean("fn f(x: f32) -> f32 {\n    let tiny = 1e-50;\n    x * tiny + x * 1e-50\n}");
+    clean("let C = sqrt(4.0);\nlet D = C * 1e39;\nfn f(x: f32) -> f32 { x * D }");
+    clean("fn never() {\n    let d = 1 / 0;\n    print(d);\n}");
+    clean("let ALL = 0xFFFF_FFFF_FFFF_FFFF;\nfn f(x: u64) -> u64 { x & ALL }");
+    clean("fn f(u) {\n    let k = 300;\n    print(u + k);\n}");
+    clean(
+        "let M = 0x3F;\nfn f(w: u32, b: u8) -> u8 {\n    let k = 200;\n    print(w & M);\n    b - k + M\n}",
+    );
+}
+
+#[test]
 fn an_integer_constant_from_division_is_never_a_float() {
     // Decision 133's fix: `let q = 7 / 2;` is 3, so `x * q` with an `f32`
     // `x` would be 9.0 where `x * (7 / 2)` is 10.5. Local or top-level,

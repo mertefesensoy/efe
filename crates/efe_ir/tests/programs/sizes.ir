@@ -21,9 +21,9 @@ fn @Lin.forward(%self: Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5..1
   %1 = matmul %x, %0 : tensor[f32; R, O] @12:9..12:19
   %2 = field %self.b : tensor[f32; O] @12:22..12:28
   %3 = add %1, %2 : tensor[f32; R, O] @12:9..12:28
-  %4 = dim %x, 0 : _ @12:37..12:38
+  %4 = dim %x, 0 : {integer} @12:37..12:38
   %5 = field %self.W : tensor[f32; I, O] @12:40..12:41
-  %6 = dim %5, 1 : _ @12:40..12:41
+  %6 = dim %5, 1 : {integer} @12:40..12:41
   %7 = zeros %4, %6 : tensor[f32; R, O] @12:31..12:42
   %8 = add %3, %7 : tensor[f32; R, O] @12:9..12:42
   return %8 @12:9..12:42
@@ -47,7 +47,7 @@ fn @sizes(%x: tensor[f32; B, T, .., D], %o: Outer[M]) -> i64 @16:1..18:2 {
 fn @scale(%x: tensor[f32; N]) -> tensor[f32; N] @20:1..22:2 {
   %0 = dim %x, 0 : f32 @21:9..21:10
   %1 = div %x, %0 : tensor[f32; N] @21:5..21:10
-  %2 = dim %x, 0 : _ @21:26..21:27
+  %2 = dim %x, 0 : {integer} @21:26..21:27
   %3 = convert %2 : f32 @21:22..21:28
   %4 = sqrt %3 : f32 @21:17..21:29
   %5 = div %x, %4 : tensor[f32; N] @21:13..21:29

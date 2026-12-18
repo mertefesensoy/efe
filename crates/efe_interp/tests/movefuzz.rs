@@ -1,0 +1,160 @@
+//! The owner's move fuzzer (decision 135): random programs over strings,
+//! nested structs and tensors, each run with moves on and off, must give
+//! the same output or the same error. From `movefuzz.rs`, kept as given
+//! but for the count and the dump, and run as a test.
+
+use efe_interp::Options;
+use std::fmt::Write;
+
+struct R(u64);
+impl R {
+    fn n(&mut self, k: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % k
+    }
+}
+
+const HEADER: &str = "struct In { s: str; }
+struct St { out: str; n: i64; inner: In; w: tensor[f32; 4]; }
+fn emit(out: str, p: str) -> str { out + p }
+fn step2(st: St) -> St { St(out: st.out + \"x\", n: st.n + 1, inner: st.inner, w: st.w) }
+fn step1(st: St) -> St { let mut s = st; s.out = s.out + \"y\"; s }
+fn mutate(s: St) -> i64 { let mut t = s; t.out = t.out + \"q\"; t.inner.s = t.inner.s + \"q\"; t.w[2] = 9.0; len(t.out) + len(t.inner.s) }
+fn bump(x: tensor[f32; 4]) -> tensor[f32; 4] { let mut y = x; y[0] = y[0] + 1.0; y }
+fn grow(s: In, p: str) -> In { In(s: s.s + p) }
+";
+
+fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
+    let choices = if depth < 2 { 30 } else { 26 };
+    match r.n(choices) {
+        0 => out.push_str("a = a + \"x\";"),
+        1 => out.push_str("a = emit(a, b);"),
+        2 => out.push_str("b = a;"),
+        3 => out.push_str("b = emit(b, \"k\");"),
+        4 => {
+            if *keeps < 6 {
+                write!(out, "k{} = a;", *keeps).unwrap();
+                *keeps += 1;
+            } else {
+                out.push_str("a = a + \"1\";")
+            }
+        }
+        5 => out.push_str("st.out = st.out + a;"),
+        6 => out.push_str("st.out = emit(st.out, \"e\");"),
+        7 => out.push_str("st = step2(st);"),
+        8 => out.push_str("st = step1(st);"),
+        9 => out.push_str("st.inner.s = st.inner.s + \"y\";"),
+        10 => out.push_str("o = st.inner;"),
+        11 => out.push_str("st.inner = o;"),
+        12 => out.push_str("o = grow(o, a);"),
+        13 => out.push_str("st.inner = grow(st.inner, \"g\");"),
+        14 => out.push_str("w[1] = w[1] + 2.0;"),
+        15 => out.push_str("w = bump(w);"),
+        16 => out.push_str("kw = w;"),
+        17 => out.push_str("st.w[3] = st.w[3] + 1.0;"),
+        18 => out.push_str("st.w = w;"),
+        19 => out.push_str("w = st.w;"),
+        20 => out.push_str("n = n + mutate(st);"),
+        21 => out.push_str("st.out = if len(a) % 2 == 0 { st.out + \"p\" } else { b };"),
+        22 => out.push_str("print(a, st.out, len(o.s));"),
+        23 => out.push_str("ks = st;"),
+        24 => out.push_str("st.n = st.n + len(st.out);"),
+        25 => out.push_str("a = if n % 2 == 0 { emit(a, \"m\") } else { a + st.out };"),
+        26 | 27 => {
+            write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
+            for _ in 0..1 + r.n(3) {
+                stmt(r, depth + 1, keeps, out);
+                out.push(' ');
+            }
+            out.push_str("} else { ");
+            for _ in 0..r.n(3) {
+                stmt(r, depth + 1, keeps, out);
+                out.push(' ');
+            }
+            out.push('}');
+        }
+        _ => {
+            write!(out, "for i{depth} in 0..{} {{ ", 1 + r.n(3)).unwrap();
+            for _ in 0..1 + r.n(4) {
+                stmt(r, depth + 1, keeps, out);
+                out.push(' ');
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn program(r: &mut R) -> String {
+    let mut s = String::from(HEADER);
+    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n");
+    for k in 0..6 {
+        writeln!(s, "    let mut k{k} = \"\";").unwrap();
+    }
+    let mut keeps = 0;
+    for _ in 0..4 + r.n(14) {
+        s.push_str("    ");
+        stmt(r, 0, &mut keeps, &mut s);
+        s.push('\n');
+    }
+    s.push_str("    print(a, b, n, w, kw, o.s, st.out, st.n, st.inner.s, st.w, ks.out, ks.inner.s, ks.w);\n");
+    s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n}\n");
+    s
+}
+
+fn result(src: &str, options: &Options) -> Result<String, String> {
+    let Some(module) = efe_ir::lower_source(src) else {
+        return Err("does not lower".into());
+    };
+    let run = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, || {
+                let mut out = Vec::new();
+                efe_interp::run(&module, &mut out, options).map(|_| out)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    match run {
+        Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
+        Err(efe_interp::Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
+        Err(other) => Err(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn random_programs_run_the_same_with_moves_off() {
+    let count: u64 = std::env::var("EFE_MOVEFUZZ")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(400);
+    let mut r = R(0x9E37_79B9_7F4A_7C15);
+    let off = Options {
+        moves: false,
+        ..Options::default()
+    };
+    let (mut ok, mut errs, mut nolower) = (0, 0, 0);
+    for i in 0..count {
+        let src = program(&mut r);
+        let on = result(&src, &Options::default());
+        if on == Err("does not lower".into()) {
+            nolower += 1;
+            continue;
+        }
+        let without = result(&src, &off);
+        assert_eq!(on, without, "program {i} differs with moves off:\n{src}");
+        if on.is_ok() {
+            ok += 1;
+        } else {
+            errs += 1;
+        }
+    }
+    eprintln!(
+        "{count} programs: {ok} same output, {errs} same error, {nolower} did not lower, 0 different"
+    );
+    assert_eq!(nolower, 0, "every generated program lowers");
+    assert!(ok > count * 9 / 10, "only {ok} ran to the end");
+}
