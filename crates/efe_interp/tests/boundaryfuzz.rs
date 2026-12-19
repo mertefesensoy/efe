@@ -20,6 +20,12 @@
 //! list's items are never numbers or `bool`, which `[…]` makes a tensor
 //! where nothing asks for a list.
 //!
+//! Since Stage G3c the values include maps (decisions 204 and 207): keys of
+//! `str`, `i64` or `u8`, distinct by construction, weak keys and values
+//! among them; the twin builds a map by untyped inserts, so its weak
+//! entries stay weak until a boundary converts them. A map is never a
+//! `key`.
+//!
 //! `EFE_BOUNDARYFUZZ` sets the count (200 by default), `EFE_BOUNDARYFUZZ_SEED`
 //! the seed: `$env:EFE_BOUNDARYFUZZ = "20000"; cargo test --release -p
 //! efe_interp --test boundaryfuzz -- --nocapture`.
@@ -52,6 +58,7 @@ enum Ty {
     List(Box<Ty>),
     Opt(Box<Ty>),
     Boxed(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +77,9 @@ enum Val {
     Some(Box<Val>),
     None,
     Boxed(Box<Val>),
+    /// Entries; a key is `I64`, `U8`, `W7`, `W300` or `Str`, written with
+    /// its position so no two are equal (decision 203).
+    Map(Vec<(Val, Val)>),
 }
 
 fn ty_text(t: &Ty) -> String {
@@ -82,7 +92,14 @@ fn ty_text(t: &Ty) -> String {
         Ty::List(e) => format!("list[{}]", ty_text(e)),
         Ty::Opt(e) => format!("Option[{}]", ty_text(e)),
         Ty::Boxed(e) => format!("Box[{}]", ty_text(e)),
+        Ty::Map(k, v) => format!("map[{}, {}]", ty_text(k), ty_text(v)),
     }
+}
+
+const KEYS: [Ty; 3] = [Ty::Str, Ty::I64, Ty::U8];
+
+fn key_ty(r: &mut R) -> Ty {
+    KEYS[r.n(3) as usize].clone()
 }
 
 const NUMBERS: [Ty; 3] = [Ty::I64, Ty::F32, Ty::U8];
@@ -102,9 +119,10 @@ fn ty(r: &mut R, depth: u32, in_list: bool, nums: bool) -> Ty {
     // A list of numbers only where a list type reaches it directly: inside
     // `Option.Some(v: …)` or `Box(v: …)` typed code gives `[7]` no list
     // context, so it would be a tensor.
-    match r.n(3) {
+    match r.n(4) {
         0 => Ty::List(Box::new(ty(r, depth + 1, true, nums))),
         1 => Ty::Opt(Box::new(ty(r, depth + 1, false, false))),
+        2 => Ty::Map(Box::new(key_ty(r)), Box::new(ty(r, depth + 1, false, nums))),
         _ => Ty::Boxed(Box::new(ty(r, depth + 1, false, false))),
     }
 }
@@ -121,6 +139,15 @@ fn mutate(t: &Ty, r: &mut R, depth: u32, in_list: bool, nums: bool) -> Ty {
         Ty::List(e) => Ty::List(Box::new(mutate(e, r, depth + 1, true, nums))),
         Ty::Opt(e) => Ty::Opt(Box::new(mutate(e, r, depth + 1, false, false))),
         Ty::Boxed(e) => Ty::Boxed(Box::new(mutate(e, r, depth + 1, false, false))),
+        Ty::Map(k, v) => {
+            if r.n(2) == 0 {
+                let others: Vec<Ty> = KEYS.into_iter().filter(|x| x != &**k).collect();
+                let k2 = others[r.n(others.len() as u64) as usize].clone();
+                Ty::Map(Box::new(k2), v.clone())
+            } else {
+                Ty::Map(k.clone(), Box::new(mutate(v, r, depth + 1, false, nums)))
+            }
+        }
         leaf => {
             let others: Vec<Ty> = [Ty::I64, Ty::F32, Ty::U8, Ty::Str, Ty::Bool]
                 .into_iter()
@@ -168,6 +195,14 @@ fn val(t: &Ty, r: &mut R, closed: bool) -> Val {
             }
         }
         Ty::Boxed(e) => Val::Boxed(Box::new(val(e, r, closed))),
+        Ty::Map(k, v) => {
+            let n = if closed { 1 + r.n(2) } else { r.n(3) };
+            Val::Map(
+                (0..n)
+                    .map(|_| (val(k, r, closed), val(v, r, closed)))
+                    .collect(),
+            )
+        }
     }
 }
 
@@ -185,16 +220,30 @@ fn fits(v: &Val, t: &Ty) -> bool {
         (Val::List(items), Ty::List(e)) => items.iter().all(|i| fits(i, e)),
         (Val::Some(x), Ty::Opt(e)) | (Val::Boxed(x), Ty::Boxed(e)) => fits(x, e),
         (Val::None, Ty::Opt(_)) => true,
+        (Val::Map(es), Ty::Map(kt, vt)) => es.iter().all(|(k, v)| fits(k, kt) && fits(v, vt)),
         _ => false,
     }
 }
 
-fn has_float(v: &Val) -> bool {
+/// Whether `v` is a `key` (decision 163): no float and no map inside.
+fn is_key(v: &Val) -> bool {
     match v {
-        Val::F32 | Val::WF => true,
-        Val::List(items) => items.iter().any(has_float),
-        Val::Some(x) | Val::Boxed(x) => has_float(x),
-        _ => false,
+        Val::F32 | Val::WF | Val::Map(_) => false,
+        Val::List(items) => items.iter().all(is_key),
+        Val::Some(x) | Val::Boxed(x) => is_key(x),
+        _ => true,
+    }
+}
+
+/// A map's key at position `i`: distinct from the others by its text.
+fn key_lit(k: &Val, i: usize) -> String {
+    match k {
+        Val::I64 => format!("{i}_i64"),
+        Val::U8 => format!("{i}_u8"),
+        Val::W7 => format!("{i}"),
+        Val::W300 => format!("{}", 300 + i),
+        Val::Str => format!("\"k{i}\""),
+        other => unreachable!("a key is never {other:?}"),
     }
 }
 
@@ -234,10 +283,25 @@ fn lit(v: &Val, untyped: bool) -> String {
         Val::None => "Option.None".to_owned(),
         Val::Boxed(x) if untyped => format!("boxed({})", lit(x, true)),
         Val::Boxed(x) => format!("Box(v: {})", lit(x, untyped)),
+        Val::Map(es) if untyped => es
+            .iter()
+            .enumerate()
+            .fold("mempty()".to_owned(), |m, (i, (k, v))| {
+                format!("put({m}, {}, {})", key_lit(k, i), lit(v, true))
+            }),
+        Val::Map(es) if es.is_empty() => "[:]".to_owned(),
+        Val::Map(es) => {
+            let parts: Vec<String> = es
+                .iter()
+                .enumerate()
+                .map(|(i, (k, v))| format!("{}: {}", key_lit(k, i), lit(v, false)))
+                .collect();
+            format!("[{}]", parts.join(", "))
+        }
     }
 }
 
-const HEADER: &str = "struct Box[type T] {\n    v: T;\n}\n\nfn u(x) -> _ {\n    x\n}\n\nfn empty() -> _ {\n    []\n}\n\nfn none() -> _ {\n    Option.None\n}\n\nfn some(x) -> _ {\n    Option.Some(v: x)\n}\n\nfn boxed(x) -> _ {\n    Box(v: x)\n}\n\nfn app(xs, x) -> _ {\n    push(xs, x)\n}\n\n";
+const HEADER: &str = "struct Box[type T] {\n    v: T;\n}\n\nfn u(x) -> _ {\n    x\n}\n\nfn empty() -> _ {\n    []\n}\n\nfn none() -> _ {\n    Option.None\n}\n\nfn some(x) -> _ {\n    Option.Some(v: x)\n}\n\nfn boxed(x) -> _ {\n    Box(v: x)\n}\n\nfn app(xs, x) -> _ {\n    push(xs, x)\n}\n\nfn mempty() -> _ {\n    [:]\n}\n\nfn put(m, k, v) -> _ {\n    let mut n = m;\n    n[k] = v;\n    n\n}\n\n";
 
 /// A case: the typed program, its twin, the boundary's line, and whether
 /// the value fits.
@@ -338,7 +402,7 @@ fn case(r: &mut R) -> Case {
                 "key bound",
                 build(decl, &format!("    print(key({t})); // boundary")),
                 build(decl, &format!("    print(key({u})); // boundary")),
-                !has_float(&v),
+                is_key(&v),
             )
         }
     };

@@ -85,6 +85,12 @@ const POOL: &[&str] = &[
     "[]",
     "xs[1..]",
     "for x in xs {",
+    // Stage G3c.
+    "map[str, ",
+    "[:]",
+    "[\"a\": ",
+    "[k: v, ",
+    "m[k] = ",
     "param",
     "buffer",
     "in",

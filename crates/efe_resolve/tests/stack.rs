@@ -191,3 +191,30 @@ fn lists_at_the_nesting_limit() {
         fits_in_one_mib(src);
     }
 }
+
+/// Stage G3c: 256 levels of `map[…]` through a generic function; 250 nested
+/// map literals, with and without an annotation; and a chain of 250 reads
+/// into them.
+fn deepest_maps() -> Vec<String> {
+    let ty = format!("{}i64{}", "map[str, ".repeat(256), "]".repeat(256));
+    let inner = format!("{}i64{}", "map[str, ".repeat(250), "]".repeat(250));
+    let open = "[\"k\": ".repeat(250);
+    let close = "]".repeat(250);
+    vec![
+        format!(
+            "fn id[type T](x: T) -> T {{\n    x\n}}\n\nfn f(x: {ty}) -> {ty} {{\n    let y: {ty} = id(x);\n    y\n}}"
+        ),
+        format!("fn f() {{\n    let x: {inner} = {open}1{close};\n    print(x);\n}}"),
+        format!(
+            "fn f() -> i64 {{\n    let x = {open}1{close};\n    x{}\n}}",
+            "[\"k\"]".repeat(250)
+        ),
+    ]
+}
+
+#[test]
+fn maps_at_the_nesting_limit() {
+    for src in deepest_maps() {
+        fits_in_one_mib(src);
+    }
+}

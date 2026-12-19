@@ -134,6 +134,10 @@ pub(crate) struct Checker<'a, 'r> {
     /// where it was opened, what it is, and the annotation its hint shows.
     pub(crate) holes: Vec<Option<Ty>>,
     pub(crate) hole_origins: Vec<(Span, String, String)>,
+    /// A hole reported with another (`[:]`'s value type with its key type,
+    /// Stage G3c): skipped while that one is open too, so one `[:]` gives
+    /// one error.
+    pub(crate) hole_with: HashMap<u32, u32>,
     /// The bound of each type variable, its own `where` or implied by a
     /// declaration it is an argument of (decision 173).
     pub(crate) type_bounds: HashMap<DefId, BoundKind>,
@@ -241,6 +245,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             known: HashMap::new(),
             holes: Vec::new(),
             hole_origins: Vec::new(),
+            hole_with: HashMap::new(),
             type_bounds: HashMap::new(),
             implying: false,
             type_vars,
@@ -2369,11 +2374,19 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// that left it open, with the hint to annotate it.
     #[inline(never)]
     fn report_open_holes(&mut self) {
+        let mut reported: Vec<u32> = Vec::new();
         for h in 0..self.holes.len() {
             let t = self.follow(&Ty::Hole(u32::try_from(h).unwrap_or(u32::MAX)));
             if !matches!(t, Ty::Hole(_)) {
                 continue;
             }
+            // Reported with the hole it goes with (reporting fills a hole).
+            if let Some(other) = self.hole_with.get(&u32::try_from(h).unwrap_or(u32::MAX)) {
+                if reported.contains(other) {
+                    continue;
+                }
+            }
+            reported.push(u32::try_from(h).unwrap_or(u32::MAX));
             let (at, what, example) = self.hole_origins[h].clone();
             self.error(
                 CheckErrorKind::CannotInfer,

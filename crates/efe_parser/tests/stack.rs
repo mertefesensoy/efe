@@ -98,6 +98,18 @@ fn nested_arrays() {
 }
 
 #[test]
+fn nested_maps() {
+    // Stage G3c: a map literal's first entry is found by a token scan, so
+    // each level costs no frame beyond a list's.
+    fits_in_one_mib(format!(
+        "let x = {}1{};",
+        "[\"k\": ".repeat(N),
+        "]".repeat(N)
+    ));
+    fits_in_one_mib(format!("let x = {}1{};", "[1: ".repeat(N), "]".repeat(N)));
+}
+
+#[test]
 fn nested_parentheses() {
     fits_in_one_mib(format!("let x = {}1{};", "(".repeat(N), ")".repeat(N)));
 }

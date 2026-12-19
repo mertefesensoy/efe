@@ -191,26 +191,30 @@ impl<'m> Interp<'m, '_> {
                     .hint("a key is a number, `bool`, `str`, or an enum, struct or list of them"));
             }
         }
-        let weak_before = (map.key.flags | map.val.flags) & WEAK != 0;
+        // A side whose weak type just turned known converts its earlier
+        // entries, once (decision 197); a side that didn't change doesn't.
+        let keys_retyped =
+            matches!(&k, Some(t) if map.key.flags & WEAK != 0 && t.flags & HAS_DT != 0);
+        let vals_retyped =
+            matches!(&v, Some(t) if map.val.flags & WEAK != 0 && t.flags & HAS_DT != 0);
         if let Some(t) = k {
             map.key = t;
         }
         if let Some(t) = v {
             map.val = t;
         }
-        // The map's types turned known: its weak entries convert, once.
-        if weak_before && (map.key.flags | map.val.flags) & HAS_DT != 0 {
+        if keys_retyped || vals_retyped {
             let old: Vec<(Value, Value)> =
                 map.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
             let (kt, vt) = (Rc::clone(&map.key), Rc::clone(&map.val));
             let mut fresh = MapVal::new(kt, vt);
             for (i, (a, b)) in old.into_iter().enumerate() {
-                let a = if holds_weak(&a) {
+                let a = if keys_retyped && holds_weak(&a) {
                     self.convert(a, &fresh.key, Spot::Key(i))?
                 } else {
                     a
                 };
-                let b = if holds_weak(&b) {
+                let b = if vals_retyped && holds_weak(&b) {
                     self.convert(b, &fresh.val, Spot::Value(i))?
                 } else {
                     b
@@ -268,6 +272,11 @@ impl<'m> Interp<'m, '_> {
         let val = self.get(fr, value, at)?;
         if Rc::strong_count(&map) > 1 {
             self.stats.copies += 1;
+        }
+        if !self.map_types {
+            // Measuring decision 204: the insert alone.
+            Rc::make_mut(&mut map).insert(key, val);
+            return Ok(Value::Map(map));
         }
         let typed = self.site(fr.func, op).is_some_and(|s| s.typed);
         let m = Rc::make_mut(&mut map);
@@ -394,6 +403,42 @@ impl<'m> Interp<'m, '_> {
             }
             Some(v) => Ok(v),
         }
+    }
+
+    /// A [`crate::moves::PLACE_OUT`] call of the prelude's `get_or(m, k,
+    /// d)` (decision 201): the value at `k` moves out of the map in the
+    /// path's slot, or `d` when `k` is missing, and the assignment after it
+    /// refills the key, so `m[k] = push(get_or(m, k, []), v)` changes the
+    /// value in place.
+    #[inline(never)]
+    pub(super) fn place_out_get_or(
+        &mut self,
+        fr: &mut Frame,
+        op: &Op,
+        args: &[ValueId],
+    ) -> R<Value> {
+        let at = op.span;
+        let [base, key, default] = args else {
+            return Err(self.internal("a moved `get_or` without three arguments", at));
+        };
+        let key = self.get(fr, *key, at)?;
+        let default = self.get(fr, *default, at)?;
+        // The map read so far: dropped first, so the slot's is unshared.
+        drop(self.take(fr, *base, at)?);
+        let moves = Rc::clone(&fr.moves);
+        let Some((s, path)) = moves.place(op.result) else {
+            return Err(self.internal("a moved value without its path", at));
+        };
+        let down = path.split_last().map_or(&[][..], |(_, d)| d);
+        let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) else {
+            return Err(self.internal("a moved `get_or` outside a map", at));
+        };
+        let mut map = std::mem::take(map);
+        let out = self.map_place_out(&mut map, &key, Some(default), at);
+        if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
+            *slot = map;
+        }
+        out
     }
 
     /// True if `v` holds a map now.

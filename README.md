@@ -282,7 +282,8 @@ type checking lists what each takes.
 | Output | `print` (`print_text`, deprecated) |
 | Enums (Stage G3a) | `Option[type T]` (`Some(v: T)`, `None`) and `Result[type T, type E]` (`Ok(v: T)`, `Err(e: E)`), written in Efe; a file's own `Option` or `Result` hides them |
 | Lists (Stage G3b) | `push` `pop` `insert` `remove` `last` `concat` `chars`, signatures; `contains` `index_of` `reverse`, written in Efe and compiled with a program that calls them (decision 187) |
-| Types | `list`, which takes its element type: `list[i64]` |
+| Maps (Stage G3c) | `get` `has` `keys` `values`, signatures; `get_or`, written in Efe (decision 201); `remove(m, k)` and `len(m)` share the list built-ins' names |
+| Types | `list`, which takes its element type: `list[i64]`; `map`, which takes its key and value types: `map[str, i64]` |
 | Types | `bool` and the 15 numeric dtypes (`f16` `bf16` `f32` … `u64`) |
 
 `log` is the natural logarithm; progress output uses `print`.
@@ -710,6 +711,44 @@ error: matmul inner dimensions don't match
   - A struct holding a list of itself (`struct S { kids: list[S]; }`) is not
     a cycle: a list may be empty. Recursion through a list keeps its type
     variables, as any other (decision 176).
+- **Maps** (Stage G3c, decisions 163, 164, 168, 200–205).
+  - `map[K, V]` maps keys of one type to values of one type. `K` must be a
+    `key` (decision 163): an integer, `bool`, `str`, or an enum, struct or
+    list of those, with no float anywhere inside, so a `NaN` can never be
+    stored and then not found. A map is never a `key` itself. A signature
+    that mentions `map[K, V]` with a type variable `K` gets `K: key`
+    without writing it (decision 173).
+  - **The literal** (decision 200) is `["a": 1, "b": 2]`, typed by its
+    entries or its context as a list literal is: `let m: map[str, f32] =
+    ["a": 1];` gives `1.0`. `[:]` is the empty map; nothing giving its
+    types is one error, on the key's type, with the hint `let x: map[str,
+    i64] = …`. The parser tells a map from a list by the first entry's
+    `:`. Two keys whose values are known while compiling and equal are an
+    error naming the key (decision 203); computed keys that turn out equal
+    behave as successive `m[k] = v`: the later value wins, at the first
+    key's position.
+  - **Reading a map** (decision 164): `m[k]` is the value at `k` (a missing
+    key is a runtime error naming it, with the hint to test it with `has`
+    or read it with `get` or `get_or`), `get(m, k)` an `Option[V]`,
+    `has(m, k)` a `bool`, `get_or(m, k, d)` the value or `d`, and `len(m)`
+    the number of entries. A key of another type is an error ("this map's
+    keys are `str`, not `{integer}`"); a map takes one key, never a slice.
+  - **Changing a map:** `m[k] = v` inserts or replaces; a replaced key keeps
+    its place (decision 163). `m = remove(m, k)` deletes, written in place
+    when the map is held once; removing a missing key is a runtime error
+    naming it, and dropping the result is decision 162's error. A key
+    removed and inserted again goes to the end.
+  - **Walking a map** (decision 168): `keys(m)` and `values(m)` are lists
+    in insertion order. `for k in m` is an error with the hint `for k in
+    keys(m)`, which leaves room for a pair form once tuples exist (decision
+    205).
+  - **Comparing and formatting** (decision 202): `==` is true when both maps
+    hold the same keys with equal values, in any order; a map of tensors
+    doesn't compare. A map prints in insertion order as its literal reads,
+    text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
+    `f"{m}"` agree. Any other operator on maps is an error.
+  - **Order is not a locale's** (decision 114): `keys` follows insertion,
+    never a sort.
 - **Statements.**
   - An annotated `let` must fit its annotation.
   - Only a `let mut` variable, or a field or index of one, can be assigned.
@@ -802,6 +841,7 @@ the random generator. They are typed by rule:
 | `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`, an `i64` for a single row. The logits are floats with at least one dimension; `temperature:` is an optional float (1 by default) |
 | `str(x)` | `str`: the text `print` shows for one value, a number, a `bool`, a `str`, and since Stage G3a an enum, a struct or a type variable's value (decisions 108, 175, 177). A tensor of rank 1 or more is an error; for a `u8` row the hint is `from_utf8(b)` |
 | `len(xs)`, `push(xs, x)`, `pop(xs)`, `insert(xs, i, x)`, `remove(xs, i)`, `last(xs)`, `concat(xs, ys)`, `chars(s)` | lists (Stage G3b): `len` an `i64`; the changing ones the new `list[T]` (in place when the list is held once); `last` a `T`; `chars` a `list[str]`. Indices are `i64`. Signatures in `std/prelude.efe` except `len`, typed by its rule |
+| `m[k]`, `get(m, k)`, `has(m, k)`, `get_or(m, k, d)`, `keys(m)`, `values(m)`, `remove(m, k)`, `len(m)` | maps (Stage G3c): `m[k]` a `V` (a missing key is a runtime error naming it); `get` an `Option[V]`; `has` a `bool`; `get_or` a `V`, written in Efe; `keys` a `list[K]` and `values` a `list[V]`, in insertion order; `remove` the new `map[K, V]` (in place when held once); `len` an `i64` |
 | `print_text(x)` | **deprecated** (decision 109): use `print(from_utf8_lossy(b))`, which prints the same. It still works: `()`, printing a `u8` scalar or row as UTF-8 text. Another element type is an error with the hint `u8(x)`, a matrix one with the hint to print a row |
 
 An axis counts from the end when negative (`-1` is the last), and its value
@@ -919,6 +959,13 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   it and printed first, in the prelude's order (decision 185); their
   positions are in `std/prelude.efe`, marked `@std:167:1..175:2`
   (decision 187), so a backend knows which text a position is in.
+- **Maps** (Stage G3c). A map literal is `%4 = map.new %0: %1, %2: %3 :
+  map[str, i64]`, its keys and values in source order (`map.new` alone for
+  `[:]`). `m[k]` and `m[k] = v` are `index` and `index_set` on a map, and
+  `get`, `has`, `keys`, `values` and `remove` are built-ins, `%5 = get %m,
+  %k : Option[i64]`. `get_or` is linked from the prelude like `contains`.
+  A map's layout is not in the text: a backend that needs to match the
+  interpreter's order and hashing reads "Maps" under "What running does".
 - **Control flow is structured.** `if` has two regions, which yield its value;
   `for %i in %r { … }` runs over a range; `while { … condition %c } do { … }`
   has a condition region and a body. `return` ends any region and leaves the
@@ -1043,7 +1090,7 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   compares what it carries, never the items: the same cost at any size.
   - **What is carried:** a tensor's element type, rank and sizes; `str`; an
     enum's or a struct's declaration and type arguments; a list's element
-    type. A non-generic enum carries nothing (decision 145 checks it by its
+    type; a map's key and value types (Stage G3c, decision 204). A non-generic enum carries nothing (decision 145 checks it by its
     enum), and a struct's type arguments come from its fields when a check
     needs them.
   - **Where it comes from:** a `[…]` or a generic enum written where its
@@ -1111,13 +1158,47 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
+- **Maps** (Stage G3c, decisions 163, 204 and 207).
+  - **Layout:** a map is its entries in insertion order (a removed entry
+    leaves a hole, compacted once holes outnumber the entries and 8) and an
+    open-addressing table of indices into them, probed linearly, grown to
+    keep it at most half full. Replacing a value keeps its entry; removing
+    and inserting again appends.
+  - **Hashing is fixed:** FNV-1a over 64 bits, from offset basis
+    `0xcbf29ce484222325` and prime `0x100000001b3`, over an encoding of the
+    key: an integer is byte `1` and its value as a 16-byte little-endian
+    `i128`; a `bool` byte `2` and `0` or `1`; a `str` byte `3`, its byte
+    length as a little-endian `u64`, then its bytes; an enum byte `4`, its
+    declaration and variant as little-endian `u32`s, then its fields; a
+    struct byte `5`, its declaration, then its fields; a list byte `6`, its
+    length as a `u64`, then its items. No seed is random, so a run, its
+    timing and a backend's table are the same every time; the order a
+    program sees is insertion order either way. Hashing and equality walk
+    keys with a work list, never recursion.
+  - **Carried types** work as a list's: a map built where its types are
+    fully known takes them from its `map.new`, resolved once when the
+    program is loaded, and an `m[k] = v` whose map, key and value types are
+    all fully known skips the comparison, so typed code pays nothing.
+    Elsewhere the first entry fixes the key and value types; a key or value
+    of another kind is an error where it is inserted, and so is a key with
+    a float inside. Weak keys and values convert at the change and once at
+    a typed boundary, naming the entry ("the value of entry 1 is 300, and
+    `u8` holds only 0 to 255"), and a weak map keeps its converted copy for
+    a loop of typed calls.
+  - **Moves:** `m[k] = v` writes in place when the map is held once, and
+    `m[k] = push(get_or(m, k, []), v)` moves the value at `k` out, pushes,
+    and puts it back (decision 201), as `xs[i] = push(xs[i], v)` does
+    (decision 190): `get_or(m, k, d)` counts as a read of the path `m[k]`.
+    So counting (`m[w] = get_or(m, w, 0) + 1`) and grouping take linear
+    time, through a local and a field.
 - **A value moves on its last use** (Stages G1d and G1e, decisions 122 and
   135), so building text or a tensor writes in place wherever it is held:
   `s = s + t`, `out = emit(out, t)`, `st.out = st.out + t`,
   `st.a.out = st.a.out + t`, `x = step(x)`, `st.w[i] = v`, state passed
-  through a struct (`St(out: st.out + "x", n: st.n + 1)`), and a field
-  read in a branch (`st.out = if c { st.out + p } else { q }`) each make no
-  copy and take linear time.
+  through a struct (`St(out: st.out + "x", n: st.n + 1)`), a field
+  read in a branch (`st.out = if c { st.out + p } else { q }`), and a map's
+  value grouped through `get_or` (`m[k] = push(get_or(m, k, []), v)`) each
+  make no copy and take linear time.
   - One backward liveness pass over field paths finds every last use
     (`crates/efe_interp/src/moves.rs`). Its places are a variable or a
     value, and a field path in it. Along every path through the regions,
@@ -1716,7 +1797,8 @@ as `a + b |> f` is (decision 120).
   argument and one `wrt:` argument. Anything else is an error with the hint
   `write grad(expr, wrt: x)`.
 - **Primaries** are literals, names, `( expr )`, array literals (`[a, b]`,
-  `[[1, 2], [3, 4]]`), blocks, `if` and `match` expressions, `grad(...)` and
+  `[[1, 2], [3, 4]]`), map literals (`["a": 1, "b": 2]`, `[:]`, Stage G3c:
+  a `:` after the first entry at the bracket's own depth makes a map), blocks, `if` and `match` expressions, `grad(...)` and
   `f"…"` strings.
 - **`match`** (Stage G2a) is `"match" expr "{" arm ("," arm)* [","] "}"`,
   with `arm = pattern "=>" expr`, `pattern = alt ("|" alt)*` and `alt = "_"
@@ -2662,6 +2744,8 @@ crates/efe_interp/         the interpreter
   src/interp.rs            frames, regions, ops, calls, runtime type checks
   src/interp/checks.rs     carried types at construction and change; the `check`s and `check.call` that compare them
   src/carried.rs           carried types: nodes, flags, joins, without recursion
+  src/interp/maps.rs       maps in the interpreter: their sites, inserts, reads, the map built-ins, `get_or`'s move
+  src/map.rs               MapVal: entries in insertion order, the open-addressing table, the fixed FNV-1a hash
   src/moves.rs             which values move on their last use: one backward liveness pass over field paths
   src/value.rs             Value, Tensor, Data (storage per element type), conversions
   src/ops.rs               elementwise operators, broadcasting, matmul
@@ -2676,7 +2760,7 @@ crates/efe_interp/         the interpreter
   src/text.rs              load_bytes, and the lossy UTF-8 decoding of print_text and from_utf8_lossy
   src/parse.rs             parse_<type>: reading text as a value
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
-  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types and the boundary fuzzer
+  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types, maps and the boundary fuzzer
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
   tests/cli.rs             runs the built binary

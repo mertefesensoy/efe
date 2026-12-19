@@ -131,6 +131,8 @@ pub(crate) struct Interp<'m, 'o> {
     types: Types<'m>,
     /// Each function's map sites, by value (Stage G3c, decision 204).
     map_sites: Vec<Vec<maps::MapSite>>,
+    /// False to skip a map's type bookkeeping (`Options::map_types`).
+    map_types: bool,
 }
 
 type R<T> = Result<T, Stop>;
@@ -163,6 +165,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             depth: 0,
             types: Types::new(m),
             map_sites: Vec::new(),
+            map_types: options.map_types,
         }
     }
 
@@ -624,6 +627,13 @@ impl<'m, 'o> Interp<'m, 'o> {
             OpKind::For { .. } => self.for_op(func, f, fr, op),
             OpKind::While { .. } => self.while_op(func, f, fr, op),
             OpKind::LogicThen { .. } => self.logic_op(func, f, fr, op),
+            // `get_or(m, k, d)` read as `m[k]`, its value moving out
+            // (decision 201).
+            OpKind::Call { args, .. } if fr.moves.has(op.result, PLACE_OUT) => {
+                let v = self.place_out_get_or(fr, op, args)?;
+                fr.values[op.result.0 as usize] = Some(v);
+                Ok(Flow::Next)
+            }
             OpKind::Call { .. } | OpKind::CallMethod { .. } => self.call_op(fr, op),
             OpKind::Yield(v) => Ok(Flow::Yield(match v {
                 Some(v) => Some(self.get(fr, *v, op.span)?),

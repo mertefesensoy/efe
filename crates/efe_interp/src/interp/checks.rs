@@ -45,7 +45,7 @@ pub(super) type Binds = HashMap<DefId, (Rc<RtTy>, usize)>;
 /// is checked by `conform` alone.
 pub(crate) fn carries(want: &Ty) -> bool {
     match want {
-        Ty::List { .. } | Ty::Param(_) => true,
+        Ty::List { .. } | Ty::Map { .. } | Ty::Param(_) => true,
         Ty::Enum { args, .. } | Ty::Struct { args, .. } => !args.is_empty(),
         _ => false,
     }
@@ -895,8 +895,11 @@ impl<'m> Interp<'m, '_> {
         spot: Spot<'m>,
     ) -> Result<crate::value::Tensor, Fail> {
         crate::value::adopt(t, e).map_err(|err| {
-            let (Spot::Item(_) | Spot::Field(_), ElemType::Num(d), true) =
-                (spot, e, t.shape.is_empty() && !t.idiv)
+            let (
+                Spot::Item(_) | Spot::Field(_) | Spot::Key(_) | Spot::Value(_),
+                ElemType::Num(d),
+                true,
+            ) = (spot, e, t.shape.is_empty() && !t.idiv)
             else {
                 return err;
             };

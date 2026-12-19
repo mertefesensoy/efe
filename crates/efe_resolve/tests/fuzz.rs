@@ -56,6 +56,11 @@ const POOL: &[&str] = &[
     "push(xs, ",
     "contains(xs, ",
     "for x in [",
+    // Stage G3c.
+    "let m: map[str, i64] = [",
+    "[:]",
+    "get_or(m, ",
+    "map[i64]",
     "E.A(x: ",
     "E.C",
     "E.Q",

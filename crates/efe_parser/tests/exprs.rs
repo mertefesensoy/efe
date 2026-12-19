@@ -359,6 +359,26 @@ fn index_field_and_arrays() {
 }
 
 #[test]
+fn map_literals() {
+    // Stage G3c (decision 200): the first entry decides, from the tokens.
+    assert_eq!(expr("[\"a\": 1, \"b\": 2]"), "(map \"a\" 1 \"b\" 2)");
+    assert_eq!(expr("[:]"), "(map)");
+    assert_eq!(expr("[k: v,]"), "(map k v)");
+    assert_eq!(expr("[f(x: 1): [2]]"), "(map (call f (x: 1)) (array 2))");
+    assert_eq!(expr("[[1]: [\"a\": 1]]"), "(map (array 1) (map \"a\" 1))");
+    // A map's entry without `:`, and a list's item with one.
+    let (_, found) = expr_with_errors("[\"a\": 1, 2]");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].message(), "expected `:` and a value, found `]`");
+    let (_, found) = expr_with_errors("[1, \"a\": 2]");
+    assert_eq!(found.len(), 1, "{found:?}");
+    // A missing `:` before the end of the text: the error value stays
+    // inside the map (found by the fuzzer).
+    let (_, found) = expr_with_errors("[k: v, m(x) ");
+    assert!(!found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn literals_keep_the_lexer_payload() {
     assert_eq!(expr("1_000"), "1_000");
     assert_eq!(expr("8_i4"), "8_i4");

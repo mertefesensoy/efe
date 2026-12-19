@@ -1206,30 +1206,61 @@ impl<'a> Parser<'a, '_> {
             let end = self.bump().span.end;
             return map_expr(open.span.start, Vec::new(), end);
         }
-        let (entries, end) = self.parse_list(
-            open,
-            TokenKind::RBracket,
-            ListCtx::Expr,
-            "`,` or `]`",
-            Self::parse_map_entry,
-        );
-        map_expr(open.span.start, entries, end)
+        // `parse_list`'s loop and recovery, written out: this frame is on
+        // the recursion path of every nested map, so it calls `parse_expr`
+        // from one place and holds no expression across it (keys and
+        // values wait in two vectors).
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        self.open.push(open.kind);
+        let mut keys: Vec<Expr<'a>> = Vec::new();
+        let mut values: Vec<Expr<'a>> = Vec::new();
+        let end = loop {
+            if keys.len() == values.len() {
+                if self.at(TokenKind::RBracket) {
+                    break self.bump().span.end;
+                }
+                if self.list_cannot_continue(ListCtx::Expr) {
+                    break self.missing_close(open, TokenKind::RBracket);
+                }
+            }
+            let e = self.parse_expr();
+            if keys.len() == values.len() {
+                keys.push(e);
+                if self.map_colon(&mut values) {
+                    continue;
+                }
+            } else {
+                values.push(e);
+            }
+            if self.eat(TokenKind::Comma).is_none()
+                && !self.at(TokenKind::RBracket)
+                && !self.list_cannot_continue(ListCtx::Expr)
+            {
+                self.list_junk(ListCtx::Expr, "`,` or `]`");
+            }
+        };
+        self.open.pop();
+        self.no_struct = saved;
+        map_expr(open.span.start, keys.into_iter().zip(values).collect(), end)
     }
 
-    /// One `key: value` entry of a map literal.
-    fn parse_map_entry(&mut self) -> Option<(Expr<'a>, Expr<'a>)> {
-        let key = self.parse_expr();
-        if !self.at(TokenKind::Colon) {
-            self.expected_hint(
-                "`:` and a value",
-                Some("every entry of a map literal is `key: value`, as in `[\"a\": 1]`"),
-            );
-            let at = self.cur().span.start;
-            return Some((key, error_expr(Span::new(at, at))));
+    /// After a map entry's key: eats the `:` and returns true, so the value
+    /// comes next; or reports the missing `:` and gives the entry an error
+    /// value.
+    #[inline(never)]
+    fn map_colon(&mut self, values: &mut Vec<Expr<'a>>) -> bool {
+        if self.eat(TokenKind::Colon).is_some() {
+            return true;
         }
-        self.bump();
-        let value = self.parse_expr();
-        Some((key, value))
+        self.expected_hint(
+            "`:` and a value",
+            Some("every entry of a map literal is `key: value`, as in `[\"a\": 1]`"),
+        );
+        // Right after the key, inside the map's span even when the next
+        // token is past its end.
+        let at = self.prev_end();
+        values.push(error_expr(Span::new(at, at)));
+        false
     }
 
     /// A block used as an expression, with the cursor on `{`.

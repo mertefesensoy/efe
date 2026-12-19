@@ -33,7 +33,7 @@ fn both(src: &str) -> (String, u64) {
 /// The five shapes of decision 122, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
-    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\nfn hide(x) -> _ {\n    x\n}\n\n";
+    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\nfn hide(x) -> _ {\n    x\n}\n\nstruct LM {\n    m: map[str, list[i64]];\n}\n\n";
     let body = |name: &'static str, init: &str, each: &str, show: &str| {
         (
             name,
@@ -169,6 +169,38 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "let mut out = \"\";",
             "out = idg(hide(out)) + piece;",
             "len(out)",
+        ),
+        // Stage G3c (decision 201): a map's value through `get_or`, read as
+        // `m[k]`, and through `m[k]` itself, written back in place.
+        body(
+            "counting in a map through `get_or`",
+            "let mut c: map[i64, i64] = [:];",
+            "c[0] = get_or(c, 0, 0) + 1;",
+            "c[0]",
+        ),
+        body(
+            "a map of lists through `get_or`",
+            "let mut m: map[str, list[i64]] = [:];",
+            "m[\"k\"] = push(get_or(m, \"k\", []), i);",
+            "len(m[\"k\"])",
+        ),
+        body(
+            "a map of lists through `get_or`, at a computed key",
+            "let mut m: map[str, list[i64]] = [:];",
+            "let k = if i % 2 == 0 { \"a\" } else { \"b\" };\n        m[k] = push(get_or(m, k, []), i);",
+            "len(m[\"a\"]) + len(m[\"b\"])",
+        ),
+        body(
+            "a map of lists in a field through `get_or`",
+            "let mut l = LM(m: [:]);",
+            "l.m[\"k\"] = push(get_or(l.m, \"k\", []), i);",
+            "len(l.m[\"k\"])",
+        ),
+        body(
+            "a map of lists at a key",
+            "let mut m: map[str, list[i64]] = [\"k\": []];",
+            "m[\"k\"] = push(m[\"k\"], i);",
+            "len(m[\"k\"])",
         ),
         body(
             "a tensor field",

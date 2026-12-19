@@ -164,6 +164,7 @@ impl<'a> Checker<'a, '_> {
                     | Ty::Enum { .. }
                     | Ty::Struct { .. }
                     | Ty::List { .. }
+                    | Ty::Map { .. }
                     | Ty::Param(_)
                     | Ty::Hole(_)
                     | Ty::Layer { .. }
@@ -231,6 +232,10 @@ impl<'a> Checker<'a, '_> {
         };
         let mut key = pick(self, want_k, keys.first(), "key", "map[str, i64]");
         let mut value = pick(self, want_v, values.first(), "value", "map[str, i64]");
+        // Both open: one error, the key's (its hint shows both types).
+        if let (Ty::Hole(k), Ty::Hole(v)) = (&key, &value) {
+            self.hole_with.insert(*v, *k);
+        }
         let mut known: std::collections::HashMap<String, Span> = std::collections::HashMap::new();
         for (i, ((k, v), (kt, vt))) in entries.iter().zip(keys.iter().zip(values)).enumerate() {
             for (slot, t, e, what) in [(&mut key, kt, k, "keys"), (&mut value, vt, v, "values")] {

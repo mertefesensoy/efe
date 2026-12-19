@@ -2020,10 +2020,11 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// Checks that a position index is an integer; a map's key is checked
-    /// in `index_map` instead.
+    /// in `index_map` instead, and the index of a value of unknown type,
+    /// which may be a map (Stage G3c), when the program runs.
     #[inline(never)]
     fn index_item(&mut self, t: &Ty, at: Span, base: &Ty) {
-        if self.is_map(base) {
+        if matches!(base, Ty::Unknown | Ty::Error) || self.is_map(base) {
             return;
         }
         if !self.is_int_scalar(t) {
