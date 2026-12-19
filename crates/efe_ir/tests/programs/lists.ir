@@ -1,17 +1,17 @@
 
-fn @contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:167:1..175:2 {
-  for %0 in %xs @std:169:5..173:6 {
-    %1 = eq %0, %x : bool @std:170:12..170:18
-    if %1 @std:170:9..172:10 {
-      %2 = const true : bool @std:171:20..171:24
-      return %2 @std:171:13..171:25
+fn @contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:183:1..191:2 {
+  for %0 in %xs @std:185:5..189:6 {
+    %1 = eq %0, %x : bool @std:186:12..186:18
+    if %1 @std:186:9..188:10 {
+      %2 = const true : bool @std:187:20..187:24
+      return %2 @std:187:13..187:25
     } else {
-      yield @std:170:9..172:10
+      yield @std:186:9..188:10
     }
-    yield @std:169:17..173:6
+    yield @std:185:17..189:6
   }
-  %3 = const false : bool @std:174:5..174:10
-  return %3 @std:174:5..174:10
+  %3 = const false : bool @std:190:5..190:10
+  return %3 @std:190:5..190:10
 }
 
 fn @main() @5:1..15:2 {

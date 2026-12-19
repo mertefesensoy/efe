@@ -413,3 +413,23 @@ fn an_arm_of_alternatives_binds_nothing() {
     arms[0].patterns.push(extra);
     reports(&m, "a `match` arm binds a field but isn't one variant");
 }
+
+// ----- Stage G3c: maps -----
+
+#[test]
+fn a_map_new_with_a_key_and_no_value() {
+    let mut m =
+        common::lowered("fn f() -> i64 {\n    let m = [\"a\": 1, \"b\": 2];\n    len(m)\n}\n");
+    assert!(broken(&m).is_empty(), "{:#?}", broken(&m));
+    let i = func(&mut m, "f");
+    let op = ops_mut(&mut m.functions[i])
+        .find(|op| matches!(op.kind, OpKind::MapNew(_)))
+        .expect("a map.new");
+    if let OpKind::MapNew(items) = &mut op.kind {
+        items.pop();
+    }
+    reports(
+        &m,
+        "`map.new` has 3 operands: its keys and values come in pairs",
+    );
+}

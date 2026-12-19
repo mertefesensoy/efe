@@ -127,6 +127,10 @@ pub(crate) const fn builtin_class(b: Builtin) -> Class {
         | Builtin::Last
         | Builtin::Concat
         | Builtin::Chars
+        | Builtin::Get
+        | Builtin::Has
+        | Builtin::Keys
+        | Builtin::Values
         | Builtin::Format => Class::NotFloat,
         Builtin::Zeros
         | Builtin::Ones

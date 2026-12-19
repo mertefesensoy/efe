@@ -377,6 +377,9 @@ pub enum ExprKind<'a> {
     Lit(Lit<'a>),
     /// An array literal: `[a, b, c]`.
     Array(Vec<Expr<'a>>),
+    /// A map literal: `["a": 1, "b": 2]`, or `[:]` when empty (Stage G3c,
+    /// decision 200). Each entry is a key and its value.
+    Map(Vec<(Expr<'a>, Expr<'a>)>),
     /// A parenthesized expression: `(e)`. Kept so spans and assignment targets
     /// stay exact.
     Paren(Box<Expr<'a>>),

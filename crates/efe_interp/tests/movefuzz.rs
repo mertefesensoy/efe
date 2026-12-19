@@ -36,6 +36,7 @@ impl R {
 }
 
 const HEADER: &str = "struct In { s: str; }
+struct MS { m: map[str, list[str]]; }
 struct St { out: str; n: i64; inner: In; w: tensor[f32; 4]; }
 fn emit(out: str, p: str) -> str { out + p }
 fn step2(st: St) -> St { St(out: st.out + \"x\", n: st.n + 1, inner: st.inner, w: st.w) }
@@ -56,7 +57,7 @@ fn hide(x) -> _ { x }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 66 } else { 60 };
+    let choices = if depth < 2 { 79 } else { 73 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -145,7 +146,23 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         57 => out.push_str("l = addl(hide(l), a);"),
         58 => out.push_str("ll[0] = addl(hide(ll[0]), b);"),
         59 => out.push_str("a = idg(hide(a)) + \"h\"; st = idg(hide(st));"),
-        60 | 61 => {
+        // Stage G3c (decision 207): counting and grouping through
+        // `get_or`, constant and computed keys, keys that may alias, a map
+        // in a field, a kept copy, and reads at a key.
+        60 => out.push_str("mc[a] = get_or(mc, a, 0) + 1;"),
+        61 => out.push_str("mc[\"x\"] = get_or(mc, \"x\", 0) + len(b);"),
+        62 => out.push_str("mg[b] = push(get_or(mg, b, []), a);"),
+        63 => out.push_str("mg[\"g\"] = push(get_or(mg, \"g\", []), b);"),
+        64 => out.push_str("km = mg;"),
+        65 => out.push_str("mg[a] = push(get_or(mg, b, []), a);"),
+        66 => out.push_str("ms.m[a] = push(get_or(ms.m, a, []), b);"),
+        67 => out.push_str("if has(mg, a) { mg = remove(mg, a); }"),
+        68 => out.push_str("for q in keys(mc) { n = n + mc[q]; }"),
+        69 => out.push_str("mg[a] = push(get_or(km, a, []), b);"),
+        70 => out.push_str("if has(mg, b) { mg[b] = push(mg[b], a); l = mg[b]; }"),
+        71 => out.push_str("mg = hide(mg); mg[a] = push(get_or(mg, a, []), \"u\");"),
+        72 => out.push_str("ms.m = mg; mg[\"f\"] = push(get_or(ms.m, \"f\", []), a);"),
+        73 | 74 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -158,7 +175,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        62 | 63 => {
+        75 | 76 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -189,7 +206,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
 
 fn program(r: &mut R) -> String {
     let mut s = String::from(HEADER);
-    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n    let mut t = Tok.End;\n    let mut m = Mode.Off;\n    let mut mk = Mode.Off;\n    let mut l: list[str] = [];\n    let mut ll: list[list[str]] = [[], []];\n    let mut k = 0;\n");
+    s.push_str("fn main() {\n    let mut a = \"a\";\n    let mut b = \"b\";\n    let mut n = 0;\n    let mut w = zeros(4);\n    let mut kw = zeros(4);\n    let mut o = In(s: \"o\");\n    let mut st = St(out: \"s\", n: 0, inner: In(s: \"i\"), w: zeros(4));\n    let mut ks = St(out: \"\", n: 0, inner: In(s: \"\"), w: zeros(4));\n    let mut t = Tok.End;\n    let mut m = Mode.Off;\n    let mut mk = Mode.Off;\n    let mut l: list[str] = [];\n    let mut ll: list[list[str]] = [[], []];\n    let mut k = 0;\n    let mut mc: map[str, i64] = [:];\n    let mut mg: map[str, list[str]] = [:];\n    let mut km: map[str, list[str]] = [:];\n    let mut ms = MS(m: [:]);\n");
     for k in 0..6 {
         writeln!(s, "    let mut k{k} = \"\";").unwrap();
     }
@@ -201,7 +218,8 @@ fn program(r: &mut R) -> String {
     }
     s.push_str("    print(a, b, n, w, kw, o.s, st.out, st.n, st.inner.s, st.w, ks.out, ks.inner.s, ks.w);\n");
     s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n");
-    s.push_str("    print(t, m, mk, len(l), len(ll[0]), len(ll[1]), k);\n}\n");
+    s.push_str("    print(t, m, mk, len(l), len(ll[0]), len(ll[1]), k);\n");
+    s.push_str("    print(mc, mg, km, ms.m);\n}\n");
     s
 }
 

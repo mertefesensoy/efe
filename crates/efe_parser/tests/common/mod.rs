@@ -413,6 +413,12 @@ impl SpanCheck<'_> {
                     self.expr(span, item);
                 }
             }
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    self.expr(span, k);
+                    self.expr(span, v);
+                }
+            }
             ExprKind::Paren(inner) => self.expr(span, inner),
             ExprKind::Unary { operand, .. } => self.expr(span, operand),
             ExprKind::Binary { lhs, rhs, .. } => {

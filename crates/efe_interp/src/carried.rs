@@ -52,6 +52,8 @@ pub(crate) const WEAK: u8 = 16;
 /// A known element type is inside: as a conversion's target, something to
 /// convert to. Bounds ignore it.
 pub(crate) const HAS_DT: u8 = 32;
+/// A map is inside: `eq` it may be, a `key` never (decision 202).
+pub(crate) const NOT_KEY: u8 = 64;
 
 /// The deepest a carried type is rebuilt or printed. Past it, a join gives
 /// unknown and text gives `…`: the check stops there instead of using the
@@ -91,6 +93,8 @@ pub(crate) enum RtKind {
     Enum(DefId, Box<[Rc<RtTy>]>),
     /// A list and its element type.
     List(Rc<RtTy>),
+    /// A map and its key and value types (Stage G3c).
+    Map(Rc<RtTy>, Rc<RtTy>),
 }
 
 /// A carried type: what it is, and its flags ([`FLOAT`], [`NOT_EQ`],
@@ -114,7 +118,7 @@ impl RtTy {
     pub(crate) fn satisfies(&self, bound: BoundKind) -> bool {
         match bound {
             BoundKind::Eq => self.flags & NOT_EQ == 0,
-            BoundKind::Key => self.flags & (NOT_EQ | FLOAT) == 0,
+            BoundKind::Key => self.flags & (NOT_EQ | FLOAT | NOT_KEY) == 0,
             // Dtype bounds belong to dtype variables, which carry nothing.
             BoundKind::Float | BoundKind::Int | BoundKind::Number => true,
         }
@@ -139,6 +143,10 @@ fn take_children(kind: &mut RtKind, work: &mut Vec<Rc<RtTy>>) {
     match std::mem::replace(kind, RtKind::Unknown) {
         RtKind::Struct(_, args) | RtKind::Enum(_, args) => work.extend(args.into_vec()),
         RtKind::List(elem) => work.push(elem),
+        RtKind::Map(k, v) => {
+            work.push(k);
+            work.push(v);
+        }
         _ => {}
     }
 }
@@ -156,6 +164,7 @@ impl fmt::Debug for RtTy {
             RtKind::Struct(..) => "struct",
             RtKind::Enum(..) => "enum",
             RtKind::List(_) => "list",
+            RtKind::Map(..) => "map",
         };
         write!(f, "RtTy({kind}, flags {})", self.flags)
     }
@@ -316,6 +325,10 @@ impl<'m> Types<'m> {
                     f | (a.flags & !SHARED)
                 }),
             RtKind::List(elem) => elem.flags & !SHARED,
+            // Compared by its values; never a key.
+            RtKind::Map(k, v) => {
+                (v.flags | (k.flags & (UNKNOWN | WEAK | HAS_DT))) & !SHARED | NOT_KEY
+            }
         };
         Rc::new(RtTy { kind, flags })
     }
@@ -399,6 +412,10 @@ impl<'m> Types<'m> {
             }
             Ty::Struct { def, args, .. } => RtKind::Struct(*def, self.closed_args(args, depth)?),
             Ty::List { args } => RtKind::List(self.closed_at(args.first()?, depth + 1)?),
+            Ty::Map { args } => RtKind::Map(
+                self.closed_at(args.first()?, depth + 1)?,
+                self.closed_at(args.get(1)?, depth + 1)?,
+            ),
             _ => return None,
         };
         Some(match kind {
@@ -487,6 +504,13 @@ impl<'m> Types<'m> {
                 Some(x) => self.node(RtKind::List(self.target(x, params, args, depth + 1))),
                 None => self.unknown(),
             },
+            Ty::Map { args: a } => match (a.first(), a.get(1)) {
+                (Some(k), Some(v)) => self.node(RtKind::Map(
+                    self.target(k, params, args, depth + 1),
+                    self.target(v, params, args, depth + 1),
+                )),
+                _ => self.unknown(),
+            },
             _ => self.unknown(),
         }
     }
@@ -517,6 +541,7 @@ impl<'m> Types<'m> {
             Value::Range(..) => Rc::clone(&self.range),
             Value::Moved => self.unknown(),
             Value::List(l) => self.node(RtKind::List(Rc::clone(&l.elem))),
+            Value::Map(m) => self.node(RtKind::Map(Rc::clone(&m.key), Rc::clone(&m.val))),
             Value::Enum(e) => match &e.ty {
                 Some(t) => Rc::clone(t),
                 None => self.plain(e.def, false),
@@ -575,6 +600,15 @@ impl<'m> Types<'m> {
                 Some(a) => self.bind_params(a, elem, params, binds, depth + 1),
                 None => Ok(()),
             },
+            (Ty::Map { args }, RtKind::Map(k, v)) => {
+                if let Some(a) = args.first() {
+                    self.bind_params(a, k, params, binds, depth + 1)?;
+                }
+                match args.get(1) {
+                    Some(a) => self.bind_params(a, v, params, binds, depth + 1),
+                    None => Ok(()),
+                }
+            }
             (Ty::Enum { def, args } | Ty::Struct { def, args, .. }, RtKind::Enum(d, got_args))
             | (
                 Ty::Enum { def, args } | Ty::Struct { def, args, .. },
@@ -673,6 +707,10 @@ impl<'m> Types<'m> {
             (RtKind::List(x), RtKind::List(y)) => {
                 RtKind::List(self.join_at(x, y, depth + 1, strict)?)
             }
+            (RtKind::Map(k1, v1), RtKind::Map(k2, v2)) => RtKind::Map(
+                self.join_at(k1, k2, depth + 1, strict)?,
+                self.join_at(v1, v2, depth + 1, strict)?,
+            ),
             (RtKind::Layer(d), RtKind::Layer(e)) if d == e => return Ok(Rc::clone(a)),
             (RtKind::Str, RtKind::Str)
             | (RtKind::Unit, RtKind::Unit)
@@ -789,6 +827,13 @@ impl<'m> Types<'m> {
                 self.write(out, e, depth + 1);
                 out.push(']');
             }
+            RtKind::Map(k, v) => {
+                out.push_str("map[");
+                self.write(out, k, depth + 1);
+                out.push_str(", ");
+                self.write(out, v, depth + 1);
+                out.push(']');
+            }
         }
     }
 }
@@ -855,6 +900,10 @@ pub(crate) fn holds(a: &Rc<RtTy>, b: &Rc<RtTy>) -> Result<bool, Clash> {
                 }
             }
             (RtKind::List(p), RtKind::List(q)) => work.push((p, q)),
+            (RtKind::Map(a, b), RtKind::Map(c, d)) => {
+                work.push((a, c));
+                work.push((b, d));
+            }
             (RtKind::Layer(d), RtKind::Layer(e)) if d == e => {}
             (RtKind::Str, RtKind::Str)
             | (RtKind::Unit, RtKind::Unit)
@@ -924,6 +973,8 @@ fn static_flags(ty: &Ty, defs: &HashMap<DefId, u8>, depth: usize) -> u8 {
         Ty::List { args } => args
             .iter()
             .fold(0, |f, a| f | static_flags(a, defs, depth + 1)),
+        // Compared by its values; never a key (decision 202).
+        Ty::Map { args } => NOT_KEY | args.get(1).map_or(0, |a| static_flags(a, defs, depth + 1)),
         Ty::Unit | Ty::Range | Ty::Layer { .. } => NOT_EQ,
     }
 }

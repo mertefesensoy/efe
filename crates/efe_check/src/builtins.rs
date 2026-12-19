@@ -101,6 +101,15 @@ impl<'a> Checker<'a, '_> {
             "randint" => self.randint_rule(&positional, &named, span),
             "sample" => self.sample_rule(&positional, &named, span),
             "print_text" => self.print_text_rule(&positional, &named, span),
+            // `remove(m, k)` on a map (Stage G3c, decision 164); the
+            // prelude's signature is the list's `remove(xs, i)`.
+            "remove"
+                if positional.first().is_some_and(|(t, _)| {
+                    matches!(self.resolve_holes(t.clone()), Ty::Map { .. })
+                }) =>
+            {
+                self.map_remove_rule(&positional, &named, span)
+            }
             _ => {
                 let Some(f) = library_fn(name) else {
                     return Ty::Unknown;
@@ -113,6 +122,45 @@ impl<'a> Checker<'a, '_> {
                 }
             }
         }
+    }
+
+    /// `remove(m, k)`: the map without key `k`, a key of its key type.
+    fn map_remove_rule(
+        &mut self,
+        positional: &[(Ty, Span)],
+        named: &[(Ident<'a>, Ty, Span)],
+        span: Span,
+    ) -> Ty {
+        if positional.len() != 2 || !named.is_empty() {
+            self.error(
+                CheckErrorKind::Arguments,
+                span,
+                format!(
+                    "`remove` of a map takes the map and a key, not {} arguments",
+                    positional.len() + named.len()
+                ),
+                None,
+                Some("write `m = remove(m, k)`".to_owned()),
+            );
+            return Ty::Error;
+        }
+        let map = self.resolve_holes(positional[0].0.clone());
+        let (k, _) = map
+            .map_args()
+            .map_or((Ty::Unknown, Ty::Unknown), |(k, v)| (k.clone(), v.clone()));
+        let (key, at) = &positional[1];
+        if !self.fits(key, &k) {
+            let (want, got) = (self.show(&k), self.show(key));
+            self.error(
+                CheckErrorKind::Mismatch,
+                *at,
+                format!("this map's keys are `{want}`, not `{got}`"),
+                None,
+                None,
+            );
+            return Ty::Error;
+        }
+        map
     }
 
     /// A call of a library signature: every variable it lists is renamed for
@@ -358,13 +406,19 @@ impl<'a> Checker<'a, '_> {
         }
         // A size read as a number: untyped, like an integer literal.
         let dtype = self.infer.fresh(Kind::Number);
-        // A list's number of elements (Stage G3b), an `i64`.
-        if matches!(positional[0].0, Ty::List { .. }) {
+        // A list's number of elements (Stage G3b), a map's of entries (G3c),
+        // an `i64`.
+        if matches!(positional[0].0, Ty::List { .. } | Ty::Map { .. }) {
             if let Some(a) = named.first() {
+                let what = if matches!(positional[0].0, Ty::Map { .. }) {
+                    "`len` of a map takes no `axis:`: it counts entries"
+                } else {
+                    "`len` of a list takes no `axis:`: it counts elements"
+                };
                 self.error(
                     CheckErrorKind::WrongOperand,
                     a.2,
-                    "`len` of a list takes no `axis:`: it counts elements".to_owned(),
+                    what.to_owned(),
                     None,
                     None,
                 );
@@ -1154,7 +1208,7 @@ impl Checker<'_, '_> {
                     }
                 }
             }
-            Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+            Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => {
                 ty.map_type_args(|a| self.library_type(a, callee, at))
             }
             other => other.clone(),

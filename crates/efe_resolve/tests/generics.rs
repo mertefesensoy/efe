@@ -172,3 +172,17 @@ fn list_is_a_built_in_type_of_one_argument() {
     // Still an ordinary name for a local, as `str` is.
     clean("fn f() { let list = 3; let n = list; }");
 }
+
+#[test]
+fn map_is_a_built_in_type_of_two_arguments() {
+    // Stage G3c (decision 200).
+    clean("fn f(m: map[str, i64], n: map[i64, list[str]]) -> map[str, i64] { m }");
+    let e = one("fn f(m: map[str]) {}");
+    assert_eq!(e.0, K::DimArity);
+    assert_eq!(e.1, "`map` takes 2 type arguments, but 1 was given");
+    assert_eq!(
+        e.3.as_deref(),
+        Some("write the key and value types, as in `map[str, i64]`")
+    );
+    clean("fn f() { let map = 3; let n = map; }");
+}

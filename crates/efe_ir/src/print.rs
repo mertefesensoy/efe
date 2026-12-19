@@ -431,6 +431,14 @@ impl Printer<'_, '_> {
             OpKind::Array(items) => format!(" {}", Self::values(local, items)),
             OpKind::ListNew(items) if items.is_empty() => String::new(),
             OpKind::ListNew(items) => format!(" {}", Self::values(local, items)),
+            OpKind::MapNew(items) if items.is_empty() => String::new(),
+            OpKind::MapNew(items) => {
+                let pairs: Vec<String> = items
+                    .chunks(2)
+                    .map(|p| p.iter().map(|x| v(*x)).collect::<Vec<_>>().join(": "))
+                    .collect();
+                format!(" {}", pairs.join(", "))
+            }
             OpKind::Range { start, end } => format!(
                 " {}..{}",
                 start.map(v).unwrap_or_default(),

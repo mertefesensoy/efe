@@ -64,6 +64,7 @@ use crate::value::{
 use crate::{Options, Stats};
 
 mod checks;
+mod maps;
 
 /// What a region ended with.
 enum Flow {
@@ -95,6 +96,9 @@ struct Frame {
     /// The op running now (its result): a read of a value whose last use
     /// it is takes the value.
     at: ValueId,
+    /// The function running, for a site's entry resolved when the program
+    /// was loaded (decision 204).
+    func: FuncId,
 }
 
 pub(crate) struct Interp<'m, 'o> {
@@ -125,12 +129,22 @@ pub(crate) struct Interp<'m, 'o> {
     depth: usize,
     /// The carried types of lists and generic enums (Stage G3b2).
     types: Types<'m>,
+    /// Each function's map sites, by value (Stage G3c, decision 204).
+    map_sites: Vec<Vec<maps::MapSite>>,
+    /// False to skip a map's type bookkeeping (`Options::map_types`).
+    map_types: bool,
 }
 
 type R<T> = Result<T, Stop>;
 
 impl<'m, 'o> Interp<'m, 'o> {
     pub(crate) fn new(m: &'m Module, out: &'o mut dyn Write, options: &Options) -> Self {
+        let mut this = Self::bare(m, out, options);
+        this.map_sites = this.map_sites();
+        this
+    }
+
+    fn bare(m: &'m Module, out: &'o mut dyn Write, options: &Options) -> Self {
         Self {
             m,
             out,
@@ -150,6 +164,8 @@ impl<'m, 'o> Interp<'m, 'o> {
             tape_budget: options.tape_budget,
             depth: 0,
             types: Types::new(m),
+            map_sites: Vec::new(),
+            map_types: options.map_types,
         }
     }
 
@@ -403,6 +419,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             env: Env::default(),
             moves: self.moves(func),
             at: ValueId(u32::MAX),
+            func,
         };
         self.enter(f, &mut fr, args, at)?;
         if let Some(s) = site {
@@ -610,6 +627,13 @@ impl<'m, 'o> Interp<'m, 'o> {
             OpKind::For { .. } => self.for_op(func, f, fr, op),
             OpKind::While { .. } => self.while_op(func, f, fr, op),
             OpKind::LogicThen { .. } => self.logic_op(func, f, fr, op),
+            // `get_or(m, k, d)` read as `m[k]`, its value moving out
+            // (decision 201).
+            OpKind::Call { args, .. } if fr.moves.has(op.result, PLACE_OUT) => {
+                let v = self.place_out_get_or(fr, op, args)?;
+                fr.values[op.result.0 as usize] = Some(v);
+                Ok(Flow::Next)
+            }
             OpKind::Call { .. } | OpKind::CallMethod { .. } => self.call_op(fr, op),
             OpKind::Yield(v) => Ok(Flow::Yield(match v {
                 Some(v) => Some(self.get(fr, *v, op.span)?),
@@ -1323,6 +1347,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 if Self::is_list(fr, *base) {
                     return self.list_index(fr, *base, indices, at);
                 }
+                if Self::is_map(fr, *base) {
+                    return self.map_index(fr, *base, indices, at);
+                }
                 let t = self.tensor(fr, *base, at, "an indexed value")?;
                 let mut items = Vec::with_capacity(indices.len());
                 for i in indices {
@@ -1342,6 +1369,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let b = self.get(fr, *base, at)?;
                 if let Value::List(l) = b {
                     return self.list_index_set(fr, l, indices, *value, at);
+                }
+                if let Value::Map(m) = b {
+                    return self.map_index_set(fr, op, m, indices, *value, at);
                 }
                 let Value::Tensor(b) = b else {
                     return Err(fail(self, Fail::new("only a tensor can be indexed")));
@@ -1454,14 +1484,22 @@ impl<'m, 'o> Interp<'m, 'o> {
                     | Builtin::Remove
                     | Builtin::Last
                     | Builtin::Concat
-                    | Builtin::Chars),
+                    | Builtin::Chars
+                    | Builtin::Get
+                    | Builtin::Has
+                    | Builtin::Keys
+                    | Builtin::Values),
                 args,
                 ..
             } => {
-                // Taken, not borrowed: a list held once changes in place.
+                // Taken, not borrowed: a list or map held once changes in
+                // place.
                 let mut vals = Vec::with_capacity(args.len());
                 for v in args {
                     vals.push(self.get(fr, *v, at)?);
+                }
+                if matches!(vals.first(), Some(Value::Map(_))) {
+                    return self.map_builtin(*b, vals, at);
                 }
                 self.list_builtin(*b, vals).map_err(|e| fail(self, e))
             }
@@ -1471,6 +1509,14 @@ impl<'m, 'o> Interp<'m, 'o> {
                     vals.push(self.get(fr, *v, at)?);
                 }
                 self.new_list(Some(&op.ty), vals)
+                    .map_err(|e| self.fail(e, at))
+            }
+            OpKind::MapNew(items) => {
+                let mut vals = Vec::with_capacity(items.len());
+                for v in items {
+                    vals.push(self.get(fr, *v, at)?);
+                }
+                self.map_new(fr.func, op, vals)
                     .map_err(|e| self.fail(e, at))
             }
             OpKind::CheckCall { func, args } => self.check_call_op(fr, op, *func, args),
@@ -1771,15 +1817,23 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let k = v.tensor().and_then(Tensor::as_int);
                 match k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) {
                     Some(k) => Ok(list.items[k].clone()),
-                    None => Err(self.fail(
-                        Fail::new(format!(
-                            "index {} is out of range for a list of length {n}",
-                            k.map_or_else(|| "?".to_owned(), |k| k.to_string())
-                        )),
-                        at,
-                    )),
+                    None => Err(self.fail(self.bad_list_index(&v, k, n), at)),
                 }
             }
+        }
+    }
+
+    /// A list index that isn't an item: not an integer (untyped code can
+    /// pass any value), or out of range.
+    fn bad_list_index(&self, index: &Value, k: Option<i128>, n: usize) -> Fail {
+        match k {
+            None => Fail::new(format!(
+                "an index must be an integer, not `{}`",
+                type_text(index, &|d| self.m.def_name(d).to_owned())
+            )),
+            Some(k) => Fail::new(format!(
+                "index {k} is out of range for a list of length {n}"
+            )),
         }
     }
 
@@ -1798,15 +1852,10 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Err(self.fail(Fail::new("a list takes one index"), at));
         };
         let n = list.items.len();
-        let k = self.get(fr, *i, at)?.tensor().and_then(Tensor::as_int);
+        let index = self.get(fr, *i, at)?;
+        let k = index.tensor().and_then(Tensor::as_int);
         let Some(k) = k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) else {
-            return Err(self.fail(
-                Fail::new(format!(
-                    "index {} is out of range for a list of length {n}",
-                    k.map_or_else(|| "?".to_owned(), |k| k.to_string())
-                )),
-                at,
-            ));
+            return Err(self.fail(self.bad_list_index(&index, k, n), at));
         };
         let v = self.get(fr, value, at)?;
         let (v, elem) = self
@@ -2235,7 +2284,8 @@ impl<'m, 'o> Interp<'m, 'o> {
         key: ValueId,
     ) -> R<Value> {
         let at = op.span;
-        let k = self.get(fr, key, at)?.tensor().and_then(Tensor::as_int);
+        let key_value = self.get(fr, key, at)?;
+        let k = key_value.tensor().and_then(Tensor::as_int);
         // The list read so far: dropped first, so the slot's is unshared.
         drop(self.take(fr, base, at)?);
         let moves = Rc::clone(&fr.moves);
@@ -2243,18 +2293,22 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Err(self.internal("a moved item without its path", at));
         };
         let down = path.split_last().map_or(&[][..], |(_, d)| d);
+        // A map's value moves out the same way (Stage G3c).
+        if let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) {
+            let mut map = std::mem::take(map);
+            let out = self.map_place_out(&mut map, &key_value, None, at);
+            if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
+                *slot = map;
+            }
+            return out;
+        }
         let Some(Value::List(list)) = Self::walk_place(fr, *s, down) else {
             return Err(self.internal("a moved item outside a list", at));
         };
         let n = list.items.len();
         let Some(i) = k.and_then(|k| usize::try_from(k).ok()).filter(|&i| i < n) else {
-            return Err(self.fail(
-                Fail::new(format!(
-                    "index {} is out of range for a list of length {n}",
-                    k.map_or_else(|| "?".to_owned(), |k| k.to_string())
-                )),
-                at,
-            ));
+            let f = self.bad_list_index(&key_value, k, n);
+            return Err(self.fail(f, at));
         };
         if Rc::strong_count(list) > 1 {
             self.stats.copies += 1;
@@ -2399,7 +2453,9 @@ impl<'m, 'o> Interp<'m, 'o> {
     fn is_record(fr: &Frame, v: ValueId) -> bool {
         matches!(
             fr.values.get(v.0 as usize),
-            Some(Some(Value::Enum(_) | Value::Struct(_) | Value::List(_)))
+            Some(Some(
+                Value::Enum(_) | Value::Struct(_) | Value::List(_) | Value::Map(_)
+            ))
         )
     }
 
@@ -2480,6 +2536,18 @@ impl<'m, 'o> Interp<'m, 'o> {
                 (Value::Str(p), Value::Str(q)) => {
                     if p != q {
                         return Ok(false);
+                    }
+                }
+                // Maps by their pairs, in any order (decision 202).
+                (Value::Map(p), Value::Map(q)) => {
+                    if p.len() != q.len() {
+                        return Ok(false);
+                    }
+                    for (k, x) in p.iter() {
+                        match q.get(k) {
+                            Some(y) => work.push((x, y, field.clone())),
+                            None => return Ok(false),
+                        }
                     }
                 }
                 // Lists by their items (decision 183).
@@ -2686,6 +2754,14 @@ impl<'m, 'o> Interp<'m, 'o> {
             // A list is checked as a list, at the same cost at any size; its
             // items aren't walked (the carried checks compare its element
             // type). One carrying weak numbers converts (decision 197).
+            (Ty::Map { .. }, Value::Map(map)) => {
+                if (map.key.flags | map.val.flags) & crate::carried::WEAK != 0 {
+                    let target = self.types.target(ty, &[], &[], 0);
+                    self.convert(Value::Map(map), &target, checks::Spot::Whole)
+                } else {
+                    Ok(Value::Map(map))
+                }
+            }
             (Ty::List { .. }, Value::List(l)) => {
                 if l.elem.flags & crate::carried::WEAK != 0 {
                     let target = self.types.target(ty, &[], &[], 0);

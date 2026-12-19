@@ -50,6 +50,17 @@ pub fn print_line(items: &[(Option<&str>, &Value)], m: &Module) -> String {
 /// constant stack (decision 145).
 #[must_use]
 pub fn value_text(v: &Value, m: &Module) -> String {
+    value_text_at(v, m, false)
+}
+
+/// A value as it prints inside a record or a list: a `str` quoted and
+/// escaped (decision 182), as an error names a map's key.
+#[must_use]
+pub fn nested_text(v: &Value, m: &Module) -> String {
+    value_text_at(v, m, true)
+}
+
+fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
     /// A piece still to write: a value, or text.
     enum Piece<'v> {
         /// A value, and whether it sits inside another.
@@ -57,7 +68,7 @@ pub fn value_text(v: &Value, m: &Module) -> String {
         Text(String),
     }
     let mut out = String::new();
-    let mut work = vec![Piece::Value(v, false)];
+    let mut work = vec![Piece::Value(v, nested)];
     while let Some(piece) = work.pop() {
         let (v, inside) = match piece {
             Piece::Text(t) => {
@@ -105,6 +116,26 @@ pub fn value_text(v: &Value, m: &Module) -> String {
                 work.push(Piece::Text("]".to_owned()));
                 for (i, item) in l.items.iter().enumerate().rev() {
                     work.push(Piece::Value(item, true));
+                    if i > 0 {
+                        work.push(Piece::Text(", ".to_owned()));
+                    }
+                }
+                continue;
+            }
+            // `["a": 1, "b": 2]` in insertion order, `[:]` when empty, text
+            // quoted as inside a record (decision 202).
+            Value::Map(map) => {
+                if map.is_empty() {
+                    out.push_str("[:]");
+                    continue;
+                }
+                out.push('[');
+                work.push(Piece::Text("]".to_owned()));
+                let entries: Vec<(&Value, &Value)> = map.iter().collect();
+                for (i, (k, v)) in entries.into_iter().enumerate().rev() {
+                    work.push(Piece::Value(v, true));
+                    work.push(Piece::Text(": ".to_owned()));
+                    work.push(Piece::Value(k, true));
                     if i > 0 {
                         work.push(Piece::Text(", ".to_owned()));
                     }
@@ -278,7 +309,9 @@ pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
     match v {
         // One routine for `print`, `str` and `f"{v}"`, so they always agree
         // (decision 175).
-        Value::Str(_) | Value::Enum(_) | Value::Struct(_) | Value::List(_) => Ok(value_text(v, m)),
+        Value::Str(_) | Value::Enum(_) | Value::Struct(_) | Value::List(_) | Value::Map(_) => {
+            Ok(value_text(v, m))
+        }
         Value::Tensor(t) if t.shape.is_empty() => Ok(value_text(v, m)),
         other => {
             let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());

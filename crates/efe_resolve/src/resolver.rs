@@ -1438,6 +1438,7 @@ impl<'a> Resolver<'a> {
         match &expr.kind {
             ExprKind::Name(name) => self.resolve_value(name, expr.span),
             ExprKind::Array(items) => self.visit_exprs(items),
+            ExprKind::Map(entries) => self.visit_map(entries),
             ExprKind::Range { start: None, end } => {
                 if let Some(end) = end {
                     self.visit_expr(end);
@@ -1819,6 +1820,16 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// A map literal's keys and values (Stage G3c), out of line: `visit_expr`
+    /// is the recursion path.
+    #[inline(never)]
+    fn visit_map(&mut self, entries: &[(Expr<'a>, Expr<'a>)]) {
+        for (k, v) in entries {
+            self.visit_expr(k);
+            self.visit_expr(v);
+        }
+    }
+
     /// A name used as a type: a struct, a layer, a built-in type, or a dtype
     /// variable of the signature (`-> E`). Locals do not take part.
     fn resolve_type_name(&mut self, name: &'a str, span: Span) {
@@ -1971,6 +1982,22 @@ impl<'a> Resolver<'a> {
                             if given == 1 { "was" } else { "were" }
                         ),
                         "write the element type, as in `list[i64]`".to_owned(),
+                    );
+                }
+            }
+            // `map[K, V]`: two type arguments (Stage G3c).
+            (None, Some(&def)) if name.name == "map" => {
+                params = Some((0, 2));
+                if given == 2 {
+                    self.record(name.span, def, Role::Type);
+                } else {
+                    arity_error(
+                        self,
+                        format!(
+                            "`map` takes 2 type arguments, but {given} {} given",
+                            if given == 1 { "was" } else { "were" }
+                        ),
+                        "write the key and value types, as in `map[str, i64]`".to_owned(),
                     );
                 }
             }

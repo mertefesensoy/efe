@@ -381,6 +381,14 @@ impl<'m, 'e> Checker<'m, 'e> {
                     }
                 }
             },
+            // Stage G3c: keys and values alternate.
+            OpKind::MapNew(items) if items.len() % 2 == 1 => self.error(
+                format!(
+                    "`map.new` has {} operands: its keys and values come in pairs",
+                    items.len()
+                ),
+                Some(span),
+            ),
             OpKind::GlobalGet(g) if self.m.globals.get(g.0 as usize).is_none() => {
                 self.error(format!("global {} doesn't exist", g.0), Some(span));
             }
