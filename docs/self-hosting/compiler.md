@@ -1,0 +1,293 @@
+# The Efe compiler and its two fixed points
+
+[Project handoff](../../HANDOFF.md) · [Runtime and G4](runtime.md) · [Autodiff and training](training.md)
+
+## First target
+
+**Decided** — Emit assembly, target x86-64 first and leave s390x on the
+TODO list. The backend is Efe code. Its first component is a reader for
+`efe ir` text. The initial compiler that turns that Efe source into IR is
+the Rust seed.
+
+**Next decisions after G4** — Pick one host and target configuration that
+the owner can run locally and in CI. An instruction set alone does not
+select an executable format, calling convention or assembly syntax.
+
+| Choice to record | Consequence to test |
+|---|---|
+| OS, ABI, object format, calling convention and minimum CPU features | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
+| Assembly dialect, symbol spelling, assembler, linker and flags | Assemble a generated file in a clean directory. Record tool versions and make failures visible to the driver. |
+| Process entry, runtime implementation and host services | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
+| Internal representation and calling convention | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
+| Diagnostics and debug information | Carry file, function and source spans through code generation. Show a failing instruction's Efe expression, including a prelude call. |
+
+Separate target-neutral types, control flow and runtime interfaces from
+register selection, instruction spelling and ABI rules. The later s390x
+port should reuse the reader and verifier. Revisit byte order, layout,
+register classes, calling convention, host tools and test hardware then.
+Keep serialization explicit so it never depends on dumping host memory.
+
+## Turn the IR text into a versioned contract
+
+The existing printer is deterministic and tested. The current text has no
+version header or complete standalone grammar. The Rust interpreter accepts
+an in-memory `Module`. A printed program can look stable while omitting
+information present in that module.
+
+Read [the original IR record](../implementations/2026-12-16-stage-3a-ir.md),
+[the span and check changes](../implementations/2026-12-17-g1a-ir-contract-and-str.md),
+[ir.rs](../../crates/efe_ir/src/ir.rs), [print.rs](../../crates/efe_ir/src/print.rs),
+[the type writer](../../crates/efe_check/src/ty.rs) and
+[verify.rs](../../crates/efe_ir/src/verify.rs) together. Keep
+[the checked-in corpus](../../crates/efe_ir/tests/programs/) open beside them.
+
+Here is a complete function from [carried.ir](../../crates/efe_ir/tests/programs/carried.ir).
+
+```text
+fn @firsts(%xs: list[str]) -> str @18:1..20:2 {
+  %0 = const 0 : {integer} @19:8..19:9
+  %1 = index %xs[%0] : str @19:5..19:10
+  return %1 @19:5..19:10
+}
+```
+
+`%xs` is a parameter, `%0` a weak integer and `%1` the indexed string.
+The final location covers the source expression. End positions are
+exclusive. The return has no printed result. Reconstructing a function
+requires handling all four facts.
+
+For a first parser test, the following EBNF describes just the subset
+above. It accepts one parameter, one or more constants or index operations,
+and a final return. Ignore horizontal whitespace between tokens. `NL`
+means one LF, `Name` an Efe identifier, and `Nat` one or more decimal
+digits. This deliberately small example leaves the version decision open.
+
+```ebnf
+Function = "fn", "@", Name, "(", "%", Name, ":", Type, ")",
+           "->", Type, Span, "{", NL, Def, { Def }, Ret, "}", NL ;
+Type     = "str" | "list", "[", Type, "]" ;
+Span     = "@", Nat, ":", Nat, "..", Nat, ":", Nat ;
+Value    = "%", (Name | Nat) ;
+Def      = "%", Nat, "=", (IntConst | Index), Span, NL ;
+IntConst = "const", Nat, ":", "{integer}" ;
+Index    = "index", Value, "[", Value, "]", ":", Type ;
+Ret      = "return", Value, Span, NL ;
+```
+
+First vary the input to isolate syntax from validation. Removing `]`
+should fail in the parser. Replacing `return %1` with `return %9` should
+parse and fail in the verifier. Running the original function on an empty
+list should fail at the index expression in the source program.
+
+### What to specify before freezing a version
+
+1. **Envelope.** Decide the version marker, encoding, line endings, final
+   newline, compatibility policy and transition for today's unversioned
+   files. Unknown versions should fail with a precise diagnostic. Define
+   accepted input separately from canonical printer output.
+2. **Lexical grammar.** Include Unicode names, generated dotted names,
+   quoted strings and escapes, integer and floating spellings, labels,
+   brackets, delimiters and whitespace. Distinguish `@name` from a source
+   location. A string can contain braces, commas, quotes and `@`. Splitting
+   lines on spaces or commas loses information.
+3. **Module grammar.** Specify prelude and user enum layouts, struct fields,
+   layer params and buffers, member initializers and methods, globals in
+   dependency order, functions, type parameters and bounds, return types,
+   `untyped` and `tape`. Define symbol uniqueness, binding, forward references
+   and the entry point, including G4 module identity.
+4. **Type grammar.** Cover unit, range, strings, scalar dtypes, tensors,
+   dimension expressions, unknown sizes and rank rests, nominal and generic
+   types, lists, maps, `unknown`, `{integer}` and `{float}`. Audit how the
+   type writer represents unknowns and variables. Demonstrate which facts
+   can be recovered from scope and which need an explicit new spelling.
+5. **Body grammar.** Parameters keep names. Results are numbered within a
+   function. Mutable slots use `$name` with suffixes for collisions.
+   Specify local declarations, operands and labels, optional result/type
+   pairs, locations, nested regions, `else`, `do`, match alternatives,
+   bindings and terminators. Only unused unit results omit the assignment
+   and type. A `for` defines its iteration variable in the header, and
+   match arms introduce values for the fields they bind.
+6. **Per-op reference.** For every `OpKind`, unary and binary operation,
+   built-in, option and check reason, record spelling, arity, operand
+   roles, type and shape relation, effects, error behavior and valid
+   regions. Include source evaluation order, aliasing and numeric behavior.
+   Use exhaustive inventories so a new Rust variant requires a decision.
+7. **Locations.** Preserve `@line:col..line:col` and `@std:line:col..line:col`.
+   Columns count characters while the seed's spans index bytes. Decide
+   how G4 identifies files and how a diagnostic gets original source
+   text. Test an imported file and prelude with the same line numbers.
+8. **Compatibility.** Keep the grammar, examples, verifier cases and
+   version policy in one reviewed change. Define when adding a spelling
+   or changing meaning requires another version and how older compilers
+   diagnose it. Record a deliberate migration of every affected golden.
+
+This is a work list for the freeze. No version number, new token or file
+extension is selected here.
+
+### Audit what a reader must recover
+
+Make one row per field in `Module`, `Function`, `Op` and their layouts.
+Classify it as printed, derivable by a documented rule, internal to Rust,
+or missing and required. For the last category change the contract before
+relying on it. Use the following cases to catch ambiguities.
+
+| Start with | Question the reader must answer |
+|---|---|
+| [lets](../../crates/efe_ir/tests/programs/lets.ir), [carried](../../crates/efe_ir/tests/programs/carried.ir) | Does `adapt` preserve the original weak value for another use? Can the reader distinguish `check.call` from a call and preserve `check` reasons, targets and diagnostics? |
+| [gradual](../../crates/efe_ir/tests/programs/gradual.ir) | Does `%u.?field` trigger dynamic lookup? Does `call.method %u.go(%v, k: %2)` keep the label for runtime dispatch? |
+| [sizes](../../crates/efe_ir/tests/programs/sizes.ir), [type parameters](../../crates/efe_ir/tests/programs/type_params.ir) | Which dimension, dtype, rest and type variables bind afresh per call? Can the reader rebuild the operand that supplies a size? |
+| [places](../../crates/efe_ir/tests/programs/places.ir), [named arguments](../../crates/efe_ir/tests/programs/named_args.ir) | Are argument evaluation order, `index_set`, `field_set` and the enclosing write-back preserved? |
+| [early return](../../crates/efe_ir/tests/programs/early_return.ir), [short circuit](../../crates/efe_ir/tests/programs/short_circuit.ir) | Does `return` leave the function from nested regions? Does a scalar skip its RHS, a tensor evaluate both sides, and an unknown left operand defer the decision? |
+| [patterns](../../crates/efe_ir/tests/programs/patterns.ir), [enums](../../crates/efe_ir/tests/programs/enums.ir) | Are ordered alternatives, range ends, wildcards and arm-local bindings recoverable? |
+| [lists](../../crates/efe_ir/tests/programs/lists.ir), [G3c maps](https://github.com/mertefesensoy/efe/blob/d7dea5f/crates/efe_ir/tests/programs/maps.ir) | Can the reader distinguish prelude functions, empty typed values and alternating key/value pairs, including a built-in returning `Option`? |
+| [grad](../../crates/efe_ir/tests/programs/grad.ir), [transformer](../../crates/efe_ir/tests/snapshots/tiny_transformer.ir) | Can it distinguish parameters and buffers, initializer and method symbols, tape scope, loss and `wrt` target? |
+
+Two concrete reconstruction problems are worth testing early.
+
+- **Initializer sizes.** In [layers.ir](../../crates/efe_ir/tests/programs/layers.ir),
+  `@Lin.init.b(%O: i64)` takes a dimension. In memory `Param::size_of`
+  identifies the declaration whose size to bind, and
+  [the interpreter](../../crates/efe_interp/src/interp.rs) reads that
+  field when binding arguments. The text shows an ordinary integer
+  parameter. Specify how the layer's member initializer and dimension
+  names recover that relationship or encode it explicitly. Test two
+  layers with the same dimension name and different actual sizes.
+- **File locations.** `Module::prelude` maps appended byte ranges to
+  their original offsets. The printer emits `@std:` coordinates instead.
+  An Efe reader can keep the original coordinates directly. It still
+  needs a file identity and source text to draw the same caret as
+  [the error renderer](../../crates/efe_interp/src/error.rs). Decide how
+  to handle missing sources without changing the reported position.
+
+### Build the reader in Efe
+
+Use [enums.efe](../../examples/enums.efe) for a small example of scanning
+and parsing in Efe. It parses arithmetic, so it provides a pattern for
+control flow and error handling only. Start with the function above.
+
+1. Read validated text using G4. Track the offset in the IR file separately
+   from the Efe location encoded on an op. A malformed escape belongs to
+   the IR file. A runtime bounds error belongs to the original program.
+2. Tokenize with bounded work and checked numeric conversions. Parse module
+   headers and layouts, collect symbols, then resolve bodies. Use explicit
+   stacks or bounded nesting. Keep declaration order separate from lookup
+   tables. Avoid repeated whole-string copies on large files.
+3. Reconstruct scoped values, types, slots, labels and regions. Verify
+   references, arity, dominance, terminators, admissible yields, return
+   types, condition types, field indices, pattern bindings, spans and tape
+   flags. Treat malformed external IR as input errors. The seed verifier
+   was designed for modules produced by a trusted lowerer.
+4. Reprint canonically in Efe. Run every program in
+   [constructs.rs](../../crates/efe_ir/tests/constructs.rs) plus the large
+   transformer snapshot. Compare bytes to the same-revision Rust printer.
+   Follow with execution comparisons. Identical text alone cannot expose
+   a reader that assigned the wrong meaning to an operand.
+5. Add one invalid case per invariant, starting from
+   [verifier tests](../../crates/efe_ir/tests/verify.rs). Include truncation,
+   invalid escapes, unknown versions and ops, duplicate IDs, values used
+   outside an arm, odd `map.new` operands, invalid spans, wrong arity and
+   missing terminators. Fail deterministically before emitting assembly.
+
+## Bring up x86-64 incrementally
+
+| Increment | Implementation and proof |
+|---|---|
+| First executable | Compile a constant expression and a call. Use a small harness or observable output to check the exact result. Make unsupported ops fail at their spans. |
+| Scalars and flow | Start with explicit stack slots for temporaries if useful. Cover signedness, width, overflow and shift rules, comparisons, branches, loops, mutable slots, early returns, recursion and call frames. Test errors as well as results. |
+| Compiler data | Add strings, UTF-8, conversions, matching, structs, enums, generic functions, list iteration, ordered maps, copy-on-write and file operations. Exercise `examples/enums.efe` and the reader itself. |
+| Self-compilation | Lower the backend's actual sources with the seed and inventory every reachable op, built-in, layout and host call. Close those gaps before claiming that it can compile itself. Include compiler diagnostics and failure paths in the corpus. |
+| Tensor execution | Exercise exact dtype storage, shape checks, views or copies, broadcasting, indexing, matmul, reductions and layer initialization. Compare `hello.efe`, then training. Keep first-class errors for features still missing. |
+
+For each increment compare interpreter and native stdout, stderr, exit
+status and files for the same input and seed. Include invalid indexes and
+a failed call in the prelude. Use exact comparisons for discrete results
+and the [numeric policy](training.md#reference-runs) for floating results.
+A simple correct emitter makes a useful reference before register allocation,
+specialization or other optimizations.
+
+## Fixed point 1 — backend
+
+The notation below describes future build steps. It is not a set of CLI
+commands available today. `B` is the Efe backend source including its reader.
+`R` is the Rust front end and lowerer. `I` is the Rust IR interpreter.
+`link` includes assembly, the chosen runtime and linking.
+
+```text
+b.ir = R(B)
+A1   = I(b.ir, input=b.ir, target=T)
+B1   = link(A1)
+A2   = B1(input=b.ir, target=T)
+B2   = link(A2)
+A3   = B2(input=b.ir, target=T)
+
+require bytes(A1) == bytes(A2) == bytes(A3)
+```
+
+The first run uses the backend IR twice, once as the program being
+interpreted and once as data read through G4. The next run uses the native
+executable. Compare A1 with A2 as the first CI gate. A3 checks a further
+generation. Also run both native backends on independent inputs and execute
+their products. A compiler that always writes the same wrong assembly can
+satisfy the equality test.
+
+### CI evidence and triage
+
+- Build from a pinned seed, sources, prelude, target, flags, runtime and
+  assembler/linker versions. Record input and output hashes. Keep each
+  generation in its own clean directory. Run twice from different paths.
+- Compare raw canonical assembly bytes. Avoid timestamps, absolute build
+  paths, unordered iteration, random labels and environment-dependent
+  newlines at generation time. Never normalize away a real difference.
+  Binary comparison is an additional test once toolchain metadata is
+  reproducible.
+- On failure save both inputs, target configuration, first differing
+  function and line, diagnostics and output hashes. Compare parsed IR
+  first, then symbol order, then per-function assembly, then link/runtime
+  behavior. A mismatch only after linking points to a different boundary.
+- Keep a negative CI test that introduces a known changed output and
+  proves the comparison fails. Run clean bootstrap without cached stage
+  outputs. Keep the seed available until its replacement can recover a
+  clean build.
+
+## Fixed point 2 — whole compiler
+
+Port in stages after the backend works. Keep the Rust seed as a differential
+reference during the transition.
+
+1. **Lexer.** Compare token kind, source slice, byte spans, newline flags,
+   recovery and messages on existing fixtures and generated input. Keep
+   the identifier and invisible-character rules.
+2. **Parser.** Compare S-expressions and diagnostics. Exercise the nesting
+   and long-chain tests, line-sensitive postfix rules, patterns, generics,
+   layers and multi-file errors.
+3. **Resolver.** Compare binding identity by source declaration, module
+   graph, prelude isolation, shadowing, single-use dimension guard and
+   failures. Raw IDs may differ across implementations.
+4. **Checker.** Compare type tables, weak values, dimension normalization,
+   generic bounds, inference, tensor shapes and error labels. Include
+   invalid programs that stop before lowering.
+5. **Lowerer, verifier, printer and driver.** Reproduce module ordering,
+   source mapping, checks, evaluation order, CLI behavior and the frozen
+   IR. Include the Efe autodiff pass in the complete build where enabled.
+
+Let `C` be all compiler sources and required Efe libraries. Use the Rust
+front end plus the native backend to build the first complete compiler.
+Then remove Rust compiler services from the rebuild path.
+
+```text
+C1 = link(B2(R(C)))
+C2 = build_with(C1, C)
+C3 = build_with(C2, C)
+
+require canonical_IR(C1, C) == canonical_IR(C2, C)
+require assembly(C1, C) == assembly(C2, C)
+require assembly(C2, C) == assembly(C3, C)
+```
+
+Here `build_with` includes the agreed assembler and linker. Compare the
+artifacts from those actual builds. Verify clean self-rebuilds and the
+positive, negative and training corpora with C2 and C3. Inventory any
+remaining Rust runtime, host tools or seed artifacts explicitly. A fully
+native claim requires an Efe compiler and a reproducible native rebuild
+without calling the Rust front end, interpreter or a hidden Rust compiler
+stage. Keep external assembler, linker and OS dependencies visible.

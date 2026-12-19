@@ -5,6 +5,10 @@ systems (LLMs, ML models, neural networks). Source files use the `.efe`
 extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
 command-line tool is `efe`.
 
+For the current compiler baseline, next decisions and the plan to bootstrap
+an Efe compiler that emits x86-64 assembly, start with the
+[project handoff](HANDOFF.md).
+
 This repository holds the toolchain so far:
 
 - **`crates/efe_lexer`** turns `.efe` source text into tokens.
