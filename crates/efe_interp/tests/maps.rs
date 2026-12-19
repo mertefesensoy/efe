@@ -4,10 +4,23 @@
 
 mod common;
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use common::{error, outcome, run};
 use efe_interp::Options;
+
+/// Held by the tests that time or build a million of something, so they
+/// never run beside each other: decision 204's 10% bound would otherwise
+/// measure the other tests (it did, once: 799 ms against 678 ms beside them,
+/// 504 against 500 alone).
+static HEAVY: Mutex<()> = Mutex::new(());
+
+fn heavy() -> std::sync::MutexGuard<'static, ()> {
+    HEAVY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// A function that hides its argument's type: what it returns is untyped.
 const U: &str = "fn u(x) -> _ {\n    x\n}\n\n";
@@ -186,6 +199,7 @@ fn weak_keys_and_values_convert() {
 
 #[test]
 fn a_weak_map_converts_once_for_a_loop_of_calls() {
+    let _one = heavy();
     // Decision 204: a weak map passed again and again keeps its converted
     // copy, as a list does (decision 197).
     let src = |n: usize| {
@@ -218,6 +232,7 @@ fn big() -> usize {
 
 #[test]
 fn a_million_entry_map_is_built_compared_printed_and_dropped() {
+    let _one = heavy();
     // Decision 207's acceptance, in release.
     let n = big();
     let src = format!(
@@ -229,6 +244,7 @@ fn a_million_entry_map_is_built_compared_printed_and_dropped() {
 
 #[test]
 fn an_untyped_map_nested_a_million_deep_needs_no_recursion() {
+    let _one = heavy();
     // Decision 207's acceptance: built, compared, printed and dropped in
     // constant stack.
     let src = with_u(
@@ -240,6 +256,7 @@ fn an_untyped_map_nested_a_million_deep_needs_no_recursion() {
 
 #[test]
 fn typed_inserts_cost_what_inserts_cost() {
+    let _one = heavy();
     // Decision 204's acceptance: a typed loop of inserts within noise of the
     // same loop without map types (`Options::map_types` off).
     let n = if cfg!(debug_assertions) {
@@ -262,10 +279,11 @@ fn typed_inserts_cost_what_inserts_cost() {
         t.elapsed()
     };
     let (mut with, mut without) = (Duration::MAX, Duration::MAX);
-    for _ in 0..3 {
+    for _ in 0..5 {
         with = with.min(time(&Options::default()));
         without = without.min(time(&off));
     }
+    eprintln!("{n} typed inserts: {with:?} with map types, {without:?} without (best of 5)");
     assert!(
         with < without + without / 10 + Duration::from_millis(30),
         "with map types {with:?}, without {without:?}"

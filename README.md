@@ -1017,7 +1017,8 @@ one, a loop body in a value-less `yield`, a `while` condition in `condition`;
 function's return type, a `yield` its `if`, a write its slot, a call's
 arguments the callee's parameters (element type and rank, where both are
 known). Functions, globals, slots, layouts and field indices exist, and calls
-and constructions have one value per parameter, field or member. No type is
+and constructions have one value per parameter, field or member; a
+`map.new`'s keys and values come in pairs (Stage G3c). No type is
 the already-reported `{error}`. Spans lie in the source and in their function.
 A function is marked `tape` exactly when it holds a `grad`.
 
@@ -2360,7 +2361,16 @@ The following are deliberately left out of v1:
     inside 250 nested `if`s, 1,024 in a top-level constant; decision 159),
     and since G3a 256 levels of type arguments and 255 of `Option.Some(…)`
     through a generic function, and since G3b 256 levels of `list[…]` and
-    250 nested list literals (as are the resolver's and the IR's);
+    250 nested list literals, and since G3c 256 levels of `map[…]`, 250
+    nested map literals with and without an annotation, and a chain of 250
+    reads into them (as are the resolver's and the IR's; the parser's test
+    nests 10,000 map literals, stopped by the depth limit);
+  - maps, in `maps.rs` (Stage G3c): a literal typed by its entries or its
+    context, `[:]` without types as one error, a key known twice, `map`'s
+    `K` held to `key` (floats anywhere inside, a map, implied in a
+    signature), the map functions' types, every misuse with its message,
+    `==` on maps, dropping `remove`'s result, and a map making a `[…]` a
+    list;
   - a fuzz test, in `fuzz.rs`, on 16,000 inputs under a watchdog: token
     soups, mutations of the sample, and random expressions over typed
     parameters and built-in calls. Of those expressions, over 5,000 of 6,000
@@ -2380,7 +2390,8 @@ The following are deliberately left out of v1:
     Stage G3a `type_params` shows generic functions, layouts with type
     variables and with sizes then types, the prelude's `Option` and
     `Result` printed first in the prelude's order, and `str` of a type
-    variable's value lowered to `format`; since G3b `lists` shows
+    variable's value lowered to `format`; since G3c `maps` shows `map.new`,
+    the map built-ins and `get_or` linked from the prelude; since G3b `lists` shows
     `list.new`, the list built-ins, a loop over a list, and `contains`
     linked from the prelude, printed first with `@std:` positions), plus
     direct checks of short-circuits, size reads, an unbound layer size, the
@@ -2507,6 +2518,27 @@ The following are deliberately left out of v1:
     meeting a `let` and a parameter at 1 MiB. The rank limit: a type, a
     literal, a list of sizes and `embed`'s result past 64 dimensions as
     compile errors, and untyped `l = [l]` stopping at 65;
+  - Stage G3c, in `maps.rs`: insertion order (a replaced key keeps its
+    place, a removed key inserted again goes to the end), the map
+    functions, `get`'s `Option` without naming it (and `std.Option` beside a
+    program's own), `==` in any order, text quoted, missing keys named on a
+    read and a removal, an untyped map's one key and one value type, a
+    map's types at every boundary, a typed insert settling a map built by
+    generic code, weak keys and values converting with the entry named, a
+    weak map converting once for a loop of 10,000 to 40,000 typed calls,
+    decision 207's acceptance (a map of 1,000,000 entries built, compared,
+    printed and dropped in release, 100,000 in a debug build; an untyped
+    map nested 1,000,000 deep, compared, printed and dropped), and decision
+    204's (a typed loop of 1,000,000 `m[k] = v` in release within 10% and
+    30 ms of the same loop with `Options::map_types` off). In `moves.rs`,
+    counting through `get_or` and grouping through `get_or` at a constant
+    key, a computed key and in a field, and a map of lists at a key, each
+    with no copy in 100,000 steps; in `movefuzz.rs`, thirteen map statements
+    (counting, grouping, keys that may alias, a field, a kept copy, reads at
+    a key, a map through untyped code); in `boundaryfuzz.rs`, maps among
+    the values, with `str`, `i64` and `u8` keys and weak keys and values,
+    and a map never a `key`. In `efe_ir`, the `maps` golden (`map.new`, the
+    map built-ins, `get_or` linked from the prelude);
   - Stage G3b, in `lists.rs`: building, reading, changing and printing
     lists; text in a list printed quoted, so `["a, b"]` and `["a", "b"]`
     differ; `contains`, `index_of` and `reverse`; every runtime bound error;
