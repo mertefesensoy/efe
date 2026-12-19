@@ -1602,6 +1602,60 @@ G3b2, decided with the owner (2026-12-18):
      overflow; (3) an error names the item and its value: "item 3 is 300,
      and `u8` holds only 0 to 255"; (4) weak floats round once to the
      target dtype, as typed code rounds its literals.
+198. **G3b2 is merged** (PR #26, `513b886`) and its 30 choices are signed
+     off after the owner's review on Linux.
+199. **G3d's acceptance includes typed code paying nothing for carried
+     types.** On Linux, 1,000,000 typed `xs = push(xs, Option.Some(v: i))`
+     take 13% more CPU than on `main` (median 0.787 s against 0.696 s, the
+     ranges not overlapping), and a typed generic list 3% more. G3d removes
+     the per-construction cost (a construction op carries its carried type,
+     resolved once when the program is loaded, instead of a per-site
+     lookup) and skips `push`'s type comparison when the list's element type
+     is fully known. Acceptance: that benchmark within noise of `main`'s
+     time.
+
+G3c, decided with the owner (2026-12-19):
+
+200. **A map is written `["a": 1, "b": 2]`, `[:]` when empty,** typed by
+     its items or its context as a list literal is (decision 160).
+201. **`get_or(m, k, d)` is in the prelude, written in Efe.** The moves
+     analysis treats `get_or(m, k, d)` as a read of the path `m[k]`, so
+     grouping with `m[k] = push(get_or(m, k, []), v)` reuses decision
+     190's move and works in place; if that isn't feasible, document `if
+     !has(m, k) { m[k] = []; } m[k] = push(m[k], v);` as the linear form
+     instead. Acceptance includes counting and grouping in linear time,
+     through a local and a field.
+202. **`==` on maps is true for the same pairs, order ignored;** a map
+     prints in insertion order with text quoted (decision 182), `[:]` when
+     empty. A map is `eq` but not a `key`.
+203. **A repeated key in a literal is a compile error when both keys are
+     known while compiling;** otherwise the later value wins, at the first
+     key's position.
+204. **Maps carry their key and value types, as lists do** (decisions 181,
+     192–197): a typed boundary compares them in constant time, weak keys
+     and values convert, a weak map passed repeatedly to typed code keeps
+     its converted copy, and an untyped insert of a key with a float inside,
+     or of a key or value of another kind, is an error where it happens.
+     From the start, avoiding the cost G3b2's review found: a map's carried
+     type comes from its construction op, resolved once when the program is
+     loaded, not a per-construction lookup, and an insert into a map whose
+     types are fully known skips the comparison. Acceptance: a typed loop
+     of 1,000,000 `m[k] = v` inserts within noise of the same loop without
+     carried types.
+205. **`for k in m` is a compile error with the hint `for k in keys(m)`,**
+     leaving room for a pair form once tuples exist.
+206. **G3c is one PR** (`map[K, V]` through every stage, the literal, the map
+     functions, `get_or` and its moves, carried types, the acceptance), then
+     G3d.
+207. **G3c's further conditions** (the owner, starting the build): a fixed,
+     std-only hasher instead of `HashMap`'s random seed, so runs and timings
+     reproduce and a backend can match the layout; the moves fuzzer gains
+     map statements (`get_or` grouping, aliased keys), the boundary fuzzer
+     typed and untyped map twins with weak keys and values; acceptance also
+     covers a 1,000,000-entry map built, compared, printed and dropped in
+     release, an untyped map nested 1,000,000 deep without recursion, and
+     250 nested map literals within 1 MiB in the stack tests. Commit as the
+     work goes; open the PR; no merge before the owner's review on Linux.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1857,16 +1911,11 @@ constants as patterns, unreachable arms, and the example.
   maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
   planned (decisions 181–188) and merged (PR #25, `7dd8ad8`, decision
-  191). **G3b2 is built** on branch `g3b2`, from `main` at `7dd8ad8`
-  (decisions 192–197): the rank limit (`a567668`), carried types and their
-  checks (`aa50565`), then a review's fixes and decision 197's conversions.
-  Record `2026-12-18-g3b2-run-time-checks.md`; its 30 choices and the three
-  commits wait for the owner's review on Linux before the merge. Choice 21
-  changes older behaviour: a weak scalar takes only a type of its kind at a
-  boundary.
-  Then G3c, maps (reusing index-path moves for `m[k] = push(m[k], v)`, and
-  carried types for keys and values), then G3d, compact values. Ask before
-  each first commit and every push.
+  191). **G3b2 is merged** (PR #26, `513b886`, decision 198): carried
+  types, their checks and decision 197's conversions. **G3c, maps, is
+  planned** (decisions 200–206, with 163, 164, 167 and 168) on branch `g3c`
+  from `main` at `513b886`; then G3d, compact values, whose acceptance
+  includes decision 199. Ask before each first commit and every push.
 - **G3b2's carried types, in short:** lists and generic enum values carry
   their type arguments (`crates/efe_interp/src/carried.rs`); a closed
   static type is stamped, interned; a boundary from untyped code is a

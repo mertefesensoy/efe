@@ -320,6 +320,13 @@ fn collect_expr(expr: &Expr<'_>, seen: &mut BTreeSet<&'static str>) {
             }
             items.iter().for_each(|e| collect_expr(e, seen));
         }
+        ExprKind::Map(entries) => {
+            seen.insert("expr:map");
+            for (k, v) in entries {
+                collect_expr(k, seen);
+                collect_expr(v, seen);
+            }
+        }
         ExprKind::Paren(inner) => {
             seen.insert("expr:paren");
             collect_expr(inner, seen);

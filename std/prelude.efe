@@ -158,6 +158,22 @@ fn concat[type T](xs: list[T], ys: list[T]) -> list[T];
 /// The characters of `s`, one code point each.
 fn chars(s: str) -> list[str];
 
+// ----- Maps (Stage G3c, decisions 163, 164, 168, 200-205) -----
+//
+// `m[k]` reads a value (a missing key is an error naming it), `m[k] = v`
+// inserts or replaces, keeping a replaced key's place; `remove(m, k)`
+// returns `m` without `k` (a missing key is an error), and discarding it is
+// an error. Keys are kept in insertion order.
+
+/// `Option.Some(v: m[k])`, or `Option.None` when `k` isn't a key of `m`.
+fn get[type K, type V](m: map[K, V], k: K) -> Option[V];
+/// True if `k` is a key of `m`.
+fn has[type K, type V](m: map[K, V], k: K) -> bool;
+/// The keys of `m`, in insertion order.
+fn keys[type K, type V](m: map[K, V]) -> list[K];
+/// The values of `m`, in the order of their keys.
+fn values[type K, type V](m: map[K, V]) -> list[V];
+
 // ----- Lists, written in Efe (Stage G3b, decisions 184, 185, 187, 188) -----
 //
 // Generic functions with bodies. A program that calls one gets it compiled
@@ -195,6 +211,18 @@ fn reverse[type T](xs: list[T]) -> list[T] {
         out = push(out, xs[i]);
     }
     out
+}
+
+// ----- Maps, written in Efe (Stage G3c, decision 201) -----
+
+/// `m[k]`, or `d` when `k` isn't a key of `m`. The move analysis reads it
+/// as `m[k]`, so `m[k] = push(get_or(m, k, []), v)` changes the value in
+/// place.
+fn get_or[type K, type V](m: map[K, V], k: K, d: V) -> V {
+    match get(m, k) {
+        Option.Some(v) => v,
+        Option.None => d,
+    }
 }
 
 // ----- Optional values and results (Stage G3a, decision 166) -----

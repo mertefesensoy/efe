@@ -320,7 +320,10 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut in_args: HashSet<Dt> = HashSet::new();
         for (_, ty) in &types {
             let mut work: Vec<Ty> = match self.resolve_holes(ty.clone()) {
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => args,
+                Ty::Enum { args, .. }
+                | Ty::Struct { args, .. }
+                | Ty::List { args }
+                | Ty::Map { args } => args,
                 _ => continue,
             };
             while let Some(t) = work.pop() {
@@ -331,9 +334,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                             in_args.insert(dt);
                         }
                     }
-                    Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
-                        work.extend(args)
-                    }
+                    Ty::Enum { args, .. }
+                    | Ty::Struct { args, .. }
+                    | Ty::List { args }
+                    | Ty::Map { args } => work.extend(args),
                     _ => {}
                 }
             }
@@ -1881,6 +1885,20 @@ impl<'a, 'r> Checker<'a, 'r> {
             // Each element of a list, as it was when the loop started
             // (decision 168).
             Ty::List { .. } => it.list_elem().cloned().unwrap_or(Ty::Unknown),
+            // A map says which it walks (decision 205), leaving room for a
+            // pair form once tuples exist.
+            Ty::Map { .. } => {
+                let m = self.text(at).to_owned();
+                self.error(
+                    CheckErrorKind::WrongOperand,
+                    at,
+                    "a `for` loop doesn't run over a map: say whether it walks the keys or the values"
+                        .to_owned(),
+                    None,
+                    Some(format!("walk the keys, as in `for k in keys({m})`, or `values({m})`")),
+                );
+                Ty::Error
+            }
             Ty::Unknown | Ty::Error => Ty::Unknown,
             other => {
                 let shown = self.show(&other);
@@ -2164,7 +2182,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             (Ty::Enum { def: a, args: p }, Ty::Enum { def: b, args: q }) => {
                 a == b && self.args_fit(p, q)
             }
-            (Ty::List { args: p }, Ty::List { args: q }) => self.args_fit(p, q),
+            (Ty::List { args: p }, Ty::List { args: q })
+            | (Ty::Map { args: p }, Ty::Map { args: q }) => self.args_fit(p, q),
             (Ty::Param(a), Ty::Param(b)) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
@@ -2249,9 +2268,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                         work.push(next.clone());
                     }
                 }
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
-                    work.extend(args)
-                }
+                Ty::Enum { args, .. }
+                | Ty::Struct { args, .. }
+                | Ty::List { args }
+                | Ty::Map { args } => work.extend(args),
                 _ => {}
             }
         }
@@ -2280,6 +2300,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             Ty::List { args } => Ty::List {
                 args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
             },
+            Ty::Map { args } => Ty::Map {
+                args: args.into_iter().map(|a| self.resolve_holes(a)).collect(),
+            },
             other => other,
         }
     }
@@ -2290,9 +2313,10 @@ impl<'a, 'r> Checker<'a, 'r> {
         while let Some(t) = work.pop() {
             match self.resolve_holes(t) {
                 Ty::Hole(_) => return true,
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
-                    work.extend(args)
-                }
+                Ty::Enum { args, .. }
+                | Ty::Struct { args, .. }
+                | Ty::List { args }
+                | Ty::Map { args } => work.extend(args),
                 _ => {}
             }
         }
@@ -2314,9 +2338,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                     Some(None) => self.holes[x as usize] = Some(with.clone()),
                     None => {}
                 },
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
-                    work.extend(args)
-                }
+                Ty::Enum { args, .. }
+                | Ty::Struct { args, .. }
+                | Ty::List { args }
+                | Ty::Map { args } => work.extend(args),
                 _ => {}
             }
         }
@@ -2328,7 +2353,10 @@ impl<'a, 'r> Checker<'a, 'r> {
         while let Some(t) = work.pop() {
             match self.resolve_holes(t) {
                 Ty::Hole(h) => return Some(h),
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
+                Ty::Enum { args, .. }
+                | Ty::Struct { args, .. }
+                | Ty::List { args }
+                | Ty::Map { args } => {
                     work.extend(args.into_iter().rev());
                 }
                 _ => {}
@@ -2503,6 +2531,14 @@ impl<'a, 'r> Checker<'a, 'r> {
             // `list[T]`; `list` alone has an unknown element type.
             DefKind::BuiltinType if d.name == "list" => {
                 Ty::list(args.into_iter().next().unwrap_or(Ty::Unknown))
+            }
+            // `map[K, V]`; `map` alone has unknown key and value types.
+            DefKind::BuiltinType if d.name == "map" => {
+                let mut a = args.into_iter();
+                Ty::map(
+                    a.next().unwrap_or(Ty::Unknown),
+                    a.next().unwrap_or(Ty::Unknown),
+                )
             }
             DefKind::BuiltinType => match ElemType::from_name(d.name) {
                 Some(e) => Ty::scalar(Dt::Known(e)),
@@ -2686,6 +2722,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             Ty::List { args } => Ty::List {
                 args: args.iter().map(|a| self.zonk(a, default)).collect(),
             },
+            Ty::Map { args } => Ty::Map {
+                args: args.iter().map(|a| self.zonk(a, default)).collect(),
+            },
             Ty::Tensor(t) => {
                 let dtype = if default {
                     self.infer.default_dt(t.dtype)
@@ -2718,9 +2757,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                         }
                     }
                 }
-                Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
-                    work.extend(args)
-                }
+                Ty::Enum { args, .. }
+                | Ty::Struct { args, .. }
+                | Ty::List { args }
+                | Ty::Map { args } => work.extend(args),
                 _ => {}
             }
         }
@@ -2830,6 +2870,12 @@ pub(crate) fn names_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
             ExprKind::Name(_) => out.push(e.span),
             ExprKind::Lit(_) | ExprKind::Error => {}
             ExprKind::Array(items) => work.extend(items),
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    work.push(k);
+                    work.push(v);
+                }
+            }
             ExprKind::Paren(inner) => work.push(inner),
             ExprKind::Unary { operand, .. } => work.push(operand),
             ExprKind::Binary { lhs, rhs, .. } => {
@@ -2998,6 +3044,12 @@ fn int_literals<'a>(expr: &Expr<'a>, out: &mut Vec<IntLit<'a>>) {
             },
             ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
             ExprKind::Array(items) => work.extend(items),
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    work.push(k);
+                    work.push(v);
+                }
+            }
             ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => work.push(inner),
             ExprKind::Binary { lhs, rhs, .. } => {
                 work.push(lhs);

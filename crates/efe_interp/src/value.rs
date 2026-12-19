@@ -720,7 +720,7 @@ impl Drop for EnumVal {
 /// Drops `work` and everything only it holds, without recursion: a chain of
 /// enums, structs and lists of any depth (decisions 145 and 183) is taken
 /// apart one value at a time.
-fn drop_values(mut work: Vec<Value>) {
+pub(crate) fn drop_values(mut work: Vec<Value>) {
     while let Some(v) = work.pop() {
         match v {
             Value::Enum(rc) => {
@@ -738,9 +738,22 @@ fn drop_values(mut work: Vec<Value>) {
                     work.append(&mut inner.items);
                 }
             }
+            Value::Map(rc) => {
+                if let Ok(mut inner) = Rc::try_unwrap(rc) {
+                    for (k, v) in std::mem::take(&mut inner.entries).into_iter().flatten() {
+                        work.push(k);
+                        work.push(v);
+                    }
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// [`drop_values`], for a map's own drop.
+pub(crate) fn drop_all(work: Vec<Value>) {
+    drop_values(work);
 }
 
 /// A list (Stage G3b): its items in order, and the element type it
@@ -856,6 +869,18 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                 }
                 work.extend(p.items.iter().zip(&q.items));
             }
+            // The same keys with equal values, in any order (decision 202).
+            (Value::Map(p), Value::Map(q)) => {
+                if p.len() != q.len() {
+                    return false;
+                }
+                for (k, v) in p.iter() {
+                    match q.get(k) {
+                        Some(w) => work.push((v, w)),
+                        None => return false,
+                    }
+                }
+            }
             (Value::Range(a1, b1), Value::Range(a2, b2)) => {
                 if a1 != a2 || b1 != b2 {
                     return false;
@@ -885,6 +910,8 @@ pub enum Value {
     Enum(Rc<EnumVal>),
     /// A list (Stage G3b).
     List(Rc<ListVal>),
+    /// A map (Stage G3c).
+    Map(Rc<crate::map::MapVal>),
     /// A range: `a..b`, either end missing.
     Range(Option<i64>, Option<i64>),
     /// `()`.
@@ -915,6 +942,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Struct(a) | Value::Layer(a) => name(a.def),
         Value::Enum(e) => name(e.def),
         Value::List(_) => "list".to_owned(),
+        Value::Map(_) => "map".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
         Value::Moved => "<moved>".to_owned(),

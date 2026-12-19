@@ -63,6 +63,7 @@ mod gradcheck;
 mod idx;
 mod index;
 mod interp;
+mod map;
 mod moves;
 mod ops;
 mod parse;

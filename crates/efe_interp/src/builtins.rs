@@ -138,6 +138,12 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                     i64::try_from(l.items.len()).unwrap_or(i64::MAX),
                 )));
             }
+            // A map's number of entries (Stage G3c).
+            if let Some(Value::Map(m)) = c.args.first() {
+                return Ok(Value::Tensor(Tensor::i64(
+                    i64::try_from(m.len()).unwrap_or(i64::MAX),
+                )));
+            }
             // A `str`'s length in bytes (decision 105).
             if let Some(Value::Str(s)) = c.args.first() {
                 return Ok(Value::Tensor(Tensor::i64(
@@ -223,9 +229,13 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         | Builtin::Remove
         | Builtin::Last
         | Builtin::Concat
-        | Builtin::Chars => {
+        | Builtin::Chars
+        | Builtin::Get
+        | Builtin::Has
+        | Builtin::Keys
+        | Builtin::Values => {
             return Err(Fail::new(
-                "internal error: a list built-in reached the tensor path",
+                "internal error: a list or map built-in reached the tensor path",
             ));
         }
     };

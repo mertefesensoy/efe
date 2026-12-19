@@ -198,7 +198,7 @@ fn lower(ty: &Ty) -> Ty {
             def: lift(*def),
             args: args.iter().map(lower).collect(),
         },
-        Ty::Struct { .. } | Ty::List { .. } => ty.map_type_args(lower),
+        Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => ty.map_type_args(lower),
         other => other.clone(),
     }
 }

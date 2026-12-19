@@ -371,8 +371,13 @@ impl<'a> Checker<'a, '_> {
         // A list compares when its elements do (decision 183): look through
         // its layers to what it holds.
         let mut inner = record.clone();
-        while let Ty::List { args } = &inner {
-            inner = args.first().cloned().unwrap_or(Ty::Unknown);
+        loop {
+            inner = match &inner {
+                Ty::List { args } => args.first().cloned().unwrap_or(Ty::Unknown),
+                // A map compares as its values do (Stage G3c).
+                Ty::Map { args } => args.get(1).cloned().unwrap_or(Ty::Unknown),
+                _ => break,
+            };
         }
         let listed = !matches!(record, Ty::Enum { .. } | Ty::Struct { .. });
         let shown = self.show(record);
@@ -464,8 +469,12 @@ impl<'a> Checker<'a, '_> {
                 let mut t = self.subst(&t, &params, &args);
                 // A list field compares as its elements do.
                 let mut listed = false;
-                while let Ty::List { args } = &t {
-                    t = args.first().cloned().unwrap_or(Ty::Unknown);
+                loop {
+                    t = match &t {
+                        Ty::List { args } => args.first().cloned().unwrap_or(Ty::Unknown),
+                        Ty::Map { args } => args.get(1).cloned().unwrap_or(Ty::Unknown),
+                        _ => break,
+                    };
                     listed = true;
                 }
                 let what = if listed {

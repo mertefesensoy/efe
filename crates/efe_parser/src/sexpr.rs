@@ -444,6 +444,14 @@ fn write_expr(out: &mut String, expr: &Expr<'_>, indent: usize) {
             }
             out.push(')');
         }
+        ExprKind::Map(entries) => {
+            out.push_str("(map");
+            for (k, v) in entries {
+                write_child(out, k, indent);
+                write_child(out, v, indent);
+            }
+            out.push(')');
+        }
         ExprKind::Paren(inner) => {
             out.push_str("(paren");
             write_child(out, inner, indent);

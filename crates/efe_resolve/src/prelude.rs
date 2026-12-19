@@ -52,10 +52,11 @@ pub fn functions() -> &'static [&'static str] {
 /// suffixes and tensor element types, then `str`, the type of text (decision
 /// 105), which is not an element type: there is no `tensor[str]`; then
 /// `list`, which takes its element type as one type argument, `list[i64]`
-/// (Stage G3b, decision 160).
+/// (Stage G3b, decision 160); then `map`, which takes its key and value
+/// types, `map[str, i64]` (Stage G3c, decision 200).
 pub const TYPES: &[&str] = &[
     "bool", "f16", "bf16", "f32", "f64", "f8e4m3", "f8e5m2", "i4", "i8", "i16", "i32", "i64", "u8",
-    "u16", "u32", "u64", "str", "list",
+    "u16", "u32", "u64", "str", "list", "map",
 ];
 
 #[cfg(test)]
@@ -76,6 +77,7 @@ mod tests {
         dtypes.insert(0, "bool");
         dtypes.push("str");
         dtypes.push("list");
+        dtypes.push("map");
         assert_eq!(TYPES, dtypes.as_slice());
     }
 
@@ -149,9 +151,14 @@ mod tests {
                 "last",
                 "concat",
                 "chars",
+                "get",
+                "has",
+                "keys",
+                "values",
                 "contains",
                 "index_of",
                 "reverse",
+                "get_or",
             ]
         );
         for name in SPECIAL {

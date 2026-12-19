@@ -366,6 +366,12 @@ fn collect_expr(expr: &Expr<'_>, out: &mut Vec<Name>) {
         ExprKind::Name(_) => out.push((expr.span, None)),
         ExprKind::Lit(_) | ExprKind::Error => {}
         ExprKind::Array(items) => items.iter().for_each(|e| collect_expr(e, out)),
+        ExprKind::Map(entries) => {
+            for (k, v) in entries {
+                collect_expr(k, out);
+                collect_expr(v, out);
+            }
+        }
         ExprKind::Paren(inner) => collect_expr(inner, out),
         ExprKind::Unary { operand, .. } => collect_expr(operand, out),
         ExprKind::Binary { lhs, rhs, .. } => {

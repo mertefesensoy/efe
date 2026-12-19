@@ -431,6 +431,18 @@ impl<'m> Interp<'m, '_> {
                     None => Ok(()),
                 }
             }
+            Ty::Map { args } => {
+                let RtKind::Map(k, v) = &got.kind else {
+                    return Err(Misfit::Type);
+                };
+                if let Some(a) = args.first() {
+                    self.fit(a, k, env, deferred, binds, src, depth + 1)?;
+                }
+                match args.get(1) {
+                    Some(a) => self.fit(a, v, env, deferred, binds, src, depth + 1),
+                    None => Ok(()),
+                }
+            }
         }
     }
 
@@ -597,6 +609,10 @@ pub(super) enum Spot<'m> {
     Item(usize),
     /// A field of a record.
     Field(&'m str),
+    /// The key of a map's entry `i`, in insertion order.
+    Key(usize),
+    /// The value of a map's entry `i`.
+    Value(usize),
 }
 
 impl std::fmt::Display for Spot<'_> {
@@ -605,6 +621,8 @@ impl std::fmt::Display for Spot<'_> {
             Spot::Whole => write!(f, "the value"),
             Spot::Item(i) => write!(f, "item {i}"),
             Spot::Field(n) => write!(f, "field `{n}`"),
+            Spot::Key(i) => write!(f, "the key of entry {i}"),
+            Spot::Value(i) => write!(f, "the value of entry {i}"),
         }
     }
 }
@@ -627,6 +645,11 @@ enum Job<'m> {
         def: DefId,
         n: usize,
     },
+    /// A map from its last `2 n` values, keys and values alternating.
+    Map {
+        cache: Option<(Rc<crate::map::MapVal>, usize)>,
+        n: usize,
+    },
 }
 
 /// True if `v` holds a weak number where a conversion could reach it: a
@@ -636,6 +659,7 @@ pub(super) fn holds_weak(v: &Value) -> bool {
     match v {
         Value::Tensor(t) => t.weak,
         Value::List(l) => l.elem.flags & WEAK != 0,
+        Value::Map(m) => (m.key.flags | m.val.flags) & WEAK != 0,
         Value::Enum(e) => e.ty.as_ref().is_some_and(|t| t.flags & WEAK != 0),
         Value::Struct(a) => a.fields.iter().any(holds_weak),
         _ => false,
@@ -696,6 +720,35 @@ impl<'m> Interp<'m, '_> {
                 Job::Struct { def, n } => {
                     let fields = done.split_off(done.len() - n);
                     done.push(Value::Struct(Rc::new(crate::value::Agg { def, fields })));
+                }
+                Job::Map { cache, n } => {
+                    let flat = done.split_off(done.len() - 2 * n);
+                    // Its types from what it now holds, as a list's.
+                    let mut map =
+                        crate::map::MapVal::new(self.types.unknown(), self.types.unknown());
+                    let mut it = flat.into_iter();
+                    while let (Some(k), Some(v)) = (it.next(), it.next()) {
+                        if let Some(j) = self
+                            .types
+                            .add(&map.key, &k)
+                            .map_err(|Clash| Fail::new(""))?
+                        {
+                            map.key = j;
+                        }
+                        if let Some(j) = self
+                            .types
+                            .add(&map.val, &v)
+                            .map_err(|Clash| Fail::new(""))?
+                        {
+                            map.val = j;
+                        }
+                        map.insert(k, v);
+                    }
+                    let map = Rc::new(map);
+                    if let Some((orig, key)) = cache {
+                        *orig.converted.borrow_mut() = Some((key, Rc::clone(&map)));
+                    }
+                    done.push(Value::Map(map));
                 }
             }
         }
@@ -772,6 +825,42 @@ impl<'m> Interp<'m, '_> {
                 for (f, val) in declared.iter().zip(fields).rev() {
                     let t = self.types.target(&f.ty, &layout.type_params, args, 0);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
+                }
+            }
+            (Value::Map(m), RtKind::Map(kt, vt)) => {
+                // Keyed by both targets' shared nodes: one copy per map
+                // type it meets (decision 204, as a list's).
+                let key = (kt.flags & vt.flags & SHARED != 0).then_some(
+                    (Rc::as_ptr(kt) as usize) ^ (Rc::as_ptr(vt) as usize).rotate_left(17),
+                );
+                if let Some(k) = key {
+                    if let Some((kk, copy)) = &*m.converted.borrow() {
+                        if *kk == k {
+                            done.push(Value::Map(Rc::clone(copy)));
+                            return Ok(());
+                        }
+                    }
+                }
+                let (entries, cache): (Vec<(Value, Value)>, _) = match Rc::try_unwrap(m) {
+                    Ok(mut owned) => (
+                        std::mem::take(&mut owned.entries)
+                            .into_iter()
+                            .flatten()
+                            .collect(),
+                        None,
+                    ),
+                    Err(shared) => {
+                        let e = shared.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
+                        (e, key.map(|k| (shared, k)))
+                    }
+                };
+                todo.push(Job::Map {
+                    cache,
+                    n: entries.len(),
+                });
+                for (i, (a, b)) in entries.into_iter().enumerate().rev() {
+                    todo.push(Job::Go(b, Rc::clone(vt), Spot::Value(i)));
+                    todo.push(Job::Go(a, Rc::clone(kt), Spot::Key(i)));
                 }
             }
             (Value::Struct(a), RtKind::Struct(d, args)) if a.def == *d && !args.is_empty() => {

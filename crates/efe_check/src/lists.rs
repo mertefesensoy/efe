@@ -28,7 +28,7 @@ impl<'a> Checker<'a, '_> {
         let mut work: Vec<(&Expr<'a>, Ty)> = vec![(e, expected.clone())];
         while let Some((e, want)) = work.pop() {
             let want = self.resolve_holes(want);
-            if !matches!(want, Ty::List { .. }) {
+            if !matches!(want, Ty::List { .. } | Ty::Map { .. }) {
                 continue;
             }
             match &e.kind {
@@ -52,9 +52,23 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
                 ExprKind::Array(items) => {
-                    let elem = want.list_elem().cloned().unwrap_or(Ty::Unknown);
+                    let Some(elem) = want.list_elem().cloned() else {
+                        continue;
+                    };
                     for item in items {
                         work.push((item, elem.clone()));
+                    }
+                    self.list_ctx.insert((e.span.start, e.span.end), want);
+                }
+                // A map literal takes the context's key and value types; its
+                // keys and values that are literals take those (Stage G3c).
+                ExprKind::Map(entries) => {
+                    let Some((k, v)) = want.map_args().map(|(k, v)| (k.clone(), v.clone())) else {
+                        continue;
+                    };
+                    for (key, value) in entries {
+                        work.push((key, k.clone()));
+                        work.push((value, v.clone()));
                     }
                     self.list_ctx.insert((e.span.start, e.span.end), want);
                 }
@@ -185,6 +199,109 @@ impl<'a> Checker<'a, '_> {
     }
 }
 
+impl<'a> Checker<'a, '_> {
+    /// `[k: v, …]` typed as a map (Stage G3c, decisions 200 and 203): its
+    /// key and value types are the context's, else the first entry's,
+    /// widened as a list's items are; `[:]` without context has holes. Two
+    /// keys known while compiling to be equal are an error. The key type
+    /// must be a `key` (decision 163), checked once types settle.
+    #[inline(never)]
+    pub(crate) fn map_literal(
+        &mut self,
+        entries: &[(Expr<'a>, Expr<'a>)],
+        keys: &[Ty],
+        values: &[Ty],
+        span: Span,
+    ) -> Ty {
+        let expected = self.list_ctx.get(&(span.start, span.end)).cloned();
+        let (want_k, want_v) = match expected.as_ref().and_then(Ty::map_args) {
+            Some((k, v)) => (k.clone(), v.clone()),
+            None => (Ty::Unknown, Ty::Unknown),
+        };
+        let pick = |c: &mut Self, want: Ty, first: Option<&Ty>, what: &str, example: &str| -> Ty {
+            match (want, first) {
+                (w, _) if !matches!(w, Ty::Unknown) => w,
+                (_, Some(t)) => t.clone(),
+                (_, None) => c.new_hole(
+                    span,
+                    format!("the {what} type of `[:]`"),
+                    example.to_owned(),
+                ),
+            }
+        };
+        let mut key = pick(self, want_k, keys.first(), "key", "map[str, i64]");
+        let mut value = pick(self, want_v, values.first(), "value", "map[str, i64]");
+        let mut known: std::collections::HashMap<String, Span> = std::collections::HashMap::new();
+        for (i, ((k, v), (kt, vt))) in entries.iter().zip(keys.iter().zip(values)).enumerate() {
+            for (slot, t, e, what) in [(&mut key, kt, k, "keys"), (&mut value, vt, v, "values")] {
+                if self.fits(t, slot) {
+                    continue;
+                }
+                if self.fits(slot, t) {
+                    *slot = t.clone();
+                    continue;
+                }
+                let (a, b) = (self.show(slot), self.show(t));
+                self.error(
+                    CheckErrorKind::Mismatch,
+                    e.span,
+                    format!("the {what} of a map must have one type: `{a}` and `{b}`"),
+                    None,
+                    None,
+                );
+                return Ty::Error;
+            }
+            // A key known here, given twice (decision 203).
+            if let Some(text) = self.known_key(k, kt) {
+                if let Some(first) = known.insert(text.clone(), k.span) {
+                    let _ = (first, i);
+                    self.error(
+                        CheckErrorKind::Mismatch,
+                        k.span,
+                        format!("the key {text} is given twice in this map"),
+                        None,
+                        Some("a map holds one value per key; keep one of them".to_owned()),
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
+        // The key type is a `key`, once types settle (decision 163).
+        self.obligations.push(crate::generics::Obligation {
+            ty: key.clone(),
+            bound: efe_parser::BoundKind::Key,
+            at: span,
+            param: MAP_KEY,
+            name: Some(("map", "K")),
+        });
+        Ty::map(key, value)
+    }
+
+    /// The text of a map key whose value is known while compiling: an
+    /// integer, a `bool` or a `str` (a literal, or a constant holding one).
+    fn known_key(&self, e: &Expr<'a>, t: &Ty) -> Option<String> {
+        if let Some(p) = crate::expr::value_of(t).and_then(|p| p.as_constant()) {
+            return Some(p.to_string());
+        }
+        if let ExprKind::Lit(efe_parser::Lit::Bool(b)) = &e.kind {
+            return Some(b.to_string());
+        }
+        self.known_text(e).map(|s| format!("{s:?}"))
+    }
+}
+
+impl Checker<'_, '_> {
+    /// True if `t` is a map, a hole filled by one included.
+    #[inline(never)]
+    pub(crate) fn is_map(&mut self, t: &Ty) -> bool {
+        matches!(self.resolve_holes(t.clone()), Ty::Map { .. })
+    }
+}
+
+/// The id an obligation names for a map's key type, which no declaration
+/// in the file has (`map` is built in); the message names it "`map`'s `K`".
+pub(crate) const MAP_KEY: efe_resolve::DefId = efe_resolve::DefId(u32::MAX);
+
 impl Checker<'_, '_> {
     /// `push(xs, x);` as a statement: the result is the changed list, and
     /// dropping it loses the change (decision 162). Only the prelude's
@@ -237,7 +354,9 @@ impl Checker<'_, '_> {
 fn erase_params(ty: &Ty) -> Ty {
     match ty {
         Ty::Param(_) => Ty::Unknown,
-        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => ty.map_type_args(erase_params),
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => {
+            ty.map_type_args(erase_params)
+        }
         other => other.clone(),
     }
 }

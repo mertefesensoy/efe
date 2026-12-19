@@ -1028,6 +1028,12 @@ fn holds_statements(e: &Expr<'_>) -> bool {
             ExprKind::If(_) | ExprKind::Block(_) | ExprKind::Match(_) => return true,
             ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
             ExprKind::Array(items) => work.extend(items),
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    work.push(k);
+                    work.push(v);
+                }
+            }
             ExprKind::Paren(inner) => work.push(inner),
             ExprKind::Unary { operand, .. } => work.push(operand),
             ExprKind::Binary { lhs, rhs, .. } => {

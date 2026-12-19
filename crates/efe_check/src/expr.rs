@@ -263,6 +263,7 @@ impl<'a> Checker<'a, '_> {
             ExprKind::Name(_) => self.name_value(e.span),
             ExprKind::Lit(lit) => self.literal(lit),
             ExprKind::Array(items) => self.array(items, e.span),
+            ExprKind::Map(entries) => self.map(entries, e.span),
             ExprKind::If(if_expr) => self.if_expr(if_expr, e.span),
             ExprKind::Block(block) => {
                 let discard = self.take_discard(e.span);
@@ -483,6 +484,20 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    /// `["a": 1, "b": 2]` or `[:]` (Stage G3c): keys and values first, as
+    /// an array's items are, then the map's type. Out of line: `expr` is
+    /// the recursion path.
+    #[inline(never)]
+    fn map(&mut self, entries: &[(Expr<'a>, Expr<'a>)], span: Span) -> Ty {
+        let mut keys: Vec<Ty> = Vec::with_capacity(entries.len());
+        let mut values: Vec<Ty> = Vec::with_capacity(entries.len());
+        for (k, v) in entries {
+            keys.push(self.expr(k));
+            values.push(self.expr(v));
+        }
+        self.map_literal(entries, &keys, &values, span)
+    }
+
     fn array(&mut self, items: &[Expr<'a>], span: Span) -> Ty {
         // The items first: this is the recursion path, so nothing else
         // holds a frame across it.
@@ -649,7 +664,8 @@ impl<'a> Checker<'a, '_> {
             | Ty::Param(_)
             | Ty::Enum { .. }
             | Ty::Struct { .. }
-            | Ty::List { .. } => true,
+            | Ty::List { .. }
+            | Ty::Map { .. } => true,
             _ => false,
         };
         if !one {
@@ -1961,6 +1977,10 @@ impl<'a> Checker<'a, '_> {
     /// The indices are typed first, in a small frame (they may hold nested
     /// brackets); the shape is worked out afterwards.
     fn index(&mut self, base: Ty, base_expr: &Expr<'a>, indices: &[Expr<'a>], span: Span) -> Ty {
+        // A map takes a key, typed in the context of its key type (Stage
+        // G3c). This is the recursion path of `a[a[…]]`, so the map's work
+        // is out of line: the context before, the key's type after.
+        self.index_context(&base, indices);
         let mut items = Vec::with_capacity(indices.len());
         for idx in indices {
             if let ExprKind::Range { start, end } = &idx.kind {
@@ -1969,11 +1989,11 @@ impl<'a> Checker<'a, '_> {
                 items.push(self.slice_item(idx.span, lo, hi));
             } else {
                 let t = self.expr(idx);
-                self.index_item(&t, idx.span);
+                self.index_item(&t, idx.span, &base);
                 items.push(IndexItem::At(value_of(&t)));
             }
         }
-        self.index_apply(base, base_expr, &items, span)
+        self.index_apply(base, base_expr, &items, indices, span)
     }
 
     /// A slice index, from its bounds' types.
@@ -1999,9 +2019,13 @@ impl<'a> Checker<'a, '_> {
         IndexItem::Slice { lo, hi }
     }
 
-    /// Checks that a position index is an integer.
+    /// Checks that a position index is an integer; a map's key is checked
+    /// in `index_map` instead.
     #[inline(never)]
-    fn index_item(&mut self, t: &Ty, at: Span) {
+    fn index_item(&mut self, t: &Ty, at: Span, base: &Ty) {
+        if self.is_map(base) {
+            return;
+        }
         if !self.is_int_scalar(t) {
             if self.lacks_int(t, "an index", at) {
                 return;
@@ -2024,6 +2048,22 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    /// For a map, the key type as the context of a key literal (decision
+    /// 200).
+    #[inline(never)]
+    fn index_context(&mut self, base: &Ty, indices: &[Expr<'a>]) {
+        if !self.is_map(base) {
+            return;
+        }
+        let map = self.resolve_holes(base.clone());
+        if let ([key], Some((k, _))) = (indices, map.map_args()) {
+            if !matches!(key.kind, ExprKind::Range { .. }) {
+                let k = k.clone();
+                self.expect_list(key, &k);
+            }
+        }
+    }
+
     /// The type of `base[…]` once the indices are known.
     #[inline(never)]
     fn index_apply(
@@ -2031,13 +2071,16 @@ impl<'a> Checker<'a, '_> {
         base: Ty,
         base_expr: &Expr<'a>,
         items: &[IndexItem],
+        indices: &[Expr<'a>],
         span: Span,
     ) -> Ty {
+        let base = self.resolve_holes(base);
         let t = match base {
             Ty::Tensor(t) => t,
             Ty::Unknown | Ty::Error => return base,
             Ty::Str => return self.index_text(base_expr, items, span),
             Ty::List { .. } => return self.index_list(base, items, span),
+            Ty::Map { .. } => return self.index_map(&base, items, indices, span),
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -2110,6 +2153,52 @@ impl<'a> Checker<'a, '_> {
             IndexItem::At(_) => list.list_elem().cloned().unwrap_or(Ty::Unknown),
             IndexItem::Slice { .. } => list,
         }
+    }
+
+    /// `m[k]` (Stage G3c, decision 164): one key, of the map's key type; a
+    /// missing key is an error when the program runs.
+    #[inline(never)]
+    fn index_map(&mut self, map: &Ty, items: &[IndexItem], indices: &[Expr<'a>], span: Span) -> Ty {
+        let (k, v) = map
+            .map_args()
+            .map_or((Ty::Unknown, Ty::Unknown), |(k, v)| (k.clone(), v.clone()));
+        match (items, indices) {
+            ([IndexItem::At(_)], [key]) => {
+                // The key's type, as `expr` recorded it.
+                let t = self
+                    .types
+                    .iter()
+                    .rev()
+                    .find(|(s, _)| *s == key.span)
+                    .map_or(Ty::Unknown, |(_, t)| t.clone());
+                if self.fits(&t, &k) {
+                    return v;
+                }
+                let (want, got) = (self.show(&k), self.show(&t));
+                self.error(
+                    CheckErrorKind::Mismatch,
+                    key.span,
+                    format!("this map's keys are `{want}`, not `{got}`"),
+                    None,
+                    None,
+                );
+            }
+            ([IndexItem::Slice { .. }], _) => self.error(
+                CheckErrorKind::Index,
+                span,
+                "a map is read by a key, not sliced".to_owned(),
+                None,
+                Some("read a value as `m[k]`; `keys(m)` lists the keys".to_owned()),
+            ),
+            _ => self.error(
+                CheckErrorKind::Index,
+                span,
+                format!("a map takes one key, not {}", items.len()),
+                None,
+                Some("read a value as `m[k]`".to_owned()),
+            ),
+        }
+        Ty::Error
     }
 
     /// `s[i]` or `s[a..b]` on a `str` (decisions 105 and 113). One integer,
@@ -2233,7 +2322,9 @@ impl<'a> Checker<'a, '_> {
                 dims: dims.iter().map(dim).collect(),
                 args: args.iter().map(|a| self.instantiate(a, s)).collect(),
             },
-            Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| self.instantiate(a, s)),
+            Ty::Enum { .. } | Ty::List { .. } | Ty::Map { .. } => {
+                ty.map_type_args(|a| self.instantiate(a, s))
+            }
             Ty::Param(p) => s.types.get(p).cloned().unwrap_or(Ty::Param(*p)),
             other => other.clone(),
         }
@@ -2311,7 +2402,9 @@ impl<'a> Checker<'a, '_> {
                 dims: dims.iter().map(|d| self.apply_dim(d, s, finish)).collect(),
                 args: args.iter().map(|a| self.apply(a, s, finish)).collect(),
             },
-            Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| self.apply(a, s, finish)),
+            Ty::Enum { .. } | Ty::List { .. } | Ty::Map { .. } => {
+                ty.map_type_args(|a| self.apply(a, s, finish))
+            }
             other => other.clone(),
         }
     }
@@ -2384,7 +2477,8 @@ impl<'a> Checker<'a, '_> {
             (Ty::Enum { def: a, args: ta }, Ty::Enum { def: b, args: ga }) => {
                 a == b && self.bind_type_args(ta, ga, s, pass2)
             }
-            (Ty::List { args: ta }, Ty::List { args: ga }) => self.bind_type_args(ta, ga, s, pass2),
+            (Ty::List { args: ta }, Ty::List { args: ga })
+            | (Ty::Map { args: ta }, Ty::Map { args: ga }) => self.bind_type_args(ta, ga, s, pass2),
             (Ty::Param(a), Ty::Param(b)) => a == b,
             (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
             _ => false,
@@ -2505,7 +2599,9 @@ impl<'a> Checker<'a, '_> {
                 dims: dims.iter().map(dim).collect(),
                 args: args.iter().map(|a| self.subst_dims(a, map)).collect(),
             },
-            Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| self.subst_dims(a, map)),
+            Ty::Enum { .. } | Ty::List { .. } | Ty::Map { .. } => {
+                ty.map_type_args(|a| self.subst_dims(a, map))
+            }
             other => other.clone(),
         }
     }

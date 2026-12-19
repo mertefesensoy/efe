@@ -239,6 +239,12 @@ fn values_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
         match &e.kind {
             ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
             ExprKind::Array(items) => work.extend(items.iter().map(|i| (i, true))),
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    work.push((k, true));
+                    work.push((v, true));
+                }
+            }
             ExprKind::Paren(inner) => work.push((inner, true)),
             ExprKind::Unary { operand, .. } => work.push((operand, true)),
             ExprKind::Binary { op, lhs, rhs } => {
