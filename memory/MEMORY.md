@@ -1547,6 +1547,61 @@ G3b, decided with the owner (2026-12-18):
      the next write to the slot refills exactly it before anything reads
      the slot. Release: 10,000 steps 0.020 s, 40,000 steps 0.036 s (1.72 s
      and 20.4 s before). G3c reuses it for `m[k] = push(m[k], v)`.
+191. **G3b is merged** (PR #25, `7dd8ad8`) and its 21 choices are signed
+     off after the owner's review on Linux (choices 12 and 21 as decisions
+     189 and 190).
+
+G3b2, decided with the owner (2026-12-18):
+
+192. **A check of carried type arguments is an IR op at the caller,**
+     emitted at every boundary decision 181 names (an argument, a `let`, a
+     field, a return) only where the value's static type is unknown or has
+     unknown parts. Typed code emits nothing, and `efe ir` shows every
+     check, so a backend reproduces each runtime error (decision 111).
+193. **A list or generic enum carries its element type's dtype, rank and
+     sizes,** the first item fixing the carried type, except for sizes: an
+     untyped list's sizes widen to `_` when items differ (a list of
+     variable-length sequences is normal in ML), while a different kind,
+     dtype or rank is a runtime error at the change. Unknown parts are
+     filled in by later items. A typed parameter with a size variable that
+     meets `_` sizes checks dtype and rank at the call and leaves sizes to
+     the item reads. Boundary checks walk only the parameter's type; `push`
+     compares carried types by pointer first, so items of one deep type
+     aren't walked again.
+194. **G3b2's first commit is the rank limit:** a tensor's rank stops at
+     64, as NumPy's does, with a clean error (the TODO below).
+195. **A call's checks are one op per call,** `check.call @same(%a, %b)`,
+     emitted when any argument's static type is unknown. The typed
+     arguments seed the call's binding of its type variables, and the
+     unknown ones are checked against it (`same(x, u)` with `x: i64` checks
+     `u` against `i64`), with the variables' bounds. The error names the
+     clash by argument: "`same`'s `T` is `i64` from its first argument but
+     `str` from its second".
+196. **Acceptance: a differential test plus the named cases.** Random
+     programs pass lists, generic enums and values of type variables across
+     calls, `let`s, fields and returns: each typed program that fails to
+     compile has an untyped twin whose runtime error is at the same call,
+     `let`, field or return (not later inside the callee), and each that
+     compiles runs the same untyped. Run like the moves fuzzer: a fixed seed
+     and a small count in CI, environment variables for a larger count and
+     another seed. The named cases: `same(1, "a")`, a float at a `key`
+     bound, and `Option[str]` into `fn get(o: Option[i64])`.
+197. **Weak numbers in a list or enum convert, at the change and once at a
+     typed boundary** (the owner, after the advisor's review found that
+     `f([], 300)` with `fn f(xs: list[u8], x)` printed `[300]`): an item
+     joining a list of known element type converts at the change, and a
+     list or enum still carrying a weak type converts once where it meets a
+     known one, so untyped code matches typed code exactly (refusing or
+     tracking ranges would both fail decision 196's test). Conditions:
+     (1) in place when the argument is the caller's last use, else the weak
+     list keeps its converted copy for that target type, dropped when the
+     list changes; acceptance: an untyped loop calling `fn peek(xs:
+     list[u8], i: i64) -> u8` 100,000 times on a 100,000-item weak list
+     takes linear time; (2) nested lists convert without recursion: a weak
+     list nested 1,000,000 deep passes a typed boundary without a stack
+     overflow; (3) an error names the item and its value: "item 3 is 300,
+     and `u8` holds only 0 to 255"; (4) weak floats round once to the
+     target dtype, as typed code rounds its literals.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -1801,13 +1856,46 @@ constants as patterns, unreachable arms, and the example.
   159). G3 is planned (decisions 160–176): G3a generics, G3b lists, G3c
   maps, G3d compact values. **G3a is merged** (PR #24, `aba2d10`, decision
   179); choice 23 changes in G3b's first commit (decision 180). G3b is
-  planned (decisions 181–188) and **built** on branch `g3b`, from `main`
-  at `aba2d10`: commits `ba91463` (decision 180), `a84e153` (lists),
-  `b53b424` (decision 189) and the index-path moves (decision 190). Record
-  `2026-12-18-g3b-lists.md`, choices waiting for the owner's review on
-  Linux. G3b2 follows with decision 181's run-time checks. Ask
-  before each first commit and every push.
-- **G3b's choice 21 is fixed** (decision 190): moves follow index paths. Ask before each first commit
+  planned (decisions 181–188) and merged (PR #25, `7dd8ad8`, decision
+  191). **G3b2 is built** on branch `g3b2`, from `main` at `7dd8ad8`
+  (decisions 192–197): the rank limit (`a567668`), carried types and their
+  checks (`aa50565`), then a review's fixes and decision 197's conversions.
+  Record `2026-12-18-g3b2-run-time-checks.md`; its 30 choices and the three
+  commits wait for the owner's review on Linux before the merge. Choice 21
+  changes older behaviour: a weak scalar takes only a type of its kind at a
+  boundary.
+  Then G3c, maps (reusing index-path moves for `m[k] = push(m[k], v)`, and
+  carried types for keys and values), then G3d, compact values. Ask before
+  each first commit and every push.
+- **G3b2's carried types, in short:** lists and generic enum values carry
+  their type arguments (`crates/efe_interp/src/carried.rs`); a closed
+  static type is stamped, interned; a boundary from untyped code is a
+  `check` (`annotation`, `field`, `return`) or a `check.call`, emitted only
+  where the type met carries something (`efe_ir::types::carries`). An
+  untyped value given to a stamped site (a list literal's item, a field
+  declared `T`) is checked first, or the stamp would lie.
+- **Weak numbers (decision 197), in short:** flags `WEAK` and `HAS_DT` on
+  carried nodes decide in constant time; `Interp::convert` (in
+  `interp/checks.rs`) walks a value against a target with a work list; a
+  shared list keeps one converted copy (`ListVal::converted`, keyed by the
+  target's shared node, dropped by `ListVal::changed`). Every list mutation
+  must call `changed()`.
+- **G3b's choice 21 is fixed** (decision 190): moves follow index paths.
+- **TODO (from G3b's choice 13): the call graph for prelude calls.** Which
+  of the prelude's Efe functions a program uses is found by scanning their
+  text for `name(`; when G4 adds modules, use the resolver's call graph.
+- **TODO (from G3b's choice 14): link every prelude function at once.**
+  `efe check` checks calls against the signatures and skips the prelude's
+  bodies; add a test that links all of them into one program, so a body
+  that stops compiling is caught without a program that calls it.
+- **Done in G3b2's first commit (decision 194): a rank limit.** Untyped
+  `l = [l]` starting from a number stacked tensors, growing the rank
+  without limit in quadratic time (rank 20,000 in 0.28 s on Linux, `main`
+  and G3b alike). A tensor now has at most 64 dimensions
+  (`efe_parser::MAX_RANK`): the resolver refuses a type with more, the
+  checker a `[…]` literal, a list of sizes or a built-in's result, and the
+  interpreter a tensor growing past it (stack, sizes, `embed`, IDX
+  headers). Ask before each first commit
   and every push.
 - **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
   checked when the program runs, so untyped code calling a generic

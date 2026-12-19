@@ -44,7 +44,7 @@ fn @swap[type A, type B](%p: Pair[A, B]) -> Pair[B, A] @40:1..42:2 {
   return %2 @41:5..41:25
 }
 
-fn @has[type T](%l: List[T], %x: T) -> bool @44:1..49:2 {
+fn @has[type T](%l: List[T], %x: T) -> bool where T: eq @44:1..49:2 {
   %0 = match %l : bool @45:5..48:6 {
     @List.Cons(head: %1, tail: %2) => {
       %3 = eq %1, %x : bool @46:34..46:43

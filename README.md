@@ -663,12 +663,13 @@ error: matmul inner dimensions don't match
     Box[S]; }` with `struct Box[type T] { v: T; }`) is the error above; an
     enum in between ends the chain.
   - **When the program runs**, one function serves every type: a value of
-    a type variable is passed as it is, and isn't checked against the
-    variable. Untyped code calling a generic function isn't stopped at the
-    call: two values of different types reach the body, and the first
-    operation that can't take them fails there. An enum is checked by its
-    enum only (decision 145), not by its type arguments; a struct's type
-    arguments and sizes are checked at a typed call.
+    a type variable is passed as it is. Where untyped code calls a generic
+    function, a `check.call` binds the type variables from the arguments
+    once, the typed ones seeding it, and holds them to their bounds, so
+    `same(1, "a")` fails at the call ("`same`'s `T` is `{integer}` from its
+    first argument but `str` from its second") and a float stops at a `key`
+    bound (Stage G3b2, decisions 181 and 195; see "Carried types" under
+    "What running does").
 - **Lists** (Stage G3b, decisions 160, 162, 165, 168, 183, 184, 188).
   - `list[T]` holds items of one type. `[…]` is a list by its items or its
     context: text, enums, structs, lists or type variables make one
@@ -862,8 +863,19 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
     just after where it ends (columns count chars), so a reader can underline
     what a runtime error underlines;
   - a `check` op names its reason: `check %3, loaded_bytes` (`annotation`,
-    `scalar_logic`, `loaded`, `loaded_bytes`, and since Stage G1c
-    `dropped_tail` and `dropped_return`, decision 126);
+    `scalar_logic`, `loaded`, `loaded_bytes`, since Stage G1c
+    `dropped_tail` and `dropped_return`, decision 126, and since Stage G3b2
+    `field` and `return`, decision 192);
+  - a call from untyped code to a function whose parameters carry a list's
+    element type, a generic type's arguments or a type variable is preceded
+    by `check.call @f(%a, %b)` (Stage G3b2, decision 195), and a function's,
+    struct's or enum's bounds print after its signature (`fn @same[type
+    T](%a: T, %b: T) -> bool where T: eq`), so a backend reading the text
+    reproduces every runtime error. A `call.method` or `field.set` found by
+    name has no check op, since its callee or field is known only when the
+    program runs: the interpreter checks it where it resolves the name,
+    with `check.call`'s rules and the field's declared type, and a backend
+    resolving names must do the same;
   - a string constant is written as a source literal would be: `"`, `\` and
     `\n \t \r \0` escaped, other control and invisible characters as
     `\u{…}`, everything else as itself.
@@ -1014,9 +1026,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   changes in place too: `xs[i] = push(xs[i], v)` moves the item out and
   writes it back when the index is a constant, an immutable value or the
   same `let mut` variable at the read and the write (decision 190), as a
-  field does. A typed parameter
-  checks only that a value is a list, at the same cost at any size (G3b2
-  adds its element type, decision 181). Dropping, comparing and printing
+  field does. A list carries its element type (below), so a typed boundary
+  checks it at the same cost at any size. Dropping, comparing and printing
   never recurse: a list nested 1,000,000 deep is fine (decision 183). In
   untyped code, a `[…]` whose items aren't all tensors is a list, decided
   when the program runs. Text inside a list, a struct or an enum prints
@@ -1025,6 +1036,56 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   of the prelude's functions points into `std/prelude.efe`, whose text is
   compiled into the toolchain, with "called from" notes in the program
   (decision 187).
+- **Carried types** (Stage G3b2, decisions 181 and 192–196). A list carries
+  its element type, and a generic enum value its type arguments, from the
+  moment it is built, so where a value whose type isn't fully known
+  statically meets a typed parameter, `let`, field or return, a check
+  compares what it carries, never the items: the same cost at any size.
+  - **What is carried:** a tensor's element type, rank and sizes; `str`; an
+    enum's or a struct's declaration and type arguments; a list's element
+    type. A non-generic enum carries nothing (decision 145 checks it by its
+    enum), and a struct's type arguments come from its fields when a check
+    needs them.
+  - **Where it comes from:** a `[…]` or a generic enum written where its
+    type is fully known takes that type, one shared node per type; an
+    untyped value given there is checked first (`let xs: list[i64] =
+    [u(1)]`). Elsewhere it comes from the items or fields. `[]` and
+    `Option.None` where nothing fixed their type, including inside a generic
+    function, carry an unknown type, which every boundary takes and later
+    items fill in.
+  - **Changes:** `push`, `insert`, `concat`, `xs[i] = v` and the `[…]` of
+    untyped code keep one kind, element type and rank: anything else is an
+    error where it happens (``` `push` can't put a `str` in a `list[i64]` ```).
+    Sizes that differ widen to `_` (a list of variable-length sequences is
+    normal). A typed parameter with a size variable that meets `_` sizes
+    checks element type and rank only, leaving the sizes to the item reads.
+  - **Weak numbers convert** (decision 197), so untyped code matches typed
+    code exactly. A weak number takes only a type of its kind (an integer
+    any number type, a float a float type), at a change and at a boundary:
+    one joining a list of known type converts there (`300` pushed onto a
+    `list[u8]` fails with "item 3 is 300, and `u8` holds only 0 to 255"),
+    a list whose type turns known converts its earlier weak items once, and
+    a list or enum still carrying a weak type converts where it meets a
+    known one. It converts in place when it is held only there; otherwise a
+    list keeps its converted copy for that type until it changes, so a
+    typed function called on it in a loop converts it once. Floats round
+    once to the target, as typed code rounds its literals.
+  - **The checks** are IR ops, emitted only where a value's static type
+    isn't fully known and the type it meets carries a list's element type,
+    a generic type's arguments or a type variable, so typed code runs none:
+    `check %v, field` and `check %v, return` (and `annotation` for a `let`
+    or a list literal's item), and `check.call @f(…)` before a call, which
+    binds `f`'s type variables once across the arguments and holds them to
+    `f`'s bounds (`where T: eq` in the IR), as one type: sizes that differ
+    clash there, as `same(zeros(2), zeros(3))` fails to compile. A
+    `check.call` only reads its arguments, so a value moved into the call
+    is still held once. A method or a field found by name, of a value whose
+    type wasn't known statically, is checked the same way where the name is
+    resolved, with no op before it. An assignment to an annotated `let mut`
+    isn't one of these boundaries.
+  - Bounds are held at calls, not where a value is built. A carried type
+    as deep as a million nested lists is built, joined, compared and
+    dropped without recursion; a check walks only the type it is given.
 - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
   is rounded to its element type, to nearest with ties to even; `@` and the
   reductions accumulate in `f32` (`f64`) and round once. Integers compute
@@ -1458,6 +1519,7 @@ assert_eq!(to_sexpr(&out.file), "(file\n  (const y (pipe (+ (@ x W₁) b) relu))
 | `to_sexpr(&file) -> String` | A compact, deterministic S-expression view of the tree, for tests and tools. |
 | `File`, `Item`, `Stmt`, `Expr`, `Type`, … | The tree. Every node has a `span`, and a parent's span contains its children's. |
 | `MAX_NESTING`, `MAX_EXPR_DEPTH` | The depth limits: 256 and 1024. |
+| `MAX_RANK` | The most dimensions a tensor has: 64 (Stage G3b2). |
 
 ### The syntax tree
 
@@ -1580,6 +1642,14 @@ DTYPE       = bool | f16 | bf16 | f32 | f64 | f8e4m3 | f8e5m2 | i4 | i8 | i16 | 
 - **Rests.** `..S` and `..` stand for any number of dimensions, possibly none;
   `..S` names them (a rank variable). A shape holds at most one, anywhere:
   `tensor[E; ..S, V]`. A struct's dimension arguments take none.
+- **At most 64 dimensions** (`MAX_RANK`, NumPy's limit; Stage G3b2, decision
+  194). A type with more is an error from the resolver, with the hint to use
+  `..`; a `[…]` literal, a list of sizes (`zeros`, `ones`, `normal`,
+  `uniform`, `reshape`, `expand`) or a built-in's result (`embed`) past it
+  is a compile error; and a tensor that would grow past it when the program
+  runs is a runtime error. Untyped `l = [l]` starting from a number used to
+  grow a tensor's rank without limit, in quadratic time; it now stops at 65,
+  with the hint to start from a list (`["x"]`).
 - **Dimension arithmetic.** A dimension may use `+`, `-` and `*` over names and
   integers, with the usual precedence, left-associative, and parentheses:
   `tensor[f16; B * T, 4 * D]`.
@@ -2324,6 +2394,37 @@ The following are deliberately left out of v1:
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Stage G3b2, decision 197 and the review's fixes, in `carried.rs`: weak
+    numbers converting at a change and at a boundary, with the item named;
+    an untyped loop of 100,000 calls on a weak list in linear time; a weak
+    list a million deep at a typed boundary; a float rounding once; a
+    layer's method, a method and a field found by name; one size at a type
+    variable; a weak number refused a type of another kind; and the
+    fuzzer's weak literals (`7`, `300`, `2.5`), `u8` and lists of numbers;
+  - Stage G3b2, in `carried.rs`: decision 196's named cases (`same(1,
+    "a")`, a float at a `key` bound, an `Option[str]` into `get(o:
+    Option[i64])`) failing at the call; the typed arguments seeding a
+    binding, and weak literals taking a type in either order; every
+    boundary (an argument, a `let`, a field, a return) with its message; a
+    list's one kind, element type and rank under `push`, `insert`, `concat`,
+    `xs[i] = v` and an untyped `[…]`; sizes widening to `_` and binding a
+    size variable when known; unknown parts passing; an inconsistent
+    generic enum; a check down 250 levels of `list[…]` and a list a million
+    deep; and a typed call emitting no check while 80,000 pushes stay
+    linear. In `boundaryfuzz.rs`, the differential test of decision 196: 200
+    random programs (`EFE_BOUNDARYFUZZ=20000` for more,
+    `EFE_BOUNDARYFUZZ_SEED` for another seed), each one value at one
+    boundary (an argument, a `let`, a field, a return, a generic call, a
+    `key` bound), typed and untyped: where the model says it fits, both
+    print the same; where it doesn't, the typed form's compile error and
+    the untyped twin's runtime error are on the boundary's line. In
+    `moves.rs`, three shapes through untyped code, so a `check.call` sits
+    between the move and the call, with no copy; in `movefuzz.rs`, three
+    statements through untyped code. In `efe_ir`, the `carried` golden
+    (`check.call`, `field`, `return`, `where`), and a 250-level `list[…]`
+    meeting a `let` and a parameter at 1 MiB. The rank limit: a type, a
+    literal, a list of sizes and `embed`'s result past 64 dimensions as
+    compile errors, and untyped `l = [l]` stopping at 65;
   - Stage G3b, in `lists.rs`: building, reading, changing and printing
     lists; text in a list printed quoted, so `["a, b"]` and `["a", "b"]`
     differ; `contains`, `index_of` and `reverse`; every runtime bound error;
@@ -2352,9 +2453,9 @@ The following are deliberately left out of v1:
     `Option` and `Result` from the prelude; `print`, `str` and `f"{x}"`
     agreeing on every kind of value; a size through a type argument checked
     when the program runs; a generic struct with sizes and a type, checked
-    at a typed call from untyped code; untyped callers reaching a generic
-    body unchecked; an enum's type arguments not checked when the
-    program runs; and `str` of an enum or a struct, typed and untyped,
+    at a typed call from untyped code; untyped callers checked at a
+    generic call and an enum's type arguments checked at a typed call
+    (since G3b2, replacing G3a's choices); and `str` of an enum or a struct, typed and untyped,
     equal to `print`'s text;
   - Stage G2b, in `enums.rs`: literal, range, constant and or-patterns in
     order (partial overlap, first arm wins), untyped code's runtime errors
@@ -2559,6 +2660,8 @@ crates/efe_ir/             the IR
 crates/efe_interp/         the interpreter
   src/lib.rs               public API: run, Options, Stats, Stop, RuntimeError, render
   src/interp.rs            frames, regions, ops, calls, runtime type checks
+  src/interp/checks.rs     carried types at construction and change; the `check`s and `check.call` that compare them
+  src/carried.rs           carried types: nodes, flags, joins, without recursion
   src/moves.rs             which values move on their last use: one backward liveness pass over field paths
   src/value.rs             Value, Tensor, Data (storage per element type), conversions
   src/ops.rs               elementwise operators, broadcasting, matmul
@@ -2573,7 +2676,7 @@ crates/efe_interp/         the interpreter
   src/text.rs              load_bytes, and the lossy UTF-8 decoding of print_text and from_utf8_lossy
   src/parse.rs             parse_<type>: reading text as a value
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
-  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`
+  tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types and the boundary fuzzer
 crates/efe_cli/            the `efe` command
   src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
   tests/cli.rs             runs the built binary

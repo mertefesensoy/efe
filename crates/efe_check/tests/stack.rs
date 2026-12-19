@@ -158,6 +158,13 @@ fn nested_indices_arrays_ifs_and_grads() {
         "[".repeat(250),
         "]".repeat(250)
     ));
+    // The same nesting as lists of text, clean (a tensor stops at 64
+    // dimensions since Stage G3b2, decision 194).
+    fits_in_one_mib(format!(
+        "fn f() {{ let x = {}\"a\"{}; }}",
+        "[".repeat(250),
+        "]".repeat(250)
+    ));
     fits_in_one_mib(format!(
         "fn f(c: bool) -> f32 {{ {}1.0{} }}",
         "if c { ".repeat(250),

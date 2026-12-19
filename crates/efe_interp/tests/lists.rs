@@ -177,16 +177,35 @@ fn an_untyped_bracket_of_lists_is_a_list() {
 fn an_error_inside_a_prelude_function_points_into_the_prelude() {
     // Decision 187: the prelude's text is compiled in; the calls are noted
     // in the program.
-    let e = error(
-        "fn g(xs, x) -> _ {\n    contains(xs, x)\n}\n\nfn main() {\n    print(g([\"a\"], 1));\n}\n",
-    );
+    let e = error(&stops_inside_contains());
     assert!(
-        e.starts_with("runtime error: `==` needs two `str` values, not `str` and `{integer}`\n"),
+        e.starts_with("runtime error: too deeply nested: more than 5000 blocks"),
         "{e}"
     );
     assert!(e.contains("--> std/prelude.efe:"), "{e}");
-    assert!(e.contains("= note: called from t.efe:2:5\n"), "{e}");
-    assert!(e.contains("= note: called from t.efe:6:11\n"), "{e}");
+    assert!(e.contains("if y == x {"), "{e}");
+    assert!(e.contains("= note: called from t.efe:5:"), "{e}");
+    // Ten notes, then the rest counted: 21 calls are active.
+    assert!(e.contains("= note: called from t.efe:3:"), "{e}");
+    assert!(e.contains("= note: and 11 more calls\n"), "{e}");
+}
+
+/// A program whose run stops inside the prelude's `contains`: it opens
+/// 4,998 blocks (19 calls of 250 nested `if`s, then 248 more) before the
+/// call, so the block `contains` opens where `y == x` is the 5,001st, past
+/// the default limit. Since Stage G3b2 nothing a value can do fails inside
+/// `contains`: every type and range error stops at the call (decisions 195
+/// and 197).
+fn stops_inside_contains() -> String {
+    let open = |k: usize| "if n >= 0 { ".repeat(k);
+    let close = |k: usize| "} ".repeat(k);
+    format!(
+        "fn burn(n, xs) -> _ {{\n    if n > 0 {{\n        {}return burn(n - 1, xs); {}\n    }} else {{\n        {}return contains(xs, \"b\"); {}\n    }}\n    false\n}}\n\nfn main() {{\n    print(burn(19, [\"a\", \"b\"]));\n}}\n",
+        open(249),
+        close(249),
+        open(248),
+        close(248)
+    )
 }
 
 #[test]
@@ -199,5 +218,19 @@ fn a_prelude_function_never_sees_the_program_s_items() {
     assert_eq!(
         run(src),
         "[3, 2, 1] [1, 2, 3]\nstd.Option.Some(v: 1) Option.Some(v: 1)\n"
+    );
+}
+
+#[test]
+fn an_untyped_bracket_of_tensors_stops_at_64_dimensions() {
+    // Decision 194: `l = [l]` from a number grew a tensor's rank without
+    // limit, in quadratic time; now it stops at once.
+    let src = "fn deep(n) -> _ {\n    let mut l: _ = 1;\n    for i in 0..n {\n        l = [l];\n    }\n    l\n}\n\nfn main() {\n    print(len(deep(64)));\n    print(deep(20000));\n}\n";
+    let e = error(src);
+    assert!(
+        e.starts_with(
+            "runtime error: a tensor has at most 64 dimensions, and this one would have 65\n"
+        ),
+        "{e}"
     );
 }

@@ -1805,6 +1805,15 @@ impl<'a> Resolver<'a> {
                 for dim in dims.iter().flatten() {
                     self.resolve_dim(dim, mode);
                 }
+                // At most 64 dimensions (decision 194); a rest counts none.
+                let n = dims
+                    .iter()
+                    .flatten()
+                    .filter(|d| !matches!(d.kind, DimKind::Rest(_)))
+                    .count();
+                if n > efe_parser::MAX_RANK {
+                    self.rank_limit(n, ty.span);
+                }
             }
             TypeKind::Error => {}
         }
@@ -1992,6 +2001,20 @@ impl<'a> Resolver<'a> {
             _ => self.resolve_type_name(name.name, name.span),
         }
         params
+    }
+
+    /// A tensor type with `n` dimensions, past the limit (decision 194).
+    #[inline(never)]
+    fn rank_limit(&mut self, n: usize, at: Span) {
+        self.error(
+            ResolveErrorKind::RankLimit,
+            at,
+            format!(
+                "a tensor has at most {} dimensions, and this type has {n}",
+                efe_parser::MAX_RANK
+            ),
+            Some("use `..` for any number of dimensions, as in `tensor[f32; ..]`".to_owned()),
+        );
     }
 
     /// A type where a size goes, as in `Batch[i64, 3]`'s `i64`.

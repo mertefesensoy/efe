@@ -540,6 +540,21 @@ impl<'a> Checker<'a, '_> {
             Ty::Tensor(t) => {
                 let mut shape = t.shape;
                 shape.prefix.insert(0, n);
+                // At most 64 dimensions (decision 194).
+                let rank = shape.prefix.len() + shape.suffix.len();
+                if shape.rest.is_none() && rank > efe_parser::MAX_RANK {
+                    self.error(
+                        CheckErrorKind::RankLimit,
+                        span,
+                        format!(
+                            "a tensor has at most {} dimensions, and this array would have {rank}",
+                            efe_parser::MAX_RANK
+                        ),
+                        None,
+                        None,
+                    );
+                    return Ty::Error;
+                }
                 Ty::tensor(t.dtype, shape)
             }
             _ => {

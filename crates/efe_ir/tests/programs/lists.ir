@@ -1,5 +1,5 @@
 
-fn @contains[type T](%xs: list[T], %x: T) -> bool @std:167:1..175:2 {
+fn @contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:167:1..175:2 {
   for %0 in %xs @std:169:5..173:6 {
     %1 = eq %0, %x : bool @std:170:12..170:18
     if %1 @std:170:9..172:10 {

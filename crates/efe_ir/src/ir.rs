@@ -13,7 +13,7 @@
 //!   `local.get` and `local.set`; every other value is SSA.
 
 use efe_check::ty::Ty;
-use efe_parser::Span;
+use efe_parser::{BoundKind, Span};
 use efe_resolve::{DefId, DefKind};
 
 /// A value of one function: a parameter, an op's result, or a loop variable.
@@ -193,6 +193,9 @@ pub struct StructLayout {
     /// Its type parameters (`struct Box[type T]`; Stage G3a), in order: a
     /// field's type may name them, and each value fills them in.
     pub type_params: Vec<DefId>,
+    /// The bounds on its type parameters (`where K: key`), sorted by
+    /// parameter (Stage G3b2).
+    pub bounds: Vec<(DefId, BoundKind)>,
     /// Its fields, in declared order.
     pub fields: Vec<FieldLayout>,
     /// The declaration's span.
@@ -218,6 +221,8 @@ pub struct EnumLayout {
     pub name: String,
     /// Its type parameters (`enum Option[type T]`; Stage G3a), in order.
     pub type_params: Vec<DefId>,
+    /// The bounds on its type parameters, sorted by parameter (Stage G3b2).
+    pub bounds: Vec<(DefId, BoundKind)>,
     /// True for the standard library's `Option` and `Result`, present only
     /// when the program uses them and printed first (decision 174).
     pub prelude: bool,
@@ -405,6 +410,10 @@ pub struct Function {
     /// serves every type: values of a type variable are passed as they are,
     /// and a backend may specialize it per type later (decision 167).
     pub type_params: Vec<DefId>,
+    /// The bounds on its type parameters, its own and implied (`where T:
+    /// eq`; decision 173), sorted by parameter: a `check.call` holds the
+    /// arguments of a call from untyped code to them (Stage G3b2).
+    pub bounds: Vec<(DefId, BoundKind)>,
     /// Its `let mut` slots.
     pub slots: Vec<Slot>,
     /// Its body. It ends in `return` (or `unreachable`).
@@ -840,17 +849,26 @@ pub enum CheckReason {
     /// The value `return` is given in a function without `->`, when its
     /// type isn't known statically: it must be `()` (decision 126).
     DroppedReturn,
+    /// A field's value whose type isn't fully known statically, against the
+    /// field's type, where it carries a list's element type or a generic
+    /// type's arguments (Stage G3b2, decision 192).
+    Field,
+    /// A returned value whose type isn't fully known statically, against
+    /// the declared return type, as for a field (decision 192).
+    Return,
 }
 
 impl CheckReason {
     /// Every reason, in declaration order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Annotation,
         Self::ScalarLogic,
         Self::Loaded,
         Self::LoadedBytes,
         Self::DroppedTail,
         Self::DroppedReturn,
+        Self::Field,
+        Self::Return,
     ];
 
     /// The reason's name in the text form: `check %3, loaded_bytes`. A
@@ -865,6 +883,8 @@ impl CheckReason {
             Self::LoadedBytes => "loaded_bytes",
             Self::DroppedTail => "dropped_tail",
             Self::DroppedReturn => "dropped_return",
+            Self::Field => "field",
+            Self::Return => "return",
         }
     }
 
@@ -1032,6 +1052,18 @@ pub enum OpKind {
         /// Why.
         reason: CheckReason,
     },
+    /// The arguments of a call to `func`, checked against its parameter
+    /// types before it (Stage G3b2, decisions 192 and 195): emitted only
+    /// where an argument's type isn't fully known statically and its
+    /// parameter's carries a list's element type, a generic type's
+    /// arguments or a type variable. One binding of the callee's type
+    /// variables serves every argument, and their bounds hold. Yields `()`.
+    CheckCall {
+        /// The callee.
+        func: FuncId,
+        /// Every argument, in parameter order.
+        args: Vec<ValueId>,
+    },
     /// Reads a slot.
     LocalGet(SlotId),
     /// Writes a slot.
@@ -1139,6 +1171,7 @@ impl OpKind {
             Self::Print(_) => "print",
             Self::Grad { .. } => "grad",
             Self::Check { .. } => "check",
+            Self::CheckCall { .. } => "check.call",
             Self::LocalGet(_) => "local.get",
             Self::LocalSet(..) => "local.set",
             Self::If { .. } => "if",
@@ -1194,7 +1227,8 @@ impl OpKind {
             Self::StructNew { fields: items, .. }
             | Self::EnumNew { fields: items, .. }
             | Self::LayerNew { members: items, .. }
-            | Self::Call { args: items, .. } => items.clone(),
+            | Self::Call { args: items, .. }
+            | Self::CheckCall { args: items, .. } => items.clone(),
             Self::CallMethod { base, args, .. } => {
                 let mut v = vec![*base];
                 v.extend(args.iter().map(|(_, a)| *a));

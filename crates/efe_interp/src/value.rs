@@ -10,11 +10,13 @@
 //!   A weak integer is stored as `i64`, a weak float as `f64`, so it loses
 //!   nothing before it meets the type it takes.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use efe_parser::{Dtype, ElemType};
 use efe_resolve::DefId;
 
+use crate::carried::RtTy;
 use crate::error::Fail;
 use crate::round::{self, BF16, F8E4M3, F8E5M2, F16};
 
@@ -703,6 +705,10 @@ pub struct EnumVal {
     pub variant: u32,
     /// One value per field of the variant.
     pub fields: Vec<Value>,
+    /// A generic enum's carried type, its type arguments (Stage G3b2,
+    /// decision 193); `None` for an enum without type parameters, which
+    /// decision 145 checks by its declaration. A thin pointer.
+    pub(crate) ty: Option<Rc<RtTy>>,
 }
 
 impl Drop for EnumVal {
@@ -737,32 +743,46 @@ fn drop_values(mut work: Vec<Value>) {
     }
 }
 
-/// A list's element type, when the program runs. G3b leaves it empty;
-/// G3b2 fills it from construction, so a typed call can check a list at
-/// the same cost at any size (decisions 181 and 186).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ElemSlot;
-
-/// A list (Stage G3b): its items in order, and the slot for its element
-/// type. Shared through an `Rc` until written: a change to a list held once
-/// writes in place (decision 162). Dropped and compared without recursion,
-/// so a list nested 1,000,000 deep is fine (decision 183).
-#[derive(Debug, Clone, Default)]
+/// A list (Stage G3b): its items in order, and the element type it
+/// carries (Stage G3b2, decision 193), so a typed boundary checks it at the
+/// same cost at any size. Shared through an `Rc` until written: a change to
+/// a list held once writes in place (decision 162). Dropped and compared
+/// without recursion, so a list nested 1,000,000 deep is fine (decision
+/// 183).
+#[derive(Debug, Default)]
 pub struct ListVal {
     /// The items.
     pub items: Vec<Value>,
-    /// The element type's slot (decision 186).
-    pub elem: ElemSlot,
+    /// The element type it carries: unknown until something fixes it.
+    pub(crate) elem: Rc<RtTy>,
+    /// A list carrying weak numbers keeps its copy converted for the last
+    /// target type it met (keyed by that type's shared node), so a typed
+    /// function called on it in a loop converts it once (decision 197).
+    /// Dropped when the list changes.
+    pub(crate) converted: RefCell<Option<(usize, Rc<ListVal>)>>,
 }
 
 impl ListVal {
-    /// A list of `items`.
+    /// A list of `items` carrying `elem`.
     #[must_use]
-    pub fn new(items: Vec<Value>) -> Self {
+    pub(crate) fn new(items: Vec<Value>, elem: Rc<RtTy>) -> Self {
         Self {
             items,
-            elem: ElemSlot,
+            elem,
+            converted: RefCell::new(None),
         }
+    }
+
+    /// Drops the converted copy: the list is about to change.
+    pub(crate) fn changed(&mut self) {
+        self.converted.get_mut().take();
+    }
+}
+
+/// A copy, about to change (`Rc::make_mut`): without the converted copy.
+impl Clone for ListVal {
+    fn clone(&self) -> Self {
+        Self::new(self.items.clone(), Rc::clone(&self.elem))
     }
 }
 
@@ -772,10 +792,12 @@ impl Drop for ListVal {
     }
 }
 
+/// By items, as [`same_values`] and a program's `==` compare: the carried
+/// element type is bookkeeping, and two lists of the same items may carry
+/// types of different precision (one widened to `_`).
 impl PartialEq for ListVal {
     fn eq(&self, other: &Self) -> bool {
-        self.elem == other.elem
-            && self.items.len() == other.items.len()
+        self.items.len() == other.items.len()
             && self
                 .items
                 .iter()

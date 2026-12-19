@@ -12,6 +12,7 @@ use common::{golden, ir, root};
 const PROGRAMS: &[&str] = &[
     "bits",
     "builtins",
+    "carried",
     "constants",
     "early_return",
     "enums",

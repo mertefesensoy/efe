@@ -275,6 +275,24 @@ impl<'s, 'a> Cx<'s, 'a> {
         self.type_params.get(&def).cloned().unwrap_or_default()
     }
 
+    /// The bounds on `params` (`where T: eq`), own and implied, sorted by
+    /// parameter (Stage G3b2).
+    pub(crate) fn bounds_of(&self, params: &[DefId]) -> Vec<(DefId, efe_parser::BoundKind)> {
+        let mut out: Vec<_> = params
+            .iter()
+            .filter_map(|p| {
+                let i = self
+                    .checked
+                    .type_bounds
+                    .binary_search_by_key(p, |(d, _)| *d)
+                    .ok()?;
+                Some(self.checked.type_bounds[i])
+            })
+            .collect();
+        out.sort_unstable_by_key(|(d, _)| *d);
+        out
+    }
+
     /// The type of an enum value built at `span`: the checker's, with its
     /// type arguments, or `def` with unknown ones.
     pub(crate) fn enum_ty_at(&self, span: Span, def: DefId) -> Ty {
@@ -324,6 +342,17 @@ impl<'s, 'a> Cx<'s, 'a> {
 
     /// The index of the field or member named `name` of a value of type
     /// `base`, if its type says.
+    /// The declared type of field `name` of a value of struct type `base`,
+    /// its type parameters replaced by `base`'s arguments (Stage G3b2).
+    pub(crate) fn field_type(&self, base: &Ty, name: &str) -> Option<Ty> {
+        let Ty::Struct { def, args, .. } = base else {
+            return None;
+        };
+        let s = self.struct_layout(*def)?;
+        let f = s.fields.iter().find(|f| f.name == name)?;
+        Some(crate::types::subst_params(&f.ty, &s.type_params, args))
+    }
+
     pub(crate) fn field_index(&self, base: &Ty, name: &str) -> Option<u32> {
         let i = match base {
             Ty::Struct { def, .. } => self
@@ -355,11 +384,13 @@ impl<'s, 'a> Cx<'s, 'a> {
                 continue;
             };
             let dims = s.dims.iter().filter_map(|d| self.def_of(*d)).collect();
+            let type_params = self.type_params_of(def);
             self.structs.push(StructLayout {
                 def,
                 name: s.name.name.to_owned(),
                 dims,
-                type_params: self.type_params_of(def),
+                bounds: self.bounds_of(&type_params),
+                type_params,
                 fields: Vec::new(),
                 span: *span,
             });
@@ -411,10 +442,12 @@ impl<'s, 'a> Cx<'s, 'a> {
                     })
                 })
                 .collect();
+            let type_params = self.type_params_of(def);
             self.enums.push(EnumLayout {
                 def,
                 name: e.name.name.to_owned(),
-                type_params: self.type_params_of(def),
+                bounds: self.bounds_of(&type_params),
+                type_params,
                 prelude: false,
                 variants,
                 span: item.span,
@@ -475,6 +508,7 @@ impl<'s, 'a> Cx<'s, 'a> {
                 // `std.Option` where the program has its own (decision 189).
                 name: self.res.def(pe.def).name.to_owned(),
                 type_params: pe.type_params.clone(),
+                bounds: Vec::new(),
                 prelude: true,
                 variants,
                 span: Span::new(0, 0),

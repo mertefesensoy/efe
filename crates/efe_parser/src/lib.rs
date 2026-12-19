@@ -49,6 +49,11 @@ pub use ast::{
 pub use efe_lexer::{Dtype, LexError, Span, Token, TokenKind};
 pub use error::{Diagnostic, Found, ParseError, ParseErrorKind};
 pub use parser::{MAX_EXPR_DEPTH, MAX_NESTING};
+
+/// The most dimensions a tensor has, as NumPy's limit (Stage G3b2, decision
+/// 194). A type, a literal or a size list past it is a compile error; a
+/// tensor that would grow past it when the program runs is a runtime error.
+pub const MAX_RANK: usize = 64;
 pub use render::render_diagnostic;
 pub use sexpr::to_sexpr;
 
