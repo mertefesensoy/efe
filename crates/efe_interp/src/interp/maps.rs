@@ -281,7 +281,11 @@ impl<'m> Interp<'m, '_> {
         let typed = self.site(fr.func, op).is_some_and(|s| s.typed);
         let m = Rc::make_mut(&mut map);
         m.changed();
-        let (key, val) = if typed {
+        // A typed site skips the bookkeeping only once the map carries its
+        // types: one built by generic code carries unknown ones, which this
+        // insert fixes, so untyped code can't add another kind later.
+        let settled = (m.key.flags | m.val.flags) & (UNKNOWN | WEAK) == 0;
+        let (key, val) = if typed && settled {
             // Every value here was checked while compiling (decision 204).
             (key, val)
         } else {

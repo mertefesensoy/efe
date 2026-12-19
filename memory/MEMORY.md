@@ -1913,9 +1913,27 @@ constants as patterns, unreachable arms, and the example.
   planned (decisions 181–188) and merged (PR #25, `7dd8ad8`, decision
   191). **G3b2 is merged** (PR #26, `513b886`, decision 198): carried
   types, their checks and decision 197's conversions. **G3c, maps, is
-  planned** (decisions 200–206, with 163, 164, 167 and 168) on branch `g3c`
-  from `main` at `513b886`; then G3d, compact values, whose acceptance
-  includes decision 199. Ask before each first commit and every push.
+  built** (decisions 200–207, with 163, 164, 167 and 168) on branch `g3c`
+  from `main` at `513b886`, committed as it went (record
+  `2026-12-19-g3c-maps.md`); its PR waits for the owner's review on Linux
+  before any merge (decision 207). Then G3d, compact values, whose
+  acceptance includes decision 199. Ask before each first commit and every
+  push.
+- **G3c's maps, in short:** `crates/efe_interp/src/map.rs` holds a map's
+  entries in insertion order and an open-addressing table hashed with a
+  fixed FNV-1a over a fixed encoding (README, "Maps" under "What running
+  does", spells it out for a backend); `crates/efe_interp/src/interp/maps.rs`
+  builds a `[function][value]` table of map sites at load, so a typed
+  `map.new` and a typed `m[k] = v` skip the carried-type bookkeeping;
+  `get_or` is a read of the path `m[k]` in `moves.rs`. Found while
+  building, all fixed: the interpreter's `carries` lacked maps (any map
+  passed a check), a map item didn't make a list, `get` without a named
+  `Option` failed, and nested map literals took 1,095 KiB to parse.
+  **For G3d (decision 199):** a typed insert skips the bookkeeping only
+  when the map's carried types are settled (neither unknown nor weak); a
+  map built by generic code carries unknown types, and skipping there let
+  untyped code add a `str` to a `map[str, i64]`. G3d's typed `push` needs
+  the same guard.
 - **G3b2's carried types, in short:** lists and generic enum values carry
   their type arguments (`crates/efe_interp/src/carried.rs`); a closed
   static type is stamped, interned; a boundary from untyped code is a
@@ -1946,15 +1964,11 @@ constants as patterns, unreachable arms, and the example.
   interpreter a tensor growing past it (stack, sizes, `embed`, IDX
   headers). Ask before each first commit
   and every push.
-- **G3a's run-time gap, a choice not a TODO yet:** a type variable isn't
-  checked when the program runs, so untyped code calling a generic
-  function reaches the body with mismatched values (`same(1, "a")` fails at
-  the `==` inside) and a float reaches a `key` function. G3c's maps rely on
-  `key` from typed code; untyped code would need a check at the map. An
-  enum's type arguments aren't checked at run time either (decision 145
-  checks the enum only). Decision 178: ask it in G3b's plan, with the
-  option of values carrying their type arguments. G3c must also count a
-  built-in's result as a use of `Option` (decision 174 counts names).
+- **G3a's run-time gap is closed:** G3b2's carried types check type
+  variables, lists and generic enums at untyped boundaries (decisions 181,
+  192–197), and G3c's maps refuse a float key where it is inserted. A
+  built-in's result counts as a use of `Option` since G3c: lowering scans
+  the checker's recorded types as well as the names (decision 174).
 - **The older stack gap is fixed** (decision 159, PR #23, record
   `2026-12-18-const-worklists.md`): a long chain of literals in an
   adaptive local inside 250 nested `if`s needed 1,730 KiB to check in a

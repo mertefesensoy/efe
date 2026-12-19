@@ -143,6 +143,22 @@ fn every_boundary_checks_a_map_s_types() {
 }
 
 #[test]
+fn a_typed_insert_settles_a_map_built_by_generic_code() {
+    // A generic function's `[:]` carries unknown types; the first typed
+    // insert fixes them, so an untyped insert of another kind fails.
+    let src = with_u(
+        "fn fresh[type K, type V]() -> map[K, V] {\n    [:]\n}\n\nfn put(m, k, v) -> _ {\n    let mut n = m;\n    n[k] = v;\n    n\n}\n\nfn main() {\n    let mut m: map[str, i64] = fresh();\n    m[\"a\"] = 1;\n    let n = put(u(m), \"b\", \"oops\");\n    print(n);\n}\n",
+    );
+    let e = error(&src);
+    assert!(
+        e.starts_with(
+            "runtime error: `m[k] = …` can't put a value of type `str` in a `map[str, i64]`\n"
+        ),
+        "{e}"
+    );
+}
+
+#[test]
 fn weak_keys_and_values_convert() {
     // Decision 197 for maps: at a boundary and at a change, naming the
     // entry and the value.
