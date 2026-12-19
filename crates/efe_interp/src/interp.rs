@@ -1817,15 +1817,23 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let k = v.tensor().and_then(Tensor::as_int);
                 match k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) {
                     Some(k) => Ok(list.items[k].clone()),
-                    None => Err(self.fail(
-                        Fail::new(format!(
-                            "index {} is out of range for a list of length {n}",
-                            k.map_or_else(|| "?".to_owned(), |k| k.to_string())
-                        )),
-                        at,
-                    )),
+                    None => Err(self.fail(self.bad_list_index(&v, k, n), at)),
                 }
             }
+        }
+    }
+
+    /// A list index that isn't an item: not an integer (untyped code can
+    /// pass any value), or out of range.
+    fn bad_list_index(&self, index: &Value, k: Option<i128>, n: usize) -> Fail {
+        match k {
+            None => Fail::new(format!(
+                "an index must be an integer, not `{}`",
+                type_text(index, &|d| self.m.def_name(d).to_owned())
+            )),
+            Some(k) => Fail::new(format!(
+                "index {k} is out of range for a list of length {n}"
+            )),
         }
     }
 
@@ -1844,15 +1852,10 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Err(self.fail(Fail::new("a list takes one index"), at));
         };
         let n = list.items.len();
-        let k = self.get(fr, *i, at)?.tensor().and_then(Tensor::as_int);
+        let index = self.get(fr, *i, at)?;
+        let k = index.tensor().and_then(Tensor::as_int);
         let Some(k) = k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) else {
-            return Err(self.fail(
-                Fail::new(format!(
-                    "index {} is out of range for a list of length {n}",
-                    k.map_or_else(|| "?".to_owned(), |k| k.to_string())
-                )),
-                at,
-            ));
+            return Err(self.fail(self.bad_list_index(&index, k, n), at));
         };
         let v = self.get(fr, value, at)?;
         let (v, elem) = self
@@ -2304,13 +2307,8 @@ impl<'m, 'o> Interp<'m, 'o> {
         };
         let n = list.items.len();
         let Some(i) = k.and_then(|k| usize::try_from(k).ok()).filter(|&i| i < n) else {
-            return Err(self.fail(
-                Fail::new(format!(
-                    "index {} is out of range for a list of length {n}",
-                    k.map_or_else(|| "?".to_owned(), |k| k.to_string())
-                )),
-                at,
-            ));
+            let f = self.bad_list_index(&key_value, k, n);
+            return Err(self.fail(f, at));
         };
         if Rc::strong_count(list) > 1 {
             self.stats.copies += 1;

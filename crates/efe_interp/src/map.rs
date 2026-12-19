@@ -14,12 +14,14 @@
 //!     (two's complement, `i128`); `bool`: the byte `2`, then `0` or `1`;
 //!   - a `str`: the byte `3`, its length in bytes as 8 little-endian bytes,
 //!     then its bytes;
-//!   - an enum: the byte `4`, its declaration's and its variant's numbers
-//!     as 4 little-endian bytes each, then its fields in order;
-//!   - a struct: the byte `5`, its declaration's number, then its fields;
+//!   - an enum: the byte `4`, its variant's position in its declaration as
+//!     4 little-endian bytes, then its fields in order;
+//!   - a struct: the byte `5`, then its fields;
 //!   - a list: the byte `6`, its length as 8 bytes, then its items.
 //!
 //!   A float is never part of a key (decision 163), and a map isn't a key.
+//!   Every key of one map has one type, so no declaration is named: a
+//!   backend reads everything it hashes from the value and the IR's text.
 //! - **No recursion.** Hashing, comparing and dropping use work lists, so a
 //!   key or a map nested a million deep costs no stack.
 
@@ -278,13 +280,11 @@ pub fn hash(key: &Value) -> u64 {
             }
             Value::Enum(e) => {
                 feed(&[4]);
-                feed(&e.def.0.to_le_bytes());
                 feed(&e.variant.to_le_bytes());
                 work.extend(e.fields.iter().rev());
             }
             Value::Struct(a) => {
                 feed(&[5]);
-                feed(&a.def.0.to_le_bytes());
                 work.extend(a.fields.iter().rev());
             }
             Value::List(l) => {

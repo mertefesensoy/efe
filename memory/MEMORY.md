@@ -1928,7 +1928,9 @@ constants as patterns, unreachable arms, and the example.
   `get_or` is a read of the path `m[k]` in `moves.rs`. Found while
   building, all fixed: the interpreter's `carries` lacked maps (any map
   passed a check), a map item didn't make a list, `get` without a named
-  `Option` failed, and nested map literals took 1,095 KiB to parse.
+  `Option` failed, nested map literals took 1,095 KiB to parse, and an
+  untyped lookup with a key of another kind missed silently (now an error
+  when a lookup misses, choice 22).
   **For G3d (decision 199):** a typed insert skips the bookkeeping only
   when the map's carried types are settled (neither unknown nor weak); a
   map built by generic code carries unknown types, and skipping there let

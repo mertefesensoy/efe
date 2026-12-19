@@ -34,6 +34,17 @@ fn an_empty_map_needs_its_types() {
 }
 
 #[test]
+fn an_empty_map_takes_its_types_from_any_typed_position() {
+    // Decision 171's positions: the other branch of an `if` or a `match`,
+    // the other side of `==`, an argument, a return, a field.
+    let src = "struct S {\n    m: map[str, i64];\n}\n\nfn e() -> map[str, i64] {\n    [:]\n}\n\nfn main() {\n    let m: map[str, i64] = [\"a\": 1];\n    let c = len(m) > 0;\n    let i = if c { m } else { [:] };\n    let j = match c { true => [:], false => m };\n    let same = m == [:];\n    let mm: map[str, map[str, i64]] = [:];\n    let d = get_or(mm, \"k\", [:]);\n    let s = S(m: [:]);\n    print(i, j, same, d, e(), s.m);\n}";
+    clean(src);
+    assert_eq!(type_of(src, "i", 0), "map[str, i64]");
+    assert_eq!(type_of(src, "j", 0), "map[str, i64]");
+    assert_eq!(type_of(src, "d", 0), "map[str, i64]");
+}
+
+#[test]
 fn a_key_known_twice_is_an_error() {
     // Decision 203: keys known while compiling; computed keys aren't.
     for (lit, key) in [

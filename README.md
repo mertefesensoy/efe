@@ -747,6 +747,9 @@ error: matmul inner dimensions don't match
     doesn't compare. A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
+  - **An index into a value of unknown type** is checked when the program
+    runs, since the value may be a map: `u(xs)["a"]` on a list is a runtime
+    error, "an index must be an integer, not `str`".
   - **Order is not a locale's** (decision 114): `keys` follows insertion,
     never a sort.
 - **Statements.**
@@ -1170,9 +1173,11 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     key: an integer is byte `1` and its value as a 16-byte little-endian
     `i128`; a `bool` byte `2` and `0` or `1`; a `str` byte `3`, its byte
     length as a little-endian `u64`, then its bytes; an enum byte `4`, its
-    declaration and variant as little-endian `u32`s, then its fields; a
-    struct byte `5`, its declaration, then its fields; a list byte `6`, its
-    length as a `u64`, then its items. No seed is random, so a run, its
+    variant's position in its declaration as a little-endian `u32`, then
+    its fields; a struct byte `5`, then its fields; a list byte `6`, its
+    length as a `u64`, then its items. Every key of one map has one type,
+    so no declaration is named: everything hashed is in the value and the
+    IR's text. No seed is random, so a run, its
     timing and a backend's table are the same every time; the order a
     program sees is insertion order either way. Hashing and equality walk
     keys with a work list, never recursion.
@@ -1186,6 +1191,12 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     a typed boundary, naming the entry ("the value of entry 1 is 300, and
     `u8` holds only 0 to 255"), and a weak map keeps its converted copy for
     a loop of typed calls.
+  - **Lookups** that miss check the key, as typed code refuses it while
+    compiling (decision 196): a key of another kind than the map's ("this
+    map's keys are `str`, not `{integer}`"), a key with a float inside, or a
+    range ("a map is read by a key, not sliced") is an error; a key of the
+    map's kind that isn't there gives `false`, `Option.None` or the
+    default. A lookup that finds its key checks nothing.
   - **Moves:** `m[k] = v` writes in place when the map is held once, and
     `m[k] = push(get_or(m, k, []), v)` moves the value at `k` out, pushes,
     and puts it back (decision 201), as `xs[i] = push(xs[i], v)` does
@@ -2366,7 +2377,9 @@ The following are deliberately left out of v1:
     reads into them (as are the resolver's and the IR's; the parser's test
     nests 10,000 map literals, stopped by the depth limit);
   - maps, in `maps.rs` (Stage G3c): a literal typed by its entries or its
-    context, `[:]` without types as one error, a key known twice, `map`'s
+    context, `[:]` typed by every typed position (the other branch of an
+    `if` or a `match`, the other side of `==`, an argument, a return, a
+    field), `[:]` without types as one error, a key known twice, `map`'s
     `K` held to `key` (floats anywhere inside, a map, implied in a
     signature), the map functions' types, every misuse with its message,
     `==` on maps, dropping `remove`'s result, and a map making a `[…]` a
@@ -2519,7 +2532,13 @@ The following are deliberately left out of v1:
     literal, a list of sizes and `embed`'s result past 64 dimensions as
     compile errors, and untyped `l = [l]` stopping at 65;
   - Stage G3c, in `maps.rs`: insertion order (a replaced key keeps its
-    place, a removed key inserted again goes to the end), the map
+    place, a removed key inserted again goes to the end), removals at scale
+    (3,333 of 5,000 keys removed and 1,667 inserted again, then one key
+    removed and inserted 20,000 times: order, `len` and every lookup
+    right), computed keys that turn out equal (the later value at the first
+    key's place, typed and untyped), an untyped lookup with a key of
+    another kind failing at the read, an untyped index of any value failing
+    cleanly on its line, the map
     functions, `get`'s `Option` without naming it (and `std.Option` beside a
     program's own), `==` in any order, text quoted, missing keys named on a
     read and a removal, an untyped map's one key and one value type, a
@@ -2529,11 +2548,12 @@ The following are deliberately left out of v1:
     decision 207's acceptance (a map of 1,000,000 entries built, compared,
     printed and dropped in release, 100,000 in a debug build; an untyped
     map nested 1,000,000 deep, compared, printed and dropped), and decision
-    204's (a typed loop of 1,000,000 `m[k] = v` in release within 10% and
-    30 ms of the same loop with `Options::map_types` off). In `moves.rs`,
-    counting through `get_or` and grouping through `get_or` at a constant
-    key, a computed key and in a field, and a map of lists at a key, each
-    with no copy in 100,000 steps; in `movefuzz.rs`, thirteen map statements
+    204's (a typed loop of 1,000,000 `m[i] = i`, distinct keys, in release
+    within 10% and 30 ms of the same loop with `Options::map_types` off).
+    In `moves.rs`, counting through `m[w]` in a local and in a field,
+    counting through `get_or` in a local, in a field and over 100 keys,
+    grouping through `get_or` at a constant key, a computed key and in a
+    field, and a map of lists at a key, each with no copy in 100,000 steps; in `movefuzz.rs`, thirteen map statements
     (counting, grouping, keys that may alias, a field, a kept copy, reads at
     a key, a map through untyped code); in `boundaryfuzz.rs`, maps among
     the values, with `str`, `i64` and `u8` keys and weak keys and values,

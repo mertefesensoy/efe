@@ -33,7 +33,7 @@ fn both(src: &str) -> (String, u64) {
 /// The five shapes of decision 122, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
-    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\nfn hide(x) -> _ {\n    x\n}\n\nstruct LM {\n    m: map[str, list[i64]];\n}\n\n";
+    let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\nfn hide(x) -> _ {\n    x\n}\n\nstruct LM {\n    m: map[str, list[i64]];\n}\n\nstruct LC {\n    m: map[str, i64];\n}\n\nfn total(m: map[str, i64]) -> i64 {\n    let mut s = 0;\n    for v in values(m) {\n        s = s + v;\n    }\n    s\n}\n\n";
     let body = |name: &'static str, init: &str, each: &str, show: &str| {
         (
             name,
@@ -177,6 +177,32 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "let mut c: map[i64, i64] = [:];",
             "c[0] = get_or(c, 0, 0) + 1;",
             "c[0]",
+        ),
+        // Decision 164's shape, `m[w] = m[w] + 1`, through a local and a
+        // field; counting through `get_or` in a field and over 100 keys.
+        body(
+            "counting in a map through `m[w]`",
+            "let mut c: map[str, i64] = [\"w\": 0];",
+            "c[\"w\"] = c[\"w\"] + 1;",
+            "c[\"w\"]",
+        ),
+        body(
+            "counting in a map in a field through `m[w]`",
+            "let mut l = LC(m: [\"w\": 0]);",
+            "l.m[\"w\"] = l.m[\"w\"] + 1;",
+            "l.m[\"w\"]",
+        ),
+        body(
+            "counting in a map in a field through `get_or`",
+            "let mut l = LC(m: [:]);",
+            "l.m[\"w\"] = get_or(l.m, \"w\", 0) + 1;",
+            "l.m[\"w\"]",
+        ),
+        body(
+            "counting 100 words in a map through `get_or`",
+            "let mut c: map[str, i64] = [:];",
+            "let w = str(i % 100);\n        c[w] = get_or(c, w, 0) + 1;",
+            "total(c)",
         ),
         body(
             "a map of lists through `get_or`",

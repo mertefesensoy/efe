@@ -244,8 +244,51 @@ impl<'m> Interp<'m, '_> {
         match map.get(&key) {
             Some(Value::Moved) => Err(self.internal("a map value read after it was moved", at)),
             Some(v) => Ok(v.clone()),
-            None => Err(self.fail(self.missing_key(&key), at)),
+            None => Err(self.fail(self.missed(&map, &key), at)),
         }
+    }
+
+    /// After a lookup missed: a key no entry of this map could have, which
+    /// typed code refuses while compiling (decision 196): a range, a key of
+    /// another kind than the map's, or a key with a float inside. Only on
+    /// a miss, so a lookup that finds its key pays nothing.
+    pub(super) fn key_misfit(&self, map: &MapVal, key: &Value) -> Option<Fail> {
+        if matches!(key, Value::Range(..)) {
+            return Some(
+                Fail::new("a map is read by a key, not sliced")
+                    .hint("read one key, as in `m[k]`, or walk `keys(m)`"),
+            );
+        }
+        match self.types.add(&map.key, key) {
+            Err(Clash) => {
+                let got = self.types.of_value(key);
+                Some(
+                    Fail::new(format!(
+                        "this map's keys are `{}`, not `{}`",
+                        self.types.show(&map.key),
+                        self.types.show(&got)
+                    ))
+                    .hint("a map's keys have one type"),
+                )
+            }
+            Ok(t) => {
+                let t = t.unwrap_or_else(|| Rc::clone(&map.key));
+                (t.flags & crate::carried::FLOAT != 0 && t.flags & UNKNOWN == 0).then(|| {
+                    Fail::new(format!(
+                        "a map's key can't have a float inside, and this one is `{}`",
+                        self.types.show(&t)
+                    ))
+                    .hint("a key is compared with `==`, and a `NaN` key could be stored but never found (decision 163)")
+                })
+            }
+        }
+    }
+
+    /// A lookup that missed: the key's misfit if it has one, else the
+    /// missing-key error.
+    fn missed(&self, map: &MapVal, key: &Value) -> Fail {
+        self.key_misfit(map, key)
+            .unwrap_or_else(|| self.missing_key(key))
     }
 
     /// The error for a key a map doesn't hold, naming it (decision 164).
@@ -306,12 +349,23 @@ impl<'m> Interp<'m, '_> {
             Builtin::Get => {
                 let key = args.next().unwrap_or(Value::Unit);
                 let found = map.get(&key).cloned();
+                if found.is_none() {
+                    if let Some(f) = self.key_misfit(&map, &key) {
+                        return Err(self.fail(f, at));
+                    }
+                }
                 self.option(found, &map.val, at)
             }
             Builtin::Has => {
                 let key = args.next().unwrap_or(Value::Unit);
+                let found = map.get(&key).is_some();
+                if !found {
+                    if let Some(f) = self.key_misfit(&map, &key) {
+                        return Err(self.fail(f, at));
+                    }
+                }
                 Ok(Value::Tensor(crate::value::Tensor::scalar(
-                    crate::value::Data::Bool(vec![map.get(&key).is_some()]),
+                    crate::value::Data::Bool(vec![found]),
                 )))
             }
             Builtin::Keys => {
@@ -331,7 +385,7 @@ impl<'m> Interp<'m, '_> {
             Builtin::Remove => {
                 let key = args.next().unwrap_or(Value::Unit);
                 if map.get(&key).is_none() {
-                    return Err(self.fail(self.missing_key(&key), at));
+                    return Err(self.fail(self.missed(&map, &key), at));
                 }
                 if Rc::strong_count(&map) > 1 {
                     self.stats.copies += 1;
@@ -391,6 +445,9 @@ impl<'m> Interp<'m, '_> {
         at: Span,
     ) -> R<Value> {
         if map.get(key).is_none() {
+            if let Some(f) = self.key_misfit(map, key) {
+                return Err(self.fail(f, at));
+            }
             return match default {
                 Some(d) => Ok(d),
                 None => Err(self.fail(self.missing_key(key), at)),

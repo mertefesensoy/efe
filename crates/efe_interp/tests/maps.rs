@@ -50,6 +50,94 @@ fn the_map_functions() {
 }
 
 #[test]
+fn removals_keep_order_and_lookups_right() {
+    // The delete path: tombstones in the table, holes in the entries, and
+    // compaction once holes outnumber both the live entries and 8. 5,000
+    // inserts, 3,333 removals, 1,667 inserted again; then one key removed
+    // and inserted again 20,000 times.
+    let src = "fn main() {\n    let mut m: map[i64, i64] = [:];\n    for i in 0..5000 {\n        m[i] = i;\n    }\n    for i in 0..5000 {\n        if i % 3 != 0 {\n            m = remove(m, i);\n        }\n    }\n    for i in 0..5000 {\n        if i % 3 == 1 {\n            m[i] = 0 - i;\n        }\n    }\n    let ks = keys(m);\n    print(len(m), has(m, 2), has(m, 1), m[1], m[3], get(m, 4999));\n    print(ks[0], ks[1], ks[1666], ks[1667], ks[len(ks) - 1]);\n    let mut ok = true;\n    for i in 0..5000 {\n        let want = i % 3 != 2;\n        if has(m, i) != want {\n            ok = false;\n        }\n    }\n    for i in 0..20000 {\n        m = remove(m, 0);\n        m[0] = i;\n    }\n    let ks = keys(m);\n    print(ok, len(m), m[0], ks[0], ks[len(ks) - 1]);\n}\n";
+    assert_eq!(
+        run(src),
+        "3334 false true -1 3 Option.Some(v: -4999)\n0 3 4998 1 4999\ntrue 3334 19999 3 0\n"
+    );
+}
+
+#[test]
+fn computed_keys_that_turn_out_equal_keep_the_later_value() {
+    // Decision 203's run-time half, at a typed `map.new` and an untyped
+    // one: the later value wins, at the first key's position.
+    let src = with_u(
+        "fn f(a: str, b: str) -> map[str, i64] {\n    [a: 1, \"y\": 2, b: 3]\n}\n\nfn g(a, b) -> _ {\n    [a: 1, \"y\": 2, b: 3]\n}\n\nfn main() {\n    print(f(\"x\", \"x\"), g(\"x\", \"x\"), f(\"x\", \"z\"));\n}\n",
+    );
+    assert_eq!(
+        run(&src),
+        "[\"x\": 3, \"y\": 2] [\"x\": 3, \"y\": 2] [\"x\": 1, \"y\": 2, \"z\": 3]\n"
+    );
+}
+
+#[test]
+fn an_untyped_read_with_a_key_of_another_kind_fails() {
+    // Typed code refuses these while compiling; untyped code at the read
+    // (decision 196), checked only when the lookup misses.
+    for (expr, want) in [
+        ("has(m, 1)", "this map's keys are `str`, not `{integer}`"),
+        ("get(m, 1)", "this map's keys are `str`, not `{integer}`"),
+        ("m[1]", "this map's keys are `str`, not `{integer}`"),
+        ("remove(m, 1)", "this map's keys are `str`, not `i64`"),
+        ("m[1.5]", "this map's keys are `str`, not `{float}`"),
+        ("m[1..]", "a map is read by a key, not sliced"),
+        (
+            "get_or(m, 1, 0)",
+            "`get_or`'s `K` is `str` from its first argument but `{integer}` from its second",
+        ),
+    ] {
+        let e = error(&with_u(&format!(
+            "fn main() {{\n    let m = u([\"k\": 1]);\n    print({expr});\n}}\n"
+        )));
+        assert!(
+            e.starts_with(&format!("runtime error: {want}\n")),
+            "{expr}\n{e}"
+        );
+    }
+    // A key of the map's kind that isn't there is no error.
+    let src = with_u(
+        "fn main() {\n    let m = u([\"k\": 1]);\n    print(has(m, \"z\"), get(m, \"z\"), get_or(m, \"z\", 0));\n}\n",
+    );
+    assert_eq!(run(&src), "false Option.None 0\n");
+}
+
+#[test]
+fn an_untyped_index_of_any_value_fails_cleanly() {
+    // Choice 5: the checker leaves an unknown value's index to the run,
+    // so each of these is a rendered error on its line, never an internal
+    // one.
+    for (expr, want) in [
+        (
+            "u(zeros(3))[\"a\"]",
+            "an index must be an integer scalar or a range",
+        ),
+        (
+            "u(\"abc\")[\"a\"]",
+            "an index must be an integer, not `str`",
+        ),
+        (
+            "u([\"a\"])[\"x\"]",
+            "an index must be an integer, not `str`",
+        ),
+        (
+            "u([\"a\"])[3]",
+            "index 3 is out of range for a list of length 1",
+        ),
+    ] {
+        let e = error(&with_u(&format!("fn main() {{\n    print({expr});\n}}\n")));
+        assert!(
+            e.starts_with(&format!("runtime error: {want}\n")) && e.contains("t.efe:6:"),
+            "{expr}\n{e}"
+        );
+    }
+}
+
+#[test]
 fn get_s_option_needs_no_name() {
     // Decision 174 counts a value's type as a use: a program calling `get`
     // gets the prelude's `Option` without naming it, and the prelude's
@@ -258,14 +346,15 @@ fn an_untyped_map_nested_a_million_deep_needs_no_recursion() {
 fn typed_inserts_cost_what_inserts_cost() {
     let _one = heavy();
     // Decision 204's acceptance: a typed loop of inserts within noise of the
-    // same loop without map types (`Options::map_types` off).
+    // same loop without map types (`Options::map_types` off). Distinct
+    // keys: every step inserts, and the table grows.
     let n = if cfg!(debug_assertions) {
         200_000
     } else {
         1_000_000
     };
     let src = format!(
-        "fn main() {{\n    let mut m: map[i64, i64] = [:];\n    for i in 0..{n} {{\n        m[i % 1000] = i;\n    }}\n    print(len(m));\n}}\n"
+        "fn main() {{\n    let mut m: map[i64, i64] = [:];\n    for i in 0..{n} {{\n        m[i] = i;\n    }}\n    print(len(m));\n}}\n"
     );
     let off = Options {
         map_types: false,
@@ -274,7 +363,7 @@ fn typed_inserts_cost_what_inserts_cost() {
     let time = |o: &Options| {
         let t = Instant::now();
         let (out, stats) = outcome(&src, o).expect("runs");
-        assert_eq!(out, "1000\n");
+        assert_eq!(out, format!("{n}\n"));
         assert_eq!(stats.copies, 0);
         t.elapsed()
     };
