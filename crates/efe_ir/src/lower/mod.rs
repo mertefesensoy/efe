@@ -65,7 +65,7 @@ pub(crate) fn lower_file<'a>(
     }
     let functions = functions.into_iter().flatten().collect();
     let main = cx.plan.iter().position(|job| match job {
-        Job::Fn { decl, .. } => decl.name.name == "main",
+        Job::Fn { def, .. } => res.item_name(*def) == "main",
         _ => false,
     });
     Module {
@@ -77,8 +77,9 @@ pub(crate) fn lower_file<'a>(
         defs: res
             .defs
             .iter()
-            .map(|d| DefInfo {
-                name: d.name.to_owned(),
+            .enumerate()
+            .map(|(i, d)| DefInfo {
+                name: res.item_name(DefId(i as u32)).to_owned(),
                 kind: d.kind,
             })
             .collect(),
@@ -387,7 +388,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             let type_params = self.type_params_of(def);
             self.structs.push(StructLayout {
                 def,
-                name: s.name.name.to_owned(),
+                name: self.res.item_name(def).to_owned(),
                 dims,
                 bounds: self.bounds_of(&type_params),
                 type_params,
@@ -445,7 +446,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             let type_params = self.type_params_of(def);
             self.enums.push(EnumLayout {
                 def,
-                name: e.name.name.to_owned(),
+                name: self.res.item_name(def).to_owned(),
                 bounds: self.bounds_of(&type_params),
                 type_params,
                 prelude: false,
@@ -674,7 +675,7 @@ impl<'s, 'a> Cx<'s, 'a> {
         }
         self.layers.push(LayerLayout {
             def,
-            name: layer.name.name.to_owned(),
+            name: self.res.item_name(def).to_owned(),
             dims,
             members,
             methods,
@@ -773,7 +774,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             self.global_ids.insert(def, id);
             self.globals.push(Global {
                 def,
-                name: decl.name.name.to_owned(),
+                name: self.res.item_name(def).to_owned(),
                 ty,
                 untyped,
                 init,

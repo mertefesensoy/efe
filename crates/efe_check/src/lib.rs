@@ -64,6 +64,7 @@ mod builtins;
 mod checker;
 mod consts;
 pub mod dim;
+mod effects;
 mod enums;
 mod error;
 mod expr;
@@ -81,7 +82,7 @@ pub mod ty;
 pub use error::{CheckError, CheckErrorKind, render_check_error};
 
 use efe_parser::{File, Span};
-use efe_resolve::{DefId, ResolveOutput};
+use efe_resolve::{DefId, ResolveOutput, Sources};
 
 use crate::ty::{Names, Ty};
 
@@ -168,7 +169,25 @@ impl CheckOutput {
 /// calls it on files that parsed and resolved cleanly.
 #[must_use]
 pub fn check<'a>(src: &'a str, file: &File<'a>, resolved: &ResolveOutput<'a>) -> CheckOutput {
-    let out = checker::Checker::new(src, resolved).run(file);
+    check_file(file, checker::Checker::new(src, resolved))
+}
+
+/// Checks a source graph, reporting line and column relative to each file.
+#[must_use]
+pub fn check_sources<'a>(
+    src: &'a str,
+    file: &File<'a>,
+    resolved: &ResolveOutput<'a>,
+    sources: &'a Sources,
+) -> CheckOutput {
+    check_file(
+        file,
+        checker::Checker::new(src, resolved).with_sources(sources),
+    )
+}
+
+fn check_file<'a>(file: &File<'a>, checker: checker::Checker<'a, '_>) -> CheckOutput {
+    let out = checker.run(file);
     CheckOutput {
         types: out.types,
         diagnostics: out.errors,

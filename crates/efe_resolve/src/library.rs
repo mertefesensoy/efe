@@ -20,7 +20,7 @@ pub const SOURCE: &str = include_str!("../../../std/prelude.efe");
 /// The standard library, parsed and resolved.
 #[derive(Debug)]
 pub struct Library {
-    /// The parsed file. Its functions have no bodies.
+    /// The parsed file, including signatures and functions written in Efe.
     pub parsed: ParseOutput<'static>,
     /// Its names, resolved in library mode (see [`crate::resolve_library`]).
     pub resolved: ResolveOutput<'static>,

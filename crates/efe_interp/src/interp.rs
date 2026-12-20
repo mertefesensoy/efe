@@ -64,6 +64,7 @@ use crate::value::{
 use crate::{Options, Stats};
 
 mod checks;
+mod file_io;
 mod maps;
 mod sites;
 
@@ -109,6 +110,7 @@ pub(crate) struct Interp<'m, 'o> {
     out: &'o mut dyn Write,
     rng: Rng,
     globals: Vec<Option<Value>>,
+    initializing: bool,
     /// The call sites of the active calls, outermost first.
     calls: Vec<Span>,
     max_calls: usize,
@@ -153,6 +155,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             out,
             rng: Rng::new(options.seed),
             globals: vec![None; m.globals.len()],
+            initializing: false,
             calls: Vec::new(),
             max_calls: options.max_calls,
             blocks: 0,
@@ -174,26 +177,71 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     /// Evaluates every constant, in the module's order (dependencies first),
     /// then calls `main`.
-    pub(crate) fn run(&mut self) -> R<()> {
+    pub(crate) fn run(&mut self, args: &[String]) -> R<Option<String>> {
+        let Some(main) = self.m.main else {
+            return Err(self.fail(Fail::new("the program has no `fn main()`"), Span::new(0, 0)));
+        };
+        let f = self.m.function(main);
+        let Some(takes_args) = self.m.main_accepts_args() else {
+            return Err(self.fail(
+                Fail::new("`main` must take no parameters or one `list[str]`, and return nothing or a `Result`"),
+                f.span,
+            ));
+        };
+        if !takes_args && !args.is_empty() {
+            return Err(self.fail(Fail::new("`main` takes no program arguments"), f.span));
+        }
+        let arguments = if takes_args {
+            let values = args
+                .iter()
+                .map(|arg| Value::Str(Rc::new(arg.clone())))
+                .collect();
+            vec![Value::List(Rc::new(ListVal::new(
+                values,
+                self.types.text(),
+            )))]
+        } else {
+            Vec::new()
+        };
         self.stack_base = stack_address();
+        self.initializing = true;
         for (i, g) in self.m.globals.iter().enumerate() {
             // An untyped constant's value is weak (decision 136): the bit
             // and division flags come from the operators that computed it.
             let v = self.invoke(g.init, Vec::new(), g.span, None)?;
             self.globals[i] = Some(v);
         }
-        let Some(main) = self.m.main else {
-            return Err(self.fail(Fail::new("the program has no `fn main()`"), Span::new(0, 0)));
-        };
-        let f = self.m.function(main);
-        if !f.params.is_empty() || f.ret != Ty::Unit {
-            return Err(self.fail(
-                Fail::new("`main` must take no parameters and return nothing: `fn main()`"),
-                f.span,
-            ));
+        self.initializing = false;
+        let result = self.invoke(main, arguments, f.span, None)?;
+        self.out.flush().map_err(output_error)?;
+        self.main_result(result, f.span)
+    }
+
+    fn main_result(&self, result: Value, at: Span) -> R<Option<String>> {
+        match result {
+            Value::Unit => Ok(None),
+            Value::Enum(value) => {
+                let layout = self.m.enum_of(value.def);
+                let tag = layout.and_then(|layout| layout.variants.get(value.variant as usize));
+                match (tag.map(|v| v.name.as_str()), &*value.fields) {
+                    (Some("Ok"), [_]) => Ok(None),
+                    (Some("Err"), [error]) => Ok(Some(format::value_text(error, self.m))),
+                    _ => Err(self.internal("invalid Result returned by main", at)),
+                }
+            }
+            _ => Err(self.internal("invalid value returned by main", at)),
         }
-        self.invoke(main, Vec::new(), f.span, None)?;
-        self.out.flush().map_err(output_error)
+    }
+
+    pub(crate) fn run_unit(&mut self) -> R<()> {
+        if let Some(error) = self.run(&[])? {
+            let at = self
+                .m
+                .main
+                .map_or(Span::new(0, 0), |main| self.m.function(main).span);
+            return Err(self.fail(Fail::new(error), at));
+        }
+        Ok(())
     }
 
     // ----- Gradients -----
@@ -1455,6 +1503,15 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let layer = matches!(op.kind, OpKind::LayerNew { .. });
                 self.construct(*def, vals, layer, at)
             }
+            OpKind::Builtin {
+                func:
+                    b @ (Builtin::ReadText
+                    | Builtin::ReadBytes
+                    | Builtin::WriteText
+                    | Builtin::WriteBytes),
+                args,
+                ..
+            } => self.file_op(fr, op, *b, args),
             OpKind::Builtin {
                 func: Builtin::Format,
                 args,

@@ -36,7 +36,9 @@ use std::borrow::Cow;
 use efe_lexer::{Dtype, Span, TokenKind};
 
 use super::{ListCtx, Parser};
-use crate::ast::{Dim, DimKind, DimOp, Elem, ElemType, Ident, Type, TypeArg, TypeKind};
+use crate::ast::{
+    Dim, DimKind, DimOp, Elem, ElemType, Ident, QualifiedType, Type, TypeArg, TypeKind,
+};
 use crate::error::ParseErrorKind;
 
 /// The hint for an unknown element type: every valid spelling.
@@ -60,16 +62,31 @@ impl<'a> Parser<'a, '_> {
             TokenKind::Tensor => self.parse_tensor_type(),
             TokenKind::Ident(name) => {
                 self.bump();
-                if self.at(TokenKind::LBracket) {
-                    return self.parse_type_args(Ident {
-                        name,
-                        span: tok.span,
-                    });
-                }
-                Type {
-                    kind: TypeKind::Named(name),
+                let first = Ident {
+                    name,
                     span: tok.span,
+                };
+                if self.eat(TokenKind::Dot).is_some() {
+                    let Some(member) = self.expect_ident("a type name after `.`") else {
+                        return Type {
+                            kind: TypeKind::Error,
+                            span: self.span_from(tok.span.start),
+                        };
+                    };
+                    let ty = self.parse_named_type(member);
+                    let span = Span::new(tok.span.start, ty.span.end);
+                    if matches!(ty.kind, TypeKind::Error) {
+                        return Type {
+                            kind: TypeKind::Error,
+                            span,
+                        };
+                    }
+                    return Type {
+                        kind: TypeKind::Qualified(Box::new(QualifiedType { module: first, ty })),
+                        span,
+                    };
                 }
+                self.parse_named_type(first)
             }
             TokenKind::Error => {
                 self.bump();
@@ -103,6 +120,17 @@ impl<'a> Parser<'a, '_> {
                     kind: TypeKind::Error,
                     span,
                 }
+            }
+        }
+    }
+
+    fn parse_named_type(&mut self, name: Ident<'a>) -> Type<'a> {
+        if self.at(TokenKind::LBracket) {
+            self.parse_type_args(name)
+        } else {
+            Type {
+                kind: TypeKind::Named(name.name),
+                span: name.span,
             }
         }
     }
@@ -142,7 +170,7 @@ impl<'a> Parser<'a, '_> {
     fn parse_type_arg(&mut self, bad: &mut bool) -> Option<TypeArg<'a>> {
         let nested = self.at(TokenKind::Tensor)
             || (matches!(self.kind(), TokenKind::Ident(_))
-                && self.nth(1).kind == TokenKind::LBracket);
+                && matches!(self.nth(1).kind, TokenKind::LBracket | TokenKind::Dot));
         if !nested {
             return self.parse_dim_arg(bad).map(TypeArg::Dim);
         }

@@ -8,17 +8,16 @@ first backend will read the text from `efe ir` and emit **x86-64 assembly**.
 **s390x is a TODO.** The Rust toolchain is the working seed and the reference
 for how programs behave. It can already train models on the CPU.
 
-**Next action** — After [G3d (#29)](https://github.com/mertefesensoy/efe/pull/29)
-lands, decide G4's module paths and file I/O APIs with the owner. The
-[G3d record](docs/implementations/2026-12-19-g3d-compact-values.md) gives
-the passing Linux review, including instruction counts and the follow-up
-that moves tensor representation selection out of element loops.
+**Next action** — Close the pre-freeze move-analysis and match-checker
+follow-ups, then freeze the IR contract. G4 supplies modules, prelude
+linking, the driver and whole-file I/O.
+See the [approved G4 plan](docs/implementations/2026-12-20-g4-modules-and-file-io.md).
 
 ## Where to pick up
 
 | Read | Use it for |
 |---|---|
-| [Runtime and modules](docs/self-hosting/runtime.md) | Reproduce the G3c baseline and G3d memory and speed checks, then design G4 paths and file I/O. |
+| [Runtime and modules](docs/self-hosting/runtime.md) | Reproduce the G3c and G3d measurements and find the G4 module and file I/O plan. |
 | [Compiler and bootstrap](docs/self-hosting/compiler.md) | Identify gaps in the printed IR, specify the grammar, build the Efe reader and x86-64 emitter, and test both fixed points. |
 | [Training and the wider project](docs/self-hosting/training.md) | Replace the tape, measure training, emit GPU kernels, grow the ML library, and demonstrate a small Cassandra-like model. Includes parallelism, tools and packages. |
 | [README](README.md) | Look up today's syntax, static and runtime rules, CLI, datasets and test suites. Use the README at the revision you run. |
@@ -44,8 +43,8 @@ training speed before compiler throughput, GPU tensor kernels as the
 training performance priority, and threads before multi-GPU and
 multi-machine execution.
 
-**Still open.** Module and I/O APIs, IR version and grammar, first OS and
-ABI, assembly dialect, assembler, linker, runtime
+**Still open.** IR version and grammar, first OS and ABI, assembly dialect,
+assembler, linker, runtime
 boundary, GPU platform and model specification remain owner decisions. The
 examples and test plans in these notes are proposals unless tied to an
 existing decision. Bring up the next choice when it affects the work.
@@ -112,10 +111,11 @@ Expect this line.
 
 These checks need no dataset. `efe check` accepts several files and checks
 each independently. `efe ir` and `efe run` each take one Efe source file.
-`run` requires a parameterless `fn main()` returning unit, and supports
-`--seed N` (default 0). Exit codes are 0 for success, 1 for compile or
-entry-point errors, 2 for usage or input-file errors and 3 for runtime
-failure. Preserve stdout for results and stderr for diagnostics. A closed
+`run` supports `--seed N` (default 0) and passes arguments after `--` to
+`main(args: list[str])`. An entry may return a prelude `Result`. Exit codes
+are 0 for success, 1 for compile or entry errors, 2 for usage or input-file
+errors, 3 for runtime failure and 4 for a returned `Err(e)`. Preserve
+stdout for results and stderr for diagnostics. A closed
 stdout pipe ends quietly. There is no standalone IR input command today.
 
 ## Follow a program through the repository

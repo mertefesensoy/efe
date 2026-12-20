@@ -34,17 +34,18 @@ use std::fmt::Write as _;
 
 use efe_check::ty::{Names, Ty, write_ty};
 use efe_parser::Span;
-use efe_resolve::{DefId, LineIndex};
+use efe_resolve::{DefId, LineIndex, SourceLines, Sources};
 
 use crate::ir::{Const, FnKind, Function, MemberRole, Module, Op, OpKind, Region, ValueId};
 
 /// The text of `m`; `src` is the source it was lowered from (for positions).
-pub(crate) fn print(m: &Module, src: &str) -> String {
+pub(crate) fn print(m: &Module, src: &str, sources: Option<&Sources>) -> String {
     let lines = LineIndex::new(src);
     let prelude = LineIndex::new(efe_resolve::library::SOURCE);
     let mut p = Printer {
         m,
         lines: &lines,
+        sources: sources.map(|sources| (sources, sources.lines())),
         prelude: &prelude,
         out: String::new(),
     };
@@ -55,6 +56,7 @@ pub(crate) fn print(m: &Module, src: &str) -> String {
 struct Printer<'m, 'l> {
     m: &'m Module,
     lines: &'l LineIndex<'l>,
+    sources: Option<(&'l Sources, SourceLines<'l>)>,
     /// Positions in `std/prelude.efe`, for its functions (decision 187).
     prelude: &'l LineIndex<'l>,
     out: String,
@@ -96,6 +98,20 @@ impl Printer<'_, '_> {
             let (line, col) = self.prelude.position(a);
             let (end_line, end_col) = self.prelude.position(b);
             return format!("@std:{line}:{col}..{end_line}:{end_col}");
+        }
+        if let Some((sources, positions, id, local)) =
+            self.sources.as_ref().and_then(|(sources, positions)| {
+                sources
+                    .location(span)
+                    .map(|(id, local)| (sources, positions, id, local))
+            })
+        {
+            let (line, col) = positions.position(id, local.start);
+            let (end_line, end_col) = positions.position(id, local.end);
+            return match &sources.files()[id.0].module {
+                Some(name) => format!("@{name}:{line}:{col}..{end_line}:{end_col}"),
+                None => format!("@{line}:{col}..{end_line}:{end_col}"),
+            };
         }
         let (line, col) = self.lines.position(span.start);
         let (end_line, end_col) = self.lines.position(span.end);

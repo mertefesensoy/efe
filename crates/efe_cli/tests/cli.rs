@@ -430,7 +430,7 @@ fn run_s_exit_codes_follow_decision_65() {
     let out = efe(&["run", wrong.path()]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr(&out).starts_with("error: `main` must take no parameters and return nothing"),
+        stderr(&out).starts_with("error: `main` must take no parameters or one `list[str]`"),
         "{}",
         stderr(&out)
     );

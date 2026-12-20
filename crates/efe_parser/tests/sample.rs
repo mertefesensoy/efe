@@ -208,6 +208,7 @@ fn collect_fn(decl: &FnDecl<'_>, seen: &mut BTreeSet<&'static str>) {
 
 fn collect_type(ty: &Type<'_>, seen: &mut BTreeSet<&'static str>) {
     match &ty.kind {
+        TypeKind::Qualified(qualified) => collect_type(&qualified.ty, seen),
         TypeKind::Named(_) => {
             seen.insert("type:named");
         }

@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 
 use efe_parser::{Arg, BinaryOp, ElemType, Expr, ExprKind, Ident, IfExpr, Lit, Span, UnaryOp};
-use efe_resolve::{DefId, DefKind, MemberRole, closest};
+use efe_resolve::{DefId, DefKind, MemberRole, ResolveOutput, Role, closest};
 
 use crate::checker::{Checker, Member, bool_scalar, parse_int};
 use crate::dim::{Atom, Dim, Poly};
@@ -107,7 +107,7 @@ impl<'a> Checker<'a, '_> {
                 ExprKind::Binary { op, lhs, rhs } => {
                     tasks.push((node, true));
                     if *op == BinaryOp::Pipe {
-                        push_pipe_operands(&mut tasks, rhs);
+                        push_pipe_operands(&mut tasks, rhs, self.res);
                     } else {
                         tasks.push((rhs, false));
                     }
@@ -119,7 +119,10 @@ impl<'a> Checker<'a, '_> {
                 }
                 ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => {
                     tasks.push((node, true));
-                    tasks.push((base, false));
+                    if !matches!(&node.kind, ExprKind::Field { name, .. } if is_module_member(self.res, name.span))
+                    {
+                        tasks.push((base, false));
+                    }
                 }
                 ExprKind::Range { start, end } if start.is_some() || end.is_some() => {
                     tasks.push((node, true));
@@ -135,7 +138,7 @@ impl<'a> Checker<'a, '_> {
                     // one (decision 160).
                     self.expect_call_args(callee, args);
                     tasks.push((node, true));
-                    push_call_operands(&mut tasks, callee, args);
+                    push_call_operands(&mut tasks, callee, args, self.res);
                 }
                 ExprKind::Grad { expr, wrt } => {
                     tasks.push((node, true));
@@ -173,13 +176,7 @@ impl<'a> Checker<'a, '_> {
                 let b = pop(values);
                 self.index(b, base, indices, node.span)
             }
-            ExprKind::Field { name, .. } => {
-                let b = pop(values);
-                if let Some(v) = self.variant_at(name.span) {
-                    return self.variant_value(v, node.span);
-                }
-                self.field(b, *name, node.span)
-            }
+            ExprKind::Field { name, .. } => self.apply_field(*name, node.span, values),
             ExprKind::Range { start, end } => {
                 let e = end.as_ref().map(|end| (pop(values), end.span));
                 let s = start.as_ref().map(|start| (pop(values), start.span));
@@ -193,7 +190,7 @@ impl<'a> Checker<'a, '_> {
             }
             ExprKind::Call { callee, args } => {
                 let arg_tys = pop_n(values, args.len());
-                let callee_ty = pop_callee(values, callee);
+                let callee_ty = callee_operand(callee, self.res).map(|_| pop(values));
                 self.apply_call(callee, args, arg_tys, callee_ty, None, node.span)
             }
             ExprKind::Grad { expr, wrt } => {
@@ -207,6 +204,20 @@ impl<'a> Checker<'a, '_> {
             }
             _ => Ty::Error,
         }
+    }
+
+    // Field selection does not recurse. Keep its temporaries off the shared
+    // apply frame that stays live through each nested index.
+    #[inline(never)]
+    fn apply_field(&mut self, name: Ident<'a>, span: Span, values: &mut Vec<Ty>) -> Ty {
+        if is_module_member(self.res, name.span) {
+            return self.name_value(name.span);
+        }
+        let base = pop(values);
+        if let Some(variant) = self.variant_at(name.span) {
+            return self.variant_value(variant, span);
+        }
+        self.field(base, name, span)
     }
 
     /// `x |> rhs`, once `x` and the operands of `rhs` are typed: `rhs` called
@@ -225,7 +236,7 @@ impl<'a> Checker<'a, '_> {
             }
             ExprKind::Call { callee, args } => {
                 let arg_tys = pop_n(values, args.len());
-                let callee_ty = pop_callee(values, callee);
+                let callee_ty = callee_operand(callee, self.res).map(|_| pop(values));
                 let input = pop(values);
                 self.apply_call(
                     callee,
@@ -237,16 +248,9 @@ impl<'a> Checker<'a, '_> {
                 )
             }
             ExprKind::Field { .. } => {
-                let base = pop(values);
+                let base = callee_operand(rhs, self.res).map(|_| pop(values));
                 let input = pop(values);
-                self.apply_call(
-                    rhs,
-                    &[],
-                    Vec::new(),
-                    Some(base),
-                    Some((input, input_span)),
-                    span,
-                )
+                self.apply_call(rhs, &[], Vec::new(), base, Some((input, input_span)), span)
             }
             _ => {
                 let _ = pop(values);
@@ -1054,8 +1058,11 @@ impl<'a> Checker<'a, '_> {
         span: Span,
     ) -> Ty {
         match &callee.kind {
-            ExprKind::Name(name) => self.call_name(callee, name, args, arg_tys, first, span),
+            ExprKind::Name(name) => self.call_name(callee.span, name, args, arg_tys, first, span),
             ExprKind::Field { name, .. } => {
+                if self.res.qualified_value(name.span).is_some() {
+                    return self.call_name(name.span, name.name, args, arg_tys, first, span);
+                }
                 if let Some(v) = self.variant_at(name.span) {
                     let (positional, named) = split_args(args, arg_tys, first);
                     return self.construct_variant(v, positional, named, span);
@@ -1075,14 +1082,14 @@ impl<'a> Checker<'a, '_> {
 
     fn call_name(
         &mut self,
-        callee: &Expr<'a>,
+        at: Span,
         name: &'a str,
         args: &[Arg<'a>],
         arg_tys: Vec<Ty>,
         first: Option<(Ty, Span)>,
         span: Span,
     ) -> Ty {
-        let Some(def) = self.use_def(callee.span) else {
+        let Some(def) = self.use_def(at) else {
             return Ty::Error;
         };
         match self.kind(def) {
@@ -1115,7 +1122,7 @@ impl<'a> Checker<'a, '_> {
                 let (positional, named) = split_args(args, arg_tys, first);
                 self.construct_layer(def, name, positional, named, span)
             }
-            _ => self.not_callable(callee.span, Some(name)),
+            _ => self.not_callable(at, Some(name)),
         }
     }
 
@@ -2261,8 +2268,8 @@ impl<'a> Checker<'a, '_> {
         }
         match &e.kind {
             ExprKind::Lit(Lit::Str(raw)) => Some(efe_lexer::unescape(raw).into_owned()),
-            ExprKind::Name(_) => {
-                let def = self.use_def(e.span)?;
+            ExprKind::Name(_) | ExprKind::Field { .. } => {
+                let def = self.value_def(e)?;
                 self.const_texts.get(&def).cloned()
             }
             _ => None,
@@ -2629,12 +2636,21 @@ fn pop_n(values: &mut Vec<Ty>, n: usize) -> Vec<Ty> {
     out
 }
 
-/// The type pushed for a call's callee: a method's base, or the callee of a
-/// call that isn't by name. A name pushes nothing.
-fn pop_callee(values: &mut Vec<Ty>, callee: &Expr<'_>) -> Option<Ty> {
+fn is_module_member(res: &ResolveOutput<'_>, span: Span) -> bool {
+    // `module.Enum` in `module.Enum.Variant` is a type qualifier. Both
+    // this and an exported value have no receiver expression.
+    res.use_at(span)
+        .is_some_and(|u| matches!(u.role, Role::Type | Role::QualifiedValue))
+}
+
+/// The expression typed before a call's arguments. A direct function name,
+/// including an imported one, has no operand.
+fn callee_operand<'e, 'a>(callee: &'e Expr<'a>, res: &ResolveOutput<'_>) -> Option<&'e Expr<'a>> {
     match &callee.kind {
         ExprKind::Name(_) => None,
-        _ => Some(pop(values)),
+        ExprKind::Field { name, .. } if res.qualified_value(name.span).is_some() => None,
+        ExprKind::Field { base, .. } => Some(base),
+        _ => Some(callee),
     }
 }
 
@@ -2644,25 +2660,29 @@ fn push_call_operands<'e, 'a>(
     tasks: &mut Vec<(&'e Expr<'a>, bool)>,
     callee: &'e Expr<'a>,
     args: &'e [Arg<'a>],
+    res: &ResolveOutput<'_>,
 ) {
     for a in args.iter().rev() {
         tasks.push((&a.value, false));
     }
-    match &callee.kind {
-        ExprKind::Name(_) => {}
-        ExprKind::Field { base, .. } => tasks.push((base, false)),
-        _ => tasks.push((callee, false)),
+    if let Some(operand) = callee_operand(callee, res) {
+        tasks.push((operand, false));
     }
 }
 
 /// Pushes what the right side of `|>` types before the pipe is applied.
-fn push_pipe_operands<'e, 'a>(tasks: &mut Vec<(&'e Expr<'a>, bool)>, rhs: &'e Expr<'a>) {
+fn push_pipe_operands<'e, 'a>(
+    tasks: &mut Vec<(&'e Expr<'a>, bool)>,
+    rhs: &'e Expr<'a>,
+    res: &ResolveOutput<'_>,
+) {
     match &rhs.kind {
-        ExprKind::Name(_) => {}
-        ExprKind::Call { callee, args } => push_call_operands(tasks, callee, args),
-        ExprKind::Field { base, .. } => tasks.push((base, false)),
-        // Not a function: typed anyway, then reported.
-        _ => tasks.push((rhs, false)),
+        ExprKind::Call { callee, args } => push_call_operands(tasks, callee, args, res),
+        _ => {
+            if let Some(operand) = callee_operand(rhs, res) {
+                tasks.push((operand, false));
+            }
+        }
     }
 }
 

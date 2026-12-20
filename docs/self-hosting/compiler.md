@@ -9,6 +9,10 @@ TODO list. The backend is Efe code. Its first component is a reader for
 `efe ir` text. The initial compiler that turns that Efe source into IR is
 the Rust seed.
 
+The first backend emits assembly text for an external assembler. Pack
+`list[u8]` before an Efe assembler or object-file writer emits binary
+output (decision 223).
+
 **Next decisions after G4** — Pick one host and target configuration that
 the owner can run locally and in CI. An instruction set alone does not
 select an executable format, calling convention or assembly syntax.

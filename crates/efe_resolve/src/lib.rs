@@ -63,17 +63,20 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod effects;
 mod error;
 pub mod library;
 mod lines;
 pub mod prelude;
 mod resolver;
+mod sources;
 mod suggest;
 
 pub use error::{ResolveError, ResolveErrorKind, render_resolve_error};
 /// Line and column of a byte offset, by the lexer's rules. Later stages use it
 /// to position their own diagnostics.
 pub use lines::LineIndex;
+pub use sources::{SourceFile, SourceId, SourceLines, Sources};
 /// The "did you mean" rule: the closest candidate name within the edit-distance
 /// limit. Later stages use it for their own hints (a misspelt field).
 pub use suggest::closest;
@@ -195,12 +198,25 @@ pub struct Use {
     pub role: Role,
 }
 
+/// A call whose target is known during name resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Call {
+    /// The function, method, constant or layer member containing the call.
+    pub caller: DefId,
+    /// The resolved function, method or layer constructor.
+    pub callee: DefId,
+    /// The call expression, including the pipe for a bare piped callee.
+    pub span: Span,
+}
+
 /// The position a name was used in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
     /// An expression. That includes a dimension variable read as an integer
     /// (`zeros(B, T)`) and a dtype called as a conversion (`f32(x)`).
     Value,
+    /// An item referred to through an imported module binding.
+    QualifiedValue,
     /// A type annotation, including the element slot of a tensor type.
     Type,
     /// A tensor dimension, or a rank variable (`..S`).
@@ -224,6 +240,12 @@ pub struct ResolveOutput<'a> {
     /// Every resolved use, sorted by span start. Each name use appears at most
     /// once; a use that could not be resolved has an error instead.
     pub uses: Vec<Use>,
+    /// Statically resolved calls in source order. Calls through a receiver
+    /// whose type is learned later have no edge here.
+    pub calls: Vec<Call>,
+    /// Functions containing a `grad`. The interpreter records their entire
+    /// invocation, including their callees.
+    pub differentiated: Vec<DefId>,
     /// Every problem found, sorted by span start.
     pub diagnostics: Vec<ResolveError>,
     /// The standard library's enums (`Option`, `Result`; Stage G3a, decision
@@ -232,6 +254,8 @@ pub struct ResolveOutput<'a> {
     /// span in this file; their fields' types are in
     /// [`library::library`]'s parsed file.
     pub prelude_enums: Vec<PreludeEnum>,
+    /// Linkage names of items declared in imported modules.
+    pub qualified_names: std::collections::HashMap<DefId, String>,
 }
 
 /// One of the standard library's enums, as declared for a file.
@@ -248,6 +272,21 @@ pub struct PreludeEnum {
 }
 
 impl<'a> ResolveOutput<'a> {
+    /// The stable linkage name, qualified for imported declarations.
+    #[must_use]
+    pub fn item_name(&self, id: DefId) -> &str {
+        self.qualified_names
+            .get(&id)
+            .map_or(self.def(id).name, String::as_str)
+    }
+
+    /// The target of a module-qualified value use at the given member span.
+    #[must_use]
+    pub fn qualified_value(&self, span: Span) -> Option<DefId> {
+        self.use_at(span)
+            .filter(|u| u.role == Role::QualifiedValue)
+            .map(|u| u.def)
+    }
     /// The declaration `id` refers to.
     ///
     /// # Panics
@@ -283,6 +322,23 @@ impl<'a> ResolveOutput<'a> {
 #[must_use]
 pub fn resolve<'a>(src: &'a str, file: &File<'a>) -> ResolveOutput<'a> {
     resolver::Resolver::new(src, false).run(file)
+}
+
+/// Resolves the parsed items of a loaded module graph, optionally followed
+/// by the prelude bodies selected by the existing linker.
+#[must_use]
+pub fn resolve_sources<'a>(
+    src: &'a str,
+    file: &File<'a>,
+    sources: &'a Sources,
+    prelude_from: Option<usize>,
+) -> ResolveOutput<'a> {
+    let mut resolver = resolver::Resolver::new(src, false);
+    resolver.set_sources(sources);
+    if let Some(at) = prelude_from {
+        resolver.set_prelude_from(at);
+    }
+    resolver.run(file)
 }
 
 /// Resolves a program with the prelude's functions it calls appended from

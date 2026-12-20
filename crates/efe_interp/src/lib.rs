@@ -57,6 +57,7 @@
 mod builtins;
 mod carried;
 mod error;
+mod file_io;
 mod format;
 #[cfg(test)]
 mod gradcheck;
@@ -73,7 +74,7 @@ mod tape;
 mod text;
 mod value;
 
-pub use error::{RuntimeError, Stop, render};
+pub use error::{RuntimeError, Stop, render, render_sources};
 
 use std::io::Write;
 
@@ -147,11 +148,38 @@ pub struct Stats {
 /// # Errors
 ///
 /// [`Stop::Error`] for a runtime error (a module without `fn main()`, or
-/// with a `main` that takes parameters or returns a value, is one too),
+/// with an invalid entry signature, is one too). A returned `Err(e)`
+/// also reports an error here. Use [`run_with_args`] to distinguish it.
 /// [`Stop::OutputClosed`] when `out` was closed (`| head`), and
 /// [`Stop::Output`] when writing to it failed otherwise.
 pub fn run(module: &Module, out: &mut dyn Write, options: &Options) -> Result<Stats, Stop> {
     let mut it = interp::Interp::new(module, out, options);
-    it.run()?;
+    it.run_unit()?;
     Ok(it.stats)
+}
+
+/// The result of an entry that returned normally (decision 218).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainOutcome {
+    /// What the program counted while running.
+    pub stats: Stats,
+    /// The formatted payload when `main` returned `Err(e)`.
+    pub error: Option<String>,
+}
+
+/// Runs the initializers and entry with the UTF-8 program arguments.
+/// Argument strings are passed to an entry declared with `list[str]`.
+/// Output stops and runtime errors are reported as in [`run`].
+pub fn run_with_args(
+    module: &Module,
+    args: &[String],
+    out: &mut dyn Write,
+    options: &Options,
+) -> Result<MainOutcome, Stop> {
+    let mut it = interp::Interp::new(module, out, options);
+    let error = it.run(args)?;
+    Ok(MainOutcome {
+        stats: it.stats,
+        error,
+    })
 }

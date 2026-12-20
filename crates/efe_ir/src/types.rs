@@ -34,6 +34,7 @@ pub(crate) fn annotation(
 ) -> Ty {
     let def_at = |span: efe_parser::Span| res.use_at(span).map(|u| u.def);
     match &ty.kind {
+        TypeKind::Qualified(qualified) => annotation(&qualified.ty, res, params),
         TypeKind::Named(_) => def_at(ty.span).map_or(Ty::Unknown, |def| {
             named(def, Vec::new(), Vec::new(), res, params)
         }),

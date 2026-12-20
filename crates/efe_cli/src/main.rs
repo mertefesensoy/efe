@@ -3,7 +3,7 @@
 //! ```text
 //! efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
 //! efe ir <file.efe>         check a file, then print its intermediate representation
-//! efe run <file.efe> [--seed N]
+//! efe run <file.efe> [--seed N] [-- <args>...]
 //!                           check a file, then run its `fn main()`
 //! efe --help                print usage
 //! efe --version             print the version
@@ -34,8 +34,8 @@
 //!   in the toolchain);
 //! - 2 for a usage error, or a file that cannot be read or is not UTF-8. This
 //!   wins over 1.
-//! - for `efe run`, 3 for a runtime error (decision 65); a file without
-//!   `fn main()`, or whose `main` takes parameters or returns a value, is 1.
+//! - for `efe run`, 3 for a runtime error (decision 65) and 4 when the
+//!   entry returns `Err(e)` (decision 218). A missing or invalid entry is 1.
 //!
 //! # Standard output
 //!
@@ -60,6 +60,8 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+mod modules;
+
 /// Stack size of the thread that checks each file (`efe check`, `efe ir`).
 const CHECK_STACK: usize = 8 * 1024 * 1024;
 
@@ -71,7 +73,7 @@ const RUN_STACK: usize = efe_interp::STACK_SIZE;
 const USAGE: &str = "\
 usage: efe check <file.efe>...
        efe ir <file.efe>
-       efe run <file.efe> [--seed N]
+       efe run <file.efe> [--seed N] [-- <args>...]
        efe --help
        efe --version
 
@@ -131,7 +133,14 @@ fn check_files(files: &[OsString]) -> ExitCode {
                 continue;
             }
         };
-        let checked = on_big_stack(CHECK_STACK, || check_source(&shown, &text));
+        let checked = on_big_stack(CHECK_STACK, || {
+            let parsed = efe_parser::parse(&text);
+            match modules::load(path, &text, &parsed) {
+                Ok(Some(sources)) => modules::compile(&sources, false).err().unwrap_or_default(),
+                Ok(None) => check_source(&shown, &text, &parsed),
+                Err(report) => report,
+            }
+        });
         let (report, errors) = match checked {
             Ok(result) => result,
             Err(err) => {
@@ -166,7 +175,7 @@ fn ir_file(file: &OsString) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = on_big_stack(CHECK_STACK, || ir_source(&shown, &text));
+    let result = on_big_stack(CHECK_STACK, || ir_source(path, &shown, &text));
     match result {
         Ok(Ok(ir)) => write_stdout(&ir),
         Ok(Err(report)) => {
@@ -182,17 +191,8 @@ fn ir_file(file: &OsString) -> ExitCode {
 
 /// The IR text of `src`, or the report to print instead: every diagnostic
 /// and the summary line, or the verifier's findings.
-fn ir_source(path: &str, src: &str) -> Result<String, String> {
-    let (report, errors) = check_source(path, src);
-    if errors > 0 {
-        let s = if errors == 1 { "" } else { "s" };
-        return Err(format!("{report}{path}: {errors} error{s}\n"));
-    }
-    let Some(module) = efe_ir::lower_source(src) else {
-        return Err(format!(
-            "error: internal: {path} checked clean but didn't lower\n"
-        ));
-    };
+fn ir_source(entry: &Path, path: &str, src: &str) -> Result<String, String> {
+    let (module, sources) = compile_path(entry, path, src)?;
     let broken = efe_ir::verify(&module);
     if !broken.is_empty() {
         let mut out = format!("error: internal: the IR of {path} breaks the verifier's rules\n");
@@ -201,7 +201,35 @@ fn ir_source(path: &str, src: &str) -> Result<String, String> {
         }
         return Err(out);
     }
-    Ok(efe_ir::print(&module, src))
+    Ok(match &sources {
+        Some(sources) => efe_ir::print_sources(&module, sources),
+        None => efe_ir::print(&module, src),
+    })
+}
+
+fn compile_path(
+    entry: &Path,
+    path: &str,
+    src: &str,
+) -> Result<(efe_ir::Module, Option<efe_resolve::Sources>), String> {
+    let summary = |(report, errors)| {
+        let s = if errors == 1 { "" } else { "s" };
+        format!("{report}{path}: {errors} error{s}\n")
+    };
+    let parsed = efe_parser::parse(src);
+    let sources = modules::load(entry, src, &parsed).map_err(summary)?;
+    let lowered = if let Some(sources) = &sources {
+        modules::compile(sources, true).map_err(summary)?
+    } else {
+        let result = check_source(path, src, &parsed);
+        if result.1 > 0 {
+            return Err(summary(result));
+        }
+        efe_ir::lower_source(src)
+    };
+    lowered
+        .map(|module| (module, sources))
+        .ok_or_else(|| format!("error: internal: {path} checked clean but didn't lower\n"))
 }
 
 // ----- Standard output (decision 82) -----
@@ -248,12 +276,15 @@ fn output_failed(e: &io::Error) -> ExitCode {
 
 // ----- `efe run` -----
 
-/// `efe run <file.efe> [--seed N]`: the options in any order.
+/// Driver options in any order before `--`, followed by program arguments.
 fn run_file(args: Vec<OsString>) -> ExitCode {
     let mut file: Option<OsString> = None;
     let mut seed = 0u64;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
         if arg == "--seed" {
             let value = args.next();
             match value
@@ -284,6 +315,13 @@ fn run_file(args: Vec<OsString>) -> ExitCode {
         eprint!("{USAGE}");
         return ExitCode::from(2);
     };
+    let program_args: Vec<String> = match args.map(OsString::into_string).collect() {
+        Ok(args) => args,
+        Err(_) => {
+            eprintln!("error: program arguments must be UTF-8");
+            return ExitCode::from(2);
+        }
+    };
     let path = Path::new(&file);
     let shown = path.display().to_string();
     let text = match read_source(path) {
@@ -293,7 +331,9 @@ fn run_file(args: Vec<OsString>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match on_big_stack(RUN_STACK, || run_source(&shown, &text, seed)) {
+    match on_big_stack(RUN_STACK, || {
+        run_source(path, &shown, &text, seed, &program_args)
+    }) {
         Ok(status) => status,
         Err(err) => {
             eprintln!("error: cannot start a thread to run {shown}: {err}");
@@ -304,16 +344,13 @@ fn run_file(args: Vec<OsString>) -> ExitCode {
 
 /// Checks, lowers and runs `src`; prints what fails on stderr and gives the
 /// exit status (decision 65).
-fn run_source(path: &str, src: &str, seed: u64) -> ExitCode {
-    let (report, errors) = check_source(path, src);
-    if errors > 0 {
-        let s = if errors == 1 { "" } else { "s" };
-        eprintln!("{report}{path}: {errors} error{s}");
-        return ExitCode::from(1);
-    }
-    let Some(module) = efe_ir::lower_source(src) else {
-        eprintln!("error: internal: {path} checked clean but didn't lower");
-        return ExitCode::from(1);
+fn run_source(entry: &Path, path: &str, src: &str, seed: u64, args: &[String]) -> ExitCode {
+    let (module, sources) = match compile_path(entry, path, src) {
+        Ok(compiled) => compiled,
+        Err(report) => {
+            eprint!("{report}");
+            return ExitCode::from(1);
+        }
     };
     let broken = efe_ir::verify(&module);
     if let Some(b) = broken.first() {
@@ -325,26 +362,46 @@ fn run_source(path: &str, src: &str, seed: u64) -> ExitCode {
         eprintln!("  = help: add one: `fn main() {{ … }}`");
         return ExitCode::from(1);
     };
-    let f = module.function(main);
-    if !f.params.is_empty() || f.ret != efe_check::ty::Ty::Unit {
+    let Some(takes_args) = module.main_accepts_args() else {
+        let f = module.function(main);
+        let (src, span) = sources
+            .as_ref()
+            .and_then(|sources| {
+                sources
+                    .location(f.span)
+                    .map(|(id, span)| (sources.file_text(id), span))
+            })
+            .unwrap_or((src, f.span));
         let lines = efe_resolve::LineIndex::new(src);
-        let (line, col) = lines.position(f.span.start);
+        let (line, col) = lines.position(span.start);
         let report = efe_lexer::render_report(
             src,
-            f.span,
+            span,
             line,
             col,
-            "`main` must take no parameters and return nothing",
-            Some("write it as `fn main() { … }`"),
+            "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`",
+            Some("write `fn main() { … }` or `fn main(args: list[str]) { … }`"),
         );
         eprint!("{}", with_path(&report, path));
         return ExitCode::from(1);
+    };
+    if !takes_args && !args.is_empty() {
+        eprintln!("error: `main` takes no program arguments");
+        return ExitCode::from(2);
     }
     let options = efe_interp::Options {
         seed,
         ..efe_interp::Options::default()
     };
-    finish(interpret(path, src, &module, &options, &mut Stdout))
+    finish(interpret(
+        path,
+        src,
+        sources.as_ref(),
+        &module,
+        args,
+        &options,
+        &mut Stdout,
+    ))
 }
 
 /// The exit status of a run, after printing a runtime error's report to
@@ -356,6 +413,10 @@ fn finish(ended: Result<(), Ended>) -> ExitCode {
             eprint!("{report}");
             ExitCode::from(Ended::RUNTIME)
         }
+        Err(Ended::MainError(error)) => {
+            eprintln!("{error}");
+            ExitCode::from(4)
+        }
         Err(Ended::Output(e)) => output_failed(&e),
     }
 }
@@ -365,6 +426,8 @@ fn finish(ended: Result<(), Ended>) -> ExitCode {
 enum Ended {
     /// A runtime error, rendered: exit [`Ended::RUNTIME`].
     Runtime(String),
+    /// The payload of an explicit `Result.Err` from the entry.
+    MainError(String),
     /// Stdout failed in a way other than a closed pipe.
     Output(io::Error),
 }
@@ -379,13 +442,19 @@ impl Ended {
 fn interpret(
     path: &str,
     src: &str,
+    sources: Option<&efe_resolve::Sources>,
     module: &efe_ir::Module,
+    args: &[String],
     options: &efe_interp::Options,
     out: &mut dyn Write,
 ) -> Result<(), Ended> {
-    match efe_interp::run(module, out, options) {
-        Ok(_) | Err(efe_interp::Stop::OutputClosed) => Ok(()),
-        Err(efe_interp::Stop::Error(e)) => Err(Ended::Runtime(efe_interp::render(src, path, &e))),
+    match efe_interp::run_with_args(module, args, out, options) {
+        Ok(outcome) => outcome.error.map_or(Ok(()), |e| Err(Ended::MainError(e))),
+        Err(efe_interp::Stop::OutputClosed) => Ok(()),
+        Err(efe_interp::Stop::Error(e)) => Err(Ended::Runtime(match sources {
+            Some(sources) => efe_interp::render_sources(sources, path, &e),
+            None => efe_interp::render(src, path, &e),
+        })),
         Err(efe_interp::Stop::Output(e)) => Err(Ended::Output(e)),
     }
 }
@@ -409,11 +478,10 @@ fn read_source(path: &Path) -> Result<String, String> {
 ///
 /// Each stage after the parser runs only if everything before it was clean, and
 /// adds its diagnostics to `found`. A new stage plugs in here.
-fn check_source(path: &str, src: &str) -> (String, usize) {
+fn check_source(path: &str, src: &str, parsed: &efe_parser::ParseOutput<'_>) -> (String, usize) {
     // (start offset, rendered) for every diagnostic, sorted at the end.
     let mut found: Vec<(usize, String)> = Vec::new();
 
-    let parsed = efe_parser::parse(src);
     for diagnostic in &parsed.diagnostics {
         let rendered = efe_parser::render_diagnostic(src, diagnostic);
         found.push((diagnostic.span().start, rendered));
@@ -520,11 +588,13 @@ mod tests {
 
     #[test]
     fn check_source_counts_and_renders_every_diagnostic() {
-        let (report, errors) = check_source("t.efe", "let a = 1\nlet b = $;\n");
+        let src = "let a = 1\nlet b = $;\n";
+        let (report, errors) = check_source("t.efe", src, &efe_parser::parse(src));
         assert_eq!(errors, 2);
         assert!(report.contains(" --> t.efe:1:10\n"), "{report}");
         assert!(report.contains(" --> t.efe:2:9\n"), "{report}");
-        let (report, errors) = check_source("t.efe", "let a = 1;\n");
+        let src = "let a = 1;\n";
+        let (report, errors) = check_source("t.efe", src, &efe_parser::parse(src));
         assert_eq!((report.as_str(), errors), ("", 0));
     }
 
@@ -541,7 +611,10 @@ mod tests {
         };
         let (ended, printed) = on_big_stack(RUN_STACK, || {
             let mut out = Vec::new();
-            (interpret("t.efe", src, &module, &tiny, &mut out), out)
+            (
+                interpret("t.efe", src, None, &module, &[], &tiny, &mut out),
+                out,
+            )
         })
         .expect("spawn the run's thread");
         assert!(printed.is_empty());
@@ -563,7 +636,9 @@ mod tests {
             let r = interpret(
                 "t.efe",
                 src,
+                None,
                 &module,
+                &[],
                 &efe_interp::Options::default(),
                 &mut out,
             );

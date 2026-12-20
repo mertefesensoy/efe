@@ -139,6 +139,10 @@ pub(crate) const fn builtin_class(b: Builtin) -> Class {
         | Builtin::Parameters
         | Builtin::LoadIdx
         | Builtin::LoadBytes
+        | Builtin::ReadText
+        | Builtin::ReadBytes
+        | Builtin::WriteText
+        | Builtin::WriteBytes
         | Builtin::Randint
         // A float read from text depends on no tensor.
         | Builtin::Parse => Class::NoInput,

@@ -48,6 +48,8 @@ impl std::error::Error for CheckError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CheckErrorKind {
+    /// File I/O reached from a module initializer or a differentiated call.
+    FileEffect,
     /// A value of one type where another is expected (an annotation, an
     /// argument, a return value, a branch of `if`).
     Mismatch,

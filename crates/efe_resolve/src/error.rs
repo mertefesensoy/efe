@@ -43,6 +43,14 @@ impl std::error::Error for ResolveError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ResolveErrorKind {
+    /// An import could not be resolved to a loaded module.
+    UnknownModule,
+    /// A module has no item of this name.
+    UnknownExport,
+    /// An import's binding collides with an item or another import.
+    ImportClash,
+    /// An imported item is private, or a public signature exposes a private type.
+    PrivateItem,
     /// A tensor type with more than 64 dimensions (Stage G3b2, decision
     /// 194).
     RankLimit,

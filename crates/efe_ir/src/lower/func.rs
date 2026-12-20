@@ -931,8 +931,10 @@ pub(crate) fn lower_fn<'a>(
         fb.emit(OpKind::Unreachable, types::unit(), span);
     }
     let name = match layer {
-        Some(l) => format!("{}.{}", cx.name(l), decl.name.name),
-        None => decl.name.name.to_owned(),
+        Some(l) => format!("{}.{}", cx.res.item_name(l), decl.name.name),
+        None => def
+            .map_or(decl.name.name, |d| cx.res.item_name(d))
+            .to_owned(),
     };
     let mut f = fb.finish(name, kind, params, vars, span);
     f.type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
@@ -1010,7 +1012,7 @@ pub(crate) fn lower_global<'a>(
         fb.emit(OpKind::Return(Some(v)), types::unit(), decl.value.span);
     }
     fb.finish(
-        format!("{}.init", decl.name.name),
+        format!("{}.init", cx.res.item_name(def)),
         FnKind::GlobalInit(def),
         Vec::new(),
         Vec::new(),

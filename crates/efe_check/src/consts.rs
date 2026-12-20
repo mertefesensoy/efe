@@ -55,7 +55,7 @@ pub(crate) fn eval(e: &Expr<'_>, name: &dyn Fn(&Expr<'_>) -> Option<ConstVal>) -
                 suffix: None,
             }) => values.push(ConstVal::Float(digits.replace('_', "").parse().ok()?)),
             E::Paren(inner) => tasks.push((inner, false)),
-            E::Name(_) => values.push(name(node)?),
+            E::Name(_) | E::Field { .. } => values.push(name(node)?),
             E::Unary { operand, .. } => {
                 tasks.push((node, true));
                 tasks.push((operand, false));

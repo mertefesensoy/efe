@@ -28,10 +28,13 @@ use efe_parser::{
     LayerDecl, MemberKind, Span, Stmt, StmtKind, StructDecl, Type, TypeArg, TypeKind,
 };
 
+use crate::SourceLines;
 use crate::error::{ResolveError, ResolveErrorKind};
 use crate::lines::LineIndex;
 use crate::suggest::closest;
-use crate::{Def, DefId, DefKind, MemberRole, ResolveOutput, Role, Use, prelude};
+use crate::{
+    Call, Def, DefId, DefKind, MemberRole, ResolveOutput, Role, SourceId, Sources, Use, prelude,
+};
 
 const SELF_PLACEMENT: &str = "`self` can only be the first parameter of a layer method";
 
@@ -125,10 +128,27 @@ struct LayerCtx<'a> {
     order: Vec<&'a str>,
 }
 
+#[derive(Default)]
+struct ModuleScope<'a> {
+    items: HashMap<&'a str, DefId>,
+    order: Vec<&'a str>,
+    imports: HashMap<&'a str, SourceId>,
+}
+
+struct CallSite {
+    caller: DefId,
+    target: Span,
+    span: Span,
+}
+
 pub(crate) struct Resolver<'a> {
     lines: LineIndex<'a>,
+    source_lines: Option<SourceLines<'a>>,
     defs: Vec<Def<'a>>,
     uses: Vec<Use>,
+    call_sites: Vec<CallSite>,
+    caller: Option<DefId>,
+    differentiated: Vec<DefId>,
     errors: Vec<ResolveError>,
     /// Built-ins by name, and their names in prelude order.
     builtins: HashMap<&'a str, DefId>,
@@ -147,6 +167,12 @@ pub(crate) struct Resolver<'a> {
     /// True while the prelude's namespace is current.
     in_prelude: bool,
     item_order: Vec<&'a str>,
+    sources: Option<&'a Sources>,
+    modules: Vec<ModuleScope<'a>>,
+    active_module: Option<SourceId>,
+    visibility: HashMap<DefId, bool>,
+    qualified_names: HashMap<DefId, String>,
+    public_signature: bool,
     /// Every live binding of each local name, innermost last.
     locals: HashMap<&'a str, Vec<DefId>>,
     /// The names each open scope bound, innermost scope last.
@@ -191,8 +217,12 @@ impl<'a> Resolver<'a> {
     pub(crate) fn new(src: &'a str, library: bool) -> Self {
         Self {
             lines: LineIndex::new(src),
+            source_lines: None,
             defs: Vec::new(),
             uses: Vec::new(),
+            call_sites: Vec::new(),
+            caller: None,
+            differentiated: Vec::new(),
             errors: Vec::new(),
             builtins: HashMap::new(),
             builtin_order: Vec::new(),
@@ -202,6 +232,12 @@ impl<'a> Resolver<'a> {
             prelude_from: None,
             in_prelude: false,
             item_order: Vec::new(),
+            sources: None,
+            modules: Vec::new(),
+            active_module: None,
+            visibility: HashMap::new(),
+            qualified_names: HashMap::new(),
+            public_signature: false,
             locals: HashMap::new(),
             scopes: Vec::new(),
             layer_vars: Vec::new(),
@@ -243,6 +279,7 @@ impl<'a> Resolver<'a> {
         // Pass 1: every top-level item, so they are visible in any order.
         let mut item_defs = Vec::with_capacity(file.items.len());
         for item in &file.items {
+            self.module_scope(self.source_at(item.span.start));
             let (name, kind) = match &item.kind {
                 ItemKind::Fn(decl) => (decl.name, DefKind::Fn),
                 ItemKind::Layer(decl) => (decl.name, DefKind::Layer),
@@ -260,7 +297,12 @@ impl<'a> Resolver<'a> {
             // (decision 189): its own namespace, named `std.x` where the
             // program has an `x` of its own.
             if self.prelude_from.is_some_and(|at| item.span.start >= at) {
-                if self.items.contains_key(name.name) {
+                if self.items.contains_key(name.name)
+                    || self
+                        .modules
+                        .iter()
+                        .any(|scope| scope.items.contains_key(name.name))
+                {
                     self.defs[def.0 as usize].name = std_name(name.name);
                 }
                 match self.other_items.get(name.name) {
@@ -271,6 +313,11 @@ impl<'a> Resolver<'a> {
                 }
                 item_defs.push(Some(def));
                 continue;
+            }
+            self.visibility.insert(def, file.is_public(item));
+            if let Some(module) = self.module_name(self.active_module) {
+                self.qualified_names
+                    .insert(def, format!("{module}.{}", name.name));
             }
             match self.items.get(name.name) {
                 Some(&first) => self.duplicate(name, first),
@@ -291,6 +338,8 @@ impl<'a> Resolver<'a> {
             }
             item_defs.push(Some(def));
         }
+        self.module_scope(None);
+        self.install_imports(file);
 
         // Pass 1b: every enum's variants, so `Shape.Circle` resolves in an
         // item before the enum. They follow the items, so items keep the
@@ -317,12 +366,17 @@ impl<'a> Resolver<'a> {
             self.other_items.iter().map(|(n, d)| (*n, *d)).collect();
         for (name, def) in prelude_items {
             self.items.entry(name).or_insert(def);
+            for module in &mut self.modules {
+                module.items.entry(name).or_insert(def);
+            }
         }
 
         // Pass 2: the insides of every item, each in its own namespace.
         for (item, def) in file.items.iter().zip(item_defs) {
             let Some(def) = def else { continue };
             let prelude = self.prelude_from.is_some_and(|at| item.span.start >= at);
+            self.prelude_scope(false);
+            self.module_scope(self.source_at(item.span.start));
             self.prelude_scope(prelude);
             match &item.kind {
                 ItemKind::Fn(decl) => self.visit_fn(decl, def, false),
@@ -333,23 +387,51 @@ impl<'a> Resolver<'a> {
                     if let Some(ty) = &decl.ty {
                         self.resolve_type(ty, DimMode::Lookup);
                     }
-                    self.visit_expr(&decl.value);
+                    self.visit_initializer(def, &decl.value);
                 }
                 ItemKind::Error => {}
             }
         }
         self.prelude_scope(false);
+        self.module_scope(None);
 
         // Stable sorts: a name's use and its error never share a start offset,
         // and every name has one span.
         self.uses.sort_by_key(|u| u.span.start);
         self.errors.sort_by_key(|e| e.span.start);
-        ResolveOutput {
+        let mut output = ResolveOutput {
             defs: self.defs,
             uses: self.uses,
+            calls: Vec::new(),
+            differentiated: self.differentiated,
             diagnostics: self.errors,
             prelude_enums: self.prelude_list,
-        }
+            qualified_names: self.qualified_names,
+        };
+        self.call_sites
+            .sort_unstable_by_key(|site| (site.span.start, site.span.end));
+        output.calls = self
+            .call_sites
+            .into_iter()
+            .filter_map(|site| {
+                let callee = output.use_at(site.target)?.def;
+                match output.def(callee).kind {
+                    DefKind::Fn
+                    | DefKind::BuiltinFn
+                    | DefKind::Layer
+                    | DefKind::Member {
+                        role: MemberRole::Method,
+                        ..
+                    } => Some(Call {
+                        caller: site.caller,
+                        callee,
+                        span: site.span,
+                    }),
+                    _ => None,
+                }
+            })
+            .collect();
+        output
     }
 
     // ----- Declarations -----
@@ -420,7 +502,7 @@ impl<'a> Resolver<'a> {
             }
             self.item_params.insert(def.0, (0, decl.type_params.len()));
             self.enum_variants.insert(def.0, by_name);
-            if !hidden {
+            if !hidden || self.sources.is_some() {
                 self.prelude_enums.insert(name, def);
             }
             self.other_enums.insert(name, def);
@@ -436,6 +518,80 @@ impl<'a> Resolver<'a> {
     /// Marks the items from byte `at` on as the prelude's (decision 187).
     pub(crate) fn set_prelude_from(&mut self, at: usize) {
         self.prelude_from = Some(at);
+    }
+
+    pub(crate) fn set_sources(&mut self, sources: &'a Sources) {
+        self.sources = Some(sources);
+        self.source_lines = Some(sources.lines());
+        self.modules
+            .resize_with(sources.files().len(), ModuleScope::default);
+    }
+
+    fn source_at(&self, at: usize) -> Option<SourceId> {
+        self.sources?.file_at(at)
+    }
+
+    fn module_name(&self, id: Option<SourceId>) -> Option<&'a str> {
+        self.sources?.files()[id?.0].module.as_deref()
+    }
+
+    fn module_scope(&mut self, next: Option<SourceId>) {
+        if self.active_module == next {
+            return;
+        }
+        if let Some(old) = self.active_module {
+            let scope = &mut self.modules[old.0];
+            std::mem::swap(&mut self.items, &mut scope.items);
+            std::mem::swap(&mut self.item_order, &mut scope.order);
+        }
+        if let Some(next) = next {
+            let scope = &mut self.modules[next.0];
+            std::mem::swap(&mut self.items, &mut scope.items);
+            std::mem::swap(&mut self.item_order, &mut scope.order);
+        }
+        self.active_module = next;
+    }
+
+    fn install_imports(&mut self, file: &File<'a>) {
+        let names: HashMap<&str, SourceId> = self
+            .sources
+            .into_iter()
+            .flat_map(|s| s.files().iter().enumerate())
+            .filter_map(|(id, file)| Some((file.module.as_deref()?, SourceId(id))))
+            .collect();
+        for import in &file.imports {
+            let Some(binding) = import.binding() else {
+                continue;
+            };
+            let module = import.module_name();
+            let target = names.get(module.as_str()).copied();
+            let (Some(owner), Some(target)) = (self.source_at(import.span.start), target) else {
+                self.error(
+                    ResolveErrorKind::UnknownModule,
+                    import.span,
+                    format!("module `{module}` was not loaded"),
+                    None,
+                );
+                continue;
+            };
+            let scope = &mut self.modules[owner.0];
+            if scope.items.contains_key(binding.name)
+                || scope.imports.contains_key(binding.name)
+                || binding.name == "std"
+            {
+                self.error(
+                    ResolveErrorKind::ImportClash,
+                    binding.span,
+                    format!(
+                        "import binding `{}` clashes with a name in this module",
+                        binding.name
+                    ),
+                    None,
+                );
+            } else {
+                scope.imports.insert(binding.name, target);
+            }
+        }
     }
 
     /// Makes the prelude's namespace current (decision 189), or the
@@ -480,6 +636,23 @@ impl<'a> Resolver<'a> {
     }
 
     fn record(&mut self, span: Span, def: DefId, role: Role) {
+        if self.public_signature
+            && role == Role::Type
+            && self.visibility.get(&def) == Some(&false)
+            && matches!(
+                self.kind(def),
+                DefKind::Struct | DefKind::Enum | DefKind::Layer
+            )
+        {
+            let name = self.defs[def.0 as usize].name;
+            self.error(
+                ResolveErrorKind::PrivateItem,
+                span,
+                format!("public function signature names private type `{name}`"),
+                None,
+            );
+            return;
+        }
         self.uses.push(Use { span, def, role });
     }
 
@@ -559,6 +732,7 @@ impl<'a> Resolver<'a> {
         self.signature_params = decl.params.iter().map(|p| p.name.name).collect();
         self.declare_type_params(&decl.type_params, def, Scope::Fn);
         self.declare_dtype_vars(decl, def);
+        self.public_signature = self.visibility.get(&def) == Some(&true);
         for param in &decl.params {
             if let Some(ty) = &param.ty {
                 self.resolve_type(ty, mode);
@@ -567,6 +741,7 @@ impl<'a> Resolver<'a> {
         if let Some(ret) = &decl.ret {
             self.resolve_type(ret, mode);
         }
+        self.public_signature = false;
         self.resolve_bounds(&decl.bounds, decl.name.name, Scope::Fn);
         self.signature_params.clear();
 
@@ -588,7 +763,11 @@ impl<'a> Resolver<'a> {
             self.bind(name.name, param_def);
         }
         match &decl.body {
-            Some(body) => self.visit_block(body),
+            Some(body) => {
+                self.caller = Some(def);
+                self.visit_block(body);
+                self.caller = None;
+            }
             None if self.library => {}
             None => self.error(
                 ResolveErrorKind::MissingBody,
@@ -875,7 +1054,7 @@ impl<'a> Resolver<'a> {
         }
         // Initializers, once every size is declared: they may name
         // constants, built-ins and the layer's own sizes, but not `self`.
-        for member in &decl.members {
+        for (member, &member_def) in decl.members.iter().zip(&member_defs) {
             if let MemberKind::Param {
                 init: Some(init), ..
             }
@@ -884,7 +1063,7 @@ impl<'a> Resolver<'a> {
             } = &member.kind
             {
                 self.in_initializer = true;
-                self.visit_expr(init);
+                self.visit_initializer(member_def, init);
                 self.in_initializer = false;
             }
         }
@@ -1103,12 +1282,24 @@ impl<'a> Resolver<'a> {
         use efe_parser::PatternKind;
         match &alt.kind {
             PatternKind::Variant {
+                module,
                 enum_name,
                 variant,
                 fields,
                 ..
             } => {
-                self.resolve_pattern_variant(*enum_name, *variant);
+                if let Some(module) = module {
+                    if let Some(def) = self.qualified_item(*module, *enum_name) {
+                        if self.kind(def) == DefKind::Enum {
+                            self.record(enum_name.span, def, Role::Type);
+                            self.resolve_variant(def, enum_name.name, *variant);
+                        } else {
+                            self.wrong_kind(enum_name.name, enum_name.span, def, "an enum");
+                        }
+                    }
+                } else {
+                    self.resolve_pattern_variant(*enum_name, *variant);
+                }
                 for f in fields {
                     if f.bind.name == "_" {
                         continue;
@@ -1311,7 +1502,7 @@ impl<'a> Resolver<'a> {
                 self.layer_vars.iter().any(|l| l.def == v.def),
             )
         }) {
-            let (line, col) = self.lines.position(span.start);
+            let (line, col) = self.position(span);
             let whose = if in_layer {
                 "this layer"
             } else {
@@ -1332,6 +1523,26 @@ impl<'a> Resolver<'a> {
 
     // ----- Expressions -----
 
+    fn visit_initializer(&mut self, def: DefId, init: &Expr<'a>) {
+        self.caller = Some(def);
+        self.visit_expr(init);
+        self.caller = None;
+    }
+
+    fn record_call_site(&mut self, callee: &Expr<'a>, span: Span) {
+        let Some(caller) = self.caller else { return };
+        let target = match &callee.kind {
+            ExprKind::Name(_) => callee.span,
+            ExprKind::Field { name, .. } => name.span,
+            _ => return,
+        };
+        self.call_sites.push(CallSite {
+            caller,
+            target,
+            span,
+        });
+    }
+
     /// Visits an expression.
     ///
     /// Left-leaning chains (`a + b + c`, `x.a.b`, `f()()`, `x[i][j]`) are walked
@@ -1348,6 +1559,7 @@ impl<'a> Resolver<'a> {
                 ExprKind::Binary { op, lhs, rhs } => {
                     // `x |> f32` calls `f32` like `f32(x)` does.
                     if *op == BinaryOp::Pipe {
+                        self.record_call_site(rhs, cur.span);
                         self.visit_callee(rhs);
                     } else {
                         self.visit_expr(rhs);
@@ -1355,6 +1567,7 @@ impl<'a> Resolver<'a> {
                     lhs
                 }
                 ExprKind::Call { callee, args } => {
+                    self.record_call_site(callee, cur.span);
                     self.visit_args(args);
                     if self.resolve_conversion(callee) || self.type_args_in_call(callee) {
                         return;
@@ -1367,6 +1580,9 @@ impl<'a> Resolver<'a> {
                 }
                 ExprKind::Field { base, name } => {
                     if self.resolve_variant_path(base, *name) {
+                        return;
+                    }
+                    if self.resolve_module_value(base, *name) {
                         return;
                     }
                     self.visit_field_name(base, *name);
@@ -1445,6 +1661,11 @@ impl<'a> Resolver<'a> {
                 }
             }
             ExprKind::Grad { expr, wrt } => {
+                if let Some(caller) = self.caller {
+                    if self.differentiated.last() != Some(&caller) {
+                        self.differentiated.push(caller);
+                    }
+                }
                 self.visit_expr(expr);
                 self.visit_expr(wrt);
             }
@@ -1533,6 +1754,30 @@ impl<'a> Resolver<'a> {
     /// enum is recorded as a type and the variant as a value, at its own
     /// name. True if `base` named an enum, so it isn't a value to resolve.
     fn resolve_variant_path(&mut self, base: &Expr<'a>, name: Ident<'a>) -> bool {
+        if let ExprKind::Field {
+            base: qualifier,
+            name: enum_name,
+        } = &base.kind
+        {
+            if let ExprKind::Name(module) = qualifier.kind {
+                if self.lookup_local(module).is_none() && self.import_target(module).is_some() {
+                    let Some(def) = self.qualified_item(
+                        Ident {
+                            name: module,
+                            span: qualifier.span,
+                        },
+                        *enum_name,
+                    ) else {
+                        return true;
+                    };
+                    if self.kind(def) == DefKind::Enum {
+                        self.record(enum_name.span, def, Role::Type);
+                        self.resolve_variant(def, enum_name.name, name);
+                        return true;
+                    }
+                }
+            }
+        }
         let ExprKind::Name(enum_name) = base.kind else {
             return false;
         };
@@ -1551,6 +1796,73 @@ impl<'a> Resolver<'a> {
         }
         self.record(base.span, def, Role::Type);
         self.resolve_variant(def, enum_name, name);
+        true
+    }
+
+    fn import_target(&self, name: &str) -> Option<SourceId> {
+        self.modules
+            .get(self.active_module?.0)?
+            .imports
+            .get(name)
+            .copied()
+    }
+
+    fn qualified_item(&mut self, module: Ident<'a>, member: Ident<'a>) -> Option<DefId> {
+        let Some(id) = self.import_target(module.name) else {
+            self.error(
+                ResolveErrorKind::UnknownModule,
+                member.span,
+                format!("module `{}` is not imported", module.name),
+                None,
+            );
+            return None;
+        };
+        // Built-in prelude functions are in scope within a module, and
+        // are not part of that module's exports.
+        let def = self.modules[id.0]
+            .items
+            .get(member.name)
+            .copied()
+            .filter(|d| self.visibility.contains_key(d));
+        match def {
+            Some(def) if self.visibility.get(&def) == Some(&true) => Some(def),
+            Some(_) => {
+                self.error(
+                    ResolveErrorKind::PrivateItem,
+                    member.span,
+                    format!("`{}.{}` is private", module.name, member.name),
+                    None,
+                );
+                None
+            }
+            None => {
+                self.error(
+                    ResolveErrorKind::UnknownExport,
+                    member.span,
+                    format!("module `{}` has no item `{}`", module.name, member.name),
+                    None,
+                );
+                None
+            }
+        }
+    }
+
+    fn resolve_module_value(&mut self, base: &Expr<'a>, member: Ident<'a>) -> bool {
+        let ExprKind::Name(name) = base.kind else {
+            return false;
+        };
+        if self.lookup_local(name).is_some() || self.import_target(name).is_none() {
+            return false;
+        }
+        if let Some(def) = self.qualified_item(
+            Ident {
+                name,
+                span: base.span,
+            },
+            member,
+        ) {
+            self.record(member.span, def, Role::QualifiedValue);
+        }
         true
     }
 
@@ -1608,7 +1920,7 @@ impl<'a> Resolver<'a> {
         for label in args.iter().filter_map(|a| a.name) {
             match seen.iter().find(|s| s.name == label.name).copied() {
                 Some(first) => {
-                    let (line, col) = self.lines.position(first.span.start);
+                    let (line, col) = self.position(first.span);
                     self.error(
                         ResolveErrorKind::DuplicateArgument,
                         label.span,
@@ -1795,6 +2107,7 @@ impl<'a> Resolver<'a> {
         match &ty.kind {
             TypeKind::Named(name) => self.resolve_type_name(name, ty.span),
             TypeKind::Applied { name, args } => self.resolve_applied(*name, args, mode),
+            TypeKind::Qualified(qualified) => self.resolve_qualified_type(qualified, mode),
             TypeKind::Tensor {
                 elem,
                 elem_span,
@@ -1817,6 +2130,37 @@ impl<'a> Resolver<'a> {
                 }
             }
             TypeKind::Error => {}
+        }
+    }
+
+    fn resolve_qualified_type(&mut self, qualified: &efe_parser::QualifiedType<'a>, mode: DimMode) {
+        let ty = &qualified.ty;
+        let member = match &ty.kind {
+            TypeKind::Named(name) => Ident {
+                name,
+                span: ty.span,
+            },
+            TypeKind::Applied { name, .. } => *name,
+            _ => return,
+        };
+        let def = self
+            .qualified_item(qualified.module, member)
+            .filter(|&def| {
+                if matches!(
+                    self.kind(def),
+                    DefKind::Struct | DefKind::Enum | DefKind::Layer
+                ) {
+                    true
+                } else {
+                    self.wrong_kind(member.name, member.span, def, "a type");
+                    false
+                }
+            });
+        if let TypeKind::Applied { args, .. } = &ty.kind {
+            let params = def.and_then(|def| self.applied_params(member, args.len(), Some(def)));
+            self.resolve_applied_args(member, args, mode, params);
+        } else if let Some(def) = def {
+            self.record(member.span, def, Role::Type);
         }
     }
 
@@ -1911,15 +2255,21 @@ impl<'a> Resolver<'a> {
     /// recurses once per level of nested type arguments, so its own frame
     /// stays small.
     #[inline(never)]
-    fn applied_params(&mut self, name: Ident<'a>, given: usize) -> Option<(usize, usize)> {
+    fn applied_params(
+        &mut self,
+        name: Ident<'a>,
+        given: usize,
+        qualified: Option<DefId>,
+    ) -> Option<(usize, usize)> {
         let arity_error = |this: &mut Self, message: String, hint: String| {
             this.error(ResolveErrorKind::DimArity, name.span, message, Some(hint));
         };
-        let generic = self
-            .items
-            .get(name.name)
-            .copied()
-            .or_else(|| self.prelude_enums.get(name.name).copied());
+        let generic = qualified.or_else(|| {
+            self.items
+                .get(name.name)
+                .copied()
+                .or_else(|| self.prelude_enums.get(name.name).copied())
+        });
         let mut params: Option<(usize, usize)> = None;
         match (generic, self.builtins.get(name.name)) {
             (Some(def), _) => match self.kind(def) {
@@ -2108,7 +2458,17 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_applied(&mut self, name: Ident<'a>, args: &[TypeArg<'a>], mode: DimMode) {
-        let params = self.applied_params(name, args.len());
+        let params = self.applied_params(name, args.len(), None);
+        self.resolve_applied_args(name, args, mode, params);
+    }
+
+    fn resolve_applied_args(
+        &mut self,
+        name: Ident<'a>,
+        args: &[TypeArg<'a>],
+        mode: DimMode,
+        params: Option<(usize, usize)>,
+    ) {
         for (i, arg) in args.iter().enumerate() {
             let type_place = params.is_some_and(|(dims, _)| i >= dims);
             match (arg, type_place) {
@@ -2346,8 +2706,15 @@ impl<'a> Resolver<'a> {
 
     // ----- Errors -----
 
+    fn position(&self, span: Span) -> (u32, u32) {
+        self.source_lines
+            .as_ref()
+            .and_then(|lines| lines.start(span))
+            .unwrap_or_else(|| self.lines.position(span.start))
+    }
+
     fn error(&mut self, kind: ResolveErrorKind, span: Span, message: String, hint: Option<String>) {
-        let (line, col) = self.lines.position(span.start);
+        let (line, col) = self.position(span);
         self.errors.push(ResolveError {
             kind,
             message,
@@ -2393,7 +2760,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn duplicate_at(&mut self, name: Ident<'a>, first: Span) {
-        let (line, col) = self.lines.position(first.start);
+        let (line, col) = self.position(first);
         self.error(
             ResolveErrorKind::Duplicate,
             name.span,

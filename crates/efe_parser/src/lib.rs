@@ -42,9 +42,10 @@ mod sexpr;
 
 pub use ast::{
     Arg, Arm, BinaryOp, Block, Bound, BoundKind, ConstDecl, Dim, DimKind, DimOp, Elem, ElemType,
-    EnumDecl, Expr, ExprKind, Field, FieldPattern, File, FnDecl, Ident, IfExpr, InterpPart, Item,
-    ItemKind, LayerDecl, LayerMember, Lit, MatchExpr, MemberKind, Param, Pattern, PatternKind,
-    Stmt, StmtKind, StructDecl, Type, TypeArg, TypeKind, UnaryOp, Variant, VariantField,
+    EnumDecl, Expr, ExprKind, Field, FieldPattern, File, FnDecl, Ident, IfExpr, Import, InterpPart,
+    Item, ItemKind, LayerDecl, LayerMember, Lit, MatchExpr, MemberKind, Param, Pattern,
+    PatternKind, QualifiedType, Stmt, StmtKind, StructDecl, Type, TypeArg, TypeKind, UnaryOp,
+    Variant, VariantField,
 };
 pub use efe_lexer::{Dtype, LexError, Span, Token, TokenKind};
 pub use error::{Diagnostic, Found, ParseError, ParseErrorKind};
@@ -84,8 +85,35 @@ impl ParseOutput<'_> {
 /// are reported together.
 #[must_use]
 pub fn parse(src: &str) -> ParseOutput<'_> {
-    let lexed = efe_lexer::lex(src);
-    let (file, parse_errors) = parser::Parser::new(src, &lexed.tokens).run();
+    parse_region(src, Span::new(0, src.len())).expect("whole source range")
+}
+
+/// Parses one file in a source bundle. Token and syntax spans are offsets
+/// into the bundle and diagnostic positions are file-relative. Lexing
+/// stops at the end of this file, even when it contains an unterminated
+/// string or comment. Invalid ranges return `None`.
+#[must_use]
+pub fn parse_region(src: &str, range: Span) -> Option<ParseOutput<'_>> {
+    let local = src.get(range.range())?;
+    let mut lexed = efe_lexer::lex(local);
+    if range.start != 0 {
+        for token in &mut lexed.tokens {
+            token.span.start += range.start;
+            token.span.end += range.start;
+        }
+        for error in &mut lexed.errors {
+            error.span.start += range.start;
+            error.span.end += range.start;
+        }
+    }
+    let (mut file, mut parse_errors) = parser::Parser::new(src, &lexed.tokens).run();
+    file.span = range;
+    if range.start != 0 {
+        for error in &mut parse_errors {
+            (error.line, error.col) =
+                parser::position_of(local, error.span.start.saturating_sub(range.start));
+        }
+    }
     let mut diagnostics: Vec<Diagnostic> = lexed
         .errors
         .into_iter()
@@ -94,7 +122,7 @@ pub fn parse(src: &str) -> ParseOutput<'_> {
         .collect();
     // A stable sort keeps lexing errors before parse errors at the same start.
     diagnostics.sort_by_key(|d| d.span().start);
-    ParseOutput { file, diagnostics }
+    Some(ParseOutput { file, diagnostics })
 }
 
 /// Parses an existing token stream, which should come from lexing `src`.

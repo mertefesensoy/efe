@@ -215,6 +215,11 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                 "internal error: `format` names structs, so the interpreter runs it",
             ));
         }
+        Builtin::ReadText | Builtin::ReadBytes | Builtin::WriteText | Builtin::WriteBytes => {
+            return Err(Fail::new(
+                "internal error: a file operation reached the tensor path",
+            ));
+        }
         Builtin::Bytes | Builtin::FromUtf8 | Builtin::FromUtf8Lossy | Builtin::Parse => {
             return Err(Fail::new(
                 "internal error: a text built-in reached the tensor path",

@@ -1492,9 +1492,14 @@ impl<'a> Parser<'a, '_> {
                 })
             }
             TokenKind::Ident(_) if self.nth(1).kind == TokenKind::Dot => {
-                let enum_name = self.expect_ident("an enum name")?;
+                let first = self.expect_ident("an enum or module name")?;
                 self.bump(); // .
-                let variant = self.expect_ident("a variant name")?;
+                let second = self.expect_ident("an enum or variant name")?;
+                let (module, enum_name, variant) = if self.eat(TokenKind::Dot).is_some() {
+                    (Some(first), second, self.expect_ident("a variant name")?)
+                } else {
+                    (None, first, second)
+                };
                 let (fields, rest) = if self.at(TokenKind::LParen) {
                     self.parse_field_patterns()
                 } else {
@@ -1502,6 +1507,7 @@ impl<'a> Parser<'a, '_> {
                 };
                 Some(Pattern {
                     kind: PatternKind::Variant {
+                        module,
                         enum_name,
                         variant,
                         fields,

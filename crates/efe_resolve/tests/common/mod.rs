@@ -281,6 +281,7 @@ fn collect_fn(decl: &FnDecl<'_>, out: &mut Vec<Name>) {
 fn collect_type(ty: &Type<'_>, out: &mut Vec<Name>) {
     match &ty.kind {
         // `_` is the unknown type, not a name.
+        TypeKind::Qualified(qualified) => collect_type(&qualified.ty, out),
         TypeKind::Named("_") => {}
         TypeKind::Named(_) => out.push((ty.span, None)),
         TypeKind::Applied { name, args } => {
