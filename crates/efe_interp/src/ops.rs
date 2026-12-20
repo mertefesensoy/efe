@@ -27,7 +27,7 @@ use efe_ir::{BinOp, UnOp};
 use efe_parser::{Dtype, ElemType};
 
 use crate::error::Fail;
-use crate::value::{Data, Tensor, is_float, shape_text, tensor_type_text};
+use crate::value::{Data, Tensor, is_float, shape_text, tensor_type_text, with_tensor_elements};
 
 /// The shape of `a op b` under the trailing-dimensions rule.
 pub fn broadcast(symbol: &str, a: &[usize], b: &[usize]) -> Result<Vec<usize>, Fail> {
@@ -145,14 +145,14 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
                 )));
             }
             let and = op == BinOp::And;
-            Data::Bool(
+            Data::Bool(with_tensor_elements!(left = a.bool_at, right = b.bool_at; {
                 (0..n)
                     .map(|i| {
-                        let (x, y) = (a.bool_at(i % la), b.bool_at(i % lb));
+                        let (x, y) = (left(i % la), right(i % lb));
                         if and { x && y } else { x || y }
                     })
-                    .collect(),
-            )
+                    .collect()
+            }))
         }
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
             compare(op, dt, a, b, n)?
@@ -179,9 +179,11 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
             }
             ElemType::Num(d) => {
                 let mut v = Vec::with_capacity(n);
-                for i in 0..n {
-                    v.push(int_op(op, a.i128_at(i % la), b.i128_at(i % lb), d)?);
-                }
+                with_tensor_elements!(left = a.i128_at, right = b.i128_at; {
+                    for i in 0..n {
+                        v.push(int_op(op, left(i % la), right(i % lb), d)?);
+                    }
+                });
                 if weak {
                     weak_ints(&v).map_err(|bad| {
                         overflow(symbol, bad, if bad > 0 { Dtype::U64 } else { Dtype::I64 })
@@ -224,23 +226,26 @@ fn compare(op: BinOp, dt: ElemType, a: &Tensor, b: &Tensor, n: usize) -> Result<
                     op.symbol()
                 )));
             }
-            (0..n)
-                .map(|i| test(a.bool_at(i % la).cmp(&b.bool_at(i % lb))))
-                .collect()
-        }
-        ElemType::Num(d) if is_float(d) => (0..n)
-            .map(|i| {
-                let (x, y) = (a.f64_at(i % la), b.f64_at(i % lb));
-                // NaN compares unequal and unordered.
-                match x.partial_cmp(&y) {
-                    Some(o) => test(o),
-                    None => op == BinOp::Ne,
-                }
+            with_tensor_elements!(left = a.bool_at, right = b.bool_at; {
+                (0..n).map(|i| test(left(i % la).cmp(&right(i % lb)))).collect()
             })
-            .collect(),
-        ElemType::Num(_) => (0..n)
-            .map(|i| test(a.i128_at(i % la).cmp(&b.i128_at(i % lb))))
-            .collect(),
+        }
+        ElemType::Num(d) if is_float(d) => {
+            with_tensor_elements!(left = a.f64_at, right = b.f64_at; {
+                (0..n)
+                    .map(|i| {
+                        // NaN compares unequal and unordered.
+                        match left(i % la).partial_cmp(&right(i % lb)) {
+                            Some(o) => test(o),
+                            None => op == BinOp::Ne,
+                        }
+                    })
+                    .collect()
+            })
+        }
+        ElemType::Num(_) => with_tensor_elements!(left = a.i128_at, right = b.i128_at; {
+            (0..n).map(|i| test(left(i % la).cmp(&right(i % lb)))).collect()
+        }),
     };
     Ok(Data::Bool(v))
 }
@@ -354,20 +359,20 @@ pub fn overflow(symbol: &str, value: i128, d: Dtype) -> Fail {
 pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
     let n = x.len();
     let data = match (op, x.dtype()) {
-        (UnOp::Not, ElemType::Bool) => Data::Bool((0..n).map(|i| !x.bool_at(i)).collect()),
+        (UnOp::Not, ElemType::Bool) => Data::Bool(with_tensor_elements!(read = x.bool_at; {
+            (0..n).map(|i| !read(i)).collect()
+        })),
         (UnOp::Not, ElemType::Num(d)) if !is_float(d) => {
             let bits = efe_check::bits::width(d).unwrap_or(64);
             let signed = crate::value::int_range(d).0 < 0;
-            let v: Vec<i128> = (0..n)
-                .map(|i| {
-                    let x = x.i128_at(i);
-                    if signed {
-                        !x
-                    } else {
-                        x ^ ((1_i128 << bits) - 1)
-                    }
-                })
-                .collect();
+            let v: Vec<i128> = with_tensor_elements!(read = x.i128_at; {
+                (0..n)
+                    .map(|i| {
+                        let x = read(i);
+                        if signed { !x } else { x ^ ((1_i128 << bits) - 1) }
+                    })
+                    .collect()
+            });
             Data::from_i128(d, &v).map_err(|bad| overflow("!", bad, d))?
         }
         (UnOp::Not, _) => {
@@ -384,7 +389,9 @@ pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
             Data::from_f32(d, x.values_f32().iter().map(|v| -v).collect())
         }
         (UnOp::Neg, ElemType::Num(d)) => {
-            let v: Vec<i128> = (0..n).map(|i| -x.i128_at(i)).collect();
+            let v: Vec<i128> = with_tensor_elements!(read = x.i128_at; {
+                (0..n).map(|i| -read(i)).collect()
+            });
             Data::from_i128(d, &v).map_err(|bad| overflow("-", bad, d))?
         }
     };
@@ -443,29 +450,31 @@ pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let n: usize = shape.iter().product();
     let (la, lb) = (a.len().max(1), b.len().max(1));
     let mut v = Vec::with_capacity(n);
-    for i in 0..n {
-        let x = a.i128_at(i % la);
-        let count = b.i128_at(i % lb);
-        if let Some(message) = efe_check::bits::shift_error(count, d.as_str(), bits) {
-            return Err(Fail::new(message));
-        }
-        // In range: 0 <= count < bits <= 64.
-        let c = u32::try_from(count).unwrap_or(0);
-        v.push(if op == BinOp::Shl {
-            // Two's complement bits, shifted, cut to the width.
-            #[allow(clippy::cast_sign_loss)]
-            let raw = ((x as u128) << c) & mask;
-            #[allow(clippy::cast_possible_wrap)]
-            let raw = raw as i128;
-            if signed && raw >> (bits - 1) & 1 == 1 {
-                raw - (1_i128 << bits)
-            } else {
-                raw
+    with_tensor_elements!(left = a.i128_at, right = b.i128_at; {
+        for i in 0..n {
+            let x = left(i % la);
+            let count = right(i % lb);
+            if let Some(message) = efe_check::bits::shift_error(count, d.as_str(), bits) {
+                return Err(Fail::new(message));
             }
-        } else {
-            x >> c
-        });
-    }
+            // In range: 0 <= count < bits <= 64.
+            let c = u32::try_from(count).unwrap_or(0);
+            v.push(if op == BinOp::Shl {
+                // Two's complement bits, shifted, cut to the width.
+                #[allow(clippy::cast_sign_loss)]
+                let raw = ((x as u128) << c) & mask;
+                #[allow(clippy::cast_possible_wrap)]
+                let raw = raw as i128;
+                if signed && raw >> (bits - 1) & 1 == 1 {
+                    raw - (1_i128 << bits)
+                } else {
+                    raw
+                }
+            } else {
+                x >> c
+            });
+        }
+    });
     let data = Data::from_i128(d, &v).map_err(|bad| overflow(symbol, bad, d))?;
     let mut t = Tensor::new(shape, data);
     t.weak = a.weak;
@@ -575,6 +584,8 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
             Data::from_f32(d, out)
         }
         ElemType::Num(d) => {
+            let a = a.array_data().expect("non-scalar left matrix");
+            let b = b.array_data().expect("non-scalar right matrix");
             let mut out: Vec<i128> = crate::value::try_vec(total, 0i128, &out_shape)?;
             for bi in 0..count {
                 let (ao, bo) = ((bi % a_count) * sa, (bi % b_count) * sb);

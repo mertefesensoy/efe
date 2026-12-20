@@ -1714,6 +1714,21 @@ G3d, decided with the owner (2026-12-19):
      Windows profiles identify the faulty matmul assembly but their
      per-function time deltas are not a matched comparison.
 
+213. **G3d's Linux review passed at `5ad4b89` (PR #29).** Debug passed
+     998 tests and release passed 999. Moves fuzzer seed 8675309 passed
+     100,000 programs and boundary fuzzer seed 27182818 passed 200,000.
+     All five live allocation totals matched Windows and all returned to
+     baseline after drop. Decision 199 passed for both typed workloads.
+     Quick Tiny Shakespeare was byte-identical and ran about 12% faster
+     in four A-B-B-A pairs. Decision 212 passed with 527.57 billion
+     instructions against G3c's 587.01 billion (−10.1%). Matmul dropped
+     from 136.06 to 70.55 billion. Outside it, G3d added about 6.1 billion
+     (+1.35%). The new `Tensor::i128_at` used 11.08 billion, partly offset
+     by 4.11 billion fewer in `Data::i128_at`. Resolve the tensor's scalar
+     or array representation before element loops in the same PR and
+     compare pinned Windows timings again. The G3d implementation record
+     holds the raw Linux measurements.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,

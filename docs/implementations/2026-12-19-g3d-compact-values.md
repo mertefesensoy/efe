@@ -1,9 +1,10 @@
 # Stage G3d — compact values
 
 - **Date** — 2026-12-19
-- **Status** — The Windows live allocation gates pass. The owner's Linux
-  review will measure process memory and decide the training speed gate
-  from instruction counts (decision 212).
+- **Status** — The owner signed off review head `5ad4b89` on Linux in
+  [PR #29](https://github.com/mertefesensoy/efe/pull/29). Memory gates and
+  decisions 199 and 212 passed. This PR also moves tensor representation
+  selection out of element loops in response to the profile.
 - **Base** — `main` at `802f829` after [G3c (#27)](https://github.com/mertefesensoy/efe/pull/27)
   and [the handoff (#28)](https://github.com/mertefesensoy/efe/pull/28).
   `d7dea5f` is the reviewed G3c runtime used in the Windows measurements.
@@ -33,6 +34,17 @@ retained memory.
 | [src/interp.rs](../../crates/efe_interp/src/interp.rs) and [checks.rs](../../crates/efe_interp/src/interp/checks.rs) | Use the prepared entries. Guard typed pushes and defer building enum diagnostic context until needed. |
 | [src/interp/maps.rs](../../crates/efe_interp/src/interp/maps.rs) | Use the shared table for existing map construction and insert decisions. |
 | [tests/carried.rs](../../crates/efe_interp/tests/carried.rs) | An empty list from generic code must acquire a type on a typed push. An untyped push of a string afterwards fails at the push. |
+
+### Loop inputs resolved before iteration
+
+The representation choice sits outside loops that previously called
+`Tensor::i128_at` or `Tensor::f64_at` for each element. Set up a direct
+reader over `Data` for an array, or capture the scalar's converted value
+once. This does not allocate a temporary buffer for a scalar. The same
+pattern covers boolean readers that can delegate to `f64_at`. Integer
+matmul and sampling can borrow `Data` directly because they already
+require non-scalar inputs. Scalar lookups for keys, formatting and
+diagnostics still use the scalar accessors.
 
 ## 3. Implementation approach
 
@@ -185,7 +197,8 @@ million typed generic list nodes to recover the pre-G3b2 cost within
 measurement noise. The owner's Linux review of G3b2 measured a push
 median of 0.787 s versus 0.696 s before G3b2, and a 3% cost for the
 typed generic list. Windows results below beat the pre-G3b2 comparison
-for both workloads. The matching Linux check belongs to the G3d review.
+for both workloads. The owner's matching Linux check passed, as shown
+in the Linux review section below.
 Following G3c choice 21, the typed `push` fast path skips the carried-type
 check only when the list's actual element type is settled. The prepared
 type must match and the item must not require weak-number conversion.
@@ -223,9 +236,8 @@ without tests or training in the background.
 
 ### Quick training timing
 
-The stage's training speed criterion is still open. The 300-step Tiny
-Shakespeare runs had byte-identical output and ran in G3c, G3d, G3d, G3c
-order with no builds or tests in the background.
+The initial 300-step Tiny Shakespeare runs had byte-identical output and
+ran in G3c, G3d, G3d, G3c order with no builds or tests in the background.
 
 | Run | Revision | CPU seconds | Wall seconds |
 |---|---|---:|---:|
@@ -390,17 +402,66 @@ All 16 outputs also matched the ordinary series byte for byte.
 | Overall mean | | | | | +2.30% | +2.33% |
 
 The pinned mean was 34.686 s versus 35.484 s CPU time and 36.965 s versus
-37.826 s wall time. All four pinned blocks were slower on CPU time. The
-forward code-generation defect is fixed, but these results leave
-decision 169's end-to-end speed gate for the owner's Linux review. G3c
+37.826 s wall time. All four pinned blocks were slower on CPU time.
+Decision 212 left the gate to the Linux instruction-count review. G3c
 executed the same training instructions as its baseline in the #27
-review despite about 2% higher wall time. Under decision 212, if G3d
-executes no more quick-mode instructions than G3c, the review counts the
-gap as code layout. If it executes more, per-function instruction counts
-will show where. Use the same counter and measurement scope as the G3c
-review with matched release builds, seed 0 and the same quick-mode corpus.
-Keep the raw counts and confirm that stdout matches. The raw pinned runs
-are in `target/g3d-fixed-abba-cpu4.csv`.
+review despite about 2% higher wall time. The raw pinned runs for G3d
+before the accessor follow-up are in `target/g3d-fixed-abba-cpu4.csv`.
+
+### Owner's Linux review of `5ad4b89`
+
+The owner passed 998 debug and 999 release tests. The moves fuzzer ran
+100,000 programs at seed `8675309` and the boundary fuzzer ran 200,000 at
+seed `27182818`, with no differences. Every live total below matched
+Windows, and every workload returned to its starting live bytes on drop.
+
+| One million items | Live bytes | Linux process delta |
+|---|---:|---:|
+| Non-generic cons chain | 64,000,000 | 79,978,496 |
+| `list[i64]` | 8,388,688 | 0 (reused pages) |
+| Option list | 80,777,296 | 95,985,664 |
+| Pair list | 72,777,296 | 79,982,592 |
+| i64 map | 41,943,152 | 71,147,520 |
+
+Decision 199 passed. The table gives median seconds for one million typed
+operations.
+
+| Workload | G3b | G3c | G3d |
+|---|---:|---:|---:|
+| `Option.Some` pushes | 0.883 | 0.892 | 0.488 |
+| Generic cons nodes | 1.091 | 0.964 | 0.384 |
+
+Decision 212 passed. Quick mode printed identical output, executed
+527.57 billion instructions versus 587.01 billion on G3c (−10.1%),
+and ran about 12% faster in four A-B-B-A pairs. All net instruction
+savings came from forward `matmul`, which fell from 136.06 to 70.55
+billion instructions. Outside `matmul`, G3d added about 6.1 billion
+instructions (+1.35%). The new `Tensor::i128_at` accounted for 11.08
+billion instructions, partly offset by 4.11 billion fewer in
+`Data::i128_at`. That extra dispatch is a likely contributor to the
+earlier Windows +2.3% gap. The counts identify the Linux work and do
+not measure Windows layout costs directly.
+
+### Windows same-core retest after resolving tensor reads
+
+The follow-up reran four A-B-B-A blocks on the same logical CPU 4,
+comparing the same G3c binary (`d7dea5f`) with the updated G3d release
+build. Both used release debuginfo, the same quick-mode program and
+corpus, and seed 0. Every launch checked its process affinity. All 16
+outputs matched the prior quick-mode output byte for byte.
+
+| Block | G3c CPU s | G3d CPU s | G3d CPU s | G3c CPU s | CPU mean change | Wall mean change |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 35.234 | 34.797 | 33.781 | 35.000 | −2.36% | +3.46% |
+| 2 | 34.969 | 34.062 | 35.359 | 35.219 | −1.09% | −1.43% |
+| 3 | 34.359 | 34.062 | 33.953 | 34.062 | −0.59% | −2.45% |
+| 4 | 34.172 | 34.203 | 33.484 | 33.891 | −0.55% | +3.35% |
+| Overall mean | | | | | −1.16% | +0.69% |
+
+The CPU means were 34.613 s for G3c and 34.213 s for G3d. Wall means
+were 38.055 s and 38.319 s respectively. CPU time improved in every
+block. Wall time went both ways, with a 0.264 s higher overall mean.
+The raw runs are in `target/g3d-resolved-abba-cpu4.csv`.
 
 ## 5. Compact storage decisions
 
@@ -471,9 +532,9 @@ and reached 94.95% test accuracy. The full 3,000-step Tiny Shakespeare
 run at seed 0 also matched byte for byte, including the generated text.
 Its training loss was 1.9564474 and its held-out loss was 2.104634.
 
-The Linux process counter parser passed a synthetic
-input check on Windows. Linux process measurements await the owner's
-review. The compact build passed 20,000 release boundary fuzz cases and
+The Linux process counter parser passed a synthetic input check on Windows.
+The owner's Linux process measurements are recorded above. The compact
+build passed 20,000 release boundary fuzz cases and
 20,000 move-analysis fuzz cases with the default seeds.
 
 ## 7. Related docs

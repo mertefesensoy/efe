@@ -443,21 +443,23 @@ pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
     }
     if let (true, ElemType::Num(d)) = (t.weak, dt) {
         if is_float(d) {
-            for i in 0..t.len() {
-                let x = t.f64_at(i);
-                if !float_holds(x, d) {
-                    let shown = if t.is_float() {
-                        crate::format::float_text(x)
-                    } else {
-                        t.i128_at(i).to_string()
-                    };
-                    return Err(Fail::new(format!(
-                        "can't convert {shown} to `{}`, whose largest finite value is {}",
-                        d.as_str(),
-                        largest_finite(d)
-                    )));
+            with_tensor_elements!(read = t.f64_at; {
+                for i in 0..t.len() {
+                    let x = read(i);
+                    if !float_holds(x, d) {
+                        let shown = if t.is_float() {
+                            crate::format::float_text(x)
+                        } else {
+                            t.i128_at(i).to_string()
+                        };
+                        return Err(Fail::new(format!(
+                            "can't convert {shown} to `{}`, whose largest finite value is {}",
+                            d.as_str(),
+                            largest_finite(d)
+                        )));
+                    }
                 }
-            }
+            });
         }
     }
     keep_mark(t, convert(t, dt)?)
@@ -568,6 +570,7 @@ mod fields;
 pub use fields::Fields;
 mod tensor;
 pub use tensor::Tensor;
+pub(crate) use tensor::with_tensor_elements;
 
 impl Tensor {
     /// The number of dimensions.
@@ -616,7 +619,9 @@ impl Tensor {
         // weak integer is an `i64`, or a `u64` above that (choice 24).
         let to = if !self.is_float() {
             Dtype::I64
-        } else if (0..self.len()).all(|i| float_holds(self.f64_at(i), Dtype::F32)) {
+        } else if with_tensor_elements!(read = self.f64_at; {
+            (0..self.len()).all(|i| float_holds(read(i), Dtype::F32))
+        }) {
             Dtype::F32
         } else {
             Dtype::F64
@@ -985,7 +990,9 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
     }
     let n = t.len();
     let data = match to {
-        ElemType::Bool => Data::Bool((0..n).map(|i| t.bool_at(i)).collect()),
+        ElemType::Bool => Data::Bool(with_tensor_elements!(read = t.bool_at; {
+            (0..n).map(read).collect()
+        })),
         ElemType::Num(d) if is_float(d) => {
             if t.is_float() || from == ElemType::Bool {
                 match d {
@@ -994,7 +1001,9 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                 }
             } else {
                 // Integers: each rounded once to the target.
-                let v: Vec<i128> = (0..n).map(|i| t.i128_at(i)).collect();
+                let v: Vec<i128> = with_tensor_elements!(read = t.i128_at; {
+                    (0..n).map(read).collect()
+                });
                 match d {
                     Dtype::F32 => Data::F32(v.iter().map(|x| *x as f32).collect()),
                     _ => Data::from_f64(d, v.iter().map(|x| *x as f64).collect()),
@@ -1005,24 +1014,26 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
             let v: Vec<i128> = if t.is_float() {
                 let (lo, hi) = int_range(d);
                 let mut out = Vec::with_capacity(n);
-                for i in 0..n {
-                    let x = t.f64_at(i);
-                    if x.is_nan() {
-                        return Err(Fail::new(format!("can't convert NaN to `{}`", d.as_str())));
+                with_tensor_elements!(read = t.f64_at; {
+                    for i in 0..n {
+                        let x = read(i);
+                        if x.is_nan() {
+                            return Err(Fail::new(format!("can't convert NaN to `{}`", d.as_str())));
+                        }
+                        let tr = x.trunc();
+                        if tr < lo as f64 || tr > hi as f64 {
+                            return Err(Fail::new(format!(
+                                "can't convert {} to `{}`, which holds {lo} to {hi}",
+                                crate::format::float_text(x),
+                                d.as_str()
+                            )));
+                        }
+                        out.push(tr as i128);
                     }
-                    let tr = x.trunc();
-                    if tr < lo as f64 || tr > hi as f64 {
-                        return Err(Fail::new(format!(
-                            "can't convert {} to `{}`, which holds {lo} to {hi}",
-                            crate::format::float_text(x),
-                            d.as_str()
-                        )));
-                    }
-                    out.push(tr as i128);
-                }
+                });
                 out
             } else {
-                (0..n).map(|i| t.i128_at(i)).collect()
+                with_tensor_elements!(read = t.i128_at; { (0..n).map(read).collect() })
             };
             Data::from_i128(d, &v).map_err(|bad| {
                 let (lo, hi) = int_range(d);

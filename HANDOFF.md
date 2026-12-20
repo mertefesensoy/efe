@@ -8,16 +8,11 @@ first backend will read the text from `efe ir` and emit **x86-64 assembly**.
 **s390x is a TODO.** The Rust toolchain is the working seed and the reference
 for how programs behave. It can already train models on the CPU.
 
-**Next action** — Review G3d on Linux against the merged G3c runtime.
-[Maps (#27)](https://github.com/mertefesensoy/efe/pull/27) and
-[the original handoff (#28)](https://github.com/mertefesensoy/efe/pull/28)
-have landed. The [G3d record](docs/implementations/2026-12-19-g3d-compact-values.md)
-has the passing Windows live byte gates, typed construction timings and
-paired training results. Check the Linux memory measurements and compare
-quick-mode training instruction counts with G3c (decision 212). If G3d
-executes no more instructions, count its small Windows timing gap as code
-layout. If it executes more, compare the per-function counts. Finish the
-G3d review before deciding G4's module paths and file I/O APIs.
+**Next action** — After [G3d (#29)](https://github.com/mertefesensoy/efe/pull/29)
+lands, decide G4's module paths and file I/O APIs with the owner. The
+[G3d record](docs/implementations/2026-12-19-g3d-compact-values.md) gives
+the passing Linux review, including instruction counts and the follow-up
+that moves tensor representation selection out of element loops.
 
 ## Where to pick up
 
@@ -49,8 +44,8 @@ training speed before compiler throughput, GPU tensor kernels as the
 training performance priority, and threads before multi-GPU and
 multi-machine execution.
 
-**Still open.** G3d acceptance on Linux, module and I/O APIs, IR version and
-grammar, first OS and ABI, assembly dialect, assembler, linker, runtime
+**Still open.** Module and I/O APIs, IR version and grammar, first OS and
+ABI, assembly dialect, assembler, linker, runtime
 boundary, GPU platform and model specification remain owner decisions. The
 examples and test plans in these notes are proposals unless tied to an
 existing decision. Bring up the next choice when it affects the work.

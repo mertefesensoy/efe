@@ -9,6 +9,29 @@ use efe_parser::{Dtype, ElemType};
 use super::{Data, F8E4M3, F8E5M2, F16, int_range, round};
 use crate::tape::Mark;
 
+// Select each tensor's representation outside the supplied loop. An array
+// reader goes directly to Data, and a scalar reader repeats the converted
+// value. Both are ordinary closures, so a loop has neither a Tensor match
+// nor an indirect call at each element.
+macro_rules! with_tensor_elements {
+    ($read:ident = $tensor:ident.$at:ident $(, $next:ident = $other:ident.$other_at:ident)*; $body:block) => {{
+        match $tensor.array_data() {
+            Some(data) => {
+                let $read = |index| data.$at(index);
+                $crate::value::with_tensor_elements!($($next = $other.$other_at),*; $body)
+            }
+            None => {
+                let scalar = $tensor.$at(0);
+                let $read = |_: usize| scalar;
+                $crate::value::with_tensor_elements!($($next = $other.$other_at),*; $body)
+            }
+        }
+    }};
+    (; $body:block) => { $body };
+}
+
+pub(crate) use with_tensor_elements;
+
 /// Literal provenance survives moves and binding, even on an inline scalar.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Flags {
@@ -240,6 +263,13 @@ impl Tensor {
         let a = Rc::make_mut(a);
         *copied = Rc::strong_count(&a.data) > 1;
         Rc::make_mut(&mut a.data)
+    }
+
+    pub(crate) fn array_data(&self) -> Option<&Data> {
+        match self {
+            Self::Array(a, _) => Some(&a.data),
+            _ => None,
+        }
     }
 
     pub fn i128_at(&self, i: usize) -> i128 {

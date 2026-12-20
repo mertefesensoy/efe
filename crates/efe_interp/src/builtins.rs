@@ -27,7 +27,7 @@ use crate::ops;
 use crate::rng::Rng;
 use crate::value::{
     Data, Tensor, Value, element_count, int_range, is_float, shape_text, tensor_type_text,
-    try_vec_with_capacity,
+    try_vec_with_capacity, with_tensor_elements,
 };
 
 /// What a built-in call needs from the interpreter.
@@ -114,9 +114,13 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         }
         Builtin::Finite => {
             let x = t(0)?;
-            let v = (0..x.len())
-                .map(|i| !x.is_float() || x.f64_at(i).is_finite())
-                .collect();
+            let v = if x.is_float() {
+                with_tensor_elements!(read = x.f64_at; {
+                    (0..x.len()).map(|i| read(i).is_finite()).collect()
+                })
+            } else {
+                vec![true; x.len()]
+            };
             Tensor::new(x.shape().to_vec(), Data::Bool(v))
         }
         Builtin::CrossEntropy => cross_entropy(t(0)?, t(1)?)?,
@@ -409,8 +413,9 @@ pub fn sample(x: &Tensor, t: f64, rng: &mut Rng) -> Result<Tensor, Fail> {
     let rows = element_count(rows_shape)?;
     let mut out: Vec<i64> = try_vec_with_capacity(rows, rows_shape)?;
     let mut weights = Vec::with_capacity(v);
+    let logits = x.array_data().expect("non-scalar logits");
     for r in 0..rows {
-        let row = (0..v).map(|j| x.f64_at(r * v + j));
+        let row = (0..v).map(|j| logits.f64_at(r * v + j));
         let mut m = f64::NEG_INFINITY;
         for (j, l) in row.clone().enumerate() {
             if l.is_nan() || l == f64::INFINITY {
@@ -491,7 +496,9 @@ fn gelu64(x: f64) -> f64 {
 fn abs(x: &Tensor) -> Result<Tensor, Fail> {
     match x.dtype() {
         ElemType::Num(d) if !is_float(d) => {
-            let v: Vec<i128> = (0..x.len()).map(|i| x.i128_at(i).abs()).collect();
+            let v: Vec<i128> = with_tensor_elements!(read = x.i128_at; {
+                (0..x.len()).map(|i| read(i).abs()).collect()
+            });
             let data = Data::from_i128(d, &v).map_err(|bad| ops::overflow("abs", bad, d))?;
             let mut t = Tensor::new(x.shape().to_vec(), data);
             t.weak = x.weak;
@@ -534,18 +541,20 @@ fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     };
     let data = match dt {
         ElemType::Num(d) if is_float(d) => {
-            let v: Vec<f64> = (0..n)
-                .map(|i| pick(a.f64_at(i % la), b.f64_at(i % lb)))
-                .collect();
+            let v: Vec<f64> = with_tensor_elements!(left = a.f64_at, right = b.f64_at; {
+                (0..n).map(|i| pick(left(i % la), right(i % lb))).collect()
+            });
             Data::from_f64(d, v)
         }
         ElemType::Num(d) => {
-            let v: Vec<i128> = (0..n)
-                .map(|i| {
-                    let (x, y) = (a.i128_at(i % la), b.i128_at(i % lb));
-                    if max { x.max(y) } else { x.min(y) }
-                })
-                .collect();
+            let v: Vec<i128> = with_tensor_elements!(left = a.i128_at, right = b.i128_at; {
+                (0..n)
+                    .map(|i| {
+                        let (x, y) = (left(i % la), right(i % lb));
+                        if max { x.max(y) } else { x.min(y) }
+                    })
+                    .collect()
+            });
             Data::from_i128(d, &v).map_err(|bad| ops::overflow(name, bad, d))?
         }
         ElemType::Bool => return Err(Fail::new(format!("`{name}` needs numbers, not `bool`"))),
@@ -609,19 +618,21 @@ fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail
                 .hint("convert, as in `f32(x)`"));
             }
             let mut out: Vec<i128> = try_vec_with_capacity(element_count(&shape)?, &shape)?;
-            for o in 0..outer {
-                for i in 0..inner {
-                    let vals = (0..n).map(|k| x.i128_at(at(o, k, i)));
-                    let r = match func {
-                        // An `i128` can't overflow on any real tensor; the
-                        // result is then checked into its type.
-                        Builtin::Sum => vals.fold(0i128, i128::saturating_add),
-                        Builtin::Max => vals.max().unwrap_or(0),
-                        _ => vals.min().unwrap_or(0),
-                    };
-                    out.push(r);
+            with_tensor_elements!(read = x.i128_at; {
+                for o in 0..outer {
+                    for i in 0..inner {
+                        let vals = (0..n).map(|k| read(at(o, k, i)));
+                        let r = match func {
+                            // An `i128` can't overflow on any real tensor; the
+                            // result is then checked into its type.
+                            Builtin::Sum => vals.fold(0i128, i128::saturating_add),
+                            Builtin::Max => vals.max().unwrap_or(0),
+                            _ => vals.min().unwrap_or(0),
+                        };
+                        out.push(r);
+                    }
                 }
-            }
+            });
             Data::from_i128(d, &out).map_err(|bad| ops::overflow(name, bad, d))?
         }
     };
@@ -763,15 +774,17 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
         ));
     }
     let mut ts = Vec::with_capacity(positions);
-    for p in 0..positions {
-        let t = targets.i128_at(p);
-        let Some(t) = usize::try_from(t).ok().filter(|t| *t < c) else {
-            return Err(Fail::new(format!(
-                "target {t} is out of range for {c} classes (at position {p})"
-            )));
-        };
-        ts.push(t);
-    }
+    with_tensor_elements!(read = targets.i128_at; {
+        for p in 0..positions {
+            let t = read(p);
+            let Some(t) = usize::try_from(t).ok().filter(|t| *t < c) else {
+                return Err(Fail::new(format!(
+                    "target {t} is out of range for {c} classes (at position {p})"
+                )));
+            };
+            ts.push(t);
+        }
+    });
     let v = logits.values_f64();
     let loss = if d == Dtype::F64 {
         cross_entropy_f64(&v, &ts, c) as f32
@@ -833,35 +846,44 @@ fn argmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
     if x.dtype() == ElemType::Bool {
         return Err(Fail::new("`argmax` needs numbers, not `bool`"));
     }
-    let float = x.is_float();
+    let out = if x.is_float() {
+        with_tensor_elements!(read = x.f64_at; {
+            argmax_indices(outer, n, inner, read, |value, best| {
+                !best.is_nan() && (value.is_nan() || value > best)
+            })
+        })
+    } else {
+        with_tensor_elements!(read = x.i128_at; {
+            argmax_indices(outer, n, inner, read, |value, best| value > best)
+        })
+    };
+    Ok(Tensor::new(shape, Data::I64(out)))
+}
+
+fn argmax_indices<T: Copy>(
+    outer: usize,
+    n: usize,
+    inner: usize,
+    read: impl Fn(usize) -> T,
+    better: impl Fn(T, T) -> bool,
+) -> Vec<i64> {
     let mut out = Vec::with_capacity(outer * inner);
     for o in 0..outer {
         for i in 0..inner {
             let at = |k: usize| o * n * inner + k * inner + i;
-            let mut best = 0usize;
-            if float {
-                let mut bv = x.f64_at(at(0));
-                for k in 1..n {
-                    let v = x.f64_at(at(k));
-                    if !bv.is_nan() && (v.is_nan() || v > bv) {
-                        best = k;
-                        bv = v;
-                    }
-                }
-            } else {
-                let mut bv = x.i128_at(at(0));
-                for k in 1..n {
-                    let v = x.i128_at(at(k));
-                    if v > bv {
-                        best = k;
-                        bv = v;
-                    }
+            let mut best_index = 0;
+            let mut best = read(at(0));
+            for k in 1..n {
+                let value = read(at(k));
+                if better(value, best) {
+                    best_index = k;
+                    best = value;
                 }
             }
-            out.push(i64::try_from(best).unwrap_or(i64::MAX));
+            out.push(i64::try_from(best_index).unwrap_or(i64::MAX));
         }
     }
-    Ok(Tensor::new(shape, Data::I64(out)))
+    out
 }
 
 /// Row `tokens[…]` of `table` for each token: `[..S, D]`.
@@ -883,17 +905,19 @@ fn embed(table: &Tensor, tokens: &Tensor) -> Result<Tensor, Fail> {
     }
     let (rows, d) = (table.shape()[0], table.shape()[1]);
     let mut starts = Vec::with_capacity(tokens.len());
-    for p in 0..tokens.len() {
-        let t = tokens.i128_at(p);
-        match usize::try_from(t).ok().filter(|t| *t < rows) {
-            Some(t) => starts.push(t * d),
-            None => {
-                return Err(Fail::new(format!(
-                    "token {t} is out of range for an embedding table of {rows} rows"
-                )));
+    with_tensor_elements!(read = tokens.i128_at; {
+        for p in 0..tokens.len() {
+            let t = read(p);
+            match usize::try_from(t).ok().filter(|t| *t < rows) {
+                Some(t) => starts.push(t * d),
+                None => {
+                    return Err(Fail::new(format!(
+                        "token {t} is out of range for an embedding table of {rows} rows"
+                    )));
+                }
             }
         }
-    }
+    });
     let mut shape = tokens.shape().to_vec();
     shape.push(d);
     element_count(&shape)?;

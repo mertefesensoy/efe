@@ -33,7 +33,7 @@ use efe_parser::{Dtype, ElemType};
 use crate::builtins;
 use crate::error::Fail;
 use crate::index;
-use crate::value::{Agg, Data, Tensor, Value};
+use crate::value::{Agg, Data, Tensor, Value, with_tensor_elements};
 
 /// A tracked tensor's place: the tape's generation and the node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -667,9 +667,11 @@ impl Tape {
             Rule::CrossEntropy(logits, targets) => {
                 if let Some(p) = parent(0) {
                     let c = *logits.shape().last().unwrap_or(&1);
-                    let t: Vec<usize> = (0..targets.len())
-                        .map(|q| usize::try_from(targets.i128_at(q)).unwrap_or(0))
-                        .collect();
+                    let t: Vec<usize> = with_tensor_elements!(read = targets.i128_at; {
+                        (0..targets.len())
+                            .map(|q| usize::try_from(read(q)).unwrap_or(0))
+                            .collect()
+                    });
                     let grad = builtins::cross_entropy_grad(&logits.values_f64(), &t, c, g[0]);
                     let d = acc(adj, p, len_of(p));
                     for (di, gi) in d.iter_mut().zip(grad) {
@@ -933,9 +935,11 @@ fn builtin_rule(
         Builtin::Embed => {
             let tokens = x(1)?;
             let d = x0.shape().get(1).copied().unwrap_or(0);
-            let starts = (0..tokens.len())
-                .map(|q| usize::try_from(tokens.i128_at(q)).unwrap_or(0) * d)
-                .collect();
+            let starts = with_tensor_elements!(read = tokens.i128_at; {
+                (0..tokens.len())
+                    .map(|q| usize::try_from(read(q)).unwrap_or(0) * d)
+                    .collect()
+            });
             Rule::Embed { starts, d }
         }
         Builtin::Unembed => Rule::Unembed(x0, x(1)?),
