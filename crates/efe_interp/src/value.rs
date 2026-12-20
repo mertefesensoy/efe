@@ -228,6 +228,11 @@ impl Data {
     /// `Err` with the first value out of its range (decision 67).
     pub fn from_i128(dtype: Dtype, v: &[i128]) -> Result<Self, i128> {
         fn fit<T: TryFrom<i128>>(v: &[i128]) -> Result<Vec<T>, i128> {
+            // A fallible iterator can grow a one-element Vec to four
+            // slots. A scalar kept in a collection never uses that room.
+            if let [x] = v {
+                return Ok(vec![T::try_from(*x).map_err(|_| *x)?]);
+            }
             v.iter().map(|x| T::try_from(*x).map_err(|_| *x)).collect()
         }
         Ok(match dtype {
@@ -439,12 +444,12 @@ pub fn adopt(t: &Tensor, dt: ElemType) -> Result<Tensor, Fail> {
     if let (true, ElemType::Num(d)) = (t.weak, dt) {
         if is_float(d) {
             for i in 0..t.len() {
-                let x = t.data.f64_at(i);
+                let x = t.f64_at(i);
                 if !float_holds(x, d) {
                     let shown = if t.is_float() {
                         crate::format::float_text(x)
                     } else {
-                        t.data.i128_at(i).to_string()
+                        t.i128_at(i).to_string()
                     };
                     return Err(Fail::new(format!(
                         "can't convert {shown} to `{}`, whose largest finite value is {}",
@@ -476,7 +481,7 @@ pub fn idiv_as_float(ty: &str) -> Fail {
 /// given a literal) would drop off the tape where it meets a type.
 fn keep_mark(t: &Tensor, mut out: Tensor) -> Result<Tensor, Fail> {
     if t.is_float() && out.is_float() {
-        out.mark = t.mark;
+        out.set_mark(t.mark());
     }
     Ok(out)
 }
@@ -557,76 +562,18 @@ pub fn int_range(d: Dtype) -> (i128, i128) {
     }
 }
 
-/// A tensor: elements in row-major order, a shape, and the weak flag.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tensor {
-    /// The size of each dimension; empty for a scalar.
-    pub shape: Vec<usize>,
-    /// The elements, shared until written (copy-on-write).
-    pub data: Rc<Data>,
-    /// A weak value (C4): it takes the type of what it meets.
-    pub weak: bool,
-    /// A weak value that a bit operator computed, or one computed from such
-    /// a value. Untyped code computes it as an `i64` (`!0x0F` is -16), so a
-    /// conversion it fails says to write the type explicitly (decision 125).
-    pub bits: bool,
-    /// A weak integer that `/` computed, or one computed from such a value
-    /// (`let q = 7 / 2;`). Integer division rounds toward zero, where the
-    /// same expression in a float context divides exactly, so it never
-    /// becomes a float implicitly; `f32(q)` converts it.
-    pub idiv: bool,
-    /// Its node on the recording tape, while `grad` records (3c).
-    pub mark: Option<crate::tape::Mark>,
-}
+pub(crate) mod list;
+use list::Items;
+mod fields;
+pub use fields::Fields;
+mod tensor;
+pub use tensor::Tensor;
 
 impl Tensor {
-    /// A tensor of `shape` over `data` (whose length is the shape's product).
-    #[must_use]
-    pub fn new(shape: Vec<usize>, data: Data) -> Self {
-        Self {
-            shape,
-            data: Rc::new(data),
-            weak: false,
-            bits: false,
-            idiv: false,
-            mark: None,
-        }
-    }
-
-    /// A scalar.
-    #[must_use]
-    pub fn scalar(data: Data) -> Self {
-        Self::new(Vec::new(), data)
-    }
-
-    /// An `i64` scalar.
-    #[must_use]
-    pub fn i64(n: i64) -> Self {
-        Self::scalar(Data::I64(vec![n]))
-    }
-
-    /// A `bool` scalar.
-    #[must_use]
-    pub fn bool(b: bool) -> Self {
-        Self::scalar(Data::Bool(vec![b]))
-    }
-
-    /// The element type.
-    #[must_use]
-    pub fn dtype(&self) -> ElemType {
-        self.data.dtype()
-    }
-
     /// The number of dimensions.
     #[must_use]
     pub fn rank(&self) -> usize {
-        self.shape.len()
-    }
-
-    /// The number of elements.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.data.len()
+        self.shape().len()
     }
 
     /// True for a float element type.
@@ -644,19 +591,19 @@ impl Tensor {
     /// The value of an integer scalar, if it is one.
     #[must_use]
     pub fn as_int(&self) -> Option<i128> {
-        (self.shape.is_empty() && self.is_int()).then(|| self.data.i128_at(0))
+        (self.shape().is_empty() && self.is_int()).then(|| self.i128_at(0))
     }
 
     /// The value of a numeric scalar as an `f64`, if it is one.
     #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
-        (self.shape.is_empty() && self.dtype() != ElemType::Bool).then(|| self.data.f64_at(0))
+        (self.shape().is_empty() && self.dtype() != ElemType::Bool).then(|| self.f64_at(0))
     }
 
     /// The value of a `bool` scalar, if it is one.
     #[must_use]
     pub fn as_bool(&self) -> Option<bool> {
-        (self.shape.is_empty() && self.dtype() == ElemType::Bool).then(|| self.data.bool_at(0))
+        (self.shape().is_empty() && self.dtype() == ElemType::Bool).then(|| self.bool_at(0))
     }
 
     /// The type a weak value takes when nothing else decides: `i64` or `f32`.
@@ -669,7 +616,7 @@ impl Tensor {
         // weak integer is an `i64`, or a `u64` above that (choice 24).
         let to = if !self.is_float() {
             Dtype::I64
-        } else if (0..self.len()).all(|i| float_holds(self.data.f64_at(i), Dtype::F32)) {
+        } else if (0..self.len()).all(|i| float_holds(self.f64_at(i), Dtype::F32)) {
             Dtype::F32
         } else {
             Dtype::F64
@@ -687,7 +634,7 @@ pub struct Agg {
     /// The struct or layer.
     pub def: DefId,
     /// One value per field or member.
-    pub fields: Vec<Value>,
+    pub fields: Fields,
 }
 
 /// An enum value (Stage G2): its enum, its variant's index in the layout,
@@ -704,16 +651,31 @@ pub struct EnumVal {
     /// The variant's index.
     pub variant: u32,
     /// One value per field of the variant.
-    pub fields: Vec<Value>,
+    pub fields: Fields,
     /// A generic enum's carried type, its type arguments (Stage G3b2,
     /// decision 193); `None` for an enum without type parameters, which
     /// decision 145 checks by its declaration. A thin pointer.
     pub(crate) ty: Option<Rc<RtTy>>,
 }
 
+#[cfg(all(test, target_pointer_width = "64"))]
+#[test]
+fn two_field_enum_node_fits_in_64_bytes() {
+    use std::alloc::Layout;
+
+    // Rc stores two reference counts before its payload. Include padding
+    // to catch both a larger payload and a higher alignment requirement.
+    let (node, _) = Layout::new::<[usize; 2]>()
+        .extend(Layout::new::<EnumVal>())
+        .unwrap();
+    assert_eq!(node.pad_to_align().size(), 64);
+}
+
 impl Drop for EnumVal {
     fn drop(&mut self) {
-        drop_values(std::mem::take(&mut self.fields));
+        let mut work = Vec::new();
+        self.fields.drain_into(&mut work);
+        drop_values(work);
     }
 }
 
@@ -725,17 +687,19 @@ pub(crate) fn drop_values(mut work: Vec<Value>) {
         match v {
             Value::Enum(rc) => {
                 if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                    work.append(&mut inner.fields);
+                    inner.fields.drain_into(&mut work);
                 }
             }
             Value::Struct(rc) | Value::Layer(rc) => {
                 if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                    work.append(&mut inner.fields);
+                    inner.fields.drain_into(&mut work);
                 }
             }
             Value::List(rc) => {
                 if let Ok(mut inner) = Rc::try_unwrap(rc) {
-                    work.append(&mut inner.items);
+                    if let Items::Values(mut v) = std::mem::take(&mut inner.items) {
+                        work.append(&mut v);
+                    }
                 }
             }
             Value::Map(rc) => {
@@ -765,7 +729,7 @@ pub(crate) fn drop_all(work: Vec<Value>) {
 #[derive(Debug, Default)]
 pub struct ListVal {
     /// The items.
-    pub items: Vec<Value>,
+    pub(crate) items: Items,
     /// The element type it carries: unknown until something fixes it.
     pub(crate) elem: Rc<RtTy>,
     /// A list carrying weak numbers keeps its copy converted for the last
@@ -779,6 +743,12 @@ impl ListVal {
     /// A list of `items` carrying `elem`.
     #[must_use]
     pub(crate) fn new(items: Vec<Value>, elem: Rc<RtTy>) -> Self {
+        let mut items = Items::Values(items);
+        items.pack(&elem);
+        Self::with_items(items, elem)
+    }
+
+    pub(crate) fn with_items(items: Items, elem: Rc<RtTy>) -> Self {
         Self {
             items,
             elem,
@@ -795,13 +765,15 @@ impl ListVal {
 /// A copy, about to change (`Rc::make_mut`): without the converted copy.
 impl Clone for ListVal {
     fn clone(&self) -> Self {
-        Self::new(self.items.clone(), Rc::clone(&self.elem))
+        Self::with_items(self.items.clone(), Rc::clone(&self.elem))
     }
 }
 
 impl Drop for ListVal {
     fn drop(&mut self) {
-        drop_values(std::mem::take(&mut self.items));
+        if let Items::Values(v) = std::mem::take(&mut self.items) {
+            drop_values(v);
+        }
     }
 }
 
@@ -810,12 +782,31 @@ impl Drop for ListVal {
 /// types of different precision (one widened to `_`).
 impl PartialEq for ListVal {
     fn eq(&self, other: &Self) -> bool {
-        self.items.len() == other.items.len()
-            && self
-                .items
-                .iter()
-                .zip(&other.items)
-                .all(|(a, b)| same_values(a, b))
+        let mut work = Vec::new();
+        list_values_equal(self, other, &mut work)
+            && work.into_iter().all(|(a, b)| same_values(a, b))
+    }
+}
+
+fn list_values_equal<'a>(
+    p: &'a ListVal,
+    q: &'a ListVal,
+    work: &mut Vec<(&'a Value, &'a Value)>,
+) -> bool {
+    if p.items.len() != q.items.len() {
+        return false;
+    }
+    match (&p.items, &q.items) {
+        (Items::Values(p), Items::Values(q)) => {
+            work.extend(p.iter().zip(q));
+            true
+        }
+        (Items::I64(p), Items::I64(q)) => p == q,
+        (Items::I64(nums), Items::Values(values)) | (Items::Values(values), Items::I64(nums)) => {
+            nums.iter()
+                .zip(values)
+                .all(|(&n, v)| *v == list::integer(n))
+        }
     }
 }
 
@@ -827,7 +818,7 @@ impl PartialEq for EnumVal {
             && self
                 .fields
                 .iter()
-                .zip(&other.fields)
+                .zip(other.fields.iter())
                 .all(|(a, b)| same_values(a, b))
     }
 }
@@ -845,13 +836,13 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                 if p.def != q.def || p.variant != q.variant || p.fields.len() != q.fields.len() {
                     return false;
                 }
-                work.extend(p.fields.iter().zip(&q.fields));
+                work.extend(p.fields.iter().zip(q.fields.iter()));
             }
             (Value::Struct(p), Value::Struct(q)) | (Value::Layer(p), Value::Layer(q)) => {
                 if p.def != q.def || p.fields.len() != q.fields.len() {
                     return false;
                 }
-                work.extend(p.fields.iter().zip(&q.fields));
+                work.extend(p.fields.iter().zip(q.fields.iter()));
             }
             (Value::Tensor(p), Value::Tensor(q)) => {
                 if p != q {
@@ -864,10 +855,9 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                 }
             }
             (Value::List(p), Value::List(q)) => {
-                if p.items.len() != q.items.len() {
+                if !list_values_equal(p, q, &mut work) {
                     return false;
                 }
-                work.extend(p.items.iter().zip(&q.items));
             }
             // The same keys with equal values, in any order (decision 202).
             (Value::Map(p), Value::Map(q)) => {
@@ -881,8 +871,8 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                     }
                 }
             }
-            (Value::Range(a1, b1), Value::Range(a2, b2)) => {
-                if a1 != a2 || b1 != b2 {
+            (Value::Range(a1), Value::Range(a2)) => {
+                if a1 != a2 {
                     return false;
                 }
             }
@@ -913,7 +903,7 @@ pub enum Value {
     /// A map (Stage G3c).
     Map(Rc<crate::map::MapVal>),
     /// A range: `a..b`, either end missing.
-    Range(Option<i64>, Option<i64>),
+    Range(Rc<(Option<i64>, Option<i64>)>),
     /// `()`.
     Unit,
     /// A struct's field whose value moved out to be replaced (C10,
@@ -962,10 +952,10 @@ pub fn tensor_type_text(t: &Tensor) -> String {
     } else {
         t.dtype().as_str().to_owned()
     };
-    if t.shape.is_empty() {
+    if t.shape().is_empty() {
         dt
     } else {
-        let dims: Vec<String> = t.shape.iter().map(ToString::to_string).collect();
+        let dims: Vec<String> = t.shape().iter().map(ToString::to_string).collect();
         format!("tensor[{dt}; {}]", dims.join(", "))
     }
 }
@@ -988,26 +978,23 @@ pub fn shape_text(shape: &[usize]) -> String {
 pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
     let from = t.dtype();
     if from == to {
-        return Ok(Tensor {
-            weak: false,
-            bits: false,
-            idiv: false,
-            mark: None,
-            ..t.clone()
-        });
+        let mut out = t.clone();
+        *out = Default::default();
+        out.set_mark(None);
+        return Ok(out);
     }
     let n = t.len();
     let data = match to {
-        ElemType::Bool => Data::Bool((0..n).map(|i| t.data.bool_at(i)).collect()),
+        ElemType::Bool => Data::Bool((0..n).map(|i| t.bool_at(i)).collect()),
         ElemType::Num(d) if is_float(d) => {
             if t.is_float() || from == ElemType::Bool {
                 match d {
-                    Dtype::F32 => Data::F32(t.data.as_f32().into_owned()),
-                    _ => Data::from_f64(d, t.data.as_f64().into_owned()),
+                    Dtype::F32 => Data::F32(t.values_f32().into_owned()),
+                    _ => Data::from_f64(d, t.values_f64().into_owned()),
                 }
             } else {
                 // Integers: each rounded once to the target.
-                let v: Vec<i128> = (0..n).map(|i| t.data.i128_at(i)).collect();
+                let v: Vec<i128> = (0..n).map(|i| t.i128_at(i)).collect();
                 match d {
                     Dtype::F32 => Data::F32(v.iter().map(|x| *x as f32).collect()),
                     _ => Data::from_f64(d, v.iter().map(|x| *x as f64).collect()),
@@ -1019,7 +1006,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                 let (lo, hi) = int_range(d);
                 let mut out = Vec::with_capacity(n);
                 for i in 0..n {
-                    let x = t.data.f64_at(i);
+                    let x = t.f64_at(i);
                     if x.is_nan() {
                         return Err(Fail::new(format!("can't convert NaN to `{}`", d.as_str())));
                     }
@@ -1035,7 +1022,7 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                 }
                 out
             } else {
-                (0..n).map(|i| t.data.i128_at(i)).collect()
+                (0..n).map(|i| t.i128_at(i)).collect()
             };
             Data::from_i128(d, &v).map_err(|bad| {
                 let (lo, hi) = int_range(d);
@@ -1056,5 +1043,5 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
             })?
         }
     };
-    Ok(Tensor::new(t.shape.clone(), data))
+    Ok(Tensor::new(t.shape().to_vec(), data))
 }

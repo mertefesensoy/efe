@@ -400,7 +400,8 @@ What exists (describe content here, not branch status, which goes stale):
   (decision 75), for their test helpers.
 - The standard library is `std/prelude.efe` at the workspace root, built into
   `efe_resolve` with `include_str!`.
-- `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in every crate.
+- `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in the toolchain.
+  The only unsafe exception is the test allocator in decision 208.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves
   (Stage G1 lifts it for its listed changes only, decision 120 D1, and
@@ -1657,6 +1658,62 @@ G3c, decided with the owner (2026-12-19):
      250 nested map literals within 1 MiB in the stack tests. Commit as the
      work goes; open the PR; no merge before the owner's review on Linux.
 
+G3d, decided with the owner (2026-12-19):
+
+208. **Live allocation bytes decide G3d's memory acceptance.** Wrap
+     `System` with a counting global allocator in
+     `crates/efe_interp/tests/footprint.rs`. This is the repository's first
+     unsafe code. Keep the exception in that file's allocator implementation
+     alone, in a separate binary with one test because the counter is
+     process-wide. Gate on the increase from immediately before construction
+     until the completed value is held. Report the build peak too and
+     require the exact starting live count after drop. Use the same
+     counter on `main` and the candidate. Report Linux and Windows process
+     memory without additional unsafe code. A large gap above live bytes
+     goes to review and never decides acceptance. Allocator rounding can
+     turn a 64-byte request into 80 bytes on Linux, and process deltas
+     depend on earlier frees. Work locally toward the limits on Windows.
+     No WSL setup or Actions measurements. The owner measures Linux process
+     memory in the G3d review. G3d stays local until G3c (#27) has been
+     reviewed and merged, then goes up as its own PR.
+
+209. **Store ordinary numeric scalars inline, pack `list[i64]` as eight
+     bytes per entry and inline two enum fields beside the declaration.**
+     A 16-byte value vector with capacity 1,048,576 costs 16,777,216 bytes
+     before its header and cannot meet the 16 MB limit. A two-field enum
+     uses 48 bytes of payload and a 16-byte `Rc` header on x86-64. Prepare
+     non-generic fieldless variants at load so creating a cons chain does
+     not add a separate terminal allocation to the measured build.
+
+210. **G3c's 24 choices are signed off.** The owner reviewed `d7dea5f`
+     on Linux and PR #27 merged as `1943174`. Debug and release each
+     passed 994 tests. On new seeds, the moves fuzzer passed 100,000
+     programs and the boundary fuzzer passed 200,000 without a difference.
+     All map probes passed, typed inserts were within 2% of the unchecked
+     loop, reviewed counting and grouping forms were linear, and training
+     executed the same instructions as `main` with about 2% more wall
+     time. See `docs/implementations/2026-12-19-g3c-maps.md`.
+     **TODO for decision 190:** `m[i % 100] = push(get_or(m, i % 100, []), i)`
+     and `xs[i % 100] = push(xs[i % 100], i)` copy every iteration and run
+     quadratically. The list case dates to G3b. Separate occurrences lower
+     to distinct SSA values. Recognize identical side-effect-free key
+     expressions to recover both moves.
+
+211. **Self-hosting and training roadmap.** The first Efe backend emits
+     assembly for x86-64. Keep s390x as a TODO. Measure and improve
+     training speed before compiler throughput. Prioritize GPU tensor
+     kernels for training performance. Add CPU threads first, then
+     multiple GPUs on one machine, then multiple machines. The first OS,
+     ABI, assembly dialect, toolchain and GPU platform remain open.
+
+212. **Use instruction counts for G3d's remaining training speed gap.**
+     In the owner's Linux review of the G3d PR, compare quick-mode Tiny
+     Shakespeare with G3c. If G3d executes no more instructions, count
+     its small wall-time gap as code layout. If it executes more, use the
+     per-function counts to locate the extra work. The earlier unpinned
+     Windows profiles identify the faulty matmul assembly but their
+     per-function time deltas are not a matched comparison.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,
@@ -1913,12 +1970,11 @@ constants as patterns, unreachable arms, and the example.
   planned (decisions 181–188) and merged (PR #25, `7dd8ad8`, decision
   191). **G3b2 is merged** (PR #26, `513b886`, decision 198): carried
   types, their checks and decision 197's conversions. **G3c, maps, is
-  built** (decisions 200–207, with 163, 164, 167 and 168) on branch `g3c`
-  from `main` at `513b886`, committed as it went (record
-  `2026-12-19-g3c-maps.md`); its PR waits for the owner's review on Linux
-  before any merge (decision 207). Then G3d, compact values, whose
-  acceptance includes decision 199. Ask before each first commit and every
-  push.
+  merged** (PR #27, `1943174`). The owner signed off its 24 choices after
+  Linux review (decision 210). The self-hosting handoff merged next in
+  PR #28 (`802f829`). G3d's compact values are based on that revision.
+  Its acceptance includes decisions 169, 199, 208 and 212. Ask before
+  each first commit and every push.
 - **G3c's maps, in short:** `crates/efe_interp/src/map.rs` holds a map's
   entries in insertion order and an open-addressing table hashed with a
   fixed FNV-1a over a fixed encoding (README, "Maps" under "What running

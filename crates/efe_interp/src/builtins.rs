@@ -108,16 +108,16 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         Builtin::ZerosLike | Builtin::OnesLike => {
             let x = t(0)?;
             let one = c.func == Builtin::OnesLike;
-            let mut out = Tensor::new(x.shape.clone(), Data::filled(x.dtype(), x.len(), one));
+            let mut out = Tensor::new(x.shape().to_vec(), Data::filled(x.dtype(), x.len(), one));
             out.weak = x.weak;
             out
         }
         Builtin::Finite => {
             let x = t(0)?;
             let v = (0..x.len())
-                .map(|i| !x.is_float() || x.data.f64_at(i).is_finite())
+                .map(|i| !x.is_float() || x.f64_at(i).is_finite())
                 .collect();
-            Tensor::new(x.shape.clone(), Data::Bool(v))
+            Tensor::new(x.shape().to_vec(), Data::Bool(v))
         }
         Builtin::CrossEntropy => cross_entropy(t(0)?, t(1)?)?,
         Builtin::Embed => embed(t(0)?, t(1)?)?,
@@ -151,13 +151,13 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                 )));
             }
             let x = t(0)?;
-            if x.shape.is_empty() {
+            if x.shape().is_empty() {
                 return Err(Fail::new(
                     "`len` needs a tensor of rank 1 or more, not a scalar",
                 ));
             }
             let a = axis(c.options, x.rank(), name)?.unwrap_or(0);
-            Tensor::i64(i64::try_from(x.shape[a]).unwrap_or(i64::MAX))
+            Tensor::i64(i64::try_from(x.shape()[a]).unwrap_or(i64::MAX))
         }
         Builtin::Transpose => {
             let x = t(0)?;
@@ -172,18 +172,11 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
                     "`reshape` can't make {} elements into {}: {} has {} elements",
                     x.len(),
                     shape_text(&shape),
-                    shape_text(&x.shape),
+                    shape_text(x.shape()),
                     x.len()
                 )));
             }
-            Tensor {
-                shape,
-                data: x.data.clone(),
-                weak: x.weak,
-                bits: x.bits,
-                idiv: x.idiv,
-                mark: None,
-            }
+            x.reshape(shape)
         }
         Builtin::Zeros | Builtin::Ones => {
             let shape = sizes(c.args, name)?;
@@ -402,7 +395,7 @@ fn temperature(options: &[(BuiltinOpt, Value)]) -> Result<f64, Fail> {
 /// with a weight if rounding leaves none. NaN and `+inf` are errors, and so
 /// is a row with no finite logit.
 pub fn sample(x: &Tensor, t: f64, rng: &mut Rng) -> Result<Tensor, Fail> {
-    let Some((&v, rows_shape)) = x.shape.split_last() else {
+    let Some((&v, rows_shape)) = x.shape().split_last() else {
         return Err(Fail::new(
             "`sample` needs logits with at least one dimension, not a scalar",
         ));
@@ -417,7 +410,7 @@ pub fn sample(x: &Tensor, t: f64, rng: &mut Rng) -> Result<Tensor, Fail> {
     let mut out: Vec<i64> = try_vec_with_capacity(rows, rows_shape)?;
     let mut weights = Vec::with_capacity(v);
     for r in 0..rows {
-        let row = (0..v).map(|j| x.data.f64_at(r * v + j));
+        let row = (0..v).map(|j| x.f64_at(r * v + j));
         let mut m = f64::NEG_INFINITY;
         for (j, l) in row.clone().enumerate() {
             if l.is_nan() || l == f64::INFINITY {
@@ -468,9 +461,9 @@ fn map_float(
     f64fn: fn(f64) -> f64,
 ) -> Result<Tensor, Fail> {
     let data = match x.dtype() {
-        ElemType::Num(Dtype::F64) => Data::F64(x.data.as_f64().iter().map(|v| f64fn(*v)).collect()),
+        ElemType::Num(Dtype::F64) => Data::F64(x.values_f64().iter().map(|v| f64fn(*v)).collect()),
         ElemType::Num(d) if is_float(d) => {
-            Data::from_f32(d, x.data.as_f32().iter().map(|v| f32fn(*v)).collect())
+            Data::from_f32(d, x.values_f32().iter().map(|v| f32fn(*v)).collect())
         }
         other => {
             return Err(Fail::new(format!(
@@ -480,7 +473,7 @@ fn map_float(
             .hint("convert, as in `f32(x)`"));
         }
     };
-    let mut t = Tensor::new(x.shape.clone(), data);
+    let mut t = Tensor::new(x.shape().to_vec(), data);
     t.weak = x.weak;
     Ok(t)
 }
@@ -498,9 +491,9 @@ fn gelu64(x: f64) -> f64 {
 fn abs(x: &Tensor) -> Result<Tensor, Fail> {
     match x.dtype() {
         ElemType::Num(d) if !is_float(d) => {
-            let v: Vec<i128> = (0..x.len()).map(|i| x.data.i128_at(i).abs()).collect();
+            let v: Vec<i128> = (0..x.len()).map(|i| x.i128_at(i).abs()).collect();
             let data = Data::from_i128(d, &v).map_err(|bad| ops::overflow("abs", bad, d))?;
-            let mut t = Tensor::new(x.shape.clone(), data);
+            let mut t = Tensor::new(x.shape().to_vec(), data);
             t.weak = x.weak;
             Ok(t)
         }
@@ -523,7 +516,7 @@ fn round_like(
 
 fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let name = func.name();
-    let shape = ops::broadcast(name, &a.shape, &b.shape)?;
+    let shape = ops::broadcast(name, a.shape(), b.shape())?;
     let (dt, weak) = ops::common_dtype(name, a, b)?;
     let (a, b) = (ops::settle(a, dt, weak)?, ops::settle(b, dt, weak)?);
     let (a, b) = (a.as_ref(), b.as_ref());
@@ -542,14 +535,14 @@ fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let data = match dt {
         ElemType::Num(d) if is_float(d) => {
             let v: Vec<f64> = (0..n)
-                .map(|i| pick(a.data.f64_at(i % la), b.data.f64_at(i % lb)))
+                .map(|i| pick(a.f64_at(i % la), b.f64_at(i % lb)))
                 .collect();
             Data::from_f64(d, v)
         }
         ElemType::Num(d) => {
             let v: Vec<i128> = (0..n)
                 .map(|i| {
-                    let (x, y) = (a.data.i128_at(i % la), b.data.i128_at(i % lb));
+                    let (x, y) = (a.i128_at(i % la), b.i128_at(i % lb));
                     if max { x.max(y) } else { x.min(y) }
                 })
                 .collect();
@@ -581,7 +574,7 @@ fn split(shape: &[usize], axis: Option<usize>) -> (usize, usize, usize, Vec<usiz
 
 fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
     let name = func.name();
-    let (outer, n, inner, shape) = split(&x.shape, axis);
+    let (outer, n, inner, shape) = split(x.shape(), axis);
     if n == 0 && matches!(func, Builtin::Max | Builtin::Min) {
         return Err(Fail::new(format!(
             "`{name}` of an empty tensor has no value"
@@ -592,7 +585,7 @@ fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail
         ElemType::Bool => return Err(Fail::new(format!("`{name}` needs numbers, not `bool`"))),
         ElemType::Num(d) if is_float(d) => {
             let wide = d == Dtype::F64;
-            let vals = x.data.as_f64();
+            let vals = x.values_f64();
             // Over an empty axis the result can be far larger than `x`.
             let mut out: Vec<f64> = try_vec_with_capacity(element_count(&shape)?, &shape)?;
             for o in 0..outer {
@@ -618,7 +611,7 @@ fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail
             let mut out: Vec<i128> = try_vec_with_capacity(element_count(&shape)?, &shape)?;
             for o in 0..outer {
                 for i in 0..inner {
-                    let vals = (0..n).map(|k| x.data.i128_at(at(o, k, i)));
+                    let vals = (0..n).map(|k| x.i128_at(at(o, k, i)));
                     let r = match func {
                         // An `i128` can't overflow on any real tensor; the
                         // result is then checked into its type.
@@ -683,11 +676,11 @@ fn fold32(func: Builtin, n: usize, get: impl Fn(usize) -> f32) -> f32 {
 
 /// `softmax` over `axis` (the last by default): `exp(x - max) / sum`.
 fn softmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
-    if x.shape.is_empty() {
+    if x.shape().is_empty() {
         return Err(Fail::new("`softmax` needs a tensor of rank 1 or more"));
     }
     let a = axis.unwrap_or(x.rank() - 1);
-    let (outer, n, inner, _) = split(&x.shape, Some(a));
+    let (outer, n, inner, _) = split(x.shape(), Some(a));
     let at = |o: usize, k: usize, i: usize| o * n * inner + k * inner + i;
     let d = match x.dtype() {
         ElemType::Num(d) if is_float(d) => d,
@@ -699,7 +692,7 @@ fn softmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
         }
     };
     let data = if d == Dtype::F64 {
-        let v = x.data.as_f64();
+        let v = x.values_f64();
         let mut out = vec![0.0f64; v.len()];
         for o in 0..outer {
             for i in 0..inner {
@@ -714,7 +707,7 @@ fn softmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
         }
         Data::F64(out)
     } else {
-        let v = x.data.as_f32();
+        let v = x.values_f32();
         let mut out = vec![0.0f32; v.len()];
         for o in 0..outer {
             for i in 0..inner {
@@ -729,7 +722,7 @@ fn softmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
         }
         Data::from_f32(d, out)
     };
-    let mut t = Tensor::new(x.shape.clone(), data);
+    let mut t = Tensor::new(x.shape().to_vec(), data);
     t.weak = x.weak;
     Ok(t)
 }
@@ -754,15 +747,15 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
         )));
     }
     let r = logits.rank();
-    if r == 0 || logits.shape[..r - 1] != targets.shape[..] {
+    if r == 0 || logits.shape()[..r - 1] != targets.shape()[..] {
         return Err(Fail::new(format!(
             "the shapes of `cross_entropy` don't match: logits {} and targets {}",
-            shape_text(&logits.shape),
-            shape_text(&targets.shape)
+            shape_text(logits.shape()),
+            shape_text(targets.shape())
         ))
         .hint("the logits have one more dimension than the targets: the classes"));
     }
-    let c = logits.shape[r - 1];
+    let c = logits.shape()[r - 1];
     let positions = targets.len();
     if positions == 0 || c == 0 {
         return Err(Fail::new(
@@ -771,7 +764,7 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
     }
     let mut ts = Vec::with_capacity(positions);
     for p in 0..positions {
-        let t = targets.data.i128_at(p);
+        let t = targets.i128_at(p);
         let Some(t) = usize::try_from(t).ok().filter(|t| *t < c) else {
             return Err(Fail::new(format!(
                 "target {t} is out of range for {c} classes (at position {p})"
@@ -779,7 +772,7 @@ fn cross_entropy(logits: &Tensor, targets: &Tensor) -> Result<Tensor, Fail> {
         };
         ts.push(t);
     }
-    let v = logits.data.as_f64();
+    let v = logits.values_f64();
     let loss = if d == Dtype::F64 {
         cross_entropy_f64(&v, &ts, c) as f32
     } else {
@@ -833,7 +826,7 @@ pub(crate) fn cross_entropy_grad(logits: &[f64], targets: &[usize], c: usize, g:
 /// index along it for each position of the others. The first of ties wins,
 /// and a NaN beats every number (the first NaN wins), as in `max` (C18).
 fn argmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
-    let (outer, n, inner, shape) = split(&x.shape, axis);
+    let (outer, n, inner, shape) = split(x.shape(), axis);
     if n == 0 {
         return Err(Fail::new("`argmax` of an empty tensor has no value"));
     }
@@ -847,18 +840,18 @@ fn argmax(x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail> {
             let at = |k: usize| o * n * inner + k * inner + i;
             let mut best = 0usize;
             if float {
-                let mut bv = x.data.f64_at(at(0));
+                let mut bv = x.f64_at(at(0));
                 for k in 1..n {
-                    let v = x.data.f64_at(at(k));
+                    let v = x.f64_at(at(k));
                     if !bv.is_nan() && (v.is_nan() || v > bv) {
                         best = k;
                         bv = v;
                     }
                 }
             } else {
-                let mut bv = x.data.i128_at(at(0));
+                let mut bv = x.i128_at(at(0));
                 for k in 1..n {
-                    let v = x.data.i128_at(at(k));
+                    let v = x.i128_at(at(k));
                     if v > bv {
                         best = k;
                         bv = v;
@@ -876,7 +869,7 @@ fn embed(table: &Tensor, tokens: &Tensor) -> Result<Tensor, Fail> {
     if table.rank() != 2 {
         return Err(Fail::new(format!(
             "`embed` needs a table of rank 2, not {}",
-            shape_text(&table.shape)
+            shape_text(table.shape())
         )));
     }
     if !tokens.is_int() {
@@ -888,10 +881,10 @@ fn embed(table: &Tensor, tokens: &Tensor) -> Result<Tensor, Fail> {
     if tokens.rank() + 1 > efe_parser::MAX_RANK {
         return Err(rank_limit(tokens.rank() + 1));
     }
-    let (rows, d) = (table.shape[0], table.shape[1]);
+    let (rows, d) = (table.shape()[0], table.shape()[1]);
     let mut starts = Vec::with_capacity(tokens.len());
     for p in 0..tokens.len() {
-        let t = tokens.data.i128_at(p);
+        let t = tokens.i128_at(p);
         match usize::try_from(t).ok().filter(|t| *t < rows) {
             Some(t) => starts.push(t * d),
             None => {
@@ -901,17 +894,17 @@ fn embed(table: &Tensor, tokens: &Tensor) -> Result<Tensor, Fail> {
             }
         }
     }
-    let mut shape = tokens.shape.clone();
+    let mut shape = tokens.shape().to_vec();
     shape.push(d);
     element_count(&shape)?;
-    let data = table.data.try_gather_blocks(&starts, d, &shape)?;
+    let data = table.data().try_gather_blocks(&starts, d, &shape)?;
     Ok(Tensor::new(shape, data))
 }
 
 /// `x` with dimensions `axes` (the last two by default) swapped.
 fn transpose(x: &Tensor, axes: Option<(usize, usize)>) -> Result<Tensor, Fail> {
-    let (indices, shape) = transpose_indices(&x.shape, axes)?;
-    let mut t = Tensor::new(shape, x.data.gather(&indices));
+    let (indices, shape) = transpose_indices(x.shape(), axes)?;
+    let mut t = Tensor::new(shape, x.data().gather(&indices));
     t.weak = x.weak;
     Ok(t)
 }
@@ -960,8 +953,8 @@ pub(crate) fn transpose_indices(
 /// `x` stretched to `target`: dimensions line up from the right, and only a
 /// size of 1 stretches; leading dimensions may be added.
 fn expand(x: &Tensor, target: &[usize]) -> Result<Tensor, Fail> {
-    let indices = expand_indices(&x.shape, target)?;
-    let mut t = Tensor::new(target.to_vec(), x.data.try_gather(&indices, target)?);
+    let indices = expand_indices(x.shape(), target)?;
+    let mut t = Tensor::new(target.to_vec(), x.data().try_gather(&indices, target)?);
     t.weak = x.weak;
     Ok(t)
 }
@@ -1064,7 +1057,7 @@ fn text_arg(args: &[Value], name: &str) -> Result<std::rc::Rc<String>, Fail> {
 /// The bytes of a `u8` row, for `from_utf8` and `from_utf8_lossy`.
 fn byte_row(args: &[Value], name: &str) -> Result<Vec<u8>, Fail> {
     let t = tensor(args, 0, name)?;
-    match (&*t.data, t.rank()) {
+    match (&*t.data(), t.rank()) {
         (Data::U8(v), 1) => Ok(v.clone()),
         _ => Err(Fail::new(format!(
             "`{name}` takes a `tensor[u8; _]`, not `{}`",

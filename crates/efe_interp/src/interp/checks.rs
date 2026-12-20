@@ -12,6 +12,7 @@ use efe_ir::{CheckReason, FuncId, Op, ValueId};
 use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
+use super::sites::Site;
 use super::{Env, Frame, Interp, R};
 use crate::carried::{Clash, HAS_DT, RtDt, RtKind, RtTy, SHARED, WEAK};
 use crate::error::Fail;
@@ -80,15 +81,9 @@ impl<'m> Interp<'m, '_> {
     /// that is closed (interned, so lists of one type share it), else what
     /// its items have, joined. Items of a different kind, element type or
     /// rank are an error (decision 193).
-    pub(super) fn new_list(
-        &self,
-        static_ty: Option<&'m Ty>,
-        items: Vec<Value>,
-    ) -> Result<Value, Fail> {
-        if let Some(Ty::List { args }) = static_ty {
-            if let Some(elem) = args.first().and_then(|a| self.types.closed_site(a)) {
-                return Ok(Value::List(Rc::new(ListVal::new(items, elem))));
-            }
+    pub(super) fn new_list(&self, site: &Site, items: Vec<Value>) -> Result<Value, Fail> {
+        if let Site::List(elem) = site {
+            return Ok(Value::List(Rc::new(ListVal::new(items, Rc::clone(elem)))));
         }
         let mut elem = self.types.unknown();
         for item in &items {
@@ -106,17 +101,17 @@ impl<'m> Interp<'m, '_> {
                 }
             }
         }
-        let mut list = ListVal::new(items, Rc::clone(&elem));
+        let mut items = items;
         // Items joined to a known type convert to it, as `retype` does.
         if elem.flags & HAS_DT != 0 {
-            for (i, it) in list.items.iter_mut().enumerate() {
+            for (i, it) in items.iter_mut().enumerate() {
                 if holds_weak(it) {
                     let v = std::mem::replace(it, Value::Unit);
                     *it = self.convert(v, &elem, Spot::Item(i))?;
                 }
             }
         }
-        Ok(Value::List(Rc::new(list)))
+        Ok(Value::List(Rc::new(ListVal::new(items, elem))))
     }
 
     /// The carried element type after `item` joins `list`, or `None` if it
@@ -152,13 +147,14 @@ impl<'m> Interp<'m, '_> {
     /// `elem` gives a type, its items convert, once (decision 197).
     pub(super) fn retype(&self, list: &mut ListVal, elem: Rc<RtTy>) -> Result<(), Fail> {
         if list.elem.flags & WEAK != 0 && elem.flags & HAS_DT != 0 {
-            for (i, it) in list.items.iter_mut().enumerate() {
+            for (i, it) in list.items.values_mut().iter_mut().enumerate() {
                 if holds_weak(it) {
                     let v = std::mem::replace(it, Value::Unit);
                     *it = self.convert(v, &elem, Spot::Item(i))?;
                 }
             }
         }
+        list.items.pack(&elem);
         list.elem = elem;
         Ok(())
     }
@@ -187,7 +183,7 @@ impl<'m> Interp<'m, '_> {
         &self,
         def: DefId,
         variant: u32,
-        static_ty: &'m Ty,
+        site: &Site,
         fields: &mut [Value],
     ) -> Result<Option<Rc<RtTy>>, Fail> {
         let Some(layout) = self.m.enum_of(def) else {
@@ -196,8 +192,8 @@ impl<'m> Interp<'m, '_> {
         if layout.type_params.is_empty() {
             return Ok(None);
         }
-        if let Some(closed) = self.types.closed_site(static_ty) {
-            return Ok(Some(closed));
+        if let Site::Enum(closed) = site {
+            return Ok(Some(Rc::clone(closed)));
         }
         let params = &layout.type_params;
         // On the stack for up to four type parameters: this runs for every
@@ -216,9 +212,9 @@ impl<'m> Interp<'m, '_> {
         } else {
             (&mut big, &mut big_from)
         };
-        if let Ty::Enum { args, .. } = static_ty {
+        if let Site::Partial(args) = site {
             for (b, a) in binds.iter_mut().zip(args) {
-                *b = self.types.closed_site(a);
+                b.clone_from(a);
             }
         }
         let names = layout.variants.get(variant as usize);
@@ -709,17 +705,20 @@ impl<'m> Interp<'m, '_> {
                 Job::Enum { def, variant, n } => {
                     let mut fields = done.split_off(done.len() - n);
                     // From the fields as converted, as for a list.
-                    let ty = self.enum_carried(def, variant, &UNKNOWN_TY, &mut fields)?;
+                    let ty = self.enum_carried(def, variant, &Site::Dynamic, &mut fields)?;
                     done.push(Value::Enum(Rc::new(crate::value::EnumVal {
                         def,
                         variant,
-                        fields,
+                        fields: fields.into(),
                         ty,
                     })));
                 }
                 Job::Struct { def, n } => {
                     let fields = done.split_off(done.len() - n);
-                    done.push(Value::Struct(Rc::new(crate::value::Agg { def, fields })));
+                    done.push(Value::Struct(Rc::new(crate::value::Agg {
+                        def,
+                        fields: fields.into(),
+                    })));
                 }
                 Job::Map { cache, n } => {
                     let flat = done.split_off(done.len() - 2 * n);
@@ -789,9 +788,9 @@ impl<'m> Interp<'m, '_> {
                     }
                 }
                 let (items, cache) = match Rc::try_unwrap(l) {
-                    Ok(mut owned) => (std::mem::take(&mut owned.items), None),
+                    Ok(mut owned) => (std::mem::take(&mut owned.items).into_values(), None),
                     Err(shared) => {
-                        let items = shared.items.clone();
+                        let items = shared.items.clone().into_values();
                         (items, key.map(|k| (shared, k)))
                     }
                 };
@@ -822,7 +821,7 @@ impl<'m> Interp<'m, '_> {
                     variant,
                     n: fields.len(),
                 });
-                for (f, val) in declared.iter().zip(fields).rev() {
+                for (f, val) in declared.iter().zip(fields.into_vec()).rev() {
                     let t = self.types.target(&f.ty, &layout.type_params, args, 0);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
                 }
@@ -876,7 +875,7 @@ impl<'m> Interp<'m, '_> {
                     def: *d,
                     n: fields.len(),
                 });
-                for (f, val) in layout.fields.iter().zip(fields).rev() {
+                for (f, val) in layout.fields.iter().zip(fields.into_vec()).rev() {
                     let t = self.types.target(&f.ty, &layout.type_params, args, 0);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
                 }
@@ -899,14 +898,14 @@ impl<'m> Interp<'m, '_> {
                 Spot::Item(_) | Spot::Field(_) | Spot::Key(_) | Spot::Value(_),
                 ElemType::Num(d),
                 true,
-            ) = (spot, e, t.shape.is_empty() && !t.idiv)
+            ) = (spot, e, t.shape().is_empty() && !t.idiv)
             else {
                 return err;
             };
             let shown = if t.is_float() {
-                crate::format::float_text(t.data.f64_at(0))
+                crate::format::float_text(t.f64_at(0))
             } else {
-                t.data.i128_at(0).to_string()
+                t.i128_at(0).to_string()
             };
             if crate::value::is_float(d) {
                 Fail::new(format!(
@@ -924,10 +923,6 @@ impl<'m> Interp<'m, '_> {
         })
     }
 }
-
-/// An unknown static type with the module's lifetime, for a rebuilt enum
-/// that derives its type from its fields.
-static UNKNOWN_TY: Ty = Ty::Unknown;
 
 /// True if a conversion gave `new` for `old`: another value, or a weak
 /// number that took a type.

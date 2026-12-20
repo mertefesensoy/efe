@@ -283,7 +283,9 @@ impl Tape {
 
     /// The node of `t` on this tape, if it is tracked here.
     pub(crate) fn node_of(&self, t: &Tensor) -> Option<u32> {
-        t.mark.filter(|m| m.tape == self.generation).map(|m| m.node)
+        t.mark()
+            .filter(|m| m.tape == self.generation)
+            .map(|m| m.node)
     }
 
     /// Whether node `n` is a buffer's leaf.
@@ -301,13 +303,13 @@ impl Tape {
         self.nodes.push(Node {
             rule: Rule::Leaf { buffer },
             parents: Vec::new(),
-            shape: t.shape.clone(),
+            shape: t.shape().to_vec(),
             len: t.len(),
         });
-        t.mark = Some(Mark {
+        t.set_mark(Some(Mark {
             tape: self.generation,
             node: id,
-        });
+        }));
     }
 
     fn node_id(&self) -> u32 {
@@ -326,8 +328,10 @@ impl Tape {
         // save nothing (`y = y + x` in a loop) is capped too.
         let mut bytes = rule.own_bytes() + node_bytes(out.rank(), parents.len());
         for t in rule.saved() {
-            if self.counted.insert(Rc::as_ptr(&t.data) as usize) {
-                bytes += t.data.byte_len();
+            if let Some(data) = t.shared_data() {
+                if self.counted.insert(Rc::as_ptr(data) as usize) {
+                    bytes += data.byte_len();
+                }
             }
         }
         self.bytes = self.bytes.saturating_add(bytes);
@@ -347,13 +351,13 @@ impl Tape {
         self.nodes.push(Node {
             rule,
             parents,
-            shape: out.shape.clone(),
+            shape: out.shape().to_vec(),
             len: out.len(),
         });
-        out.mark = Some(Mark {
+        out.set_mark(Some(Mark {
             tape: self.generation,
             node: id,
-        });
+        }));
         Ok(())
     }
 
@@ -443,7 +447,7 @@ impl Tape {
                 }
             }
             Rule::Mul(a, b) | Rule::Div(a, b) | Rule::Rem(a, b) => {
-                let (x, y) = (a.data.as_f64(), b.data.as_f64());
+                let (x, y) = (a.values_f64(), b.values_f64());
                 let (la, lb) = (x.len().max(1), y.len().max(1));
                 let rule = &node.rule;
                 if let Some(p) = parent(0) {
@@ -471,7 +475,7 @@ impl Tape {
                 }
             }
             Rule::Pow(a, b, out) => {
-                let (x, y, z) = (a.data.as_f64(), b.data.as_f64(), out.data.as_f64());
+                let (x, y, z) = (a.values_f64(), b.values_f64(), out.values_f64());
                 let (la, lb) = (x.len().max(1), y.len().max(1));
                 if let Some(p) = parent(0) {
                     let d = acc(adj, p, len_of(p));
@@ -499,7 +503,7 @@ impl Tape {
             Rule::MatMul(a, b) => matmul_back(a, b, g, parent(0), parent(1), adj, &self.nodes),
             Rule::Map(f, saved) => {
                 if let Some(p) = parent(0) {
-                    let s = saved.data.as_f64();
+                    let s = saved.values_f64();
                     let d = acc(adj, p, n);
                     for i in 0..n {
                         d[i] += g[i] * map_slope(*f, s[i]);
@@ -508,7 +512,7 @@ impl Tape {
             }
             Rule::Softmax(y, axis) => {
                 if let Some(p) = parent(0) {
-                    let y = y.data.as_f64();
+                    let y = y.values_f64();
                     let (outer, k, inner) = split3(&node.shape, Some(*axis));
                     let d = acc(adj, p, n);
                     for o in 0..outer {
@@ -525,8 +529,8 @@ impl Tape {
             Rule::Reduce(f, x, out, axis) => {
                 if let Some(p) = parent(0) {
                     let shape = &self.nodes[p].shape;
-                    let xs = x.data.as_f64();
-                    let ys = out.data.as_f64();
+                    let xs = x.values_f64();
+                    let ys = out.values_f64();
                     let (outer, k, inner) = split3(shape, *axis);
                     let d = acc(adj, p, len_of(p));
                     for o in 0..outer {
@@ -633,9 +637,9 @@ impl Tape {
                 }
             }
             Rule::Unembed(h, table) => {
-                let (hs, ts) = (h.data.as_f64(), table.data.as_f64());
-                let width = *table.shape.last().unwrap_or(&1);
-                let vocab = table.shape.first().copied().unwrap_or(0);
+                let (hs, ts) = (h.values_f64(), table.values_f64());
+                let width = *table.shape().last().unwrap_or(&1);
+                let vocab = table.shape().first().copied().unwrap_or(0);
                 let positions = hs.len().checked_div(width).unwrap_or(0);
                 if let Some(p) = parent(0) {
                     let d = acc(adj, p, len_of(p));
@@ -662,11 +666,11 @@ impl Tape {
             }
             Rule::CrossEntropy(logits, targets) => {
                 if let Some(p) = parent(0) {
-                    let c = *logits.shape.last().unwrap_or(&1);
+                    let c = *logits.shape().last().unwrap_or(&1);
                     let t: Vec<usize> = (0..targets.len())
-                        .map(|q| usize::try_from(targets.data.i128_at(q)).unwrap_or(0))
+                        .map(|q| usize::try_from(targets.i128_at(q)).unwrap_or(0))
                         .collect();
-                    let grad = builtins::cross_entropy_grad(&logits.data.as_f64(), &t, c, g[0]);
+                    let grad = builtins::cross_entropy_grad(&logits.values_f64(), &t, c, g[0]);
                     let d = acc(adj, p, len_of(p));
                     for (di, gi) in d.iter_mut().zip(grad) {
                         *di += gi;
@@ -674,7 +678,7 @@ impl Tape {
                 }
             }
             Rule::Extremum(max, a, b) => {
-                let (x, y) = (a.data.as_f64(), b.data.as_f64());
+                let (x, y) = (a.values_f64(), b.values_f64());
                 let (la, lb) = (x.len().max(1), y.len().max(1));
                 // C18: the larger (smaller) side takes it; ties split it.
                 let share = |i: usize| -> (f64, f64) {
@@ -781,24 +785,24 @@ fn matmul_back(
     adj: &mut [Option<Vec<f64>>],
     nodes: &[Node],
 ) {
-    let (x, y) = (a.data.as_f64(), b.data.as_f64());
+    let (x, y) = (a.values_f64(), b.values_f64());
     let a_vec = a.rank() == 1;
     let b_vec = b.rank() == 1;
     let (n, k) = if a_vec {
-        (1, a.shape[0])
+        (1, a.shape()[0])
     } else {
-        (a.shape[a.rank() - 2], a.shape[a.rank() - 1])
+        (a.shape()[a.rank() - 2], a.shape()[a.rank() - 1])
     };
-    let m = if b_vec { 1 } else { b.shape[b.rank() - 1] };
+    let m = if b_vec { 1 } else { b.shape()[b.rank() - 1] };
     let a_count: usize = if a_vec {
         1
     } else {
-        a.shape[..a.rank() - 2].iter().product::<usize>().max(1)
+        a.shape()[..a.rank() - 2].iter().product::<usize>().max(1)
     };
     let b_count: usize = if b_vec {
         1
     } else {
-        b.shape[..b.rank() - 2].iter().product::<usize>().max(1)
+        b.shape()[..b.rank() - 2].iter().product::<usize>().max(1)
     };
     let (sa, sb, so) = (n * k, k * m, n * m);
     let count = g.len().checked_div(so).unwrap_or(0);
@@ -876,11 +880,11 @@ pub(crate) fn rule(op: Op<'_>, inputs: &[&Tensor], out: &Tensor) -> Result<Optio
             item_len: inputs.first().map_or(0, |t| t.len()),
         }),
         Op::Index(indices) => {
-            let (starts, block, _) = index::select(&x(0)?.shape, indices)?;
+            let (starts, block, _) = index::select(x(0)?.shape(), indices)?;
             Some(Rule::Index { starts, block })
         }
         Op::IndexSet(indices) => {
-            let (starts, block, _) = index::select(&x(0)?.shape, indices)?;
+            let (starts, block, _) = index::select(x(0)?.shape(), indices)?;
             Some(Rule::IndexSet {
                 starts,
                 block,
@@ -928,18 +932,18 @@ fn builtin_rule(
         Builtin::CrossEntropy => Rule::CrossEntropy(x0, x(1)?),
         Builtin::Embed => {
             let tokens = x(1)?;
-            let d = x0.shape.get(1).copied().unwrap_or(0);
+            let d = x0.shape().get(1).copied().unwrap_or(0);
             let starts = (0..tokens.len())
-                .map(|q| usize::try_from(tokens.data.i128_at(q)).unwrap_or(0) * d)
+                .map(|q| usize::try_from(tokens.i128_at(q)).unwrap_or(0) * d)
                 .collect();
             Rule::Embed { starts, d }
         }
         Builtin::Unembed => Rule::Unembed(x0, x(1)?),
         Builtin::Transpose => {
             let axes = builtins::transpose_axes(args, x0.rank())?;
-            Rule::Gather(builtins::transpose_indices(&x0.shape, axes)?.0)
+            Rule::Gather(builtins::transpose_indices(x0.shape(), axes)?.0)
         }
-        Builtin::Expand => Rule::Gather(builtins::expand_indices(&x0.shape, &out.shape)?),
+        Builtin::Expand => Rule::Gather(builtins::expand_indices(x0.shape(), out.shape())?),
         Builtin::Reshape => Rule::Same,
         Builtin::Maximum => Rule::Extremum(true, x0, x(1)?),
         Builtin::Minimum => Rule::Extremum(false, x0, x(1)?),
@@ -987,7 +991,7 @@ pub(crate) fn float_dtype(t: &Tensor) -> Option<Dtype> {
 pub(crate) fn detach(v: Value) -> Value {
     match v {
         Value::Tensor(mut t) => {
-            t.mark = None;
+            t.set_mark(None);
             Value::Tensor(t)
         }
         Value::Struct(a) => Value::Struct(detach_fields(a)),
@@ -999,7 +1003,7 @@ pub(crate) fn detach(v: Value) -> Value {
 fn detach_fields(mut a: Rc<Agg>) -> Rc<Agg> {
     if a.fields.iter().any(has_mark) {
         let agg = Rc::make_mut(&mut a);
-        for field in &mut agg.fields {
+        for field in agg.fields.iter_mut() {
             let v = std::mem::replace(field, Value::Unit);
             *field = detach(v);
         }
@@ -1009,7 +1013,7 @@ fn detach_fields(mut a: Rc<Agg>) -> Rc<Agg> {
 
 fn has_mark(v: &Value) -> bool {
     match v {
-        Value::Tensor(t) => t.mark.is_some(),
+        Value::Tensor(t) => t.mark().is_some(),
         Value::Struct(a) | Value::Layer(a) => a.fields.iter().any(has_mark),
         _ => false,
     }

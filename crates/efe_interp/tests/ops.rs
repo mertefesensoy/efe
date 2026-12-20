@@ -63,6 +63,16 @@ fn matmul_follows_numpy() {
     // Batch dimensions: [2, 1, 2] @ [2, 1] is [2, 1, 1]; the right side repeats.
     let src = "let a = [[[1.0, 2.0]], [[3.0, 4.0]]];\nlet b = [[1.0], [1.0]];\nprint(a @ b);";
     assert_eq!(main(src), "[[[3.0]], [[7.0]]]\n");
+    assert_eq!(
+        main(
+            "let a = f32([[[1.0, 2.0]], [[3.0, 4.0]]]);\nlet b = f32([[[1.0], [2.0]], [[3.0], [4.0]]]);\nprint(a @ b);"
+        ),
+        "[[[5.0]], [[25.0]]]\n"
+    );
+    assert_eq!(
+        main("print(f32(zeros(2, 0)) @ f32(zeros(0, 1)));"),
+        "[[0.0], [0.0]]\n"
+    );
     // Integers multiply exactly.
     assert_eq!(main("print([[1, 2]] @ [[3], [4]]);"), "[[11]]\n");
 }

@@ -87,8 +87,8 @@ pub fn common_dtype(symbol: &str, a: &Tensor, b: &Tensor) -> Result<(ElemType, b
     }
     // A typed scalar with a tensor of its kind takes the tensor's type.
     for (s, other) in [(a, b), (b, a)] {
-        if s.shape.is_empty()
-            && !other.shape.is_empty()
+        if s.shape().is_empty()
+            && !other.shape().is_empty()
             && kind(s) == kind(other)
             && da != ElemType::Bool
             && db != ElemType::Bool
@@ -128,7 +128,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
         return shift(op, a, b);
     }
     let symbol = op.symbol();
-    let shape = broadcast(symbol, &a.shape, &b.shape)?;
+    let shape = broadcast(symbol, a.shape(), b.shape())?;
     let bits = a.bits || b.bits || matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor);
     let idiv = a.idiv || b.idiv || op == BinOp::Div;
     let (dt, weak) = common_dtype(symbol, a, b)?;
@@ -148,7 +148,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
             Data::Bool(
                 (0..n)
                     .map(|i| {
-                        let (x, y) = (a.data.bool_at(i % la), b.data.bool_at(i % lb));
+                        let (x, y) = (a.bool_at(i % la), b.bool_at(i % lb));
                         if and { x && y } else { x || y }
                     })
                     .collect(),
@@ -166,12 +166,12 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
                 return Err(Fail::new(format!("`{symbol}` needs numbers, not `bool`")));
             }
             ElemType::Num(Dtype::F64) => {
-                let (x, y) = (a.data.as_f64(), b.data.as_f64());
+                let (x, y) = (a.values_f64(), b.values_f64());
                 let v: Vec<f64> = (0..n).map(|i| float_op(op, x[i % la], y[i % lb])).collect();
                 Data::F64(v)
             }
             ElemType::Num(d) if is_float(d) => {
-                let (x, y) = (a.data.as_f32(), b.data.as_f32());
+                let (x, y) = (a.values_f32(), b.values_f32());
                 let v: Vec<f32> = (0..n)
                     .map(|i| float_op32(op, x[i % la], y[i % lb]))
                     .collect();
@@ -180,12 +180,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
             ElemType::Num(d) => {
                 let mut v = Vec::with_capacity(n);
                 for i in 0..n {
-                    v.push(int_op(
-                        op,
-                        a.data.i128_at(i % la),
-                        b.data.i128_at(i % lb),
-                        d,
-                    )?);
+                    v.push(int_op(op, a.i128_at(i % la), b.i128_at(i % lb), d)?);
                 }
                 if weak {
                     weak_ints(&v).map_err(|bad| {
@@ -230,12 +225,12 @@ fn compare(op: BinOp, dt: ElemType, a: &Tensor, b: &Tensor, n: usize) -> Result<
                 )));
             }
             (0..n)
-                .map(|i| test(a.data.bool_at(i % la).cmp(&b.data.bool_at(i % lb))))
+                .map(|i| test(a.bool_at(i % la).cmp(&b.bool_at(i % lb))))
                 .collect()
         }
         ElemType::Num(d) if is_float(d) => (0..n)
             .map(|i| {
-                let (x, y) = (a.data.f64_at(i % la), b.data.f64_at(i % lb));
+                let (x, y) = (a.f64_at(i % la), b.f64_at(i % lb));
                 // NaN compares unequal and unordered.
                 match x.partial_cmp(&y) {
                     Some(o) => test(o),
@@ -244,7 +239,7 @@ fn compare(op: BinOp, dt: ElemType, a: &Tensor, b: &Tensor, n: usize) -> Result<
             })
             .collect(),
         ElemType::Num(_) => (0..n)
-            .map(|i| test(a.data.i128_at(i % la).cmp(&b.data.i128_at(i % lb))))
+            .map(|i| test(a.i128_at(i % la).cmp(&b.i128_at(i % lb))))
             .collect(),
     };
     Ok(Data::Bool(v))
@@ -359,13 +354,13 @@ pub fn overflow(symbol: &str, value: i128, d: Dtype) -> Fail {
 pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
     let n = x.len();
     let data = match (op, x.dtype()) {
-        (UnOp::Not, ElemType::Bool) => Data::Bool((0..n).map(|i| !x.data.bool_at(i)).collect()),
+        (UnOp::Not, ElemType::Bool) => Data::Bool((0..n).map(|i| !x.bool_at(i)).collect()),
         (UnOp::Not, ElemType::Num(d)) if !is_float(d) => {
             let bits = efe_check::bits::width(d).unwrap_or(64);
             let signed = crate::value::int_range(d).0 < 0;
             let v: Vec<i128> = (0..n)
                 .map(|i| {
-                    let x = x.data.i128_at(i);
+                    let x = x.i128_at(i);
                     if signed {
                         !x
                     } else {
@@ -383,17 +378,17 @@ pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
         }
         (UnOp::Neg, ElemType::Bool) => return Err(Fail::new("`-` needs a number, not `bool`")),
         (UnOp::Neg, ElemType::Num(Dtype::F64)) => {
-            Data::F64(x.data.as_f64().iter().map(|v| -v).collect())
+            Data::F64(x.values_f64().iter().map(|v| -v).collect())
         }
         (UnOp::Neg, ElemType::Num(d)) if is_float(d) => {
-            Data::from_f32(d, x.data.as_f32().iter().map(|v| -v).collect())
+            Data::from_f32(d, x.values_f32().iter().map(|v| -v).collect())
         }
         (UnOp::Neg, ElemType::Num(d)) => {
-            let v: Vec<i128> = (0..n).map(|i| -x.data.i128_at(i)).collect();
+            let v: Vec<i128> = (0..n).map(|i| -x.i128_at(i)).collect();
             Data::from_i128(d, &v).map_err(|bad| overflow("-", bad, d))?
         }
     };
-    let mut t = Tensor::new(x.shape.clone(), data);
+    let mut t = Tensor::new(x.shape().to_vec(), data);
     t.weak = x.weak;
     t.bits = t.weak && (x.bits || op == UnOp::Not);
     t.idiv = t.weak && x.idiv;
@@ -433,7 +428,7 @@ fn elem_text(t: &Tensor) -> String {
 /// bit in on a signed type (arithmetic shift).
 pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let symbol = op.symbol();
-    let shape = broadcast(symbol, &a.shape, &b.shape)?;
+    let shape = broadcast(symbol, a.shape(), b.shape())?;
     for t in [a, b] {
         if !is_integer(t.dtype()) {
             return Err(not_integer(symbol, t));
@@ -449,8 +444,8 @@ pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let (la, lb) = (a.len().max(1), b.len().max(1));
     let mut v = Vec::with_capacity(n);
     for i in 0..n {
-        let x = a.data.i128_at(i % la);
-        let count = b.data.i128_at(i % lb);
+        let x = a.i128_at(i % la);
+        let count = b.i128_at(i % lb);
         if let Some(message) = efe_check::bits::shift_error(count, d.as_str(), bits) {
             return Err(Fail::new(message));
         }
@@ -484,11 +479,12 @@ pub fn shift(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
 /// dimensions combine by the trailing-dimensions rule. Accumulates in `f32`
 /// (`f64` for `f64`, `i128` for integers) in i-k-j order (decision 61).
 pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
-    if a.shape.is_empty() || b.shape.is_empty() {
+    let (a_shape, b_shape) = (a.shape(), b.shape());
+    if a_shape.is_empty() || b_shape.is_empty() {
         return Err(Fail::new(format!(
             "`@` needs tensors of rank 1 or more, not {} @ {}",
-            shape_text(&a.shape),
-            shape_text(&b.shape)
+            shape_text(a_shape),
+            shape_text(b_shape)
         )));
     }
     let (dt, weak) = common_dtype("@", a, b)?;
@@ -497,40 +493,41 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     }
     let (a, b) = (settle(a, dt, weak)?, settle(b, dt, weak)?);
     let (a, b) = (a.as_ref(), b.as_ref());
-    let a_vec = a.rank() == 1;
-    let b_vec = b.rank() == 1;
+    let (a_rank, b_rank) = (a_shape.len(), b_shape.len());
+    let a_vec = a_rank == 1;
+    let b_vec = b_rank == 1;
     let (n, k) = if a_vec {
-        (1, a.shape[0])
+        (1, a_shape[0])
     } else {
-        (a.shape[a.rank() - 2], a.shape[a.rank() - 1])
+        (a_shape[a_rank - 2], a_shape[a_rank - 1])
     };
     let (k2, m) = if b_vec {
-        (b.shape[0], 1)
+        (b_shape[0], 1)
     } else {
-        (b.shape[b.rank() - 2], b.shape[b.rank() - 1])
+        (b_shape[b_rank - 2], b_shape[b_rank - 1])
     };
     if k != k2 {
         return Err(Fail::new(format!(
             "matmul inner dimensions don't match: {} @ {}: {k} ≠ {k2}",
-            shape_text(&a.shape),
-            shape_text(&b.shape)
+            shape_text(a_shape),
+            shape_text(b_shape)
         )));
     }
     let a_batch = if a_vec {
         &[][..]
     } else {
-        &a.shape[..a.rank() - 2]
+        &a_shape[..a_rank - 2]
     };
     let b_batch = if b_vec {
         &[][..]
     } else {
-        &b.shape[..b.rank() - 2]
+        &b_shape[..b_rank - 2]
     };
     let batch = broadcast("@", a_batch, b_batch).map_err(|_| {
         Fail::new(format!(
             "the batch dimensions of `@` don't match: {} @ {}",
-            shape_text(&a.shape),
-            shape_text(&b.shape)
+            shape_text(a_shape),
+            shape_text(b_shape)
         ))
     })?;
     let mut out_shape = batch.clone();
@@ -548,40 +545,32 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let (sa, sb, so) = (n * k, k * m, n * m);
     let data = match dt {
         ElemType::Num(Dtype::F64) => {
-            let (x, y) = (a.data.as_f64(), b.data.as_f64());
+            let (x, y) = (a.values_f64(), b.values_f64());
             let mut out: Vec<f64> = crate::value::try_vec(total, 0.0f64, &out_shape)?;
             for bi in 0..count {
-                let (xa, yb) = (&x[(bi % a_count) * sa..], &y[(bi % b_count) * sb..]);
-                let o = &mut out[bi * so..(bi + 1) * so];
-                for i in 0..n {
-                    for p in 0..k {
-                        let av = xa[i * k + p];
-                        let row = &yb[p * m..(p + 1) * m];
-                        let orow = &mut o[i * m..(i + 1) * m];
-                        for (ov, bv) in orow.iter_mut().zip(row) {
-                            *ov += av * bv;
-                        }
-                    }
-                }
+                let (ao, bo, oo) = ((bi % a_count) * sa, (bi % b_count) * sb, bi * so);
+                matmul_float(
+                    &x[ao..ao + sa],
+                    &y[bo..bo + sb],
+                    &mut out[oo..oo + so],
+                    k,
+                    m,
+                );
             }
             Data::F64(out)
         }
         ElemType::Num(d) if is_float(d) => {
-            let (x, y) = (a.data.as_f32(), b.data.as_f32());
+            let (x, y) = (a.values_f32(), b.values_f32());
             let mut out: Vec<f32> = crate::value::try_vec(total, 0.0f32, &out_shape)?;
             for bi in 0..count {
-                let (xa, yb) = (&x[(bi % a_count) * sa..], &y[(bi % b_count) * sb..]);
-                let o = &mut out[bi * so..(bi + 1) * so];
-                for i in 0..n {
-                    for p in 0..k {
-                        let av = xa[i * k + p];
-                        let row = &yb[p * m..(p + 1) * m];
-                        let orow = &mut o[i * m..(i + 1) * m];
-                        for (ov, bv) in orow.iter_mut().zip(row) {
-                            *ov += av * bv;
-                        }
-                    }
-                }
+                let (ao, bo, oo) = ((bi % a_count) * sa, (bi % b_count) * sb, bi * so);
+                matmul_float(
+                    &x[ao..ao + sa],
+                    &y[bo..bo + sb],
+                    &mut out[oo..oo + so],
+                    k,
+                    m,
+                );
             }
             Data::from_f32(d, out)
         }
@@ -591,10 +580,10 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
                 let (ao, bo) = ((bi % a_count) * sa, (bi % b_count) * sb);
                 for i in 0..n {
                     for p in 0..k {
-                        let av = a.data.i128_at(ao + i * k + p);
+                        let av = a.i128_at(ao + i * k + p);
                         for j in 0..m {
                             let prod = av
-                                .checked_mul(b.data.i128_at(bo + p * m + j))
+                                .checked_mul(b.i128_at(bo + p * m + j))
                                 .and_then(|x| x.checked_add(out[bi * so + i * m + j]))
                                 .ok_or_else(|| overflow("@", i128::MAX, d))?;
                             out[bi * so + i * m + j] = prod;
@@ -607,4 +596,24 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
         ElemType::Bool => return Err(Fail::new("`@` needs numbers, not `bool`")),
     };
     Ok(Tensor::new(out_shape, data))
+}
+
+// Give the floating-point kernel only one batch of plain slices. Inlining
+// it into the dispatch can put batch remainder and row addressing back in
+// the vector loop. Keep the accumulation order for each output element.
+#[inline(never)]
+fn matmul_float<T>(left: &[T], right: &[T], out: &mut [T], inner: usize, columns: usize)
+where
+    T: Copy + std::ops::Mul<Output = T> + std::ops::AddAssign,
+{
+    if inner == 0 || columns == 0 {
+        return;
+    }
+    for (left_row, out_row) in left.chunks_exact(inner).zip(out.chunks_exact_mut(columns)) {
+        for (&a, right_row) in left_row.iter().zip(right.chunks_exact(columns)) {
+            for (result, &b) in out_row.iter_mut().zip(right_row) {
+                *result += a * b;
+            }
+        }
+    }
 }

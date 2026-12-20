@@ -2,14 +2,13 @@
 
 [Project handoff](../../HANDOFF.md) · [Compiler](compiler.md) · [Training](training.md)
 
-## Close the maps review first
+## Reviewed G3c baseline
 
 The implementation at [`d7dea5f`](https://github.com/mertefesensoy/efe/tree/d7dea5f)
-is in [PR #27](https://github.com/mertefesensoy/efe/pull/27). The
-[record, sections 5 and 6](https://github.com/mertefesensoy/efe/blob/d7dea5f/docs/implementations/2026-12-19-g3c-maps.md)
-contains 24 choices and the Windows measurements. Review the exact head,
-including any fixes after that commit. Preserve the owner's Linux review
-before merging (decision 207). CI alone cannot supply that sign-off.
+merged in [PR #27](https://github.com/mertefesensoy/efe/pull/27) as
+`1943174`. The owner signed off all 24 choices on Linux (decision 210).
+The [G3c record](../implementations/2026-12-19-g3c-maps.md) has the choices,
+the verification results and the repeated-key TODO for decision 190.
 
 Three choices deserve particular attention.
 
@@ -73,14 +72,14 @@ map type tracking is only for cost comparisons.
 
 ## G3d — compact values
 
-**First decision with the owner.** Agree how to count live bytes, spare
-capacity and allocator overhead on both operating systems. Then compare a
-packed scalar list and a compact field representation on paper before
-changing the interpreter. The accepted targets come from decisions 169,
-170, 181 and [199](https://github.com/mertefesensoy/efe/blob/d7dea5f/memory/MEMORY.md#L1607-L1615).
-No machine ABI follows automatically from a Rust storage choice.
+The [G3d record](../implementations/2026-12-19-g3d-compact-values.md) has
+the implementation, Windows measurements and Linux review checklist.
+Decisions 208 and 209 settle the live allocation metric and compact Rust
+layout. Decision 212 supplies the Linux instruction-count rule for
+training speed. The descriptions below preserve the G3c baseline and the
+implementation plan that led to G3d.
 
-### What occupies memory today
+### What occupied memory in G3c
 
 - [value.rs](../../crates/efe_interp/src/value.rs) stores a scalar as
   `Value::Tensor`. `Tensor` has shape and shared storage even at rank zero.
@@ -102,7 +101,7 @@ No machine ABI follows automatically from a Rust storage choice.
   prepares site metadata indexed by function and value at load time.
   Use that as the starting point for removing repeated type work.
 
-### Proposed implementation sequence inside the G3d PR
+### G3d implementation plan
 
 1. Add the probes and publish before numbers. Record size and alignment of
    `Value`, `Tensor`, `EnumVal`, `Agg` and `ListVal`, then count the buffers
@@ -149,12 +148,12 @@ and wall time, report medians and spread, and repeat inconclusive pairs.
 | 1,000,000 typed `Option.Some` pushes and a typed generic list | Recover the pre-G3b2 cost within measurement noise. Decision 199 reports Linux medians of 0.787 s vs 0.696 s for pushes and a 3% cost for the generic list. |
 | MNIST, quick and full Tiny Shakespeare | Seed 0 MNIST 94.95%, byte-identical text runs against the same-platform baseline and no quick-mode slowdown. See [training checks](training.md#reference-runs). |
 
-For a first memory estimate, hold one structure live, subtract a matched
-empty run and divide the difference by live items. Repeat at several sizes
-to see capacity jumps. Compare against an explicit accounting of reachable
-allocations, counting shared buffers once. Record process peak separately.
-The existing enum stress test holds two lists and printed text. Its high
-water mark cannot establish bytes per node.
+For the memory gates, use the dedicated test from decision 208. Take the
+live allocation delta from just before construction until the completed
+value is held. Divide by the live item count for a per-entry result.
+Report the peak and process delta separately, and verify exact live-byte
+recovery after drop. The existing enum stress test holds two lists and
+printed text. Its high water mark cannot establish bytes per node.
 
 ### Inputs for the first measurements
 

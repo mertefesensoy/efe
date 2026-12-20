@@ -36,7 +36,9 @@ All crates share the same guarantees:
   lexer, the parser, the resolver, the checker, the IR and the interpreter. The one dev-dependency is `efe_ir`, in the parser, the resolver
   and the checker: their test helpers lower every program that checks clean
   (see "Testing").
-- **Safe.** All crates are `#![forbid(unsafe_code)]`.
+- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The sole
+  exception in the repository is a counting allocator in the separate
+  [memory test](crates/efe_interp/tests/footprint.rs) (decision 208).
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
 - **Never panics.** That holds on any input, and deterministic fuzz tests check
@@ -1108,6 +1110,12 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     `Option.None` where nothing fixed their type, including inside a generic
     function, carry an unknown type, which every boundary takes and later
     items fill in.
+  - **At load time** the interpreter resolves known list, generic enum
+    and map types once per construction site. A typed `push` skips the
+    type comparison when the item and list element have the same closed
+    static type, the list actually carries that shared type and the item
+    needs no weak-number conversion. A list from a generic function can
+    still carry an unknown type. Its first push establishes what it holds.
   - **Changes:** `push`, `insert`, `concat`, `xs[i] = v` and the `[…]` of
     untyped code keep one kind, element type and rank: anything else is an
     error where it happens (``` `push` can't put a `str` in a `list[i64]` ```).
@@ -2710,6 +2718,26 @@ To update a golden snapshot after an intended change, run
 `EFE_BLESS=1 cargo test -p efe_ir --test sample --test constructs` (the IR),
 then review the diff of the files in that crate's `tests/`.
 
+### G3d memory acceptance
+
+Run `cargo test --release -p efe_interp --test footprint -- --nocapture`
+with `EFE_FOOTPRINT_REPORT` unset. This binary has one test because its
+allocator observes the entire process. The small debug check is opt-in
+with `cargo test -p efe_interp --test footprint -- --ignored --nocapture`.
+Measurements run locally. Release builds require a million non-generic
+cons nodes to hold at most 64,000,000 additional bytes and a million
+`list[i64]` entries to hold at most 16,000,000. Both must return exactly
+to the initial live byte count after drop. Ordinary scalars store their
+bits inline. Settled `list[i64]` values use a contiguous integer buffer,
+and up to two enum or struct fields fit inline in their parent.
+
+For a baseline, set `EFE_FOOTPRINT_REPORT` to `cons`, `ints`, `options`,
+`pairs` or `map` and run the same release command. This measures one case
+without the size limit and retains the drop and result checks. Compare
+identical copies of the test on both revisions. Only use `map` on G3c or
+later. The [implementation record](docs/implementations/2026-12-19-g3d-compact-values.md)
+explains the peak and process readings, which are reported separately.
+
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
@@ -2800,7 +2828,9 @@ crates/efe_interp/         the interpreter
   src/interp.rs            frames, regions, ops, calls, runtime type checks
   src/interp/checks.rs     carried types at construction and change; the `check`s and `check.call` that compare them
   src/carried.rs           carried types: nodes, flags, joins, without recursion
-  src/interp/maps.rs       maps in the interpreter: their sites, inserts, reads, the map built-ins, `get_or`'s move
+  src/interp/sites.rs      carried types resolved at load time for lists, enums and maps
+  tests/footprint.rs       standalone live allocation and peak measurement for G3d
+  src/interp/maps.rs       map inserts, reads, the map built-ins, `get_or`'s move
   src/map.rs               MapVal: entries in insertion order, the open-addressing table, the fixed FNV-1a hash
   src/moves.rs             which values move on their last use: one backward liveness pass over field paths
   src/value.rs             Value, Tensor, Data (storage per element type), conversions
