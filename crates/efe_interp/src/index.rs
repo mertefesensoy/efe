@@ -7,7 +7,7 @@
 //! out-of-range index is an error, as in Rust).
 
 use crate::error::Fail;
-use crate::value::{Data, Tensor, Value, shape_text, tensor_type_text};
+use crate::value::{Tensor, Value, shape_text, tensor_type_text};
 
 /// What one index selects in its dimension.
 #[derive(Debug, Clone, Copy)]
@@ -77,7 +77,8 @@ pub(crate) fn select(
 
 fn pick(d: usize, size: usize, item: &Value) -> Result<Pick, Fail> {
     match item {
-        Value::Range(lo, hi) => {
+        Value::Range(bounds) => {
+            let (lo, hi) = **bounds;
             let lo = lo.unwrap_or(0);
             let hi = hi.unwrap_or(i64::try_from(size).unwrap_or(i64::MAX));
             let ok = lo >= 0 && lo <= hi && usize::try_from(hi).is_ok_and(|h| h <= size);
@@ -109,8 +110,8 @@ fn pick(d: usize, size: usize, item: &Value) -> Result<Pick, Fail> {
 
 /// `x[indices]`.
 pub fn index(x: &Tensor, indices: &[Value]) -> Result<Tensor, Fail> {
-    let (starts, block, shape) = select(&x.shape, indices)?;
-    let mut t = Tensor::new(shape, x.data.gather_blocks(&starts, block));
+    let (starts, block, shape) = select(x.shape(), indices)?;
+    let mut t = Tensor::new(shape, x.data().gather_blocks(&starts, block));
     t.weak = x.weak;
     Ok(t)
 }
@@ -125,18 +126,17 @@ pub fn index_set(
     value: &Tensor,
     copied: &mut bool,
 ) -> Result<Tensor, Fail> {
-    let (starts, block, shape) = select(&x.shape, indices)?;
-    let fits = value.shape == shape || value.shape.is_empty() || shape.ends_with(&value.shape);
+    let (starts, block, shape) = select(x.shape(), indices)?;
+    let fits = value.shape() == shape || value.shape().is_empty() || shape.ends_with(value.shape());
     if !fits {
         return Err(Fail::new(format!(
             "the value's shape {} doesn't fit the selected shape {}",
-            shape_text(&value.shape),
+            shape_text(value.shape()),
             shape_text(&shape)
         )));
     }
     let len = value.len().max(1);
-    *copied = std::rc::Rc::strong_count(&x.data) > 1;
-    let data: &mut Data = std::rc::Rc::make_mut(&mut x.data);
-    data.scatter_blocks(&starts, block, &value.data, len);
+    let data = x.data_mut(copied);
+    data.scatter_blocks(&starts, block, &value.data(), len);
     Ok(x)
 }

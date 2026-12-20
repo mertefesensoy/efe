@@ -149,6 +149,29 @@ fn get_s_option_needs_no_name() {
 }
 
 #[test]
+fn packed_and_weak_integer_lists_find_the_same_map_key() {
+    let src = with_u(
+        r#"fn weak_key() -> _ {
+    let mut xs = u([]);
+    xs = push(xs, 12);
+    xs = push(xs, -4);
+    xs
+}
+
+fn main() {
+    let key: list[i64] = [12, -4];
+    let mut m: map[list[i64], i64] = [:];
+    m[key] = 7;
+    let weak = weak_key();
+    let other: list[i64] = [12, 4];
+    print(u(key) == weak, has(u(m), weak), u(m)[weak], has(u(m), other));
+}
+"#,
+    );
+    assert_eq!(run(&src), "true true 7 false\n");
+}
+
+#[test]
 fn maps_compare_by_pairs_in_any_order() {
     // Decision 202: `==` ignores order; text prints quoted (decision 182).
     let src = "fn main() {\n    let a = [\"x\": 1, \"y\": 2];\n    let b = [\"y\": 2, \"x\": 1];\n    let c = [\"x\": 1, \"y\": 3];\n    print(a == b, a != c, [\"a, b\": \"c\"]);\n}\n";

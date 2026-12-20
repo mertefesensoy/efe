@@ -146,9 +146,9 @@ mod tests {
         let back = parse(&text, d).unwrap_or_else(|e| panic!("{text:?} as {d:?}: {}", e.message));
         let nan = |x: &Data| x.f64_at(0).is_nan();
         if matches!(d, ElemType::Num(t) if crate::value::is_float(t)) && nan(&data) {
-            assert!(nan(&back.data), "{text}");
+            assert!(nan(&back.data()), "{text}");
         } else {
-            assert_eq!(*back.data, data, "{text}");
+            assert_eq!(*back.data(), data, "{text}");
         }
     }
 

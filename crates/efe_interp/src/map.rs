@@ -31,7 +31,7 @@ use std::rc::Rc;
 use efe_parser::ElemType;
 
 use crate::carried::RtTy;
-use crate::value::Value;
+use crate::value::{Value, list::Items};
 
 /// FNV-1a's offset basis and prime, 64 bits.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -267,11 +267,11 @@ pub fn hash(key: &Value) -> u64 {
     while let Some(v) = work.pop() {
         match v {
             Value::Tensor(t) if t.dtype() == ElemType::Bool => {
-                feed(&[2, u8::from(t.data.i128_at(0) != 0)]);
+                feed(&[2, u8::from(t.i128_at(0) != 0)]);
             }
             Value::Tensor(t) => {
                 feed(&[1]);
-                feed(&t.data.i128_at(0).to_le_bytes());
+                feed(&t.i128_at(0).to_le_bytes());
             }
             Value::Str(s) => {
                 feed(&[3]);
@@ -290,7 +290,15 @@ pub fn hash(key: &Value) -> u64 {
             Value::List(l) => {
                 feed(&[6]);
                 feed(&(l.items.len() as u64).to_le_bytes());
-                work.extend(l.items.iter().rev());
+                match &l.items {
+                    Items::Values(v) => work.extend(v.iter().rev()),
+                    Items::I64(v) => {
+                        for &n in v {
+                            feed(&[1]);
+                            feed(&i128::from(n).to_le_bytes());
+                        }
+                    }
+                }
             }
             _ => feed(&[9]),
         }
@@ -306,7 +314,7 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
         match (x, y) {
             (Value::Tensor(p), Value::Tensor(q)) => {
                 let bools = (p.dtype() == ElemType::Bool, q.dtype() == ElemType::Bool);
-                if bools.0 != bools.1 || p.data.i128_at(0) != q.data.i128_at(0) {
+                if bools.0 != bools.1 || p.i128_at(0) != q.i128_at(0) {
                     return false;
                 }
             }
@@ -319,19 +327,34 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
                 if p.def != q.def || p.variant != q.variant || p.fields.len() != q.fields.len() {
                     return false;
                 }
-                work.extend(p.fields.iter().zip(&q.fields));
+                work.extend(p.fields.iter().zip(q.fields.iter()));
             }
             (Value::Struct(p), Value::Struct(q)) => {
                 if p.def != q.def || p.fields.len() != q.fields.len() {
                     return false;
                 }
-                work.extend(p.fields.iter().zip(&q.fields));
+                work.extend(p.fields.iter().zip(q.fields.iter()));
             }
             (Value::List(p), Value::List(q)) => {
                 if p.items.len() != q.items.len() {
                     return false;
                 }
-                work.extend(p.items.iter().zip(&q.items));
+                match (&p.items, &q.items) {
+                    (Items::Values(p), Items::Values(q)) => work.extend(p.iter().zip(q)),
+                    (Items::I64(p), Items::I64(q)) => {
+                        if p != q {
+                            return false;
+                        }
+                    }
+                    (Items::I64(nums), Items::Values(vals))
+                    | (Items::Values(vals), Items::I64(nums)) => {
+                        if !nums.iter().zip(vals).all(|(&n, v)| {
+                            v.tensor().and_then(|t| t.as_int()) == Some(i128::from(n))
+                        }) {
+                            return false;
+                        }
+                    }
+                }
             }
             _ => return false,
         }

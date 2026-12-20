@@ -1,0 +1,182 @@
+//! Per-operation type decisions. One entry per result, shared by lists,
+//! enums and maps. Resolve closed types when loading a module, including
+//! the known arguments of partially inferred generic enums.
+use std::rc::Rc;
+
+use efe_check::ty::Ty;
+use efe_ir::{Builtin, FuncId, Function, Op, OpKind, ValueId};
+
+use super::Interp;
+use crate::carried::{RtTy, UNKNOWN, WEAK};
+use crate::value::{EnumVal, Fields, ListVal, Value};
+
+/// One of these replaces the old map-only entry at the same index.
+/// A partial enum records only the bindings known before seeing its fields.
+#[derive(Clone, Default)]
+pub(super) enum Site {
+    #[default]
+    Dynamic,
+    List(Rc<RtTy>),
+    Enum(Rc<RtTy>),
+    Nullary(Rc<EnumVal>),
+    Partial(Box<[Option<Rc<RtTy>>]>),
+    Push(Rc<RtTy>),
+    Map(Rc<RtTy>, Rc<RtTy>),
+    Insert,
+}
+
+impl Site {
+    /// The actual list might have come from generic or untyped code.
+    /// Only a list carrying the exact closed type can skip the join.
+    pub(super) fn can_push(&self, list: &ListVal, x: &Value) -> bool {
+        matches!(self, Self::Push(elem) if Rc::ptr_eq(elem, &list.elem)
+            && elem.flags & (UNKNOWN | WEAK) == 0 && !super::checks::holds_weak(x))
+    }
+}
+
+/// True if `ty` has nothing unknown or variable in it, so the checker has
+/// checked every value that reaches a site of it.
+fn fully_known(ty: &Ty) -> bool {
+    let mut work = vec![ty];
+    while let Some(t) = work.pop() {
+        match t {
+            Ty::Unknown | Ty::Error | Ty::Hole(_) | Ty::Param(_) | Ty::Never => return false,
+            Ty::Tensor(tt) if !matches!(tt.dtype, efe_check::ty::Dt::Known(_)) => return false,
+            Ty::List { args }
+            | Ty::Map { args }
+            | Ty::Enum { args, .. }
+            | Ty::Struct { args, .. } => {
+                work.extend(args);
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+impl Interp<'_, '_> {
+    pub(super) fn sites_of(&self, f: &Function) -> Vec<Site> {
+        let mut out = vec![Site::Dynamic; f.values.len()];
+        let mut work: Vec<&Op> = f.body.ops.iter().collect();
+        while let Some(op) = work.pop() {
+            for r in op.kind.regions() {
+                work.extend(r.ops.iter());
+            }
+            if let Some(slot) = out.get_mut(op.result.0 as usize) {
+                *slot = self.resolve_site(f, op).unwrap_or_default();
+            }
+        }
+        out
+    }
+
+    fn resolve_site(&self, f: &Function, op: &Op) -> Option<Site> {
+        let ty = |v: &ValueId| f.values.get(v.0 as usize);
+        match (&op.kind, &op.ty) {
+            (OpKind::ListNew(_), Ty::List { args }) => {
+                self.types.closed(args.first()?).map(Site::List)
+            }
+            // A fieldless variant with a fixed type is a constant. Reuse
+            // it across evaluations, including the terminator of a chain.
+            (
+                OpKind::EnumNew {
+                    def,
+                    variant,
+                    fields,
+                },
+                _,
+            ) if fields.is_empty() && self.m.enum_of(*def)?.type_params.is_empty() => {
+                Some(Site::Nullary(Rc::new(EnumVal {
+                    def: *def,
+                    variant: *variant,
+                    fields: Fields::Empty,
+                    ty: None,
+                })))
+            }
+            (OpKind::EnumNew { def, .. }, Ty::Enum { args, .. })
+                if !self.m.enum_of(*def)?.type_params.is_empty() =>
+            {
+                Some(match self.types.closed(&op.ty) {
+                    Some(t) => Site::Enum(t),
+                    None => Site::Partial(args.iter().map(|a| self.types.closed(a)).collect()),
+                })
+            }
+            (
+                OpKind::Builtin {
+                    func: Builtin::Push,
+                    args,
+                    ..
+                },
+                _,
+            ) => {
+                let [base, item] = args.as_slice() else {
+                    return None;
+                };
+                let Ty::List { args } = ty(base)? else {
+                    return None;
+                };
+                let elem = args.first()?;
+                if elem != ty(item)? {
+                    return None;
+                }
+                self.types.closed(elem).map(Site::Push)
+            }
+            (OpKind::MapNew(_), Ty::Map { args }) => Some(Site::Map(
+                self.types.closed(args.first()?)?,
+                self.types.closed(args.get(1)?)?,
+            )),
+            (
+                OpKind::IndexSet {
+                    base,
+                    indices,
+                    value,
+                },
+                _,
+            ) => {
+                let base = ty(base)?;
+                (matches!(base, Ty::Map { .. })
+                    && fully_known(base)
+                    && indices.iter().all(|i| ty(i).is_some_and(fully_known))
+                    && fully_known(ty(value)?))
+                .then_some(Site::Insert)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn site(&self, func: FuncId, op: &Op) -> &Site {
+        self.sites
+            .get(func.0 as usize)
+            .and_then(|s| s.get(op.result.0 as usize))
+            .unwrap_or(&Site::Dynamic)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+
+    #[test]
+    fn push_and_both_constructors_share_one_type_before_execution() {
+        let src = "fn main() {
+            let mut xs: list[Option[i64]] = [];
+            for i in 0..3 {
+                xs = push(xs, Option.Some(v: i));
+            }
+            print(xs);
+        }";
+        let m = efe_ir::lower_source(src).unwrap();
+        let mut out = std::io::sink();
+        let it = Interp::new(&m, &mut out, &Options::default());
+        let sites = &it.sites[m.main.unwrap().0 as usize];
+        let mut found = Vec::new();
+        for s in sites {
+            match s {
+                Site::List(t) | Site::Enum(t) | Site::Push(t) => found.push(t),
+                _ => {}
+            }
+        }
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|t| Rc::ptr_eq(t, found[0])));
+    }
+}

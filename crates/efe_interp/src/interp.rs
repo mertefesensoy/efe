@@ -58,13 +58,16 @@ use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
 use crate::value::{
-    Agg, Data, EnumVal, ListVal, Tensor, Value, adopt, convert, is_float, tensor_type_text,
+    Agg, Data, EnumVal, Fields, ListVal, Tensor, Value, adopt, convert, is_float, tensor_type_text,
     type_text,
 };
 use crate::{Options, Stats};
 
 mod checks;
 mod maps;
+mod sites;
+
+use sites::Site;
 
 /// What a region ended with.
 enum Flow {
@@ -129,8 +132,8 @@ pub(crate) struct Interp<'m, 'o> {
     depth: usize,
     /// The carried types of lists and generic enums (Stage G3b2).
     types: Types<'m>,
-    /// Each function's map sites, by value (Stage G3c, decision 204).
-    map_sites: Vec<Vec<maps::MapSite>>,
+    /// Carried types by function and operation (decisions 199 and 204).
+    sites: Vec<Vec<Site>>,
     /// False to skip a map's type bookkeeping (`Options::map_types`).
     map_types: bool,
 }
@@ -140,7 +143,7 @@ type R<T> = Result<T, Stop>;
 impl<'m, 'o> Interp<'m, 'o> {
     pub(crate) fn new(m: &'m Module, out: &'o mut dyn Write, options: &Options) -> Self {
         let mut this = Self::bare(m, out, options);
-        this.map_sites = this.map_sites();
+        this.sites = m.functions.iter().map(|f| this.sites_of(f)).collect();
         this
     }
 
@@ -164,7 +167,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             tape_budget: options.tape_budget,
             depth: 0,
             types: Types::new(m),
-            map_sites: Vec::new(),
+            sites: Vec::new(),
             map_types: options.map_types,
         }
     }
@@ -225,7 +228,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             ));
         }
         let l = self.tensor(fr, loss, at, "`grad`'s loss")?;
-        if !l.shape.is_empty() || !l.is_float() {
+        if !l.shape().is_empty() || !l.is_float() {
             return Err(self.fail(
                 Fail::new(format!(
                     "`grad` needs a float scalar loss, not `{}`",
@@ -284,7 +287,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(())
             }
             Value::Layer(a) => {
-                for field in &a.fields {
+                for field in a.fields.iter() {
                     self.grad_targets(field, tape, false, out)?;
                 }
                 Ok(())
@@ -319,10 +322,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                     tape.node_of(t).and_then(|n| found.get(&n).cloned())
                 };
                 let g = match tape::float_dtype(t) {
-                    Some(d) => tape::gradient(adjoint, &t.shape, d),
-                    None => Tensor::new(t.shape.clone(), Data::filled(t.dtype(), t.len(), false)),
+                    Some(d) => tape::gradient(adjoint, t.shape(), d),
+                    None => {
+                        Tensor::new(t.shape().to_vec(), Data::filled(t.dtype(), t.len(), false))
+                    }
                 };
-                Value::Tensor(Tensor { weak: t.weak, ..g })
+                Value::Tensor(g.with_weak(t.weak))
             }
             Value::Layer(a) => {
                 let roles: Vec<bool> = self
@@ -335,7 +340,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                             .collect()
                     })
                     .unwrap_or_default();
-                let fields = a
+                let fields: Vec<Value> = a
                     .fields
                     .iter()
                     .enumerate()
@@ -344,7 +349,10 @@ impl<'m, 'o> Interp<'m, 'o> {
                         self.grad_value(v, tape, found, b)
                     })
                     .collect();
-                Value::Layer(Rc::new(Agg { def: a.def, fields }))
+                Value::Layer(Rc::new(Agg {
+                    def: a.def,
+                    fields: fields.into(),
+                }))
             }
             other => other.clone(),
         }
@@ -488,7 +496,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             Value::Struct(mut a) => {
                 let agg = Rc::make_mut(&mut a);
-                for field in &mut agg.fields {
+                for field in agg.fields.iter_mut() {
                     let v = std::mem::replace(field, Value::Unit);
                     *field = self.leaves(v, false, tape);
                 }
@@ -509,7 +517,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         let Value::Tensor(t) = out else {
             return Ok(());
         };
-        t.mark = None;
+        t.set_mark(None);
         let parents: Vec<Option<u32>> = inputs.iter().map(|x| tape.node_of(x)).collect();
         if parents.iter().all(Option::is_none) {
             return Ok(());
@@ -794,8 +802,8 @@ impl<'m, 'o> Interp<'m, 'o> {
             let Value::List(items) = self.get(fr, *range, op.span)? else {
                 return Err(self.internal("a list loop without a list", op.span));
             };
-            for item in &items.items {
-                fr.values[var.0 as usize] = Some(item.clone());
+            for i in 0..items.items.len() {
+                fr.values[var.0 as usize] = items.items.get(i);
                 match self.block(func, f, fr, body, op.span)? {
                     Flow::Return(v) => return Ok(Flow::Return(v)),
                     Flow::Yield(_) => {}
@@ -831,9 +839,10 @@ impl<'m, 'o> Interp<'m, 'o> {
         at: Span,
     ) -> R<(i128, i128, Dtype)> {
         let r = self.get(fr, range, at)?;
-        let Value::Range(lo, hi) = r else {
+        let Value::Range(bounds) = r else {
             return Err(self.fail(Fail::new("a `for` loop runs over a range"), at));
         };
+        let (lo, hi) = *bounds;
         let Some(hi) = hi else {
             return Err(self.fail(Fail::new("a `for` loop needs a range with an end"), at));
         };
@@ -911,7 +920,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         let (Value::Tensor(lt), Value::Tensor(rt)) = (&l, &r) else {
             return Err(self.fail(Fail::new(format!("`{symbol}` needs `bool` operands")), at));
         };
-        if lt.shape.is_empty() {
+        if lt.shape().is_empty() {
             // The left side short-circuited; the right side must be a scalar
             // too (decision 74).
             return match rt.as_bool() {
@@ -1161,12 +1170,12 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// A number computed here (a size, a length) as the op's type: converted
     /// when it is known, weak when not.
     fn number(&self, n: i128, ty: &Ty, env: &Env, at: Span) -> R<Value> {
-        let t = Tensor::scalar(Data::I64(vec![i64::try_from(n).unwrap_or(i64::MAX)]));
+        let t = Tensor::i64(i64::try_from(n).unwrap_or(i64::MAX));
         match Self::dtype_of(ty, env) {
-            Some(e) => adopt(&Tensor { weak: true, ..t }, e)
+            Some(e) => adopt(&t.with_weak(true), e)
                 .map(Value::Tensor)
                 .map_err(|f| self.fail(f, at)),
-            None => Ok(Value::Tensor(Tensor { weak: true, ..t })),
+            None => Ok(Value::Tensor(t.with_weak(true))),
         }
     }
 
@@ -1190,24 +1199,16 @@ impl<'m, 'o> Interp<'m, 'o> {
                 if !gl.untyped {
                     return Ok(v);
                 }
-                let Value::Tensor(t) = v else { return Ok(v) };
+                let Value::Tensor(mut t) = v else {
+                    return Ok(v);
+                };
+                t.weak = t.dtype() != ElemType::Bool;
                 match Self::dtype_of(&op.ty, &fr.env) {
                     // An untyped constant takes each use's type, as a weak
                     // value does.
-                    Some(e) => adopt(
-                        &Tensor {
-                            weak: t.dtype() != ElemType::Bool,
-                            ..t
-                        },
-                        e,
-                    )
-                    .map(Value::Tensor)
-                    .map_err(|e| fail(self, e)),
+                    Some(e) => adopt(&t, e).map(Value::Tensor).map_err(|e| fail(self, e)),
                     // A `bool` is never weak.
-                    None => Ok(Value::Tensor(Tensor {
-                        weak: t.dtype() != ElemType::Bool,
-                        ..t
-                    })),
+                    None => Ok(Value::Tensor(t)),
                 }
             }
             OpKind::Dim { value, axis } => {
@@ -1216,7 +1217,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let a = if *axis < 0 { axis + r } else { *axis };
                 let size = usize::try_from(a)
                     .ok()
-                    .and_then(|a| t.shape.get(a).copied())
+                    .and_then(|a| t.shape().get(a).copied())
                     .ok_or_else(|| self.internal("a size's axis is out of range", at))?;
                 self.number(size as i128, &op.ty, &fr.env, at)
             }
@@ -1262,11 +1263,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             OpKind::Adapt(x) => {
                 // An adaptive local's weak value takes this use's type, as
                 // an untyped constant's does at `global.get` (decision 128).
-                let t = self.tensor(fr, *x, at, "an adaptive local")?;
-                let weak = Tensor {
-                    weak: t.dtype() != ElemType::Bool,
-                    ..t
-                };
+                let mut t = self.tensor(fr, *x, at, "an adaptive local")?;
+                t.weak = t.dtype() != ElemType::Bool;
+                let weak = t;
                 match Self::dtype_of(&op.ty, &fr.env) {
                     Some(e) => adopt(&weak, e)
                         .map(Value::Tensor)
@@ -1307,7 +1306,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                     for v in items {
                         vals.push(self.get(fr, *v, at)?);
                     }
-                    return self.new_list(None, vals).map_err(|e| self.fail(e, at));
+                    return self
+                        .new_list(&Site::Dynamic, vals)
+                        .map_err(|e| self.fail(e, at));
                 }
                 let mut ts = Vec::with_capacity(items.len());
                 for v in items {
@@ -1333,7 +1334,10 @@ impl<'m, 'o> Interp<'m, 'o> {
                         None => Ok(None),
                     }
                 };
-                Ok(Value::Range(bound(self, fr, start)?, bound(self, fr, end)?))
+                Ok(Value::Range(Rc::new((
+                    bound(self, fr, start)?,
+                    bound(self, fr, end)?,
+                ))))
             }
             OpKind::Index { base, indices }
                 if fr.moves.has(op.result, PLACE_OUT) && indices.len() == 1 =>
@@ -1384,14 +1388,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let v = store_as(&given, b.dtype()).map_err(|e| fail(self, e))?;
                 // The base's shape and mark, without holding its storage:
                 // holding it would force a copy (C10).
-                let base = self.tape.is_some().then(|| Tensor {
-                    data: Rc::new(Data::Bool(Vec::new())),
-                    shape: b.shape.clone(),
-                    weak: b.weak,
-                    bits: b.bits,
-                    idiv: b.idiv,
-                    mark: b.mark,
-                });
+                let base = self.tape.is_some().then(|| b.metadata());
                 let mut copied = false;
                 let out =
                     index::index_set(b, &items, &v, &mut copied).map_err(|e| fail(self, e))?;
@@ -1445,7 +1442,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 def,
                 variant,
                 fields,
-            } => self.enum_new_op(fr, *def, *variant, fields, &op.ty, at),
+            } => self.enum_new_op(fr, *def, *variant, fields, op),
             OpKind::StructNew { def, fields }
             | OpKind::LayerNew {
                 def,
@@ -1501,14 +1498,15 @@ impl<'m, 'o> Interp<'m, 'o> {
                 if matches!(vals.first(), Some(Value::Map(_))) {
                     return self.map_builtin(*b, vals, at);
                 }
-                self.list_builtin(*b, vals).map_err(|e| fail(self, e))
+                self.list_builtin(*b, vals, fr.func, op)
+                    .map_err(|e| fail(self, e))
             }
             OpKind::ListNew(items) => {
                 let mut vals = Vec::with_capacity(items.len());
                 for v in items {
                     vals.push(self.get(fr, *v, at)?);
                 }
-                self.new_list(Some(&op.ty), vals)
+                self.new_list(self.site(fr.func, op), vals)
                     .map_err(|e| self.fail(e, at))
             }
             OpKind::MapNew(items) => {
@@ -1655,7 +1653,13 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// changes in place; a shared one is copied first, and
     /// `Stats::copies` counts it.
     #[inline(never)]
-    fn list_builtin(&mut self, b: Builtin, args: Vec<Value>) -> Result<Value, Fail> {
+    fn list_builtin(
+        &mut self,
+        b: Builtin,
+        args: Vec<Value>,
+        func: FuncId,
+        op: &Op,
+    ) -> Result<Value, Fail> {
         let name = b.name();
         let mut args = args.into_iter();
         if b == Builtin::Chars {
@@ -1687,8 +1691,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         if b == Builtin::Last {
             return list
                 .items
-                .last()
-                .cloned()
+                .get(len.wrapping_sub(1))
                 .ok_or_else(|| Fail::new("`last` of an empty list"));
         }
         if Rc::strong_count(&list) > 1 {
@@ -1699,7 +1702,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let x = args.next().unwrap_or(Value::Unit);
                 // What the list carries after the change, decided before
                 // it is written: a clash leaves it as it was (decision 193).
-                let (x, elem) = self.list_add(&list, x, len, name)?;
+                let (x, elem) = if self.site(func, op).can_push(&list, &x) {
+                    (x, None)
+                } else {
+                    self.list_add(&list, x, len, name)?
+                };
                 let l = Rc::make_mut(&mut list);
                 l.changed();
                 if let Some(e) = elem {
@@ -1739,24 +1746,21 @@ impl<'m, 'o> Interp<'m, 'o> {
                 };
                 let elem = self.list_join(&list, &other)?;
                 let other_weak = other.elem.flags & crate::carried::WEAK != 0;
-                let mut more = match Rc::try_unwrap(other) {
-                    Ok(mut l) => std::mem::take(&mut l.items),
-                    Err(shared) => shared.items.clone(),
-                };
+                let mut more = crate::value::list::take_items(other);
                 let l = Rc::make_mut(&mut list);
                 l.changed();
                 let start = l.items.len();
                 self.retype(l, Rc::clone(&elem))?;
                 // The other side's weak numbers take the joined type too.
                 if other_weak && elem.flags & crate::carried::HAS_DT != 0 {
-                    for (i, it) in more.iter_mut().enumerate() {
+                    for (i, it) in more.values_mut().iter_mut().enumerate() {
                         if checks::holds_weak(it) {
                             let v = std::mem::replace(it, Value::Unit);
                             *it = self.convert(v, &elem, checks::Spot::Item(start + i))?;
                         }
                     }
                 }
-                l.items.extend(more);
+                l.items.append(more);
             }
             _ => {
                 return Err(Fail::new(format!(
@@ -1791,7 +1795,8 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
         };
         match self.get(fr, *i, at)? {
-            Value::Range(lo, hi) => {
+            Value::Range(bounds) => {
+                let (lo, hi) = *bounds;
                 let (Some(a), Some(b)) = (bound(lo, 0), bound(hi, n)) else {
                     return Err(self.fail(
                         Fail::new(format!(
@@ -1808,15 +1813,15 @@ impl<'m, 'o> Interp<'m, 'o> {
                         at,
                     ));
                 }
-                Ok(Value::List(Rc::new(ListVal::new(
-                    list.items[a..b].to_vec(),
+                Ok(Value::List(Rc::new(ListVal::with_items(
+                    list.items.slice(a..b),
                     Rc::clone(&list.elem),
                 ))))
             }
             v => {
                 let k = v.tensor().and_then(Tensor::as_int);
                 match k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) {
-                    Some(k) => Ok(list.items[k].clone()),
+                    Some(k) => Ok(list.items.get(k).unwrap_or(Value::Unit)),
                     None => Err(self.fail(self.bad_list_index(&v, k, n), at)),
                 }
             }
@@ -1869,7 +1874,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         if let Some(e) = elem {
             self.retype(l, e).map_err(|e| self.fail(e, at))?;
         }
-        l.items[k] = v;
+        l.items.set(k, v);
         Ok(Value::List(list))
     }
 
@@ -1956,7 +1961,8 @@ impl<'m, 'o> Interp<'m, 'o> {
             ));
         };
         match self.get(fr, *i, at)? {
-            Value::Range(lo, hi) => {
+            Value::Range(bounds) => {
+                let (lo, hi) = *bounds;
                 let len = i64::try_from(s.len()).unwrap_or(i64::MAX);
                 let (lo, hi) = (lo.unwrap_or(0), hi.unwrap_or(len));
                 if let Some((message, hint)) = efe_check::text::slice_error(&s, Some(lo), Some(hi))
@@ -2010,34 +2016,29 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Some(ElemType::Num(d)) if is_float(d) => {
                     float_literal(&n.to_string(), d).map_err(|e| self.fail(e, at))?
                 }
-                Some(ElemType::Num(d)) => {
-                    Tensor::scalar(Data::from_i128(d, &[*n]).map_err(|bad| {
-                        let (lo, hi) = crate::value::int_range(d);
-                        self.fail(
-                            Fail::new(format!(
-                                "the literal {bad} doesn't fit `{}`, which holds {lo} to {hi}",
-                                d.as_str()
-                            )),
-                            at,
-                        )
-                    })?)
-                }
+                Some(ElemType::Num(d)) => Tensor::integer(d, *n).map_err(|bad| {
+                    let (lo, hi) = crate::value::int_range(d);
+                    self.fail(
+                        Fail::new(format!(
+                            "the literal {bad} doesn't fit `{}`, which holds {lo} to {hi}",
+                            d.as_str()
+                        )),
+                        at,
+                    )
+                })?,
                 Some(ElemType::Bool) | None => {
                     // A weak integer is an `i64`, or a `u64` above that.
-                    let data = if let Ok(v) = i64::try_from(*n) {
-                        Data::I64(vec![v])
+                    let value = if let Ok(v) = i64::try_from(*n) {
+                        Tensor::i64(v)
                     } else if let Ok(v) = u64::try_from(*n) {
-                        Data::U64(vec![v])
+                        Tensor::U64(v, Default::default())
                     } else {
                         return Err(self.fail(
                             Fail::new(format!("the literal {n} is too large for any integer type")),
                             at,
                         ));
                     };
-                    Tensor {
-                        weak: dtype.is_none(),
-                        ..Tensor::scalar(data)
-                    }
+                    value.with_weak(dtype.is_none())
                 }
             },
             Const::Float(text) => match dtype {
@@ -2056,10 +2057,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                             at,
                         ));
                     }
-                    Tensor {
-                        weak: true,
-                        ..Tensor::scalar(Data::F64(vec![v]))
-                    }
+                    Tensor::F64(v, Default::default()).with_weak(true)
                 }
             },
         };
@@ -2315,7 +2313,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
         let l = Rc::make_mut(list);
         l.changed();
-        match std::mem::replace(&mut l.items[i], Value::Moved) {
+        match l.items.take(i) {
             Value::Moved => Err(self.internal("a list item read after it was moved", at)),
             v => Ok(v),
         }
@@ -2368,7 +2366,10 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
         self.deferred(deferred, &env, &format!("the {what}s of `{owner}`"))
             .map_err(|e| self.fail(e, at))?;
-        let agg = Rc::new(Agg { def, fields });
+        let agg = Rc::new(Agg {
+            def,
+            fields: fields.into(),
+        });
         Ok(if layer {
             Value::Layer(agg)
         } else {
@@ -2385,14 +2386,17 @@ impl<'m, 'o> Interp<'m, 'o> {
         def: DefId,
         variant: u32,
         fields: &[ValueId],
-        static_ty: &'m Ty,
-        at: Span,
+        op: &Op,
     ) -> R<Value> {
-        let mut vals = Vec::with_capacity(fields.len());
-        for v in fields {
-            vals.push(self.get(fr, *v, at)?);
+        let at = op.span;
+        if let Site::Nullary(value) = self.site(fr.func, op) {
+            return Ok(Value::Enum(Rc::clone(value)));
         }
-        self.construct_enum(def, variant, vals, static_ty, at)
+        let mut vals = Fields::slots(fields.len());
+        for (dest, v) in vals.iter_mut().zip(fields) {
+            *dest = self.get(fr, *v, at)?;
+        }
+        self.construct_enum(def, variant, vals, self.site(fr.func, op), at)
     }
 
     /// `Shape.Circle(r: …)` (Stage G2): each field conforms to its declared
@@ -2400,34 +2404,36 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// and a typed use checks only which enum it is.
     #[inline(never)]
     fn construct_enum(
-        &mut self,
+        &self,
         def: DefId,
         variant: u32,
-        vals: Vec<Value>,
-        static_ty: &'m Ty,
+        mut fields: Fields,
+        site: &Site,
         at: Span,
     ) -> R<Value> {
         let layout = self.m.enum_of(def);
         let v = layout.and_then(|l| l.variants.get(variant as usize));
-        let owner = format!(
-            "{}.{}",
-            self.m.def_name(def),
-            v.map_or("?", |v| v.name.as_str())
-        );
+        let owner = || {
+            format!(
+                "{}.{}",
+                self.m.def_name(def),
+                v.map_or("?", |v| v.name.as_str())
+            )
+        };
         let mut env = Env::default();
         let mut deferred = Vec::new();
-        let mut fields = Vec::with_capacity(vals.len());
-        for (i, val) in vals.into_iter().enumerate() {
+        for (i, slot) in fields.iter_mut().enumerate() {
+            let val = std::mem::replace(slot, Value::Unit);
             let field = v.and_then(|v| v.fields.get(i));
             let ty = field.map_or(Ty::Unknown, |f| f.ty.clone());
             let shown = type_text(&val, &|d| self.m.def_name(d).to_owned());
             match self.conform(val, &ty, &mut env, &mut deferred) {
-                Ok(val) => fields.push(val),
+                Ok(val) => *slot = val,
                 Err(e) => {
                     let name = field.map_or("?", |f| f.name.as_str());
                     let fail = self.mismatch(
                         e,
-                        &format!("field `{name}` of `{owner}`"),
+                        &format!("field `{name}` of `{}`", owner()),
                         &ty,
                         &shown,
                         &env,
@@ -2436,10 +2442,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
             }
         }
-        self.deferred(deferred, &env, &format!("the fields of `{owner}`"))
-            .map_err(|e| self.fail(e, at))?;
+        if !deferred.is_empty() {
+            self.deferred(deferred, &env, &format!("the fields of `{}`", owner()))
+                .map_err(|e| self.fail(e, at))?;
+        }
         let ty = self
-            .enum_carried(def, variant, static_ty, &mut fields)
+            .enum_carried(def, variant, site, &mut fields)
             .map_err(|e| self.fail(e, at))?;
         Ok(Value::Enum(Rc::new(EnumVal {
             def,
@@ -2515,7 +2523,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                         self.m.def_name(p.def),
                         v.map_or("?", |v| v.name.as_str())
                     );
-                    for (i, (x, y)) in p.fields.iter().zip(&q.fields).enumerate().rev() {
+                    for (i, (x, y)) in p.fields.iter().zip(q.fields.iter()).enumerate().rev() {
                         let n = v
                             .and_then(|v| v.fields.get(i))
                             .map_or("?", |f| f.name.as_str());
@@ -2524,7 +2532,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
                 (Value::Struct(p), Value::Struct(q)) if p.def == q.def => {
                     let owner = self.m.def_name(p.def).to_owned();
-                    for (i, (x, y)) in p.fields.iter().zip(&q.fields).enumerate().rev() {
+                    for (i, (x, y)) in p.fields.iter().zip(q.fields.iter()).enumerate().rev() {
                         let n = self
                             .m
                             .struct_of(p.def)
@@ -2555,12 +2563,36 @@ impl<'m, 'o> Interp<'m, 'o> {
                     if p.items.len() != q.items.len() {
                         return Ok(false);
                     }
-                    for (x, y) in p.items.iter().zip(&q.items).rev() {
-                        work.push((x, y, field.clone()));
+                    use crate::value::list::{Items, integer};
+                    match (&p.items, &q.items) {
+                        (Items::Values(p), Items::Values(q)) => {
+                            for (x, y) in p.iter().zip(q).rev() {
+                                work.push((x, y, field.clone()));
+                            }
+                        }
+                        (Items::I64(p), Items::I64(q)) => {
+                            if p != q {
+                                return Ok(false);
+                            }
+                        }
+                        (Items::I64(nums), Items::Values(vals)) => {
+                            for (&n, v) in nums.iter().zip(vals) {
+                                if !self.records_equal(&integer(n), v)? {
+                                    return Ok(false);
+                                }
+                            }
+                        }
+                        (Items::Values(vals), Items::I64(nums)) => {
+                            for (v, &n) in vals.iter().zip(nums) {
+                                if !self.records_equal(v, &integer(n))? {
+                                    return Ok(false);
+                                }
+                            }
+                        }
                     }
                 }
                 (Value::Tensor(p), Value::Tensor(q))
-                    if p.shape.is_empty() && q.shape.is_empty() =>
+                    if p.shape().is_empty() && q.shape().is_empty() =>
                 {
                     let eq = ops::binary(BinOp::Eq, p, q)?;
                     if eq.as_bool() != Some(true) {
@@ -2603,7 +2635,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         } else {
             t.clone()
         };
-        let Data::U8(bytes) = &*t.data else {
+        let Data::U8(bytes) = &*t.data() else {
             let f = Fail::new(format!(
                 "`print_text` prints bytes, a `u8` tensor, not `{}`",
                 tensor_type_text(&t)
@@ -2705,7 +2737,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     },
                     Dt::Var(_) | Dt::Unknown | Dt::Weak(_) => t,
                 };
-                self.shape(&tt.shape, &t.shape, env, deferred)?;
+                self.shape(&tt.shape, t.shape(), env, deferred)?;
                 Ok(Value::Tensor(t))
             }
             (Ty::Struct { def, dims, args }, Value::Struct(a)) if a.def == *def => {
@@ -2717,8 +2749,8 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let mut inner_deferred = Vec::new();
                 // A field a conversion changed (a weak number reaching a
                 // known type, decision 197) is rebuilt into a new struct.
-                let mut changed: Option<Vec<Value>> = None;
-                for (k, (f, val)) in layout.fields.iter().zip(&a.fields).enumerate() {
+                let mut changed: Option<Fields> = None;
+                for (k, (f, val)) in layout.fields.iter().zip(a.fields.iter()).enumerate() {
                     // A field of type `T` is checked as the type argument.
                     let fty = subst_params(&f.ty, &layout.type_params, args);
                     let new = self.conform(val.clone(), &fty, &mut inner, &mut inner_deferred)?;
@@ -2773,7 +2805,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             (Ty::Layer { def, own }, Value::Layer(a)) if a.def == *def => {
                 if *own {
                     if let Some(layout) = self.m.layer_of(*def) {
-                        for (m, val) in layout.members.iter().zip(&a.fields) {
+                        for (m, val) in layout.members.iter().zip(a.fields.iter()) {
                             self.conform(val.clone(), &m.ty, env, deferred)?;
                         }
                     }
@@ -3004,9 +3036,9 @@ fn output_error(e: std::io::Error) -> Stop {
 
 /// A loop variable's value, of its integer type.
 fn loop_value(i: i128, d: Dtype) -> Value {
-    Value::Tensor(Tensor::scalar(
-        Data::from_i128(d, &[i]).unwrap_or(Data::I64(vec![i64::try_from(i).unwrap_or(0)])),
-    ))
+    Value::Tensor(
+        Tensor::integer(d, i).unwrap_or_else(|_| Tensor::i64(i64::try_from(i).unwrap_or(0))),
+    )
 }
 
 /// A float literal's value in float type `d`, read exactly: an `f32` is
@@ -3041,7 +3073,7 @@ fn store_as(v: &Tensor, e: ElemType) -> Result<Tensor, Fail> {
         ElemType::Num(d) if is_float(d) => v.is_float() || (v.weak && v.is_int()),
         ElemType::Num(_) => v.is_int(),
     };
-    if v.weak || (v.shape.is_empty() && same_kind) {
+    if v.weak || (v.shape().is_empty() && same_kind) {
         if !same_kind {
             return Err(Fail::new(format!(
                 "a `{}` can't be stored in a tensor of `{}`",
@@ -3088,11 +3120,11 @@ fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
     };
     let mut parts = Vec::with_capacity(items.len());
     for t in items {
-        if t.shape != first.shape {
+        if t.shape() != first.shape() {
             return Err(Fail::new(format!(
                 "the items of an array must have one shape, but these are {} and {}",
-                crate::value::shape_text(&first.shape),
-                crate::value::shape_text(&t.shape)
+                crate::value::shape_text(first.shape()),
+                crate::value::shape_text(t.shape())
             )));
         }
         parts.push(if t.dtype() == target {
@@ -3102,14 +3134,14 @@ fn stack(items: &[Tensor], dtype: Option<ElemType>) -> Result<Tensor, Fail> {
         });
     }
     let mut shape = vec![items.len()];
-    shape.extend(&first.shape);
+    shape.extend(first.shape());
     // The items may share one large tensor (`[a, a]`): count and allocate
     // fallibly.
     let total = crate::value::element_count(&shape)?;
     let starts: Vec<usize> = (0..items.len()).map(|i| i * first.len()).collect();
     let mut data = Data::try_filled(target, total, false, &shape)?;
     for (i, p) in parts.iter().enumerate() {
-        data.scatter_blocks(&starts[i..=i], first.len(), &p.data, first.len().max(1));
+        data.scatter_blocks(&starts[i..=i], first.len(), &p.data(), first.len().max(1));
     }
     let mut t = Tensor::new(shape, data);
     t.weak = all_weak && dtype.is_none() && target != ElemType::Bool;

@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use efe_check::ty::Ty;
-use efe_ir::{Builtin, FuncId, Function, Op, OpKind, ValueId};
+use super::sites::Site;
+use efe_ir::{Builtin, FuncId, Op, ValueId};
 use efe_parser::Span;
 
 use super::checks::{Spot, holds_weak};
@@ -14,106 +14,13 @@ use crate::error::Fail;
 use crate::map::MapVal;
 use crate::value::{EnumVal, ListVal, Value};
 
-/// What a map site needs, resolved once when the program is loaded
-/// (decision 204): a `map.new`'s carried key and value types when its
-/// static type is closed; an `index.set` into a map whose static types are
-/// all fully known, so it skips the comparison.
-#[derive(Clone, Default)]
-pub(crate) struct MapSite {
-    pub(crate) carried: Option<(Rc<RtTy>, Rc<RtTy>)>,
-    pub(crate) typed: bool,
-}
-
-/// True if `ty` has nothing unknown or variable in it, so the checker has
-/// checked every value that reaches a site of it.
-fn fully_known(ty: &Ty) -> bool {
-    let mut work = vec![ty];
-    while let Some(t) = work.pop() {
-        match t {
-            Ty::Unknown | Ty::Error | Ty::Hole(_) | Ty::Param(_) | Ty::Never => return false,
-            Ty::Tensor(tt) if !matches!(tt.dtype, efe_check::ty::Dt::Known(_)) => return false,
-            Ty::List { args }
-            | Ty::Map { args }
-            | Ty::Enum { args, .. }
-            | Ty::Struct { args, .. } => {
-                work.extend(args);
-            }
-            _ => {}
-        }
-    }
-    true
-}
-
-impl<'m> Interp<'m, '_> {
-    /// The map sites of every function, one entry per value (decision
-    /// 204): `self.map_sites[func][op]`, looked up by index, never by
-    /// hashing.
-    pub(super) fn map_sites(&self) -> Vec<Vec<MapSite>> {
-        self.m.functions.iter().map(|f| self.sites_of(f)).collect()
-    }
-
-    fn sites_of(&self, f: &'m Function) -> Vec<MapSite> {
-        let mut out = vec![MapSite::default(); f.values.len()];
-        let mut work: Vec<&'m Op> = f.body.ops.iter().collect();
-        while let Some(op) = work.pop() {
-            for r in op.kind.regions() {
-                work.extend(r.ops.iter());
-            }
-            let site = match &op.kind {
-                OpKind::MapNew(_) => match &op.ty {
-                    Ty::Map { args } => match (
-                        args.first().and_then(|a| self.types.closed(a)),
-                        args.get(1).and_then(|a| self.types.closed(a)),
-                    ) {
-                        (Some(k), Some(v)) => MapSite {
-                            carried: Some((k, v)),
-                            typed: true,
-                        },
-                        _ => continue,
-                    },
-                    _ => continue,
-                },
-                OpKind::IndexSet {
-                    base,
-                    indices,
-                    value,
-                } => {
-                    let ty = |v: &ValueId| f.values.get(v.0 as usize);
-                    let base_ty = ty(base);
-                    let typed = matches!(base_ty, Some(Ty::Map { .. }))
-                        && base_ty.is_some_and(fully_known)
-                        && indices.iter().all(|i| ty(i).is_some_and(fully_known))
-                        && ty(value).is_some_and(fully_known);
-                    if !typed {
-                        continue;
-                    }
-                    MapSite {
-                        carried: None,
-                        typed,
-                    }
-                }
-                _ => continue,
-            };
-            if let Some(slot) = out.get_mut(op.result.0 as usize) {
-                *slot = site;
-            }
-        }
-        out
-    }
-
-    /// The site entry of `op` in function `func`.
-    fn site(&self, func: FuncId, op: &Op) -> Option<&MapSite> {
-        self.map_sites
-            .get(func.0 as usize)
-            .and_then(|s| s.get(op.result.0 as usize))
-    }
-
+impl Interp<'_, '_> {
     /// `[k: v, …]`: the map its site's closed type carries, or one whose
     /// types come from its entries, joined as a list's items are. A key
     /// given again replaces the earlier value at its place (decision 203).
     pub(super) fn map_new(&self, func: FuncId, op: &Op, vals: Vec<Value>) -> Result<Value, Fail> {
-        if let Some((k, v)) = self.site(func, op).and_then(|s| s.carried.clone()) {
-            let mut map = MapVal::new(k, v);
+        if let Site::Map(k, v) = self.site(func, op) {
+            let mut map = MapVal::new(Rc::clone(k), Rc::clone(v));
             let mut it = vals.into_iter();
             while let (Some(key), Some(val)) = (it.next(), it.next()) {
                 map.insert(key, val);
@@ -321,7 +228,7 @@ impl<'m> Interp<'m, '_> {
             Rc::make_mut(&mut map).insert(key, val);
             return Ok(Value::Map(map));
         }
-        let typed = self.site(fr.func, op).is_some_and(|s| s.typed);
+        let typed = matches!(self.site(fr.func, op), Site::Insert);
         let m = Rc::make_mut(&mut map);
         m.changed();
         // A typed site skips the bookkeeping only once the map carries its
@@ -427,7 +334,7 @@ impl<'m> Interp<'m, '_> {
         Ok(Value::Enum(Rc::new(EnumVal {
             def: layout.def,
             variant: v.unwrap_or(0),
-            fields,
+            fields: fields.into(),
             ty,
         })))
     }

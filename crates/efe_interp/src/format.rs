@@ -92,7 +92,8 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
                 out.push_str(s);
                 continue;
             }
-            Value::Range(a, b) => {
+            Value::Range(bounds) => {
+                let (a, b) = **bounds;
                 out.push_str(&format!(
                     "{}..{}",
                     a.map(|x| x.to_string()).unwrap_or_default(),
@@ -112,9 +113,24 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
             // `[1, 2]`, `["a", "b"]`: items as inside a record (decision
             // 182), so a text item prints quoted.
             Value::List(l) => {
+                use crate::value::list::Items;
                 out.push('[');
+                let items = match &l.items {
+                    Items::Values(values) => values,
+                    Items::I64(values) => {
+                        use std::fmt::Write;
+                        for (i, n) in values.iter().enumerate() {
+                            if i > 0 {
+                                out.push_str(", ");
+                            }
+                            let _ = write!(out, "{n}");
+                        }
+                        out.push(']');
+                        continue;
+                    }
+                };
                 work.push(Piece::Text("]".to_owned()));
-                for (i, item) in l.items.iter().enumerate().rev() {
+                for (i, item) in items.iter().enumerate().rev() {
                     work.push(Piece::Value(item, true));
                     if i > 0 {
                         work.push(Piece::Text(", ".to_owned()));
@@ -187,12 +203,12 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
 /// The text of a tensor or scalar.
 #[must_use]
 pub fn tensor_text(t: &Tensor) -> String {
-    if t.shape.is_empty() {
-        return elem_text(&t.data, 0);
+    if t.shape().is_empty() {
+        return elem_text(&t.data(), 0);
     }
-    let mut strides = vec![1usize; t.shape.len()];
-    for d in (0..t.shape.len().saturating_sub(1)).rev() {
-        strides[d] = strides[d + 1] * t.shape[d + 1];
+    let mut strides = vec![1usize; t.shape().len()];
+    for d in (0..t.shape().len().saturating_sub(1)).rev() {
+        strides[d] = strides[d + 1] * t.shape()[d + 1];
     }
     let mut out = String::new();
     let summarize = t.len() > THRESHOLD;
@@ -208,8 +224,8 @@ fn write_dim(
     offset: usize,
     summarize: bool,
 ) {
-    let n = t.shape[dim];
-    let last = dim + 1 == t.shape.len();
+    let n = t.shape()[dim];
+    let last = dim + 1 == t.shape().len();
     let picks: Vec<Option<usize>> = if summarize && n > 2 * EDGE {
         (0..EDGE)
             .map(Some)
@@ -231,7 +247,7 @@ fn write_dim(
         }
         match pick {
             None => out.push_str("..."),
-            Some(i) if last => out.push_str(&elem_text(&t.data, offset + i)),
+            Some(i) if last => out.push_str(&elem_text(&t.data(), offset + i)),
             Some(i) => write_dim(
                 out,
                 t,
@@ -312,7 +328,7 @@ pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
         Value::Str(_) | Value::Enum(_) | Value::Struct(_) | Value::List(_) | Value::Map(_) => {
             Ok(value_text(v, m))
         }
-        Value::Tensor(t) if t.shape.is_empty() => Ok(value_text(v, m)),
+        Value::Tensor(t) if t.shape().is_empty() => Ok(value_text(v, m)),
         other => {
             let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());
             let fail = Fail::new(format!("`str` formats one value, not `{shown}`"));
@@ -343,20 +359,20 @@ pub fn interpolate(v: &Value, spec: &str, m: &Module) -> Result<String, Fail> {
     let s = efe_check::fmt::parse(spec).map_err(Fail::new)?;
     let (kind, body) = match v {
         Value::Str(text) => (Kind::Text, text.to_string()),
-        Value::Tensor(t) if t.shape.is_empty() => {
+        Value::Tensor(t) if t.shape().is_empty() => {
             let t = t.settled();
             match t.dtype() {
-                ElemType::Bool => (Kind::Bool, elem_text(&t.data, 0)),
+                ElemType::Bool => (Kind::Bool, elem_text(&t.data(), 0)),
                 ElemType::Num(d) if crate::value::is_float(d) => {
-                    let x = t.data.f64_at(0);
+                    let x = t.f64_at(0);
                     let body = match (s.precision, special(x)) {
                         (_, Some(text)) => text,
                         (Some(p), None) => format!("{x:.p$}"),
-                        (None, None) => elem_text(&t.data, 0),
+                        (None, None) => elem_text(&t.data(), 0),
                     };
                     (Kind::Float, body)
                 }
-                ElemType::Num(d) => (Kind::Int, int_text(t.data.i128_at(0), d, s.radix)),
+                ElemType::Num(d) => (Kind::Int, int_text(t.i128_at(0), d, s.radix)),
             }
         }
         other => {

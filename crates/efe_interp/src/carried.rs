@@ -190,9 +190,6 @@ pub(crate) struct Types<'m> {
     plain: RefCell<HashMap<DefId, Rc<RtTy>>>,
     /// One node per closed static type, so sites of one type share it.
     interned: RefCell<HashMap<Ty, Option<Rc<RtTy>>>>,
-    /// The same, by the address of a type in the module (an op's), so a
-    /// site looks its node up without hashing the type.
-    sites: RefCell<HashMap<usize, Option<Rc<RtTy>>>>,
     /// One node per scalar element type, shared by every scalar.
     scalars: RefCell<HashMap<RtDt, Rc<RtTy>>>,
     /// One node per enum of at most two shared arguments, so values built
@@ -219,7 +216,6 @@ impl<'m> Types<'m> {
             range: leaf(RtKind::Range, NOT_EQ),
             plain: RefCell::new(HashMap::new()),
             interned: RefCell::new(HashMap::new()),
-            sites: RefCell::new(HashMap::new()),
             scalars: RefCell::new(HashMap::new()),
             enums: RefCell::new(HashMap::new()),
         }
@@ -355,18 +351,6 @@ impl<'m> Types<'m> {
     /// a rest, a weak or unknown element type).
     pub(crate) fn closed(&self, ty: &Ty) -> Option<Rc<RtTy>> {
         self.closed_at(ty, 0)
-    }
-
-    /// [`Types::closed`] of a type that lives as long as the module (an
-    /// op's), looked up by its address.
-    pub(crate) fn closed_site(&self, ty: &'m Ty) -> Option<Rc<RtTy>> {
-        let key = std::ptr::from_ref(ty) as usize;
-        if let Some(n) = self.sites.borrow().get(&key) {
-            return n.clone();
-        }
-        let n = self.closed(ty);
-        self.sites.borrow_mut().insert(key, n.clone());
-        n
     }
 
     fn closed_at(&self, ty: &Ty, depth: usize) -> Option<Rc<RtTy>> {
@@ -534,7 +518,7 @@ impl<'m> Types<'m> {
         match v {
             Value::Tensor(t) => self.node(RtKind::Tensor {
                 dt: Self::tensor_dt(t),
-                dims: Some(t.shape.iter().map(|&n| Some(n)).collect()),
+                dims: Some(t.shape().iter().map(|&n| Some(n)).collect()),
             }),
             Value::Str(_) => self.text(),
             Value::Unit => Rc::clone(&self.unit),
@@ -555,7 +539,7 @@ impl<'m> Types<'m> {
                     return self.plain(a.def, false);
                 }
                 let mut binds = vec![None; layout.type_params.len()];
-                for (f, val) in layout.fields.iter().zip(&a.fields) {
+                for (f, val) in layout.fields.iter().zip(a.fields.iter()) {
                     let got = self.of_value(val);
                     // A clash can't happen: the fields conformed when the
                     // struct was built.
@@ -732,10 +716,10 @@ impl<'m> Types<'m> {
                 },
                 Value::Tensor(t),
             ) if join_dt(*dt, Self::tensor_dt(t)) == Ok(*dt)
-                && dims.len() == t.shape.len()
+                && dims.len() == t.shape().len()
                 && dims
                     .iter()
-                    .zip(&t.shape)
+                    .zip(t.shape())
                     .all(|(d, n)| d.is_none_or(|d| d == *n)) =>
             {
                 return Ok(None);

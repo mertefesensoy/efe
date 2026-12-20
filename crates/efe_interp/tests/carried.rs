@@ -260,6 +260,30 @@ fn typed_code_emits_no_check_and_a_typed_push_shares_one_node() {
 const WEAK: &str = "fn weak(n) -> _ {\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    for i in 0..n {\n        xs = push(xs, 7);\n    }\n    xs\n}\n\n";
 
 #[test]
+fn typed_push_settles_a_list_built_by_generic_code() {
+    // The empty list carries an unknown element. The first push must
+    // settle it even when both operands have concrete static types.
+    let src = with_u(
+        r#"fn fresh[type T]() -> list[T] {
+    []
+}
+
+fn main() {
+    let mut xs: list[i64] = fresh();
+    xs = push(xs, 1);
+    let ys = push(u(xs), "oops");
+    print(ys);
+}
+"#,
+    );
+    let e = error(&src);
+    assert!(
+        e.contains("`push` can't put a `str` in a `list[i64]`"),
+        "{e}"
+    );
+}
+
+#[test]
 fn weak_numbers_convert_at_the_change() {
     // Decision 197: an item joining a list of known element type takes it;
     // one it can't hold fails at the change, naming the item and value.

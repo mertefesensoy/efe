@@ -8,18 +8,17 @@ first backend will read the text from `efe ir` and emit **x86-64 assembly**.
 **s390x is a TODO.** The Rust toolchain is the working seed and the reference
 for how programs behave. It can already train models on the CPU.
 
-**Next action** — Check [the maps PR, #27](https://github.com/mertefesensoy/efe/pull/27)
-and the owner's Linux review. If it is still pending, resolve review findings
-there. If it has landed, take a fresh baseline on the merged commit and plan
-G3d with the owner. The first useful G3d change is a reproducible measurement
-of one live list. Changing the value layout before that would lose the
-comparison.
+**Next action** — After [G3d (#29)](https://github.com/mertefesensoy/efe/pull/29)
+lands, decide G4's module paths and file I/O APIs with the owner. The
+[G3d record](docs/implementations/2026-12-19-g3d-compact-values.md) gives
+the passing Linux review, including instruction counts and the follow-up
+that moves tensor representation selection out of element loops.
 
 ## Where to pick up
 
 | Read | Use it for |
 |---|---|
-| [Runtime and modules](docs/self-hosting/runtime.md) | Close G3c, reproduce the G3d memory and speed tests, decide the layout, then design G4 paths and file I/O. |
+| [Runtime and modules](docs/self-hosting/runtime.md) | Reproduce the G3c baseline and G3d memory and speed checks, then design G4 paths and file I/O. |
 | [Compiler and bootstrap](docs/self-hosting/compiler.md) | Identify gaps in the printed IR, specify the grammar, build the Efe reader and x86-64 emitter, and test both fixed points. |
 | [Training and the wider project](docs/self-hosting/training.md) | Replace the tape, measure training, emit GPU kernels, grow the ML library, and demonstrate a small Cassandra-like model. Includes parallelism, tools and packages. |
 | [README](README.md) | Look up today's syntax, static and runtime rules, CLI, datasets and test suites. Use the README at the revision you run. |
@@ -27,24 +26,26 @@ comparison.
 
 ## Snapshot and scope
 
-These are two different checkpoints. Recheck the current branch and PR before
-resuming. The handoff itself changes documentation only.
+These are the reference checkpoints. Recheck the current branch and PR before
+resuming.
 
 | Revision | What you can use |
 |---|---|
 | [`513b886`](https://github.com/mertefesensoy/efe/commit/513b886), `main` at handoff | Through [G3b2, #26](https://github.com/mertefesensoy/efe/pull/26). Generics and prelude `Option` and `Result` came in [G3a](docs/implementations/2026-12-18-g3a-generics.md). [G3b](docs/implementations/2026-12-18-g3b-lists.md) added lists, `for x in xs` and `chars`. [G3b2](docs/implementations/2026-12-18-g3b2-run-time-checks.md) enforces carried types and weak-number conversions at runtime. |
-| [`d7dea5f`](https://github.com/mertefesensoy/efe/commit/d7dea5f), `g3c` | Adds maps through every stage. [G3c record](https://github.com/mertefesensoy/efe/blob/d7dea5f/docs/implementations/2026-12-19-g3c-maps.md) and [decisions 199–207](https://github.com/mertefesensoy/efe/blob/d7dea5f/memory/MEMORY.md#L1607-L1657) live on that revision. PR #27 was open at handoff. Decision 207 requires the owner's Linux review before merge. |
+| [`1943174`](https://github.com/mertefesensoy/efe/commit/1943174), G3c merge | Adds maps through every stage. The owner signed off all 24 choices on Linux. See the [G3c record](docs/implementations/2026-12-19-g3c-maps.md) and decisions 199–207 and 210. |
+| [`802f829`](https://github.com/mertefesensoy/efe/commit/802f829), G3d base | Includes the G3c runtime and the original self-hosting handoff. Use it as the merged G3c reference for G3d comparisons. |
 
 **Already decided.** Keep the G3d representation change in its own PR after
 maps. Use `.` for module paths. Write the IR reader, assembly backend,
 compile-time autodiff pass and eventually the whole front end in Efe.
 Prove the backend can reproduce its output before claiming a self-hosted
-compiler. Optimize training first, compiler speed second. GPU tensor kernels
-are the main training performance priority. Start parallel execution with
-threads, then multiple GPUs, then multiple machines.
+compiler. Decision 211 records x86-64 assembly first, s390x as a follow-up,
+training speed before compiler throughput, GPU tensor kernels as the
+training performance priority, and threads before multi-GPU and
+multi-machine execution.
 
-**Still open.** The particular memory layout, module and I/O APIs, IR version
-and grammar, first OS and ABI, assembly dialect, assembler, linker, runtime
+**Still open.** Module and I/O APIs, IR version and grammar, first OS and
+ABI, assembly dialect, assembler, linker, runtime
 boundary, GPU platform and model specification remain owner decisions. The
 examples and test plans in these notes are proposals unless tied to an
 existing decision. Bring up the next choice when it affects the work.
@@ -138,9 +139,12 @@ program. Keep it as a regression case through G4 and the Efe reader.
 
 ## How to change Efe safely
 
-- Keep the seed crates safe Rust, `std` and workspace paths only, including
-  tests. Keep `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]`. Discuss
-  new toolchain or runtime dependencies before introducing them.
+- Keep the seed crates in safe Rust with `std` and workspace paths only.
+  Preserve `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in the
+  seed crates. Decision 208 permits one unsafe exception in tests, the
+  `GlobalAlloc` implementation in the separate
+  [footprint test](crates/efe_interp/tests/footprint.rs). Discuss new
+  toolchain or runtime dependencies before introducing them.
 - Preserve LF and the exact bytes of [attention.efe](examples/attention.efe).
   The lexer is frozen apart from agreed changes. New contextual forms need
   parser tests. Preserve recovery and deterministic diagnostic order.
