@@ -63,6 +63,7 @@ mod gradcheck;
 mod idx;
 mod index;
 mod interp;
+mod map;
 mod moves;
 mod ops;
 mod parse;
@@ -103,6 +104,10 @@ pub struct Options {
     /// 122). On by default; off only to check that moving never changes
     /// what a program computes.
     pub moves: bool,
+    /// Keep the types maps carry (Stage G3c, decision 204). On by default;
+    /// off only to measure what they cost: an insert then skips their
+    /// bookkeeping, as no typed boundary could check the map.
+    pub map_types: bool,
 }
 
 /// The stack a run needs: run [`run`] on a thread of at least this many bytes
@@ -122,6 +127,7 @@ impl Default for Options {
             tape_budget: 2 << 30,
             stack_budget: STACK_SIZE - 4 * 1024 * 1024,
             moves: true,
+            map_types: true,
         }
     }
 }

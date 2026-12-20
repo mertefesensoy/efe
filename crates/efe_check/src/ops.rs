@@ -94,6 +94,23 @@ impl<'a> Checker<'a, '_> {
             }
             // Lists compare by elements (decision 183) and join only with
             // `concat` (decision 184).
+            // Maps compare by pairs (decision 202) and don't join.
+            (a, b) if matches!(a, Ty::Map { .. }) || matches!(b, Ty::Map { .. }) => {
+                if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+                    let sym = op.as_str();
+                    self.error(
+                        CheckErrorKind::WrongOperand,
+                        span,
+                        format!(
+                            "`{sym}` doesn't apply to maps: they compare with `==` and `!=` only"
+                        ),
+                        None,
+                        None,
+                    );
+                    return Ty::Error;
+                }
+                return self.compare_records(op, &a, &b, lhs, rhs);
+            }
             (a, b) if matches!(a, Ty::List { .. }) || matches!(b, Ty::List { .. }) => {
                 if op == BinaryOp::Add {
                     self.error(

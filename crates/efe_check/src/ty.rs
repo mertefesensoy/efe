@@ -172,6 +172,12 @@ pub enum Ty {
         /// The element type, alone.
         args: Vec<Ty>,
     },
+    /// A map, `map[K, V]` (Stage G3c, decision 200): the key type and the
+    /// value type, in `args` as a list's element type is.
+    Map {
+        /// The key type, then the value type.
+        args: Vec<Ty>,
+    },
     /// A string literal.
     Str,
     /// The value of a statement, or of a function without `->`.
@@ -222,6 +228,27 @@ impl Ty {
         Self::List { args: vec![elem] }
     }
 
+    /// `map[key, value]`.
+    #[must_use]
+    pub fn map(key: Ty, value: Ty) -> Self {
+        Self::Map {
+            args: vec![key, value],
+        }
+    }
+
+    /// A map's key and value types: unknown where not written, `None` for
+    /// anything else.
+    #[must_use]
+    pub fn map_args(&self) -> Option<(&Ty, &Ty)> {
+        match self {
+            Self::Map { args } => Some((
+                args.first().unwrap_or(&Self::Unknown),
+                args.get(1).unwrap_or(&Self::Unknown),
+            )),
+            _ => None,
+        }
+    }
+
     /// A list's element type: unknown for a list whose element type isn't
     /// written, `None` for anything else.
     #[must_use]
@@ -237,7 +264,10 @@ impl Ty {
     #[must_use]
     pub fn type_args(&self) -> &[Ty] {
         match self {
-            Self::Enum { args, .. } | Self::Struct { args, .. } | Self::List { args } => args,
+            Self::Enum { args, .. }
+            | Self::Struct { args, .. }
+            | Self::List { args }
+            | Self::Map { args } => args,
             _ => &[],
         }
     }
@@ -257,6 +287,9 @@ impl Ty {
                 args: args.iter().map(&mut f).collect(),
             },
             Self::List { args } => Self::List {
+                args: args.iter().map(&mut f).collect(),
+            },
+            Self::Map { args } => Self::Map {
                 args: args.iter().map(&mut f).collect(),
             },
             other => other.clone(),
@@ -310,6 +343,13 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
         Ty::List { args } => {
             out.push_str("list[");
             write_arg(out, args.first().unwrap_or(&Ty::Unknown), names);
+            out.push(']');
+        }
+        Ty::Map { args } => {
+            out.push_str("map[");
+            write_arg(out, args.first().unwrap_or(&Ty::Unknown), names);
+            out.push_str(", ");
+            write_arg(out, args.get(1).unwrap_or(&Ty::Unknown), names);
             out.push(']');
         }
         Ty::Param(def) => out.push_str(&names.def_name(*def)),

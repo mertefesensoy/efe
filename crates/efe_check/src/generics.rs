@@ -29,7 +29,7 @@ impl<'a> Checker<'a, '_> {
                 Some(i) => args.get(i).cloned().unwrap_or(Ty::Unknown),
                 None => ty.clone(),
             },
-            Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+            Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => {
                 ty.map_type_args(|a| self.subst(a, params, args))
             }
             other => other.clone(),
@@ -133,6 +133,14 @@ impl<'a> Checker<'a, '_> {
                 // A list compares, and is a key, when its elements do
                 // (decision 183).
                 Ty::List { args } => work.extend(args.iter().cloned()),
+                // A map compares when its values do (its keys always do),
+                // and is never a key (decision 202).
+                Ty::Map { args } => {
+                    if bound == BoundKind::Key {
+                        return false;
+                    }
+                    work.extend(args.get(1).cloned());
+                }
                 _ => return false,
             }
         }
@@ -157,6 +165,25 @@ impl<'a> Checker<'a, '_> {
     /// Checks the declared bounds of a generic enum or struct against the
     /// type arguments `ty` gives it (decision 173), at `at`.
     pub(crate) fn check_bounds_of(&mut self, ty: &Ty, at: Span) {
+        // `map[K, V]`: `K` is a `key` (decision 163), implied for a type
+        // variable of a signature being read, as a declaration's bound is.
+        if let Ty::Map { args } = ty {
+            let key = args.first().cloned().unwrap_or(Ty::Unknown);
+            if let (true, Ty::Param(v)) = (self.implying, &key) {
+                if !self.satisfies(&key, BoundKind::Key) {
+                    self.add_bound(*v, BoundKind::Key);
+                }
+                return;
+            }
+            self.obligations.push(Obligation {
+                ty: key,
+                bound: BoundKind::Key,
+                at,
+                param: crate::lists::MAP_KEY,
+                name: Some(("map", "K")),
+            });
+            return;
+        }
         let (def, args) = match ty {
             Ty::Enum { def, args } | Ty::Struct { def, args, .. } => (*def, args.clone()),
             _ => return,
@@ -581,7 +608,9 @@ pub(crate) fn without_values(ty: &Ty) -> Ty {
             t.value = None;
             Ty::from_tensor(t)
         }
-        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => ty.map_type_args(without_values),
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => {
+            ty.map_type_args(without_values)
+        }
         other => other.clone(),
     }
 }
@@ -595,7 +624,7 @@ fn named_decls(ty: &Ty, out: &mut Vec<DefId>) {
                 out.push(*def);
             }
             work.extend(args);
-        } else if let Ty::List { args } = t {
+        } else if let Ty::List { args } | Ty::Map { args } = t {
             work.extend(args);
         }
     }
@@ -608,7 +637,7 @@ fn applied_refs(ty: &Ty, out: &mut Vec<(DefId, Vec<Ty>)>) {
         if let Ty::Enum { def, args } | Ty::Struct { def, args, .. } = t {
             out.push((*def, args.clone()));
             work.extend(args);
-        } else if let Ty::List { args } = t {
+        } else if let Ty::List { args } | Ty::Map { args } = t {
             work.extend(args);
         }
     }
@@ -620,9 +649,10 @@ pub(crate) fn mentions_param(ty: &Ty) -> bool {
     while let Some(t) = work.pop() {
         match t {
             Ty::Param(_) => return true,
-            Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } => {
-                work.extend(args)
-            }
+            Ty::Enum { args, .. }
+            | Ty::Struct { args, .. }
+            | Ty::List { args }
+            | Ty::Map { args } => work.extend(args),
             _ => {}
         }
     }

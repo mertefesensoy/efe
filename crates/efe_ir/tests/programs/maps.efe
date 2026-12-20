@@ -1,0 +1,32 @@
+// Stage G3c: maps. `map.new` with its entries, `[:]` alone; `m[k]` and
+// `m[k] = v` are `index` and `index_set`; the map functions; `get_or`
+// from the prelude, printed first.
+
+struct Groups {
+    m: map[str, list[i64]];
+}
+
+fn count(words: list[str]) -> map[str, i64] {
+    let mut m: map[str, i64] = [:];
+    for w in words {
+        m[w] = get_or(m, w, 0) + 1;
+    }
+    m
+}
+
+fn group(xs: list[i64]) -> Groups {
+    let mut g = Groups(m: [:]);
+    for x in xs {
+        let k = if x % 2 == 0 { "even" } else { "odd" };
+        g.m[k] = push(get_or(g.m, k, []), x);
+    }
+    g
+}
+
+fn main() {
+    let lit = ["a": 1, "b": 2];
+    let c = count(["x", "y", "x"]);
+    let g = group([1, 2, 3]);
+    let r = remove(lit, "a");
+    print(c, g.m, r, has(c, "x"), get(c, "z"), keys(c), values(c), len(c), c == lit);
+}

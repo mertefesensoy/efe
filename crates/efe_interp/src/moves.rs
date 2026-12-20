@@ -81,6 +81,9 @@ pub(crate) enum Key {
     /// A `let mut` variable's slot, at one version: no write to it between
     /// two reads of the same version.
     Slot(u32, u32),
+    /// A text constant, a map's key (Stage G3c): the same text names the
+    /// same key wherever it is written; the number stands for the text.
+    Text(u32),
 }
 
 impl Step {
@@ -89,6 +92,9 @@ impl Step {
         match (self, other) {
             (Self::Field(a), Self::Field(b)) => a == b,
             (Self::Index(Key::Const(a)), Self::Index(Key::Const(b))) => a == b,
+            (Self::Index(Key::Text(a)), Self::Index(Key::Text(b))) => a == b,
+            (Self::Index(Key::Const(_)), Self::Index(Key::Text(_)))
+            | (Self::Index(Key::Text(_)), Self::Index(Key::Const(_))) => false,
             (Self::Index(_), Self::Index(_)) => true,
             _ => false,
         }
@@ -166,6 +172,7 @@ pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
         flags: vec![0; n],
         takes: vec![Vec::new(); n],
         places: HashMap::new(),
+        texts: std::cell::RefCell::new(HashMap::new()),
     };
     a.index(&f.body);
     a.version(&f.body, &mut HashMap::new(), &mut 0);
@@ -190,6 +197,8 @@ struct Analysis<'f> {
     flags: Vec<u8>,
     takes: Vec<Vec<ValueId>>,
     places: HashMap<ValueId, (SlotId, Path)>,
+    /// The number of each text constant used as a key (`Key::Text`).
+    texts: std::cell::RefCell<HashMap<String, u32>>,
 }
 
 /// How one op uses one of its operands, for liveness.
@@ -265,6 +274,11 @@ impl<'f> Analysis<'f> {
     fn key(&self, v: ValueId) -> Key {
         match self.def(v).map(|op| &op.kind) {
             Some(OpKind::Const(efe_ir::Const::Int(n))) => Key::Const(*n),
+            Some(OpKind::Const(efe_ir::Const::Str(s))) => {
+                let mut texts = self.texts.borrow_mut();
+                let next = u32::try_from(texts.len()).unwrap_or(u32::MAX);
+                Key::Text(*texts.entry(s.clone()).or_insert(next))
+            }
             Some(OpKind::LocalGet(s)) => {
                 Key::Slot(s.0, self.versions.get(&v.0).copied().unwrap_or(0))
             }
@@ -272,9 +286,20 @@ impl<'f> Analysis<'f> {
         }
     }
 
-    /// True if `v` is a list, whose items an index path may name.
+    /// True if `v` is a list or a map, whose items or values an index path
+    /// may name.
     fn is_list(&self, v: ValueId) -> bool {
-        matches!(self.f.values.get(v.0 as usize), Some(Ty::List { .. }))
+        matches!(
+            self.f.values.get(v.0 as usize),
+            Some(Ty::List { .. } | Ty::Map { .. })
+        )
+    }
+
+    /// True if `func` is the prelude's `get_or`, which a path reads as
+    /// `m[k]` (decision 201).
+    fn is_get_or(&self, func: efe_ir::FuncId) -> bool {
+        let f = self.m.function(func);
+        f.prelude && f.name == "get_or"
     }
 
     /// The step an op reading `base` takes into it: a field, or one index
@@ -293,6 +318,15 @@ impl<'f> Analysis<'f> {
                     }
                     _ => None,
                 }
+            }
+            // `get_or(m, k, d)` reads `m[k]` (decision 201).
+            OpKind::Call { func, args }
+                if args.len() == 3
+                    && args[0] == base
+                    && self.is_get_or(*func)
+                    && self.is_list(base) =>
+            {
+                Some(Step::Index(self.key(args[1])))
             }
             _ => None,
         }
@@ -808,6 +842,14 @@ impl<'f> Analysis<'f> {
                 }
                 None => false,
             },
+            OpKind::Call { func, args } if args.len() == 3 && self.is_get_or(*func) => {
+                match at.split_last() {
+                    Some((last, rest)) => {
+                        self.step(op, args[0]) == Some(*last) && self.is_old(args[0], rest, s)
+                    }
+                    None => false,
+                }
+            }
             _ => false,
         }
     }

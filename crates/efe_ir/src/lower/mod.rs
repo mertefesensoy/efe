@@ -462,9 +462,13 @@ impl<'s, 'a> Cx<'s, 'a> {
     fn prelude_enums(&mut self) {
         let lib = efe_resolve::library::library();
         let used: HashSet<DefId> = self.res.uses.iter().map(|u| u.def).collect();
+        // A value's type counts as a use too: `get(m, k)` gives an
+        // `Option` the program may never name (Stage G3c).
+        let typed = self.enums_in_types();
         for pe in &self.res.prelude_enums {
-            let mentioned =
-                used.contains(&pe.def) || pe.variants.iter().any(|(v, _)| used.contains(v));
+            let mentioned = used.contains(&pe.def)
+                || typed.contains(&pe.def)
+                || pe.variants.iter().any(|(v, _)| used.contains(v));
             if !mentioned {
                 continue;
             }
@@ -514,6 +518,20 @@ impl<'s, 'a> Cx<'s, 'a> {
                 span: Span::new(0, 0),
             });
         }
+    }
+
+    /// Every enum some value's type names, at any depth, walked with a work
+    /// list.
+    fn enums_in_types(&self) -> HashSet<DefId> {
+        let mut found = HashSet::new();
+        let mut work: Vec<&Ty> = self.checked.types.iter().map(|(_, t)| t).collect();
+        while let Some(t) = work.pop() {
+            if let Ty::Enum { def, .. } = t {
+                found.insert(*def);
+            }
+            work.extend(t.type_args());
+        }
+        found
     }
 
     /// A type written in the standard library, read by name: a parameter

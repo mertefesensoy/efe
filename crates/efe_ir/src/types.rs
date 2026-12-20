@@ -94,6 +94,14 @@ fn named(
     if matches!(d.kind, DefKind::BuiltinType) && d.name == "list" {
         return Ty::list(args.into_iter().next().unwrap_or(Ty::Unknown));
     }
+    // `map[K, V]` (Stage G3c), likewise.
+    if matches!(d.kind, DefKind::BuiltinType) && d.name == "map" {
+        let mut a = args.into_iter();
+        return Ty::map(
+            a.next().unwrap_or(Ty::Unknown),
+            a.next().unwrap_or(Ty::Unknown),
+        );
+    }
     let (n_dims, n_types) = params(def);
     let args = if args.len() == n_types {
         args
@@ -130,7 +138,7 @@ pub(crate) fn subst_params(ty: &Ty, params: &[DefId], args: &[Ty]) -> Ty {
             Some(i) => args.get(i).cloned().unwrap_or(Ty::Unknown),
             None => ty.clone(),
         },
-        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => {
             ty.map_type_args(|a| subst_params(a, params, args))
         }
         other => other.clone(),
@@ -273,7 +281,9 @@ fn map_dims(ty: &Ty, f: &mut dyn FnMut(&Dim) -> Dim) -> Ty {
             dims: dims.iter().map(&mut *f).collect(),
             args: args.iter().map(|a| map_dims(a, &mut *f)).collect(),
         },
-        Ty::Enum { .. } | Ty::List { .. } => ty.map_type_args(|a| map_dims(a, &mut *f)),
+        Ty::Enum { .. } | Ty::List { .. } | Ty::Map { .. } => {
+            ty.map_type_args(|a| map_dims(a, &mut *f))
+        }
         other => other.clone(),
     }
 }
@@ -310,7 +320,8 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
         }
         // Into type arguments (Stage G3b2): `list[_]` meeting `list[i64]`
         // checks what the list carries.
-        (Ty::List { args: a }, Ty::List { args: b }) => {
+        (Ty::List { args: a }, Ty::List { args: b })
+        | (Ty::Map { args: a }, Ty::Map { args: b }) => {
             a.iter().zip(b).any(|(x, y)| needs_check(x, y))
         }
         (Ty::Enum { def: d, args: a }, Ty::Enum { def: e, args: b }) if d == e => {
@@ -328,7 +339,7 @@ pub(crate) fn carries(want: &Ty) -> bool {
     let known = |t: &Ty| !matches!(t, Ty::Unknown | Ty::Error | Ty::Hole(_));
     match want {
         Ty::Param(_) => true,
-        Ty::List { args } | Ty::Enum { args, .. } | Ty::Struct { args, .. } => {
+        Ty::List { args } | Ty::Map { args } | Ty::Enum { args, .. } | Ty::Struct { args, .. } => {
             args.iter().any(known)
         }
         _ => false,
@@ -376,7 +387,7 @@ pub(crate) fn fits(got: &Ty, want: &Ty) -> bool {
         (Ty::Struct { def: a, .. }, Ty::Struct { def: b, .. })
         | (Ty::Layer { def: a, .. }, Ty::Layer { def: b, .. })
         | (Ty::Enum { def: a, .. }, Ty::Enum { def: b, .. }) => a == b,
-        (Ty::List { .. }, Ty::List { .. }) => true,
+        (Ty::List { .. }, Ty::List { .. }) | (Ty::Map { .. }, Ty::Map { .. }) => true,
         (Ty::Str, Ty::Str) | (Ty::Unit, Ty::Unit) | (Ty::Range, Ty::Range) => true,
         _ => false,
     }

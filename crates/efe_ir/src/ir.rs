@@ -643,6 +643,14 @@ pub enum Builtin {
     Last,
     Concat,
     Chars,
+    /// A map's value as an `Option` (Stage G3c): `get %m, %k`.
+    Get,
+    /// True if a key is in a map.
+    Has,
+    /// A map's keys, as a list in insertion order.
+    Keys,
+    /// A map's values, as a list in the order of their keys.
+    Values,
     /// A value of an interpolated string with its format spec (decisions
     /// 112, 123): `format %v, %spec`. Not callable by name.
     Format,
@@ -650,7 +658,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 58] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -704,6 +712,10 @@ impl Builtin {
         Self::Last,
         Self::Concat,
         Self::Chars,
+        Self::Get,
+        Self::Has,
+        Self::Keys,
+        Self::Values,
         Self::Format,
     ];
 
@@ -764,6 +776,10 @@ impl Builtin {
             Self::Last => "last",
             Self::Concat => "concat",
             Self::Chars => "chars",
+            Self::Get => "get",
+            Self::Has => "has",
+            Self::Keys => "keys",
+            Self::Values => "values",
             Self::Format => "format",
         }
     }
@@ -937,6 +953,9 @@ pub enum OpKind {
     /// `[a, b, …]` as a list (Stage G3b, decision 160): `list.new %a, %b`,
     /// its items in order; `list.new` alone is `[]`.
     ListNew(Vec<ValueId>),
+    /// `[k: v, …]` as a map (Stage G3c, decision 200): `map.new %k: %v, …`,
+    /// its keys and values alternating in order; `map.new` alone is `[:]`.
+    MapNew(Vec<ValueId>),
     /// `a..b`, `a..`, `..b` or `..`: for a loop or a slice.
     Range {
         /// The start, if written.
@@ -1157,6 +1176,7 @@ impl OpKind {
             Self::Adapt(_) => "adapt",
             Self::Array(_) => "array",
             Self::ListNew(_) => "list.new",
+            Self::MapNew(_) => "map.new",
             Self::Range { .. } => "range",
             Self::Index { .. } => "index",
             Self::IndexSet { .. } => "index_set",
@@ -1205,7 +1225,7 @@ impl OpKind {
             | Self::LocalSet(_, value)
             | Self::Condition(value) => vec![*value],
             Self::Binary(_, a, b) => vec![*a, *b],
-            Self::Array(items) | Self::ListNew(items) => items.clone(),
+            Self::Array(items) | Self::ListNew(items) | Self::MapNew(items) => items.clone(),
             Self::Range { start, end } => start.iter().chain(end.iter()).copied().collect(),
             Self::Index { base, indices } => {
                 let mut v = vec![*base];

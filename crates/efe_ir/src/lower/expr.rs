@@ -295,6 +295,7 @@ impl<'a> Fb<'_, '_, 'a> {
     fn leaf(&mut self, e: &Expr<'a>) -> Option<ValueId> {
         match &e.kind {
             ExprKind::Array(items) => self.array(items, e.span),
+            ExprKind::Map(entries) => self.map_lit(entries, e.span),
             ExprKind::If(ie) => self.if_expr(ie, e.span, false),
             ExprKind::Match(m) => self.match_expr(m, e.span, false),
             ExprKind::Block(b) => self.block_value(b, e.span),
@@ -376,6 +377,35 @@ impl<'a> Fb<'_, '_, 'a> {
     }
 
     #[inline(never)]
+    /// `[k: v, …]` (Stage G3c): keys and values, each one whose type isn't
+    /// fully known checked against the type its context fixed, since the map
+    /// is stamped with it (decision 204), then `map.new`.
+    fn map_lit(&mut self, entries: &[(Expr<'a>, Expr<'a>)], span: Span) -> Option<ValueId> {
+        let mut values = Vec::with_capacity(entries.len() * 2);
+        for (k, v) in entries {
+            values.push(self.expr(k)?);
+            values.push(self.expr(v)?);
+        }
+        Some(self.map_finish(values, span))
+    }
+
+    #[inline(never)]
+    fn map_finish(&mut self, values: Vec<ValueId>, span: Span) -> ValueId {
+        let ty = self.ty_at(span);
+        let (k, v) = ty
+            .map_args()
+            .map_or((Ty::Unknown, Ty::Unknown), |(k, v)| (k.clone(), v.clone()));
+        let values = values
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let want = if i % 2 == 0 { &k } else { &v };
+                self.boundary_if(x, want, CheckReason::Annotation, span, true)
+            })
+            .collect();
+        self.emit(OpKind::MapNew(values), ty, span)
+    }
+
     fn array(&mut self, items: &[Expr<'a>], span: Span) -> Option<ValueId> {
         let mut values = Vec::with_capacity(items.len());
         for item in items {
@@ -839,6 +869,7 @@ impl<'a> Fb<'_, '_, 'a> {
                                                 | Ty::Enum { .. }
                                                 | Ty::Struct { .. }
                                                 | Ty::List { .. }
+                                                | Ty::Map { .. }
                                         )
                                     }) =>
                             {
