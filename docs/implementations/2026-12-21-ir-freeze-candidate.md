@@ -176,12 +176,12 @@ Column `Uses` notes who reads an unprinted field (counted with `grep` in `crates
 
 #### Missing facts
 
-Four facts need a spelling before the candidate is accepted (decision 235):
+Four facts needed a spelling (decision 235). The owner chose them on 21 December 2026:
 
-1. `Param.size_of`: which layer size an initializer's parameter carries.
-2. `EnumLayout.prelude`: which enums are the standard library's.
-3. `Function.vars`: the dimension, rank and element-type variables a signature declares, bound afresh at each call.
-4. The types of the values defined without an op line: match-arm bindings and the `for` variable.
+1. `Param.size_of`: which layer size an initializer's parameter carries. Spelled `%O: i64 size_of O` (decision 240).
+2. `EnumLayout.prelude`: which enums are the standard library's. Every prelude item is named `@std.<name>` (decision 241), so the prefix marks it, and `Function.prelude` gets the same marker.
+3. `Function.vars`: the dimension, rank and element-type variables a signature declares, bound afresh at each call. Declared in the brackets, as in `fn @f[B, ..S, dtype E, type T]` (decision 242).
+4. The types of the values defined without an op line: match-arm bindings and the `for` variable. Written as ` : ty` after each value (decision 243).
 
 The derivable rules above assume unique names: one function per name, one layout or global per name, and the entry as the one function named exactly `main`. The inventory tests (piece 4) will assert these over every golden, so the rules stay checked rather than assumed.
 
@@ -222,6 +222,26 @@ None planned. This change is structural.
 239. **Commits for PR 4.** Commit each planned piece locally once fmt,
      Clippy and its tests pass, starting with the record and decisions
      233–239. Ask before any push.
+240. **Spell an initializer's size parameter `size_of`.** A parameter that
+     carries a layer size prints its type and then the size:
+     `fn @Lin.init.b(%O: i64 size_of O)`.
+241. **Every prelude item is named `std.<name>` in the IR.** Prelude enums,
+     structs and functions, and every use of them in types, ops and calls,
+     always print as `@std.<name>` (`std.Option[i64]`,
+     `enum.new @std.Option.None`, `call @std.contains(…)`). This replaces
+     today's spelling, where a prelude enum prints as `@Option` unless the
+     program declares its own `Option`. Imported modules are already
+     qualified everywhere (`@geo.shapes.Shape`). Only IR names change:
+     program output stays `Option.Some(v: 1)`. Because decision 215
+     reserves `std`, the prefix also marks which layouts and functions
+     are the standard library's.
+242. **Function variables go in the declaration brackets.** A function
+     declares its dimension, rank and element-type variables in the
+     bracket that structs already use, before its type parameters:
+     `fn @f[B, ..S, dtype E, type T](…)`.
+243. **Type every value defined without an op line.** Match-arm bindings
+     and the `for` variable carry ` : ty` right after the value:
+     `@std.Option.Some(v: %3 : i64) => {`, `for %3 : i64 in %2 {`.
 
 ## 6. Verification
 

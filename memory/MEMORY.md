@@ -1880,6 +1880,26 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 239. **Commits for PR 4.** Commit each planned piece locally once fmt,
      Clippy and its tests pass, starting with the record and decisions
      233–239. Ask before any push.
+240. **Spell an initializer's size parameter `size_of`.** A parameter that
+     carries a layer size prints its type and then the size:
+     `fn @Lin.init.b(%O: i64 size_of O)`.
+241. **Every prelude item is named `std.<name>` in the IR.** Prelude enums,
+     structs and functions, and every use of them in types, ops and calls,
+     always print as `@std.<name>` (`std.Option[i64]`,
+     `enum.new @std.Option.None`, `call @std.contains(…)`). This replaces
+     today's spelling, where a prelude enum prints as `@Option` unless the
+     program declares its own `Option`. Imported modules are already
+     qualified everywhere (`@geo.shapes.Shape`). Only IR names change:
+     program output stays `Option.Some(v: 1)`. Because decision 215
+     reserves `std`, the prefix also marks which layouts and functions
+     are the standard library's.
+242. **Function variables go in the declaration brackets.** A function
+     declares its dimension, rank and element-type variables in the
+     bracket that structs already use, before its type parameters:
+     `fn @f[B, ..S, dtype E, type T](…)`.
+243. **Type every value defined without an op line.** Match-arm bindings
+     and the `for` variable carry ` : ty` right after the value:
+     `@std.Option.Some(v: %3 : i64) => {`, `for %3 : i64 in %2 {`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
