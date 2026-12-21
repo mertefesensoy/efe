@@ -1787,6 +1787,19 @@ G4, decided with the owner (2026-12-20):
 223. **Pack `list[u8]` before Efe emits binary output.** This gates an
      Efe assembler or object-file writer. Text assembly can ship first
      and use an external assembler.
+224. **First native target and release packaging.** The demo and first
+     native releases target x86-64 Windows, using PE/COFF and the Microsoft
+     x64 ABI. Following the Zig-style packaging approach, the release zip
+     bundles LLVM's `llvm-mc` and `lld-link` and supplies import libraries
+     generated from `.def` files. Record both bundled tools as external
+     dependencies. Users need no separate toolchain installation.
+     **Long-term TODO:** Build a fully self-hosted toolchain and ecosystem
+     in Efe, including an assembler and a Windows executable writer. Packed
+     `list[u8]` (decision 223) is the first prerequisite. Use LLVM's output
+     as the differential reference for the writer until it matches, then
+     drop the bundled tools. A small release-workflow PR can follow the
+     pre-freeze work and publish Windows, Linux and macOS zips with examples,
+     a README with the SmartScreen note, and SHA-256 checksums.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

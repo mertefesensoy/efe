@@ -172,6 +172,76 @@ fn constants_known_while_compiling_are_patterns() {
 }
 
 #[test]
+fn typed_integer_initializers_are_known_at_their_checked_widths() {
+    clean(
+        "let BASE: u8 = 4;
+        let END: u8 = (BASE + 3) * 2;
+        fn f(x: u8) -> i64 {
+            let low: u8 = END - 3;
+            let high = (END + 1);
+            let low: u8 = low & 0x0F;
+            match x { low..high => 1, _ => 0 }
+        }",
+    );
+    clean(
+        "fn f(x: i4, y: u64) -> i64 {
+            let min = -8_i4;
+            let shifted = min >> 1;
+            let top: u64 = 18446744073709551614_u64;
+            let max = top + 1;
+            (match x { shifted => 1, _ => 0 }) + (match y { max => 1, _ => 0 })
+        }",
+    );
+}
+
+#[test]
+fn a_failed_typed_fold_is_reported_only_when_a_pattern_needs_it() {
+    clean("fn f() -> u8 { let a: u8 = 250; let n: u8 = (a + 9) - 4; n }");
+    for (init, pattern, reason) in [
+        ("(a + 9) - 4", "..bound", "`250 + 9` overflows `u8`"),
+        ("a / (a - a)", "bound", "`250 / 0` divides by zero"),
+        ("a << (a - 242)", "bound", "`250 << 8` has an invalid count"),
+        ("-a", "bound", "`-(250)` overflows `u8`"),
+    ] {
+        let source = format!(
+            "fn f(x: u8) -> i64 {{
+                let a: u8 = 250;
+                let value: u8 = {init};
+                let bound = value;
+                match x {{ {pattern} => 1, _ => 0 }}
+            }}"
+        );
+        let diagnostics = errors(&source);
+        let error = diagnostics.iter().find(|e| e.0 == K::NotConstant).unwrap();
+        assert_eq!(error.2, "bound");
+        assert!(error.1.contains(reason), "{diagnostics:?}");
+    }
+    let e = one_error(
+        "fn f(x: u8) -> i64 {
+            let mut base: u8 = 1;
+            let typed: u8 = base + 1;
+            base = 2;
+            match x { typed => 1, _ => 0 }
+        }",
+    );
+    assert_eq!(e.0, K::NotConstant);
+    assert_eq!(e.2, "typed");
+}
+
+#[test]
+fn integer_union_keeps_the_first_covering_alternative_in_source_order() {
+    let e = one_error(&in_fn(
+        "x: u8",
+        "        10..20 => 0,\n        0..19 => 1,\n        12..15 => 2,\n        _ => 3,",
+    ));
+    assert_eq!(e.4.as_deref(), Some("`10..20` at 3:9 already matches it"));
+    clean(&in_fn(
+        "x: u64",
+        "        18446744073709551615 => 0,\n        0 => 1,\n        1..18446744073709551615 => 2,",
+    ));
+}
+
+#[test]
 fn other_names_are_not_patterns() {
     for (decl, name) in [("    let mut m = 3;\n", "m"), ("    let c = g();\n", "c")] {
         let src = format!(

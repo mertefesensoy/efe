@@ -78,6 +78,7 @@ mod patterns;
 pub use patterns::PatternValue;
 pub mod text;
 pub mod ty;
+mod typed_consts;
 
 pub use error::{CheckError, CheckErrorKind, render_check_error};
 
