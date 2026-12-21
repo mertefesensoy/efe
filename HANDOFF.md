@@ -12,12 +12,13 @@ release zips for now (decision 232). **s390x is a TODO.** The Rust
 toolchain is the working seed and the reference for how programs behave.
 It can already train models on the CPU.
 
-**Next action** — Follow the [five-PR pre-freeze plan](docs/self-hosting/pre-freeze.md).
-Land the repeated-key moves, match-checker and directory-cache changes
-separately. Merge the match-checker change before generating the IR freeze
-candidate's goldens. Repeated-key moves and the directory cache can proceed
-in parallel. Use the Efe reader's byte-for-byte golden round trip to declare
-`efe-ir 1` frozen.
+**Next action** — Build PR 4, the IR freeze candidate, from the
+[five-PR pre-freeze plan](docs/self-hosting/pre-freeze.md). The repeated-key
+moves (#31), match checker (#32) and directory cache (#33) have merged.
+PR 4 adds the `efe-ir 1` header, the written grammar and operation reference
+in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PR 5's
+Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden
+round trip.
 
 ## Where to pick up
 
