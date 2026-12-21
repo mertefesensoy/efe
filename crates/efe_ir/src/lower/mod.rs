@@ -65,7 +65,7 @@ pub(crate) fn lower_file<'a>(
     }
     let functions = functions.into_iter().flatten().collect();
     let main = cx.plan.iter().position(|job| match job {
-        Job::Fn { decl, .. } => decl.name.name == "main",
+        Job::Fn { def, .. } => res.item_name(*def) == "main",
         _ => false,
     });
     Module {
@@ -77,8 +77,9 @@ pub(crate) fn lower_file<'a>(
         defs: res
             .defs
             .iter()
-            .map(|d| DefInfo {
-                name: d.name.to_owned(),
+            .enumerate()
+            .map(|(i, d)| DefInfo {
+                name: res.item_name(DefId(i as u32)).to_owned(),
                 kind: d.kind,
             })
             .collect(),
@@ -387,7 +388,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             let type_params = self.type_params_of(def);
             self.structs.push(StructLayout {
                 def,
-                name: s.name.name.to_owned(),
+                name: self.res.item_name(def).to_owned(),
                 dims,
                 bounds: self.bounds_of(&type_params),
                 type_params,
@@ -445,7 +446,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             let type_params = self.type_params_of(def);
             self.enums.push(EnumLayout {
                 def,
-                name: e.name.name.to_owned(),
+                name: self.res.item_name(def).to_owned(),
                 bounds: self.bounds_of(&type_params),
                 type_params,
                 prelude: false,
@@ -464,13 +465,11 @@ impl<'s, 'a> Cx<'s, 'a> {
         let used: HashSet<DefId> = self.res.uses.iter().map(|u| u.def).collect();
         // A value's type counts as a use too: `get(m, k)` gives an
         // `Option` the program may never name (Stage G3c).
-        let typed = self.enums_in_types();
+        let mut included = self.enums_in_types();
+        let mut layouts = Vec::new();
         for pe in &self.res.prelude_enums {
-            let mentioned = used.contains(&pe.def)
-                || typed.contains(&pe.def)
-                || pe.variants.iter().any(|(v, _)| used.contains(v));
-            if !mentioned {
-                continue;
+            if used.contains(&pe.def) || pe.variants.iter().any(|(v, _)| used.contains(v)) {
+                included.insert(pe.def);
             }
             let Some(decl) = lib
                 .parsed
@@ -507,7 +506,7 @@ impl<'s, 'a> Cx<'s, 'a> {
                         .collect(),
                 })
                 .collect();
-            self.enums.push(EnumLayout {
+            layouts.push(EnumLayout {
                 def: pe.def,
                 // `std.Option` where the program has its own (decision 189).
                 name: self.res.def(pe.def).name.to_owned(),
@@ -518,6 +517,32 @@ impl<'s, 'a> Cx<'s, 'a> {
                 span: Span::new(0, 0),
             });
         }
+        // A variant can carry a prelude enum that the program never names.
+        // Its layout is needed to construct and print the enclosing value.
+        let mut pending: Vec<_> = included.iter().copied().collect();
+        while let Some(def) = pending.pop() {
+            let Some(layout) = layouts.iter().find(|layout| layout.def == def) else {
+                continue;
+            };
+            let mut types: Vec<_> = layout
+                .variants
+                .iter()
+                .flat_map(|v| v.fields.iter().map(|f| &f.ty))
+                .collect();
+            while let Some(ty) = types.pop() {
+                if let Ty::Enum { def, .. } = ty {
+                    if included.insert(*def) {
+                        pending.push(*def);
+                    }
+                }
+                types.extend(ty.type_args());
+            }
+        }
+        self.enums.extend(
+            layouts
+                .into_iter()
+                .filter(|layout| included.contains(&layout.def)),
+        );
     }
 
     /// Every enum some value's type names, at any depth, walked with a work
@@ -674,7 +699,7 @@ impl<'s, 'a> Cx<'s, 'a> {
         }
         self.layers.push(LayerLayout {
             def,
-            name: layer.name.name.to_owned(),
+            name: self.res.item_name(def).to_owned(),
             dims,
             members,
             methods,
@@ -773,7 +798,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             self.global_ids.insert(def, id);
             self.globals.push(Global {
                 def,
-                name: decl.name.name.to_owned(),
+                name: self.res.item_name(def).to_owned(),
                 ty,
                 untyped,
                 init,

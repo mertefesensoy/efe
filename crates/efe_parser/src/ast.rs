@@ -24,10 +24,51 @@ use efe_lexer::{Dtype, Span};
 /// A whole source file: its items in source order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File<'a> {
+    /// Module imports, in their source order.
+    pub imports: Vec<Import<'a>>,
     /// The top-level items, including `Error` items where parsing failed.
     pub items: Vec<Item<'a>>,
+    /// The start offsets of public items, in source order.
+    pub public_items: Vec<usize>,
     /// The whole source, `0..src.len()`.
     pub span: Span,
+}
+
+impl File<'_> {
+    /// Whether a top-level item in this file is exported.
+    #[must_use]
+    pub fn is_public(&self, item: &Item<'_>) -> bool {
+        self.public_items.binary_search(&item.span.start).is_ok()
+    }
+}
+
+/// A dotted module path and its optional local alias.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import<'a> {
+    /// The components after `import`.
+    pub path: Vec<Ident<'a>>,
+    /// The name after `as`, if present.
+    pub alias: Option<Ident<'a>>,
+    /// The entire declaration.
+    pub span: Span,
+}
+
+impl<'a> Import<'a> {
+    /// The binding visible in the importing module.
+    #[must_use]
+    pub fn binding(&self) -> Option<Ident<'a>> {
+        self.alias.or_else(|| self.path.last().copied())
+    }
+
+    /// The module's dotted name.
+    #[must_use]
+    pub fn module_name(&self) -> String {
+        self.path
+            .iter()
+            .map(|part| part.name)
+            .collect::<Vec<_>>()
+            .join(".")
+    }
 }
 
 /// A name together with where it was written.
@@ -651,6 +692,8 @@ pub enum PatternKind<'a> {
     /// A variant, qualified, binding fields by name: `Shape.Rect(w, h:
     /// height)`, `Shape.Rect(w, ..)`, `Shape.Empty` (decision 148).
     Variant {
+        /// The import qualifier in `module.Enum.Variant`, if written.
+        module: Option<Ident<'a>>,
         /// The enum's name, as written.
         enum_name: Ident<'a>,
         /// The variant's name.
@@ -719,6 +762,8 @@ pub enum TypeKind<'a> {
     /// A named type: `f32`, `bool`, a struct or a layer name, or a dtype
     /// variable declared in the same signature.
     Named(&'a str),
+    /// An imported type, such as `model.Config` or `model.Box[i64]`.
+    Qualified(Box<QualifiedType<'a>>),
     /// A struct, enum or generic type named with its arguments: `Batch[B,
     /// T]`, `Option[i64]`, `Pair[str, Option[T]]` (Stage G3a). A bare name
     /// is parsed as a dimension; the declaration's parameter at its place
@@ -741,6 +786,15 @@ pub enum TypeKind<'a> {
     },
     /// Source that could not be parsed as a type.
     Error,
+}
+
+/// An import binding followed by the type selected from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QualifiedType<'a> {
+    /// The local name of the imported module.
+    pub module: Ident<'a>,
+    /// The type name and any arguments, excluding the qualifier.
+    pub ty: Type<'a>,
 }
 
 /// One argument of `Name[…]` (Stage G3a): a size, or a type that can't be

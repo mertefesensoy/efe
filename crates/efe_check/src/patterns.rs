@@ -118,8 +118,8 @@ impl<'a> Checker<'a, '_> {
         }
         match &inner.kind {
             E::Lit(Lit::Bool(b)) => return Some(Known::Bool(*b)),
-            E::Name(_) => {
-                if let Some(k) = self.use_def(inner.span).and_then(|d| self.known.get(&d)) {
+            E::Name(_) | E::Field { .. } => {
+                if let Some(k) = self.value_def(inner).and_then(|d| self.known.get(&d)) {
                     return Some(k.clone());
                 }
             }
@@ -132,7 +132,7 @@ impl<'a> Checker<'a, '_> {
             return None;
         }
         let v = crate::consts::eval(e, &|n| {
-            let d = self.use_def(n.span)?;
+            let d = self.value_def(n)?;
             if let Some(Known::Int(v)) = self.known.get(&d) {
                 return Some(ConstVal::Int(*v));
             }

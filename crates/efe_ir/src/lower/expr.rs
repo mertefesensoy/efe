@@ -11,7 +11,7 @@
 
 use efe_check::ty::Ty;
 use efe_parser::{Arg, BinaryOp, Expr, ExprKind, Lit, Span, UnaryOp};
-use efe_resolve::DefKind;
+use efe_resolve::{DefKind, ResolveOutput};
 
 use super::func::{Bind, DimSource, Fb};
 use crate::ir::{BinOp, Builtin, BuiltinOpt, CheckReason, Const, Logic, OpKind, UnOp, ValueId};
@@ -37,7 +37,10 @@ impl<'a> Fb<'_, '_, 'a> {
                     match op {
                         // The right side of `&&` and `||` may not run.
                         BinaryOp::And | BinaryOp::Or => {}
-                        BinaryOp::Pipe => push_pipe_operands(&mut tasks, rhs),
+                        BinaryOp::Pipe => {
+                            let (callee, args) = pipe_parts(rhs);
+                            push_call_operands(&mut tasks, callee, args, self.cx.res);
+                        }
                         _ => tasks.push((rhs, false)),
                     }
                     tasks.push((lhs, false));
@@ -65,6 +68,11 @@ impl<'a> Fb<'_, '_, 'a> {
                     let v = self.enum_new(name.span, &[], Vec::new(), node.span);
                     values.push(v);
                 }
+                ExprKind::Field { name, .. }
+                    if self.cx.res.qualified_value(name.span).is_some() =>
+                {
+                    values.push(self.name_at(name.span, node.span));
+                }
                 ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => {
                     tasks.push((node, true));
                     tasks.push((base, false));
@@ -80,14 +88,7 @@ impl<'a> Fb<'_, '_, 'a> {
                 }
                 ExprKind::Call { callee, args } => {
                     tasks.push((node, true));
-                    if self.variant_callee(callee).is_some() {
-                        // `Shape.Circle(r: …)`: the enum's name is no value.
-                        for a in args.iter().rev() {
-                            tasks.push((&a.value, false));
-                        }
-                    } else {
-                        push_call_operands(&mut tasks, callee, args);
-                    }
+                    push_call_operands(&mut tasks, callee, args, self.cx.res);
                 }
                 ExprKind::Grad { expr, wrt } => {
                     tasks.push((node, true));
@@ -135,10 +136,7 @@ impl<'a> Fb<'_, '_, 'a> {
             } => {
                 let (callee, args) = pipe_parts(rhs);
                 let arg_values = pop_n(values, args.len());
-                let base = match &callee.kind {
-                    ExprKind::Field { .. } => Some(pop(values)),
-                    _ => None,
-                };
+                let base = call_receiver(callee, self.cx.res).map(|_| pop(values));
                 let first = pop(values);
                 self.call(callee, args, arg_values, base, Some(first), span)
             }
@@ -196,10 +194,7 @@ impl<'a> Fb<'_, '_, 'a> {
                 if let Some(at) = self.variant_callee(callee) {
                     return self.enum_new(at, args, arg_values, span);
                 }
-                let base = match &callee.kind {
-                    ExprKind::Field { .. } => Some(pop(values)),
-                    _ => None,
-                };
+                let base = call_receiver(callee, self.cx.res).map(|_| pop(values));
                 self.call(callee, args, arg_values, base, None, span)
             }
             ExprKind::Grad { .. } => {
@@ -446,8 +441,12 @@ impl<'a> Fb<'_, '_, 'a> {
     /// A name used as a value.
     #[inline(never)]
     fn name(&mut self, span: Span) -> ValueId {
+        self.name_at(span, span)
+    }
+
+    fn name_at(&mut self, at: Span, span: Span) -> ValueId {
         let ty = self.ty_at(span);
-        let Some(def) = self.cx.use_def(span) else {
+        let Some(def) = self.cx.use_def(at) else {
             return self.unit(span);
         };
         match self.cx.kind(def) {
@@ -738,6 +737,17 @@ impl<'a> Fb<'_, '_, 'a> {
         first: Option<ValueId>,
         span: Span,
     ) -> ValueId {
+        let member;
+        let callee = match &callee.kind {
+            ExprKind::Field { name, .. } if self.cx.res.qualified_value(name.span).is_some() => {
+                member = Expr {
+                    kind: ExprKind::Name(name.name),
+                    span: name.span,
+                };
+                &member
+            }
+            _ => callee,
+        };
         let ty = self.ty_at(span);
         match &callee.kind {
             ExprKind::Field {
@@ -1078,22 +1088,28 @@ fn push_call_operands<'e, 'a>(
     tasks: &mut Vec<(&'e Expr<'a>, bool)>,
     callee: &'e Expr<'a>,
     args: &'e [Arg<'a>],
+    res: &ResolveOutput<'_>,
 ) {
     for a in args.iter().rev() {
         tasks.push((&a.value, false));
     }
-    if let ExprKind::Field { base, .. } = &callee.kind {
+    if let Some(base) = call_receiver(callee, res) {
         tasks.push((base, false));
     }
 }
 
-/// Pushes the operands of a pipe's right side.
-fn push_pipe_operands<'e, 'a>(tasks: &mut Vec<(&'e Expr<'a>, bool)>, rhs: &'e Expr<'a>) {
-    match &rhs.kind {
-        ExprKind::Call { callee, args } => push_call_operands(tasks, callee, args),
-        ExprKind::Field { base, .. } => tasks.push((base, false)),
-        _ => {}
+fn call_receiver<'e, 'a>(callee: &'e Expr<'a>, res: &ResolveOutput<'_>) -> Option<&'e Expr<'a>> {
+    let ExprKind::Field { base, name } = &callee.kind else {
+        return None;
+    };
+    if res.qualified_value(name.span).is_some()
+        || res
+            .use_at(name.span)
+            .is_some_and(|u| matches!(res.def(u.def).kind, DefKind::Variant { .. }))
+    {
+        return None;
     }
+    Some(base)
 }
 
 fn pop(values: &mut Vec<ValueId>) -> ValueId {

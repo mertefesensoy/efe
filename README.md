@@ -72,7 +72,7 @@ could not be read.
 ```text
 efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
 efe ir <file.efe>         check a file, then print its intermediate representation
-efe run <file.efe> [--seed N]
+efe run <file.efe> [--seed N] [-- <args>...]
                           check a file, then run its `fn main()`
 efe --help                print usage
 efe --version             print the version
@@ -100,19 +100,20 @@ bad.efe: 1 error
   summary line go to stderr, with status 1, as for `efe check`. A module that
   breaks the IR verifier's rules is a bug in the toolchain; it is reported on
   stderr, with status 1.
-- **`efe run`** takes one file and, optionally, `--seed N` (default 0) for
-  `normal` and `uniform`. It checks and lowers the file, then runs its `fn
-  main()` (see "Running programs" below); what the program prints goes to
-  stdout. Exit status: 0 when `main` returns; 1 for errors before running (as
-  `efe check`), and for a file without `fn main()` or whose `main` takes
-  parameters or returns a value; 2 for usage errors and unreadable files; 3
-  for a runtime error, printed on stderr.
+- **`efe run`** takes one entry file and optionally `--seed N` (default 0)
+  for `normal` and `uniform`. It checks and lowers the program, then runs
+  `main()` or `main(args: list[str])`. Only UTF-8 arguments after `--` are
+  passed to the program. The entry can return nothing or a prelude `Result`.
+  A successful return exits 0. A returned `Err(e)` prints `e` on stderr and
+  exits 4. Compile and invalid-entry errors exit 1, usage or unreadable
+  entry-file errors exit 2, and runtime errors exit 3. Program arguments
+  given to a parameterless entry are a usage error.
 - **Standard output never panics.** Every command writes stdout through one
   writer. When the reader goes away (`efe ir big.efe | head -1`), the command
   stops quietly with status 0, as a Unix filter does.
-- **Exit status.** 0 if every file is clean, and 1 if any file has errors. A
-  usage error, or a file that cannot be read or is not UTF-8, gives 2, which
-  wins over 1.
+- **Exit status.** 0 if every entry and its imports are clean, and 1 for
+  compile errors, including unreadable imports. A usage error or an entry
+  file that cannot be read as UTF-8 gives 2, which wins over 1.
 - **Stack.** Each file is checked on a thread with an 8 MiB stack. At the
   parser's nesting limit, an unoptimized build needs close to 1 MiB, all a
   Windows main thread has; resolving and type-checking stay within that.
@@ -125,6 +126,77 @@ bad.efe: 1 error
     declaration lost to a syntax error would otherwise make every use of it look
     undefined, and an undefined name would cascade into type errors.
   - Later stages add their diagnostics to the same report.
+
+## Modules
+
+Given an entry file and `util/math.efe` under the same directory:
+
+```efe
+// util/math.efe
+pub fn double(n: i64) -> i64 { 2 * n }
+```
+
+```efe
+// app.efe
+import util.math;
+
+fn main() { print(math.double(21)); }
+```
+
+`efe check app.efe`, `efe ir app.efe`, and `efe run app.efe` follow the
+imports from `app.efe`'s directory. Each entry passed to `efe check` has its
+own graph. Imports match the exact case of all directory and file names,
+including on Windows. The toolchain reserves `std`.
+
+The last path component becomes the local binding. `import util.math as m;`
+binds `m` instead. Import bindings and top-level declarations must have
+distinct names within a file. Only `pub` items can be used through another
+file's import. Public structs expose every field, and public function
+signatures, enum variant fields, exported layer members and public constants
+must expose public types. Write `m.Type` in a type annotation and
+`m.Enum.Variant` to build or match an enum variant.
+
+Imports initialize before the files that depend on them. When several files
+import the same module, it initializes once. A cycle is a compile error
+with the position of each import in the cycle. Printed IR uses dotted
+source labels, for example `@util.math:2:1..2:41`.
+
+## File I/O
+
+Paths are relative to the process working directory. The prelude provides
+these whole-file operations.
+
+| Operation | Successful result |
+|---|---|
+| `read_text(path)` | UTF-8 text as `str` |
+| `read_bytes(path)` | File bytes as `tensor[u8; _]` |
+| `write_text(path, text)` | Number of bytes written as `u64` |
+| `write_bytes(path, data)` | Number of bytes written as `u64` |
+
+Each returns a `Result` with a `FileIoError` on failure. `Read(path, kind, message)`
+and `Write(path, kind, message)` carry a portable `FileIoKind` and the OS
+message. Match on `FileIoKind.NotFound`, `PermissionDenied`, `IsDirectory`,
+or `Other`. `InvalidUtf8(path,
+offset)` gives the zero-based byte offset of the first invalid sequence.
+Reads and writes preserve line endings and any existing byte-order mark.
+
+Writes stage bytes in a `.efe-write-*.tmp` file beside the destination.
+After closing it, they replace the destination in one rename. A failure
+removes the temporary and leaves any previous destination in place. This
+includes a replacement Windows refuses because the destination is held open.
+Writes do not sync data to disk.
+
+File I/O can run in ordinary functions. Module initializers and execution
+under a differentiation tape cannot run these four operations, even through
+helpers. The checker follows resolved calls, and the interpreter guards
+the paths whose targets are learned at runtime.
+A function taking `grad` is differentiated from entry to return. Do file
+operations in its caller.
+
+`same_bytes(a, b)` compares entire byte tensors and returns `false` when
+their lengths differ. `bytes_to_list(data)` and `list_to_bytes(items)` copy
+between byte tensors and `list[u8]`. Byte tensors are packed. On the 64-bit
+runtime a `list[u8]` still uses 16-byte value slots.
 
 ## Name resolution
 
@@ -1051,6 +1123,7 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 | Item | What it is |
 |------|------------|
 | `run(&module, &mut out, &options) -> Result<Stats, Stop>` | Runs `main`. |
+| `run_with_args(&module, &args, &mut out, &options)` | Passes UTF-8 arguments to `main` and reports a returned `Err(e)` separately from runtime errors. |
 | `Options` | `seed` (for `normal` and `uniform`, default 0), `max_calls` (default 1,000), `max_blocks` (default 5,000), `tape_budget` (what one `grad`'s tape may hold, its nodes and saved tensors, default 2 GiB), and `stack_budget`, a backstop (default 60 MiB). |
 | `STACK_SIZE` | 64 MiB: the stack a run needs. |
 | `Stop` | `Error(RuntimeError)`, `OutputClosed` (a broken pipe), or `Output(io::Error)`. |
@@ -1676,8 +1749,9 @@ powers, run as a loop over an explicit stack.
 ### Items
 
 ```text
-file        = item* EOF
-item        = DOC* ( fn_decl | layer_decl | struct_decl | enum_decl | const_decl )
+file        = ( import_decl | item )* EOF
+import_decl = "import" IDENT ("." IDENT)* ["as" IDENT] ";"
+item        = DOC* ["pub"] ( fn_decl | layer_decl | struct_decl | enum_decl | const_decl )
 fn_decl     = "fn" IDENT [ type_params ] "(" [ fn_param ("," fn_param)* [","] ] ")" [ "->" type ] [ where_clause ] ( block | ";" )
 type_params = "[" "type" IDENT ("," "type" IDENT)* [","] "]"
 fn_param    = IDENT [ ":" type ]                    // type annotations are optional
@@ -1710,7 +1784,7 @@ variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")
 - A run of `///` lines documents the item, member or field right after it,
   blank lines included. There is no file-level doc comment: use `//` for a
   header.
-- **Contextual keywords.** `struct`, `enum`, `param`, `buffer`, `in`,
+- **Contextual keywords.** `import`, `as`, `pub`, `struct`, `enum`, `param`, `buffer`, `in`,
   `where` and `type` (and the bound names `float`, `int`, `number`, `eq`,
   `key`) are identifiers to
   the lexer. They
@@ -1726,9 +1800,8 @@ variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")
 
 ```text
 type        = "tensor" "[" elem [ ";" shape ] "]"
-            | IDENT "[" type_arg ("," type_arg)* [","] "]"   // Batch[B, T], Option[i64], Pair[str, List[T]]
+            | [IDENT "."] IDENT ["[" type_arg ("," type_arg)* [","] "]"]
 type_arg    = type | dim                            // a size or a type, by the declaration's place
-            | IDENT                                 // f32, bool, struct or layer names
 elem        = DTYPE | UPPER_IDENT | "_"             // f16, a dtype variable E, any
 shape       = item ("," item)* [","]                // at most one rest
 item        = ".." [IDENT] | dim                    // ..S names the dims, .. does not
@@ -1826,7 +1899,7 @@ as `a + b |> f` is (decision 120).
   `f"…"` strings.
 - **`match`** (Stage G2a) is `"match" expr "{" arm ("," arm)* [","] "}"`,
   with `arm = pattern "=>" expr`, `pattern = alt ("|" alt)*` and `alt = "_"
-  | IDENT "." IDENT [ "(" [ field ("," field)* ] [ "," ".." ] ")" ] | bound
+  | [IDENT "."] IDENT "." IDENT [ "(" [ field ("," field)* ] [ "," ".." ] ")" ] | bound
   | [bound] ".." [bound]` (a range names at least one bound), a field being
   `name`, `name: binding` or `name: _`, and a bound a literal (`-` allowed
   before a number) or a name (Stage G2b). The `,` after an arm whose value is a block may be
@@ -1933,7 +2006,7 @@ would go, in `crates/efe_parser/src/parser/exprs.rs` (`struct_literal`).
 ### Out of scope for v1
 
 Type and shape checking (Stage 2b), generics beyond signature variables,
-closures, tuples, methods, imports and modules, compound assignment, pattern
+closures, tuples, methods, compound assignment, pattern
 matching, and struct literals.
 
 ## Lexer API

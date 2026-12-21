@@ -336,6 +336,10 @@ impl SpanCheck<'_> {
                     }
                 }
             }
+            TypeKind::Qualified(qualified) => {
+                self.node(ty.span, qualified.module.span, "type qualifier");
+                self.ty(ty.span, &qualified.ty);
+            }
             TypeKind::Named(_) | TypeKind::Error => {}
         }
     }

@@ -81,8 +81,15 @@ impl<'a> Checker<'a, '_> {
     /// arguments that are literals: a function's (the callee's own type
     /// variables read as unknown), a struct's fields, or a variant's.
     pub(crate) fn expect_call_args(&mut self, callee: &Expr<'a>, args: &[efe_parser::Arg<'a>]) {
-        let params: Vec<(&str, Ty)> = match &callee.kind {
-            ExprKind::Name(name) => match self.use_def(callee.span) {
+        let direct = match &callee.kind {
+            ExprKind::Name(name) => Some((*name, callee.span)),
+            ExprKind::Field { name, .. } if self.res.qualified_value(name.span).is_some() => {
+                Some((name.name, name.span))
+            }
+            _ => None,
+        };
+        let params: Vec<(&str, Ty)> = if let Some((name, at)) = direct {
+            match self.use_def(at) {
                 Some(def) => match self.kind(def) {
                     efe_resolve::DefKind::Fn => self
                         .fns
@@ -100,13 +107,14 @@ impl<'a> Checker<'a, '_> {
                     _ => Vec::new(),
                 },
                 None => Vec::new(),
-            },
-            ExprKind::Field { name, .. } => self
-                .variant_at(name.span)
+            }
+        } else if let ExprKind::Field { name, .. } = &callee.kind {
+            self.variant_at(name.span)
                 .and_then(|v| self.variant_info(v))
                 .map(|(_, _, fields)| fields.into_iter().collect())
-                .unwrap_or_default(),
-            _ => Vec::new(),
+                .unwrap_or_default()
+        } else {
+            Vec::new()
         };
         if params.is_empty() {
             return;

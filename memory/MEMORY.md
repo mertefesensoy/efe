@@ -1729,6 +1729,65 @@ G3d, decided with the owner (2026-12-19):
      compare pinned Windows timings again. The G3d implementation record
      holds the raw Linux measurements.
 
+G4, decided with the owner (2026-12-20):
+
+214. **Dotted imports bind their last segment.** `import foo.bar` binds
+     `bar`. An optional `as` supplies a different binding. A clash with
+     a top-level item in the importing file is a compile error. Module
+     identity comes from the file path.
+215. **Resolve modules from the entry file's directory.** `foo.bar`
+     maps to `foo/bar.efe`. Every module path segment matches its
+     on-disk spelling and case, including on Windows. The toolchain
+     owns the `std` namespace. Resolve data paths from the process
+     working directory.
+216. **Top-level items are private by default.** The contextual `pub`
+     keyword applies only before a top-level item, like `enum` and
+     `struct`. A public item's exposed types must be public. This applies
+     to function signatures, struct and layer fields, public layer methods,
+     enum variant fields, and annotated or inferred public constant types.
+     A public struct exposes all its fields in G4.
+217. **Reject import cycles.** List the cycle chain with each import's
+     source position. Initialize acyclic dependencies first and
+     initialize shared modules once.
+218. **Entry arguments follow `--`.** `main(args: list[str])` receives
+     only the program arguments after the separator. Non-UTF-8 arguments
+     and arguments to a parameterless `main()` are usage errors (2).
+     A main returning `Err(e)` prints `e` to stderr and exits 4. Keep
+     0 for success, 1 for compile errors and 3 for runtime errors.
+219. **Whole-file I/O returns `Result`.** Provide `read_text`,
+     `read_bytes`, `write_text` and `write_bytes`. The prelude defines
+     the I/O error enum in Efe. Its errors carry the path and invalid
+     UTF-8 carries the byte offset as well. Preserve exact bytes,
+     including line endings, with no automatic BOM insertion or
+     stripping. Use `str` and `tensor[u8; _]`. Record that `list[u8]`
+     uses 16-byte value slots on the 64-bit runtime. The file API uses
+     byte tensors. Decision 223 sets the deadline for byte-list packing.
+     Read and write failures carry a portable `FileIoKind` beside the OS
+     message.
+220. **Stage output in the destination directory.** Use a recognizably
+     named temporary file and clean it up on failure. Replace an
+     existing destination only after a successful write. A replacement
+     refused because the Windows destination is held open returns an
+     I/O error with the original intact. G4 writes do not sync to disk.
+221. **File I/O is an ordinary runtime effect.** Use the G3b resolver
+     call graph to reject the new file operations in module initializers
+     and differentiated execution, including through helpers. Guard
+     unresolved call paths in the interpreter. Static and runtime
+     diagnostics for the same context use the same message. A function
+     taking a gradient is differentiated for its entire invocation. For
+     differentiated file effects, the diagnostic suggests doing the file
+     operation in the caller.
+222. **Compare bytes with a length-first prelude function.** Add
+     `same_bytes(a: tensor[u8; _], b: tensor[u8; _]) -> bool` in Efe.
+     Return `false` for unequal lengths before comparing elements, and
+     test that case. Tensor `==` is elementwise and can fail on unequal
+     lengths with `shapes of == don't match: [3] == [2]`. Add conversions
+     between `list[u8]` and `tensor[u8; _]` in both directions in the
+     same G4 file I/O slice. Preserve length and all bytes in order.
+223. **Pack `list[u8]` before Efe emits binary output.** This gates an
+     Efe assembler or object-file writer. Text assembly can ship first
+     and use an external assembler.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,

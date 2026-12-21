@@ -24,8 +24,8 @@ use efe_lexer::{Span, Token, TokenKind};
 
 use super::{ListCtx, Parser};
 use crate::ast::{
-    Bound, BoundKind, ConstDecl, EnumDecl, Field, File, FnDecl, Ident, Item, ItemKind, LayerDecl,
-    LayerMember, MemberKind, Param, StructDecl, Variant, VariantField,
+    Bound, BoundKind, ConstDecl, EnumDecl, Field, File, FnDecl, Ident, Import, Item, ItemKind,
+    LayerDecl, LayerMember, MemberKind, Param, StructDecl, Variant, VariantField,
 };
 use crate::error::ParseErrorKind;
 
@@ -34,10 +34,21 @@ impl<'a> Parser<'a, '_> {
     /// least one token.
     pub(super) fn parse_file(&mut self) -> File<'a> {
         let mut items = Vec::new();
+        let mut imports = Vec::new();
+        let mut public_items = Vec::new();
         while !self.at_eof() {
             let before = self.pos;
             let start = self.cur().span.start;
-            if let Some(item) = self.parse_item() {
+            if self.at_word("import") {
+                if let Some(import) = self.parse_import() {
+                    imports.push(import);
+                } else {
+                    self.recover_item();
+                }
+            } else if let Some((item, public)) = self.parse_item() {
+                if public {
+                    public_items.push(item.span.start);
+                }
                 items.push(item);
             } else {
                 self.recover_item();
@@ -54,7 +65,9 @@ impl<'a> Parser<'a, '_> {
         // Doc comments at the very end of the file document nothing.
         self.flush_stray_docs();
         File {
+            imports,
             items,
+            public_items,
             span: Span::new(0, self.src.len()),
         }
     }
@@ -63,6 +76,21 @@ impl<'a> Parser<'a, '_> {
     /// contextual keyword `struct` or `enum` (decision 150) followed by a
     /// name.
     pub(super) fn at_item_start(&self) -> bool {
+        self.at_word("import") || self.at_public_item() || self.at_declaration()
+    }
+
+    fn at_public_item(&self) -> bool {
+        self.at_word("pub")
+            && matches!(
+                self.nth(1).kind,
+                TokenKind::Fn
+                    | TokenKind::Layer
+                    | TokenKind::Let
+                    | TokenKind::Ident("struct" | "enum")
+            )
+    }
+
+    fn at_declaration(&self) -> bool {
         match self.kind() {
             TokenKind::Fn | TokenKind::Layer | TokenKind::Let => true,
             TokenKind::Ident("struct" | "enum") => {
@@ -72,11 +100,36 @@ impl<'a> Parser<'a, '_> {
         }
     }
 
+    fn parse_import(&mut self) -> Option<Import<'a>> {
+        let start = self.bump().span.start;
+        let mut path = vec![self.expect_ident("a module path after `import`")?];
+        while self.eat(TokenKind::Dot).is_some() {
+            path.push(self.expect_ident("a module name after `.`")?);
+        }
+        let alias = if self.at_word("as") {
+            self.bump();
+            Some(self.expect_ident("an import alias")?)
+        } else {
+            None
+        };
+        if self.eat(TokenKind::Semi).is_none() {
+            self.expected_hint("`;` after the import", None);
+            return None;
+        }
+        Some(Import {
+            path,
+            alias,
+            span: self.span_from(start),
+        })
+    }
+
     /// One item with its doc comments, or `None` after reporting an error (the
     /// caller then recovers).
-    fn parse_item(&mut self) -> Option<Item<'a>> {
+    fn parse_item(&mut self) -> Option<(Item<'a>, bool)> {
         let tok = self.cur();
-        let starts_item = self.at_item_start() || self.at_word("struct") || self.at_word("enum");
+        let public = self.at_public_item();
+        let starts_item =
+            public || self.at_declaration() || self.at_word("struct") || self.at_word("enum");
         if !starts_item {
             // Doc comments are not taken here, so if any precede this token they
             // are reported as stray when recovery consumes it.
@@ -90,18 +143,24 @@ impl<'a> Parser<'a, '_> {
         }
         let (docs, docs_start) = self.take_docs();
         let start = docs_start.unwrap_or(tok.span.start);
-        let kind = match tok.kind {
+        if public {
+            self.bump();
+        }
+        let kind = match self.kind() {
             TokenKind::Fn => ItemKind::Fn(self.parse_fn()?),
             TokenKind::Layer => ItemKind::Layer(self.parse_layer()?),
             TokenKind::Let => ItemKind::Const(self.parse_const()?),
             TokenKind::Ident("enum") => ItemKind::Enum(self.parse_enum()?),
             _ => ItemKind::Struct(self.parse_struct()?),
         };
-        Some(Item {
-            docs,
-            kind,
-            span: self.span_from(start),
-        })
+        Some((
+            Item {
+                docs,
+                kind,
+                span: self.span_from(start),
+            },
+            public,
+        ))
     }
 
     /// `fn_decl`, with the cursor on `fn`.

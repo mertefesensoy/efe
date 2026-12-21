@@ -21,7 +21,7 @@ use efe_parser::{
     Block, BoundKind, Dim as AstDim, DimKind, DimOp, Elem, ElemType, Expr, ExprKind, File, FnDecl,
     Ident, ItemKind, LayerDecl, Lit, MemberKind, Span, Stmt, StmtKind, Type, TypeKind, UnaryOp,
 };
-use efe_resolve::{DefId, DefKind, LineIndex, ResolveOutput, Role};
+use efe_resolve::{DefId, DefKind, LineIndex, ResolveOutput, Role, SourceLines, Sources};
 
 use crate::dim::{Atom, Dim, DimError, Poly};
 use crate::error::{CheckError, CheckErrorKind};
@@ -98,6 +98,7 @@ pub(crate) struct Checker<'a, 'r> {
     pub(crate) src: &'a str,
     pub(crate) res: &'r ResolveOutput<'a>,
     lines: LineIndex<'a>,
+    source_lines: Option<SourceLines<'a>>,
     pub(crate) infer: Infer,
     pub(crate) errors: Vec<CheckError>,
     /// Every expression's type, by span.
@@ -229,6 +230,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             src,
             res,
             lines: LineIndex::new(src),
+            source_lines: None,
             infer: Infer::default(),
             errors: Vec::new(),
             types: Vec::new(),
@@ -275,6 +277,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// untyped constants, and the weak values (see [`crate::CheckOutput`]).
     pub(crate) fn run(mut self, file: &File<'a>) -> Checked {
         self.signatures(file);
+        self.check_file_effects();
         // Before any walk over a generic type's fields, so none runs forever.
         self.regular_recursion();
         self.struct_cycles(file);
@@ -754,10 +757,17 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     // ----- Lookups -----
 
-    /// The declaration whose name is `ident`.
+    pub(crate) fn with_sources(mut self, sources: &'a Sources) -> Self {
+        self.source_lines = Some(sources.lines());
+        self
+    }
+
     /// The line and column where `span` starts.
     pub(crate) fn position(&self, span: Span) -> (u32, u32) {
-        self.lines.position(span.start)
+        self.source_lines
+            .as_ref()
+            .and_then(|lines| lines.start(span))
+            .unwrap_or_else(|| self.lines.position(span.start))
     }
 
     pub(crate) fn def_of(&self, ident: Ident<'a>) -> Option<DefId> {
@@ -772,6 +782,15 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// What the name at `span` refers to.
     pub(crate) fn use_def(&self, span: Span) -> Option<DefId> {
         self.res.use_at(span).map(|u| u.def)
+    }
+
+    /// A value referenced by name, directly or through an import.
+    pub(crate) fn value_def(&self, expr: &Expr<'_>) -> Option<DefId> {
+        match &expr.kind {
+            ExprKind::Name(_) => self.use_def(expr.span),
+            ExprKind::Field { name, .. } => self.res.qualified_value(name.span),
+            _ => None,
+        }
     }
 
     pub(crate) fn kind(&self, def: DefId) -> DefKind {
@@ -1298,6 +1317,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                 );
                 self.fill_open_holes(&info.ty, &Ty::Error);
             }
+            if self.res.is_public(def) {
+                let inferred = self.zonk(&value, false);
+                self.check_public_constant(decl.name, [&info.ty, &inferred]);
+            }
             if let Ty::Tensor(t) = &info.ty {
                 if let Some(v) = &t.value {
                     let values = &self.const_values;
@@ -1319,6 +1342,31 @@ impl<'a, 'r> Checker<'a, 'r> {
             self.consts.insert(def, info);
         }
         self.sizes_from_constants();
+    }
+
+    fn check_public_constant(&mut self, name: Ident<'a>, types: [&Ty; 2]) {
+        let mut pending = Vec::from(types);
+        while let Some(ty) = pending.pop() {
+            match ty {
+                Ty::Struct { def, .. } | Ty::Enum { def, .. } | Ty::Layer { def, .. }
+                    if self.res.is_private_type(*def) =>
+                {
+                    self.error(
+                        CheckErrorKind::PrivateType,
+                        name.span,
+                        format!(
+                            "public constant `{}` exposes private type `{}`",
+                            name.name,
+                            self.res.def(*def).name
+                        ),
+                        None,
+                        None,
+                    );
+                    return;
+                }
+                _ => pending.extend(ty.type_args().iter().rev()),
+            }
+        }
     }
 
     /// Reports a constant used as a size that isn't an integer, as `K` in
@@ -1600,10 +1648,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                 }
                 E::Paren(inner) | E::Unary { operand: inner, .. } => work.push(inner),
                 E::Call { args, .. } => work.extend(args.iter().map(|a| &a.value)),
-                E::Name(_)
-                    if self
-                        .use_def(e.span)
-                        .is_some_and(|d| self.int_div.contains(&d)) =>
+                E::Name(_) | E::Field { .. }
+                    if self.value_def(e).is_some_and(|d| self.int_div.contains(&d)) =>
                 {
                     return true;
                 }
@@ -1639,7 +1685,7 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     fn note_value(&mut self, def: DefId, value: &Expr<'a>) {
         let known = crate::consts::eval(value, &|e| {
-            self.use_def(e.span)
+            self.value_def(e)
                 .and_then(|d| self.const_vals.get(&d))
                 .map(|(v, _)| *v)
         });
@@ -1665,9 +1711,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                 }
                 E::Unary { op: U::Not, .. } => return true,
                 E::Unary { operand: inner, .. } | E::Paren(inner) => work.push(inner),
-                E::Name(_) => {
+                E::Name(_) | E::Field { .. } => {
                     let bits = self
-                        .use_def(e.span)
+                        .value_def(e)
                         .and_then(|d| self.const_vals.get(&d))
                         .is_some_and(|(_, b)| *b);
                     if bits {
@@ -1807,8 +1853,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                     work.push(rhs);
                     work.push(lhs);
                 }
-                E::Name(_) => {
-                    let constant = self.use_def(e.span).is_some_and(|def| {
+                E::Name(_) | E::Field { .. } => {
+                    let constant = self.value_def(e).is_some_and(|def| {
                         matches!(self.kind(def), DefKind::Const) || self.adaptive.contains_key(&def)
                     });
                     if !constant {
@@ -2463,6 +2509,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// The type a written type stands for.
     pub(crate) fn ty_of(&mut self, ty: &Type<'a>) -> Ty {
         match &ty.kind {
+            TypeKind::Qualified(qualified) => self.ty_of(&qualified.ty),
             // `_`: a type not written down, checked when the program runs
             // (decision 126).
             TypeKind::Named("_") => Ty::Unknown,
@@ -2697,7 +2744,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         label: Option<String>,
         hint: Option<String>,
     ) {
-        let (line, col) = self.lines.position(span.start);
+        let (line, col) = self.position(span);
         self.errors.push(CheckError {
             kind,
             message,

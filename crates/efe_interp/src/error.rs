@@ -93,6 +93,21 @@ const PRELUDE_PATH: &str = "std/prelude.efe";
 /// ```
 #[must_use]
 pub fn render(src: &str, path: &str, err: &RuntimeError) -> String {
+    render_error(src, path, err, None)
+}
+
+/// Renders an error from a source graph, including the file of every call.
+#[must_use]
+pub fn render_sources(sources: &efe_resolve::Sources, path: &str, err: &RuntimeError) -> String {
+    render_error(sources.text(), path, err, Some(sources))
+}
+
+fn render_error(
+    src: &str,
+    path: &str,
+    err: &RuntimeError,
+    sources: Option<&efe_resolve::Sources>,
+) -> String {
     let (call_path, call_lines) = (path, LineIndex::new(src));
     // An error inside one of the prelude's functions points into the
     // prelude's own text, compiled into the toolchain (decision 187), so it
@@ -103,9 +118,20 @@ pub fn render(src: &str, path: &str, err: &RuntimeError) -> String {
         Some(Span::new(a, b))
     };
     let prelude_src = efe_resolve::library::SOURCE;
+    let locate = |span| {
+        sources.and_then(|sources| {
+            sources.location(span).map(|(id, local)| {
+                (
+                    sources.file_text(id),
+                    sources.files()[id.0].path.as_str(),
+                    local,
+                )
+            })
+        })
+    };
     let (src, path, span) = match in_prelude(err.span) {
         Some(s) => (prelude_src, PRELUDE_PATH, s),
-        None => (src, path, err.span),
+        None => locate(err.span).unwrap_or((src, path, err.span)),
     };
     let lines = LineIndex::new(src);
     let user_lines = LineIndex::new(prelude_src);
@@ -138,7 +164,10 @@ pub fn render(src: &str, path: &str, err: &RuntimeError) -> String {
         }
         let (file, (l, c)) = match in_prelude(*call) {
             Some(s) => (PRELUDE_PATH, user_lines.position(s.start)),
-            None => (call_path, call_lines.position(call.start)),
+            None => match locate(*call) {
+                Some((text, path, local)) => (path, LineIndex::new(text).position(local.start)),
+                None => (call_path, call_lines.position(call.start)),
+            },
         };
         out.push_str(&format!("{gutter}= note: called from {file}:{l}:{c}\n"));
     }

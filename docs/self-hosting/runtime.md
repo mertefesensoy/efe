@@ -221,51 +221,49 @@ workloads separate so a gain on one cannot mask a regression on another.
 
 ## G4 — modules and general file I/O
 
-**Settled** — Dotted names for module paths. Efe code needs to read IR and
-write assembly. **Open** — Declaration and import syntax, visibility,
-module roots, relative paths, cycles, text and binary I/O signatures,
-failure reporting, overwrite behavior and how a program receives paths.
+The owner approved [the G4 plan](../implementations/2026-12-20-g4-modules-and-file-io.md)
+and decisions 214–223. Use entry-rooted, case-exact dotted imports and keep
+`std` for toolchain modules. The plan records the driver arguments, file API,
+effect checks, and acceptance tests.
 
 ### Modules
 
-1. Start with a two-file example. Decide how a dotted path maps to a file,
-   how to distinguish modules from fields, methods and enum variants,
-   and how public names interact with prelude shadowing. Cover identical
-   basenames, duplicate imports, cycles and missing modules.
-2. Give every source stable identity before combining span tables. Today
-   two declarations at byte zero in separate files would have the same
-   offset. Carry file identity through resolution, type tables, lowering,
-   runtime errors and IR locations. Keep the source buffers alive for
-   borrowed names. Test CRLF, Unicode and a diagnostic inside an import.
-3. Replace the transitive prelude body text search in
-   [`prelude_functions_used`](../../crates/efe_ir/src/lib.rs) with edges
-   from resolved uses. Today `lower_source` appends selected bodies,
-   resolves them with `resolve_linked` and maps spans with `PreludeSegment`.
-   Preserve prelude isolation. Add one test linking all Efe prelude bodies
-   together, including those no example calls (G3b choices 13 and 14).
-4. Make module discovery and initialization deterministic. Test a diamond
-   importing one shared global, shuffled discovery order and a build in
-   another directory. Preserve independent `efe check a.efe b.efe` behavior
-   unless a CLI change is explicitly chosen.
+Slice 1 resolves entry-rooted imports and initializes each module once in
+dependency order. The source bundle gives every file a disjoint byte range
+and maps spans back to file-local positions. IR uses dotted module labels.
+The [module tests](../../crates/efe_cli/tests/modules.rs) cover the two-file
+case, aliases and visibility, the shared initializer in a diamond, exact
+case, cycles, and diagnostics in imported files.
+
+Slice 2 uses the resolver's call edges to select reachable prelude bodies
+in declaration order. The linker appends them in the prelude namespace
+and maps their spans with `PreludeSegment`. The [prelude tests](../../crates/efe_ir/src/prelude.rs)
+check transitive reachability through an import and link every Efe
+prelude body in one verified image (G3b choices 13 and 14).
 
 ### Files and the first backend driver
 
-`load_idx` and `load_bytes` already take string paths. `bytes`, `from_utf8`
-and `from_utf8_lossy` bridge text and bytes. These support today's datasets.
-There is no general writer, and `main` currently takes no arguments.
+`load_idx` and `load_bytes` remain available for datasets. The G4 APIs are
+`read_text`, `read_bytes`, `write_text` and `write_bytes`.
 
-Choose how Efe receives input and output paths before designing a driver.
-A small whole-file API that returns `Result` is one candidate. Decide on
-UTF-8 validation, binary round trips, partial writes and replacement of an
-existing output. Keep module search rules separate from data paths relative
-to the process working directory. Define whether file effects can occur in
-initializers or differentiated functions. A compiler must never emit a
-successful-looking partial artifact after an error.
+The driver takes arguments after `--` and can return `Err(e)` for exit 4.
+Whole-file I/O returns `Result` with the prelude's `FileIoError`. Read and
+write failures include a portable `FileIoKind` and the OS message. Data paths
+resolve from the process working directory. Writes stage bytes beside the
+destination and publish them on success, with no sync to disk. The checker
+follows resolved call edges, and the interpreter guards unresolved calls
+from module initialization and differentiation.
+
+Use `same_bytes` for whole-buffer equality. It returns `false` for
+different lengths before comparing contents. Use `bytes_to_list` and
+`list_to_bytes` to convert between `list[u8]` and `tensor[u8; _]`. Pack `list[u8]` before
+an Efe binary-output program. The first assembly-text emitter can ship
+before that representation change.
 
 **Exit test** — Run a two-module Efe utility from another directory. Read
-a golden IR file, write it unchanged, and compare bytes. Repeat with an
-empty file, embedded zero bytes on the binary path, a Unicode path, invalid
-UTF-8 on the text path, missing input and a write failure. Ensure diagnostics
-name the right source, the previous valid output survives the chosen failure
-policy and the exit status is observable by a build script. Then move to
-[the IR contract](compiler.md).
+a golden IR file as text, write it unchanged, and compare bytes. Test
+empty input, a Unicode path, invalid UTF-8, missing input and a write
+failure. Exercise embedded zero bytes in the binary file API tests.
+Ensure diagnostics name the right source, the previous valid output
+survives the write failure and the exit status is observable by a build
+script. Then move to [the IR contract](compiler.md).

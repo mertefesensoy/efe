@@ -823,7 +823,7 @@ fn closer_text(kind: TokenKind<'_>) -> &'static str {
 /// Line and column of a byte offset, counted the way the lexer counts: `\n`, a
 /// lone `\r` and `\r\n` (once) end lines, a BOM at offset 0 takes no column, and
 /// every other char takes one column.
-fn position_of(src: &str, offset: usize) -> (u32, u32) {
+pub(super) fn position_of(src: &str, offset: usize) -> (u32, u32) {
     let (mut line, mut col) = (1u32, 1u32);
     let mut chars = src.char_indices().peekable();
     while let Some((i, c)) = chars.next() {

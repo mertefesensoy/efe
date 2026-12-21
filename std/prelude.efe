@@ -242,3 +242,53 @@ enum Result[type T, type E] {
     Ok(v: T),
     Err(e: E),
 }
+
+/// A failed whole-file operation. Offsets are zero-based byte offsets.
+enum FileIoError {
+    Read(path: str, kind: FileIoKind, message: str),
+    Write(path: str, kind: FileIoKind, message: str),
+    InvalidUtf8(path: str, offset: u64),
+}
+
+// Whole-file I/O. Paths are relative to the process working directory.
+fn read_text(path: str) -> Result[str, FileIoError];
+fn read_bytes(path: str) -> Result[tensor[u8; _], FileIoError];
+fn write_text(path: str, text: str) -> Result[u64, FileIoError];
+fn write_bytes(path: str, data: tensor[u8; _]) -> Result[u64, FileIoError];
+
+/// Whole-buffer equality, including buffers of different lengths.
+fn same_bytes(a: tensor[u8; _], b: tensor[u8; _]) -> bool {
+    let n = len(a);
+    if n != len(b) { return false; }
+    for i in 0..n {
+        if a[i] != b[i] { return false; }
+    }
+    true
+}
+
+/// Copies a byte row into a list, in order.
+fn bytes_to_list(data: tensor[u8; _]) -> list[u8] {
+    let mut out: list[u8] = [];
+    for i in 0..len(data) {
+        out = push(out, data[i]);
+    }
+    out
+}
+
+/// Copies a byte list into a packed byte row, in order.
+fn list_to_bytes(items: list[u8]) -> tensor[u8; _] {
+    let n = len(items);
+    let mut out = u8(zeros(n));
+    for i in 0..n {
+        out[i] = items[i];
+    }
+    out
+}
+
+/// A portable classification of the filesystem error in a read or write.
+enum FileIoKind {
+    NotFound,
+    PermissionDenied,
+    IsDirectory,
+    Other,
+}

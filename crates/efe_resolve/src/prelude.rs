@@ -159,6 +159,13 @@ mod tests {
                 "index_of",
                 "reverse",
                 "get_or",
+                "read_text",
+                "read_bytes",
+                "write_text",
+                "write_bytes",
+                "same_bytes",
+                "bytes_to_list",
+                "list_to_bytes",
             ]
         );
         for name in SPECIAL {

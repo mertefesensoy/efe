@@ -51,9 +51,17 @@ use crate::ast::{
 #[must_use]
 pub fn to_sexpr(file: &File<'_>) -> String {
     let mut out = String::from("(file");
+    for import in &file.imports {
+        newline(&mut out, 2);
+        let _ = write!(out, "(import {}", import.module_name());
+        if let Some(alias) = import.alias {
+            let _ = write!(out, " as {}", alias.name);
+        }
+        out.push(')');
+    }
     for item in &file.items {
         newline(&mut out, 2);
-        write_item(&mut out, item, 2);
+        write_item(&mut out, item, file.is_public(item), 2);
     }
     out.push(')');
     out
@@ -82,8 +90,11 @@ fn open_docs(out: &mut String, docs: &[&str]) -> bool {
 }
 
 /// Writes an item whose line is indented by `indent`.
-fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
+fn write_item(out: &mut String, item: &Item<'_>, public: bool, indent: usize) {
     let wrapped = open_docs(out, &item.docs);
+    if public {
+        out.push_str("(pub ");
+    }
     match &item.kind {
         ItemKind::Fn(decl) => write_fn(out, decl, indent),
         ItemKind::Layer(layer) => {
@@ -137,6 +148,9 @@ fn write_item(out: &mut String, item: &Item<'_>, indent: usize) {
             out.push(')');
         }
         ItemKind::Error => out.push_str("(error)"),
+    }
+    if public {
+        out.push(')');
     }
     if wrapped {
         out.push(')');
@@ -283,6 +297,11 @@ fn write_fn(out: &mut String, decl: &FnDecl<'_>, indent: usize) {
 fn write_type(out: &mut String, ty: &Type<'_>) {
     match &ty.kind {
         TypeKind::Named(name) => out.push_str(name),
+        TypeKind::Qualified(qualified) => {
+            let _ = write!(out, "(qualified {} ", qualified.module.name);
+            write_type(out, &qualified.ty);
+            out.push(')');
+        }
         TypeKind::Applied { name, args } => {
             out.push('(');
             out.push_str(name.name);
@@ -575,12 +594,17 @@ fn write_pattern(out: &mut String, p: &crate::ast::Pattern<'_>) {
     match &p.kind {
         PatternKind::Wild => out.push('_'),
         PatternKind::Variant {
+            module,
             enum_name,
             variant,
             fields,
             rest,
         } => {
             out.push('(');
+            if let Some(module) = module {
+                out.push_str(module.name);
+                out.push('.');
+            }
             out.push_str(enum_name.name);
             out.push('.');
             out.push_str(variant.name);

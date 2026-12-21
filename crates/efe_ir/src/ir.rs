@@ -136,6 +136,32 @@ impl Module {
         self.enums.iter().find(|e| e.def == def)
     }
 
+    /// The layout of a standard enum, including when a program shadows it.
+    #[must_use]
+    pub fn prelude_enum(&self, name: &str) -> Option<&EnumLayout> {
+        self.enums
+            .iter()
+            .find(|e| e.prelude && (e.name == name || e.name.strip_prefix("std.") == Some(name)))
+    }
+
+    /// Whether a valid entry accepts a list of program arguments. Returns
+    /// `None` for a missing entry or a signature the driver cannot call.
+    #[must_use]
+    pub fn main_accepts_args(&self) -> Option<bool> {
+        let function = self.function(self.main?);
+        if function.ret != Ty::Unit
+            && !matches!(&function.ret, Ty::Enum { def, .. }
+                if self.prelude_enum("Result").is_some_and(|layout| layout.def == *def))
+        {
+            return None;
+        }
+        match function.params.as_slice() {
+            [] => Some(false),
+            [param] if param.ty.list_elem() == Some(&Ty::Str) => Some(true),
+            _ => None,
+        }
+    }
+
     /// The layout of layer `def`.
     #[must_use]
     pub fn layer_of(&self, def: DefId) -> Option<&LayerLayout> {
@@ -627,6 +653,10 @@ pub enum Builtin {
     Parameters,
     LoadIdx,
     LoadBytes,
+    ReadText,
+    ReadBytes,
+    WriteText,
+    WriteBytes,
     Randint,
     Sample,
     PrintText,
@@ -658,7 +688,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 62] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -698,6 +728,10 @@ impl Builtin {
         Self::Parameters,
         Self::LoadIdx,
         Self::LoadBytes,
+        Self::ReadText,
+        Self::ReadBytes,
+        Self::WriteText,
+        Self::WriteBytes,
         Self::Randint,
         Self::Sample,
         Self::PrintText,
@@ -762,6 +796,10 @@ impl Builtin {
             Self::Parameters => "parameters",
             Self::LoadIdx => "load_idx",
             Self::LoadBytes => "load_bytes",
+            Self::ReadText => "read_text",
+            Self::ReadBytes => "read_bytes",
+            Self::WriteText => "write_text",
+            Self::WriteBytes => "write_bytes",
             Self::Randint => "randint",
             Self::Sample => "sample",
             Self::PrintText => "print_text",
