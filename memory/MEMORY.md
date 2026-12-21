@@ -1849,6 +1849,38 @@ Pre-freeze follow-ups, decided with the owner (2026-12-21). Decisions
      - Packed `list[u8]` (decision 223) comes right after the Efe reader.
      - Release packaging returns once the toolchain is independent.
 
+PR 4, the IR freeze candidate, decided with the owner (2026-12-21). These
+are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
+
+233. **Where the IR specification lives.** The `efe-ir 1` grammar and
+     per-operation reference live in `docs/ir/efe-ir-1.md`. After the
+     freeze, that file changes only for wording that leaves the meaning
+     alone. Anything else goes into `docs/ir/efe-ir-2.md`.
+234. **Canonical input only, written with `-o`.** A reader accepts only the
+     canonical bytes the printer writes. `efe ir <file> -o <out>` writes
+     those exact bytes, because Windows PowerShell 5.1's `>` saves UTF-16
+     with a byte-order mark. The specification documents `-o` as the way
+     to produce reader input. Reader errors name what they found
+     (byte-order mark, UTF-16, CRLF, tab) and point to `-o`.
+     `.gitattributes` already keeps the goldens LF.
+235. **Print every missing fact.** Every fact the field audit finds
+     missing from the text, such as `Param::size_of`, is printed
+     explicitly. Readers never recover meaning by scope reasoning.
+236. **Inventory tests, no Rust parser.** Rust tests check that every
+     golden starts with `efe-ir 1`, and exhaustive matches over `OpKind`
+     and the other IR enums make a new variant fail to compile until the
+     reference covers it. The Efe reader in PR 5 stays the first parser.
+237. **`efe ir -o` writes like decision 220.** It stages a temporary file
+     in the destination directory and replaces `<out>` only after a
+     successful write. A compile error or a failed write leaves an
+     existing `<out>` intact.
+238. **Header, then a blank line.** The text starts with `efe-ir 1`, then
+     an empty line, then the declarations. The grammar states exactly what
+     a module with no declarations prints.
+239. **Commits for PR 4.** Commit each planned piece locally once fmt,
+     Clippy and its tests pass, starting with the record and decisions
+     233–239. Ask before any push.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,
