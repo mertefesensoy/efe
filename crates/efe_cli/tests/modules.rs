@@ -97,6 +97,46 @@ fn two_files_check_lower_and_run_with_public_types() {
 }
 
 #[test]
+fn imported_typed_initializers_fold_to_their_runtime_values_in_patterns() {
+    let p = Project::new("patterns");
+    p.file(
+        "limits.efe",
+        "let base: u8 = 0x80;
+         pub let zero: u8 = base << 1;
+         pub let mask: u8 = !zero;
+         pub let signed: i4 = -8_i4 >> 1;",
+    );
+    p.file(
+        "app.efe",
+        "import limits;
+         fn main() {
+             let zero = limits.zero;
+             let high: u8 = (limits.mask - 1) / 2;
+             let signed = limits.signed;
+             let quotient: i64 = -7 / 3;
+             let power: i64 = (2 ** 5) ^ 1;
+             let found = match limits.mask { zero..high => 0, _ => 1 };
+             print(found, zero, high, signed, quotient, power);
+             print(match zero { zero => true, _ => false },
+                   match high { high => true, _ => false },
+                   match signed { signed => true, _ => false },
+                   match quotient { quotient => true, _ => false },
+                   match power { power => true, _ => false });
+         }",
+    );
+    let out = p.command(&["run", "app.efe"], 0);
+    assert_eq!(out.stdout, b"1 0 127 -4 -2 33\ntrue true true true true\n");
+
+    p.file(
+        "overflow.efe",
+        "fn main() { let a: u8 = 250; let n: u8 = (a + 9) - 4; print(n); }",
+    );
+    p.command(&["check", "overflow.efe"], 0);
+    let err = p.command(&["run", "overflow.efe"], 3);
+    assert!(stderr(&err).contains("overflows `u8`"), "{}", stderr(&err));
+}
+
+#[test]
 fn diamond_initializers_run_once_and_basenames_do_not_merge() {
     let p = Project::new("diamond");
     p.file(

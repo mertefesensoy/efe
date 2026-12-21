@@ -140,6 +140,9 @@ Times include lowering and are medians of three runs per mode.
 | Typed global | 40,000 | 0.0892 s | 1.1648 s | 0 | 80,010 |
 | Typed global | 80,000 | 0.1879 s | 4.4175 s | 0 | 160,010 |
 
+The owner verified the merged `062380d` on Linux. Each constant form scaled
+from 0.08 s at 40,000 string appends to 0.16 s at 80,000.
+
 ## Open follow-up
 
 Recognize repeatable string-key construction from `str(k)`, f-strings and

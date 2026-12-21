@@ -1264,6 +1264,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             // An untyped constant is computed as an `i64` (or `f64`) when the
             // program runs, whatever each use converts it to.
             self.untyped_init = decl.ty.is_none();
+            let first_type = self.types.len();
             let value = self.expr(&decl.value);
             self.untyped_init = false;
             let info = match &decl.ty {
@@ -1338,8 +1339,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                     self.const_texts.insert(def, text);
                 }
             }
-            self.note_known(def, &decl.value);
             self.consts.insert(def, info);
+            self.note_known(def, &decl.value, first_type);
         }
         self.sizes_from_constants();
     }
@@ -1537,6 +1538,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                     let want = self.ty_of(ann);
                     self.expect_list(value, &want);
                 }
+                let first_type = self.types.len();
                 let got = self.expr(value);
                 let constant = !*mutable && ty.is_none() && self.constant_expr(value);
                 let division = constant && self.has_division(value);
@@ -1546,7 +1548,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                         self.note_value(def, value);
                     }
                     if !*mutable {
-                        self.note_known(def, value);
+                        self.note_known(def, value, first_type);
                     }
                 }
                 Ty::Unit
@@ -1669,17 +1671,6 @@ impl<'a, 'r> Checker<'a, 'r> {
             if self.const_vals.contains_key(&def) {
                 self.value_uses.push((span, t.dtype, def));
             }
-        }
-    }
-
-    /// Computes constant `def`'s value from `value`, if that is certain.
-    /// Records the value of a constant or immutable local when it is known
-    /// while compiling, for patterns (decision 154). Out of line: `stmt` is
-    /// on the recursion path.
-    #[inline(never)]
-    fn note_known(&mut self, def: DefId, value: &Expr<'a>) {
-        if let Some(k) = self.known_value(value) {
-            self.known.insert(def, k);
         }
     }
 

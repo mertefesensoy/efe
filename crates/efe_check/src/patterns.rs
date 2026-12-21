@@ -21,7 +21,9 @@
 //! Each literal, range or constant alternative's folded value is recorded
 //! for the IR (decision 156).
 
-use efe_parser::{Dtype, ElemType, Lit, MatchExpr, Pattern, PatternKind, Span};
+use std::collections::BTreeMap;
+
+use efe_parser::{Dtype, ElemType, Expr, Lit, MatchExpr, Pattern, PatternKind, Span};
 use efe_resolve::{DefId, DefKind};
 
 use crate::checker::{Checker, int_range};
@@ -39,6 +41,8 @@ pub(crate) enum Known {
     Bool(bool),
     /// A text.
     Str(String),
+    /// A typed integer operation failed. Diagnose only a use in a pattern.
+    FailedInt(String),
 }
 
 /// What a literal, range or constant alternative matches, its constants
@@ -99,11 +103,56 @@ struct Cover {
     all: Option<Span>,
     /// Each alternative matched so far, with its span, in source order.
     alts: Vec<(Alt, Span)>,
+    /// The union of the integer alternatives, as disjoint inclusive intervals.
+    ints: BTreeMap<i128, i128>,
     /// True once a pattern failed to check: coverage isn't reported then.
     failed: bool,
 }
 
+impl Cover {
+    fn covers_ints(&self, lo: i128, hi: i128) -> bool {
+        self.ints
+            .range(..=lo)
+            .next_back()
+            .is_some_and(|(_, &end)| hi <= end)
+    }
+
+    fn insert_ints(&mut self, mut lo: i128, mut hi: i128) {
+        if let Some((&start, &end)) = self.ints.range(..=lo).next_back() {
+            if hi <= end {
+                return;
+            }
+            if lo <= end.saturating_add(1) {
+                lo = start;
+                self.ints.remove(&start);
+            }
+        }
+        while let Some((&start, &end)) = self.ints.range(lo..=hi.saturating_add(1)).next() {
+            hi = hi.max(end);
+            self.ints.remove(&start);
+        }
+        self.ints.insert(lo, hi);
+    }
+}
+
 impl<'a> Checker<'a, '_> {
+    /// Records a known immutable value for patterns (decision 154), after
+    /// the initializer's annotation or default has settled its type.
+    #[inline(never)]
+    pub(crate) fn note_known(&mut self, def: DefId, value: &Expr<'a>, first_type: usize) {
+        let typed = self
+            .typed_int(def)
+            .and_then(|_| self.fold_typed_int(value, first_type));
+        let known = match typed {
+            Some(Ok(value)) => Some(Known::Int(value)),
+            Some(Err(message)) => Some(Known::FailedInt(message)),
+            None => self.known_value(value),
+        };
+        if let Some(known) = known {
+            self.known.insert(def, known);
+        }
+    }
+
     /// The value of `e` if it is known while compiling (decision 154): a
     /// literal or constant integer expression, a `bool` literal or constant,
     /// or a text.
@@ -133,8 +182,10 @@ impl<'a> Checker<'a, '_> {
         }
         let v = crate::consts::eval(e, &|n| {
             let d = self.value_def(n)?;
-            if let Some(Known::Int(v)) = self.known.get(&d) {
-                return Some(ConstVal::Int(*v));
+            match self.known.get(&d) {
+                Some(Known::Int(v)) => return Some(ConstVal::Int(*v)),
+                Some(Known::FailedInt(_)) => return None,
+                _ => {}
             }
             if let Some((v, _)) = self.const_vals.get(&d) {
                 return Some(*v);
@@ -162,6 +213,7 @@ impl<'a> Checker<'a, '_> {
             from_value: domain != Domain::Unknown,
             all: None,
             alts: Vec::new(),
+            ints: BTreeMap::new(),
             failed: matches!(scrut, Ty::Error),
         };
         let mut ty = Ty::Never;
@@ -203,6 +255,9 @@ impl<'a> Checker<'a, '_> {
             }
             if a == Alt::All && cover.all.is_none() {
                 cover.all = Some(alt.span);
+            }
+            if let Alt::Ints(lo, hi) = a {
+                cover.insert_ints(lo, hi);
             }
             cover.alts.push((a, alt.span));
         }
@@ -367,7 +422,17 @@ impl<'a> Checker<'a, '_> {
             DefKind::Const | DefKind::Local { mutable: false }
         );
         if let Some(k) = self.known.get(&def).filter(|_| constant) {
-            return Some((def, k.clone()));
+            let Known::FailedInt(reason) = k else {
+                return Some((def, k.clone()));
+            };
+            self.error(
+                CheckErrorKind::NotConstant,
+                at,
+                format!("`{name}` can't be used in this pattern because {reason}"),
+                None,
+                None,
+            );
+            return None;
         }
         self.error(
             CheckErrorKind::NotConstant,
@@ -412,6 +477,7 @@ impl<'a> Checker<'a, '_> {
                 self.pattern_values.push((alt.span, PatternValue::Int(v)));
                 Some(Alt::Ints(v, v))
             }
+            Known::FailedInt(_) => None,
         }
     }
 
@@ -464,6 +530,9 @@ impl<'a> Checker<'a, '_> {
         let (Ty::Tensor(t), false) = ty? else {
             return None;
         };
+        if !t.shape.is_scalar() {
+            return None;
+        }
         match self.infer.resolve(t.dtype) {
             Dt::Known(ElemType::Num(d)) if is_int(ElemType::Num(d)) => Some(d),
             _ => None,
@@ -651,6 +720,9 @@ impl<'a> Checker<'a, '_> {
                 .find(|(x, _)| x == a)
                 .map(|(_, s)| format!("`{}` at {} already matches it", self.text(*s), at(*s))),
             Alt::Ints(lo, hi) => {
+                if !cover.covers_ints(*lo, *hi) {
+                    return None;
+                }
                 let one = cover
                     .alts
                     .iter()
@@ -662,8 +734,7 @@ impl<'a> Checker<'a, '_> {
                         at(*s)
                     ));
                 }
-                covers(&int_intervals(cover), *lo, *hi)
-                    .then(|| "the patterns before it already match every value it does".to_owned())
+                Some("the patterns before it already match every value it does".to_owned())
             }
         }
     }
@@ -678,7 +749,7 @@ impl<'a> Checker<'a, '_> {
             }),
             Domain::Int(Some(d)) => {
                 let (lo, hi) = int_range(d);
-                covers(&int_intervals(cover), lo, hi)
+                cover.covers_ints(lo, hi)
             }
             Domain::Bool => [true, false]
                 .iter()
@@ -717,7 +788,7 @@ impl<'a> Checker<'a, '_> {
                     .map(|v| format!("{}.{}", info.name, v.name))
                     .collect()
             }
-            Domain::Int(Some(d)) => gaps(&int_intervals(cover), int_range(d)),
+            Domain::Int(Some(d)) => gaps(&cover.ints, int_range(d)),
             Domain::Bool => [true, false]
                 .iter()
                 .filter(|b| !cover.alts.iter().any(|(a, _)| *a == Alt::Bool(**b)))
@@ -754,36 +825,9 @@ impl<'a> Checker<'a, '_> {
     }
 }
 
-/// The integers the alternatives so far match, as sorted, merged, inclusive
-/// intervals.
-fn int_intervals(cover: &Cover) -> Vec<(i128, i128)> {
-    let mut v: Vec<(i128, i128)> = cover
-        .alts
-        .iter()
-        .filter_map(|(a, _)| match a {
-            Alt::Ints(lo, hi) => Some((*lo, *hi)),
-            _ => None,
-        })
-        .collect();
-    v.sort_unstable();
-    let mut merged: Vec<(i128, i128)> = Vec::with_capacity(v.len());
-    for (lo, hi) in v {
-        match merged.last_mut() {
-            Some(last) if lo <= last.1.saturating_add(1) => last.1 = last.1.max(hi),
-            _ => merged.push((lo, hi)),
-        }
-    }
-    merged
-}
-
-/// True if the merged intervals contain every integer from `lo` to `hi`.
-fn covers(merged: &[(i128, i128)], lo: i128, hi: i128) -> bool {
-    merged.iter().any(|&(a, b)| a <= lo && hi <= b)
-}
-
 /// The integers of `range` no interval covers, written as patterns: `58`,
 /// `58..65`, `..48`, `128..`.
-fn gaps(merged: &[(i128, i128)], (min, max): (i128, i128)) -> Vec<String> {
+fn gaps(merged: &BTreeMap<i128, i128>, (min, max): (i128, i128)) -> Vec<String> {
     let mut out = Vec::new();
     let mut next = min;
     let push = |a: i128, b: i128, out: &mut Vec<String>| {
@@ -797,7 +841,7 @@ fn gaps(merged: &[(i128, i128)], (min, max): (i128, i128)) -> Vec<String> {
             format!("{a}..{}", b + 1)
         });
     };
-    for &(a, b) in merged {
+    for (&a, &b) in merged {
         if b < min || a > max {
             continue;
         }
