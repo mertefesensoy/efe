@@ -4,23 +4,20 @@
 
 ## First target
 
-**Decided** — Emit assembly, target x86-64 first and leave s390x on the
-TODO list. The backend is Efe code. Its first component is a reader for
-`efe ir` text. The initial compiler that turns that Efe source into IR is
-the Rust seed.
+The first native target is **x86-64 Windows**, with **PE/COFF and the
+Microsoft x64 ABI** (decision 224). The backend is Efe code. Its first
+component is a reader for `efe ir` text, and the Rust seed initially lowers
+that Efe source. The backend emits assembly text, and Efe's own assembler
+and PE executable writer turn it into Windows executables (decision 232; see
+[Independent toolchain](#independent-toolchain)). The s390x port remains a
+TODO.
 
-The first backend emits assembly text for an external assembler. Pack
-`list[u8]` before an Efe assembler or object-file writer emits binary
-output (decision 223).
-
-**Next decisions after G4** — Pick one host and target configuration that
-the owner can run locally and in CI. An instruction set alone does not
-select an executable format, calling convention or assembly syntax.
+**Choices still open for Windows bring-up**
 
 | Choice to record | Consequence to test |
 |---|---|
-| OS, ABI, object format, calling convention and minimum CPU features | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
-| Assembly dialect, symbol spelling, assembler, linker and flags | Assemble a generated file in a clean directory. Record tool versions and make failures visible to the driver. |
+| Minimum CPU features and Microsoft x64 ABI test coverage | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
+| Assembly dialect, symbol spelling, and the version and flags of the CI reference `llvm-mc` | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
 | Process entry, runtime implementation and host services | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
 | Internal representation and calling convention | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
 | Diagnostics and debug information | Carry file, function and source spans through code generation. Show a failing instruction's Efe expression, including a prelude call. |
@@ -31,12 +28,40 @@ port should reuse the reader and verifier. Revisit byte order, layout,
 register classes, calling convention, host tools and test hardware then.
 Keep serialization explicit so it never depends on dumping host memory.
 
+## Independent toolchain
+
+Efe goes straight to an independent toolchain, with no separate demo path
+(decision 232, which supersedes the bundling and release parts of decision
+224). The first target stays x86-64 Windows with PE/COFF and the Microsoft
+x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
+
+- **Assembly text first.** The backend emits x86-64 assembly text. That
+  text is what reviewers inspect and tests compare byte for byte.
+- **Efe's own assembler and PE executable writer,** written in Efe, turn
+  the text into Windows executables. The writer also builds the import
+  table for `kernel32.dll`, because Windows has no stable system-call
+  interface.
+- **No C runtime.** The runtime calls Windows APIs directly, so math
+  functions such as `exp` and `log` need their own implementations.
+- **LLVM only as a CI reference.** For the same assembly, Efe's
+  machine-code bytes must match LLVM's `llvm-mc`. It runs only in CI and
+  never ships with Efe.
+- **Packed `list[u8]` (decision 223) comes right after the Efe reader.**
+  The assembler and executable writer emit bytes, so they depend on it.
+
+Release packaging returns once the toolchain is independent.
+
 ## Turn the IR text into a versioned contract
 
 The existing printer is deterministic and tested. The current text has no
 version header or complete standalone grammar. The Rust interpreter accepts
 an in-memory `Module`. A printed program can look stable while omitting
 information present in that module.
+
+The [approved pre-freeze plan](pre-freeze.md) defines the PR sequence.
+Land a candidate grammar, header, goldens and metadata audit together.
+The next PR builds the first IR text parser in Efe. Declare `efe-ir 1`
+frozen when that reader parses and reprints every golden byte for byte.
 
 Read [the original IR record](../implementations/2026-12-16-stage-3a-ir.md),
 [the span and check changes](../implementations/2026-12-17-g1a-ir-contract-and-str.md),
@@ -64,7 +89,7 @@ For a first parser test, the following EBNF describes just the subset
 above. It accepts one parameter, one or more constants or index operations,
 and a final return. Ignore horizontal whitespace between tokens. `NL`
 means one LF, `Name` an Efe identifier, and `Nat` one or more decimal
-digits. This deliberately small example leaves the version decision open.
+digits. This excerpt covers the function syntax inside a versioned file.
 
 ```ebnf
 Function = "fn", "@", Name, "(", "%", Name, ":", Type, ")",
@@ -85,10 +110,10 @@ list should fail at the index expression in the source program.
 
 ### What to specify before freezing a version
 
-1. **Envelope.** Decide the version marker, encoding, line endings, final
-   newline, compatibility policy and transition for today's unversioned
-   files. Unknown versions should fail with a precise diagnostic. Define
-   accepted input separately from canonical printer output.
+1. **Envelope.** Emit `efe-ir 1` on the first line and migrate the
+   unversioned goldens. Require the reader to diagnose a missing or
+   unsupported header. Specify the encoding, line endings and final
+   newline. Define accepted input separately from canonical printer output.
 2. **Lexical grammar.** Include Unicode names, generated dotted names,
    quoted strings and escapes, integer and floating spellings, labels,
    brackets, delimiters and whitespace. Distinguish `@name` from a source
@@ -116,17 +141,15 @@ list should fail at the index expression in the source program.
    roles, type and shape relation, effects, error behavior and valid
    regions. Include source evaluation order, aliasing and numeric behavior.
    Use exhaustive inventories so a new Rust variant requires a decision.
-7. **Locations.** Preserve `@line:col..line:col` and `@std:line:col..line:col`.
-   Columns count characters while the seed's spans index bytes. Decide
-   how G4 identifies files and how a diagnostic gets original source
-   text. Test an imported file and prelude with the same line numbers.
+7. **Locations.** Preserve the entry shorthand, dotted module labels and
+   the `@std:` label. Lines and columns are 1-based, columns count Unicode
+   characters, and the end is exclusive. Apply the
+   [source lookup rule](pre-freeze.md#location-spelling-and-source-lookup).
+   Test an imported file and the prelude with the same line numbers.
 8. **Compatibility.** Keep the grammar, examples, verifier cases and
-   version policy in one reviewed change. Define when adding a spelling
-   or changing meaning requires another version and how older compilers
-   diagnose it. Record a deliberate migration of every affected golden.
-
-This is a work list for the freeze. No version number, new token or file
-extension is selected here.
+   version policy in one reviewed change. After the freeze, any change to
+   the grammar or meaning requires a new version number, including
+   additive changes. Record the migration of every affected golden.
 
 ### Audit what a reader must recover
 
@@ -160,8 +183,8 @@ Two concrete reconstruction problems are worth testing early.
   their original offsets. The printer emits `@std:` coordinates instead.
   An Efe reader can keep the original coordinates directly. It still
   needs a file identity and source text to draw the same caret as
-  [the error renderer](../../crates/efe_interp/src/error.rs). Decide how
-  to handle missing sources without changing the reported position.
+  [the error renderer](../../crates/efe_interp/src/error.rs). When a source
+  is unavailable, report the logical source identity and the saved position.
 
 ### Build the reader in Efe
 
@@ -181,11 +204,11 @@ control flow and error handling only. Start with the function above.
    types, condition types, field indices, pattern bindings, spans and tape
    flags. Treat malformed external IR as input errors. The seed verifier
    was designed for modules produced by a trusted lowerer.
-4. Reprint canonically in Efe. Run every program in
-   [constructs.rs](../../crates/efe_ir/tests/constructs.rs) plus the large
-   transformer snapshot. Compare bytes to the same-revision Rust printer.
-   Follow with execution comparisons. Identical text alone cannot expose
-   a reader that assigned the wrong meaning to an operand.
+4. Reprint canonically in Efe from its parsed representation. Compare
+   every golden byte for byte, including
+   [the construct corpus](../../crates/efe_ir/tests/constructs.rs), the
+   transformer snapshot and the new cross-file fixtures. This comparison
+   gates the freeze. Execution comparisons follow as the backend comes up.
 5. Add one invalid case per invariant, starting from
    [verifier tests](../../crates/efe_ir/tests/verify.rs). Include truncation,
    invalid escapes, unknown versions and ops, duplicate IDs, values used
@@ -288,10 +311,11 @@ require assembly(C1, C) == assembly(C2, C)
 require assembly(C2, C) == assembly(C3, C)
 ```
 
-Here `build_with` includes the agreed assembler and linker. Compare the
+Here `build_with` includes Efe's own assembler and PE executable writer
+(decision 232). Compare the
 artifacts from those actual builds. Verify clean self-rebuilds and the
 positive, negative and training corpora with C2 and C3. Inventory any
 remaining Rust runtime, host tools or seed artifacts explicitly. A fully
 native claim requires an Efe compiler and a reproducible native rebuild
 without calling the Rust front end, interpreter or a hidden Rust compiler
-stage. Keep external assembler, linker and OS dependencies visible.
+stage. Keep OS dependencies, such as the `kernel32.dll` imports, visible.

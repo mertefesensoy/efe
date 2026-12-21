@@ -266,4 +266,5 @@ empty input, a Unicode path, invalid UTF-8, missing input and a write
 failure. Exercise embedded zero bytes in the binary file API tests.
 Ensure diagnostics name the right source, the previous valid output
 survives the write failure and the exit status is observable by a build
-script. Then move to [the IR contract](compiler.md).
+script. The [pre-freeze plan](pre-freeze.md) covers the directory cache
+and the other changes that land before the IR candidate.
