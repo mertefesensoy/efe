@@ -237,7 +237,8 @@ specialization or other optimizations.
 The notation below describes future build steps. It is not a set of CLI
 commands available today. `B` is the Efe backend source including its reader.
 `R` is the Rust front end and lowerer. `I` is the Rust IR interpreter.
-`link` includes assembly, the chosen runtime and linking.
+`link` runs Efe's own assembler and PE executable writer with the Efe
+runtime (decision 232).
 
 ```text
 b.ir = R(B)
@@ -259,8 +260,9 @@ satisfy the equality test.
 
 ### CI evidence and triage
 
-- Build from a pinned seed, sources, prelude, target, flags, runtime and
-  assembler/linker versions. Record input and output hashes. Keep each
+- Build from a pinned seed, sources, prelude, target, flags and runtime,
+  and pin the CI reference `llvm-mc` version. Record input and output
+  hashes. Keep each
   generation in its own clean directory. Run twice from different paths.
 - Compare raw canonical assembly bytes. Avoid timestamps, absolute build
   paths, unordered iteration, random labels and environment-dependent
