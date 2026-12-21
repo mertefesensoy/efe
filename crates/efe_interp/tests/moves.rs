@@ -30,34 +30,56 @@ fn both(src: &str) -> (String, u64) {
     (on, stats.copies)
 }
 
-/// Two separately lowered remainders must name the same bucket in decision 190.
-fn repeated_key_shapes(n: usize) -> [(&'static str, String); 2] {
-    let group = |init, append, bucket| {
+/// Separately lowered integer expressions must name the same bucket.
+fn repeated_key_shapes(steps: usize) -> [(&'static str, String); 5] {
+    let group = |buckets, init, append, bucket| {
         format!(
             "fn main() {{
+    let n: i64 = {buckets};
     {init}
-    for i in 0..{n} {{ {append} }}
+    for i in 0..{steps} {{ {append} }}
     let mut count = 0;
-    for k in 0..100 {{ count = count + len({bucket}); }}
+    for k in 0..n {{ count = count + len({bucket}); }}
     print(count);
 }}"
         )
     };
+    let list = "let mut xs: list[list[i64]] = []; for k in 0..n { xs = push(xs, []); }";
+    let map = "let mut m: map[i64, list[i64]] = [:];";
     [
         (
             "a list of lists at a repeated remainder",
-            group(
-                "let mut xs: list[list[i64]] = []; for k in 0..100 { xs = push(xs, []); }",
-                "xs[i % 100] = push(xs[i % 100], i);",
-                "xs[k]",
-            ),
+            group(100, list, "xs[i % 100] = push(xs[i % 100], i);", "xs[k]"),
         ),
         (
             "a map of lists at a repeated remainder",
             group(
-                "let mut m: map[i64, list[i64]] = [:];",
+                100,
+                map,
                 "m[i % 100] = push(get_or(m, i % 100, []), i);",
                 "m[k]",
+            ),
+        ),
+        (
+            "a list of lists at a repeated sum inside a remainder",
+            group(
+                10,
+                list,
+                "xs[(i + 1) % n] = push(xs[(i + 1) % n], i);",
+                "xs[k]",
+            ),
+        ),
+        (
+            "a list of lists at a repeated bit mask",
+            group(8, list, "xs[i & 7] = push(xs[i & 7], i);", "xs[k]"),
+        ),
+        (
+            "a map of lists at a repeated offset remainder",
+            group(
+                11,
+                map,
+                "m[i % 10 + 1] = push(get_or(m, i % 10 + 1, []), i);",
+                "get_or(m, k, [])",
             ),
         ),
     ]
@@ -354,10 +376,11 @@ fn unchanged_mutable_operands_and_nested_remainders_match() {
 }
 
 #[test]
-fn only_identical_remainders_refill_an_index() {
+fn only_identical_integer_expressions_refill_an_index() {
     for (append, want) in [
         ("xs[a % 3] = push(xs[a % 2], 9);", "[0] [1] [0, 9]\n"),
         ("xs[b % a] = push(xs[a % b], 9);", "[0] [0, 9] [2]\n"),
+        ("xs[a - b] = push(xs[a % b], 9);", "[0] [0, 9] [2]\n"),
         (
             "xs[k % 2] = { let out = push(xs[k % 2], 9); k = 1; out };",
             "[0] [0, 9] [2]\n",
@@ -380,19 +403,71 @@ fn only_identical_remainders_refill_an_index() {
         );
         assert_eq!(both(&src).0, want);
     }
+
+    let src = "fn main() {
+        let mut xs: list[list[i64]] = [];
+        for i in 0..257 {
+            let bucket: list[i64] = [i];
+            xs = push(xs, bucket);
+        }
+        xs[128_u16 << 1] = push(xs[128_u8 << 1], 9);
+        print(xs[0], xs[256]);
+    }";
+    assert_eq!(both(src).0, "[0] [0, 9]\n");
 }
 
 #[test]
-fn repeated_remainder_keeps_arithmetic_errors() {
-    let src = "fn run(d: i64) {
-        let mut xs: list[list[i64]] = [[0]];
-        xs[1 % d] = push(xs[1 % d], 9);
+fn fixed_width_integer_operators_can_name_a_bucket() {
+    for (key, index) in [
+        ("a + b", 3),
+        ("a - b", 1),
+        ("a * b", 2),
+        ("a / b", 2),
+        ("a % b", 0),
+        ("a & b", 0),
+        ("a | b", 3),
+        ("a ^ b", 3),
+        ("a << count", 4),
+        ("a >> 1", 1),
+        ("-(-b)", 1),
+    ] {
+        let src = format!(
+            "fn main() {{
+                let a: i64 = 2;
+                let b: i64 = 1;
+                let count: u8 = 1;
+                let mut xs: list[list[i64]] = [[0], [1], [2], [3], [4]];
+                xs[{key}] = push(xs[{key}], 9);
+                print(xs[{index}]);
+            }}"
+        );
+        assert_eq!(both(&src), (format!("[{index}, 9]\n"), 0), "{key}");
     }
-    fn main() { run(0); }";
-    let on = outcome(src, &Options::default()).unwrap_err();
-    let without = outcome(src, &off()).unwrap_err();
-    assert_eq!(on, without);
-    assert!(on.contains("by zero"), "{on}");
+}
+
+#[test]
+fn repeated_integer_expressions_keep_arithmetic_errors() {
+    for (key, arg, message) in [
+        ("1 % d", 0, "by zero"),
+        ("1 / d", 0, "by zero"),
+        ("d + 1", 127, "overflows"),
+        ("-d", -128, "overflows"),
+        ("d << count", 1, "shift count"),
+    ] {
+        // Pass the integer at run time so the checker's known-value rules
+        // do not reject the operation before the interpreter reaches it.
+        let src = format!(
+            "fn run(d: i8, count: i64) {{
+                let mut xs: list[list[i64]] = [[0]];
+                xs[{key}] = push(xs[{key}], 9);
+            }}
+            fn main() {{ run({arg}, 64); }}"
+        );
+        let on = outcome(&src, &Options::default()).unwrap_err();
+        let without = outcome(&src, &off()).unwrap_err();
+        assert_eq!(on, without);
+        assert!(on.contains(message), "{on}");
+    }
 }
 
 #[test]

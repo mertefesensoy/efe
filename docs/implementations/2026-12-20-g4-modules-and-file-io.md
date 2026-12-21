@@ -99,8 +99,9 @@ for that backend. The versioned IR grammar, target OS and ABI belong to the
    exercise text file effects. Keep source discovery separate from data
    file access.
 4. **Pre-freeze follow-ups.** After G4, close the move-analysis and match-checker
-   TODOs below in separate reviewable changes. Then freeze the IR grammar
-   against the resulting goldens, including file-aware source locations.
+   TODOs below in separate reviewable changes. Generate the IR candidate's
+   goldens with file-aware source locations after the match-checker change
+   lands. The interpreter's move analysis can proceed independently.
 
 ## Landing places for follow-ups
 
@@ -108,7 +109,7 @@ for that backend. The versioned IR grammar, target OS and ABI belong to the
 |---|---|---|
 | Resolver call graph for prelude use (G3b choice 13) | G4 modules, in the prelude-linking slice | An imported module reaches a transitive prelude helper. Shadowed names, comments and strings create no call edges. Link in deterministic order. |
 | Link every prelude function (G3b choice 14) | G4 modules, alongside the call graph | Take the current set of Efe-bodied prelude functions as explicit roots. Link them into one image, check and lower it, verify the IR, and assert that every body occurs once. This catches unused bodies without a handwritten list. |
-| Repeated-key moves (decision 190) | Separate move-analysis change after G4 and before the IR contract freeze | Match separately lowered occurrences of the same proven side-effect-free key. The map `get_or` and list `i % 100` cases stay linear with moves enabled. Check copy counts and identical output with moves on and off. Cover distinct keys, mutations between reads and effectful expressions. |
+| Repeated-key moves (decision 190) | Separate interpreter change after G4, independent of the IR freeze candidate | Match separately lowered occurrences of the same fixed-width integer expression. Check linear appends, copy counts and identical output with moves on and off. Cover distinct keys, mutations between reads and effectful expressions. |
 | Arithmetic over typed known constants (G2b choice 4) | Pre-freeze match-checker follow-up after G4 module resolution | Fold immutable typed operands in cases such as `let c: u8 = a + 9`, then use the result as a pattern. Preserve dtype, overflow diagnostics and binding identity. Lower using the existing IR pattern forms. |
 | Sorting coverage intervals (G2b choice 19) | Same pre-freeze match-checker follow-up, before generated match tables | Maintain ordered, merged integer coverage incrementally in the checker, while preserving source-order diagnostics. The verifier already sorts once for exhaustiveness. Recheck the owner's 20,000-integer case and test disjoint, overlapping and boundary intervals. |
 | Packed `list[u8]` (decision 223) | Before the first Efe binary writer. The assembly-text milestone can proceed independently. | Measure the packed payload and check that appends, aliases and both byte conversions preserve values and order. |
