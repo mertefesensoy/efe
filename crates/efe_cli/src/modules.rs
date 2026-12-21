@@ -1,8 +1,9 @@
 //! Source discovery for G4. Each command starts a new graph at its entry file.
 
-use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use efe_parser::{ParseOutput, Span};
@@ -26,12 +27,73 @@ struct File {
     from: Option<Span>,
 }
 
+/// The exact on-disk names of one directory.
+#[derive(Default)]
+struct DirectoryListing {
+    names: HashSet<OsString>,
+    /// A name found before a traversal error is still usable.
+    error: Option<io::Error>,
+}
+
+impl DirectoryListing {
+    fn read(path: &Path) -> io::Result<Self> {
+        let mut listing = Self::default();
+        for entry in std::fs::read_dir(path)? {
+            match entry {
+                Ok(entry) => {
+                    listing.names.insert(entry.file_name());
+                }
+                Err(err) => {
+                    listing.error = Some(err);
+                    break;
+                }
+            }
+        }
+        Ok(listing)
+    }
+}
+
+/// The directory listings one load has read, keyed by the path built from
+/// the entry file's directory and the module path components.
+#[derive(Default)]
+struct Directories {
+    listings: HashMap<PathBuf, DirectoryListing>,
+    /// Calls to `std::fs::read_dir` made by this load. A path is read at most
+    /// once, so after a successful load this equals `listings.len()`. A failed
+    /// read ends the load, which can add one read without a listing.
+    reads: usize,
+}
+
+impl Directories {
+    /// Returns the listing for `path`, reading the directory on first use.
+    fn listing(&mut self, path: &Path) -> io::Result<&DirectoryListing> {
+        match self.listings.entry(path.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                self.reads += 1;
+                Ok(entry.insert(DirectoryListing::read(path)?))
+            }
+        }
+    }
+}
+
 /// Loads the reachable graph in dependency order. A standalone entry can use
 /// the existing single-source pipeline.
 pub(super) fn load(
     entry: &Path,
     text: &str,
     parsed: &ParseOutput<'_>,
+) -> Result<Option<Sources>, Report> {
+    load_with(entry, text, parsed, &mut Directories::default())
+}
+
+/// [`load`] with a caller-owned directory cache, so tests can count reads.
+/// Each entry file needs a fresh cache.
+fn load_with(
+    entry: &Path,
+    text: &str,
+    parsed: &ParseOutput<'_>,
+    directories: &mut Directories,
 ) -> Result<Option<Sources>, Report> {
     let imports = imports(entry, text, parsed)?;
     if imports.is_empty() {
@@ -60,7 +122,7 @@ pub(super) fn load(
             if let Some(&start) = active.get(&import.module) {
                 return Err(cycle(&stack, start, import.span));
             }
-            let path = find_module(root, &import.module)
+            let path = find_module(root, &import.module, directories)
                 .map_err(|message| import_error(file, import.span, &message))?;
             if entry_identity
                 .as_ref()
@@ -114,7 +176,11 @@ fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Impo
         .collect())
 }
 
-fn find_module(root: &Path, module: &str) -> Result<PathBuf, String> {
+fn find_module(
+    root: &Path,
+    module: &str,
+    directories: &mut Directories,
+) -> Result<PathBuf, String> {
     let mut components = module.split('.').peekable();
     if components.peek() == Some(&"std") {
         return Err(format!("`{module}` is in the reserved `std` namespace"));
@@ -128,17 +194,13 @@ fn find_module(root: &Path, module: &str) -> Result<PathBuf, String> {
         };
         // On case-insensitive filesystems opening the constructed path would
         // also find differently cased entries. Match the stored names first.
-        let entries = std::fs::read_dir(&path)
+        let listing = directories
+            .listing(&path)
             .map_err(|err| format!("cannot find module `{module}` in {}: {err}", path.display()))?;
-        let mut found = false;
-        for entry in entries {
-            let entry = entry.map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-            if entry.file_name() == OsStr::new(&name) {
-                found = true;
-                break;
+        if !listing.names.contains(OsStr::new(&name)) {
+            if let Some(err) = &listing.error {
+                return Err(format!("cannot read {}: {err}", path.display()));
             }
-        }
-        if !found {
             return Err(format!(
                 "cannot find module `{module}`: expected exact on-disk name `{name}` in {}",
                 path.display()
@@ -254,4 +316,137 @@ fn diagnostics<T>(errors: Vec<T>, render: impl Fn(T) -> (usize, String)) -> Repo
         report.push('\n');
     }
     (report, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A temporary directory removed on drop. Tests in one process run in
+    /// parallel, so each test passes its own name.
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(test: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("efe_{test}_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn file(&self, relative: &str, text: &str) {
+            let path = self.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_load_reads_each_distinct_directory_once() {
+        let fixture = Fixture::new("directory_reads");
+        const SIBLINGS: usize = 50;
+        let mut app = String::new();
+        for i in 0..SIBLINGS {
+            fixture.file(&format!("group/m{i:02}.efe"), "pub fn get() -> i64 { 1 }\n");
+            app.push_str(&format!("import group.m{i:02};\n"));
+        }
+        // Every sibling lookup passes through the entry directory and `group`.
+        // Modules found from nested files (`y` from `x`, `top` from `side`)
+        // reuse listings that earlier lookups read. Imports of modules that
+        // are already loaded skip the lookup. `unused` is never imported, so
+        // it is never read.
+        app.push_str("import shared.deep.x;\nimport shared.side;\nimport top;\n");
+        app.push_str("fn main() {}\n");
+        fixture.file("app.efe", &app);
+        fixture.file(
+            "shared/deep/x.efe",
+            "import group.m07;\nimport shared.deep.y;\npub fn get() -> i64 { 1 }\n",
+        );
+        fixture.file("shared/deep/y.efe", "pub fn get() -> i64 { 1 }\n");
+        fixture.file(
+            "shared/side.efe",
+            "import shared.deep.y;\nimport top;\npub fn get() -> i64 { 1 }\n",
+        );
+        fixture.file("top.efe", "import group.m49;\npub fn get() -> i64 { 1 }\n");
+        fixture.file("unused/z.efe", "pub fn get() -> i64 { 1 }\n");
+
+        let entry = fixture.0.join("app.efe");
+        let parsed = efe_parser::parse(&app);
+        let mut directories = Directories::default();
+        let sources = load_with(&entry, &app, &parsed, &mut directories)
+            .unwrap_or_else(|(report, _)| panic!("{report}"))
+            .expect("the entry imports modules");
+
+        // The entry, 50 siblings, x, y, side and top.
+        assert_eq!(sources.files().len(), 1 + SIBLINGS + 4);
+        let root = &fixture.0;
+        let distinct = [
+            root.clone(),
+            root.join("group"),
+            root.join("shared"),
+            root.join("shared").join("deep"),
+        ];
+        assert_eq!(directories.reads, distinct.len());
+        assert_eq!(directories.listings.len(), distinct.len());
+        for dir in &distinct {
+            assert!(directories.listings.contains_key(dir), "{}", dir.display());
+        }
+    }
+
+    #[test]
+    fn repeated_lookups_reuse_one_listing_per_directory_path() {
+        let fixture = Fixture::new("directory_listings");
+        let root = &fixture.0;
+        let shared = root.join("shared");
+        let deep = shared.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        for relative in [
+            "sibling.efe",
+            "shared/side.efe",
+            "shared/deep/a.efe",
+            "shared/deep/b.efe",
+        ] {
+            fs::write(root.join(relative), "").unwrap();
+        }
+
+        let mut directories = Directories::default();
+        assert_eq!(
+            find_module(root, "shared.deep.a", &mut directories).unwrap(),
+            deep.join("a.efe")
+        );
+        assert_eq!(directories.reads, 3);
+        assert_eq!(directories.listings.len(), 3);
+        assert!(directories.listings.contains_key(root));
+        assert!(directories.listings.contains_key(&shared));
+        assert!(directories.listings.contains_key(&deep));
+
+        // Files added after the first lookup are only seen by a fresh load.
+        // This also detects a lookup that enumerates a cached path again.
+        for dir in [root, &shared, &deep] {
+            fs::write(dir.join("late.efe"), "").unwrap();
+        }
+        for module in ["sibling", "shared.side", "shared.deep.b"] {
+            find_module(root, module, &mut directories).unwrap();
+        }
+        let mut fresh = Directories::default();
+        for module in ["late", "shared.late", "shared.deep.late"] {
+            let error = find_module(root, module, &mut directories).unwrap_err();
+            assert!(
+                error.contains("expected exact on-disk name `late.efe`"),
+                "{error}"
+            );
+            find_module(root, module, &mut fresh).unwrap();
+        }
+        assert_eq!(directories.reads, 3);
+        assert_eq!(directories.listings.len(), 3);
+        assert_eq!(fresh.reads, 3);
+        assert_eq!(fresh.listings.len(), 3);
+    }
 }

@@ -166,6 +166,16 @@ fn source_paths_require_exact_case_and_reserve_std() {
     );
     p.file("alone.efe", "fn main() {}\n");
     p.command(&["check", "app.efe", "alone.efe"], 0);
+
+    for wrong in ["tools.Values", "Tools.values"] {
+        p.file(
+            "app.efe",
+            &format!("import Tools.Values;\nimport {wrong} as wrong;\nfn main() {{}}\n"),
+        );
+        let error = stderr(&p.command(&["check", "app.efe"], 1));
+        assert!(error.contains("expected exact on-disk name"), "{error}");
+        assert!(error.contains("app.efe:2:1"), "{error}");
+    }
 }
 
 #[test]
