@@ -85,6 +85,39 @@ fn repeated_key_shapes(steps: usize) -> [(&'static str, String); 5] {
     ]
 }
 
+fn constant_key_shapes(steps: usize) -> [(&'static str, String); 3] {
+    let group = |global, local, divisor| {
+        format!(
+            "{global}
+fn main() {{
+    {local}
+    let mut xs: list[list[str]] = [];
+    for k in 0..10 {{ xs = push(xs, []); }}
+    for i in 0..{steps} {{
+        xs[(i + 1) % {divisor}] = push(xs[(i + 1) % {divisor}], \"x\");
+    }}
+    let mut count = 0;
+    for bucket in xs {{ count = count + len(bucket); }}
+    print(count);
+}}"
+        )
+    };
+    [
+        (
+            "a list of lists at a repeated untyped local divisor",
+            group("", "let n = 10;", "n"),
+        ),
+        (
+            "a list of lists at a repeated untyped global divisor",
+            group("let N = 10;", "", "N"),
+        ),
+        (
+            "a list of lists at a repeated typed global divisor",
+            group("let N: i64 = 10;", "", "N"),
+        ),
+    ]
+}
+
 /// The shapes of decision 122 and later, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
@@ -291,6 +324,7 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
         ),
     ];
     shapes.extend(repeated_key_shapes(n));
+    shapes.extend(constant_key_shapes(n));
     shapes
 }
 
@@ -414,6 +448,16 @@ fn only_identical_integer_expressions_refill_an_index() {
         print(xs[0], xs[256]);
     }";
     assert_eq!(both(src).0, "[0] [0, 9]\n");
+
+    let src = "let N = 2;
+    let M: i64 = 3;
+    fn main() {
+        let a: i64 = 2;
+        let mut xs: list[list[i64]] = [[0], [1], [2]];
+        xs[a % N] = push(xs[a % M], 9);
+        print(xs[0], xs[2]);
+    }";
+    assert_eq!(both(src).0, "[2, 9] [2]\n");
 }
 
 #[test]

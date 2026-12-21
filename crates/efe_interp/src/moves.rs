@@ -30,11 +30,11 @@
 //!   index ([`Step`]); an index names its item by a [`Key`] that is the same
 //!   at the read and the write: a constant, an SSA value, a `let mut`
 //!   variable not written between them, or a fixed-width scalar integer
-//!   operation with the same operands. An index step ends a path, on a
-//!   list. Two index steps may name the same item unless both are different
-//!   constants, so a read is checked against every step it may overlap,
-//!   while a write removes only the path it names exactly. G3c's `m[k]`
-//!   reuses this with a map's key.
+//!   operation with the same operands, including uses of adaptive locals and
+//!   globals. An index step ends a list or map path. Two index steps may
+//!   name the same item unless both are different constants. A read is checked
+//!   against every step it may overlap, while a write removes only the path
+//!   it names exactly.
 //!
 //! A moved slot is empty and a moved field holds [`Value::Moved`]; reading
 //! either is an internal error, so a wrong analysis fails loudly instead of
@@ -47,7 +47,7 @@
 use std::collections::HashMap;
 
 use efe_check::ty::{Dt, Ty, WeakKind, is_int};
-use efe_ir::{BinOp, Function, Module, Op, OpKind, Region, SlotId, UnOp, ValueId};
+use efe_ir::{BinOp, Function, GlobalId, Module, Op, OpKind, Region, SlotId, UnOp, ValueId};
 use efe_parser::ElemType;
 
 /// A `local.get`: the slot's last read before it is written, so it takes the
@@ -93,6 +93,14 @@ pub(crate) enum Key {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum IntegerExpr {
+    Global {
+        global: GlobalId,
+        dtype: Dt,
+    },
+    Adapt {
+        dtype: ElemType,
+        operand: (Dt, Key),
+    },
     Neg {
         dtype: ElemType,
         operand: (Dt, Key),
@@ -210,7 +218,7 @@ struct Analysis<'f> {
     /// The version of each `local.get`'s slot (decision 190): two reads of
     /// one slot at one version read the same value.
     versions: HashMap<u32, u32>,
-    /// The identity of each supported fixed-width scalar integer result.
+    /// The identity of each supported scalar integer operation or constant use.
     computed_keys: HashMap<ValueId, u32>,
     /// The op defining each value (`None` for a parameter or a loop variable).
     def: Vec<Option<&'f Op>>,
@@ -271,7 +279,10 @@ impl<'f> Analysis<'f> {
                     *next += 1;
                     cur.insert(s.0, *next);
                 }
-                OpKind::Unary(..) | OpKind::Binary(..) => {
+                OpKind::Unary(..)
+                | OpKind::Binary(..)
+                | OpKind::Adapt(_)
+                | OpKind::GlobalGet(_) => {
                     if let Some(expr) = self.integer_expr(op) {
                         let next =
                             u32::try_from(expressions.len()).expect("one identity per value");
@@ -318,13 +329,22 @@ impl<'f> Analysis<'f> {
     }
 
     fn integer_expr(&self, op: &Op) -> Option<IntegerExpr> {
-        let Dt::Known(dtype) = self.scalar_integer(op.result)? else {
+        let dtype = self.scalar_integer(op.result)?;
+        // An untyped global can be read at several dtypes in one function.
+        if let OpKind::GlobalGet(global) = op.kind {
+            return Some(IntegerExpr::Global { global, dtype });
+        }
+        let Dt::Known(dtype) = dtype else {
             return None;
         };
         // Shifts may take a count of another integer type or a weak literal.
         // A literal's Key carries only its value, so record operand types too.
         let operand = |v| Some((self.scalar_integer(v)?, self.key(v)));
         match op.kind {
+            OpKind::Adapt(v) => Some(IntegerExpr::Adapt {
+                dtype,
+                operand: operand(v)?,
+            }),
             OpKind::Unary(UnOp::Neg, v) => Some(IntegerExpr::Neg {
                 dtype,
                 operand: operand(v)?,

@@ -35,7 +35,9 @@ impl R {
     }
 }
 
-const HEADER: &str = "struct In { s: str; }
+const HEADER: &str = "let BUCKETS = 2;
+let TYPED_BUCKETS: i64 = 2;
+struct In { s: str; }
 struct MS { m: map[str, list[str]]; }
 struct St { out: str; n: i64; inner: In; w: tensor[f32; 4]; }
 fn emit(out: str, p: str) -> str { out + p }
@@ -57,7 +59,7 @@ fn hide(x) -> _ { x }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 87 } else { 81 };
+    let choices = if depth < 2 { 90 } else { 84 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -170,7 +172,10 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         78 => out.push_str("ll[(k + 1) % 2] = push(ll[(k + 1) % 2], a);"),
         79 => out.push_str("mask[n & 7] = push(mask[n & 7], b);"),
         80 => out.push_str("mi[n % 3 + 1] = push(get_or(mi, n % 3 + 1, []), b);"),
-        81 | 82 => {
+        81 => out.push_str("let cap = 2; ll[(k + 1) % cap] = push(ll[(k + 1) % cap], a);"),
+        82 => out.push_str("ll[(k + 1) % BUCKETS] = push(ll[(k + 1) % BUCKETS], a);"),
+        83 => out.push_str("ll[(k + 1) % TYPED_BUCKETS] = push(ll[(k + 1) % TYPED_BUCKETS], b);"),
+        84 | 85 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -183,7 +188,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        83 | 84 => {
+        86 | 87 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);
