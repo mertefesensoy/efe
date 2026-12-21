@@ -263,3 +263,87 @@ fn string_constants_read_back_through_the_lexer() {
     assert_eq!(raw, r#"a\tb \"c\" \\ \u{200b} \u{7} Ş"#);
     assert_eq!(efe_lexer::unescape(raw), "a\tb \"c\" \\ \u{200B} \u{7} Ş");
 }
+
+/// The `for` headers' variable types in function `f` of `text`, in order:
+/// `for %3 : str in %2 {` gives `str`.
+fn loop_types(text: &str, f: &str) -> Vec<String> {
+    let start = text
+        .find(&format!("fn @{f}("))
+        .or_else(|| text.find(&format!("fn @{f}[")))
+        .unwrap_or_else(|| panic!("no function {f}"));
+    let end = text[start..]
+        .find("\n}\n")
+        .map_or(text.len(), |e| start + e);
+    text[start..end]
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix("for %")?;
+            let (_, rest) = rest.split_once(" : ")?;
+            let (ty, _) = rest.split_once(" in ")?;
+            Some(ty.to_owned())
+        })
+        .collect()
+}
+
+/// Decision 244: a loop variable has the type the checker gives it. Before
+/// it, lowering typed the variable of every loop over a list as `i64`.
+#[test]
+fn every_loop_form_types_its_variable() {
+    let src = "\
+struct Point { x: i64; y: i64; }
+
+fn count[type T](xs: list[T]) -> i64 {
+    let mut n = 0;
+    for x in xs {
+        n = n + 1;
+    }
+    n
+}
+
+fn main() {
+    let words: list[str] = [\"a\", \"b\"];
+    for w in words {
+        print(w);
+    }
+    let nested: list[list[i64]] = [[1, 2], [3]];
+    for row in nested {
+        for v in row {
+            print(v);
+        }
+    }
+    let raw: list[u8] = bytes_to_list(bytes(\"hi\"));
+    for b in raw {
+        print(b);
+    }
+    let by_name = [\"a\": 1, \"b\": 2];
+    for k in keys(by_name) {
+        print(k);
+    }
+    let by_point = [Point(x: 1, y: 2): \"p\"];
+    for p in keys(by_point) {
+        print(p.x);
+    }
+    let n: u8 = 3;
+    for i in 0..n {
+        print(i);
+    }
+    print(count(words));
+}
+";
+    let text = ir(src);
+    // A list of a type parameter, inside the generic.
+    assert_eq!(loop_types(&text, "count"), ["T"], "{text}");
+    assert_eq!(
+        loop_types(&text, "main"),
+        [
+            "str",       // list[str]
+            "list[i64]", // the outer loop of nested lists
+            "i64",       // the inner loop, over one row
+            "u8",        // list[u8]
+            "str",       // keys of a map with string keys
+            "Point",     // keys of a map with struct keys
+            "u8",        // 0..n with n: u8
+        ],
+        "{text}"
+    );
+}

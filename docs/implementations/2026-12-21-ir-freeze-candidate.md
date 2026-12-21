@@ -38,6 +38,9 @@ Acceptance, from the plan:
 | `crates/efe_ir/src/print.rs` (spellings) | Prints `size_of` on initializer parameters (decision 240), every prelude enum and function as `std.<name>` in layouts, types, ops and calls (241), function variables in the declaration brackets with `..S` and `dtype E` markers (242), and ` : ty` after match-arm bindings and the `for` variable (243). |
 | `crates/efe_ir/tests/constructs.rs` | The function-lookup helper also finds `fn @f[`, the form a function with variables now has. |
 | Goldens (spellings) | 13 program goldens change on 53 lines and the transformer snapshot on 13; every changed line shows at least one of the five spellings above. |
+| `crates/efe_ir/src/lower/func.rs` | A `for` variable gets the checker's type, the list's element type for a list loop, where it was always `i64` (decision 244). |
+| `crates/efe_ir/tests/constructs.rs` (loops) | `every_loop_form_types_its_variable` pins the variable type of every loop form. |
+| Goldens (loop types) | Three `for` headers change from `i64` to `T`, `str` and `str`. |
 
 ## 3. Implementation Approach
 
@@ -245,6 +248,12 @@ None planned. This change is structural.
 243. **Type every value defined without an op line.** Match-arm bindings
      and the `for` variable carry ` : ty` right after the value:
      `@std.Option.Some(v: %3 : i64) => {`, `for %3 : i64 in %2 {`.
+244. **Fix the list loop variable's type in PR 4, in its own commit.** A
+     `for` variable has the type the checker gives it: a range literal's
+     bounds' integer type, `i64` for a range value, a list's element type,
+     and `unknown` for an `unknown` iterable. Until now lowering typed the
+     variable of every loop over a list as `i64`. A test pins every loop
+     form, and the record says which analyses read the type.
 
 ## 6. Verification
 
@@ -264,7 +273,91 @@ Not covered: a write that fails part-way through the bytes, which the staged wri
 
 - fmt, `clippy -D warnings` clean; `cargo test --workspace` passes 1,036 tests.
 - Goldens re-blessed: 66 changed lines in 14 golden files, counted with `git diff -U0` on this commit. In the 13 program goldens (53 lines): `std.` names on 27 lines, `size_of` on 4, a typed `for` variable on 7, typed match-arm bindings on 8 and bracketed function variables on 15. In the transformer snapshot (13 lines): a typed `for` variable on 7 and bracketed variables on 6, for example `fn @clip[dtype E, ..S]`. A line can show two spellings (an initializer's header has both `[O]` and `size_of O`), so the counts overlap. No changed line shows none of them.
-- Finding: printing the `for` variable's type showed that lowering types the variable of a loop over a list as `i64` (`for %0 : i64 in %xs` in the prelude's `contains`). The next commit fixes it in lowering (decision 244); until then the four list loops in the goldens show `i64`.
+- Finding: printing the `for` variable's type showed that lowering typed the variable of a loop over a list as `i64` (`for %0 : i64 in %xs` in the prelude's `contains`). The next commit fixes it in lowering (decision 244); in this commit the list loops in the goldens still show `i64`.
+
+### Finding: the list loop variable's type (decision 244)
+
+**What was wrong.** `loop_var` in `crates/efe_ir/src/lower/func.rs` typed
+the variable of `for x in xs` over a list as `i64`, whatever the elements
+were. This dates from G3b, which added list loops without updating it. Only
+range loops were typed from their bounds. Printing the variable's type
+(decision 243) exposed it. In the goldens, 3 of the 4 list loops were wrong:
+the prelude's `contains` (`T`), and one `str` loop each in `lists` and
+`maps`. The fourth iterates a `list[i64]`, where `i64` happened to be right.
+
+**The fix.** Lowering now mirrors the checker's `loop_over`. A range literal
+keeps its bounds' integer type, a range value is `i64`, a list gives its
+element type, and an `unknown` iterable gives `unknown`. The goldens
+changed on exactly those three `for` headers. No other op changed, so
+lowering emits the same ops and the same `check` and `check.call` ops as
+before.
+
+**Who reads the type.** Counted in `crates/efe_interp/src` and
+`crates/efe_ir/src/verify.rs`:
+
+- **The interpreter's `for`:** the list path never reads it. The range path
+  takes its counting dtype from it (`loop_bounds`). Range loops keep their
+  type, and an `unknown` iterable falls back to `i64` there before and after
+  the fix.
+- **The move analysis (`moves.rs`)** reads value types in four places, and
+  the fix changes what it sees for list loop variables:
+  - `scalar_integer`, #31's repeated-integer-key matching: a `str` loop
+    variable no longer looks like an integer key;
+  - `is_list`, for index paths: a nested list's loop variable is now a list,
+    so index paths through it are tracked;
+  - the test that an index key is not a range;
+  - `field_count`, for field paths: a `Point` from a struct-keyed map's
+    keys now has fields.
+
+  Moves never change what a program computes, and movefuzz checks that on
+  100,000 programs.
+- **Allocation sites (`interp/sites.rs`):** the `push` and `index_set` fast
+  paths compare static element types. With `i64`, a `str` loop variable
+  pushed onto a `list[str]` took the dynamic path; it now takes the typed
+  one.
+- **Boundary checks:** `interp/checks.rs` reads runtime values only, and
+  lowering decides `check` and `check.call` from the checker's types at
+  expression spans, not from `Function.values`. The golden diff confirms
+  this, since no check op changed.
+- **The verifier:** it only records the type when it defines the variable.
+
+**Verification.** Windows 11, rustc 1.95.0. Everything ran on
+`656d64b` plus this change (crates diff SHA-256 `104217e…`).
+
+- `every_loop_form_types_its_variable` pins every form:
+  - `list[T]` inside a generic: `T`;
+  - `list[str]`: `str`;
+  - nested lists: `list[i64]`, then `i64`;
+  - `list[u8]`: `u8`;
+  - `keys(m)` with string keys and with struct keys: `str` and `Point`;
+  - `0..n` with `n: u8`: `u8`.
+
+  With the old `loop_var` the test fails (`["i64"]` against `["T"]`).
+- **Program output.** Release builds of `656d64b` and of this change ran
+  `efe run` on all 25 golden programs, the transformer sample and the
+  loop-form program. All 27 match in stdout, stderr and exit status.
+  - 8 run to completion: `carried`, `enums`, `lets`, `lists`, `maps`,
+    `patterns`, `type_params` and the loop-form program, which exercises
+    every loop form at runtime.
+  - 18 are lowering-only fixtures with no `fn main()`, and print the same
+    error with exit 1.
+  - The sample exits 3 in both, because the Tiny Shakespeare dataset is not
+    downloaded.
+- **Checks:**
+  - fmt, `clippy -D warnings` and `rustdoc -D warnings` are clean;
+  - `cargo test --workspace` passes 1,037 tests, and `--release` passes
+    1,038;
+  - the footprint gates pass (cons: 64,000,000 live and 64,000,261 peak
+    bytes; ints: 8,388,688 live and 8,388,948 peak).
+- **Fuzzers:**
+  - `EFE_MOVEFUZZ=100000 EFE_MOVEFUZZ_SEED=69966411`: 100,000 programs,
+    all with the same output with moves on and off;
+  - `EFE_BOUNDARYFUZZ=200000 EFE_BOUNDARYFUZZ_SEED=84626307`: 121,102
+    programs fit and ran the same, and 78,898 failed on the boundary's line
+    in both forms.
+
+Not covered: the copy counts the move analysis now gets for list loop
+variables were not measured, only that output is unchanged.
 
 ## 7. Related Docs
 

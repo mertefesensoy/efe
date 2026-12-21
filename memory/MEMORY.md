@@ -1900,6 +1900,12 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 243. **Type every value defined without an op line.** Match-arm bindings
      and the `for` variable carry ` : ty` right after the value:
      `@std.Option.Some(v: %3 : i64) => {`, `for %3 : i64 in %2 {`.
+244. **Fix the list loop variable's type in PR 4, in its own commit.** A
+     `for` variable has the type the checker gives it: a range literal's
+     bounds' integer type, `i64` for a range value, a list's element type,
+     and `unknown` for an `unknown` iterable. Until now lowering typed the
+     variable of every loop over a list as `i64`. A test pins every loop
+     form, and the record says which analyses read the type.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

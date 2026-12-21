@@ -20,7 +20,7 @@ fn @count(%words: list[str]) -> map[str, i64] @9:1..15:2 {
   local $m: map[str, i64]
   %0 = map.new : map[str, i64] @10:32..10:35
   local.set $m, %0 @10:5..10:36
-  for %1 : i64 in %words @11:5..13:6 {
+  for %1 : str in %words @11:5..13:6 {
     %2 = local.get $m : map[str, i64] @12:23..12:24
     %3 = const 0 : i64 @12:29..12:30
     %4 = call @std.get_or(%2, %1, %3) : i64 @12:16..12:31

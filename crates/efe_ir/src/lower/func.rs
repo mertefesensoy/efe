@@ -403,8 +403,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         Some(())
     }
 
-    /// Opens the body's region and defines the loop variable, of the bounds'
-    /// integer type.
+    /// Opens the body's region and defines the loop variable with the type
+    /// the checker gives it (`loop_over`): a range literal's bounds' integer
+    /// type, `i64` for a range value, a list's element type, and `unknown`
+    /// for an `unknown` iterable. Until decision 244 a list's variable was
+    /// typed `i64` here whatever its elements were.
     #[inline(never)]
     fn loop_var(&mut self, var: Ident<'a>, iter: &Expr<'a>) -> ValueId {
         let var_ty = match &iter.kind {
@@ -412,7 +415,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
                 || types::scalar("i64"),
                 |b| strip_value(&self.ty_at(b.span)),
             ),
-            _ => types::scalar("i64"),
+            _ => match self.ty_at(iter.span) {
+                list @ Ty::List { .. } => list.list_elem().map_or(Ty::Unknown, strip_value),
+                Ty::Unknown | Ty::Error => Ty::Unknown,
+                _ => types::scalar("i64"),
+            },
         };
         self.begin();
         let iv = self.new_value(var_ty);
