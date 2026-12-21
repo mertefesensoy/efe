@@ -158,7 +158,7 @@ fn @Attention.init.causal_mask() -> tensor[bf16; T, T] @83:5..85:60 {
   return %0 @85:46..85:59
 }
 
-fn @Attention.forward(%self: Attention, %x: tensor[bf16; B, _, D], %cfg: Config) -> tensor[bf16; B, _, D] @87:5..96:6 {
+fn @Attention.forward[B](%self: Attention, %x: tensor[bf16; B, _, D], %cfg: Config) -> tensor[bf16; B, _, D] @87:5..96:6 {
   %0 = const 1 : {integer} @89:30..89:31
   %1 = len %x, axis: %0 : i64 @89:17..89:32
   %2 = field %self.W_q : tensor[bf16; D, D] @90:21..90:29
@@ -233,7 +233,7 @@ fn @Mlp.init.keep() -> tensor[bool; 4 * D] @105:5..106:58 {
   return %4 @106:40..106:57
 }
 
-fn @Mlp.forward(%self: Mlp, %x: tensor[bf16; B, _, D]) -> tensor[bf16; B, _, D] @108:5..111:6 {
+fn @Mlp.forward[B](%self: Mlp, %x: tensor[bf16; B, _, D]) -> tensor[bf16; B, _, D] @108:5..111:6 {
   %0 = field %self.W₁ : tensor[bf16; D, 4 * D] @109:21..109:28
   %1 = matmul %x, %0 : tensor[bf16; B, _, 4 * D] @109:17..109:28
   %2 = field %self.b₁ : tensor[bf16; 4 * D] @109:31..109:38
@@ -276,7 +276,7 @@ fn @Model.init.mlp() -> Mlp @119:5..119:28 {
   return %5 @119:22..119:27
 }
 
-fn @Model.forward(%self: Model, %tokens: tensor[i32; B, T]) -> tensor[bf16; B, T, V] @121:5..126:6 {
+fn @Model.forward[B](%self: Model, %tokens: tensor[i32; B, T]) -> tensor[bf16; B, T, V] @121:5..126:6 {
   %0 = field %self.emb : Embedding @123:23..123:31
   %1 = field %0.table : tensor[bf16; V, D] @123:23..123:37
   %2 = embed %1, %tokens : tensor[bf16; B, T, D] @123:17..123:46
@@ -306,12 +306,12 @@ fn @future_mask() -> tensor[bf16; T, T] @129:1..139:2 {
   %4 = const 0 : i64 @133:14..133:15
   %5 = global.get @T : i64 @133:17..133:18
   %6 = range %4..%5 : range @133:14..133:18
-  for %7 in %6 @133:5..137:6 {
+  for %7 : i64 in %6 @133:5..137:6 {
     %8 = const 1 : i64 @134:22..134:23
     %9 = add %7, %8 : i64 @134:18..134:23
     %10 = global.get @T : i64 @134:25..134:26
     %11 = range %9..%10 : range @134:18..134:26
-    for %12 in %11 @134:9..136:10 {
+    for %12 : i64 in %11 @134:9..136:10 {
       %13 = const -1e9 : bf16 @135:23..135:27
       %14 = local.get $m : tensor[bf16; T, T] @135:13..135:14
       %15 = index_set %14[%7, %12], %13 : tensor[bf16; T, T] @135:13..135:20
@@ -324,7 +324,7 @@ fn @future_mask() -> tensor[bf16; T, T] @129:1..139:2 {
   return %16 @138:5..138:6
 }
 
-fn @clip(%g: tensor[E; ..S], %max_norm: E) -> tensor[E; ..S] @141:1..152:2 {
+fn @clip[dtype E, ..S](%g: tensor[E; ..S], %max_norm: E) -> tensor[E; ..S] @141:1..152:2 {
   %0 = norm %g : E @144:13..144:20
   %1 = finite %0 : bool @145:9..145:18
   %2 = not %1 : bool @145:8..145:18
@@ -503,7 +503,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   return @172:33..181:2
 }
 
-fn @windows(%text: tensor[u8; _], %starts: tensor[i64; B]) -> Batch[B, T] @183:1..192:2 {
+fn @windows[B](%text: tensor[u8; _], %starts: tensor[i64; B]) -> Batch[B, T] @183:1..192:2 {
   local $all: tensor[i32; B, T + 1]
   %0 = dim %starts, 0 : {integer} @186:29..186:30
   %1 = global.get @T : i64 @186:32..186:33
@@ -515,7 +515,7 @@ fn @windows(%text: tensor[u8; _], %starts: tensor[i64; B]) -> Batch[B, T] @183:1
   %6 = const 0 : i64 @187:14..187:15
   %7 = dim %starts, 0 : i64 @187:17..187:18
   %8 = range %6..%7 : range @187:14..187:18
-  for %9 in %8 @187:5..190:6 {
+  for %9 : i64 in %8 @187:5..190:6 {
     %10 = index %starts[%9] : i64 @188:17..188:26
     %11 = global.get @T : i64 @189:34..189:35
     %12 = add %10, %11 : i64 @189:30..189:35
@@ -914,7 +914,7 @@ fn @eval_loss(%model: Model, %text: tensor[u8; _], %count: i64) -> f32 @247:1..2
     local.set $starts, %24 @256:9..256:40
     %25 = const 0 : i64 @257:18..257:19
     %26 = range %25..%19 : range @257:18..257:22
-    for %27 in %26 @257:9..259:10 {
+    for %27 : i64 in %26 @257:9..259:10 {
       %28 = local.get $done : i64 @258:26..258:30
       %29 = add %28, %27 : i64 @258:26..258:34
       %30 = mul %29, %4 : i64 @258:25..258:42
@@ -955,7 +955,7 @@ fn @byte_counts(%text: tensor[u8; _]) -> tensor[i64; 256] @267:1..274:2 {
   %3 = const 0 : i64 @270:14..270:15
   %4 = const 256 : i64 @270:17..270:20
   %5 = range %3..%4 : range @270:14..270:20
-  for %6 in %5 @270:5..272:6 {
+  for %6 : i64 in %5 @270:5..272:6 {
     %7 = convert %6 : u8 @271:37..271:42
     %8 = eq %text, %7 : tensor[bool; _] @271:29..271:42
     %9 = convert %8 : tensor[i64; _] @271:25..271:43
@@ -969,7 +969,7 @@ fn @byte_counts(%text: tensor[u8; _]) -> tensor[i64; 256] @267:1..274:2 {
   return %13 @273:5..273:11
 }
 
-fn @unigram_entropy(%text: tensor[u8; N]) -> f64 @276:1..289:2 {
+fn @unigram_entropy[N](%text: tensor[u8; N]) -> f64 @276:1..289:2 {
   local $h: f64
   %0 = call @byte_counts(%text) : tensor[i64; 256] @280:18..280:35
   %1 = const 0.0 : f64 @281:17..281:24
@@ -977,7 +977,7 @@ fn @unigram_entropy(%text: tensor[u8; N]) -> f64 @276:1..289:2 {
   %2 = const 0 : i64 @282:14..282:15
   %3 = const 256 : i64 @282:17..282:20
   %4 = range %2..%3 : range @282:14..282:20
-  for %5 in %4 @282:5..287:6 {
+  for %5 : i64 in %4 @282:5..287:6 {
     %6 = index %0[%5] : i64 @283:12..283:21
     %7 = const 0 : i64 @283:24..283:25
     %8 = gt %6, %7 : bool @283:12..283:25
@@ -1016,7 +1016,7 @@ fn @generate(%model: Model, %prompt: tensor[u8; T], %n: i64, %temperature: f32) 
   local.set $out, %7 @295:5..295:23
   %8 = const 0 : i64 @296:14..296:15
   %9 = range %8..%n : range @296:14..296:18
-  for %10 in %9 @296:5..300:6 {
+  for %10 : i64 in %9 @296:5..300:6 {
     %11 = local.get $out : tensor[u8; _] @297:34..297:37
     %12 = global.get @T : i64 @297:45..297:46
     %13 = add %10, %12 : i64 @297:41..297:46

@@ -37,7 +37,7 @@ use std::fmt::Write as _;
 
 use efe_check::ty::{Names, Ty, write_ty};
 use efe_parser::Span;
-use efe_resolve::{DefId, LineIndex, SourceLines, Sources};
+use efe_resolve::{DefId, DefKind, LineIndex, SourceLines, Sources};
 
 use crate::ir::{Const, FnKind, Function, MemberRole, Module, Op, OpKind, Region, ValueId};
 
@@ -82,7 +82,7 @@ struct ModuleNames<'m>(&'m Module);
 
 impl Names for ModuleNames<'_> {
     fn def_name(&self, def: DefId) -> String {
-        self.0.def_name(def).to_owned()
+        item_name(self.0, def)
     }
 
     fn var_text(&self, _var: u32) -> String {
@@ -90,13 +90,42 @@ impl Names for ModuleNames<'_> {
     }
 }
 
+/// `std.<name>`: a prelude item's name in the text, however the module
+/// spells it (decision 241). A program that declares its own `Option`
+/// leaves the prelude's named `std.Option` in the module, so the prefix is
+/// taken off first.
+fn std_name(name: &str) -> String {
+    format!("std.{}", name.strip_prefix("std.").unwrap_or(name))
+}
+
+/// The text name of declaration `def`: a prelude enum's is `std.<name>`
+/// (decision 241); every other is its declared name.
+fn item_name(m: &Module, def: DefId) -> String {
+    match m.enum_of(def) {
+        Some(e) if e.prelude => std_name(&e.name),
+        _ => m.def_name(def).to_owned(),
+    }
+}
+
+/// The text name of function `f`: a prelude function's is `std.<name>`
+/// (decision 241).
+fn fn_name(f: &Function) -> String {
+    if f.prelude {
+        std_name(&f.name)
+    } else {
+        f.name.clone()
+    }
+}
+
 /// A function's display names: parameters by name, other values numbered as
-/// the text defines them; slots by name.
-struct Local {
+/// the text defines them; slots by name. `types` is the function's value
+/// types, for the values printed without an op line (decision 243).
+struct Local<'f> {
     names: HashMap<ValueId, String>,
     next: u32,
     used: HashSet<ValueId>,
     slots: Vec<String>,
+    types: &'f [Ty],
 }
 
 impl Printer<'_, '_> {
@@ -242,7 +271,7 @@ impl Printer<'_, '_> {
         let _ = writeln!(
             self.out,
             "enum @{}{params}{bounds} {{ {} }}",
-            e.name,
+            item_name(self.m, e.def),
             variants.join(", ")
         );
     }
@@ -251,7 +280,13 @@ impl Printer<'_, '_> {
         let params: Vec<String> = f
             .params
             .iter()
-            .map(|p| format!("%{}: {}", p.name, self.ty(&p.ty)))
+            .map(|p| {
+                let size = p
+                    .size_of
+                    .map(|d| format!(" size_of {}", self.m.def_name(d)))
+                    .unwrap_or_default();
+                format!("%{}: {}{size}", p.name, self.ty(&p.ty))
+            })
             .collect();
         let ret = if matches!(f.ret, Ty::Unit) {
             String::new()
@@ -259,12 +294,12 @@ impl Printer<'_, '_> {
             format!(" -> {}", self.ty(&f.ret))
         };
         let tape = if f.tape { " tape" } else { "" };
-        let type_params = decl_params(self.m, &[], &f.type_params);
+        let type_params = decl_params(self.m, &f.vars, &f.type_params);
         let bounds = where_clause(self.m, &f.bounds);
         let _ = write!(
             self.out,
             "fn @{}{type_params}({}){ret}{bounds}{tape} {} ",
-            f.name,
+            fn_name(f),
             params.join(", "),
             self.pos(f.span)
         );
@@ -278,6 +313,7 @@ impl Printer<'_, '_> {
             next: 0,
             used: HashSet::new(),
             slots: Vec::new(),
+            types: &f.values,
         };
         for p in &f.params {
             local.names.insert(p.value, format!("%{}", p.name));
@@ -302,13 +338,13 @@ impl Printer<'_, '_> {
         self.out.push_str("}\n");
     }
 
-    fn region(&mut self, region: &Region, local: &mut Local, depth: usize) {
+    fn region(&mut self, region: &Region, local: &mut Local<'_>, depth: usize) {
         for op in &region.ops {
             self.op(op, local, depth);
         }
     }
 
-    fn value(local: &Local, v: ValueId) -> String {
+    fn value(local: &Local<'_>, v: ValueId) -> String {
         local
             .names
             .get(&v)
@@ -316,21 +352,21 @@ impl Printer<'_, '_> {
             .unwrap_or_else(|| format!("%?{}", v.0))
     }
 
-    fn define(local: &mut Local, v: ValueId) -> String {
+    fn define(local: &mut Local<'_>, v: ValueId) -> String {
         let name = format!("%{}", local.next);
         local.next += 1;
         local.names.insert(v, name.clone());
         name
     }
 
-    fn values(local: &Local, vs: &[ValueId]) -> String {
+    fn values(local: &Local<'_>, vs: &[ValueId]) -> String {
         vs.iter()
             .map(|v| Self::value(local, *v))
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    fn labelled(local: &Local, items: &[(Option<String>, ValueId)]) -> String {
+    fn labelled(local: &Local<'_>, items: &[(Option<String>, ValueId)]) -> String {
         items
             .iter()
             .map(|(label, v)| match label {
@@ -343,7 +379,7 @@ impl Printer<'_, '_> {
 
     /// One op: its line, then its regions. It and [`Self::region`] are the
     /// printer's recursion, so the line is built in [`Self::line`].
-    fn op(&mut self, op: &Op, local: &mut Local, depth: usize) {
+    fn op(&mut self, op: &Op, local: &mut Local<'_>, depth: usize) {
         if !self.line(op, local, depth) {
             return;
         }
@@ -382,7 +418,7 @@ impl Printer<'_, '_> {
     /// 50..58`, `"fn"`, `true`, `_`), or `@Shape.Rect(w: %7, h: %8)` with
     /// the values it binds, which it defines.
     #[inline(never)]
-    fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local) -> String {
+    fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local<'_>) -> String {
         use crate::ir::ArmPattern as P;
         let [P::Variant { def, variant }] = arm.patterns.as_slice() else {
             let alts: Vec<String> = arm.patterns.iter().map(|p| self.alternative(p)).collect();
@@ -390,7 +426,7 @@ impl Printer<'_, '_> {
         };
         let (def, variant) = (*def, *variant);
         let layout = self.m.enum_of(def);
-        let ename = layout.map_or("?", |e| e.name.as_str());
+        let ename = item_name(self.m, def);
         let v = layout.and_then(|e| e.variants.get(variant as usize));
         let vname = v.map_or("?", |v| v.name.as_str());
         if arm.binds.is_empty() {
@@ -403,7 +439,8 @@ impl Printer<'_, '_> {
                 let fname = v
                     .and_then(|v| v.fields.get(*i as usize))
                     .map_or("?", |f| f.name.as_str());
-                format!("{fname}: {}", Self::define(local, *val))
+                let ty = self.ty(&local.types[val.0 as usize]);
+                format!("{fname}: {} : {ty}", Self::define(local, *val))
             })
             .collect();
         format!("@{ename}.{vname}({})", binds.join(", "))
@@ -416,7 +453,7 @@ impl Printer<'_, '_> {
         match p {
             P::Variant { def, variant } => {
                 let layout = self.m.enum_of(*def);
-                let ename = layout.map_or("?", |e| e.name.as_str());
+                let ename = item_name(self.m, *def);
                 let vname = layout
                     .and_then(|e| e.variants.get(*variant as usize))
                     .map_or("?", |v| v.name.as_str());
@@ -442,7 +479,7 @@ impl Printer<'_, '_> {
     /// Writes an op's line; true if it opens regions (the line ends in `{`).
     #[inline(never)]
     #[allow(clippy::too_many_lines)]
-    fn line(&mut self, op: &Op, local: &mut Local, depth: usize) -> bool {
+    fn line(&mut self, op: &Op, local: &mut Local<'_>, depth: usize) -> bool {
         let indent = "  ".repeat(depth);
         let v = |x: ValueId| Self::value(local, x);
         let operands = match &op.kind {
@@ -509,7 +546,7 @@ impl Printer<'_, '_> {
             } => {
                 format!(
                     " @{}({})",
-                    self.m.def_name(*def),
+                    item_name(self.m, *def),
                     Self::values(local, items)
                 )
             }
@@ -522,7 +559,7 @@ impl Printer<'_, '_> {
                 let vname = layout
                     .and_then(|e| e.variants.get(*variant as usize))
                     .map_or("?", |v| v.name.as_str());
-                let ename = self.m.def_name(*def);
+                let ename = item_name(self.m, *def);
                 if fields.is_empty() {
                     format!(" @{ename}.{vname}")
                 } else {
@@ -532,7 +569,7 @@ impl Printer<'_, '_> {
             OpKind::Match { value, .. } => format!(" {}", v(*value)),
             OpKind::Call { func, args } | OpKind::CheckCall { func, args } => format!(
                 " @{}({})",
-                self.m.function(*func).name,
+                fn_name(self.m.function(*func)),
                 Self::values(local, args)
             ),
             OpKind::CallMethod { base, name, args } => {
@@ -577,7 +614,8 @@ impl Printer<'_, '_> {
         // A `for`'s variable is defined in its header.
         let header = if let OpKind::For { var, .. } = &op.kind {
             let iv = Self::define(local, *var);
-            format!("for {iv}{operands}")
+            let ty = self.ty(&local.types[var.0 as usize]);
+            format!("for {iv} : {ty}{operands}")
         } else {
             format!("{name}{operands}")
         };
@@ -625,13 +663,24 @@ fn where_clause(m: &Module, bounds: &[(DefId, efe_parser::BoundKind)]) -> String
     format!(" where {}", parts.join(", "))
 }
 
+/// One size, rank or element-type variable as declared in brackets: `B`,
+/// `..S` or `dtype E` (decision 242).
+fn var_decl(m: &Module, def: DefId) -> String {
+    let name = m.def_name(def);
+    match m.defs.get(def.0 as usize).map(|d| d.kind) {
+        Some(DefKind::RankVar { .. }) => format!("..{name}"),
+        Some(DefKind::DtypeVar { .. }) => format!("dtype {name}"),
+        _ => name.to_owned(),
+    }
+}
+
 fn decl_params(m: &Module, dims: &[DefId], types: &[DefId]) -> String {
     if dims.is_empty() && types.is_empty() {
         return String::new();
     }
     let names: Vec<String> = dims
         .iter()
-        .map(|d| m.def_name(*d).to_owned())
+        .map(|d| var_decl(m, *d))
         .chain(types.iter().map(|t| format!("type {}", m.def_name(*t))))
         .collect();
     format!("[{}]", names.join(", "))

@@ -6,13 +6,13 @@ enum @List { Cons(head: i64, tail: List), Nil }
 
 fn @area(%s: Shape) -> f32 @19:1..25:2 {
   %0 = match %s : f32 @20:5..24:6 {
-    @Shape.Circle(r: %1) => {
+    @Shape.Circle(r: %1 : f32) => {
       %2 = const 3.0 : f32 @21:28..21:31
       %3 = mul %2, %1 : f32 @21:28..21:35
       %4 = mul %3, %1 : f32 @21:28..21:39
       yield %4 @21:28..21:39
     }
-    @Shape.Rect(w: %5, h: %6) => {
+    @Shape.Rect(w: %5 : f32, h: %6 : f32) => {
       %7 = mul %5, %6 : f32 @22:36..22:45
       yield %7 @22:36..22:45
     }
@@ -26,7 +26,7 @@ fn @area(%s: Shape) -> f32 @19:1..25:2 {
 
 fn @first(%l: List) -> i64 @27:1..34:2 {
   %0 = match %l : i64 @28:5..33:6 {
-    @List.Cons(head: %1) => {
+    @List.Cons(head: %1 : i64) => {
       yield %1 @29:32..29:36
     }
     @List.Nil => {
@@ -39,7 +39,7 @@ fn @first(%l: List) -> i64 @27:1..34:2 {
 
 fn @describe(%s: unknown) -> unknown @36:1..41:2 {
   %0 = match %s : f32 @37:5..40:6 {
-    @Shape.Rect(h: %1) => {
+    @Shape.Rect(h: %1 : f32) => {
       yield %1 @38:32..38:33
     }
     _ => {
@@ -59,7 +59,7 @@ fn @main() @43:1..56:2 {
   %5 = enum.new @List.Nil : List @46:38..46:46
   %6 = enum.new @List.Cons(%4, %5) : List @46:13..46:47
   match %2 @47:5..52:6 {
-    @Shape.Circle(r: %7) => {
+    @Shape.Circle(r: %7 : f32) => {
       print %7 @48:28..48:36
       yield @48:28..48:36
     }

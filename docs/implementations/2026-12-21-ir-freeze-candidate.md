@@ -35,6 +35,9 @@ Acceptance, from the plan:
 | `crates/efe_cli/src/main.rs` | Adds `efe ir <file> -o <out>` (either order, once), which writes the exact bytes or leaves `<out>` untouched. |
 | `crates/efe_cli/tests/cli.rs` | Tests `-o` bytes, a failed check, a failed write, a failed replace onto a directory, bad arguments and an empty program. |
 | `crates/efe_ir/tests/programs/*.ir`, `crates/efe_ir/tests/snapshots/tiny_transformer.ir` | All 26 goldens gain the header. |
+| `crates/efe_ir/src/print.rs` (spellings) | Prints `size_of` on initializer parameters (decision 240), every prelude enum and function as `std.<name>` in layouts, types, ops and calls (241), function variables in the declaration brackets with `..S` and `dtype E` markers (242), and ` : ty` after match-arm bindings and the `for` variable (243). |
+| `crates/efe_ir/tests/constructs.rs` | The function-lookup helper also finds `fn @f[`, the form a function with variables now has. |
+| Goldens (spellings) | 13 program goldens change on 53 lines and the transformer snapshot on 13; every changed line shows at least one of the five spellings above. |
 
 ## 3. Implementation Approach
 
@@ -256,6 +259,12 @@ Windows 11, rustc 1.95.0, run from the worktree root in Git Bash:
 `ir_o_onto_a_directory_fails_and_leaves_it_alone` exercises the failed-replace path: with `-o` naming an existing directory, the rename of the staged file fails (on Windows, "Access is denied", os error 5), the command exits 2, the directory and its contents are unchanged, and no temporary file remains. With it the `efe_cli` tests number 57.
 
 Not covered: a write that fails part-way through the bytes, which the staged write leaves harmless by construction (decision 220) but no test provokes.
+
+### Missing-fact spellings (decisions 240–243)
+
+- fmt, `clippy -D warnings` clean; `cargo test --workspace` passes 1,036 tests.
+- Goldens re-blessed: 66 changed lines in 14 golden files, counted with `git diff -U0` on this commit. In the 13 program goldens (53 lines): `std.` names on 27 lines, `size_of` on 4, a typed `for` variable on 7, typed match-arm bindings on 8 and bracketed function variables on 15. In the transformer snapshot (13 lines): a typed `for` variable on 7 and bracketed variables on 6, for example `fn @clip[dtype E, ..S]`. A line can show two spellings (an initializer's header has both `[O]` and `size_of O`), so the counts overlap. No changed line shows none of them.
+- Finding: printing the `for` variable's type showed that lowering types the variable of a loop over a list as `i64` (`for %0 : i64 in %xs` in the prelude's `contains`). The next commit fixes it in lowering (decision 244); until then the four list loops in the goldens show `i64`.
 
 ## 7. Related Docs
 

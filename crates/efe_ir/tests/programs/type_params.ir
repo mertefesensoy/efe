@@ -1,20 +1,20 @@
 efe-ir 1
 
-enum @Option[type T] { Some(v: T), None }
-enum @Result[type T, type E] { Ok(v: T), Err(e: E) }
+enum @std.Option[type T] { Some(v: T), None }
+enum @std.Result[type T, type E] { Ok(v: T), Err(e: E) }
 struct @Pair[type A, type B] { a: A, b: B }
 struct @Batch[B, type T] { x: tensor[f32; B], tag: T }
 enum @List[type T] { Cons(head: T, tail: List[T]), Nil }
 
-fn @flag(%s: str) -> Result[bool, str] @5:1..11:2 {
+fn @flag(%s: str) -> std.Result[bool, str] @5:1..11:2 {
   %0 = const "on" : str @6:13..6:17
   %1 = eq %s, %0 : bool @6:8..6:17
-  %2 = if %1 : Result[bool, str] @6:5..10:6 {
+  %2 = if %1 : std.Result[bool, str] @6:5..10:6 {
     %3 = const true : bool @7:22..7:26
-    %4 = enum.new @Result.Ok(%3) : Result[bool, str] @7:9..7:27
+    %4 = enum.new @std.Result.Ok(%3) : std.Result[bool, str] @7:9..7:27
     yield %4 @6:18..8:6
   } else {
-    %5 = enum.new @Result.Err(%s) : Result[bool, str] @9:9..9:25
+    %5 = enum.new @std.Result.Err(%s) : std.Result[bool, str] @9:9..9:25
     yield %5 @8:12..10:6
   }
   return %2 @6:5..10:6
@@ -25,14 +25,14 @@ fn @tag_of[type T](%b: Batch[_, T]) -> T @24:1..26:2 {
   return %0 @25:5..25:10
 }
 
-fn @first[type T](%l: List[T]) -> Option[T] @33:1..38:2 {
-  %0 = match %l : Option[T] @34:5..37:6 {
-    @List.Cons(head: %1) => {
-      %2 = enum.new @Option.Some(%1) : Option[T] @35:32..35:52
+fn @first[type T](%l: List[T]) -> std.Option[T] @33:1..38:2 {
+  %0 = match %l : std.Option[T] @34:5..37:6 {
+    @List.Cons(head: %1 : T) => {
+      %2 = enum.new @std.Option.Some(%1) : std.Option[T] @35:32..35:52
       yield %2 @35:32..35:52
     }
     @List.Nil => {
-      %3 = enum.new @Option.None : Option[T] @36:21..36:32
+      %3 = enum.new @std.Option.None : std.Option[T] @36:21..36:32
       yield %3 @36:21..36:32
     }
   }
@@ -48,7 +48,7 @@ fn @swap[type A, type B](%p: Pair[A, B]) -> Pair[B, A] @40:1..42:2 {
 
 fn @has[type T](%l: List[T], %x: T) -> bool where T: eq @44:1..49:2 {
   %0 = match %l : bool @45:5..48:6 {
-    @List.Cons(head: %1, tail: %2) => {
+    @List.Cons(head: %1 : T, tail: %2 : List[T]) => {
       %3 = eq %1, %x : bool @46:34..46:43
       %4 = if %3 : bool @46:34..46:59 {
         %5 = const true : bool @46:34..46:59
@@ -84,7 +84,7 @@ fn @main() @57:1..63:2 {
   %0 = const 1 : i64 @58:30..58:31
   %1 = enum.new @List.Nil : List[i64] @58:39..58:47
   %2 = enum.new @List.Cons(%0, %1) : List[i64] @58:14..58:48
-  %3 = call @first(%2) : Option[i64] @59:26..59:35
+  %3 = call @first(%2) : std.Option[i64] @59:26..59:35
   %4 = const 1 : i64 @60:27..60:28
   %5 = const "one" : str @60:33..60:38
   %6 = struct.new @Pair(%4, %5) : Pair[i64, str] @60:19..60:39
@@ -100,7 +100,7 @@ fn @main() @57:1..63:2 {
   %15 = call @tag_of(%14) : str @62:11..62:20
   %16 = field %14.x : tensor[f32; 4] @62:22..62:25
   %17 = const "on" : str @62:32..62:36
-  %18 = call @flag(%17) : Result[bool, str] @62:27..62:37
+  %18 = call @flag(%17) : std.Result[bool, str] @62:27..62:37
   %19 = const "" : str @62:39..62:45
   %20 = format %3, %19 : str @62:39..62:45
   print %15, %16, %18, %20 @62:5..62:46

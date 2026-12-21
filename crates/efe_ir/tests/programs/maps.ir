@@ -1,15 +1,15 @@
 efe-ir 1
 
-enum @Option[type T] { Some(v: T), None }
+enum @std.Option[type T] { Some(v: T), None }
 struct @Groups { m: map[str, list[i64]] }
 
-fn @get_or[type K, type V](%m: map[K, V], %k: K, %d: V) -> V where K: key @std:218:1..226:2 {
-  %0 = get %m, %k : Option[V] @std:222:11..222:20
+fn @std.get_or[type K, type V](%m: map[K, V], %k: K, %d: V) -> V where K: key @std:218:1..226:2 {
+  %0 = get %m, %k : std.Option[V] @std:222:11..222:20
   %1 = match %0 : V @std:222:5..225:6 {
-    @Option.Some(v: %2) => {
+    @std.Option.Some(v: %2 : T) => {
       yield %2 @std:223:27..223:28
     }
-    @Option.None => {
+    @std.Option.None => {
       yield %d @std:224:24..224:25
     }
   }
@@ -20,10 +20,10 @@ fn @count(%words: list[str]) -> map[str, i64] @9:1..15:2 {
   local $m: map[str, i64]
   %0 = map.new : map[str, i64] @10:32..10:35
   local.set $m, %0 @10:5..10:36
-  for %1 in %words @11:5..13:6 {
+  for %1 : i64 in %words @11:5..13:6 {
     %2 = local.get $m : map[str, i64] @12:23..12:24
     %3 = const 0 : i64 @12:29..12:30
-    %4 = call @get_or(%2, %1, %3) : i64 @12:16..12:31
+    %4 = call @std.get_or(%2, %1, %3) : i64 @12:16..12:31
     %5 = const 1 : i64 @12:34..12:35
     %6 = add %4, %5 : i64 @12:16..12:35
     %7 = local.get $m : map[str, i64] @12:9..12:10
@@ -40,7 +40,7 @@ fn @group(%xs: list[i64]) -> Groups @17:1..24:2 {
   %0 = map.new : map[str, list[i64]] @18:27..18:30
   %1 = struct.new @Groups(%0) : Groups @18:17..18:31
   local.set $g, %1 @18:5..18:32
-  for %2 in %xs @19:5..22:6 {
+  for %2 : i64 in %xs @19:5..22:6 {
     %3 = const 2 : i64 @20:24..20:25
     %4 = rem %2, %3 : i64 @20:20..20:25
     %5 = const 0 : i64 @20:29..20:30
@@ -55,7 +55,7 @@ fn @group(%xs: list[i64]) -> Groups @17:1..24:2 {
     %10 = local.get $g : Groups @21:30..21:31
     %11 = field %10.m : map[str, list[i64]] @21:30..21:33
     %12 = list.new : list[i64] @21:38..21:40
-    %13 = call @get_or(%11, %7, %12) : list[i64] @21:23..21:41
+    %13 = call @std.get_or(%11, %7, %12) : list[i64] @21:23..21:41
     %14 = push %13, %2 : list[i64] @21:18..21:45
     %15 = local.get $g : Groups @21:9..21:10
     %16 = field %15.m : map[str, list[i64]] @21:9..21:12
@@ -90,7 +90,7 @@ fn @main() @26:1..32:2 {
   %18 = const "x" : str @31:29..31:32
   %19 = has %9, %18 : bool @31:22..31:33
   %20 = const "z" : str @31:42..31:45
-  %21 = get %9, %20 : Option[i64] @31:35..31:46
+  %21 = get %9, %20 : std.Option[i64] @31:35..31:46
   %22 = keys %9 : list[str] @31:48..31:55
   %23 = values %9 : list[i64] @31:57..31:66
   %24 = len %9 : i64 @31:68..31:74

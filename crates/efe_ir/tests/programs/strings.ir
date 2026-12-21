@@ -18,7 +18,7 @@ fn @build(%n: i64, %sep: str) -> str @18:1..24:2 {
   local.set $out, %0 @19:5..19:22
   %1 = const 0 : i64 @20:14..20:15
   %2 = range %1..%n : range @20:14..20:18
-  for %3 in %2 @20:5..22:6 {
+  for %3 : i64 in %2 @20:5..22:6 {
     %4 = global.get @NAME : str @21:21..21:25
     %5 = const 2 : {integer} @21:26..21:27
     %6 = range %5.. : range @21:26..21:29

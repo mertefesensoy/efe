@@ -68,8 +68,11 @@ fn function(name: &str, f: &str) -> String {
             .expect("read a program")
             .replace("\r\n", "\n");
     let text = ir(&src);
+    // A function with size, rank or type variables declares them in
+    // brackets before its parameters (decision 242).
     let start = text
         .find(&format!("fn @{f}("))
+        .or_else(|| text.find(&format!("fn @{f}[")))
         .unwrap_or_else(|| panic!("no function {f}"));
     let end = text[start..]
         .find("\n}\n")

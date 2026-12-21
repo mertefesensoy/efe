@@ -14,13 +14,13 @@ fn @Lin.init.W() -> tensor[f32; 4, 2] @3:5..3:57 {
   return %3 @3:34..3:56
 }
 
-fn @Lin.forward(%self: Lin, %x: tensor[f32; B, 4]) -> tensor[f32; B, 2] @4:5..4:79 {
+fn @Lin.forward[B](%self: Lin, %x: tensor[f32; B, 4]) -> tensor[f32; B, 2] @4:5..4:79 {
   %0 = field %self.W : tensor[f32; 4, 2] @4:71..4:77
   %1 = matmul %x, %0 : tensor[f32; B, 2] @4:67..4:77
   return %1 @4:67..4:77
 }
 
-fn @step(%model: Lin, %x: tensor[f32; B, 4], %y: tensor[i64; B]) -> Step tape @9:1..13:2 {
+fn @step[B](%model: Lin, %x: tensor[f32; B, 4], %y: tensor[i64; B]) -> Step tape @9:1..13:2 {
   %0 = call @Lin.forward(%model, %x) : tensor[f32; B, 2] @10:30..10:46
   %1 = cross_entropy %0, %y : f32 @10:16..10:50
   %2 = grad %1, wrt: %model : Lin @11:13..11:35
