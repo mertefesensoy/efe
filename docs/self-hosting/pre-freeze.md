@@ -1,0 +1,206 @@
+# Pre-freeze changes and the IR contract
+
+The owner verified the merged G4 fixes on Linux at `4ea6993`. This is the
+starting point for the follow-ups. The three pre-freeze changes get separate
+PRs. Base each on `main` and keep its tests and measurements with the change.
+
+| PR | Scope | Acceptance |
+|---|---|---|
+| 1 · Repeated integer keys | Extend decision 190's move analysis | Repeated list and map keys run in linear time with moves enabled. Moves on and off agree on output and runtime errors. |
+| 2 · Match checking | Fold typed known integer expressions and maintain coverage intervals incrementally | Existing diagnostics are byte-identical. New pattern errors name the failing operation and values. Recheck 20,000, 40,000 and 80,000 arms. |
+| 3 · Directory-listing cache | Cache exact directory names for each entry-file load | Enumerate each directory once per load. Loading scales linearly at 1,500, 3,000 and 6,000 modules. |
+| 4 · IR freeze candidate | Header, written grammar, metadata audit and goldens | The printer emits the candidate format and every fact the backend needs is accounted for. |
+| 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
+
+Open each change as its own PR for the owner's Linux review before merging.
+Merge PR 2 before generating PR 4's goldens because match checking can change
+the IR that programs produce. PR 1 changes move analysis inside the interpreter,
+so it can proceed independently of the freeze candidate, as can PR 3. The Efe
+reader follows the freeze candidate.
+
+After the Efe reader, packed `list[u8]` (decision 223) comes next, then
+Efe's own assembler and PE executable writer. The
+[independent toolchain](compiler.md#independent-toolchain) section explains
+the plan (decision 232). There is no release-workflow PR for now.
+
+PRs 1 to 3 have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32 and #33 also passed the owner's Linux
+review. PR 4 is next.
+
+| PR | Merged as | Merge commit |
+|---|---|---|
+| 1 · Repeated integer keys | [#31](https://github.com/mertefesensoy/efe/pull/31) | `062380d` |
+| 2 · Match checking | [#32](https://github.com/mertefesensoy/efe/pull/32) | `6895a2a` |
+| 3 · Directory-listing cache | [#33](https://github.com/mertefesensoy/efe/pull/33) | `ebfe25c` |
+
+## PR 1 · Repeated integer keys
+
+Decision 190 recognizes the same SSA value or unchanged mutable slot.
+Each occurrence of `i % 100` gets a different SSA value today. Extend key
+identity in [moves.rs](../../crates/efe_interp/src/moves.rs) to recognize
+structurally identical fixed-width scalar integer `+`, `-`, `*`, `/`, `%`,
+`&`, `|`, `^`, `<<`, `>>` and unary minus. Compare the exact opcode and
+type, ordered operand identities, and the existing version of any mutable
+input. Preserve evaluation order and evaluate each occurrence as before,
+including its runtime checks. Keep the existing conservative alias rule for
+different nonconstant keys.
+
+Cover the owner's original and follow-up reproducers.
+
+```efe
+xs[i % 100] = push(xs[i % 100], i);
+m[i % 100] = push(get_or(m, i % 100, []), i);
+xs[(i + 1) % n] = push(xs[(i + 1) % n], i);
+xs[i & 7] = push(xs[i & 7], i);
+m[i % 10 + 1] = push(get_or(m, i % 10 + 1, []), i);
+```
+
+Run each with moves on and off at increasing iteration counts. Compare
+output, errors and copy counts, and measure release scaling. The moved path
+should avoid copying the growing list on each iteration. Include distinct
+keys, changes to mutable operands between uses, effectful calls as keys or
+operands, and checked arithmetic failures. Extend the moves fuzzer with
+repeated-expression forms and record its seeds and program counts.
+
+**TODO for a later change** — Recognize equivalent string-key construction
+from `str(k)`, f-strings and concatenation. Keep this reproducer as the
+regression case for that change.
+
+```efe
+g[str(k)] = push(get_or(g, str(k), []), v);
+```
+
+## PR 2 · Match checking
+
+### Typed known constants
+
+Extend [the match checker's constant lookup](../../crates/efe_check/src/patterns.rs)
+to fold arithmetic, bitwise operations and shifts over immutable typed
+integer constants. Follow resolved binding identity and the type chosen by
+the checker at each operation, including that type's width, signedness
+and intermediate overflow rules. Keep this path separate from the weak
+constant evaluator's default-width rules.
+
+For example, given `let a: u8 = 1;`, `let c: u8 = a + 9;` can name a
+pattern value of 10. Keep the existing IR forms for folded patterns. When
+a pattern requires a known constant and evaluating it fails, report the
+failing operator and operand values, for example `250 + 9` overflows
+`u8`. Apply the same rule to range bounds. An initializer whose value is
+never required as a known constant keeps its existing evaluation behavior.
+
+Test chained and parenthesized bindings, shadowing, local and imported
+typed constants, signed and unsigned boundaries, overflow in an
+intermediate operation, division by zero, and shift counts. Cover mutable
+bindings and other values that still require runtime evaluation. Compare
+successful folds with interpreter results.
+
+### Incremental integer intervals
+
+Keep a sorted set of disjoint, merged intervals. A predecessor lookup
+answers whether the current integer range is covered. An insertion merges
+only adjacent and overlapping intervals. Use that same set for
+exhaustiveness and gap reporting. Keep source-ordered alternatives and
+spans for diagnostics. When an alternative is already covered, find the
+earliest single-pattern witness if one exists, and retain the existing
+combined-coverage hint otherwise. The successful path should avoid both
+sorting all previous intervals and scanning them for a diagnostic witness.
+
+Compare existing diagnostic output byte for byte against the baseline,
+using identical source text and paths. Include overlapping and adjacent
+ranges, partial coverage, disjoint intervals, the first containing witness,
+combined coverage, alternatives within an arm, wildcards and dtype
+boundaries. Recheck the owner's generated 20,000-arm case, then repeat at
+40,000 and 80,000 arms. Record release checker timings under the same
+conditions and include sorted and shuffled inputs to expose insertion or
+search costs. The checker should avoid quadratic scaling on these valid
+tables.
+
+## PR 3 · Directory-listing cache
+
+In [modules.rs](../../crates/efe_cli/src/modules.rs), retain an exact-name
+lookup for each directory path reached during one entry graph's load.
+Populate it on first access using the on-disk names. Resolve subsequent
+components from the listing while keeping discovery and initialization
+in dependency order. Each entry in `efe check a.efe b.efe` gets its own
+cache. Preserve missing-module diagnostics, directory and filename case
+checks on Windows, and the reservation of `std`.
+
+Check a shared directory with many sibling modules and a graph with
+several directory levels. Verify the enumeration count and record release
+`efe check` timings for the same generated fixtures before and after.
+Keep fixture layout, working directory, build profile and filesystem
+cache conditions comparable. Report time per module and the ratios across
+the two doublings. Acceptance is linear loading at the three agreed sizes,
+supported by the one-listing-per-directory check.
+
+| Modules | Owner's Linux baseline |
+|---:|---:|
+| 1,500 | 0.44 s |
+| 3,000 | 1.62 s |
+| 6,000 | 5.68 s |
+
+Directory reads accounted for 96% of the measured time.
+
+## PR 4 · IR freeze candidate
+
+`efe_ir` lowers Efe and verifies in-memory IR. It prints IR text, and
+no current component parses that text. The candidate publishes the first
+line `efe-ir 1` and migrates every golden. The reader will require that
+header and diagnose missing or unsupported versions. After the freeze,
+bump the number for any change to the grammar or meaning, including an
+additive change.
+
+Write the full grammar, covering the encoding and whitespace rules,
+lexical tokens and escaping, layouts, globals, functions, types,
+dimensions, operands, regions, patterns, terminators and source locations.
+Specify canonical UTF-8 output with LF line endings, then spell out the
+accepted input rules separately. Write the operation reference with the
+type, effect and error rules alongside the syntax. Audit every field in
+`Module`, `Function`, `Op` and their layouts against the text. Document
+how to recover derivable data and encode missing semantic data before
+the candidate is accepted. Check entry identity, initializer size
+bindings, declaration order, type variables, `tape`, check reasons and
+the G4 file effects in that audit.
+
+### Location spelling and source lookup
+
+| In IR | Source lookup |
+|---|---|
+| `@line:col..line:col` | The original entry file supplied with the program. |
+| `@foo.bar:line:col..line:col` | `foo/bar.efe` under the entry file's directory using G4's case-exact lookup. |
+| `@std:line:col..line:col` | The toolchain's matching `std/prelude.efe` source. |
+
+Lines and columns are 1-based. Columns count Unicode characters (Unicode
+scalar values), and the end is exclusive. Document the existing source
+line-break and BOM rules so the reader can reproduce coordinates for LF,
+CRLF, a lone CR and a leading BOM. Keep the logical identity and
+coordinates when source text is unavailable. A diagnostic can still
+report the location without rendering a source snippet.
+
+Add a golden with overlapping line numbers in the entry file, an imported
+module and the prelude, with Unicode before a reported column. Check the
+exclusive end, CRLF and deterministic output from different checkout
+directories. Include G4 module and file-I/O fixtures alongside the
+existing construct goldens and large training snapshot.
+
+## PR 5 · Efe reader and freeze gate
+
+Read the candidate with G4's text API. Parse into structured declarations,
+types, operations, regions and locations, resolve their references, and
+check the invariants needed by the backend. Retain IR-input offsets for
+parser diagnostics and original Efe coordinates for source diagnostics.
+Reprint from the parsed representation.
+
+Run a byte comparison for every checked-in IR golden, including the
+construct corpus, the training snapshot and the new location fixtures.
+Test rejection of missing and unsupported headers, invalid escapes,
+malformed or missing locations, bad references, invalid bindings and
+truncated regions. Keep grammar, printer and golden fixes together if
+the reader exposes a candidate ambiguity. The full Efe round trip is the
+first executable test of the grammar and the gate for declaring
+`efe-ir 1` frozen.
+
+The [compiler guide](compiler.md) has the field audit checklist and
+existing fixtures to start from. The [G4 record](../implementations/2026-12-20-g4-modules-and-file-io.md)
+and the [G2b match record](../implementations/2026-12-18-g2b-patterns.md)
+hold the earlier evidence for the follow-ups.

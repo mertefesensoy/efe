@@ -1801,6 +1801,54 @@ G4, decided with the owner (2026-12-20):
      pre-freeze work and publish Windows, Linux and macOS zips with examples,
      a README with the SmartScreen note, and SHA-256 checksums.
 
+Pre-freeze follow-ups, decided with the owner (2026-12-21). Decisions
+225–231 are also in the directory-cache record
+(`docs/implementations/2026-12-21-module-directory-cache.md`):
+
+225. **Scope of the directory-cache PR.** The PR contains the loader code,
+     its tests, its implementation record and the G4 record's
+     module-loading paragraph rewritten against `main`, and nothing else.
+226. **Count directory reads directly.** Count `read_dir` calls in the
+     loader state and assert in a test that reads equal the distinct
+     directories a load reaches.
+227. **Directory-cache measurement protocol.** Use a fresh release build of
+     `062380d` as "before". Run A-B-B-A rounds with nothing else running
+     and report medians at 1,500, 3,000 and 6,000 modules. Complete the
+     record from the template with full verification.
+228. **Pre-freeze documentation.** `pre-freeze.md`, the `compiler.md`
+     decision 224 edits, `HANDOFF.md` and `runtime.md` land together as
+     their own docs PR (`docs/pre-freeze-plan`) after #32 merges. That PR
+     also adds these decisions to this log.
+229. **Back up and move the directory-cache work.** Commit the uncommitted
+     work locally on `codex/module-directory-cache`, without pushing, and
+     move its worktree from `target/worktrees/` to a folder beside the
+     repository, out of reach of `cargo clean`.
+230. **Leftover edits.** Keep the main checkout's leftover G4-record and
+     decision 224 edits in the labelled stash `efe-leftovers-2026-12-21`
+     until #32, the directory-cache PR and the docs PR have merged. Drop
+     it after checking that nothing in it is still needed.
+231. **Directory-cache timing evidence.** Keep all three Windows timing
+     runs in the record, labelled as disturbed: apps open, background
+     activity and a 40-minute suspend. Present their growth ratios as
+     shape only. Acceptance rests on the direct read-count test and the
+     owner's Linux timings against 0.44, 1.62 and 5.68 s.
+232. **Independent toolchain, no demo path.** This supersedes the bundling
+     and release parts of decision 224.
+     - The first target stays x86-64 Windows with PE/COFF and the
+       Microsoft x64 ABI.
+     - Nothing from LLVM is bundled, and there are no release zips for now.
+     - The backend still emits assembly text first.
+     - Efe gets its own assembler and PE executable writer, written in
+       Efe. The writer builds the `kernel32.dll` import table.
+     - The runtime calls Windows APIs directly and implements its own math
+       functions.
+     - LLVM's `llvm-mc` is used only in CI, as a byte-for-byte reference
+       for Efe's machine code, and is never shipped. Text assembly
+       therefore does not ship with an external assembler, as decision 223
+       allowed.
+     - Packed `list[u8]` (decision 223) comes right after the Efe reader.
+     - Release packaging returns once the toolchain is independent.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,

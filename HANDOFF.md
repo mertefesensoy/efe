@@ -4,14 +4,21 @@
 
 The destination is a compiler written in Efe that can rebuild itself natively,
 and an Efe training stack that can train and resume a small real model. The
-first backend will read the text from `efe ir` and emit **x86-64 assembly**.
-**s390x is a TODO.** The Rust toolchain is the working seed and the reference
-for how programs behave. It can already train models on the CPU.
+first backend will read the text from `efe ir` and emit assembly text for
+**x86-64 Windows with PE/COFF and the Microsoft x64 ABI** (decision 224).
+Efe's own assembler and PE executable writer, written in Efe, turn that
+text into executables. No LLVM tools ship with Efe, and there are no
+release zips for now (decision 232). **s390x is a TODO.** The Rust
+toolchain is the working seed and the reference for how programs behave.
+It can already train models on the CPU.
 
-**Next action** — Close the pre-freeze move-analysis and match-checker
-follow-ups, then freeze the IR contract. G4 supplies modules, prelude
-linking, the driver and whole-file I/O.
-See the [approved G4 plan](docs/implementations/2026-12-20-g4-modules-and-file-io.md).
+**Next action** — Build PR 4, the IR freeze candidate, from the
+[five-PR pre-freeze plan](docs/self-hosting/pre-freeze.md). The repeated-key
+moves (#31), match checker (#32) and directory cache (#33) have merged.
+PR 4 adds the `efe-ir 1` header, the written grammar and operation reference
+in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PR 5's
+Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden
+round trip.
 
 ## Where to pick up
 
@@ -19,6 +26,7 @@ See the [approved G4 plan](docs/implementations/2026-12-20-g4-modules-and-file-i
 |---|---|
 | [Runtime and modules](docs/self-hosting/runtime.md) | Reproduce the G3c and G3d measurements and find the G4 module and file I/O plan. |
 | [Compiler and bootstrap](docs/self-hosting/compiler.md) | Identify gaps in the printed IR, specify the grammar, build the Efe reader and x86-64 emitter, and test both fixed points. |
+| [Pre-freeze plan](docs/self-hosting/pre-freeze.md) | Review the three follow-up PRs, the freeze candidate and the Efe reader gate. |
 | [Training and the wider project](docs/self-hosting/training.md) | Replace the tape, measure training, emit GPU kernels, grow the ML library, and demonstrate a small Cassandra-like model. Includes parallelism, tools and packages. |
 | [README](README.md) | Look up today's syntax, static and runtime rules, CLI, datasets and test suites. Use the README at the revision you run. |
 | [Project decisions](memory/MEMORY.md) and [implementation records](docs/implementations/) | Look up the reasoning, rejected alternatives and measured results. Decision numbers below refer to this repository's log. Check later entries before relying on an older status heading. |
@@ -43,11 +51,16 @@ training speed before compiler throughput, GPU tensor kernels as the
 training performance priority, and threads before multi-GPU and
 multi-machine execution.
 
-**Still open.** IR version and grammar, first OS and ABI, assembly dialect,
-assembler, linker, runtime
-boundary, GPU platform and model specification remain owner decisions. The
-examples and test plans in these notes are proposals unless tied to an
-existing decision. Bring up the next choice when it affects the work.
+Decision 224 selects the first Windows target. Decision 232 replaces its
+bundling and release plan with an independent toolchain: Efe's own
+assembler and PE executable writer, with LLVM's `llvm-mc` only as a CI
+reference. The [compiler guide](docs/self-hosting/compiler.md#independent-toolchain)
+has the details.
+
+**Still open.** The written IR grammar, assembly dialect, tool versions,
+runtime boundary, GPU platform and model specification remain owner
+decisions. The examples and test plans in these notes are proposals unless
+tied to an existing decision. Bring up the next choice when it affects the work.
 
 ### How to read older status notes
 
@@ -189,7 +202,7 @@ results and any missing evidence in the PR.
 |---|---|
 | G3c → G3d | Owner's maps review, then a standalone change meeting the memory, runtime and training comparisons on Linux and Windows. |
 | G4 | An Efe program split across files can read input, emit output and report file-specific errors. |
-| Target and IR contract | An agreed x86-64 environment and versioned written grammar that covers every golden and every semantic input the backend needs. |
+| Target and IR contract | Verify the x86-64 Windows target and write a versioned grammar covering every golden and every semantic input the backend needs. |
 | Backend in Efe | Reader and verifier first. Then assembly for a small program, followed by enough coverage to compile the backend itself. |
 | Backend fixed point | Interpreted and native Efe backends emit the same assembly for the backend IR in CI. Rust still supplies the front end. |
 | Compile-time autodiff and speed | A verified Efe IR-to-IR transform matches reference gradients. Measure complete training steps first and compiler throughput second. |
