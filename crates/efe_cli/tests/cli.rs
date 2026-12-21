@@ -474,6 +474,36 @@ fn ir_o_reports_a_failed_write_and_bad_arguments() {
     }
 }
 
+/// Decision 237: when the staged file cannot replace `<out>` (here an
+/// existing directory), the command fails with 2, the directory and its
+/// contents stay as they were, and the temporary file is removed.
+#[test]
+fn ir_o_onto_a_directory_fails_and_leaves_it_alone() {
+    let path = sample();
+    let dir = ScratchDir::new("ir_o_dir");
+    let target = dir.0.join("target");
+    std::fs::create_dir(&target).expect("create the target folder");
+    std::fs::write(target.join("inner.txt"), b"inside\n").expect("write inside it");
+    let out = efe(&["ir", &path, "-o", target.to_str().expect("UTF-8 path")]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error: cannot write "),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+    assert!(target.is_dir());
+    assert_eq!(
+        std::fs::read(target.join("inner.txt")).expect("read inside"),
+        b"inside\n"
+    );
+    let inner: Vec<_> = std::fs::read_dir(&target)
+        .expect("read the target")
+        .collect();
+    assert_eq!(inner.len(), 1);
+    assert_eq!(dir.names(), ["target"]);
+}
+
 /// Decision 238: with no declarations the text is the header line alone.
 #[test]
 fn ir_of_an_empty_file_is_the_header_line() {

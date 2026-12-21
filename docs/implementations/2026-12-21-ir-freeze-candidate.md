@@ -33,7 +33,7 @@ Acceptance, from the plan:
 | `crates/efe_ir/src/print.rs` | Frames the text as the header, one blank line and the declarations; an empty module prints the header line alone. Adds a unit test. |
 | `crates/efe_interp/src/lib.rs` | Exposes decision 220's staged write as `write_file`, so `efe ir -o` shares it. |
 | `crates/efe_cli/src/main.rs` | Adds `efe ir <file> -o <out>` (either order, once), which writes the exact bytes or leaves `<out>` untouched. |
-| `crates/efe_cli/tests/cli.rs` | Tests `-o` bytes, a failed check, a failed write, bad arguments and an empty program. |
+| `crates/efe_cli/tests/cli.rs` | Tests `-o` bytes, a failed check, a failed write, a failed replace onto a directory, bad arguments and an empty program. |
 | `crates/efe_ir/tests/programs/*.ir`, `crates/efe_ir/tests/snapshots/tiny_transformer.ir` | All 26 goldens gain the header. |
 
 ## 3. Implementation Approach
@@ -113,7 +113,9 @@ Windows 11, rustc 1.95.0, run from the worktree root in Git Bash:
 - `cargo test --workspace` passes 1,035 tests (1,031 before this piece plus 4 new CLI tests); `footprint` is ignored in debug by design.
 - The goldens were regenerated with `EFE_BLESS=1 cargo test -p efe_ir --test constructs --test sample`. Every one of the 26 diffs is a single hunk at line 1 that adds only `efe-ir 1` and, where the old text started with a layout, one blank line. 14 goldens already started with a blank line, so they gain 1 line; 12 gain 2.
 
-Not covered yet: a write that fails part-way, which the staged write leaves harmless by construction (decision 220) but no test provokes.
+`ir_o_onto_a_directory_fails_and_leaves_it_alone` exercises the failed-replace path: with `-o` naming an existing directory, the rename of the staged file fails (on Windows, "Access is denied", os error 5), the command exits 2, the directory and its contents are unchanged, and no temporary file remains. With it the `efe_cli` tests number 57.
+
+Not covered: a write that fails part-way through the bytes, which the staged write leaves harmless by construction (decision 220) but no test provokes.
 
 ## 7. Related Docs
 
