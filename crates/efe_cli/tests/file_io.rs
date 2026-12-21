@@ -252,12 +252,37 @@ fn failed_replacement_cleans_up_and_keeps_the_destination() {
     fs::write(target.join("original"), b"original").unwrap();
     let out = p.run(&entry, &[], 4);
     assert!(
-        stderr(&out).contains("FileIoError.Write"),
+        stderr(&out).contains("kind: FileIoKind.IsDirectory"),
         "{}",
         stderr(&out)
     );
     assert_eq!(fs::read(target.join("original")).unwrap(), b"original");
     p.no_temporary_files();
+}
+
+#[test]
+fn programs_can_match_a_portable_file_error_kind() {
+    let p = Project::new("io-kind");
+    let entry = p.file(
+        "kind.efe",
+        r#"
+fn kind(result: Result[str, FileIoError]) -> FileIoKind {
+    match result {
+        Result.Err(e) => match e {
+            FileIoError.Read(kind: k, ..) => k,
+            _ => FileIoKind.Other,
+        },
+        Result.Ok(..) => FileIoKind.Other,
+    }
+}
+fn main() {
+    print(kind(read_text("missing")) == FileIoKind.NotFound);
+    print(kind(read_text("directory")) == FileIoKind.IsDirectory);
+}
+"#,
+    );
+    fs::create_dir(p.cwd.join("directory")).unwrap();
+    assert_eq!(p.run(&entry, &[], 0).stdout, b"true\ntrue\n");
 }
 
 #[cfg(windows)]
@@ -318,14 +343,22 @@ fn indirect() -> f32 {
         ),
         (
             "during differentiated execution",
-            "import helper;\nfn step(x: f32) -> f32 { grad(x * helper.bridge(), wrt: x) }\nfn main() { print(step(1.0)); }",
-            "fn step(x: f32) -> f32 { grad(x * indirect(), wrt: x) }\nfn main() { print(step(1.0)); }",
+            "import helper;\nfn step(x: f32) -> f32 { let b = helper.bridge(); let g = grad(x * b, wrt: x); helper.bridge(); g }\nfn main() { print(step(1.0)); }",
+            "fn step(x: f32) -> f32 { let b = indirect(); grad(x * b, wrt: x) }\nfn main() { print(step(1.0)); }",
         ),
     ] {
         let entry = p.file("static.efe", static_src);
         let err = stderr(&p.invoke("check", &entry, &[], 1));
         let message = format!("file I/O is not allowed {context}");
         assert!(err.contains(&format!("error: {message}\n")), "{err}");
+        if context == "during differentiated execution" {
+            assert_eq!(
+                err.matches("= help: do the file operation in the caller")
+                    .count(),
+                2,
+                "{err}"
+            );
+        }
         let entry = p.file("dynamic.efe", &format!("{declarations}\n{dynamic_src}"));
         p.invoke("check", &entry, &[], 0);
         let err = stderr(&p.run(&entry, &[], 3));
@@ -333,6 +366,12 @@ fn indirect() -> f32 {
             err.contains(&format!("runtime error: {message}\n")),
             "{err}"
         );
+        if context == "during differentiated execution" {
+            assert!(
+                err.contains("= help: do the file operation in the caller"),
+                "{err}"
+            );
+        }
         assert_eq!(fs::read(p.cwd.join("sentinel")).unwrap(), b"keep");
         p.no_temporary_files();
     }
@@ -365,6 +404,7 @@ fn file_errors_keep_the_prelude_type_when_a_program_shadows_it() {
         "shadow.efe",
         r#"
 enum FileIoError { Local }
+enum FileIoKind { Local }
 enum Result { Local }
 fn main() { print(read_text("missing")); }
 "#,
@@ -372,7 +412,7 @@ fn main() { print(read_text("missing")); }
     let out = p.run(&entry, &[], 0);
     let shown = String::from_utf8(out.stdout).unwrap();
     assert!(
-        shown.starts_with("std.Result.Err(e: std.FileIoError.Read(path: \"missing\""),
+        shown.starts_with("std.Result.Err(e: std.FileIoError.Read(path: \"missing\", kind: std.FileIoKind.NotFound"),
         "{shown}"
     );
 }

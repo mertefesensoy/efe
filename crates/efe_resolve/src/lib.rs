@@ -256,6 +256,7 @@ pub struct ResolveOutput<'a> {
     pub prelude_enums: Vec<PreludeEnum>,
     /// Linkage names of items declared in imported modules.
     pub qualified_names: std::collections::HashMap<DefId, String>,
+    pub(crate) visibility: std::collections::HashMap<DefId, bool>,
 }
 
 /// One of the standard library's enums, as declared for a file.
@@ -272,6 +273,22 @@ pub struct PreludeEnum {
 }
 
 impl<'a> ResolveOutput<'a> {
+    /// Whether this declaration is a public top-level item.
+    #[must_use]
+    pub fn is_public(&self, id: DefId) -> bool {
+        self.visibility.get(&id) == Some(&true)
+    }
+
+    /// Whether this type is declared by a private top-level item.
+    #[must_use]
+    pub fn is_private_type(&self, id: DefId) -> bool {
+        self.visibility.get(&id) == Some(&false)
+            && matches!(
+                self.def(id).kind,
+                DefKind::Struct | DefKind::Enum | DefKind::Layer
+            )
+    }
+
     /// The stable linkage name, qualified for imported declarations.
     #[must_use]
     pub fn item_name(&self, id: DefId) -> &str {

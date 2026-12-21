@@ -26,8 +26,10 @@ for that backend. The versioned IR grammar, target OS and ABI belong to the
    resolve relative to the process working directory.
 3. **Visibility (216).** Top-level items are private unless declared `pub`.
    `pub` is contextual and is a keyword only before a top-level item, like
-   `enum` and `struct`. A `pub` function whose signature names a private type
-   is a compile error. A public struct exposes all its fields in G4.
+   `enum` and `struct`. Exposed types must be public, including function
+   signatures, struct and enum fields, layer fields and method signatures,
+   and annotated or inferred public constant types. A public struct
+   exposes all its fields in G4.
 4. **Cycles (217).** Reject import cycles. The diagnostic lists the chain and
    the source position of every import in it. Initialize acyclic dependencies
    first and initialize each shared module once.
@@ -169,6 +171,8 @@ payload of `Err(e)` on stderr and exits 4.
 
 The prelude declares `FileIoError.Read`, `Write` and `InvalidUtf8`. All
 variants carry the path. `InvalidUtf8` carries the zero-based byte offset.
+`Read` and `Write` carry the OS message and a portable `FileIoKind` of
+`NotFound`, `PermissionDenied`, `IsDirectory` or `Other`.
 The write operations return the byte count as a `u64` on success. Text
 and byte operations preserve the exact bytes, including any existing BOM.
 Writes use a `.efe-write-*.tmp` sibling and close it before replacement.
@@ -179,7 +183,9 @@ The checker follows call edges backwards from file operations, including
 through layer constructors to their defaults. The interpreter checks
 whether a file operation runs during a module initializer or under an
 active differentiation tape. Both paths use the same diagnostic for each
-context.
+context. A function taking `grad` runs under the tape from entry to
+return, including work before and after the `grad` expression. The
+differentiation diagnostic suggests doing the file operation in the caller.
 
 `same_bytes`, `bytes_to_list` and `list_to_bytes` are Efe prelude bodies.
 `list[u8]` still uses 16-byte value slots on the 64-bit runtime. File APIs
@@ -190,6 +196,23 @@ On Windows, 1,018 debug workspace tests passed, including the nine new
 driver and file I/O tests and the all-prelude link test. The opt-in G3d
 footprint test was ignored. Formatting, workspace Clippy, and the
 documentation build with warnings denied passed.
+
+## Linux review of PR #30
+
+The owner's review of `9cd96b8` passed the Linux tests, fuzzers, memory
+gates and speed gate. Quick-mode training instructions were **+0.004%**
+against `main`, with identical output.
+
+The review extended decision 216 to every public item, added portable
+file error kinds, and clarified the differentiation boundary and help
+text. These fixes have their own commit.
+On Windows, all 19 module and file I/O integration tests and workspace
+Clippy passed after the fixes.
+
+**TODO for module loading.** Exact-case lookup rereads each directory
+for every import. The owner measured 1.6 s for 3,000 modules and 5.7 s
+for 6,000, with 96% of time in directory reads. Cache each directory's
+listing once per load so multiple imports can share the case check.
 
 ## Exit checks
 

@@ -247,7 +247,8 @@ prelude body in one verified image (G3b choices 13 and 14).
 `read_text`, `read_bytes`, `write_text` and `write_bytes`.
 
 The driver takes arguments after `--` and can return `Err(e)` for exit 4.
-Whole-file I/O returns `Result` with the prelude's `FileIoError`. Data paths
+Whole-file I/O returns `Result` with the prelude's `FileIoError`. Read and
+write failures include a portable `FileIoKind` and the OS message. Data paths
 resolve from the process working directory. Writes stage bytes beside the
 destination and publish them on success, with no sync to disk. The checker
 follows resolved call edges, and the interpreter guards unresolved calls

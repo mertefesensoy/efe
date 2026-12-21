@@ -1317,6 +1317,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                 );
                 self.fill_open_holes(&info.ty, &Ty::Error);
             }
+            if self.res.is_public(def) {
+                let inferred = self.zonk(&value, false);
+                self.check_public_constant(decl.name, [&info.ty, &inferred]);
+            }
             if let Ty::Tensor(t) = &info.ty {
                 if let Some(v) = &t.value {
                     let values = &self.const_values;
@@ -1338,6 +1342,31 @@ impl<'a, 'r> Checker<'a, 'r> {
             self.consts.insert(def, info);
         }
         self.sizes_from_constants();
+    }
+
+    fn check_public_constant(&mut self, name: Ident<'a>, types: [&Ty; 2]) {
+        let mut pending = Vec::from(types);
+        while let Some(ty) = pending.pop() {
+            match ty {
+                Ty::Struct { def, .. } | Ty::Enum { def, .. } | Ty::Layer { def, .. }
+                    if self.res.is_private_type(*def) =>
+                {
+                    self.error(
+                        CheckErrorKind::PrivateType,
+                        name.span,
+                        format!(
+                            "public constant `{}` exposes private type `{}`",
+                            name.name,
+                            self.res.def(*def).name
+                        ),
+                        None,
+                        None,
+                    );
+                    return;
+                }
+                _ => pending.extend(ty.type_args().iter().rev()),
+            }
+        }
     }
 
     /// Reports a constant used as a size that isn't an integer, as `K` in

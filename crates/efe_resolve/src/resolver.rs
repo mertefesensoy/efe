@@ -172,7 +172,7 @@ pub(crate) struct Resolver<'a> {
     active_module: Option<SourceId>,
     visibility: HashMap<DefId, bool>,
     qualified_names: HashMap<DefId, String>,
-    public_signature: bool,
+    in_public_type: bool,
     /// Every live binding of each local name, innermost last.
     locals: HashMap<&'a str, Vec<DefId>>,
     /// The names each open scope bound, innermost scope last.
@@ -237,7 +237,7 @@ impl<'a> Resolver<'a> {
             active_module: None,
             visibility: HashMap::new(),
             qualified_names: HashMap::new(),
-            public_signature: false,
+            in_public_type: false,
             locals: HashMap::new(),
             scopes: Vec::new(),
             layer_vars: Vec::new(),
@@ -378,6 +378,7 @@ impl<'a> Resolver<'a> {
             self.prelude_scope(false);
             self.module_scope(self.source_at(item.span.start));
             self.prelude_scope(prelude);
+            self.in_public_type = self.visibility.get(&def) == Some(&true);
             match &item.kind {
                 ItemKind::Fn(decl) => self.visit_fn(decl, def, false),
                 ItemKind::Layer(decl) => self.visit_layer(decl, def),
@@ -387,10 +388,12 @@ impl<'a> Resolver<'a> {
                     if let Some(ty) = &decl.ty {
                         self.resolve_type(ty, DimMode::Lookup);
                     }
+                    self.in_public_type = false;
                     self.visit_initializer(def, &decl.value);
                 }
                 ItemKind::Error => {}
             }
+            self.in_public_type = false;
         }
         self.prelude_scope(false);
         self.module_scope(None);
@@ -407,6 +410,7 @@ impl<'a> Resolver<'a> {
             diagnostics: self.errors,
             prelude_enums: self.prelude_list,
             qualified_names: self.qualified_names,
+            visibility: self.visibility,
         };
         self.call_sites
             .sort_unstable_by_key(|site| (site.span.start, site.span.end));
@@ -636,7 +640,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn record(&mut self, span: Span, def: DefId, role: Role) {
-        if self.public_signature
+        if self.in_public_type
             && role == Role::Type
             && self.visibility.get(&def) == Some(&false)
             && matches!(
@@ -648,7 +652,7 @@ impl<'a> Resolver<'a> {
             self.error(
                 ResolveErrorKind::PrivateItem,
                 span,
-                format!("public function signature names private type `{name}`"),
+                format!("public declaration names private type `{name}`"),
                 None,
             );
             return;
@@ -732,7 +736,11 @@ impl<'a> Resolver<'a> {
         self.signature_params = decl.params.iter().map(|p| p.name.name).collect();
         self.declare_type_params(&decl.type_params, def, Scope::Fn);
         self.declare_dtype_vars(decl, def);
-        self.public_signature = self.visibility.get(&def) == Some(&true);
+        self.in_public_type = self.visibility.get(&def) == Some(&true)
+            || self
+                .layer
+                .as_ref()
+                .is_some_and(|l| self.visibility.get(&l.def) == Some(&true));
         for param in &decl.params {
             if let Some(ty) = &param.ty {
                 self.resolve_type(ty, mode);
@@ -741,7 +749,7 @@ impl<'a> Resolver<'a> {
         if let Some(ret) = &decl.ret {
             self.resolve_type(ret, mode);
         }
-        self.public_signature = false;
+        self.in_public_type = false;
         self.resolve_bounds(&decl.bounds, decl.name.name, Scope::Fn);
         self.signature_params.clear();
 
@@ -1054,6 +1062,7 @@ impl<'a> Resolver<'a> {
         }
         // Initializers, once every size is declared: they may name
         // constants, built-ins and the layer's own sizes, but not `self`.
+        self.in_public_type = false;
         for (member, &member_def) in decl.members.iter().zip(&member_defs) {
             if let MemberKind::Param {
                 init: Some(init), ..

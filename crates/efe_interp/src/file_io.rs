@@ -15,6 +15,20 @@ pub(crate) fn read_text(path: &str) -> Result<String, ReadError> {
     String::from_utf8(bytes).map_err(|err| ReadError::InvalidUtf8(err.utf8_error().valid_up_to()))
 }
 
+pub(crate) fn error_kind(path: &str, err: &io::Error) -> &'static str {
+    use io::ErrorKind;
+
+    match err.kind() {
+        ErrorKind::NotFound => "NotFound",
+        ErrorKind::IsADirectory => "IsDirectory",
+        // Windows can report access denied when the target is a directory.
+        // Inspect it only on failure so ordinary access keeps its semantics.
+        _ if fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) => "IsDirectory",
+        ErrorKind::PermissionDenied => "PermissionDenied",
+        _ => "Other",
+    }
+}
+
 /// Writes beside the destination and closes the temporary before replacing
 /// it. A failed write or rename leaves the original in place. The file
 /// and the directory are not synced to disk.

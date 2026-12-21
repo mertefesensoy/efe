@@ -221,6 +221,51 @@ fn private_members_and_types_do_not_leak() {
 }
 
 #[test]
+fn every_public_declaration_keeps_private_types_out_of_its_interface() {
+    let p = Project::new("public-types");
+    p.file("app.efe", "import leak;\nfn main() {}");
+    for item in [
+        "pub struct Record { h: Hidden; }",
+        "pub enum Wrapper { Value(v: Option[Hidden]) }\npub fn wrap() -> Wrapper { Wrapper.Value(v: Option.None) }",
+        "pub let H: Hidden = Hidden(v: 1);",
+        "pub let H = Hidden(v: 1);",
+        "pub let H = Option.Some(v: Hidden(v: 1));",
+        "pub let H: _ = Hidden(v: 1);",
+        "pub layer Box { buffer h: Hidden; }",
+        "pub layer Box { fn wrap(self, h: Hidden) -> i64 { h.v } }",
+    ] {
+        p.file("leak.efe", &format!("struct Hidden {{ v: i64; }}\n{item}"));
+        let error = stderr(&p.command(&["check", "app.efe"], 1));
+        assert!(error.contains("private type `Hidden`"), "{item}: {error}");
+        assert!(error.contains("leak.efe:2:"), "{error}");
+    }
+    p.file(
+        "leak.efe",
+        r#"
+struct Hidden { v: i64; }
+pub struct Visible { v: i64; }
+pub enum Wrapper { Value(v: Visible) }
+pub let H = { let h: Hidden = Hidden(v: 1); Visible(v: h.v) };
+pub fn wrap() -> Wrapper {
+    let h: Hidden = Hidden(v: H.v);
+    Wrapper.Value(v: Visible(v: h.v))
+}
+"#,
+    );
+    p.file(
+        "app.efe",
+        r#"
+import leak;
+fn main() {
+    let local = match leak.wrap() { leak.Wrapper.Value(v) => v };
+    print(leak.H.v, local.v);
+}
+"#,
+    );
+    assert_eq!(p.command(&["run", "app.efe"], 0).stdout, b"1 1\n");
+}
+
+#[test]
 fn cycles_report_every_import_position() {
     let p = Project::new("cycle");
     p.file("app.efe", "import a;\n");

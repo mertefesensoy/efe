@@ -43,7 +43,7 @@ impl Checker<'_, '_> {
                 call.span,
                 context.message().to_owned(),
                 None,
-                None,
+                context.hint().map(str::to_owned),
             );
         }
     }

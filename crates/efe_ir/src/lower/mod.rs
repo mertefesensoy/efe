@@ -465,13 +465,11 @@ impl<'s, 'a> Cx<'s, 'a> {
         let used: HashSet<DefId> = self.res.uses.iter().map(|u| u.def).collect();
         // A value's type counts as a use too: `get(m, k)` gives an
         // `Option` the program may never name (Stage G3c).
-        let typed = self.enums_in_types();
+        let mut included = self.enums_in_types();
+        let mut layouts = Vec::new();
         for pe in &self.res.prelude_enums {
-            let mentioned = used.contains(&pe.def)
-                || typed.contains(&pe.def)
-                || pe.variants.iter().any(|(v, _)| used.contains(v));
-            if !mentioned {
-                continue;
+            if used.contains(&pe.def) || pe.variants.iter().any(|(v, _)| used.contains(v)) {
+                included.insert(pe.def);
             }
             let Some(decl) = lib
                 .parsed
@@ -508,7 +506,7 @@ impl<'s, 'a> Cx<'s, 'a> {
                         .collect(),
                 })
                 .collect();
-            self.enums.push(EnumLayout {
+            layouts.push(EnumLayout {
                 def: pe.def,
                 // `std.Option` where the program has its own (decision 189).
                 name: self.res.def(pe.def).name.to_owned(),
@@ -519,6 +517,32 @@ impl<'s, 'a> Cx<'s, 'a> {
                 span: Span::new(0, 0),
             });
         }
+        // A variant can carry a prelude enum that the program never names.
+        // Its layout is needed to construct and print the enclosing value.
+        let mut pending: Vec<_> = included.iter().copied().collect();
+        while let Some(def) = pending.pop() {
+            let Some(layout) = layouts.iter().find(|layout| layout.def == def) else {
+                continue;
+            };
+            let mut types: Vec<_> = layout
+                .variants
+                .iter()
+                .flat_map(|v| v.fields.iter().map(|f| &f.ty))
+                .collect();
+            while let Some(ty) = types.pop() {
+                if let Ty::Enum { def, .. } = ty {
+                    if included.insert(*def) {
+                        pending.push(*def);
+                    }
+                }
+                types.extend(ty.type_args());
+            }
+        }
+        self.enums.extend(
+            layouts
+                .into_iter()
+                .filter(|layout| included.contains(&layout.def)),
+        );
     }
 
     /// Every enum some value's type names, at any depth, walked with a work

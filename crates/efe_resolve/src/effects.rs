@@ -27,4 +27,13 @@ impl FileEffectContext {
             Self::Differentiated => "file I/O is not allowed during differentiated execution",
         }
     }
+
+    /// The common help text for static and runtime diagnostics, if any.
+    #[must_use]
+    pub fn hint(self) -> Option<&'static str> {
+        match self {
+            Self::ModuleInitializer => None,
+            Self::Differentiated => Some("do the file operation in the caller"),
+        }
+    }
 }

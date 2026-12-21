@@ -152,7 +152,8 @@ The last path component becomes the local binding. `import util.math as m;`
 binds `m` instead. Import bindings and top-level declarations must have
 distinct names within a file. Only `pub` items can be used through another
 file's import. Public structs expose every field, and public function
-signatures must use public types. Write `m.Type` in a type annotation and
+signatures, enum variant fields, exported layer members and public constants
+must expose public types. Write `m.Type` in a type annotation and
 `m.Enum.Variant` to build or match an enum variant.
 
 Imports initialize before the files that depend on them. When several files
@@ -172,8 +173,10 @@ these whole-file operations.
 | `write_text(path, text)` | Number of bytes written as `u64` |
 | `write_bytes(path, data)` | Number of bytes written as `u64` |
 
-Each returns a `Result` with a `FileIoError` on failure. `Read(path, message)`
-and `Write(path, message)` carry the filesystem error. `InvalidUtf8(path,
+Each returns a `Result` with a `FileIoError` on failure. `Read(path, kind, message)`
+and `Write(path, kind, message)` carry a portable `FileIoKind` and the OS
+message. Match on `FileIoKind.NotFound`, `PermissionDenied`, `IsDirectory`,
+or `Other`. `InvalidUtf8(path,
 offset)` gives the zero-based byte offset of the first invalid sequence.
 Reads and writes preserve line endings and any existing byte-order mark.
 
@@ -187,6 +190,8 @@ File I/O can run in ordinary functions. Module initializers and execution
 under a differentiation tape cannot run these four operations, even through
 helpers. The checker follows resolved calls, and the interpreter guards
 the paths whose targets are learned at runtime.
+A function taking `grad` is differentiated from entry to return. Do file
+operations in its caller.
 
 `same_bytes(a, b)` compares entire byte tensors and returns `false` when
 their lengths differ. `bytes_to_list(data)` and `list_to_bytes(items)` copy

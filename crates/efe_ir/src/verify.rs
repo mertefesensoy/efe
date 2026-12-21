@@ -749,7 +749,10 @@ impl MatchKind {
                 Dt::Known(_) | Dt::Weak(_) => Self::Other,
                 _ => Self::Unknown,
             },
-            Ty::Tensor(_) | Ty::Unknown | Ty::Error | Ty::Never => Self::Unknown,
+            // A bound field of a generic variant can still carry the
+            // layout's type parameter in IR. Its actual kind comes from
+            // the matched value, so the interpreter checks it at runtime.
+            Ty::Tensor(_) | Ty::Param(_) | Ty::Unknown | Ty::Error | Ty::Never => Self::Unknown,
             _ => Self::Other,
         }
     }

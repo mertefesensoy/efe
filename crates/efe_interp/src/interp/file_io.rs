@@ -31,7 +31,12 @@ impl Interp<'_, '_> {
             None
         };
         if let Some(context) = context {
-            return Err(self.fail(Fail::new(context.message()), at));
+            let fail = Fail::new(context.message());
+            let fail = match context.hint() {
+                Some(hint) => fail.hint(hint),
+                None => fail,
+            };
+            return Err(self.fail(fail, at));
         }
 
         let mut args = args.iter();
@@ -100,15 +105,31 @@ impl Interp<'_, '_> {
     }
 
     fn file_error(&self, path: Rc<String>, error: FileError, at: Span) -> R<Value> {
-        let (tag, detail) = match error {
-            FileError::Read(ReadError::Io(err)) => ("Read", error_text(err)),
-            FileError::Read(ReadError::InvalidUtf8(offset)) => ("InvalidUtf8", unsigned(offset)),
-            FileError::Write(err) => ("Write", error_text(err)),
+        let (tag, err) = match error {
+            FileError::Read(ReadError::Io(err)) => ("Read", err),
+            FileError::Write(err) => ("Write", err),
+            FileError::Read(ReadError::InvalidUtf8(offset)) => {
+                return self.file_variant(
+                    "FileIoError",
+                    "InvalidUtf8",
+                    Fields::Two([Value::Str(path), unsigned(offset)]),
+                    &Site::Dynamic,
+                    at,
+                );
+            }
         };
+        let kind = self.file_variant(
+            "FileIoKind",
+            file_io::error_kind(&path, &err),
+            Fields::Empty,
+            &Site::Dynamic,
+            at,
+        )?;
+        let message = Value::Str(Rc::new(err.to_string()));
         self.file_variant(
             "FileIoError",
             tag,
-            Fields::Two([Value::Str(path), detail]),
+            vec![Value::Str(path), kind, message].into(),
             &Site::Dynamic,
             at,
         )
@@ -138,10 +159,6 @@ impl Interp<'_, '_> {
 enum FileError {
     Read(ReadError),
     Write(std::io::Error),
-}
-
-fn error_text(error: std::io::Error) -> Value {
-    Value::Str(Rc::new(error.to_string()))
 }
 
 fn unsigned(number: usize) -> Value {

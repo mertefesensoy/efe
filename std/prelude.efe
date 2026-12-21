@@ -245,8 +245,8 @@ enum Result[type T, type E] {
 
 /// A failed whole-file operation. Offsets are zero-based byte offsets.
 enum FileIoError {
-    Read(path: str, message: str),
-    Write(path: str, message: str),
+    Read(path: str, kind: FileIoKind, message: str),
+    Write(path: str, kind: FileIoKind, message: str),
     InvalidUtf8(path: str, offset: u64),
 }
 
@@ -283,4 +283,12 @@ fn list_to_bytes(items: list[u8]) -> tensor[u8; _] {
         out[i] = items[i];
     }
     out
+}
+
+/// A portable classification of the filesystem error in a read or write.
+enum FileIoKind {
+    NotFound,
+    PermissionDenied,
+    IsDirectory,
+    Other,
 }

@@ -1742,7 +1742,9 @@ G4, decided with the owner (2026-12-20):
      working directory.
 216. **Top-level items are private by default.** The contextual `pub`
      keyword applies only before a top-level item, like `enum` and
-     `struct`. A public function signature cannot name a private type.
+     `struct`. A public item's exposed types must be public. This applies
+     to function signatures, struct and layer fields, public layer methods,
+     enum variant fields, and annotated or inferred public constant types.
      A public struct exposes all its fields in G4.
 217. **Reject import cycles.** List the cycle chain with each import's
      source position. Initialize acyclic dependencies first and
@@ -1760,6 +1762,8 @@ G4, decided with the owner (2026-12-20):
      stripping. Use `str` and `tensor[u8; _]`. Record that `list[u8]`
      uses 16-byte value slots on the 64-bit runtime. The file API uses
      byte tensors. Decision 223 sets the deadline for byte-list packing.
+     Read and write failures carry a portable `FileIoKind` beside the OS
+     message.
 220. **Stage output in the destination directory.** Use a recognizably
      named temporary file and clean it up on failure. Replace an
      existing destination only after a successful write. A replacement
@@ -1769,7 +1773,10 @@ G4, decided with the owner (2026-12-20):
      call graph to reject the new file operations in module initializers
      and differentiated execution, including through helpers. Guard
      unresolved call paths in the interpreter. Static and runtime
-     diagnostics for the same context use the same message.
+     diagnostics for the same context use the same message. A function
+     taking a gradient is differentiated for its entire invocation. For
+     differentiated file effects, the diagnostic suggests doing the file
+     operation in the caller.
 222. **Compare bytes with a length-first prelude function.** Add
      `same_bytes(a: tensor[u8; _], b: tensor[u8; _]) -> bool` in Efe.
      Return `false` for unequal lengths before comparing elements, and
