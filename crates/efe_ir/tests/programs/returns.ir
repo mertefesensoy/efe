@@ -1,3 +1,4 @@
+efe-ir 1
 
 fn @drops(%x: unknown) @6:1..8:2 {
   %0 = const 1 : {integer} @7:9..7:10

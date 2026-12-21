@@ -1,3 +1,4 @@
+efe-ir 1
 
 fn @logic(%c: bool, %d: bool, %m: tensor[bool; 3], %u: unknown) -> bool @4:1..9:2 {
   %0 = if %c : bool @5:16..5:22 {

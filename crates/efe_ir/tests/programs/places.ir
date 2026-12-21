@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Pair[B] { a: tensor[f32; B, 4], b: tensor[f32; B] }
 
 fn @mask(%n: i64) -> tensor[f32; 4, 4] @6:1..14:2 {

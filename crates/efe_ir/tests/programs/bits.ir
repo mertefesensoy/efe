@@ -1,3 +1,4 @@
+efe-ir 1
 
 global @MASK: u32 @5:1..5:22 {
   %0 = const 63 : u32 @5:17..5:21

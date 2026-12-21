@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Config { d_model: i64, n_heads: i64, dropout: f32 }
 struct @Batch[B, N] { tokens: tensor[i32; B, N], targets: tensor[i32; B, N] }
 struct @Step { model: Model, velocity: Model, loss: f32 }

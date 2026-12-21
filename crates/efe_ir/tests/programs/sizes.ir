@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Pair[B] { a: tensor[f32; B, 4], b: tensor[f32; B] }
 struct @Outer[B] { p: Pair[B], k: i64 }
 struct @Box[N] { v: tensor[f32; N] }

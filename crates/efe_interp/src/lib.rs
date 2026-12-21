@@ -117,6 +117,20 @@ pub struct Options {
 /// stack, decide where a deep program stops.
 pub const STACK_SIZE: usize = 64 * 1024 * 1024;
 
+/// Writes exactly `data` to `path` the way an Efe program's file writes do
+/// (decision 220). The bytes go to a temporary file beside `path` first, and
+/// `path` is replaced only after they are all written, so a failed write
+/// leaves an existing file intact. `efe ir -o` writes with it too (decision
+/// 237). Nothing is synced to disk.
+///
+/// # Errors
+///
+/// The I/O error of creating, writing or renaming the temporary file, or
+/// `InvalidInput` when `path` names no file.
+pub fn write_file(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    file_io::write(path, data)
+}
+
 impl Default for Options {
     /// Seed 0 (decision 60), 1,000 calls (C21), 5,000 blocks, a 2 GiB tape
     /// (decision 66), a backstop 4 MiB below [`STACK_SIZE`], and moves on.

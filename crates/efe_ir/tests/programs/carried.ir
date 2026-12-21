@@ -1,3 +1,5 @@
+efe-ir 1
+
 enum @Option[type T] { Some(v: T), None }
 struct @Tagged[type T] where T: eq { tags: list[T], n: i64 }
 struct @Names { xs: list[str] }

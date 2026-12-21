@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Config { width: i64, heads: i64, rate: f32 }
 
 fn @mix(%a: f32, %b: f32, %c: f32) -> f32 @4:1..4:52 {

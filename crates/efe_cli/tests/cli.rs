@@ -360,6 +360,129 @@ fn ir_takes_exactly_one_readable_file() {
     assert!(stderr(&out).starts_with("error: cannot read no/such/file.efe"));
 }
 
+/// A folder under the system temp folder, removed when dropped.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("efe_cli_{}_{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).expect("create a scratch folder");
+        Self(path)
+    }
+
+    /// The names in the folder, sorted.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(&self.0)
+            .expect("read the scratch folder")
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Decisions 234 and 237: `-o` writes the exact canonical bytes, the same as
+/// stdout, whichever side of the file it is on.
+#[test]
+fn ir_o_writes_the_exact_bytes() {
+    let path = sample();
+    let dir = ScratchDir::new("ir_o_bytes");
+    let printed = efe(&["ir", &path]).stdout;
+    let golden = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe_ir/tests/snapshots/tiny_transformer.ir"),
+    )
+    .expect("read the IR snapshot");
+    assert!(golden.starts_with(b"efe-ir 1\n\n"));
+    for (name, args) in [("after.ir", 0), ("before.ir", 1)] {
+        let out_path = dir.0.join(name);
+        let out_arg = out_path.to_str().expect("UTF-8 path");
+        let args: Vec<&str> = if args == 0 {
+            vec!["ir", &path, "-o", out_arg]
+        } else {
+            vec!["ir", "-o", out_arg, &path]
+        };
+        let out = efe(&args);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{}",
+            stderr(&out)
+        );
+        let written = std::fs::read(&out_path).expect("read the written IR");
+        assert_eq!(written, printed, "{name}");
+        assert_eq!(written, golden, "{name}");
+        assert!(!written.contains(&b'\r') && !written.starts_with(&[0xEF, 0xBB, 0xBF]));
+    }
+    assert_eq!(dir.names(), ["after.ir", "before.ir"]);
+}
+
+/// Decision 237: a failed check writes nothing, so an existing file stays as
+/// it was and no temporary file is left beside it.
+#[test]
+fn ir_o_leaves_the_file_alone_when_the_check_fails() {
+    let bad = Scratch::new("ir_o_bad", b"fn f(a: f32, b: i64) -> f32 { a + b }\n");
+    let dir = ScratchDir::new("ir_o_keep");
+    let out_path = dir.0.join("out.ir");
+    std::fs::write(&out_path, b"keep me\n").expect("write the old output");
+    let out = efe(&[
+        "ir",
+        bad.path(),
+        "-o",
+        out_path.to_str().expect("UTF-8 path"),
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(std::fs::read(&out_path).expect("read"), b"keep me\n");
+    assert_eq!(dir.names(), ["out.ir"]);
+}
+
+#[test]
+fn ir_o_reports_a_failed_write_and_bad_arguments() {
+    let path = sample();
+    let dir = ScratchDir::new("ir_o_fail");
+    let missing = dir.0.join("no_such_folder").join("out.ir");
+    let out = efe(&["ir", &path, "-o", missing.to_str().expect("UTF-8 path")]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).starts_with("error: cannot write "),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+    for (args, message) in [
+        (&["ir", "a.efe", "-o"][..], "`-o` needs a file to write"),
+        (
+            &["ir", "a.efe", "-o", "x.ir", "-o", "y.ir"][..],
+            "`efe ir` takes `-o` once",
+        ),
+        (&["ir", "-o", "x.ir"][..], "`efe ir` needs exactly one file"),
+    ] {
+        let out = efe(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(stderr(&out).contains(message), "{}", stderr(&out));
+    }
+}
+
+/// Decision 238: with no declarations the text is the header line alone.
+#[test]
+fn ir_of_an_empty_file_is_the_header_line() {
+    let file = Scratch::new("ir_empty", b"");
+    let out = efe(&["ir", file.path()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(out.stdout, b"efe-ir 1\n");
+}
+
 // ----- `efe run` -----
 
 #[test]

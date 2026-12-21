@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Step { model: Lin, loss: f32 }
 layer @Lin {
   param W: tensor[f32; 4, 2] = @Lin.init.W

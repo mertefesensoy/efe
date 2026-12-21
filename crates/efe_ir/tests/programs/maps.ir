@@ -1,3 +1,5 @@
+efe-ir 1
+
 enum @Option[type T] { Some(v: T), None }
 struct @Groups { m: map[str, list[i64]] }
 

@@ -26,6 +26,9 @@
 //! - An op of type `()` whose value nothing uses (`local.set`, `print`,
 //!   `for`, a terminator) is printed without `%n =` and without a type.
 //! - Slots are `$name` (`$name.1` for a second variable of one name).
+//! - The text starts with the header line `efe-ir 1` (`crate::HEADER`), then
+//!   one blank line, then the declarations. A module with no declarations
+//!   prints the header line alone (decision 238).
 //! - Structs, layers and globals come first, then the functions in source
 //!   order; each global's init is printed in its place, in evaluation order.
 
@@ -50,7 +53,20 @@ pub(crate) fn print(m: &Module, src: &str, sources: Option<&Sources>) -> String 
         out: String::new(),
     };
     p.module();
-    p.out
+    framed(&p.out)
+}
+
+/// The text around the declarations `body`, which may start with the blank
+/// line that precedes a global or function: the header line, then one blank
+/// line and the declarations. With no declarations the text is the header
+/// line alone (decision 238).
+fn framed(body: &str) -> String {
+    let body = body.strip_prefix('\n').unwrap_or(body);
+    if body.is_empty() {
+        format!("{}\n", crate::HEADER)
+    } else {
+        format!("{}\n\n{body}", crate::HEADER)
+    }
 }
 
 struct Printer<'m, 'l> {
@@ -619,4 +635,26 @@ fn decl_params(m: &Module, dims: &[DefId], types: &[DefId]) -> String {
         .chain(types.iter().map(|t| format!("type {}", m.def_name(*t))))
         .collect();
     format!("[{}]", names.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::framed;
+
+    #[test]
+    fn the_header_comes_first_then_one_blank_line() {
+        // No declarations: the header line alone.
+        assert_eq!(framed(""), "efe-ir 1\n");
+        // Layouts print without a blank line before them ...
+        assert_eq!(
+            framed("struct @S { x: i64 }\n"),
+            "efe-ir 1\n\nstruct @S { x: i64 }\n"
+        );
+        // ... and a global or function with one, which the header's
+        // blank line replaces.
+        assert_eq!(
+            framed("\nfn @main() @1:1..1:13 {\n  return @1:11..1:13\n}\n"),
+            "efe-ir 1\n\nfn @main() @1:1..1:13 {\n  return @1:11..1:13\n}\n"
+        );
+    }
 }

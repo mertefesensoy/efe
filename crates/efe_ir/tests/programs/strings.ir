@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Row { label: str, count: i64 }
 
 global @NAME: str @7:1..7:26 {

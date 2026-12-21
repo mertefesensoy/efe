@@ -1,3 +1,5 @@
+efe-ir 1
+
 layer @Scale {
   param s: tensor[f32; 3] = @Scale.init.s
   fn apply = @Scale.apply

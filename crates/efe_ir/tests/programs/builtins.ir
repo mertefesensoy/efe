@@ -1,3 +1,4 @@
+efe-ir 1
 
 fn @builtins(%x: tensor[f32; 4, 6], %n: i64) -> f32 @3:1..13:2 {
   %0 = const 0 : {integer} @4:30..4:31

@@ -1,3 +1,5 @@
+efe-ir 1
+
 struct @Named { name: str, shape: Shape }
 enum @Shape { Circle(r: f32), Rect(w: f32, h: f32), Empty }
 enum @List { Cons(head: i64, tail: List), Nil }

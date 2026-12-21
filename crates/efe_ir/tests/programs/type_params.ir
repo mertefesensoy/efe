@@ -1,3 +1,5 @@
+efe-ir 1
+
 enum @Option[type T] { Some(v: T), None }
 enum @Result[type T, type E] { Ok(v: T), Err(e: E) }
 struct @Pair[type A, type B] { a: A, b: B }

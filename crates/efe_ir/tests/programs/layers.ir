@@ -1,3 +1,5 @@
+efe-ir 1
+
 layer @Lin[O] {
   param W: tensor[f32; _, O]
   param b: tensor[f32; O] = @Lin.init.b

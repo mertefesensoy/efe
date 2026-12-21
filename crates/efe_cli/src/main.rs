@@ -2,7 +2,9 @@
 //!
 //! ```text
 //! efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
-//! efe ir <file.efe>         check a file, then print its intermediate representation
+//! efe ir <file.efe> [-o <out.ir>]
+//!                           check a file, then print its intermediate representation,
+//!                           or write its exact bytes to <out.ir>
 //! efe run <file.efe> [--seed N] [-- <args>...]
 //!                           check a file, then run its `fn main()`
 //! efe --help                print usage
@@ -72,14 +74,15 @@ const RUN_STACK: usize = efe_interp::STACK_SIZE;
 
 const USAGE: &str = "\
 usage: efe check <file.efe>...
-       efe ir <file.efe>
+       efe ir <file.efe> [-o <out.ir>]
        efe run <file.efe> [--seed N] [-- <args>...]
        efe --help
        efe --version
 
 commands:
   check    lex, parse, resolve and type-check each file; print every diagnostic
-  ir       check a file, then print its intermediate representation
+  ir       check a file, then print its intermediate representation;
+           -o writes its exact bytes to a file, the input an IR reader accepts
   run      check a file, then run its `fn main()`; --seed N seeds `normal` and `uniform`
 ";
 
@@ -99,15 +102,14 @@ fn main() -> ExitCode {
             }
             check_files(&files)
         }
-        Some("ir") => {
-            let files: Vec<OsString> = args.collect();
-            if files.len() != 1 {
-                eprintln!("error: `efe ir` needs exactly one file");
+        Some("ir") => match ir_args(args) {
+            Ok((file, out)) => ir_file(&file, out.as_deref()),
+            Err(message) => {
+                eprintln!("error: {message}");
                 eprint!("{USAGE}");
-                return ExitCode::from(2);
+                ExitCode::from(2)
             }
-            ir_file(&files[0])
-        }
+        },
         Some("run") => run_file(args.collect()),
         Some("--help" | "-h" | "help") => write_stdout(USAGE),
         Some("--version" | "-V") => write_stdout(&format!("efe {}\n", env!("CARGO_PKG_VERSION"))),
@@ -163,9 +165,35 @@ fn check_files(files: &[OsString]) -> ExitCode {
     ExitCode::from(status)
 }
 
-/// Checks one file and prints its IR on stdout; diagnostics go to stderr as
-/// for `efe check`.
-fn ir_file(file: &OsString) -> ExitCode {
+/// The arguments of `efe ir`: exactly one file and at most one `-o <out>`,
+/// in either order.
+fn ir_args(args: impl Iterator<Item = OsString>) -> Result<(OsString, Option<OsString>), String> {
+    let mut args = args;
+    let mut files = Vec::new();
+    let mut out = None;
+    while let Some(arg) = args.next() {
+        if arg == "-o" {
+            let Some(path) = args.next() else {
+                return Err("`-o` needs a file to write".to_owned());
+            };
+            if out.replace(path).is_some() {
+                return Err("`efe ir` takes `-o` once".to_owned());
+            }
+        } else {
+            files.push(arg);
+        }
+    }
+    match <[OsString; 1]>::try_from(files) {
+        Ok([file]) => Ok((file, out)),
+        Err(_) => Err("`efe ir` needs exactly one file".to_owned()),
+    }
+}
+
+/// Checks one file and prints its IR on stdout, or with `-o` writes exactly
+/// its bytes to `out` (decisions 234 and 237): the canonical text an IR
+/// reader accepts, whatever the shell would do to stdout. Diagnostics go to
+/// stderr as for `efe check`, and a failed check writes nothing.
+fn ir_file(file: &OsString, out: Option<&std::ffi::OsStr>) -> ExitCode {
     let path = Path::new(file);
     let shown = path.display().to_string();
     let text = match read_source(path) {
@@ -177,7 +205,16 @@ fn ir_file(file: &OsString) -> ExitCode {
     };
     let result = on_big_stack(CHECK_STACK, || ir_source(path, &shown, &text));
     match result {
-        Ok(Ok(ir)) => write_stdout(&ir),
+        Ok(Ok(ir)) => match out {
+            None => write_stdout(&ir),
+            Some(out) => match efe_interp::write_file(Path::new(out), ir.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: cannot write {}: {e}", Path::new(out).display());
+                    ExitCode::from(2)
+                }
+            },
+        },
         Ok(Err(report)) => {
             eprint!("{report}");
             ExitCode::from(1)
