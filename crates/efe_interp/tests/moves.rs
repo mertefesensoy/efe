@@ -30,7 +30,95 @@ fn both(src: &str) -> (String, u64) {
     (on, stats.copies)
 }
 
-/// The five shapes of decision 122, each `n` times with a `piece` of text
+/// Separately lowered integer expressions must name the same bucket.
+fn repeated_key_shapes(steps: usize) -> [(&'static str, String); 5] {
+    let group = |buckets, init, append, bucket| {
+        format!(
+            "fn main() {{
+    let n: i64 = {buckets};
+    {init}
+    for i in 0..{steps} {{ {append} }}
+    let mut count = 0;
+    for k in 0..n {{ count = count + len({bucket}); }}
+    print(count);
+}}"
+        )
+    };
+    let list = "let mut xs: list[list[i64]] = []; for k in 0..n { xs = push(xs, []); }";
+    let map = "let mut m: map[i64, list[i64]] = [:];";
+    [
+        (
+            "a list of lists at a repeated remainder",
+            group(100, list, "xs[i % 100] = push(xs[i % 100], i);", "xs[k]"),
+        ),
+        (
+            "a map of lists at a repeated remainder",
+            group(
+                100,
+                map,
+                "m[i % 100] = push(get_or(m, i % 100, []), i);",
+                "m[k]",
+            ),
+        ),
+        (
+            "a list of lists at a repeated sum inside a remainder",
+            group(
+                10,
+                list,
+                "xs[(i + 1) % n] = push(xs[(i + 1) % n], i);",
+                "xs[k]",
+            ),
+        ),
+        (
+            "a list of lists at a repeated bit mask",
+            group(8, list, "xs[i & 7] = push(xs[i & 7], i);", "xs[k]"),
+        ),
+        (
+            "a map of lists at a repeated offset remainder",
+            group(
+                11,
+                map,
+                "m[i % 10 + 1] = push(get_or(m, i % 10 + 1, []), i);",
+                "get_or(m, k, [])",
+            ),
+        ),
+    ]
+}
+
+fn constant_key_shapes(steps: usize) -> [(&'static str, String); 3] {
+    let group = |global, local, divisor| {
+        format!(
+            "{global}
+fn main() {{
+    {local}
+    let mut xs: list[list[str]] = [];
+    for k in 0..10 {{ xs = push(xs, []); }}
+    for i in 0..{steps} {{
+        xs[(i + 1) % {divisor}] = push(xs[(i + 1) % {divisor}], \"x\");
+    }}
+    let mut count = 0;
+    for bucket in xs {{ count = count + len(bucket); }}
+    print(count);
+}}"
+        )
+    };
+    [
+        (
+            "a list of lists at a repeated untyped local divisor",
+            group("", "let n = 10;", "n"),
+        ),
+        (
+            "a list of lists at a repeated untyped global divisor",
+            group("let N = 10;", "", "N"),
+        ),
+        (
+            "a list of lists at a repeated typed global divisor",
+            group("let N: i64 = 10;", "", "N"),
+        ),
+    ]
+}
+
+/// The shapes of decision 122 and later, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
     let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\nfn hide(x) -> _ {\n    x\n}\n\nstruct LM {\n    m: map[str, list[i64]];\n}\n\nstruct LC {\n    m: map[str, i64];\n}\n\nfn total(m: map[str, i64]) -> i64 {\n    let mut s = 0;\n    for v in values(m) {\n        s = s + v;\n    }\n    s\n}\n\n";
@@ -42,7 +130,7 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             ),
         )
     };
-    vec![
+    let mut shapes = vec![
         body(
             "a local",
             "let mut out = \"\";",
@@ -234,7 +322,10 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "st.w[1] = st.w[1] + 1.0;",
             "i64(st.w[1])",
         ),
-    ]
+    ];
+    shapes.extend(repeated_key_shapes(n));
+    shapes.extend(constant_key_shapes(n));
+    shapes
 }
 
 #[test]
@@ -301,6 +392,125 @@ fn every_shape_takes_linear_time() {
             ratio < 8.0,
             "{name}: 40,000 appends took {tl:?}, 10,000 took {ts:?}: {ratio:.1}x, not linear"
         );
+    }
+}
+
+#[test]
+fn unchanged_mutable_operands_and_nested_remainders_match() {
+    let src = "fn main() {
+        let mut xs: list[list[i64]] = [[], []];
+        let mut k: i64 = 0;
+        while k < 6 {
+            xs[(k % 4) % 2] = push(xs[(k % 4) % 2], k);
+            k = k + 1;
+        }
+        print(xs[0], xs[1]);
+    }";
+    assert_eq!(both(src), ("[0, 2, 4] [1, 3, 5]\n".into(), 0));
+}
+
+#[test]
+fn only_identical_integer_expressions_refill_an_index() {
+    for (append, want) in [
+        ("xs[a % 3] = push(xs[a % 2], 9);", "[0] [1] [0, 9]\n"),
+        ("xs[b % a] = push(xs[a % b], 9);", "[0] [0, 9] [2]\n"),
+        ("xs[a - b] = push(xs[a % b], 9);", "[0] [0, 9] [2]\n"),
+        (
+            "xs[k % 2] = { let out = push(xs[k % 2], 9); k = 1; out };",
+            "[0] [0, 9] [2]\n",
+        ),
+        (
+            "xs[key(1) % 2] = push(xs[key(0) % 2], 9);",
+            "0\n1\n[0] [0, 9] [2]\n",
+        ),
+    ] {
+        let src = format!(
+            "fn key(k: i64) -> i64 {{ print(k); k }}
+            fn main() {{
+                let a: i64 = 2;
+                let b: i64 = 1;
+                let mut k: i64 = 0;
+                let mut xs: list[list[i64]] = [[0], [1], [2]];
+                {append}
+                print(xs[0], xs[1], xs[2]);
+            }}"
+        );
+        assert_eq!(both(&src).0, want);
+    }
+
+    let src = "fn main() {
+        let mut xs: list[list[i64]] = [];
+        for i in 0..257 {
+            let bucket: list[i64] = [i];
+            xs = push(xs, bucket);
+        }
+        xs[128_u16 << 1] = push(xs[128_u8 << 1], 9);
+        print(xs[0], xs[256]);
+    }";
+    assert_eq!(both(src).0, "[0] [0, 9]\n");
+
+    let src = "let N = 2;
+    let M: i64 = 3;
+    fn main() {
+        let a: i64 = 2;
+        let mut xs: list[list[i64]] = [[0], [1], [2]];
+        xs[a % N] = push(xs[a % M], 9);
+        print(xs[0], xs[2]);
+    }";
+    assert_eq!(both(src).0, "[2, 9] [2]\n");
+}
+
+#[test]
+fn fixed_width_integer_operators_can_name_a_bucket() {
+    for (key, index) in [
+        ("a + b", 3),
+        ("a - b", 1),
+        ("a * b", 2),
+        ("a / b", 2),
+        ("a % b", 0),
+        ("a & b", 0),
+        ("a | b", 3),
+        ("a ^ b", 3),
+        ("a << count", 4),
+        ("a >> 1", 1),
+        ("-(-b)", 1),
+    ] {
+        let src = format!(
+            "fn main() {{
+                let a: i64 = 2;
+                let b: i64 = 1;
+                let count: u8 = 1;
+                let mut xs: list[list[i64]] = [[0], [1], [2], [3], [4]];
+                xs[{key}] = push(xs[{key}], 9);
+                print(xs[{index}]);
+            }}"
+        );
+        assert_eq!(both(&src), (format!("[{index}, 9]\n"), 0), "{key}");
+    }
+}
+
+#[test]
+fn repeated_integer_expressions_keep_arithmetic_errors() {
+    for (key, arg, message) in [
+        ("1 % d", 0, "by zero"),
+        ("1 / d", 0, "by zero"),
+        ("d + 1", 127, "overflows"),
+        ("-d", -128, "overflows"),
+        ("d << count", 1, "shift count"),
+    ] {
+        // Pass the integer at run time so the checker's known-value rules
+        // do not reject the operation before the interpreter reaches it.
+        let src = format!(
+            "fn run(d: i8, count: i64) {{
+                let mut xs: list[list[i64]] = [[0]];
+                xs[{key}] = push(xs[{key}], 9);
+            }}
+            fn main() {{ run({arg}, 64); }}"
+        );
+        let on = outcome(&src, &Options::default()).unwrap_err();
+        let without = outcome(&src, &off()).unwrap_err();
+        assert_eq!(on, without);
+        assert!(on.contains(message), "{on}");
     }
 }
 
