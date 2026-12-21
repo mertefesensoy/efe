@@ -1,8 +1,9 @@
 //! Source discovery for G4. Each command starts a new graph at its entry file.
 
-use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use efe_parser::{ParseOutput, Span};
@@ -24,6 +25,31 @@ struct File {
     imports: std::vec::IntoIter<Import>,
     /// The import in the previous stack frame that opened this file.
     from: Option<Span>,
+}
+
+#[derive(Default)]
+struct DirectoryListing {
+    names: HashSet<OsString>,
+    /// A name found before a traversal error is still usable.
+    error: Option<io::Error>,
+}
+
+impl DirectoryListing {
+    fn read(path: &Path) -> io::Result<Self> {
+        let mut listing = Self::default();
+        for entry in std::fs::read_dir(path)? {
+            match entry {
+                Ok(entry) => {
+                    listing.names.insert(entry.file_name());
+                }
+                Err(err) => {
+                    listing.error = Some(err);
+                    break;
+                }
+            }
+        }
+        Ok(listing)
+    }
 }
 
 /// Loads the reachable graph in dependency order. A standalone entry can use
@@ -51,6 +77,7 @@ pub(super) fn load(
     }];
     let mut active = HashMap::new();
     let mut loaded = HashSet::new();
+    let mut directories = HashMap::new();
     let mut sources = Sources::default();
     while let Some(file) = stack.last_mut() {
         if let Some(import) = file.imports.next() {
@@ -60,7 +87,7 @@ pub(super) fn load(
             if let Some(&start) = active.get(&import.module) {
                 return Err(cycle(&stack, start, import.span));
             }
-            let path = find_module(root, &import.module)
+            let path = find_module(root, &import.module, &mut directories)
                 .map_err(|message| import_error(file, import.span, &message))?;
             if entry_identity
                 .as_ref()
@@ -114,7 +141,11 @@ fn imports(path: &Path, text: &str, parsed: &ParseOutput<'_>) -> Result<Vec<Impo
         .collect())
 }
 
-fn find_module(root: &Path, module: &str) -> Result<PathBuf, String> {
+fn find_module(
+    root: &Path,
+    module: &str,
+    directories: &mut HashMap<PathBuf, DirectoryListing>,
+) -> Result<PathBuf, String> {
     let mut components = module.split('.').peekable();
     if components.peek() == Some(&"std") {
         return Err(format!("`{module}` is in the reserved `std` namespace"));
@@ -128,17 +159,19 @@ fn find_module(root: &Path, module: &str) -> Result<PathBuf, String> {
         };
         // On case-insensitive filesystems opening the constructed path would
         // also find differently cased entries. Match the stored names first.
-        let entries = std::fs::read_dir(&path)
-            .map_err(|err| format!("cannot find module `{module}` in {}: {err}", path.display()))?;
-        let mut found = false;
-        for entry in entries {
-            let entry = entry.map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-            if entry.file_name() == OsStr::new(&name) {
-                found = true;
-                break;
+        let listing = match directories.entry(path.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let listing = DirectoryListing::read(&path).map_err(|err| {
+                    format!("cannot find module `{module}` in {}: {err}", path.display())
+                })?;
+                entry.insert(listing)
             }
-        }
-        if !found {
+        };
+        if !listing.names.contains(OsStr::new(&name)) {
+            if let Some(err) = &listing.error {
+                return Err(format!("cannot read {}: {err}", path.display()));
+            }
             return Err(format!(
                 "cannot find module `{module}`: expected exact on-disk name `{name}` in {}",
                 path.display()
@@ -254,4 +287,68 @@ fn diagnostics<T>(errors: Vec<T>, render: impl Fn(T) -> (usize, String)) -> Repo
         report.push('\n');
     }
     (report, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct Fixture(PathBuf);
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn repeated_lookups_reuse_one_listing_per_directory_path() {
+        let root =
+            std::env::temp_dir().join(format!("efe_directory_listings_{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        let root = &fixture.0;
+        let shared = root.join("shared");
+        let deep = shared.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        for relative in [
+            "sibling.efe",
+            "shared/side.efe",
+            "shared/deep/a.efe",
+            "shared/deep/b.efe",
+        ] {
+            fs::write(root.join(relative), "").unwrap();
+        }
+
+        let mut directories = HashMap::new();
+        assert_eq!(
+            find_module(root, "shared.deep.a", &mut directories).unwrap(),
+            deep.join("a.efe")
+        );
+        assert_eq!(directories.len(), 3);
+        assert!(directories.contains_key(root));
+        assert!(directories.contains_key(&shared));
+        assert!(directories.contains_key(&deep));
+
+        // Files added after the first lookup are only seen by a fresh load.
+        // This also detects a lookup that enumerates a cached path again.
+        for dir in [root, &shared, &deep] {
+            fs::write(dir.join("late.efe"), "").unwrap();
+        }
+        for module in ["sibling", "shared.side", "shared.deep.b"] {
+            find_module(root, module, &mut directories).unwrap();
+        }
+        let mut fresh = HashMap::new();
+        for module in ["late", "shared.late", "shared.deep.late"] {
+            let error = find_module(root, module, &mut directories).unwrap_err();
+            assert!(
+                error.contains("expected exact on-disk name `late.efe`"),
+                "{error}"
+            );
+            find_module(root, module, &mut fresh).unwrap();
+        }
+        assert_eq!(directories.len(), 3);
+        assert_eq!(fresh.len(), 3);
+    }
 }

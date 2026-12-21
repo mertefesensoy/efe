@@ -210,10 +210,11 @@ text. These fixes have their own commit.
 On Windows, all 19 module and file I/O integration tests and workspace
 Clippy passed after the fixes.
 
-**TODO for module loading.** Exact-case lookup rereads each directory
-for every import. The owner measured 1.6 s for 3,000 modules and 5.7 s
-for 6,000, with 96% of time in directory reads. Cache each directory's
-listing once per load so multiple imports can share the case check.
+**Directory-listing follow-up.** At G4, exact-case lookup reread each
+directory for every import. The owner measured 1.6 s for 3,000 modules
+and 5.7 s for 6,000, with 96% of time in directory reads. The
+[directory-listing cache](2026-12-21-module-directory-cache.md) shares
+the exact-name lookup across imports in each load.
 
 ## Exit checks
 
