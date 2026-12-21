@@ -30,7 +30,40 @@ fn both(src: &str) -> (String, u64) {
     (on, stats.copies)
 }
 
-/// The five shapes of decision 122, each `n` times with a `piece` of text
+/// Two separately lowered remainders must name the same bucket in decision 190.
+fn repeated_key_shapes(n: usize) -> [(&'static str, String); 2] {
+    let group = |init, append, bucket| {
+        format!(
+            "fn main() {{
+    {init}
+    for i in 0..{n} {{ {append} }}
+    let mut count = 0;
+    for k in 0..100 {{ count = count + len({bucket}); }}
+    print(count);
+}}"
+        )
+    };
+    [
+        (
+            "a list of lists at a repeated remainder",
+            group(
+                "let mut xs: list[list[i64]] = []; for k in 0..100 { xs = push(xs, []); }",
+                "xs[i % 100] = push(xs[i % 100], i);",
+                "xs[k]",
+            ),
+        ),
+        (
+            "a map of lists at a repeated remainder",
+            group(
+                "let mut m: map[i64, list[i64]] = [:];",
+                "m[i % 100] = push(get_or(m, i % 100, []), i);",
+                "m[k]",
+            ),
+        ),
+    ]
+}
+
+/// The shapes of decision 122 and later, each `n` times with a `piece` of text
 /// (or, for the tensors, a write per step), printing a length or a sum.
 fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
     let header = "struct In {\n    out: str;\n}\n\nstruct St {\n    out: str;\n    a: In;\n    w: tensor[f32; 4];\n    n: i64;\n}\n\nfn emit(out: str, piece: str) -> str {\n    out + piece\n}\n\nfn step(x: tensor[f32; 4]) -> tensor[f32; 4] {\n    let mut y = x;\n    y[0] = y[0] + 1.0;\n    y\n}\n\nfn next(st: St, piece: str) -> St {\n    St(out: st.out + piece, a: st.a, w: st.w, n: st.n + 1)\n}\n\nfn next2(st: St, piece: str) -> St {\n    let n = st.n + 1;\n    St(out: st.out + piece, a: st.a, w: st.w, n: n)\n}\n\nfn idg[type T](x: T) -> T {\n    x\n}\n\nstruct L {\n    xs: list[i64];\n}\n\nfn add(xs: list[i64], x: i64) -> list[i64] {\n    push(xs, x)\n}\n\nfn hide(x) -> _ {\n    x\n}\n\nstruct LM {\n    m: map[str, list[i64]];\n}\n\nstruct LC {\n    m: map[str, i64];\n}\n\nfn total(m: map[str, i64]) -> i64 {\n    let mut s = 0;\n    for v in values(m) {\n        s = s + v;\n    }\n    s\n}\n\n";
@@ -42,7 +75,7 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             ),
         )
     };
-    vec![
+    let mut shapes = vec![
         body(
             "a local",
             "let mut out = \"\";",
@@ -234,7 +267,9 @@ fn shapes(n: usize, piece: &str) -> Vec<(&'static str, String)> {
             "st.w[1] = st.w[1] + 1.0;",
             "i64(st.w[1])",
         ),
-    ]
+    ];
+    shapes.extend(repeated_key_shapes(n));
+    shapes
 }
 
 #[test]
@@ -302,6 +337,62 @@ fn every_shape_takes_linear_time() {
             "{name}: 40,000 appends took {tl:?}, 10,000 took {ts:?}: {ratio:.1}x, not linear"
         );
     }
+}
+
+#[test]
+fn unchanged_mutable_operands_and_nested_remainders_match() {
+    let src = "fn main() {
+        let mut xs: list[list[i64]] = [[], []];
+        let mut k: i64 = 0;
+        while k < 6 {
+            xs[(k % 4) % 2] = push(xs[(k % 4) % 2], k);
+            k = k + 1;
+        }
+        print(xs[0], xs[1]);
+    }";
+    assert_eq!(both(src), ("[0, 2, 4] [1, 3, 5]\n".into(), 0));
+}
+
+#[test]
+fn only_identical_remainders_refill_an_index() {
+    for (append, want) in [
+        ("xs[a % 3] = push(xs[a % 2], 9);", "[0] [1] [0, 9]\n"),
+        ("xs[b % a] = push(xs[a % b], 9);", "[0] [0, 9] [2]\n"),
+        (
+            "xs[k % 2] = { let out = push(xs[k % 2], 9); k = 1; out };",
+            "[0] [0, 9] [2]\n",
+        ),
+        (
+            "xs[key(1) % 2] = push(xs[key(0) % 2], 9);",
+            "0\n1\n[0] [0, 9] [2]\n",
+        ),
+    ] {
+        let src = format!(
+            "fn key(k: i64) -> i64 {{ print(k); k }}
+            fn main() {{
+                let a: i64 = 2;
+                let b: i64 = 1;
+                let mut k: i64 = 0;
+                let mut xs: list[list[i64]] = [[0], [1], [2]];
+                {append}
+                print(xs[0], xs[1], xs[2]);
+            }}"
+        );
+        assert_eq!(both(&src).0, want);
+    }
+}
+
+#[test]
+fn repeated_remainder_keeps_arithmetic_errors() {
+    let src = "fn run(d: i64) {
+        let mut xs: list[list[i64]] = [[0]];
+        xs[1 % d] = push(xs[1 % d], 9);
+    }
+    fn main() { run(0); }";
+    let on = outcome(src, &Options::default()).unwrap_err();
+    let without = outcome(src, &off()).unwrap_err();
+    assert_eq!(on, without);
+    assert!(on.contains("by zero"), "{on}");
 }
 
 #[test]

@@ -28,8 +28,9 @@
 //!   decision 190): `xs[i] = push(xs[i], v)` moves the item out of the list
 //!   in `xs`, as a field moves out of a struct. A path step is a field or an
 //!   index ([`Step`]); an index names its item by a [`Key`] that is the same
-//!   at the read and the write: a constant, an SSA value, or a `let mut`
-//!   variable not written between them. An index step ends a path, on a
+//!   at the read and the write: a constant, an SSA value, a `let mut`
+//!   variable not written between them, or a typed scalar integer remainder
+//!   with the same operands. An index step ends a path, on a
 //!   list. Two index steps may name the same item unless both are different
 //!   constants, so a read is checked against every step it may overlap,
 //!   while a write removes only the path it names exactly. G3c's `m[k]`
@@ -45,8 +46,9 @@
 
 use std::collections::HashMap;
 
-use efe_check::ty::Ty;
-use efe_ir::{Function, Module, Op, OpKind, Region, SlotId, ValueId};
+use efe_check::ty::{Dt, Ty, is_int};
+use efe_ir::{BinOp, Function, Module, Op, OpKind, Region, SlotId, ValueId};
+use efe_parser::ElemType;
 
 /// A `local.get`: the slot's last read before it is written, so it takes the
 /// slot's value and leaves the slot empty.
@@ -84,6 +86,8 @@ pub(crate) enum Key {
     /// A text constant, a map's key (Stage G3c): the same text names the
     /// same key wherever it is written; the number stands for the text.
     Text(u32),
+    /// A scalar integer remainder, interned by type and ordered operands.
+    Remainder(u32),
 }
 
 impl Step {
@@ -168,6 +172,7 @@ pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
         m,
         def: vec![None; n],
         versions: HashMap::new(),
+        remainders: HashMap::new(),
         users: vec![Vec::new(); n],
         flags: vec![0; n],
         takes: vec![Vec::new(); n],
@@ -175,7 +180,7 @@ pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
         texts: std::cell::RefCell::new(HashMap::new()),
     };
     a.index(&f.body);
-    a.version(&f.body, &mut HashMap::new(), &mut 0);
+    a.version(&f.body, &mut HashMap::new(), &mut 0, &mut HashMap::new());
     a.live(&f.body, &Live::new(), true);
     Moves {
         flags: a.flags,
@@ -190,6 +195,8 @@ struct Analysis<'f> {
     /// The version of each `local.get`'s slot (decision 190): two reads of
     /// one slot at one version read the same value.
     versions: HashMap<u32, u32>,
+    /// The identity of each settled scalar integer `rem` result.
+    remainders: HashMap<ValueId, u32>,
     /// The op defining each value (`None` for a parameter or a loop variable).
     def: Vec<Option<&'f Op>>,
     /// The ops reading each value.
@@ -230,8 +237,15 @@ impl<'f> Analysis<'f> {
     /// Gives each `local.get` its slot's version, in program order: a write
     /// to the slot, and a region or loop that may write it, starts a new
     /// one. A loop's body starts with new versions for the slots it writes,
-    /// since a pass may follow another.
-    fn version(&mut self, r: &'f Region, cur: &mut HashMap<u32, u32>, next: &mut u32) {
+    /// since a pass may follow another. At a remainder, its operands already
+    /// have their identities, including the slot version when they were read.
+    fn version(
+        &mut self,
+        r: &'f Region,
+        cur: &mut HashMap<u32, u32>,
+        next: &mut u32,
+        remainders: &mut HashMap<(ElemType, Key, Key), u32>,
+    ) {
         for op in &r.ops {
             match &op.kind {
                 OpKind::LocalGet(s) => {
@@ -241,6 +255,17 @@ impl<'f> Analysis<'f> {
                 OpKind::LocalSet(s, _) => {
                     *next += 1;
                     cur.insert(s.0, *next);
+                }
+                OpKind::Binary(BinOp::Rem, lhs, rhs) => {
+                    if let Some(dtype) = self.scalar_integer(op.result).filter(|&dtype| {
+                        self.scalar_integer(*lhs) == Some(dtype)
+                            && self.scalar_integer(*rhs) == Some(dtype)
+                    }) {
+                        let operands = (dtype, self.key(*lhs), self.key(*rhs));
+                        let next = u32::try_from(remainders.len()).expect("one identity per value");
+                        let id = *remainders.entry(operands).or_insert(next);
+                        self.remainders.insert(op.result, id);
+                    }
                 }
                 _ => {}
             }
@@ -263,9 +288,19 @@ impl<'f> Analysis<'f> {
             }
             for inner in regions {
                 let mut c = cur.clone();
-                self.version(inner, &mut c, next);
+                self.version(inner, &mut c, next, remainders);
             }
             fresh(cur, next);
+        }
+    }
+
+    fn scalar_integer(&self, v: ValueId) -> Option<ElemType> {
+        match self.f.values.get(v.0 as usize) {
+            Some(Ty::Tensor(t)) if t.shape.is_scalar() => match t.dtype {
+                Dt::Known(dtype) if is_int(dtype) => Some(dtype),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -282,7 +317,10 @@ impl<'f> Analysis<'f> {
             Some(OpKind::LocalGet(s)) => {
                 Key::Slot(s.0, self.versions.get(&v.0).copied().unwrap_or(0))
             }
-            _ => Key::Value(v.0),
+            _ => self
+                .remainders
+                .get(&v)
+                .map_or(Key::Value(v.0), |&id| Key::Remainder(id)),
         }
     }
 
