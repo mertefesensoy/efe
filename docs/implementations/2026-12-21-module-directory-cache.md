@@ -1,7 +1,8 @@
 # Directory listings during module loading
 
 - **Date:** 2026-12-21
-- **Status:** implemented. Acceptance awaits the owner's Linux timings.
+- **Status:** implemented. Passed the owner's Linux review on 21 December
+  2026 with no findings.
 - **Scope:** `crates/efe_cli` (module discovery and its tests), the G4 record
 
 ## 1. Problem / Motivation
@@ -9,11 +10,12 @@
 G4 resolves `import a.b.c` to `a/b/c.efe` under the entry file's directory
 (decision 215) and requires every component to match an on-disk name
 exactly, also on case-insensitive filesystems. It enforced that by
-enumerating the directory for every component of every import. One file
-importing N sibling modules from one directory therefore read about N
-entries N times. The owner's review of G4 measured 0.44 s, 1.62 s and
-5.68 s for 1,500, 3,000 and 6,000 such modules on Linux at `4ea6993`, with
-96% of the time in directory reads.
+enumerating the directory for every component of every import, stopping
+at the first matching name. N imports of modules from one directory
+therefore scanned up to N entries each. The owner's review of G4 measured
+0.44 s, 1.62 s and 5.68 s on Linux at `4ea6993` for an import chain of
+1,500, 3,000 and 6,000 one-function modules in one directory, run with
+`efe run`. Directory reads took 96% of that time.
 
 This is the third of the five pre-freeze changes. Its acceptance checks:
 
@@ -22,8 +24,9 @@ This is the third of the five pre-freeze changes. Its acceptance checks:
 - linear loading time at 1,500, 3,000 and 6,000 modules.
 
 Acceptance rests on the direct read-count test and on the owner's Linux
-timings against that baseline (decision 231). The Windows timings in §6
-were disturbed and show the shape of the change only.
+timings against that baseline (decision 231). Both passed; see the Linux
+review in §6. The Windows timings in §6 were disturbed and show the shape
+of the change only.
 
 ## 2. What Changed
 
@@ -85,10 +88,14 @@ and `loaded` sets. Output order does not depend on it.
 lookups in total, and let D be the number of distinct directories those
 lookups reach. Let `e(d)` be the number of entries in directory `d`.
 
-- Before: every lookup enumerates its directory, so the entries read are
-  Σ over lookups of `e(dir)`. For the benchmark, one file importing N
-  siblings from `group/`, each import enumerates the entry directory and
-  `group`. That is N·(2 + N) entries, so time grows as N².
+- Before: every lookup enumerated its directory until it found the name,
+  so it read up to `e(dir)` entries. The total is at most Σ over lookups
+  of `e(dir)`. In the Windows benchmark, one file importing N siblings from
+  `group/`, each import scans the entry directory and `group`, so a load
+  reads up to N·(2 + N) entries. N·(2 + N) is a ceiling: on average a
+  lookup scans about half of a directory, which is still quadratic, so
+  time grows as N². The owner's import chain is quadratic the same way:
+  each module adds one lookup into a directory of about N entries.
 - After: each distinct directory is enumerated once, so the entries read
   are Σ over the D directories of `e(d)`. For the benchmark that is
   2 + N. Each lookup is an expected O(1) hash probe, so time grows as N.
@@ -123,34 +130,40 @@ binary, the median, minimum and maximum of its samples.
 
 **Owner decisions, 21 December 2026.** These enter `memory/MEMORY.md` as
 225 onward in the docs PR (`docs/pre-freeze-plan`), which lands after
-PR #32 adds decision 224.
+PR #32 adds decision 224. The entries below are copied word for word from
+that file on the docs branch, so "this log" means `memory/MEMORY.md`.
 
-225. **Scope of the cache PR.** The PR contains the loader code, its tests,
-     this record and the G4 record's module-loading paragraph rewritten
-     against `main`, and nothing else.
-226. **Count reads directly.** Count `read_dir` calls in the loader state
-     and assert in a test that reads equal the distinct directories a load
-     reaches.
-227. **Measurement protocol.** Use a fresh release build of `062380d` as
-     "before". Run A-B-B-A rounds with nothing else running and report
-     medians at 1,500, 3,000 and 6,000 modules. Complete this record from
-     the template with full verification.
+225. **Scope of the directory-cache PR.** The PR contains the loader code,
+     its tests, its implementation record and the G4 record's
+     module-loading paragraph rewritten against `main`, and nothing else.
+226. **Count directory reads directly.** Count `read_dir` calls in the
+     loader state and assert in a test that reads equal the distinct
+     directories a load reaches.
+227. **Directory-cache measurement protocol.** Use a fresh release build of
+     `062380d` as "before". Run A-B-B-A rounds with nothing else running
+     and report medians at 1,500, 3,000 and 6,000 modules. Complete the
+     record from the template with full verification.
 228. **Pre-freeze documentation.** `pre-freeze.md`, the `compiler.md`
-     decision 224 and release-packaging edits, `HANDOFF.md` and
-     `runtime.md` land together as their own docs PR after #32 merges.
-     That PR also adds these decisions to `memory/MEMORY.md`.
-229. **Back up and move this work.** Commit the uncommitted cache work
-     locally on `codex/module-directory-cache`, without pushing, and move
-     its worktree from `target/worktrees/` to a folder beside the
+     decision 224 edits, `HANDOFF.md` and `runtime.md` land together as
+     their own docs PR (`docs/pre-freeze-plan`) after #32 merges. That PR
+     also adds these decisions to this log.
+229. **Back up and move the directory-cache work.** Commit the uncommitted
+     work locally on `codex/module-directory-cache`, without pushing, and
+     move its worktree from `target/worktrees/` to a folder beside the
      repository, out of reach of `cargo clean`.
 230. **Leftover edits.** Keep the main checkout's leftover G4-record and
      decision 224 edits in the labelled stash `efe-leftovers-2026-12-21`
-     until #32, this PR and the docs PR have merged. Drop it after checking
-     that nothing in it is still needed.
-231. **Timing evidence.** Keep all three Windows timing runs in this record,
-     labelled as disturbed. Present their growth ratios as shape only.
-     Acceptance rests on the direct read-count test and the owner's Linux
-     timings against 0.44, 1.62 and 5.68 s.
+     until #32, the directory-cache PR and the docs PR have merged. Drop
+     it after checking that nothing in it is still needed.
+231. **Directory-cache timing evidence.** Keep all three Windows timing
+     runs in the record, labelled as disturbed: apps open, background
+     activity and a 40-minute suspend. Present their growth ratios as
+     shape only. Acceptance rests on the direct read-count test and the
+     owner's Linux timings against 0.44, 1.62 and 5.68 s.
+
+Decision 232, also on the docs branch, later replaced the
+release-packaging plan in those `compiler.md` edits with an independent
+toolchain.
 
 ## 6. Verification
 
@@ -209,7 +222,11 @@ paired ratio cancels a linear drift; see §4.
 
 **All three runs were disturbed.** The owner's apps stayed open, and
 background activity slowed whole blocks for both binaries. In run 3 the
-machine also suspended for about 40 minutes. The runs are kept as
+machine also suspended for about 40 minutes. Windows' Kernel-Power log
+confirms it. The power source changed at 12:53:33, about ten seconds
+before run 3 started. The laptop entered Modern Standby at 12:55:33 and
+left it at 13:35:11 (local time, UTC+3), with a brief wake at 13:07:26,
+and the power source changed again at 13:35:11. The runs are kept as
 evidence of the change's shape. They are not acceptance evidence
 (decision 231).
 
@@ -261,11 +278,39 @@ linear loading.
   it fails with the cache bypassed;
 - the owner's Linux timings, against 0.44, 1.62 and 5.68 s at `4ea6993`.
 
+Both passed; see the next section.
+
+### Linux review
+
+The owner reviewed this change on Linux with rustc 1.97.0 on 21 December
+2026 and reported no findings.
+
+- The read-count test and the wrong-case errors behave as specified, and
+  1,026 release tests pass.
+- The timings below are the owner's medians of A-B-B-A pairs against a
+  fresh build of `062380d`. The doubling and growth columns are computed
+  from those medians.
+
+| Fixture | Binary | 1,500 | 3,000 | 6,000 | Doublings | 6,000 ÷ 1,500 |
+|---|---|---:|---:|---:|---|---:|
+| Import chain (`efe run`) | before | 0.48 s | 1.68 s | 5.93 s | 3.50, 3.53 | 12.4 |
+| | after | 0.024 s | 0.041 s | 0.081 s | 1.71, 1.98 | 3.4 |
+| One file importing all (`efe check`) | before | 0.52 s | 1.64 s | 6.02 s | 3.15, 3.67 | 11.6 |
+| | after | 0.021 s | 0.032 s | 0.072 s | 1.52, 2.25 | 3.4 |
+
+On both fixtures, after grows about 3.4 times over the fourfold size
+range, at or below linear growth. A fixed per-process cost weighs most at
+1,500 modules. Before grows 11.6 to 12.4 times, close to quadratic. At
+6,000 modules the change is about 73 times faster on the chain and 84
+times faster on the single file. The chain's "before" times reproduce the
+G4 baseline of 0.44, 1.62 and 5.68 s to within 9%. This meets the
+linear-loading acceptance check.
+
 ### Not covered
 
-- **Linux.** Not run. The owner's Linux review, against the 0.44, 1.62
-  and 5.68 s baseline, decides acceptance. The Windows times cover the
-  whole `efe check`, not only loading, and are not comparable with it.
+- **Windows against Linux.** The Windows timings cover the whole
+  `efe check` and are not comparable with the Linux numbers. Linux is far
+  faster for both binaries at every size.
 - **"Nothing else running" was not fully met.** Chrome, Teams, ChatGPT,
   Steam, WD Discovery and Acronis TrueImageMonitor stayed open. They
   belong to the owner and were not closed. No build or test ran during
