@@ -46,3 +46,37 @@ wildcards, dtype boundaries and seeded mixtures of integer alternatives.
 The release pattern and CLI module tests passed, including comparison with
 runtime integer results and an unused-as-a-pattern initializer that still
 fails at runtime. Workspace formatting and Clippy passed.
+
+## Owner's Linux review
+
+The owner reviewed this change at `007c828` on Linux, also merged with
+`ebfe25c` (the directory-cache merge), and reported no findings.
+
+- 1,030 release tests pass on the merged tree.
+- 10,000 random integer matches give the same results and error messages
+  as `062380d`. The 3,000 exhaustive matches run with identical output,
+  and the 7,000 mixed matches produce byte-identical diagnostics.
+- Coverage checking times on Linux:
+
+| Arm order | Arms | `main` | This change |
+|---|---:|---:|---:|
+| Sorted | 20,000 | 2.98 s | 0.039 s |
+| Sorted | 40,000 | not measured | 0.103 s |
+| Sorted | 80,000 | not measured | 0.190 s |
+| Sorted | 160,000 | not measured | 0.461 s |
+| Shuffled | 20,000 | 13.38 s | 0.047 s |
+| Shuffled | 40,000 | not measured | 0.138 s |
+| Shuffled | 80,000 | not measured | 0.296 s |
+| Shuffled | 160,000 | not measured | 0.647 s |
+
+At 20,000 arms this change is about 76 times faster on sorted arms and 285
+times faster on shuffled ones.
+
+## TODOs
+
+- **Module-qualified constants as patterns.** `c.BASE =>` reports
+  "type c is not defined", and a range with module-qualified bounds does
+  not parse. This has been true since G4, and this change does not alter
+  it.
+- **Unreachable arms on the error path.** On Linux, reporting 40,000
+  unreachable arms takes 2.1 s. This is recorded only, not addressed here.
