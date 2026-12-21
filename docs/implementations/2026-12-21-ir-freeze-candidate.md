@@ -65,6 +65,126 @@ The location rules already hold in the printer and only need writing down:
 - LF, CRLF and a lone CR each end a line, and a leading byte-order mark is
   skipped.
 
+### Field audit
+
+Every field of the in-memory IR (`crates/efe_ir/src/ir.rs` at `bbb6b22`),
+with how `print.rs` writes it. Classes:
+
+- **Printed:** the text carries it.
+- **Derivable:** a reader recovers it by the stated rule, without scope reasoning.
+- **Internal:** only the Rust seed uses it, and neither the interpreter nor a backend needs it.
+- **Missing:** a reader needs it, and the text lacks it. Decision 235 requires a spelling, and these are listed after the tables.
+
+Column `Uses` notes who reads an unprinted field (counted with `grep` in `crates/efe_interp/src` and `crates/efe_ir/src/verify.rs`).
+
+#### `Module`
+
+| Field | Printed as | Class |
+|---|---|---|
+| `functions` | One `fn @name… {…}` block each. Prelude functions come first, then the program's, both in `functions` order. A `GlobalInit` function is printed only inside its `global`. | Printed. `FuncId` is derivable: a call names its callee `@name`, and function names are unique. |
+| `globals` | `global @name: ty [untyped] @span {body}`, in evaluation order. | Printed |
+| `structs` | `struct @Name[dims, type T] where … { f: ty, … }`, in source order. | Printed |
+| `enums` | `enum @Name[type T] where … { V(f: ty), … }`. Prelude enums come before the structs, and the program's after them. | Printed, except `prelude` (see `EnumLayout`). |
+| `layers` | `layer @Name[dims] { param/buffer …; fn m = @F }` | Printed |
+| `defs` | Not printed. Names appear wherever a declaration is referenced. | Derivable: a name in a type or an op resolves to the one layout, global or function of that name. Uses: interp reads `DefKind` 6 times to tell structs, enums and layers apart, which the layout's keyword gives. |
+| `main` | Not printed. | Derivable: the function named exactly `main`. Methods and initializers carry a dotted name, and global inits are not printed as functions. Uses: interp, 3. |
+| `source_len` | Not printed. | Internal: only the verifier's span bound uses it. |
+| `prelude` (`PreludeSegment` `at`, `from`, `len`) | Not printed as segments. Every span inside one prints as `@std:line:col..line:col`. | Printed, as the `@std:` locations. |
+
+#### Layouts
+
+| Field | Printed as | Class |
+|---|---|---|
+| `Global.def` | Not printed. | Derivable from `name`. |
+| `Global.name`, `ty`, `untyped`, `span` | `global @name: ty untyped @span` | Printed |
+| `Global.init` | The body printed after the global's header. | Printed (inline) |
+| `StructLayout.def` | Not printed. | Derivable from `name`. |
+| `StructLayout.name`, `dims`, `type_params`, `bounds`, `fields` | `struct @Name[B, type T] where T: eq { f: ty }` | Printed |
+| `StructLayout.span`, `EnumLayout.span`, `LayerLayout.span` | Not printed. | Internal: neither the interpreter nor the verifier reads them. |
+| `FieldLayout.name`, `ty` | `name: ty` | Printed |
+| `EnumLayout.def`, `VariantLayout.def` | Not printed. | Derivable from the names. |
+| `EnumLayout.name`, `type_params`, `bounds`, `variants` | `enum @Name[type T] where … { V(f: ty), W }` | Printed |
+| `EnumLayout.prelude` | Not printed. Prelude enums are only printed first, and a program enum can be named `Option` or `Result`. | **Missing.** Uses: the interpreter finds the standard `Option` for map `get` by this flag. |
+| `VariantLayout.name`, `fields` | `V(f: ty)` or `V` | Printed |
+| `LayerLayout.def` | Not printed. | Derivable from `name`. |
+| `LayerLayout.name`, `dims`, `members`, `methods` | `layer @Name[dims] { … }` | Printed |
+| `MemberLayout.name`, `role`, `ty`, `init` | `param name: ty = @Init` or `buffer …` | Printed |
+
+#### `Function` and its parts
+
+| Field | Printed as | Class |
+|---|---|---|
+| `name` | `fn @name` | Printed |
+| `kind` (`FnKind`) | Not printed. | Derivable: `Method` and `Init` from the layout that lists the function (`fn m = @F`, `= @Init`), `GlobalInit` from its place inside a `global`, and `Item` otherwise. Uses: none in interp or verify. |
+| `params` | `(%name: ty, …)` | Printed, except `Param.size_of`. |
+| `Param.name`, `ty` | `%name: ty` | Printed |
+| `Param.value` | Not printed. | Derivable: a parameter's value is `%name` in the body. |
+| `Param.size_of` | Not printed. `@Lin.init.b(%O: i64)` does not say that `%O` carries `Lin`'s size `O`. | **Missing.** Uses: interp, 3, to bind sizes. |
+| `ret` | ` -> ty`, omitted for `()`. | Printed (`()` when absent) |
+| `vars` | Not printed. In `fn @Lin.forward(%self: Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O]`, `R` is the function's variable, while `I` and `O` are `Lin`'s dimensions. | **Missing.** Uses: none directly, but a reader cannot tell a fresh per-call variable from another name without scope reasoning. |
+| `prelude` | Not printed as a flag. | Derivable: its span is `@std:`. |
+| `type_params`, `bounds` | `[type T]`, ` where T: eq` | Printed |
+| `slots` (`Slot.name`, `ty`) | `local $name: ty` (`$name.1` for a repeat) | Printed |
+| `body` | The region between `{` and `}` | Printed |
+| `values` (the type of every value) | `: ty` after each defined result. Parameters carry their declared type. An elided unit op is `()`. | Printed, except the values defined without an op line: match-arm bindings (`@Shape.Rect(w: %7, h: %8)`) and the `for` variable (`for %3 in %2`). Those are **missing.** Uses: interp, 15. |
+| `tape` | ` tape` | Printed |
+| `span` | `@line:col..line:col` | Printed |
+
+#### `Op`, `MatchArm` and `ArmPattern`
+
+| Field | Printed as | Class |
+|---|---|---|
+| `Op.result` | `%n =`, numbered in definition order. Omitted for an unused unit op. | Printed / derivable (numbering rule) |
+| `Op.ty` | ` : ty`, omitted for an unused unit op. | Printed (`()` when omitted) |
+| `Op.span` | `@line:col..line:col`, with a module label or `@std:` | Printed |
+| `Op.kind` | The operation name (`OpKind::name`) and operands, per the table below. | Printed |
+| `MatchArm.patterns` | Alternatives joined by ` \| ` | Printed |
+| `MatchArm.binds` | `@E.V(field: %n, …)`, field names in place of field indices | Printed; the index is derivable from the field name. The bound values' types are missing (see `values`). |
+| `MatchArm.body` | `pattern => { … }` | Printed |
+| `ArmPattern::Variant`, `Int`, `Range`, `Bool`, `Str`, `Wild` | `@E.V`, `48`, `50..58` (bounds optional, end exclusive), `true`, `"fn"` (escaped), `_` | Printed |
+
+#### `OpKind`
+
+| Variant | Spelling | Class |
+|---|---|---|
+| `Const` | `const 1`, `const 3e-4`, `const true`, `const "s"`, `const ()` | Printed |
+| `GlobalGet` | `global.get @name` | Printed; `GlobalId` is derivable by name. |
+| `Dim` | `dim %v, axis` | Printed |
+| `DimUnbound` | `dim.unbound name of Layer` (or just `name`) | Printed |
+| `Unary` | `neg %a`, `not %a` | Printed |
+| `Binary` | `add %a, %b` and the other 19 `BinOp` names | Printed |
+| `Convert`, `Adapt` | `convert %a`, `adapt %a` | Printed |
+| `Array`, `ListNew`, `MapNew` | `array %a, …`, `list.new %a, …`, `map.new %k: %v, …` | Printed |
+| `Range` | `range %a..%b` (either side optional) | Printed |
+| `Index`, `IndexSet` | `index %b[%i, …]`, `index_set %b[%i, …], %v` | Printed |
+| `Field`, `FieldSet` | `field %b.name`, or `%b.?name` when the index is unknown; `field_set %b.name, %v` | Printed; a known index is derivable from the field name. |
+| `StructNew`, `LayerNew` | `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | Printed |
+| `EnumNew` | `enum.new @E.V(%a, …)` or `@E.V` | Printed |
+| `Call`, `CheckCall` | `call @f(%a, …)`, `check.call @f(%a, …)` | Printed |
+| `CallMethod` | `call.method %b.name(label: %a, …)` | Printed |
+| `Builtin` | the built-in's name (62 of them; every `parse_<type>` is `parse`, with the type the op's), then args and `axis: %v`-style options | Printed |
+| `Print` | `print label: %a, …` | Printed |
+| `Grad` | `grad %loss, wrt: %x` | Printed |
+| `Check` | `check %v, reason` (8 reasons) | Printed |
+| `LocalGet`, `LocalSet` | `local.get $s`, `local.set $s, %v` | Printed |
+| `If` | `if %c {` … `} else {` … `}` | Printed |
+| `Match` | `match %v {` arms `}` | Printed |
+| `For` | `for %iv in %range {` … `}` | Printed, except the variable's type (missing). |
+| `While` | `while {` cond `} do {` body `}` | Printed |
+| `LogicThen` | `and_then %l {` … `}`, `or_else %l {` … `}` | Printed |
+| `Yield`, `Return`, `Condition`, `Unreachable` | `yield [%v]`, `return [%v]`, `condition %c`, `unreachable` | Printed |
+
+#### Missing facts
+
+Four facts need a spelling before the candidate is accepted (decision 235):
+
+1. `Param.size_of`: which layer size an initializer's parameter carries.
+2. `EnumLayout.prelude`: which enums are the standard library's.
+3. `Function.vars`: the dimension, rank and element-type variables a signature declares, bound afresh at each call.
+4. The types of the values defined without an op line: match-arm bindings and the `for` variable.
+
+The derivable rules above assume unique names: one function per name, one layout or global per name, and the entry as the one function named exactly `main`. The inventory tests (piece 4) will assert these over every golden, so the rules stay checked rather than assumed.
+
 ## 4. Mathematical / Statistical Details
 
 None planned. This change is structural.
