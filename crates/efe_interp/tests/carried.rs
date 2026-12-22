@@ -480,3 +480,31 @@ fn a_generic_call_converts_what_it_is_given() {
     // Only untyped arguments: they stay as they are, and nothing claims more.
     assert_eq!(run(&go("print(pick(v, v), pick(v, 0.5));", "2")), "2 0.5\n");
 }
+
+/// An argument whose type is known in part meets a type variable as an untyped
+/// one does. `list[str]` came back from a call printed `list[i64]`.
+#[test]
+fn a_partly_typed_argument_is_checked_at_the_call() {
+    let head = "fn add[type T](l: list[T], x: T) -> list[T] {\n    push(l, x)\n}\n\nfn cast[type T](x) -> T {\n    x\n}\n\n";
+    let go = |body: &str| {
+        error(&with_u(&format!(
+            "{head}fn go(m: map[str, list[i64]], k: list, l: list[tensor[f32; 2]], v: tensor[f32; _], d: tensor[f32]) {{\n    {body}\n}}\n\nfn main() {{\n    go([:], u([\"a\"]), [], ones(3), ones(2, 2));\n}}\n"
+        )))
+    };
+    let e = go("print(get_or(m, \"z\", k));");
+    assert!(
+        e.starts_with("runtime error: `get_or`'s `V` is `list[i64]` from its first argument but `list[str]` from its third\n")
+            || e.starts_with("runtime error: argument `d` of `get_or`"),
+        "{e}"
+    );
+    let e = go("let n = push(l, ones(2)); print(add(n, v));");
+    assert!(e.starts_with("runtime error: `add`'s `T` is `tensor[f32; 2]` from its first argument but `tensor[f32; 3]` from its second\n"), "{e}");
+    let e = go("let n = push(l, ones(2)); print(add(n, d));");
+    assert!(e.contains("`tensor[f32; 2, 2]` from its second"), "{e}");
+    // A result only its context types.
+    let e = go("let n: i64 = cast(k); print(n);");
+    assert!(
+        e.starts_with("runtime error: this value should be `i64`, but it is `list`\n"),
+        "{e}"
+    );
+}

@@ -782,17 +782,7 @@ impl<'a> Fb<'_, '_, 'a> {
                             .iter()
                             .find(|(_, f)| **f == func)
                             .map(|(d, _)| *d);
-                        if let Some(def) = def {
-                            self.check_call(def, func, &ordered, span);
-                        }
-                        self.emit(
-                            OpKind::Call {
-                                func,
-                                args: ordered,
-                            },
-                            ty,
-                            span,
-                        )
+                        self.call_fn(def, func, ordered, ty, span)
                     }
                     None => {
                         let mut labelled: Vec<(Option<String>, ValueId)> =
@@ -825,15 +815,7 @@ impl<'a> Fb<'_, '_, 'a> {
                         };
                         let names = self.param_names(func, false);
                         let ordered = pair(&names, first, args, &arg_values);
-                        self.check_call(def, func, &ordered, span);
-                        self.emit(
-                            OpKind::Call {
-                                func,
-                                args: ordered,
-                            },
-                            ty,
-                            span,
-                        )
+                        self.call_fn(Some(def), func, ordered, ty, span)
                     }
                     DefKind::Struct => {
                         let names: Vec<String> = self
@@ -929,31 +911,72 @@ impl<'a> Fb<'_, '_, 'a> {
         }
     }
 
-    /// A function's parameter names, without `self` for a method.
-    /// A `check.call` before a call of function `def` (Stage G3b2,
-    /// decisions 192 and 195), when an argument's type isn't fully known
-    /// statically and its parameter's type carries something it may get
-    /// wrong: a list's element type, a generic type's arguments or a type
-    /// variable. A call of typed values emits nothing.
-    fn check_call(
+    /// A call of function `def`, its arguments in parameter order, of static
+    /// type `ty`: a `check.call` first where one is needed, and a `check` of a
+    /// result only its context gives a type.
+    #[inline(never)]
+    fn call_fn(
         &mut self,
-        def: efe_resolve::DefId,
+        def: Option<efe_resolve::DefId>,
         func: crate::ir::FuncId,
-        args: &[ValueId],
+        args: Vec<ValueId>,
+        ty: Ty,
         span: Span,
-    ) {
-        let Some(decl) = self.cx.fn_decls.get(&def).copied() else {
-            return;
+    ) -> ValueId {
+        let decl = def.and_then(|d| self.cx.fn_decls.get(&d).copied());
+        let Some(decl) = decl else {
+            return self.emit(OpKind::Call { func, args }, ty, span);
         };
         let wants: Vec<Ty> = decl
             .params
             .iter()
             .map(|p| p.ty.as_ref().map_or(Ty::Unknown, |t| self.cx.annotation(t)))
             .collect();
-        let needed = args.iter().zip(&wants).any(|(a, want)| {
+        self.check_call(&wants, func, &args, span);
+        // `let n: i64 = cast(u)` with `fn cast[type T](x) -> T`: no argument
+        // says what `T` is, so the call doesn't either. A body gives such a
+        // value only from one of unknown type, or none (`fn fresh[type T]() ->
+        // list[T]`).
+        let mut met = Vec::new();
+        for want in &wants {
+            types::params_in(want, &mut met);
+        }
+        let ret = decl
+            .ret
+            .as_ref()
+            .map_or(Ty::Unit, |t| self.cx.annotation(t));
+        let certain = types::without_free(&ret, &ty, &met);
+        let v = self.emit(OpKind::Call { func, args }, certain, span);
+        self.boundary_if(v, &ty, CheckReason::Annotation, span, true)
+    }
+
+    /// A `check.call` before a call of a function with parameters of types
+    /// `wants` (Stage G3b2, decisions 192 and 195), when an argument's type
+    /// isn't fully known statically and its parameter's type carries something
+    /// it may get wrong: a list's element type, a generic type's arguments or
+    /// a type variable. The first argument that meets a type variable gives it
+    /// its static type, so a later one that knows less is checked too, and so
+    /// is one that knows more, where that is more than sizes: a type variable
+    /// is one type, but items of several sizes have one. A call of typed
+    /// values emits nothing.
+    fn check_call(&mut self, wants: &[Ty], func: crate::ir::FuncId, args: &[ValueId], span: Span) {
+        let mut bound: Vec<(efe_resolve::DefId, Ty)> = Vec::new();
+        let mut needed = false;
+        for (a, want) in args.iter().zip(wants) {
             let got = self.ty_of(*a);
-            types::carries(want) && types::needs_check(&got, want)
-        });
+            needed |= types::carries(want) && types::needs_check(&got, want);
+            types::bind_params(
+                want,
+                &got,
+                &mut |p, t| match bound.iter().find(|(q, _)| *q == p) {
+                    Some((_, first)) => {
+                        needed |= types::needs_check(t, first)
+                            || types::needs_check(first, &types::without_sizes(t));
+                    }
+                    None => bound.push((p, t.clone())),
+                },
+            );
+        }
         if needed {
             self.emit(
                 OpKind::CheckCall {
@@ -966,6 +989,7 @@ impl<'a> Fb<'_, '_, 'a> {
         }
     }
 
+    /// A function's parameter names, without `self` for a method.
     fn param_names(&self, func: crate::ir::FuncId, method: bool) -> Vec<&'a str> {
         let decl = self
             .cx

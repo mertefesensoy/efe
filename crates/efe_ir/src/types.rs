@@ -444,6 +444,69 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
     }
 }
 
+/// Each type variable `want` names, with the part of `got` at its place.
+pub(crate) fn bind_params(want: &Ty, got: &Ty, found: &mut impl FnMut(DefId, &Ty)) {
+    match (want, got) {
+        (Ty::Param(p), _) => found(*p, got),
+        (Ty::List { args: a }, Ty::List { args: b })
+        | (Ty::Map { args: a }, Ty::Map { args: b })
+        | (Ty::Enum { args: a, .. }, Ty::Enum { args: b, .. })
+        | (Ty::Struct { args: a, .. }, Ty::Struct { args: b, .. }) => {
+            for (x, y) in a.iter().zip(b) {
+                bind_params(x, y, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `ty` with every size in it unknown.
+pub(crate) fn without_sizes(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Tensor(t) => {
+            let open = |dims: &[Dim]| vec![Dim::Unknown; dims.len()];
+            Ty::tensor(
+                t.dtype,
+                Shape {
+                    prefix: open(&t.shape.prefix),
+                    rest: t.shape.rest,
+                    suffix: open(&t.shape.suffix),
+                },
+            )
+        }
+        Ty::Struct { def, dims, args } => Ty::Struct {
+            def: *def,
+            dims: vec![Dim::Unknown; dims.len()],
+            args: args.iter().map(without_sizes).collect(),
+        },
+        other => other.map_type_args(without_sizes),
+    }
+}
+
+/// Adds the type variables `ty` names to `out`.
+pub(crate) fn params_in(ty: &Ty, out: &mut Vec<DefId>) {
+    bind_params(ty, ty, &mut |p, _| out.push(p));
+}
+
+/// `ty`, a call's static type, with a part unknown where the declared result
+/// type `ret` names a type variable no parameter does.
+pub(crate) fn without_free(ret: &Ty, ty: &Ty, met: &[DefId]) -> Ty {
+    match (ret, ty) {
+        (Ty::Param(p), _) if !met.contains(p) => Ty::Unknown,
+        (Ty::List { args: a } | Ty::Map { args: a }, Ty::List { .. } | Ty::Map { .. })
+        | (Ty::Enum { args: a, .. }, Ty::Enum { .. })
+        | (Ty::Struct { args: a, .. }, Ty::Struct { .. }) => {
+            let mut at = 0;
+            ty.map_type_args(|t| {
+                at += 1;
+                a.get(at - 1)
+                    .map_or_else(|| t.clone(), |r| without_free(r, t, met))
+            })
+        }
+        _ => ty.clone(),
+    }
+}
+
 /// True if a value of type `want` carries something a run-time check of a
 /// value of unknown type compares (Stage G3b2, decision 192): a list's
 /// element type, a generic type's arguments, or a type variable. A tensor,

@@ -678,3 +678,41 @@ fn a_call_settles_the_element_type_of_untyped_literals() {
     let text = common::ir(&src("print(sqrt(2.0));"));
     assert!(text.contains("sqrt %0 : {float}"), "{text}");
 }
+
+/// A generic call is checked where the types its arguments give one type
+/// variable differ in what they know, and a result that only its context gives
+/// a type is checked as an untyped value is.
+#[test]
+fn a_generic_call_checks_partly_typed_arguments() {
+    let head = "fn add[type T](l: list[T], x: T) -> list[T] { push(l, x) }\nfn cast[type T](x) -> T { x }\nfn fresh[type T]() -> list[T] { [] }\n";
+    let params = "l: list[tensor[f32; 2]], w: list[tensor[f32; _]], a: tensor[f32; 2], v: tensor[f32; _], d: tensor[f32], m: map[str, list[i64]], k: list, u";
+    let ir = |e: &str| {
+        let text = common::ir(&format!("{head}fn f({params}) {{\n    {e}\n}}\n"));
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for e in [
+        "print(add(l, v));",
+        "print(add(l, d));",
+        "print(add(l, u));",
+        "print(add([v], d));",
+        "print(get_or(m, \"z\", k));",
+    ] {
+        assert!(ir(e).contains("  check.call @"), "{e}");
+    }
+    // What is known agrees, or only sizes are open in the first.
+    for e in [
+        "print(add(l, a));",
+        "print(add(w, a));",
+        "print(add(w, v));",
+    ] {
+        assert!(!ir(e).contains("check"), "{e}: {}", ir(e));
+    }
+    let text = ir("let n: i64 = cast(u); print(n);");
+    assert!(
+        text.contains("  %0 = call @cast(%u) : unknown")
+            && text.contains("  %1 = check %0, annotation : i64"),
+        "{text}"
+    );
+    let text = ir("let n: list[i64] = fresh(); print(n);");
+    assert!(text.contains("call @fresh() : list[unknown]"), "{text}");
+}

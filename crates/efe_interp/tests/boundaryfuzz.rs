@@ -536,6 +536,8 @@ fn take(x: %T) -> %T { x }
 fn add[type A](l: list[A], x: A) -> list[A] { push(l, x) }
 fn pair[type A](a: A, b: A) -> list[A] { let l: list[A] = [a, b]; l }
 fn untyped(x) -> _ { x }
+fn cast[type A](x) -> A { x }
+fn wrap[type A](x) -> list[A] { let l: list[A] = weak(x); l }
 ";
 
 /// A type, a value of it, and values that fit it or don't.
@@ -789,6 +791,12 @@ const ROUTES: &[Route] = &[
         "get_or's default",
         "let n = get_or(goodm(), \"z\", u);",
         'v',
+    ),
+    ("result typed by its context", "let n: %T = cast(u);", 'v'),
+    (
+        "result typed by its context, inside",
+        "let n: list[%T] = wrap(u);",
+        'l',
     ),
 ];
 
