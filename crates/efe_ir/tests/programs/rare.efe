@@ -1,0 +1,55 @@
+// Forms few programs have, so that each still has a golden.
+struct Counter {
+    n: i64;
+}
+
+// A bound on an enum's type parameter.
+enum Slot[type K] where K: key {
+    Full(k: K),
+    Empty,
+}
+
+layer Weights {
+    param w: tensor[f32; 2];
+}
+
+// `&&` and `||` on tensors: both sides, elementwise.
+fn masks(a: tensor[bool; 2], b: tensor[bool; 2]) -> tensor[bool; 2] {
+    a && b || !a
+}
+
+// A field written by name, on a value of unknown type.
+fn bump(c) {
+    let mut d = c;
+    d.n = d.n + 1;
+    print(d);
+}
+
+// An `if` used as a value whose branches all leave: its type is `never`.
+fn sign(x: i64) -> i64 {
+    let y = if x < 0 {
+        return -1;
+    } else {
+        return 1;
+    };
+    print(y);
+    0
+}
+
+// The value of a block without a tail.
+fn nothing() {
+    let x = {};
+    print(x);
+}
+
+// It lowers; the interpreter doesn't support it yet.
+fn all(m: Weights) {
+    print(len(parameters(m)));
+}
+
+fn main() {
+    print(masks([true, false], [true, true]), sign(-5));
+    bump(Counter(n: 1));
+    nothing();
+    print(Slot.Full(k: 1));
+}

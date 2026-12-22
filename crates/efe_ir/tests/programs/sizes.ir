@@ -5,20 +5,20 @@ struct @Outer[B] { p: @Pair[B], k: i64 }
 struct @Box[N] { v: tensor[f32; N] }
 layer @Lin[I, O] {
   param W: tensor[f32; I, O]
-  param b: tensor[f32; O] = @Lin.init.b
-  fn forward = @Lin.forward
+  param b: tensor[f32; O] = @Lin::init::b
+  fn forward = @Lin::forward
 }
 layer @Holder[K] {
   buffer b: @Box[K]
-  fn size = @Holder.size
+  fn size = @Holder::size
 }
 
-fn @Lin.init.b[O](%O: i64 size_of O) -> tensor[f32; O] @10:5..10:40 {
+fn @Lin::init::b[O](%O: i64 size_of O) -> tensor[f32; O] @10:5..10:40 {
   %0 = zeros %O : tensor[f32; O] @10:31..10:39
   return %0 @10:31..10:39
 }
 
-fn @Lin.forward[R](%self: own @Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5..13:6 {
+fn @Lin::forward[R](%self: own @Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5..13:6 {
   %0 = field %self.W : tensor[f32; I, O] @12:13..12:19
   %1 = matmul %x, %0 : tensor[f32; R, O] @12:9..12:19
   %2 = field %self.b : tensor[f32; O] @12:22..12:28
@@ -57,7 +57,7 @@ fn @scale[N](%x: tensor[f32; N]) -> tensor[f32; N] @20:1..22:2 {
   return %6 @21:5..21:29
 }
 
-fn @Holder.size(%self: own @Holder) -> i64 @28:5..28:31 {
+fn @Holder::size(%self: own @Holder) -> i64 @28:5..28:31 {
   %0 = field %self.b : @Box[K] @28:28..28:29
   %1 = field %0.v : tensor[f32; K] @28:28..28:29
   %2 = dim %1, 0 : i64 @28:28..28:29

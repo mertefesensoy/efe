@@ -311,6 +311,12 @@ pub trait Names {
         let _ = own;
         self.def_name(def)
     }
+    /// The text of a type argument that may be anything. Diagnostics write
+    /// `_`, as an annotation does; the IR printer, `unknown`, since `_` is a
+    /// scalar of unknown element type there (decision 249).
+    fn any_argument(&self) -> &'static str {
+        "_"
+    }
 }
 
 /// Writes `ty` the way a user would: `tensor[bf16; B, _, 4 * D]`, `f32` for a
@@ -374,7 +380,7 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
 /// A type argument: `_` for an unknown one.
 fn write_arg(out: &mut String, a: &Ty, names: &impl Names) {
     match a {
-        Ty::Unknown => out.push('_'),
+        Ty::Unknown => out.push_str(names.any_argument()),
         other => write_ty(out, other, names),
     }
 }

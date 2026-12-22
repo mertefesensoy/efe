@@ -11,9 +11,11 @@ seed. It covers every line form, the token and type grammar, the meaning
 of each operation, the locations, and the facts a reader derives rather
 than reads.
 
-Every IR example is copied byte for byte from a golden in
-`crates/efe_ir/tests/programs/` or `crates/efe_ir/tests/snapshots/`, and
-the test `crates/efe_ir/tests/spec.rs` checks that each one still is.
+Every IR example is copied byte for byte from a golden under
+`crates/efe_ir/tests/` (`programs/`, `modules/` or `snapshots/`), and
+`crates/efe_ir/tests/spec.rs` checks that each one still is.
+`crates/efe_ir/tests/inventory.rs` checks that every form has a golden and is
+named here, and that types that differ print differently.
 
 ## 1. Notation
 
@@ -88,17 +90,34 @@ fn @same[type T](%a: T, %b: T) -> bool where T: eq @14:1..16:2 {
 
 | Token | Form | Examples |
 |---|---|---|
-| Item name | `@` then a dotted name | `@same`, `@std.Option`, `@Lin.init.b` |
+| Item name | `@` then a name | `@same`, `@std.Option`, `@geo.shapes.Shape` |
+| Member name | `@` then an item's name, then `::` and an identifier, once or twice | `@Lin::forward`, `@Lin::init::b`, `@std.Option::Some` |
 | Value | `%` then a parameter's name, or `%` then `Nat` | `%xs`, `%self`, `%10` |
-| Slot | `$` then a name, optionally `.` and `Nat` | `$m`, `$g` |
+| Slot | `$` then a name, optionally `.` and `Nat` | `$x`, `$x.1` |
 | Location | see section 5 | `@15:5..15:11`, `@std:186:12..186:18` |
 | Integer | `[ "-" ], Nat` | `0`, `-1`, `48` |
 | Float | see section 10 | `0.1`, `1e-5`, `3.0` |
 | String | `"` … `"` with escapes, see section 10 | `"step "`, `""` |
 | Word | the fixed lowercase words of the grammar | `fn`, `const`, `own`, `where`, `type` |
 
-**Names.** A name is one or more identifiers joined by `.`. Identifiers are
-Efe's: a letter (Unicode Alphabetic, other than a superscript or subscript
+**Names.** An item's name is one or more identifiers joined by `.`: the
+parts of its module's path, if it isn't the entry file's, then the item.
+`::` comes before a member of an item (decision 250):
+
+- `@Lin::forward` is method `forward` of layer `Lin`;
+- `@Lin::init::b` is the initializer of its member `b`;
+- `@Shape::Circle` is variant `Circle` of enum `Shape`.
+
+So a layer `Lin` with a method `forward` and a module `Lin` with a function
+`forward` have different names, `@Lin::forward` and `@Lin.forward`:
+
+```efe-ir
+  %14 = call @geo.shapes.Lin::forward(%12, %13) : f32 @9:11..9:36
+  %15 = const 3.0 : f32 @9:50..9:53
+  %16 = call @geo.shapes.Lin.forward(%15) : f32 @9:38..9:54
+```
+
+Identifiers are Efe's: a letter (Unicode Alphabetic, other than a superscript or subscript
 letter), `_`, `∇` or `∂`, then any of those, ASCII digits, the subscript
 digits `₀`–`₉` and subscript letters. A reader need not classify
 characters. A name ends at the first character that cannot continue it,
@@ -109,9 +128,10 @@ and in valid IR that is always one of `SP`, `NL`, `(`, `)`, `[`, `]`, `{`,
 
 - `@` followed by a digit is an entry-file location;
 - `@` followed by a name and then `:` and a digit is a labelled location;
-- anything else is an item name.
+- anything else is an item's or a member's name.
 
-`global @G: …` is a name followed by `:` and a space, not a digit.
+`global @G: …` is a name followed by `:` and a space, and `@Lin::forward` a
+name followed by a second `:`. Neither is a digit.
 
 **Value names.** A parameter's value is `%` and its name. Every other value
 is `%` and a number. A value token also ends at `.`, as in `%self.W` or
@@ -121,7 +141,13 @@ match-arm bindings.
 
 **Slot names.** A slot is `$` and its variable's name. A second slot of
 the same name is `$name.1`, a third `$name.2`, numbered in declaration
-order. No golden has a repeated slot name yet.
+order.
+
+```efe-ir
+  local $x: i64
+  local $x.1: i64
+  local $x.2: str
+```
 
 ## 5. Locations
 
@@ -165,15 +191,18 @@ Type    = Builtin | "()" | "str" | "range" | "never" | "unknown"
         | "tensor[", Elem, ";", SP, Dims, "]"
         | "list[", Type, "]" | "map[", Type, ",", SP, Type, "]"
         | [ "own", SP ], "@", Name, [ "[", Args, "]" ]
-        | Name ;                                 (* a variable *)
-Elem    = Builtin | "{integer}" | "{float}" | "_" | Name ;
+        | Ident ;                                (* a variable *)
+Elem    = Builtin | "{integer}" | "{float}" | "_" | Ident ;
 Builtin = "bool" | "i4" | "i8" | "i16" | "i32" | "i64"
         | "u8" | "u16" | "u32" | "u64"
         | "f16" | "bf16" | "f32" | "f64" | "f8e4m3" | "f8e5m2" ;
 Dims    = Dim, { ",", SP, Dim } ;
-Dim     = "_" | ".." | "..", Name | Size ;
+Dim     = "_" | ".." | "..", Ident | Size ;
+Size    = [ "-" ], Term, { SP, ( "+" | "-" ), SP, Term } ;
+Term    = Nat | [ Nat, SP, "*", SP ], Atom, { SP, "*", SP, Atom } ;
+Atom    = Ident | "@", Name ;                    (* a variable, a constant *)
 Args    = Arg, { ",", SP, Arg } ;
-Arg     = Dim | Type ;
+Arg     = "_" | Size | Type ;                    (* sizes, then types *)
 ```
 
 What each form means:
@@ -181,13 +210,48 @@ What each form means:
 - **Scalars and tensors.** A scalar is written as its element type: `f32`
   is a rank-0 `f32` tensor. `tensor[f32]` has an unknown rank.
   `tensor[bf16; B, _, D]` has rank 3 with an unknown middle dimension.
-- **`_`** means unknown and matches anything, in every position: an
-  element type, a dimension, or a type argument.
-- **`..`** is any number of dimensions. `..S` is the rank variable `S`.
-- **Variables.** A bare name in a type is a variable declared in the
-  function's brackets (section 7), or a type parameter of the enclosing
-  layout. That covers size variables in dimensions, element-type variables
-  in `Elem`, and type variables in `Type`.
+- **`_`** depends on where it is:
+
+  | Position | Meaning |
+  |---|---|
+  | `Elem`: `tensor[_; 3]` | An unknown element type. |
+  | `Dim`, or a struct's size argument: `tensor[f32; _]`, `@Q[_]` | An unknown size. |
+  | `Type`: `%1 : _`, `list[_]`, `@Pair[_]` | A scalar of unknown element type. It isn't "anything": a `str` or a tensor of rank 1 doesn't match it. |
+
+  Each has one meaning (decisions 249 and 252). In a struct's brackets the
+  layout says which arguments are sizes: as many as its bracket declares
+  sizes, before the types.
+- **`unknown`** is a value of any type, whole or as an argument:
+  `list[unknown]` is a list of anything (decision 249).
+
+  ```efe-ir
+    %0 = check %u, annotation : list[unknown] @10:5..10:25
+  ```
+
+  ```efe-ir
+    %2 = check %u, field : list[_] @15:13..15:32
+  ```
+
+- **`..`** is any number of dimensions, each of any size, and has no other
+  meaning. `..S` is the rank variable `S`. A tensor with nothing else known
+  about its shape is `tensor[f32]`, never `tensor[f32; ..]`.
+- **Variables.** A bare identifier in a type is always a variable, found in
+  one of these places:
+  - the brackets of its function or layout (section 7);
+  - in a method or initializer of a layer, the brackets of that layer. In
+    `@Lin::forward[R]` below, `R` is the method's own size, bound afresh at
+    each call, and `I` and `O` are sizes of `Lin`.
+- **Constants as sizes.** A size that names a global constant is `@N`, as in
+  `global.get @N` (decision 251). Its value is that global's.
+
+  ```efe-ir
+  fn @pad[K](%x: tensor[f32; @N, K]) -> tensor[f32; @N + 1, K] @7:1..9:2 {
+  ```
+
+  ```efe-ir
+  fn @geo.fill() -> tensor[f32; @geo.N] @geo:3:1..3:44 {
+  ```
+
 - **Declared types** (structs, enums and layers) always carry `@`
   (decision 248). A bare word is never a declared type. A program may
   declare `struct f32`; its type is then `@f32` and the built-in stays
@@ -200,57 +264,65 @@ What each form means:
   ```
 
 - **Bare `@Name` and arguments.** `@Name` without brackets means every
-  dimension and type argument is unknown, as in `enum.new @std.Option.Some(%0)
-  : @std.Option`. Otherwise `@Name[...]` lists the struct's dimensions in
-  declared order, then its type arguments, each `_` when unknown.
+  size is unknown and every type argument is `unknown`, or that it has none.
+  Otherwise `@Name[...]` lists the struct's sizes in declared order, then its
+  type arguments.
 - **`own @Lin`** is a layer seen from its own methods, `self`'s type
   there, where the layer's dimensions are fixed sizes. Checking a value
   against `own @Lin` also checks each member against its declared type.
   `@Lin` is the outside view (decision 248).
 
   ```efe-ir
-  fn @Lin.forward[R](%self: own @Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5..13:6 {
+  fn @Lin::forward[R](%self: own @Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5..13:6 {
   ```
 
 - **Weak types.** `{integer}` and `{float}` are weak numbers: the type of
   an untyped constant, or an adaptive local's value, before a use gives
   it one (section 10).
 - **The rest.** `()` is unit, `str` a string, `range` an integer range,
-  `never` the type of a branch that cannot finish, and `unknown` a value of
-  gradual code.
+  and `never` the type of an `if` or `match`, used as a value, whose every
+  branch leaves the function. Such an op defines no usable value and is
+  followed by `unreachable`.
 
-**Sizes.** A `Size` is a polynomial over size variables with integer
-coefficients, written in a canonical order:
+**Sizes.** A `Size` is a polynomial over size variables and constants with
+integer coefficients, written in a canonical order:
 
 - terms of higher degree come first, then terms in the order of their
-  variable text;
-- a term is `n`, `V`, `n * V` or `V * W` (variables in name order);
+  text without the coefficient, compared by code point (`@` comes before
+  the letters);
+- a term is a number, or a coefficient other than 1 and its variables and
+  constants, also in code-point order;
 - terms are joined by `SP + SP` or `SP - SP`, and a leading negative term
   starts with `-`;
 - `0` is the zero polynomial.
 
-Examples: `4 * D`, `T + 1`. A reader may keep a size as
-its text.
+Examples: `4 * @D`, `@T + 1`. A reader may keep a size as its text, with
+each name resolved.
 
 ## 7. Declarations
 
 ### Layouts
 
 ```ebnf
-Enum    = "enum", SP, "@", Name, [ Params ], [ Where ], SP, "{", SP, Variant, { ",", SP, Variant }, SP, "}", NL ;
+Enum    = "enum", SP, "@", Name, [ Params ], [ Where ], SP, "{", SP, [ Variant, { ",", SP, Variant } ], SP, "}", NL ;
 Variant = Ident, [ "(", Field, { ",", SP, Field }, ")" ] ;
-Struct  = "struct", SP, "@", Name, [ Params ], [ Where ], SP, "{", SP, Field, { ",", SP, Field }, SP, "}", NL ;
+Struct  = "struct", SP, "@", Name, [ Params ], [ Where ], SP, "{", SP, [ Field, { ",", SP, Field } ], SP, "}", NL ;
 Field   = Ident, ":", SP, Type ;
 Params  = "[", Param, { ",", SP, Param }, "]" ;
-Param   = Name | "..", Name | "dtype", SP, Name | "type", SP, Name ;
+Param   = Ident | "..", Ident | "dtype", SP, Ident | "type", SP, Ident ;
 Where   = SP, "where", SP, Bound, { ",", SP, Bound } ;
-Bound   = Name, ":", SP, Ident ;      (* eq, key, … *)
-Layer   = "layer", SP, "@", Name, [ "[", Name, { ",", SP, Name }, "]" ], SP, "{", NL,
-          { "  ", ( "param" | "buffer" ), SP, Ident, ":", SP, Type, [ SP, "=", SP, "@", Name ], NL },
-          { "  fn", SP, Ident, SP, "=", SP, "@", Name, NL },
+Bound   = Ident, ":", SP, ( "eq" | "key" ) ;
+Layer   = "layer", SP, "@", Name, [ "[", Ident, { ",", SP, Ident }, "]" ], SP, "{", NL,
+          { "  ", ( "param" | "buffer" ), SP, Ident, ":", SP, Type, [ SP, "=", SP, "@", Member ], NL },
+          { "  fn", SP, Ident, SP, "=", SP, "@", Member, NL },
           "}", NL ;
+Member  = Name, "::", Ident, [ "::", Ident ] ;
 ```
 
+- **An empty struct or enum** is `{`, two spaces and `}`.
+- **Bounds.** `T: eq` says `==` compares `T`'s values, and `T: key` that they
+  can be a map's keys. A bound on an element-type variable (`where E: float`)
+  guides the checker, isn't printed, and isn't checked at run time.
 - **Variants and fields** keep their declared order. A variant's index is
   its position, and a field's index is its position.
 - **Prelude enums** are named `@std.Option` and `@std.Result`. Every
@@ -263,8 +335,8 @@ Layer   = "layer", SP, "@", Name, [ "[", Name, { ",", SP, Name }, "]" ], SP, "{"
 ```efe-ir
 layer @Lin[O] {
   param W: tensor[f32; _, O]
-  param b: tensor[f32; O] = @Lin.init.b
-  buffer m: tensor[bool; O] = @Lin.init.m
+  param b: tensor[f32; O] = @Lin::init::b
+  buffer m: tensor[bool; O] = @Lin::init::m
 }
 ```
 
@@ -290,9 +362,9 @@ global @A: {integer} untyped @3:1..3:15 {
 ### Functions
 
 ```ebnf
-Function = NL, "fn", SP, "@", Name, [ Params ], "(", [ FnParam, { ",", SP, FnParam } ], ")",
+Function = NL, "fn", SP, "@", ( Name | Member ), [ Params ], "(", [ FnParam, { ",", SP, FnParam } ], ")",
            [ SP, "->", SP, Type ], [ Where ], [ SP, "tape" ], SP, Location, SP, Body ;
-FnParam  = "%", Ident, ":", SP, Type, [ SP, "size_of", SP, Name ] ;
+FnParam  = "%", Ident, ":", SP, Type, [ SP, "size_of", SP, Ident ] ;
 Body     = "{", NL, { "  local", SP, Slot, ":", SP, Type, NL }, Region(1), "}", NL ;
 ```
 
@@ -307,7 +379,7 @@ Body     = "{", NL, { "  local", SP, Slot, ":", SP, Type, NL }, Region(1), "}", 
   a tape.
 
 ```efe-ir
-fn @Lin.init.b[O](%O: i64 size_of O) -> tensor[f32; O] @7:5..7:40 {
+fn @Lin::init::b[O](%O: i64 size_of O) -> tensor[f32; O] @7:5..7:40 {
   %0 = zeros %O : tensor[f32; O] @7:31..7:39
   return %0 @7:31..7:39
 }
@@ -364,16 +436,16 @@ Unit      = OpText, SP, Location, [ SP, "{" ] ;
 
 ```ebnf
 Arm     = Pattern, SP, "=>", SP, "{" ;
-Pattern = "@", Name, ".", Ident, [ "(", Bind, { ",", SP, Bind }, ")" ]
+Pattern = "@", Name, "::", Ident, [ "(", Bind, { ",", SP, Bind }, ")" ]
         | Alt, { SP, "|", SP, Alt } ;
 Bind    = Ident, ":", SP, Value, SP, ":", SP, Type ;   (* defines Value *)
-Alt     = "@", Name, ".", Ident | Integer | [ Integer ], "..", [ Integer ]
+Alt     = "@", Name, "::", Ident | Integer | [ Integer ], "..", [ Integer ]
         | "true" | "false" | String | "_" ;
 ```
 
 - **Selection.** The first arm whose pattern matches runs.
-- **Variant patterns.** The last dotted part is the variant, and the rest
-  is the enum's name. A variant arm binds the named fields, in field order,
+- **Variant patterns.** What is before `::` is the enum, and after it the
+  variant. A variant arm binds the named fields, in field order,
   each as a new value with its type (decision 243).
 - **Ranges** include their start and exclude their end. A missing bound
   is the matched type's own limit.
@@ -381,7 +453,7 @@ Alt     = "@", Name, ".", Ident | Integer | [ Integer ], "..", [ Integer ]
   reach a `match` only in gradual code, and it is a runtime error.
 
 ```efe-ir
-    @Shape.Rect(w: %5 : f32, h: %6 : f32) => {
+    @Shape::Rect(w: %5 : f32, h: %6 : f32) => {
       %7 = mul %5, %6 : f32 @22:36..22:45
       yield %7 @22:36..22:45
     }
@@ -415,7 +487,7 @@ the op's location.
 | `field %b.f`, `field %b.?f` | | A struct field or layer member. `?f` means `%b`'s type is unknown, so the field is looked up by name at run time; there `T` on a tensor transposes. |
 | `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`: `%b` with that field or member replaced, checked as [members](#members) says. |
 | `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
-| `enum.new @E.V(%a, …)`, `enum.new @E.V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
+| `enum.new @E::V(%a, …)`, `enum.new @E::V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
 | `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. |
 | `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label. |
 | built-in name, then `%a, …`, then `opt: %v, …` | | A built-in call; see the list below. |
@@ -606,8 +678,15 @@ Escape  = "\\", ( '"' | "\\" | "n" | "t" | "r" | "0" | "u{", Hex, "}" ) ;
 value. An integer constant is a whole number, possibly negative. A float
 constant is the source literal's text without underscores, with a leading
 `-` when the source negated it. The line's type says what the value
-becomes. Integer-looking text with a float type (written `1` or `1_f32`
-in source) has the same meaning either way. No golden has one yet.
+becomes. An integer constant can have a float type, from `1` where a float
+is expected or from `1_f32`. It is that whole number, rounded as below:
+
+```efe-ir
+  %0 = const 1152921573326323713 : f32 @7:26..7:45
+```
+
+This is 2^60 + 2^36 + 1, just above the midpoint between two `f32`s, so it
+is 1152921642045800448. Through `f64` it would be 1152921504606846976.
 
 **Float meaning (decision 247).**
 
@@ -665,24 +744,28 @@ Every other character appears as itself.
 These follow from the text by fixed rules, without scope reasoning:
 
 - **Callees and globals.** A call's callee is the function of that name,
-  and `global.get`'s global is the global of that name. Function, global
-  and layout names are each unique in a module.
-- **Entry point.** The entry is the function named exactly `main`. Methods
-  and initializers have dotted names, and global initializers are not
-  printed as functions.
+  and `global.get`'s global is the global of that name. In a file, no two
+  functions, no two globals and no two layouts have the same name.
+- **Entry point.** The entry is the function named exactly `main`. A function
+  of another module has a `.` in its name, a method or initializer `::`, and
+  global initializers are not printed as functions.
 - **A function's kind.**
   - A method is one a layer lists as `fn m = @F`.
   - A member initializer is one a layer member names as `= @F`.
   - A global's initializer is its `global` block.
   - Any other function is an ordinary item.
 - **Prelude.** A layout or function belongs to the prelude when its name
-  starts with `std.`. Its locations are then `@std:` locations.
+  starts with `std.`. A function's locations are then `@std:` locations. A
+  program's own layer called `std` has members `@std::m`, which don't start
+  with `std.`.
 - **Indices.** A parameter's value is `%name`. A field's index, a known
   `field` or `field_set`'s index, and a variant's index all come from the
   name's position in the layout.
 - **Elided ops.** A line without `%n =` and a type has type `()`.
-- **Bare type names.** An `@Name` type without brackets has every argument
-  unknown.
+- **Bare type names.** An `@Name` type without brackets has every size and
+  type argument unknown.
+- **Sizes of a layer.** A bare size in a layer's method or initializer that
+  isn't in the function's brackets is that layer's.
 
 ## 12. Not in the text
 
@@ -692,7 +775,10 @@ printed:
 - the source length;
 - the declaration spans of structs, enums and layers;
 - declaration identifiers;
-- the known integer value a scalar's type may carry during checking.
+- the known integer value a scalar's type may carry during checking. The
+  seed's `push` compares static types to pick a faster path, so the value
+  can change its speed, never its result;
+- a bound on an element-type variable.
 
 The prelude's source offsets are printed as `@std:` locations instead.
 

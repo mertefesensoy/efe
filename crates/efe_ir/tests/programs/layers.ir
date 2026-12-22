@@ -2,29 +2,29 @@ efe-ir 1
 
 layer @Lin[O] {
   param W: tensor[f32; _, O]
-  param b: tensor[f32; O] = @Lin.init.b
-  buffer m: tensor[bool; O] = @Lin.init.m
+  param b: tensor[f32; O] = @Lin::init::b
+  buffer m: tensor[bool; O] = @Lin::init::m
 }
 layer @Sq[Q] {
-  param W: tensor[f32; Q, Q] = @Sq.init.W
+  param W: tensor[f32; Q, Q] = @Sq::init::W
 }
 layer @Two {
   param l: @Lin
   param k: @Sq
 }
 
-fn @Lin.init.b[O](%O: i64 size_of O) -> tensor[f32; O] @7:5..7:40 {
+fn @Lin::init::b[O](%O: i64 size_of O) -> tensor[f32; O] @7:5..7:40 {
   %0 = zeros %O : tensor[f32; O] @7:31..7:39
   return %0 @7:31..7:39
 }
 
-fn @Lin.init.m[O](%O: i64 size_of O) -> tensor[bool; O] @8:5..8:47 {
+fn @Lin::init::m[O](%O: i64 size_of O) -> tensor[bool; O] @8:5..8:47 {
   %0 = ones %O : tensor[{float}; O] @8:38..8:45
   %1 = convert %0 : tensor[bool; O] @8:33..8:46
   return %1 @8:33..8:46
 }
 
-fn @Sq.init.W[Q](%Q: i64 size_of Q) -> tensor[f32; Q, Q] @11:12..11:64 {
+fn @Sq::init::W[Q](%Q: i64 size_of Q) -> tensor[f32; Q, Q] @11:12..11:64 {
   %0 = const 0.1 : f32 @11:59..11:62
   %1 = normal %Q, %Q, std: %0 : tensor[f32; Q, Q] @11:41..11:63
   return %1 @11:41..11:63
@@ -32,8 +32,8 @@ fn @Sq.init.W[Q](%Q: i64 size_of Q) -> tensor[f32; Q, Q] @11:12..11:64 {
 
 fn @build(%l: @Lin, %w: tensor[f32; 3, 5], %q: tensor[f32; 2, 2]) -> f32 @15:1..20:2 {
   %0 = dim %w, 1 : i64 @16:13..16:22
-  %1 = call @Lin.init.b(%0) : tensor[f32; _] @16:13..16:22
-  %2 = call @Lin.init.m(%0) : tensor[bool; _] @16:13..16:22
+  %1 = call @Lin::init::b(%0) : tensor[f32; _] @16:13..16:22
+  %2 = call @Lin::init::m(%0) : tensor[bool; _] @16:13..16:22
   %3 = layer.new @Lin(%w, %1, %2) : @Lin @16:13..16:22
   %4 = field %3.W : tensor[f32; _, _] @17:13..17:15
   %5 = neg %4 : tensor[f32; _, _] @17:13..17:15

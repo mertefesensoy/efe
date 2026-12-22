@@ -1,0 +1,14 @@
+// Decision 251: a size that names a constant is `@N`, alone or in a size
+// expression; a bare size is a variable of the function's brackets.
+let N = 3;
+
+struct Row { x: tensor[f32; N]; }
+
+fn pad(x: tensor[f32; N, K]) -> tensor[f32; N + 1, K] {
+    zeros(N + 1, K)
+}
+
+fn main() {
+    let r = Row(x: ones(3));
+    print(r, len(pad(ones(3, 2))));
+}

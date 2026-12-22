@@ -44,6 +44,13 @@ Acceptance, from the plan:
 | `crates/efe_check/src/ty.rs` | `Names::layer_name(def, own)`, defaulting to the layer's name, so the checker's diagnostics are unchanged while the IR printer can mark the own view. |
 | `crates/efe_ir/src/print.rs` (types) | Declared types are `@Name` in types, and an own layer is `own @Lin` (decision 248). |
 | `crates/efe_ir/tests/programs/type_names.*` | Fixture: a program's `struct f32` (`@f32`) beside the built-in `f32`. |
+| `crates/efe_ir/src/print.rs` (names) | `unknown` as a type argument, `::` before members, `@N` for constant sizes (decisions 249–251). |
+| `crates/efe_check/src/ty.rs` (arguments) | `Names::any_argument`, `_` in diagnostics and `unknown` in the IR. |
+| `crates/efe_ir/src/lower/{mod,func,expr}.rs`, `types.rs`, `verify.rs` | Match bindings' types, `settle` for variables left open, and the verifier's rule (decision 252). |
+| `crates/efe_interp/src/interp.rs`, `interp/checks.rs` | One binding of a declaration's sizes per value built or written (decision 253). |
+| `crates/efe_ir/tests/inventory.rs`, `tests/modules/`, 8 programs | The inventory and its fixtures. |
+| `crates/efe_interp/tests/members.rs` | What building and writing check, their limits and their cost. |
+| `docs/self-hosting/pre-freeze.md`, `HANDOFF.md` | PRs 4a and 4b before PR 5. |
 | Goldens (type names) | 12 goldens change on 199 lines, each only by `@` before a declared type or `own ` before an own layer (7 lines), checked line by line with a script. |
 | `docs/ir/efe-ir-1.md` | The specification: encoding and canonical input, file structure, tokens, locations, types, declarations, bodies, every operation, constants and float meaning, string escapes, the derivable facts and what is not printed (decision 233). |
 | `crates/efe_ir/tests/spec.rs` | Checks that each of the specification's 16 `efe-ir` examples appears byte for byte in a golden. |
@@ -481,6 +488,46 @@ variable's key.
 Not covered: the copy counts the move analysis now gets for list loop
 variables were not measured, only that output is unchanged.
 
+### Type audit: `_`, `..` and `TensorTy::value`
+
+The type writer gave `_` to seven things in memory and `..` to two, and left
+out one field. "Valid IR" is what a program that checks clean lowers to, and
+what the verifier now accepts. "Fast paths" are the interpreter's static
+sites (`interp/sites.rs`) for `push`, `index_set`, `list.new`, `map.new` and
+`enum.new`.
+
+| In memory | Printed before | In valid IR? | Who reads it | Now |
+|---|---|---|---|---|
+| `Dt::Unknown` in a tensor | `tensor[_; 3]` | Yes | Interpreter: any element type passes. Moves: not an integer key. Fast paths: not closed, so the general path. Verifier: fits any. | `_` as an element type. Its only meaning there. |
+| `Dt::Var`, an open element type | `_` | No: the checker gives each its default | Would be read as `Dt::Unknown` | The verifier rejects it. |
+| `Dim::Unknown` | `_` | Yes | Interpreter: any size passes. A carried type keeps it as unknown. Moves: no. Fast paths: closed, with that size unknown. Verifier: only ranks. | `_` as a size. Its only meaning there. |
+| `Atom::Fresh`, a size inferred for one call | `_`, or `_ + 1` in arithmetic | It was, through empty lists and `Option.None` | Interpreter: passes any size. Fast paths: not closed, so a list made there carried **nothing**, where `Dim::Unknown` carries the type. **Behaviour differed under the same text.** | Lowering makes it `Dim::Unknown`; the verifier rejects it (decision 252). |
+| `Ty::Unknown` as a type argument | `list[_]` | Yes | Interpreter: anything passes. Fast paths: general path. | `list[unknown]` (decision 249). |
+| A scalar with `Dt::Unknown`, as a type argument | `list[_]` | Yes, from `x[0]` of a `tensor[_; N]` | Interpreter: only a scalar passes. **Behaviour differed under the same text.** | `list[_]`, as `_` is when it is the whole type. |
+| `Ty::Hole`, an open type argument | `_` | No: a compile error (decision 171) | Would be read as `Ty::Unknown` | The verifier rejects it. |
+| `Rest::Unknown` | `..`, or `tensor[f32]` alone | Yes | Interpreter: any number of dimensions. Fast paths: general path. Verifier: any rank. | `..`. Its only meaning. |
+| `Rest::Fresh`, a rank inferred for one call | `..` | It was, as `Atom::Fresh` | All treat it as `Rest::Unknown` | Lowering makes it `Rest::Unknown`; the verifier rejects it. |
+| `TensorTy::value`, an integer scalar's value where checking knows it | Nothing | Yes, on most integer constants | Lowering, before the text exists. Fast paths: `push` compares the item's static type to the list's, so `push(xs, 3)` takes the general path where a type read from the text takes the fast one. Both give the same list. Interpreter, moves and verifier: no. | Not printed. |
+
+A backend that reads only the text needs none of the lost differences: each
+spelling left has one meaning in its position, every reader treats equal text
+equally, and `value` picks between two paths with one result.
+
+**Evidence for `value`.** Lowering with `value` removed from every type
+printed the same IR. The IR, interpreter and CLI tests passed (356), and so
+did 100,000 boundaryfuzz and 30,000 movefuzz programs, both on seed
+20261222.
+
+**Two more names a reader couldn't resolve** came out of the same audit:
+
+- Function and variant names weren't unique. A layer `Lin` with a method
+  `forward` and a module `Lin` with a function `forward` both printed
+  `fn @Lin.forward`; an enum `Shape` with a variant `Pt` and a module `Shape`
+  with a struct `Pt` both gave `@Shape.Pt`; a layer called `std` could
+  print the prelude's names. Members now follow `::` (decision 250).
+- A size naming a constant was a bare word that no bracket declares.
+  It is now `@N` (decision 251).
+
 ### Finding: match bindings of a generic enum (decision 252 (a))
 
 **What was wrong.** `arm_pattern` in `crates/efe_ir/src/lower/func.rs` gave
@@ -510,6 +557,41 @@ binding is its own `V`).
   (`["T", "T", "E", "list[T]", "Tree[T]"]`).
 - Movefuzz writes at a match binding's item and at the binding itself, and
   counts the programs in which such a write ran.
+
+### Spellings, fixtures and inventory (decisions 236 and 249–251)
+
+- **Goldens.** 10 goldens changed on 383 lines: 104 with a `::`, 279 only by
+  `@` before a constant size. A script undid both on each pair of lines and
+  found no other difference.
+- **New one-file fixtures.** `slots` (`$x.1`, `$x.2`), `int_floats` (integer
+  text with a float type), `const_sizes`, `unknown_args`, `members`, and
+  three for forms no golden had: `library` (the built-ins and options no golden had),
+  `dtypes` (all 16 element types) and `rare`.
+- **`int_floats`** uses 2^60 + 2^36 + 1 as an `f32`, from an annotation and
+  from a suffix. Its run prints `true true false 1.1529216e18`: equal to
+  1152921642045800448 (rounded once), not to 1152921504606846976 (through
+  `f64`).
+- **`tests/modules`** is a program of five files with both name collisions,
+  an imported constant size, overlapping line numbers in every file and
+  Unicode before reported columns. `efe ir` prints its golden from its own
+  folder, from a copy elsewhere and from a CRLF copy.
+- **`tests/inventory.rs`** walks the goldens' modules without a wildcard:
+  - a new `OpKind`, type form, pattern, constant, option or struct field
+    doesn't compile until it is listed, and fails until a golden has it;
+  - forms no valid program has are listed with the reason, and fail if a
+    golden has one;
+  - function names, type names and global names are unique in each file,
+    every callee exists, `main` is the entry, and `std.` marks exactly the
+    prelude's;
+  - more than 700 types that differ print differently;
+  - the specification names every op, built-in, option, reason and element
+    type.
+- **What it found when first run:** no golden for tensor `and`,
+  `parameters`, a field write by name, `never`, the unit constant and an enum
+  bound; the specification missing `never`, and its grammar refusing an empty
+  struct (`struct @E {  }`).
+- **Mutations.** A new `OpKind` fails to compile. Printing `_` for `unknown`
+  fails the type test, and `.` for `::` the name test.
 
 ### Finding: variables left open in a caller (decision 252 (b))
 
@@ -684,7 +766,12 @@ before.
   rejected. `expect_call_args` gives a literal the callee's own size, rank
   and element-type variables; it erases only type parameters. Same on
   `062380d`. Not for this PR.
-- **Specification examples still to come.** No golden yet has a repeated slot name (`$name.1`), a module-qualified name (`@geo.shapes.Shape`) or integer text with a float type, so the specification states those rules without an example. The G4 module fixtures and the inventory fixtures (pieces 4 and 5) should add them.
+- **Bounds on element-type variables.** `where E: float` isn't in the IR and
+  isn't checked at run time: with
+  `fn f(x: tensor[E; 2]) -> tensor[E; 2] where E: float { x }`, an untyped
+  caller passes a `tensor[i64; 2]`. A bound on a type parameter is printed
+  and checked. Found by the inventory test. It changes what the IR contains,
+  so it has to be decided before PR 5.
 - **Declared types with built-in names.** The checker rejects a type
   parameter named `f32` ("`f32` is already a built-in type"), but accepts
   a struct, an enum or a layer of that name. All three were checked with

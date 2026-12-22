@@ -704,3 +704,73 @@ fn stops_inside_contains() -> String {
         close(248)
     )
 }
+
+/// The program of several files prints its golden through the real loader:
+/// from its own folder, from a copy elsewhere, and with CRLF line endings,
+/// whose positions are the same.
+#[test]
+fn ir_of_a_program_of_several_files_is_its_golden() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe_ir/tests/modules");
+    let golden = std::fs::read(from.join("app.ir")).expect("read the golden");
+    let here = from.join("app.efe");
+    let out = efe(&["ir", here.to_str().expect("UTF-8 path")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(out.stdout, golden, "in place");
+    for (tag, crlf) in [("modules_lf", false), ("modules_crlf", true)] {
+        let dir = ScratchDir::new(tag);
+        for file in [
+            "app.efe",
+            "geo.efe",
+            "geo/shapes.efe",
+            "geo/shapes/Lin.efe",
+            "geo/shapes/Kind.efe",
+        ] {
+            let text = std::fs::read_to_string(from.join(file)).expect("read a module");
+            assert!(!text.contains('\r'), "{file} is LF in the repository");
+            let text = if crlf {
+                text.replace('\n', "\r\n")
+            } else {
+                text
+            };
+            let to = dir.0.join(file);
+            std::fs::create_dir_all(to.parent().expect("a folder")).expect("create a folder");
+            std::fs::write(to, text).expect("write a module");
+        }
+        let entry = dir.0.join("app.efe");
+        let out = efe(&["ir", entry.to_str().expect("UTF-8 path")]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(out.stdout, golden, "{tag}");
+    }
+}
+
+/// What the newer fixtures print: their comments say why. Program output
+/// keeps `.` before a variant, whatever the IR writes (decision 250).
+#[test]
+fn the_ir_fixtures_run() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe_ir/tests");
+    for (file, want) in [
+        // 2^60 + 2^36 + 1 as an `f32` rounds up; through `f64`, down.
+        ("programs/int_floats.efe", "true true false 1.1529216e18\n"),
+        ("programs/slots.efe", "inner!\n21\n"),
+        ("programs/const_sizes.efe", "Row(x: [1.0, 1.0, 1.0]) 4\n"),
+        ("programs/unknown_args.efe", "2 1 1\n"),
+        ("programs/dtypes.efe", "true true true\ntrue\n"),
+        (
+            "programs/rare.efe",
+            "[true, true] -1\nCounter(n: 2)\n()\nSlot.Full(k: 1)\n",
+        ),
+        (
+            "programs/members.efe",
+            "Batch(rows: [[1.0, 1.0]], mean: [0.0, 0.0], step: 3) Batch(rows: [[1.0, 1.0]], mean: [0.0, 0.0], step: 0)\n[1.0, 1.0]\n",
+        ),
+        (
+            "modules/app.efe",
+            "é→ş 4\n1.0 true [1.0, 1.0, 1.0]\n6.0 103.0\ngeo.shapes.Kind.Pt geo.shapes.Kind.Pt(x: 7)\n2.0\n",
+        ),
+    ] {
+        let path = tests.join(file);
+        let out = efe(&["run", path.to_str().expect("UTF-8 path")]);
+        assert_eq!(out.status.code(), Some(0), "{file}: {}", stderr(&out));
+        assert_eq!(stdout(&out), want, "{file}");
+    }
+}

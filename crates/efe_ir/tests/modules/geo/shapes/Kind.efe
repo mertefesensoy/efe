@@ -1,0 +1,3 @@
+// The enum `Kind` of `geo.shapes` has a variant `Pt`; this module is
+// `geo.shapes.Kind`, with a struct `Pt`.
+pub struct Pt { x: i64; }

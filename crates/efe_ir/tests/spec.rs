@@ -40,6 +40,7 @@ fn goldens() -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     for dir in [
         "crates/efe_ir/tests/programs",
+        "crates/efe_ir/tests/modules",
         "crates/efe_ir/tests/snapshots",
     ] {
         for entry in std::fs::read_dir(root().join(dir)).expect("read a golden folder") {

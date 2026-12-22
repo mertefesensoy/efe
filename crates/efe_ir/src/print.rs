@@ -81,14 +81,16 @@ struct Printer<'m, 'l> {
 struct ModuleNames<'m>(&'m Module);
 
 impl Names for ModuleNames<'_> {
-    /// A declared type (struct, enum or layer) is `@Name` in a type, so a
-    /// bare word there is always a built-in, an IR word such as `own`, or a
-    /// variable from the function's brackets (decision 248). Type, size and
-    /// dtype variables stay bare.
+    /// A declared type (struct, enum or layer) is `@Name` in a type, and so
+    /// is a constant that a size names, as in `global.get @N`: a bare word
+    /// there is always a built-in, an IR word such as `own`, or a variable
+    /// (decisions 248 and 251).
     fn def_name(&self, def: DefId) -> String {
         let name = item_name(self.0, def);
         match self.0.defs.get(def.0 as usize).map(|d| d.kind) {
-            Some(DefKind::Struct | DefKind::Enum | DefKind::Layer) => format!("@{name}"),
+            Some(DefKind::Struct | DefKind::Enum | DefKind::Layer | DefKind::Const) => {
+                format!("@{name}")
+            }
             _ => name,
         }
     }
@@ -102,6 +104,10 @@ impl Names for ModuleNames<'_> {
     fn layer_name(&self, def: DefId, own: bool) -> String {
         let name = self.def_name(def);
         if own { format!("own {name}") } else { name }
+    }
+
+    fn any_argument(&self) -> &'static str {
+        "unknown"
     }
 }
 
@@ -122,14 +128,38 @@ fn item_name(m: &Module, def: DefId) -> String {
     }
 }
 
-/// The text name of function `f`: a prelude function's is `std.<name>`
-/// (decision 241).
-fn fn_name(f: &Function) -> String {
-    if f.prelude {
-        std_name(&f.name)
-    } else {
-        f.name.clone()
+/// The text name of function `f`. A prelude function's is `std.<name>`
+/// (decision 241). A layer's method is `Lin::forward` and a member's
+/// initializer `Lin::init::b`: `.` separates modules and the item, `::` an
+/// item and its members, so a layer `Lin` and a module `Lin` never share a
+/// name (decision 250). `Function::name` keeps `.`, as messages do.
+fn fn_name(m: &Module, f: &Function) -> String {
+    match f.kind {
+        _ if f.prelude => std_name(&f.name),
+        FnKind::Method { layer, def } => {
+            let method = m.def_name(def);
+            let method = method.rsplit('.').next().unwrap_or(method);
+            format!("{}::{method}", item_name(m, layer))
+        }
+        FnKind::Init { layer, member } => {
+            let member = m
+                .layer_of(layer)
+                .and_then(|l| l.members.get(member as usize))
+                .map_or("?", |x| x.name.as_str());
+            format!("{}::init::{member}", item_name(m, layer))
+        }
+        FnKind::Item(_) | FnKind::GlobalInit(_) => f.name.clone(),
     }
+}
+
+/// The text name of variant `variant` of enum `def`: `Shape::Circle`,
+/// `std.Option::Some` (decision 250).
+fn variant_name(m: &Module, def: DefId, variant: u32) -> String {
+    let name = m
+        .enum_of(def)
+        .and_then(|e| e.variants.get(variant as usize))
+        .map_or("?", |v| v.name.as_str());
+    format!("{}::{name}", item_name(m, def))
 }
 
 /// A function's display names: parameters by name, other values numbered as
@@ -225,7 +255,7 @@ impl Printer<'_, '_> {
                 };
                 let init = mem
                     .init
-                    .map(|f| format!(" = @{}", m.function(f).name))
+                    .map(|f| format!(" = @{}", fn_name(m, m.function(f))))
                     .unwrap_or_default();
                 let _ = writeln!(
                     self.out,
@@ -235,7 +265,7 @@ impl Printer<'_, '_> {
                 );
             }
             for (name, f) in &l.methods {
-                let _ = writeln!(self.out, "  fn {name} = @{}", m.function(*f).name);
+                let _ = writeln!(self.out, "  fn {name} = @{}", fn_name(m, m.function(*f)));
             }
             self.out.push_str("}\n");
         }
@@ -314,7 +344,7 @@ impl Printer<'_, '_> {
         let _ = write!(
             self.out,
             "fn @{}{type_params}({}){ret}{bounds}{tape} {} ",
-            fn_name(f),
+            fn_name(self.m, f),
             params.join(", "),
             self.pos(f.span)
         );
@@ -430,7 +460,7 @@ impl Printer<'_, '_> {
     }
 
     /// A `match` arm's pattern: its alternatives joined by ` | ` (`48 |
-    /// 50..58`, `"fn"`, `true`, `_`), or `@Shape.Rect(w: %7, h: %8)` with
+    /// 50..58`, `"fn"`, `true`, `_`), or `@Shape::Rect(w: %7 : f32)` with
     /// the values it binds, which it defines.
     #[inline(never)]
     fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local<'_>) -> String {
@@ -440,13 +470,12 @@ impl Printer<'_, '_> {
             return alts.join(" | ");
         };
         let (def, variant) = (*def, *variant);
-        let layout = self.m.enum_of(def);
-        let ename = item_name(self.m, def);
-        let v = layout.and_then(|e| e.variants.get(variant as usize));
-        let vname = v.map_or("?", |v| v.name.as_str());
+        let name = variant_name(self.m, def, variant);
         if arm.binds.is_empty() {
-            return format!("@{ename}.{vname}");
+            return format!("@{name}");
         }
+        let layout = self.m.enum_of(def);
+        let v = layout.and_then(|e| e.variants.get(variant as usize));
         let binds: Vec<String> = arm
             .binds
             .iter()
@@ -458,21 +487,16 @@ impl Printer<'_, '_> {
                 format!("{fname}: {} : {ty}", Self::define(local, *val))
             })
             .collect();
-        format!("@{ename}.{vname}({})", binds.join(", "))
+        format!("@{name}({})", binds.join(", "))
     }
 
-    /// One alternative without binds: `@Shape.Empty`, `48`, `50..58`,
+    /// One alternative without binds: `@Shape::Empty`, `48`, `50..58`,
     /// `..0`, `128..`, `true`, `"fn"` (escaped as a string constant is), `_`.
     fn alternative(&self, p: &crate::ir::ArmPattern) -> String {
         use crate::ir::ArmPattern as P;
         match p {
             P::Variant { def, variant } => {
-                let layout = self.m.enum_of(*def);
-                let ename = item_name(self.m, *def);
-                let vname = layout
-                    .and_then(|e| e.variants.get(*variant as usize))
-                    .map_or("?", |v| v.name.as_str());
-                format!("@{ename}.{vname}")
+                format!("@{}", variant_name(self.m, *def, *variant))
             }
             P::Int(n) => n.to_string(),
             P::Range { start, end } => format!(
@@ -570,21 +594,17 @@ impl Printer<'_, '_> {
                 variant,
                 fields,
             } => {
-                let layout = self.m.enum_of(*def);
-                let vname = layout
-                    .and_then(|e| e.variants.get(*variant as usize))
-                    .map_or("?", |v| v.name.as_str());
-                let ename = item_name(self.m, *def);
+                let name = variant_name(self.m, *def, *variant);
                 if fields.is_empty() {
-                    format!(" @{ename}.{vname}")
+                    format!(" @{name}")
                 } else {
-                    format!(" @{ename}.{vname}({})", Self::values(local, fields))
+                    format!(" @{name}({})", Self::values(local, fields))
                 }
             }
             OpKind::Match { value, .. } => format!(" {}", v(*value)),
             OpKind::Call { func, args } | OpKind::CheckCall { func, args } => format!(
                 " @{}({})",
-                fn_name(self.m.function(*func)),
+                fn_name(self.m, self.m.function(*func)),
                 Self::values(local, args)
             ),
             OpKind::CallMethod { base, name, args } => {

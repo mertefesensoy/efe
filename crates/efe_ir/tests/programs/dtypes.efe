@@ -1,0 +1,13 @@
+// Every element type, in a scalar and in a tensor.
+fn ints(a: i4, b: i8, c: i16, d: i32, e: i64) -> bool { true }
+
+fn uints(a: u8, b: u16, c: u32, d: u64) -> bool { true }
+
+fn floats(a: f16, b: bf16, c: f32, d: f64) -> bool { true }
+
+fn bytes8(a: tensor[f8e4m3; 2], b: tensor[f8e5m2; 2], c: tensor[bool; 2]) -> bool { c[0] }
+
+fn main() {
+    print(ints(1, 2, 3, 4, 5), uints(1, 2, 3, 4), floats(0.5, 0.5, 0.5, 0.5));
+    print(bytes8([1.0, 2.0], [1.0, 2.0], [true, false]));
+}

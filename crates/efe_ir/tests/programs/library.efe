@@ -1,0 +1,49 @@
+// The built-ins and options no other program calls, so that every one of
+// them has a golden (the inventory test in `tests/inventory.rs`).
+fn elementwise(x: tensor[f32; 3]) -> tensor[f32; 3] {
+    let a = abs(x) + exp(x) + floor(x) + ceil(x);
+    let b = sin(x) + cos(x) + tanh(x) + sigmoid(x);
+    a + b .* ones_like(x) + minimum(x, 0.0)
+}
+
+fn reduce(x: tensor[f32; 3]) -> i64 {
+    print(max(x), min(x));
+    argmax(x)
+}
+
+fn random(p: tensor[f32; 3]) -> i64 {
+    let u = uniform(3, low: -1.0, high: 1.0);
+    let n = normal(3, mean: 0.0, std: 1.0);
+    sample(p + 0.0 * (u + n), temperature: 0.5)
+}
+
+fn words(s: str) -> list[str] {
+    let xs = concat(chars(s), ["z"]);
+    pop(insert(xs, 0, "a"))
+}
+
+// The four whole-file built-ins (decision 219): each returns a `Result`.
+fn copy(from: str, to: str) -> Result[u64, FileIoError] {
+    match read_text(from) {
+        Result.Ok(v) => write_text(to, v),
+        Result.Err(e) => Result.Err(e: e),
+    }
+}
+
+fn copy_bytes(from: str, to: str) -> Result[u64, FileIoError] {
+    match read_bytes(from) {
+        Result.Ok(v) => write_bytes(to, v),
+        Result.Err(e) => Result.Err(e: e),
+    }
+}
+
+// `||` where the left side's rank isn't known statically.
+fn either(u, c: bool) {
+    print(u || c, 5 & 3 | 8 ^ 1);
+}
+
+fn main() {
+    let x: tensor[f32; 3] = [0.0, 0.5, 1.0];
+    print(elementwise(x), reduce(x), words("bc"));
+    either(true, false);
+}

@@ -6,39 +6,7 @@
 
 mod common;
 
-use common::{golden, ir, root};
-
-/// The programs, so that a missing file fails instead of being skipped.
-const PROGRAMS: &[&str] = &[
-    "bits",
-    "builtins",
-    "carried",
-    "constants",
-    "early_return",
-    "enums",
-    "float_constants",
-    "fstrings",
-    "generics",
-    "grad",
-    "gradual",
-    "layers",
-    "lets",
-    "lists",
-    "maps",
-    "members",
-    "named_args",
-    "patterns",
-    "pipes",
-    "places",
-    "returns",
-    "short_circuit",
-    "sizes",
-    "strings",
-    "text",
-    "type_names",
-    "type_params",
-    "values",
-];
+use common::{PROGRAMS, golden, ir, root};
 
 #[test]
 fn every_construct_lowers_to_its_golden_ir() {
@@ -64,6 +32,15 @@ fn every_construct_lowers_to_its_golden_ir() {
     }
 }
 
+/// The programs of several files (`tests/modules/app.efe` and what it
+/// imports) print one golden, labelled by module. `efe_cli` checks that `efe
+/// ir` prints the same, from any directory and with CRLF files.
+#[test]
+fn the_module_program_lowers_to_its_golden_ir() {
+    let (_, _, text) = common::module_program();
+    golden(&root().join("crates/efe_ir/tests/modules/app.ir"), &text);
+}
+
 /// The text of program `name`'s function `f`, from the header to its `}`.
 fn function(name: &str, f: &str) -> String {
     let src =
@@ -71,6 +48,7 @@ fn function(name: &str, f: &str) -> String {
             .expect("read a program")
             .replace("\r\n", "\n");
     let text = ir(&src);
+    // A layer's method is `Lin::forward` (decision 250).
     // A function with size, rank or type variables declares them in
     // brackets before its parameters (decision 242).
     let start = text
@@ -107,7 +85,7 @@ fn sizes_are_read_from_their_arguments() {
     assert!(f.contains("dim %x, -1 : i64"), "{f}");
     // `M` through `o.p.a`.
     assert!(f.contains("field %o.p : @Pair[M]"), "{f}");
-    let f = function("sizes", "Lin.forward");
+    let f = function("sizes", "Lin::forward");
     assert!(f.contains("field %self.W : tensor[f32; I, O]"), "{f}");
     // `N` takes its context's type: `f32` beside a float; converted by
     // `f32(N)`, nothing determines it, so it is weak.
@@ -121,16 +99,16 @@ fn a_construction_reads_its_sizes_from_the_members_given() {
     let f = function("layers", "build");
     // `O` comes from the given `W`, for the initializers of `b` and `m`.
     assert!(f.contains("dim %w, 1 : i64"), "{f}");
-    assert!(f.contains("call @Lin.init.b("), "{f}");
+    assert!(f.contains("call @Lin::init::b("), "{f}");
     // `Sq(W: q)` gives `W`, so its initializer doesn't run.
-    assert!(!f.contains("call @Sq.init.W("), "{f}");
+    assert!(!f.contains("call @Sq::init::W("), "{f}");
     assert!(!f.contains("dim.unbound"), "{f}");
 }
 
 #[test]
 fn a_layer_size_is_read_through_a_struct_member() {
     // `K` is `Box`'s `N`, carried by `self.b.v`.
-    let f = function("sizes", "Holder.size");
+    let f = function("sizes", "Holder::size");
     assert!(f.contains("field %self.b : @Box[K]"), "{f}");
     assert!(f.contains("field %0.v : tensor[f32; K]"), "{f}");
     assert!(f.contains("dim %1, 0"), "{f}");

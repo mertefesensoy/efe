@@ -1,0 +1,3 @@
+// A constant used as a size, here and in the files that import this one.
+pub let N = 3;
+pub fn fill() -> tensor[f32; N] { ones(3) }
