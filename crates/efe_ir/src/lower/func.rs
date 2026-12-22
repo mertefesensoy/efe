@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use efe_check::ty::Ty;
+use efe_check::ty::{Dt, TensorTy, Ty};
 use efe_parser::{Block, ConstDecl, Expr, ExprKind, FnDecl, Ident, IfExpr, Span, Stmt, StmtKind};
 use efe_resolve::{DefId, DefKind};
 
@@ -98,6 +98,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
 
     /// Appends an op to the current region; returns its value.
     pub(crate) fn emit(&mut self, kind: OpKind, ty: Ty, span: Span) -> ValueId {
+        let ty = if types::weak_int(&ty) {
+            self.settled_by(&kind, ty)
+        } else {
+            ty
+        };
         let result = self.new_value(ty.clone());
         let op = Op {
             result,
@@ -109,6 +114,49 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             region.push(op);
         }
         result
+    }
+
+    /// The type of the result of `kind`, which the checker left weak: that of
+    /// an operand that has one. The checker types a layer's size as it does a
+    /// literal, and in an initializer it is a parameter, an `i64`: `2 * N` is
+    /// computed as one.
+    #[inline(never)]
+    fn settled_by(&self, kind: &OpKind, ty: Ty) -> Ty {
+        let yields = |r: &Region| match r.ops.last().map(|op| &op.kind) {
+            Some(OpKind::Yield(Some(v))) => Some(*v),
+            _ => None,
+        };
+        let same: Vec<ValueId> = match kind {
+            OpKind::Binary(BinOp::Shl | BinOp::Shr, l, _) => vec![*l],
+            OpKind::Binary(_, l, r) => vec![*l, *r],
+            OpKind::Unary(_, v) => vec![*v],
+            OpKind::Array(items) => items.clone(),
+            OpKind::Builtin { func, args, .. } => {
+                let n = match func {
+                    Builtin::Maximum | Builtin::Minimum => 2,
+                    Builtin::Sum
+                    | Builtin::Max
+                    | Builtin::Min
+                    | Builtin::Transpose
+                    | Builtin::Reshape
+                    | Builtin::Expand => 1,
+                    _ => 0,
+                };
+                args.iter().take(n).copied().collect()
+            }
+            OpKind::If { .. } | OpKind::Match { .. } => {
+                kind.regions().into_iter().filter_map(yields).collect()
+            }
+            _ => return ty,
+        };
+        let known = same.iter().find_map(|v| match self.ty_of(*v) {
+            Ty::Tensor(t) if matches!(t.dtype, Dt::Known(_)) => Some(t.dtype),
+            _ => None,
+        });
+        match (known, ty) {
+            (Some(dtype), Ty::Tensor(t)) => Ty::from_tensor(TensorTy { dtype, ..*t }),
+            (_, ty) => ty,
+        }
     }
 
     /// Why an annotation checks `v`: what `load_idx` or `load_bytes` read

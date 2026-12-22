@@ -483,3 +483,22 @@ fn main() {{
         .collect();
     assert!(report.is_empty(), "\n{}", report.join("\n"));
 }
+
+/// Sizes in a layer's initializers and methods, whose reads differ from a
+/// function's.
+#[test]
+fn sizes_in_a_layer_fit_their_printed_types() {
+    let src = "layer L {
+             param w: tensor[f32; N];
+             buffer a: tensor[f32; _] = zeros(2 * N);
+             buffer b: f32 = sum(ones(N)) / N;
+             buffer c: i64 = N * 2 + 1;
+             buffer g: tensor[f32; _, _] = zeros(maximum(N, 3), sum([N, 1]));
+             buffer h: tensor[f32; _, _] = zeros(if N > 2 { N } else { 2 }, 1 << N);
+             buffer d: f32 = sqrt(N) + sqrt(N * N);
+             buffer e: tensor[f32; N] = normal(N, std: 1 / N);
+             fn m(self) -> f32 { let k = N * 2; sqrt(N) + f32(k) }
+         }
+         fn main() { let l = L(w: ones(4)); print(l.c, l.d, l.m()); }";
+    assert_eq!(found(src), []);
+}
