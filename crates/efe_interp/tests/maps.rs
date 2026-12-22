@@ -378,3 +378,35 @@ fn typed_inserts_cost_what_inserts_cost() {
         "with map types {with:?}, without {without:?}"
     );
 }
+
+/// A weak map converts where a struct or an enum that holds it meets its
+/// type, as one met directly does: the conversion of a struct looked at every
+/// kind of field but a map, and dropped the converted one.
+#[test]
+fn a_weak_map_inside_a_struct_converts() {
+    let head = "struct Box[type T] {\n    v: T;\n}\n\nfn none() -> _ {\n    [:]\n}\n\nfn weak(x) -> _ {\n    let mut m: _ = none();\n    m[\"a\"] = x;\n    m\n}\n\n";
+    let run_it = |ty: &str, body: &str, arg: &str| {
+        let src = with_u(&format!(
+            "{head}fn go(b: {ty}) {{\n    {body}\n}}\n\nfn main() {{\n    go(u({arg}));\n}}\n"
+        ));
+        outcome(&src, &Options::default()).map(|(out, _)| out)
+    };
+    let sum = "print(b.v[\"a\"] + b.v[\"a\"]);";
+    // 200 fits a `u8`, and twice as much doesn't. It printed 400.
+    let e = run_it("Box[map[str, u8]]", sum, "Box(v: weak(200))").expect_err("overflows");
+    assert!(e.contains("`+` overflows `u8`"), "{e}");
+    // An integer among floats prints as one. It printed 7.
+    let shown = run_it("Box[map[str, f32]]", "print(b.v);", "Box(v: weak(7))");
+    assert_eq!(shown.as_deref(), Ok("[\"a\": 7.0]\n"));
+    // Deeper, and through an enum.
+    let e = run_it(
+        "Box[Box[Option[map[str, u8]]]]",
+        "match b.v.v {\n        Option.Some(v: m) => print(m[\"a\"] + m[\"a\"]),\n        Option.None => {}\n    }",
+        "Box(v: Box(v: Option.Some(v: weak(200))))",
+    )
+    .expect_err("overflows");
+    assert!(e.contains("`+` overflows `u8`"), "{e}");
+    // A value that can't convert is still named where it is.
+    let e = run_it("Box[map[str, u8]]", sum, "Box(v: weak(300))").expect_err("too large");
+    assert!(e.contains("is 300, and `u8` holds only 0 to 255"), "{e}");
+}
