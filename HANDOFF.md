@@ -156,9 +156,10 @@ program. Keep it as a regression case through G4 and the Efe reader.
 
 - Keep the seed crates in safe Rust with `std` and workspace paths only.
   Preserve `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in the
-  seed crates. Decision 208 permits one unsafe exception in tests, the
-  `GlobalAlloc` implementation in the separate
-  [footprint test](crates/efe_interp/tests/footprint.rs). Discuss new
+  seed crates. Decisions 208 and 259 permit two unsafe exceptions in tests,
+  the `GlobalAlloc` implementations in the separate
+  [footprint](crates/efe_interp/tests/footprint.rs) and
+  [allocations](crates/efe_interp/tests/allocations.rs) tests. Discuss new
   toolchain or runtime dependencies before introducing them.
 - Preserve LF and the exact bytes of [attention.efe](examples/attention.efe).
   The lexer is frozen apart from agreed changes. New contextual forms need

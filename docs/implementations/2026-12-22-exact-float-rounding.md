@@ -31,7 +31,10 @@ they compare wall times: `every_shape_takes_linear_time` and
 | `crates/efe_check/src/decimal.rs` | New: the routine. |
 | `crates/efe_check/src/checker.rs`, `consts.rs` | The range check of literals and constants' values use it. |
 | `crates/efe_interp/src/interp.rs`, `parse.rs` | Literals and `parse_<type>` use it. |
-| `crates/efe_interp/tests/allocations.rs` | New: the tests that count allocated bytes. |
+| `crates/efe_interp/tests/allocations.rs` | New: the tests that count allocated bytes, with the second test allocator (decision 259). |
+| `crates/efe_interp/src/work.rs` | New: a counter of comparisons, compiled into unit tests only, and the tests that use it (decision 260). |
+| `crates/efe_interp/src/carried.rs`, `interp.rs`, `interp/checks.rs` | Call the counter, which is empty outside unit tests. |
+| `crates/efe_interp/tests/{moves,strings,lists,carried,maps,members}.rs` | Their tests of linear time moved to those two files; `common/shapes.rs` holds the shapes `moves.rs` and `allocations.rs` share. |
 
 ## 3. Implementation Approach
 
@@ -117,7 +120,46 @@ The owner's answers of 22 December 2026, as numbered in `memory/MEMORY.md`:
 
 ## 6. Verification
 
-To be filled in as each piece passes.
+### Tests of linear time (decisions 259 and 260)
+
+Each program runs with `n` and `4n` steps. A linear one does about 4 times the
+work, a quadratic one about 16.
+
+**Allocated bytes,** `tests/allocations.rs`. Every linear program stays at or
+below 4.00 times, and the bound is 4.5. The counts are the same in debug and
+release and from run to run, which is what allows a bound that close. The
+first bound tried, 6, would have let one shape through: copying one of 100
+lists per step gives only 4.94 times at these sizes.
+
+**Comparisons,** `src/work.rs`: 3.99 to 4.00 times, with a bound of 5. Each of
+its programs may copy at most once. Two tests guard against scanning: the loop
+test of `members.rs`, and the typed push of `carried.rs`, which already
+asserted zero copies and wasn't on the list the owner was shown.
+
+Each was run with the behaviour it guards against put back into the
+interpreter:
+
+| Put back | Fails | Growth |
+|---|---|---|
+| Every append copies (moves off) | `every_shape_takes_linear_time`, `appends_take_linear_time`, `reverse_…`, `concat_…` | 16.0 |
+| A loop copies its list at each step | `contains_…`, `pushing_what_a_loop_walks_…` | 16.0 |
+| A weak list is converted at each call | `a_weak_list_converts_once_for_a_loop_of_calls` | 16.0 |
+| A weak map is converted at each call | `a_weak_map_converts_once_for_a_loop_of_calls` | 16.0 |
+| `struct.new` and `field_set` walk the items | The three tests of building and writing members | 15.3 to 15.7 |
+| A typed `push` walks the items | `a_typed_push_costs_the_same_at_any_length` | 15.8 |
+
+`without_moves_the_growing_shapes_are_quadratic` keeps the first row as a
+test: each shape whose value grows must pass the bound with moves off.
+
+**Limits.**
+
+- The counting shapes (`c[w] = c[w] + 1`) and the tensor keep one size, so
+  copying them costs the same at each step and never was quadratic. The old
+  test couldn't fail on them either. `moves.rs` counts their copies.
+- Allocated bytes don't show a scan, and the comparison counter shows one only
+  if it goes through `of_value`, `add`, `fit` or `conform`.
+- `typed_inserts_cost_what_inserts_cost`, the lexer's 5-second limit and the
+  move analysis's 10-second limit still use a clock.
 
 ## 7. Related Docs
 

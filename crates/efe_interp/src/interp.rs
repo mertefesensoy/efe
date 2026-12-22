@@ -2875,6 +2875,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         env: &mut Env,
         deferred: &mut Vec<(Poly, i64)>,
     ) -> Result<Value, Fail> {
+        crate::work::compared();
         match (ty, v) {
             // A type variable may be any value: one function serves every
             // type (Stage G3a), and the checker checked each use.

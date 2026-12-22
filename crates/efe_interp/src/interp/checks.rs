@@ -312,6 +312,7 @@ impl<'m> Interp<'m, '_> {
         src: usize,
         depth: usize,
     ) -> Result<(), Misfit> {
+        crate::work::compared();
         if depth > MAX_DEPTH || matches!(got.kind, RtKind::Unknown) {
             return Ok(());
         }

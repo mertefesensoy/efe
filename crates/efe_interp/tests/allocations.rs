@@ -1,0 +1,274 @@
+//! What a program allocates grows with its steps, not their square (decision
+//! 259). Copying a value that grows, or converting it again, at every step
+//! allocates bytes in proportion to the square; the time would show it too,
+//! but a busy machine can stretch either run.
+//!
+//! The counter belongs to the thread, and each program runs on a thread of
+//! its own, so the tests of this binary don't see each other. `realloc`
+//! counts its whole new size, since it may copy. Scanning a value allocates
+//! nothing and isn't seen here: `src/work.rs` counts comparisons for that.
+#![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
+
+mod common;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use common::shapes::shapes;
+use efe_interp::Options;
+
+struct Counting;
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+thread_local! {
+    static BYTES: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count(bytes: usize) {
+    // No destructor and no lazy state: this never allocates. `try_with`
+    // fails only while the thread ends, after its measurement.
+    let _ = BYTES.try_with(|b| b.set(b.get().wrapping_add(bytes as u64)));
+}
+
+// SAFETY: `System` owns every block; pointers and layouts are forwarded
+// unchanged. Counting touches one thread-local integer: it never allocates,
+// locks, formats or unwinds.
+#[allow(unsafe_code)]
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        // SAFETY: the caller supplied a valid nonzero layout.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        // SAFETY: the same contract as `alloc`.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        // SAFETY: `p` is a live `System` block of this layout.
+        unsafe { System.dealloc(p, layout) }
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count(size);
+        // SAFETY: `p` and `layout` describe the live block, and the caller
+        // guarantees a valid new size.
+        unsafe { System.realloc(p, layout, size) }
+    }
+}
+
+/// The bytes `src` allocates while it runs, checking that it prints one of
+/// `want`.
+fn allocated(src: &str, want: &[usize], options: &Options) -> u64 {
+    let module = efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"));
+    let (out, bytes) = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, || {
+                let mut out = Vec::new();
+                let before = BYTES.get();
+                efe_interp::run(&module, &mut out, options).expect("runs");
+                (out, BYTES.get() - before)
+            })
+            .expect("spawn the interpreter's thread")
+            .join()
+            .expect("the interpreter's thread finished")
+    });
+    let out = String::from_utf8(out).expect("UTF-8 output");
+    let printed = |n: &usize| out == format!("{n}\n");
+    assert!(want.iter().any(printed), "printed {out}, not {want:?}");
+    bytes
+}
+
+/// The most that four times the steps may allocate, as a multiple. A linear
+/// program stays at 4 or just under, since what it allocates once counts in
+/// both runs. The bytes are the same in every run and every build, so the
+/// bound can be this close; at 6, copying one of 100 lists per step passes.
+const LINEAR: f64 = 4.5;
+
+/// How many times as much `large` is as `small`: about 4 for four times the
+/// steps in linear time, and about 16 in quadratic.
+fn growth(name: &str, small: u64, large: u64) -> f64 {
+    let ratio = large as f64 / small.max(1) as f64;
+    eprintln!("{name}: {small} bytes, then {large} for four times the steps: {ratio:.2}x");
+    ratio
+}
+
+/// Asserts that `4 * n` steps allocate about four times what `n` do.
+/// `make(n)` is the program, and `out(n)` the number it prints.
+fn linear(name: &str, n: usize, make: impl Fn(usize) -> String, out: impl Fn(usize) -> usize) {
+    let on = Options::default();
+    let small = allocated(&make(n), &[out(n)], &on);
+    let large = allocated(&make(4 * n), &[out(4 * n)], &on);
+    let ratio = growth(name, small, large);
+    assert!(ratio < LINEAR, "{name}: {ratio:.1}x, not linear");
+}
+
+#[test]
+fn every_shape_takes_linear_time() {
+    // The owner's measurement before G1d: twice the appends took 3.5 times
+    // as long, because each one copied what was there.
+    let piece = "0123456789abcdef".repeat(16);
+    let on = Options::default();
+    // Each prints its steps, or its text's length.
+    let run = |src: &str, n: usize| allocated(src, &[n, n * piece.len()], &on);
+    for ((name, s), (_, l)) in shapes(10_000, &piece).iter().zip(&shapes(40_000, &piece)) {
+        let ratio = growth(name, run(s, 10_000), run(l, 40_000));
+        assert!(ratio < LINEAR, "{name}: {ratio:.1}x, not linear");
+    }
+}
+
+/// The measure sees what it is for: without moves, every append copies, and
+/// each shape whose value grows allocates quadratically. The counting shapes
+/// and the tensor keep one size, so a copy of them costs the same each step;
+/// `moves.rs` counts those copies.
+#[test]
+fn without_moves_the_growing_shapes_are_quadratic() {
+    let off = Options {
+        moves: false,
+        ..Options::default()
+    };
+    let grows = |name: &str| !name.contains("counting") && !name.contains("tensor");
+    let piece = "0123456789abcdef";
+    let run = |src: &str, n: usize| allocated(src, &[n, n * piece.len()], &off);
+    let mut seen = 0;
+    // The shapes at a repeated key spread their items over up to 100 lists,
+    // so each list needs more steps to outgrow a step's fixed cost.
+    for (n, repeated) in [(1_000, false), (10_000, true)] {
+        for ((name, s), (_, l)) in shapes(n, piece)
+            .iter()
+            .zip(&shapes(4 * n, piece))
+            .filter(|((name, _), _)| grows(name) && name.contains("repeated") == repeated)
+        {
+            let ratio = growth(name, run(s, n), run(l, 4 * n));
+            assert!(ratio > LINEAR, "{name}: only {ratio:.1}x without moves");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 20, "only {seen} shapes");
+}
+
+#[test]
+fn appends_take_linear_time() {
+    let piece = "0123456789abcdef".repeat(16);
+    linear(
+        "appending text",
+        10_000,
+        |n| {
+            format!(
+                "fn main() {{\n    let mut out = \"\";\n    for i in 0..{n} {{\n        out = out + \"{piece}\";\n    }}\n    print(len(out));\n}}\n"
+            )
+        },
+        |n| 256 * n,
+    );
+}
+
+/// `let mut xs` filled with `n` integers.
+fn fill(n: usize) -> String {
+    format!(
+        "let mut xs: list[i64] = [];\n    for i in 0..{n} {{\n        xs = push(xs, i);\n    }}\n    "
+    )
+}
+
+#[test]
+fn pushing_what_a_loop_walks_takes_linear_time() {
+    // Decision 168: the loop keeps the list it started with, and copies it
+    // at most once, not per step.
+    linear(
+        "pushing what a loop walks",
+        20_000,
+        |n| {
+            format!(
+                "fn main() {{\n    {}let mut ys: list[i64] = [];\n    for x in xs {{\n        ys = push(ys, x);\n    }}\n    print(len(ys));\n}}\n",
+                fill(n)
+            )
+        },
+        |n| n,
+    );
+}
+
+// Decision 184's acceptance: `contains`, `reverse` and `concat`.
+
+#[test]
+fn contains_takes_linear_time() {
+    linear(
+        "contains",
+        20_000,
+        |n| {
+            format!(
+                "fn main() {{\n    {}print(if contains(xs, -1) {{ 0 }} else {{ len(xs) }});\n}}\n",
+                fill(n)
+            )
+        },
+        |n| n,
+    );
+}
+
+#[test]
+fn reverse_takes_linear_time() {
+    // The list comes from text, not from `push`, so that a `push` that
+    // copies shows in `reverse` itself.
+    linear(
+        "reverse",
+        20_000,
+        |n| {
+            let text = "a".repeat(n);
+            format!("fn main() {{\n    print(len(reverse(chars(\"{text}\"))));\n}}\n")
+        },
+        |n| n,
+    );
+}
+
+#[test]
+fn concat_takes_linear_time() {
+    linear(
+        "concat",
+        20_000,
+        |n| {
+            format!(
+                "fn main() {{\n    let mut xs: list[i64] = [];\n    for i in 0..{n} {{\n        let one: list[i64] = [i];\n        xs = concat(xs, one);\n    }}\n    print(len(xs));\n}}\n"
+            )
+        },
+        |n| n,
+    );
+}
+
+/// A function that hides its argument's type: what it returns is untyped.
+const U: &str = "fn u(x) -> _ {\n    x\n}\n\n";
+
+#[test]
+fn a_weak_list_converts_once_for_a_loop_of_calls() {
+    // Decision 197's acceptance: an untyped loop calling a typed function
+    // on a weak list converts it once, keeping the copy for that target. A
+    // conversion per call builds `n` lists of `n` items.
+    linear(
+        "a weak list met by a typed parameter",
+        2_500,
+        |n| {
+            format!(
+                "{U}fn weak(n) -> _ {{\n    let mut xs: _ = u([\"a\"]);\n    xs = [];\n    for i in 0..n {{\n        xs = push(xs, 7);\n    }}\n    xs\n}}\n\nfn peek(xs: list[u8], i: i64) -> u8 {{\n    xs[i]\n}}\n\nfn walk(xs, n) -> _ {{\n    let mut s = 0;\n    for i in 0..n {{\n        s = s + i64(peek(xs, i));\n    }}\n    s\n}}\n\nfn main() {{\n    print(walk(weak({n}), {n}));\n}}\n"
+            )
+        },
+        |n| 7 * n,
+    );
+}
+
+#[test]
+fn a_weak_map_converts_once_for_a_loop_of_calls() {
+    // Decision 204: as a list does.
+    linear(
+        "a weak map met by a typed parameter",
+        2_500,
+        |n| {
+            format!(
+                "fn none() -> _ {{\n    [:]\n}}\n\nfn weak(n) -> _ {{\n    let mut m = none();\n    for i in 0..n {{\n        m[i] = 7;\n    }}\n    m\n}}\n\nfn peek(m: map[i64, u8], i: i64) -> u8 {{\n    m[i]\n}}\n\nfn walk(m, n) -> _ {{\n    let mut s = 0;\n    for i in 0..n {{\n        s = s + i64(peek(m, i));\n    }}\n    s\n}}\n\nfn main() {{\n    print(walk(weak({n}), {n}));\n}}\n"
+            )
+        },
+        |n| 7 * n,
+    );
+}

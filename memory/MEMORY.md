@@ -401,7 +401,8 @@ What exists (describe content here, not branch status, which goes stale):
 - The standard library is `std/prelude.efe` at the workspace root, built into
   `efe_resolve` with `include_str!`.
 - `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in the toolchain.
-  The only unsafe exception is the test allocator in decision 208.
+  The only unsafe exceptions are the test allocators of decisions 208 and
+  259.
 - `lex` and `parse` never panic, on any input.
 - **The lexer is frozen** apart from additive helpers that the owner approves
   (Stage G1 lifts it for its listed changes only, decision 120 D1, and
