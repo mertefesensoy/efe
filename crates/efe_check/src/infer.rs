@@ -85,6 +85,9 @@ struct Var {
     parent: u32,
     kind: Kind,
     bound: Option<Dt>,
+    /// A tensor literal has this variable's literals beside an item of
+    /// unknown type (see [`Infer::loosen`]).
+    loose: bool,
 }
 
 /// The inference variables of one check.
@@ -108,8 +111,28 @@ impl Infer {
             parent: n,
             kind,
             bound: None,
+            loose: false,
         });
         Dt::Var(n)
+    }
+
+    /// Notes that the open variable `dt` types a tensor literal that also has
+    /// an item of unknown type. A context still settles it, and the literal
+    /// then converts its items to that type; without one, only the untyped
+    /// literals among them are known to be weak numbers.
+    pub fn loosen(&mut self, dt: Dt) {
+        if let Dt::Var(v) = self.resolve(dt) {
+            self.vars[v as usize].loose = true;
+        }
+    }
+
+    /// True if [`Infer::loosen`] was told of the open variable `dt`, or of one
+    /// it was joined with.
+    pub fn is_loose(&mut self, dt: Dt) -> bool {
+        match self.resolve(dt) {
+            Dt::Var(v) => self.vars[v as usize].loose,
+            _ => false,
+        }
     }
 
     /// Records the bound of a function's dtype variable `param`, which its
@@ -198,6 +221,7 @@ impl Infer {
                     meet(self.vars[x as usize].kind, self.vars[y as usize].kind).ok_or(Clash)?;
                 self.vars[y as usize].parent = x;
                 self.vars[x as usize].kind = kind;
+                self.vars[x as usize].loose |= self.vars[y as usize].loose;
                 Ok(Dt::Var(x))
             }
             (Dt::Var(x), fixed) | (fixed, Dt::Var(x)) => {

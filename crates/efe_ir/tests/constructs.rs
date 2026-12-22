@@ -532,6 +532,42 @@ fn a_broadcast_with_an_open_rank_claims_what_is_certain() {
     assert_eq!(printed(params, "y + y"), "tensor[f32; ..S]");
 }
 
+/// An unknown element type stays unknown in a result, unless the program would
+/// stop with any but the other side's: two tensors, or two scalars, must have
+/// one type, while a scalar adapts to a tensor and a literal to anything.
+#[test]
+fn a_result_claims_an_element_type_only_if_it_is_certain() {
+    let params =
+        "e: tensor[_; 3], u, d: tensor[_], a: tensor[f32; 3], x: f32, i: tensor[i64; 3], n: i64";
+    for (e, want) in [
+        // Beside a literal or a size, which adapt.
+        ("e + 1", "tensor[_; 3]"),
+        ("0.5 * e", "tensor[_; 3]"),
+        ("maximum(e, 1)", "tensor[_; 3]"),
+        ("e[0] + 2", "_"),
+        ("e & 7", "tensor[_; 3]"),
+        // A known scalar adapts to a tensor of unknown type.
+        ("e * x", "tensor[_; 3]"),
+        ("d + x", "tensor[_]"),
+        // Two tensors and two scalars agree, and a scalar adapts.
+        ("e + a", "tensor[f32; 3]"),
+        ("d + a", "tensor[f32; .., 3]"),
+        ("e[0] * x", "f32"),
+        ("a + e[0]", "tensor[f32; 3]"),
+        ("e @ a", "f32"),
+        ("e @ [1, 2, 3]", "_"),
+        // The left side's type, whatever the count's.
+        ("i << e[0]", "tensor[i64; 3]"),
+        ("e << n", "tensor[_; 3]"),
+        // A literal's items: a typed one decides, an untyped one doesn't.
+        ("[1.5_f32, u]", "tensor[f32; 2]"),
+        ("[e[0], 1]", "tensor[_; 2]"),
+        ("[1, 2]", "tensor[i64; 2]"),
+    ] {
+        assert_eq!(printed(params, e), want, "{e}");
+    }
+}
+
 /// A reduction along an axis keeps an unknown element type unknown, as one
 /// without `axis:` does. Its bound gave it a default.
 #[test]

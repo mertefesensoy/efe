@@ -745,7 +745,7 @@ impl<'a> Checker<'a, '_> {
             }
         }
         match self.infer.unify(l, r) {
-            Ok(dt) => Some(dt),
+            Ok(dt) => Some(certain_dt(&lt.shape, l, &rt.shape, r, dt)),
             Err(_) => {
                 self.dtype_error(op, l, r, lhs, rhs);
                 None
@@ -981,8 +981,9 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         }
-        let dtype = match self.infer.unify(lt.dtype, rt.dtype) {
-            Ok(dt) => dt,
+        let (l, r) = (self.infer.resolve(lt.dtype), self.infer.resolve(rt.dtype));
+        let dtype = match self.infer.unify(l, r) {
+            Ok(dt) => certain_dt(&lt.shape, l, &rt.shape, r, dt),
             Err(_) => {
                 self.dtype_error(BinaryOp::MatMul, lt.dtype, rt.dtype, lhs, rhs);
                 return Ty::Error;
@@ -1084,6 +1085,25 @@ impl<'a> Checker<'a, '_> {
             }
         };
         Ty::tensor(dtype, shape)
+    }
+}
+
+/// The element type of an operator's result, where `joined` is what its
+/// sides' types `l` and `r` join to. Beside an unknown one, the other is
+/// certain only if the program would stop otherwise: two tensors, or two
+/// scalars, must have one type, and a scalar adapts to a tensor. So a known
+/// type holds if its side is surely a tensor or the unknown side a scalar, and
+/// a literal's, which adapts, never does.
+pub(crate) fn certain_dt(a: &Shape, l: Dt, b: &Shape, r: Dt, joined: Dt) -> Dt {
+    let tensor = |s: &Shape| !s.prefix.is_empty() || !s.suffix.is_empty();
+    let holds = |known: &Shape, dt: Dt, unknown: &Shape| {
+        !matches!(dt, Dt::Var(_)) && (tensor(known) || unknown.is_scalar())
+    };
+    match (l, r) {
+        (Dt::Unknown, Dt::Unknown) => Dt::Unknown,
+        (Dt::Unknown, dt) if !holds(b, dt, a) => Dt::Unknown,
+        (dt, Dt::Unknown) if !holds(a, dt, b) => Dt::Unknown,
+        _ => joined,
     }
 }
 

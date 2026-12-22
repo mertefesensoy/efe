@@ -351,10 +351,18 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
         let mut weak: Vec<Span> = Vec::new();
-        for (span, ty) in &types {
+        for (span, ty) in &mut types {
             if let Ty::Tensor(t) = ty {
                 let dt = self.infer.resolve(t.dtype);
-                if matches!(dt, Dt::Var(_)) && !in_args.contains(&dt) {
+                if !matches!(dt, Dt::Var(_)) || in_args.contains(&dt) {
+                    continue;
+                }
+                // What a tensor literal with an item of unknown type holds,
+                // and whatever is computed from it, isn't known to be a weak
+                // number; the untyped literals in it are.
+                if self.infer.is_loose(dt) && !self.is_number(*span) {
+                    t.dtype = Dt::Unknown;
+                } else {
                     weak.push(*span);
                 }
             }
@@ -2772,6 +2780,14 @@ impl<'a, 'r> Checker<'a, 'r> {
             label,
             hint,
         });
+    }
+
+    /// True if the source at `span` is a number written out, signed or not.
+    fn is_number(&self, span: Span) -> bool {
+        let text = self.text(span);
+        text.trim_start_matches('-')
+            .starts_with(|c: char| c.is_ascii_digit())
+            && efe_lexer::lex(text).tokens.len() <= 3
     }
 
     /// Records the type of the expression at `span`.

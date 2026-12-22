@@ -555,6 +555,17 @@ impl<'a> Checker<'a, '_> {
             return Ty::Error;
         }
         let n = Dim::constant(i64::try_from(items.len()).unwrap_or(i64::MAX));
+        // An item of unknown type beside untyped literals: only a context
+        // can say what the literal holds.
+        if let Ty::Tensor(t) = &first {
+            let unknown = types.iter().any(|t| match t {
+                Ty::Tensor(t) => self.infer.resolve(t.dtype) == Dt::Unknown,
+                _ => true,
+            });
+            if unknown {
+                self.infer.loosen(t.dtype);
+            }
+        }
         match first {
             Ty::Tensor(t) => {
                 let mut shape = t.shape;
