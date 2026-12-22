@@ -531,3 +531,20 @@ fn a_broadcast_with_an_open_rank_claims_what_is_certain() {
     assert_eq!(printed(params, "y + x"), "tensor[f32; 2, ..S]");
     assert_eq!(printed(params, "y + y"), "tensor[f32; ..S]");
 }
+
+/// A reduction along an axis keeps an unknown element type unknown, as one
+/// without `axis:` does. Its bound gave it a default.
+#[test]
+fn a_reduction_of_an_unknown_element_type_claims_none() {
+    let params = "e: tensor[_; 3], a: tensor[f32; 3]";
+    for (e, want) in [
+        ("mean(e, axis: 0)", "_"),
+        ("max(e, axis: 0)", "_"),
+        ("softmax(e, axis: 0)", "tensor[_; 3]"),
+        ("sum(a, axis: 0)", "f32"),
+        ("argmax(e, axis: 0)", "i64"),
+        ("mean(e)", "_"),
+    ] {
+        assert_eq!(printed(params, e), want, "{e}");
+    }
+}

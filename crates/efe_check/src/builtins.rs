@@ -1119,6 +1119,13 @@ impl<'a> Checker<'a, '_> {
             self.element_error(name, param, need, x.dtype, positional[0].1);
             return Ty::Error;
         };
+        // The bound says what the element type may be, not what it is: an
+        // unknown one stays unknown, as it does without `axis:`.
+        let dtype = if self.infer.resolve(x.dtype) == Dt::Unknown {
+            Dt::Unknown
+        } else {
+            dtype
+        };
         let Some((label, axis_ty, at)) = named.first() else {
             return Ty::Error;
         };

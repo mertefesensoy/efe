@@ -440,3 +440,21 @@ fn a_short_circuit_checks_a_right_side_of_unknown_element_type() {
     }
     assert_eq!(run(&src("true && sum(e) > 0.0")), "true\n");
 }
+
+/// A reduction of an unknown element type is checked at the annotation.
+#[test]
+fn an_unknown_reduction_is_checked_at_the_annotation() {
+    for (ty, e, arg) in [
+        ("f32", "mean(e, axis: 0)", "f64([1.0, 2.0, 3.0])"),
+        ("i64", "max(e, axis: 0)", "f32([1.0, 2.0, 3.0])"),
+    ] {
+        let src = format!(
+            "fn any(x) -> _ {{ x }}\nfn go(e: tensor[_; 3]) {{ let r: {ty} = {e}; print(r); }}\nfn main() {{ go(any({arg})); }}\n"
+        );
+        let found = error(&src);
+        assert!(
+            found.starts_with(&format!("runtime error: this value should be `{ty}`")),
+            "{e}: {found}"
+        );
+    }
+}
