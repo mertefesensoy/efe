@@ -11,7 +11,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 3 · Directory-listing cache | Cache exact directory names for each entry-file load | Enumerate each directory once per load. Loading scales linearly at 1,500, 3,000 and 6,000 modules. |
 | 4 · IR freeze candidate | Header, written grammar, metadata audit and goldens | The printer emits the candidate format and every fact the backend needs is accounted for. |
 | 4a · Exact float rounding | One integer-only decimal-to-float routine for every float type, in the interpreter and the checker's range check (decision 246) | It matches Rust's parse on `f32` and `f64`, and is right at every midpoint, limit and smallest subnormal of `f16`, `bf16` and the `f8` types. |
-| 4b · Items entering lists and maps | Check a value whose own type leaves something open against the static item type, on every way in (decision 254) | A size-3 tensor no longer enters size-2 items. Typed loops keep today's IR and speed. |
+| 4b · Items entering lists and maps, and constraints | Check a value whose own type leaves something open against the static item type, on every way in (decision 254). Print and check `where E: float`, and settle containers that carry no item size (decision 255). | A size-3 tensor no longer enters size-2 items, an untyped caller can't pass an `i64` tensor to a float-only function, and the specification says exactly when an item's static size holds. Typed loops keep today's IR and speed. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -201,7 +201,7 @@ Compare it with Rust's parse on `f32` and `f64`. For the narrow types, test
 every midpoint (just below, exactly at, just above), each type's largest
 finite value and overflow threshold, and the smallest subnormal.
 
-## PR 4b · Items entering lists and maps
+## PR 4b · Items entering lists and maps, and constraints
 
 `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into a list
 or map of size-2 items when `u` is untyped, while an annotated list literal
@@ -214,6 +214,49 @@ stores one. Have lowering emit a check against the static item type when the
 value's own type leaves something open. Emit none where the types already
 prove it. Rerun the append and grouping scaling tests, the footprint gates
 and movefuzz.
+
+**Constraints, as a commit of its own (decision 255).** `where E: float` on
+an element-type variable is neither printed nor checked at run time, so an
+untyped caller passes a `tensor[i64; 2]` to a float-only function. Print the
+constraint in the IR and check it at run time for untyped callers. Then
+audit every other `where` constraint the same way: `float`, `int`,
+`number`, `eq` and `key`, on element-type and type parameters, on functions,
+methods, structs and enums, and on the prelude's own signatures. For each,
+record whether it is printed, whether it is checked for an untyped caller,
+and which op checks it.
+
+**Containers that carry no item size: open, for the owner to decide before
+PR 5 (decision 255).** A function that takes `list[tensor[f32; 2]]` accepts a
+`list[tensor[f32; _]]` holding a size-3 tensor, and `index %l[%0] :
+tensor[f32; 2]` then yields the size-3 value. Seen on `0696f3f`:
+
+| Container | Read by | Result |
+|---|---|---|
+| A list carrying `_`, from an annotation or from mixed sizes | `l[0]`, `l[0..1][0]`, `for`, `last` | The size-3 value. `sum(x * 2)` prints `6.0`, and `len(x)` prints `3`. |
+| A map carrying `_` | `m[k]`, `get`, `get_or`, `values` | The same |
+| An `Option` or enum around either | A match binding | The same |
+| An untyped value stored in a struct's `list[tensor[f32; 2]]` field | `s.l[0]` | The same |
+| A list of structs, `list[Q[3]]` for `list[Q[2]]` through an untyped caller | `l[0]` | The size-3 struct |
+| A list typed with a constant size, `list[tensor[f32; N]]` | | Rejected at the call: it carries the number |
+
+`062380d` gives the same wrong sizes in every row that isn't rejected. Options to
+bring, each with its measured cost on the hot loops:
+
+1. **Check on read** (the owner's preference). Where an item is read by
+   indexing, a loop, `get` or a match binding, and the container doesn't
+   carry the size its static type claims, compare the item's size with that
+   type. Constant time per read, and nothing where the container carries it.
+2. **Refuse at the boundary.** `check.call` and `check` reject a container
+   that carries `_` where the type names a size. Nothing per read, but it
+   also refuses containers whose items all fit.
+3. **Scan at the boundary.** Check every item once, where the container
+   enters the typed code. Exact, but linear in the length for each call.
+4. **Print what is guaranteed.** Give an item read from such a container the
+   type `tensor[f32; _]`. No cost at run time, but it loses static sizes
+   in every loop over a typed list.
+
+Until then the specification says that an item's static size isn't
+guaranteed.
 
 ## PR 5 · Efe reader and freeze gate
 

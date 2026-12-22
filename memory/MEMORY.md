@@ -2012,6 +2012,21 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        and movefuzz.
      - Until then the specification says what these ops check today, and
        that it changes before the freeze.
+255. **PR 4b also covers `where` constraints and containers that carry no
+     item size.** Both decide what a backend can trust in the text, so both
+     are settled before PR 5.
+     - `where E: float` on an element-type variable is printed in the IR and
+       checked at run time for untyped callers, as a commit of its own.
+       Every other `where` constraint is audited the same way.
+     - A list or map that doesn't carry its items' size passes for one that
+       names it, and reading an item then gives a value of another size than
+       the line's type says. How to fix it is **open**. The owner prefers a
+       constant-time check when an item is read (indexing, loops, `get`,
+       match bindings) and the container doesn't carry the size its static
+       type claims. The options come with their cost on the hot loops.
+     - Until then the specification says plainly that an item's static size
+       isn't guaranteed in this case.
+     - PRs 4a and 4b start only after PR 4 has been reviewed.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

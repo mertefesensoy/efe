@@ -322,7 +322,9 @@ Member  = Name, "::", Ident, [ "::", Ident ] ;
 - **An empty struct or enum** is `{`, two spaces and `}`.
 - **Bounds.** `T: eq` says `==` compares `T`'s values, and `T: key` that they
   can be a map's keys. A bound on an element-type variable (`where E: float`)
-  guides the checker, isn't printed, and isn't checked at run time.
+  guides the checker, isn't printed, and isn't checked at run time. **This
+  changes before the freeze (decision 255):** PR 4b prints it and checks it
+  for untyped callers.
 - **Variants and fields** keep their declared order. A variant's index is
   its position, and a field's index is its position.
 - **Prelude enums** are named `@std.Option` and `@std.Result`. Every
@@ -608,6 +610,29 @@ size isn't: the carried size becomes unknown, even where the static type
 `list[tensor[f32; 2]]` says otherwise. PR 4b makes lowering emit a `check`
 for such an item where its own type leaves the size open.
 
+**An item's static size isn't guaranteed (decision 255).** The type printed
+for a value read from a list, map or generic enum can name sizes the value
+doesn't have. Its kind, element type and rank do hold.
+
+- **When.** The container's carried type doesn't have the size its static
+  type claims, and an unknown part of a carried type matches anything:
+  - it was made as `list[tensor[f32; _]]`, or holds items of different
+    sizes, so it carries `_`;
+  - its items are structs, whose sizes a carried type never has.
+- **Example.** `%l` is a parameter of type `list[tensor[f32; 2]]`, and the
+  caller passes a `list[tensor[f32; _]]` holding a size-3 tensor.
+  `check.call` passes, and then `index %l[%0] : tensor[f32; 2]` yields a
+  tensor of size 3. No error follows unless a later op checks the size.
+- **Where.** Every way of reading an item: `index` (an item or a slice), a
+  `for` over a list, `last`, `get`, `values`, a match arm's bindings, and
+  the prelude functions built on them, such as `@std.get_or`. It is the same
+  for a container held in a struct's field or in another container.
+- **What a backend must do.** Take the sizes of such a value from the value,
+  not from the line's type. Allocating or indexing by the printed size would
+  be wrong.
+
+This is to be settled before the freeze, in PR 4b.
+
 ### Reasons, built-ins and options
 
 **Check reasons:**
@@ -778,7 +803,7 @@ printed:
 - the known integer value a scalar's type may carry during checking. The
   seed's `push` compares static types to pick a faster path, so the value
   can change its speed, never its result;
-- a bound on an element-type variable.
+- a bound on an element-type variable, until PR 4b (decision 255).
 
 The prelude's source offsets are printed as `@std:` locations instead.
 

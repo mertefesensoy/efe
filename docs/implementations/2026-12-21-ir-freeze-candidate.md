@@ -377,6 +377,21 @@ None planned. This change is structural.
        and movefuzz.
      - Until then the specification says what these ops check today, and
        that it changes before the freeze.
+255. **PR 4b also covers `where` constraints and containers that carry no
+     item size.** Both decide what a backend can trust in the text, so both
+     are settled before PR 5.
+     - `where E: float` on an element-type variable is printed in the IR and
+       checked at run time for untyped callers, as a commit of its own.
+       Every other `where` constraint is audited the same way.
+     - A list or map that doesn't carry its items' size passes for one that
+       names it, and reading an item then gives a value of another size than
+       the line's type says. How to fix it is **open**. The owner prefers a
+       constant-time check when an item is read (indexing, loops, `get`,
+       match bindings) and the container doesn't carry the size its static
+       type claims. The options come with their cost on the hot loops.
+     - Until then the specification says plainly that an item's static size
+       isn't guaranteed in this case.
+     - PRs 4a and 4b start only after PR 4 has been reviewed.
 
 ## 6. Verification
 
@@ -793,7 +808,13 @@ before.
   `fn f(x: tensor[E; 2]) -> tensor[E; 2] where E: float { x }`, an untyped
   caller passes a `tensor[i64; 2]`. A bound on a type parameter is printed
   and checked. Found by the inventory test. It changes what the IR contains,
-  so it has to be decided before PR 5.
+  so PR 4b prints and checks it (decision 255).
+- **Items whose size the container doesn't carry.** With
+  `fn f(l: list[tensor[f32; 2]]) { for x in l { print(sum(x * 2)); } }`,
+  passing a `list[tensor[f32; _]]` that holds `ones(3)` prints `6.0`. The
+  specification says an item's static size isn't guaranteed there. The fix
+  is an open decision for PR 4b, and `pre-freeze.md` has the cases tried on
+  `0696f3f` and the options (decision 255).
 - **Declared types with built-in names.** The checker rejects a type
   parameter named `f32` ("`f32` is already a built-in type"), but accepts
   a struct, an enum or a layer of that name. All three were checked with

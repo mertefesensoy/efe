@@ -17,9 +17,10 @@ It can already train models on the CPU.
 moves (#31), match checker (#32) and directory cache (#33) have merged.
 PR 4 adds the `efe-ir 1` header, the written grammar and operation reference
 in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PRs 4a
-(exact float rounding) and 4b (checks for items entering lists and maps)
-follow it, and both must merge before PR 5. PR 5's Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden
-round trip.
+(exact float rounding) and 4b (checks for items entering lists and maps,
+`where` constraints, and items whose size a container doesn't carry) start
+after PR 4's review, and both must merge before PR 5. PR 5's Efe reader then
+declares `efe-ir 1` frozen with its byte-for-byte golden round trip.
 
 ## Where to pick up
 
