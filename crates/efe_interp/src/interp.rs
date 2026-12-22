@@ -1250,7 +1250,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             Some(e) => adopt(&t.with_weak(true), e)
                 .map(Value::Tensor)
                 .map_err(|f| self.fail(f, at)),
-            None => Ok(Value::Tensor(t.with_weak(true))),
+            None => weak_as(t.with_weak(true), ty)
+                .map(Value::Tensor)
+                .map_err(|f| self.fail(f, at)),
         }
     }
 
@@ -1283,7 +1285,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                     // value does.
                     Some(e) => adopt(&t, e).map(Value::Tensor).map_err(|e| fail(self, e)),
                     // A `bool` is never weak.
-                    None => Ok(Value::Tensor(t)),
+                    None => weak_as(t, &op.ty)
+                        .map(Value::Tensor)
+                        .map_err(|e| fail(self, e)),
                 }
             }
             OpKind::Dim { value, axis } => {
@@ -1345,7 +1349,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                     Some(e) => adopt(&weak, e)
                         .map(Value::Tensor)
                         .map_err(|e| fail(self, e)),
-                    None => Ok(Value::Tensor(weak)),
+                    None => weak_as(weak, &op.ty)
+                        .map(Value::Tensor)
+                        .map_err(|e| fail(self, e)),
                 }
             }
             OpKind::Convert(x) if matches!(op.ty, Ty::Str) => {
@@ -2110,6 +2116,16 @@ impl<'m, 'o> Interp<'m, 'o> {
                         at,
                     )
                 })?,
+                // `sqrt(1 / 4)`: a whole number of a weak float type is a
+                // float (decision 267).
+                None if is_weak_float(ty) => crate::parse::decimal(&n.to_string(), Dtype::F64)
+                    .ok_or_else(|| {
+                        self.fail(
+                            Fail::new(format!("the literal {n} is too large for any float type")),
+                            at,
+                        )
+                    })?
+                    .with_weak(true),
                 Some(ElemType::Bool) | None => {
                     // A weak integer is an `i64`, or a `u64` above that.
                     let value = if let Ok(v) = i64::try_from(*n) {
@@ -3240,6 +3256,24 @@ fn loop_value(i: i128, d: Dtype) -> Value {
     Value::Tensor(
         Tensor::integer(d, i).unwrap_or_else(|_| Tensor::i64(i64::try_from(i).unwrap_or(0))),
     )
+}
+
+/// True for `{float}`, a float no context typed.
+fn is_weak_float(ty: &Ty) -> bool {
+    matches!(ty, Ty::Tensor(t) if t.dtype == Dt::Weak(efe_check::ty::WeakKind::Float))
+}
+
+/// The weak number `t` as the weak type `ty`: an integer where a float is
+/// printed becomes one (decision 267), except one `/` computed, which typed
+/// code refuses while compiling.
+fn weak_as(t: Tensor, ty: &Ty) -> Result<Tensor, Fail> {
+    if !is_weak_float(ty) || !t.is_int() {
+        return Ok(t);
+    }
+    if t.idiv {
+        return Err(crate::value::idiv_as_float("a float"));
+    }
+    Ok(crate::value::convert(&t, ElemType::Num(Dtype::F64))?.with_weak(true))
 }
 
 /// A literal of float type `d`: its exact decimal rounded once, directly to

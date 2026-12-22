@@ -397,6 +397,11 @@ pub(crate) fn weak_or_unknown(dt: Dt) -> bool {
     matches!(dt, Dt::Unknown | Dt::Weak(_))
 }
 
+/// True for `{float}`: a number no context typed, of float kind.
+pub(crate) fn weak_float(ty: &Ty) -> bool {
+    matches!(ty, Ty::Tensor(t) if t.dtype == Dt::Weak(efe_check::ty::WeakKind::Float))
+}
+
 /// True if `value`'s type leaves unknown something `want` knows, so a value
 /// of it must be checked against `want` when the program runs: an element
 /// type, a rank, a size, or the whole type.

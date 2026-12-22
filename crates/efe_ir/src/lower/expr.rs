@@ -460,6 +460,11 @@ impl<'a> Fb<'_, '_, 'a> {
                     Ty::Tensor(t) if !types::weak_or_unknown(t.dtype) => {
                         self.emit(OpKind::Adapt(v), super::strip_value(&ty), span)
                     }
+                    // `let a = 9; sqrt(a)`: a whole number where a float is
+                    // wanted is a float (decision 267).
+                    _ if types::weak_float(&ty) && !types::weak_float(&self.ty_of(v)) => {
+                        self.emit(OpKind::Adapt(v), super::strip_value(&ty), span)
+                    }
                     _ => v,
                 },
                 Some(Bind::Value(v)) => v,
@@ -492,7 +497,9 @@ impl<'a> Fb<'_, '_, 'a> {
             // is an `i64` unless it meets another type.
             Some(DimSource::Value(v)) => {
                 let weak = matches!(&ty, Ty::Tensor(t) if types::weak_or_unknown(t.dtype));
-                if weak || same_dtype(&self.ty_of(v), &ty) {
+                if types::weak_float(&ty) {
+                    self.emit(OpKind::Adapt(v), ty, span)
+                } else if weak || same_dtype(&self.ty_of(v), &ty) {
                     v
                 } else {
                     self.emit(OpKind::Convert(v), ty, span)

@@ -642,3 +642,15 @@ fn an_assignment_is_checked_only_where_its_type_is_open() {
     );
     assert!(!typed.contains("check"), "{typed}");
 }
+
+/// A weak integer used as a float is adapted, and one used as an integer isn't
+/// (decision 267).
+#[test]
+fn a_weak_integer_adapts_to_a_float_use() {
+    let text = common::ir("fn f() {\n    let a = 9;\n    print(sqrt(a), a);\n}\n");
+    assert!(
+        text.contains("  %1 = adapt %0 : {float} @3:16..3:17\n  %2 = sqrt %1 : {float}"),
+        "{text}"
+    );
+    assert!(text.contains("  print %2, %0 "), "{text}");
+}

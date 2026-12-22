@@ -393,3 +393,35 @@ fn literals_and_parsed_text_round_once_to_the_narrow_types() {
         assert_eq!(run(&src), "-0.0 -0.0 -0.0 -0.0 0.0\n", "{ty}");
     }
 }
+
+/// A whole number where a float is wanted is a float, written out, in a
+/// variable, or a size or a length (decision 267). The text said `{float}`
+/// and the program divided integers.
+#[test]
+fn a_whole_number_where_a_float_is_wanted_is_one() {
+    let head = "let G = 9;\nlayer L { param w: tensor[f32; N]; buffer v: f32 = 1 / sqrt(N); }\nfn root(x: tensor[f32; N]) -> f32 { let r = 1 / sqrt(N); r }\n";
+    let print = |body: &str| run(&format!("{head}fn main() {{ {body} }}\n"));
+    for (body, want) in [
+        ("print(sqrt(1 / 4));", "0.5"),
+        ("let a = 9; print(sqrt(a), a);", "3.0 9"),
+        ("print(sqrt(G));", "3.0"),
+        (
+            "let a = 9; let b = a + 7; print(sqrt(b), sqrt(a / 4));",
+            "4.0 1.5",
+        ),
+        ("print(mean([1, 2]), sqrt(len(ones(4))));", "1.5 2.0"),
+        ("print(2 / 4 + 0.5, 1.0 * 1 / 2);", "1.0 0.5"),
+        ("print(root(ones(4)), L(w: ones(4)).v);", "0.5 0.5"),
+        (
+            "print(if true { 1 } else { 0.5 }, maximum(1, 0.5));",
+            "1.0 1.0",
+        ),
+        // What an annotation gives, and gave before.
+        ("let x: f32 = sqrt(1 / 4); print(x);", "0.5"),
+        // Integers where nothing wants a float.
+        ("print(1 / 4, 7 / 2);", "0 3"),
+        ("let a = 7; print(a / 2);", "3"),
+    ] {
+        assert_eq!(print(body), format!("{want}\n"), "{body}");
+    }
+}

@@ -1166,3 +1166,30 @@ fn each_known_branch_fits_a_type_expected_directly() {
     // Branches that disagree with each other are one error.
     one_error("fn f(c: bool) -> f32 { if c { 1.0 } else { true } }");
 }
+
+/// What decision 267 leaves an error: an integer that `/` rounded, and one
+/// with a type of its own.
+#[test]
+fn a_rounded_or_typed_integer_is_still_no_float() {
+    for src in [
+        "fn main() { let a = 1 / 4; print(sqrt(a)); }",
+        "let H = 1 / 2;\nfn main() { print(sqrt(H)); }",
+    ] {
+        assert!(
+            one_error(src).1.contains("is an integer computed with `/`"),
+            "{src}"
+        );
+    }
+    for src in [
+        "fn main() { print(sqrt(1_i64)); }",
+        "fn main() { let mut a = 9; print(sqrt(a)); }",
+        "fn f(n: i64) { print(sqrt(n)); }",
+    ] {
+        assert_eq!(
+            one_error(src).1,
+            "`sqrt` needs a float element type for `x`, but this is `i64`",
+            "{src}"
+        );
+    }
+    clean("fn main() { let a = 9; print(sqrt(a), sqrt(1 / 4)); }");
+}
