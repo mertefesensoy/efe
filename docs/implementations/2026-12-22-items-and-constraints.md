@@ -591,6 +591,22 @@ The soundness mode:
   prints the count for each program. Items are compared when they are read, not
   where they lie. A size that nothing has bound compares equal.
 
+**What ran at the end,** in the mode, on fresh seeds. Nothing is found but what
+reading an item explains:
+
+| Programs | Seeds | Findings |
+|---|---|---|
+| Goldens and examples, `mnist_mlp` with the real data and `tiny_transformer` for 2 steps | | 0 |
+| Movefuzz, 60,000 | 508516161 | 0, and the same output with moves off |
+| Boundaryfuzz, 100,000 | 253843155 | 0, and typed and untyped programs agree |
+| Boundaryfuzz's routes, 200,000 | 323267990 | 0, leaving out containers of open size and structs inside one |
+| Random expressions, 4,500,000 | 2863519348, 1185219519, 1494316326 | 0 |
+
+The first three ran before the fix of cause 17, which only the last reaches. No
+program gave an internal error of the toolchain; every generator fails on one.
+Each commit of a fix passed the debug suite, the depth tests on a 1 MiB stack
+included.
+
 **What the goldens and examples don't reach.** The first count, 3,504 of 4,254,
 took the lines that end a block for places, and those hold no value. Without
 them, and with longer drivers for `generics` and `library`, 3,501 places are
