@@ -2105,6 +2105,41 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      value always fits its printed type, except where the specification lists
      an exception. What it finds goes to the owner as one batch. PR 4b's code
      waits until #36 is merged.
+267. **An integer literal or a weak integer variable where a float is wanted
+     is a float.** `sqrt(1 / 4)` gives 0.5, as it does with a type annotation,
+     and `let a = 9; print(sqrt(a));` works. `let a = 1 / 4; sqrt(a)` stays a
+     compile error, `print(1 / 4)` still prints 0, and a typed integer such as
+     `sqrt(1_i64)` stays an error.
+268. **A generic call converts its untyped arguments to the type the call
+     settles on.** `get_or(m, "z", u)` of a `map[str, u8]` with `u` 200 gives
+     a `u8`. A value that can't become that type fails at the call, naming the
+     argument and the type. This replaces the part of decision 197 that left
+     such a value to the next typed boundary. If only untyped arguments could
+     settle the type, the result is unknown.
+269. **A type that isn't guaranteed is printed as unknown, even where a
+     compile error is lost.** `let n = if c { u } else { 1.5 }; let m: i64 =
+     n;` fails when that branch runs. Where the expected type is known
+     directly (an annotated `let`, a return, an argument, a field), each known
+     branch still fails to compile.
+270. **An empty list or map and `Option.None` fit any item type.** They carry
+     none, and take the item type of the first typed place they reach. The
+     specification says so.
+271. **How the fourteen causes are fixed.** One commit per cause, a shared
+     root first, each with its tests passing. After each, the soundness mode
+     runs over the goldens and a short fuzz run, and the record says which
+     causes are left.
+     - Typed programs keep their IR: every golden line that changes is listed
+       with its cause, and the owner sees any new check in the transformer or
+       MNIST examples.
+     - Every program of the test suite whose compile error is lost or becomes
+       a run-time error is listed.
+     - No program gives an internal toolchain error, and the fuzzers fail on
+       one.
+     - At the end the mode reports nothing on the goldens, the examples and
+       both fuzzers with fresh seeds, except what the specification lists. It
+       is part of the normal test suite, with a short fuzz run.
+     - A new cause joins the list and is fixed too, unless it needs a decision
+       about the language.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
