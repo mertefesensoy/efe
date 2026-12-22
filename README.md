@@ -71,7 +71,9 @@ could not be read.
 
 ```text
 efe check <file.efe>...   lex, parse, resolve and type-check each file; print every diagnostic
-efe ir <file.efe>         check a file, then print its intermediate representation
+efe ir <file.efe> [-o <out.ir>]
+                          check a file, then print its intermediate representation,
+                          or write its exact bytes to <out.ir>
 efe run <file.efe> [--seed N] [-- <args>...]
                           check a file, then run its `fn main()`
 efe --help                print usage
@@ -99,7 +101,10 @@ bad.efe: 1 error
   "The IR" below) and the exit status is 0; otherwise its diagnostics and the
   summary line go to stderr, with status 1, as for `efe check`. A module that
   breaks the IR verifier's rules is a bug in the toolchain; it is reported on
-  stderr, with status 1.
+  stderr, with status 1. `-o <out.ir>` writes the exact bytes to a file
+  instead, the input an IR reader accepts: Windows PowerShell 5.1's `>` would
+  save UTF-16. It replaces the file only after a successful write, so a
+  failed check or write leaves an existing one as it was.
 - **`efe run`** takes one entry file and optionally `--seed N` (default 0)
   for `normal` and `uniform`. It checks and lowers the program, then runs
   `main()` or `main(args: list[str])`. Only UTF-8 arguments after `--` are
@@ -935,9 +940,13 @@ isn't known, the shape is unknown. An axis out of range is an error.
 `Module`: the program as SSA values with structured control flow, in the
 style of MLIR's `scf` dialect. It is what the interpreter will run, and what
 compile-time differentiation and code generation will start from. `efe ir`
-prints it:
+prints it. The text's grammar and the meaning of every op are in
+[`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md), and its first line is always
+`efe-ir 1`:
 
 ```text
+efe-ir 1
+
 fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   %0 = const 100 : i64 @173:15..173:18
   %1 = rem %step, %0 : i64 @173:8..173:18
@@ -948,7 +957,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   } else {
     yield @173:5..175:6
   }
-  %4 = const 1000.0 : _ @177:21..177:28
+  %4 = const 1000.0 : {float} @177:21..177:28
   %5 = adapt %4 : f32 @178:22..178:27
   %6 = mul %loss, %5 : f32 @178:15..178:27
   %7 = round %6 : f32 @178:9..178:28
@@ -971,12 +980,15 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
 
 ### What the IR is
 
-- **Functions stay functions.** A method is a function `Layer.method` whose
+- **Functions stay functions.** A method is a function `@Layer::method` whose
   first parameter is `self`. Each member initializer is a function
-  `Layer.init.member` taking the layer's sizes it reads, and each constant's
-  value is computed by a function `NAME.init`.
+  `@Layer::init::member` taking the layer's sizes it reads, and each
+  constant's value is computed in its `global` block. `.` separates modules
+  and an item, `::` an item and its members, and everything of the prelude is
+  `@std.<name>`.
 - **Every op defines one value,** with a type (the checker's types: sizes stay
-  symbolic, as `tensor[bf16; B, _, 4 * D]`, and unknowns stay unknown) and the
+  symbolic, as `tensor[bf16; B, _, 4 * @D]` with a constant `D`, and
+  unknowns stay unknown) and the
   span of the source it came from. An op with no meaningful value (`local.set`,
   `print`, `for`) defines a `()` value, which the text doesn't print.
 - **The text is a contract** for a backend written in Efe (decision 111):
@@ -992,7 +1004,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
     by `check.call @f(%a, %b)` (Stage G3b2, decision 195), and a function's,
     struct's or enum's bounds print after its signature (`fn @same[type
     T](%a: T, %b: T) -> bool where T: eq`), so a backend reading the text
-    reproduces every runtime error. A `call.method` or `field.set` found by
+    reproduces every runtime error. A `call.method` or `field_set` found by
     name has no check op, since its callee or field is known only when the
     program runs: the interpreter checks it where it resolves the name,
     with `check.call`'s rules and the field's declared type, and a backend
@@ -1004,7 +1016,8 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   everything else is SSA.
 - **A weak value's type names its kind** (Stage G1e, decision 136):
   `{integer}` or `{float}`, as messages write them. `_` stays for an element
-  type nothing knows, and `unknown` for a whole type nothing knows.
+  type or a size nothing knows, and `unknown` for a type nothing knows, whole
+  or as an argument (`list[unknown]`).
   `print(7)` lowers `const 7 : {integer}`, and `ones(O)` with nothing around
   it is `tensor[{float}; O]`.
 - **A local constant** (decision 128) is a weak value computed where its
@@ -1013,21 +1026,21 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   performs, split out; a use no context types reads `%0` itself.
 - **Enums** (Stage G2a). Each enum's layout is a line, `enum @Shape {
   Circle(r: f32), Rect(w: f32, h: f32), Empty }`; a value is built by
-  `%2 = enum.new @Shape.Rect(%0, %1) : Shape`, its fields in declared order.
+  `%2 = enum.new @Shape::Rect(%0, %1) : @Shape`, its fields in declared order.
   A `match` is an op with one region per arm, each headed by its pattern:
-  `@Shape.Rect(w: %5, h: %6) => {` defines the fields the arm binds, in
+  `@Shape::Rect(w: %5 : f32, h: %6 : f32) => {` defines the fields the arm binds, in
   field order (a field not bound isn't listed), and `_ => {` matches
   anything. Since Stage G2b an arm's alternatives are folded to values and
   joined by ` | ` (decision 156): `48..58 | 65 => {`, `..0 => {`, `"fn" |
   "let" => {`, `true => {`. Each region ends as an `if`'s does.
 - **Generics** (Stage G3a, decision 167). A generic function stays one
-  function that keeps its type variables, `fn @first[type T](%l: List[T])
-  -> Option[T]`; values of a type variable are passed as they are, and a
+  function that keeps its type variables, `fn @first[type T](%l: @List[T])
+  -> @std.Option[T]`; values of a type variable are passed as they are, and a
   backend may specialize the function per type later, which decision 176
   keeps finite. Layouts list their type variables as declared, `struct
   @Pair[type A, type B] { a: A, b: B }` and `enum @List[type T] { Cons(head:
-  T, tail: List[T]), Nil }`, and a value's type names its arguments,
-  `Option[i64]`. `str(x)` of a type variable's, an enum's or a struct's
+  T, tail: @List[T]), Nil }`, and a value's type names its arguments,
+  `@std.Option[i64]`. `str(x)` of a type variable's, an enum's or a struct's
   value lowers to `format %x, ""`, as `f"{x}"` does. The prelude's `Option` and `Result` appear only in a
   program that uses them, first, in the prelude's order (decision 174),
   so where a program first mentions one doesn't move the text.
@@ -1044,7 +1057,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   map[str, i64]`, its keys and values in source order (`map.new` alone for
   `[:]`). `m[k]` and `m[k] = v` are `index` and `index_set` on a map, and
   `get`, `has`, `keys`, `values` and `remove` are built-ins, `%5 = get %m,
-  %k : Option[i64]`. `get_or` is linked from the prelude like `contains`.
+  %k : @std.Option[i64]`. `get_or` is linked from the prelude like `contains`.
   A map's layout is not in the text: a backend that needs to match the
   interpreter's order and hashing reads "Maps" under "What running does".
 - **Control flow is structured.** `if` has two regions, which yield its value;
@@ -1218,7 +1231,14 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     is still held once. A method or a field found by name, of a value whose
     type wasn't known statically, is checked the same way where the name is
     resolved, with no op before it. An assignment to an annotated `let mut`
-    isn't one of these boundaries.
+    isn't one of these boundaries. A write to a field is, whatever the
+    field's type.
+  - **Sizes across members** (decision 253). Building a struct or layer
+    binds its sizes afresh and holds every member to them, by a tensor's
+    shape and by what a list, map or generic value carries. A write to a
+    member holds the result to them where the static type doesn't fix the
+    size, which for a layer is always, so a layer can't be resized one
+    member at a time. A list that carries a `_` size passes.
   - Bounds are held at calls, not where a value is built. A carried type
     as deep as a million nested lists is built, joined, compared and
     dropped without recursion; a check walks only the type it is given.
@@ -2493,9 +2513,14 @@ The following are deliberately left out of v1:
     `list.new`, the list built-ins, a loop over a list, and `contains`
     linked from the prelude, printed first with `@std:` positions), plus
     direct checks of short-circuits, size reads, an unbound layer size, the
-    order of assignment, the tape mark and the order of constants; and the
-    IR contract (decision 111): every `check` reason has a name that reads
-    back and appears in some golden, and a string constant reads back
+    order of assignment, the tape mark and the order of constants;
+  - `tests/modules`, a program of several files with its golden IR;
+  - `inventory.rs`: every op, type form and printed field has a golden and is
+    named in the specification, names are unique, and types that differ
+    print differently; `spec.rs`: the specification's examples are in the
+    goldens;
+  - the IR contract (decision 111): every `check` reason has a name that
+    reads back and appears in some golden, and a string constant reads back
     through the lexer;
   - the sample's golden IR (`tests/snapshots/tiny_transformer.ir`) and every
     example that checks clean, in `sample.rs`;
@@ -2934,6 +2959,7 @@ examples/enums.efe         a tiny front end: arithmetic text to tokens to a tree
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  a byte-level transformer that trains on Tiny Shakespeare and writes text (data in `data/`); uses nearly every construct of the grammar
 std/prelude.efe            the standard library: built-in functions as signatures written in Efe
+docs/ir/                   the IR text format, one specification per version
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state
 ```
