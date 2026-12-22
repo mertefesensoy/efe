@@ -349,3 +349,88 @@ fn main() {
         "{text}"
     );
 }
+
+/// Decision 252 (a): a match arm's bindings have the matched value's type
+/// arguments. Before it, they kept the enum's own type variable (`T` of
+/// `Option`), which names nothing in the function that matches.
+#[test]
+fn match_bindings_take_the_matched_value_s_types() {
+    let src = "\
+enum Tree[type T] { Node(items: list[T], next: Tree[T]), Leaf }
+
+fn main() {
+    let l: list[i64] = [1, 2];
+    let xs = Option.Some(v: l);
+    match xs { Option.Some(v) => print(v), Option.None => print(\"none\") }
+    let r: Result[str, i64] = Result.Ok(v: \"ok\");
+    match r { Result.Ok(v) => print(v), Result.Err(e) => print(e) }
+    let names: list[str] = [\"a\"];
+    let t = Tree.Node(items: names, next: Tree.Leaf);
+    match t { Tree.Node(items, next) => print(items, next), Tree.Leaf => print(\"leaf\") }
+    print(first(xs), same(xs));
+}
+
+fn first[type K](o: Option[list[K]]) -> Option[K] {
+    match o { Option.Some(v) => Option.Some(v: v[0]), Option.None => Option.None }
+}
+
+fn same[type T](o: Option[list[T]]) -> i64 {
+    match o { Option.Some(v) => len(v), Option.None => 0 }
+}
+
+fn dynamic(u) {
+    match u { Option.Some(v) => print(v), Option.None => print(\"none\") }
+}
+";
+    let m = common::lowered(src);
+    let text = efe_ir::print(&m, src);
+    // The types of every arm's bindings in function `f`, in text order.
+    let binds = |f: &str| -> Vec<String> {
+        let f = m.function(m.function_named(f).expect("the function"));
+        let mut out = Vec::new();
+        for op in &f.body.ops {
+            if let efe_ir::OpKind::Match { arms, .. } = &op.kind {
+                for (_, v) in arms.iter().flat_map(|a| &a.binds) {
+                    out.push(ty_name(&m, &f.values[v.0 as usize]));
+                }
+            }
+        }
+        out
+    };
+    assert_eq!(
+        binds("main"),
+        ["list[i64]", "str", "i64", "list[str]", "Tree[str]"],
+        "{text}"
+    );
+    // The caller's own variable stays, whatever the enum calls its own.
+    assert_eq!(binds("first"), ["list[K]"], "{text}");
+    assert_eq!(binds("same"), ["list[T]"], "{text}");
+    // Nothing says what an untyped value carries.
+    assert_eq!(binds("dynamic"), ["unknown"], "{text}");
+    // `same`'s `T` is its own parameter, not `Option`'s.
+    let same = m.function(m.function_named("same").expect("the function"));
+    let efe_ir::OpKind::Match { arms, .. } = &same.body.ops[0].kind else {
+        panic!("{text}")
+    };
+    let (_, v) = arms[0].binds[0];
+    assert_eq!(
+        same.values[v.0 as usize].list_elem(),
+        Some(&efe_check::ty::Ty::Param(same.type_params[0])),
+        "{text}"
+    );
+}
+
+/// A type as the checker's messages write it, for tests of the types in
+/// memory rather than of their IR spelling.
+fn ty_name(m: &efe_ir::Module, ty: &efe_check::ty::Ty) -> String {
+    struct Names<'m>(&'m efe_ir::Module);
+    impl efe_check::ty::Names for Names<'_> {
+        fn def_name(&self, def: efe_resolve::DefId) -> String {
+            self.0.def_name(def).to_owned()
+        }
+        fn var_text(&self, _: u32) -> String {
+            "?".to_owned()
+        }
+    }
+    efe_check::ty::ty_text(ty, &Names(m))
+}

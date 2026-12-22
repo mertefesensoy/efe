@@ -59,7 +59,7 @@ fn hide(x) -> _ { x }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 92 } else { 86 };
+    let choices = if depth < 2 { 94 } else { 88 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -179,7 +179,27 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         // analysis sees a list loop's variable with its element type.
         84 => out.push_str("for y in l { mg[y] = push(get_or(mg, y, []), a); }"),
         85 => out.push_str("for q in keys(mg) { mg[q] = push(get_or(mg, q, []), b); }"),
-        86 | 87 => {
+        // Decision 252: writes at a match binding's key, so the move analysis
+        // sees a binding with the matched value's type: a list's item, then
+        // the binding itself. Half of them fill the entry first, since the
+        // maps are often empty. `hv` and `hk` count the writes that ran.
+        86 => {
+            if r.n(2) == 0 {
+                out.push_str("mi[n % 3] = push(get_or(mi, n % 3, []), b); ");
+            }
+            out.push_str(
+                "match get(mi, n % 3) { Option.Some(v) => { if len(v) > 0 { mg[v[0]] = push(get_or(mg, v[0], []), a); hv = hv + 1; } } Option.None => {} }",
+            );
+        }
+        87 => {
+            if r.n(2) == 0 {
+                out.push_str("mc[a] = get_or(mc, a, 0) + 1; ");
+            }
+            out.push_str(
+                "match get(mc, a) { Option.Some(v) => { mi[v] = push(get_or(mi, v, []), b); hk = hk + 1; } Option.None => {} }",
+            );
+        }
+        88 | 89 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -192,7 +212,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        88 | 89 => {
+        90 | 91 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -229,6 +249,7 @@ fn program(r: &mut R) -> String {
     for k in 0..6 {
         writeln!(s, "    let mut k{k} = \"\";").unwrap();
     }
+    s.push_str("    let mut hv = 0;\n    let mut hk = 0;\n");
     let mut keeps = 0;
     for _ in 0..4 + r.n(14) {
         s.push_str("    ");
@@ -238,6 +259,7 @@ fn program(r: &mut R) -> String {
     s.push_str("    print(a, b, n, w, kw, o.s, st.out, st.n, st.inner.s, st.w, ks.out, ks.inner.s, ks.w);\n");
     s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n");
     s.push_str("    print(t, m, mk, len(l), len(ll[0]), len(ll[1]), k);\n");
+    s.push_str("    print(\"binding keys\", hv, hk);\n");
     s.push_str("    print(mc, mg, km, ms.m, mi, ll[0], ll[1], mask);\n}\n");
     s
 }
@@ -281,6 +303,9 @@ fn random_programs_run_the_same_with_moves_off() {
     // Programs that write at a loop variable's key (decision 244), so a
     // run shows it reached that path.
     let mut loop_keys = 0;
+    // Programs in which a write at a match binding's item, and at the
+    // binding itself, ran at least once (decision 252).
+    let (mut item_keys, mut binding_keys) = (0, 0);
     for i in 0..count {
         let src = program(&mut r);
         if src.contains("for y in l { mg[y]") || src.contains("for q in keys(mg)") {
@@ -296,14 +321,21 @@ fn random_programs_run_the_same_with_moves_off() {
             on, without,
             "program {i} (seed {seed}) differs with moves off:\n{src}"
         );
-        if on.is_ok() {
+        if let Ok(out) = &on {
+            let ran = out
+                .lines()
+                .find_map(|l| l.strip_prefix("binding keys "))
+                .expect("every program prints its counts");
+            let (items, bindings) = ran.split_once(' ').expect("two counts");
+            item_keys += u64::from(items != "0");
+            binding_keys += u64::from(bindings != "0");
             ok += 1;
         } else {
             errs += 1;
         }
     }
     eprintln!(
-        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different; {loop_keys} write at a loop variable's key"
+        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different; {loop_keys} write at a loop variable's key; a write ran at a match binding's item in {item_keys}, at the binding itself in {binding_keys}"
     );
     assert_eq!(nolower, 0, "every generated program lowers");
     assert!(ok > count * 9 / 10, "only {ok} ran to the end");

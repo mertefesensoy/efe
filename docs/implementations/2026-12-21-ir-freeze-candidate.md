@@ -451,6 +451,36 @@ variable's key.
 Not covered: the copy counts the move analysis now gets for list loop
 variables were not measured, only that output is unchanged.
 
+### Finding: match bindings of a generic enum (decision 252 (a))
+
+**What was wrong.** `arm_pattern` in `crates/efe_ir/src/lower/func.rs` gave
+a binding its field's declared type. For a generic enum that is the enum's
+own type variable: matching an `Option[list[i64]]` in `main` printed
+`Some(v: %4 : T)`, and no `T` exists there. The checker had the right type
+all along, so every program was checked correctly; only the lowered type
+was wrong.
+
+**The fix.** Lowering replaces the enum's type parameters by the matched
+value's arguments, as the checker's `alternative` does. A value whose type
+isn't known gives `unknown`. Inside a generic function, the caller's own
+variable stays: `first[type K]` matching an `Option[list[K]]` binds a
+`list[K]`. No op changes. One golden line does (`maps`, where `get_or`'s
+binding is its own `V`).
+
+**Who reads the type.** The same readers as for a loop variable (decision
+244): the move analysis and the `push` and `index_set` fast paths. `get`'s
+`i64` binding now counts as an integer key there.
+
+**Tests.**
+
+- `match_bindings_take_the_matched_value_s_types` covers `Option[list[T]]`,
+  `Result`, a user enum with two generic fields, an untyped value, and
+  matches inside generic functions, where it also checks that `T` is the
+  function's own parameter and not `Option`'s. With the old code it fails
+  (`["T", "T", "E", "list[T]", "Tree[T]"]`).
+- Movefuzz writes at a match binding's item and at the binding itself, and
+  counts the programs in which such a write ran.
+
 ### Specification
 
 - `docs/ir/efe-ir-1.md` was written from `print.rs`, `ir.rs`, the type writer (`efe_check::ty`), the lexer's escape, number and identifier rules, and the goldens. Two runtime facts were checked by running programs: the layout `print` gives (`2 s loss: 3`, then an empty line for `print()`) and the error for a missing map key.

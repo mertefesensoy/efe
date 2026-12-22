@@ -6,7 +6,7 @@ struct @Groups { m: map[str, list[i64]] }
 fn @std.get_or[type K, type V](%m: map[K, V], %k: K, %d: V) -> V where K: key @std:218:1..226:2 {
   %0 = get %m, %k : @std.Option[V] @std:222:11..222:20
   %1 = match %0 : V @std:222:5..225:6 {
-    @std.Option.Some(v: %2 : T) => {
+    @std.Option.Some(v: %2 : V) => {
       yield %2 @std:223:27..223:28
     }
     @std.Option.None => {

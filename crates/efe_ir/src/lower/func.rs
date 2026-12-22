@@ -739,10 +739,15 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             self.ty_at(span)
         };
         let has_value = !matches!(ty, Ty::Unit | Ty::Never);
+        // The bindings' types come from the matched value's (decision 252).
+        let args = match self.ty_of(value) {
+            Ty::Enum { args, .. } => args,
+            _ => Vec::new(),
+        };
         let mut arms = Vec::with_capacity(m.arms.len());
         for arm in &m.arms {
             self.begin();
-            let (patterns, binds) = self.arm_pattern(&arm.pattern);
+            let (patterns, binds) = self.arm_pattern(&arm.pattern, &args);
             self.arm_body(&arm.body, has_value);
             let body = self.end();
             arms.push(MatchArm {
@@ -755,11 +760,16 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
     }
 
     /// An arm's alternatives, and the values it binds, defined at the start
-    /// of the arm's region, in field order (only a lone variant binds).
+    /// of the arm's region, in field order (only a lone variant binds). A
+    /// binding has its field's type with the enum's type parameters replaced
+    /// by `args`, the matched value's arguments, or unknown when the value's
+    /// type doesn't say them. Until decision 252 it kept the enum's own type
+    /// variable, which means nothing in this function.
     #[inline(never)]
     fn arm_pattern(
         &mut self,
         p: &efe_parser::Pattern<'a>,
+        args: &[Ty],
     ) -> (Vec<ArmPattern>, Vec<(u32, ValueId)>) {
         use efe_parser::PatternKind;
         if let PatternKind::Or(alts) = &p.kind {
@@ -777,10 +787,14 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         let Some((def, index, layout)) = self.cx.variant_at(variant.span) else {
             return (vec![ArmPattern::Wild], Vec::new());
         };
+        let params = self.cx.type_params_of(def);
         let declared: Vec<(String, Ty)> = layout
             .fields
             .iter()
-            .map(|f| (f.name.clone(), f.ty.clone()))
+            .map(|f| {
+                let ty = types::subst_params(&f.ty, &params, args);
+                (f.name.clone(), ty)
+            })
             .collect();
         let mut wanted: Vec<(u32, Ident<'a>, Ty)> = Vec::new();
         for f in fields {
