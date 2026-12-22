@@ -1,10 +1,10 @@
 # Items entering lists and maps, and constraints
 
 - **Date:** 2026-12-22
-- **Status:** in progress. The soundness mode is in; its findings are with
-  the owner before any fix.
-- **Scope:** `crates/efe_ir` (lowering, printer), `crates/efe_interp`,
-  `docs/ir/efe-ir-1.md`
+- **Status:** in progress. Every cause but the reading of items is fixed. The
+  read options are being measured for the owner to choose.
+- **Scope:** `crates/efe_check`, `crates/efe_ir` (lowering, printer,
+  verifier), `crates/efe_interp`, `docs/ir/efe-ir-1.md`
 
 ## 1. Problem / Motivation
 
@@ -250,6 +250,13 @@ hide behind another.
 | 13 | **An integer literal or size printed `{float}` is computed as an integer** | `sqrt(1 / 4)` | The IR says `const 1 : {float}`; it runs an integer division and stops with "`sqrt` needs a float". `let x: f32 = sqrt(1 / 4);` gives 0.5 |
 | 14 | **`matmul` of two weak tensors settles** | `[[1, 2]] @ [[3], [4]]` | Printed `{integer}`, holds `i64`, and no longer adapts. A generic call of a weak tensor does the same |
 
+Two more turned up while fixing:
+
+| | Cause | Example | What happens |
+|---|---|---|---|
+| 15 | **Arithmetic on a layer's size in an initializer** | `buffer a: tensor[f32; _] = zeros(2 * N);` | `2 * N` printed `{integer}`, holds an `i64` |
+| 16 | **A type variable only the context gives** | `let n: i64 = cast(u);` with `fn cast[type T](x) -> T { x }` | The call printed `i64`, held text, with no check |
+
 **Not a mismatch, but an exception to state:** an empty list or map and
 `Option.None` carry nothing for their item type (`Option[_]` where
 `Option[i64]` is printed). No value is there to be wrong.
@@ -283,6 +290,78 @@ One commit each, in this order:
 
 Then the specification: the new reason, the constraint, what is checked where,
 and the exceptions to the rule, if any are left.
+
+### What each fix does
+
+| Cause | Fix | Left after it |
+|---|---|---|
+| 6 | `differs` compares a map's types too, so a struct that holds a weak map converts it | 1–5, 7–14 |
+| 7 | A map's fast insert needs the very types the map carries | 1–5, 8–14 |
+| 12 | A broadcast against an open rank keeps only the sizes that are certain | 1–5, 8–11, 13, 14 |
+| 9 | `&&` and `||` check both sides when one's type is open. Every fuzzer fails on an internal error | 1–5, 8, 10, 11, 13, 14 |
+| 10 | A reduction along an axis keeps an unknown element type unknown | 1–5, 8, 11, 13, 14 |
+| 11 | An operator claims an element type beside an unknown one only if it is certain | 1–5, 8, 13, 14 |
+| 2 | A join has the type every branch guarantees. Where a typed place takes it directly, each known branch is held to that type while compiling | 1, 3–5, 8, 13, 14 |
+| 1 | `local.set` is checked against the slot's type, written or inferred | 3–5, 8, 13, 14 |
+| 13 | A whole number written where a float is wanted is a float constant; a weak integer variable is an `adapt … : {float}` | 3–5, 8, 14, 15 |
+| 15 | Arithmetic on an initializer's size is typed by the size | 3–5, 8, 14 |
+| 14 | `@` stays weak, and a call's element-type variable that nothing types takes its default | 3–5, 8 |
+| 8 | A call converts its weak arguments to what the others settle | 3–5, 16 |
+| 4, 16 | `check.call` where two arguments of one type variable leave an element type or a rank open; a result only its context types is checked | 3, 5 |
+| 5 | `where E: float` is printed, verified and checked for untyped callers; `finite` refuses integers | 3, and decision 263 |
+| (263) | `struct.new`, `enum.new` and `field_set` hold a value to its declaration's `where` clause | 3 |
+| 3, entering | `check %v, item` on every way in; an enum carries its values' own sizes | 3, reading |
+
+**Two mistakes of mine, found and fixed on the way.** Nothing was pushed.
+
+- The first version of the fix for joins put locals into `if_expr`, which is on
+  the stack once per nested `if`, so the depth tests overflowed a 1 MiB stack
+  in a debug build. The checks after each commit ran a release build only. The
+  fix is folded into that commit, and the debug suite now runs on each commit.
+- The fix of cause 14 gave a literal its default type also beside an argument
+  of unknown type, so `two(u, 7)` failed for an `f64`. A commit of its own
+  keeps it weak there. With it, `two(7, u)`, which `main` refuses because of
+  the order of its arguments, works too.
+
+### What changes for programs
+
+**Golden lines.** Two existing lines change, both by decision 255 and both only
+by a `where` clause: `@halve` in `generics.ir` and `@clip` in
+`tiny_transformer.ir`. No check appears in an existing golden or in an example
+(`mnist_mlp` keeps its 4, the transformer has none). New: `items`, `untyped`
+and two functions at the end of `generics`.
+
+**Programs of the test suite.** Of the 3,643 programs the suite compiled on
+`main` (2 that depend on the machine's memory left out), compared with `main`:
+
+- **Compile errors lost: none.** One message changes: `fn f(x) { let x = x |>
+  norm; let x = x * 2; … x }` says the body ends with a value of type `_`
+  instead of `i64`, since `norm` of an untyped value may be any float.
+- **Results that change: 6.** Four are the examples of cause 1 written for the
+  soundness mode. They ran with a wrong value and now stop at the
+  assignment. The other two stop where they did, with a new message: `300` into
+  a `u8` through a call ("argument `b` of `same` can't become `Box[u8]`: …")
+  and through `push` ("this item can't become `u8`: …").
+- **IR that changes in more than a `where` clause: 15.** The 4 above and one like
+  them gain a `check` before an assignment. 3 gain one for a result only the
+  context types, 1 a `check.call` for `where E: float`, 1 a `check` before a
+  `push`, and 1 prints `item` for `annotation`. Four only print another type: a
+  broadcast is more precise, a join with `Option.None` is unknown, a size's
+  arithmetic is `i64`, and literals of a generic call are `f32`.
+
+**Behaviour changes for untyped code,** each a wrong value or a late error
+before:
+
+- an assignment, a `push`, `insert`, `concat`, `l[i] = v`, `m[k] = v`, a generic
+  call and a constrained parameter stop where the wrong value arrives;
+- `if c { u } else { 1.5 }` bound to a name is of unknown type, so a later
+  mismatch is a run-time error instead of a compile error (decision 269);
+- `S(k: 1.5)` with `where K: key` stops, as typed code refuses it;
+- `finite` of integers stops.
+
+**What now works:** `sqrt(1 / 4)` is 0.5, `let a = 9; sqrt(a)` is 3.0, `let l:
+list[i64] = fresh();` as before, and a generic call whose untyped argument comes
+second.
 
 ## 7. Plan for measuring the read options
 
@@ -414,15 +493,46 @@ The soundness mode:
   without one gives nothing.
 - `goldens_and_examples_fit_their_printed_types` runs with every test run.
   `EFE_DATA` names the folder with the real data for the two training examples.
-- `untyped_values_fit_their_printed_types` (`tests/boundaryfuzz.rs`) and
-  `random_expressions_fit_their_printed_types` are ignored until the fixes are
-  in, since they find what this record lists.
+- `untyped_values_fit_their_printed_types` (`tests/boundaryfuzz.rs`, 1,000
+  programs) and `random_expressions_fit_their_printed_types` (2,000) run with
+  every test run. `EFE_ROUTES`, `EFE_EXPRS` and their `_SEED`s set more. Until
+  a read option is chosen, the first leaves out a container that carries an
+  open size and a struct's sizes inside one.
 - `EFE_SOUND=file` runs the other tests of `efe_interp` in the mode as well and
   adds what they find to the file.
-- **Limits.** A place is compared only if the program reaches it. The goldens
-  and examples reach 3,504 of their 4,254 places, and the test prints the count
-  for each. Items are compared when they are read, not where they lie. A size
-  that nothing has bound compares equal.
+- **Limits.** A place is compared only if the program reaches it, and the test
+  prints the count for each program. Items are compared when they are read, not
+  where they lie. A size that nothing has bound compares equal.
+
+**What the goldens and examples don't reach.** The first count, 3,504 of 4,254,
+took the lines that end a block for places, and those hold no value. Without
+them, and with longer drivers for `generics` and `library`, 3,501 places are
+reached and **184 missed**:
+
+| Program | Missed | What |
+|---|---|---|
+| `tiny_transformer` | 96 | `clip_grad` (60), `clip` (12) and `finite_share` (5), which a run of 2 steps doesn't enter, and parts of the training loop |
+| `returns`, `enums`, `patterns`, `maps`, `early_return` and others | 78 | Branches and arms the program doesn't take, and functions its `main` doesn't call |
+| `gradual` | 10 | It can't run to its end: its value would have to be a tensor and have a field. The new golden `untyped` does the same steps and does |
+
+The 184 are of 63 forms, a form being an op with a kind of printed type:
+
+| Reached with the same form by | Forms |
+|---|---|
+| Random expressions | 31 |
+| Boundaryfuzz | 33 |
+| Movefuzz | 25 |
+| **Any of the three** | **52** |
+| Only the other tests of `efe_interp`, run in the mode | 2 |
+| Only the goldens, in another place (`normal`) | 1 |
+| Only a new test, `what_the_goldens_do_not_reach_fits` | 6 |
+| Nothing | 2 |
+
+The new test runs `clip` in each branch and drops `()` values. The last two
+can't be reached: an `if` of type `never` has no value, and the interpreter
+doesn't support `parameters` yet. That a generator reaches a form doesn't mean
+that it reaches that very place. The table is `efe-items-evidence/gaps.txt`,
+made by `gaps.py`.
 
 ## 10. Related Docs
 

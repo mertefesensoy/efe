@@ -217,6 +217,10 @@ checked (decision 261), joins are typed by what every branch guarantees (262),
 and a soundness mode for tests compares every value with its printed type
 (266).
 
+**State:** all of it is built on the branch except the reading of items, whose
+options are measured for the owner to choose from. What follows is the plan as
+it was.
+
 `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into a list
 or map of size-2 items when `u` is untyped, while an annotated list literal
 emits `check %u, annotation : tensor[f32; 2]` and rejects it. The collection

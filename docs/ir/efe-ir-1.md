@@ -283,6 +283,14 @@ What each form means:
 - **Weak types.** `{integer}` and `{float}` are weak numbers: the type of
   an untyped constant, or an adaptive local's value, before a use gives
   it one (section 10).
+- **What a printed type promises.** A value always fits the type printed for
+  it: its kind, element type, rank and every size the type names. What
+  nothing guarantees is printed as unknown (decision 269). Two exceptions:
+  - an empty list or map, and an enum's variant without the value, such as
+    `Option.None`, fit any item type. They carry none, and take the item type
+    of the first typed place they reach (decision 270);
+  - the sizes of an item read from a container, until PR 4b settles them: see
+    [items](#items).
 - **The rest.** `()` is unit, `str` a string, `range` an integer range,
   and `never` the type of an `if` or `match`, used as a value, whose every
   branch leaves the function. Such an op defines no usable value and is
@@ -495,15 +503,15 @@ the op's location.
 | `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`: `%b` with that field or member replaced, checked as [members](#members) says. |
 | `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
 | `enum.new @E::V(%a, …)`, `enum.new @E::V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
-| `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. |
+| `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. Weak arguments take the type the call settles on: see [calls](#calls). |
 | `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label. |
 | built-in name, then `%a, …`, then `opt: %v, …` | | A built-in call; see the list below. |
 | `print %a, …, label: %b, …` | `()` | Writes the arguments on one line, separated by single spaces, a labelled one as `label: value`, then a newline; positional arguments come first. With no operands it writes an empty line. Values are displayed as `efe run` displays them (a string without quotes). |
 | `grad %loss, wrt: %x` | `%x`'s | The gradient of the scalar `%loss` with respect to a tensor or a layer. |
 | `check %v, reason` | the line's type | `%v` checked against the line's type at run time; a mismatch is a runtime error whose message the reason selects. |
 | `check.call @f(%a, …)` | `()` | Checks the arguments of the following call to `@f` against its parameter types: one binding of `f`'s type variables serves every argument, and their bounds must hold. |
-| `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. |
-| `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). |
+| `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. A slot has one type, printed with it, and a `check %v, annotation` comes before a `local.set` of a value whose own type leaves something of that open (decision 261). |
+| `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). The line's type is what every region guarantees, here and in `match`: a part one of them leaves open is unknown (decision 262). |
 | `match %v {…}` | the line's type, or none | Section 8. |
 | `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244). |
 | `while {…} do {…}` | none | Runs the condition region; while its `condition` holds, runs the body. |
@@ -541,6 +549,29 @@ checks below read them.
 
 A value of another kind has the type its own contents give it: a tensor its
 element type and shape, a struct the type arguments its fields imply.
+
+### Calls
+
+- **Weak arguments.** `call @f` settles each type variable and element-type
+  variable of `f` from the arguments that have a type of their own, and
+  converts the weak ones that meet it (decision 268): an integer to any
+  number type, a float to a float type. One that can't become it is a runtime
+  error that names the argument and the type. The order of the arguments
+  doesn't matter. Where `f`'s bound is `float` and only weak integers meet
+  the variable, it is `f32`. Where only weak arguments could settle a
+  variable and it has no such bound, they stay weak.
+- **`check.call`** comes before a `call` when the static types of its
+  arguments don't prove it: one leaves open what its parameter's type
+  carries, two that meet one type variable leave an element type or a rank
+  open, or one leaves open an element type that `f` bounds.
+- **A result only its context types.** `let n: i64 = cast(%u)` with `fn
+  @cast[type T](%x: unknown) -> T` is a `call … : unknown` and then a `check
+  …, annotation : i64`, since no argument says what `T` is.
+
+```efe-ir
+  %16 = call @cast(%15) : unknown @39:18..39:30
+  %17 = check %16, annotation : str @39:18..39:30
+```
 
 ### Members
 
@@ -660,7 +691,9 @@ This is to be settled before the freeze, in PR 4b.
 
 **Check reasons:**
 
-- `annotation`: a `let` annotation more precise than the value;
+- `annotation`: a `let` annotation, or the type of the variable assigned,
+  more precise than the value. Also a call's result that only its context
+  types;
 - `scalar_logic`: the right side of `&&`/`||` must be a scalar `bool`;
 - `loaded`: what `load_idx` read;
 - `loaded_bytes`: what `load_bytes` read;
@@ -750,6 +783,10 @@ is 1152921642045800448. Through `f64` it would be 1152921504606846976.
   to `f64` when its `const` runs. `adapt` and `global.get` to another
   float type then convert that `f64`, to nearest with ties to even. A weak
   constant can therefore round twice, by design (decisions 128 and 136).
+- **An integer where a float is wanted.** A whole number written without a
+  point can have the type `{float}`: `const 1 : {float}` is the `f64` 1.0. An
+  integer that has a value of its own first, such as a constant or a size, is
+  an `adapt %a : {float}` (decision 267).
 
 ```efe-ir
 fn @main() @8:1..23:2 {
