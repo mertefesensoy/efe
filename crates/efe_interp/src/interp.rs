@@ -2309,8 +2309,24 @@ impl<'m, 'o> Interp<'m, 'o> {
         Ok(if layer {
             Value::Layer(agg)
         } else {
-            Value::Struct(agg)
+            self.held_to_bounds(Value::Struct(agg), at)?
         })
+    }
+
+    /// `v`, a struct or an enum just built or written, held to the `where`
+    /// clause of its declaration (decision 263). A declaration without one
+    /// costs the lookup of its layout.
+    #[inline]
+    fn held_to_bounds(&self, v: Value, at: Span) -> R<Value> {
+        let bounds = match &v {
+            Value::Struct(a) => self.m.struct_of(a.def).map(|s| &s.bounds),
+            Value::Enum(e) => self.m.enum_of(e.def).map(|e| &e.bounds),
+            _ => None,
+        };
+        if bounds.is_some_and(|b| !b.is_empty()) {
+            self.check_bounds(&v).map_err(|e| self.fail(e, at))?;
+        }
+        Ok(v)
     }
 
     /// True if member `i` of `def` is declared with a size of `def`'s that
@@ -2523,7 +2539,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         Ok(if layer {
             Value::Layer(agg)
         } else {
-            Value::Struct(agg)
+            self.held_to_bounds(Value::Struct(agg), at)?
         })
     }
 
@@ -2659,12 +2675,13 @@ impl<'m, 'o> Interp<'m, 'o> {
         let ty = self
             .enum_carried(def, variant, site, &mut fields)
             .map_err(|e| self.fail(e, at))?;
-        Ok(Value::Enum(Rc::new(EnumVal {
+        let built = Value::Enum(Rc::new(EnumVal {
             def,
             variant,
             fields,
             ty,
-        })))
+        }));
+        self.held_to_bounds(built, at)
     }
 
     /// True if `v` holds an enum or a struct now.

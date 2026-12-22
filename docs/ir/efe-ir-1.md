@@ -583,6 +583,12 @@ element type and shape, a struct the type arguments its fields imply.
 So a list carrying an unknown item size passes, as does a list of structs,
 whose sizes a carried type doesn't have.
 
+**The `where` clause.** Where the declaration of a struct or an enum has one,
+`struct.new`, `enum.new` and `field_set` compare what the value now carries
+for each bounded parameter with its bound (decision 263): `struct.new @S` of
+`struct @S[type K] where K: key` with a float field `K` is a runtime error. A
+parameter nothing in the value says, as in a variant without fields, holds.
+
 `field_set` replaces one member. Its rule covers structs and layers alike:
 
 - The value written isn't checked against the member's element type here. A

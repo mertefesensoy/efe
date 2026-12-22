@@ -635,6 +635,42 @@ impl<'m> Interp<'m, '_> {
         Ok(())
     }
 
+    /// The type arguments `v`, a struct or an enum, carries against the
+    /// `where` clause of its declaration (decision 263). A parameter nothing
+    /// in `v` says holds: `Option.None` of a key.
+    #[inline(never)]
+    pub(super) fn check_bounds(&self, v: &Value) -> Result<(), Fail> {
+        let (def, params, bounds) = match v {
+            Value::Struct(a) => match self.m.struct_of(a.def) {
+                Some(s) => (a.def, &s.type_params, &s.bounds),
+                None => return Ok(()),
+            },
+            Value::Enum(e) => match self.m.enum_of(e.def) {
+                Some(l) => (e.def, &l.type_params, &l.bounds),
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let got = self.types.of_value(v);
+        let (RtKind::Struct(_, args) | RtKind::Enum(_, args)) = &got.kind else {
+            return Ok(());
+        };
+        for (p, bound) in bounds {
+            let arg = params.iter().position(|x| x == p).and_then(|i| args.get(i));
+            if let Some(t) = arg.filter(|t| !t.satisfies(*bound)) {
+                return Err(Fail::new(format!(
+                    "`{}`'s `{}` is `{}`, which isn't `{}`",
+                    self.m.def_name(def),
+                    self.m.def_name(*p),
+                    self.types.show(t),
+                    bound.as_str()
+                ))
+                .hint(bound_hint(*bound)));
+            }
+        }
+        Ok(())
+    }
+
     /// Every argument that gives element-type variable `var` of `f` its type,
     /// held to `var`'s bound. An untyped integer can become a float, and an
     /// untyped float can't become an integer.

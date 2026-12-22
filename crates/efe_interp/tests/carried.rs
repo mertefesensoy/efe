@@ -619,3 +619,65 @@ fn a_bound_on_an_element_type_holds_for_untyped_values() {
         assert_eq!(run(&src(e, u)), format!("{want}\n"), "{e}, {u}");
     }
 }
+
+/// A struct's or enum's `where` clause holds where a value is built or
+/// written, not only where it later meets a typed place (decision 263).
+#[test]
+fn a_where_clause_holds_where_a_value_is_built_or_written() {
+    let head = "struct S[type K] where K: key {\n    k: K;\n    n: i64;\n}\n\nstruct W[type T] where T: eq {\n    l: list[T];\n}\n\nenum E[type K] where K: key {\n    One(k: K),\n    Two(a: K, b: K),\n    None,\n}\n\nlayer L {\n    param w: tensor[f32; 1] = ones(1);\n}\n\n";
+    let src = |body: &str, u: &str| {
+        with_u(&format!(
+            "{head}fn go(s, u, n) {{\n    {body}\n}}\n\nfn main() {{\n    go(u(S(k: 1, n: 0)), u({u}), u(E.None));\n}}\n"
+        ))
+    };
+    for (body, u, want) in [
+        (
+            "print(S(k: u, n: 1));",
+            "1.5",
+            "`S`'s `K` is `{float}`, which isn't `key`",
+        ),
+        (
+            "print(S(k: u, n: 1));",
+            "f16(ones(2))",
+            "`S`'s `K` is `tensor[f16; 2]`, which isn't `key`",
+        ),
+        (
+            "print(W(l: [u]));",
+            "L()",
+            "`W`'s `T` is `L`, which isn't `eq`",
+        ),
+        (
+            "let mut t = s; t.k = u; print(t);",
+            "f32(1.5)",
+            "`S`'s `K` is `f32`, which isn't `key`",
+        ),
+        (
+            "print(E.One(k: u));",
+            "1.5",
+            "`E`'s `K` is `{float}`, which isn't `key`",
+        ),
+        (
+            "print(E.Two(a: u, b: u));",
+            "[1.5_f64, 2.0]",
+            "`E`'s `K` is `tensor[f64; 2]`, which isn't `key`",
+        ),
+    ] {
+        let got = error(&src(body, u));
+        assert!(
+            got.starts_with(&format!("runtime error: {want}\n")),
+            "{body}, {u}: {got}"
+        );
+    }
+    for (body, u, want) in [
+        ("print(S(k: u, n: 1));", "\"a\"", "S(k: \"a\", n: 1)"),
+        ("print(W(l: [u]));", "1.5", "W(l: [1.5])"),
+        (
+            "let mut t = s; t.k = u; t.n = 3; print(t);",
+            "7",
+            "S(k: 7, n: 3)",
+        ),
+        ("print(E.One(k: u), n);", "true", "E.One(k: true) E.None"),
+    ] {
+        assert_eq!(run(&src(body, u)), format!("{want}\n"), "{body}, {u}");
+    }
+}
