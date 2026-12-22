@@ -235,7 +235,7 @@ impl<'a> Fb<'_, '_, 'a> {
         let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
         let declared: Vec<Ty> = layout.fields.iter().map(|f| f.ty.clone()).collect();
         let fields = pair(&names, None, args, &values);
-        let ty = self.cx.enum_ty_at(span, def);
+        let ty = self.cx.enum_ty_at(span, def, &self.scope);
         // Each field against its declared type, the enum's arguments in
         // place of its type parameters (Stage G3b2, decision 192).
         let params = self.cx.type_params_of(def);

@@ -511,6 +511,48 @@ binding is its own `V`).
 - Movefuzz writes at a match binding's item and at the binding itself, and
   counts the programs in which such a write ran.
 
+### Finding: variables left open in a caller (decision 252 (b))
+
+**What was wrong.** An empty list or an `Option.None` takes its type from
+where it is used. Passed to a function with size, rank or element-type
+variables, it kept the callee's side of the call:
+
+| Program | Printed before | Now |
+|---|---|---|
+| `let e = []; sized(e, y)` | `list[tensor[f32; _]]`, but not the `_` an annotation gives | the same text, with that meaning |
+| `grown(Option.None, y)`, declared `N + 1` | `@std.Option[tensor[f32; _ + 1]]` | `@std.Option[tensor[f32; _]]` |
+| `ranked([], y)` | `list[tensor[f32; ..S]]`, the callee's `S` | `list[tensor[f32]]` |
+| `sized([], y)` | `list[tensor[f32; N]]`, the callee's `N`, or a constant `N` of the caller's module to a reader | `list[tensor[f32; _]]` |
+| `typed([], z)` | `list[tensor[E; 2]]`, the callee's `E` | `list[tensor[_; 2]]` |
+
+**The fix.** `types::settle`, where the checker's types enter lowering
+(`raw_ty_at`), makes unknown whatever names neither a variable the function
+may use nor a constant. Lowering's own decisions, such as which boundaries to
+check, then see what the text says. No golden changed.
+
+**Behaviour change.** A list made at such a place carried nothing, so a
+program could pass a later check only through the leak. It now fails that
+check as the annotated program does:
+
+```efe
+let e = [];
+print(sized(e, ones(3)));
+print(want(id(e)));   // want(xs: list[str]): now a runtime error
+```
+
+**The verifier** rejects an open type argument, element type, size or rank,
+the error type inside another type, and any variable outside the brackets of
+its function or layout and outside its own layer's sizes, in every value,
+slot, return, global and layout type. `Ty::Hole` and `Dt::Var` can't get past
+the checker (it reports an open type argument and gives an open element type
+its default), so `settle` leaves them for the verifier.
+
+**Evidence.** Before the fix, an instrumented verifier over the test suite
+and 20,000 boundaryfuzz programs (36,964 modules) found none of these
+leaks: only programs written for them did. Movefuzz didn't run the verifier.
+It now verifies every module it lowers, as the other suites do. The new
+tests fail on the old code.
+
 ### Finding: sizes across a struct's or layer's members (decision 253)
 
 **What was wrong.** For `struct Q[N] { a: list[tensor[f32; N]]; b: tensor[f32; N]; }`:

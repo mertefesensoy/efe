@@ -435,3 +435,72 @@ fn ty_name(m: &efe_ir::Module, ty: &efe_check::ty::Ty) -> String {
     }
     efe_check::ty::ty_text(ty, &Names(m))
 }
+
+/// Decision 252 (b): what the checker inferred for one call and left open,
+/// and a callee's own variables, are unknown in the caller. Before it, the
+/// first three printed `_` or `_ + 1` for a size that only inference knew,
+/// and the rest the callee's own `N`, `S` and `E`.
+#[test]
+fn a_callee_s_open_variables_are_unknown_in_the_caller() {
+    let src = "\
+fn sized(xs: list[tensor[f32; N]], y: tensor[f32; N]) -> i64 { len(xs) }
+fn grown(o: Option[tensor[f32; N + 1]], y: tensor[f32; N]) -> i64 { N }
+fn ranked(xs: list[tensor[f32; ..S]], y: tensor[f32; ..S]) -> i64 { len(xs) }
+fn typed(xs: list[tensor[E; 2]], y: tensor[E; 2]) -> i64 { len(xs) }
+
+fn main() {
+    let open = [];
+    print(sized(open, ones(3)));
+    print(grown(Option.None, ones(3)));
+    let none = Option.None;
+    print(grown(none, ones(3)));
+    direct(ones(3), ones(2));
+}
+
+fn direct(y: tensor[f32; _], z: tensor[_; 2]) {
+    print(sized([], y), ranked([], y), typed([], z));
+}
+";
+    let m = common::lowered(src);
+    let text = efe_ir::print(&m, src);
+    let made = |f: &str| -> Vec<String> {
+        let f = m.function(m.function_named(f).expect("the function"));
+        f.body
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op.kind,
+                    efe_ir::OpKind::ListNew(_) | efe_ir::OpKind::EnumNew { .. }
+                )
+            })
+            .map(|op| {
+                // In memory, not only in the text: no size but `_`.
+                assert!(
+                    !format!("{:?}", op.ty).contains("Fresh"),
+                    "{:?}\n{text}",
+                    op.ty
+                );
+                ty_name(&m, &op.ty)
+            })
+            .collect()
+    };
+    assert_eq!(
+        made("main"),
+        [
+            "list[tensor[f32; _]]",
+            "Option[tensor[f32; _]]",
+            "Option[tensor[f32; _]]"
+        ],
+        "{text}"
+    );
+    assert_eq!(
+        made("direct"),
+        [
+            "list[tensor[f32; _]]",
+            "list[tensor[f32]]",
+            "list[tensor[_; 2]]"
+        ],
+        "{text}"
+    );
+}

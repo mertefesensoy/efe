@@ -238,8 +238,9 @@ impl<'s, 'a> Cx<'s, 'a> {
     /// (one no context determined, as `300` in `u * 300`) has a weak element
     /// type of its kind, `{integer}` or `{float}`, which takes the type it
     /// meets when the program runs (C4, decision 136).
-    pub(crate) fn ty_at(&self, span: Span) -> Ty {
-        let ty = self.raw_ty_at(span);
+    /// `scope` is the variables the function being lowered may name.
+    pub(crate) fn ty_at(&self, span: Span, scope: &[DefId]) -> Ty {
+        let ty = self.raw_ty_at(span, scope);
         match &ty {
             Ty::Tensor(t) if self.checked.is_weak(span) => {
                 Ty::from_tensor(efe_check::ty::TensorTy {
@@ -252,9 +253,15 @@ impl<'s, 'a> Cx<'s, 'a> {
         }
     }
 
-    /// The type in the checker's table, with its default for a weak value.
-    pub(crate) fn raw_ty_at(&self, span: Span) -> Ty {
-        self.checked.type_at(span).cloned().unwrap_or(Ty::Unknown)
+    /// The type in the checker's table, with its default for a weak value,
+    /// and unknown where it names a variable outside `scope` or a size the
+    /// checker left open (decision 252). Everything lowering decides from a
+    /// type, such as which boundaries to check, sees what the text says.
+    pub(crate) fn raw_ty_at(&self, span: Span, scope: &[DefId]) -> Ty {
+        let declared = |d: DefId| scope.contains(&d) || matches!(self.kind(d), DefKind::Const);
+        self.checked
+            .type_at(span)
+            .map_or(Ty::Unknown, |ty| types::settle(ty, &declared))
     }
 
     /// The type a written annotation stands for.
@@ -269,6 +276,16 @@ impl<'s, 'a> Cx<'s, 'a> {
             (dims, type_params.get(&def).map_or(0, Vec::len))
         };
         types::annotation(ty, self.res, &params)
+    }
+
+    /// The variables a function's types may name: `own`, those it declares,
+    /// and the sizes of `layer`, the layer it belongs to.
+    pub(crate) fn scope(&self, layer: Option<DefId>, own: &[&[DefId]]) -> Vec<DefId> {
+        let mut out = own.concat();
+        if let Some(l) = layer.and_then(|l| self.layer_layout(l)) {
+            out.extend(&l.dims);
+        }
+        out
     }
 
     /// The type parameters `def` (a function, struct or enum) declares.
@@ -296,8 +313,8 @@ impl<'s, 'a> Cx<'s, 'a> {
 
     /// The type of an enum value built at `span`: the checker's, with its
     /// type arguments, or `def` with unknown ones.
-    pub(crate) fn enum_ty_at(&self, span: Span, def: DefId) -> Ty {
-        match self.raw_ty_at(span) {
+    pub(crate) fn enum_ty_at(&self, span: Span, def: DefId, scope: &[DefId]) -> Ty {
+        match self.raw_ty_at(span, scope) {
             t @ Ty::Enum { def: d, .. } if d == def => t,
             _ => Ty::Enum {
                 def,
@@ -790,7 +807,7 @@ impl<'s, 'a> Cx<'s, 'a> {
             let ty = match &decl.ty {
                 Some(ann) => self.annotation(ann),
                 None => {
-                    let ty = strip_value(&self.raw_ty_at(decl.value.span));
+                    let ty = strip_value(&self.raw_ty_at(decl.value.span, &[]));
                     if untyped { widen(&ty) } else { ty }
                 }
             };

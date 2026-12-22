@@ -67,6 +67,8 @@ pub(crate) struct Fb<'c, 's, 'a> {
     pub(crate) tape: bool,
     /// The layer whose method or initializer this is.
     pub(crate) layer: Option<DefId>,
+    /// The variables its types may name: its own, and its layer's sizes.
+    pub(crate) scope: Vec<DefId>,
 }
 
 impl<'c, 's, 'a> Fb<'c, 's, 'a> {
@@ -81,6 +83,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             ret: Ty::Unit,
             tape: false,
             layer: None,
+            scope: Vec::new(),
         }
     }
 
@@ -148,7 +151,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
     /// `{integer}` or `{float}`. An untyped constant's value is weak too, so
     /// it computes as a local constant does (decision 136).
     pub(crate) fn ty_at(&self, span: Span) -> Ty {
-        self.cx.ty_at(span)
+        self.cx.ty_at(span, &self.scope)
     }
 
     /// The type of value `v`.
@@ -915,6 +918,11 @@ pub(crate) fn lower_fn<'a>(
     let mut fb = Fb::new(cx);
     fb.layer = layer;
     let def = cx.def_of(decl.name);
+    let vars = def
+        .and_then(|d| cx.vars.get(&d).cloned())
+        .unwrap_or_default();
+    let type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
+    fb.scope = cx.scope(layer, &[&vars, &type_params]);
     let mut params = Vec::with_capacity(decl.params.len());
     for p in &decl.params {
         let self_param = cx
@@ -935,9 +943,6 @@ pub(crate) fn lower_fn<'a>(
         });
     }
     fb.ret = decl.ret.as_ref().map_or(Ty::Unit, |t| cx.annotation(t));
-    let vars = def
-        .and_then(|d| cx.vars.get(&d).cloned())
-        .unwrap_or_default();
     fb.find_dim_sources(&params, &vars);
     if let Some(body) = &decl.body {
         let at = body.tail.as_ref().map_or(body.span, |t| t.span);
@@ -966,7 +971,7 @@ pub(crate) fn lower_fn<'a>(
             .to_owned(),
     };
     let mut f = fb.finish(name, kind, params, vars, span);
-    f.type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
+    f.type_params = type_params;
     f.bounds = cx.bounds_of(&f.type_params);
     f
 }
@@ -987,6 +992,7 @@ pub(crate) fn lower_init<'a>(
         .get(&(layer, member))
         .cloned()
         .unwrap_or_default();
+    fb.scope = cx.scope(Some(layer), &[]);
     let mut params = Vec::with_capacity(dims.len());
     for d in &dims {
         let value = fb.new_value(types::scalar("i64"));

@@ -15,6 +15,10 @@
 //!   op, conditions are `bool`, a slot's writes fit the slot, and a call's
 //!   arguments fit the callee's parameters (element type and rank, where
 //!   both are known).
+//! - **Variables** (decision 252). Every type names only what a reader can
+//!   resolve: nothing the checker's inference left open, and no variable
+//!   outside the brackets of its function or layout, or its own layer's
+//!   sizes. A size may also be a constant of the module.
 //! - **References.** Functions, globals, slots, layouts and field indices
 //!   exist; calls, struct, enum and layer constructions have one value per
 //!   parameter, field or member.
@@ -31,8 +35,9 @@ use std::fmt;
 
 use efe_check::ty::Ty;
 use efe_parser::Span;
+use efe_resolve::{DefId, DefKind};
 
-use crate::ir::{Function, Module, Op, OpKind, Region, ValueId};
+use crate::ir::{FnKind, Function, Module, Op, OpKind, Region, ValueId};
 use crate::types;
 
 /// A broken rule.
@@ -90,8 +95,44 @@ pub(crate) fn verify(m: &Module) -> Vec<VerifyError> {
                 span: Some(g.span),
             });
         }
+        layout(m, &g.name, &[], &g.ty, &mut errors);
+    }
+    for s in &m.structs {
+        let scope = [&s.dims[..], &s.type_params].concat();
+        for f in &s.fields {
+            layout(m, &s.name, &scope, &f.ty, &mut errors);
+        }
+    }
+    for e in &m.enums {
+        for f in e.variants.iter().flat_map(|v| &v.fields) {
+            layout(m, &e.name, &e.type_params, &f.ty, &mut errors);
+        }
+    }
+    for l in &m.layers {
+        for x in &l.members {
+            layout(m, &l.name, &l.dims, &x.ty, &mut errors);
+        }
     }
     errors
+}
+
+/// A layout's or global's type names only the variables in its brackets.
+fn layout(m: &Module, name: &str, scope: &[DefId], ty: &Ty, errors: &mut Vec<VerifyError>) {
+    if let Some(what) = types::unresolved(ty, &|d| declared(m, scope, d)) {
+        errors.push(VerifyError {
+            function: name.to_owned(),
+            message: format!("a type in its declaration has {what}"),
+            span: None,
+        });
+    }
+}
+
+/// True if `d` is in `scope`, or a constant, which any size may name.
+fn declared(m: &Module, scope: &[DefId], d: DefId) -> bool {
+    scope.contains(&d)
+        || m.defs
+            .get(d.0 as usize)
+            .is_some_and(|x| matches!(x.kind, DefKind::Const))
 }
 
 struct Checker<'m, 'e> {
@@ -132,13 +173,24 @@ impl<'m, 'e> Checker<'m, 'e> {
                 None,
             );
         }
+        let mut scope = [&f.vars[..], &f.type_params].concat();
+        if let FnKind::Method { layer, .. } | FnKind::Init { layer, .. } = f.kind {
+            scope.extend(self.m.layer_of(layer).into_iter().flat_map(|l| &l.dims));
+        }
+        let m = self.m;
+        let open = |ty: &Ty| types::unresolved(ty, &|d| declared(m, &scope, d));
         for (i, ty) in f.values.iter().enumerate() {
-            if types::has_error(ty) {
-                self.error(format!("value %{i} has the error type"), None);
+            if let Some(what) = open(ty) {
+                self.error(format!("value %{i}'s type has {what}"), None);
             }
         }
-        if types::has_error(&f.ret) {
-            self.error("the return type is the error type".to_owned(), None);
+        for s in &f.slots {
+            if let Some(what) = open(&s.ty) {
+                self.error(format!("slot `{}`'s type has {what}", s.name), None);
+            }
+        }
+        if let Some(what) = open(&f.ret) {
+            self.error(format!("the return type has {what}"), None);
         }
         for p in &f.params {
             self.define(p.value, &p.ty, None);

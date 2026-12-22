@@ -230,6 +230,108 @@ pub(crate) fn forget(ty: &Ty, vars: &[DefId]) -> Ty {
     })
 }
 
+/// `ty` with every part that names nothing in the function being lowered made
+/// unknown (decision 252): a size, rank or element type the checker inferred
+/// for one call and left open, and a variable `declared` doesn't know, a
+/// callee's that reached an argument's type. An open type argument and an
+/// open element type stay for the verifier to reject: the checker reports
+/// or defaults every one.
+pub(crate) fn settle(ty: &Ty, declared: &dyn Fn(DefId) -> bool) -> Ty {
+    let size = |d: &Dim| match d {
+        Dim::Known(p) if !sizes_declared(p, declared) => Dim::Unknown,
+        other => other.clone(),
+    };
+    match ty {
+        Ty::Tensor(t) => {
+            let dtype = match t.dtype {
+                Dt::Param(p) if !declared(p) => Dt::Unknown,
+                other => other,
+            };
+            let rest = t.shape.rest.map(|r| match r {
+                Rest::Fresh(_) => Rest::Unknown,
+                Rest::Param(p) if !declared(p) => Rest::Unknown,
+                other => other,
+            });
+            Ty::from_tensor(TensorTy {
+                dtype,
+                shape: Shape {
+                    prefix: t.shape.prefix.iter().map(size).collect(),
+                    rest,
+                    suffix: t.shape.suffix.iter().map(size).collect(),
+                },
+                value: t.value.clone().filter(|p| sizes_declared(p, declared)),
+            })
+        }
+        Ty::Param(p) if !declared(*p) => Ty::Unknown,
+        Ty::Struct { def, dims, args } => Ty::Struct {
+            def: *def,
+            dims: dims.iter().map(size).collect(),
+            args: args.iter().map(|a| settle(a, declared)).collect(),
+        },
+        Ty::Enum { .. } | Ty::List { .. } | Ty::Map { .. } => {
+            ty.map_type_args(|a| settle(a, declared))
+        }
+        other => other.clone(),
+    }
+}
+
+/// True if every size `p` mentions is one `declared` knows.
+fn sizes_declared(p: &Poly, declared: &dyn Fn(DefId) -> bool) -> bool {
+    p.atoms().all(|a| matches!(a, Atom::Name(d) if declared(d)))
+}
+
+/// The first part of `ty` that names nothing `declared` knows, or that only
+/// the checker's inference uses, as a message says it; `None` in a type a
+/// reader of the text can resolve. The verifier's rule (decision 252).
+pub(crate) fn unresolved(ty: &Ty, declared: &dyn Fn(DefId) -> bool) -> Option<&'static str> {
+    let mut work = vec![ty];
+    while let Some(t) = work.pop() {
+        let sizes: Vec<&Dim> = match t {
+            Ty::Hole(_) => return Some("an open type argument"),
+            Ty::Error => return Some("the error type"),
+            Ty::Param(p) if !declared(*p) => return Some("a type variable not declared here"),
+            Ty::Tensor(t) => {
+                match t.dtype {
+                    Dt::Var(_) => return Some("an open element type"),
+                    Dt::Param(p) if !declared(p) => {
+                        return Some("an element-type variable not declared here");
+                    }
+                    _ => {}
+                }
+                match t.shape.rest {
+                    Some(Rest::Fresh(_)) => return Some("an open rank"),
+                    Some(Rest::Param(p)) if !declared(p) => {
+                        return Some("a rank variable not declared here");
+                    }
+                    _ => {}
+                }
+                t.shape.prefix.iter().chain(&t.shape.suffix).collect()
+            }
+            Ty::Struct { dims, args, .. } => {
+                work.extend(args);
+                dims.iter().collect()
+            }
+            Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
+                work.extend(args);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        for a in sizes
+            .into_iter()
+            .filter_map(Dim::poly)
+            .flat_map(Poly::atoms)
+        {
+            match a {
+                Atom::Fresh(_) => return Some("an open size"),
+                Atom::Name(d) if !declared(d) => return Some("a size not declared here"),
+                Atom::Name(_) => {}
+            }
+        }
+    }
+    None
+}
+
 /// `ty` with a struct's dimensions `vars` replaced by `dims` (unknown when
 /// `dims` is shorter): a field of a value of type `Batch[B, T]`.
 pub(crate) fn instantiate(ty: &Ty, vars: &[DefId], dims: &[Dim]) -> Ty {

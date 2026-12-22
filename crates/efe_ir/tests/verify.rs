@@ -433,3 +433,132 @@ fn a_map_new_with_a_key_and_no_value() {
         "`map.new` has 3 operands: its keys and values come in pairs",
     );
 }
+
+// ----- Variables a reader can't resolve (decision 252) -----
+
+const SCOPES: &str = "\
+let SIDE = 3;
+struct S[M, type U] { x: tensor[f32; M]; u: U; }
+enum E[type V] { Some(v: V), None }
+layer Box { param w: tensor[f32; K]; param b: tensor[f32; K]; fn width(self) -> tensor[f32; K] { self.w } }
+let G: tensor[f32; 3] = [1.0, 2.0, 3.0];
+fn f[type T](x: tensor[E1; N, ..R], y: tensor[E1; N, ..R], t: T) -> T where E1: float {
+    let mut s = x;
+    s = y;
+    t
+}
+fn sides(x: tensor[f32; SIDE]) -> tensor[f32; SIDE + 1] { zeros(SIDE + 1) }
+";
+
+/// The declaration called `name`.
+fn def(m: &Module, name: &str) -> efe_resolve::DefId {
+    let i = m.defs.iter().position(|d| d.name == name).expect(name);
+    efe_resolve::DefId(u32::try_from(i).expect("few declarations"))
+}
+
+#[test]
+fn variables_in_scope_and_constants_verify() {
+    // The function's own, its layer's sizes, a layout's own, and a constant.
+    assert!(broken(&common::lowered(SCOPES)).is_empty());
+}
+
+/// Each type that names nothing here, and what the verifier calls it.
+fn unresolved(m: &Module, list: bool) -> Vec<(Ty, &'static str)> {
+    use efe_check::dim::{Atom, Dim, Poly};
+    use efe_check::ty::{Dt, Rest, Shape};
+    let size = |a: Atom| Dim::Known(Poly::atom(a));
+    let f32s = |dims: Vec<Dim>| Ty::tensor(Dt::Known(f32_ty()), Shape::known(dims));
+    let rest = |r: Rest| {
+        let shape = Shape {
+            prefix: Vec::new(),
+            rest: Some(r),
+            suffix: Vec::new(),
+        };
+        Ty::tensor(Dt::Known(f32_ty()), shape)
+    };
+    let plus_one = Poly::atom(Atom::Fresh(0))
+        .add(&Poly::constant(1))
+        .expect("a small size");
+    let types = vec![
+        (Ty::Hole(0), "an open type argument"),
+        (Ty::Error, "the error type"),
+        (Ty::scalar(Dt::Var(0)), "an open element type"),
+        (rest(Rest::Fresh(0)), "an open rank"),
+        (f32s(vec![size(Atom::Fresh(0))]), "an open size"),
+        (f32s(vec![Dim::Known(plus_one)]), "an open size"),
+        // `S`'s, `E`'s and `Box`'s own variables, which `f` doesn't declare.
+        (
+            f32s(vec![size(Atom::Name(def(m, "M")))]),
+            "a size not declared here",
+        ),
+        (
+            f32s(vec![size(Atom::Name(def(m, "K")))]),
+            "a size not declared here",
+        ),
+        (Ty::Param(def(m, "V")), "a type variable not declared here"),
+    ];
+    types
+        .into_iter()
+        .map(|(t, what)| (if list { Ty::list(t) } else { t }, what))
+        .collect()
+}
+
+fn f32_ty() -> efe_parser::ElemType {
+    efe_parser::ElemType::from_name("f32").expect("f32")
+}
+
+#[test]
+fn a_type_that_names_nothing_here_is_rejected_everywhere() {
+    let clean = common::lowered(SCOPES);
+    // Alone, and inside another type.
+    for (ty, what) in [unresolved(&clean, false), unresolved(&clean, true)].concat() {
+        let check = |place: &str, change: &dyn Fn(&mut Module)| {
+            let mut m = clean.clone();
+            change(&mut m);
+            let found = broken(&m);
+            assert!(
+                found.iter().any(|e| e.contains(what)),
+                "{place}: `{what}` not reported for {ty:?}: {found:?}"
+            );
+        };
+        let fi = clean.function_named("f").expect("f").0 as usize;
+        check("a value", &|m| m.functions[fi].values[0] = ty.clone());
+        check("a slot", &|m| m.functions[fi].slots[0].ty = ty.clone());
+        check("a return type", &|m| m.functions[fi].ret = ty.clone());
+        check("a global", &|m| m.globals[1].ty = ty.clone());
+        if what != "a size not declared here" {
+            check("a struct field", &|m| {
+                m.structs[0].fields[0].ty = ty.clone()
+            });
+            check("a layer member", &|m| {
+                m.layers[0].members[0].ty = ty.clone()
+            });
+        }
+        if what != "a type variable not declared here" {
+            check("an enum field", &|m| {
+                m.enums[0].variants[0].fields[0].ty = ty.clone()
+            });
+        }
+    }
+}
+
+/// A function's own variables mean nothing in another function, a layer's
+/// sizes nothing outside its own methods and initializers.
+#[test]
+fn another_function_s_variables_are_rejected() {
+    let clean = common::lowered(SCOPES);
+    let f = clean.function_named("f").expect("f").0 as usize;
+    let sides = clean.function_named("sides").expect("sides").0 as usize;
+    for (value, what) in [
+        (0, "an element-type variable not declared here"),
+        (2, "a type variable not declared here"),
+    ] {
+        let mut m = clean.clone();
+        m.functions[sides].values[0] = clean.functions[f].values[value].clone();
+        assert!(
+            broken(&m).iter().any(|e| e.contains(what)),
+            "{what}: {:?}",
+            broken(&m)
+        );
+    }
+}

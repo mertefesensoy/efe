@@ -268,6 +268,8 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     let Some(module) = efe_ir::lower_source(src) else {
         return Err("does not lower".into());
     };
+    let broken = efe_ir::verify(&module);
+    assert!(broken.is_empty(), "{broken:#?}\n{src}");
     let run = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(efe_interp::STACK_SIZE)
