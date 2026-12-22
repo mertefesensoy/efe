@@ -727,9 +727,6 @@ is 1152921642045800448. Through `f64` it would be 1152921504606846976.
   to `f64` when its `const` runs. `adapt` and `global.get` to another
   float type then convert that `f64`, to nearest with ties to even. A weak
   constant can therefore round twice, by design (decisions 128 and 136).
-- **Known deviation (decision 246).** The Rust seed still rounds `f16`,
-  `bf16`, `f8e4m3` and `f8e5m2` constants through `f64`, until a separate
-  PR before the freeze.
 
 ```efe-ir
 fn @main() @8:1..23:2 {

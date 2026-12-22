@@ -308,29 +308,6 @@ fn weak_keys_and_values_convert() {
     );
 }
 
-#[test]
-fn a_weak_map_converts_once_for_a_loop_of_calls() {
-    let _one = heavy();
-    // Decision 204: a weak map passed again and again keeps its converted
-    // copy, as a list does (decision 197).
-    let src = |n: usize| {
-        with_u(&format!(
-            "fn none() -> _ {{\n    [:]\n}}\n\nfn weak(n) -> _ {{\n    let mut m = none();\n    for i in 0..n {{\n        m[i] = 7;\n    }}\n    m\n}}\n\nfn peek(m: map[i64, u8], i: i64) -> u8 {{\n    m[i]\n}}\n\nfn walk(m, n) -> _ {{\n    let mut s = 0;\n    for i in 0..n {{\n        s = s + i64(peek(m, i));\n    }}\n    s\n}}\n\nfn main() {{\n    print(walk(weak({n}), {n}));\n}}\n"
-        ))
-    };
-    let time = |n: usize| {
-        let t = Instant::now();
-        let (out, _) = outcome(&src(n), &Options::default()).expect("runs");
-        assert_eq!(out, format!("{}\n", 7 * n));
-        t.elapsed()
-    };
-    let (small, big) = (time(10_000), time(40_000));
-    assert!(
-        big < small * 8 + Duration::from_millis(300),
-        "40000 calls took {big:?}, 10000 took {small:?}: not linear"
-    );
-}
-
 /// The entries a big-map test uses: a million in release, fewer in a debug
 /// build, which runs the same paths more slowly.
 fn big() -> usize {

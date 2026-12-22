@@ -3,34 +3,8 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
 use common::{error, outcome, run};
 use efe_interp::Options;
-
-/// The best of three runs of `src`.
-fn time(src: &str) -> Duration {
-    (0..3)
-        .map(|_| {
-            let start = Instant::now();
-            outcome(src, &Options::default()).expect("runs");
-            start.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
-}
-
-/// Asserts that `make(4 * n)` takes about four times as long as `make(n)`,
-/// not sixteen: linear, against a generous bound.
-fn linear(name: &str, n: usize, make: impl Fn(usize) -> String) {
-    let (small, large) = (time(&make(n)), time(&make(4 * n)));
-    let ratio = large.as_secs_f64() / small.as_secs_f64().max(1e-9);
-    assert!(
-        ratio < 8.0,
-        "{name}: {} steps took {large:?}, {n} took {small:?}: {ratio:.1}x, not linear",
-        4 * n
-    );
-}
 
 #[test]
 fn lists_are_built_read_changed_and_printed() {
@@ -118,38 +92,6 @@ fn a_loop_walks_the_list_as_it_was_when_it_started() {
     let (out, stats) = outcome(src, &Options::default()).expect("runs");
     assert_eq!(out, "[1, 2, 3, 1, 2, 3]\n");
     assert_eq!(stats.copies, 1);
-    linear("pushing what a loop walks", 20_000, |n| {
-        format!(
-            "fn main() {{\n    let mut xs: list[i64] = [];\n    for i in 0..{n} {{\n        xs = push(xs, i);\n    }}\n    let mut ys: list[i64] = [];\n    for x in xs {{\n        ys = push(ys, x);\n    }}\n    print(len(ys));\n}}\n"
-        )
-    });
-}
-
-#[test]
-fn contains_reverse_and_concat_take_linear_time() {
-    // Decision 184's acceptance.
-    let fill = |n: usize| {
-        format!(
-            "let mut xs: list[i64] = [];\n    for i in 0..{n} {{\n        xs = push(xs, i);\n    }}\n    "
-        )
-    };
-    linear("contains", 20_000, |n| {
-        format!(
-            "fn main() {{\n    {}print(contains(xs, -1));\n}}\n",
-            fill(n)
-        )
-    });
-    linear("reverse", 20_000, |n| {
-        format!(
-            "fn main() {{\n    {}print(len(reverse(xs)));\n}}\n",
-            fill(n)
-        )
-    });
-    linear("concat", 20_000, |n| {
-        format!(
-            "fn main() {{\n    let mut xs: list[i64] = [];\n    for i in 0..{n} {{\n        let one: list[i64] = [i];\n        xs = concat(xs, one);\n    }}\n    print(len(xs));\n}}\n"
-        )
-    });
 }
 
 /// Decision 183's acceptance: a list nested 1,000,000 deep, built untyped

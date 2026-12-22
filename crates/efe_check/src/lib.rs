@@ -63,6 +63,7 @@ pub mod bits;
 mod builtins;
 mod checker;
 mod consts;
+pub mod decimal;
 pub mod dim;
 mod effects;
 mod enums;

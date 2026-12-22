@@ -73,6 +73,7 @@ mod round;
 mod tape;
 mod text;
 mod value;
+mod work;
 
 pub use error::{RuntimeError, Stop, render, render_sources};
 

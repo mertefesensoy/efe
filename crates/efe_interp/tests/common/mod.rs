@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // each test crate uses a different subset
 
+pub mod shapes;
+
 use efe_interp::{Options, Stats, Stop};
 
 /// Lowers `src` (which must check clean) and runs it with `options`;

@@ -28,15 +28,16 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 3 have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32 and #33 also passed the owner's Linux
-review. PR 4 is next.
+PRs 1 to 4 have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33 and #35 also passed the owner's Linux
+review. PR 4a is next, then PR 4b.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
 | 1 · Repeated integer keys | [#31](https://github.com/mertefesensoy/efe/pull/31) | `062380d` |
 | 2 · Match checking | [#32](https://github.com/mertefesensoy/efe/pull/32) | `6895a2a` |
 | 3 · Directory-listing cache | [#33](https://github.com/mertefesensoy/efe/pull/33) | `ebfe25c` |
+| 4 · IR freeze candidate | [#35](https://github.com/mertefesensoy/efe/pull/35) | `b6650ec` |
 
 ## PR 1 · Repeated integer keys
 
@@ -190,7 +191,12 @@ existing construct goldens and large training snapshot.
 
 ## PR 4a · Exact float rounding
 
-A typed `f16`, `bf16`, `f8e4m3` or `f8e5m2` constant still rounds twice,
+Built, and recorded in
+[its implementation record](../implementations/2026-12-22-exact-float-rounding.md).
+It also covers `parse_<type>`, whose text comes from outside, so its work is
+bounded (decision 257).
+
+Before it, a typed `f16`, `bf16`, `f8e4m3` or `f8e5m2` constant rounds twice,
 from its decimal to `f64` and then to its type. The specification says once
 (decision 247). Add one integer-only routine for every float type, `f32` and
 `f64` included, so Rust's own parse can check the shared path. The

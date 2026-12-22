@@ -5,10 +5,7 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
-use common::{error, outcome, run};
-use efe_interp::Options;
+use common::{error, run};
 
 const Q: &str = "\
 struct Q[N] { a: list[tensor[f32; N]]; b: tensor[f32; N]; }
@@ -211,71 +208,4 @@ fn a_list_that_carries_no_size_passes() {
         ),
         "runtime error: field `b` of `Q` should be `tensor[f32; N]` (with N = 2), but it is `tensor[{float}; 3]`"
     );
-}
-
-/// The checks look at the type a list or map carries, never at its items:
-/// four times the items take about four times as long, and no step copies.
-#[test]
-fn the_checks_cost_the_same_at_any_length() {
-    let loops = |n: u32| {
-        [
-            (
-                "a struct built around the list each step",
-                format!(
-                    "struct P[N] {{ a: list[tensor[f32; N]]; k: i64; }}
-                     fn mk(l, i: i64) -> P {{ P(a: l, k: i) }}
-                     fn main() {{
-                         let e: list[tensor[f32; 2]] = [];
-                         let mut q = mk(e, 0);
-                         for i in 0..{n} {{ q = mk(push(q.a, zeros(2)), i); }}
-                         print(len(q.a));
-                     }}"
-                ),
-            ),
-            (
-                "the list written back to its field",
-                format!(
-                    "{Q} fn grow(q: Q) -> i64 {{
-                         let mut p = q;
-                         for i in 0..{n} {{ p.a = push(p.a, zeros(2)); }}
-                         len(p.a) - 1
-                     }}
-                     fn main() {{ print(grow(two())); }}"
-                ),
-            ),
-            (
-                "a map in a field",
-                format!(
-                    "struct M[N] {{ m: map[i64, tensor[f32; N]]; b: tensor[f32; N]; }}
-                     fn grow(q: M) -> i64 {{
-                         let mut p = q;
-                         for i in 0..{n} {{ p.m[i] = zeros(2); }}
-                         len(p.m)
-                     }}
-                     fn main() {{ let m: map[i64, tensor[f32; 2]] = [:]; print(grow(M(m: m, b: ones(2)))); }}"
-                ),
-            ),
-        ]
-    };
-    let time = |src: &str| -> Duration {
-        (0..3)
-            .map(|_| {
-                let start = Instant::now();
-                outcome(src, &Options::default()).expect("runs");
-                start.elapsed()
-            })
-            .min()
-            .unwrap_or_default()
-    };
-    for ((name, small), (_, large)) in loops(5_000).iter().zip(&loops(20_000)) {
-        let (out, stats) = outcome(large, &Options::default()).expect("runs");
-        assert_eq!(out, "20000\n", "{name}");
-        assert!(stats.copies <= 1, "{name}: {} copies", stats.copies);
-        let (ts, tl) = (time(small), time(large));
-        let ratio = tl.as_secs_f64() / ts.as_secs_f64().max(1e-9);
-        assert!(
-            ratio < 8.0,
-            "{name}: 20,000 steps took {tl:?}, 5,000 took {ts:?}: {ratio:.1}x, not linear"
-        );
-    }
 }

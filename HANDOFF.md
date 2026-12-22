@@ -12,15 +12,14 @@ release zips for now (decision 232). **s390x is a TODO.** The Rust
 toolchain is the working seed and the reference for how programs behave.
 It can already train models on the CPU.
 
-**Next action** — Build PR 4, the IR freeze candidate, from the
-[pre-freeze plan](docs/self-hosting/pre-freeze.md). The repeated-key
-moves (#31), match checker (#32) and directory cache (#33) have merged.
-PR 4 adds the `efe-ir 1` header, the written grammar and operation reference
-in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PRs 4a
-(exact float rounding) and 4b (checks for items entering lists and maps,
-`where` constraints, and items whose size a container doesn't carry) start
-after PR 4's review, and both must merge before PR 5. PR 5's Efe reader then
-declares `efe-ir 1` frozen with its byte-for-byte golden round trip.
+**Next action** — Finish PR 4a, exact float rounding, from the
+[pre-freeze plan](docs/self-hosting/pre-freeze.md). PRs 1 to 4 have merged
+(#31, #32, #33 and #35), so the `efe-ir 1` format is specified in
+[`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md). PR 4b (checks for items entering
+lists and maps, `where` constraints, and items whose size a container doesn't
+carry) starts after 4a has merged, and both must merge before PR 5. PR 5's
+Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden round
+trip.
 
 ## Where to pick up
 
@@ -156,9 +155,10 @@ program. Keep it as a regression case through G4 and the Efe reader.
 
 - Keep the seed crates in safe Rust with `std` and workspace paths only.
   Preserve `#![forbid(unsafe_code)]` and `#![warn(missing_docs)]` in the
-  seed crates. Decision 208 permits one unsafe exception in tests, the
-  `GlobalAlloc` implementation in the separate
-  [footprint test](crates/efe_interp/tests/footprint.rs). Discuss new
+  seed crates. Decisions 208 and 259 permit two unsafe exceptions in tests,
+  the `GlobalAlloc` implementations in the separate
+  [footprint](crates/efe_interp/tests/footprint.rs) and
+  [allocations](crates/efe_interp/tests/allocations.rs) tests. Discuss new
   toolchain or runtime dependencies before introducing them.
 - Preserve LF and the exact bytes of [attention.efe](examples/attention.efe).
   The lexer is frozen apart from agreed changes. New contextual forms need

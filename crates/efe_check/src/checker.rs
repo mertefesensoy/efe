@@ -3195,25 +3195,17 @@ fn ty_dims(ty: &Ty) -> Vec<Dim> {
 }
 
 /// True if the decimal `digits` (no sign, no `_`) rounds past the largest
-/// finite value of float type `d`, to nearest, ties to even. For `f32` and
-/// `f64` the parse itself rounds correctly. For the narrow types the value
-/// (read as an `f64`) is compared with the halfway point between the largest
-/// finite value and the next one up: above it rounds up and overflows; at it,
-/// the tie goes to the even one, which is the next one up unless the largest
-/// finite value is itself even (`f8e4m3`'s 448).
+/// finite value of float type `d`: rounded once from its exact value, as the
+/// interpreter rounds it (decision 246).
 fn float_overflows(digits: &str, d: efe_parser::Dtype) -> bool {
-    use efe_parser::Dtype as D;
-    match d {
-        D::F32 => digits.parse::<f32>().is_ok_and(f32::is_infinite),
-        D::F64 => digits.parse::<f64>().is_ok_and(f64::is_infinite),
-        _ => digits.parse::<f64>().is_ok_and(|v| narrow_overflows(v, d)),
-    }
+    crate::decimal::round(digits, d) == Some(crate::decimal::Rounded::TooLarge)
 }
 
 /// True if the `f64` value `v`, a constant's value, rounds past the largest
-/// finite value of float type `d` when the program converts it: the same
-/// rule as [`float_overflows`] for a literal, from the value instead of its
-/// digits, with the same table for the narrow types (decision 137).
+/// finite value of float type `d` when the program converts it (decision
+/// 137). An adapted constant is an `f64` first and is converted from there, so
+/// this looks at its value, where [`float_overflows`] looks at a literal's
+/// digits (decision 247).
 #[allow(clippy::cast_possible_truncation)]
 pub(crate) fn value_overflows(v: f64, d: efe_parser::Dtype) -> bool {
     use efe_parser::Dtype as D;
@@ -3226,7 +3218,8 @@ pub(crate) fn value_overflows(v: f64, d: efe_parser::Dtype) -> bool {
 
 /// For a narrow float type `d`: true if `v` lies past the halfway point
 /// between `d`'s largest finite value and the next one up, or on it when
-/// the tie goes up.
+/// the tie goes to the even one and that is the next one up. `f8e4m3`'s 448
+/// is itself even.
 fn narrow_overflows(v: f64, d: efe_parser::Dtype) -> bool {
     use efe_parser::Dtype as D;
     let (halfway, tie_overflows) = match d {

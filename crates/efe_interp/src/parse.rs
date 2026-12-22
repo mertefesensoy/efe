@@ -13,14 +13,17 @@
 //! bool    = "true" | "false"
 //! ```
 //!
-//! A float is read as a literal of its type is (decimal to `f64`, then to
-//! the type; an `f32` directly), so text and literals agree. Text outside
-//! the grammar, or a value the type can't hold, is an error naming both.
+//! A float is read as a literal of its type is: its exact decimal, rounded
+//! once to the type (decision 257), so text and literals agree. The text may
+//! come from outside, and reading it takes time linear in its length whatever
+//! it says. Text outside the grammar, or a value the type can't hold, is an
+//! error naming both.
 
+use efe_check::decimal::Rounded;
 use efe_parser::{Dtype, ElemType};
 
 use crate::error::Fail;
-use crate::value::{Data, Tensor, float_holds, int_range, is_float, largest_finite};
+use crate::value::{Data, Tensor, int_range, is_float, largest_finite};
 
 /// `text` read as a scalar of element type `to`.
 ///
@@ -56,32 +59,53 @@ pub fn parse(text: &str, to: ElemType) -> Result<Tensor, Fail> {
 }
 
 fn parse_float(text: &str, d: Dtype) -> Result<Tensor, Fail> {
-    let to = ElemType::Num(d);
     if !float_grammar(text) {
-        return Err(unreadable(text, to));
+        return Err(unreadable(text, ElemType::Num(d)));
     }
-    let unsigned = text.trim_start_matches(['+', '-']);
-    let x = text.parse::<f64>().map_err(|_| unreadable(text, to))?;
-    if unsigned == "inf" {
-        if d == Dtype::F8E4M3 {
+    let special = match text.trim_start_matches(['+', '-']) {
+        "inf" if d == Dtype::F8E4M3 => {
             return Err(Fail::new(format!(
                 "{} doesn't fit `f8e4m3`, which has no infinity",
                 quoted(text)
             )));
         }
-    } else if x.is_infinite() || !float_holds(x, d) {
-        return Err(Fail::new(format!(
+        "inf" if text.starts_with('-') => Some(f64::NEG_INFINITY),
+        "inf" => Some(f64::INFINITY),
+        "NaN" => Some(f64::NAN),
+        _ => None,
+    };
+    if let Some(x) = special {
+        return Ok(Tensor::scalar(Data::from_f64(d, vec![x])));
+    }
+    decimal(text, d).ok_or_else(|| {
+        Fail::new(format!(
             "{} doesn't fit `{}`, whose largest finite value is {}",
             quoted(text),
             d.as_str(),
             largest_finite(d)
-        )));
-    }
-    let data = match d {
-        Dtype::F32 => Data::F32(vec![text.parse::<f32>().unwrap_or(f32::NAN)]),
-        _ => Data::from_f64(d, vec![x]),
+        ))
+    })
+}
+
+/// The decimal `text`, a literal's or one in the float grammar, rounded once
+/// to float type `d`; `None` when it is past `d`'s largest finite value.
+pub(crate) fn decimal(text: &str, d: Dtype) -> Option<Tensor> {
+    let bits = match efe_check::decimal::round(text, d) {
+        Some(Rounded::Bits(bits)) => bits,
+        Some(Rounded::TooLarge) => return None,
+        // Not a decimal: the lexer and `float_grammar` let none through.
+        None => return Some(Tensor::scalar(Data::from_f64(d, vec![f64::NAN]))),
     };
-    Ok(Tensor::scalar(data))
+    // Each pattern has the type's width: nothing is cut off.
+    let mark = Default::default();
+    Some(match d {
+        Dtype::F32 => Tensor::F32(f32::from_bits(bits as u32), mark),
+        Dtype::Bf16 => Tensor::Bf16(bits as u16, mark),
+        Dtype::F16 => Tensor::F16(bits as u16, mark),
+        Dtype::F8E4M3 => Tensor::F8E4M3(bits as u8, mark),
+        Dtype::F8E5M2 => Tensor::F8E5M2(bits as u8, mark),
+        _ => Tensor::F64(f64::from_bits(bits), mark),
+    })
 }
 
 /// True if `text` is in the float grammar above.
@@ -168,6 +192,38 @@ mod tests {
             round_trip(Data::I16(vec![v as i16]));
             round_trip(Data::F16(vec![v]));
             round_trip(Data::Bf16(vec![v]));
+        }
+    }
+
+    /// Text from outside can't make reading it expensive or wrong
+    /// (decision 257): `efe_check::decimal` tests the values, this the errors
+    /// and what they show.
+    #[test]
+    fn extreme_text_is_read_or_refused() {
+        let million = 1_000_000;
+        for d in [
+            Dtype::F64,
+            Dtype::F32,
+            Dtype::Bf16,
+            Dtype::F16,
+            Dtype::F8E5M2,
+            Dtype::F8E4M3,
+        ] {
+            let read = |text: &str| parse(text, ElemType::Num(d));
+            let zero = |text: &str| {
+                let x = read(text).expect("reads").f64_at(0);
+                assert!(x == 0.0, "{d:?}: {x}");
+            };
+            zero("1e-1000000000");
+            zero("0e1000000000");
+            zero(&format!("0.{}7", "0".repeat(million)));
+            let one = format!("0.{}1e{}", "0".repeat(million), million + 1);
+            assert_eq!(read(&one).expect("reads").f64_at(0), 1.0);
+            for text in ["1e1000000000".to_owned(), "7".repeat(million)] {
+                let e = read(&text).expect_err("too large");
+                assert!(e.message.contains("largest finite value"), "{}", e.message);
+                assert!(e.message.len() < 200, "{}", e.message);
+            }
         }
     }
 

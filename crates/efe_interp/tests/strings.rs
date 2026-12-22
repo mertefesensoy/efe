@@ -4,8 +4,6 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
 use common::{error, main, outcome, run};
 use efe_interp::Options;
 
@@ -133,37 +131,6 @@ fn appends_in_a_loop_never_copy() {
     let (out, stats) = outcome(src, &Options::default()).expect("runs");
     assert_eq!(out, "6000 ensoy,ensoy,\n");
     assert_eq!(stats.copies, 0);
-}
-
-#[test]
-fn appends_take_linear_time() {
-    // The time grows with the count, not its square: four times the
-    // appends take about four times as long. With a copy per append, the
-    // copying (n²/2 pieces of 256 bytes: 0.2 TB moved for 40,000) would
-    // dominate and take about sixteen times as long. The best of three
-    // runs of each size, against a generous bound, keeps a busy machine
-    // from failing it.
-    let piece = "0123456789abcdef".repeat(16);
-    let time = |n: usize| -> Duration {
-        let src = appends(n, &piece);
-        (0..3)
-            .map(|_| {
-                let start = Instant::now();
-                let (out, _) = outcome(&src, &Options::default()).expect("runs");
-                let took = start.elapsed();
-                assert_eq!(out, format!("{}\n", n * 256));
-                took
-            })
-            .min()
-            .unwrap_or_default()
-    };
-    let small = time(10_000);
-    let large = time(40_000);
-    let ratio = large.as_secs_f64() / small.as_secs_f64().max(1e-9);
-    assert!(
-        ratio < 8.0,
-        "40,000 appends took {large:?}, 10,000 took {small:?}: {ratio:.1}x, not linear"
-    );
 }
 
 #[test]

@@ -515,6 +515,7 @@ impl<'m> Types<'m> {
     /// The type a value carries, or has: a list's and a generic enum's are
     /// carried; a struct's type arguments come from its fields.
     pub(crate) fn of_value(&self, v: &Value) -> Rc<RtTy> {
+        crate::work::compared();
         match v {
             Value::Tensor(t) => self.node(RtKind::Tensor {
                 dt: Self::tensor_dt(t),
@@ -708,6 +709,7 @@ impl<'m> Types<'m> {
     /// already holds `v` (the common case, decided without building a node
     /// for a tensor, a list or an enum).
     pub(crate) fn add(&self, carried: &Rc<RtTy>, v: &Value) -> Result<Option<Rc<RtTy>>, Clash> {
+        crate::work::compared();
         match (&carried.kind, v) {
             (
                 RtKind::Tensor {
