@@ -620,3 +620,25 @@ fn a_join_claims_what_every_branch_guarantees() {
     let e = "if c { x } else { return; }";
     assert_eq!(printed(params, e), "i64");
 }
+
+/// An assignment is checked where the value's type leaves open what the
+/// variable's says, and typed code gets no check (decision 261).
+#[test]
+fn an_assignment_is_checked_only_where_its_type_is_open() {
+    let text = common::ir(
+        "fn f(u, v: tensor[f32; _]) {\n    let mut n = 1;\n    n = u;\n    let mut x = ones(2);\n    x = v;\n    let mut y: _ = u;\n    y = 1;\n}\n",
+    );
+    assert_eq!(text.matches(" = check ").count(), 2, "{text}");
+    assert!(
+        text.contains("= check %u, annotation : i64 @3:5..3:11"),
+        "{text}"
+    );
+    assert!(
+        text.contains("= check %v, annotation : tensor[f32; 2] @5:5..5:11"),
+        "{text}"
+    );
+    let typed = common::ir(
+        "fn f(l: list[i64], x: tensor[f32; 3]) -> i64 {\n    let mut s = 0;\n    let mut y = x;\n    let mut k = l;\n    for i in l {\n        s = s + i;\n        y = y * 2.0 + x;\n        k = push(k, s);\n    }\n    s\n}\n",
+    );
+    assert!(!typed.contains("check"), "{typed}");
+}

@@ -509,3 +509,43 @@ fn a_join_with_an_unknown_branch_is_checked_later() {
         assert_eq!(run(&src("5")), "5\n", "{e}");
     }
 }
+
+/// A variable has one type, written or inferred, and an assignment is held to
+/// it as a `let` is (decision 261). Each of these left another value in the
+/// variable.
+#[test]
+fn an_assignment_is_checked_against_the_variable_s_type() {
+    for (start, want, arg, got) in [
+        ("let mut n: i64 = 1;", "i64", "\"text\"", "str"),
+        ("let mut n = 1;", "i64", "\"text\"", "str"),
+        ("let mut n = 1;", "i64", "1.5_f32", "f32"),
+        (
+            "let mut n = ones(2);",
+            "tensor[f32; 2]",
+            "f32(ones(3))",
+            "tensor[f32; 3]",
+        ),
+        ("let mut n: list[i64] = [];", "list[i64]", "1_i64", "i64"),
+    ] {
+        for body in ["n = u;", "for i in 0..2 { n = u; }", "if true { n = u; }"] {
+            let src =
+                format!("fn go(u) {{ {start} {body} print(n); }}\nfn main() {{ go({arg}); }}\n");
+            assert!(
+                error(&src).starts_with(&format!(
+                    "runtime error: this value should be `{want}`, but it is `{got}`"
+                )),
+                "{src}: {}",
+                error(&src)
+            );
+        }
+    }
+    // An untyped number takes the variable's type, and must fit it.
+    let set = |arg: &str| {
+        format!(
+            "fn go(u) {{ let mut n: u8 = 1; n = u; print(n + n); }}\nfn main() {{ go({arg}); }}\n"
+        )
+    };
+    assert_eq!(run(&set("7")), "14\n");
+    assert!(error(&set("200")).contains("`+` overflows `u8`"));
+    assert!(error(&set("300")).contains("300"));
+}

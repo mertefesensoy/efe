@@ -29,24 +29,69 @@ fn the_mode_sees_what_it_is_for() {
              match Option.Some(v: 2.5_f32) { Option.Some(v) => print(v), Option.None => {} }
          }";
     assert_eq!(found(sound), []);
-    // An assignment of another kind, element type, rank and size.
-    let set = |ty: &str, init: &str, arg: &str| {
-        found(&format!(
-            "fn go(u) {{ let mut n: {ty} = {init}; n = u; print(n); }}\nfn main() {{ go({arg}); }}"
-        ))
+    // A type falsified after lowering, for a slot, a value and a result:
+    // no program of its own prints a wrong one.
+    let lie = |ty: &str, init: &str, claimed: &str| {
+        let src = format!("fn main() {{ let mut n: {ty} = {init}; print(n); }}");
+        let mut module = efe_ir::lower_source(&src).unwrap_or_else(|| panic!("{src}"));
+        let other =
+            format!("fn main() {{ let mut n: {claimed} = f(); }} fn f() -> {claimed} {{ f() }}");
+        let other = efe_ir::lower_source(&other).unwrap_or_else(|| panic!("{other}"));
+        let claimed = other.functions[0].slots[0].ty.clone();
+        let main = &mut module.functions[0];
+        main.slots[0].ty = claimed.clone();
+        for op in &mut main.body.ops {
+            if matches!(op.kind, efe_ir::OpKind::LocalGet(_)) {
+                op.ty = claimed.clone();
+                main.values[op.result.0 as usize] = claimed.clone();
+            }
+        }
+        let (_, found, _) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
+        found
+            .into_iter()
+            .map(|m| (m.place, m.misfit))
+            .collect::<Vec<_>>()
     };
     let slot = |m: Misfit| [("local.set $n".to_owned(), m), ("local.get".to_owned(), m)];
-    assert_eq!(set("i64", "1", "\"text\""), slot(Misfit::Kind));
-    assert_eq!(set("i64", "1", "1.5_f32"), slot(Misfit::ElementType));
-    assert_eq!(set("i64", "1", "7"), slot(Misfit::Weak));
-    assert_eq!(
-        set("tensor[f32; 2]", "ones(2)", "ones(2, 2) * 1.0_f32"),
-        slot(Misfit::Rank)
-    );
-    assert_eq!(
-        set("tensor[f32; 2]", "ones(2)", "ones(3) * 1.0_f32"),
-        slot(Misfit::Size)
-    );
+    assert_eq!(lie("i64", "1", "i64"), []);
+    for (ty, init, claimed, misfit) in [
+        ("i64", "1", "str", Misfit::Kind),
+        ("list[i64]", "[1]", "map[str, i64]", Misfit::Kind),
+        ("i64", "1", "u8", Misfit::ElementType),
+        ("list[f32]", "[1.5]", "list[f64]", Misfit::ElementType),
+        (
+            "tensor[f32; 2, 2]",
+            "ones(2, 2)",
+            "tensor[f32; 2]",
+            Misfit::Rank,
+        ),
+        ("tensor[f32; 3]", "ones(3)", "tensor[f32; 2]", Misfit::Size),
+        (
+            "list[tensor[f32; 3]]",
+            "[ones(3)]",
+            "list[tensor[f32; 2]]",
+            Misfit::Size,
+        ),
+        (
+            "list[tensor[f32; _]]",
+            "[ones(3)]",
+            "list[tensor[f32; 2]]",
+            Misfit::Open,
+        ),
+    ] {
+        assert_eq!(lie(ty, init, claimed), slot(misfit), "{ty} as {claimed}");
+    }
+    let weak = "fn go(u) { print(u); } fn main() { go(7); }";
+    let mut module = efe_ir::lower_source(weak).expect("checks");
+    let claimed = efe_ir::lower_source("fn f(x: i64) { }")
+        .expect("checks")
+        .functions[0]
+        .values[0]
+        .clone();
+    module.functions[0].params[0].ty = claimed.clone();
+    module.functions[0].values[0] = claimed;
+    let (_, found, _) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
+    assert_eq!(found, [], "a parameter converts what it is given");
 }
 
 /// Mains for the golden programs that have none, so that every function of a

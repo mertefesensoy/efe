@@ -214,6 +214,13 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         id
     }
 
+    /// The type slot `s` was made with.
+    fn slot_ty(&self, s: SlotId) -> Ty {
+        self.slots
+            .get(s.0 as usize)
+            .map_or(Ty::Unknown, |s| s.ty.clone())
+    }
+
     pub(crate) fn bind(&mut self, ident: Ident<'a>, b: Bind) {
         if let Some(def) = self.cx.def_of(ident) {
             self.env.insert(def, b);
@@ -501,8 +508,12 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             // Only a `let mut` root can be assigned; the checker made sure.
             _ => return Some(()),
         };
-        // `x = v`: nothing to read.
+        // `x = v`: nothing to read. The slot has one type, written or
+        // inferred, so the value is checked against it as a `let`'s is
+        // (decision 261).
         if steps.is_empty() {
+            let want = self.slot_ty(slot);
+            let v = self.boundary_if(v, &want, CheckReason::Annotation, span, true);
             self.emit(OpKind::LocalSet(slot, v), types::unit(), span);
             return Some(());
         }
