@@ -70,8 +70,8 @@ What it shows:
    `T` is `tensor[f32; 2]` from the list. `get_or`'s default is the same.
 4. **`Option.Some(v: x)` and other generic enums** check the enum after it is
    built. By then it carries `_`, which passes.
-5. **Assigning to an annotated variable checks nothing,** not even the kind.
-   This is not an item, and wasn't in the plan:
+5. **Assigning to a variable checks nothing,** not even the kind, whether its
+   type is annotated or inferred. This is not an item, and wasn't in the plan:
 
    ```efe
    fn go(u) { let mut n: i64 = 1; n = u; print(n); }
@@ -151,31 +151,93 @@ std embed, I: int                 -    `embed` needs integer tokens, not `tensor
 | The prelude's 23 built-ins with a constraint | Not listed: their signatures are in `std/prelude.efe` | Yes, but for `finite`, which accepts `i64` | The built-in |
 | `contains`, `index_of` | Yes | Yes | `check.call` |
 
-Typed code is refused while compiling in every one of these, a generic caller
-without the constraint included.
+Typed code that breaks one is refused while compiling, in each case tried: a
+struct, a generic caller without the constraint (type parameter and element
+type), and `finite`.
 
-## 4. Implementation Approach
+## 4. Audit: joins and slots
+
+The untyped value `u` holds something else, and `let m: T = n;` follows. "NO"
+means that `let` emits no check, because `n`'s printed type already claims `T`.
+
+```text
+form                      printed type                check at `let m: T` result
+if, unknown first         i64                         NO                  WRONG, prints text
+if, unknown second        i64                         NO                  WRONG, prints text
+if, else if               i64                         NO                  WRONG, prints text
+if, untyped literal       i64                         NO                  WRONG, prints text
+if, size                  tensor[f32; 2]              NO                  WRONG, prints [1.0, 1.0, 1.0]
+if, partly known size     tensor[f32; _]              yes                 stops: this value should be `tensor[f32; 2]`, but it is `tensor[f3
+if, two sizes             ?                           ?                   COMPILE the branches of `if` have different types: `tensor[f32; 3]
+if, list                  list[i64]                   NO                  WRONG, prints text
+if, list of unknown       list[unknown]               yes                 stops: this value should be `list[i64]`, but it is `list[str]`
+if, empty list            list[i64]                   not needed          right, prints [1]
+match                     i64                         NO                  WRONG, prints text
+match, unknown last       i64                         NO                  WRONG, prints text
+match, size               tensor[f32; 2]              NO                  WRONG, prints [1.0, 1.0, 1.0]
+block                     unknown                     yes                 stops: this value should be `i64`, but it is `str`
+nested blocks             i64                         NO                  WRONG, prints text
+if inside match           i64                         NO                  WRONG, prints text
+&& with unknown right     unknown                     yes                 stops: the right side of a short-circuit, beside a scalar left sid
+|| with unknown left      unknown                     yes                 stops: this value should be `bool`, but it is `tensor[bool; 2]`
+list literal              i64                         NO                  stops: a list can't hold both `i64` and `str`
+return, no arrow type     unknown                     yes                 stops: this value should be `i64`, but it is `str`
+slot, inferred            i64                         NO                  WRONG, prints text
+slot, inferred tensor     tensor[f32; 2]              NO                  WRONG, prints [1.0, 1.0, 1.0]
+slot, annotated           i64                         NO                  WRONG, prints text
+slot, in a loop           i64                         NO                  WRONG, prints text
+slot, `n = n + u`         i64                         NO                  stops: `+` needs one element type on both sides, but these are `i6
+```
+
+- **The rule in `Checker::join`** (`crates/efe_check/src/expr.rs`), used by
+  `if` and `match`, gives the other branch's type when one is unknown.
+- **It depends on the order of the branches** when both are partly known. It
+  keeps the first type that the other fits, and fitting goes both ways with an
+  unknown size or argument. `if c { a } else { v }` with
+  `a: tensor[f32; 2]` and `v: tensor[f32; _]` is typed `tensor[f32; 2]` and
+  isn't checked; the branches swapped, it is `tensor[f32; _]` and is. A
+  `match` of `list[i64]` and `list[_]` does the same.
+- **Right already:** a block alone, `&&` and `||`, a call without a declared
+  return type, an operator with an unknown side (`a + u` is `unknown`, since
+  `u` can broadcast), and a list literal, whose items must agree.
+- **A consequence of the new rule.** `let n = if c { u } else { 1.5 }; let m:
+  i64 = n;` is a compile error today, because the join claims `f32`. With the
+  join unknown, it becomes a run-time error, and only when that branch runs.
+  The owner decides whether to keep the compile error when the changed goldens
+  are shown.
+
+## 5. Implementation Approach
 
 One commit each, in this order:
 
-1. **`where E: float`.** Print it in the same `where` clause, in the order it
+1. **The soundness mode** (decision 266), before any fix, so that it shows
+   what is wrong today. It compares kind, element type, rank and sizes, with
+   the function's variables as they are bound, and for a list, map or generic
+   enum the carried type, never the items. It has to be reachable from the
+   integration tests and the fuzzers, and cost a normal run nothing: an option
+   beside `Options::map_types` if that shows in no loop, a build feature
+   otherwise. Its findings go to the owner as one batch.
+2. **`where E: float`.** Print it in the same `where` clause, in the order it
    is declared. Emit `check.call` before a call whose argument leaves the
    element type of a constrained variable open, as decision 195 does for type
    parameters, and compare the bound there. Typed calls emit nothing. The
    by-name call uses the same comparison. `finite` checks its argument as the
    other built-ins do.
-2. **Items entering.** Lowering emits a check of the value against the static
-   item type for `push`, `insert`, `concat`, `index_set` and the fields of
-   generic enums, where the value's own type leaves something open.
-   `check.call` is emitted too where an argument leaves open what another one
-   knows of the same type variable (point 3).
-3. **Reads,** once the owner has chosen from the measurements below.
+3. **Constraints of structs and enums,** where they are built or written
+   (decision 263).
+4. **Joins** (decision 262).
+5. **Slots** (decision 261), after the joins, whose types they take.
+6. **Items entering** (decisions 254 and 265). `check %u, item : T` before
+   `push`, `insert`, `concat`, `index_set` and the fields of generic enums,
+   where the value's own type leaves something open, and for the items of
+   literals. `check.call` is emitted too where an argument leaves open what
+   another one knows of the same type variable (point 3 of the first audit).
+7. **Reads,** once the owner has chosen from the measurements below.
 
-Assigned variables, constraints of a struct built by untyped code, the sizes
-of structs in a carried type and the name of the new check are the owner's to
-decide first.
+Then the specification: the new reason, the constraint, what is checked where,
+and the exceptions to the rule, if any are left.
 
-## 5. Plan for measuring the read options
+## 6. Plan for measuring the read options
 
 **Nothing is measured until PR 4a's review is done and the owner says the
 machine is free.** The prototypes live on throwaway branches.
@@ -205,7 +267,9 @@ names no size, such as `list[i64]`, are known at load and test nothing.
 | The same through `fn f(l: list[tensor[f32; N]])` | The claim is a variable |
 | The same over a list that carries `_` | The case that pays |
 | `m[k]`, `get` with a match, `get_or`, `values` | Every map read |
-| `l[i]` over `list[Q[2]]` | Struct sizes, both ways |
+| `l[i]` and `for` over `list[Q[2]]` | Struct sizes, both ways |
+| `l[i]` and `for` over `list[R]`, where `R` has no sizes | Must cost nothing |
+| `push` of a `Q[2]` | What carrying the sizes adds |
 | A call per step with a list of 10, 1,000 and 100,000 items carrying `_` | Where a scan costs, and a refusal doesn't |
 | Grouping (`m[k] = push(get_or(m, k, []), x)`), `examples/enums.efe`, `examples/strings.efe` | Real shapes |
 | The tiny transformer's quick run | Whole program |
@@ -220,12 +284,48 @@ owner's, if wanted.
 examples and 20,000 boundaryfuzz programs run on each build, and every program
 whose result changes is listed.
 
-## 6. Verification
+## 7. Design Decisions
 
-The probes are `entry.py` and `where.py` in `efe-items-evidence`, beside the
+The owner's answers of 22 December 2026, as numbered in `memory/MEMORY.md`:
+
+261. **Every write to a variable whose slot has a type is checked,** annotated
+     or inferred, as a commit of its own in PR 4b. `let mut n = 1; n = u;`
+     left `"text"` in `local $n: i64`. The check is the one an annotated `let`
+     gets, and none is emitted where the types already prove it. This
+     replaces the G3b2 stage's choice to leave assignments out.
+262. **A join is typed by what every branch guarantees.** An unknown branch
+     makes the open part unknown, so a later annotation is checked:
+     `let n = if c { u } else { 1_i64 }; let m: i64 = n;` stored `"text"` in
+     `m`. This covers `if`, `match`, nested blocks and every other op that
+     yields. If it changes a golden, or costs a typed hot loop anything, the
+     owner sees it first.
+263. **A struct's or enum's `where` clause is checked where a value is built
+     or written,** by `struct.new`, `enum.new` and `field_set`, and only for
+     declarations that have one. This replaces choice 9 of the G3b2 record,
+     "bounds are held at calls only".
+264. **The read options are measured with and without a struct's sizes in the
+     carried type.** Lists of structs without sizes must cost nothing extra,
+     and reads in a hot loop are measured. Nothing runs while CI or a review
+     needs the machine.
+265. **A new check reason, `item`,** for every value that enters a list, map
+     or generic enum, the items of a literal included. For a map the error
+     says whether the key or the value is wrong. If checking on read needs a
+     reason of its own, its name is settled in PR 4b too, before the freeze.
+266. **A soundness mode for tests.** The interpreter compares every op's
+     result, every slot and every block argument with its printed type, in
+     constant time, and fails on a mismatch. It runs over all goldens, the
+     examples and both fuzzers, and boundaryfuzz also passes untyped values
+     through assignments, joins, containers and fields. The rule to prove: a
+     value always fits its printed type, except where the specification lists
+     an exception. What it finds goes to the owner as one batch. PR 4b's code
+     waits until #36 is merged.
+
+## 8. Verification
+
+The probes are `entry.py`, `where.py` and `joins.py` in `efe-items-evidence`, beside the
 repository. They compile and run small programs and time nothing.
 
-## 7. Related Docs
+## 9. Related Docs
 
 - [Pre-freeze plan](../self-hosting/pre-freeze.md)
 - [The `efe-ir 1` specification](../ir/efe-ir-1.md), "Items" and "Layouts"

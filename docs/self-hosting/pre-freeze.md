@@ -210,6 +210,13 @@ finite value and overflow threshold, and the smallest subnormal.
 
 ## PR 4b · Items entering lists and maps, and constraints
 
+The audits, the decisions and the measuring plan are in
+[its implementation record](../implementations/2026-12-22-items-and-constraints.md).
+They add three things to what follows: every write to a typed variable is
+checked (decision 261), joins are typed by what every branch guarantees (262),
+and a soundness mode for tests compares every value with its printed type
+(266).
+
 `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into a list
 or map of size-2 items when `u` is untyped, while an annotated list literal
 emits `check %u, annotation : tensor[f32; 2]` and rejects it. The collection

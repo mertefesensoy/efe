@@ -2074,6 +2074,37 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      - The string, list and map tests of the same pattern change in the same
        commit. The map-insert overhead test and the lexer's 5-second limit
        measure something else and keep their clocks.
+261. **Every write to a variable whose slot has a type is checked,** annotated
+     or inferred, as a commit of its own in PR 4b. `let mut n = 1; n = u;`
+     left `"text"` in `local $n: i64`. The check is the one an annotated `let`
+     gets, and none is emitted where the types already prove it. This
+     replaces the G3b2 stage's choice to leave assignments out.
+262. **A join is typed by what every branch guarantees.** An unknown branch
+     makes the open part unknown, so a later annotation is checked:
+     `let n = if c { u } else { 1_i64 }; let m: i64 = n;` stored `"text"` in
+     `m`. This covers `if`, `match`, nested blocks and every other op that
+     yields. If it changes a golden, or costs a typed hot loop anything, the
+     owner sees it first.
+263. **A struct's or enum's `where` clause is checked where a value is built
+     or written,** by `struct.new`, `enum.new` and `field_set`, and only for
+     declarations that have one. This replaces choice 9 of the G3b2 record,
+     "bounds are held at calls only".
+264. **The read options are measured with and without a struct's sizes in the
+     carried type.** Lists of structs without sizes must cost nothing extra,
+     and reads in a hot loop are measured. Nothing runs while CI or a review
+     needs the machine.
+265. **A new check reason, `item`,** for every value that enters a list, map
+     or generic enum, the items of a literal included. For a map the error
+     says whether the key or the value is wrong. If checking on read needs a
+     reason of its own, its name is settled in PR 4b too, before the freeze.
+266. **A soundness mode for tests.** The interpreter compares every op's
+     result, every slot and every block argument with its printed type, in
+     constant time, and fails on a mismatch. It runs over all goldens, the
+     examples and both fuzzers, and boundaryfuzz also passes untyped values
+     through assignments, joins, containers and fields. The rule to prove: a
+     value always fits its printed type, except where the specification lists
+     an exception. What it finds goes to the owner as one batch. PR 4b's code
+     waits until #36 is merged.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
