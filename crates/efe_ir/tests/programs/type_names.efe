@@ -1,0 +1,11 @@
+// Decision 248: a declared type is named with `@` in type positions. This
+// program declares its own `f32` struct; the IR writes that type `@f32`,
+// while the built-in float type stays the bare word `f32`.
+struct f32 { v: i64; }
+
+fn main() {
+    let w = zeros(2);
+    let s = sum(w);
+    let p = f32(v: 1);
+    print(s, p.v);
+}

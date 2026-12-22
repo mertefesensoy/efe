@@ -1,6 +1,6 @@
 efe-ir 1
 
-struct @Step { model: Lin, loss: f32 }
+struct @Step { model: @Lin, loss: f32 }
 layer @Lin {
   param W: tensor[f32; 4, 2] = @Lin.init.W
   fn forward = @Lin.forward
@@ -14,24 +14,24 @@ fn @Lin.init.W() -> tensor[f32; 4, 2] @3:5..3:57 {
   return %3 @3:34..3:56
 }
 
-fn @Lin.forward[B](%self: Lin, %x: tensor[f32; B, 4]) -> tensor[f32; B, 2] @4:5..4:79 {
+fn @Lin.forward[B](%self: own @Lin, %x: tensor[f32; B, 4]) -> tensor[f32; B, 2] @4:5..4:79 {
   %0 = field %self.W : tensor[f32; 4, 2] @4:71..4:77
   %1 = matmul %x, %0 : tensor[f32; B, 2] @4:67..4:77
   return %1 @4:67..4:77
 }
 
-fn @step[B](%model: Lin, %x: tensor[f32; B, 4], %y: tensor[i64; B]) -> Step tape @9:1..13:2 {
+fn @step[B](%model: @Lin, %x: tensor[f32; B, 4], %y: tensor[i64; B]) -> @Step tape @9:1..13:2 {
   %0 = call @Lin.forward(%model, %x) : tensor[f32; B, 2] @10:30..10:46
   %1 = cross_entropy %0, %y : f32 @10:16..10:50
-  %2 = grad %1, wrt: %model : Lin @11:13..11:35
+  %2 = grad %1, wrt: %model : @Lin @11:13..11:35
   %3 = const 0.1 : {float} @12:25..12:28
   %4 = field %2.W : tensor[f32; 4, 2] @12:25..12:32
   %5 = mul %3, %4 : tensor[f32; 4, 2] @12:25..12:32
-  %6 = layer.new @Lin(%5) : Lin @12:25..12:32
+  %6 = layer.new @Lin(%5) : @Lin @12:25..12:32
   %7 = field %model.W : tensor[f32; 4, 2] @12:17..12:32
   %8 = field %6.W : tensor[f32; 4, 2] @12:17..12:32
   %9 = sub %7, %8 : tensor[f32; 4, 2] @12:17..12:32
-  %10 = layer.new @Lin(%9) : Lin @12:17..12:32
-  %11 = struct.new @Step(%10, %1) : Step @12:5..12:45
+  %10 = layer.new @Lin(%9) : @Lin @12:17..12:32
+  %11 = struct.new @Step(%10, %1) : @Step @12:5..12:45
   return %11 @12:5..12:45
 }

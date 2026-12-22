@@ -1941,6 +1941,17 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        `let x: f32 = 1.000000059604644775390625000001;` is greater than
        1.0, while the same literal through `let c` and through a top-level
        `let G` gives exactly 1.0.
+248. **Declared types are named with `@` in types, and an own layer is
+     `own @Lin`.**
+     - Every struct, enum and layer is written `@Name` wherever a type names
+       it, as layouts, ops and calls already do: `%v: @f32`, `list[@Lin]`,
+       `@std.Option[i64]`, `@geo.shapes.Shape`.
+     - The view of a layer from its own methods, where its dimensions are
+       fixed sizes, is `own @Lin`, as in `%self: own @Lin`.
+     - A bare word in a type is then always a built-in, an IR word such as
+       `own`, or a variable from the function's brackets.
+     - Before this, a program's `struct f32` and the built-in `f32` printed
+       the same. The `type_names` fixture pins the difference.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

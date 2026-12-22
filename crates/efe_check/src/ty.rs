@@ -304,6 +304,13 @@ pub trait Names {
     /// The text of an inference variable that is still open: `{integer}`,
     /// `{float}`, or `_`.
     fn var_text(&self, var: u32) -> String;
+    /// The text of layer `def`'s type; `own` is true for `self` inside the
+    /// layer's own methods. Diagnostics write the layer's name either way;
+    /// the IR printer marks the own view (decision 248).
+    fn layer_name(&self, def: DefId, own: bool) -> String {
+        let _ = own;
+        self.def_name(def)
+    }
 }
 
 /// Writes `ty` the way a user would: `tensor[bf16; B, _, 4 * D]`, `f32` for a
@@ -354,7 +361,7 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
         }
         Ty::Param(def) => out.push_str(&names.def_name(*def)),
         Ty::Hole(_) => out.push('_'),
-        Ty::Layer { def, .. } => out.push_str(&names.def_name(*def)),
+        Ty::Layer { def, own } => out.push_str(&names.layer_name(*def, *own)),
         Ty::Str => out.push_str("str"),
         Ty::Unit => out.push_str("()"),
         Ty::Range => out.push_str("range"),

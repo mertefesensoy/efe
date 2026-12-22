@@ -81,12 +81,27 @@ struct Printer<'m, 'l> {
 struct ModuleNames<'m>(&'m Module);
 
 impl Names for ModuleNames<'_> {
+    /// A declared type (struct, enum or layer) is `@Name` in a type, so a
+    /// bare word there is always a built-in, an IR word such as `own`, or a
+    /// variable from the function's brackets (decision 248). Type, size and
+    /// dtype variables stay bare.
     fn def_name(&self, def: DefId) -> String {
-        item_name(self.0, def)
+        let name = item_name(self.0, def);
+        match self.0.defs.get(def.0 as usize).map(|d| d.kind) {
+            Some(DefKind::Struct | DefKind::Enum | DefKind::Layer) => format!("@{name}"),
+            _ => name,
+        }
     }
 
     fn var_text(&self, _var: u32) -> String {
         "_".to_owned()
+    }
+
+    /// `own @Lin` for `self` inside the layer's own methods, `@Lin` from
+    /// outside (decision 248).
+    fn layer_name(&self, def: DefId, own: bool) -> String {
+        let name = self.def_name(def);
+        if own { format!("own {name}") } else { name }
     }
 }
 

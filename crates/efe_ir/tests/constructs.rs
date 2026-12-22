@@ -34,6 +34,7 @@ const PROGRAMS: &[&str] = &[
     "sizes",
     "strings",
     "text",
+    "type_names",
     "type_params",
     "values",
 ];
@@ -104,7 +105,7 @@ fn sizes_are_read_from_their_arguments() {
     assert!(f.contains("dim %x, 1 : i64"), "{f}");
     assert!(f.contains("dim %x, -1 : i64"), "{f}");
     // `M` through `o.p.a`.
-    assert!(f.contains("field %o.p : Pair[M]"), "{f}");
+    assert!(f.contains("field %o.p : @Pair[M]"), "{f}");
     let f = function("sizes", "Lin.forward");
     assert!(f.contains("field %self.W : tensor[f32; I, O]"), "{f}");
     // `N` takes its context's type: `f32` beside a float; converted by
@@ -129,7 +130,7 @@ fn a_construction_reads_its_sizes_from_the_members_given() {
 fn a_layer_size_is_read_through_a_struct_member() {
     // `K` is `Box`'s `N`, carried by `self.b.v`.
     let f = function("sizes", "Holder.size");
-    assert!(f.contains("field %self.b : Box[K]"), "{f}");
+    assert!(f.contains("field %self.b : @Box[K]"), "{f}");
     assert!(f.contains("field %0.v : tensor[f32; K]"), "{f}");
     assert!(f.contains("dim %1, 0"), "{f}");
 }
@@ -342,7 +343,7 @@ fn main() {
             "i64",       // the inner loop, over one row
             "u8",        // list[u8]
             "str",       // keys of a map with string keys
-            "Point",     // keys of a map with struct keys
+            "@Point",    // keys of a map with struct keys (decision 248)
             "u8",        // 0..n with n: u8
         ],
         "{text}"

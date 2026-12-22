@@ -19,11 +19,11 @@ fn @untyped(%x: unknown) -> unknown @22:1..24:2 {
   return %x @23:5..23:6
 }
 
-fn @tagged(%x: unknown) -> Tagged[str] @26:1..28:2 {
+fn @tagged(%x: unknown) -> @Tagged[str] @26:1..28:2 {
   %0 = call @untyped(%x) : unknown @27:18..27:28
   %1 = const 1 : i64 @27:33..27:34
-  %2 = struct.new @Tagged(%0, %1) : Tagged @27:5..27:35
-  %3 = check %2, return : Tagged[str] @27:5..27:35
+  %2 = struct.new @Tagged(%0, %1) : @Tagged @27:5..27:35
+  %3 = check %2, return : @Tagged[str] @27:5..27:35
   return %3 @27:5..27:35
 }
 
@@ -33,17 +33,17 @@ fn @names(%x: unknown) -> list[str] @30:1..32:2 {
   return %1 @31:5..31:15
 }
 
-fn @named(%x: unknown) -> Names @34:1..36:2 {
+fn @named(%x: unknown) -> @Names @34:1..36:2 {
   %0 = call @untyped(%x) : unknown @35:15..35:25
   %1 = check %0, field : list[str] @35:5..35:26
-  %2 = struct.new @Names(%1) : Names @35:5..35:26
+  %2 = struct.new @Names(%1) : @Names @35:5..35:26
   return %2 @35:5..35:26
 }
 
-fn @wrapped(%x: unknown) -> std.Option[i64] @38:1..40:2 {
+fn @wrapped(%x: unknown) -> @std.Option[i64] @38:1..40:2 {
   %0 = call @untyped(%x) : unknown @39:20..39:30
-  %1 = enum.new @std.Option.Some(%0) : std.Option @39:5..39:31
-  %2 = check %1, return : std.Option[i64] @39:5..39:31
+  %1 = enum.new @std.Option.Some(%0) : @std.Option @39:5..39:31
+  %2 = check %1, return : @std.Option[i64] @39:5..39:31
   return %2 @39:5..39:31
 }
 
@@ -63,15 +63,15 @@ fn @main() @42:1..51:2 {
   %10 = call @firsts(%9) : str @45:17..45:39
   %11 = const "a" : str @46:21..46:24
   %12 = list.new %11 : list[str] @46:20..46:25
-  %13 = call @tagged(%12) : Tagged[str] @46:13..46:26
+  %13 = call @tagged(%12) : @Tagged[str] @46:13..46:26
   %14 = const "b" : str @47:20..47:23
   %15 = list.new %14 : list[str] @47:19..47:24
   %16 = call @names(%15) : list[str] @47:13..47:25
   %17 = const 3 : {integer} @48:21..48:22
-  %18 = call @wrapped(%17) : std.Option[i64] @48:13..48:23
+  %18 = call @wrapped(%17) : @std.Option[i64] @48:13..48:23
   %19 = const "c" : str @49:20..49:23
   %20 = list.new %19 : list[str] @49:19..49:24
-  %21 = call @named(%20) : Names @49:13..49:25
+  %21 = call @named(%20) : @Names @49:13..49:25
   %22 = field %13.n : i64 @50:32..50:35
   print %2, %6, %10, %22, %16, %18, %21 @50:5..50:45
   return @42:11..51:2

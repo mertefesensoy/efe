@@ -41,6 +41,10 @@ Acceptance, from the plan:
 | `crates/efe_ir/src/lower/func.rs` | A `for` variable gets the checker's type, the list's element type for a list loop, where it was always `i64` (decision 244). |
 | `crates/efe_ir/tests/constructs.rs` (loops) | `every_loop_form_types_its_variable` pins the variable type of every loop form. |
 | Goldens (loop types) | Three `for` headers change from `i64` to `T`, `str` and `str`. |
+| `crates/efe_check/src/ty.rs` | `Names::layer_name(def, own)`, defaulting to the layer's name, so the checker's diagnostics are unchanged while the IR printer can mark the own view. |
+| `crates/efe_ir/src/print.rs` (types) | Declared types are `@Name` in types, and an own layer is `own @Lin` (decision 248). |
+| `crates/efe_ir/tests/programs/type_names.*` | Fixture: a program's `struct f32` (`@f32`) beside the built-in `f32`. |
+| Goldens (type names) | 12 goldens change on 199 lines, each only by `@` before a declared type or `own ` before an own layer (7 lines), checked line by line with a script. |
 
 ## 3. Implementation Approach
 
@@ -188,6 +192,7 @@ Four facts needed a spelling (decision 235). The owner chose them on 21 December
 2. `EnumLayout.prelude`: which enums are the standard library's. Every prelude item is named `@std.<name>` (decision 241), so the prefix marks it, and `Function.prelude` gets the same marker.
 3. `Function.vars`: the dimension, rank and element-type variables a signature declares, bound afresh at each call. Declared in the brackets, as in `fn @f[B, ..S, dtype E, type T]` (decision 242).
 4. The types of the values defined without an op line: match-arm bindings and the `for` variable. Written as ` : ty` after each value (decision 243).
+5. `Ty::Layer.own`, found when auditing the type writer: `self` inside a layer's own methods, where the interpreter conforms every member when a value is checked against the type. Written `own @Lin` (decision 248).
 
 The derivable rules above assume unique names: one function per name, one layout or global per name, and the entry as the one function named exactly `main`. The inventory tests (piece 4) will assert these over every golden, so the rules stay checked rather than assumed.
 
@@ -289,6 +294,17 @@ None planned. This change is structural.
        `let x: f32 = 1.000000059604644775390625000001;` is greater than
        1.0, while the same literal through `let c` and through a top-level
        `let G` gives exactly 1.0.
+248. **Declared types are named with `@` in types, and an own layer is
+     `own @Lin`.**
+     - Every struct, enum and layer is written `@Name` wherever a type names
+       it, as layouts, ops and calls already do: `%v: @f32`, `list[@Lin]`,
+       `@std.Option[i64]`, `@geo.shapes.Shape`.
+     - The view of a layer from its own methods, where its dimensions are
+       fixed sizes, is `own @Lin`, as in `%self: own @Lin`.
+     - A bare word in a type is then always a built-in, an IR word such as
+       `own`, or a variable from the function's brackets.
+     - Before this, a program's `struct f32` and the built-in `f32` printed
+       the same. The `type_names` fixture pins the difference.
 
 ## 6. Verification
 
@@ -403,6 +419,17 @@ variable's key.
 Not covered: the copy counts the move analysis now gets for list loop
 variables were not measured, only that output is unchanged.
 
+### Type names (decision 248)
+
+- Re-blessed goldens: 199 changed lines in 12 goldens. A script paired
+  every removed line with its replacement and checked that deleting
+  `own @` and `@` makes them equal: 0 exceptions. `own` appears on 7
+  lines, each a method's `%self`.
+- Three construct tests that matched type text (`Pair[M]`, `Box[K]`,
+  `Point`) now expect `@Pair[M]`, `@Box[K]` and `@Point`.
+- fmt and `clippy -D warnings` are clean. The `efe_check`, `efe_ir`,
+  `efe_cli` and `efe_interp` tests pass (592).
+
 ### Float constants (decisions 245–247)
 
 - **Typed `f32` literals at the overflow edge.** The checker rounds a
@@ -430,6 +457,16 @@ variables were not measured, only that output is unchanged.
   its golden show both spellings: `const … : f32`, and `const … : {float}`
   read through `adapt` and `global.get`. `float_constants_round_as_decision_247_says`
   runs it and expects `true true true 3.4028235e38`.
+
+### TODOs
+
+- **Declared types with built-in names.** The checker rejects a type
+  parameter named `f32` ("`f32` is already a built-in type"), but accepts
+  a struct, an enum or a layer of that name. All three were checked with
+  `efe check` on 22 December 2026. The IR keeps the two apart since
+  decision 248, but source code that names `f32` in a type then refers to
+  the declaration. Decide whether to reject such declarations.
+- **Narrow float types** round through `f64` until decision 246's PR lands.
 
 ## 7. Related Docs
 
