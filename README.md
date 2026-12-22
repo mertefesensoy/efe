@@ -1799,7 +1799,9 @@ variant     = DOC* IDENT [ "(" [ IDENT ":" type ("," IDENT ":" type)* [","] ] ")
   function survives.
 - `[type T]` declares type variables (Stage G3a, decision 161): after a
   function's or an enum's name, and after a struct's sizes. `type` is
-  contextual: special only there, an ordinary name elsewhere.
+  contextual: special only there, an ordinary name elsewhere. The name can't
+  be an item's, a built-in's, or `range`, `never`, `unknown` or `own`, which
+  the IR's types use (decision 256).
 
 - A run of `///` lines documents the item, member or field right after it,
   blank lines included. There is no file-level doc comment: use `//` for a

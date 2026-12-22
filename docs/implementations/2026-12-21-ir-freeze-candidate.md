@@ -1,9 +1,11 @@
 # IR freeze candidate (`efe-ir 1`)
 
 - **Date:** 2026-12-21
-- **Status:** implemented, awaiting the owner's Linux review
+- **Status:** implemented; the owner's Linux review found one thing, fixed
+  here (decision 256)
 - **Scope:** `crates/efe_ir` (printer, lowering, verifier, goldens, inventory
   tests), `crates/efe_interp` (member checks, float literals),
+  `crates/efe_resolve` (reserved type parameter names),
   `crates/efe_check` (literal range), `crates/efe_cli` (`efe ir -o`),
   `docs/ir/efe-ir-1.md`
 
@@ -54,6 +56,8 @@ Acceptance, from the plan:
 | `crates/efe_ir/tests/inventory.rs`, `tests/modules/`, 8 programs | The inventory and its fixtures. |
 | `crates/efe_interp/tests/members.rs` | What building and writing check, their limits and their cost. |
 | `docs/self-hosting/pre-freeze.md`, `HANDOFF.md` | PRs 4a and 4b before PR 5. |
+| `crates/efe_resolve/src/{prelude,resolver}.rs` | `IR_TYPE_WORDS`, which no type parameter can be called (decision 256). |
+| `crates/efe_resolve/tests/generics.rs`, `crates/efe_ir/tests/spec.rs` (words) | The names rejected on every kind of declaration and allowed as sizes; the guard on the specification's type grammar. |
 | Goldens (type names) | 12 goldens change on 199 lines, each only by `@` before a declared type or `own ` before an own layer (7 lines), checked line by line with a script. |
 | `docs/ir/efe-ir-1.md` | The specification: encoding and canonical input, file structure, tokens, locations, types, declarations, bodies, every operation, constants and float meaning, string escapes, the derivable facts and what is not printed (decision 233). |
 | `crates/efe_ir/tests/spec.rs` | Checks that each of the specification's 16 `efe-ir` examples appears byte for byte in a golden. |
@@ -392,12 +396,86 @@ None planned. This change is structural.
      - Until then the specification says plainly that an item's static size
        isn't guaranteed in this case.
      - PRs 4a and 4b start only after PR 4 has been reviewed.
+256. **A type parameter can't take a word that IR types write bare.**
+     `range`, `never`, `unknown` and `own` are rejected on functions,
+     methods, structs and enums, with the message and help line of `str` and
+     `list`. In `fn g[type unknown](x: unknown, u)`, both parameters printed
+     `unknown`, the first meaning the variable and the second any type.
+     - The list comes from the bare words in the type grammar of
+       `docs/ir/efe-ir-1.md`. A test fails if a word is added there that a
+       type parameter can still take.
+     - `own` always stands before an `@`, so it was never ambiguous. It is
+       reserved for clarity.
+     - A size variable may have any of these names, since its position tells
+       it apart. An element-type variable starts with a capital.
 
 ## 6. Verification
 
+### Linux review
+
+By the owner, on `3c8d3f7`, with rustc 1.97.0:
+
+| Check | Result |
+|---|---|
+| Release tests | 1,064 passed. Windows has one more, a Windows-only test in `crates/efe_cli/tests/file_io.rs`. |
+| Movefuzz, 60,000 programs, seed 770135 | Passed |
+| Boundaryfuzz, 100,000 programs, seed 918273 | Passed |
+| An independent checker in Python, written from the specification | Accepts all 37 goldens |
+| Instructions in a 3-step training run | 39,621,021,206 on `main`, 39,621,029,015 on the PR |
+
+**Finding.** A type parameter could be called `unknown`, `range` or `never`,
+on functions, structs and enums. `fn g[type unknown](x: unknown, u) -> unknown
+{ x }` printed `%x: unknown, %u: unknown`, where the first is the variable
+and the second any type, so section 6's rule for bare words failed.
+
+**Fix (decision 256).** The resolver rejects those names and `own` as it
+rejects `str` and `list`, once per declaration, however often the name is
+used:
+
+```text
+error: `unknown` is already a built-in type
+  = help: give the type parameter another name, such as `T`
+```
+
+- `no_type_parameter_is_a_word_of_the_type_grammar` reads the words out of
+  the grammar in section 6 and tries each as a type parameter. It fails with
+  `"blob[", Type, "]"` added to the grammar, and with `range` taken off the
+  reserved list.
+- Element-type variables can't collide: the parser takes only a capitalized
+  name as one, and every word of the grammar is lowercase.
+- No golden changed.
+
 ### Final checks
 
-Windows 11, rustc 1.95.0, on `0696f3f`. Later commits change only documents.
+Windows 11, rustc 1.95.0, on the commit that reserves the names (decision
+256):
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings`, `rustdoc -D warnings` | Clean |
+| `cargo test --workspace` | 1,067 passed; `footprint` is ignored in debug by design |
+| `cargo test --workspace --release` | 1,068 passed |
+| `footprint` | Passed |
+
+The long fuzz runs weren't repeated: the change only rejects names.
+
+**Two timing tests failed on the first run,** one in each suite, with the
+search indexer and other apps busy on the machine. The table is the second
+run, of the same code.
+
+| Test | First run | Repeated alone |
+|---|---|---|
+| `a_weak_list_converts_once_for_a_loop_of_calls` (debug) | 3.25 s for 100,000 calls against 0.28 s for 25,000 | 12 of 12 passed with the change, 12 of 12 on `3c8d3f7` |
+| `every_shape_takes_linear_time` (release) | One shape at 8.1 times, where the bound is 8 and linear is 4 | 1 of 12 failed with the change, 2 of 12 on `3c8d3f7`, each on another shape. Later, alternating: 20 of 20 passed on `main` and 20 of 20 with the change |
+
+They compare wall times, so a busy machine can fail them. Nothing here points
+to the change or to this PR.
+
+#### Before the review's fix
+
+
+Windows 11, rustc 1.95.0, on `0696f3f`. The commits after it, up to
+`3c8d3f7`, change only documents.
 
 | Check | Result |
 |---|---|
@@ -408,8 +486,8 @@ Windows 11, rustc 1.95.0, on `0696f3f`. Later commits change only documents.
 | Movefuzz, 100,000 programs, seed 215544629 | All the same with moves on and off. 23,262 write at a loop variable's key; a write ran at a match binding's item in 6,741 and at the binding itself in 6,222. |
 | Boundaryfuzz, 200,000 programs, seed 1622902172 | 121,480 fit and ran the same; 78,520 failed on the boundary's line in both forms |
 
-Not checked: Linux, macOS and Rust 1.85, which are left to the review and
-CI, and any reader of the text, which is PR 5.
+CI's four jobs (Linux, Windows, macOS and Rust 1.85) passed on `3c8d3f7`. An
+Efe reader of the text is PR 5.
 
 The sections below are in the order the work was done, each with the numbers
 of its own commit.
@@ -743,6 +821,10 @@ structs and layers and has no `field_set`, and building them takes 9 ms of
 every field whether or not it failed. What is left is most likely where the
 compiler put the hot tensor loops, which this change doesn't touch; that
 wasn't confirmed.
+
+The owner counted instructions on Linux for a 3-step run: 39,621,021,206 on
+`main` and 39,621,029,015 on this PR, 7,809 more (0.00002%). So the slowdown
+isn't extra work.
 
 **Tests.** `crates/efe_interp/tests/members.rs`. On `a727c51`, 7 of its 8
 tests fail; the scaling test passes there too, so it guards what was linear

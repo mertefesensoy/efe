@@ -88,6 +88,44 @@ fn type_parameters_are_unique_and_never_an_item_s_name() {
     );
 }
 
+/// Decision 256: a type parameter can't take a word the IR writes bare in a
+/// type, on any declaration, and is reported once however often it is used.
+#[test]
+fn type_parameters_are_not_words_of_the_ir_s_types() {
+    let words = efe_resolve::prelude::IR_TYPE_WORDS;
+    assert_eq!(words, ["range", "never", "unknown", "own"]);
+    for word in words.iter().chain(&["str", "list", "f32"]) {
+        for src in [
+            format!("fn g[type {word}](x: {word}, u) -> {word} {{ x }}"),
+            format!("struct S[type {word}] {{ x: {word}; }}"),
+            format!("struct S[N, type {word}] {{ a: tensor[f32; N]; x: {word}; }}"),
+            format!("enum E[type {word}] {{ Some(v: {word}), None }}"),
+            format!("layer L {{ fn m[type {word}](self, x: {word}) -> {word} {{ x }} }}"),
+        ] {
+            let e = one(&src);
+            assert_eq!(e.0, K::Duplicate, "{src}");
+            assert_eq!(e.1, format!("`{word}` is already a built-in type"), "{src}");
+            assert_eq!(e.2, *word, "{src}");
+            assert_eq!(
+                e.3.as_deref(),
+                Some("give the type parameter another name, such as `T`"),
+                "{src}"
+            );
+        }
+    }
+}
+
+/// A size variable may have such a name: where it stands says it is a size.
+#[test]
+fn size_variables_may_be_words_of_the_ir_s_types() {
+    for word in efe_resolve::prelude::IR_TYPE_WORDS {
+        clean(&format!(
+            "struct Q[{word}] {{ a: tensor[f32; {word}]; }}\n\
+             fn f(q: Q[{word}], x: tensor[f32; {word}, ..]) -> tensor[f32; {word}] {{ q.a }}"
+        ));
+    }
+}
+
 #[test]
 fn bounds_fit_their_variables() {
     clean("fn f[type T](a: T, b: T) -> bool where T: eq { a == b }");

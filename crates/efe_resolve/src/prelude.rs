@@ -5,6 +5,8 @@
 //!   few can't be written as one signature, and the type checker types them by
 //!   its own rules: [`SPECIAL`]. Together they are [`functions`].
 //! - **Types.** `bool` and the dtypes, in [`TYPES`].
+//! - **Reserved words.** What a type parameter can't be called besides, in
+//!   [`IR_TYPE_WORDS`].
 //! - **Shadowing.** A top-level item or a local with the same name shadows a
 //!   built-in, with no error, so a file can define its own `relu`.
 
@@ -59,6 +61,17 @@ pub const TYPES: &[&str] = &[
     "u16", "u32", "u64", "str", "list", "map",
 ];
 
+/// Words the IR's text writes bare in a type that name no type in source
+/// code. A type parameter can't take one, as it can't take one of [`TYPES`]:
+/// `%x: unknown` must mean a value of any type, never a variable called
+/// `unknown` (decision 256). A size variable may, since its place in a type
+/// tells it apart, and an element-type variable starts with a capital.
+///
+/// `docs/ir/efe-ir-1.md` has the grammar these come from, and
+/// `crates/efe_ir/tests/spec.rs` fails if it gains a word that a type
+/// parameter can still take.
+pub const IR_TYPE_WORDS: &[&str] = &["range", "never", "unknown", "own"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,7 +79,7 @@ mod tests {
     #[test]
     fn no_name_is_listed_twice() {
         let mut seen = std::collections::HashSet::new();
-        for name in functions().iter().chain(TYPES) {
+        for name in functions().iter().chain(TYPES).chain(IR_TYPE_WORDS) {
             assert!(seen.insert(*name), "{name} is listed twice");
         }
     }

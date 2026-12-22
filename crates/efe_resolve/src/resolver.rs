@@ -899,7 +899,8 @@ impl<'a> Resolver<'a> {
 
     /// Declares a function's, enum's or struct's type parameters, `[type T]`
     /// (Stage G3a, decision 161), as type variables of `scope`. Each name
-    /// once, and not an item's: `[type Shape]` would hide the type.
+    /// once, and not an item's: `[type Shape]` would hide the type. Nor a
+    /// word the IR's types use (decision 256).
     fn declare_type_params(&mut self, params: &[Ident<'a>], owner: DefId, scope: Scope) {
         let mut seen: Vec<Ident<'a>> = Vec::new();
         for &name in params {
@@ -925,9 +926,21 @@ impl<'a> Resolver<'a> {
                 );
                 continue;
             }
+            let reserved = prelude::IR_TYPE_WORDS.contains(&name.name);
+            if reserved {
+                self.error(
+                    ResolveErrorKind::Duplicate,
+                    name.span,
+                    format!("`{}` is already a built-in type", name.name),
+                    Some("give the type parameter another name, such as `T`".to_owned()),
+                );
+                // Declared all the same, so that its uses aren't reported too.
+            }
             seen.push(name);
             let def = self.define(name, DefKind::TypeVar { owner });
-            self.record(name.span, def, Role::Type);
+            if !reserved {
+                self.record(name.span, def, Role::Type);
+            }
             let var = SigVar {
                 name: name.name,
                 def,

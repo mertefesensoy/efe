@@ -2027,6 +2027,18 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      - Until then the specification says plainly that an item's static size
        isn't guaranteed in this case.
      - PRs 4a and 4b start only after PR 4 has been reviewed.
+256. **A type parameter can't take a word that IR types write bare.**
+     `range`, `never`, `unknown` and `own` are rejected on functions,
+     methods, structs and enums, with the message and help line of `str` and
+     `list`. In `fn g[type unknown](x: unknown, u)`, both parameters printed
+     `unknown`, the first meaning the variable and the second any type.
+     - The list comes from the bare words in the type grammar of
+       `docs/ir/efe-ir-1.md`. A test fails if a word is added there that a
+       type parameter can still take.
+     - `own` always stands before an `@`, so it was never ambiguous. It is
+       reserved for clarity.
+     - A size variable may have any of these names, since its position tells
+       it apart. An element-type variable starts with a capital.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

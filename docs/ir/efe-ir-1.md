@@ -235,8 +235,12 @@ What each form means:
 - **`..`** is any number of dimensions, each of any size, and has no other
   meaning. `..S` is the rank variable `S`. A tensor with nothing else known
   about its shape is `tensor[f32]`, never `tensor[f32; ..]`.
-- **Variables.** A bare identifier in a type is always a variable, found in
-  one of these places:
+- **Variables.** A bare word in a type is one of the words quoted in the
+  grammar above, or a variable, never both. No type variable is called like
+  one of those words: the checker reserves them all (decision 256), and an
+  element-type variable starts with a capital. A size variable can be called
+  `own` or `unknown`, and its place in the type tells it apart:
+  `tensor[f32; own]`. A variable is found in one of these places:
   - the brackets of its function or layout (section 7);
   - in a method or initializer of a layer, the brackets of that layer. In
     `@Lin::forward[R]` below, `R` is the method's own size, bound afresh at
