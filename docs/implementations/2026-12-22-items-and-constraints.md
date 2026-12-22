@@ -410,6 +410,91 @@ owner's, if wanted.
 examples and 20,000 boundaryfuzz programs run on each build, and every program
 whose result changes is listed.
 
+### Results
+
+Measured on `244931a` with each option as a build of its own, from the branch
+`proto/read-options`. Windows, rustc 1.95.0, one core, processor time, five
+A-B-B-A blocks: 10 runs a cell, median and best in brackets. Another program
+used the machine for part of the time, so the best is steadier than the
+median. Clock ticks of 15.6 ms are 4 ns a step at 4,000,000 steps.
+
+**What each option does** with a container that carries an open size and meets
+a type that names one. "Fits" and "another" are the sizes of the items.
+
+| | Today | Check on read | Scan at the boundary | Refuse at the boundary |
+|---|---|---|---|---|
+| Every item fits | runs | runs | runs | **stops** |
+| One item has another size, and it is read | **wrong size, no error** | stops at that read | stops at the boundary | stops |
+| One item has another size, and it isn't read | runs | runs | stops | stops |
+
+**Time a step,** in nanoseconds, the loop included:
+
+| Loop | Today | Read | Read, struct sizes carried | Refuse | Scan |
+|---|---|---|---|---|---|
+| Empty | 227 (223) | 227 (223) | 227 (223) | 227 (219) | 230 (223) |
+| `l[i]`, `list[i64]` | 457 (453) | 457 (445) | 457 (449) | 461 (445) | 461 (457) |
+| `for`, `list[i64]` | 227 (217) | 234 (225) | 232 (230) | 227 (225) | 228 (225) |
+| `l[i]`, `list[R]`, `R` without sizes | 465 (453) | 461 (449) | 457 (441) | 465 (453) | 484 (457) |
+| `l[i]`, size 2 carried | 467 (453) | 469 (457) | 475 (441) | 465 (453) | 469 (457) |
+| `for`, size 2 carried | 241 (227) | 247 (236) | 288 (229) | 252 (229) | 239 (227) |
+| `l[i]`, `list[tensor[f32; N]]` | 480 (457) | 475 (457) | 467 (449) | 479 (453) | 465 (457) |
+| **`l[i]`, `_` carried** | 488 (457) | **586 (547)** | **617 (547)** | refused | 469 (457) |
+| **`for`, `_` carried** | 275 (225) | **334 (324)** | **333 (322)** | refused | 231 (227) |
+| `l[i]`, `_` carried, no size named | 521 (453) | 469 (453) | 455 (449) | 473 (461) | 533 (457) |
+| `m[k]` | 492 (391) | 508 (406) | 504 (492) | 498 (496) | 516 (500) |
+| `get` and a match | 641 (615) | 688 (615) | 995 (615) | 641 (625) | 646 (625) |
+| `get_or` | 1375 (1359) | 1391 (1375) | 1391 (1344) | 1375 (1344) | 1359 (1328) |
+| **`l[i]`, `list[Q[2]]`** | 461 (453) | **785 (754)** | 471 (449) | 477 (457) | 529 (461) |
+| **`for`, `list[Q[2]]`** | 231 (223) | **653 (533)** | 237 (229) | 228 (223) | 229 (225) |
+| `push` of a `Q[2]` | 141 (133) | 141 (125) | 137 (125) | 141 (133) | 141 (125) |
+| `push` of a `Q[2]`, untyped | 180 (180) | 184 (172) | 148 (141) | 148 (133) | 180 (180) |
+| Grouping | 922 (812) | 922 (797) | 922 (906) | 914 (891) | 930 (906) |
+| **A call with 1,000 items, `_` carried** | 1,016 (781) | 1,016 (781) | 1,016 (781) | refused | **130,742 (121,172)** |
+| **A call with 100,000 items, `_` carried** | 35,156 (31,250) | 31,250 (31,250) | 31,250 (23,438) | refused | **14,722,656 (11,265,625)** |
+
+- **A read that has nothing to check costs nothing** that shows: one flag.
+- **A checked read costs about 95 ns** for a tensor, on top of 230.
+- **A struct costs about 300 ns at every read** unless its sizes are carried,
+  since the list never says that it fits. Carried, it costs nothing at the read
+  and nothing that shows at a `push`.
+- **A scan makes a call cost what the list is long.** 1,000 calls with 100,000
+  items took 15 s.
+- **The transformer's 300 steps** give the same output in each build. The times
+  vary by 13% between runs of one build (34.2 to 39.0 s), more than the options
+  differ: the medians of the ratios are 1.02 for the read and 1.06 with struct
+  sizes, over 3 blocks each. The transformer reads no such item, so nothing is
+  expected; this run can't rule out a few percent.
+
+**Programs that change,** against today's build:
+
+| | Test suite, 3,641 | Stops now, ran before | Generated, 6,000 | Stops now, ran before |
+|---|---|---|---|---|
+| Read | 0 | 0 | 19 | 1 |
+| Read, struct sizes carried | 5 | 1 | 78 | 2 |
+| Refuse | 10 | **4** | 219 | **143** |
+| Scan | 1 | 1 | 90 | 73 |
+
+Most of the rest only word an error differently, where the message names a
+struct's sizes or the wrong item is found earlier. The program of the test suite
+that carrying struct sizes stops is a mistake nothing found before: `R(qs: u, c:
+v)` with `struct R[N] { qs: list[Q[N]]; c: tensor[f32; N]; }`, items of size 2
+and `c` of size 3. Refusing stops `pair(xs: list[tensor[i64; N]])` called with a
+list of open size, which is what a size variable is for.
+
+**Printing `_` for the item instead** costs nothing when a program runs and
+loses compile errors in typed code: `layers[0] @ x` with `layers:
+list[tensor[f32; 4, 4]]` and `x: tensor[f32; 3]` compiles then, and `let y:
+tensor[f32; 2] = l[0];` needs a check. 341 of the 6,000 generated programs print
+other lines, with 338 more checks. No golden and no program of the test suite
+changes: few read an item of a sized tensor. The prototype leaves out `for` and
+match bindings, so these are lower bounds.
+
+**What the fixes cost a typed loop,** against `main` (ns a step): nothing that
+shows for reads, `push`, grouping, assignments, joins, generic calls, `where E:
+float`, `m[k] = v` and `Option.Some`. Untyped code pays for its new checks: an
+untyped assignment 104 (94) against 52 (42), an untyped `push` 250 (188) against
+188 (135).
+
 ## 8. Design Decisions
 
 The owner's answers of 22 December 2026, as numbered in `memory/MEMORY.md`:
