@@ -540,3 +540,82 @@ fn a_literal_takes_the_type_of_an_untyped_argument() {
         );
     }
 }
+
+/// A bound on an element type holds for untyped callers too, of a function and
+/// of a method, also one found by name (decision 255).
+#[test]
+fn a_bound_on_an_element_type_holds_for_untyped_values() {
+    let head = "layer L {\n    param w: tensor[f32; 1] = ones(1);\n    fn m(self, x: tensor[E; ..S]) -> tensor[E; ..S] where E: float {\n        x * 0.5\n    }\n}\n\nfn half(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float {\n    x * 0.5\n}\n\nfn pick(x: tensor[f32; _], i: tensor[I; _]) -> f32 where I: int {\n    x[i[0]]\n}\n\nfn twice(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number {\n    x + x\n}\n\nfn two(x: tensor[E], y: tensor[E]) -> tensor[E] {\n    y\n}\n\n";
+    let src = |e: &str, u: &str| {
+        with_u(&format!(
+            "{head}fn go(l: L, k, u) {{\n    print({e});\n}}\n\nfn main() {{\n    go(L(), u(L()), u({u}));\n}}\n"
+        ))
+    };
+    for (e, u, want) in [
+        (
+            "half(u)",
+            "1_i64",
+            "`half`'s `E` is `i64` from its first argument, which isn't `float`",
+        ),
+        (
+            "half(u)",
+            "true",
+            "`half`'s `E` is `bool` from its first argument, which isn't `float`",
+        ),
+        (
+            "l.m(u)",
+            "1_i64",
+            "`L.m`'s `E` is `i64` from its second argument, which isn't `float`",
+        ),
+        (
+            "k.m(u)",
+            "1_i64",
+            "`L.m`'s `E` is `i64` from its second argument, which isn't `float`",
+        ),
+        (
+            "pick(ones(3), u)",
+            "[0.5]",
+            "`pick`'s `I` is `{float}` from its second argument, which isn't `int`",
+        ),
+        (
+            "twice(u)",
+            "true",
+            "`twice`'s `E` is `bool` from its first argument, which isn't `number`",
+        ),
+        (
+            "finite(u)",
+            "1_i64",
+            "`finite` needs a float element type, but this is `i64`",
+        ),
+        // The type another argument settled is named.
+        (
+            "two(u, 0.5)",
+            "3_i64",
+            "argument `y` of `two` should be `tensor[E]` (with E = i64), but it is `{float}`",
+        ),
+        (
+            "two(0.5, u)",
+            "3_i64",
+            "argument `x` of `two` should be `tensor[E]` (with E = i64), but it is `{float}`",
+        ),
+    ] {
+        let got = error(&src(e, u));
+        assert!(
+            got.starts_with(&format!("runtime error: {want}\n")),
+            "{e}, {u}: {got}"
+        );
+    }
+    for (e, u, want) in [
+        ("half(u)", "f16(1.0)", "0.5"),
+        ("half(u)", "0.5", "0.25"),
+        // An untyped integer becomes a float, as in typed code.
+        ("half(u)", "7", "3.5"),
+        ("k.m(u)", "f16([1.0, 3.0])", "[0.5, 1.5]"),
+        ("twice(u)", "3_u8", "6"),
+        // The order of the arguments doesn't matter.
+        ("two(7, u)", "1.5_f64", "1.5"),
+        ("two(u, 7)", "1.5_f64", "7.0"),
+    ] {
+        assert_eq!(run(&src(e, u)), format!("{want}\n"), "{e}, {u}");
+    }
+}

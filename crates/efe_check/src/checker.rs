@@ -410,7 +410,12 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut patterns = self.pattern_values;
         patterns.sort_by_key(|(s, _)| (s.start, s.end));
         patterns.dedup_by_key(|(s, _)| (s.start, s.end));
-        let mut type_bounds: Vec<_> = self.type_bounds.iter().map(|(d, b)| (*d, *b)).collect();
+        let mut type_bounds: Vec<_> = self
+            .type_bounds
+            .iter()
+            .chain(&self.bounds)
+            .map(|(d, b)| (*d, *b))
+            .collect();
         type_bounds.sort_unstable_by_key(|(d, _)| *d);
         Checked {
             types,

@@ -444,6 +444,20 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
     }
 }
 
+/// True if a value of type `got` gives an element type to one of the variables
+/// `bounded` that `want` names, and its type doesn't say which.
+pub(crate) fn meets_bound(got: &Ty, want: &Ty, bounded: &[DefId]) -> bool {
+    let Ty::Tensor(w) = want else {
+        // Inside a list or a generic type, what it carries is checked anyway.
+        return false;
+    };
+    matches!(w.dtype, Dt::Param(d) if bounded.contains(&d))
+        && match got {
+            Ty::Tensor(g) => weak_or_unknown(g.dtype),
+            _ => got.is_gradual(),
+        }
+}
+
 /// True if `ty` leaves open an element type, a rank or a whole type somewhere:
 /// more than sizes.
 pub(crate) fn open_kind(ty: &Ty) -> bool {

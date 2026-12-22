@@ -562,3 +562,33 @@ fn another_function_s_variables_are_rejected() {
         );
     }
 }
+
+/// A `where` clause bounds the variables in the brackets, in their order, by a
+/// bound of their kind (decision 255).
+#[test]
+fn a_bound_out_of_place() {
+    let mut m = common::lowered(
+        "fn f[type T](x: tensor[E; ..S], y: tensor[E; ..S], t: T, u: T) -> bool where E: float, T: eq { t == u }",
+    );
+    assert!(broken(&m).is_empty());
+    let i = func(&mut m, "f");
+    assert_eq!(m.functions[i].bounds.len(), 2);
+    let with = |change: fn(&mut Function)| {
+        let mut m = m.clone();
+        change(&mut m.functions[i]);
+        m
+    };
+    reports(&with(|f| f.bounds.swap(0, 1)), "`E: float` out of place");
+    reports(
+        &with(|f| f.bounds[0].1 = efe_parser::BoundKind::Key),
+        "`E: key` out of place",
+    );
+    reports(
+        &with(|f| {
+            let b = f.bounds[0];
+            f.bounds.insert(0, b);
+        }),
+        "`E: float` out of place",
+    );
+    reports(&with(|f| f.vars.clear()), "`E: float` out of place");
+}

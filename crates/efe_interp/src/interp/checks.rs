@@ -613,6 +613,10 @@ impl<'m> Interp<'m, '_> {
             }
         }
         for (p, bound) in &f.bounds {
+            if !bound.on_types() {
+                self.element_bound(f, *p, *bound, vals)?;
+                continue;
+            }
             let Some((t, src)) = binds.get(p) else {
                 continue;
             };
@@ -626,6 +630,47 @@ impl<'m> Interp<'m, '_> {
                     bound.as_str()
                 ))
                 .hint(bound_hint(*bound)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every argument that gives element-type variable `var` of `f` its type,
+    /// held to `var`'s bound. An untyped integer can become a float, and an
+    /// untyped float can't become an integer.
+    #[inline(never)]
+    fn element_bound(
+        &self,
+        f: &efe_ir::Function,
+        var: DefId,
+        bound: BoundKind,
+        vals: &[&Value],
+    ) -> Result<(), Fail> {
+        for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
+            let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, v) else {
+                continue;
+            };
+            if want.dtype != Dt::Param(var) {
+                continue;
+            }
+            let holds = match bound {
+                BoundKind::Float => t.is_float() || (t.weak && t.is_int()),
+                BoundKind::Int => t.is_int(),
+                _ => t.is_float() || t.is_int(),
+            };
+            if !holds {
+                let shown = match crate::carried::Types::tensor_dt(t) {
+                    RtDt::Known(e) => e.as_str(),
+                    RtDt::WeakInt => "{integer}",
+                    RtDt::WeakFloat => "{float}",
+                };
+                return Err(Fail::new(format!(
+                    "`{}`'s `{}` is `{shown}` from its {} argument, which isn't `{}`",
+                    f.name,
+                    self.m.def_name(var),
+                    ordinal(k),
+                    bound.as_str()
+                )));
             }
         }
         Ok(())
@@ -667,6 +712,19 @@ impl<'m> Interp<'m, '_> {
             if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
                 if let (Dt::Param(d), false) = (want.dtype, t.weak) {
                     env.dtypes.entry(d).or_insert_with(|| t.dtype());
+                }
+            }
+        }
+        // Untyped integers alone, where the bound asks for a float, are floats,
+        // as in typed code.
+        for (p, a) in f.params.iter().zip(&args) {
+            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
+                if let Dt::Param(d) = want.dtype {
+                    if t.is_int() && f.bounds.contains(&(d, BoundKind::Float)) {
+                        env.dtypes
+                            .entry(d)
+                            .or_insert(ElemType::Num(efe_parser::Dtype::F32));
+                    }
                 }
             }
         }

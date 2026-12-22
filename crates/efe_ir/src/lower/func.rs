@@ -1031,7 +1031,8 @@ pub(crate) fn lower_fn<'a>(
     };
     let mut f = fb.finish(name, kind, params, vars, span);
     f.type_params = type_params;
-    f.bounds = cx.bounds_of(&f.type_params);
+    f.bounds = cx.bounds_of(&f.vars);
+    f.bounds.extend(cx.bounds_of(&f.type_params));
     f
 }
 

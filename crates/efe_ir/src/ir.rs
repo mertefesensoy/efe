@@ -436,9 +436,10 @@ pub struct Function {
     /// serves every type: values of a type variable are passed as they are,
     /// and a backend may specialize it per type later (decision 167).
     pub type_params: Vec<DefId>,
-    /// The bounds on its type parameters, its own and implied (`where T:
-    /// eq`; decision 173), sorted by parameter: a `check.call` holds the
-    /// arguments of a call from untyped code to them (Stage G3b2).
+    /// The bounds on its element-type variables (`where E: float`, decision
+    /// 255), then those on its type parameters, own and implied (`where T:
+    /// eq`; decision 173), each in the brackets' order: a `check.call` holds
+    /// the arguments of a call from untyped code to them (Stage G3b2).
     pub bounds: Vec<(DefId, BoundKind)>,
     /// Its `let mut` slots.
     pub slots: Vec<Slot>,

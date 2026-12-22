@@ -744,3 +744,23 @@ fn a_literal_beside_an_argument_of_unknown_type_stays_weak() {
         assert!(ir(e).contains("  check.call @pair("), "{e}");
     }
 }
+
+/// `where E: float` is printed, and checked when a call leaves the element
+/// type open, and only then (decision 255).
+#[test]
+fn a_bound_on_an_element_type_is_checked_when_it_is_open() {
+    let head = "fn half(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float { x * 0.5 }\nfn two(x: tensor[E], y: tensor[E]) -> tensor[E] { y }\nfn pair[type A](x: A, y: A) -> A { y }\n";
+    let ir = |e: &str| {
+        let text = common::ir(&format!(
+            "{head}fn f(u, x: tensor[f16; 3], w: tensor[_; 3], v: tensor[f32], z: tensor[f32]) {{\n    print({e});\n}}\n"
+        ));
+        assert!(text.contains("tensor[E; ..S] where E: float @"), "{text}");
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for e in ["half(u)", "half(w)"] {
+        assert!(ir(e).contains("  check.call @half("), "{e}");
+    }
+    for e in ["half(x)", "half(1.5)", "half(half(x))"] {
+        assert!(!ir(e).contains("check"), "{e}");
+    }
+}

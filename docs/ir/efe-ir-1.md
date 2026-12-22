@@ -315,7 +315,7 @@ Field   = Ident, ":", SP, Type ;
 Params  = "[", Param, { ",", SP, Param }, "]" ;
 Param   = Ident | "..", Ident | "dtype", SP, Ident | "type", SP, Ident ;
 Where   = SP, "where", SP, Bound, { ",", SP, Bound } ;
-Bound   = Ident, ":", SP, ( "eq" | "key" ) ;
+Bound   = Ident, ":", SP, ( "eq" | "key" | "float" | "int" | "number" ) ;
 Layer   = "layer", SP, "@", Name, [ "[", Ident, { ",", SP, Ident }, "]" ], SP, "{", NL,
           { "  ", ( "param" | "buffer" ), SP, Ident, ":", SP, Type, [ SP, "=", SP, "@", Member ], NL },
           { "  fn", SP, Ident, SP, "=", SP, "@", Member, NL },
@@ -325,10 +325,11 @@ Member  = Name, "::", Ident, [ "::", Ident ] ;
 
 - **An empty struct or enum** is `{`, two spaces and `}`.
 - **Bounds.** `T: eq` says `==` compares `T`'s values, and `T: key` that they
-  can be a map's keys. A bound on an element-type variable (`where E: float`)
-  guides the checker, isn't printed, and isn't checked at run time. **This
-  changes before the freeze (decision 255):** PR 4b prints it and checks it
-  for untyped callers.
+  can be a map's keys. On a function's element-type variable, `E: float`
+  says `E` is a float type, `E: int` an integer type, and `E: number` either,
+  so not `bool` (decision 255). The bounds of element-type variables come
+  first, then those of type variables, each in the order of the brackets. A
+  variable has at most one.
 - **Variants and fields** keep their declared order. A variant's index is
   its position, and a field's index is its position.
 - **Prelude enums** are named `@std.Option` and `@std.Result`. Every
@@ -803,8 +804,7 @@ printed:
 - declaration identifiers;
 - the known integer value a scalar's type may carry during checking. The
   seed's `push` compares static types to pick a faster path, so the value
-  can change its speed, never its result;
-- a bound on an element-type variable, until PR 4b (decision 255).
+  can change its speed, never its result.
 
 The prelude's source offsets are printed as `@std:` locations instead.
 

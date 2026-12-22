@@ -197,16 +197,9 @@ forms!(atom_form, ATOM_FORMS, Atom, {
     Atom::Fresh(_) => "Atom::Fresh",
 });
 
-/// `where` on a type parameter takes `eq` or `key` (decision 167). A bound
-/// on an element-type variable guides the checker and isn't in the IR.
-const NO_DTYPE_BOUND: &str = "only an element-type variable takes it, and the IR has no such bound";
-
 /// Forms no checked program holds, each with the reason. The test fails if a
 /// golden has one, so an entry can't outlive its reason.
 const NEVER: &[(&str, &str)] = &[
-    ("float", NO_DTYPE_BOUND),
-    ("int", NO_DTYPE_BOUND),
-    ("number", NO_DTYPE_BOUND),
     (
         "dim.unbound",
         "a backstop: the checker rejects a layer whose size nothing binds (decision 80)",

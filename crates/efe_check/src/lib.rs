@@ -123,8 +123,9 @@ pub struct CheckOutput {
     /// by span. Variants and `_` aren't listed.
     pub patterns: Vec<(Span, PatternValue)>,
     /// The bound of each bounded type variable (`where T: eq`), its own or
-    /// implied by a declaration it is an argument of (decision 173), sorted
-    /// by variable. Lowering prints them, and a run-time check of a call
+    /// implied by a declaration it is an argument of (decision 173), and of
+    /// each bounded element-type variable (`where E: float`), sorted by
+    /// variable. Lowering prints them, and a run-time check of a call
     /// from untyped code holds the arguments to them (Stage G3b2, decision
     /// 195).
     pub type_bounds: Vec<(DefId, efe_parser::BoundKind)>,

@@ -102,11 +102,13 @@ pub(crate) fn verify(m: &Module) -> Vec<VerifyError> {
         for f in &s.fields {
             layout(m, &s.name, &scope, &f.ty, &mut errors);
         }
+        bounds(m, &s.name, &s.type_params, &s.bounds, &mut errors);
     }
     for e in &m.enums {
         for f in e.variants.iter().flat_map(|v| &v.fields) {
             layout(m, &e.name, &e.type_params, &f.ty, &mut errors);
         }
+        bounds(m, &e.name, &e.type_params, &e.bounds, &mut errors);
     }
     for l in &m.layers {
         for x in &l.members {
@@ -114,6 +116,40 @@ pub(crate) fn verify(m: &Module) -> Vec<VerifyError> {
         }
     }
     errors
+}
+
+/// A `where` clause bounds the variables in `scope`, the brackets', in their
+/// order and each at most once: a type variable by `eq` or `key`, and one of
+/// element types by `float`, `int` or `number` (decision 255).
+fn bounds(
+    m: &Module,
+    name: &str,
+    scope: &[DefId],
+    bounds: &[(DefId, efe_parser::BoundKind)],
+    errors: &mut Vec<VerifyError>,
+) {
+    let mut from = 0;
+    for (d, b) in bounds {
+        let at = scope.iter().skip(from).position(|x| x == d);
+        let kind = m.defs.get(d.0 as usize).map(|x| x.kind);
+        let fits = match kind {
+            Some(DefKind::TypeVar { .. }) => b.on_types(),
+            Some(DefKind::DtypeVar { .. }) => !b.on_types(),
+            _ => false,
+        };
+        match at {
+            Some(i) if fits => from += i + 1,
+            _ => errors.push(VerifyError {
+                function: name.to_owned(),
+                message: format!(
+                    "its `where` clause has `{}: {}` out of place",
+                    m.def_name(*d),
+                    b.as_str()
+                ),
+                span: None,
+            }),
+        }
+    }
 }
 
 /// A layout's or global's type names only the variables in its brackets.
@@ -192,6 +228,8 @@ impl<'m, 'e> Checker<'m, 'e> {
         if let Some(what) = open(&f.ret) {
             self.error(format!("the return type has {what}"), None);
         }
+        let brackets = [&f.vars[..], &f.type_params].concat();
+        bounds(m, &f.name, &brackets, &f.bounds, self.errors);
         for p in &f.params {
             self.define(p.value, &p.ty, None);
         }

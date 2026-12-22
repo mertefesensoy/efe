@@ -114,13 +114,16 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         }
         Builtin::Finite => {
             let x = t(0)?;
-            let v = if x.is_float() {
-                with_tensor_elements!(read = x.f64_at; {
-                    (0..x.len()).map(|i| read(i).is_finite()).collect()
-                })
-            } else {
-                vec![true; x.len()]
-            };
+            if !x.is_float() {
+                return Err(Fail::new(format!(
+                    "`{name}` needs a float element type, but this is `{}`",
+                    x.dtype().as_str()
+                ))
+                .hint("convert, as in `f32(x)`"));
+            }
+            let v = with_tensor_elements!(read = x.f64_at; {
+                (0..x.len()).map(|i| read(i).is_finite()).collect()
+            });
             Tensor::new(x.shape().to_vec(), Data::Bool(v))
         }
         Builtin::CrossEntropy => cross_entropy(t(0)?, t(1)?)?,

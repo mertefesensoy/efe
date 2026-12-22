@@ -932,7 +932,13 @@ impl<'a> Fb<'_, '_, 'a> {
             .iter()
             .map(|p| p.ty.as_ref().map_or(Ty::Unknown, |t| self.cx.annotation(t)))
             .collect();
-        self.check_call(&wants, func, &args, span);
+        let bounded: Vec<efe_resolve::DefId> = decl
+            .bounds
+            .iter()
+            .filter(|b| !b.kind.on_types())
+            .filter_map(|b| self.cx.use_def(b.var.span))
+            .collect();
+        self.check_call(&wants, &bounded, func, &args, span);
         // `let n: i64 = cast(u)` with `fn cast[type T](x) -> T`: no argument
         // says what `T` is, so the call doesn't either. A body gives such a
         // value only from one of unknown type, or none (`fn fresh[type T]() ->
@@ -954,18 +960,28 @@ impl<'a> Fb<'_, '_, 'a> {
     /// `wants` (Stage G3b2, decisions 192 and 195), when an argument's type
     /// isn't fully known statically and its parameter's type carries something
     /// it may get wrong: a list's element type, a generic type's arguments or
-    /// a type variable.
+    /// a type variable, one of element types included when it is `bounded`.
     /// Two arguments that meet one type variable are checked where either
     /// leaves an element type or a rank open, since both must have one type;
     /// sizes may differ, so an open one matters only where the first argument,
     /// which gives the variable its static type, knows it. A call of typed
     /// values emits nothing.
-    fn check_call(&mut self, wants: &[Ty], func: crate::ir::FuncId, args: &[ValueId], span: Span) {
+    fn check_call(
+        &mut self,
+        wants: &[Ty],
+        bounded: &[efe_resolve::DefId],
+        func: crate::ir::FuncId,
+        args: &[ValueId],
+        span: Span,
+    ) {
         let mut bound: Vec<(efe_resolve::DefId, Ty)> = Vec::new();
         let mut needed = false;
         for (a, want) in args.iter().zip(wants) {
             let got = self.ty_of(*a);
             needed |= types::carries(want) && types::needs_check(&got, want);
+            // `where E: float`, met by an element type nothing here knows
+            // (decision 255).
+            needed |= types::meets_bound(&got, want, bounded);
             types::bind_params(
                 want,
                 &got,
