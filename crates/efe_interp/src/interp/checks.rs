@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use efe_check::dim::{Dim, Poly};
 use efe_check::ty::{Dt, Rest, Ty};
-use efe_ir::{CheckReason, FuncId, Op, OpKind, ValueId};
+use efe_ir::{CheckReason, FieldLayout, FuncId, Op, OpKind, ValueId};
 use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
@@ -196,6 +196,15 @@ impl<'m> Interp<'m, '_> {
             return Ok(Some(Rc::clone(closed)));
         }
         let params = &layout.type_params;
+        if let Site::Sized(_, last) = site {
+            let last = last.borrow();
+            if let Some(t) = last.as_ref().filter(|t| {
+                let fields_of = layout.variants.get(variant as usize).map(|v| &v.fields);
+                same_sizes(t, params, fields_of.map_or(&[], |f| f), fields)
+            }) {
+                return Ok(Some(Rc::clone(t)));
+            }
+        }
         // On the stack for up to four type parameters: this runs for every
         // value built where its type isn't closed.
         let n = params.len();
@@ -212,7 +221,7 @@ impl<'m> Interp<'m, '_> {
         } else {
             (&mut big, &mut big_from)
         };
-        if let Site::Partial(args) = site {
+        if let Site::Partial(args) | Site::Sized(args, _) = site {
             for (b, a) in binds.iter_mut().zip(args) {
                 b.clone_from(a);
             }
@@ -289,6 +298,9 @@ impl<'m> Interp<'m, '_> {
                     }
                 }
             }
+        }
+        if let Site::Sized(_, last) = site {
+            *last.borrow_mut() = Some(Rc::clone(&ty));
         }
         Ok(Some(ty))
     }
@@ -839,6 +851,33 @@ impl<'m> Interp<'m, '_> {
             })
             .collect()
     }
+}
+
+/// True if an enum with the fields `vals`, declared as `declared`, has the type
+/// `t`: each field is a tensor declared as a type parameter, with the element
+/// type and the sizes `t` has for it. False says nothing.
+fn same_sizes(t: &RtTy, params: &[DefId], declared: &[FieldLayout], vals: &[Value]) -> bool {
+    let RtKind::Enum(_, args) = &t.kind else {
+        return false;
+    };
+    !vals.is_empty()
+        && declared.iter().zip(vals).all(|(f, v)| {
+            let (Ty::Param(p), Value::Tensor(x)) = (&f.ty, v) else {
+                return false;
+            };
+            let arg = params.iter().position(|q| q == p).and_then(|i| args.get(i));
+            let Some(RtKind::Tensor {
+                dt: RtDt::Known(e),
+                dims: Some(dims),
+            }) = arg.map(|a| &a.kind)
+            else {
+                return false;
+            };
+            !x.weak
+                && x.dtype() == *e
+                && dims.len() == x.rank()
+                && dims.iter().zip(x.shape()).all(|(d, n)| *d == Some(*n))
+        })
 }
 
 /// The hint for a list that can't hold an item.

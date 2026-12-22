@@ -1,6 +1,7 @@
 //! Per-operation type decisions. One entry per result, shared by lists,
 //! enums and maps. Resolve closed types when loading a module, including
 //! the known arguments of partially inferred generic enums.
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use efe_check::dim::Dim;
@@ -21,6 +22,9 @@ pub(super) enum Site {
     Enum(Rc<RtTy>),
     Nullary(Rc<EnumVal>),
     Partial(Box<[Option<Rc<RtTy>>]>),
+    /// As `Partial`, for a type open only in its sizes: the last type an enum
+    /// was built with here too, since a loop mostly builds one size.
+    Sized(Box<[Option<Rc<RtTy>>]>, RefCell<Option<Rc<RtTy>>>),
     Push(Rc<RtTy>),
     Map(Rc<RtTy>, Rc<RtTy>),
     Insert(Rc<RtTy>, Rc<RtTy>),
@@ -103,6 +107,9 @@ impl Interp<'_, '_> {
                 let closed = |t: &Ty| (!open_size(t)).then(|| self.types.closed(t))?;
                 Some(match closed(&op.ty) {
                     Some(t) => Site::Enum(t),
+                    None if self.types.closed(&op.ty).is_some() => {
+                        Site::Sized(args.iter().map(closed).collect(), RefCell::new(None))
+                    }
                     None => Site::Partial(args.iter().map(closed).collect()),
                 })
             }

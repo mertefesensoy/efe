@@ -8,7 +8,7 @@
 //! Where the value meets an expected type directly, as in `let m: i64 = if c
 //! { u } else { 1.5 };`, each branch is held to it while checking (decision
 //! 269): [`Checker::note_branches`] keeps their types under the span of the
-//! whole, and [`Checker::branches`] gives them back.
+//! whole, and [`Checker::branch_misfit`] looks at them again.
 
 use efe_parser::{Expr, ExprKind, Span};
 
@@ -150,7 +150,7 @@ impl<'a> Checker<'a, '_> {
     }
 
     /// Keeps the types of the branches of the `if` or `match` at `whole`, each
-    /// with its value's span, for [`Checker::branches`]. A branch that is an
+    /// with its value's span, for [`Checker::branch_misfit`]. A branch that is an
     /// `if` or a `match` itself gives its own.
     #[inline(never)]
     pub(crate) fn note_branches(&mut self, whole: Span, branches: &[(Option<Span>, Ty)]) {

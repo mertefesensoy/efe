@@ -798,3 +798,17 @@ fn an_enum_carries_the_sizes_of_its_values() {
         );
     }
 }
+
+/// A constructor remembers the last sizes it saw, and only those: other sizes,
+/// another element type or an untyped number give the enum its own type.
+#[test]
+fn a_constructor_s_sizes_change_with_its_values() {
+    let src = with_u(
+        "fn some(x: tensor[f32; _]) -> Option[tensor[f32; _]] {\n    Option.Some(v: x)\n}\n\nfn two(l: Option[tensor[f32; 2]]) {\n    print(l);\n}\n\nfn main() {\n    for n in [2, 2, 3, 2] {\n        let o = some(ones(n));\n        if n == 2 {\n            two(u(o));\n        } else {\n            two(u(o));\n        }\n    }\n}\n",
+    );
+    let e = error(&src);
+    assert!(
+        e.starts_with("runtime error: argument `l` of `two` should be `Option[tensor[f32; 2]]`, but it is `Option[tensor[f32; 3]]`\n"),
+        "{e}"
+    );
+}
