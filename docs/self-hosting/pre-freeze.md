@@ -28,9 +28,9 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4 have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33 and #35 also passed the owner's Linux
-review. PR 4a is next, then PR 4b.
+PRs 1 to 4a have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35 and #36 also passed the owner's
+Linux review. PR 4b is next.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -38,6 +38,7 @@ review. PR 4a is next, then PR 4b.
 | 2 · Match checking | [#32](https://github.com/mertefesensoy/efe/pull/32) | `6895a2a` |
 | 3 · Directory-listing cache | [#33](https://github.com/mertefesensoy/efe/pull/33) | `ebfe25c` |
 | 4 · IR freeze candidate | [#35](https://github.com/mertefesensoy/efe/pull/35) | `b6650ec` |
+| 4a · Exact float rounding | [#36](https://github.com/mertefesensoy/efe/pull/36) | `70ba538` |
 
 ## PR 1 · Repeated integer keys
 
