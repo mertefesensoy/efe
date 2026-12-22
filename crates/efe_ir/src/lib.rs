@@ -86,8 +86,12 @@ pub fn verify(module: &Module) -> Vec<VerifyError> {
     verify::verify(module)
 }
 
+/// The first line of every IR text, without its line break (decisions 233
+/// and 238). A reader rejects text that does not start with it.
+pub const HEADER: &str = "efe-ir 1";
+
 /// The text form of `module`; `src` is the source it was lowered from, for
-/// the `@line:col` positions.
+/// the `@line:col` positions. It starts with [`HEADER`].
 #[must_use]
 pub fn print(module: &Module, src: &str) -> String {
     print::print(module, src, None)

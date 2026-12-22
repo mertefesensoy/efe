@@ -304,6 +304,19 @@ pub trait Names {
     /// The text of an inference variable that is still open: `{integer}`,
     /// `{float}`, or `_`.
     fn var_text(&self, var: u32) -> String;
+    /// The text of layer `def`'s type; `own` is true for `self` inside the
+    /// layer's own methods. Diagnostics write the layer's name either way;
+    /// the IR printer marks the own view (decision 248).
+    fn layer_name(&self, def: DefId, own: bool) -> String {
+        let _ = own;
+        self.def_name(def)
+    }
+    /// The text of a type argument that may be anything. Diagnostics write
+    /// `_`, as an annotation does; the IR printer, `unknown`, since `_` is a
+    /// scalar of unknown element type there (decision 249).
+    fn any_argument(&self) -> &'static str {
+        "_"
+    }
 }
 
 /// Writes `ty` the way a user would: `tensor[bf16; B, _, 4 * D]`, `f32` for a
@@ -354,7 +367,7 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
         }
         Ty::Param(def) => out.push_str(&names.def_name(*def)),
         Ty::Hole(_) => out.push('_'),
-        Ty::Layer { def, .. } => out.push_str(&names.def_name(*def)),
+        Ty::Layer { def, own } => out.push_str(&names.layer_name(*def, *own)),
         Ty::Str => out.push_str("str"),
         Ty::Unit => out.push_str("()"),
         Ty::Range => out.push_str("range"),
@@ -367,7 +380,7 @@ pub fn write_ty(out: &mut String, ty: &Ty, names: &impl Names) {
 /// A type argument: `_` for an unknown one.
 fn write_arg(out: &mut String, a: &Ty, names: &impl Names) {
     match a {
-        Ty::Unknown => out.push('_'),
+        Ty::Unknown => out.push_str(names.any_argument()),
         other => write_ty(out, other, names),
     }
 }

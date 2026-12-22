@@ -235,7 +235,7 @@ impl<'a> Fb<'_, '_, 'a> {
         let names: Vec<&str> = layout.fields.iter().map(|f| f.name.as_str()).collect();
         let declared: Vec<Ty> = layout.fields.iter().map(|f| f.ty.clone()).collect();
         let fields = pair(&names, None, args, &values);
-        let ty = self.cx.enum_ty_at(span, def);
+        let ty = self.cx.enum_ty_at(span, def, &self.scope);
         // Each field against its declared type, the enum's arguments in
         // place of its type parameters (Stage G3b2, decision 192).
         let params = self.cx.type_params_of(def);
@@ -842,8 +842,19 @@ impl<'a> Fb<'_, '_, 'a> {
                             .struct_layout(def)
                             .map(|s| s.fields.iter().map(|f| Some(f.ty.clone())).collect())
                             .unwrap_or_default();
-                        let wants: Vec<Option<Ty>> =
-                            names.iter().map(|n| self.cx.field_type(&ty, n)).collect();
+                        // The struct's own sizes are unknown here:
+                        // `struct.new` checks them, with one binding for
+                        // every field (decision 253).
+                        let dims: Vec<efe_resolve::DefId> = self
+                            .cx
+                            .struct_layout(def)
+                            .map(|s| s.dims.clone())
+                            .unwrap_or_default();
+                        let wants: Vec<Option<Ty>> = names
+                            .iter()
+                            .map(|n| self.cx.field_type(&ty, n))
+                            .map(|t| t.map(|t| types::forget(&t, &dims)))
+                            .collect();
                         let fields = fields
                             .into_iter()
                             .zip(wants)

@@ -442,3 +442,27 @@ fn a_weak_number_takes_only_a_type_of_its_kind() {
         "7.0 7\n"
     );
 }
+
+/// Decision 252 (b): a list whose size the checker left open carries what an
+/// annotated one does. It used to carry nothing, so the first program ran on
+/// where the second, with the same IR text, stopped.
+#[test]
+fn a_size_left_open_is_carried_as_unknown() {
+    let program = |make: &str| {
+        format!(
+            "fn sized(xs: list[tensor[f32; N]], y: tensor[f32; N]) -> i64 {{ len(xs) }}
+             fn want(xs: list[str]) -> i64 {{ len(xs) }}
+             fn id(u) -> _ {{ u }}
+             fn main() {{ {make} print(sized(e, ones(3))); print(want(id(e))); }}"
+        )
+    };
+    for make in ["let e = [];", "let e: list[tensor[f32; _]] = [];"] {
+        let e = common::error(&program(make));
+        assert!(
+            e.starts_with(
+                "runtime error: argument `xs` of `want` should be `list[str]`, but it is `list[tensor[f32; _]]`"
+            ),
+            "{make}\n{e}"
+        );
+    }
+}

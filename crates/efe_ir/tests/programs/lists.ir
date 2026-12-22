@@ -1,6 +1,7 @@
+efe-ir 1
 
-fn @contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:183:1..191:2 {
-  for %0 in %xs @std:185:5..189:6 {
+fn @std.contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:183:1..191:2 {
+  for %0 : T in %xs @std:185:5..189:6 {
     %1 = eq %0, %x : bool @std:186:12..186:18
     if %1 @std:186:9..188:10 {
       %2 = const true : bool @std:187:20..187:24
@@ -33,7 +34,7 @@ fn @main() @5:1..15:2 {
   %11 = const "a" : str @10:18..10:21
   %12 = const "b" : str @10:23..10:26
   %13 = list.new %11, %12 : list[str] @10:17..10:27
-  for %14 in %13 @11:5..13:6 {
+  for %14 : str in %13 @11:5..13:6 {
     print %14 @12:9..12:17
     yield @11:20..13:6
   }
@@ -50,7 +51,7 @@ fn @main() @5:1..15:2 {
   %25 = const "" : str @14:48..14:58
   %26 = format %13, %25 : str @14:48..14:58
   %27 = const "b" : str @14:76..14:79
-  %28 = call @contains(%13, %27) : bool @14:60..14:80
+  %28 = call @std.contains(%13, %27) : bool @14:60..14:80
   print %18, %20, %22, %24, %26, %28 @14:5..14:81
   return @5:11..15:2
 }

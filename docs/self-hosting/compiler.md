@@ -53,10 +53,10 @@ Release packaging returns once the toolchain is independent.
 
 ## Turn the IR text into a versioned contract
 
-The existing printer is deterministic and tested. The current text has no
-version header or complete standalone grammar. The Rust interpreter accepts
-an in-memory `Module`. A printed program can look stable while omitting
-information present in that module.
+The printer is deterministic and tested, and since the freeze candidate
+(PR 4) its text has a version header and a standalone specification,
+[`efe-ir-1.md`](../ir/efe-ir-1.md). The rest of this section is the plan that
+led there. Where it and the specification differ, the specification is right.
 
 The [approved pre-freeze plan](pre-freeze.md) defines the PR sequence.
 Land a candidate grammar, header, goldens and metadata audit together.
@@ -172,13 +172,9 @@ relying on it. Use the following cases to catch ambiguities.
 Two concrete reconstruction problems are worth testing early.
 
 - **Initializer sizes.** In [layers.ir](../../crates/efe_ir/tests/programs/layers.ir),
-  `@Lin.init.b(%O: i64)` takes a dimension. In memory `Param::size_of`
-  identifies the declaration whose size to bind, and
-  [the interpreter](../../crates/efe_interp/src/interp.rs) reads that
-  field when binding arguments. The text shows an ordinary integer
-  parameter. Specify how the layer's member initializer and dimension
-  names recover that relationship or encode it explicitly. Test two
-  layers with the same dimension name and different actual sizes.
+  `@Lin::init::b[O](%O: i64 size_of O)` takes a dimension, and `size_of`
+  names the layer's size it carries (decision 240). Test two layers with the
+  same dimension name and different actual sizes.
 - **File locations.** `Module::prelude` maps appended byte ranges to
   their original offsets. The printer emits `@std:` coordinates instead.
   An Efe reader can keep the original coordinates directly. It still

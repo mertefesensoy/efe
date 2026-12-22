@@ -1484,7 +1484,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             } => {
                 let b = self.get(fr, *base, at)?;
                 let v = self.get(fr, *value, at)?;
-                self.field_set(b, name, *index, v, at)
+                self.field_set(b, name, *index, v, &op.ty, at)
             }
             OpKind::EnumNew {
                 def,
@@ -2208,7 +2208,19 @@ impl<'m, 'o> Interp<'m, 'o> {
             .or_else(|| self.m.layer_of(def).and_then(|l| l.member_index(name)))
     }
 
-    fn field_set(&self, b: Value, name: &str, index: Option<u32>, v: Value, at: Span) -> R<Value> {
+    /// `base` with one member replaced. A member whose declared type names a
+    /// size of the struct or layer that `ty`, the result's static type,
+    /// leaves unknown must agree with the others, as when the value was
+    /// built: one fresh binding for all of them (decision 253).
+    fn field_set(
+        &self,
+        b: Value,
+        name: &str,
+        index: Option<u32>,
+        v: Value,
+        ty: &Ty,
+        at: Span,
+    ) -> R<Value> {
         let (mut agg, layer) = match b {
             Value::Struct(a) => (a, false),
             Value::Layer(a) => (a, true),
@@ -2228,6 +2240,12 @@ impl<'m, 'o> Interp<'m, 'o> {
             (None, Some(i)) => self.field_by_name(agg.def, layer, i, name, v, at)?,
             _ => v,
         };
+        let v = match i {
+            Some(i) if self.sizes_open(agg.def, layer, i, ty) => {
+                self.agree_with_others(&agg, layer, i, v, at)?
+            }
+            _ => v,
+        };
         let a = Rc::make_mut(&mut agg);
         match i.and_then(|i| a.fields.get_mut(i)) {
             Some(slot) => *slot = v,
@@ -2238,6 +2256,60 @@ impl<'m, 'o> Interp<'m, 'o> {
         } else {
             Value::Struct(agg)
         })
+    }
+
+    /// True if member `i` of `def` is declared with a size of `def`'s that
+    /// `ty`, a static type of the whole value, doesn't fix.
+    fn sizes_open(&self, def: DefId, layer: bool, i: usize, ty: &Ty) -> bool {
+        let (dims, member) = if layer {
+            match self.m.layer_of(def) {
+                Some(l) => (&l.dims, l.members.get(i).map(|m| &m.ty)),
+                None => return false,
+            }
+        } else {
+            match self.m.struct_of(def) {
+                Some(s) => (&s.dims, s.fields.get(i).map(|f| &f.ty)),
+                None => return false,
+            }
+        };
+        let Some(member) = member else { return false };
+        dims.iter().enumerate().any(|(k, d)| {
+            let known = matches!(ty, Ty::Struct { dims, .. }
+                if dims.get(k).is_some_and(|x| *x != Dim::Unknown));
+            !known && names_size(member, *d)
+        })
+    }
+
+    /// `v`, about to be written to member `i` of `agg`, checked with the
+    /// other members that are declared with sizes: a shape, or a carried
+    /// type, each.
+    #[inline(never)]
+    fn agree_with_others(&self, agg: &Agg, layer: bool, i: usize, v: Value, at: Span) -> R<Value> {
+        let mut env = Env::default();
+        let mut deferred = Vec::new();
+        for (k, other) in agg.fields.iter().enumerate() {
+            // The member being written may have moved out for this write.
+            if k == i || matches!(other, Value::Moved) || !self.sized(agg.def, layer, k) {
+                continue;
+            }
+            self.member(
+                agg.def,
+                layer,
+                k,
+                other.clone(),
+                &mut env,
+                &mut deferred,
+                at,
+            )?;
+        }
+        let v = self.member(agg.def, layer, i, v, &mut env, &mut deferred, at)?;
+        self.members_agree(agg.def, layer, deferred, &env, at)?;
+        Ok(v)
+    }
+
+    /// True if member `i` of `def` is declared with any of `def`'s sizes.
+    fn sized(&self, def: DefId, layer: bool, i: usize) -> bool {
+        self.sizes_open(def, layer, i, &Ty::Unknown)
     }
 
     /// A field read after a move left it empty: a fault of the move
@@ -2377,52 +2449,18 @@ impl<'m, 'o> Interp<'m, 'o> {
     }
 
     /// A struct or layer from its fields, each checked against its declared
-    /// type; the struct's or layer's sizes must agree across them.
+    /// type; the struct's or layer's sizes must agree across them. One
+    /// binding of those sizes, made afresh here, serves every field, and
+    /// what a list, map or generic value carries counts too (decision 253).
     #[inline(never)]
     fn construct(&mut self, def: DefId, vals: Vec<Value>, layer: bool, at: Span) -> R<Value> {
-        let (what, names, tys): (&str, Vec<String>, Vec<Ty>) = if layer {
-            let l = self.m.layer_of(def);
-            (
-                "member",
-                l.map(|l| l.members.iter().map(|m| m.name.clone()).collect())
-                    .unwrap_or_default(),
-                l.map(|l| l.members.iter().map(|m| m.ty.clone()).collect())
-                    .unwrap_or_default(),
-            )
-        } else {
-            let s = self.m.struct_of(def);
-            (
-                "field",
-                s.map(|s| s.fields.iter().map(|f| f.name.clone()).collect())
-                    .unwrap_or_default(),
-                s.map(|s| s.fields.iter().map(|f| f.ty.clone()).collect())
-                    .unwrap_or_default(),
-            )
-        };
-        let owner = self.m.def_name(def).to_owned();
         let mut env = Env::default();
         let mut deferred = Vec::new();
         let mut fields = Vec::with_capacity(vals.len());
         for (i, v) in vals.into_iter().enumerate() {
-            let ty = tys.get(i).cloned().unwrap_or(Ty::Unknown);
-            let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
-            match self.conform(v, &ty, &mut env, &mut deferred) {
-                Ok(v) => fields.push(v),
-                Err(e) => {
-                    let name = names.get(i).map_or("?", String::as_str);
-                    let fail = self.mismatch(
-                        e,
-                        &format!("{what} `{name}` of `{owner}`"),
-                        &ty,
-                        &shown,
-                        &env,
-                    );
-                    return Err(self.fail(fail, at));
-                }
-            }
+            fields.push(self.member(def, layer, i, v, &mut env, &mut deferred, at)?);
         }
-        self.deferred(deferred, &env, &format!("the {what}s of `{owner}`"))
-            .map_err(|e| self.fail(e, at))?;
+        self.members_agree(def, layer, deferred, &env, at)?;
         let agg = Rc::new(Agg {
             def,
             fields: fields.into(),
@@ -2432,6 +2470,66 @@ impl<'m, 'o> Interp<'m, 'o> {
         } else {
             Value::Struct(agg)
         })
+    }
+
+    /// `v` checked against member `i` of struct or layer `def`, binding the
+    /// declaration's sizes in `env`: the value itself, then the sizes in
+    /// the type it carries. A list's or map's items are never walked.
+    #[allow(clippy::too_many_arguments)]
+    fn member(
+        &self,
+        def: DefId,
+        layer: bool,
+        i: usize,
+        v: Value,
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+        at: Span,
+    ) -> R<Value> {
+        let m: &'_ Module = self.m;
+        let declared = if layer {
+            m.layer_of(def)
+                .and_then(|l| l.members.get(i))
+                .map(|x| (&x.name, &x.ty))
+        } else {
+            m.struct_of(def)
+                .and_then(|s| s.fields.get(i))
+                .map(|f| (&f.name, &f.ty))
+        };
+        let Some((name, ty)) = declared else {
+            return Ok(v);
+        };
+        // What the message shows, should there be one: the value is moved on.
+        let shown = v.clone();
+        let done = match self.conform(v, ty, env, deferred) {
+            Ok(v) => match self.carried_sizes(&v, ty, env, deferred) {
+                None => return Ok(v),
+                Some(carried) => (Fail::new(""), carried),
+            },
+            Err(e) => (e, type_text(&shown, &|d| m.def_name(d).to_owned())),
+        };
+        let what = if layer { "member" } else { "field" };
+        let what = format!("{what} `{name}` of `{}`", m.def_name(def));
+        Err(self.fail(self.mismatch(done.0, &what, ty, &done.1, env), at))
+    }
+
+    /// The sizes `def`'s members wrote as arithmetic, now that `env` binds
+    /// what it can.
+    fn members_agree(
+        &self,
+        def: DefId,
+        layer: bool,
+        deferred: Vec<(Poly, i64)>,
+        env: &Env,
+        at: Span,
+    ) -> R<()> {
+        if deferred.is_empty() {
+            return Ok(());
+        }
+        let what = if layer { "member" } else { "field" };
+        let what = format!("the {what}s of `{}`", self.m.def_name(def));
+        self.deferred(deferred, env, &what)
+            .map_err(|e| self.fail(e, at))
     }
 
     /// `enum.new`: its fields' values, then the value. Out of line, as the
@@ -3051,6 +3149,24 @@ impl<'m, 'o> Interp<'m, 'o> {
     }
 }
 
+/// True if `ty` has a size written with the variable `d`.
+fn names_size(ty: &Ty, d: DefId) -> bool {
+    let names = |x: &Dim| {
+        x.poly()
+            .is_some_and(|p| p.atoms().any(|a| a == Atom::Name(d)))
+    };
+    match ty {
+        Ty::Tensor(t) => t.shape.prefix.iter().chain(&t.shape.suffix).any(names),
+        Ty::Struct { dims, args, .. } => {
+            dims.iter().any(names) || args.iter().any(|a| names_size(a, d))
+        }
+        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().any(|a| names_size(a, d))
+        }
+        _ => false,
+    }
+}
+
 /// `B = 3, T = 5` for the sizes `p` names that `env` binds, as ` (with …)`.
 fn bindings(p: &Poly, env: &Env, m: &Module) -> String {
     let parts: Vec<String> = p
@@ -3104,17 +3220,35 @@ fn loop_value(i: i128, d: Dtype) -> Value {
 /// known float type within range (decision 79); one whose type comes from a
 /// dtype variable is checked here, with the same rule (decision 85).
 fn float_literal(text: &str, d: Dtype) -> Result<Tensor, Fail> {
-    let x = text.parse::<f64>().unwrap_or(f64::NAN);
-    if x.is_infinite() || !crate::value::float_holds(x, d) {
-        return Err(Fail::new(format!(
+    let too_big = || {
+        Fail::new(format!(
             "the literal {text} doesn't fit `{}`, whose largest finite value is {}",
             d.as_str(),
             crate::value::largest_finite(d)
-        )));
-    }
+        ))
+    };
+    // A constant of a concrete float type is its exact decimal rounded once,
+    // directly to that type (decision 247), so `f32` decides overflow from
+    // its own rounding as the checker does, not from an `f64` first: just
+    // below `f32`'s overflow midpoint, the `f64` rounding lands on the
+    // midpoint itself, which rounds up.
     let data = match d {
-        Dtype::F32 => Data::F32(vec![text.parse::<f32>().unwrap_or(f32::NAN)]),
-        _ => Data::from_f64(d, vec![x]),
+        Dtype::F32 => {
+            let v = text.parse::<f32>().unwrap_or(f32::NAN);
+            if v.is_infinite() {
+                return Err(too_big());
+            }
+            Data::F32(vec![v])
+        }
+        // The narrow types still round through `f64`, a known deviation
+        // until their exact rounding lands (decision 246).
+        _ => {
+            let x = text.parse::<f64>().unwrap_or(f64::NAN);
+            if x.is_infinite() || !crate::value::float_holds(x, d) {
+                return Err(too_big());
+            }
+            Data::from_f64(d, vec![x])
+        }
     };
     Ok(Tensor::scalar(data))
 }

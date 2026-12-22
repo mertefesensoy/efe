@@ -1,3 +1,4 @@
+efe-ir 1
 
 global @B: {integer} untyped @4:1..4:11 {
   %0 = const 4 : {integer} @4:9..4:10

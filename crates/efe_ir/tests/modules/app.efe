@@ -1,0 +1,12 @@
+import geo;
+import geo.shapes;
+import geo.shapes.Lin as lin;
+import geo.shapes.Kind as kind;
+fn describe(s: shapes.Shape) -> str { f"é→{s.name}" }
+fn main() {
+    let café = shapes.square("ş"); print(describe(café), café.sides);
+    print(shapes.corner(ones(4)), contains(["a"], "a"), geo.fill());
+    print(shapes.lin().forward(3.0), lin.forward(3.0));
+    let a = shapes.Kind.Pt; let b = kind.Pt(x: 7); print(a, b);
+    match shapes.Kind.Solid(depth: 2.0) { shapes.Kind.Solid(depth) => print(depth), shapes.Kind.Pt => print("pt") }
+}

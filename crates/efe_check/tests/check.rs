@@ -971,6 +971,29 @@ fn a_literal_must_stay_within_its_float_types_finite_range() {
     // where overflow follows decision 69.
     clean("fn f(u) { u * 1e40; }");
     clean("fn f(x: tensor[E; N]) -> tensor[E; N] where E: float { x * 1e40 }");
+    // ... but one past `f64`, which no float type holds, is a compile error
+    // in typed and untyped code, local or global (decision 245), as a weak
+    // integer literal past `u64` is. The largest finite `f64` still fits.
+    for src in [
+        "fn f() { let c = 1e400; }",
+        "let G = 1e400;",
+        "fn f(u) { u * 1e400; }",
+        "fn f(x: tensor[E; N]) -> tensor[E; N] where E: float { x * 1e400 }",
+    ] {
+        let e = one_error(src);
+        assert_eq!(e.0, K::LiteralRange, "{src}");
+        assert_eq!(
+            e.1,
+            "float literal `1e400` is too large for any float type; the widest, `f64`, holds up to 1.7976931348623157e308",
+            "{src}"
+        );
+    }
+    let e = one_error("fn f() { let c = -1e400; }");
+    assert_eq!(
+        e.1,
+        "float literal `-1e400` is too small for any float type; the widest, `f64`, holds down to -1.7976931348623157e308"
+    );
+    clean("fn f() { let c = 1.7976931348623157e308; let d = -1.7976931348623157e308; }");
     // An integer literal beyond `i128` is too large whatever its type.
     let e = one_error("let Z: f64 = 340282366920938463463374607431768211456;");
     assert!(e.1.contains("is too large for any integer type"), "{}", e.1);

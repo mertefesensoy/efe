@@ -1,0 +1,3 @@
+// The layer `Lin` of `geo.shapes` has a method `forward`; this module is
+// `geo.shapes.Lin`, with a function `forward`.
+pub fn forward(x: f32) -> f32 { x + 100.0 }

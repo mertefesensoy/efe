@@ -6,36 +6,7 @@
 
 mod common;
 
-use common::{golden, ir, root};
-
-/// The programs, so that a missing file fails instead of being skipped.
-const PROGRAMS: &[&str] = &[
-    "bits",
-    "builtins",
-    "carried",
-    "constants",
-    "early_return",
-    "enums",
-    "fstrings",
-    "generics",
-    "grad",
-    "gradual",
-    "layers",
-    "lets",
-    "lists",
-    "maps",
-    "named_args",
-    "patterns",
-    "pipes",
-    "places",
-    "returns",
-    "short_circuit",
-    "sizes",
-    "strings",
-    "text",
-    "type_params",
-    "values",
-];
+use common::{PROGRAMS, golden, ir, root};
 
 #[test]
 fn every_construct_lowers_to_its_golden_ir() {
@@ -61,6 +32,15 @@ fn every_construct_lowers_to_its_golden_ir() {
     }
 }
 
+/// The programs of several files (`tests/modules/app.efe` and what it
+/// imports) print one golden, labelled by module. `efe_cli` checks that `efe
+/// ir` prints the same, from any directory and with CRLF files.
+#[test]
+fn the_module_program_lowers_to_its_golden_ir() {
+    let (_, _, text) = common::module_program();
+    golden(&root().join("crates/efe_ir/tests/modules/app.ir"), &text);
+}
+
 /// The text of program `name`'s function `f`, from the header to its `}`.
 fn function(name: &str, f: &str) -> String {
     let src =
@@ -68,8 +48,12 @@ fn function(name: &str, f: &str) -> String {
             .expect("read a program")
             .replace("\r\n", "\n");
     let text = ir(&src);
+    // A layer's method is `Lin::forward` (decision 250).
+    // A function with size, rank or type variables declares them in
+    // brackets before its parameters (decision 242).
     let start = text
         .find(&format!("fn @{f}("))
+        .or_else(|| text.find(&format!("fn @{f}[")))
         .unwrap_or_else(|| panic!("no function {f}"));
     let end = text[start..]
         .find("\n}\n")
@@ -100,8 +84,8 @@ fn sizes_are_read_from_their_arguments() {
     assert!(f.contains("dim %x, 1 : i64"), "{f}");
     assert!(f.contains("dim %x, -1 : i64"), "{f}");
     // `M` through `o.p.a`.
-    assert!(f.contains("field %o.p : Pair[M]"), "{f}");
-    let f = function("sizes", "Lin.forward");
+    assert!(f.contains("field %o.p : @Pair[M]"), "{f}");
+    let f = function("sizes", "Lin::forward");
     assert!(f.contains("field %self.W : tensor[f32; I, O]"), "{f}");
     // `N` takes its context's type: `f32` beside a float; converted by
     // `f32(N)`, nothing determines it, so it is weak.
@@ -115,17 +99,17 @@ fn a_construction_reads_its_sizes_from_the_members_given() {
     let f = function("layers", "build");
     // `O` comes from the given `W`, for the initializers of `b` and `m`.
     assert!(f.contains("dim %w, 1 : i64"), "{f}");
-    assert!(f.contains("call @Lin.init.b("), "{f}");
+    assert!(f.contains("call @Lin::init::b("), "{f}");
     // `Sq(W: q)` gives `W`, so its initializer doesn't run.
-    assert!(!f.contains("call @Sq.init.W("), "{f}");
+    assert!(!f.contains("call @Sq::init::W("), "{f}");
     assert!(!f.contains("dim.unbound"), "{f}");
 }
 
 #[test]
 fn a_layer_size_is_read_through_a_struct_member() {
     // `K` is `Box`'s `N`, carried by `self.b.v`.
-    let f = function("sizes", "Holder.size");
-    assert!(f.contains("field %self.b : Box[K]"), "{f}");
+    let f = function("sizes", "Holder::size");
+    assert!(f.contains("field %self.b : @Box[K]"), "{f}");
     assert!(f.contains("field %0.v : tensor[f32; K]"), "{f}");
     assert!(f.contains("dim %1, 0"), "{f}");
 }
@@ -259,4 +243,242 @@ fn string_constants_read_back_through_the_lexer() {
     let raw = &line[start + 1..end];
     assert_eq!(raw, r#"a\tb \"c\" \\ \u{200b} \u{7} Ş"#);
     assert_eq!(efe_lexer::unescape(raw), "a\tb \"c\" \\ \u{200B} \u{7} Ş");
+}
+
+/// The `for` headers' variable types in function `f` of `text`, in order:
+/// `for %3 : str in %2 {` gives `str`.
+fn loop_types(text: &str, f: &str) -> Vec<String> {
+    let start = text
+        .find(&format!("fn @{f}("))
+        .or_else(|| text.find(&format!("fn @{f}[")))
+        .unwrap_or_else(|| panic!("no function {f}"));
+    let end = text[start..]
+        .find("\n}\n")
+        .map_or(text.len(), |e| start + e);
+    text[start..end]
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix("for %")?;
+            let (_, rest) = rest.split_once(" : ")?;
+            let (ty, _) = rest.split_once(" in ")?;
+            Some(ty.to_owned())
+        })
+        .collect()
+}
+
+/// Decision 244: a loop variable has the type the checker gives it. Before
+/// it, lowering typed the variable of every loop over a list as `i64`.
+#[test]
+fn every_loop_form_types_its_variable() {
+    let src = "\
+struct Point { x: i64; y: i64; }
+
+fn count[type T](xs: list[T]) -> i64 {
+    let mut n = 0;
+    for x in xs {
+        n = n + 1;
+    }
+    n
+}
+
+fn main() {
+    let words: list[str] = [\"a\", \"b\"];
+    for w in words {
+        print(w);
+    }
+    let nested: list[list[i64]] = [[1, 2], [3]];
+    for row in nested {
+        for v in row {
+            print(v);
+        }
+    }
+    let raw: list[u8] = bytes_to_list(bytes(\"hi\"));
+    for b in raw {
+        print(b);
+    }
+    let by_name = [\"a\": 1, \"b\": 2];
+    for k in keys(by_name) {
+        print(k);
+    }
+    let by_point = [Point(x: 1, y: 2): \"p\"];
+    for p in keys(by_point) {
+        print(p.x);
+    }
+    let n: u8 = 3;
+    for i in 0..n {
+        print(i);
+    }
+    print(count(words));
+}
+";
+    let text = ir(src);
+    // A list of a type parameter, inside the generic.
+    assert_eq!(loop_types(&text, "count"), ["T"], "{text}");
+    assert_eq!(
+        loop_types(&text, "main"),
+        [
+            "str",       // list[str]
+            "list[i64]", // the outer loop of nested lists
+            "i64",       // the inner loop, over one row
+            "u8",        // list[u8]
+            "str",       // keys of a map with string keys
+            "@Point",    // keys of a map with struct keys (decision 248)
+            "u8",        // 0..n with n: u8
+        ],
+        "{text}"
+    );
+}
+
+/// Decision 252 (a): a match arm's bindings have the matched value's type
+/// arguments. Before it, they kept the enum's own type variable (`T` of
+/// `Option`), which names nothing in the function that matches.
+#[test]
+fn match_bindings_take_the_matched_value_s_types() {
+    let src = "\
+enum Tree[type T] { Node(items: list[T], next: Tree[T]), Leaf }
+
+fn main() {
+    let l: list[i64] = [1, 2];
+    let xs = Option.Some(v: l);
+    match xs { Option.Some(v) => print(v), Option.None => print(\"none\") }
+    let r: Result[str, i64] = Result.Ok(v: \"ok\");
+    match r { Result.Ok(v) => print(v), Result.Err(e) => print(e) }
+    let names: list[str] = [\"a\"];
+    let t = Tree.Node(items: names, next: Tree.Leaf);
+    match t { Tree.Node(items, next) => print(items, next), Tree.Leaf => print(\"leaf\") }
+    print(first(xs), same(xs));
+}
+
+fn first[type K](o: Option[list[K]]) -> Option[K] {
+    match o { Option.Some(v) => Option.Some(v: v[0]), Option.None => Option.None }
+}
+
+fn same[type T](o: Option[list[T]]) -> i64 {
+    match o { Option.Some(v) => len(v), Option.None => 0 }
+}
+
+fn dynamic(u) {
+    match u { Option.Some(v) => print(v), Option.None => print(\"none\") }
+}
+";
+    let m = common::lowered(src);
+    let text = efe_ir::print(&m, src);
+    // The types of every arm's bindings in function `f`, in text order.
+    let binds = |f: &str| -> Vec<String> {
+        let f = m.function(m.function_named(f).expect("the function"));
+        let mut out = Vec::new();
+        for op in &f.body.ops {
+            if let efe_ir::OpKind::Match { arms, .. } = &op.kind {
+                for (_, v) in arms.iter().flat_map(|a| &a.binds) {
+                    out.push(ty_name(&m, &f.values[v.0 as usize]));
+                }
+            }
+        }
+        out
+    };
+    assert_eq!(
+        binds("main"),
+        ["list[i64]", "str", "i64", "list[str]", "Tree[str]"],
+        "{text}"
+    );
+    // The caller's own variable stays, whatever the enum calls its own.
+    assert_eq!(binds("first"), ["list[K]"], "{text}");
+    assert_eq!(binds("same"), ["list[T]"], "{text}");
+    // Nothing says what an untyped value carries.
+    assert_eq!(binds("dynamic"), ["unknown"], "{text}");
+    // `same`'s `T` is its own parameter, not `Option`'s.
+    let same = m.function(m.function_named("same").expect("the function"));
+    let efe_ir::OpKind::Match { arms, .. } = &same.body.ops[0].kind else {
+        panic!("{text}")
+    };
+    let (_, v) = arms[0].binds[0];
+    assert_eq!(
+        same.values[v.0 as usize].list_elem(),
+        Some(&efe_check::ty::Ty::Param(same.type_params[0])),
+        "{text}"
+    );
+}
+
+/// A type as the checker's messages write it, for tests of the types in
+/// memory rather than of their IR spelling.
+fn ty_name(m: &efe_ir::Module, ty: &efe_check::ty::Ty) -> String {
+    struct Names<'m>(&'m efe_ir::Module);
+    impl efe_check::ty::Names for Names<'_> {
+        fn def_name(&self, def: efe_resolve::DefId) -> String {
+            self.0.def_name(def).to_owned()
+        }
+        fn var_text(&self, _: u32) -> String {
+            "?".to_owned()
+        }
+    }
+    efe_check::ty::ty_text(ty, &Names(m))
+}
+
+/// Decision 252 (b): what the checker inferred for one call and left open,
+/// and a callee's own variables, are unknown in the caller. Before it, the
+/// first three printed `_` or `_ + 1` for a size that only inference knew,
+/// and the rest the callee's own `N`, `S` and `E`.
+#[test]
+fn a_callee_s_open_variables_are_unknown_in_the_caller() {
+    let src = "\
+fn sized(xs: list[tensor[f32; N]], y: tensor[f32; N]) -> i64 { len(xs) }
+fn grown(o: Option[tensor[f32; N + 1]], y: tensor[f32; N]) -> i64 { N }
+fn ranked(xs: list[tensor[f32; ..S]], y: tensor[f32; ..S]) -> i64 { len(xs) }
+fn typed(xs: list[tensor[E; 2]], y: tensor[E; 2]) -> i64 { len(xs) }
+
+fn main() {
+    let open = [];
+    print(sized(open, ones(3)));
+    print(grown(Option.None, ones(3)));
+    let none = Option.None;
+    print(grown(none, ones(3)));
+    direct(ones(3), ones(2));
+}
+
+fn direct(y: tensor[f32; _], z: tensor[_; 2]) {
+    print(sized([], y), ranked([], y), typed([], z));
+}
+";
+    let m = common::lowered(src);
+    let text = efe_ir::print(&m, src);
+    let made = |f: &str| -> Vec<String> {
+        let f = m.function(m.function_named(f).expect("the function"));
+        f.body
+            .ops
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op.kind,
+                    efe_ir::OpKind::ListNew(_) | efe_ir::OpKind::EnumNew { .. }
+                )
+            })
+            .map(|op| {
+                // In memory, not only in the text: no size but `_`.
+                assert!(
+                    !format!("{:?}", op.ty).contains("Fresh"),
+                    "{:?}\n{text}",
+                    op.ty
+                );
+                ty_name(&m, &op.ty)
+            })
+            .collect()
+    };
+    assert_eq!(
+        made("main"),
+        [
+            "list[tensor[f32; _]]",
+            "Option[tensor[f32; _]]",
+            "Option[tensor[f32; _]]"
+        ],
+        "{text}"
+    );
+    assert_eq!(
+        made("direct"),
+        [
+            "list[tensor[f32; _]]",
+            "list[tensor[f32]]",
+            "list[tensor[_; 2]]"
+        ],
+        "{text}"
+    );
 }

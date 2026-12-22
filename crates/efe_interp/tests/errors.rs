@@ -375,11 +375,9 @@ runtime error: can't convert 1e39 to `f32`, whose largest finite value is 3.4028
         first(at("print(u * (1.0 / 0.0));", "f8e4m3(1.0)")),
         "runtime error: can't convert inf to `f8e4m3`, whose largest finite value is 448"
     );
-    // Past `f64`, no float type holds a literal.
-    assert_eq!(
-        first(at("print(u * 1e400);", "f32(1.0)")),
-        "runtime error: the literal 1e400 is too large for any float type"
-    );
+    // Past `f64`, no float type holds a literal: since decision 245 that is
+    // a compile error (`efe_check`'s float literal range test), and the
+    // interpreter's check stays only as a backstop for IR from elsewhere.
 }
 
 /// An overflow's hint names a type that holds the result (G2's follow-up to

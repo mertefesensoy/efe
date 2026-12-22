@@ -1,0 +1,14 @@
+// A second `let mut` of the same name gets a slot of its own, printed with
+// a number: `$x`, `$x.1`, `$x.2`.
+fn main() {
+    let mut x = 1;
+    x = x + 1;
+    let mut x = x * 10;
+    x = x + 1;
+    if x > 20 {
+        let mut x = "inner";
+        x = x + "!";
+        print(x);
+    }
+    print(x);
+}

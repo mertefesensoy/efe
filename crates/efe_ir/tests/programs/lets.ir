@@ -1,3 +1,4 @@
+efe-ir 1
 
 global @TOP: {integer} untyped @4:1..4:16 {
   %0 = const 48 : {integer} @4:11..4:15

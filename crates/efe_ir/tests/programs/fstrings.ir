@@ -1,3 +1,4 @@
+efe-ir 1
 
 fn @text(%i: i64, %l: f32, %name: str, %t: tensor[f32; 2]) -> str @6:1..8:2 {
   %0 = const "step " : str @7:7..7:12

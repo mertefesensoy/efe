@@ -26,6 +26,9 @@
 //! - An op of type `()` whose value nothing uses (`local.set`, `print`,
 //!   `for`, a terminator) is printed without `%n =` and without a type.
 //! - Slots are `$name` (`$name.1` for a second variable of one name).
+//! - The text starts with the header line `efe-ir 1` (`crate::HEADER`), then
+//!   one blank line, then the declarations. A module with no declarations
+//!   prints the header line alone (decision 238).
 //! - Structs, layers and globals come first, then the functions in source
 //!   order; each global's init is printed in its place, in evaluation order.
 
@@ -34,7 +37,7 @@ use std::fmt::Write as _;
 
 use efe_check::ty::{Names, Ty, write_ty};
 use efe_parser::Span;
-use efe_resolve::{DefId, LineIndex, SourceLines, Sources};
+use efe_resolve::{DefId, DefKind, LineIndex, SourceLines, Sources};
 
 use crate::ir::{Const, FnKind, Function, MemberRole, Module, Op, OpKind, Region, ValueId};
 
@@ -50,7 +53,20 @@ pub(crate) fn print(m: &Module, src: &str, sources: Option<&Sources>) -> String 
         out: String::new(),
     };
     p.module();
-    p.out
+    framed(&p.out)
+}
+
+/// The text around the declarations `body`, which may start with the blank
+/// line that precedes a global or function: the header line, then one blank
+/// line and the declarations. With no declarations the text is the header
+/// line alone (decision 238).
+fn framed(body: &str) -> String {
+    let body = body.strip_prefix('\n').unwrap_or(body);
+    if body.is_empty() {
+        format!("{}\n", crate::HEADER)
+    } else {
+        format!("{}\n\n{body}", crate::HEADER)
+    }
 }
 
 struct Printer<'m, 'l> {
@@ -65,22 +81,96 @@ struct Printer<'m, 'l> {
 struct ModuleNames<'m>(&'m Module);
 
 impl Names for ModuleNames<'_> {
+    /// A declared type (struct, enum or layer) is `@Name` in a type, and so
+    /// is a constant that a size names, as in `global.get @N`: a bare word
+    /// there is always a built-in, an IR word such as `own`, or a variable
+    /// (decisions 248 and 251).
     fn def_name(&self, def: DefId) -> String {
-        self.0.def_name(def).to_owned()
+        let name = item_name(self.0, def);
+        match self.0.defs.get(def.0 as usize).map(|d| d.kind) {
+            Some(DefKind::Struct | DefKind::Enum | DefKind::Layer | DefKind::Const) => {
+                format!("@{name}")
+            }
+            _ => name,
+        }
     }
 
     fn var_text(&self, _var: u32) -> String {
         "_".to_owned()
     }
+
+    /// `own @Lin` for `self` inside the layer's own methods, `@Lin` from
+    /// outside (decision 248).
+    fn layer_name(&self, def: DefId, own: bool) -> String {
+        let name = self.def_name(def);
+        if own { format!("own {name}") } else { name }
+    }
+
+    fn any_argument(&self) -> &'static str {
+        "unknown"
+    }
+}
+
+/// `std.<name>`: a prelude item's name in the text, however the module
+/// spells it (decision 241). A program that declares its own `Option`
+/// leaves the prelude's named `std.Option` in the module, so the prefix is
+/// taken off first.
+fn std_name(name: &str) -> String {
+    format!("std.{}", name.strip_prefix("std.").unwrap_or(name))
+}
+
+/// The text name of declaration `def`: a prelude enum's is `std.<name>`
+/// (decision 241); every other is its declared name.
+fn item_name(m: &Module, def: DefId) -> String {
+    match m.enum_of(def) {
+        Some(e) if e.prelude => std_name(&e.name),
+        _ => m.def_name(def).to_owned(),
+    }
+}
+
+/// The text name of function `f`. A prelude function's is `std.<name>`
+/// (decision 241). A layer's method is `Lin::forward` and a member's
+/// initializer `Lin::init::b`: `.` separates modules and the item, `::` an
+/// item and its members, so a layer `Lin` and a module `Lin` never share a
+/// name (decision 250). `Function::name` keeps `.`, as messages do.
+fn fn_name(m: &Module, f: &Function) -> String {
+    match f.kind {
+        _ if f.prelude => std_name(&f.name),
+        FnKind::Method { layer, def } => {
+            let method = m.def_name(def);
+            let method = method.rsplit('.').next().unwrap_or(method);
+            format!("{}::{method}", item_name(m, layer))
+        }
+        FnKind::Init { layer, member } => {
+            let member = m
+                .layer_of(layer)
+                .and_then(|l| l.members.get(member as usize))
+                .map_or("?", |x| x.name.as_str());
+            format!("{}::init::{member}", item_name(m, layer))
+        }
+        FnKind::Item(_) | FnKind::GlobalInit(_) => f.name.clone(),
+    }
+}
+
+/// The text name of variant `variant` of enum `def`: `Shape::Circle`,
+/// `std.Option::Some` (decision 250).
+fn variant_name(m: &Module, def: DefId, variant: u32) -> String {
+    let name = m
+        .enum_of(def)
+        .and_then(|e| e.variants.get(variant as usize))
+        .map_or("?", |v| v.name.as_str());
+    format!("{}::{name}", item_name(m, def))
 }
 
 /// A function's display names: parameters by name, other values numbered as
-/// the text defines them; slots by name.
-struct Local {
+/// the text defines them; slots by name. `types` is the function's value
+/// types, for the values printed without an op line (decision 243).
+struct Local<'f> {
     names: HashMap<ValueId, String>,
     next: u32,
     used: HashSet<ValueId>,
     slots: Vec<String>,
+    types: &'f [Ty],
 }
 
 impl Printer<'_, '_> {
@@ -165,7 +255,7 @@ impl Printer<'_, '_> {
                 };
                 let init = mem
                     .init
-                    .map(|f| format!(" = @{}", m.function(f).name))
+                    .map(|f| format!(" = @{}", fn_name(m, m.function(f))))
                     .unwrap_or_default();
                 let _ = writeln!(
                     self.out,
@@ -175,7 +265,7 @@ impl Printer<'_, '_> {
                 );
             }
             for (name, f) in &l.methods {
-                let _ = writeln!(self.out, "  fn {name} = @{}", m.function(*f).name);
+                let _ = writeln!(self.out, "  fn {name} = @{}", fn_name(m, m.function(*f)));
             }
             self.out.push_str("}\n");
         }
@@ -226,7 +316,7 @@ impl Printer<'_, '_> {
         let _ = writeln!(
             self.out,
             "enum @{}{params}{bounds} {{ {} }}",
-            e.name,
+            item_name(self.m, e.def),
             variants.join(", ")
         );
     }
@@ -235,7 +325,13 @@ impl Printer<'_, '_> {
         let params: Vec<String> = f
             .params
             .iter()
-            .map(|p| format!("%{}: {}", p.name, self.ty(&p.ty)))
+            .map(|p| {
+                let size = p
+                    .size_of
+                    .map(|d| format!(" size_of {}", self.m.def_name(d)))
+                    .unwrap_or_default();
+                format!("%{}: {}{size}", p.name, self.ty(&p.ty))
+            })
             .collect();
         let ret = if matches!(f.ret, Ty::Unit) {
             String::new()
@@ -243,12 +339,12 @@ impl Printer<'_, '_> {
             format!(" -> {}", self.ty(&f.ret))
         };
         let tape = if f.tape { " tape" } else { "" };
-        let type_params = decl_params(self.m, &[], &f.type_params);
+        let type_params = decl_params(self.m, &f.vars, &f.type_params);
         let bounds = where_clause(self.m, &f.bounds);
         let _ = write!(
             self.out,
             "fn @{}{type_params}({}){ret}{bounds}{tape} {} ",
-            f.name,
+            fn_name(self.m, f),
             params.join(", "),
             self.pos(f.span)
         );
@@ -262,6 +358,7 @@ impl Printer<'_, '_> {
             next: 0,
             used: HashSet::new(),
             slots: Vec::new(),
+            types: &f.values,
         };
         for p in &f.params {
             local.names.insert(p.value, format!("%{}", p.name));
@@ -286,13 +383,13 @@ impl Printer<'_, '_> {
         self.out.push_str("}\n");
     }
 
-    fn region(&mut self, region: &Region, local: &mut Local, depth: usize) {
+    fn region(&mut self, region: &Region, local: &mut Local<'_>, depth: usize) {
         for op in &region.ops {
             self.op(op, local, depth);
         }
     }
 
-    fn value(local: &Local, v: ValueId) -> String {
+    fn value(local: &Local<'_>, v: ValueId) -> String {
         local
             .names
             .get(&v)
@@ -300,21 +397,21 @@ impl Printer<'_, '_> {
             .unwrap_or_else(|| format!("%?{}", v.0))
     }
 
-    fn define(local: &mut Local, v: ValueId) -> String {
+    fn define(local: &mut Local<'_>, v: ValueId) -> String {
         let name = format!("%{}", local.next);
         local.next += 1;
         local.names.insert(v, name.clone());
         name
     }
 
-    fn values(local: &Local, vs: &[ValueId]) -> String {
+    fn values(local: &Local<'_>, vs: &[ValueId]) -> String {
         vs.iter()
             .map(|v| Self::value(local, *v))
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    fn labelled(local: &Local, items: &[(Option<String>, ValueId)]) -> String {
+    fn labelled(local: &Local<'_>, items: &[(Option<String>, ValueId)]) -> String {
         items
             .iter()
             .map(|(label, v)| match label {
@@ -327,7 +424,7 @@ impl Printer<'_, '_> {
 
     /// One op: its line, then its regions. It and [`Self::region`] are the
     /// printer's recursion, so the line is built in [`Self::line`].
-    fn op(&mut self, op: &Op, local: &mut Local, depth: usize) {
+    fn op(&mut self, op: &Op, local: &mut Local<'_>, depth: usize) {
         if !self.line(op, local, depth) {
             return;
         }
@@ -363,23 +460,22 @@ impl Printer<'_, '_> {
     }
 
     /// A `match` arm's pattern: its alternatives joined by ` | ` (`48 |
-    /// 50..58`, `"fn"`, `true`, `_`), or `@Shape.Rect(w: %7, h: %8)` with
+    /// 50..58`, `"fn"`, `true`, `_`), or `@Shape::Rect(w: %7 : f32)` with
     /// the values it binds, which it defines.
     #[inline(never)]
-    fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local) -> String {
+    fn arm_head(&self, arm: &crate::ir::MatchArm, local: &mut Local<'_>) -> String {
         use crate::ir::ArmPattern as P;
         let [P::Variant { def, variant }] = arm.patterns.as_slice() else {
             let alts: Vec<String> = arm.patterns.iter().map(|p| self.alternative(p)).collect();
             return alts.join(" | ");
         };
         let (def, variant) = (*def, *variant);
-        let layout = self.m.enum_of(def);
-        let ename = layout.map_or("?", |e| e.name.as_str());
-        let v = layout.and_then(|e| e.variants.get(variant as usize));
-        let vname = v.map_or("?", |v| v.name.as_str());
+        let name = variant_name(self.m, def, variant);
         if arm.binds.is_empty() {
-            return format!("@{ename}.{vname}");
+            return format!("@{name}");
         }
+        let layout = self.m.enum_of(def);
+        let v = layout.and_then(|e| e.variants.get(variant as usize));
         let binds: Vec<String> = arm
             .binds
             .iter()
@@ -387,24 +483,20 @@ impl Printer<'_, '_> {
                 let fname = v
                     .and_then(|v| v.fields.get(*i as usize))
                     .map_or("?", |f| f.name.as_str());
-                format!("{fname}: {}", Self::define(local, *val))
+                let ty = self.ty(&local.types[val.0 as usize]);
+                format!("{fname}: {} : {ty}", Self::define(local, *val))
             })
             .collect();
-        format!("@{ename}.{vname}({})", binds.join(", "))
+        format!("@{name}({})", binds.join(", "))
     }
 
-    /// One alternative without binds: `@Shape.Empty`, `48`, `50..58`,
+    /// One alternative without binds: `@Shape::Empty`, `48`, `50..58`,
     /// `..0`, `128..`, `true`, `"fn"` (escaped as a string constant is), `_`.
     fn alternative(&self, p: &crate::ir::ArmPattern) -> String {
         use crate::ir::ArmPattern as P;
         match p {
             P::Variant { def, variant } => {
-                let layout = self.m.enum_of(*def);
-                let ename = layout.map_or("?", |e| e.name.as_str());
-                let vname = layout
-                    .and_then(|e| e.variants.get(*variant as usize))
-                    .map_or("?", |v| v.name.as_str());
-                format!("@{ename}.{vname}")
+                format!("@{}", variant_name(self.m, *def, *variant))
             }
             P::Int(n) => n.to_string(),
             P::Range { start, end } => format!(
@@ -426,7 +518,7 @@ impl Printer<'_, '_> {
     /// Writes an op's line; true if it opens regions (the line ends in `{`).
     #[inline(never)]
     #[allow(clippy::too_many_lines)]
-    fn line(&mut self, op: &Op, local: &mut Local, depth: usize) -> bool {
+    fn line(&mut self, op: &Op, local: &mut Local<'_>, depth: usize) -> bool {
         let indent = "  ".repeat(depth);
         let v = |x: ValueId| Self::value(local, x);
         let operands = match &op.kind {
@@ -493,7 +585,7 @@ impl Printer<'_, '_> {
             } => {
                 format!(
                     " @{}({})",
-                    self.m.def_name(*def),
+                    item_name(self.m, *def),
                     Self::values(local, items)
                 )
             }
@@ -502,21 +594,17 @@ impl Printer<'_, '_> {
                 variant,
                 fields,
             } => {
-                let layout = self.m.enum_of(*def);
-                let vname = layout
-                    .and_then(|e| e.variants.get(*variant as usize))
-                    .map_or("?", |v| v.name.as_str());
-                let ename = self.m.def_name(*def);
+                let name = variant_name(self.m, *def, *variant);
                 if fields.is_empty() {
-                    format!(" @{ename}.{vname}")
+                    format!(" @{name}")
                 } else {
-                    format!(" @{ename}.{vname}({})", Self::values(local, fields))
+                    format!(" @{name}({})", Self::values(local, fields))
                 }
             }
             OpKind::Match { value, .. } => format!(" {}", v(*value)),
             OpKind::Call { func, args } | OpKind::CheckCall { func, args } => format!(
                 " @{}({})",
-                self.m.function(*func).name,
+                fn_name(self.m, self.m.function(*func)),
                 Self::values(local, args)
             ),
             OpKind::CallMethod { base, name, args } => {
@@ -561,7 +649,8 @@ impl Printer<'_, '_> {
         // A `for`'s variable is defined in its header.
         let header = if let OpKind::For { var, .. } = &op.kind {
             let iv = Self::define(local, *var);
-            format!("for {iv}{operands}")
+            let ty = self.ty(&local.types[var.0 as usize]);
+            format!("for {iv} : {ty}{operands}")
         } else {
             format!("{name}{operands}")
         };
@@ -609,14 +698,47 @@ fn where_clause(m: &Module, bounds: &[(DefId, efe_parser::BoundKind)]) -> String
     format!(" where {}", parts.join(", "))
 }
 
+/// One size, rank or element-type variable as declared in brackets: `B`,
+/// `..S` or `dtype E` (decision 242).
+fn var_decl(m: &Module, def: DefId) -> String {
+    let name = m.def_name(def);
+    match m.defs.get(def.0 as usize).map(|d| d.kind) {
+        Some(DefKind::RankVar { .. }) => format!("..{name}"),
+        Some(DefKind::DtypeVar { .. }) => format!("dtype {name}"),
+        _ => name.to_owned(),
+    }
+}
+
 fn decl_params(m: &Module, dims: &[DefId], types: &[DefId]) -> String {
     if dims.is_empty() && types.is_empty() {
         return String::new();
     }
     let names: Vec<String> = dims
         .iter()
-        .map(|d| m.def_name(*d).to_owned())
+        .map(|d| var_decl(m, *d))
         .chain(types.iter().map(|t| format!("type {}", m.def_name(*t))))
         .collect();
     format!("[{}]", names.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::framed;
+
+    #[test]
+    fn the_header_comes_first_then_one_blank_line() {
+        // No declarations: the header line alone.
+        assert_eq!(framed(""), "efe-ir 1\n");
+        // Layouts print without a blank line before them ...
+        assert_eq!(
+            framed("struct @S { x: i64 }\n"),
+            "efe-ir 1\n\nstruct @S { x: i64 }\n"
+        );
+        // ... and a global or function with one, which the header's
+        // blank line replaces.
+        assert_eq!(
+            framed("\nfn @main() @1:1..1:13 {\n  return @1:11..1:13\n}\n"),
+            "efe-ir 1\n\nfn @main() @1:1..1:13 {\n  return @1:11..1:13\n}\n"
+        );
+    }
 }

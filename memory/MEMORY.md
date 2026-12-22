@@ -1849,6 +1849,197 @@ Pre-freeze follow-ups, decided with the owner (2026-12-21). Decisions
      - Packed `list[u8]` (decision 223) comes right after the Efe reader.
      - Release packaging returns once the toolchain is independent.
 
+PR 4, the IR freeze candidate, decided with the owner (2026-12-21). These
+are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
+
+233. **Where the IR specification lives.** The `efe-ir 1` grammar and
+     per-operation reference live in `docs/ir/efe-ir-1.md`. After the
+     freeze, that file changes only for wording that leaves the meaning
+     alone. Anything else goes into `docs/ir/efe-ir-2.md`.
+234. **Canonical input only, written with `-o`.** A reader accepts only the
+     canonical bytes the printer writes. `efe ir <file> -o <out>` writes
+     those exact bytes, because Windows PowerShell 5.1's `>` saves UTF-16
+     with a byte-order mark. The specification documents `-o` as the way
+     to produce reader input. Reader errors name what they found
+     (byte-order mark, UTF-16, CRLF, tab) and point to `-o`.
+     `.gitattributes` already keeps the goldens LF.
+235. **Print every missing fact.** Every fact the field audit finds
+     missing from the text, such as `Param::size_of`, is printed
+     explicitly. Readers never recover meaning by scope reasoning.
+236. **Inventory tests, no Rust parser.** Rust tests check that every
+     golden starts with `efe-ir 1`, and exhaustive matches over `OpKind`
+     and the other IR enums make a new variant fail to compile until the
+     reference covers it. The Efe reader in PR 5 stays the first parser.
+237. **`efe ir -o` writes like decision 220.** It stages a temporary file
+     in the destination directory and replaces `<out>` only after a
+     successful write. A compile error or a failed write leaves an
+     existing `<out>` intact.
+238. **Header, then a blank line.** The text starts with `efe-ir 1`, then
+     an empty line, then the declarations. The grammar states exactly what
+     a module with no declarations prints.
+239. **Commits for PR 4.** Commit each planned piece locally once fmt,
+     Clippy and its tests pass, starting with the record and decisions
+     233–239. Ask before any push.
+240. **Spell an initializer's size parameter `size_of`.** A parameter that
+     carries a layer size prints its type and then the size:
+     `fn @Lin.init.b(%O: i64 size_of O)`.
+241. **Every prelude item is named `std.<name>` in the IR.** Prelude enums,
+     structs and functions, and every use of them in types, ops and calls,
+     always print as `@std.<name>` (`std.Option[i64]`,
+     `enum.new @std.Option.None`, `call @std.contains(…)`). This replaces
+     today's spelling, where a prelude enum prints as `@Option` unless the
+     program declares its own `Option`. Imported modules are already
+     qualified everywhere (`@geo.shapes.Shape`). Only IR names change:
+     program output stays `Option.Some(v: 1)`. Because decision 215
+     reserves `std`, the prefix also marks which layouts and functions
+     are the standard library's.
+242. **Function variables go in the declaration brackets.** A function
+     declares its dimension, rank and element-type variables in the
+     bracket that structs already use, before its type parameters:
+     `fn @f[B, ..S, dtype E, type T](…)`.
+243. **Type every value defined without an op line.** Match-arm bindings
+     and the `for` variable carry ` : ty` right after the value:
+     `@std.Option.Some(v: %3 : i64) => {`, `for %3 : i64 in %2 {`.
+244. **Fix the list loop variable's type in PR 4, in its own commit.** A
+     `for` variable has the type the checker gives it: a range literal's
+     bounds' integer type, `i64` for a range value, a list's element type,
+     and `unknown` for an `unknown` iterable. Until now lowering typed the
+     variable of every loop over a list as `i64`. A test pins every loop
+     form, and the record says which analyses read the type.
+245. **Reject an untyped float literal past `f64` at compile time.** A
+     weak or generic float literal beyond `f64`'s finite range fits no float
+     type, so it is a compile error worded like the integer one: "float
+     literal `1e400` is too large for any float type; the widest, `f64`,
+     holds up to 1.7976931348623157e308" (or "too small", with "down to",
+     for a negative one). Valid IR then never holds an unrepresentable
+     `{float}` constant. The interpreter's runtime check stays only as a
+     backstop.
+246. **Exact rounding for the narrow float types gets its own PR before
+     PR 5.** It changes no IR text. Until it lands, a typed `f16`, `bf16`,
+     `f8e4m3` or `f8e5m2` constant rounds through `f64` (decimal to `f64`,
+     then to the type), which is a known deviation from decision 247.
+     - That PR adds one integer-only routine for every float type, `f32`
+       and `f64` included, so Rust's own parse can check the shared path.
+     - The interpreter and the checker's range check both use it.
+     - Tests compare it against Rust's parse on `f32` and `f64`. For `f16`,
+       `bf16` and the `f8` types, they run at every midpoint (just below,
+       exactly at, just above), at each type's largest finite value and
+       overflow threshold, and at the smallest subnormal.
+247. **What a float constant means.** A float constant keeps its source
+     text without underscores.
+     - With a concrete float type, or a dtype variable bound when it runs,
+       a constant is its exact decimal rounded once, to nearest-even,
+       directly to that type, never through `f64`.
+     - A `{float}` constant's value is its decimal rounded once to `f64`
+       when its `const` runs. `adapt` and `global.get` to another float
+       type convert that `f64` with round-to-nearest-even, so a weak
+       constant can round twice, by design. Decisions 128 and 136 stand.
+     - Decision 137's compile-time check for an adapted constant uses the
+       same `f64`-then-convert path, so the check and the run agree at the
+       overflow edge.
+     - The `float_constants` fixture pins both cases:
+       `let x: f32 = 1.000000059604644775390625000001;` is greater than
+       1.0, while the same literal through `let c` and through a top-level
+       `let G` gives exactly 1.0.
+248. **Declared types are named with `@` in types, and an own layer is
+     `own @Lin`.**
+     - Every struct, enum and layer is written `@Name` wherever a type names
+       it, as layouts, ops and calls already do: `%v: @f32`, `list[@Lin]`,
+       `@std.Option[i64]`, `@geo.shapes.Shape`.
+     - The view of a layer from its own methods, where its dimensions are
+       fixed sizes, is `own @Lin`, as in `%self: own @Lin`.
+     - A bare word in a type is then always a built-in, an IR word such as
+       `own`, or a variable from the function's brackets.
+     - Before this, a program's `struct f32` and the built-in `f32` printed
+       the same. The `type_names` fixture pins the difference.
+249. **Type arguments spell the two unknowns apart.** As a type argument,
+     `unknown` is anything and `_` is a scalar of unknown element type, as
+     both already are when they are a whole type: `list[unknown]`,
+     `list[_]`. As a size or a tensor's element type, `_` is unknown, as
+     before. The two behave differently in a run-time check, and both
+     printed `list[_]`.
+250. **`::` separates an item from its members.** `.` separates modules
+     and the item; `::` comes before a layer's method (`@Lin::forward`),
+     a member's initializer (`@Lin::init::b`) and an enum's variant
+     (`@Shape::Circle`, `@std.Option::Some`), wherever they are named. A
+     layer `Lin` and a module `Lin`, or an enum `Shape` and a module
+     `Shape`, printed the same names before. Only IR text changes: program
+     output and diagnostics stay `Option.Some(v: 1)`. The inventory test
+     asserts that function names, and type names, are unique in a module's
+     IR.
+251. **A size that names a constant is `@N`.** `tensor[f32; @N]`, as in
+     `global.get @N`, also when imported (`@geo.N`) and inside a size
+     expression (`@N + 1`). A bare size is always a variable: from the
+     function's or layout's brackets, or one of the function's own layer's
+     sizes.
+252. **Fix the two lowering leaks in PR 4, one commit each.**
+     - (a) A match arm's bindings take the matched value's type arguments.
+       They had the enum's own type variable.
+     - (b) A size, rank or element type the checker inferred for one call
+       and left open, or a callee's own variable, is written as unknown in
+       the caller. A program that passed a later check only through the
+       leak now fails it, as the annotated program does.
+     - The verifier rejects any leftover inference variable, and any
+       variable not declared in the function's or layout's brackets or by
+       the function's own layer.
+253. **A declaration's sizes hold across its members.** `struct.new` and
+     `layer.new` check every member against its declared type, with one
+     binding of the declaration's sizes made afresh for each value built.
+     What a list, map or generic value carries counts, not only a plain
+     tensor's shape.
+     - A write to a field checks the value against the field's type with
+       the sizes and arguments the struct's static type knows
+       (`check %u, field : tensor[f32; 2]` for a `Q[2]`), whatever the
+       field's type is. Before, a write from untyped code was checked only
+       where the type carried something.
+     - Where a size isn't known statically, `field_set` checks the
+       resulting value with one fresh binding, as `struct.new` does. A
+       layer's sizes are never in its type, so its writes always do.
+     - The cost is one shape or carried-type comparison per member. A list
+       or map is never scanned, so one that carries `_` for its items'
+       size passes.
+254. **Checks for items entering a list or map get their own PR before
+     PR 5,** because they change what the IR contains. Today
+     `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into
+     size-2 items, while an annotated literal rejects it.
+     - Audit every way an item enters: `index_set`, `push`, map inserts,
+       `get_or`'s default, and every other built-in or prelude function
+       that stores one.
+     - Lowering emits a check against the static item type where the
+       value's own type leaves something open, and none where the types
+       already prove it, so typed loops keep today's IR and speed.
+     - Rerun the append and grouping scaling tests, the footprint gates
+       and movefuzz.
+     - Until then the specification says what these ops check today, and
+       that it changes before the freeze.
+255. **PR 4b also covers `where` constraints and containers that carry no
+     item size.** Both decide what a backend can trust in the text, so both
+     are settled before PR 5.
+     - `where E: float` on an element-type variable is printed in the IR and
+       checked at run time for untyped callers, as a commit of its own.
+       Every other `where` constraint is audited the same way.
+     - A list or map that doesn't carry its items' size passes for one that
+       names it, and reading an item then gives a value of another size than
+       the line's type says. How to fix it is **open**. The owner prefers a
+       constant-time check when an item is read (indexing, loops, `get`,
+       match bindings) and the container doesn't carry the size its static
+       type claims. The options come with their cost on the hot loops.
+     - Until then the specification says plainly that an item's static size
+       isn't guaranteed in this case.
+     - PRs 4a and 4b start only after PR 4 has been reviewed.
+256. **A type parameter can't take a word that IR types write bare.**
+     `range`, `never`, `unknown` and `own` are rejected on functions,
+     methods, structs and enums, with the message and help line of `str` and
+     `list`. In `fn g[type unknown](x: unknown, u)`, both parameters printed
+     `unknown`, the first meaning the variable and the second any type.
+     - The list comes from the bare words in the type grammar of
+       `docs/ir/efe-ir-1.md`. A test fails if a word is added there that a
+       type parameter can still take.
+     - `own` always stands before an `@`, so it was never ambiguous. It is
+       reserved for clarity.
+     - A size variable may have any of these names, since its position tells
+       it apart. An element-type variable starts with a capital.
+
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
 variants with exhaustiveness, the `match` op, moves and the fuzzer's arms,

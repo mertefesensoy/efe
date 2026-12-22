@@ -1,10 +1,11 @@
+efe-ir 1
 
 global @B: i64 @5:1..5:16 {
   %0 = const 4 : i64 @5:14..5:15
   return %0 @5:14..5:15
 }
 
-fn @text(%logits: tensor[f32; N, 256]) -> tensor[i64; N] @7:1..16:2 {
+fn @text[N](%logits: tensor[f32; N, 256]) -> tensor[i64; N] @7:1..16:2 {
   %0 = const "data/a.txt" : str @8:26..8:38
   %1 = load_bytes %0 : tensor[u8; _] @8:15..8:39
   %2 = const "data/b.txt" : str @9:45..9:57
@@ -15,7 +16,7 @@ fn @text(%logits: tensor[f32; N, 256]) -> tensor[i64; N] @7:1..16:2 {
   %7 = const 8 : {integer} @10:40..10:41
   %8 = sub %6, %7 : {integer} @10:29..10:41
   %9 = global.get @B : i64 @10:43..10:44
-  %10 = randint %5, %8, %9 : tensor[i64; B] @10:18..10:45
+  %10 = randint %5, %8, %9 : tensor[i64; @B] @10:18..10:45
   %11 = const -1 : {integer} @11:25..11:27
   %12 = const 1 : {integer} @11:29..11:30
   %13 = dim %logits, 0 : {integer} @11:32..11:33

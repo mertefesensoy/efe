@@ -1,0 +1,23 @@
+// Decision 249: as a type argument, `unknown` is anything and `_` is a
+// scalar of unknown element type. A check tells them apart: `list[unknown]`
+// takes a list of anything, `list[_]` one of scalars only.
+struct Pair[type T] {
+    v: T;
+    w: list[T];
+}
+
+fn anything(u) -> i64 {
+    let xs: list[_] = u;
+    len(xs)
+}
+
+fn scalars(x: tensor[_; 3], u) -> i64 {
+    let p = Pair(v: x[0], w: u);
+    len(p.w)
+}
+
+fn main() {
+    let words: list[str] = ["a", "b"];
+    let numbers: list[f32] = [1.0];
+    print(anything(words), anything(numbers), scalars(ones(3), numbers));
+}

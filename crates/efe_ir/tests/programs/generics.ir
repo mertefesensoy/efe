@@ -1,5 +1,6 @@
+efe-ir 1
 
-fn @halve(%x: tensor[E; ..S]) -> tensor[E; ..S] @3:1..5:2 {
+fn @halve[dtype E, ..S](%x: tensor[E; ..S]) -> tensor[E; ..S] @3:1..5:2 {
   %0 = const 0.5 : E @4:9..4:12
   %1 = mul %x, %0 : tensor[E; ..S] @4:5..4:12
   %2 = const 1 : {integer} @4:17..4:18

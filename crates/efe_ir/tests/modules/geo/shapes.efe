@@ -1,0 +1,11 @@
+// Overlaps the other files' line numbers on purpose.
+pub let SIDES = 4;
+pub struct Shape { name: str; sides: i64; }
+pub fn square(name: str) -> Shape { Shape(name: name, sides: SIDES) }
+pub fn corner(x: tensor[f32; SIDES]) -> f32 { x[0] }
+pub layer Lin {
+    param w: tensor[f32; 2] = ones(2);
+    fn forward(self, x: f32) -> f32 { sum(self.w) * x }
+}
+pub fn lin() -> Lin { Lin() }
+pub enum Kind { Pt, Solid(depth: f32) }

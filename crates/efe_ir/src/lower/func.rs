@@ -67,6 +67,8 @@ pub(crate) struct Fb<'c, 's, 'a> {
     pub(crate) tape: bool,
     /// The layer whose method or initializer this is.
     pub(crate) layer: Option<DefId>,
+    /// The variables its types may name: its own, and its layer's sizes.
+    pub(crate) scope: Vec<DefId>,
 }
 
 impl<'c, 's, 'a> Fb<'c, 's, 'a> {
@@ -81,6 +83,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             ret: Ty::Unit,
             tape: false,
             layer: None,
+            scope: Vec::new(),
         }
     }
 
@@ -148,7 +151,7 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
     /// `{integer}` or `{float}`. An untyped constant's value is weak too, so
     /// it computes as a local constant does (decision 136).
     pub(crate) fn ty_at(&self, span: Span) -> Ty {
-        self.cx.ty_at(span)
+        self.cx.ty_at(span, &self.scope)
     }
 
     /// The type of value `v`.
@@ -403,8 +406,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         Some(())
     }
 
-    /// Opens the body's region and defines the loop variable, of the bounds'
-    /// integer type.
+    /// Opens the body's region and defines the loop variable with the type
+    /// the checker gives it (`loop_over`): a range literal's bounds' integer
+    /// type, `i64` for a range value, a list's element type, and `unknown`
+    /// for an `unknown` iterable. Until decision 244 a list's variable was
+    /// typed `i64` here whatever its elements were.
     #[inline(never)]
     fn loop_var(&mut self, var: Ident<'a>, iter: &Expr<'a>) -> ValueId {
         let var_ty = match &iter.kind {
@@ -412,7 +418,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
                 || types::scalar("i64"),
                 |b| strip_value(&self.ty_at(b.span)),
             ),
-            _ => types::scalar("i64"),
+            _ => match self.ty_at(iter.span) {
+                list @ Ty::List { .. } => list.list_elem().map_or(Ty::Unknown, strip_value),
+                Ty::Unknown | Ty::Error => Ty::Unknown,
+                _ => types::scalar("i64"),
+            },
         };
         self.begin();
         let iv = self.new_value(var_ty);
@@ -536,11 +546,19 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         for (i, step) in steps.iter().enumerate().rev() {
             let base = bases[i];
             let ty = strip_value(&base_tys[i]);
-            // The value written into a field (Stage G3b2, decision 192).
+            // The value written into a field, against its type with the
+            // value's own arguments and sizes where they are known (Stage
+            // G3b2, decision 192). `field_set` checks the sizes that aren't,
+            // and nothing else checks the rest, so this doesn't depend on
+            // what the type carries (decision 253).
             if i + 1 == steps.len() {
                 if let ExprKind::Field { name, .. } = &step.kind {
-                    if let Some(want) = self.cx.field_type(&base_tys[i], name.name) {
-                        new = self.boundary(new, &want, CheckReason::Field, step.span);
+                    let want = self
+                        .cx
+                        .field_index(&base_tys[i], name.name)
+                        .and_then(|k| self.cx.field_info(&base_tys[i], k));
+                    if let Some((_, want)) = want {
+                        new = self.boundary_if(new, &want, CheckReason::Field, step.span, true);
                     }
                 }
             }
@@ -732,10 +750,15 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             self.ty_at(span)
         };
         let has_value = !matches!(ty, Ty::Unit | Ty::Never);
+        // The bindings' types come from the matched value's (decision 252).
+        let args = match self.ty_of(value) {
+            Ty::Enum { args, .. } => args,
+            _ => Vec::new(),
+        };
         let mut arms = Vec::with_capacity(m.arms.len());
         for arm in &m.arms {
             self.begin();
-            let (patterns, binds) = self.arm_pattern(&arm.pattern);
+            let (patterns, binds) = self.arm_pattern(&arm.pattern, &args);
             self.arm_body(&arm.body, has_value);
             let body = self.end();
             arms.push(MatchArm {
@@ -748,11 +771,16 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
     }
 
     /// An arm's alternatives, and the values it binds, defined at the start
-    /// of the arm's region, in field order (only a lone variant binds).
+    /// of the arm's region, in field order (only a lone variant binds). A
+    /// binding has its field's type with the enum's type parameters replaced
+    /// by `args`, the matched value's arguments, or unknown when the value's
+    /// type doesn't say them. Until decision 252 it kept the enum's own type
+    /// variable, which means nothing in this function.
     #[inline(never)]
     fn arm_pattern(
         &mut self,
         p: &efe_parser::Pattern<'a>,
+        args: &[Ty],
     ) -> (Vec<ArmPattern>, Vec<(u32, ValueId)>) {
         use efe_parser::PatternKind;
         if let PatternKind::Or(alts) = &p.kind {
@@ -770,10 +798,14 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         let Some((def, index, layout)) = self.cx.variant_at(variant.span) else {
             return (vec![ArmPattern::Wild], Vec::new());
         };
+        let params = self.cx.type_params_of(def);
         let declared: Vec<(String, Ty)> = layout
             .fields
             .iter()
-            .map(|f| (f.name.clone(), f.ty.clone()))
+            .map(|f| {
+                let ty = types::subst_params(&f.ty, &params, args);
+                (f.name.clone(), ty)
+            })
             .collect();
         let mut wanted: Vec<(u32, Ident<'a>, Ty)> = Vec::new();
         for f in fields {
@@ -886,6 +918,11 @@ pub(crate) fn lower_fn<'a>(
     let mut fb = Fb::new(cx);
     fb.layer = layer;
     let def = cx.def_of(decl.name);
+    let vars = def
+        .and_then(|d| cx.vars.get(&d).cloned())
+        .unwrap_or_default();
+    let type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
+    fb.scope = cx.scope(layer, &[&vars, &type_params]);
     let mut params = Vec::with_capacity(decl.params.len());
     for p in &decl.params {
         let self_param = cx
@@ -906,9 +943,6 @@ pub(crate) fn lower_fn<'a>(
         });
     }
     fb.ret = decl.ret.as_ref().map_or(Ty::Unit, |t| cx.annotation(t));
-    let vars = def
-        .and_then(|d| cx.vars.get(&d).cloned())
-        .unwrap_or_default();
     fb.find_dim_sources(&params, &vars);
     if let Some(body) = &decl.body {
         let at = body.tail.as_ref().map_or(body.span, |t| t.span);
@@ -937,7 +971,7 @@ pub(crate) fn lower_fn<'a>(
             .to_owned(),
     };
     let mut f = fb.finish(name, kind, params, vars, span);
-    f.type_params = def.map(|d| cx.type_params_of(d)).unwrap_or_default();
+    f.type_params = type_params;
     f.bounds = cx.bounds_of(&f.type_params);
     f
 }
@@ -958,6 +992,7 @@ pub(crate) fn lower_init<'a>(
         .get(&(layer, member))
         .cloned()
         .unwrap_or_default();
+    fb.scope = cx.scope(Some(layer), &[]);
     let mut params = Vec::with_capacity(dims.len());
     for d in &dims {
         let value = fb.new_value(types::scalar("i64"));
