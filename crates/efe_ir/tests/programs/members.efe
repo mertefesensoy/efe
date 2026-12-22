@@ -1,0 +1,48 @@
+// Decision 253: what building a struct and writing a field check. The
+// sizes a struct's type knows are in the `check` before a write; the ones
+// it doesn't know are checked by `struct.new` and `field_set` themselves.
+struct Batch[N] {
+    rows: list[tensor[f32; N]];
+    mean: tensor[f32; N];
+    step: i64;
+}
+
+layer Scale {
+    param w: tensor[f32; D];
+    param b: tensor[f32; D];
+}
+
+// Nothing is known about `rows`: the check leaves `Batch`'s `N` unknown.
+fn build(rows, mean: tensor[f32; N], twice: tensor[f32; N]) -> Batch[N] {
+    Batch(rows: rows, mean: mean + twice, step: 0)
+}
+
+// A `Batch[2]`: each write from untyped code is checked with its size.
+fn write(b: Batch[2], rows, mean, step) -> Batch[2] {
+    let mut out = b;
+    out.rows = rows;
+    out.mean = mean;
+    out.step = step;
+    out
+}
+
+// A `Batch` of any size: `field_set` checks the result.
+fn write_any(b: Batch, mean: tensor[f32; _]) -> Batch {
+    let mut out = b;
+    out.mean = mean;
+    out
+}
+
+// A layer's sizes are never in its type.
+fn shift(s: Scale, b) -> Scale {
+    let mut out = s;
+    out.b = b;
+    out
+}
+
+fn main() {
+    let rows: list[tensor[f32; 2]] = [ones(2)];
+    let b = build(rows, ones(2), ones(2));
+    print(write(b, rows, zeros(2), 3), write_any(b, zeros(2)));
+    print(shift(Scale(w: ones(2), b: zeros(2)), ones(2)).b);
+}

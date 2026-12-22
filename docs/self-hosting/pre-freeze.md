@@ -10,13 +10,18 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 2 · Match checking | Fold typed known integer expressions and maintain coverage intervals incrementally | Existing diagnostics are byte-identical. New pattern errors name the failing operation and values. Recheck 20,000, 40,000 and 80,000 arms. |
 | 3 · Directory-listing cache | Cache exact directory names for each entry-file load | Enumerate each directory once per load. Loading scales linearly at 1,500, 3,000 and 6,000 modules. |
 | 4 · IR freeze candidate | Header, written grammar, metadata audit and goldens | The printer emits the candidate format and every fact the backend needs is accounted for. |
+| 4a · Exact float rounding | One integer-only decimal-to-float routine for every float type, in the interpreter and the checker's range check (decision 246) | It matches Rust's parse on `f32` and `f64`, and is right at every midpoint, limit and smallest subnormal of `f16`, `bf16` and the `f8` types. |
+| 4b · Items entering lists and maps | Check a value whose own type leaves something open against the static item type, on every way in (decision 254) | A size-3 tensor no longer enters size-2 items. Typed loops keep today's IR and speed. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
 Merge PR 2 before generating PR 4's goldens because match checking can change
 the IR that programs produce. PR 1 changes move analysis inside the interpreter,
 so it can proceed independently of the freeze candidate, as can PR 3. The Efe
-reader follows the freeze candidate.
+reader follows the freeze candidate. PRs 4a and 4b came out of PR 4's audit.
+Both must merge before PR 5: 4b changes what the IR contains, and 4a makes
+the interpreter do what the specification says. They don't depend on each
+other.
 
 After the Efe reader, packed `list[u8]` (decision 223) comes next, then
 Efe's own assembler and PE executable writer. The
@@ -182,6 +187,33 @@ module and the prelude, with Unicode before a reported column. Check the
 exclusive end, CRLF and deterministic output from different checkout
 directories. Include G4 module and file-I/O fixtures alongside the
 existing construct goldens and large training snapshot.
+
+## PR 4a · Exact float rounding
+
+A typed `f16`, `bf16`, `f8e4m3` or `f8e5m2` constant still rounds twice,
+from its decimal to `f64` and then to its type. The specification says once
+(decision 247). Add one integer-only routine for every float type, `f32` and
+`f64` included, so Rust's own parse can check the shared path. The
+interpreter and the checker's range check both use it. It changes no IR
+text.
+
+Compare it with Rust's parse on `f32` and `f64`. For the narrow types, test
+every midpoint (just below, exactly at, just above), each type's largest
+finite value and overflow threshold, and the smallest subnormal.
+
+## PR 4b · Items entering lists and maps
+
+`l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into a list
+or map of size-2 items when `u` is untyped, while an annotated list literal
+emits `check %u, annotation : tensor[f32; 2]` and rejects it. The collection
+then carries an unknown size, which later checks accept.
+
+Audit every way an item enters a list or map: `index_set`, `push`, map
+inserts, `get_or`'s default, and any other built-in or prelude function that
+stores one. Have lowering emit a check against the static item type when the
+value's own type leaves something open. Emit none where the types already
+prove it. Rerun the append and grouping scaling tests, the footprint gates
+and movefuzz.
 
 ## PR 5 · Efe reader and freeze gate
 

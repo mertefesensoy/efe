@@ -543,11 +543,19 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         for (i, step) in steps.iter().enumerate().rev() {
             let base = bases[i];
             let ty = strip_value(&base_tys[i]);
-            // The value written into a field (Stage G3b2, decision 192).
+            // The value written into a field, against its type with the
+            // value's own arguments and sizes where they are known (Stage
+            // G3b2, decision 192). `field_set` checks the sizes that aren't,
+            // and nothing else checks the rest, so this doesn't depend on
+            // what the type carries (decision 253).
             if i + 1 == steps.len() {
                 if let ExprKind::Field { name, .. } = &step.kind {
-                    if let Some(want) = self.cx.field_type(&base_tys[i], name.name) {
-                        new = self.boundary(new, &want, CheckReason::Field, step.span);
+                    let want = self
+                        .cx
+                        .field_index(&base_tys[i], name.name)
+                        .and_then(|k| self.cx.field_info(&base_tys[i], k));
+                    if let Some((_, want)) = want {
+                        new = self.boundary_if(new, &want, CheckReason::Field, step.span, true);
                     }
                 }
             }

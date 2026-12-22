@@ -6,17 +6,17 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use efe_check::dim::Poly;
+use efe_check::dim::{Dim, Poly};
 use efe_check::ty::{Dt, Rest, Ty};
 use efe_ir::{CheckReason, FuncId, Op, ValueId};
 use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
 use super::sites::Site;
-use super::{Env, Frame, Interp, R};
+use super::{Env, Frame, Interp, R, subst_params};
 use crate::carried::{Clash, HAS_DT, RtDt, RtKind, RtTy, SHARED, WEAK};
 use crate::error::Fail;
-use crate::value::{ListVal, Value};
+use crate::value::{Agg, ListVal, Value};
 
 /// The deepest a check walks a wanted type (a static type of the program,
 /// within the parser's nesting limit) before it stops checking.
@@ -470,6 +470,70 @@ impl<'m> Interp<'m, '_> {
                 Err(self.mismatch(Fail::new(""), what, want, &self.types.show(&got), env))
             }
         }
+    }
+
+    /// The sizes in the type `v` carries, matched to those of `want`, a
+    /// member's declared type, with the struct's or layer's one binding
+    /// `env`: the text of the carried type if they don't fit. The items
+    /// aren't walked, so this costs the same at any length (decision 253).
+    pub(super) fn carried_sizes(
+        &self,
+        v: &Value,
+        want: &Ty,
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+    ) -> Option<String> {
+        if let (Ty::Struct { dims, args, .. }, Value::Struct(a)) = (want, v) {
+            if self.nested_sizes(a, dims, args, env, deferred).is_err() {
+                return Some(self.types.show(&self.types.of_value(v)));
+            }
+        }
+        if !carries(want) {
+            return None;
+        }
+        let got = self.types.of_value(v);
+        self.fit(want, &got, env, deferred, &mut Binds::new(), 0, 0)
+            .err()
+            .map(|_| self.types.show(&got))
+    }
+
+    /// The sizes a struct held by a member has by what its own fields
+    /// carry, matched to `dims`, the sizes the member's type gives it:
+    /// `conform` reads them from its tensors alone. Depth is the type's,
+    /// not the data's: a struct can't hold itself but through a list, map
+    /// or enum, which this doesn't enter.
+    fn nested_sizes(
+        &self,
+        a: &Agg,
+        dims: &[Dim],
+        args: &[Ty],
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+    ) -> Result<(), Fail> {
+        let Some(layout) = self.m.struct_of(a.def) else {
+            return Ok(());
+        };
+        if layout.dims.is_empty() {
+            return Ok(());
+        }
+        let mut inner = Env::default();
+        let mut inner_deferred = Vec::new();
+        for (f, val) in layout.fields.iter().zip(a.fields.iter()) {
+            let ty = subst_params(&f.ty, &layout.type_params, args);
+            self.conform(val.clone(), &ty, &mut inner, &mut inner_deferred)?;
+            if self
+                .carried_sizes(val, &ty, &mut inner, &mut inner_deferred)
+                .is_some()
+            {
+                return Err(Fail::new(""));
+            }
+        }
+        for (d, want) in layout.dims.iter().zip(dims) {
+            if let Some(&size) = inner.dims.get(d) {
+                self.dim(want, size, env, deferred)?;
+            }
+        }
+        Ok(())
     }
 
     /// `check.call @f(…)` (decision 195): the arguments checked by

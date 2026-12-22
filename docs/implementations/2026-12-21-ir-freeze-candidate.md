@@ -337,6 +337,36 @@ None planned. This change is structural.
      - The verifier rejects any leftover inference variable, and any
        variable not declared in the function's or layout's brackets or by
        the function's own layer.
+253. **A declaration's sizes hold across its members.** `struct.new` and
+     `layer.new` check every member against its declared type, with one
+     binding of the declaration's sizes made afresh for each value built.
+     What a list, map or generic value carries counts, not only a plain
+     tensor's shape.
+     - A write to a field checks the value against the field's type with
+       the sizes and arguments the struct's static type knows
+       (`check %u, field : tensor[f32; 2]` for a `Q[2]`), whatever the
+       field's type is. Before, a write from untyped code was checked only
+       where the type carried something.
+     - Where a size isn't known statically, `field_set` checks the
+       resulting value with one fresh binding, as `struct.new` does. A
+       layer's sizes are never in its type, so its writes always do.
+     - The cost is one shape or carried-type comparison per member. A list
+       or map is never scanned, so one that carries `_` for its items'
+       size passes.
+254. **Checks for items entering a list or map get their own PR before
+     PR 5,** because they change what the IR contains. Today
+     `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into
+     size-2 items, while an annotated literal rejects it.
+     - Audit every way an item enters: `index_set`, `push`, map inserts,
+       `get_or`'s default, and every other built-in or prelude function
+       that stores one.
+     - Lowering emits a check against the static item type where the
+       value's own type leaves something open, and none where the types
+       already prove it, so typed loops keep today's IR and speed.
+     - Rerun the append and grouping scaling tests, the footprint gates
+       and movefuzz.
+     - Until then the specification says what these ops check today, and
+       that it changes before the freeze.
 
 ## 6. Verification
 
@@ -424,8 +454,8 @@ before.
     every loop form at runtime.
   - 18 are lowering-only fixtures with no `fn main()`, and print the same
     error with exit 1.
-  - The sample exits 3 in both, because the Tiny Shakespeare dataset is not
-    downloaded.
+  - The sample exits 3 in both, because it ran from a worktree without the
+    `data/` directory. Its training is timed under decision 253 below.
 - **Checks:**
   - fmt, `clippy -D warnings` and `rustdoc -D warnings` are clean;
   - `cargo test --workspace` passes 1,037 tests, and `--release` passes
@@ -481,6 +511,82 @@ binding is its own `V`).
 - Movefuzz writes at a match binding's item and at the binding itself, and
   counts the programs in which such a write ran.
 
+### Finding: sizes across a struct's or layer's members (decision 253)
+
+**What was wrong.** For `struct Q[N] { a: list[tensor[f32; N]]; b: tensor[f32; N]; }`:
+
+- Building `Q(a: u)` from untyped code printed
+  `check %u, field : list[tensor[f32; N]]` in a function that has no `N`, or
+  has its own. The text couldn't say which was meant.
+- That check bound `Q`'s `N` in the calling function's frame. A function
+  that built a `Q` of size 2 and then one of size 3 failed on the second, a
+  valid program (the same on `062380d`).
+- `struct.new` compared only plain tensors, so a size-2 list beside a size-3
+  tensor passed.
+- A write checked almost nothing: `p.b = u` put a size-3 tensor in a
+  `Q[2]`, `p.k = u` put `"text"` in an `i64` field, and `l.b = ones(4)` left
+  a layer whose sizes disagreed, even in typed code.
+
+**The rule.** `struct.new` and `layer.new` match every member to its declared
+type with one fresh binding, reading what lists, maps and generic values
+carry. A field write emits a `check` with the sizes the static type knows
+wherever the value's type leaves something open. Where a size isn't known
+statically, `field_set` matches the members declared with sizes again. The
+specification's "Members" section states it step by step, and "Carried
+types" says what the checks read.
+
+**Behaviour changes.** These programs used to run and now stop with a
+runtime error, all at the construction or write that breaks a size or type:
+
+- a construction or write whose sizes disagree through a list, map or
+  generic argument;
+- a write from untyped code of the wrong element type, rank or kind;
+- a layer member of a size that disagrees with the others, from typed code
+  too;
+- resizing a layer, or a struct whose sizes its type doesn't know, one
+  member at a time (`l.W = …; l.b = …;`). Build a new value instead. Typed
+  code with known sizes already refused this at compile time.
+
+One program that used to fail now runs: building the same struct with two
+sizes in one function.
+
+**Limits.** No check scans a list or map. These pass:
+
+- a list built under a type with an unknown size (`list[tensor[f32; _]]`),
+  or holding items of two sizes, because it carries `_`;
+- a list whose type names a constant size, because that type isn't closed
+  and the list carries what its items have joined to, which for an empty
+  list is nothing;
+- a list of structs, because a carried type has no struct sizes.
+
+`a_list_that_carries_no_size_passes` pins the first and the last.
+
+**Cost.** One shape or carried-type comparison per member. The scaling test
+runs 5,000 and 20,000 steps of building a struct around a growing list,
+writing the list back to its field, and growing a map in a field: linear, and
+at most one copy each.
+
+**Training time.** The tiny transformer's quick run (300 steps, seed 0, Tiny
+Shakespeare), `a727c51` against this change, five A-B-B-A blocks each. Windows
+11, rustc 1.95.0, the owner's apps open. Output is byte-identical.
+
+| Measure | Before | After | After ÷ before, by block |
+|---|---:|---:|---|
+| Wall time, median of 10 | 26.996 s | 27.789 s | 1.011, 1.043, 1.064, 1.032, 1.016; median 1.032 |
+| CPU time on one core, both built in one directory, median of 10 | 32.844 s | 33.219 s | 0.999, 1.000, 1.012, 1.018, 1.025; median 1.012 |
+| Time inside struct and layer construction, one instrumented run | 23.4 ms | 9.1 ms | |
+
+The totals are 1 to 3% higher, and the rule isn't why: the run builds 5,600
+structs and layers and has no `field_set`, and building them takes 9 ms of
+27 s. That is less than before, because the old code formatted a message for
+every field whether or not it failed. What is left is most likely where the
+compiler put the hot tensor loops, which this change doesn't touch; that
+wasn't confirmed.
+
+**Tests.** `crates/efe_interp/tests/members.rs`. On `a727c51`, 7 of its 8
+tests fail; the scaling test passes there too, so it guards what was linear
+before.
+
 ### Specification
 
 - `docs/ir/efe-ir-1.md` was written from `print.rs`, `ir.rs`, the type writer (`efe_check::ty`), the lexer's escape, number and identifier rules, and the goldens. Two runtime facts were checked by running programs: the layout `print` gives (`2 s loss: 3`, then an empty line for `print()`) and the error for a missing map key.
@@ -528,6 +634,14 @@ binding is its own `V`).
 
 ### TODOs
 
+- **A list literal beside a struct's size.** `Q(a: [zeros(2)])` is a compile
+  error ("the items of a list must have one type: `tensor[f32; N]` and
+  `tensor[f32; 2]`"), while the same list through an annotated `let` works.
+  A call has the same problem: with
+  `fn g(y: tensor[f32; N], xs: list[tensor[f32; N]])`, `g(ones(3), [])` is
+  rejected. `expect_call_args` gives a literal the callee's own size, rank
+  and element-type variables; it erases only type parameters. Same on
+  `062380d`. Not for this PR.
 - **Specification examples still to come.** No golden yet has a repeated slot name (`$name.1`), a module-qualified name (`@geo.shapes.Shape`) or integer text with a float type, so the specification states those rules without an example. The G4 module fixtures and the inventory fixtures (pieces 4 and 5) should add them.
 - **Declared types with built-in names.** The checker rejects a type
   parameter named `f32` ("`f32` is already a built-in type"), but accepts

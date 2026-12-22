@@ -411,10 +411,10 @@ the op's location.
 | `map.new %k: %v, …` | `map[K, V]` | A map of the pairs in order. With no operands it is `[:]`. |
 | `range %a..%b` | `range` | Either bound may be absent. The end is exclusive. |
 | `index %b[%i, …]` | | One integer per dropped dimension, or a range per sliced one. On a list, one integer. On a map, a key; a missing key is a runtime error. |
-| `index_set %b[%i, …], %v` | `%b`'s | The value form of `b[i] = v`: `%b` with that element replaced. A map gains or replaces the key. |
+| `index_set %b[%i, …], %v` | `%b`'s | The value form of `b[i] = v`: `%b` with that element replaced. A map gains or replaces the key. On a list or map, see [items](#items). |
 | `field %b.f`, `field %b.?f` | | A struct field or layer member. `?f` means `%b`'s type is unknown, so the field is looked up by name at run time; there `T` on a tensor transposes. |
-| `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`. |
-| `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order. |
+| `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`: `%b` with that field or member replaced, checked as [members](#members) says. |
+| `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
 | `enum.new @E.V(%a, …)`, `enum.new @E.V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
 | `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. |
 | `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label. |
@@ -433,6 +433,110 @@ the op's location.
 | `return [%v]` | | Leaves the function, from any depth. |
 | `condition %c` | | Ends a `while` condition region. |
 | `unreachable` | | Ends a region whose end can't be reached. |
+
+### Carried types
+
+A list, a map and a value of a generic enum carry a type at run time: the
+list its element type, the map its key and value types, the enum its type
+arguments. A check compares that type and never looks at the items, so it
+costs the same at any length. A backend must keep these types, because the
+checks below read them.
+
+- **What is in one.** A tensor's element type, rank and sizes; `str`,
+  `()` and `range`; a struct or enum with its type arguments, but not a
+  struct's sizes; a layer; a list or map with what it carries. Any part may
+  be unknown.
+- **When a value is made.** `list.new`, `map.new` and `enum.new` whose
+  line's type is closed give the value that type. A closed type names no
+  variable, constant size, `..`, `unknown`, unknown element type or weak
+  number; an unknown size `_` may appear and is carried as unknown. Any
+  other `list.new` or `map.new` joins the types of its operands, starting
+  from unknown. Any other `enum.new` starts from the arguments of its line's
+  type that are closed, and finds the rest from its fields.
+- **When it changes.** Adding or replacing an item joins the carried type
+  with the item's.
+- **Joining.** An unknown part takes the other's. Two sizes that differ
+  become unknown. A weak integer takes any number type, a weak float any
+  float type, and a weak integer with a weak float is a weak float. Any
+  other difference is a runtime error.
+
+A value of another kind has the type its own contents give it: a tensor its
+element type and shape, a struct the type arguments its fields imply.
+
+### Members
+
+`struct.new` and `layer.new` check their operands against the declaration
+(decision 253):
+
+1. Start with none of the declaration's own sizes bound. The binding belongs
+   to this one op: it isn't shared with another construction, nor with the
+   function's variables of the same name.
+2. Take the members in declared order. Match each operand to its member's
+   declared type `D`, all with the same binding:
+   - a tensor's element type and rank must be `D`'s; a weak number becomes
+     `D`'s element type, and is an error if that can't hold it;
+   - a size in `D` that is one unbound variable binds to the tensor's size
+     there; a bound variable, a number or a constant must equal it; `_` and
+     `..` match anything;
+   - a size with arithmetic is compared once every member has been matched,
+     if everything in it is bound by then;
+   - a struct must be of `D`'s declaration. Its fields are matched to their
+     own declared types with a new binding for that struct and `D`'s type
+     arguments in place of its type parameters. Then the sizes that binding
+     found are matched to the sizes `D` gives the struct;
+   - a layer must be of `D`'s declaration, and its members aren't looked at
+     again;
+   - a list, map or enum must be of `D`'s kind or declaration, and the type
+     it carries is matched to `D`'s arguments in the same way. A part of
+     the carried type that is unknown matches anything. The items aren't
+     looked at;
+   - `str`, `()`, `range` and `bool` must be the same type, and `unknown` or
+     a type parameter matches any value. Where one member's declared type
+     names a type parameter twice, what the two parts carry must agree;
+     across members it isn't compared.
+3. Any mismatch is a runtime error at the op's location.
+
+```efe-ir
+  %2 = check %rows, field : list[tensor[f32; _]] @17:5..17:51
+  %3 = struct.new @Batch(%2, %0, %1) : @Batch[N] @17:5..17:51
+```
+
+So a list carrying an unknown item size passes, as does a list of structs,
+whose sizes a carried type doesn't have.
+
+`field_set` replaces one member. Its rule covers structs and layers alike:
+
+- The value written isn't checked against the member's element type here. A
+  `check %v, field` before the op does that where the value's own type
+  leaves something open. That check names the sizes the struct's type
+  knows: `tensor[f32; 2]` for a field declared `tensor[f32; N]` of a
+  `@Q[2]`. With `.?f` there is no such check, and `field_set` itself matches
+  the value to the member's declared type, with a binding of its own.
+- If the member's declared type names one of the declaration's sizes and
+  the line's type doesn't give that size, the result is matched as in steps
+  1 to 3. The other members whose declared types name a size of the
+  declaration come first, in declared order, and the value written comes
+  last. The line's type gives a size when it is a struct type with a known
+  size in that place. A layer's type never gives one, and neither does
+  `unknown`.
+- Otherwise nothing more is checked.
+
+```efe-ir
+  %4 = check %mean, field : tensor[f32; 2] @24:5..24:13
+  %5 = field_set %3.mean, %4 : @Batch[2] @24:5..24:13
+```
+
+### Items
+
+**This changes before the freeze (decision 254).** Today `index_set` on a
+list or map, `push`, `insert`, `concat` and the prelude functions built on
+them check an item only by joining its type to the carried type. An item of
+another element type, rank or kind is a runtime error. An item of another
+size isn't: the carried size becomes unknown, even where the static type
+`list[tensor[f32; 2]]` says otherwise. PR 4b makes lowering emit a `check`
+for such an item where its own type leaves the size open.
+
+### Reasons, built-ins and options
 
 **Check reasons:**
 

@@ -25,6 +25,7 @@ const PROGRAMS: &[&str] = &[
     "lets",
     "lists",
     "maps",
+    "members",
     "named_args",
     "patterns",
     "pipes",

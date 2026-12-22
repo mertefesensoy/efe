@@ -13,11 +13,12 @@ toolchain is the working seed and the reference for how programs behave.
 It can already train models on the CPU.
 
 **Next action** — Build PR 4, the IR freeze candidate, from the
-[five-PR pre-freeze plan](docs/self-hosting/pre-freeze.md). The repeated-key
+[pre-freeze plan](docs/self-hosting/pre-freeze.md). The repeated-key
 moves (#31), match checker (#32) and directory cache (#33) have merged.
 PR 4 adds the `efe-ir 1` header, the written grammar and operation reference
-in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PR 5's
-Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden
+in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PRs 4a
+(exact float rounding) and 4b (checks for items entering lists and maps)
+follow it, and both must merge before PR 5. PR 5's Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden
 round trip.
 
 ## Where to pick up

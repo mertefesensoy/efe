@@ -842,8 +842,19 @@ impl<'a> Fb<'_, '_, 'a> {
                             .struct_layout(def)
                             .map(|s| s.fields.iter().map(|f| Some(f.ty.clone())).collect())
                             .unwrap_or_default();
-                        let wants: Vec<Option<Ty>> =
-                            names.iter().map(|n| self.cx.field_type(&ty, n)).collect();
+                        // The struct's own sizes are unknown here:
+                        // `struct.new` checks them, with one binding for
+                        // every field (decision 253).
+                        let dims: Vec<efe_resolve::DefId> = self
+                            .cx
+                            .struct_layout(def)
+                            .map(|s| s.dims.clone())
+                            .unwrap_or_default();
+                        let wants: Vec<Option<Ty>> = names
+                            .iter()
+                            .map(|n| self.cx.field_type(&ty, n))
+                            .map(|t| t.map(|t| types::forget(&t, &dims)))
+                            .collect();
                         let fields = fields
                             .into_iter()
                             .zip(wants)

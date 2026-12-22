@@ -1982,6 +1982,36 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      - The verifier rejects any leftover inference variable, and any
        variable not declared in the function's or layout's brackets or by
        the function's own layer.
+253. **A declaration's sizes hold across its members.** `struct.new` and
+     `layer.new` check every member against its declared type, with one
+     binding of the declaration's sizes made afresh for each value built.
+     What a list, map or generic value carries counts, not only a plain
+     tensor's shape.
+     - A write to a field checks the value against the field's type with
+       the sizes and arguments the struct's static type knows
+       (`check %u, field : tensor[f32; 2]` for a `Q[2]`), whatever the
+       field's type is. Before, a write from untyped code was checked only
+       where the type carried something.
+     - Where a size isn't known statically, `field_set` checks the
+       resulting value with one fresh binding, as `struct.new` does. A
+       layer's sizes are never in its type, so its writes always do.
+     - The cost is one shape or carried-type comparison per member. A list
+       or map is never scanned, so one that carries `_` for its items'
+       size passes.
+254. **Checks for items entering a list or map get their own PR before
+     PR 5,** because they change what the IR contains. Today
+     `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into
+     size-2 items, while an annotated literal rejects it.
+     - Audit every way an item enters: `index_set`, `push`, map inserts,
+       `get_or`'s default, and every other built-in or prelude function
+       that stores one.
+     - Lowering emits a check against the static item type where the
+       value's own type leaves something open, and none where the types
+       already prove it, so typed loops keep today's IR and speed.
+     - Rerun the append and grouping scaling tests, the footprint gates
+       and movefuzz.
+     - Until then the specification says what these ops check today, and
+       that it changes before the freeze.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
