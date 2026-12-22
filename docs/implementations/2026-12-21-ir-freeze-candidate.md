@@ -307,6 +307,36 @@ None planned. This change is structural.
        `own`, or a variable from the function's brackets.
      - Before this, a program's `struct f32` and the built-in `f32` printed
        the same. The `type_names` fixture pins the difference.
+249. **Type arguments spell the two unknowns apart.** As a type argument,
+     `unknown` is anything and `_` is a scalar of unknown element type, as
+     both already are when they are a whole type: `list[unknown]`,
+     `list[_]`. As a size or a tensor's element type, `_` is unknown, as
+     before. The two behave differently in a run-time check, and both
+     printed `list[_]`.
+250. **`::` separates an item from its members.** `.` separates modules
+     and the item; `::` comes before a layer's method (`@Lin::forward`),
+     a member's initializer (`@Lin::init::b`) and an enum's variant
+     (`@Shape::Circle`, `@std.Option::Some`), wherever they are named. A
+     layer `Lin` and a module `Lin`, or an enum `Shape` and a module
+     `Shape`, printed the same names before. Only IR text changes: program
+     output and diagnostics stay `Option.Some(v: 1)`. The inventory test
+     asserts that function names, and type names, are unique in a module's
+     IR.
+251. **A size that names a constant is `@N`.** `tensor[f32; @N]`, as in
+     `global.get @N`, also when imported (`@geo.N`) and inside a size
+     expression (`@N + 1`). A bare size is always a variable: from the
+     function's or layout's brackets, or one of the function's own layer's
+     sizes.
+252. **Fix the two lowering leaks in PR 4, one commit each.**
+     - (a) A match arm's bindings take the matched value's type arguments.
+       They had the enum's own type variable.
+     - (b) A size, rank or element type the checker inferred for one call
+       and left open, or a callee's own variable, is written as unknown in
+       the caller. A program that passed a later check only through the
+       leak now fails it, as the annotated program does.
+     - The verifier rejects any leftover inference variable, and any
+       variable not declared in the function's or layout's brackets or by
+       the function's own layer.
 
 ## 6. Verification
 
