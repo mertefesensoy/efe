@@ -59,7 +59,7 @@ fn hide(x) -> _ { x }
 ";
 
 fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 90 } else { 84 };
+    let choices = if depth < 2 { 92 } else { 86 };
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -175,7 +175,11 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
         81 => out.push_str("let cap = 2; ll[(k + 1) % cap] = push(ll[(k + 1) % cap], a);"),
         82 => out.push_str("ll[(k + 1) % BUCKETS] = push(ll[(k + 1) % BUCKETS], a);"),
         83 => out.push_str("ll[(k + 1) % TYPED_BUCKETS] = push(ll[(k + 1) % TYPED_BUCKETS], b);"),
-        84 | 85 => {
+        // Decision 244: writes at a loop variable's key, so the move
+        // analysis sees a list loop's variable with its element type.
+        84 => out.push_str("for y in l { mg[y] = push(get_or(mg, y, []), a); }"),
+        85 => out.push_str("for q in keys(mg) { mg[q] = push(get_or(mg, q, []), b); }"),
+        86 | 87 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -188,7 +192,7 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
             }
             out.push('}');
         }
-        86 | 87 => {
+        88 | 89 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
                 stmt(r, depth + 1, keeps, out);
@@ -274,8 +278,14 @@ fn random_programs_run_the_same_with_moves_off() {
         ..Options::default()
     };
     let (mut ok, mut errs, mut nolower) = (0, 0, 0);
+    // Programs that write at a loop variable's key (decision 244), so a
+    // run shows it reached that path.
+    let mut loop_keys = 0;
     for i in 0..count {
         let src = program(&mut r);
+        if src.contains("for y in l { mg[y]") || src.contains("for q in keys(mg)") {
+            loop_keys += 1;
+        }
         let on = result(&src, &Options::default());
         if on == Err("does not lower".into()) {
             nolower += 1;
@@ -293,7 +303,7 @@ fn random_programs_run_the_same_with_moves_off() {
         }
     }
     eprintln!(
-        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different"
+        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different; {loop_keys} write at a loop variable's key"
     );
     assert_eq!(nolower, 0, "every generated program lowers");
     assert!(ok > count * 9 / 10, "only {ok} ran to the end");

@@ -356,6 +356,15 @@ before.
     programs fit and ran the same, and 78,898 failed on the boundary's line
     in both forms.
 
+The movefuzz run above only read loop variables, so it never reached the
+path the fix changed. Movefuzz now also writes at a loop variable's key
+(`for y in l { mg[y] = push(get_or(mg, y, []), a); }` and
+`for q in keys(mg) { mg[q] = push(get_or(mg, q, []), b); }`), and its
+summary counts the programs that do.
+`EFE_MOVEFUZZ=100000 EFE_MOVEFUZZ_SEED=3091524970`: 100,000 programs, all
+the same with moves on and off, 23,774 of them writing at a loop
+variable's key.
+
 Not covered: the copy counts the move analysis now gets for list loop
 variables were not measured, only that output is unchanged.
 
