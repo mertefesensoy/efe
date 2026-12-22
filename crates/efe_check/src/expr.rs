@@ -1469,6 +1469,11 @@ impl<'a> Checker<'a, '_> {
             .map(|(_, t)| self.instantiate(t, &s))
             .collect();
         self.bind_args(name, &names, &templates, &slots, &mut s, "argument");
+        for (want, slot) in templates.iter().zip(&slots) {
+            if let Some((got, _)) = slot {
+                self.loosen_beside(want, got);
+            }
+        }
         self.finish_call(ret, &mut s)
     }
 

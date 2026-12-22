@@ -70,6 +70,36 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
+    /// Notes each element type of the parameter `want` that only untyped
+    /// literals have typed so far and the argument `got` leaves unknown: the
+    /// call takes `got`'s when it runs, so nothing the literals say holds for
+    /// the result (decision 268).
+    pub(crate) fn loosen_beside(&mut self, want: &Ty, got: &Ty) {
+        let want = self.resolve_holes(want.clone());
+        let got = self.resolve_holes(got.clone());
+        match (&want, &got) {
+            (Ty::Tensor(w), Ty::Tensor(g)) if self.infer.resolve(g.dtype) == Dt::Unknown => {
+                self.infer.loosen(w.dtype);
+            }
+            (Ty::Tensor(w), Ty::Unknown | Ty::Error) => self.infer.loosen(w.dtype),
+            (
+                Ty::List { args }
+                | Ty::Map { args }
+                | Ty::Enum { args, .. }
+                | Ty::Struct { args, .. },
+                Ty::List { args: a2 }
+                | Ty::Map { args: a2 }
+                | Ty::Enum { args: a2, .. }
+                | Ty::Struct { args: a2, .. },
+            ) => {
+                for (w, g) in args.iter().zip(a2) {
+                    self.loosen_beside(w, g);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Type arguments, pairwise. Left out on one side (`Option` alone), they
     /// are unknown there.
     fn guaranteed_args(&mut self, a: &[Ty], b: &[Ty]) -> Vec<Ty> {

@@ -716,3 +716,31 @@ fn a_generic_call_checks_partly_typed_arguments() {
     let text = ir("let n: list[i64] = fresh(); print(n);");
     assert!(text.contains("call @fresh() : list[unknown]"), "{text}");
 }
+
+/// An untyped literal beside an argument of unknown type stays weak: that
+/// one's type settles it when the call runs, so the result's isn't known
+/// (decision 268). Two arguments of open rank may not have one type.
+#[test]
+fn a_literal_beside_an_argument_of_unknown_type_stays_weak() {
+    let head = "fn two(x: tensor[E], y: tensor[E]) -> tensor[E] { y }\nfn pair[type A](x: A, y: A) -> A { y }\n";
+    let ir = |e: &str| {
+        let text = common::ir(&format!(
+            "{head}fn f(u, w: tensor[_; 3], v: tensor[f32], z: tensor[f32]) {{\n    print({e});\n}}\n"
+        ));
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for (e, result) in [
+        ("two(7, u)", "tensor[_]"),
+        ("two(u, 7)", "tensor[_]"),
+        ("pair(7, u)", "_"),
+        ("pair(u, 7)", "unknown"),
+    ] {
+        let text = ir(e);
+        assert!(text.contains(" = const 7 : {integer} "), "{text}");
+        assert!(text.contains(&format!(") : {result} @")), "{text}");
+    }
+    assert!(ir("two(7, 8)").contains(" = const 7 : i64 "));
+    for e in ["pair(v, z)", "pair(w, [0.5, 1.5, 2.5])"] {
+        assert!(ir(e).contains("  check.call @pair("), "{e}");
+    }
+}

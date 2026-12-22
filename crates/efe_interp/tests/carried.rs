@@ -508,3 +508,35 @@ fn a_partly_typed_argument_is_checked_at_the_call() {
         "{e}"
     );
 }
+
+/// The order of a call's arguments doesn't matter: an untyped literal takes
+/// the type of an untyped argument beside it, which `two(7, u)` refused.
+#[test]
+fn a_literal_takes_the_type_of_an_untyped_argument() {
+    let src = |e: &str, u: &str| {
+        with_u(&format!(
+            "fn two(x: tensor[E], y: tensor[E]) -> tensor[E] {{\n    y\n}}\n\nfn pair[type A](x: A, y: A) -> A {{\n    y\n}}\n\nfn go(u) {{\n    print({e});\n}}\n\nfn main() {{\n    go(u({u}));\n}}\n"
+        ))
+    };
+    for (e, u, want) in [
+        ("two(7, u)", "1.5_f64", "1.5"),
+        ("two(u, 7)", "1.5_f64", "7.0"),
+        ("two(0.5, u)", "f16(2.0)", "2.0"),
+        ("two([1, 2], u)", "f64([1.5, 2.5])", "[1.5, 2.5]"),
+        ("pair(7, u)", "1.5_f64", "1.5"),
+        ("pair(u, 7)", "1.5_f64", "7.0"),
+        ("two(7, u)", "8", "8"),
+    ] {
+        assert_eq!(run(&src(e, u)), format!("{want}\n"), "{e}, {u}");
+    }
+    // One that can't become it names what the other settled.
+    for (e, name) in [("two(u, 0.5)", "y"), ("two(0.5, u)", "x")] {
+        let got = error(&src(e, "3_i64"));
+        assert!(
+            got.starts_with(&format!(
+                "runtime error: argument `{name}` of `two` should be `tensor[E]` (with E = i64), but it is `{{float}}`\n"
+            )),
+            "{e}: {got}"
+        );
+    }
+}

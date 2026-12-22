@@ -3194,8 +3194,16 @@ impl<'m, 'o> Interp<'m, 'o> {
                     }
                 }
             }
-            if !names.is_empty() {
-                let parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+            let mut parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+            // The element type another argument settled, where this value
+            // doesn't have it (decision 268).
+            let held = shown.trim_start_matches("tensor[").split([';', ']']).next();
+            if let Dt::Param(d) = t.dtype {
+                if let Some(e) = env.dtypes.get(&d).filter(|e| Some(e.as_str()) != held) {
+                    parts.insert(0, format!("{} = {}", self.m.def_name(d), e.as_str()));
+                }
+            }
+            if !parts.is_empty() {
                 bound = format!(" (with {})", parts.join(", "));
             }
         }

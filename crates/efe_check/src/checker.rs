@@ -339,7 +339,9 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut in_args: HashSet<Dt> = HashSet::new();
         for dt in std::mem::take(&mut self.settled) {
             let dt = self.infer.resolve(dt);
-            if matches!(dt, Dt::Var(_)) {
+            // Not where an argument of unknown type may bind it: that one's
+            // type settles the untyped literals beside it (decision 268).
+            if matches!(dt, Dt::Var(_)) && !self.infer.is_loose(dt) {
                 in_args.insert(dt);
             }
         }

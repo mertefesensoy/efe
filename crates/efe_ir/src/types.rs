@@ -444,6 +444,19 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
     }
 }
 
+/// True if `ty` leaves open an element type, a rank or a whole type somewhere:
+/// more than sizes.
+pub(crate) fn open_kind(ty: &Ty) -> bool {
+    match ty {
+        Ty::Unknown | Ty::Error => true,
+        Ty::Tensor(t) => t.dtype == Dt::Unknown || t.shape.rest == Some(Rest::Unknown),
+        Ty::Struct { args, .. } | Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().any(open_kind)
+        }
+        _ => false,
+    }
+}
+
 /// Each type variable `want` names, with the part of `got` at its place.
 pub(crate) fn bind_params(want: &Ty, got: &Ty, found: &mut impl FnMut(DefId, &Ty)) {
     match (want, got) {
@@ -457,29 +470,6 @@ pub(crate) fn bind_params(want: &Ty, got: &Ty, found: &mut impl FnMut(DefId, &Ty
             }
         }
         _ => {}
-    }
-}
-
-/// `ty` with every size in it unknown.
-pub(crate) fn without_sizes(ty: &Ty) -> Ty {
-    match ty {
-        Ty::Tensor(t) => {
-            let open = |dims: &[Dim]| vec![Dim::Unknown; dims.len()];
-            Ty::tensor(
-                t.dtype,
-                Shape {
-                    prefix: open(&t.shape.prefix),
-                    rest: t.shape.rest,
-                    suffix: open(&t.shape.suffix),
-                },
-            )
-        }
-        Ty::Struct { def, dims, args } => Ty::Struct {
-            def: *def,
-            dims: vec![Dim::Unknown; dims.len()],
-            args: args.iter().map(without_sizes).collect(),
-        },
-        other => other.map_type_args(without_sizes),
     }
 }
 

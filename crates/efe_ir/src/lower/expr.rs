@@ -954,10 +954,11 @@ impl<'a> Fb<'_, '_, 'a> {
     /// `wants` (Stage G3b2, decisions 192 and 195), when an argument's type
     /// isn't fully known statically and its parameter's type carries something
     /// it may get wrong: a list's element type, a generic type's arguments or
-    /// a type variable. The first argument that meets a type variable gives it
-    /// its static type, so a later one that knows less is checked too, and so
-    /// is one that knows more, where that is more than sizes: a type variable
-    /// is one type, but items of several sizes have one. A call of typed
+    /// a type variable.
+    /// Two arguments that meet one type variable are checked where either
+    /// leaves an element type or a rank open, since both must have one type;
+    /// sizes may differ, so an open one matters only where the first argument,
+    /// which gives the variable its static type, knows it. A call of typed
     /// values emits nothing.
     fn check_call(&mut self, wants: &[Ty], func: crate::ir::FuncId, args: &[ValueId], span: Span) {
         let mut bound: Vec<(efe_resolve::DefId, Ty)> = Vec::new();
@@ -970,8 +971,9 @@ impl<'a> Fb<'_, '_, 'a> {
                 &got,
                 &mut |p, t| match bound.iter().find(|(q, _)| *q == p) {
                     Some((_, first)) => {
-                        needed |= types::needs_check(t, first)
-                            || types::needs_check(first, &types::without_sizes(t));
+                        needed |= types::open_kind(t)
+                            || types::open_kind(first)
+                            || types::needs_check(t, first);
                     }
                     None => bound.push((p, t.clone())),
                 },
