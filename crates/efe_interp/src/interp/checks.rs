@@ -612,28 +612,6 @@ impl<'m> Interp<'m, '_> {
                 }
             }
         }
-        // A weak argument meets what its type variables bound (decision
-        // 197): a number they can't hold fails at the call, as typed code
-        // refuses it while compiling. The callee takes the value as it is
-        // (one function serves every type); the next typed boundary
-        // converts it, and a list keeps the copy made here for it.
-        if !f.type_params.is_empty() && vals.iter().any(|v| holds_weak(v)) {
-            let args: Vec<Rc<RtTy>> = f
-                .type_params
-                .iter()
-                .map(|p| {
-                    binds
-                        .get(p)
-                        .map_or_else(|| self.types.unknown(), |(t, _)| Rc::clone(t))
-                })
-                .collect();
-            for (p, v) in f.params.iter().zip(vals) {
-                if holds_weak(v) {
-                    let target = self.types.target(&p.ty, &f.type_params, &args, 0);
-                    self.convert((*v).clone(), &target, Spot::Whole)?;
-                }
-            }
-        }
         for (p, bound) in &f.bounds {
             let Some((t, src)) = binds.get(p) else {
                 continue;
@@ -651,6 +629,77 @@ impl<'m> Interp<'m, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Argument `param` of a call of `callee` converted to `target`; the error
+    /// of one that can't be names both.
+    pub(super) fn settle_arg(
+        &self,
+        arg: Value,
+        target: &Rc<RtTy>,
+        param: &str,
+        callee: &str,
+    ) -> Result<Value, Fail> {
+        self.convert(arg, target, Spot::Whole).map_err(|e| Fail {
+            message: format!(
+                "argument `{param}` of `{callee}` can't become `{}`: {}",
+                self.types.show(target),
+                e.message
+            ),
+            hint: e.hint,
+        })
+    }
+
+    /// The arguments of a call of `f` with their weak numbers converted to the
+    /// type the call settles on (decision 268): what the other arguments bind
+    /// `f`'s type and element-type variables to, whichever comes first. Where
+    /// only weak ones could say, they stay as they are.
+    #[inline(never)]
+    pub(super) fn settle_args(
+        &self,
+        f: &efe_ir::Function,
+        args: Vec<Value>,
+        env: &mut Env,
+    ) -> Result<Vec<Value>, Fail> {
+        // An element-type variable is bound by the first argument that has a
+        // type of its own.
+        for (p, a) in f.params.iter().zip(&args) {
+            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
+                if let (Dt::Param(d), false) = (want.dtype, t.weak) {
+                    env.dtypes.entry(d).or_insert_with(|| t.dtype());
+                }
+            }
+        }
+        if f.type_params.is_empty() {
+            return Ok(args);
+        }
+        let (mut binds, mut deferred) = (Binds::new(), Vec::new());
+        let mut own = Env::default();
+        for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
+            // What doesn't fit is reported where the argument is checked.
+            let got = self.types.of_value(a);
+            let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k, 0);
+        }
+        let bound: Vec<Rc<RtTy>> = f
+            .type_params
+            .iter()
+            .map(|p| {
+                binds
+                    .get(p)
+                    .map_or_else(|| self.types.unknown(), |(t, _)| Rc::clone(t))
+            })
+            .collect();
+        f.params
+            .iter()
+            .zip(args)
+            .map(|(p, a)| {
+                if !holds_weak(&a) {
+                    return Ok(a);
+                }
+                let target = self.types.target(&p.ty, &f.type_params, &bound, 0);
+                self.settle_arg(a, &target, &p.name, &f.name)
+            })
+            .collect()
     }
 }
 

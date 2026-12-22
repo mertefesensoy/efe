@@ -611,6 +611,18 @@ impl<'m, 'o> Interp<'m, 'o> {
                 at,
             ));
         }
+        // Untyped arguments of a function with type or element-type variables
+        // take what the others settle.
+        let args = if !f.vars.is_empty() || !f.type_params.is_empty() {
+            if args.iter().any(checks::holds_weak) {
+                self.settle_args(f, args, &mut fr.env)
+                    .map_err(|e| self.fail(e, at))?
+            } else {
+                args
+            }
+        } else {
+            args
+        };
         let mut deferred = Vec::new();
         for (p, a) in f.params.iter().zip(args) {
             if let Some(d) = p.size_of {

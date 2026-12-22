@@ -309,7 +309,7 @@ fn weak_numbers_convert_once_at_a_typed_boundary() {
     ));
     assert!(
         e.starts_with(
-            "runtime error: field `v` is 300, and `u8` holds only 0 to 255\n  --> t.efe:19:11"
+            "runtime error: argument `b` of `same` can't become `Box[u8]`: field `v` is 300, and `u8` holds only 0 to 255\n  --> t.efe:19:11"
         ),
         "{e}"
     );
@@ -432,4 +432,51 @@ fn a_size_left_open_is_carried_as_unknown() {
             "{make}\n{e}"
         );
     }
+}
+
+/// A generic call converts its untyped arguments to the type the call settles
+/// on (decision 268), whichever argument settles it. They used to go in as
+/// they were, so a `u8` of 200 added to itself printed 400.
+#[test]
+fn a_generic_call_converts_what_it_is_given() {
+    let head = "fn pick[type T](a: T, b: T) -> T {\n    b\n}\n\nfn either(a: tensor[E; 2], b: tensor[E; 2]) -> tensor[E; 2] {\n    b\n}\n\nlayer L {\n    param w: tensor[f32; 2];\n    fn pick[type T](self, a: T, b: T) -> T {\n        b\n    }\n}\n\n";
+    let go = |body: &str, arg: &str| {
+        with_u(&format!(
+            "{head}fn go(v) {{\n    let m: map[str, u8] = [:];\n    let x: u8 = 1;\n    {body}\n}}\n\nfn main() {{\n    go({arg});\n}}\n"
+        ))
+    };
+    for body in [
+        "let y = get_or(m, \"z\", v); print(y + y);",
+        "let y = pick(x, v); print(y + y);",
+        "let y = L(w: ones(2)).pick(x, v); print(y + y);",
+        "let y = u(L(w: ones(2))).pick(x, v); print(y + y);",
+        "let mut n = m; n[\"k\"] = get_or(n, \"k\", v) + 0; print(n[\"k\"] + n[\"k\"]);",
+    ] {
+        assert_eq!(run(&go(body, "7")), "14\n", "{body}");
+        let e = error(&go(body, "200"));
+        assert!(e.contains("`+` overflows `u8`"), "{body}: {e}");
+    }
+    // One that can't is the call's error, naming the argument and the type.
+    let e = error(&go("print(pick(x, v));", "300"));
+    assert!(
+        e.starts_with(
+            "runtime error: argument `b` of `pick` can't become `u8`: can't convert 300 to `u8`"
+        ),
+        "{e}"
+    );
+    let e = error(&go("print(get_or(m, \"z\", v));", "300"));
+    assert!(
+        e.starts_with("runtime error: argument `d` of `get_or` can't become `u8`"),
+        "{e}"
+    );
+    // An element type too, whichever side has it.
+    for body in ["either(f64(ones(2)), v)", "either(v, f64(ones(2))) + v"] {
+        let src = go(
+            &format!("let r: tensor[f64; 2] = {body}; print(r);"),
+            "[1.5, 2.5]",
+        );
+        run(&src);
+    }
+    // Only untyped arguments: they stay as they are, and nothing claims more.
+    assert_eq!(run(&go("print(pick(v, v), pick(v, 0.5));", "2")), "2 0.5\n");
 }

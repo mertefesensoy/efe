@@ -354,6 +354,10 @@ impl Interp<'_, '_> {
                 return Err(self.fail(f, at));
             }
             return match default {
+                // As the call would convert it (decision 268).
+                Some(d) if holds_weak(&d) => self
+                    .settle_arg(d, &map.val, "d", "get_or")
+                    .map_err(|e| self.fail(e, at)),
                 Some(d) => Ok(d),
                 None => Err(self.fail(self.missing_key(key), at)),
             };
