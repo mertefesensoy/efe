@@ -2408,6 +2408,11 @@ constants as patterns, unreachable arms, and the example.
   acceptance test), a few hundred bytes per node: each `EnumVal` is an
   `Rc` with a `Vec` of `Value`s, and a `Value` holds a whole tensor
   header. A compact layout for enums and small structs belongs there.
+- **TODO for the speed stage: a faster exact path for decimals of 16 to 19
+  digits with small exponents** (from PR 4a). `parse_f64` of a text such as
+  `1.2345678901234567e-10`, common in data files, takes the big-integer path:
+  about 600 ns, where it took 200. It has to stay integer-only and fall back
+  to big integers whenever it can't be sure of the rounding.
 - **TODO from G1b:** a bit-pattern conversion between signed and unsigned
   types (record choice 8), if a backend needs one.
 - **Measure stack, don't guess it.** A deep construct's stack cost per

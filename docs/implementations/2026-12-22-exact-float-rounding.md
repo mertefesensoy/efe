@@ -171,8 +171,8 @@ test: each shape whose value grows must pass the bound with moves off.
   finite value of `bf16`, `f16`, `f8e5m2` and `f8e4m3` and every midpoint
   above one: at it, just below and just above, and its negative.
 - **Edges.** The largest finite value, the midpoint above it and a hair on
-  either side, for every type but `f64`, whose edges the random run and the
-  768-digit midpoint reach. Half the smallest subnormal for all six.
+  either side, and half the smallest subnormal, for all six types. Those of
+  `f32` and `f64` are compared with Rust's parse too.
 - **Both paths.** Every test runs both on inputs the short path takes and
   compares all 64 bits, the exponent and the sticky flag.
   `the_short_path_stops_where_64_bits_do` walks 1 to 22 digits and powers of
@@ -192,14 +192,22 @@ test: each shape whose value grows must pass the bound with moves off.
   decided too early, too few digits kept, and an exponent that doesn't
   saturate.
 
-**Behaviour changes.** Only for `f16`, `bf16`, `f8e4m3` and `f8e5m2`, in
-literals and `parse_<type>`, and only within a hair of a midpoint:
+**Behaviour changes.** Literals of `f16`, `bf16`, `f8e4m3` and `f8e5m2`, and
+`parse_<type>` for those and `f32`, within a hair of a midpoint:
 
-- a value just past a midpoint no longer ties to even;
-- one just below the overflow midpoint is the largest finite value instead of
-  an error;
-- `f8e4m3` 464.00000000000000000000000001 is now an error. It was read as 464,
-  which ties to 448.
+- A narrow value just past a midpoint no longer ties to even.
+- Near the overflow point, what is accepted changes. "Just" is less than half
+  a unit in the last place of the `f64` there. On `b6650ec` and here:
+
+  | Type | Overflow point | Just below it | At it | Just above it |
+  |---|---|---|---|---|
+  | `f16` | 65520 | Refused, now 65504 | Refused | Refused |
+  | `f8e5m2` | 61440 | Refused, now 57344 | Refused | Refused |
+  | `bf16` | 339617752923046005526922703901628039168 | Refused, now the largest finite value | Refused | Refused |
+  | `f8e4m3` | 464 | 448 | 448 (a tie) | 448, now refused |
+  | `f32`, `parse_f32` only | 340282356779733661637539395458142568448 | Refused, now the largest finite value | Refused | Refused |
+
+  `f32` literals have been exact since decision 247. `f64` doesn't change.
 
 An adapted `{float}` constant still goes through `f64`, by design (decision
 247).
@@ -265,6 +273,19 @@ Windows 11, rustc 1.95.0, on `54d77ba`:
 | Boundaryfuzz, 200,000 programs, seed 2197945491 | 121,266 fit and ran the same; 78,734 failed on the boundary's line in both forms |
 
 Not checked: Linux, macOS and Rust 1.85, which are left to the review and CI.
+
+The edges of `f64` and `parse_f32`'s case above were added after that run, as
+tests only. They pass, with fmt, clippy, rustdoc and the tests of `efe_check`
+and `efe_interp`.
+
+### TODOs
+
+- **For the speed stage: a faster exact path for 16 to 19 digits with small
+  exponents.** Decimals such as `1.2345678901234567e-10` are common in data
+  files. Their last digit's place is beyond 10^-19, so they take the
+  big-integer path, and `parse_f64` costs about 600 ns where Rust's parse took
+  200. The faster path has to stay integer-only and fall back to big integers
+  whenever it can't be sure of the rounding. Not for this PR.
 
 ## 7. Related Docs
 

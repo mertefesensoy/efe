@@ -622,6 +622,17 @@ mod tests {
             let below = format!("{below}.{}", "9".repeat(60));
             assert_eq!(both(&below, d), Rounded::Bits(format.largest), "{d:?}");
         }
+        // The overflow point of `f32` and `f64`, against Rust's parse too.
+        for d in [Dtype::F32, Dtype::F64] {
+            let format = Format::of(d).expect("a float type");
+            let [below, at, above] = around(midpoint(format.largest, format));
+            for text in [&below, &at, &above] {
+                as_rust(text);
+            }
+            assert_eq!(both(&below, d), Rounded::Bits(format.largest), "{d:?}");
+            assert_eq!(both(&at, d), Rounded::TooLarge, "{d:?}");
+            assert_eq!(both(&above, d), Rounded::TooLarge, "{d:?}");
+        }
         // The smallest subnormal: half of it ties to zero, more gives it.
         for d in FLOATS {
             let format = Format::of(d).expect("a float type");

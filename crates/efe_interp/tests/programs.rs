@@ -379,6 +379,12 @@ fn literals_and_parsed_text_round_once_to_the_narrow_types() {
             assert_eq!(run(&src), "true true true\n", "{ty} {sign}{text}");
         }
     }
+    // `parse_f32` judged its range through `f64`, and refused this text.
+    let text = "340282356779733661637539395458142568447.9";
+    let src = format!(
+        "fn main() {{\n    let a: f32 = {text};\n    print(a, parse_f32(\"{text}\"));\n}}\n"
+    );
+    assert_eq!(run(&src), "3.4028235e38 3.4028235e38\n");
     // Zero keeps its sign, from a literal, from text and from underflow.
     for ty in ["f64", "f32", "bf16", "f16", "f8e4m3", "f8e5m2"] {
         let src = format!(
