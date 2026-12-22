@@ -1,8 +1,11 @@
 # IR freeze candidate (`efe-ir 1`)
 
 - **Date:** 2026-12-21
-- **Status:** planned
-- **Scope:** `crates/efe_ir` (printer, goldens, inventory tests), `crates/efe_cli` (`efe ir -o`), `docs/ir/efe-ir-1.md`
+- **Status:** implemented, awaiting the owner's Linux review
+- **Scope:** `crates/efe_ir` (printer, lowering, verifier, goldens, inventory
+  tests), `crates/efe_interp` (member checks, float literals),
+  `crates/efe_check` (literal range), `crates/efe_cli` (`efe ir -o`),
+  `docs/ir/efe-ir-1.md`
 
 ## 1. Problem / Motivation
 
@@ -376,6 +379,25 @@ None planned. This change is structural.
        that it changes before the freeze.
 
 ## 6. Verification
+
+### Final checks
+
+Windows 11, rustc 1.95.0, on `0696f3f`. Later commits change only documents.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings`, `rustdoc -D warnings` | Clean |
+| `cargo test --workspace` | 1,064 passed; `footprint` is ignored in debug by design |
+| `cargo test --workspace --release` | 1,065 passed |
+| `footprint` | Cons: 64,000,000 live and 64,000,261 peak bytes. Ints: 8,388,688 live and 8,388,948 peak. |
+| Movefuzz, 100,000 programs, seed 215544629 | All the same with moves on and off. 23,262 write at a loop variable's key; a write ran at a match binding's item in 6,741 and at the binding itself in 6,222. |
+| Boundaryfuzz, 200,000 programs, seed 1622902172 | 121,480 fit and ran the same; 78,520 failed on the boundary's line in both forms |
+
+Not checked: Linux, macOS and Rust 1.85, which are left to the review and
+CI, and any reader of the text, which is PR 5.
+
+The sections below are in the order the work was done, each with the numbers
+of its own commit.
 
 ### Header and `efe ir -o`
 
