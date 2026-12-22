@@ -740,6 +740,10 @@ fn a_literal_beside_an_argument_of_unknown_type_stays_weak() {
         assert!(text.contains(&format!(") : {result} @")), "{text}");
     }
     assert!(ir("two(7, 8)").contains(" = const 7 : i64 "));
+    // What makes a tensor from its type alone says which.
+    for e in ["pair(ones(3), w)", "two(zeros(3), u)", "pair(normal(3), u)"] {
+        assert!(ir(e).contains(" : tensor[{float}; 3] "), "{}", ir(e));
+    }
     for e in ["pair(v, z)", "pair(w, [0.5, 1.5, 2.5])"] {
         assert!(ir(e).contains("  check.call @pair("), "{e}");
     }

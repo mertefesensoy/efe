@@ -87,12 +87,21 @@ impl<'a> Checker<'a, '_> {
         }
         match name {
             "print" => Ty::Unit,
-            "normal" => self.random_rule(name, &positional, &named, &["mean", "std"], span),
-            "uniform" => self.random_rule(name, &positional, &named, &["low", "high"], span),
+            "normal" => {
+                self.made.insert((span.start, span.end));
+                self.random_rule(name, &positional, &named, &["mean", "std"], span)
+            }
+            "uniform" => {
+                self.made.insert((span.start, span.end));
+                self.random_rule(name, &positional, &named, &["low", "high"], span)
+            }
             "len" => self.len_rule(&positional, &named, span),
             "transpose" => self.transpose_rule(&positional, &named, span),
             "reshape" => self.reshape_rule(&positional, &named, span),
-            "zeros" | "ones" => self.fill_rule(name, &positional, &named, span),
+            "zeros" | "ones" => {
+                self.made.insert((span.start, span.end));
+                self.fill_rule(name, &positional, &named, span)
+            }
             "expand" => self.expand_rule(&positional, &named, span),
             "maximum" | "minimum" => self.extremum_rule(name, &positional, &named, span),
             "parameters" => self.parameters_rule(&positional, &named, span),

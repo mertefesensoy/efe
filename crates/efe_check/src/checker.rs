@@ -166,6 +166,10 @@ pub(crate) struct Checker<'a, 'r> {
     /// The types of the branches of each `if` and `match` used as a value, by
     /// its span (decision 269).
     pub(crate) joined: HashMap<(usize, usize), Vec<Ty>>,
+    /// The calls of `zeros`, `ones`, `normal` and `uniform`. Only their own
+    /// type says what they make, so one that nothing typed is a weak number,
+    /// as a literal is, whatever stands beside it.
+    pub(crate) made: HashSet<(usize, usize)>,
     /// The element-type variables of each call of a function with a body. A
     /// call settles them when it runs, so one that nothing typed takes its
     /// default here too.
@@ -264,6 +268,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             deferred_eq: Vec::new(),
             list_ctx: HashMap::new(),
             joined: HashMap::new(),
+            made: HashSet::new(),
             settled: Vec::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
@@ -379,7 +384,8 @@ impl<'a, 'r> Checker<'a, 'r> {
                 // What a tensor literal with an item of unknown type holds,
                 // and whatever is computed from it, isn't known to be a weak
                 // number; the untyped literals in it are.
-                if self.infer.is_loose(dt) && !self.is_number(*span) {
+                let made = self.made.contains(&(span.start, span.end));
+                if self.infer.is_loose(dt) && !made && !self.is_number(*span) {
                     t.dtype = Dt::Unknown;
                 } else {
                     weak.push(*span);
