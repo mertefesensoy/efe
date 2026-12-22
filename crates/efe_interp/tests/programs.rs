@@ -343,3 +343,47 @@ fn main() {
 ";
     assert_eq!(run(fits), "450.0 0.1\n65500.0\n1e39 1e49 1e39 inf\n");
 }
+
+/// Decisions 246 and 257: a literal of a narrow type and `parse_<type>` round
+/// the exact decimal once. Most of these lie within a hair of a midpoint,
+/// where going through `f64` first lands on the midpoint and ties to even.
+#[test]
+fn literals_and_parsed_text_round_once_to_the_narrow_types() {
+    for (ty, text, want) in [
+        ("bf16", "1.003906250000000000000000000001", "1.0078125"),
+        ("f16", "1.00048828125000000000000000000001", "1.0009765625"),
+        ("f8e4m3", "1.0625000000000000000000000001", "1.125"),
+        ("f8e5m2", "1.12500000000000000000000000001", "1.25"),
+        // At the midpoint: to even. Just below the next one: down.
+        ("bf16", "1.00390625", "1.0"),
+        ("bf16", "1.01171874999999999999999999999", "1.0078125"),
+        // Subnormals: just past half the smallest, and exactly half.
+        ("f8e4m3", "0.00097656250000000000000000001", "0.001953125"),
+        ("f8e4m3", "0.0009765625", "0.0"),
+        (
+            "f16",
+            "2.98023223876953125000000000001e-8",
+            "0.000000059604644775390625",
+        ),
+        ("f16", "2.98023223876953125e-8", "0.0"),
+        // The largest finite value, from just below its midpoint.
+        ("f16", "65519.99999999999999999999999", "65504.0"),
+        ("f8e5m2", "61439.99999999999999999999999", "57344.0"),
+    ] {
+        for sign in ["", "-"] {
+            // Compared as `f64`s, which hold every one of these exactly: the
+            // annotation, a dtype variable's literal and the text agree.
+            let src = format!(
+                "fn as_e(x: tensor[E; 1]) -> tensor[E; 1] where E: float {{\n    x * 0.0 + [{sign}{text}]\n}}\n\nfn main() {{\n    let a: {ty} = {sign}{text};\n    let b = parse_{ty}(\"{sign}{text}\");\n    let one: tensor[{ty}; 1] = [1.0];\n    let c = as_e(one)[0];\n    let want: f64 = {sign}{want};\n    print(f64(a) == want, f64(b) == want, f64(c) == want);\n}}\n"
+            );
+            assert_eq!(run(&src), "true true true\n", "{ty} {sign}{text}");
+        }
+    }
+    // Zero keeps its sign, from a literal, from text and from underflow.
+    for ty in ["f64", "f32", "bf16", "f16", "f8e4m3", "f8e5m2"] {
+        let src = format!(
+            "fn main() {{\n    let a: {ty} = -0.0;\n    let b: {ty} = -1e-999999999999;\n    print(a, b, parse_{ty}(\"-0.0\"), parse_{ty}(\"-1e-1000000000\"), parse_{ty}(\"0\"));\n}}\n"
+        );
+        assert_eq!(run(&src), "-0.0 -0.0 -0.0 -0.0 0.0\n", "{ty}");
+    }
+}

@@ -894,6 +894,23 @@ fn weak_values_are_those_no_context_determined() {
     assert_eq!(type_of("fn f(u) { u * 300; }", "300", 0), "i64");
 }
 
+/// Decision 246: a literal is in range when its exact decimal, rounded once,
+/// is finite. These lie within a hair of the midpoint above the largest value,
+/// where reading them as an `f64` first lands on the midpoint itself.
+#[test]
+fn a_narrow_literal_beside_the_overflow_midpoint_is_judged_exactly() {
+    clean(
+        "let A: f16 = 65519.99999999999999999999999;\n\
+         let B: bf16 = 339617752923046005526922703901628039167.99999999;\n\
+         let C: f8e5m2 = -61439.99999999999999999999999;\n\
+         let D: f8e4m3 = 464.00000000000000000000000000;",
+    );
+    // 464 ties to 448, and anything more is past it. This was read as 464.
+    one_error("let D: f8e4m3 = 464.00000000000000000000000001;");
+    one_error("let D: f8e4m3 = -464.00000000000000000000000001;");
+    one_error("let B: bf16 = 339617752923046005526922703901628039168;");
+}
+
 #[test]
 fn a_literal_must_stay_within_its_float_types_finite_range() {
     // Decision 79: beyond the largest finite value is an error naming it.

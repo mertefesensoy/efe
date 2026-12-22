@@ -2103,18 +2103,18 @@ impl<'m, 'o> Interp<'m, 'o> {
                     float_literal(text, d).map_err(|e| self.fail(e, at))?
                 }
                 _ => {
-                    let v = text.parse::<f64>().unwrap_or(f64::NAN);
                     // Past `f64`, no float type holds it (as an integer
                     // literal past `u64` fits no integer type).
-                    if v.is_infinite() {
-                        return Err(self.fail(
-                            Fail::new(format!(
-                                "the literal {text} is too large for any float type"
-                            )),
-                            at,
-                        ));
-                    }
-                    Tensor::F64(v, Default::default()).with_weak(true)
+                    crate::parse::decimal(text, Dtype::F64)
+                        .ok_or_else(|| {
+                            self.fail(
+                                Fail::new(format!(
+                                    "the literal {text} is too large for any float type"
+                                )),
+                                at,
+                            )
+                        })?
+                        .with_weak(true)
                 }
             },
         };
@@ -3215,43 +3215,18 @@ fn loop_value(i: i128, d: Dtype) -> Value {
     )
 }
 
-/// A float literal's value in float type `d`, read exactly: an `f32` is
-/// parsed as one, so its rounding is the literal's own.
-/// A literal of float type `d`. The checker has kept every literal of a
+/// A literal of float type `d`: its exact decimal rounded once, directly to
+/// that type (decisions 246 and 247). The checker has kept every literal of a
 /// known float type within range (decision 79); one whose type comes from a
 /// dtype variable is checked here, with the same rule (decision 85).
 fn float_literal(text: &str, d: Dtype) -> Result<Tensor, Fail> {
-    let too_big = || {
+    crate::parse::decimal(text, d).ok_or_else(|| {
         Fail::new(format!(
             "the literal {text} doesn't fit `{}`, whose largest finite value is {}",
             d.as_str(),
             crate::value::largest_finite(d)
         ))
-    };
-    // A constant of a concrete float type is its exact decimal rounded once,
-    // directly to that type (decision 247), so `f32` decides overflow from
-    // its own rounding as the checker does, not from an `f64` first: just
-    // below `f32`'s overflow midpoint, the `f64` rounding lands on the
-    // midpoint itself, which rounds up.
-    let data = match d {
-        Dtype::F32 => {
-            let v = text.parse::<f32>().unwrap_or(f32::NAN);
-            if v.is_infinite() {
-                return Err(too_big());
-            }
-            Data::F32(vec![v])
-        }
-        // The narrow types still round through `f64`, a known deviation
-        // until their exact rounding lands (decision 246).
-        _ => {
-            let x = text.parse::<f64>().unwrap_or(f64::NAN);
-            if x.is_infinite() || !crate::value::float_holds(x, d) {
-                return Err(too_big());
-            }
-            Data::from_f64(d, vec![x])
-        }
-    };
-    Ok(Tensor::scalar(data))
+    })
 }
 
 /// A value stored into a tensor of element type `e`: the same type, or a
