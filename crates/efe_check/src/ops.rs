@@ -84,6 +84,23 @@ impl<'a> Checker<'a, '_> {
         let (lt, rt) = match (l, r) {
             (Ty::Error, _) | (_, Ty::Error) => return Ty::Error,
             (Ty::Tensor(a), Ty::Tensor(b)) => (a, b),
+            // A known side that is no `bool` is wrong whatever the other is.
+            (Ty::Unknown | Ty::Never, Ty::Tensor(t))
+                if matches!(op, BinaryOp::And | BinaryOp::Or) =>
+            {
+                if self.not_bool(op, &t, rhs) {
+                    return Ty::Error;
+                }
+                return Ty::Unknown;
+            }
+            (Ty::Tensor(t), Ty::Unknown | Ty::Never)
+                if matches!(op, BinaryOp::And | BinaryOp::Or) =>
+            {
+                if self.not_bool(op, &t, lhs) {
+                    return Ty::Error;
+                }
+                return Ty::Unknown;
+            }
             (Ty::Unknown | Ty::Never, Ty::Tensor(_) | Ty::Unknown | Ty::Never)
             | (Ty::Tensor(_), Ty::Unknown | Ty::Never) => return Ty::Unknown,
             // A value whose type nothing fixed: operators pass no context
@@ -626,27 +643,7 @@ impl<'a> Checker<'a, '_> {
         rhs: &Expr<'a>,
     ) -> Ty {
         for (t, e) in [(lt, lhs), (rt, rhs)] {
-            let dt = self.infer.resolve(t.dtype);
-            let not_bool = match dt {
-                Dt::Known(e) => e != ElemType::Bool,
-                Dt::Var(_) => matches!(
-                    self.infer.kind(dt),
-                    Some(Kind::Number | Kind::Int | Kind::Float)
-                ),
-                // No bound makes `E` a `bool`.
-                Dt::Param(_) => true,
-                Dt::Unknown | Dt::Weak(_) => false,
-            };
-            if not_bool {
-                let shown = self.show_dt(dt);
-                let hint = self.fill_hint(e.span, Dt::Known(ElemType::Bool));
-                self.error(
-                    CheckErrorKind::WrongOperand,
-                    e.span,
-                    format!("`{}` needs `bool` operands, not `{shown}`", op.as_str()),
-                    None,
-                    hint,
-                );
+            if self.not_bool(op, t, e) {
                 return Ty::Error;
             }
         }
@@ -663,6 +660,34 @@ impl<'a> Checker<'a, '_> {
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
+    }
+
+    /// Reports an operand of `&&` or `||` whose element type can't be `bool`;
+    /// true if it did.
+    fn not_bool(&mut self, op: BinaryOp, t: &TensorTy, e: &Expr<'a>) -> bool {
+        let dt = self.infer.resolve(t.dtype);
+        let not_bool = match dt {
+            Dt::Known(e) => e != ElemType::Bool,
+            Dt::Var(_) => matches!(
+                self.infer.kind(dt),
+                Some(Kind::Number | Kind::Int | Kind::Float)
+            ),
+            // No bound makes `E` a `bool`.
+            Dt::Param(_) => true,
+            Dt::Unknown | Dt::Weak(_) => false,
+        };
+        if not_bool {
+            let shown = self.show_dt(dt);
+            let hint = self.fill_hint(e.span, Dt::Known(ElemType::Bool));
+            self.error(
+                CheckErrorKind::WrongOperand,
+                e.span,
+                format!("`{}` needs `bool` operands, not `{shown}`", op.as_str()),
+                None,
+                hint,
+            );
+        }
+        not_bool
     }
 
     /// `c && m` with a scalar `c` and a tensor `m`: the scalar short-circuits,

@@ -850,6 +850,7 @@ fn untyped_values_fit_their_printed_types() {
         let module = efe_ir::lower_source(&src).expect("it checks clean");
         assert!(efe_ir::verify(&module).is_empty(), "{src}");
         let (result, mismatches, _) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
+        common::not_internal(&result, &src);
         if result.is_ok() {
             ran += 1;
         } else {

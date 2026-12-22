@@ -1074,3 +1074,31 @@ fn a_tensor_has_at_most_64_dimensions() {
         "a tensor has at most 64 dimensions, and `embed` would give 65"
     );
 }
+
+/// `&&` and `||` need `bool`s on both sides, and a side that isn't one is an
+/// error beside a value of unknown type too. `x || u` with a float `x` lowered
+/// to an `if` on a float, which the verifier refused.
+#[test]
+fn a_logical_operand_of_another_type_is_an_error_beside_an_unknown_one() {
+    for (e, op, shown) in [
+        ("x || u", "||", "f32"),
+        ("u || x", "||", "f32"),
+        ("1.5 && u", "&&", "{float}"),
+        ("u && 2", "&&", "{integer}"),
+        ("n || u", "||", "tensor[i64; 2]"),
+    ] {
+        let src = format!("fn f(x: f32, n: tensor[i64; 2], u) {{ {e}; }}");
+        let found = one_error(&src);
+        let shown = if shown.starts_with("tensor") {
+            "i64"
+        } else {
+            shown
+        };
+        assert_eq!(
+            found.1,
+            format!("`{op}` needs `bool` operands, not `{shown}`"),
+            "{src}"
+        );
+    }
+    clean("fn f(c: bool, m: tensor[bool; 2], u) { c && u; u || c; m || u; u && m; }");
+}

@@ -34,10 +34,23 @@ pub fn outcome(src: &str, options: &Options) -> Result<(String, Stats), String> 
             .join()
             .expect("the interpreter's thread finished")
     });
+    not_internal(&result, src);
     match result {
         Ok((out, stats)) => Ok((String::from_utf8(out).expect("UTF-8 output"), stats)),
         Err(Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
         Err(other) => panic!("unexpected stop: {other:?}"),
+    }
+}
+
+/// Fails when a run stopped at an error of the toolchain itself, which no
+/// program may cause (decision 271).
+pub fn not_internal<T>(result: &Result<T, Stop>, src: &str) {
+    if let Err(Stop::Error(e)) = result {
+        assert!(
+            !e.message.starts_with("internal error"),
+            "{}:\n{src}",
+            e.message
+        );
     }
 }
 

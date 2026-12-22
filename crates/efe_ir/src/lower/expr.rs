@@ -707,9 +707,10 @@ impl<'a> Fb<'_, '_, 'a> {
     }
 
     /// The right side of a scalar short-circuit: checked to be a scalar
-    /// `bool` when its rank isn't known statically.
+    /// `bool` unless its type says so. It becomes the value of the whole, so
+    /// an unknown element type counts as much as an unknown rank.
     fn scalar_logic(&mut self, r: ValueId, span: Span) -> ValueId {
-        if types::rank_class(&self.ty_of(r)) == RankClass::Scalar {
+        if !types::needs_check(&self.ty_of(r), &types::scalar("bool")) {
             return r;
         }
         self.emit(

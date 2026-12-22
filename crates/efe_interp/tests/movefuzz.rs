@@ -284,6 +284,7 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
             .join()
             .unwrap()
     });
+    common::not_internal(&run, src);
     match run {
         Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
         Err(efe_interp::Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),

@@ -405,14 +405,13 @@ fn main() {{
             uncompiled += 1;
             continue;
         };
-        if let Some(broken) = efe_ir::verify(&module).first() {
-            let entry = kinds
-                .entry(format!("the verifier rejects it: {:.32}", broken.message))
-                .or_insert_with(|| (0, e.clone()));
-            entry.0 += 1;
-            continue;
-        }
+        assert!(
+            efe_ir::verify(&module).is_empty(),
+            "{:#?}\n{src}",
+            efe_ir::verify(&module)
+        );
         let (result, found, _) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
+        common::not_internal(&result, &src);
         if result.is_ok() {
             ran += 1;
         } else {

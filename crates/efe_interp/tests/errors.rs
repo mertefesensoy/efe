@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::error;
+use common::{error, run};
 
 #[test]
 fn a_shape_error_points_at_the_op_and_lists_the_calls() {
@@ -418,4 +418,25 @@ fn an_overflow_hint_names_a_type_that_holds_the_result() {
     for (body, want) in cases {
         assert_eq!(hint(body), want, "{body}");
     }
+}
+
+/// The right side of a short-circuit becomes its value, so it is checked
+/// unless its type is a scalar `bool`: a scalar of unknown element type went
+/// through, and `let b: bool` held a float.
+#[test]
+fn a_short_circuit_checks_a_right_side_of_unknown_element_type() {
+    let src = |e: &str| {
+        format!(
+            "fn any(x) -> _ {{ x }}\nfn go(e: tensor[_; 3]) {{ let b: bool = {e}; print(b); }}\nfn main() {{ go(any(ones(3))); }}\n"
+        )
+    };
+    for e in ["true && sum(e)", "false || sum(e)"] {
+        assert!(
+            error(&src(e)).starts_with(
+                "runtime error: the right side of a short-circuit, beside a scalar left side, should be `bool`"
+            ),
+            "{e}"
+        );
+    }
+    assert_eq!(run(&src("true && sum(e) > 0.0")), "true\n");
 }
