@@ -1914,6 +1914,33 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      for a negative one). Valid IR then never holds an unrepresentable
      `{float}` constant. The interpreter's runtime check stays only as a
      backstop.
+246. **Exact rounding for the narrow float types gets its own PR before
+     PR 5.** It changes no IR text. Until it lands, a typed `f16`, `bf16`,
+     `f8e4m3` or `f8e5m2` constant rounds through `f64` (decimal to `f64`,
+     then to the type), which is a known deviation from decision 247.
+     - That PR adds one integer-only routine for every float type, `f32`
+       and `f64` included, so Rust's own parse can check the shared path.
+     - The interpreter and the checker's range check both use it.
+     - Tests compare it against Rust's parse on `f32` and `f64`. For `f16`,
+       `bf16` and the `f8` types, they run at every midpoint (just below,
+       exactly at, just above), at each type's largest finite value and
+       overflow threshold, and at the smallest subnormal.
+247. **What a float constant means.** A float constant keeps its source
+     text without underscores.
+     - With a concrete float type, or a dtype variable bound when it runs,
+       a constant is its exact decimal rounded once, to nearest-even,
+       directly to that type, never through `f64`.
+     - A `{float}` constant's value is its decimal rounded once to `f64`
+       when its `const` runs. `adapt` and `global.get` to another float
+       type convert that `f64` with round-to-nearest-even, so a weak
+       constant can round twice, by design. Decisions 128 and 136 stand.
+     - Decision 137's compile-time check for an adapted constant uses the
+       same `f64`-then-convert path, so the check and the run agree at the
+       overflow edge.
+     - The `float_constants` fixture pins both cases:
+       `let x: f32 = 1.000000059604644775390625000001;` is greater than
+       1.0, while the same literal through `let c` and through a top-level
+       `let G` gives exactly 1.0.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

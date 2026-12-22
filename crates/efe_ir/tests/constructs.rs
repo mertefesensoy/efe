@@ -16,6 +16,7 @@ const PROGRAMS: &[&str] = &[
     "constants",
     "early_return",
     "enums",
+    "float_constants",
     "fstrings",
     "generics",
     "grad",

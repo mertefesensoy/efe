@@ -1,0 +1,23 @@
+// Decision 247: a constant printed with a concrete float type is its exact
+// decimal rounded once, directly to that type. A `{float}` constant is its
+// decimal rounded once to `f64` when its `const` runs; `adapt` and
+// `global.get` then convert that `f64` with round-to-nearest-even, so the
+// same literal can round twice, by design (decisions 128 and 136).
+let G = 1.000000059604644775390625000001;
+
+fn main() {
+    // Rounded once to `f32`: the decimal lies just above the midpoint
+    // between 1.0 and the next `f32`, so it rounds up.
+    let x: f32 = 1.000000059604644775390625000001;
+    // Through `let c` and through `G`, the value is first the `f64` nearest
+    // the decimal, which is that midpoint exactly; converting it to `f32`
+    // ties to even, 1.0.
+    let c = 1.000000059604644775390625000001;
+    let y: f32 = c;
+    let z: f32 = G;
+    // Just below `f32`'s overflow midpoint: rounded directly, the largest
+    // finite `f32`. (Through `f64` it would land on the midpoint and
+    // overflow.)
+    let big: f32 = 340282356779733661637539395458142568447.9;
+    print(x > 1.0, y == 1.0, z == 1.0, big);
+}

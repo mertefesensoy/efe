@@ -500,6 +500,18 @@ fn ir_o_onto_a_directory_fails_and_leaves_it_alone() {
     assert_eq!(dir.names(), ["target"]);
 }
 
+/// Decision 247: a constant of a concrete float type rounds once, directly
+/// to it; a `{float}` constant rounds to `f64` first, then converts. The
+/// program's comments say why each value is what it is.
+#[test]
+fn float_constants_round_as_decision_247_says() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../efe_ir/tests/programs/float_constants.efe");
+    let out = efe(&["run", path.to_str().expect("UTF-8 path")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "true true true 3.4028235e38\n");
+}
+
 /// Decision 238: with no declarations the text is the header line alone.
 #[test]
 fn ir_of_an_empty_file_is_the_header_line() {
