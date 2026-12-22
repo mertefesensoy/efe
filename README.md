@@ -2907,6 +2907,7 @@ crates/efe_check/          type and shape checking
   src/dim.rs               sizes as polynomials: Dim, Poly, Atom
   src/infer.rs             element-type inference (union-find)
   src/error.rs             CheckError, CheckErrorKind, render_check_error
+  src/decimal.rs           a decimal rounded once to any float type, in integers: literals, their range check and parse_<type>
   src/text.rs              byte offsets into a `str`: the rules and messages the interpreter shares
   src/bits.rs              integer widths and shift counts: the rules and messages the interpreter shares
   src/consts.rs            a constant's value while compiling, mirroring the run's weak arithmetic
@@ -2945,6 +2946,7 @@ crates/efe_interp/         the interpreter
   src/idx.rs               load_idx: the IDX reader
   src/text.rs              load_bytes, and the lossy UTF-8 decoding of print_text and from_utf8_lossy
   src/parse.rs             parse_<type>: reading text as a value
+  src/work.rs              a counter of comparisons for unit tests: checks must not walk a list's items
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
   tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types, maps and the boundary fuzzer
 crates/efe_cli/            the `efe` command

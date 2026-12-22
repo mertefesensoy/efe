@@ -12,15 +12,14 @@ release zips for now (decision 232). **s390x is a TODO.** The Rust
 toolchain is the working seed and the reference for how programs behave.
 It can already train models on the CPU.
 
-**Next action** — Build PR 4, the IR freeze candidate, from the
-[pre-freeze plan](docs/self-hosting/pre-freeze.md). The repeated-key
-moves (#31), match checker (#32) and directory cache (#33) have merged.
-PR 4 adds the `efe-ir 1` header, the written grammar and operation reference
-in `docs/ir/efe-ir-1.md`, the field audit and the migrated goldens. PRs 4a
-(exact float rounding) and 4b (checks for items entering lists and maps,
-`where` constraints, and items whose size a container doesn't carry) start
-after PR 4's review, and both must merge before PR 5. PR 5's Efe reader then
-declares `efe-ir 1` frozen with its byte-for-byte golden round trip.
+**Next action** — Finish PR 4a, exact float rounding, from the
+[pre-freeze plan](docs/self-hosting/pre-freeze.md). PRs 1 to 4 have merged
+(#31, #32, #33 and #35), so the `efe-ir 1` format is specified in
+[`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md). PR 4b (checks for items entering
+lists and maps, `where` constraints, and items whose size a container doesn't
+carry) starts after 4a has merged, and both must merge before PR 5. PR 5's
+Efe reader then declares `efe-ir 1` frozen with its byte-for-byte golden round
+trip.
 
 ## Where to pick up
 

@@ -1,7 +1,7 @@
 # Exact float rounding
 
 - **Date:** 2026-12-22
-- **Status:** planned
+- **Status:** implemented, awaiting the owner's review
 - **Scope:** `crates/efe_check` (the routine, the range check),
   `crates/efe_interp` (literals, `parse_<type>`, tests of linear time)
 
@@ -29,8 +29,10 @@ they compare wall times: `every_shape_takes_linear_time` and
 | File | Change |
 |------|--------|
 | `crates/efe_check/src/decimal.rs` | New: the routine. |
-| `crates/efe_check/src/checker.rs`, `consts.rs` | The range check of literals and constants' values use it. |
-| `crates/efe_interp/src/interp.rs`, `parse.rs` | Literals and `parse_<type>` use it. |
+| `crates/efe_check/src/checker.rs` | The range check of literals uses it. |
+| `crates/efe_interp/src/interp.rs`, `parse.rs` | Literals and `parse_<type>` use it, through one function that builds the scalar without a heap allocation. |
+| `crates/efe_check/tests/check.rs`, `crates/efe_interp/tests/programs.rs` | Literals beside the overflow midpoints, and literals against parsed text. |
+| `docs/ir/efe-ir-1.md` | The known deviation is gone. No IR text changes. |
 | `crates/efe_interp/tests/allocations.rs` | New: the tests that count allocated bytes, with the second test allocator (decision 259). |
 | `crates/efe_interp/src/work.rs` | New: a counter of comparisons, compiled into unit tests only, and the tests that use it (decision 260). |
 | `crates/efe_interp/src/carried.rs`, `interp.rs`, `interp/checks.rs` | Call the counter, which is empty outside unit tests. |
@@ -59,14 +61,16 @@ integer.
    value the format holds, and every midpoint between two of them, is a
    multiple of `2^-(b + m)`, or an integer below `2^(b + 2)`. So its
    significant digits are at most `L = 7(b + m)/10 + (m + 2)/3 + 2` or
-   `(b + 2)/3 + 2`, whichever is larger. `L` digits are kept. If a later one
+   `(b + 2)/3 + 2`, whichever is larger: 772 for `f64`, which needs 768, 115
+   for `f32`, 98, 23, 14 and 10 for `bf16`, `f16`, `f8e5m2` and `f8e4m3`. `L` digits are kept. If a later one
    is nonzero, the value lies strictly between two neighbours of `L` digits
    with no midpoint between them, so one sticky flag says all that rounding
    needs.
 2. **Exponent.** With `p` the place of the first digit, the value is in
    `[10^(p-1), 10^p)`. Since `10 > 2^3`, it overflows when
-   `3(p - 1) >= b + 1`, and for `p <= 0` it is below half the smallest
-   subnormal when `3p <= -(b + m)`. Neither needs a big integer, and what is
+   `3(p - 1) >= b + 2`, and for `p <= 0` it is below half the smallest
+   subnormal when `3p <= -(b + m)`. The plan said `b + 1`, which is wrong for
+   `f8e4m3`: its largest exponent is `b + 1`, not `b`. Neither needs a big integer, and what is
    left has a bounded exponent.
 3. **Quotient.** The first 64 bits `X` of the value, the exponent `e` of its
    first bit, and whether anything nonzero follows. On the short path, `D`
@@ -160,6 +164,95 @@ test: each shape whose value grows must pass the bound with moves off.
   if it goes through `of_value`, `add`, `fit` or `conform`.
 - `typed_inserts_cost_what_inserts_cost`, the lexer's 5-second limit and the
   move analysis's 10-second limit still use a clock.
+
+### The routine (decisions 246, 257 and 258)
+
+- **Narrow types.** `every_value_and_midpoint_of_the_narrow_types` takes every
+  finite value of `bf16`, `f16`, `f8e5m2` and `f8e4m3` and every midpoint
+  above one: at it, just below and just above, and its negative.
+- **Edges.** The largest finite value, the midpoint above it and a hair on
+  either side, for every type but `f64`, whose edges the random run and the
+  768-digit midpoint reach. Half the smallest subnormal for all six.
+- **Both paths.** Every test runs both on inputs the short path takes and
+  compares all 64 bits, the exponent and the sticky flag.
+  `the_short_path_stops_where_64_bits_do` walks 1 to 22 digits and powers of
+  -24 to 24, asserts that the short path ends at exactly 19 of each, and
+  compares with Rust.
+- **Against Rust's parse,** `f32` and `f64`: 20,000 random decimals in each
+  test run (seed 246), and 3,000,000 once (seed 3451056362, 609,205 of them on
+  both paths). They are random digits up to 800 long, shortest texts of random
+  values, and midpoints with a hair on either side.
+  `EFE_DECIMALS=n EFE_DECIMALS_SEED=s cargo test --release -p efe_check --lib decimal -- --nocapture`
+- **Outside text.** `outside_text_has_bounded_work` and
+  `a_distant_digit_decides_a_tie` have the owner's cases for all six types,
+  and assert how many digits are kept.
+- **Mutations.** Nine were tried, and each fails a test: digits past the limit
+  forgotten, ties up, ties without the sticky flag, the short path's
+  remainder ignored, the short path one power off, overflow and underflow
+  decided too early, too few digits kept, and an exponent that doesn't
+  saturate.
+
+**Behaviour changes.** Only for `f16`, `bf16`, `f8e4m3` and `f8e5m2`, in
+literals and `parse_<type>`, and only within a hair of a midpoint:
+
+- a value just past a midpoint no longer ties to even;
+- one just below the overflow midpoint is the largest finite value instead of
+  an error;
+- `f8e4m3` 464.00000000000000000000000001 is now an error. It was read as 464,
+  which ties to 448.
+
+An adapted `{float}` constant still goes through `f64`, by design (decision
+247).
+
+### Cost (decision 258)
+
+Windows 11, rustc 1.95.0, `b6650ec` against `c52d940`, both built in one
+directory. CPU time on one core, five A-B-B-A blocks, 8,000,000 steps for the
+literals and 2,000,000 for `parse_<type>`. The clock ticks every 15.6 ms,
+which is 2 ns per literal step and 8 ns per parse. Other apps were open.
+
+```text
+case                         before ms  after ms  ns/step before   after
+control: no constant               414       398               0       0
+f32 0.1                            820       742              51      43
+f32 1e-5                           844       734              54      42
+f32 1.0                            656       578              30      22
+f32 0.00390625                    1172      1383              95     123
+bf16 0.1                          1922      1172             188      97
+bf16 1e-5                          961       602              68      25
+bf16 1.0                           906       547              62      19
+bf16 0.00390625                    906       672              62      34
+f64 0.1                            742       609              41      26
+f64 1e-5                           734       562              40      21
+f64 1.0                            734       562              40      21
+f64 0.00390625                     773       719              45      40
+f32 1e-30 (long path)              672      3516              32     390
+f64 1e-30 (long path)              781      3586              46     398
+parse_f64 0.12345678901234567       477       500             187     200
+parse_f64 1.2345e-3                461       438             179     169
+parse_f64 1.2345678901234567e-10       500      1250             198     575
+parse_f64 3.4028235e38             469      1328             183     614
+parse_f32 0.1                      453       414             175     157
+parse_bf16 0.1                     492       406             194     153
+```
+
+- **Common literals** cost the same or less. In that run `f32 0.00390625`
+  looked slower, so it was repeated beside its neighbours, comparing the best
+  of ten runs: 35 ns before and 39 after, with `0.1` at 33 and 29, and `3e-4`
+  at 33 and 25.
+- **The long path is slower than Rust's parse was:** about 400 ns against 30
+  to 50 for a literal such as `1e-30`, and about 600 ns against 200 for
+  `parse_f64` of a text such as `1.2345678901234567e-10`. A decimal takes it
+  when it has more than 19 digits, or when its last digit's place is beyond
+  10^19 or 10^-19.
+- **Training.** The tiny transformer's quick run takes 33.711 s before and
+  33.031 s after (medians of 10; by block 0.923, 1.016, 1.020, 0.971 and
+  0.961). The blocks differ more than the medians do, so this shows no
+  slowdown and no speedup. The output is byte-identical.
+
+### Final checks
+
+@@FINAL@@
 
 ## 7. Related Docs
 
