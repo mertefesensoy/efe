@@ -2039,6 +2039,40 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        reserved for clarity.
      - A size variable may have any of these names, since its position tells
        it apart. An element-type variable starts with a capital.
+257. **`parse_<type>` rounds once too, and its work is bounded.** `parse_f16`,
+     `parse_bf16`, `parse_f8e4m3` and `parse_f8e5m2` use the routine of
+     decision 246, so text and literals read the same. Because they read
+     outside text:
+     - overflow and underflow are decided from the decimal exponent before
+       any big integer is built, and the exponent saturates while it is read;
+     - only as many significant digits are kept as the type can need, plus a
+       sticky flag for any nonzero digit after them. Leading and trailing
+       zeros don't defeat this.
+     - Tests: `1e1000000000`, `1e-1000000000`, `0e1000000000`, a million
+       digits, `0.` with a million zeros and a digit, a halfway case decided
+       only by its last, very distant digit, and negative zero.
+258. **One integer-only routine with a short path.** When the digits and the
+     power of ten fit, the routine divides in 128-bit integers, otherwise in
+     big integers. Both end in the same rounding step. Tests force both paths
+     on the same inputs, the exact boundary where the short path stops
+     included, and compare `f32` and `f64` with Rust's parse on random inputs
+     from a recorded seed. Loop and training costs are reported before and
+     after. If a common literal such as `0.1` or `1e-5` gets clearly slower,
+     the owner hears of it before the push.
+259. **Tests of linear time count allocated bytes, not seconds.** Decision
+     208's exception grows by one test binary with its own counting
+     allocator. It counts per thread, because tests in one binary run in
+     parallel, and counts `realloc` as well as `alloc`. Library crates keep
+     `#![forbid(unsafe_code)]`.
+260. **A test that guards against scanning counts comparisons.** A scan
+     allocates nothing, so allocated bytes can't see it. The loop test in
+     `members.rs` counts the type comparisons the check makes, through a
+     counter that isn't public, and so does any other test of this kind.
+     - Every converted test is shown to fail with the quadratic behaviour
+       it was written for put back; for `members.rs` that is an item scan.
+     - The string, list and map tests of the same pattern change in the same
+       commit. The map-insert overhead test and the lexer's 5-second limit
+       measure something else and keep their clocks.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
