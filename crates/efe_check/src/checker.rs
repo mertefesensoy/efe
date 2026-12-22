@@ -166,6 +166,10 @@ pub(crate) struct Checker<'a, 'r> {
     /// The types of the branches of each `if` and `match` used as a value, by
     /// its span (decision 269).
     pub(crate) joined: HashMap<(usize, usize), Vec<Ty>>,
+    /// The element-type variables of each call of a function with a body. A
+    /// call settles them when it runs, so one that nothing typed takes its
+    /// default here too.
+    pub(crate) settled: Vec<Dt>,
     /// Each literal, range or constant pattern alternative's folded value.
     pub(crate) pattern_values: Vec<(Span, crate::patterns::PatternValue)>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -260,6 +264,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             deferred_eq: Vec::new(),
             list_ctx: HashMap::new(),
             joined: HashMap::new(),
+            settled: Vec::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -329,7 +334,15 @@ impl<'a, 'r> Checker<'a, 'r> {
         // An element type that became a type argument (`Option.Some(v: 1)`)
         // takes its default with the argument, so the value and its type
         // agree: not weak (Stage G3a).
+        // So does one that types a call's element-type variable: the callee
+        // binds its default when it runs.
         let mut in_args: HashSet<Dt> = HashSet::new();
+        for dt in std::mem::take(&mut self.settled) {
+            let dt = self.infer.resolve(dt);
+            if matches!(dt, Dt::Var(_)) {
+                in_args.insert(dt);
+            }
+        }
         for (_, ty) in &types {
             let mut work: Vec<Ty> = match self.resolve_holes(ty.clone()) {
                 Ty::Enum { args, .. }

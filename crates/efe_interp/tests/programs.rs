@@ -425,3 +425,17 @@ fn a_whole_number_where_a_float_is_wanted_is_one() {
         assert_eq!(print(body), format!("{want}\n"), "{body}");
     }
 }
+
+/// `@` of two untyped tensors is untyped, as every other operator's result
+/// is, so it still takes the type it meets.
+#[test]
+fn matmul_of_weak_tensors_stays_weak() {
+    let src = "fn any(x) -> _ { x }
+fn go(u, v) {
+    let p = u @ v;
+    print(p * 1.5, p + any(1_u8), p @ any([[2.5]]));
+}
+fn main() { go([[1, 2]], [[3], [4]]); }
+";
+    assert_eq!(run(src), "[[16.5]] [[12]] [[27.5]]\n");
+}

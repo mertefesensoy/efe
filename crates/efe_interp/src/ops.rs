@@ -606,7 +606,8 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
         }
         ElemType::Bool => return Err(Fail::new("`@` needs numbers, not `bool`")),
     };
-    Ok(Tensor::new(out_shape, data))
+    // Two weak sides give a weak result, as any other operator's do.
+    Ok(Tensor::new(out_shape, data).with_weak(weak))
 }
 
 // Give the floating-point kernel only one batch of plain slices. Inlining

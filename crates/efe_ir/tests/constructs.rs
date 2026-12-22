@@ -654,3 +654,27 @@ fn a_weak_integer_adapts_to_a_float_use() {
     );
     assert!(text.contains("  print %2, %0 "), "{text}");
 }
+
+/// A call settles its element-type variables when it runs, so an untyped
+/// literal that types one has its default, not a weak type.
+#[test]
+fn a_call_settles_the_element_type_of_untyped_literals() {
+    let src = |e: &str| {
+        format!(
+            "fn half(x: tensor[E; 2]) -> tensor[E; 2] where E: float {{ x * 0.5 }}\nfn twice(x: E, y: tensor[E; 2]) -> E where E: number {{ x + x + y[0] }}\nfn f() {{ {e} }}\n"
+        )
+    };
+    let text = common::ir(&src("print(half([2.0, 4.0]), twice(1, [2, 3]));"));
+    assert!(text.contains("call @half(%2) : tensor[f32; 2]"), "{text}");
+    assert!(text.contains("const 2.0 : f32"), "{text}");
+    assert!(
+        text.contains("call @twice(") && text.contains(") : i64 @3"),
+        "{text}"
+    );
+    // A context still comes first.
+    let text = common::ir(&src("let y: tensor[f64; 2] = half([2.0, 4.0]);"));
+    assert!(text.contains("call @half(%2) : tensor[f64; 2]"), "{text}");
+    // A built-in settles nothing.
+    let text = common::ir(&src("print(sqrt(2.0));"));
+    assert!(text.contains("sqrt %0 : {float}"), "{text}");
+}

@@ -1391,6 +1391,7 @@ impl<'a> Checker<'a, '_> {
                     let kind = Kind::of_bound(self.bounds.get(&var).copied());
                     let v = self.infer.fresh(kind);
                     s.dtypes.insert(var, v);
+                    self.settled.push(v);
                 }
                 _ => {}
             }
