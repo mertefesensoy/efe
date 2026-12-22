@@ -1,0 +1,599 @@
+# `efe-ir 1`: the Efe IR text format
+
+**Status:** freeze candidate (PR 4). PR 5's Efe reader declares it frozen
+once it parses and reprints every golden byte for byte. After the freeze,
+this file changes only for wording that leaves the meaning alone. Any
+other change goes into `efe-ir-2.md` (decision 233).
+
+`efe ir <file.efe>` prints a checked Efe program in this format. This
+document is meant to be enough to write a reader without reading the Rust
+seed. It covers every line form, the token and type grammar, the meaning
+of each operation, the locations, and the facts a reader derives rather
+than reads.
+
+Every IR example is copied byte for byte from a golden in
+`crates/efe_ir/tests/programs/` or `crates/efe_ir/tests/snapshots/`, and
+the test `crates/efe_ir/tests/spec.rs` checks that each one still is.
+
+## 1. Notation
+
+Grammars use ISO EBNF:
+
+- `"x"` is literal text, `,` joins items, `|` separates alternatives,
+  `[ … ]` is optional and `{ … }` repeats zero or more times;
+- `SP` is exactly one space (U+0020), and `NL` is exactly one line feed
+  (U+000A);
+- `Nat` is one or more ASCII digits.
+
+The grammar describes the canonical text only, and section 2 makes that
+the only accepted input.
+
+## 2. Encoding and accepted input
+
+A file is UTF-8 without a byte-order mark. Every line ends in `NL`,
+including the last, and there is no carriage return, no tab, no trailing
+space and no comment. Spaces appear exactly where the grammar puts `SP` or
+indentation.
+
+A reader accepts only these canonical bytes (decision 234). When input
+breaks a rule, the reader's error names what it found (a byte-order mark,
+UTF-16, a CR or CRLF, or a tab) and points to `efe ir <file> -o <out>`.
+
+**Producing reader input.** Run `efe ir <file.efe> -o <out.ir>`. It writes
+the exact bytes. Windows PowerShell 5.1's `>` re-encodes stdout as UTF-16
+with a byte-order mark, so its output is not reader input. `-o` writes
+through a temporary file beside `<out.ir>` and replaces `<out.ir>` only
+after a successful write, so a failed check or write leaves an existing
+file as it was (decision 237).
+
+## 3. File structure
+
+```ebnf
+File   = Header, [ NL, Decls ] ;
+Header = "efe-ir 1", NL ;
+Decls  = { Layout }, { Global }, { Function } ;   (* at least one of them *)
+```
+
+- **Header.** The first line is always `efe-ir 1`. A reader rejects a file
+  whose first line differs, naming a missing header or an unsupported
+  version.
+- **Empty module.** A module with no declarations is exactly
+  `efe-ir 1` and `NL`: 9 bytes, with no blank line (decision 238).
+- **Blank lines.** Otherwise one blank line follows the header. Layout
+  lines follow each other with no blank lines between them. Each global and
+  each function is preceded by exactly one blank line, except where it
+  comes straight after the header's blank line. There are no other blank
+  lines.
+- **Order.** Layouts come first: the prelude's enums in the prelude's
+  order, then structs, then the program's enums, then layers, each group in
+  source order. Then globals in evaluation order, so dependencies come
+  first. Then functions: the prelude's functions in the prelude's order,
+  then the program's in source order. A global's initializer appears only
+  inside its `global` block, never as a separate function.
+
+```efe-ir
+efe-ir 1
+
+enum @std.Option[type T] { Some(v: T), None }
+struct @Tagged[type T] where T: eq { tags: list[T], n: i64 }
+struct @Names { xs: list[str] }
+
+fn @same[type T](%a: T, %b: T) -> bool where T: eq @14:1..16:2 {
+  %0 = eq %a, %b : bool @15:5..15:11
+  return %0 @15:5..15:11
+}
+```
+
+## 4. Tokens
+
+| Token | Form | Examples |
+|---|---|---|
+| Item name | `@` then a dotted name | `@same`, `@std.Option`, `@Lin.init.b` |
+| Value | `%` then a parameter's name, or `%` then `Nat` | `%xs`, `%self`, `%10` |
+| Slot | `$` then a name, optionally `.` and `Nat` | `$m`, `$g` |
+| Location | see section 5 | `@15:5..15:11`, `@std:186:12..186:18` |
+| Integer | `[ "-" ], Nat` | `0`, `-1`, `48` |
+| Float | see section 10 | `0.1`, `1e-5`, `3.0` |
+| String | `"` … `"` with escapes, see section 10 | `"step "`, `""` |
+| Word | the fixed lowercase words of the grammar | `fn`, `const`, `own`, `where`, `type` |
+
+**Names.** A name is one or more identifiers joined by `.`. Identifiers are
+Efe's: a letter (Unicode Alphabetic, other than a superscript or subscript
+letter), `_`, `∇` or `∂`, then any of those, ASCII digits, the subscript
+digits `₀`–`₉` and subscript letters. A reader need not classify
+characters. A name ends at the first character that cannot continue it,
+and in valid IR that is always one of `SP`, `NL`, `(`, `)`, `[`, `]`, `{`,
+`}`, `,` or `:`.
+
+**`@` tokens.** An `@` begins either an item name or a location:
+
+- `@` followed by a digit is an entry-file location;
+- `@` followed by a name and then `:` and a digit is a labelled location;
+- anything else is an item name.
+
+`global @G: …` is a name followed by `:` and a space, not a digit.
+
+**Value names.** A parameter's value is `%` and its name. Every other value
+is `%` and a number. A value token also ends at `.`, as in `%self.W` or
+`%u.?field`. Values are numbered from 0 within each function in
+the order the text defines them, counting op results, `for` variables and
+match-arm bindings.
+
+**Slot names.** A slot is `$` and its variable's name. A second slot of
+the same name is `$name.1`, a third `$name.2`, numbered in declaration
+order. No golden has a repeated slot name yet.
+
+## 5. Locations
+
+```ebnf
+Location = "@", [ Label, ":" ], Pos, "..", Pos ;
+Label    = "std" | Name ;
+Pos      = Nat, ":", Nat ;   (* line, column *)
+```
+
+| In IR | Source looked up |
+|---|---|
+| `@line:col..line:col` | The entry file supplied with the program. |
+| `@foo.bar:line:col..line:col` | `foo/bar.efe` under the entry file's directory, found with G4's case-exact lookup (decision 215). |
+| `@std:line:col..line:col` | The toolchain's matching `std/prelude.efe`. |
+
+**Coordinates.**
+
+- Lines and columns are 1-based.
+- A column counts Unicode scalar values, not bytes.
+- The first position is the first character of the source range, and the
+  second is the position just after its last character, so the end is
+  exclusive.
+- An LF ends a line, a CR followed by LF ends a line once, and a lone CR
+  ends a line.
+- A byte-order mark at the start of a file is not counted.
+- When a source file is unavailable, a reader keeps the label and the
+  coordinates, and can report the location without drawing a snippet.
+
+```efe-ir
+fn @std.contains[type T](%xs: list[T], %x: T) -> bool where T: eq @std:183:1..191:2 {
+  for %0 : T in %xs @std:185:5..189:6 {
+    %1 = eq %0, %x : bool @std:186:12..186:18
+```
+
+## 6. Types
+
+```ebnf
+Type    = Builtin | "()" | "str" | "range" | "never" | "unknown"
+        | "{integer}" | "{float}" | "_"
+        | "tensor[", Elem, "]"
+        | "tensor[", Elem, ";", SP, Dims, "]"
+        | "list[", Type, "]" | "map[", Type, ",", SP, Type, "]"
+        | [ "own", SP ], "@", Name, [ "[", Args, "]" ]
+        | Name ;                                 (* a variable *)
+Elem    = Builtin | "{integer}" | "{float}" | "_" | Name ;
+Builtin = "bool" | "i4" | "i8" | "i16" | "i32" | "i64"
+        | "u8" | "u16" | "u32" | "u64"
+        | "f16" | "bf16" | "f32" | "f64" | "f8e4m3" | "f8e5m2" ;
+Dims    = Dim, { ",", SP, Dim } ;
+Dim     = "_" | ".." | "..", Name | Size ;
+Args    = Arg, { ",", SP, Arg } ;
+Arg     = Dim | Type ;
+```
+
+What each form means:
+
+- **Scalars and tensors.** A scalar is written as its element type: `f32`
+  is a rank-0 `f32` tensor. `tensor[f32]` has an unknown rank.
+  `tensor[bf16; B, _, D]` has rank 3 with an unknown middle dimension.
+- **`_`** means unknown and matches anything, in every position: an
+  element type, a dimension, or a type argument.
+- **`..`** is any number of dimensions. `..S` is the rank variable `S`.
+- **Variables.** A bare name in a type is a variable declared in the
+  function's brackets (section 7), or a type parameter of the enclosing
+  layout. That covers size variables in dimensions, element-type variables
+  in `Elem`, and type variables in `Type`.
+- **Declared types** (structs, enums and layers) always carry `@`
+  (decision 248). A bare word is never a declared type. A program may
+  declare `struct f32`; its type is then `@f32` and the built-in stays
+  `f32`.
+
+  ```efe-ir
+    %2 = sum %1 : f32 @8:13..8:19
+    %3 = const 1 : i64 @9:20..9:21
+    %4 = struct.new @f32(%3) : @f32 @9:13..9:22
+  ```
+
+- **Bare `@Name` and arguments.** `@Name` without brackets means every
+  dimension and type argument is unknown, as in `enum.new @std.Option.Some(%0)
+  : @std.Option`. Otherwise `@Name[...]` lists the struct's dimensions in
+  declared order, then its type arguments, each `_` when unknown.
+- **`own @Lin`** is a layer seen from its own methods, `self`'s type
+  there, where the layer's dimensions are fixed sizes. Checking a value
+  against `own @Lin` also checks each member against its declared type.
+  `@Lin` is the outside view (decision 248).
+
+  ```efe-ir
+  fn @Lin.forward[R](%self: own @Lin, %x: tensor[f32; R, I]) -> tensor[f32; R, O] @11:5..13:6 {
+  ```
+
+- **Weak types.** `{integer}` and `{float}` are weak numbers: the type of
+  an untyped constant, or an adaptive local's value, before a use gives
+  it one (section 10).
+- **The rest.** `()` is unit, `str` a string, `range` an integer range,
+  `never` the type of a branch that cannot finish, and `unknown` a value of
+  gradual code.
+
+**Sizes.** A `Size` is a polynomial over size variables with integer
+coefficients, written in a canonical order:
+
+- terms of higher degree come first, then terms in the order of their
+  variable text;
+- a term is `n`, `V`, `n * V` or `V * W` (variables in name order);
+- terms are joined by `SP + SP` or `SP - SP`, and a leading negative term
+  starts with `-`;
+- `0` is the zero polynomial.
+
+Examples: `4 * D`, `T + 1`. A reader may keep a size as
+its text.
+
+## 7. Declarations
+
+### Layouts
+
+```ebnf
+Enum    = "enum", SP, "@", Name, [ Params ], [ Where ], SP, "{", SP, Variant, { ",", SP, Variant }, SP, "}", NL ;
+Variant = Ident, [ "(", Field, { ",", SP, Field }, ")" ] ;
+Struct  = "struct", SP, "@", Name, [ Params ], [ Where ], SP, "{", SP, Field, { ",", SP, Field }, SP, "}", NL ;
+Field   = Ident, ":", SP, Type ;
+Params  = "[", Param, { ",", SP, Param }, "]" ;
+Param   = Name | "..", Name | "dtype", SP, Name | "type", SP, Name ;
+Where   = SP, "where", SP, Bound, { ",", SP, Bound } ;
+Bound   = Name, ":", SP, Ident ;      (* eq, key, … *)
+Layer   = "layer", SP, "@", Name, [ "[", Name, { ",", SP, Name }, "]" ], SP, "{", NL,
+          { "  ", ( "param" | "buffer" ), SP, Ident, ":", SP, Type, [ SP, "=", SP, "@", Name ], NL },
+          { "  fn", SP, Ident, SP, "=", SP, "@", Name, NL },
+          "}", NL ;
+```
+
+- **Variants and fields** keep their declared order. A variant's index is
+  its position, and a field's index is its position.
+- **Prelude enums** are named `@std.Option` and `@std.Result`. Every
+  prelude item is `@std.<name>` in the IR (decision 241), and the `std`
+  namespace is reserved (decision 215).
+- **A layer member** with `= @F` is initialized by function `@F`. A
+  `param` is trained; a `buffer` is state that is not trained.
+  `fn m = @F` names the function that implements method `m`.
+
+```efe-ir
+layer @Lin[O] {
+  param W: tensor[f32; _, O]
+  param b: tensor[f32; O] = @Lin.init.b
+  buffer m: tensor[bool; O] = @Lin.init.m
+}
+```
+
+### Globals
+
+```ebnf
+Global = NL, "global", SP, "@", Name, ":", SP, Type, [ SP, "untyped" ], SP, Location, SP, Body ;
+```
+
+A global's body computes its value once, in the global order. An
+`untyped` global holds a weak value (`{integer}` or `{float}`), and each
+`global.get` converts it to the use's type.
+
+```efe-ir
+global @A: {integer} untyped @3:1..3:15 {
+  %0 = global.get @B : {integer} @3:9..3:10
+  %1 = const 2 : {integer} @3:13..3:14
+  %2 = mul %0, %1 : {integer} @3:9..3:14
+  return %2 @3:9..3:14
+}
+```
+
+### Functions
+
+```ebnf
+Function = NL, "fn", SP, "@", Name, [ Params ], "(", [ FnParam, { ",", SP, FnParam } ], ")",
+           [ SP, "->", SP, Type ], [ Where ], [ SP, "tape" ], SP, Location, SP, Body ;
+FnParam  = "%", Ident, ":", SP, Type, [ SP, "size_of", SP, Name ] ;
+Body     = "{", NL, { "  local", SP, Slot, ":", SP, Type, NL }, Region(1), "}", NL ;
+```
+
+- **Brackets** declare the function's own variables (decision 242), bound
+  afresh at each call from the arguments: size variables (`B`), rank
+  variables (`..S`) and element-type variables (`dtype E`), then type
+  parameters (`type T`).
+- **`size_of O`** marks an initializer's parameter that carries the
+  layer's size `O` (decision 240).
+- **No `->`** means the function returns `()`.
+- **`tape`** marks a function whose body contains a `grad`: a call records
+  a tape.
+
+```efe-ir
+fn @Lin.init.b[O](%O: i64 size_of O) -> tensor[f32; O] @7:5..7:40 {
+  %0 = zeros %O : tensor[f32; O] @7:31..7:39
+  return %0 @7:31..7:39
+}
+```
+
+## 8. Bodies
+
+```ebnf
+Region(d) = { Line(d) } ;               (* indented 2 * d spaces *)
+Line(d)   = Indent(d), ( Assign | Unit ), NL, [ Regions(d) ] ;
+Assign    = Value, SP, "=", SP, OpText, SP, ":", SP, Type, SP, Location, [ SP, "{" ] ;
+Unit      = OpText, SP, Location, [ SP, "{" ] ;
+```
+
+- **Lines.** Every op is one line. It defines a value and ends with
+  `: type` and its location, unless its type is `()` and nothing reads its
+  value. Then it omits `%n =` and the type, as `print`, `local.set`, `for`,
+  `while`, the terminators and an unused unit `if` do.
+- **Regions.** An op with regions ends its line with `{`. Its regions
+  follow, one level deeper, separated and closed as below, and the last
+  closing `}` is at the op's own depth.
+- **Ends.** Every region ends in a terminator: `yield`, `return`,
+  `condition` or `unreachable`.
+- **Order.** Ops run in text order, and an op's operands are evaluated
+  before the op.
+
+| Op | Regions and separators |
+|---|---|
+| `if %c {` | then-region, `} else {`, else-region, `}` |
+| `while {` | condition region (ends in `condition`), `} do {`, body region, `}` |
+| `for %i : T in %r {` | body region, `}`. The header defines `%i`. |
+| `match %v {` | one arm per line `pattern => {`, its region, `}` at the arm's depth, then `}` at the op's depth |
+| `and_then %l {`, `or_else %l {` | right-hand region, `}` |
+
+```efe-ir
+  while @9:5..11:6 {
+    %6 = const true : bool @9:11..9:15
+    condition %6 @9:11..9:15
+  } do {
+    %7 = const 0 : i64 @10:20..10:21
+    %8 = gt %limit, %7 : bool @10:12..10:21
+    if %8 @10:9..10:56 {
+      %9 = const -1 : i64 @10:31..10:33
+      return %9 @10:24..10:34
+    } else {
+      %10 = const -2 : i64 @10:51..10:53
+      return %10 @10:44..10:54
+    }
+    unreachable @10:9..10:56
+  }
+```
+
+### Match arms
+
+```ebnf
+Arm     = Pattern, SP, "=>", SP, "{" ;
+Pattern = "@", Name, ".", Ident, [ "(", Bind, { ",", SP, Bind }, ")" ]
+        | Alt, { SP, "|", SP, Alt } ;
+Bind    = Ident, ":", SP, Value, SP, ":", SP, Type ;   (* defines Value *)
+Alt     = "@", Name, ".", Ident | Integer | [ Integer ], "..", [ Integer ]
+        | "true" | "false" | String | "_" ;
+```
+
+- **Selection.** The first arm whose pattern matches runs.
+- **Variant patterns.** The last dotted part is the variant, and the rest
+  is the enum's name. A variant arm binds the named fields, in field order,
+  each as a new value with its type (decision 243).
+- **Ranges** include their start and exclude their end. A missing bound
+  is the matched type's own limit.
+- **Values of other types.** A value of a type the arms don't cover can
+  reach a `match` only in gradual code, and it is a runtime error.
+
+```efe-ir
+    @Shape.Rect(w: %5 : f32, h: %6 : f32) => {
+      %7 = mul %5, %6 : f32 @22:36..22:45
+      yield %7 @22:36..22:45
+    }
+```
+
+## 9. Operations
+
+`OpText` is the operation's name, then its operands. In the table, `%a`,
+`%b` and `%i` are values. A runtime error stops the program and reports
+the op's location.
+
+| Spelling | Result | Meaning |
+|---|---|---|
+| `const K` | the line's type | A constant; see section 10. |
+| `global.get @G` | the line's type | Global `G`'s value. An untyped global's value is converted to the line's type, and a value that type can't hold is a runtime error. |
+| `dim %t, N` | the line's type | The size of dimension `N` of tensor `%t` (negative counts from the end), as a number. |
+| `dim.unbound S of L` | | A layer size nothing binds. It raises a runtime error naming it. It never occurs in a checked program. |
+| `neg %a`, `not %a` | operand's | `-a`. `not` is logical on `bool` and bitwise on integers. |
+| `add sub mul div rem pow matmul` | | Elementwise with trailing-dimension broadcasting, or `@` for `matmul`. Integer `div` truncates, and `rem` is the remainder of truncating division. Integer overflow and division by zero are runtime errors. |
+| `eq ne lt gt le ge` | `bool` tensor | Comparisons, elementwise. |
+| `and or` | `bool` tensor | `&&` and `||` on tensors: both sides evaluated, elementwise. |
+| `bitand bitor bitxor shl shr` | | On two integers of one type. `shl` discards bits pushed out, and `shr` is arithmetic on signed integers; the shift count may have any integer type. |
+| `convert %a` | the line's element type | Converts element by element, keeping the shape, as `f32(x)` does. Floats round to nearest-even. |
+| `adapt %a` | the line's type | Gives an adaptive local's weak value the line's type, as `global.get` does for an untyped global. A value the type can't hold is a runtime error. |
+| `array %a, …` | | Stacks equal-shaped items along a new first dimension. |
+| `list.new %a, …` | `list[T]` | A list of the items in order. With no operands it is `[]`. |
+| `map.new %k: %v, …` | `map[K, V]` | A map of the pairs in order. With no operands it is `[:]`. |
+| `range %a..%b` | `range` | Either bound may be absent. The end is exclusive. |
+| `index %b[%i, …]` | | One integer per dropped dimension, or a range per sliced one. On a list, one integer. On a map, a key; a missing key is a runtime error. |
+| `index_set %b[%i, …], %v` | `%b`'s | The value form of `b[i] = v`: `%b` with that element replaced. A map gains or replaces the key. |
+| `field %b.f`, `field %b.?f` | | A struct field or layer member. `?f` means `%b`'s type is unknown, so the field is looked up by name at run time; there `T` on a tensor transposes. |
+| `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`. |
+| `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order. |
+| `enum.new @E.V(%a, …)`, `enum.new @E.V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
+| `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. |
+| `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label. |
+| built-in name, then `%a, …`, then `opt: %v, …` | | A built-in call; see the list below. |
+| `print %a, …, label: %b, …` | `()` | Writes the arguments on one line, separated by single spaces, a labelled one as `label: value`, then a newline; positional arguments come first. With no operands it writes an empty line. Values are displayed as `efe run` displays them (a string without quotes). |
+| `grad %loss, wrt: %x` | `%x`'s | The gradient of the scalar `%loss` with respect to a tensor or a layer. |
+| `check %v, reason` | the line's type | `%v` checked against the line's type at run time; a mismatch is a runtime error whose message the reason selects. |
+| `check.call @f(%a, …)` | `()` | Checks the arguments of the following call to `@f` against its parameter types: one binding of `f`'s type variables serves every argument, and their bounds must hold. |
+| `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. |
+| `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). |
+| `match %v {…}` | the line's type, or none | Section 8. |
+| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244). |
+| `while {…} do {…}` | none | Runs the condition region; while its `condition` holds, runs the body. |
+| `and_then %l {…}`, `or_else %l {…}` | the line's type | `&&` and `||` where `%l`'s rank is unknown statically. A scalar `%l` short-circuits, and the right-hand region must then yield a scalar `bool`. A tensor `%l` runs the region and combines elementwise. |
+| `yield [%v]` | | Ends an `if`, `match` arm or short-circuit region with its value, or a loop body with none. |
+| `return [%v]` | | Leaves the function, from any depth. |
+| `condition %c` | | Ends a `while` condition region. |
+| `unreachable` | | Ends a region whose end can't be reached. |
+
+**Check reasons:**
+
+- `annotation`: a `let` annotation more precise than the value;
+- `scalar_logic`: the right side of `&&`/`||` must be a scalar `bool`;
+- `loaded`: what `load_idx` read;
+- `loaded_bytes`: what `load_bytes` read;
+- `dropped_tail`: a body without `->` must end in `()`;
+- `dropped_return`: a `return` in a function without `->`;
+- `field`: a field's carried type;
+- `return`: a return value's carried type.
+
+**Built-ins.** Each is spelled as the function of the same name, with its
+parameters as declared in `std/prelude.efe`:
+
+- **Elementwise math:** `abs exp log sqrt round floor ceil sin cos tanh
+  relu gelu sigmoid`;
+- **Reductions and similar:** `softmax sum mean max min norm argmax`;
+- **Shapes and constructors:** `zeros_like ones_like finite len transpose
+  reshape zeros ones expand maximum minimum`;
+- **Model:** `cross_entropy embed unembed parameters`;
+- **Random:** `normal uniform randint sample`;
+- **Files and text:** `load_idx load_bytes read_text read_bytes
+  write_text write_bytes print_text bytes from_utf8 from_utf8_lossy`;
+- **Lists and maps:** `push pop insert remove last concat chars get has
+  keys values`;
+- **Parsing:** `parse` (every `parse_<type>`; the line's type says which);
+- **Formatting:** `format %v, %spec` (one value of an f-string with its
+  spec).
+
+Options are labelled `axis`, `mean`, `std`, `low`, `high` and
+`temperature`, after the positional operands:
+
+```efe-ir
+  %1 = normal %Q, %Q, std: %0 : tensor[f32; Q, Q] @11:41..11:63
+```
+
+Other spellings in context:
+
+```efe-ir
+  %1 = field %u.?field : unknown @6:13..6:20
+```
+
+```efe-ir
+  %3 = call.method %u.go(%v, k: %2) : unknown @6:23..6:36
+```
+
+```efe-ir
+  check.call @same(%4, %5) @44:17..44:36
+  %6 = call @same(%4, %5) : bool @44:17..44:36
+```
+
+```efe-ir
+  %2 = grad %1, wrt: %model : @Lin @11:13..11:35
+```
+
+## 10. Constants
+
+```ebnf
+Const   = Integer | Float | "true" | "false" | String | "()" ;
+Float   = [ "-" ], Nat, [ ".", Nat ], [ ( "e" | "E" ), [ "+" | "-" ], Nat ] ;
+String  = '"', { Char | Escape }, '"' ;
+Escape  = "\\", ( '"' | "\\" | "n" | "t" | "r" | "0" | "u{", Hex, "}" ) ;
+```
+
+**Numbers.** The digits of a numeric constant are an exact decimal
+value. An integer constant is a whole number, possibly negative. A float
+constant is the source literal's text without underscores, with a leading
+`-` when the source negated it. The line's type says what the value
+becomes. Integer-looking text with a float type (written `1` or `1_f32`
+in source) has the same meaning either way. No golden has one yet.
+
+**Float meaning (decision 247).**
+
+- **Concrete float type.** With a concrete float type, or an element-type
+  variable bound when the function runs, a constant is its exact decimal
+  rounded once, to nearest with ties to even, directly to that type,
+  never through `f64`.
+- **`{float}`.** A `{float}` constant's value is its decimal rounded once
+  to `f64` when its `const` runs. `adapt` and `global.get` to another
+  float type then convert that `f64`, to nearest with ties to even. A weak
+  constant can therefore round twice, by design (decisions 128 and 136).
+- **Known deviation (decision 246).** The Rust seed still rounds `f16`,
+  `bf16`, `f8e4m3` and `f8e5m2` constants through `f64`, until a separate
+  PR before the freeze.
+
+```efe-ir
+fn @main() @8:1..23:2 {
+  %0 = const 1.000000059604644775390625000001 : f32 @11:18..11:50
+  %1 = const 1.000000059604644775390625000001 : {float} @15:13..15:45
+  %2 = adapt %1 : f32 @16:18..16:19
+  %3 = global.get @G : f32 @17:18..17:19
+```
+
+`%0` is greater than 1.0, while `%2` and `%3` are exactly 1.0: the `f64`
+nearest the decimal is the midpoint between 1.0 and the next `f32`, and
+that midpoint ties to even.
+
+**Limits.** A checked program never holds a constant outside its type's
+range:
+
+- an integer must fit its type;
+- a float must round to a finite value of its type;
+- a `{float}` must round to a finite `f64` (decision 245).
+
+**Strings.** A string holds the text with these characters escaped:
+
+- `"` as `\"`, `\` as `\\`, LF as `\n`, tab as `\t`, CR as `\r`, and NUL
+  as `\0`;
+- every other Unicode control character, and every character in the
+  ranges below, as `\u{h}`, where `h` is lowercase hexadecimal with no
+  leading zeros.
+
+Every other character appears as itself.
+
+| Invisible ranges escaped as `\u{…}` |
+|---|
+| U+00AD, U+034F, U+061C, U+180B–U+180F, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+206F, U+FE00–U+FE0F, U+FEFF, U+FFF9–U+FFFB, U+13430–U+1343F, U+1BCA0–U+1BCA3, U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F, U+E0100–U+E01EF |
+
+```efe-ir
+  %0 = const "tab\there \"quoted\" back\\slash zero\u{200b}width" : str @15:5..15:57
+```
+
+## 11. Facts a reader derives
+
+These follow from the text by fixed rules, without scope reasoning:
+
+- **Callees and globals.** A call's callee is the function of that name,
+  and `global.get`'s global is the global of that name. Function, global
+  and layout names are each unique in a module.
+- **Entry point.** The entry is the function named exactly `main`. Methods
+  and initializers have dotted names, and global initializers are not
+  printed as functions.
+- **A function's kind.**
+  - A method is one a layer lists as `fn m = @F`.
+  - A member initializer is one a layer member names as `= @F`.
+  - A global's initializer is its `global` block.
+  - Any other function is an ordinary item.
+- **Prelude.** A layout or function belongs to the prelude when its name
+  starts with `std.`. Its locations are then `@std:` locations.
+- **Indices.** A parameter's value is `%name`. A field's index, a known
+  `field` or `field_set`'s index, and a variant's index all come from the
+  name's position in the layout.
+- **Elided ops.** A line without `%n =` and a type has type `()`.
+- **Bare type names.** An `@Name` type without brackets has every argument
+  unknown.
+
+## 12. Not in the text
+
+These parts of the Rust seed's `Module` are internal and are not
+printed:
+
+- the source length;
+- the declaration spans of structs, enums and layers;
+- declaration identifiers;
+- the known integer value a scalar's type may carry during checking.
+
+The prelude's source offsets are printed as `@std:` locations instead.
+
+## 13. Versions
+
+`efe-ir 1` is frozen when PR 5's reader round-trips every golden. After
+that, any change to the grammar or to the meaning of a form, including an
+added form, requires a new version number and a new document.

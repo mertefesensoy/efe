@@ -45,6 +45,8 @@ Acceptance, from the plan:
 | `crates/efe_ir/src/print.rs` (types) | Declared types are `@Name` in types, and an own layer is `own @Lin` (decision 248). |
 | `crates/efe_ir/tests/programs/type_names.*` | Fixture: a program's `struct f32` (`@f32`) beside the built-in `f32`. |
 | Goldens (type names) | 12 goldens change on 199 lines, each only by `@` before a declared type or `own ` before an own layer (7 lines), checked line by line with a script. |
+| `docs/ir/efe-ir-1.md` | The specification: encoding and canonical input, file structure, tokens, locations, types, declarations, bodies, every operation, constants and float meaning, string escapes, the derivable facts and what is not printed (decision 233). |
+| `crates/efe_ir/tests/spec.rs` | Checks that each of the specification's 16 `efe-ir` examples appears byte for byte in a golden. |
 
 ## 3. Implementation Approach
 
@@ -419,6 +421,12 @@ variable's key.
 Not covered: the copy counts the move analysis now gets for list loop
 variables were not measured, only that output is unchanged.
 
+### Specification
+
+- `docs/ir/efe-ir-1.md` was written from `print.rs`, `ir.rs`, the type writer (`efe_check::ty`), the lexer's escape, number and identifier rules, and the goldens. Two runtime facts were checked by running programs: the layout `print` gives (`2 s loss: 3`, then an empty line for `print()`) and the error for a missing map key.
+- `every_spec_example_appears_in_a_golden` passes on all 16 fenced examples. With one character changed in an example, it fails. Inline fragments outside the fences were checked by hand against the goldens, and six written from memory were replaced or removed.
+- Limits: the specification describes the canonical text and runtime meaning as the Rust seed has them on 22 December 2026. No reader exists yet to test it as a whole; PR 5 is that test.
+
 ### Type names (decision 248)
 
 - Re-blessed goldens: 199 changed lines in 12 goldens. A script paired
@@ -460,6 +468,7 @@ variables were not measured, only that output is unchanged.
 
 ### TODOs
 
+- **Specification examples still to come.** No golden yet has a repeated slot name (`$name.1`), a module-qualified name (`@geo.shapes.Shape`) or integer text with a float type, so the specification states those rules without an example. The G4 module fixtures and the inventory fixtures (pieces 4 and 5) should add them.
 - **Declared types with built-in names.** The checker rejects a type
   parameter named `f32` ("`f32` is already a built-in type"), but accepts
   a struct, an enum or a layer of that name. All three were checked with
@@ -470,6 +479,7 @@ variables were not measured, only that output is unchanged.
 
 ## 7. Related Docs
 
+- [The `efe-ir 1` specification](../ir/efe-ir-1.md).
 - [Pre-freeze plan](../self-hosting/pre-freeze.md), PR 4 and the location
   rules.
 - [Compiler guide](../self-hosting/compiler.md), "Turn the IR text into a
