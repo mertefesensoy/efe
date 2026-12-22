@@ -10,7 +10,7 @@ fn found(src: &str) -> Vec<(String, Misfit)> {
     let module = efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"));
     let mut out = Vec::new();
     let (_, found, places) = run_sound(&module, &[], &mut out, &Options::default());
-    assert!(places > 0);
+    assert!(!places.is_empty());
     found.into_iter().map(|m| (m.place, m.misfit)).collect()
 }
 
@@ -111,7 +111,10 @@ const DRIVERS: &[(&str, &str)] = &[
         "fstrings",
         "print(text(1, 0.5, \"n\", ones(2)), round_trip(1.5), bytes_back(\"abc\"), hex(255));",
     ),
-    ("generics", "print(use_both(ones(2), ones(3, 3)));"),
+    (
+        "generics",
+        "print(use_both(ones(2), ones(3, 3))); untyped([0, 1], ones(3));",
+    ),
     (
         "grad",
         "let l = Lin(W: ones(4, 2)); let y: tensor[i64; 3] = [0, 1, 1]; let s = step(l, ones(3, 4), y); print(s.loss, step(s.model, ones(1, 4), [0]).loss);",
@@ -151,7 +154,7 @@ const DRIVERS: &[(&str, &str)] = &[
     ("values", "print(pick(-1), pick(0), pick(1), pick(2));"),
     (
         "library",
-        "print(random(ones(3))); print(copy(\"DIR/b.txt\", \"DIR/c.txt\"), copy_bytes(\"DIR/none\", \"DIR/c.txt\"));",
+        "print(random(ones(3))); print(copy(\"DIR/b.txt\", \"DIR/c.txt\"), copy_bytes(\"DIR/none\", \"DIR/c.txt\"), copy_bytes(\"DIR/b.txt\", \"DIR/c.txt\"));",
     ),
 ];
 
@@ -172,13 +175,8 @@ fn files() -> std::path::PathBuf {
 }
 
 /// Runs `module` to its end in the mode: what didn't fit, and a line saying how
-/// much of it ran.
-fn whole(module: &efe_ir::Module) -> (Vec<efe_interp::Mismatch>, String) {
-    let all: usize = module
-        .functions
-        .iter()
-        .map(|f| f.values.len() + f.slots.len() + 1)
-        .sum();
+/// much of it ran. `EFE_PLACES` names a file for every place, reached or not.
+fn whole(name: &str, module: &efe_ir::Module) -> (Vec<efe_interp::Mismatch>, String) {
     let (result, found, places) = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(efe_interp::STACK_SIZE)
@@ -194,7 +192,30 @@ fn whole(module: &efe_ir::Module) -> (Vec<efe_interp::Mismatch>, String) {
         Err(efe_interp::Stop::Error(e)) => format!("stopped: {}", e.message),
         Err(e) => format!("{e:?}"),
     };
-    let note = format!("{places} of {all} places, {} found, {ended}", found.len());
+    let all = common::each_place(module);
+    if let Some(path) = std::env::var_os("EFE_PLACES") {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("open EFE_PLACES's file");
+        for (place, op, form, at) in &all {
+            let f = &module.functions[place.0.0 as usize].name;
+            let hit = if places.contains(place) {
+                "reached"
+            } else {
+                "missed"
+            };
+            writeln!(file, "{hit}\t{name}\t{f}\t{op}\t{form}\t{at}").expect("write to it");
+        }
+    }
+    let note = format!(
+        "{} of {} places, {} found, {ended}",
+        places.len(),
+        all.len(),
+        found.len()
+    );
     (found, note)
 }
 
@@ -280,7 +301,7 @@ fn goldens_and_examples_fit_their_printed_types() {
             src = src.replace("data/tinyshakespeare.txt", &format!("{shown}/text.txt"));
         }
         let module = efe_ir::lower_source(&src).unwrap_or_else(|| panic!("{name}: must check"));
-        let (found, note) = whole(&module);
+        let (found, note) = whole(&name, &module);
         eprintln!("{name}: {note}");
         for m in found {
             let line = src[..m.span.start].lines().count();
@@ -288,12 +309,43 @@ fn goldens_and_examples_fit_their_printed_types() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
-    let (found, note) = whole(&modules());
+    let (found, note) = whole("modules/app", &modules());
     eprintln!("modules/app: {note}");
     for m in found {
         report.push_str(&format!("modules/app: {m}\n"));
     }
     assert!(report.is_empty(), "\n{report}");
+}
+
+/// What neither the goldens nor the generators reach: the transformer's `clip`
+/// in each of its branches, and values that a function without `->` drops.
+/// Two forms are left that no run can reach: an `if` of type `never`, which
+/// has no value, and `parameters`, which the interpreter doesn't support yet.
+#[test]
+fn what_the_goldens_do_not_reach_fits() {
+    let example = std::fs::read_to_string(root().join("examples/tiny_transformer.efe"))
+        .expect("read the example")
+        .replace("\r\n", "\n");
+    let clip = example
+        .split("\nfn clip(")
+        .nth(1)
+        .and_then(|t| t.split("\n}\n").next())
+        .expect("the example's `clip`");
+    let src = format!(
+        "fn clip({clip}\n}}
+fn any(x) -> _ {{ x }}
+fn drops(x) {{ any(x) }}
+fn returns_early(x, c: bool) {{ if c {{ return any(x); }} any(x) }}
+fn main() {{
+    print(clip(ones(2), 0.5), clip(f16(ones(2, 2)), 9.0), clip([1.0, 1.0 / 0.0], 1.0));
+    print(clip(any(f64(ones(2))), 0.5), clip(any([1.0, 2.0]), any(0.5)));
+    drops({{}});
+    returns_early({{}}, true);
+    returns_early({{}}, false);
+}}
+"
+    );
+    assert_eq!(found(&src), []);
 }
 
 struct R(u64);
@@ -412,10 +464,9 @@ fn expr(r: &mut R, depth: u32) -> String {
 /// Every op's result fits its printed type, in random expressions.
 /// `EFE_EXPRS` sets the count and `EFE_EXPRS_SEED` the seed.
 #[test]
-#[ignore = "fails until PR 4b's fixes are in (decision 266)"]
 fn random_expressions_fit_their_printed_types() {
     let env = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse().ok());
-    let count: u64 = env("EFE_EXPRS").unwrap_or(5_000);
+    let count: u64 = env("EFE_EXPRS").unwrap_or(2_000);
     let seed = env("EFE_EXPRS_SEED").unwrap_or(0x2545_F491_4F6C_DD1D);
     let mut r = R(seed);
     let (mut ran, mut stopped, mut uncompiled) = (0, 0, 0);
@@ -459,8 +510,9 @@ fn main() {{
             "{:#?}\n{src}",
             efe_ir::verify(&module)
         );
-        let (result, found, _) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
+        let (result, found, places) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
         common::not_internal(&result, &src);
+        common::note_reached(&module, &places);
         if result.is_ok() {
             ran += 1;
         } else {

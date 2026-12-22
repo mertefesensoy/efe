@@ -49,12 +49,17 @@ pub enum Misfit {
     Empty,
 }
 
+/// The places a run compared, each with its function.
+pub type Places = HashSet<(FuncId, Place)>;
+
 /// Where a value was when it was compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Place {
+pub enum Place {
     /// An op's result, a parameter or a block argument.
     Value(ValueId),
+    /// A slot, by its number.
     Slot(u32),
+    /// The value the function returned.
     Return,
 }
 
@@ -97,14 +102,7 @@ pub(crate) struct Sound {
     pub(crate) found: Vec<Mismatch>,
     seen: HashSet<(FuncId, Place, Misfit)>,
     /// The places compared at least once, to tell what a run reached.
-    compared: HashSet<(FuncId, Place)>,
-}
-
-impl Sound {
-    /// How many places were compared.
-    pub(crate) fn places(&self) -> usize {
-        self.compared.len()
-    }
+    pub(crate) compared: Places,
 }
 
 /// What the type variables of one call hold: the first value of each.

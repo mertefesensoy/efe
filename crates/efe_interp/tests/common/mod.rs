@@ -62,16 +62,19 @@ pub fn sound(module: &efe_ir::Module, src: &str, options: &Options) {
     let Some(path) = std::env::var_os("EFE_SOUND") else {
         return;
     };
-    let found = std::thread::scope(|scope| {
+    let (found, places) = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(efe_interp::STACK_SIZE)
             .spawn_scoped(scope, || {
-                efe_interp::run_sound(module, &[], &mut Vec::new(), options).1
+                let (_, found, places) =
+                    efe_interp::run_sound(module, &[], &mut Vec::new(), options);
+                (found, places)
             })
             .expect("spawn the interpreter's thread")
             .join()
             .expect("the interpreter's thread finished")
     });
+    note_reached(module, &places);
     if found.is_empty() {
         return;
     }
@@ -87,6 +90,118 @@ pub fn sound(module: &efe_ir::Module, src: &str, options: &Options) {
         .open(path)
         .expect("open EFE_SOUND's file");
     file.write_all(text.as_bytes()).expect("write to it");
+}
+
+/// Every place of `module` the soundness mode can compare, with its op's name
+/// (or `parameter`, `block argument`, `slot`, `return`), the form of its
+/// printed type and where it is.
+pub fn each_place(
+    module: &efe_ir::Module,
+) -> Vec<(
+    (efe_ir::FuncId, efe_interp::Place),
+    &'static str,
+    String,
+    usize,
+)> {
+    use efe_interp::Place;
+    let mut out = Vec::new();
+    for (i, f) in module.functions.iter().enumerate() {
+        let func = efe_ir::FuncId(i as u32);
+        let mut names = vec![("block argument", f.span.start); f.values.len()];
+        for p in &f.params {
+            names[p.value.0 as usize].0 = "parameter";
+        }
+        let mut regions = vec![&f.body];
+        while let Some(r) = regions.pop() {
+            for op in &r.ops {
+                names[op.result.0 as usize] = (op.kind.name(), op.span.start);
+                regions.extend(op.kind.regions());
+            }
+        }
+        for (k, (ty, (name, at))) in f.values.iter().zip(names).enumerate() {
+            // A region's last op leaves it and holds nothing.
+            if matches!(
+                name,
+                "return" | "yield" | "condition" | "break" | "continue" | "unreachable"
+            ) {
+                continue;
+            }
+            let v = efe_ir::ValueId(k as u32);
+            out.push(((func, Place::Value(v)), name, type_form(ty), at));
+        }
+        for (k, s) in f.slots.iter().enumerate() {
+            let at = f.span.start;
+            out.push(((func, Place::Slot(k as u32)), "slot", type_form(&s.ty), at));
+        }
+        out.push((
+            (func, Place::Return),
+            "return value",
+            type_form(&f.ret),
+            f.span.start,
+        ));
+    }
+    out
+}
+
+/// What kind of type `ty` is, without names and sizes: `f32`-like, weak,
+/// unknown and named element types apart, and a scalar, a known and an open
+/// rank.
+fn type_form(ty: &efe_check::ty::Ty) -> String {
+    use efe_check::ty::{Dt, Ty};
+    match ty {
+        Ty::Tensor(t) => {
+            let dt = match t.dtype {
+                Dt::Known(_) => "known",
+                Dt::Weak(_) => "weak",
+                Dt::Param(_) => "E",
+                _ => "_",
+            };
+            let shape = if t.shape.is_scalar() {
+                "scalar"
+            } else if t.shape.rest.is_none() {
+                "tensor"
+            } else {
+                "tensor of open rank"
+            };
+            format!("{dt} {shape}")
+        }
+        Ty::Unknown => "unknown".to_owned(),
+        Ty::Unit => "()".to_owned(),
+        Ty::Str => "str".to_owned(),
+        Ty::Range => "range".to_owned(),
+        Ty::Never => "never".to_owned(),
+        Ty::Param(_) => "T".to_owned(),
+        Ty::List { .. } => "list".to_owned(),
+        Ty::Map { .. } => "map".to_owned(),
+        Ty::Enum { .. } => "enum".to_owned(),
+        Ty::Struct { .. } => "struct".to_owned(),
+        Ty::Layer { .. } => "layer".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Adds each op and type form `places` reached to the file `EFE_REACHED`
+/// names, once a run of the test binary.
+pub fn note_reached(module: &efe_ir::Module, places: &efe_interp::Places) {
+    use std::io::Write as _;
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let Some(path) = std::env::var_os("EFE_REACHED") else {
+        return;
+    };
+    let mut seen = SEEN.lock().expect("no test panicked holding it");
+    for (place, op, form, _) in each_place(module) {
+        let line = format!("{op}\t{form}");
+        if places.contains(&place) && !seen.contains(&line) {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .expect("open EFE_REACHED's file");
+            writeln!(file, "{line}").expect("write to it");
+            seen.insert(line);
+        }
+    }
 }
 
 /// What `src` prints; it must run without error.

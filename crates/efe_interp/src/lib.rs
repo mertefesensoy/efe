@@ -77,7 +77,7 @@ mod work;
 
 pub use error::{RuntimeError, Stop, render, render_sources};
 #[doc(hidden)]
-pub use interp::sound::{Misfit, Mismatch};
+pub use interp::sound::{Misfit, Mismatch, Place, Places};
 
 use std::io::Write;
 
@@ -203,7 +203,7 @@ pub fn run_with_args(
 
 /// [`run_with_args`] in the soundness mode, for tests (decision 266): the
 /// program runs the same, and every value is compared with the type the IR
-/// prints for it. Also what didn't fit, once per place, and how many places
+/// prints for it. Also what didn't fit, once per place, and the places that
 /// were compared.
 #[doc(hidden)]
 pub fn run_sound(
@@ -211,7 +211,7 @@ pub fn run_sound(
     args: &[String],
     out: &mut dyn Write,
     options: &Options,
-) -> (Result<MainOutcome, Stop>, Vec<Mismatch>, usize) {
+) -> (Result<MainOutcome, Stop>, Vec<Mismatch>, Places) {
     let mut it = interp::Interp::new(module, out, options);
     it.sound = Some(Box::default());
     let result = it.run(args);
@@ -220,6 +220,5 @@ pub fn run_sound(
         error,
     });
     let sound = it.sound.take().unwrap_or_default();
-    let places = sound.places();
-    (result, sound.found, places)
+    (result, sound.found, sound.compared)
 }

@@ -101,6 +101,7 @@ pub const PROGRAMS: &[&str] = &[
     "type_names",
     "type_params",
     "unknown_args",
+    "untyped",
     "values",
 ];
 
