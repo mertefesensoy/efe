@@ -217,13 +217,21 @@ impl<'a> Checker<'a, '_> {
             failed: matches!(scrut, Ty::Error),
         };
         let mut ty = Ty::Never;
+        let mut arms = Vec::with_capacity(m.arms.len());
+        let mut agree = true;
         for arm in &m.arms {
             self.arm_patterns(&scrut, &arm.pattern, &mut cover);
             if discard {
                 self.discard_at = Some(arm.body.span);
             }
             let t = self.expr(&arm.body);
+            arms.push((Some(arm.body.span), t.clone()));
             ty = self.join(ty, t, arm.body.span, "arms of `match`");
+            // Arms that disagree are reported here, and only here.
+            agree &= !matches!(ty, Ty::Error);
+        }
+        if agree {
+            self.note_branches(span, &arms);
         }
         self.exhaustive(&scrut, &cover, m.scrutinee.span);
         if discard { Ty::Unit } else { ty }

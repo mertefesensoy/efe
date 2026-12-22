@@ -167,7 +167,10 @@ impl<'a> Checker<'a, '_> {
                 let l = pop(values);
                 self.binary(*op, l, r, node.span, lhs, rhs)
             }
-            ExprKind::Paren(_) => pop(values),
+            ExprKind::Paren(inner) => {
+                self.same_branches(node.span, inner);
+                pop(values)
+            }
             ExprKind::Unary { op, .. } => {
                 let operand = pop(values);
                 self.unary(*op, operand, node.span)
@@ -271,7 +274,11 @@ impl<'a> Checker<'a, '_> {
             ExprKind::If(if_expr) => self.if_expr(if_expr, e.span),
             ExprKind::Block(block) => {
                 let discard = self.take_discard(e.span);
-                self.block(block, discard)
+                let ty = self.block(block, discard);
+                if let Some(tail) = &block.tail {
+                    self.same_branches(e.span, tail);
+                }
+                ty
             }
             ExprKind::Interp(parts) => self.interp(parts),
             ExprKind::Match(m) => self.match_expr(m, e.span),
@@ -759,7 +766,7 @@ impl<'a> Checker<'a, '_> {
                     self.discard_at = Some(other.span);
                 }
                 let o = self.expr(other);
-                self.join(then, o, other.span, "branches of `if`")
+                self.join_if(ie, then, o, span)
             }
             None if discard => Ty::Unit,
             None => self.no_else(&then, span),
@@ -786,36 +793,45 @@ impl<'a> Checker<'a, '_> {
         Ty::Error
     }
 
+    /// The type of the `if` at `span` whose branches have types `then` and `o`.
+    /// Not part of [`Checker::if_expr`], which is on the stack once for each
+    /// `if` inside another.
+    #[inline(never)]
+    fn join_if(&mut self, ie: &IfExpr<'a>, then: Ty, o: Ty, span: Span) -> Ty {
+        let other = ie.else_branch.as_ref().map_or(span, |e| e.span);
+        let ty = self.join(then.clone(), o.clone(), other, "branches of `if`");
+        // Branches that disagree were reported just now.
+        if !matches!(ty, Ty::Error) {
+            let first = ie.then_block.tail.as_ref().map(|t| t.span);
+            self.note_branches(span, &[(first, then), (Some(other), o)]);
+        }
+        ty
+    }
+
     /// The type of an `if` whose branches (or a `match` whose arms, as
-    /// `what` says) have types `a` and `b`.
+    /// `what` says) have types `a` and `b`: what both guarantee (decision
+    /// 262).
     pub(crate) fn join(&mut self, a: Ty, b: Ty, span: Span, what: &str) -> Ty {
         match (&a, &b) {
-            (Ty::Never, _) => b,
-            (_, Ty::Never) => a,
-            // A branch of unknown type fixes nothing, and leaves the holes
-            // of the other unknown (Stage G3a, as `fits` does).
-            (Ty::Unknown | Ty::Error, _) => {
-                self.holes_unknown(&b);
-                b
-            }
-            (_, Ty::Unknown | Ty::Error) => {
-                self.holes_unknown(&a);
-                a
-            }
-            _ if self.fits(&b, &a) => a,
-            _ if self.fits(&a, &b) => b,
-            _ => {
-                let (x, y) = (self.show(&a), self.show(&b));
-                self.error(
-                    CheckErrorKind::Mismatch,
-                    span,
-                    format!("the {what} have different types: `{x}` and `{y}`"),
-                    None,
-                    None,
-                );
-                Ty::Error
-            }
+            (Ty::Never, _) => return b,
+            (_, Ty::Never) => return a,
+            // Reported already: the other branch's type says more.
+            (Ty::Error, _) => return b,
+            (_, Ty::Error) => return a,
+            _ => {}
         }
+        if self.fits(&b, &a) || self.fits(&a, &b) {
+            return self.guaranteed(&a, &b);
+        }
+        let (x, y) = (self.show(&a), self.show(&b));
+        self.error(
+            CheckErrorKind::Mismatch,
+            span,
+            format!("the {what} have different types: `{x}` and `{y}`"),
+            None,
+            None,
+        );
+        Ty::Error
     }
 
     /// Checks that `ty` is an integer scalar, for a range bound.
@@ -1601,7 +1617,18 @@ impl<'a> Checker<'a, '_> {
         }
         for (i, slot) in slots.iter().enumerate() {
             let Some((got, at)) = slot else { continue };
-            if bad[i] {
+            // The branches of an `if` or a `match` given here must fit too
+            // (decision 269), where the other arguments and the declaration
+            // settle what they meet.
+            let mut branch = None;
+            if !bad[i] && self.joined.contains_key(&(at.start, at.end)) {
+                let expected = self.apply(&templates[i], s, false);
+                if self.is_settled(&expected) {
+                    branch = self.branch_misfit(*at, &expected);
+                }
+            }
+            let got = branch.as_ref().unwrap_or(got);
+            if bad[i] || branch.is_some() {
                 let expected = self.apply(&templates[i], s, false);
                 let param = names.get(i).copied().unwrap_or("?");
                 // An element type a bounded parameter doesn't take.

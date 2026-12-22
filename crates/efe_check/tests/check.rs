@@ -1102,3 +1102,67 @@ fn a_logical_operand_of_another_type_is_an_error_beside_an_unknown_one() {
     }
     clean("fn f(c: bool, m: tensor[bool; 2], u) { c && u; u || c; m || u; u && m; }");
 }
+
+/// Where an `if` or a `match` meets an expected type directly, each known
+/// branch must fit it beside an unknown one (decision 269). Through a variable
+/// it is checked when the program runs.
+#[test]
+fn each_known_branch_fits_a_type_expected_directly() {
+    let wrong = "if c { u } else { 1.5 }";
+    let head = "struct S { n: i64; }\nlayer L { param w: tensor[f32; 2]; fn m(self, n: i64) { } }\nfn take(n: i64) { }\nfn same[type T](a: T, b: T) -> T { a }\n";
+    for (what, body) in [
+        ("this `let`", format!("let m: i64 = {wrong};")),
+        ("this `let`", format!("let m: i64 = ({wrong});")),
+        (
+            "this `let`",
+            format!("let m: i64 = {{ let q = 1; {wrong} }};"),
+        ),
+        (
+            "this `let`",
+            "let m: i64 = if c { u } else if c { u } else { 1.5 };".to_owned(),
+        ),
+        (
+            "this `let`",
+            "let m: i64 = if c { 1.5 } else { u };".to_owned(),
+        ),
+        (
+            "this `let`",
+            "let m: i64 = match k { Option.Some(..) => u, Option.None => 1.5 };".to_owned(),
+        ),
+        ("the returned value", format!("return {wrong};")),
+        ("argument `n` of `take`", format!("take({wrong});")),
+        ("argument `n` of `m`", format!("l.m({wrong});")),
+        ("field `n` of `S`", format!("S(n: {wrong});")),
+        ("argument `b` of `same`", format!("same(x, {wrong});")),
+        ("the assigned value", format!("let mut m = x; m = {wrong};")),
+    ] {
+        let src =
+            format!("{head}fn f(c: bool, k: Option[i64], l: L, x: i64, u) -> i64 {{ {body} x }}");
+        let found = errors(&src);
+        assert!(!found.is_empty(), "{src}");
+        assert!(
+            found[0].1.starts_with("mismatched types: ")
+                && found[0]
+                    .1
+                    .contains("should be `i64`, but this is `{float}`"),
+            "{what}: {}",
+            found[0].1
+        );
+    }
+    let src = format!("{head}fn f(c: bool, x: i64, u) -> i64 {{ {wrong} }}");
+    assert!(
+        one_error(&src)
+            .1
+            .contains("the result of `f` should be `i64`")
+    );
+    // A branch that fits, and an untyped literal that can, are fine.
+    clean(&format!(
+        "{head}fn f(c: bool, x: i64, u) -> i64 {{ let m: i64 = if c {{ u }} else {{ 1 }}; let n: f32 = if c {{ u }} else {{ 1 }}; same(x, if c {{ u }} else {{ x }}); if c {{ u }} else {{ m }} }}"
+    ));
+    // Not directly: nothing to say until it runs.
+    clean(&format!(
+        "{head}fn f(c: bool, x: i64, u) {{ let n = {wrong}; let m: i64 = n; }}"
+    ));
+    // Branches that disagree with each other are one error.
+    one_error("fn f(c: bool) -> f32 { if c { 1.0 } else { true } }");
+}

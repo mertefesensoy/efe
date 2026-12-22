@@ -72,6 +72,7 @@ mod expr;
 pub mod fmt;
 mod generics;
 mod infer;
+mod joins;
 mod library;
 mod lists;
 mod ops;

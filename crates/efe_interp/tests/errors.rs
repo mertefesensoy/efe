@@ -483,3 +483,29 @@ fn an_unknown_reduction_is_checked_at_the_annotation() {
         );
     }
 }
+
+/// Each of these stored text in an `i64`: the `if` or `match` was typed by the
+/// branch that is known.
+#[test]
+fn a_join_with_an_unknown_branch_is_checked_later() {
+    for e in [
+        "if c { u } else { 1_i64 }",
+        "if c == false { 1_i64 } else { u }",
+        "if c == false { 1 } else if c { u } else { 2 }",
+        "match k { Option.Some(..) => u, Option.None => 1_i64 }",
+        "match k { Option.None => 1, Option.Some(..) => u }",
+        "if c { { { u } } } else { { 1_i64 } }",
+    ] {
+        let src = |arg: &str| {
+            format!(
+                "fn go(c: bool, k: Option[i64], u) {{ let n = {e}; let m: i64 = n; print(m); }}\nfn main() {{ go(true, Option.Some(v: 1), {arg}); }}\n"
+            )
+        };
+        assert!(
+            error(&src("\"text\""))
+                .starts_with("runtime error: this value should be `i64`, but it is `str`"),
+            "{e}"
+        );
+        assert_eq!(run(&src("5")), "5\n", "{e}");
+    }
+}

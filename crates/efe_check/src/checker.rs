@@ -163,6 +163,9 @@ pub(crate) struct Checker<'a, 'r> {
     /// The list type a typed position expects of each `[…]` literal, by
     /// span (decision 160).
     pub(crate) list_ctx: HashMap<(usize, usize), Ty>,
+    /// The types of the branches of each `if` and `match` used as a value, by
+    /// its span (decision 269).
+    pub(crate) joined: HashMap<(usize, usize), Vec<Ty>>,
     /// Each literal, range or constant pattern alternative's folded value.
     pub(crate) pattern_values: Vec<(Span, crate::patterns::PatternValue)>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -256,6 +259,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             calls: Vec::new(),
             deferred_eq: Vec::new(),
             list_ctx: HashMap::new(),
+            joined: HashMap::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -2173,9 +2177,13 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// Reports when `got` doesn't fit where `expected` is needed; `what` names
     /// the place ("this `let`", "the returned value").
     pub(crate) fn expect(&mut self, got: &Ty, expected: &Ty, span: Span, what: &str) -> bool {
-        if self.fits(got, expected) {
+        // An `if` or a `match` here meets the expected type directly, so each
+        // of its branches must fit it (decision 269).
+        let branch = self.branch_misfit(span, expected);
+        if branch.is_none() && self.fits(got, expected) {
             return true;
         }
+        let got = branch.as_ref().unwrap_or(got);
         let (g, e) = (self.show(got), self.show(expected));
         // The hint only when converting fixes it: the shapes already fit.
         let hint = match (got, expected) {

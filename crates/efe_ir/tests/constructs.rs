@@ -584,3 +584,39 @@ fn a_reduction_of_an_unknown_element_type_claims_none() {
         assert_eq!(printed(params, e), want, "{e}");
     }
 }
+
+/// A join is typed by what every branch guarantees, whichever comes first
+/// (decision 262). It took the known branch's type, or the first that the
+/// other fitted.
+#[test]
+fn a_join_claims_what_every_branch_guarantees() {
+    let params = "c: bool, k: Option[i64], u, v: tensor[f32; _], a: tensor[f32; 2], d: tensor[f32], l: list[i64], w: list[_], m: map[str, i64], x: i64, e: tensor[_; 2]";
+    for (left, right, want) in [
+        ("u", "x", "unknown"),
+        ("u", "1", "unknown"),
+        ("u", "a", "unknown"),
+        ("u", "l", "unknown"),
+        ("v", "a", "tensor[f32; _]"),
+        ("d", "a", "tensor[f32]"),
+        ("e", "a", "tensor[_; 2]"),
+        ("w", "l", "list[unknown]"),
+        ("[]", "l", "list[i64]"),
+        ("1", "x", "i64"),
+        ("a", "ones(2)", "tensor[f32; 2]"),
+        ("m", "[:]", "map[str, i64]"),
+        ("l", "push(l, 1)", "list[i64]"),
+        ("Option.None", "k", "@std.Option[i64]"),
+        ("x", "{ let q = 1; { u } }", "unknown"),
+        ("x", "if c { u } else { 2 }", "unknown"),
+    ] {
+        for (p, q) in [(left, right), (right, left)] {
+            let e = format!("if c {{ {p} }} else {{ {q} }}");
+            assert_eq!(printed(params, &e), want, "{e}");
+            let e = format!("match k {{ Option.Some(..) => {p}, Option.None => {q} }}");
+            assert_eq!(printed(params, &e), want, "{e}");
+        }
+    }
+    // A branch that leaves gives nothing.
+    let e = "if c { x } else { return; }";
+    assert_eq!(printed(params, e), "i64");
+}
