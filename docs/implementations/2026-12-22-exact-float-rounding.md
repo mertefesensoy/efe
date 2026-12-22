@@ -252,7 +252,19 @@ parse_bf16 0.1                     492       406             194     153
 
 ### Final checks
 
-@@FINAL@@
+Windows 11, rustc 1.95.0, on `54d77ba`:
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings` | Clean |
+| `rustdoc -D warnings` | Failed on two links to private items in `decimal.rs`. The next commit fixes them, in comments only, and fmt, clippy and rustdoc are clean there. |
+| `cargo test --workspace` | 1,085 passed; `footprint` is ignored in debug by design |
+| `cargo test --workspace --release` | 1,086 passed |
+| `footprint` | Cons: 64,000,000 live and 64,000,261 peak bytes. Ints: 8,388,688 live and 8,388,948 peak. |
+| Movefuzz, 100,000 programs, seed 3277039362 | All the same with moves on and off. 23,131 write at a loop variable's key; a write ran at a match binding's item in 6,580 and at the binding itself in 6,225. |
+| Boundaryfuzz, 200,000 programs, seed 2197945491 | 121,266 fit and ran the same; 78,734 failed on the boundary's line in both forms |
+
+Not checked: Linux, macOS and Rust 1.85, which are left to the review and CI.
 
 ## 7. Related Docs
 

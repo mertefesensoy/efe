@@ -10,7 +10,7 @@
 //!
 //! 1. **Digits.** Zeros before the first nonzero digit and after the last are
 //!    left out. Of the rest, as many are kept as the type can need (see
-//!    [`Format::max_digits`]); of those after them, only whether one is
+//!    `Format::max_digits`); of those after them, only whether one is
 //!    nonzero.
 //! 2. **Size.** A value far past the type's largest, or far below its
 //!    smallest, is decided from the decimal exponent alone. The exponent
@@ -19,7 +19,7 @@
 //! 3. **Quotient.** The first 64 bits of the value, and whether anything
 //!    nonzero follows: by a division in `u128` when `D` and `10^|q|` each
 //!    fit in 64 bits, and by long division of big integers otherwise.
-//! 4. **Rounding.** One step for both, [`Format::round`].
+//! 4. **Rounding.** One step for both, `Format::round`.
 
 use efe_parser::Dtype;
 
