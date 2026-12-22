@@ -33,7 +33,7 @@ use crate::checker::Checker;
 use crate::dim::{Dim, Poly};
 use crate::error::CheckErrorKind;
 use crate::infer::Kind;
-use crate::ty::{Dt, Shape, TensorTy, Ty, dim_text, is_float, is_int, shape_text};
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, dim_text, is_float, is_int, shape_text};
 
 /// A broadcast's operands, for the `expand` hint: each side's source text,
 /// and the dimensions that follow the broadcast ones on that side (a matmul's
@@ -919,10 +919,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 Shape::known(dims)
             }
-            (Some(_), None) => a.clone(),
-            (None, Some(_)) => b.clone(),
-            (Some(x), Some(y)) if x == y => a.clone(),
-            _ => Shape::unknown(),
+            _ => open_broadcast(a, b),
         })
     }
 
@@ -1053,7 +1050,7 @@ impl<'a> Checker<'a, '_> {
                 if ta.len() >= 2 && tb.len() >= 2 {
                     Shape {
                         prefix: Vec::new(),
-                        rest: Some(crate::ty::Rest::Unknown),
+                        rest: Some(Rest::Unknown),
                         suffix,
                     }
                 } else {
@@ -1062,6 +1059,54 @@ impl<'a> Checker<'a, '_> {
             }
         };
         Ty::tensor(dtype, shape)
+    }
+}
+
+/// The shape of a broadcast of `a` and `b`, one of them at least of an open
+/// rank. The last sizes agree, so every one known on either side holds. The
+/// rest of a side holds only if that side is certain to be the longer one:
+/// `[3, ..]` with `[2, 3]` may be `[3]` with `[2, 3]`, which is `[2, 3]`.
+fn open_broadcast(a: &Shape, b: &Shape) -> Shape {
+    let least = |s: &Shape| s.prefix.len() + s.suffix.len();
+    // A side of the same open part as the other differs by its known sizes.
+    let same = a.rest == b.rest && a.rest != Some(Rest::Unknown);
+    let long = if (same || b.rest.is_none()) && least(a) >= least(b) {
+        Some((a, b))
+    } else if (same || a.rest.is_none()) && least(b) >= least(a) {
+        Some((b, a))
+    } else {
+        None
+    };
+    if let Some((long, short)) = long {
+        let mut out = long.clone();
+        for (d, s) in out
+            .suffix
+            .iter_mut()
+            .rev()
+            .zip(short.known_tail().iter().rev())
+        {
+            if *d == Dim::Unknown {
+                *d = s.clone();
+            }
+        }
+        return out;
+    }
+    let (ta, tb) = (a.known_tail(), b.known_tail());
+    let (long, short) = if ta.len() >= tb.len() {
+        (ta, tb)
+    } else {
+        (tb, ta)
+    };
+    let mut suffix = long.to_vec();
+    for (d, s) in suffix.iter_mut().rev().zip(short.iter().rev()) {
+        if *d == Dim::Unknown {
+            *d = s.clone();
+        }
+    }
+    Shape {
+        prefix: Vec::new(),
+        rest: Some(Rest::Unknown),
+        suffix,
     }
 }
 

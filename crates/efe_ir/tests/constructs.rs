@@ -482,3 +482,52 @@ fn direct(y: tensor[f32; _], z: tensor[_; 2]) {
         "{text}"
     );
 }
+
+/// The type of the value `r` is set to in `fn f(…) { let r = <e>; print(r); }`.
+fn printed(params: &str, e: &str) -> String {
+    let text = common::ir(&format!(
+        "fn f({params}) {{\n    let r = {e};\n    print(r);\n}}\n"
+    ));
+    let r = text
+        .lines()
+        .find_map(|l| l.strip_prefix("  print "))
+        .and_then(|l| l.split(' ').next())
+        .unwrap_or_else(|| panic!("no print in\n{text}"));
+    text.lines()
+        .find_map(|l| l.strip_prefix(&format!("  {r} = ")))
+        .and_then(|l| l.split_once(" : ")?.1.rsplit_once(" @"))
+        .unwrap_or_else(|| panic!("no {r} in\n{text}"))
+        .0
+        .to_owned()
+}
+
+/// A broadcast keeps only the sizes that hold whichever side is longer. With
+/// `x: tensor[f32; 3, ..]`, the sum with a 2 by 3 tensor is 2 by 3 when `x` has
+/// rank 1.
+#[test]
+fn a_broadcast_with_an_open_rank_claims_what_is_certain() {
+    let params = "x: tensor[f32; 3, ..], y: tensor[f32; .., 3], z: tensor[f32], b: tensor[f32; 2, 3], c: tensor[f32; 3], s: tensor[f32; 4, .., 3], u: tensor[f32; _, _]";
+    for (e, want) in [
+        ("x + b", "tensor[f32; .., 2, 3]"),
+        ("b + x", "tensor[f32; .., 2, 3]"),
+        ("b .* z", "tensor[f32; .., 2, 3]"),
+        ("maximum(x, b)", "tensor[f32; .., 2, 3]"),
+        // The open side can't be the shorter one here.
+        ("x + c", "tensor[f32; 3, ..]"),
+        ("s + b", "tensor[f32; 4, .., 3]"),
+        ("y - c", "tensor[f32; .., 3]"),
+        // Neither is certain to be the longer.
+        ("x + y", "tensor[f32; .., 3]"),
+        ("x + z", "tensor[f32]"),
+        // A size one side leaves out comes from the other.
+        ("z + (y + u)", "tensor[f32; .., _, 3]"),
+        ("x < b", "tensor[bool; .., 2, 3]"),
+    ] {
+        assert_eq!(printed(params, e), want, "{e}");
+    }
+    // One rank variable on both sides: the known sizes say which is longer.
+    let params = "x: tensor[f32; 2, ..S], y: tensor[f32; ..S]";
+    assert_eq!(printed(params, "x + y"), "tensor[f32; 2, ..S]");
+    assert_eq!(printed(params, "y + x"), "tensor[f32; 2, ..S]");
+    assert_eq!(printed(params, "y + y"), "tensor[f32; ..S]");
+}
