@@ -410,3 +410,25 @@ fn a_weak_map_inside_a_struct_converts() {
     let e = run_it("Box[map[str, u8]]", sum, "Box(v: weak(300))").expect_err("too large");
     assert!(e.contains("is 300, and `u8` holds only 0 to 255"), "{e}");
 }
+
+/// A map carries the types its values have. A value whose type leaves its
+/// rank or size open used to go in without joining them, so the map went on
+/// carrying `tensor[f32; 2]` with something else inside, and later checks
+/// believed it.
+#[test]
+fn a_map_s_types_follow_what_enters() {
+    let go = |body: &str| {
+        with_u(&format!(
+            "fn want(m: map[str, tensor[f32; 2]]) {{\n    print(m);\n}}\n\nfn go(m: map[str, tensor[f32; 2]], r: tensor[f32], s: tensor[f32; _]) {{\n    let mut n = m;\n    {body}\n}}\n\nfn main() {{\n    let m: map[str, tensor[f32; 2]] = [\"a\": ones(2)];\n    go(m, ones(2, 2), ones(3));\n}}\n"
+        ))
+    };
+    // Another rank never fits.
+    let e = error(&go("n[\"b\"] = r;"));
+    assert!(
+        e.contains("can't put a value of type `tensor[f32; 2, 2]`"),
+        "{e}"
+    );
+    // Another size widens what the map carries, as a list's push does.
+    let (_, stats) = outcome(&go("n[\"b\"] = s;"), &Options::default()).expect("runs");
+    assert!(stats.copies <= 1);
+}

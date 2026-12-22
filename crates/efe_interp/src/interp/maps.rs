@@ -228,14 +228,12 @@ impl Interp<'_, '_> {
             Rc::make_mut(&mut map).insert(key, val);
             return Ok(Value::Map(map));
         }
-        let typed = matches!(self.site(fr.func, op), Site::Insert);
         let m = Rc::make_mut(&mut map);
         m.changed();
         // A typed site skips the bookkeeping only once the map carries its
         // types: one built by generic code carries unknown ones, which this
         // insert fixes, so untyped code can't add another kind later.
-        let settled = (m.key.flags | m.val.flags) & (UNKNOWN | WEAK) == 0;
-        let (key, val) = if typed && settled {
+        let (key, val) = if self.site(fr.func, op).can_insert(m) {
             // Every value here was checked while compiling (decision 204).
             (key, val)
         } else {
