@@ -809,3 +809,32 @@ fn an_item_is_checked_where_its_type_is_open() {
         assert_eq!(text.matches(" = check ").count(), checks, "{body}\n{text}");
     }
 }
+
+/// `&&` and `||` with a scalar on the left give a scalar, also when the right
+/// side leaves its rank open. One that may be a scalar promises no size.
+#[test]
+fn a_short_circuit_promises_only_what_the_left_side_does() {
+    for (e, ty) in [
+        ("p && (g == d)", "bool"),
+        ("p || (d > 0.0)", "bool"),
+        ("p && (d > 0.0) && p", "bool"),
+        ("(d > 0.0) && p", "tensor[bool]"),
+        ("(d > 0.0) || (g > 0.0)", "tensor[bool]"),
+        ("(d == g) || (d > 0.0)", "tensor[bool; .., 3]"),
+        ("(g > 0.0) && (d > 0.0)", "tensor[bool; .., 3]"),
+    ] {
+        let text = common::ir(&format!(
+            "fn f(p: bool, d: tensor[f32], g: tensor[f32; 3]) {{\n    let r: _ = {e};\n    print(r);\n}}\n"
+        ));
+        let v = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("print %"))
+            .and_then(|l| l.split(' ').next())
+            .expect("a print");
+        let line = text
+            .lines()
+            .find(|l| l.trim().starts_with(&format!("%{v} = ")))
+            .expect("its value");
+        assert!(line.contains(&format!(" : {ty} @")), "{e}: {line}\n{text}");
+    }
+}

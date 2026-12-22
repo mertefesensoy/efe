@@ -250,12 +250,13 @@ hide behind another.
 | 13 | **An integer literal or size printed `{float}` is computed as an integer** | `sqrt(1 / 4)` | The IR says `const 1 : {float}`; it runs an integer division and stops with "`sqrt` needs a float". `let x: f32 = sqrt(1 / 4);` gives 0.5 |
 | 14 | **`matmul` of two weak tensors settles** | `[[1, 2]] @ [[3], [4]]` | Printed `{integer}`, holds `i64`, and no longer adapts. A generic call of a weak tensor does the same |
 
-Two more turned up while fixing:
+Three more turned up while fixing:
 
 | | Cause | Example | What happens |
 |---|---|---|---|
 | 15 | **Arithmetic on a layer's size in an initializer** | `buffer a: tensor[f32; _] = zeros(2 * N);` | `2 * N` printed `{integer}`, holds an `i64` |
 | 16 | **A type variable only the context gives** | `let n: i64 = cast(u);` with `fn cast[type T](x) -> T { x }` | The call printed `i64`, held text, with no check |
+| 17 | **`&&` and `||` promise the right side's shape,** though the left may short-circuit | `p && (x == d)` and `(d > 0.0) || y`, with `x`, `y` of size 3 and `d: tensor[f32]` | Printed `tensor[bool; .., 3]`. The first always holds a `bool`, the second does when `d` is a scalar. Found once in 500,000 random expressions, and once in 1,500,000 |
 
 **Not a mismatch, but an exception to state:** an empty list or map and
 `Option.None` carry nothing for their item type (`Option[_]` where
@@ -311,6 +312,7 @@ and the exceptions to the rule, if any are left.
 | 5 | `where E: float` is printed, verified and checked for untyped callers; `finite` refuses integers | 3, and decision 263 |
 | (263) | `struct.new`, `enum.new` and `field_set` hold a value to its declaration's `where` clause | 3 |
 | 3, entering | `check %v, item` on every way in; an enum carries its values' own sizes | 3, reading |
+| 17 | Beside a scalar left side the result is a scalar; beside one that may be a scalar its shape is open | 3, reading |
 
 **Two mistakes of mine, found and fixed on the way.** Nothing was pushed.
 

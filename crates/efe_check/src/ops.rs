@@ -655,8 +655,18 @@ impl<'a> Checker<'a, '_> {
             self.scalar_then_tensor(op, &rt.shape, lhs, rhs);
             return Ty::Error;
         }
+        // So beside a scalar the whole is one, whatever rank the right side
+        // leaves open: any other stops the program.
+        if lt.shape.is_scalar() {
+            return Ty::scalar(Dt::Known(ElemType::Bool));
+        }
         let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        // A left side that may be a scalar may short-circuit, and then the
+        // right side's sizes say nothing about the whole.
+        let maybe_scalar =
+            lt.shape.rest.is_some() && lt.shape.prefix.is_empty() && lt.shape.suffix.is_empty();
         match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides)) {
+            Some(_) if maybe_scalar => Ty::tensor(Dt::Known(ElemType::Bool), Shape::unknown()),
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
