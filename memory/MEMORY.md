@@ -1906,6 +1906,14 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      and `unknown` for an `unknown` iterable. Until now lowering typed the
      variable of every loop over a list as `i64`. A test pins every loop
      form, and the record says which analyses read the type.
+245. **Reject an untyped float literal past `f64` at compile time.** A
+     weak or generic float literal beyond `f64`'s finite range fits no float
+     type, so it is a compile error worded like the integer one: "float
+     literal `1e400` is too large for any float type; the widest, `f64`,
+     holds up to 1.7976931348623157e308" (or "too small", with "down to",
+     for a negative one). Valid IR then never holds an unrepresentable
+     `{float}` constant. The interpreter's runtime check stays only as a
+     backstop.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

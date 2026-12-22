@@ -653,8 +653,12 @@ impl<'a, 'r> Checker<'a, 'r> {
                 _ => None,
             };
             if lit.float {
-                if let Some(d) = known.filter(|d| is_float(ElemType::Num(*d))) {
-                    self.float_range(&lit, d);
+                match known.filter(|d| is_float(ElemType::Num(*d))) {
+                    Some(d) => self.float_range(&lit, d),
+                    // A weak or generic float literal takes its type when
+                    // the program runs, but one past `f64`'s finite range
+                    // fits none, so valid IR never holds it (decision 245).
+                    None => self.float_range_any(&lit),
                 }
                 continue;
             }
@@ -753,6 +757,29 @@ impl<'a, 'r> Checker<'a, 'r> {
                 largest_finite(d)
             )),
         );
+    }
+
+    /// A float literal with no float type yet (weak, or of a dtype variable)
+    /// whose value rounds past `f64`'s largest finite value: no float type
+    /// holds it, so it is an error now rather than when the program runs
+    /// (decision 245), as an integer literal past `u64` is.
+    fn float_range_any(&mut self, lit: &IntLit<'a>) {
+        let digits = lit.digits.replace('_', "");
+        if !float_overflows(&digits, efe_parser::Dtype::F64) {
+            return;
+        }
+        let text = self.text(lit.at);
+        let largest = largest_finite(efe_parser::Dtype::F64);
+        let message = if lit.negative {
+            format!(
+                "float literal `{text}` is too small for any float type; the widest, `f64`, holds down to -{largest}"
+            )
+        } else {
+            format!(
+                "float literal `{text}` is too large for any float type; the widest, `f64`, holds up to {largest}"
+            )
+        };
+        self.error(CheckErrorKind::LiteralRange, lit.at, message, None, None);
     }
 
     // ----- Lookups -----
