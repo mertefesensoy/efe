@@ -511,3 +511,376 @@ fn untyped_twins_fail_where_typed_programs_fail_to_compile() {
     );
     assert!(findings.is_empty(), "{findings}");
 }
+
+// ----- Routes (decision 266) -----
+
+/// Declarations every route program has.
+const PARTS: &str = "struct Q[N] { a: tensor[f32; N]; }
+struct Two { x: %T; k: i64; }
+struct Box[type A] { v: A; }
+enum Full[type A] { Of(v: A), No }
+enum K { A, B }
+layer Net { param w: tensor[f32; 2]; fn take(self, x: %T) -> %T { x } fn same[type A](self, x: A) -> A { x } }
+fn any(x) -> _ { x }
+fn weak(x) -> _ { let mut l: _ = any([\"\"]); l = []; push(l, x) }
+fn mnone() -> _ { [:] }
+fn wmap(x) -> _ { let mut m: _ = mnone(); m[\"a\"] = x; m }
+fn ints2() -> tensor[i64; 2] { let t: tensor[i64; 2] = [1, 2]; t }
+fn f2() -> tensor[f32; 2] { ones(2) }
+fn f3() -> tensor[f32; 3] { ones(3) }
+fn lt(n: i64) -> list[tensor[f32; _]] { let l: list[tensor[f32; _]] = [ones(n) * 1.0]; l }
+fn good() -> %T { %G }
+fn goods() -> list[%T] { let l: list[%T] = [good()]; l }
+fn goodm() -> map[str, %T] { let m: map[str, %T] = [\"a\": good()]; m }
+fn take(x: %T) -> %T { x }
+fn add[type A](l: list[A], x: A) -> list[A] { push(l, x) }
+fn pair[type A](a: A, b: A) -> list[A] { let l: list[A] = [a, b]; l }
+fn untyped(x) -> _ { x }
+";
+
+/// A type, a value of it, and values that fit it or don't.
+const TYPES: &[(&str, &str, &[&str])] = &[
+    (
+        "i64",
+        "1",
+        &[
+            "7", "300", "7_i64", "5_u8", "1.5_f32", "\"s\"", "ones(2)", "true",
+        ],
+    ),
+    ("u8", "1", &["7", "300", "5_u8", "7_i64", "2.5", "\"s\""]),
+    (
+        "f32",
+        "1.5",
+        &["7", "2.5", "1.5_f32", "1.5_f64", "7_i64", "\"s\"", "f2()"],
+    ),
+    ("str", "\"g\"", &["\"s\"", "7", "[\"a\"]"]),
+    ("bool", "true", &["false", "7", "ones(2) > 0.0"]),
+    (
+        "tensor[f32; 2]",
+        "ones(2)",
+        &[
+            "f2()",
+            "f3()",
+            "ones(2)",
+            "ones(3)",
+            "ones(2, 2)",
+            "ints2()",
+            "[7, 7]",
+            "1.5",
+            "\"s\"",
+        ],
+    ),
+    (
+        "Q[2]",
+        "Q(a: ones(2))",
+        &["Q(a: f2())", "Q(a: f3())", "Box(v: 1)", "\"s\""],
+    ),
+    (
+        "list[i64]",
+        "[1]",
+        &["weak(7)", "weak(\"s\")", "weak(5_u8)", "[\"a\"]", "[1, 2]"],
+    ),
+    (
+        "list[tensor[f32; 2]]",
+        "[ones(2)]",
+        &[
+            "lt(2)",
+            "lt(3)",
+            "weak(f2())",
+            "weak(f3())",
+            "weak(ints2())",
+        ],
+    ),
+    (
+        "map[str, u8]",
+        "[\"a\": 1]",
+        &[
+            "wmap(7)",
+            "wmap(5_u8)",
+            "wmap(300)",
+            "wmap(\"s\")",
+            "weak(7)",
+        ],
+    ),
+    (
+        "Option[i64]",
+        "Option.Some(v: 1)",
+        &[
+            "Option.Some(v: 7)",
+            "Option.Some(v: \"s\")",
+            "Option.None",
+            "7",
+        ],
+    ),
+    (
+        "Option[tensor[f32; 2]]",
+        "Option.Some(v: ones(2))",
+        &[
+            "Option.Some(v: f2())",
+            "Option.Some(v: f3())",
+            "Option.None",
+        ],
+    ),
+    (
+        "Box[map[str, u8]]",
+        "Box(v: [\"a\": 1])",
+        &["Box(v: wmap(7))", "Box(v: wmap(5_u8))", "Box(v: 7)"],
+    ),
+    (
+        "Box[list[f32]]",
+        "Box(v: [1.5])",
+        &[
+            "Box(v: weak(7))",
+            "Box(v: weak(2.5))",
+            "Box(v: weak(\"s\"))",
+        ],
+    ),
+    (
+        "Net",
+        "Net(w: ones(2))",
+        &["Net(w: ones(2))", "Q(a: f2())", "7"],
+    ),
+];
+
+/// A route: its name, its statements, and what holds the value after it: the
+/// value itself, a list of it, or a map of it at `"a"`.
+type Route = (&'static str, &'static str, char);
+
+const ROUTES: &[Route] = &[
+    ("let", "let n: %T = u;", 'v'),
+    ("assign, annotated", "let mut n: %T = good(); n = u;", 'v'),
+    ("assign, inferred", "let mut n = good(); n = u;", 'v'),
+    (
+        "assign, in a loop",
+        "let mut n = good(); for i in 0..2 { n = u; }",
+        'v',
+    ),
+    (
+        "assign, in a branch",
+        "let mut n = good(); if c { n = u; }",
+        'v',
+    ),
+    (
+        "if, unknown first",
+        "let n = if c { u } else { good() };",
+        'v',
+    ),
+    (
+        "if, unknown second",
+        "let n = if c { good() } else { u };",
+        'v',
+    ),
+    (
+        "if, else if",
+        "let n = if c { good() } else if c { good() } else { u };",
+        'v',
+    ),
+    (
+        "match, unknown first",
+        "let n = match k { K.A => u, K.B => good() };",
+        'v',
+    ),
+    (
+        "match, unknown last",
+        "let n = match k { K.B => good(), K.A => u };",
+        'v',
+    ),
+    (
+        "nested blocks",
+        "let n = if c { { { u } } } else { { good() } };",
+        'v',
+    ),
+    ("block", "let n = { let q = 1; u };", 'v'),
+    ("argument", "let n = take(u);", 'v'),
+    ("method argument", "let n = Net(w: ones(2)).take(u);", 'v'),
+    (
+        "method by name",
+        "let n: %T = any(Net(w: ones(2))).take(u);",
+        'v',
+    ),
+    (
+        "generic method",
+        "let n: %T = Net(w: ones(2)).same(u);",
+        'v',
+    ),
+    ("return", "let n: %T = untyped(u);", 'v'),
+    ("struct field", "let n = Two(x: u, k: 1).x;", 'v'),
+    (
+        "field write",
+        "let mut s = Two(x: good(), k: 1); s.x = u; let n = s.x;",
+        'v',
+    ),
+    (
+        "field write by name",
+        "let mut s: _ = any(Two(x: good(), k: 1)); s.x = u; let r: Two = s; let n = r.x;",
+        'v',
+    ),
+    (
+        "generic struct",
+        "let s: Box[%T] = Box(v: u); let n = s.v;",
+        'v',
+    ),
+    (
+        "generic enum",
+        "let s: Full[%T] = Full.Of(v: u); let n = match s { Full.Of(v) => v, Full.No => good() };",
+        'v',
+    ),
+    (
+        "Option",
+        "let s: Option[%T] = Option.Some(v: u); let n = match s { Option.Some(v) => v, Option.None => good() };",
+        'v',
+    ),
+    ("literal", "let n: list[%T] = [u];", 'l'),
+    (
+        "literal beside a typed item",
+        "let n: list[%T] = [good(), u];",
+        'l',
+    ),
+    ("push", "let mut n = goods(); n = push(n, u);", 'l'),
+    ("insert", "let mut n = goods(); n = insert(n, 0, u);", 'l'),
+    ("index_set", "let mut n = goods(); n[0] = u;", 'l'),
+    (
+        "nested index_set",
+        "let mut m: list[list[%T]] = [goods()]; m[0][0] = u; let n = m[0];",
+        'l',
+    ),
+    ("concat", "let mut n = goods(); n = concat(n, [u]);", 'l'),
+    (
+        "concat an untyped list",
+        "let mut n = goods(); n = concat(n, weak(u));",
+        'l',
+    ),
+    ("whole untyped list", "let n: list[%T] = weak(u);", 'l'),
+    (
+        "whole untyped list, assigned",
+        "let mut n = goods(); n = weak(u);",
+        'l',
+    ),
+    (
+        "generic function",
+        "let mut n = goods(); n = add(n, u);",
+        'l',
+    ),
+    (
+        "generic function, two values",
+        "let n = pair(good(), u);",
+        'l',
+    ),
+    (
+        "generic function, unknown first",
+        "let n: list[%T] = pair(u, good());",
+        'l',
+    ),
+    ("map literal", "let n: map[str, %T] = [\"a\": u];", 'm'),
+    ("map insert", "let mut n = goodm(); n[\"b\"] = u;", 'm'),
+    ("map replace", "let mut n = goodm(); n[\"a\"] = u;", 'm'),
+    ("whole untyped map", "let n: map[str, %T] = wmap(u);", 'm'),
+    (
+        "whole untyped map, assigned",
+        "let mut n = goodm(); n = wmap(u);",
+        'm',
+    ),
+    (
+        "grouping",
+        "let mut m: map[str, list[%T]] = [:]; m[\"a\"] = push(get_or(m, \"a\", []), u); let n = m[\"a\"];",
+        'l',
+    ),
+    (
+        "get_or's default",
+        "let n = get_or(goodm(), \"z\", u);",
+        'v',
+    ),
+];
+
+/// One program of one route: the route's name and the source.
+fn route(r: &mut R) -> (&'static str, String) {
+    let (ty, good, values) = TYPES[r.n(TYPES.len() as u64) as usize];
+    let (name, body, holds) = ROUTES[r.n(ROUTES.len() as u64) as usize];
+    let value = values[r.n(values.len() as u64) as usize];
+    // Mostly a parameter without a type; sometimes one known in part.
+    let part = match (ty, r.n(4)) {
+        ("tensor[f32; 2]", 0) => ": tensor[f32; _]",
+        ("tensor[f32; 2]", 1) => ": tensor[_; 2]",
+        ("tensor[f32; 2]", 2) => ": tensor[f32]",
+        ("Q[2]", 0) => ": Q",
+        ("list[i64]" | "list[tensor[f32; 2]]", 0) => ": list",
+        ("list[tensor[f32; 2]]", 1) => ": list[tensor[f32; _]]",
+        ("Option[i64]", 0) => ": Option",
+        _ => "",
+    };
+    let read = match (holds, r.n(5)) {
+        ('v', _) => "let x = n;",
+        ('l', 0) => "let x = n[0];",
+        ('l', 1) => "let x = last(n);",
+        ('l', 2) => "for y in n { print(y); } let x = n[len(n) - 1];",
+        ('l', 3) => "let x = n[0..1][0];",
+        ('l', _) => "let x = last(reverse(n));",
+        (_, 0) => "for y in values(n) { print(y); } let x = last(values(n));",
+        (_, 1) => "let x = match get(n, \"a\") { Option.Some(v) => v, Option.None => good() };",
+        (_, 2) => "let x = get_or(n, \"a\", good());",
+        _ => "let x = n[\"a\"];",
+    };
+    let flag = r.n(2) == 0;
+    let src = format!(
+        "{PARTS}fn go(c: bool, k: K, u{part}) {{\n    {body}\n    {read}\n    let e: %T = x;\n    print(take(e));\n}}\nfn main() {{\n    go({flag}, K.A, any({value}));\n}}\n"
+    );
+    (name, src.replace("%G", good).replace("%T", ty))
+}
+
+/// Every value fits the type the IR prints for it, whatever untyped code
+/// passes through assignments, joins, containers and fields. `EFE_ROUTES`
+/// sets the count, `EFE_ROUTES_SEED` the seed, and `EFE_SOUND` a file that
+/// takes the programs with findings.
+#[test]
+#[ignore = "fails until PR 4b's fixes are in (decision 266)"]
+fn untyped_values_fit_their_printed_types() {
+    use efe_interp::{Misfit, run_sound};
+    let count = env("EFE_ROUTES").unwrap_or(2_000);
+    let seed = env("EFE_ROUTES_SEED").unwrap_or(0x2545_F491_4F6C_DD1D);
+    let mut r = R(seed);
+    let (mut ran, mut stopped, mut uncompiled) = (0, 0, 0);
+    let mut found: std::collections::BTreeMap<(Misfit, &str, String), (u32, String)> =
+        std::collections::BTreeMap::new();
+    for _ in 0..count {
+        let (name, src) = route(&mut r);
+        if compile_error(&src).is_some() {
+            uncompiled += 1;
+            continue;
+        }
+        let module = efe_ir::lower_source(&src).expect("it checks clean");
+        assert!(efe_ir::verify(&module).is_empty(), "{src}");
+        let (result, mismatches, _) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
+        if result.is_ok() {
+            ran += 1;
+        } else {
+            stopped += 1;
+        }
+        // The first is the cause; what reads it afterwards follows from it.
+        if let Some(m) = mismatches.iter().find(|m| m.misfit != Misfit::Empty) {
+            let place = m.place.split('$').next().unwrap_or("");
+            let place = format!("{place}: `{}` holds `{}`", m.printed, m.got);
+            let entry = found
+                .entry((m.misfit, name, place))
+                .or_insert_with(|| (0, format!("{m}\n{src}")));
+            entry.0 += 1;
+        }
+    }
+    eprintln!(
+        "{count} programs (seed {seed}): {ran} ran, {stopped} stopped, {uncompiled} don't compile"
+    );
+    assert!(uncompiled * 2 < count, "most programs must compile");
+    let mut report = String::new();
+    for ((misfit, name, place), (n, first)) in &found {
+        let _ = writeln!(report, "{n:6} {misfit:?} | {name} | {place}");
+        if let Some(path) = std::env::var_os("EFE_SOUND") {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("open EFE_SOUND's file");
+            writeln!(file, "FOUND {n} {misfit:?} | {name} | {place}\n{first}END").expect("write");
+        }
+    }
+    assert!(found.is_empty(), "\n{report}");
+}

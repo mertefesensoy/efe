@@ -67,6 +67,7 @@ mod checks;
 mod file_io;
 mod maps;
 mod sites;
+pub(crate) mod sound;
 
 use sites::Site;
 
@@ -103,6 +104,8 @@ struct Frame {
     /// The function running, for a site's entry resolved when the program
     /// was loaded (decision 204).
     func: FuncId,
+    /// What the type variables hold, in the soundness mode only.
+    held: Option<Box<sound::Held>>,
 }
 
 pub(crate) struct Interp<'m, 'o> {
@@ -138,6 +141,8 @@ pub(crate) struct Interp<'m, 'o> {
     sites: Vec<Vec<Site>>,
     /// False to skip a map's type bookkeeping (`Options::map_types`).
     map_types: bool,
+    /// The soundness mode's findings; `None` in a normal run.
+    pub(crate) sound: Option<Box<sound::Sound>>,
 }
 
 type R<T> = Result<T, Stop>;
@@ -172,6 +177,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             types: Types::new(m),
             sites: Vec::new(),
             map_types: options.map_types,
+            sound: None,
         }
     }
 
@@ -476,8 +482,14 @@ impl<'m, 'o> Interp<'m, 'o> {
             moves: self.moves(func),
             at: ValueId(u32::MAX),
             func,
+            held: None,
         };
         self.enter(f, &mut fr, args, at)?;
+        if self.sound.is_some() {
+            for p in &f.params {
+                self.sound_value(f, &mut fr, p.value, &format!("parameter `{}`", p.name), at);
+            }
+        }
         if let Some(s) = site {
             self.calls.push(s);
         }
@@ -633,6 +645,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
         for op in &r.ops {
             match self.op(func, f, fr, op)? {
+                Flow::Next if self.sound.is_some() => self.sound_op(f, fr, op),
                 Flow::Next => {}
                 other => return Ok(other),
             }
@@ -747,6 +760,11 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Err(self.no_arm(&v, op.span));
         };
         bind_arm(fr, arm, v);
+        if self.sound.is_some() {
+            for (_, b) in &arm.binds {
+                self.sound_value(f, fr, *b, "a binding of `match`", op.span);
+            }
+        }
         let flow = self.block(func, f, fr, &arm.body, op.span)?;
         self.finish_region_op(fr, op, flow)
     }
@@ -852,6 +870,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             };
             for i in 0..items.items.len() {
                 fr.values[var.0 as usize] = items.items.get(i);
+                if self.sound.is_some() {
+                    self.sound_value(f, fr, *var, "the variable of `for`", op.span);
+                }
                 match self.block(func, f, fr, body, op.span)? {
                     Flow::Return(v) => return Ok(Flow::Return(v)),
                     Flow::Yield(_) => {}
@@ -866,6 +887,9 @@ impl<'m, 'o> Interp<'m, 'o> {
         while i < hi {
             let iv = loop_value(i, dtype);
             fr.values[var.0 as usize] = Some(iv);
+            if self.sound.is_some() {
+                self.sound_value(f, fr, *var, "the variable of `for`", op.span);
+            }
             match self.block(func, f, fr, body, op.span)? {
                 Flow::Return(v) => return Ok(Flow::Return(v)),
                 Flow::Yield(_) => {}
@@ -1000,6 +1024,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             None => Value::Unit,
         };
         let value = self.check_return(f, fr, value, at)?;
+        if self.sound.is_some() {
+            self.sound_return(f, fr, &value, at);
+        }
         Ok(Flow::Return(value))
     }
 

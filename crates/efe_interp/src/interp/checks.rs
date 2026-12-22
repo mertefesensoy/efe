@@ -537,6 +537,18 @@ impl<'m> Interp<'m, '_> {
         Ok(())
     }
 
+    /// The sizes struct `a` has, matched to `dims`, those its type gives it:
+    /// for the soundness mode, which must not bind anything of its caller's.
+    pub(super) fn struct_sizes(
+        &self,
+        a: &Agg,
+        dims: &[Dim],
+        args: &[Ty],
+        env: &mut Env,
+    ) -> Result<(), Fail> {
+        self.nested_sizes(a, dims, args, env, &mut Vec::new())
+    }
+
     /// `check.call @f(…)` (decision 195): the arguments checked by
     /// [`Interp::check_args`]. They are borrowed, so a value moved into
     /// the call is still held once.

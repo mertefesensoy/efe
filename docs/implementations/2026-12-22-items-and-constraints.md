@@ -1,8 +1,8 @@
 # Items entering lists and maps, and constraints
 
 - **Date:** 2026-12-22
-- **Status:** planned. The audits are done; no code yet. The code starts when
-  PR 4a has passed the owner's Linux review and merged.
+- **Status:** in progress. The soundness mode is in; its findings are with
+  the owner before any fix.
 - **Scope:** `crates/efe_ir` (lowering, printer), `crates/efe_interp`,
   `docs/ir/efe-ir-1.md`
 
@@ -206,7 +206,55 @@ slot, `n = n + u`         i64                         NO                  stops:
   The owner decides whether to keep the compile error when the changed goldens
   are shown.
 
-## 5. Implementation Approach
+## 5. Findings of the soundness mode
+
+Run before any fix, as decision 266 asks. `efe_interp::run_sound` compares
+every op's result, slot, block argument, parameter and returned value with its
+printed type, in constant time, and records each place once without changing
+the run. A normal run pays nothing measurable for the hooks: 297 to 312 ms for
+an empty loop, 1,656 ms before and after for a sum, 3,531 and 3,562 ms for list
+reads, 2,094 ms before and after for calls (best of ten, clock ticks of 15.6
+ms).
+
+**What ran,** on `19b664e` with the mode added:
+
+| Programs | Result |
+|---|---|
+| 35 golden programs, 18 of them with a `main` written for the test, and the program of several files | Everything fits. `gradual` stops at its first check: its value would have to be a tensor and a struct at once. |
+| `hello`, `strings`, `enums`, `mnist_mlp` in full, `tiny_transformer` for 2 steps | Everything fits |
+| The tests of `efe_interp` | 6 mismatches in 4 programs (causes 6 and 14), and 3 containers that carry an open size |
+| Movefuzz, 30,000 programs, seed 22247522 | Everything fits |
+| Boundaryfuzz as it was, 100,000 programs, seed 1950127992 | 575 mismatches, all cause 6 |
+| Boundaryfuzz's new routes, 300,000 programs, seed 4203143168 | Causes 1 to 4 and 6 to 8 |
+| Random expressions over partly known types, 1,000,000 programs, seed 2494886031 | Causes 2, 4, 5 and 8 to 14 |
+
+Only the first mismatch of each random program counts, so one cause doesn't
+hide behind another.
+
+**The causes.** All of them are the same on `062380d`.
+
+| | Cause | Example, with `u` untyped | What happens |
+|---|---|---|---|
+| 1 | Assignments aren't checked (decision 261) | `let mut n = 1; n = u;` | `local $n: i64` holds `"text"` |
+| 2 | A join takes the known branch's type (262) | `if c { u } else { 1_i64 }` | Printed `i64`, any value |
+| 3 | An item of another size enters a container, or a container carrying `_` is read (254, 255) | `push(l, u)`, `m[k] = u` | `index` prints `tensor[f32; 2]`, holds size 3 |
+| 4 | A partly typed argument of a generic call isn't checked. **Worse than the audit said:** not only its size, its element type too | `get_or(m, "z", l)` with `m: map[str, list[i64]]` and `l: list` | Printed `list[i64]`, holds `[1.5]` |
+| 5 | `where E: float` isn't checked (255) | `halve(u)` with integers | `const 0.5 : E` where `E` is `i64`; the error comes from inside the function |
+| 6 | **A weak map held by a struct is never converted.** `differs` in `interp/checks.rs` has no case for maps | `go(any(Box(v: m)))` with `fn go(b: Box[map[str, u8]])` | `200 + 200` prints `400` |
+| 7 | **A map's fast insert ignores shapes.** `fully_known` in `interp/sites.rs` looks at element types alone | `m["b"] = x` with `x: tensor[f32]` or `tensor[f32; _]` | The map carries `tensor[f32; 2]` and holds a 2 by 2 tensor. A later `check.call` accepts it |
+| 8 | **A generic call returns a weak argument as it was** | `let x = get_or(m, "z", u)` with `m: map[str, u8]`, `u` 200 | Printed `u8`; `x + x` prints `400` |
+| 9 | **`&&` and `||` with an unknown side** | `x || u` with `x: f32`; `true && sum(e)` with `e: tensor[_; 3]` | The first is an internal error of the toolchain: the verifier rejects the IR. The second prints `bool`, holds `3.0` |
+| 10 | **A reduction along an axis of an unknown element type prints a default** | `mean(e, axis: 0)`, `max(e, axis: 0)` | Printed `f32` and `i64`; a `f64` tensor gives a `f64`. Without `axis:` it is `_`, as it should be |
+| 11 | **An operator takes the known side's element type** | `e + 1`, `0.5 + round(u)`, `maximum(e, 1)`, `[1, u]` | `let b: tensor[i64; 3] = e + 1;` accepts a `u8` tensor |
+| 12 | **Broadcasting against an open rank keeps its first size** | `x + b` with `x: tensor[f32; 3, ..]`, `b: tensor[f32; 2, 3]` | Printed `tensor[f32; 3, ..]`, holds 2 by 3. A `let` that repeats the printed type then fails on a valid program |
+| 13 | **An integer literal or size printed `{float}` is computed as an integer** | `sqrt(1 / 4)` | The IR says `const 1 : {float}`; it runs an integer division and stops with "`sqrt` needs a float". `let x: f32 = sqrt(1 / 4);` gives 0.5 |
+| 14 | **`matmul` of two weak tensors settles** | `[[1, 2]] @ [[3], [4]]` | Printed `{integer}`, holds `i64`, and no longer adapts. A generic call of a weak tensor does the same |
+
+**Not a mismatch, but an exception to state:** an empty list or map and
+`Option.None` carry nothing for their item type (`Option[_]` where
+`Option[i64]` is printed). No value is there to be wrong.
+
+## 6. Implementation Approach
 
 One commit each, in this order:
 
@@ -214,9 +262,8 @@ One commit each, in this order:
    what is wrong today. It compares kind, element type, rank and sizes, with
    the function's variables as they are bound, and for a list, map or generic
    enum the carried type, never the items. It has to be reachable from the
-   integration tests and the fuzzers, and cost a normal run nothing: an option
-   beside `Options::map_types` if that shows in no loop, a build feature
-   otherwise. Its findings go to the owner as one batch.
+   integration tests and the fuzzers, and cost a normal run nothing: it is a
+   function of its own, `run_sound`. Its findings go to the owner as one batch.
 2. **`where E: float`.** Print it in the same `where` clause, in the order it
    is declared. Emit `check.call` before a call whose argument leaves the
    element type of a constrained variable open, as decision 195 does for type
@@ -237,7 +284,7 @@ One commit each, in this order:
 Then the specification: the new reason, the constraint, what is checked where,
 and the exceptions to the rule, if any are left.
 
-## 6. Plan for measuring the read options
+## 7. Plan for measuring the read options
 
 **Nothing is measured until PR 4a's review is done and the owner says the
 machine is free.** The prototypes live on throwaway branches.
@@ -284,7 +331,7 @@ owner's, if wanted.
 examples and 20,000 boundaryfuzz programs run on each build, and every program
 whose result changes is listed.
 
-## 7. Design Decisions
+## 8. Design Decisions
 
 The owner's answers of 22 December 2026, as numbered in `memory/MEMORY.md`:
 
@@ -320,12 +367,29 @@ The owner's answers of 22 December 2026, as numbered in `memory/MEMORY.md`:
      an exception. What it finds goes to the owner as one batch. PR 4b's code
      waits until #36 is merged.
 
-## 8. Verification
+## 9. Verification
 
 The probes are `entry.py`, `where.py` and `joins.py` in `efe-items-evidence`, beside the
 repository. They compile and run small programs and time nothing.
 
-## 9. Related Docs
+The soundness mode:
+
+- `the_mode_sees_what_it_is_for` in `tests/soundness.rs`: a wrong kind, element
+  type, rank and size and a weak number are each reported, and a program
+  without one gives nothing.
+- `goldens_and_examples_fit_their_printed_types` runs with every test run.
+  `EFE_DATA` names the folder with the real data for the two training examples.
+- `untyped_values_fit_their_printed_types` (`tests/boundaryfuzz.rs`) and
+  `random_expressions_fit_their_printed_types` are ignored until the fixes are
+  in, since they find what this record lists.
+- `EFE_SOUND=file` runs the other tests of `efe_interp` in the mode as well and
+  adds what they find to the file.
+- **Limits.** A place is compared only if the program reaches it. The goldens
+  and examples reach 3,504 of their 4,254 places, and the test prints the count
+  for each. Items are compared when they are read, not where they lie. A size
+  that nothing has bound compares equal.
+
+## 10. Related Docs
 
 - [Pre-freeze plan](../self-hosting/pre-freeze.md)
 - [The `efe-ir 1` specification](../ir/efe-ir-1.md), "Items" and "Layouts"

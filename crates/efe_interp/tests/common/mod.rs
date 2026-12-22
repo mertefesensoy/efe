@@ -19,6 +19,7 @@ pub fn outcome(src: &str, options: &Options) -> Result<(String, Stats), String> 
         )
     });
     assert!(efe_ir::verify(&module).is_empty());
+    sound(&module, src, options);
     // On a thread of the interpreter's own size, as `efe run` runs it: the
     // counted depth limits, not the test harness's 2 MiB threads, then
     // decide where a deep program stops.
@@ -38,6 +39,41 @@ pub fn outcome(src: &str, options: &Options) -> Result<(String, Stats), String> 
         Err(Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
         Err(other) => panic!("unexpected stop: {other:?}"),
     }
+}
+
+/// Runs `module` in the soundness mode too when `EFE_SOUND` names a file, and
+/// adds what didn't fit its printed type to it, with the program (decision
+/// 266).
+pub fn sound(module: &efe_ir::Module, src: &str, options: &Options) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("EFE_SOUND") else {
+        return;
+    };
+    let found = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, || {
+                efe_interp::run_sound(module, &[], &mut Vec::new(), options).1
+            })
+            .expect("spawn the interpreter's thread")
+            .join()
+            .expect("the interpreter's thread finished")
+    });
+    if found.is_empty() {
+        return;
+    }
+    let mut text = String::new();
+    for m in &found {
+        let line = src.get(..m.span.start).map_or(0, |s| s.lines().count());
+        text.push_str(&format!("FOUND line {line} {m}\n"));
+    }
+    text.push_str(&format!("PROGRAM\n{src}\nEND\n"));
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open EFE_SOUND's file");
+    file.write_all(text.as_bytes()).expect("write to it");
 }
 
 /// What `src` prints; it must run without error.
