@@ -911,11 +911,16 @@ pub enum CheckReason {
     /// A returned value whose type isn't fully known statically, against
     /// the declared return type, as for a field (decision 192).
     Return,
+    /// A value that enters a list, a map or a generic enum and whose type
+    /// isn't fully known statically, against the item type the container's
+    /// static type gives (decision 265). The items of a literal too. The op
+    /// that takes the value says whether it is a map's key or its value.
+    Item,
 }
 
 impl CheckReason {
     /// Every reason, in declaration order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Annotation,
         Self::ScalarLogic,
         Self::Loaded,
@@ -924,6 +929,7 @@ impl CheckReason {
         Self::DroppedReturn,
         Self::Field,
         Self::Return,
+        Self::Item,
     ];
 
     /// The reason's name in the text form: `check %3, loaded_bytes`. A
@@ -940,6 +946,7 @@ impl CheckReason {
             Self::DroppedReturn => "dropped_return",
             Self::Field => "field",
             Self::Return => "return",
+            Self::Item => "item",
         }
     }
 

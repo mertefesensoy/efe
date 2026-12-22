@@ -1686,7 +1686,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             OpKind::Check { value, reason } => {
                 let v = self.get(fr, *value, at)?;
-                self.check_op(v, &op.ty, *reason, &mut fr.env, at)
+                self.check_op(fr, op, v, *reason, at)
             }
             OpKind::LocalGet(s) => {
                 let last = fr.moves.has(op.result, LAST_READ);
@@ -2885,18 +2885,31 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     fn check_op(
         &mut self,
+        fr: &mut Frame,
+        op: &Op,
         v: Value,
-        ty: &Ty,
         reason: CheckReason,
-        env: &mut Env,
         at: Span,
     ) -> R<Value> {
+        let (ty, env) = (&op.ty, &mut fr.env);
         let shown = type_text(&v, &|d| self.m.def_name(d).to_owned());
         // What the value carries first, as it came: a weak float meeting a
         // `list[u8]` is a mismatch, not a conversion (decision 197). Then
         // `conform`, which converts what fits.
-        self.check_carried(&v, ty, reason, env, None)
-            .map_err(|e| self.fail(e, at))?;
+        if let Err(e) = self.check_carried(&v, ty, reason, env, None) {
+            // An item is named by what takes it, looked up only now.
+            let e = match reason {
+                CheckReason::Item => {
+                    let what = self.item_name(fr.func, op.result);
+                    self.check_carried(&v, ty, reason, &mut fr.env, Some(&what))
+                        .err()
+                        .unwrap_or(e)
+                }
+                _ => e,
+            };
+            return Err(self.fail(e, at));
+        }
+        let env = &mut fr.env;
         let mut deferred = Vec::new();
         match self.conform(v, ty, env, &mut deferred) {
             Ok(v) => Ok(v),
@@ -2905,6 +2918,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     CheckReason::Field => "this field's value".to_owned(),
                     CheckReason::Return => "the returned value".to_owned(),
                     CheckReason::Annotation => "this value".to_owned(),
+                    CheckReason::Item => self.item_name(fr.func, op.result),
                     CheckReason::Loaded => "the data `load_idx` read".to_owned(),
                     CheckReason::LoadedBytes => "the data `load_bytes` read".to_owned(),
                     CheckReason::ScalarLogic => {
@@ -2914,6 +2928,18 @@ impl<'m, 'o> Interp<'m, 'o> {
                     CheckReason::DroppedTail | CheckReason::DroppedReturn => {
                         "the dropped value".to_owned()
                     }
+                };
+                // A number an item's type can't hold: which item, as a call
+                // names its argument (decision 268).
+                let e = if reason == CheckReason::Item && !e.message.is_empty() {
+                    let mut want = String::new();
+                    write_ty(&mut want, ty, &ModuleNames(self.m));
+                    Fail {
+                        message: format!("{what} can't become `{want}`: {}", e.message),
+                        hint: e.hint,
+                    }
+                } else {
+                    e
                 };
                 let mut fail = self.mismatch(e, &what, ty, &shown, env);
                 if reason == CheckReason::Loaded {

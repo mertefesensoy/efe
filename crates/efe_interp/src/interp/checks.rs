@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use efe_check::dim::{Dim, Poly};
 use efe_check::ty::{Dt, Rest, Ty};
-use efe_ir::{CheckReason, FuncId, Op, ValueId};
+use efe_ir::{CheckReason, FuncId, Op, OpKind, ValueId};
 use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
@@ -256,8 +256,6 @@ impl<'m> Interp<'m, '_> {
                 }
             }
         }
-        // A bound is held at a typed call (decision 181), as a struct's is,
-        // not where the value is built.
         let reused = same.filter(|t| match &t.kind {
             RtKind::Enum(_, theirs) => {
                 theirs.len() == binds.len()
@@ -441,6 +439,52 @@ impl<'m> Interp<'m, '_> {
                 }
             }
         }
+    }
+
+    /// What the item `v`, checked in function `func`, is to the op that takes
+    /// it: a map's key or its value, an enum's field, or an item (decision
+    /// 265). Walks the function, so only a failed check asks.
+    #[cold]
+    pub(super) fn item_name(&self, func: FuncId, v: ValueId) -> String {
+        let mut regions = vec![&self.m.function(func).body];
+        while let Some(r) = regions.pop() {
+            for op in &r.ops {
+                regions.extend(op.kind.regions());
+                let Some(i) = op.kind.operands().iter().position(|x| *x == v) else {
+                    continue;
+                };
+                let of = |base: ValueId| self.m.function(func).values.get(base.0 as usize);
+                return match &op.kind {
+                    OpKind::MapNew(_) if i % 2 == 0 => "this key".to_owned(),
+                    OpKind::MapNew(_) => "this value".to_owned(),
+                    OpKind::IndexSet { base, .. } if matches!(of(*base), Some(Ty::Map { .. })) => {
+                        if i == 1 { "this key" } else { "this value" }.to_owned()
+                    }
+                    OpKind::EnumNew { def, variant, .. } => self
+                        .m
+                        .enum_of(*def)
+                        .and_then(|e| e.variants.get(*variant as usize))
+                        .and_then(|x| Some((x, x.fields.get(i)?)))
+                        .map_or_else(
+                            || "this item".to_owned(),
+                            |(x, f)| {
+                                format!(
+                                    "field `{}` of `{}.{}`",
+                                    f.name,
+                                    self.m.def_name(*def),
+                                    x.name
+                                )
+                            },
+                        ),
+                    OpKind::Builtin {
+                        func: efe_ir::Builtin::Concat,
+                        ..
+                    } => "this list".to_owned(),
+                    _ => "this item".to_owned(),
+                };
+            }
+        }
+        "this item".to_owned()
     }
 
     /// The carried-type part of a `check` (decision 192), after `conform`

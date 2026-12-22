@@ -118,6 +118,10 @@ const DRIVERS: &[(&str, &str)] = &[
     ),
     ("gradual", "print(gradual(H(field: 1), ones(4)));"),
     (
+        "items",
+        "let one: list[tensor[f32; 2]] = [ones(2)]; let l = entering(one, ones(2), ones(2), one); print(l, keyed([:], \"a\", 1), known(l, ones(2), [:])); literals(ones(2), \"a\", 1);",
+    ),
+    (
         "layers",
         "print(build(Lin(W: ones(3, 5)), ones(3, 5), ones(2, 2)));",
     ),

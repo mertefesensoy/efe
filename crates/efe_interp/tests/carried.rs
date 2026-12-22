@@ -281,7 +281,15 @@ fn weak_numbers_convert_at_the_change() {
         "fn f(xs: list[u8], x) -> list[u8] {\n    push(xs, x)\n}\n\nfn main() {\n    print(f([1_u8, 2_u8, 3_u8], 300));\n}\n",
     ));
     assert!(
-        e.starts_with("runtime error: item 3 is 300, and `u8` holds only 0 to 255\n --> t.efe:6:5"),
+        e.starts_with("runtime error: this item can't become `u8`: can't convert 300 to `u8`, which holds 0 to 255\n --> t.efe:6:5"),
+        "{e}"
+    );
+    // So does one that joins a list whose type only its items say.
+    let e = error(&with_u(
+        "fn main() {\n    let xs: list[u8] = [1, 2, 3];\n    let ys: _ = u(xs);\n    print(push(ys, 300));\n}\n",
+    ));
+    assert!(
+        e.starts_with("runtime error: item 3 is 300, and `u8` holds only 0 to 255\n --> t.efe:"),
         "{e}"
     );
     // A list whose type turns known converts its earlier weak items once;
@@ -679,5 +687,114 @@ fn a_where_clause_holds_where_a_value_is_built_or_written() {
         ("print(E.One(k: u), n);", "true", "E.One(k: true) E.None"),
     ] {
         assert_eq!(run(&src(body, u)), format!("{want}\n"), "{body}, {u}");
+    }
+}
+
+/// An item of the wrong type, its size included, stops where it enters, and the
+/// message says what it is there: an item, a key, a value or a field (decision
+/// 265). `push(l, u)` let a size-3 tensor into a list of size 2.
+#[test]
+fn an_item_of_another_type_stops_where_it_enters() {
+    let src = |body: &str, u: &str| {
+        with_u(&format!(
+            "enum Two[type T] {{\n    Two(a: T, b: T),\n}}\n\nfn go(l: list[tensor[f32; 2]], m: map[str, tensor[f32; 2]], n: list[u8], u) {{\n    let mut l = l;\n    let mut m = m;\n    {body}\n}}\n\nfn main() {{\n    go([ones(2)], [\"a\": ones(2)], [1], u({u}));\n}}\n"
+        ))
+    };
+    let size = "should be `tensor[f32; 2]`, but it is `tensor[f32; 3]`";
+    for (body, u, want) in [
+        ("print(push(l, u));", "ones(3)", format!("this item {size}")),
+        (
+            "print(insert(l, 0, u));",
+            "ones(3)",
+            format!("this item {size}"),
+        ),
+        (
+            "print(concat(l, u));",
+            "[\"x\"]",
+            "this list should be `list[tensor[f32; 2]]`, but it is `list[str]`".to_owned(),
+        ),
+        (
+            "l[0] = u; print(l);",
+            "ones(3)",
+            format!("this item {size}"),
+        ),
+        (
+            "m[\"a\"] = u; print(m);",
+            "ones(3)",
+            format!("this value {size}"),
+        ),
+        (
+            "m[u] = ones(2); print(m);",
+            "1",
+            "this key should be `str`, but it is `{integer}`".to_owned(),
+        ),
+        (
+            "let k: map[str, tensor[f32; 2]] = [\"a\": u]; print(k);",
+            "ones(3)",
+            format!("this value {size}"),
+        ),
+        (
+            "let k: map[str, tensor[f32; 2]] = [u: ones(2)]; print(k);",
+            "1",
+            "this key should be `str`, but it is `{integer}`".to_owned(),
+        ),
+        (
+            "let k: list[tensor[f32; 2]] = [ones(2), u]; print(k);",
+            "ones(3)",
+            format!("this item {size}"),
+        ),
+        (
+            "print(Two.Two(a: ones(2), b: u));",
+            "ones(3)",
+            format!("field `b` of `Two.Two` {size}"),
+        ),
+        (
+            "if true { l = push(l, u); } print(l);",
+            "\"a\"",
+            "this item should be `tensor[f32; 2]`, but it is `str`".to_owned(),
+        ),
+        (
+            "print(push(n, u));",
+            "300",
+            "this item can't become `u8`: can't convert 300 to `u8`, which holds 0 to 255"
+                .to_owned(),
+        ),
+    ] {
+        let got = error(&src(body, u)).replace("tensor[{float}; 3]`\n", "tensor[f32; 3]`\n");
+        assert!(
+            got.starts_with(&format!("runtime error: {want}\n")),
+            "{body}: {got}"
+        );
+    }
+    for (body, u, want) in [
+        ("print(push(l, u));", "ones(2)", "[[1.0, 1.0], [1.0, 1.0]]"),
+        ("print(concat(l, u));", "[]", "[[1.0, 1.0]]"),
+        ("print(push(n, u));", "3", "[1, 3]"),
+    ] {
+        assert_eq!(run(&src(body, u)), format!("{want}\n"), "{body}");
+    }
+}
+
+/// An enum built from a value of open size carries the value's own, so an
+/// annotation that names the size stops another one.
+#[test]
+fn an_enum_carries_the_sizes_of_its_values() {
+    let src = |ty: &str, e: &str, n: usize| {
+        format!(
+            "fn some(x: tensor[f32; _]) -> Option[tensor[f32; _]] {{\n    Option.Some(v: x)\n}}\n\nfn go(x: tensor[f32; _]) {{\n    let o: {ty} = {e};\n    print(o);\n}}\n\nfn main() {{\n    go(ones({n}));\n}}\n"
+        )
+    };
+    for (ty, e) in [
+        ("Option[tensor[f32; 2]]", "Option.Some(v: x)"),
+        ("Option[tensor[f32; 2]]", "some(x)"),
+        ("Result[tensor[f32; 2], str]", "Result.Ok(v: x)"),
+    ] {
+        run(&src(ty, e, 2));
+        let got = error(&src(ty, e, 3));
+        assert!(
+            got.contains(&format!("should be `{}", &ty[..3]))
+                || got.contains("should be `tensor[f32; 2]`"),
+            "{e}: {got}"
+        );
     }
 }

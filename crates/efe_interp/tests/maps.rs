@@ -417,18 +417,28 @@ fn a_weak_map_inside_a_struct_converts() {
 /// believed it.
 #[test]
 fn a_map_s_types_follow_what_enters() {
-    let go = |body: &str| {
+    let go = |size: &str, body: &str| {
         with_u(&format!(
-            "fn want(m: map[str, tensor[f32; 2]]) {{\n    print(m);\n}}\n\nfn go(m: map[str, tensor[f32; 2]], r: tensor[f32], s: tensor[f32; _]) {{\n    let mut n = m;\n    {body}\n}}\n\nfn main() {{\n    let m: map[str, tensor[f32; 2]] = [\"a\": ones(2)];\n    go(m, ones(2, 2), ones(3));\n}}\n"
+            "fn go(m: map[str, tensor[f32; {size}]], r: tensor[f32], s: tensor[f32; _]) {{\n    let mut n = m;\n    {body}\n}}\n\nfn main() {{\n    let m: map[str, tensor[f32; 2]] = [\"a\": ones(2)];\n    go(m, ones(2, 2), ones(3));\n}}\n"
         ))
     };
     // Another rank never fits.
-    let e = error(&go("n[\"b\"] = r;"));
+    for size in ["2", "_"] {
+        let e = error(&go(size, "n[\"b\"] = r;"));
+        assert!(
+            e.contains("this value should be `tensor[f32; ")
+                && e.contains("`, but it is `tensor[f32; 2, 2]`"),
+            "{e}"
+        );
+    }
+    // Nor does another size where the map's type names one.
+    let e = error(&go("2", "n[\"b\"] = s;"));
     assert!(
-        e.contains("can't put a value of type `tensor[f32; 2, 2]`"),
+        e.contains("this value should be `tensor[f32; 2]`, but it is `tensor[f32; 3]`"),
         "{e}"
     );
-    // Another size widens what the map carries, as a list's push does.
-    let (_, stats) = outcome(&go("n[\"b\"] = s;"), &Options::default()).expect("runs");
+    // Where it doesn't, another size widens what the map carries, as a list's
+    // push does.
+    let (_, stats) = outcome(&go("_", "n[\"b\"] = s;"), &Options::default()).expect("runs");
     assert!(stats.copies <= 1);
 }

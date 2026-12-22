@@ -413,6 +413,13 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         }
     }
 
+    /// `v`, which enters a list, a map or a generic enum, checked against the
+    /// item type `want` its static type gives, where `v`'s own type leaves
+    /// something open (decisions 254 and 265).
+    pub(crate) fn item(&mut self, v: ValueId, want: &Ty, span: Span) -> ValueId {
+        self.boundary_if(v, want, CheckReason::Item, span, true)
+    }
+
     /// A `check` that `v`, the value of `e` that a function without `->`
     /// drops, is `()`, when `e`'s type isn't known statically.
     fn dropped(&mut self, v: ValueId, e: &Expr<'a>, reason: CheckReason) {
@@ -619,6 +626,21 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
                     if let Some((_, want)) = want {
                         new = self.boundary_if(new, &want, CheckReason::Field, step.span, true);
                     }
+                }
+                // An item of a list, or a map's key and value.
+                match &base_tys[i] {
+                    Ty::List { args } => {
+                        if let Some(elem) = args.first() {
+                            new = self.item(new, elem, step.span);
+                        }
+                    }
+                    Ty::Map { args } => {
+                        if let ([k, v], Some(key)) = (&args[..], indices[i].first_mut()) {
+                            *key = self.item(*key, k, step.span);
+                            new = self.item(new, v, step.span);
+                        }
+                    }
+                    _ => {}
                 }
             }
             let write = match &step.kind {

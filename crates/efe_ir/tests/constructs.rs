@@ -764,3 +764,44 @@ fn a_bound_on_an_element_type_is_checked_when_it_is_open() {
         assert!(!ir(e).contains("check"), "{e}");
     }
 }
+
+/// Every way a value enters a list, a map or a generic enum is checked where
+/// its type leaves something open, and only there (decisions 254, 265).
+#[test]
+fn an_item_is_checked_where_its_type_is_open() {
+    let ir = |body: &str| {
+        let text = common::ir(&format!(
+            "enum Tree[type T] {{ Leaf(v: T), Two(a: T, b: T) }}\nfn f(l: list[tensor[f32; 2]], m: map[str, tensor[f32; 2]], w: list[tensor[f32; _]], a: tensor[f32; 2], v: tensor[f32; _], u) {{\n    let mut l = l;\n    let mut m = m;\n    let mut w = w;\n    {body}\n    print(l, m, w);\n}}\n"
+        ));
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for (body, checks) in [
+        ("l = push(l, v);", 1),
+        ("l = insert(l, 0, u);", 1),
+        ("l = concat(l, w);", 1),
+        ("l = concat(l, [u]);", 1),
+        ("l[0] = v;", 1),
+        ("m[\"a\"] = v;", 1),
+        ("m[u] = a;", 1),
+        ("m[u] = v;", 2),
+        ("m = [\"a\": a, u: v];", 2),
+        ("let k: list[tensor[f32; 2]] = [a, v]; print(k);", 1),
+        ("print(Tree.Two(a: a, b: v));", 1),
+        ("print(Tree.Two(a: a, b: u));", 1),
+        // Known, or nothing to know.
+        ("l = push(l, a);", 0),
+        ("l[0] = a;", 0),
+        ("m[\"a\"] = a;", 0),
+        ("l = concat(l, [a]);", 0),
+        ("w = push(w, a);", 0),
+        ("w = push(w, v);", 0),
+        ("w[0] = v;", 0),
+        ("let mut g: list = []; g = push(g, u); print(g);", 0),
+        ("print(Tree.Two(a: a, b: a));", 0),
+    ] {
+        let text = ir(body);
+        let n = text.matches(", item : ").count();
+        assert_eq!(n, checks, "{body}\n{text}");
+        assert_eq!(text.matches(" = check ").count(), checks, "{body}\n{text}");
+    }
+}

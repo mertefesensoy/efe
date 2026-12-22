@@ -272,3 +272,38 @@ fn a_weak_map_converts_once_for_a_loop_of_calls() {
         |n| 7 * n,
     );
 }
+
+/// The `check` before a `push`, an `index_set` or a grouping step of an untyped
+/// value (decision 265) keeps the container's only owner: nothing is copied.
+#[test]
+fn checked_items_take_linear_time() {
+    for (name, body) in [
+        (
+            "pushing an untyped item",
+            "let mut l: list[i64] = [];\n    for i in 0..n {\n        l = push(l, u);\n    }\n    print(len(l));",
+        ),
+        (
+            "inserting an untyped key and value",
+            "let mut m: map[i64, i64] = [:];\n    for i in 0..n {\n        let k: _ = i;\n        m[any(k)] = u;\n    }\n    print(len(m));",
+        ),
+        (
+            "grouping untyped items",
+            "let mut m: map[str, list[i64]] = [:];\n    for i in 0..n {\n        m[\"a\"] = push(get_or(m, \"a\", []), u);\n    }\n    print(len(m[\"a\"]));",
+        ),
+        (
+            "writing an untyped item",
+            "let mut l: list[i64] = [1, 2];\n    for i in 0..n {\n        l[0] = u;\n    }\n    print(len(l) - 2 + n);",
+        ),
+    ] {
+        linear(
+            name,
+            10_000,
+            |n| {
+                format!(
+                    "fn any(x) -> _ {{\n    x\n}}\n\nfn go(n: i64, u) {{\n    {body}\n}}\n\nfn main() {{\n    go({n}, 7);\n}}\n"
+                )
+            },
+            |n| n,
+        );
+    }
+}

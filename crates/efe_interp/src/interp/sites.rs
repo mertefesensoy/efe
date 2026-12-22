@@ -3,6 +3,7 @@
 //! the known arguments of partially inferred generic enums.
 use std::rc::Rc;
 
+use efe_check::dim::Dim;
 use efe_check::ty::Ty;
 use efe_ir::{Builtin, FuncId, Function, Op, OpKind, ValueId};
 
@@ -41,6 +42,17 @@ impl Site {
         matches!(self, Self::Insert(key, val)
             if Rc::ptr_eq(key, &map.key) && Rc::ptr_eq(val, &map.val)
                 && (key.flags | val.flags) & (UNKNOWN | WEAK) == 0)
+    }
+}
+
+/// True if `ty` says `_` for the size of a tensor in it.
+fn open_size(ty: &Ty) -> bool {
+    match ty {
+        Ty::Tensor(t) => t.shape.prefix.contains(&Dim::Unknown),
+        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().any(open_size)
+        }
+        _ => false,
     }
 }
 
@@ -85,9 +97,13 @@ impl Interp<'_, '_> {
             (OpKind::EnumNew { def, .. }, Ty::Enum { args, .. })
                 if !self.m.enum_of(*def)?.type_params.is_empty() =>
             {
-                Some(match self.types.closed(&op.ty) {
+                // An enum holds what it was built from for good, so where its
+                // type leaves a size open it carries the values' own: an
+                // annotation that names the size can then tell.
+                let closed = |t: &Ty| (!open_size(t)).then(|| self.types.closed(t))?;
+                Some(match closed(&op.ty) {
                     Some(t) => Site::Enum(t),
-                    None => Site::Partial(args.iter().map(|a| self.types.closed(a)).collect()),
+                    None => Site::Partial(args.iter().map(closed).collect()),
                 })
             }
             (

@@ -613,13 +613,25 @@ parameter nothing in the value says, as in a variant without fields, holds.
 
 ### Items
 
-**This changes before the freeze (decision 254).** Today `index_set` on a
-list or map, `push`, `insert`, `concat` and the prelude functions built on
-them check an item only by joining its type to the carried type. An item of
-another element type, rank or kind is a runtime error. An item of another
-size isn't: the carried size becomes unknown, even where the static type
-`list[tensor[f32; 2]]` says otherwise. PR 4b makes lowering emit a `check`
-for such an item where its own type leaves the size open.
+A value that enters a list, a map or a generic enum is checked against the
+item type the container's static type gives, where the value's own type
+leaves something open (decisions 254 and 265). A `check %v, item` before the
+op does it: the kind, the element type, the rank and every size the item type
+names. Where the types already prove it, there is no check. It covers:
+
+- `push` and `insert`: the item. `concat`: the second list as a whole;
+- `index_set` on a list: the item. On a map: the key and the value;
+- `list.new`: each item. `map.new`: each key and each value;
+- `enum.new`: each field declared with one of the enum's type parameters.
+
+```efe-ir
+  %0 = check %x, item : tensor[f32; 2] @5:17..5:27
+  %1 = push %l, %0 : list[tensor[f32; 2]] @5:17..5:27
+```
+
+The op then joins the item's type to the carried type. An item whose element
+type, rank or kind doesn't join is a runtime error, also in a container of
+unknown item type.
 
 **An item's static size isn't guaranteed (decision 255).** The type printed
 for a value read from a list, map or generic enum can name sizes the value
@@ -655,7 +667,11 @@ This is to be settled before the freeze, in PR 4b.
 - `dropped_tail`: a body without `->` must end in `()`;
 - `dropped_return`: a `return` in a function without `->`;
 - `field`: a field's carried type;
-- `return`: a return value's carried type.
+- `return`: a return value's carried type;
+- `item`: a value that enters a list, a map or a generic enum. The op that
+  takes the checked value says what the message calls it: a key or a value for
+  `map.new` and for `index_set` on a map, the field of an `enum.new`, the list
+  of a `concat`, and an item otherwise.
 
 **Built-ins.** Each is spelled as the function of the same name, with its
 parameters as declared in `std/prelude.efe`:

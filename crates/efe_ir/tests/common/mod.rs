@@ -80,6 +80,7 @@ pub const PROGRAMS: &[&str] = &[
     "grad",
     "gradual",
     "int_floats",
+    "items",
     "layers",
     "lets",
     "library",

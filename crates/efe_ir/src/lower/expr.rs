@@ -252,7 +252,16 @@ impl<'a> Fb<'_, '_, 'a> {
                 // its construction only as the parameter, which any value
                 // is: here it is checked as what the context fixed.
                 let wanted = types::carries(&want) || matches!(d, Ty::Param(_));
-                self.boundary_if(v, &want, CheckReason::Field, span, wanted)
+                // Declared with a type parameter, the value is an item of
+                // the enum, as a list's is of the list (decision 265).
+                let mut named = Vec::new();
+                types::params_in(d, &mut named);
+                let reason = if named.is_empty() {
+                    CheckReason::Field
+                } else {
+                    CheckReason::Item
+                };
+                self.boundary_if(v, &want, reason, span, wanted)
             })
             .collect();
         self.emit(
@@ -395,7 +404,7 @@ impl<'a> Fb<'_, '_, 'a> {
             .enumerate()
             .map(|(i, x)| {
                 let want = if i % 2 == 0 { &k } else { &v };
-                self.boundary_if(x, want, CheckReason::Annotation, span, true)
+                self.item(x, want, span)
             })
             .collect();
         self.emit(OpKind::MapNew(values), ty, span)
@@ -421,7 +430,7 @@ impl<'a> Fb<'_, '_, 'a> {
             let elem = args.first().cloned().unwrap_or(Ty::Unknown);
             let values = values
                 .into_iter()
-                .map(|v| self.boundary_if(v, &elem, CheckReason::Annotation, span, true))
+                .map(|v| self.item(v, &elem, span))
                 .collect();
             return self.emit(OpKind::ListNew(values), ty, span);
         }
@@ -1060,13 +1069,28 @@ impl<'a> Fb<'_, '_, 'a> {
                 }
             }
         }
-        let positional: Vec<ValueId> = match self.cx.lib_params.get(name) {
+        let mut positional: Vec<ValueId> = match self.cx.lib_params.get(name) {
             Some(names) => {
                 let plain: Vec<Arg<'a>> = plain_args.into_iter().cloned().collect();
                 pair(names, first, &plain, &plain_values)
             }
             None => first.into_iter().chain(plain_values).collect(),
         };
+        // What a list takes in, against the item type its result has: a value
+        // of `push` and `insert`, and a whole list of `concat`.
+        if let Ty::List { args } = &ty {
+            let enters = match func {
+                Builtin::Push => args.first().map(|t| (1, t)),
+                Builtin::Insert => args.first().map(|t| (2, t)),
+                Builtin::Concat => Some((1, &ty)),
+                _ => None,
+            };
+            if let Some((i, want)) = enters {
+                if let Some(slot) = positional.get_mut(i) {
+                    *slot = self.item(*slot, want, span);
+                }
+            }
+        }
         // `norm` of a layer: the global L2 norm of its params.
         if func == Builtin::Norm && options.is_empty() {
             if let Some(&x) = positional.first() {
