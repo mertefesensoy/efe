@@ -307,3 +307,105 @@ fn checked_items_take_linear_time() {
         );
     }
 }
+
+/// Untyped numbers leave a generic struct, another field that is checked with
+/// them is written, and they go back (decision 292). The place keeps what the
+/// check needs of them and not a copy, whether they change before the check or
+/// after it.
+#[test]
+fn untyped_numbers_beside_a_checked_write_take_linear_time() {
+    let list = ("G(items: some, last: u(2))", "g.items");
+    let cases = [
+        (
+            "change after the check",
+            "let xs = g.items; g.last = x; g.items = push(xs, x);",
+            list,
+        ),
+        (
+            "change before the check",
+            "let xs = push(g.items, x); g.last = x; g.items = xs;",
+            list,
+        ),
+        (
+            "a check on a path not taken",
+            "let xs = g.items; if i < 0 { g.last = x; } g.items = push(xs, x);",
+            list,
+        ),
+        (
+            "writing the first and the last item",
+            "let mut xs = push(g.items, x); xs[0] = x; xs[len(xs) - 1] = u(-1); g.last = x; g.items = xs;",
+            list,
+        ),
+        (
+            "pop and push",
+            "let mut xs = pop(push(g.items, x)); xs = push(xs, x); g.last = x; g.items = xs;",
+            list,
+        ),
+        (
+            "concat",
+            "let xs = concat(g.items, push([], x)); g.last = x; g.items = xs;",
+            list,
+        ),
+        (
+            "removing the last item",
+            "let mut xs = push(push(g.items, x), x); xs = remove(xs, len(xs) - 1); g.last = x; g.items = xs;",
+            list,
+        ),
+        (
+            "an item of a list",
+            "let row = push(g.rows[0], x); g.last = x; g.rows[0] = row;",
+            ("R(rows: push([], some), last: u(2))", "g.rows[0]"),
+        ),
+        (
+            "a map",
+            "let mut m = g.m; m[i + 1] = x; g.last = x; g.m = m;",
+            ("M(m: one(some[0]), last: u(2))", "g.m"),
+        ),
+        (
+            "a map's first entry",
+            "let mut m = g.m; m[i + 1] = x; m = remove(m, i); m[-i - 1] = x; g.last = x; g.m = m;",
+            ("M(m: one(some[0]), last: u(2))", "g.m"),
+        ),
+        (
+            "a struct inside",
+            "let xs = push(g.p.items, x); g.last = x; g.p.items = xs;",
+            ("P(p: G(items: some, last: u(2)), last: u(2))", "g.p.items"),
+        ),
+        (
+            "an enum",
+            "let xs = match g.o { Option.Some(v) => push(v, x), Option.None => some }; g.last = some; g.o = Option.Some(v: xs);",
+            (
+                "O(o: Option.Some(v: some), last: some)",
+                "values(match g.o { Option.Some(v) => [1: v], Option.None => [:] })[0]",
+            ),
+        ),
+        (
+            "an item beside the one written",
+            "let row = push(g[1], x); g[0] = push([], x); g[1] = row;",
+            ("push(push([], some), some)", "g[1]"),
+        ),
+    ];
+    for (name, body, (start, len)) in cases {
+        linear(
+            name,
+            2_500,
+            |n| {
+                format!(
+                    "struct G[type T] {{ items: list[T]; last: T; }}\nstruct R[type T] {{ rows: list[list[T]]; last: T; }}\nstruct M[type T] {{ m: map[i64, T]; last: T; }}\nstruct P[type T] {{ p: G[T]; last: T; }}\nstruct O[type T] {{ o: Option[T]; last: T; }}\n{U}fn one(x) -> _ {{ let mut m: map[i64, _] = [:]; m[0] = x; m }}\nfn go(some: list[_], x) {{ let mut g = {start}; for i in 0..{n} {{ {body} }} print(len({len})); }}\nfn main() {{ go(push([], u(1)), u(300)); }}\n"
+                )
+            },
+            |n| n + 1,
+        );
+    }
+    // A tensor keeps its size, so its size grows here with the steps.
+    linear(
+        "a tensor",
+        2_500,
+        |n| {
+            format!(
+                "struct W[type T] {{ t: T; last: T; }}\n{U}fn go(t, y, x) {{ let mut g = W(t: t, last: y); for i in 0..{n} {{ let mut t = g.t; t[i] = x; g.last = y; g.t = t; }} print(len(g.t)); }}\nfn main() {{ go(expand(u(1), {n}), expand(u(1), 2), u(300)); }}\n"
+            )
+        },
+        |n| n,
+    );
+}

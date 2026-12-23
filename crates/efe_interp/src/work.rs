@@ -5,7 +5,8 @@
 //! neither [`crate::Stats`] nor a count of allocated bytes would show it.
 //! [`compared`] is called wherever a value or a carried type is compared or
 //! read: [`crate::carried::Types::of_value`], `Types::add`, and the
-//! interpreter's `fit` and `conform`. Outside the unit tests it is empty.
+//! interpreter's `fit` and `conform`, and wherever an untyped number is
+//! compared with the types' limits (`crate::misfits`). Outside the unit tests it is empty.
 
 #[cfg(test)]
 thread_local! {
@@ -104,6 +105,34 @@ mod tests {
                  fn main() {{ let m: map[i64, tensor[f32; 2]] = [:]; print(grow(M(m: m, b: ones(2)))); }}"
             )
         });
+    }
+
+    /// Decision 292: what a check needs of the untyped numbers that moved out is
+    /// found once, and kept up to date. These fit most types, so finding them
+    /// again at each step would allocate nothing.
+    #[test]
+    fn keeping_misfits_costs_the_same_at_any_length() {
+        for (name, body) in [
+            ("a push", "xs = push(xs, x);"),
+            ("a push and a write", "xs = push(xs, x); xs[i] = x;"),
+            (
+                "a push, a removal and a push",
+                "xs = remove(push(push(xs, x), x), i);",
+            ),
+        ] {
+            linear(name, 500, |n| {
+                format!(
+                    "struct G[type T] {{ l: list[T]; v: T; }}
+                     fn u(x) -> _ {{ x }}
+                     fn go(g0: G[_], x) {{
+                         let mut g = g0;
+                         for i in 0..{n} {{ let mut xs = g.l; {body} g.v = x; g.l = xs; }}
+                         print(len(g.l) - 1);
+                     }}
+                     fn main() {{ go(G(l: push([], u(1)), v: u(2)), u(3)); }}"
+                )
+            });
+        }
     }
 
     /// Decision 192: a typed push compares the item's carried type with the

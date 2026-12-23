@@ -557,3 +557,135 @@ fn a_loop_key_names_another_item_in_the_next_pass() {
         assert_eq!(out.replace('\n', " ").trim(), want, "{body}");
     }
 }
+
+/// Untyped numbers in a list, map or tensor that a write converts, when the one
+/// that doesn't fit has moved out or changed since (decision 292). What each
+/// prints or says, moves on and off.
+#[test]
+fn a_conversion_sees_the_numbers_that_moved_out() {
+    let program = "struct G[type T] { v: T; l: list[T]; m: map[str, T]; o: Option[T]; p: P[T]; r: list[list[T]]; }
+struct P[type T] { a: T; b: list[T]; }
+struct W[type T] { t: T; s: T; }
+enum E[type T] { More(v: T, l: list[T], next: E[T]), End }
+struct C[type T] { e: E[T]; v: T; }
+fn u(x) -> _ { x }
+fn two(x, y) -> _ { push(push([], x), y) }
+fn pair(x, y) -> _ { let mut m: map[str, _] = [:]; m[\"a\"] = x; m[\"b\"] = y; m }
+fn deep(n: i64, x) -> _ { let mut e = u(E.More(v: x, l: two(1, 2), next: E.End)); for i in 0..n { e = E.More(v: u(1), l: two(1, 2), next: e); } e }
+fn go(l0: list[_], m0: map[str, _], r0: list[list[_]], g0: G[_], w0: W[_], c0: C[_], y, z) {
+    let mut l = l0; let mut m = m0; let mut r = r0; let mut g = g0; let mut w = w0; let mut c = c0;
+    BODY
+}
+fn main() {
+    let ok = u(5);
+    go(two(u(1), u(300)), pair(u(1), u(300)), two(two(ok, ok), two(ok, u(300))),
+       G(v: ok, l: two(ok, u(300)), m: pair(ok, ok), o: Option.None, p: P(a: ok, b: two(ok, ok)), r: two(two(ok, ok), two(ok, ok))),
+       W(t: expand(u(300), 2), s: expand(ok, 2)), C(e: deep(DEEP, u(300)), v: ok), u(1_u8), u(1_i64));
+}
+";
+    let item = "item 1 is 300, and `u8` holds only 0 to 255";
+    let cases = [
+        // A write to an item converts the others, and the one it replaces.
+        ("let q = l[1]; l[0] = y; print(q);", Err(item)),
+        (
+            "let q = m[\"b\"]; m[\"a\"] = y; print(q);",
+            Err("the value of entry 1 is 300"),
+        ),
+        ("let q = l[1]; print(q); l[1] = y;", Err(item)),
+        (
+            "let q = get_or(m, \"b\", 0); print(q); m[\"b\"] = y;",
+            Err("the value of entry 1 is 300"),
+        ),
+        ("let q = r[1]; r[0] = two(y, y); print(q);", Err(item)),
+        ("let q = l[1]; l[0] = z; print(q);", Ok("300\n")),
+        // Changed after it moved out: the check still sees what was there.
+        (
+            "let mut q = g.l; q[1] = u(2); g.v = y; print(q);",
+            Err(item),
+        ),
+        (
+            "let mut q = g.l; q = push(q, u(-1)); g.v = z; g.l = q; print(g.l);",
+            Ok("[5, 300, -1]\n"),
+        ),
+        (
+            "let mut q = w.t; q[0] = u(2); w.s = expand(y, 2); print(q);",
+            Err("can't convert 300 to `u8`"),
+        ),
+        // Changed before it is there again, so the check sees the change.
+        (
+            "let mut q = g.l; q[1] = u(2); g.l = q; let s = g.l; g.v = y; print(s, g.v);",
+            Ok("[5, 2] 1\n"),
+        ),
+        (
+            "let mut q = g.l; q = pop(q); g.l = q; let s = g.l; g.v = y; print(s, g.v);",
+            Ok("[5] 1\n"),
+        ),
+        (
+            "g.m[\"c\"] = u(-1); let mut q = remove(g.m, \"a\"); g.m = q; q = g.m; g.l = []; g.v = y; print(q);",
+            Err("the value of entry 1 is -1"),
+        ),
+        (
+            "g.r[1] = push(g.r[1], u(-1)); let q = g.r; g.l = []; g.v = y; print(q);",
+            Err("item 2 is -1"),
+        ),
+        (
+            "g.p.b[1] = u(-1); let q = g.p.b; g.l = []; g.v = y; print(q);",
+            Err("item 1 is -1"),
+        ),
+        (
+            "g.l = []; g.o = Option.Some(v: u(-1)); let q = g.o; g.v = y; print(q);",
+            Err("field `v` is -1"),
+        ),
+        // The type it left is the one the write gave it.
+        (
+            "g.l = []; let q = g.m; g.v = y; g.v = z; print(q);",
+            Err("`T` is `i64` from field `v` but `map[str, u8]` from field `m`"),
+        ),
+        // An enum that holds itself, less and more than 64 deep.
+        (
+            "let q = c.e; c.v = y; match q { E.More(v, ..) => print(v), E.End => {} }",
+            Err("field `v` is 300"),
+        ),
+        (
+            "let q = c.e; c.v = z; match q { E.More(v, ..) => print(v), E.End => {} }",
+            Ok("DEEP\n"),
+        ),
+    ];
+    let still = off();
+    for deep in ["0", "3", "200"] {
+        for (body, want) in &cases {
+            let src = program.replace("BODY", body).replace("DEEP", deep);
+            for options in [&Options::default(), &still] {
+                let got = common::outcome(&src, options).map(|(out, _)| out);
+                match (want, &got) {
+                    (Ok("DEEP\n"), Ok(b)) => {
+                        assert_eq!(b, if deep == "0" { "300\n" } else { "1\n" }, "{src}");
+                    }
+                    (Ok(a), Ok(b)) => assert_eq!(a, b, "{src}"),
+                    (Err(a), Err(b)) => assert!(b.contains(a), "wanted {a}: {b}\n{src}"),
+                    _ => panic!("wanted {want:?}, got {got:?}\n{src}"),
+                }
+            }
+        }
+    }
+}
+
+/// A conversion keeps the type a list or map carries, though it is empty by
+/// then, as the specification has it: a carried type only gains.
+#[test]
+fn an_emptied_list_keeps_its_type_when_it_converts() {
+    let program = "struct G[type T] { l: list[T]; m: map[i64, T]; v: T; }
+fn u(x) -> _ { x }
+fn go(g0: G[_], y, z) { let mut g = g0; g.l = pop(g.l); g.v = y; g.v = z; print(g.l, g.v); }
+fn main() { go(G(l: push([], u(1)), m: [:], v: u(2)), u(1_u8), u(LAST)); }
+";
+    for options in [&Options::default(), &off()] {
+        let run = |last: &str| common::outcome(&program.replace("LAST", last), options);
+        assert_eq!(run("2_u8").expect("runs").0, "[] 2\n");
+        let error = run("\"x\"").expect_err("a text beside `u8`");
+        assert!(
+            error.contains("`T` is `u8` from field `l` but `str` from field `v`"),
+            "{error}"
+        );
+    }
+}

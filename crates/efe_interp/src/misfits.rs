@@ -106,6 +106,7 @@ pub(crate) enum What {
 /// The types the untyped number at `i` of `t` can't become, though its kind
 /// could: a float never becomes an integer, which its type says already.
 fn kinds_at(t: &Tensor, i: usize) -> Kinds {
+    crate::work::compared();
     let float = t.is_float();
     let (int, real) = if float {
         (0, t.f64_at(i))
@@ -560,5 +561,225 @@ impl Was {
 impl PartialEq for Was {
     fn eq(&self, _: &Self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::carried::{RtDt, RtKind};
+    use crate::map::MapVal;
+    use crate::value::ListVal;
+
+    struct R(u64);
+
+    impl R {
+        fn n(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 >> 16).unwrap() % n
+        }
+
+        /// Mostly small, so that the first misfit is often far in, or gone.
+        fn number(&mut self) -> Value {
+            let all = [1, 2, 3, 0, 5, 6, 7, 1, 300, -1, 70_000, 1 << 40];
+            Value::Tensor(Tensor::i64(all[self.n(all.len())]).with_weak(true))
+        }
+    }
+
+    fn weak(kind: impl Fn(Rc<RtTy>) -> RtKind) -> Rc<RtTy> {
+        let n = Rc::new(RtTy {
+            kind: RtKind::Tensor {
+                dt: RtDt::WeakInt,
+                dims: Some(Box::new([])),
+            },
+            flags: WEAK,
+        });
+        Rc::new(RtTy {
+            kind: kind(n),
+            flags: WEAK,
+        })
+    }
+
+    fn list(items: Vec<Value>) -> ListVal {
+        let RtKind::List(elem) = &weak(RtKind::List).kind else {
+            unreachable!()
+        };
+        ListVal::new(items, Rc::clone(elem))
+    }
+
+    /// What `v` leaves, as text: the numbers, their places and their types.
+    fn left(v: &Value) -> String {
+        format!("{:?}", leaves(v))
+    }
+
+    /// After any changes the index says what one made afresh says.
+    #[test]
+    fn a_list_keeps_its_index_right() {
+        let mut r = R(0x5EED_2026_1223);
+        for nested in [false, true] {
+            let mut l = list(Vec::new());
+            if nested {
+                l.elem = weak(RtKind::List);
+            }
+            let _ = l.misfits();
+            let item = |r: &mut R| {
+                if nested {
+                    Value::List(Rc::new(list((0..r.n(3)).map(|_| r.number()).collect())))
+                } else {
+                    r.number()
+                }
+            };
+            for step in 0..4_000 {
+                let n = l.items.len();
+                let x = item(&mut r);
+                match r.n(8) {
+                    0 | 1 => l.push(x),
+                    2 if n > 0 => l.pop(),
+                    3 => {
+                        let i = r.n(n + 1);
+                        l.insert(i, x);
+                    }
+                    4 if n > 0 => {
+                        let i = r.n(n);
+                        l.remove(i);
+                    }
+                    5 | 6 if n > 0 => {
+                        let i = r.n(n);
+                        l.set(i, x);
+                    }
+                    7 if n > 0 => {
+                        let i = r.n(n);
+                        let old = l.items.get(i).unwrap();
+                        let was = Was::new(Rc::clone(&l.elem), leaves(&old));
+                        let out = l.take(i, was);
+                        let more = list(vec![out, x]);
+                        l.set(i, more.items.get(0).unwrap());
+                        l.append(more.items.slice(1..2));
+                    }
+                    _ => {}
+                }
+                let fresh = l.clone();
+                let (kept, fresh) = (Value::List(Rc::new(l)), Value::List(Rc::new(fresh)));
+                assert_eq!(left(&kept), left(&fresh), "step {step}");
+                let Value::List(back) = kept else {
+                    unreachable!()
+                };
+                l = Rc::try_unwrap(back).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_map_keeps_its_index_right() {
+        let mut r = R(0x5EED_2026_1224);
+        let RtKind::Map(key, val) = &weak(|n| RtKind::Map(Rc::clone(&n), n)).kind else {
+            unreachable!()
+        };
+        let mut m = MapVal::new(Rc::clone(key), Rc::clone(val));
+        let _ = m.misfits();
+        for step in 0..6_000 {
+            let k = r.n(40) as i128 * 13 - 20;
+            let k = Value::Tensor(Tensor::i64(k as i64).with_weak(true));
+            match r.n(5) {
+                0..=2 => {
+                    let x = r.number();
+                    m.insert(k, x);
+                }
+                3 => {
+                    m.remove(&k);
+                }
+                _ => {
+                    if let Some(old) = m.get(&k).cloned() {
+                        let out = m.take(&k, Was::new(Rc::clone(val), leaves(&old)));
+                        assert_eq!(out, Some(old));
+                    }
+                }
+            }
+            let fresh = m.clone();
+            let (kept, fresh) = (Value::Map(Rc::new(m)), Value::Map(Rc::new(fresh)));
+            assert_eq!(left(&kept), left(&fresh), "step {step}");
+            let Value::Map(back) = kept else {
+                unreachable!()
+            };
+            m = Rc::try_unwrap(back).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_tensor_keeps_its_index_right() {
+        let mut r = R(0x5EED_2026_1225);
+        let mut t = Tensor::new(vec![4, 5], Data::I64(vec![1; 20])).with_weak(true);
+        let _ = t.misfits();
+        for step in 0..2_000 {
+            let i = Value::Tensor(Tensor::i64(r.n(4) as i64));
+            let j = Value::Tensor(Tensor::i64(r.n(5) as i64));
+            let at = if r.n(3) == 0 { vec![i] } else { vec![i, j] };
+            let Value::Tensor(x) = r.number() else {
+                unreachable!()
+            };
+            t = crate::index::index_set(t, &at, &x, &mut false).unwrap();
+            let fresh = Tensor::new(vec![4, 5], t.data().into_owned()).with_weak(true);
+            assert_eq!(
+                left(&Value::Tensor(t.clone())),
+                left(&Value::Tensor(fresh)),
+                "step {step}"
+            );
+        }
+    }
+
+    /// A number's types are those a conversion refuses.
+    #[test]
+    fn kinds_are_what_a_conversion_refuses() {
+        let ints = [
+            0,
+            7,
+            8,
+            -8,
+            -9,
+            127,
+            128,
+            -128,
+            255,
+            256,
+            448,
+            65_504,
+            70_000,
+            -1,
+            i64::MAX,
+        ];
+        let floats = [
+            0.0,
+            -0.0,
+            448.0,
+            1e3,
+            65_504.0,
+            65_519.9,
+            65_520.0,
+            1e39,
+            1e300,
+            f64::NAN,
+            f64::INFINITY,
+        ];
+        let all = ints
+            .map(Tensor::i64)
+            .into_iter()
+            .chain(floats.map(|x| Tensor::scalar(Data::F64(vec![x]))))
+            .chain([Tensor::scalar(Data::U64(vec![u64::MAX]))]);
+        for t in all {
+            let t = t.with_weak(true);
+            for d in TYPES {
+                if t.is_float() && !is_float(d) {
+                    continue;
+                }
+                let refused = crate::value::adopt(&t, ElemType::Num(d)).is_err();
+                assert_eq!(
+                    holds(kinds_at(&t, 0), ElemType::Num(d)),
+                    refused,
+                    "{t:?} as {d:?}"
+                );
+            }
+        }
     }
 }
