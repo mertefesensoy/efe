@@ -272,6 +272,21 @@ None of them needed a new decision. 18, 20 and 21 are places where a value meets
 printed type that it doesn't fit. 19 takes the rule `enum.new` has had since
 decision 193, and typed code already refuses such a struct.
 
+The last two came out of the final checks. Running the tests of `efe_interp` in the
+mode showed one mismatch in a test of `carried.rs`, which was cause 22. A new
+generator for that class, `sizes_from_numbers_fit_their_printed_types`, stopped at
+once on an internal error, 23. Both are on `main`, and need no untyped code:
+
+| | Cause | Example | What happens |
+|---|---|---|---|
+| 22 | **A whole number's value outlives the number.** The checker knows the value of a number written in the program, to compute sizes, and kept it for a `let mut`, for the items of a list literal in a `for` header and for a map's literal | `let mut n = 2; n = 3; ones(n)`; `for n in [2, 3] { ones(n) }`; `ones(m["b"])` with `m = ["a": 2, "b": 3]` | Printed `tensor[f32; 2]`, holds size 3. `let t: tensor[f32; 2] = ones(n);` was accepted |
+| 23 | **A read inside a path takes the variable first.** Not a mismatch but an internal error. An item moves out of a variable where its path ends, and whether it may was decided where the path starts | `print(s.xs[s.i]);` as the last use of a `let mut s`; `get_or(m, "a", get_or(m, "z", 5))`; `m["a"] = get_or(m, "a", m["a"])` | "a moved item outside a list", "a map value read after it was moved" |
+
+22 falls under decision 269: a type that isn't guaranteed is printed as unknown,
+even where a compile error is lost. `let mut n = 2; let t: tensor[f32; 3] = ones(n);`
+now fails when it runs. No other generator made a size of a number that changes,
+and movefuzz prints every variable at the end, so its reads are never the last.
+
 **Not a mismatch, but an exception to state:** an empty list or map and
 `Option.None` carry nothing for their item type (`Option[_]` where
 `Option[i64]` is printed). No value is there to be wrong.
@@ -301,7 +316,9 @@ One commit each, in this order:
    where the value's own type leaves something open, and for the items of
    literals. `check.call` is emitted too where an argument leaves open what
    another one knows of the same type variable (point 3 of the first audit).
-7. **Reads,** once the owner has chosen from the measurements below.
+7. **Reads,** as decisions 272 and 273 say, chosen from the measurements below.
+   Carrying struct sizes comes first, then the comparison at the read, then the
+   specification and the test of its list.
 
 Then the specification: the new reason, the constraint, what is checked where,
 and the exceptions to the rule, if any are left.
@@ -330,9 +347,11 @@ and the exceptions to the rule, if any are left.
 | 3, reading | A carried struct has its sizes; an item is matched with its printed type when it is read | 18, 19 |
 | 18 | A function that checks against its own type parameter knows what the call's arguments made of it | 19 |
 | 19 | `struct.new` and `field_set` join what the fields make of each parameter, as `enum.new` does | |
-| 20, 21 | In the commit of the check on read: entering a function and `check` compare what containers carry, a struct's own included | none |
+| 20, 21 | In the commit of the check on read: entering a function and `check` compare what containers carry, a struct's own included | none known then |
+| 23 | An item is not taken out of a variable if a read inside its path takes the variable or that item. The path is then read through the copy it started from | 22 |
+| 22 | A `let mut`, a list literal's items and a map literal's keys and values forget the number's value | none |
 
-**Three mistakes of mine, found and fixed on the way.** Nothing was pushed.
+**Four mistakes of mine, found and fixed on the way.** Nothing was pushed.
 
 - The first version of the fix for joins put locals into `if_expr`, which is on
   the stack once per nested `if`, so the depth tests overflowed a 1 MiB stack
@@ -347,6 +366,8 @@ and the exceptions to the rule, if any are left.
   `Two.Of(a: x, b: y)` with two `tensor[f32; _]` of sizes 2 and 3 stopped, a
   valid typed program. No test had it. The commit that carries a struct's sizes
   repairs it, with a test.
+- The check on read made a grouping loop 25% slower. The final timings showed
+  it, and `fd68cc1` repairs it (section 7).
 
 ### How an item is read
 
@@ -361,11 +382,13 @@ whole, or neither. Everything follows from that one list:
 2. **At the read,** a flag on the node of the container's carried type, `OPEN`,
    says whether a size in it is `_`. Without it, or without the mark, the read
    costs those two tests. A tensor whose sizes are constants or bound variables
-   is then compared directly. Anything else goes through `conform` and
+   is then compared directly, and so is a list that carries such tensors. That
+   direct comparison only ever says "fits". Anything else goes through `conform` and
    `carried_sizes`, the two functions that check a struct's members.
 3. **A call's result is always compared** if it is marked, whatever its
    arguments carry. An argument can hold an open container out of sight: a
    `list[list[T]]` that is typed carries size 2 while a list in it carries `_`.
+   The prototype compared only where an argument showed its open size.
 4. **A size variable nothing has bound** takes the size of the first item. Only
    `fn f(h: Held[N])`, where `Held`'s size is in a list, can have one: the checker
    refuses a function whose `N` appears in lists alone.
@@ -386,8 +409,9 @@ gives another container, which may stay open.
 **Golden lines.** Two existing lines change, both by decision 255 and both only
 by a `where` clause: `@halve` in `generics.ir` and `@clip` in
 `tiny_transformer.ir`. No check appears in an existing golden or in an example
-(`mnist_mlp` keeps its 4, the transformer has none). New: `items`, `untyped`
-and two functions at the end of `generics`.
+(`mnist_mlp` keeps its 4, the transformer has none). The check on read changes
+none, since nothing is printed for it. New: `items`, `untyped`, `reads` and two
+functions at the end of `generics`.
 
 **Programs of the test suite.** Of the 3,643 programs the suite compiled on
 `main` (2 that depend on the machine's memory left out), compared with `main`:
@@ -406,6 +430,11 @@ and two functions at the end of `generics`.
   `push`, and 1 prints `item` for `annotation`. Four only print another type: a
   broadcast is more precise, a join with `Option.None` is unknown, a size's
   arithmetic is `i64`, and literals of a generic call are `f32`.
+
+These counts are from before the check on read. That work changes what 9 of 3,641
+of these programs print, no IR, and stops 1 more: the `R(qs: u, c: v)` of
+section 7, the mistake the prototype found too. The other 8 only word an error
+differently.
 
 **Behaviour changes for untyped code,** each a wrong value or a late error
 before:
@@ -565,6 +594,42 @@ float`, `m[k] = v` and `Option.Some`. Untyped code pays for its new checks: an
 untyped assignment 104 (94) against 52 (42), an untyped `push` 250 (188) against
 188 (135).
 
+**The final build against the prototype,** on `fd68cc1` (the two fixes after it
+change neither the IR nor the output of 9,641 programs): ns a step, the loop
+included, median and best of 6 runs a cell, A-B-B-A, with nothing else of ours
+running. The computer was slower than on the day of the first table, so the
+columns compare with each other and not with that one.
+
+| Loop | Before the check on read | Prototype | Final |
+|---|---|---|---|
+| Empty | 328 (297) | 342 (285) | 330 (305) |
+| `l[i]`, `list[i64]` | 699 (621) | 686 (605) | 668 (535) |
+| `l[i]`, size 2 carried | 713 (648) | 781 (520) | 707 (570) |
+| `l[i]`, `_` carried | 1033 (727) | 1295 (672) | 1096 (578) |
+| `for`, `_` carried | 378 (273) | 525 (473) | 400 (352) |
+| `m[k]` | 623 (570) | 645 (590) | 680 (617) |
+| `get` and a match | 948 (688) | 932 (844) | 927 (906) |
+| **`get_or`** | 2250 (2078) | 2156 (2078) | **2305 (2188)** |
+| `l[i]`, `list[Q[2]]` | 773 (688) | 734 (676) | 705 (629) |
+| `for`, `list[Q[2]]` | 282 (227) | 309 (234) | 357 (238) |
+| `push` of a `Q[2]` | 141 (133) | 141 (133) | 141 (125) |
+| `push` of a `Q[2]`, untyped | 180 (180) | 145 (141) | 148 (148) |
+| Grouping | 719 (703) | 719 (719) | 742 (719) |
+| A call with 10 items, `_` carried | 750 (734) | 742 (734) | 781 (766) |
+| A call with 1,000 items, `_` carried | 781 (703) | 781 (781) | 781 (703) |
+| A call with 100,000 items, `_` carried | 31,250 (31,250) | 31,250 (31,250) | 31,250 (23,438) |
+
+- **It matches the prototype,** but for `get_or`, which costs about 100 ns or 5%
+  more. An earlier run on `41d807a` said the same. That is the price of
+  comparing every such result, which the prototype did not do.
+- **Grouping was 25% slower at first:** 1,219 (1,172) on `41d807a` against
+  977 (922). `get_or` gives a list there, and comparing it made a node for its
+  type at every step. `fd68cc1` compares it directly. The builds before and
+  after that commit give the same output and errors for 9,641 programs.
+- **The cost of a call doesn't grow with the list.** At 100,000 items the time is
+  that of building the list once, shared by 2,000 steps: 2 calls take as long as
+  2,000.
+
 ## 8. Design Decisions
 
 The owner's answers of 22 and 23 December 2026, as numbered in `memory/MEMORY.md`:
@@ -666,17 +731,40 @@ The soundness mode:
   `EFE_DATA` names the folder with the real data for the two training examples.
 - `untyped_values_fit_their_printed_types` (`tests/boundaryfuzz.rs`, 1,000
   programs) and `random_expressions_fit_their_printed_types` (2,000) run with
-  every test run. `EFE_ROUTES`, `EFE_EXPRS` and their `_SEED`s set more. Until
-  a read option is chosen, the first leaves out a container that carries an
-  open size and a struct's sizes inside one.
+  every test run. `EFE_ROUTES`, `EFE_EXPRS` and their `_SEED`s set more. The
+  first also makes containers that carry an open size, of tensors and of sized
+  structs, nested or held by a struct, and reads their items in every way.
 - `EFE_SOUND=file` runs the other tests of `efe_interp` in the mode as well and
   adds what they find to the file.
+- `sizes_from_numbers_fit_their_printed_types` (2,000 programs with every test
+  run, `EFE_SIZES` for more) makes sizes and slice bounds of numbers in
+  variables, lists, maps and fields, and runs each program with moves off too.
+  Of its programs, 64% don't compile.
 - **Limits.** A place is compared only if the program reaches it, and the test
   prints the count for each program. Items are compared when they are read, not
   where they lie. A size that nothing has bound compares equal.
 
-**What ran at the end,** in the mode, on fresh seeds. Nothing is found but what
-reading an item explains:
+Reading an item:
+
+- `tests/reads.rs` in `efe_interp`: every op and call of the specification's
+  list, on lists, maps, options, enums, struct and layer fields and nested
+  containers, with items that fit and one that doesn't, and the text and place
+  of the error.
+- Two tests in `tests/inventory.rs` of `efe_ir` compare the specification's list
+  with `OpKind::items` and `Builtin::items`, and with the prelude's signatures.
+  With the row of `last` taken out of the specification, the first fails.
+- `src/work.rs` counts the work of a loop that pushes to an open list and
+  reads an item at each step: four times the steps do 3.80 to 3.98 times the
+  work, though the list grows.
+- **Skipping is not visible.** A build that compares at every read, whatever the
+  container carries, gives the same output for 6,000 generated programs and the
+  3,641 of the suite, and passes the suite.
+- **What stops now.** Of 6,000 new generated programs 754 stop that ran on the
+  build before. In 728 a size-3 value meets a place typed size 2, and in 26 a value
+  of a wrong kind meets a typed place.
+
+**What ran before the check on read,** in the mode, on fresh seeds. Nothing was
+found but what reading an item explained:
 
 | Programs | Seeds | Findings |
 |---|---|---|
@@ -691,7 +779,31 @@ program gave an internal error of the toolchain; every generator fails on one.
 Each commit of a fix passed the debug suite, the depth tests on a 1 MiB stack
 included.
 
-**What the goldens and examples don't reach.** The first count, 3,504 of 4,254,
+**What ran at the end,** on `2789219`, the last commit that changes code. The mode
+now accepts only the two exceptions of the specification. Windows, rustc 1.95.0:
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` | Pass |
+| `cargo test --workspace`, debug | 1,143 passed; `footprint` is ignored in debug by design |
+| `cargo test --workspace --release`, with `EFE_DATA` | 1,144 passed. `typed_inserts_cost_what_inserts_cost`, which compares clock times, failed once on `fd68cc1` while three other jobs ran (977 ms against 703). Alone it passed 7 times of 7, at 390 ms against 391 in release |
+| `footprint` | The same as on `main`. Cons: 64,000,000 live and 64,000,261 peak bytes. Ints: 8,388,688 and 8,388,948 |
+| `cargo +1.85 build --workspace --all-targets` | Passes, with one warning that `main` has too: 1.85 calls `index` unused in a pattern of `interp.rs` |
+| `cargo doc --workspace --no-deps` with `-D warnings` | Passes |
+| Goldens and examples, `mnist_mlp` with the real data, in the mode | 0 findings |
+| Every test of `efe_interp`, in the mode | 0 findings |
+| Boundaryfuzz's routes, 200,000 programs, with containers of open size and of sized structs, in the mode | 0 findings; seeds 1491204537, 2545497085, 3341469841, 2196809133 |
+| Random expressions, 1,200,000, in the mode | 0 findings; seeds 3282006365, 943923191, 3126618547, 2929503243 |
+| Sizes from numbers that change, 400,000, new, in the mode | 0 findings, and the same output with moves off; seeds 1714636895, 460405291, 3327824979, 3212775657 |
+| Boundaryfuzz, 200,000, in the mode | 0 findings, and typed and untyped programs agree; seeds 3126145563, 230856273, 3539490157, 2403443223 |
+| Movefuzz, 100,000, in the mode | 0 findings, and the same output with moves off; seeds 3328178839, 70717867, 2391816083, 1634795045 |
+
+`modeshards.sh` in `efe-items-evidence` runs the fuzzers in shards with seeds of their
+own, `releaselane.sh` and `debuglane.sh` the rest. The same counts of routes,
+expressions, boundaryfuzz and movefuzz passed on `fd68cc1` too, on other seeds.
+
+**What the goldens and examples don't reach,** counted before the golden `reads`.
+The first count, 3,504 of 4,254,
 took the lines that end a block for places, and those hold no value. Without
 them, and with longer drivers for `generics` and `library`, 3,501 places are
 reached and **184 missed**:

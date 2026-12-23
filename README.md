@@ -597,7 +597,8 @@ error: matmul inner dimensions don't match
   that fits), the hint suggests `.T`, which swaps the last two dimensions.
 - **Indexing.** An integer index drops a dimension, and a range slices it. A
   slice's size is `end - start` when both are known, so `x[.., ..T - 1]` has
-  size `T - 1`.
+  size `T - 1`. The number in a `let mut`, a list or a map may change, so
+  `let mut n = 2; ones(n)` has the size `_`.
 - **Calls.**
   - A function's sizes, rank variables and element-type variables are bound
     fresh at each call, from the arguments. Sizes written as arithmetic
