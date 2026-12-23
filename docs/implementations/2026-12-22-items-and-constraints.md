@@ -1,8 +1,7 @@
 # Items entering lists and maps, and constraints
 
 - **Date:** 2026-12-22
-- **Status:** in progress. Every cause but the reading of items is fixed. The
-  read options are being measured for the owner to choose.
+- **Status:** implemented, waiting for the Linux review and the merge
 - **Scope:** `crates/efe_check`, `crates/efe_ir` (lowering, printer,
   verifier), `crates/efe_interp`, `docs/ir/efe-ir-1.md`
 
@@ -258,6 +257,21 @@ Three more turned up while fixing:
 | 16 | **A type variable only the context gives** | `let n: i64 = cast(u);` with `fn cast[type T](x) -> T { x }` | The call printed `i64`, held text, with no check |
 | 17 | **`&&` and `||` promise the right side's shape,** though the left may short-circuit | `p && (x == d)` and `(d > 0.0) || y`, with `x`, `y` of size 3 and `d: tensor[f32]` | Printed `tensor[bool; .., 3]`. The first always holds a `bool`, the second does when `d` is a scalar. Found once in 500,000 random expressions, and once in 1,500,000 |
 
+Four more came with the check on read (decisions 272 and 273), whose spec had to
+say what every op compares. The routes of boundaryfuzz now build containers in
+containers, structs, enums and maps, and pass sizes through variables:
+
+| | Cause | Example | What happens |
+|---|---|---|---|
+| 18 | **A `check` against a type parameter compares nothing** | `fn pick[type T](a: T, x) -> T { x }`, `pick(1_i64, u)` | Printed `i64`, holds a text |
+| 19 | **The fields of a generic struct needn't agree on its parameter** | `S(a: u, b: v)` with `struct S[type T] { a: T; b: T; }` | It carries `S[i64]` and `b` is a text. In a `list[S[i64]]`, `l[0].b` prints `i64` |
+| 20 | **Entering a function doesn't compare what a container carries with a size variable** | `f(l, w)` with `fn f(l: list[tensor[f32; N]], w: tensor[f32; N])`, `l` of size 2 and `w: tensor[f32; _]` of size 3 | `N` is 3, and `l[0]` prints `tensor[f32; N]`, holds size 2 |
+| 21 | **A struct whose size only a container in it knows passes any check** | `let h: Held[2] = u;` with `struct Held[N] { l: list[tensor[f32; N]]; }` that carries 3. The same for `Pair[list[tensor[f32; 2]]]` with fields of two sizes | `h.l` prints size 2, carries 3 |
+
+None of them needed a new decision. 18, 20 and 21 are places where a value meets a
+printed type that it doesn't fit. 19 takes the rule `enum.new` has had since
+decision 193, and typed code already refuses such a struct.
+
 **Not a mismatch, but an exception to state:** an empty list or map and
 `Option.None` carry nothing for their item type (`Option[_]` where
 `Option[i64]` is printed). No value is there to be wrong.
@@ -313,8 +327,12 @@ and the exceptions to the rule, if any are left.
 | (263) | `struct.new`, `enum.new` and `field_set` hold a value to its declaration's `where` clause | 3 |
 | 3, entering | `check %v, item` on every way in; an enum carries its values' own sizes | 3, reading |
 | 17 | Beside a scalar left side the result is a scalar; beside one that may be a scalar its shape is open | 3, reading |
+| 3, reading | A carried struct has its sizes; an item is matched with its printed type when it is read | 18, 19 |
+| 18 | A function that checks against its own type parameter knows what the call's arguments made of it | 19 |
+| 19 | `struct.new` and `field_set` join what the fields make of each parameter, as `enum.new` does | |
+| 20, 21 | In the commit of the check on read: entering a function and `check` compare what containers carry, a struct's own included | none |
 
-**Two mistakes of mine, found and fixed on the way.** Nothing was pushed.
+**Three mistakes of mine, found and fixed on the way.** Nothing was pushed.
 
 - The first version of the fix for joins put locals into `if_expr`, which is on
   the stack once per nested `if`, so the depth tests overflowed a 1 MiB stack
@@ -324,6 +342,44 @@ and the exceptions to the rule, if any are left.
   of unknown type, so `two(u, 7)` failed for an `f64`. A commit of its own
   keeps it weak there. With it, `two(7, u)`, which `main` refuses because of
   the order of its arguments, works too.
+- Since the commit that checks what enters a container, an enum's two fields of
+  one parameter had to have one size even where typed code says `_`:
+  `Two.Of(a: x, b: y)` with two `tensor[f32; _]` of sizes 2 and 3 stopped, a
+  valid typed program. No test had it. The commit that carries a struct's sizes
+  repairs it, with a test.
+
+### How an item is read
+
+`OpKind::items` and `Builtin::items` in `efe_ir` say what each op does with the
+items of a container, without a wildcard: it reads one, takes the container as a
+whole, or neither. Everything follows from that one list:
+
+1. **At load,** `claims_of` marks each value that such an op gives and whose
+   printed type names a size: a size, a rank variable or `own`, at any depth. For
+   a `call` it also asks whether the callee returns a type parameter, or a size
+   that no tensor among its parameters binds.
+2. **At the read,** a flag on the node of the container's carried type, `OPEN`,
+   says whether a size in it is `_`. Without it, or without the mark, the read
+   costs those two tests. A tensor whose sizes are constants or bound variables
+   is then compared directly. Anything else goes through `conform` and
+   `carried_sizes`, the two functions that check a struct's members.
+3. **A call's result is always compared** if it is marked, whatever its
+   arguments carry. An argument can hold an open container out of sight: a
+   `list[list[T]]` that is typed carries size 2 while a list in it carries `_`.
+4. **A size variable nothing has bound** takes the size of the first item. Only
+   `fn f(h: Held[N])`, where `Held`'s size is in a list, can have one: the checker
+   refuses a function whose `N` appears in lists alone.
+
+The specification's table, the interpreter and the inventory test all come from
+the same list. The test compares it with the text of the specification and with
+the prelude's signatures: a function that takes a container of `T` and returns a
+`T` must be a read.
+
+**Whole containers.** No op makes a tensor of a list. There is no `stack`;
+`array`, which `[x, y]` becomes for tensors, takes its items as operands, each
+already read. `len`, `has`, `==`, `print` and f-strings show or count items
+without giving one, and `==` refuses tensors that have a rank. Everything else
+gives another container, which may stay open.
 
 ### What changes for programs
 
@@ -359,7 +415,19 @@ before:
 - `if c { u } else { 1.5 }` bound to a name is of unknown type, so a later
   mismatch is a run-time error instead of a compile error (decision 269);
 - `S(k: 1.5)` with `where K: key` stops, as typed code refuses it;
-- `finite` of integers stops.
+- `finite` of integers stops;
+- reading an item of another size than its type names stops at the read:
+  `l[0]`, `for`, `last`, a `match` binding, `get_or` and generic calls;
+- a list, map or enum of structs is held to their sizes where it meets a type:
+  `list[Q[3]]` where `list[Q[2]]` is wanted stops at the call;
+- an untyped value checked against a type parameter must be what the call's
+  other arguments made it, and a generic struct's fields must agree;
+- a size variable is one size in a call, also for what lists carry.
+
+One typed program can stop that ran before: `fn total(h: Held[N], k: Held[N]) ->
+tensor[f32; N]` that loops over `h.l`, called with items of different sizes. Its
+item type says each has size `N`, and such a loop could only use an item without
+its size. A function for items of any size takes `list[tensor[f32; _]]`.
 
 **What now works:** `sqrt(1 / 4)` is 0.5, `let a = 9; sqrt(a)` is 3.0, `let l:
 list[i64] = fresh();` as before, and a generic call whose untyped argument comes

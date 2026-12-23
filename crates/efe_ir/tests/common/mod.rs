@@ -92,6 +92,7 @@ pub const PROGRAMS: &[&str] = &[
     "pipes",
     "places",
     "rare",
+    "reads",
     "returns",
     "short_circuit",
     "sizes",

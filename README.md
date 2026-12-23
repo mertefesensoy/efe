@@ -1207,9 +1207,10 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   compares what it carries, never the items: the same cost at any size.
   - **What is carried:** a tensor's element type, rank and sizes; `str`; an
     enum's or a struct's declaration and type arguments; a list's element
-    type; a map's key and value types (Stage G3c, decision 204). A non-generic enum carries nothing (decision 145 checks it by its
-    enum), and a struct's type arguments come from its fields when a check
-    needs them.
+    type; a map's key and value types (Stage G3c, decision 204). A
+    non-generic enum carries nothing (decision 145 checks it by its enum).
+    A struct's sizes and type arguments come from its fields when a check
+    needs them, and a container carries them (decision 272).
   - **Where it comes from:** a `[…]` or a generic enum written where its
     type is fully known takes that type, one shared node per type; an
     untyped value given there is checked first (`let xs: list[i64] =
@@ -1233,8 +1234,18 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     untyped code keep one kind, element type and rank: anything else is an
     error where it happens (``` `push` can't put a `str` in a `list[i64]` ```).
     Sizes that differ widen to `_` (a list of variable-length sequences is
-    normal). A typed parameter with a size variable that meets `_` sizes
-    checks element type and rank only, leaving the sizes to the item reads.
+    normal). A typed place that meets `_` sizes checks element type and rank
+    only, leaving the sizes to the item reads.
+  - **What is read** (decisions 272 and 273). An item always has the sizes its
+    static type names. Where the container carries `_` for one, `xs[i]`, `m[k]`,
+    a `for`, `last`, a `match` binding and the result of a generic call compare
+    the item with its type: "this item of a `list[tensor[f32; _]]` should be
+    `tensor[f32; 2]`, but it is `tensor[f32; 3]`". Where it carries the size, or
+    the type names none, a read compares nothing. The container itself may stay
+    open, as may a slice of it or a list inside it.
+  - **Type parameters.** In a call of `fn pick[type T](a: T, x) -> T`, an
+    untyped `x` returned as `T` must be what `a` made it, and the fields of a
+    `struct S[type T] { a: T; b: T; }` agree on `T`, as an enum's do.
   - **Weak numbers convert** (decision 197), so untyped code matches typed
     code exactly. A weak number takes only a type of its kind (an integer
     any number type, a float a float type), at a change and at a boundary:
@@ -1267,10 +1278,12 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     shape and by what a list, map or generic value carries. A write to a
     member holds the result to them where the static type doesn't fix the
     size, which for a layer is always, so a layer can't be resized one
-    member at a time. A list that carries a `_` size passes.
+    member at a time. A list that carries a `_` size passes, and its items are
+    held to the size when they are read.
   - Bounds are held at calls, and a struct's or enum's also where a value is
-    built or written (decision 263). A carried type as deep as a million nested lists is built, joined, compared and
-    dropped without recursion; a check walks only the type it is given.
+    built or     built or written (decision 263). A carried type as deep as a million nested
+    lists is built, joined, compared and dropped without recursion; a check
+    walks only the type it is given.
 - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
   is rounded to its element type, to nearest with ties to even; `@` and the
   reductions accumulate in `f32` (`f64`) and round once. Integers compute
@@ -2958,6 +2971,8 @@ crates/efe_interp/         the interpreter
   src/interp.rs            frames, regions, ops, calls, runtime type checks
   src/interp/checks.rs     carried types at construction and change; the `check`s and `check.call` that compare them
   src/carried.rs           carried types: nodes, flags, joins, without recursion
+  src/interp/reads.rs      the check of an item with its printed type when it is read
+  src/interp/sound.rs      the soundness mode for tests: every value against its printed type
   src/interp/sites.rs      carried types resolved at load time for lists, enums and maps
   tests/footprint.rs       standalone live allocation and peak measurement for G3d
   src/interp/maps.rs       map inserts, reads, the map built-ins, `get_or`'s move

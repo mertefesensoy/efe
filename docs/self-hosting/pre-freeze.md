@@ -30,7 +30,7 @@ the plan (decision 232). There is no release-workflow PR for now.
 
 PRs 1 to 4a have merged into `main`, each after its Linux, Windows, macOS
 and Rust 1.85 CI jobs passed. #32, #33, #35 and #36 also passed the owner's
-Linux review. PR 4b is next.
+Linux review. PR 4b is in review, and then only PR 5 is left before the freeze.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -217,9 +217,10 @@ checked (decision 261), joins are typed by what every branch guarantees (262),
 and a soundness mode for tests compares every value with its printed type
 (266).
 
-**State:** all of it is built on the branch except the reading of items, whose
-options are measured for the owner to choose from. What follows is the plan as
-it was.
+**State:** all of it is built and waits for review. The owner chose the first
+option below, with a struct's sizes carried (decisions 272 and 273): an item is
+compared with its printed type when it is read, and a container may stay open.
+What follows is the plan as it was.
 
 `l[0] = u`, `push(l, u)` and `m["b"] = u` accept a size-3 tensor into a list
 or map of size-2 items when `u` is untyped, while an annotated list literal
@@ -273,8 +274,8 @@ bring, each with its measured cost on the hot loops:
    type `tensor[f32; _]`. No cost at run time, but it loses static sizes
    in every loop over a typed list.
 
-Until then the specification says that an item's static size isn't
-guaranteed.
+The specification now lists every op that reads an item, under
+["Reading an item"](../ir/efe-ir-1.md#reading-an-item).
 
 ## PR 5 · Efe reader and freeze gate
 

@@ -1,0 +1,36 @@
+// Every op that reads an item of a list, a map or an enum whose printed type
+// names a size. The item is compared with that type as part of what the op
+// means (decision 273), so no line says it.
+struct Grid[N] {
+    rows: list[tensor[f32; N]];
+}
+
+fn nested(grid: list[list[tensor[f32; 2]]]) -> tensor[f32; 2] {
+    let mut total = grid[0][0];
+    for row in grid {
+        for x in row[0..1] {
+            total = total + x;
+        }
+        total = total + last(row);
+    }
+    total
+}
+
+fn keyed(m: map[str, tensor[f32; 2]], k: str) -> tensor[f32; 2] {
+    match get(m, k) {
+        Option.Some(v) => v + m[k],
+        Option.None => get_or(m, "a", zeros(2)),
+    }
+}
+
+// Only an item says what `N` is.
+fn corner(g: Grid[N]) -> tensor[f32; N] {
+    g.rows[0]
+}
+
+fn main() {
+    let rows: list[tensor[f32; 2]] = [ones(2), zeros(2)];
+    let m: map[str, tensor[f32; 2]] = ["a": ones(2)];
+    let g: Grid[2] = Grid(rows: rows);
+    print(nested([rows]), keyed(m, "a"), keyed(m, "b"), corner(g));
+}
