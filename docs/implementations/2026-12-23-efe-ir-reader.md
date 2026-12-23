@@ -1,8 +1,7 @@
 # The Efe reader and the freeze of `efe-ir 1`
 
 - **Date:** 2026-12-23
-- **Status:** planned; the questions in section 5 are open, and no reader code
-  is written
+- **Status:** in progress
 - **Scope:** a reader in Efe, its tests in Rust, `docs/ir/efe-ir-1.md`
 
 This is PR 5 of [the pre-freeze plan](../self-hosting/pre-freeze.md), the last
@@ -34,7 +33,7 @@ Each is a commit, once fmt, Clippy and its tests pass.
 4. Bodies: ops, regions, slots, patterns and locations.
 5. The printer, and the byte comparison on every golden.
 6. The checks, with one invalid file per rule.
-7. The freeze and its guard.
+7. The freeze and its guard, after the Linux review (decision 282).
 
 ### What Efe offers a reader
 
@@ -109,16 +108,57 @@ None beyond the canonical order of sizes, in section 6 of the specification.
 
 ## 5. Design Decisions
 
-Open, with the owner:
+The owner's answers:
 
-1. where the reader lives, and its modules;
-2. how it represents types, ops and regions;
-3. what the printer regenerates, and what it keeps as text;
-4. how it reports errors;
-5. how strictly it checks;
-6. the gaps in the specification;
-7. how CI runs it;
-8. what declares `efe-ir 1` frozen, and what guards it.
+275. **The Efe reader lives in `compiler/` at the root.** `compiler/ir_check.efe`
+     is its entry file and `compiler/ir/` holds its modules. The backend's
+     entry file goes beside it later and imports the same modules.
+276. **The reader's data are numbered tables, with one enum variant per op.**
+     Types, values, ops and regions are numbers into tables, and each distinct
+     type is stored once. One-field structs (`TypeId`, `ValueId`, `OpId`,
+     `RegionId`) keep the kinds of number apart if their cost is acceptable:
+     measure them against plain `i64` and show the owner before settling. Every
+     op keeps its source location and its position in the IR file, since the
+     backend's errors need both. The tables are documented as an interface:
+     what each number means, which orders are guaranteed, and what a backend may
+     rely on.
+277. **The reader's printer rebuilds everything except names and constant
+     digits.** Those two are checked against the grammar as they are read, so a
+     spelling that isn't canonical is rejected, not copied through. Value
+     numbers and slot suffixes are recomputed and compared with the text. The
+     Rust test compares the bytes, not only the Efe program. A test shows that
+     the gate isn't trivial: it changes one stored field at a time (a type, a
+     size term, a location, an operand) before printing, and the comparison
+     must fail.
+278. **The reader stops at the first error, with exit status 4.** No input may
+     cause a runtime error (3) or an internal error. Mutated goldens test it,
+     with bytes and lines deleted, inserted, swapped and truncated and the seed
+     recorded: each either prints a proper error or is a valid file that
+     reprints exactly.
+279. **The reader checks what the Rust verifier checks.** The record lists every
+     verifier rule with its sentence in the specification, its check in the
+     reader and its invalid test file. A rule missing one of the three is a
+     finding. The reader also runs over the IR of the existing fuzzers'
+     programs, and must accept and exactly reprint everything the Rust
+     verifier accepts.
+280. **The specification's gaps are fixed first, in PR 5.** The reader is
+     written from the specification, not from the Rust printer, and every place
+     where the specification isn't enough is a finding to fix there. A gap that
+     only a change to the printed IR or its meaning can close goes to the owner.
+281. **The reader runs in `cargo test --workspace`.** It adds less than about 60
+     seconds in debug on the slowest CI job, and the owner gets the real
+     figures. If it goes over, the normal run gets fewer mutations, never fewer
+     goldens.
+282. **What freezes `efe-ir 1`, and what guards it.** Files that `EFE_BLESS`
+     can't touch pin a copy of the goldens and the inventory: every op,
+     built-in, option, type form, check reason, bound and declaration form, and
+     the specification's grammar blocks. A test fails if anything is added,
+     removed or renamed. After the freeze wording may be clarified, but a new
+     form, a removed form or a changed meaning goes into `efe-ir 2`. Before the
+     freeze the owner gets a list of what the plan after it (packed `list[u8]`,
+     the backend, compile-time autodiff) would need as a new op or type. The
+     freeze is its own last commit, added only after the owner's Linux review of
+     the draft PR and their confirmation.
 
 ## 6. Verification
 
