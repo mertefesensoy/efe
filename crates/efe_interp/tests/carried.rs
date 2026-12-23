@@ -899,3 +899,71 @@ fn main() { print(Two.Of(a: u(ones(1)), b: u(ones(2)))); }
     );
     assert!(e.contains("`Two.Of`'s `T` is"), "{e}");
 }
+
+#[test]
+fn a_type_parameter_is_what_the_arguments_made_it() {
+    // An untyped value that a generic function gives out as its `T` used to
+    // pass whatever it was: the call printed `i64` and held a text.
+    let decls = "struct S[type T] { a: T; b: T; }
+fn u(x) -> _ { x }
+fn pick[type T](a: T, x) -> T { x }
+fn put[type T](a: T, x) -> T { let mut y = a; y = x; y }
+fn both[type T](a: T, x) -> S[T] { S(a: a, b: x) }
+fn add[type T](l: list[T], x) -> list[T] { push(l, x) }
+fn cast[type T](x) -> T { x }
+fn two[type T](x, y) -> list[T] { let l: list[T] = [x, y]; l }
+";
+    let main = |body: &str| format!("{decls}fn main() {{ {body} }}\n");
+    for (body, out) in [
+        (
+            "print(pick(1_i64, u(2_i64)), put(\"a\", u(\"b\")));",
+            "2 b\n",
+        ),
+        // An untyped number takes the type, as an argument does.
+        (
+            "let x = pick(200_u8, u(7)); print(x, x + 200 - 200);",
+            "7 7\n",
+        ),
+        (
+            "print(both(1_i64, u(2)), add([1.5_f32], u(2)));",
+            "S(a: 1, b: 2) [1.5, 2.0]\n",
+        ),
+        // Only the context says what `T` is: the first value does.
+        ("let n: i64 = cast(u(3)); print(n);", "3\n"),
+        ("let l: list[i64] = two(u(1), u(2)); print(l);", "[1, 2]\n"),
+    ] {
+        assert_eq!(run(&main(body)), out, "{body}");
+    }
+    for (body, want) in [
+        (
+            "print(pick(1_i64, u(\"s\")));",
+            "the returned value should be `T` (with T = i64), but it is `str`",
+        ),
+        (
+            "print(put(1_i64, u(2.5)));",
+            "this value should be `T` (with T = i64), but it is `{float}`",
+        ),
+        (
+            "print(both(1_i64, u(true)));",
+            "this field's value should be `T` (with T = i64), but it is `bool`",
+        ),
+        (
+            "print(add([1_i64], u(\"s\")));",
+            "this item should be `T` (with T = i64), but it is `str`",
+        ),
+        (
+            "print(pick(1_u8, u(300)));",
+            "the returned value can't become `u8`: can't convert 300 to `u8`",
+        ),
+        (
+            "let l: list[i64] = two(u(1_i64), u(\"s\"));",
+            "this item should be `T` (with T = i64), but it is `str`",
+        ),
+    ] {
+        let e = error(&main(body));
+        assert!(
+            e.starts_with(&format!("runtime error: {want}")),
+            "{body}\n{e}"
+        );
+    }
+}

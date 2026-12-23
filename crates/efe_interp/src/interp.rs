@@ -49,7 +49,7 @@ use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
 
 use crate::builtins;
-use crate::carried::Types;
+use crate::carried::{RtTy, Types};
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
@@ -104,6 +104,9 @@ struct Frame {
     /// The function running, for a site's entry resolved when the program
     /// was loaded (decision 204).
     func: FuncId,
+    /// What the function's type parameters stand for in this call, for its
+    /// checks against them. Empty when it has none.
+    params: Vec<Option<Rc<RtTy>>>,
     /// What the type variables hold, in the soundness mode only.
     held: Option<Box<sound::Held>>,
 }
@@ -139,6 +142,8 @@ pub(crate) struct Interp<'m, 'o> {
     types: Types<'m>,
     /// Carried types by function and operation (decisions 199 and 204).
     sites: Vec<Vec<Site>>,
+    /// Which functions check a value against a type parameter of their own.
+    checks_params: Vec<bool>,
     /// False to skip a map's type bookkeeping (`Options::map_types`).
     map_types: bool,
     /// The soundness mode's findings; `None` in a normal run.
@@ -151,6 +156,7 @@ impl<'m, 'o> Interp<'m, 'o> {
     pub(crate) fn new(m: &'m Module, out: &'o mut dyn Write, options: &Options) -> Self {
         let mut this = Self::bare(m, out, options);
         this.sites = m.functions.iter().map(|f| this.sites_of(f)).collect();
+        this.checks_params = m.functions.iter().map(checks::checks_params).collect();
         this
     }
 
@@ -176,6 +182,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             depth: 0,
             types: Types::new(m),
             sites: Vec::new(),
+            checks_params: Vec::new(),
             map_types: options.map_types,
             sound: None,
         }
@@ -482,6 +489,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             moves: self.moves(func),
             at: ValueId(u32::MAX),
             func,
+            params: Vec::new(),
             held: None,
         };
         self.enter(f, &mut fr, args, at)?;
@@ -644,6 +652,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                     return Err(self.fail(fail, at));
                 }
             }
+        }
+        if self.checks_params[fr.func.0 as usize] {
+            fr.params = self.bound_params(f, fr);
         }
         self.deferred(deferred, &fr.env, &format!("the arguments of `{}`", f.name))
             .map_err(|e| self.fail(e, at))
@@ -2914,26 +2925,18 @@ impl<'m, 'o> Interp<'m, 'o> {
             };
             return Err(self.fail(e, at));
         }
+        let v = if fr.params.is_empty() {
+            v
+        } else {
+            self.check_params(fr, op, v, reason)
+                .map_err(|e| self.fail(e, at))?
+        };
         let env = &mut fr.env;
         let mut deferred = Vec::new();
         match self.conform(v, ty, env, &mut deferred) {
             Ok(v) => Ok(v),
             Err(e) => {
-                let what = match reason {
-                    CheckReason::Field => "this field's value".to_owned(),
-                    CheckReason::Return => "the returned value".to_owned(),
-                    CheckReason::Annotation => "this value".to_owned(),
-                    CheckReason::Item => self.item_name(fr.func, op.result),
-                    CheckReason::Loaded => "the data `load_idx` read".to_owned(),
-                    CheckReason::LoadedBytes => "the data `load_bytes` read".to_owned(),
-                    CheckReason::ScalarLogic => {
-                        "the right side of a short-circuit, beside a scalar left side,".to_owned()
-                    }
-                    // `dropped` handles these before `check_op`.
-                    CheckReason::DroppedTail | CheckReason::DroppedReturn => {
-                        "the dropped value".to_owned()
-                    }
-                };
+                let what = self.checked_name(fr.func, op.result, reason);
                 // A number an item's type can't hold: which item, as a call
                 // names its argument (decision 268).
                 let e = if reason == CheckReason::Item && !e.message.is_empty() {
@@ -2962,6 +2965,24 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
                 Err(self.fail(fail, at))
             }
+        }
+    }
+
+    /// What a `check`'s message calls the value it checks.
+    #[cold]
+    fn checked_name(&self, func: FuncId, v: ValueId, reason: CheckReason) -> String {
+        match reason {
+            CheckReason::Field => "this field's value".to_owned(),
+            CheckReason::Return => "the returned value".to_owned(),
+            CheckReason::Annotation => "this value".to_owned(),
+            CheckReason::Item => self.item_name(func, v),
+            CheckReason::Loaded => "the data `load_idx` read".to_owned(),
+            CheckReason::LoadedBytes => "the data `load_bytes` read".to_owned(),
+            CheckReason::ScalarLogic => {
+                "the right side of a short-circuit, beside a scalar left side,".to_owned()
+            }
+            // `dropped` handles these before `check_op`.
+            CheckReason::DroppedTail | CheckReason::DroppedReturn => "the dropped value".to_owned(),
         }
     }
 

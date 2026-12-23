@@ -13,8 +13,8 @@ use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
 use super::sites::Site;
-use super::{Env, Frame, Interp, R, subst_params};
-use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK};
+use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
+use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK, names_param};
 use crate::error::Fail;
 use crate::value::{Agg, ListVal, Value};
 
@@ -50,6 +50,21 @@ pub(crate) fn carries(want: &Ty) -> bool {
         Ty::Enum { args, .. } | Ty::Struct { args, .. } => !args.is_empty(),
         _ => false,
     }
+}
+
+/// True if `f` has a `check` against a type that names a type parameter.
+pub(super) fn checks_params(f: &efe_ir::Function) -> bool {
+    let mut work = vec![&f.body];
+    while !f.type_params.is_empty() {
+        let Some(r) = work.pop() else { break };
+        for op in &r.ops {
+            if matches!(op.kind, OpKind::Check { .. }) && names_param(&op.ty) {
+                return true;
+            }
+            work.extend(op.kind.regions());
+        }
+    }
+    false
 }
 
 /// `first`, `second`, … for the argument or field at `i`.
@@ -619,6 +634,78 @@ impl<'m> Interp<'m, '_> {
         env: &mut Env,
     ) -> Result<(), Fail> {
         self.nested_sizes(a, dims, args, env, &mut Vec::new())
+    }
+
+    /// What `f`'s type parameters stand for in this call, by its arguments:
+    /// their kinds, element types and ranks. Sizes that differ are `_`.
+    #[inline(never)]
+    pub(super) fn bound_params(&self, f: &efe_ir::Function, fr: &Frame) -> Vec<Option<Rc<RtTy>>> {
+        let mut binds = vec![None; f.type_params.len()];
+        for p in &f.params {
+            if let (true, Some(Some(v))) = (names_param(&p.ty), fr.values.get(p.value.0 as usize)) {
+                let got = self.types.of_value(v);
+                // `check.call` refused arguments that clash.
+                let _ = self
+                    .types
+                    .bind_params(&p.ty, &got, &f.type_params, &mut binds, LOOSE, 0);
+            }
+        }
+        binds
+    }
+
+    /// `v`, checked by `op` against a type that names a type parameter of the
+    /// function: held to what the parameter stands for in this call, an
+    /// untyped number converted to it. A size isn't compared: what the caller
+    /// is promised is compared with the call's result (decision 272). The
+    /// first value of a parameter no argument binds says what it is.
+    #[inline(never)]
+    pub(super) fn check_params(
+        &self,
+        fr: &mut Frame,
+        op: &Op,
+        v: Value,
+        reason: CheckReason,
+    ) -> Result<Value, Fail> {
+        if !names_param(&op.ty) {
+            return Ok(v);
+        }
+        let params = &self.m.function(fr.func).type_params;
+        let v = if holds_weak(&v) {
+            let bound: Vec<Rc<RtTy>> = fr
+                .params
+                .iter()
+                .map(|b| b.clone().unwrap_or_else(|| self.types.unknown()))
+                .collect();
+            let target = self.types.target(&op.ty, params, &bound, 0);
+            self.convert(v, &target, Spot::Whole).map_err(|e| Fail {
+                message: format!(
+                    "{} can't become `{}`: {}",
+                    self.checked_name(fr.func, op.result, reason),
+                    self.types.show(&target),
+                    e.message
+                ),
+                hint: e.hint,
+            })?
+        } else {
+            v
+        };
+        let got = self.types.of_value(&v);
+        self.types
+            .bind_params(&op.ty, &got, params, &mut fr.params, LOOSE, 0)
+            .map_err(|k| {
+                let bound = fr.params[k]
+                    .as_ref()
+                    .map_or_else(|| "_".to_owned(), |b| self.types.show(b));
+                let mut want = String::new();
+                write_ty(&mut want, &op.ty, &ModuleNames(self.m));
+                Fail::new(format!(
+                    "{} should be `{want}` (with {} = {bound}), but it is `{}`",
+                    self.checked_name(fr.func, op.result, reason),
+                    self.m.def_name(params[k]),
+                    self.types.show(&got)
+                ))
+            })?;
+        Ok(v)
     }
 
     /// `check.call @f(…)` (decision 195): the arguments checked by
