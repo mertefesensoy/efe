@@ -17,7 +17,7 @@
 //! enum that holds itself has as few classes as one that doesn't.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use efe_check::ty::Ty;
@@ -158,9 +158,9 @@ fn holds(kinds: Kinds, e: ElemType) -> bool {
 /// of a map is `2 e` for its key and `2 e + 1` for its value, holes counted.
 #[derive(Debug, Default)]
 pub(crate) struct Misfits {
-    classes: Vec<(Class, BTreeSet<usize>)>,
+    classes: Vec<(Class, Places)>,
     /// Places written since the last question.
-    unread: BTreeSet<usize>,
+    unread: Places,
     /// Of a map: how many entries are holes before each.
     holes: Holes,
     /// The last answer, until something changes.
@@ -171,7 +171,7 @@ impl Misfits {
     /// Of a list or tensor with `n` places.
     fn all(n: usize) -> Self {
         Self {
-            unread: (0..n).collect(),
+            unread: Places::all(n),
             ..Self::default()
         }
     }
@@ -197,9 +197,9 @@ impl Misfits {
     /// Nothing is at `at` now.
     pub(crate) fn clear(&mut self, at: usize) {
         self.left = None;
-        self.unread.remove(&at);
+        self.unread.remove(at);
         for (_, places) in &mut self.classes {
-            places.remove(&at);
+            places.remove(at);
         }
     }
 
@@ -208,8 +208,7 @@ impl Misfits {
         self.left = None;
         let sets = self.classes.iter_mut().map(|(_, places)| places);
         for places in sets.chain([&mut self.unread]) {
-            let moved = places.split_off(&from);
-            places.extend(moved.into_iter().map(|i| if up { i + 1 } else { i - 1 }));
+            places.shift(from, up);
         }
     }
 
@@ -235,7 +234,11 @@ impl Misfits {
             Some((_, places)) => {
                 places.insert(at);
             }
-            None => self.classes.push((class, BTreeSet::from([at]))),
+            None => {
+                let mut places = Places::default();
+                places.insert(at);
+                self.classes.push((class, places));
+            }
         }
     }
 
@@ -243,7 +246,7 @@ impl Misfits {
     fn firsts(&self) -> impl Iterator<Item = (&Class, usize)> {
         self.classes
             .iter()
-            .filter_map(|(c, places)| Some((c, *places.first()?)))
+            .filter_map(|(c, places)| Some((c, places.first()?)))
     }
 
     /// What a list or map leaves. `inside` finds it in what is at a place, `part`
@@ -257,7 +260,7 @@ impl Misfits {
         if let Some(left) = &self.left {
             return Rc::clone(left);
         }
-        for at in std::mem::take(&mut self.unread) {
+        for at in std::mem::take(&mut self.unread).iter() {
             for l in inside(at).iter() {
                 let mut route = Vec::with_capacity(l.class.route.len() + 1);
                 route.push(part(at));
@@ -290,7 +293,7 @@ impl Misfits {
 
     /// The first element of each class of the tensor `t`, in order.
     fn elements(&mut self, t: &Tensor) -> Vec<(usize, Kinds)> {
-        for i in std::mem::take(&mut self.unread) {
+        for i in std::mem::take(&mut self.unread).iter() {
             let kinds = kinds_at(t, i);
             if kinds != 0 {
                 let route = Vec::new();
@@ -322,9 +325,7 @@ impl Cache {
     fn unread(&self, find: impl FnOnce() -> Misfits) -> Option<Vec<usize>> {
         let mut index = self.0.borrow_mut();
         let of = index.get_or_insert_with(|| Box::new(find()));
-        of.left
-            .is_none()
-            .then(|| of.unread.iter().copied().collect())
+        of.left.is_none().then(|| of.unread.iter().collect())
     }
 
     fn with<T>(&self, find: impl FnOnce() -> Misfits, f: impl FnOnce(&mut Misfits) -> T) -> T {
@@ -365,6 +366,90 @@ impl Memo {
         }
         self.found.insert(Rc::as_ptr(e), (Rc::downgrade(e), left));
     }
+}
+
+/// A sorted set of places in a list, in blocks that each add an offset to what
+/// they hold. An item added or removed before others moves them all by one, which
+/// changes one block and the offsets of those after it: far less than the list
+/// itself moves.
+#[derive(Debug, Default)]
+struct Places(Vec<(i64, Vec<i64>)>);
+
+/// The most places in a block.
+const BLOCK: usize = 512;
+
+impl Places {
+    /// The places before `n`.
+    fn all(n: usize) -> Self {
+        let n = signed(n);
+        let block = |from: i64| (from, (0..(n - from).min(signed(BLOCK))).collect());
+        Self((0..n).step_by(BLOCK).map(block).collect())
+    }
+
+    /// The first block that ends at `at` or after it.
+    fn block(&self, at: i64) -> usize {
+        self.0
+            .partition_point(|(by, of)| of.last().is_none_or(|last| last + by < at))
+    }
+
+    fn insert(&mut self, at: usize) {
+        let at = signed(at);
+        // After the last block's places: into that block.
+        let b = self.block(at).min(self.0.len().saturating_sub(1));
+        let Some((by, of)) = self.0.get_mut(b) else {
+            self.0.push((at, vec![0]));
+            return;
+        };
+        if let Err(i) = of.binary_search(&(at - *by)) {
+            of.insert(i, at - *by);
+        }
+        if of.len() > BLOCK {
+            let half = (*by, of.split_off(BLOCK / 2));
+            self.0.insert(b + 1, half);
+        }
+    }
+
+    fn remove(&mut self, at: usize) {
+        let at = signed(at);
+        let b = self.block(at);
+        let Some((by, of)) = self.0.get_mut(b) else {
+            return;
+        };
+        if let Ok(i) = of.binary_search(&(at - *by)) {
+            of.remove(i);
+        }
+        if of.is_empty() {
+            self.0.remove(b);
+        }
+    }
+
+    /// Those from `from` on move by one place, up or down.
+    fn shift(&mut self, from: usize, up: bool) {
+        let from = signed(from);
+        let step = if up { 1 } else { -1 };
+        let b = self.block(from);
+        let mut later = self.0.iter_mut().skip(b);
+        if let Some((by, of)) = later.next() {
+            let i = of.partition_point(|at| at + *by < from);
+            of[i..].iter_mut().for_each(|at| *at += step);
+        }
+        later.for_each(|(by, _)| *by += step);
+    }
+
+    fn first(&self) -> Option<usize> {
+        self.iter().next()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> {
+        let place = |at: i64| usize::try_from(at).unwrap_or(0);
+        let blocks = self.0.iter();
+        blocks.flat_map(move |(by, of)| of.iter().map(move |at| place(at + by)))
+    }
+}
+
+/// A place as a number that an offset may take below zero.
+fn signed(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 /// How many removed entries come before each entry of a map: a Fenwick tree
@@ -701,6 +786,50 @@ mod tests {
 
     fn module(src: &str) -> efe_ir::Module {
         efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"))
+    }
+
+    /// Places in blocks against a set that moves each of them.
+    #[test]
+    fn places_match_a_plain_set() {
+        let mut r = R(0x5EED_2026_1226);
+        for start in [0, 1, 511, 512, 513, 5_000] {
+            let mut set: std::collections::BTreeSet<usize> = (0..start).collect();
+            let mut places = Places::all(start);
+            for step in 0..6_000 {
+                let at = r.n(start + 800);
+                match r.n(6) {
+                    0 | 1 => {
+                        set.insert(at);
+                        places.insert(at);
+                    }
+                    2 | 3 => {
+                        set.remove(&at);
+                        places.remove(at);
+                    }
+                    // As a list does: a removed item's place is cleared first.
+                    4 => {
+                        set.remove(&at);
+                        places.remove(at);
+                        set = set
+                            .iter()
+                            .map(|&i| if i > at { i - 1 } else { i })
+                            .collect();
+                        places.shift(at, false);
+                    }
+                    _ => {
+                        set = set
+                            .iter()
+                            .map(|&i| if i >= at { i + 1 } else { i })
+                            .collect();
+                        places.shift(at, true);
+                    }
+                }
+                assert_eq!(places.first(), set.first().copied(), "step {step}");
+                if step % 50 == 0 {
+                    assert!(places.iter().eq(set.iter().copied()), "step {step}");
+                }
+            }
+        }
     }
 
     /// After any changes the index says what one made afresh says.
