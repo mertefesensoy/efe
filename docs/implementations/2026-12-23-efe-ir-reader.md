@@ -1,7 +1,8 @@
 # The Efe reader and the freeze of `efe-ir 1`
 
 - **Date:** 2026-12-23
-- **Status:** in progress
+- **Status:** in progress. The specification's gaps are closed; the reader isn't
+  written yet
 - **Scope:** a reader in Efe, its tests in Rust, `docs/ir/efe-ir-1.md`
 
 This is PR 5 of [the pre-freeze plan](../self-hosting/pre-freeze.md), the last
@@ -16,7 +17,9 @@ data structures are the backend's input.
 
 ## 2. What Changed
 
-Nothing yet besides this record.
+| File | Change |
+|------|--------|
+| `docs/ir/efe-ir-1.md` | States the rules a reader needs that were missing, and corrects the grammar of blank lines, numbers and floats. |
 
 ## 3. Implementation Approach
 
@@ -86,21 +89,69 @@ backend later reads.
 An op stored as one enum variant per operation costs what an op with a name and a
 list of operands does: 309 and 345 ms for 40,000 ops, one run each.
 
-### What the specification leaves out
+### What the specification left out
 
-After the freeze only its wording may change, so these come first.
+Found by going through the Rust verifier and printer with the specification beside
+them. All were closed by wording: the printed IR doesn't change.
 
-| Gap | Today |
+| Gap | Now |
 |---|---|
-| The blank line after the header | The grammar contradicts the text and the goldens. `File` puts a blank line before the declarations, and `Global` and `Function` start with one of their own, so a file without layouts would have two. The goldens have one. |
-| Where a value may be used | Not stated. The Rust verifier: from its definition to the end of its region, nested regions included. |
-| Which types may meet | Not stated for `yield`, `return`, `local.set` and call arguments. The verifier compares the kind or declaration, and the element type and rank where both are known. |
-| `match` covers every value | Only implied. The verifier wants `_`, or every variant, integer or `bool`. |
-| An op's location lies inside its function's | Not stated. The verifier checks it. |
-| How deep types nest | Not stated: without limit. |
+| The grammar gave two blank lines after the header in a file without layouts. The text and the goldens have one. | Section 3: the blank lines are between declarations. |
+| `@Q[_]` stood as an example of a struct with an unknown size, which prints as `@Q` | Section 6: `@Q[_, i64]`, and `@Q[_]` doesn't occur |
+| Where a value may be used | Section 4 |
+| That an op's value has a lower number than those in its regions | Section 4 |
+| Which names must differ. The derived facts of section 11 depend on it for fields, variants, members and parameters too. | Section 4 |
+| Which characters of a name a reader checks | Section 4 |
+| Slots are declared by the body that uses them | Section 4 |
+| An op's location lies inside its function's, and starts before it ends | Section 5 |
+| Types nest without limit, and a shape has one `..` at most | Section 6 |
+| Which types may meet | Section 6, "Which types fit" |
+| A function is marked `tape` exactly when it has a `grad`, and a global has none | Section 7 |
+| Which terminators end which region, and when a `yield` has a value | Section 8 |
+| A `match` has patterns of one kind and covers every value; no range is empty | Section 8 |
+| Integers have no leading zero and no `-0`; a float constant has a point or an exponent and may start with zeros | Sections 1 and 10 |
 
-The verifier's check of spans against the source's length can't be made from the
-text alone.
+Three things the text can't show, or the reader doesn't check:
+
+- the verifier compares locations with the source's length, which isn't in the text;
+- whether a float constant is finite in its type. The seed's checker makes sure;
+- how many operands a built-in takes. The Rust verifier doesn't check it either.
+
+### Numbers as one-field structs
+
+Two programs build tables of ops with their types and one region, one with plain
+`i64` and one with `TypeId`, `ValueId`, `OpId` and `RegionId` structs. Windows 11,
+rustc 1.95.0, a quiet machine, medians of 10 runs each in alternating pairs. The
+memory is the process's peak.
+
+| Program | Plain `i64` | Structs | Time | Memory |
+|---|---|---|---|---|
+| Build 40,000 ops | 139 ms, 19 MiB | 194 ms, 32 MiB | 1.39 times | 1.66 times |
+| Build 40,000 and walk them 5 times | 718 ms, 19 MiB | 822 ms, 32 MiB | 1.15 times | 1.66 times |
+| Build 160,000 ops | 517 ms, 54 MiB | 803 ms, 106 MiB | 1.55 times | 1.95 times |
+
+So a struct costs about 1.4 to 1.8 µs per op when the tables are built. Splitting
+and parsing one line took the earlier probe roughly 300 µs, so in the whole reader
+that is under 1%. The memory is about 330 bytes per op.
+
+### What the plan after the freeze would need
+
+Each row was tried on `7ee35f3`.
+
+| Need | For | Today | Without a new form |
+|---|---|---|---|
+| Packed `list[u8]` | The assembler and executable writer | Only the storage changes | Nothing needed |
+| Bytes of an integer | The same | `u8((x >> 8) & 255)` works, negative numbers included | Nothing needed |
+| The bits of a float, and back | Float constants in an executable; `exp` and `log` if the runtime is written in Efe | No op. `u32(1.5)` is 1. | A loop of halvings gives the bits. It is exact on 1.5, -0.1 and 5e-324, but loses the sign of -0.0, and takes up to about 1,000 steps. |
+| Arithmetic that wraps | The map's FNV hash and the random generator, if the runtime is written in Efe | `*` on `u64` stops at an overflow | Halves of 32 bits |
+| Adding at repeated indices | The derivative of `embed` and of an index | No op, and a tensor can't index | A loop over the rows: `g[i] = g[i] + row` |
+| Summing down to another tensor's shape | The derivative of broadcasting | `sum` with an axis, then `reshape` | Works where the rank is known. In a function over `..S` nothing gives the rank. |
+| Choosing elementwise by a mask | The derivatives of `relu`, `abs`, `maximum` | Multiplying by the mask | Gives -0.0 for a negative input, and NaN for an infinite one |
+| Calls into `kernel32.dll` | The runtime | Nothing | Not needed if the backend writes the runtime as assembly |
+| Memory on a GPU, and threads | The speed stage | Nothing | No design yet |
+
+A prelude function written in Efe isn't a new form: it is printed as an ordinary
+function called `@std.…`. A new built-in is one.
 
 ## 4. Mathematical / Statistical Details
 
