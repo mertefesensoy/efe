@@ -1,0 +1,81 @@
+// The map's hash, written in Efe: FNV-1a over the fixed encoding of a key
+// (decision 207). `crates/efe_interp/src/map.rs` has the Rust version and
+// compares the two.
+
+struct Point {
+    x: i64;
+    y: i64;
+}
+
+enum Shape {
+    Empty,
+    Circle(r: i64),
+    Named(name: str, at: Point),
+}
+
+fn byte(h: u64, b: u64) -> u64 {
+    wrapping_mul(h ^ b, 0x0000_0100_0000_01b3)
+}
+
+/// `n` little-endian bytes of `v`.
+fn number(h: u64, v: u64, n: i64) -> u64 {
+    let mut out = h;
+    for i in 0..n {
+        out = byte(out, (v >> (8 * i)) & 0xFF);
+    }
+    out
+}
+
+/// An integer: 1, then 16 bytes of two's complement.
+fn hash_u64(h: u64, v: u64) -> u64 {
+    number(number(byte(h, 1), v, 8), 0, 8)
+}
+
+fn hash_i64(h: u64, v: i64) -> u64 {
+    number(number(byte(h, 1), to_bits(v), 8), to_bits(v >> 63), 8)
+}
+
+fn hash_bool(h: u64, v: bool) -> u64 {
+    byte(byte(h, 2), if v { 1 } else { 0 })
+}
+
+fn hash_str(h: u64, s: str) -> u64 {
+    let b = bytes(s);
+    let mut out = number(byte(h, 3), u64(len(b)), 8);
+    for i in 0..len(b) {
+        out = byte(out, u64(b[i]));
+    }
+    out
+}
+
+fn hash_point(h: u64, p: Point) -> u64 {
+    hash_i64(hash_i64(byte(h, 5), p.x), p.y)
+}
+
+fn hash_shape(h: u64, s: Shape) -> u64 {
+    match s {
+        Shape.Empty => number(byte(h, 4), 0, 4),
+        Shape.Circle(r) => hash_i64(number(byte(h, 4), 1, 4), r),
+        Shape.Named(name, at) => hash_point(hash_str(number(byte(h, 4), 2, 4), name), at),
+    }
+}
+
+fn hash_ints(h: u64, l: list[i64]) -> u64 {
+    let mut out = number(byte(h, 6), u64(len(l)), 8);
+    for v in l {
+        out = hash_i64(out, v);
+    }
+    out
+}
+
+fn hash_strs(h: u64, l: list[str]) -> u64 {
+    let mut out = number(byte(h, 6), u64(len(l)), 8);
+    for v in l {
+        out = hash_str(out, v);
+    }
+    out
+}
+
+fn basis() -> u64 {
+    0xcbf2_9ce4_8422_2325
+}

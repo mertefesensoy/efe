@@ -193,3 +193,155 @@ fn wrap(x: i128, d: Dtype) -> i128 {
         low
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FLOATS: [Dtype; 6] = [
+        Dtype::F16,
+        Dtype::Bf16,
+        Dtype::F32,
+        Dtype::F64,
+        Dtype::F8E4M3,
+        Dtype::F8E5M2,
+    ];
+
+    fn unsigned(d: Dtype, v: &[i128]) -> Data {
+        Data::from_i128(bits_type(d).expect("has bits"), v).expect("in range")
+    }
+
+    /// The stored patterns of a float tensor, read from its `Data` alone.
+    fn stored(d: &Data) -> Vec<u64> {
+        match d {
+            Data::F16(v) | Data::Bf16(v) => each(v, u64::from),
+            Data::F8E4M3(v) | Data::F8E5M2(v) => each(v, u64::from),
+            Data::F32(v) => each(v, |x| u64::from(x.to_bits())),
+            Data::F64(v) => each(v, f64::to_bits),
+            _ => panic!("not a float"),
+        }
+    }
+
+    /// `from_bits` stores the pattern it was given, and `to_bits` reads the
+    /// stored one: each direction alone, as a scalar and in a tensor.
+    #[test]
+    fn each_direction_keeps_the_stored_pattern() {
+        for d in FLOATS {
+            let patterns: Vec<u64> = match bits_type(d) {
+                Some(Dtype::U8) => (0..=0xFF).collect(),
+                Some(Dtype::U16) => (0..=0xFFFF).collect(),
+                Some(Dtype::U32) => vec![0, 1, 0x8000_0000, 0x7F80_0001, 0xFFC1_2345, 0x3F80_0000],
+                _ => vec![0, 1, 1 << 63, 0x7FF0_0000_0000_0001, 0xFFF8_0000_0001_2345],
+            };
+            let wide: Vec<i128> = each(&patterns, i128::from);
+            let bits = Tensor::new(vec![wide.len()], unsigned(d, &wide));
+            let floats = from_bits(&bits, ElemType::Num(d)).expect("floats");
+            assert_eq!(floats.dtype(), ElemType::Num(d));
+            assert_eq!(stored(&floats.data()), patterns, "{}", d.as_str());
+            assert_eq!(to_bits(&floats).expect("bits"), bits, "{}", d.as_str());
+            for (p, w) in patterns.iter().zip(&wide) {
+                let one = Tensor::scalar(unsigned(d, &[*w]));
+                let x = from_bits(&one, ElemType::Num(d)).expect("a float");
+                assert_eq!(stored(&x.data()), [*p], "{}", d.as_str());
+                assert_eq!(to_bits(&x).expect("bits"), one, "{}", d.as_str());
+            }
+        }
+    }
+
+    const FUNCS: [Builtin; 3] = [
+        Builtin::WrappingAdd,
+        Builtin::WrappingSub,
+        Builtin::WrappingMul,
+    ];
+
+    /// Every pair of values of a narrow type, each operation: as scalars, and
+    /// as a `[n, n]` tensor with an `[n]` one. `want` gives the answer.
+    fn every_pair(d: Dtype, values: &[i128], want: impl Fn(Builtin, i128, i128) -> i128) {
+        let n = values.len();
+        let row = Tensor::new(vec![n], Data::from_i128(d, values).expect("in range"));
+        let mut lefts = Vec::with_capacity(n * n);
+        for &x in values {
+            lefts.extend(std::iter::repeat_n(x, n));
+        }
+        let left = Tensor::new(vec![n, n], Data::from_i128(d, &lefts).expect("in range"));
+        for f in FUNCS {
+            let all = wrapping(f, &left, &row).expect("wraps");
+            assert_eq!((all.shape(), all.dtype()), (&[n, n][..], ElemType::Num(d)));
+            for (i, &x) in values.iter().enumerate() {
+                for (j, &y) in values.iter().enumerate() {
+                    let w = want(f, x, y);
+                    assert_eq!(all.i128_at(i * n + j), w, "{} {x} {y}", f.name());
+                    let (a, b) = (Tensor::integer(d, x), Tensor::integer(d, y));
+                    let one = wrapping(f, &a.expect("fits"), &b.expect("fits")).expect("wraps");
+                    assert_eq!(
+                        one,
+                        Tensor::integer(d, w).expect("fits"),
+                        "{} {x} {y}",
+                        f.name()
+                    );
+                }
+            }
+        }
+    }
+
+    macro_rules! rust_wraps {
+        ($t:ty) => {
+            |f: Builtin, x: i128, y: i128| {
+                let (x, y) = (
+                    <$t>::try_from(x).expect("fits"),
+                    <$t>::try_from(y).expect("fits"),
+                );
+                i128::from(match f {
+                    Builtin::WrappingAdd => x.wrapping_add(y),
+                    Builtin::WrappingSub => x.wrapping_sub(y),
+                    _ => x.wrapping_mul(y),
+                })
+            }
+        };
+    }
+
+    #[test]
+    fn wrapping_is_exhaustive_for_i4_i8_and_u8() {
+        // Modulo 16, with the representative in -8..8 found by search.
+        every_pair(Dtype::I4, &(-8..8).collect::<Vec<_>>(), |f, x, y| {
+            let exact = match f {
+                Builtin::WrappingAdd => x + y,
+                Builtin::WrappingSub => x - y,
+                _ => x * y,
+            };
+            (-8..8)
+                .find(|r| (exact - r) % 16 == 0)
+                .expect("one residue")
+        });
+        every_pair(Dtype::I8, &(-128..128).collect::<Vec<_>>(), rust_wraps!(i8));
+        every_pair(Dtype::U8, &(0..256).collect::<Vec<_>>(), rust_wraps!(u8));
+    }
+
+    /// The wider types against Rust: the edges and random values, all pairs.
+    #[test]
+    fn wrapping_matches_rust_for_the_wider_types() {
+        let mut state = 0x5EED_2026_1223_u64;
+        let mut values = |lo: i128, hi: i128| {
+            let mut v = vec![lo, lo + 1, 0, 1, 2, 3, hi / 2, hi / 2 + 1, hi - 1, hi];
+            for i in 0..50 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                // Every magnitude, not only large ones.
+                let raw = i128::from(state ^ (state >> 31)) >> (i % 40);
+                v.push(lo + raw.rem_euclid(hi - lo + 1));
+            }
+            v
+        };
+        macro_rules! check {
+            ($($d:ident $t:ty),+) => {$(
+                every_pair(
+                    Dtype::$d,
+                    &values(i128::from(<$t>::MIN), i128::from(<$t>::MAX)),
+                    rust_wraps!($t),
+                );
+            )+};
+        }
+        check!(I16 i16, I32 i32, I64 i64, U16 u16, U32 u32, U64 u64);
+    }
+}

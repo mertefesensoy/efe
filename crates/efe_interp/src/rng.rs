@@ -138,6 +138,36 @@ mod tests {
         assert_eq!(r.next_u64(), 1_215_971_899_390_074_240);
     }
 
+    /// `tests/efe/rng.efe` is this module in Efe, built on the wrapping
+    /// operations (decision 284): the same draws for many seeds and spans.
+    #[test]
+    fn the_efe_version_gives_the_same_draws() {
+        const N: usize = 25;
+        let mut seeds = vec![0, 1, 7, u64::MAX, 1 << 63, 0x0123_4567_89AB_CDEF];
+        let mut state = 0x5EED_2026_1223;
+        seeds.extend((0..34).map(|_| splitmix64(&mut state)));
+        // Spans that never, rarely and often reject a draw.
+        let spans = [1, 6, 1_000_000, (1 << 32) + 1, (1 << 63) + 1, u64::MAX];
+        let mut calls = String::new();
+        let mut want = String::new();
+        for (i, seed) in seeds.into_iter().enumerate() {
+            let span = spans[i % spans.len()];
+            calls += &format!("    stream({seed}, {N}, {span});\n");
+            let mut r = Rng::new(seed);
+            for _ in 0..N {
+                want += &format!("{}\n", r.next_u64());
+            }
+            for _ in 0..N {
+                want += &format!("{}\n", r.below(span));
+            }
+            for _ in 0..N {
+                want += &format!("{}\n", r.unit(true).to_bits());
+            }
+        }
+        let got = crate::testing::run_with(include_str!("../tests/efe/rng.efe"), &calls);
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn a_seed_fixes_the_stream() {
         let (mut a, mut b, mut c) = (Rng::new(7), Rng::new(7), Rng::new(8));
