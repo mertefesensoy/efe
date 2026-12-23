@@ -739,6 +739,27 @@ fn same_loop(r: &mut R, q: u32, typed: u64, out: &mut String) {
     write!(out, "{p} = q{q}; }}").unwrap();
 }
 
+/// Two writes with types beside one place that moved out: the second meets the
+/// type that the first gave what the place held.
+fn two_writes(r: &mut R, q: u32, out: &mut String) {
+    let (p, beside) = [
+        ("g.l", "g.v"),
+        ("g.m", "g.v"),
+        ("g.v", "g.l[0]"),
+        ("b.r", "b.v"),
+        ("b.g", "b.v"),
+        ("d.m", "d.v"),
+        ("l[1]", "l[0]"),
+        ("m[1]", "m[0]"),
+    ][usize::try_from(r.n(8)).expect("small")];
+    let (first, second) = (pick(r, &TYPED[..8]), pick(r, &TYPED[..8]));
+    write!(
+        out,
+        "let q{q} = {p}; {beside} = {first}; {beside} = {second}; print(q{q});"
+    )
+    .unwrap();
+}
+
 /// A loop over the items of a list or map, by the loop's own key and others.
 fn key_loop(r: &mut R, q: u32, out: &mut String) {
     let (p, kind) = [
@@ -753,6 +774,17 @@ fn key_loop(r: &mut R, q: u32, out: &mut String) {
     let next = format!("(i{q} + 1) % 2");
     let keys = [i.as_str(), i.as_str(), "0", "1", "k", next.as_str()];
     write!(out, "for i{q} in 0..2 {{ ").unwrap();
+    // An item read, another written and taken out, and one put back.
+    if r.n(2) == 0 {
+        let [a, b, c] = [(); 3].map(|()| keys[usize::try_from(r.n(6)).expect("small")]);
+        let (x, y) = (value_of(r, kind, 9_999), value_of(r, kind, 9_999));
+        write!(
+            out,
+            "print({p}[{a}]); {p}[{b}] = {x}; let a{q} = {p}[{b}]; print(a{q}); {p}[{c}] = {y}; }}"
+        )
+        .unwrap();
+        return;
+    }
     for j in 0..2 + r.n(4) {
         let key = keys[usize::try_from(r.n(6)).expect("small")];
         match r.n(6) {
@@ -770,7 +802,7 @@ fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut S
     for _ in 0..=r.n(3) {
         let (p, kind) = PLACES[usize::try_from(r.n(34)).expect("small")];
         let q = *names;
-        match r.n(if depth < 2 { 22 } else { 12 }) {
+        match r.n(if depth < 2 { 25 } else { 12 }) {
             16..=18 => {
                 *names += 1;
                 same_loop(r, q, typed, out);
@@ -778,6 +810,10 @@ fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut S
             19..=21 => {
                 *names += 1;
                 key_loop(r, q, out);
+            }
+            22..=24 => {
+                *names += 1;
+                two_writes(r, q, out);
             }
             // Out, and perhaps changed there; read later, or not at all.
             0..=2 => {
