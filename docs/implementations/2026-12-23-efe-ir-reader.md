@@ -119,6 +119,8 @@ Three things the text can't show, or the reader doesn't check:
 
 ### Numbers as one-field structs
 
+Decision 283 takes the structs.
+
 Two programs build tables of ops with their types and one region, one with plain
 `i64` and one with `TypeId`, `ValueId`, `OpId` and `RegionId` structs. Windows 11,
 rustc 1.95.0, a quiet machine, medians of 10 runs each in alternating pairs. The
@@ -132,7 +134,7 @@ memory is the process's peak.
 
 So a struct costs about 1.4 to 1.8 µs per op when the tables are built. Splitting
 and parsing one line took the earlier probe roughly 300 µs, so in the whole reader
-that is under 1%. The memory is about 330 bytes per op.
+that is under 1%. The memory is about 340 bytes per op.
 
 ### What the plan after the freeze would need
 
@@ -149,6 +151,10 @@ Each row was tried on `7ee35f3`.
 | Choosing elementwise by a mask | The derivatives of `relu`, `abs`, `maximum` | Multiplying by the mask | Gives -0.0 for a negative input, and NaN for an infinite one |
 | Calls into `kernel32.dll` | The runtime | Nothing | Not needed if the backend writes the runtime as assembly |
 | Memory on a GPU, and threads | The speed stage | Nothing | No design yet |
+
+The owner takes the bits of a float and wrapping arithmetic, in a PR of its own
+that merges first (decision 284, in that PR's record), and leaves the derivative
+operations to the autodiff stage.
 
 A prelude function written in Efe isn't a new form: it is printed as an ordinary
 function called `@std.…`. A new built-in is one.
@@ -210,6 +216,10 @@ The owner's answers:
      the backend, compile-time autodiff) would need as a new op or type. The
      freeze is its own last commit, added only after the owner's Linux review of
      the draft PR and their confirmation.
+283. **The reader's numbers are one-field structs** (`TypeId`, `ValueId`,
+     `OpId`, `RegionId`). Measured, they cost 1.4 to 1.8 µs and about 340 bytes
+     more per op when the tables are built, where reading a line of IR takes
+     roughly 300 µs.
 
 ## 6. Verification
 

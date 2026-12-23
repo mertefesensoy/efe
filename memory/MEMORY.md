@@ -2212,6 +2212,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      the backend, compile-time autodiff) would need as a new op or type. The
      freeze is its own last commit, added only after the owner's Linux review of
      the draft PR and their confirmation.
+283. **The reader's numbers are one-field structs** (`TypeId`, `ValueId`,
+     `OpId`, `RegionId`). Measured, they cost 1.4 to 1.8 µs and about 340 bytes
+     more per op when the tables are built, where reading a line of IR takes
+     roughly 300 µs.
 284. **Float bits and wrapping arithmetic join `efe-ir 1`, in a PR of their
      own before the freeze.** The runtime will be written in Efe, and `rng.rs`
      and `map.rs` need wrapping 64-bit multiplication. The operations that
