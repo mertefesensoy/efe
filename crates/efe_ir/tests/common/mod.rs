@@ -66,6 +66,7 @@ pub fn golden(path: &Path, got: &str) {
 /// The one-file programs in `tests/programs`, so that a missing file fails
 /// instead of being skipped.
 pub const PROGRAMS: &[&str] = &[
+    "bit_functions",
     "bits",
     "builtins",
     "carried",

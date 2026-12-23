@@ -1,0 +1,44 @@
+// Float bits and wrapping arithmetic (decisions 284 to 288). `to_bits` prints
+// the unsigned type of its operand's width where that is known, and an
+// unknown element type where it isn't. Every `<type>_from_bits` is one op,
+// `from_bits`, and its line's type says which. The wrapping operations have
+// their operands' type, and a literal takes it.
+struct Floats {
+    a: f16;
+    b: bf16;
+    c: f32;
+    d: f64;
+    e: f8e4m3;
+    f: f8e5m2;
+}
+
+fn floats(b: u8, w: u16, d: u32, q: u64) -> Floats {
+    Floats(a: f16_from_bits(w), b: bf16_from_bits(w), c: f32_from_bits(d), d: f64_from_bits(q), e: f8e4m3_from_bits(b), f: f8e5m2_from_bits(b))
+}
+
+fn signed(t: tensor[u8; N], w: u16, d: u32) -> tensor[i8; N] {
+    print(i16_from_bits(w), i32_from_bits(d), i64_from_bits(0xFFFF_FFFF_FFFF_FFFF));
+    i8_from_bits(t)
+}
+
+fn bits(x: tensor[E; ..S], y: tensor[f32; 2], u) -> tensor[E; ..S] where E: number {
+    print(to_bits(x), to_bits(y), to_bits(u), to_bits(-1_i64), to_bits(7_u8));
+    x
+}
+
+/// One step of a hash.
+fn mix(h: u64, v: u64) -> u64 {
+    wrapping_mul(h ^ v, 0x0000_0100_0000_01b3)
+}
+
+fn wrap(x: tensor[E; ..S], y: tensor[E; ..S], t: tensor[i4; 2, 3], u) -> tensor[E; ..S] where E: int {
+    print(wrapping_add(t, 7), wrapping_sub(u, 1), wrapping_sub(0_u8, 1));
+    wrapping_mul(x, wrapping_add(y, 1))
+}
+
+fn main() {
+    let f = floats(0x3C, 0x3C00, 0x7FC0_0001, 0x8000_0000_0000_0000);
+    print(f.a, f.b, f.c, f.d, f.e, f.f, signed([0, 127, 128, 255], 0x8000, 1));
+    print(bits(1.0_f16, [1.0, -0.0], 2.0_f64), mix(0xcbf2_9ce4_8422_2325, 1));
+    print(wrap(200_u8, 1_u8, i4([[1, 2, 3], [-8, 0, 7]]), 0_u16));
+}

@@ -161,17 +161,6 @@ mod tests {
                 "parse_f8e4m3",
                 "parse_f8e5m2",
                 "parse_bool",
-                // Bits, before the freeze.
-                "f16_from_bits",
-                "bf16_from_bits",
-                "f32_from_bits",
-                "f64_from_bits",
-                "f8e4m3_from_bits",
-                "f8e5m2_from_bits",
-                "i8_from_bits",
-                "i16_from_bits",
-                "i32_from_bits",
-                "i64_from_bits",
                 "push",
                 "pop",
                 "insert",
@@ -194,6 +183,17 @@ mod tests {
                 "same_bytes",
                 "bytes_to_list",
                 "list_to_bytes",
+                // Bits, before the freeze.
+                "f16_from_bits",
+                "bf16_from_bits",
+                "f32_from_bits",
+                "f64_from_bits",
+                "f8e4m3_from_bits",
+                "f8e5m2_from_bits",
+                "i8_from_bits",
+                "i16_from_bits",
+                "i32_from_bits",
+                "i64_from_bits",
             ]
         );
         for name in SPECIAL {

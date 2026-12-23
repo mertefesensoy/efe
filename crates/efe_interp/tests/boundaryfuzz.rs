@@ -1067,3 +1067,108 @@ fn untyped_values_fit_their_printed_types() {
     }
     assert!(found.is_empty(), "\n{report}");
 }
+
+/// A random operand of a bit function: a scalar or a row, of any element type
+/// or of none.
+fn operand(r: &mut R) -> String {
+    const TYPES: [&str; 16] = [
+        "i4", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f16", "bf16", "f32", "f64",
+        "f8e4m3", "f8e5m2", "",
+    ];
+    // Two draws in three from a few types, so that the two sides often agree.
+    let t = if r.n(3) == 0 {
+        TYPES[usize::try_from(r.n(16)).expect("small")]
+    } else {
+        ["u8", "i64", "u32", "", "i4"][usize::try_from(r.n(5)).expect("small")]
+    };
+    let mut one = || {
+        let n = [
+            "0", "1", "2", "7", "100", "200", "255", "300", "70000", "-1", "-8",
+        ][usize::try_from(r.n(11)).expect("small")];
+        let dot = if t.starts_with('f') || t.starts_with('b') || (t.is_empty() && r.n(6) == 0) {
+            ".0"
+        } else {
+            ""
+        };
+        let suffix = if t.is_empty() {
+            String::new()
+        } else {
+            format!("_{t}")
+        };
+        format!("{n}{dot}{suffix}")
+    };
+    let (a, b) = (one(), one());
+    match r.n(12) {
+        0 => "true".to_owned(),
+        1..=4 => format!("[{a}, {b}]"),
+        _ => a,
+    }
+}
+
+/// The bit functions follow decision 196 too: a call that doesn't compile with
+/// typed operands stops when their types are only known as the program runs,
+/// and one that compiles prints the same, or stops with the same message.
+#[test]
+fn bit_functions_agree_between_typed_and_untyped_code() {
+    const ONE: [&str; 11] = [
+        "to_bits",
+        "f16_from_bits",
+        "bf16_from_bits",
+        "f32_from_bits",
+        "f64_from_bits",
+        "f8e4m3_from_bits",
+        "f8e5m2_from_bits",
+        "i8_from_bits",
+        "i16_from_bits",
+        "i32_from_bits",
+        "i64_from_bits",
+    ];
+    let count = env("EFE_BOUNDARYFUZZ").unwrap_or(200).max(1_000);
+    let seed = env("EFE_BOUNDARYFUZZ_SEED").unwrap_or(0x2545_F491_4F6C_DD1D);
+    let mut r = R(seed);
+    let (mut same, mut refused, mut both_stop) = (0, 0, 0);
+    let first = |e: &str| e.lines().next().unwrap_or("").to_owned();
+    for _ in 0..count {
+        let (typed, twin) = if r.n(3) == 0 {
+            let f = ONE[usize::try_from(r.n(11).min(r.n(11))).expect("small")];
+            let x = operand(&mut r);
+            (format!("{f}({x})"), format!("{f}(u({x}))"))
+        } else {
+            let f = ["wrapping_add", "wrapping_sub", "wrapping_mul"]
+                [usize::try_from(r.n(3)).expect("small")];
+            let (x, y) = (operand(&mut r), operand(&mut r));
+            (format!("{f}({x}, {y})"), format!("{f}(u({x}), u({y}))"))
+        };
+        let program =
+            |e: &str| format!("fn u(x) -> _ {{ x }}\nfn main() {{\n    print({e});\n}}\n");
+        // An operand that doesn't fit its own suffix is no test.
+        if efe_ir::lower_source(&program(&twin)).is_none() {
+            continue;
+        }
+        let loose = outcome(&program(&twin), &Options::default()).map(|(out, _)| out);
+        if efe_ir::lower_source(&program(&typed)).is_none() {
+            refused += 1;
+            assert!(
+                loose.is_err(),
+                "{typed} doesn't compile, but its twin printed {loose:?}"
+            );
+            continue;
+        }
+        let strict = outcome(&program(&typed), &Options::default()).map(|(out, _)| out);
+        match (&strict, &loose) {
+            (Ok(a), Ok(b)) => {
+                same += 1;
+                assert_eq!(a, b, "{typed}");
+            }
+            (Err(a), Err(b)) => {
+                both_stop += 1;
+                assert_eq!(first(a), first(b), "{typed}");
+            }
+            _ => panic!("{typed}: typed gives {strict:?}, untyped {loose:?}"),
+        }
+    }
+    eprintln!(
+        "{count} calls of bit functions (seed {seed}): {same} print the same, {refused} are refused by both, {both_stop} stop in both"
+    );
+    assert!(same > count / 20 && refused > count / 20 && both_stop > 0);
+}

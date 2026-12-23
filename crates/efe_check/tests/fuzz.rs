@@ -280,6 +280,12 @@ const OPERANDS: &[&str] = &[
     "f\"{a} {n:>4}\"",
     "str(n)",
     "parse_i64(str(k))",
+    "to_bits(a)",
+    "to_bits(n)",
+    "f32_from_bits(to_bits(a))",
+    "wrapping_mul(t, 3)",
+    "wrapping_add(k, n)",
+    "wrapping_sub(1, 2)",
 ];
 
 const OPS: &[&str] = &[

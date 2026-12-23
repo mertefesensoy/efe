@@ -12,6 +12,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4 · IR freeze candidate | Header, written grammar, metadata audit and goldens | The printer emits the candidate format and every fact the backend needs is accounted for. |
 | 4a · Exact float rounding | One integer-only decimal-to-float routine for every float type, in the interpreter and the checker's range check (decision 246) | It matches Rust's parse on `f32` and `f64`, and is right at every midpoint, limit and smallest subnormal of `f16`, `bf16` and the `f8` types. |
 | 4b · Items entering lists and maps, and constraints | Check a value whose own type leaves something open against the static item type, on every way in (decision 254). Print and check `where E: float`, and settle containers that carry no item size (decision 255). | A size-3 tensor no longer enters size-2 items, an untyped caller can't pass an `i64` tensor to a float-only function, and the specification says exactly when an item's static size holds. Typed loops keep today's IR and speed. |
+| 4c · Float bits and wrapping | `to_bits`, `from_bits` and wrapping `+`, `-` and `*`, which the runtime in Efe needs (decision 284) | Every bit pattern survives, wrapping matches Rust, and the random generator and the map's hash written in Efe match the Rust ones. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -276,6 +277,20 @@ bring, each with its measured cost on the hot loops:
 
 The specification now lists every op that reads an item, under
 ["Reading an item"](../ir/efe-ir-1.md#reading-an-item).
+
+## PR 4c · Float bits and wrapping
+
+Planning PR 5 listed what the work after the freeze needs from the format. The
+runtime will be written in Efe, and its random generator and map hash multiply
+modulo 2^64, which Efe couldn't express. An executable's constants need a
+float's bits, and `exp` and `log` are usually written with them. These are
+built-ins, so they have to be in the format before it freezes. Decisions 284
+to 288 and the
+[record](../implementations/2026-12-23-bits-and-wrapping.md) have the rules.
+
+What compile-time autodiff may need waits for its own stage: summing down to
+another tensor's shape, adding at repeated indices, and choosing by a mask. No
+design says yet which of them the pass uses, and a guess frozen now would stay.
 
 ## PR 5 · Efe reader and freeze gate
 
