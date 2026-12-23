@@ -620,8 +620,8 @@ columns compare with each other and not with that one.
 | A call with 100,000 items, `_` carried | 31,250 (31,250) | 31,250 (31,250) | 31,250 (23,438) |
 
 - **It matches the prototype,** but for `get_or`, which costs about 100 ns or 5%
-  more. An earlier run on `41d807a` said the same. That is the price of
-  comparing every such result, which the prototype did not do.
+  more, in typed code too. An earlier run on `41d807a` said the same. That is the
+  price of comparing every such result, which the prototype did not do.
 - **Grouping was 25% slower at first:** 1,219 (1,172) on `41d807a` against
   977 (922). `get_or` gives a list there, and comparing it made a node for its
   type at every step. `fd68cc1` compares it directly. The builds before and
@@ -786,12 +786,12 @@ now accepts only the two exceptions of the specification. Windows, rustc 1.95.0:
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` | Pass |
 | `cargo test --workspace`, debug | 1,143 passed; `footprint` is ignored in debug by design |
-| `cargo test --workspace --release`, with `EFE_DATA` | 1,144 passed. `typed_inserts_cost_what_inserts_cost`, which compares clock times, failed once on `fd68cc1` while three other jobs ran (977 ms against 703). Alone it passed 7 times of 7, at 390 ms against 391 in release |
+| `cargo test --workspace --release`, with `EFE_DATA` | 1,144 passed. `typed_inserts_cost_what_inserts_cost`, which compares clock times, failed once on `fd68cc1` while three other jobs ran (977 ms against 703), and twice before beside other builds. Alone it passed 7 times of 7, at 390 ms against 391 in release |
 | `footprint` | The same as on `main`. Cons: 64,000,000 live and 64,000,261 peak bytes. Ints: 8,388,688 and 8,388,948 |
 | `cargo +1.85 build --workspace --all-targets` | Passes, with one warning that `main` has too: 1.85 calls `index` unused in a pattern of `interp.rs` |
 | `cargo doc --workspace --no-deps` with `-D warnings` | Passes |
 | Goldens and examples, `mnist_mlp` with the real data, in the mode | 0 findings |
-| Every test of `efe_interp`, in the mode | 0 findings |
+| The integration tests of `efe_interp` that use the shared helper, all but `footprint`, in the mode | 0 findings |
 | Boundaryfuzz's routes, 200,000 programs, with containers of open size and of sized structs, in the mode | 0 findings; seeds 1491204537, 2545497085, 3341469841, 2196809133 |
 | Random expressions, 1,200,000, in the mode | 0 findings; seeds 3282006365, 943923191, 3126618547, 2929503243 |
 | Sizes from numbers that change, 400,000, new, in the mode | 0 findings, and the same output with moves off; seeds 1714636895, 460405291, 3327824979, 3212775657 |
