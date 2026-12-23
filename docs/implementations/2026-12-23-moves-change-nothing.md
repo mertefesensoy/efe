@@ -164,7 +164,79 @@ the first one that `t` refuses is the first that `v` has.
 
 ## 6. Verification
 
-RESULTS
+**Each mistake put back alone** is caught, with a random seed each time:
+
+| Mistake put back | Found by the test | Found by movefuzz, generating |
+|---|---|---|
+| Nothing is left behind | `a_check_sees_what_moved_out`, `a_conversion_sees_the_numbers_that_moved_out`, `a_parameter_is_followed_through_an_enum_that_swaps_two` | sizes, untyped numbers |
+| Untyped numbers leave only their type | the same three | untyped numbers |
+| A write inside doesn't need its container | `a_check_sees_what_moved_out` | sizes, untyped numbers |
+| A loop's key names the same item in the next pass | `a_loop_key_names_another_item_in_the_next_pass` | untyped numbers |
+| A write to an item doesn't look at the others | `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
+| The type left behind stays untyped after a conversion | `a_check_sees_what_moved_out`, `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
+| A changed item isn't read again | `a_conversion_sees_the_numbers_that_moved_out`, `a_list_keeps_its_index_right` | untyped numbers |
+| A pushed number isn't noted | the same two | untyped numbers |
+| A type parameter keeps its place at every level | `a_parameter_is_followed_through_an_enum_that_swaps_two` | untyped numbers |
+| Only the first block of places moves | `places_match_a_plain_set` | not found: its lists are too short |
+| Finding the numbers recurses | `a_deep_value_takes_no_stack` | not found: its values are 80 deep |
+
+**Time.** Median milliseconds of a whole run, `main` (`c2b4fcb`) / this branch, in
+alternation, on Windows with no other build running. Each program takes untyped
+numbers out of a generic struct, list or map, writes a part that is checked with
+them, and puts them back:
+
+| Program | 10,000 steps | 20,000 | 40,000 |
+|---|---|---|---|
+| list, changed after the check | 19 / 24 | 26 / 36 | 34 / 63 |
+| list, changed before the check | 21 / 29 | 28 / 39 | 42 / 59 |
+| list, check on a path not taken | 20 / 29 | 28 / 43 | 41 / 58 |
+| list, `pop` | 23 / 31 | 31 / 52 | 51 / 82 |
+| list, last item removed | 28 / 36 | 45 / 58 | 60 / 110 |
+| list, first item removed | 34 / 51 | 74 / 98 | 225 / 259 |
+| list, inserted at the front | 33 / 46 | 78 / 103 | 221 / 266 |
+| list in a list | 20 / 31 | 27 / 45 | 44 / 82 |
+| map | 23 / 31 | 30 / 47 | 48 / 74 |
+| map, first entry removed | 43 / 62 | 73 / 90 | 124 / 176 |
+| tensor | 27 / 37 | 40 / 61 | 61 / 87 |
+| list in an `Option` | 28 / 36 | 39 / 48 | 52 / 85 |
+| list of enums 100 deep | 23 / 32 | 37 / 55 | 57 / 89 |
+| list of trees 100 deep | 45 / 60 | 78 / 96 | 124 / 168 |
+| list inside an enum 100 deep | 1,175 / 1,588 | 2,339 / 3,026 | 4,456 / 6,237 |
+
+Six pairs each, two for the last row. None grows faster than on `main`; the
+branch costs up to about 1 µs more a step, and more where a step rebuilds a deep
+enum. The first version, which kept the value, took 1,083, 2,879 and 11,247 ms for
+the first row (one run each).
+
+Ordinary typed programs of 300,000 steps, 10 or 16 pairs: appends 175 / 176, calls
+272 / 278, item writes 275 / 275, map writes 362 / 360, and untyped appends
+64 / 62. **A typed field that moves past a checked write is slower: 108 / 159**,
+about 0.2 µs a pass, for the type it leaves. The two training examples show no
+difference (four pairs, within the noise).
+
+**Checks**, on the last commit unless noted:
+
+- 1,190 debug and 1,191 release tests, formatting, clippy, docs and the build on
+  Rust 1.85, at `bb6d7d4`. One change to a map lookup came after; the interpreter's
+  suites ran again on it.
+- Fresh seeds at `bb6d7d4`: movefuzz 40,000 (3225119447), 18,000 with sizes
+  (444230593, 1401101709, 2406692097) and 24,000 with untyped numbers (4114338941,
+  200576119, 1500381097, 2053508705); boundaryfuzz 60,000 (3090431897); 100,000 bit
+  calls (3552995885, 2393396067).
+- The soundness mode over 300,000 expressions (3240201411, 3803367545, 3933857501),
+  20,000 routes (971407777) and the interpreter's whole suite finds only the two
+  exceptions the specification lists. The 95 sizes it found in PR 4c are gone.
+
+**Not checked, and limits:**
+
+- Linux and macOS, before CI.
+- Only about 1 in 13 generated programs with untyped numbers runs to its end. The
+  others stop at an error, whose text and earlier output are compared.
+- **Converting one of two type parameters that change places at each level** takes
+  twice as long for each level, on `main` too: 5 s at 22 levels. It has nothing to do
+  with moves and isn't fixed here. The generator keeps that type at most 5 deep.
+- A loop that adds to a generic struct through an untyped helper function
+  (`fn add(g0, x)`) is quadratic on `main` and stays so.
 
 ## 7. Related Docs
 

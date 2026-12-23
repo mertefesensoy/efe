@@ -374,11 +374,12 @@ impl Interp<'_, '_> {
         }
         let m = Rc::make_mut(map);
         m.changed();
-        let was = match m.get(key) {
-            Some(v) if checked && m.val.flags & WEAK != 0 => {
-                Was::new(self.types.of_value(v), self.types.leaves(v))
-            }
-            _ => Was::default(),
+        // A second look for the key, so only where a check may ask.
+        let was = if checked && m.val.flags & WEAK != 0 {
+            let left = |v| Was::new(self.types.of_value(v), self.types.leaves(v));
+            m.get(key).map(left).unwrap_or_default()
+        } else {
+            Was::default()
         };
         match m.take(key, was) {
             Some(Value::Moved(_)) | None => {
