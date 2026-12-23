@@ -540,6 +540,178 @@ fn main() {{
     assert!(report.is_empty(), "\n{}", report.join("\n"));
 }
 
+/// The first number a variable, a list or a map held is not the size of what
+/// is made from it later: `ones(n)` printed `tensor[f32; 2]` and held 3.
+#[test]
+fn a_number_that_may_change_is_no_size() {
+    for body in [
+        "let mut n = 2; n = 3; print(ones(n));",
+        "let mut n: i64 = 2; n = 3; print(ones(n), zeros(n, 2));",
+        "let mut n = 2; for i in 0..2 { print(ones(n)); n = n + 1; }",
+        "let mut n = 2; n = 1; let k = n; print(ones(4)[..k], ones(4)[k..]);",
+        "for n in [2, 3] { print(ones(n)); }",
+        "for n in [3, 2] { print(ones(4)[..n]); }",
+        "let m = [\"a\": 2, \"b\": 3]; print(ones(m[\"b\"]));",
+        "let mut m = [\"a\": 2]; m[\"a\"] = 3; print(ones(m[\"a\"]));",
+        "let m = [2: 1, 3: 1]; for k in keys(m) { print(ones(k)); }",
+    ] {
+        let src = format!("fn main() {{ {body} }}\n");
+        let bad: Vec<_> = found(&src);
+        assert_eq!(bad, [], "{body}");
+    }
+    // A number that can't change still is one: this doesn't compile.
+    let src = "fn main() { let n = 2; let t: tensor[f32; 3] = ones(n); print(t); }";
+    assert!(efe_ir::lower_source(src).is_none());
+}
+
+/// A random whole number, small enough to be a size, of variables, items,
+/// fields and calls. The checker knows the value of some, and a value that may
+/// have changed since must not stay in a type.
+fn number(r: &mut R, depth: u32) -> String {
+    if depth == 0 || r.n(3) == 0 {
+        return r
+            .of(&[
+                "1", "2", "3", "n", "n", "m", "k", "l[0]", "l[1]", "t[\"a\"]", "t[\"b\"]", "p.k",
+                "q.v", "x[0]", "N", "C", "len(l)", "len(a)", "j",
+            ])
+            .to_owned();
+    }
+    let one = number(r, depth - 1);
+    match r.n(9) {
+        0 => format!("({one} + {})", number(r, depth - 1)),
+        1 => format!("({one} * {})", r.of(&["1", "2", "n"])),
+        2 => format!("maximum({one}, {})", number(r, depth - 1)),
+        3 => format!("(if c {{ {one} }} else {{ {} }})", number(r, depth - 1)),
+        4 => format!("get_or(t, \"{}\", {one})", r.of(&["a", "z"])),
+        5 => format!("same({one})"),
+        6 => format!("second({one}, {})", number(r, depth - 1)),
+        7 => format!(
+            "(match Option.Some(v: {one}) {{ Option.Some(v) => v, Option.None => {} }})",
+            number(r, depth - 1)
+        ),
+        _ => format!("i64({one})"),
+    }
+}
+
+/// A random statement: it changes a number, or makes a tensor of a size.
+fn sized(r: &mut R, depth: u32) -> String {
+    let e = number(r, 2);
+    match r.n(14) {
+        0 => format!("n = {e};"),
+        1 => format!("m = {e};"),
+        2 => format!("l[{}] = {e};", r.of(&["0", "1"])),
+        3 => format!("t[\"{}\"] = {e};", r.of(&["a", "b"])),
+        4 => format!("p.k = {e};"),
+        5 => format!("q.v = {e};"),
+        6 => format!("l = push(l, {e});"),
+        7 if depth > 0 => format!(
+            "for j in {} {{ {} {} }}",
+            r.of(&[
+                "[2, 3]",
+                "[1, n]",
+                "[k, 1]",
+                "0..3",
+                "1..n",
+                "l",
+                "values(t)"
+            ]),
+            sized(r, depth - 1),
+            sized(r, depth - 1)
+        ),
+        8 if depth > 0 => format!("if c {{ {} }}", sized(r, depth - 1)),
+        9 => format!("print(a[..{e}], a[{e}..]);"),
+        10 => format!("let y = zeros({e}, 2); print(y, y[0]);"),
+        11 => format!("let k = {e}; print(ones(k), a[..k]);"),
+        12 => format!("let mut s = [{e}, {}]; print(ones(s[1]));", number(r, 1)),
+        _ => format!("print(ones({e}));"),
+    }
+}
+
+/// Every tensor fits its printed type where its size is a number that a
+/// variable, an item or a field holds, and the program prints the same with
+/// moves off: such a number is often read inside a path (`l[l[0]]`,
+/// `get_or(t, "a", t["b"])`). `EFE_SIZES` sets the count and
+/// `EFE_SIZES_SEED` the seed.
+#[test]
+fn sizes_from_numbers_fit_their_printed_types() {
+    let env = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse().ok());
+    let count: u64 = env("EFE_SIZES").unwrap_or(2_000);
+    let seed = env("EFE_SIZES_SEED").unwrap_or(0x2545_F491_4F6C_DD1D);
+    let mut r = R(seed);
+    let (mut ran, mut stopped, mut uncompiled, mut bad) = (0, 0, 0, 0);
+    let mut shortest: Option<String> = None;
+    for _ in 0..count {
+        let body: String = (0..5).map(|_| sized(&mut r, 2) + "\n    ").collect();
+        let src = format!(
+            "struct P {{ k: i64; }}
+struct Box[type T] {{ v: T; }}
+let C = 2;
+fn same[type A](x: A) -> A {{ x }}
+fn second[type A](x: A, y: A) -> A {{ y }}
+fn go(c: bool, j: i64, a: tensor[f32; N]) {{
+    let mut n = {};
+    let mut m: i64 = 2;
+    let k = {};
+    let mut l{} = [1, 2];
+    let mut t = [\"a\": 1, \"b\": 2];
+    let mut p = P(k: 2);
+    let mut q = Box(v: 1);
+    let x = [2, 1];
+    {body}
+}}
+fn main() {{ go({}, 1, ones({})); }}
+",
+            r.of(&["1", "2", "3"]),
+            r.of(&["1", "2", "n", "n + 1"]),
+            r.of(&[": list[i64]", ": list[i64]", ""]),
+            r.of(&["true", "false"]),
+            r.of(&["4", "6", "9"]),
+        );
+        let Some(module) = efe_ir::lower_source(&src) else {
+            uncompiled += 1;
+            continue;
+        };
+        let broken = efe_ir::verify(&module);
+        assert!(broken.is_empty(), "{broken:#?}\n{src}");
+        let mut out = Vec::new();
+        let (result, found, places) = run_sound(&module, &[], &mut out, &Options::default());
+        common::not_internal(&result, &src);
+        // Moving a value on its last use changes nothing that is computed.
+        let still = Options {
+            moves: false,
+            ..Options::default()
+        };
+        let mut plain = Vec::new();
+        let unmoved = run_sound(&module, &[], &mut plain, &still).0;
+        assert_eq!(
+            (result.is_ok(), String::from_utf8_lossy(&out)),
+            (unmoved.is_ok(), String::from_utf8_lossy(&plain)),
+            "with moves and without\n{src}"
+        );
+        common::note_reached(&module, &places);
+        if result.is_ok() {
+            ran += 1;
+        } else {
+            stopped += 1;
+        }
+        if let Some(m) = found.iter().find(|m| !m.misfit.is_excepted()) {
+            bad += 1;
+            if shortest.as_ref().is_none_or(|s| src.len() < s.len()) {
+                shortest = Some(format!("{m}\n{src}"));
+            }
+        }
+    }
+    eprintln!(
+        "{count} programs (seed {seed}): {ran} ran, {stopped} stopped, {uncompiled} don't compile"
+    );
+    assert!(ran > count / 50, "too few ran");
+    assert!(
+        bad == 0,
+        "{bad} programs, such as {}",
+        shortest.unwrap_or_default()
+    );
+}
+
 /// Sizes in a layer's initializers and methods, whose reads differ from a
 /// function's.
 #[test]

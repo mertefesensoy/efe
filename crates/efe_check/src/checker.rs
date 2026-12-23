@@ -1607,7 +1607,13 @@ impl<'a, 'r> Checker<'a, 'r> {
                 let got = self.expr(value);
                 let constant = !*mutable && ty.is_none() && self.constant_expr(value);
                 let division = constant && self.has_division(value);
-                self.bind_let(*name, ty.as_ref(), got, value.span, (constant, division));
+                self.bind_let(
+                    (*name, *mutable),
+                    ty.as_ref(),
+                    got,
+                    value.span,
+                    (constant, division),
+                );
                 if let Some(def) = self.def_of(*name) {
                     if self.adaptive.contains_key(&def) {
                         self.note_value(def, value);
@@ -1660,7 +1666,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     #[inline(never)]
     fn bind_let(
         &mut self,
-        name: Ident<'a>,
+        (name, mutable): (Ident<'a>, bool),
         ty: Option<&Type<'a>>,
         got: Ty,
         at: Span,
@@ -1696,7 +1702,12 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             None => got,
         };
-        let bound = self.zonk(&bound, true);
+        let mut bound = self.zonk(&bound, true);
+        // A `let mut` may hold another number later, so its first one is no
+        // size: `let mut n = 2; n = 3; ones(n)` has size 3.
+        if mutable {
+            bound = crate::generics::without_values(&bound);
+        }
         self.locals.insert(def, bound);
     }
 
