@@ -514,6 +514,9 @@ fn one_element(t: &Tensor, i: usize) -> Tensor {
 impl Types<'_> {
     /// What `v` leaves when it moves out of a place a check still looks at.
     pub(crate) fn leaves(&self, v: &Value) -> Lefts {
+        if !holds_weak(v) {
+            return Rc::clone(&self.nothing);
+        }
         // What holds others comes after them, so that `found` never goes deep:
         // a value may be nested without limit.
         let mut todo = vec![(v, false)];
@@ -553,11 +556,16 @@ impl Types<'_> {
 
     fn found(&self, v: &Value) -> Lefts {
         if !holds_weak(v) {
-            return Lefts::default();
+            return Rc::clone(&self.nothing);
         }
-        let within = |v: Option<&Value>| v.map(|v| self.found(v)).unwrap_or_default();
+        let shared = |left: Vec<Left>| match left.is_empty() {
+            true => Rc::clone(&self.nothing),
+            false => Rc::new(left),
+        };
+        let within =
+            |v: Option<&Value>| v.map_or_else(|| Rc::clone(&self.nothing), |v| self.found(v));
         match v {
-            Value::Tensor(t) => Rc::new(in_tensor(t)),
+            Value::Tensor(t) => shared(in_tensor(t)),
             Value::List(l) => l.misfits.with(
                 || Misfits::all(l.items.len()),
                 |of| {
@@ -587,7 +595,7 @@ impl Types<'_> {
                     (s.fields.as_slice(), s.type_params.as_slice())
                 });
                 let place = |k| Place::Field(a.def, None, k);
-                Rc::new(self.in_fields(a.fields.iter(), fields, params, place))
+                shared(self.in_fields(a.fields.iter(), fields, params, place))
             }
             Value::Enum(e) => {
                 if let Some(left) = self.memo.borrow().get(e) {
@@ -599,12 +607,12 @@ impl Types<'_> {
                     (v.fields.as_slice(), d.type_params.as_slice())
                 });
                 let place = |k| Place::Field(e.def, Some(e.variant), k);
-                let left = Rc::new(self.in_fields(e.fields.iter(), fields, params, place));
+                let left = shared(self.in_fields(e.fields.iter(), fields, params, place));
                 self.memo.borrow_mut().set(e, Rc::clone(&left));
                 left
             }
             Value::Moved(was) => was.lefts(),
-            _ => Lefts::default(),
+            _ => Rc::clone(&self.nothing),
         }
     }
 

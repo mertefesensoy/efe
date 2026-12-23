@@ -222,6 +222,8 @@ pub(crate) struct Types<'m> {
     enums: RefCell<HashMap<(DefId, usize, usize), Rc<RtTy>>>,
     /// The untyped numbers found in enum values.
     pub(crate) memo: RefCell<crate::misfits::Memo>,
+    /// What a value without any leaves, shared.
+    pub(crate) nothing: crate::misfits::Lefts,
 }
 
 impl<'m> Types<'m> {
@@ -249,6 +251,7 @@ impl<'m> Types<'m> {
             scalars: RefCell::new(HashMap::new()),
             enums: RefCell::new(HashMap::new()),
             memo: RefCell::default(),
+            nothing: Rc::default(),
         }
     }
 

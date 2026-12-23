@@ -48,8 +48,11 @@ ever read for the last time.
 | `crates/efe_interp/src/interp.rs`, `interp/checks.rs`, `interp/maps.rs`, `interp/sites.rs` | Leave these behind, and check and convert against them. A conversion keeps the type a container carries. |
 | `crates/efe_interp/src/carried.rs` | A moved part's type and sizes count in its struct's type. `settle` gives the type after a conversion. |
 | `crates/efe_interp/src/interp/sound.rs` | The soundness mode compares moved parts instead of skipping them. |
+| `crates/efe_interp/src/format.rs`, `src/lib.rs` | `Value::Moved` now holds something, and the new module. |
 | `crates/efe_interp/tests/movefuzz.rs` | Two new generators: structs and layers with sizes and type parameters, and untyped numbers near the types' limits. All compare the output before an error too. |
 | `crates/efe_interp/tests/moves.rs`, `tests/allocations.rs`, `src/work.rs` | The reduced programs, values 100,000 deep, and loops that must stay linear, by bytes and by comparisons. |
+| `README.md`, `HANDOFF.md`, `memory/MEMORY.md`, `docs/self-hosting/pre-freeze.md` | The new tests, the next step, the rules for later changes, and one rule for PR 5 to add to the specification. |
+| `docs/implementations/2026-12-23-bits-and-wrapping.md`, `2026-12-22-items-and-constraints.md` | The Linux review of PR 4c. |
 
 ## 3. Implementation Approach
 
@@ -170,7 +173,7 @@ the first one that `t` refuses is the first that `v` has.
 |---|---|---|
 | Nothing is left behind | `a_check_sees_what_moved_out`, `a_conversion_sees_the_numbers_that_moved_out`, `a_parameter_is_followed_through_an_enum_that_swaps_two` | sizes, untyped numbers |
 | Untyped numbers leave only their type | the same three | untyped numbers |
-| A write inside doesn't need its container | `a_check_sees_what_moved_out` | sizes, untyped numbers |
+| A write inside doesn't need its container, nor does an unused read (one line fixes both) | `a_check_sees_what_moved_out` | sizes, untyped numbers |
 | A loop's key names the same item in the next pass | `a_loop_key_names_another_item_in_the_next_pass` | untyped numbers |
 | A write to an item doesn't look at the others | `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
 | The type left behind stays untyped after a conversion | `a_check_sees_what_moved_out`, `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
@@ -187,42 +190,64 @@ them, and puts them back:
 
 | Program | 10,000 steps | 20,000 | 40,000 |
 |---|---|---|---|
-| list, changed after the check | 19 / 24 | 26 / 36 | 34 / 63 |
-| list, changed before the check | 21 / 29 | 28 / 39 | 42 / 59 |
-| list, check on a path not taken | 20 / 29 | 28 / 43 | 41 / 58 |
-| list, `pop` | 23 / 31 | 31 / 52 | 51 / 82 |
-| list, last item removed | 28 / 36 | 45 / 58 | 60 / 110 |
-| list, first item removed | 34 / 51 | 74 / 98 | 225 / 259 |
-| list, inserted at the front | 33 / 46 | 78 / 103 | 221 / 266 |
-| list in a list | 20 / 31 | 27 / 45 | 44 / 82 |
-| map | 23 / 31 | 30 / 47 | 48 / 74 |
-| map, first entry removed | 43 / 62 | 73 / 90 | 124 / 176 |
-| tensor | 27 / 37 | 40 / 61 | 61 / 87 |
-| list in an `Option` | 28 / 36 | 39 / 48 | 52 / 85 |
-| list of enums 100 deep | 23 / 32 | 37 / 55 | 57 / 89 |
-| list of trees 100 deep | 45 / 60 | 78 / 96 | 124 / 168 |
+| list, changed after the check | 19 / 26 | 24 / 37 | 39 / 63 |
+| list, changed before the check | 19 / 25 | 28 / 38 | 45 / 59 |
+| list, check on a path not taken | 21 / 28 | 27 / 34 | 47 / 62 |
+| list, `pop` | 21 / 32 | 26 / 44 | 50 / 77 |
+| list, last item removed | 26 / 35 | 41 / 56 | 69 / 81 |
+| list, first item removed | 30 / 41 | 74 / 107 | 209 / 264 |
+| list, inserted at the front | 36 / 42 | 70 / 85 | 212 / 255 |
+| list in a list | 19 / 30 | 27 / 42 | 40 / 65 |
+| map | 20 / 32 | 28 / 49 | 50 / 77 |
+| map, first entry removed | 41 / 58 | 67 / 88 | 125 / 164 |
+| tensor | 24 / 36 | 41 / 56 | 64 / 105 |
+| list in an `Option` | 27 / 38 | 37 / 51 | 59 / 82 |
+| list of enums 100 deep | 22 / 30 | 33 / 46 | 45 / 79 |
+| list of trees 100 deep | 42 / 50 | 67 / 83 | 120 / 152 |
 | list inside an enum 100 deep | 1,175 / 1,588 | 2,339 / 3,026 | 4,456 / 6,237 |
 
-Six pairs each, two for the last row. None grows faster than on `main`; the
-branch costs up to about 1 µs more a step, and more where a step rebuilds a deep
-enum. The first version, which kept the value, took 1,083, 2,879 and 11,247 ms for
-the first row (one run each).
+Six pairs each, two for the last row, which was timed before the last two small
+changes. Starting takes about 15 ms of each, which hides the ratio in short runs,
+so two went further. The first row takes 57 / 96 for 80,000 steps and 110 / 171 for
+160,000, and "last item removed" 99 / 155 and 191 / 304: linear on both. No row is
+quadratic where `main` is linear. The first version, which kept the value, took
+1,083, 2,879 and 11,247 ms for the first row (one run each).
 
-Ordinary typed programs of 300,000 steps, 10 or 16 pairs: appends 175 / 176, calls
+Ordinary typed programs of 300,000 steps, 10 or 16 pairs: appends 189 / 185, calls
 272 / 278, item writes 275 / 275, map writes 362 / 360, and untyped appends
-64 / 62. **A typed field that moves past a checked write is slower: 108 / 159**,
-about 0.2 µs a pass, for the type it leaves. The two training examples show no
+64 / 62. **A typed field that moves past a checked write is slower: 106 / 144**,
+about 0.13 µs a pass, for the type it leaves. The two training examples show no
 difference (four pairs, within the noise).
 
-**Checks**, on the last commit unless noted:
+**Memory.** What was found in an enum value stays while the value does, and a
+dropped one's 64 bytes stay until the table is next cleared of them. A chain of
+100,000 untyped links with a check at every step peaks at 54.6 MiB, and at 14.3 on
+`main`. Without the check it is 14.3 and 14.2. A list of 40,000 numbers with a
+check at every step peaks at 8.2 and 8.1.
+
+**To repeat the checks:**
+
+```powershell
+cargo test --release -p efe_interp --test moves --test allocations
+```
+
+```powershell
+$env:EFE_MOVEFUZZ=6000; $env:EFE_MOVEFUZZ_SEED=3206556909; cargo test --release -p efe_interp --test movefuzz -- --nocapture
+```
+
+The second runs all three generators with one seed: random programs, sizes
+(`sized_structs…`) and untyped numbers (`untyped_numbers…`).
+
+**Checks** on the final code unless noted:
 
 - 1,190 debug and 1,191 release tests, formatting, clippy, docs and the build on
-  Rust 1.85, at `bb6d7d4`. One change to a map lookup came after; the interpreter's
-  suites ran again on it.
-- Fresh seeds at `bb6d7d4`: movefuzz 40,000 (3225119447), 18,000 with sizes
-  (444230593, 1401101709, 2406692097) and 24,000 with untyped numbers (4114338941,
-  200576119, 1500381097, 2053508705); boundaryfuzz 60,000 (3090431897); 100,000 bit
-  calls (3552995885, 2393396067).
+  Rust 1.85.
+- movefuzz, fresh seeds: 20,000 random programs (2989544745, 3197152303), 12,000 with
+  sizes (1434019339, 1827581939) and 24,000 with untyped numbers (3206556909,
+  3795578245, 2353784403, 3267924635).
+- At `bb6d7d4`, before two small changes for speed: movefuzz 40,000 (3225119447),
+  boundaryfuzz 60,000 (3090431897), 100,000 bit calls (3552995885, 2393396067), and
+  the soundness mode below.
 - The soundness mode over 300,000 expressions (3240201411, 3803367545, 3933857501),
   20,000 routes (971407777) and the interpreter's whole suite finds only the two
   exceptions the specification lists. The 95 sizes it found in PR 4c are gone.
