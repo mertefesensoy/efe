@@ -59,6 +59,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod bit_calls;
 pub mod bits;
 mod builtins;
 mod checker;

@@ -22,6 +22,7 @@
 use efe_ir::{Builtin, BuiltinOpt};
 use efe_parser::{Dtype, ElemType};
 
+use crate::bits;
 use crate::error::Fail;
 use crate::ops;
 use crate::rng::Rng;
@@ -197,6 +198,16 @@ pub fn call(c: &Call<'_>, rng: &mut Rng) -> Result<Value, Fail> {
         Builtin::Normal | Builtin::Uniform => random(c, rng)?,
         Builtin::Expand => expand(t(0)?, &sizes(&c.args[1..], name)?)?,
         Builtin::Maximum | Builtin::Minimum => extremum(c.func, t(0)?, t(1)?)?,
+        Builtin::ToBits => bits::to_bits(t(0)?)?,
+        Builtin::FromBits => {
+            let to = c
+                .dtype
+                .ok_or_else(|| Fail::new("internal error: `from_bits` without its type"))?;
+            bits::from_bits(t(0)?, to)?
+        }
+        Builtin::WrappingAdd | Builtin::WrappingSub | Builtin::WrappingMul => {
+            bits::wrapping(c.func, t(0)?, t(1)?)?
+        }
         Builtin::Argmax => argmax(t(0)?, axis(c.options, t(0)?.rank(), name)?)?,
         Builtin::LoadIdx => match c.args.first() {
             Some(Value::Str(path)) => crate::idx::load(path)?,

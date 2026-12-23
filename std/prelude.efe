@@ -10,8 +10,9 @@
 // rules: `print`, `print_text` (deprecated since Stage G1c: write
 // `print(from_utf8_lossy(b))`), `len`, `str`, `transpose`, `reshape`, `zeros`, `ones`,
 // `normal`, `uniform`, `randint`, `sample`, `expand`, `maximum`, `minimum`,
-// `parameters`, `load_idx` and `load_bytes`, and an `axis:` argument to `sum`,
-// `mean`, `max`, `min`, `norm`, `argmax` and `softmax`.
+// `parameters`, `load_idx`, `load_bytes`, `to_bits`, `wrapping_add`,
+// `wrapping_sub` and `wrapping_mul`, and an `axis:` argument to `sum`, `mean`,
+// `max`, `min`, `norm`, `argmax` and `softmax`.
 
 // ----- Elementwise math -----
 
@@ -136,6 +137,32 @@ fn parse_f8e4m3(s: str) -> f8e4m3;
 fn parse_f8e5m2(s: str) -> f8e5m2;
 /// `s` read as a `bool`: `true` or `false`.
 fn parse_bool(s: str) -> bool;
+
+// ----- Bits (decisions 285 and 286) -----
+//
+// `to_bits(x)` goes the other way, and the checker types it by its own rules.
+
+/// The `f16` whose bits are `b`, element by element: the sign of zero, the
+/// infinities and every NaN pattern are kept exactly.
+fn f16_from_bits(b: tensor[u16; ..S]) -> tensor[f16; ..S];
+/// As `f16_from_bits`, for a `bf16`.
+fn bf16_from_bits(b: tensor[u16; ..S]) -> tensor[bf16; ..S];
+/// As `f16_from_bits`, for an `f32`.
+fn f32_from_bits(b: tensor[u32; ..S]) -> tensor[f32; ..S];
+/// As `f16_from_bits`, for an `f64`.
+fn f64_from_bits(b: tensor[u64; ..S]) -> tensor[f64; ..S];
+/// As `f16_from_bits`, for an `f8e4m3`.
+fn f8e4m3_from_bits(b: tensor[u8; ..S]) -> tensor[f8e4m3; ..S];
+/// As `f16_from_bits`, for an `f8e5m2`.
+fn f8e5m2_from_bits(b: tensor[u8; ..S]) -> tensor[f8e5m2; ..S];
+/// The `i8` whose two's complement bits are `b`.
+fn i8_from_bits(b: tensor[u8; ..S]) -> tensor[i8; ..S];
+/// The `i16` whose two's complement bits are `b`.
+fn i16_from_bits(b: tensor[u16; ..S]) -> tensor[i16; ..S];
+/// The `i32` whose two's complement bits are `b`.
+fn i32_from_bits(b: tensor[u32; ..S]) -> tensor[i32; ..S];
+/// The `i64` whose two's complement bits are `b`.
+fn i64_from_bits(b: tensor[u64; ..S]) -> tensor[i64; ..S];
 
 // ----- Lists (Stage G3b, decisions 160, 162, 165, 168, 184) -----
 //

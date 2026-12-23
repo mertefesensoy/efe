@@ -666,6 +666,15 @@ pub enum Builtin {
     FromUtf8Lossy,
     /// Every `parse_<type>` (decision 108); the type is the op's.
     Parse,
+    /// The bits of a number, as the unsigned integer of its width (decision
+    /// 285).
+    ToBits,
+    /// Every `<type>_from_bits` (decision 285); the type is the op's.
+    FromBits,
+    /// `+`, `-` and `*` on integers, modulo 2^width (decision 285).
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
     /// The list functions (Stage G3b, decisions 162, 165, 168, 184).
     Push,
     Pop,
@@ -689,7 +698,7 @@ pub enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the order of the prelude, then the special ones.
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 67] = [
         Self::Abs,
         Self::Exp,
         Self::Log,
@@ -740,6 +749,11 @@ impl Builtin {
         Self::FromUtf8,
         Self::FromUtf8Lossy,
         Self::Parse,
+        Self::ToBits,
+        Self::FromBits,
+        Self::WrappingAdd,
+        Self::WrappingSub,
+        Self::WrappingMul,
         Self::Push,
         Self::Pop,
         Self::Insert,
@@ -808,6 +822,11 @@ impl Builtin {
             Self::FromUtf8 => "from_utf8",
             Self::FromUtf8Lossy => "from_utf8_lossy",
             Self::Parse => "parse",
+            Self::ToBits => "to_bits",
+            Self::FromBits => "from_bits",
+            Self::WrappingAdd => "wrapping_add",
+            Self::WrappingSub => "wrapping_sub",
+            Self::WrappingMul => "wrapping_mul",
             Self::Push => "push",
             Self::Pop => "pop",
             Self::Insert => "insert",
@@ -823,7 +842,8 @@ impl Builtin {
         }
     }
 
-    /// The built-in called `name`. Every `parse_<type>` is [`Self::Parse`].
+    /// The built-in called `name`. Every `parse_<type>` is [`Self::Parse`],
+    /// and every `<type>_from_bits` of the prelude is [`Self::FromBits`].
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         let parse = name
@@ -831,6 +851,15 @@ impl Builtin {
             .is_some_and(|t| t == "bool" || efe_parser::Dtype::from_suffix(t).is_some());
         if parse {
             return Some(Self::Parse);
+        }
+        // Not `i4`, which has no unsigned type of its width, nor the unsigned
+        // types, which are their own bits.
+        let from_bits = name
+            .strip_suffix("_from_bits")
+            .and_then(efe_parser::Dtype::from_suffix)
+            .is_some_and(|d| efe_check::bits::bits_type(d).is_some_and(|u| u != d));
+        if from_bits {
+            return Some(Self::FromBits);
         }
         Self::ALL.into_iter().find(|b| b.name() == name)
     }
@@ -919,6 +948,11 @@ impl Builtin {
             | Self::FromUtf8
             | Self::FromUtf8Lossy
             | Self::Parse
+            | Self::ToBits
+            | Self::FromBits
+            | Self::WrappingAdd
+            | Self::WrappingSub
+            | Self::WrappingMul
             | Self::Chars => Items::None,
         }
     }

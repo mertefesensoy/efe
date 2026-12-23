@@ -35,6 +35,10 @@ pub const SPECIAL: &[&str] = &[
     "randint",
     "sample",
     "print_text",
+    "to_bits",
+    "wrapping_add",
+    "wrapping_sub",
+    "wrapping_mul",
 ];
 
 /// Every built-in function: the standard library's, in source order, then
@@ -157,6 +161,17 @@ mod tests {
                 "parse_f8e4m3",
                 "parse_f8e5m2",
                 "parse_bool",
+                // Bits, before the freeze.
+                "f16_from_bits",
+                "bf16_from_bits",
+                "f32_from_bits",
+                "f64_from_bits",
+                "f8e4m3_from_bits",
+                "f8e5m2_from_bits",
+                "i8_from_bits",
+                "i16_from_bits",
+                "i32_from_bits",
+                "i64_from_bits",
                 "push",
                 "pop",
                 "insert",

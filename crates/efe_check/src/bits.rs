@@ -22,6 +22,38 @@ pub fn width(d: Dtype) -> Option<u32> {
     })
 }
 
+/// The unsigned integer type that holds the bits of a `d` (decisions 285 and
+/// 286): the one of its width, which for an unsigned type is itself. `None`
+/// for `i4`, since there is no 4-bit unsigned type.
+#[must_use]
+pub fn bits_type(d: Dtype) -> Option<Dtype> {
+    Some(match d {
+        Dtype::I4 => return None,
+        Dtype::F8E4M3 | Dtype::F8E5M2 | Dtype::I8 | Dtype::U8 => Dtype::U8,
+        Dtype::F16 | Dtype::Bf16 | Dtype::I16 | Dtype::U16 => Dtype::U16,
+        Dtype::F32 | Dtype::I32 | Dtype::U32 => Dtype::U32,
+        Dtype::F64 | Dtype::I64 | Dtype::U64 => Dtype::U64,
+    })
+}
+
+/// Why `to_bits` doesn't take a `ty` (`i4` or `bool`).
+#[must_use]
+pub fn no_bits(ty: &str) -> String {
+    format!("`to_bits` doesn't apply to `{ty}`: no unsigned integer type has its width")
+}
+
+/// The error for `to_bits` of a number whose type nothing fixes (decision
+/// 287).
+pub const UNTYPED_BITS: &str =
+    "`to_bits` needs a number with a type, since the type decides the bits";
+
+/// The error for `name`, a wrapping operation, between two numbers whose
+/// type nothing fixes (decision 287).
+#[must_use]
+pub fn untyped_wrapping(name: &str) -> String {
+    format!("`{name}` needs a type on one side at least, since the type decides where it wraps")
+}
+
 /// True for the five signed integer dtypes (`i4` to `i64`).
 #[must_use]
 pub fn is_signed(d: Dtype) -> bool {

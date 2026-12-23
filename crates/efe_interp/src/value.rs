@@ -569,7 +569,7 @@ use list::Items;
 mod fields;
 pub use fields::Fields;
 mod tensor;
-pub use tensor::Tensor;
+pub use tensor::{Flags, Tensor};
 pub(crate) use tensor::with_tensor_elements;
 
 impl Tensor {
