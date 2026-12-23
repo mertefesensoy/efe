@@ -384,6 +384,30 @@ fn untyped_numbers_beside_a_checked_write_take_linear_time() {
             "let row = push(g[1], x); g[0] = push([], x); g[1] = row;",
             ("push(push([], some), some)", "g[1]"),
         ),
+        (
+            "a queue",
+            "let xs = remove(push(push(g.items, x), x), 0); g.last = x; g.items = xs;",
+            list,
+        ),
+        // An enum or struct that holds itself, 100 deep.
+        (
+            "a list of deep enums",
+            "let xs = g.items; let one = xs[0]; g.last = x; g.items = push(xs, one);",
+            (
+                "H(items: push([], chain(100, some)), last: u(2))",
+                "g.items",
+            ),
+        ),
+        (
+            "a list of deep trees",
+            "let xs = g.items; let one = xs[0]; g.last = x; g.items = push(xs, one);",
+            ("I(items: push([], tree(100)), last: u(2))", "g.items"),
+        ),
+        (
+            "a list at the bottom of an enum",
+            "let c = g.c; g.last = x; g.c = dive(c, x);",
+            ("J(c: chain(20, some), last: u(2))", "bottom(g.c)"),
+        ),
     ];
     for (name, body, (start, len)) in cases {
         linear(
@@ -391,7 +415,7 @@ fn untyped_numbers_beside_a_checked_write_take_linear_time() {
             2_500,
             |n| {
                 format!(
-                    "struct G[type T] {{ items: list[T]; last: T; }}\nstruct R[type T] {{ rows: list[list[T]]; last: T; }}\nstruct M[type T] {{ m: map[i64, T]; last: T; }}\nstruct P[type T] {{ p: G[T]; last: T; }}\nstruct O[type T] {{ o: Option[T]; last: T; }}\n{U}fn one(x) -> _ {{ let mut m: map[i64, _] = [:]; m[0] = x; m }}\nfn go(some: list[_], x) {{ let mut g = {start}; for i in 0..{n} {{ {body} }} print(len({len})); }}\nfn main() {{ go(push([], u(1)), u(300)); }}\n"
+                    "{U}struct G[type T] {{ items: list[T]; last: T; }}\nstruct R[type T] {{ rows: list[list[T]]; last: T; }}\nstruct M[type T] {{ m: map[i64, T]; last: T; }}\nstruct P[type T] {{ p: G[T]; last: T; }}\nstruct O[type T] {{ o: Option[T]; last: T; }}\nenum Chain[type T] {{ More(v: T, next: Chain[T]), End(l: list[T]) }}\nstruct Tree[type T] {{ v: T; kids: list[Tree[T]]; }}\nstruct H[type T] {{ items: list[Chain[T]]; last: T; }}\nstruct I[type T] {{ items: list[Tree[T]]; last: T; }}\nstruct J[type T] {{ c: Chain[T]; last: T; }}\nfn chain(n: i64, l) -> _ {{ let mut c = u(Chain.End(l: l)); for i in 0..n {{ c = Chain.More(v: u(300), next: c); }} c }}\nfn tree(n: i64) -> _ {{ let mut t = Tree(v: u(300), kids: u([])); for i in 0..n {{ t = Tree(v: u(1), kids: push([], t)); }} t }}\nfn dive(c, x) -> _ {{ match c {{ Chain.More(v, next) => Chain.More(v: v, next: dive(next, x)), Chain.End(l) => Chain.End(l: push(l, x)) }} }}\nfn bottom(c) -> _ {{ match c {{ Chain.More(next, ..) => bottom(next), Chain.End(l) => l }} }}\nfn one(x) -> _ {{ let mut m: map[i64, _] = [:]; m[0] = x; m }}\nfn go(some: list[_], x) {{ let mut g = {start}; for i in 0..{n} {{ {body} }} print(len({len})); }}\nfn main() {{ go(push([], u(1)), u(300)); }}\n"
                 )
             },
             |n| n + 1,

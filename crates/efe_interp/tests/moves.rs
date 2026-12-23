@@ -694,3 +694,68 @@ fn main() { go(G(l: push([], u(1)), m: [:], v: u(2)), u(1_u8), u(LAST)); }
         );
     }
 }
+
+/// Numbers count by the type parameter they meet, which the declaration says:
+/// here `X` and `Y` change places at each level, though both hold integers.
+#[test]
+fn a_parameter_is_followed_through_an_enum_that_swaps_two() {
+    let program = "enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]), Stop }
+struct N[type X, type Y] { t: Turn[X, Y]; x: X; y: Y; }
+fn u(x) -> _ { x }
+fn go(n0: N[_, _], z) { let mut n = n0; let t = n.t; n.FIELD = z; print(n.FIELD); print(match t { Turn.Go(a, ..) => a, Turn.Stop => 0 }); }
+fn main() {
+    let inner = Turn.Go(a: u(A), b: u(B), next: Turn.Stop);
+    go(N(t: Turn.Go(a: u(1), b: u(2), next: inner), x: u(3), y: u(4)), u(5_u8));
+}
+";
+    for options in [&Options::default(), &off()] {
+        for (field, a, b, want) in [
+            ("x", "300", "6", Ok("5\n1\n")),
+            ("x", "6", "300", Err("field `b` is 300")),
+            ("y", "6", "300", Ok("5\n1\n")),
+            ("y", "300", "6", Err("field `a` is 300")),
+        ] {
+            let src = program
+                .replace("FIELD", field)
+                .replace("u(A)", &format!("u({a})"))
+                .replace("u(B)", &format!("u({b})"));
+            match (want, common::outcome(&src, options)) {
+                (Ok(want), Ok((out, _))) => assert_eq!(out, want, "{src}"),
+                (Err(want), Err(e)) => assert!(e.contains(want), "{e}\n{src}"),
+                (_, got) => panic!("wanted {want:?}, got {got:?}\n{src}"),
+            }
+        }
+    }
+}
+
+/// Finding the numbers takes no stack, however deep a value is.
+#[test]
+fn numbers_are_found_at_any_depth() {
+    let program = "enum Chain[type T] { More(v: T, next: Chain[T]), End }
+struct Tree[type T] { v: T; kids: list[Tree[T]]; }
+struct Q[type T] { c: Chain[T]; t: list[Tree[T]]; last: T; }
+fn u(x) -> _ { x }
+fn chain(n: i64, x) -> _ { let mut c = u(Chain.More(v: x, next: Chain.End)); for i in 0..n { c = Chain.More(v: u(1), next: c); } c }
+fn tree(n: i64, x) -> _ { let mut t = Tree(v: x, kids: u([])); for i in 0..n { t = Tree(v: u(1), kids: push([], t)); } t }
+fn go(g0: Q[_], y) { let mut g = g0; FIRST; g.last = y; print(g.last, len(t), match c { Chain.More(v, ..) => v, Chain.End => 0 }); }
+fn main() { go(Q(c: chain(100000, u(CHAIN)), t: push([], tree(TREE, u(LEAF))), last: u(2)), u(1_u8)); }
+";
+    for options in [&Options::default(), &off()] {
+        for (chain, leaf, want) in [
+            ("7", "7", None),
+            ("300", "7", Some("300")),
+            ("7", "301", Some("301")),
+        ] {
+            let src = program
+                .replace("FIRST", "let c = g.c; let t = g.t")
+                .replace("CHAIN", chain)
+                .replace("TREE", "20000")
+                .replace("LEAF", leaf);
+            match (want, common::outcome(&src, options)) {
+                (None, Ok((out, _))) => assert_eq!(out, "1 1 1\n"),
+                (Some(n), Err(e)) => assert!(e.contains(&format!("field `v` is {n}")), "{e}"),
+                (_, got) => panic!("wanted {want:?}, got {:?}", got.map(|(o, _)| o)),
+            }
+        }
+    }
+}

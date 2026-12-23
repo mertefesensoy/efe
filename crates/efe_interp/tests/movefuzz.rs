@@ -575,11 +575,19 @@ struct B[type T] { g: G[T]; v: T; r: list[list[T]]; }
 struct W[type T] { t: T; s: T; r: list[T]; }
 struct D[type K, type V] where K: key { k: K; v: V; m: map[K, V]; p: Pair[V, K]; }
 enum Pair[type X, type Y] { Both(a: X, l: list[Y]), One(a: X) }
+enum Chain[type T] { More(v: T, l: list[T], next: Chain[T]), End }
+enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]), Stop(l: list[Y]) }
+struct Tree[type T] { v: T; kids: list[Tree[T]]; }
+struct N[type X, type Y] { c: Chain[X]; t: Turn[X, Y]; k: Tree[Y]; x: X; y: Y; }
 fn u(x) -> _ { x }
 fn either(c, x, y) -> _ { if c { x } else { y } }
 fn list1(x) -> _ { push([], x) }
 fn list2(x, y) -> _ { push(push([], x), y) }
 fn map2(x, y) -> _ { let mut m: map[i64, _] = [:]; m[0] = x; m[1] = y; m }
+fn chain(n: i64, x, y) -> _ { let mut c = u(Chain.End); for i in 0..n { c = Chain.More(v: either(i == 0, x, u(1)), l: list1(either(i == 1, y, u(2))), next: c); } c }
+fn turn(n: i64, x, y) -> _ { let mut t = u(Turn.Stop(l: list1(y))); for i in 0..n { t = Turn.Go(a: u(1), b: either(i == n / 2, x, u(3)), next: t); } t }
+fn tree(n: i64, x) -> _ { let mut t = Tree(v: x, kids: u([])); for i in 0..n { t = Tree(v: u(1), kids: list1(t)); } t }
+fn dive(c, x) -> _ { match c { Chain.More(v, l, next) => Chain.More(v: v, l: push(l, x), next: dive(next, x)), Chain.End => Chain.More(v: x, l: list1(x), next: c) } }
 fn gen(x, y) -> _ { G(v: u(1), l: list2(x, y), m: map2(y, x), o: Option.Some(v: x), n: 1) }
 ";
 
@@ -627,7 +635,7 @@ fn number(r: &mut R, typed: u64) -> &'static str {
 }
 
 /// The places of a program, and what kind of value each holds.
-const PLACES: [(&str, char); 34] = [
+const PLACES: [(&str, char); 43] = [
     ("g.v", 'v'),
     ("g.l", 'l'),
     ("g.l", 'l'),
@@ -662,6 +670,15 @@ const PLACES: [(&str, char); 34] = [
     ("d.v", 'v'),
     ("d.m", 'm'),
     ("d.p", 'p'),
+    ("n.c", 'c'),
+    ("n.c", 'c'),
+    ("n.t", 'n'),
+    ("n.t", 'n'),
+    ("n.k", 'k'),
+    ("n.k.v", 'v'),
+    ("n.k.kids", 'K'),
+    ("n.x", 'v'),
+    ("n.y", 'v'),
 ];
 
 /// A value of `kind`, now and then one with a type.
@@ -677,6 +694,10 @@ fn value_of(r: &mut R, kind: char, typed: u64) -> String {
         'r' => format!("list2(list1({x}), list2({y}, {x}))"),
         't' => format!("expand({x}, 2)"),
         'x' => format!("list1(expand({x}, 2))"),
+        'c' => format!("chain({}, {x}, {y})", pick(r, &["0", "2", "80"])),
+        'n' => format!("turn({}, {x}, {y})", pick(r, &["0", "1", "2", "5"])),
+        'k' => format!("tree({}, {x})", pick(r, &["0", "2", "80"])),
+        'K' => format!("list2(tree(1, {x}), tree(0, {y}))"),
         _ if r.n(2) == 0 => format!("Pair.One(a: {x})"),
         _ => format!("Pair.Both(a: {x}, l: list1({y}))"),
     }
@@ -698,6 +719,14 @@ fn change(r: &mut R, name: &str, kind: char, typed: u64) -> String {
         ('r', 0..=2) => format!("{name}[0] = push({name}[0], {x});"),
         ('r', _) => format!("{name} = push({name}, list1({x}));"),
         ('t', _) => format!("{name}[1] = {x};"),
+        ('c', 0..=2) => format!("{name} = Chain.More(v: {x}, l: list1(u(1)), next: {name});"),
+        ('c', _) => format!("{name} = dive({name}, {x});"),
+        ('n', 0..=2) => format!(
+            "{name} = match {name} {{ Turn.Go(next, ..) => next, Turn.Stop(l) => Turn.Stop(l: push(l, {x})) }};"
+        ),
+        ('k', 0..=2) => format!("{name}.kids = push({name}.kids, tree(1, {x}));"),
+        ('k', _) => format!("{name}.v = {x};"),
+        ('K', _) => format!("{name} = push({name}, tree(2, {x}));"),
         _ => String::new(),
     }
 }
@@ -715,7 +744,11 @@ fn same_loop(r: &mut R, q: u32, typed: u64, out: &mut String) {
         ("b.r[k]", 'l', "b.v"),
         ("d.m", 'm', "d.v"),
         ("r[1]", 'l', "r[0][0]"),
-    ][usize::try_from(r.n(9)).expect("small")];
+        ("n.c", 'c', "n.x"),
+        ("n.t", 'n', "n.x"),
+        ("n.t", 'n', "n.y"),
+        ("n.k", 'k', "n.y"),
+    ][usize::try_from(r.n(13)).expect("small")];
     let passes = 2 + r.n(3);
     write!(out, "for i{q} in 0..{passes} {{ let mut q{q} = {p}; ").unwrap();
     let mut changes = String::new();
@@ -751,7 +784,11 @@ fn two_writes(r: &mut R, q: u32, out: &mut String) {
         ("d.m", "d.v"),
         ("l[1]", "l[0]"),
         ("m[1]", "m[0]"),
-    ][usize::try_from(r.n(8)).expect("small")];
+        ("n.c", "n.x"),
+        ("n.t", "n.x"),
+        ("n.t", "n.y"),
+        ("n.k", "n.y"),
+    ][usize::try_from(r.n(12)).expect("small")];
     let (first, second) = (pick(r, &TYPED[..8]), pick(r, &TYPED[..8]));
     write!(
         out,
@@ -800,7 +837,7 @@ fn key_loop(r: &mut R, q: u32, out: &mut String) {
 
 fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut String) {
     for _ in 0..=r.n(3) {
-        let (p, kind) = PLACES[usize::try_from(r.n(34)).expect("small")];
+        let (p, kind) = PLACES[usize::try_from(r.n(43)).expect("small")];
         let q = *names;
         match r.n(if depth < 2 { 25 } else { 12 }) {
             16..=18 => {
@@ -829,7 +866,7 @@ fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut S
             // Out, changed, another place written, and back.
             3..=5 => {
                 *names += 1;
-                let (other, k) = PLACES[usize::try_from(r.n(34)).expect("small")];
+                let (other, k) = PLACES[usize::try_from(r.n(43)).expect("small")];
                 let v = value_of(r, k, 3);
                 let c = change(r, &format!("q{q}"), kind, typed);
                 if r.n(2) == 0 {
@@ -847,7 +884,7 @@ fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut S
             11 => write!(
                 out,
                 "print({});",
-                pick(r, &["g", "b", "l", "m", "r", "w", "d"])
+                pick(r, &["g", "b", "l", "m", "r", "w", "d", "n"])
             )
             .unwrap(),
             12 | 13 => {
@@ -904,8 +941,21 @@ fn untyped_program(r: &mut R) -> String {
         n(),
         n()
     );
+    let deep = format!(
+        "N(c: chain({}, {}, {}), t: turn({}, {}, {}), k: tree({}, {}), x: u(1), y: u(1))",
+        pick(r, &["1", "3", "80"]),
+        number(r, 40),
+        number(r, 40),
+        // Not deep: converting one of two parameters that change places at
+        // each level takes twice as long for each.
+        pick(r, &["1", "2", "5"]),
+        number(r, 40),
+        number(r, 40),
+        pick(r, &["0", "1", "80"]),
+        number(r, 40),
+    );
     format!(
-        "{UNTYPED}fn go(g0: G[_], b0: B[_], l0: list[_], m0: map[i64, _], r0: list[list[_]], w0: W[_], d0: D[_, _]) {{\nlet mut g = g0; let mut b = b0; let mut l = l0; let mut m = m0; let mut r = r0; let mut w = w0; let mut d = d0; let mut k = 0;\n{body}}}\nfn main() {{\ngo({g}, {b}, {l}, {m}, list2({l}, list1(u(9))), {w}, {d});\n}}\n"
+        "{UNTYPED}fn go(g0: G[_], b0: B[_], l0: list[_], m0: map[i64, _], r0: list[list[_]], w0: W[_], d0: D[_, _], n0: N[_, _]) {{\nlet mut g = g0; let mut b = b0; let mut l = l0; let mut m = m0; let mut r = r0; let mut w = w0; let mut d = d0; let mut n = n0; let mut k = 0;\n{body}}}\nfn main() {{\ngo({g}, {b}, {l}, {m}, list2({l}, list1(u(9))), {w}, {d}, {deep});\n}}\n"
     )
 }
 
