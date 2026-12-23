@@ -34,7 +34,9 @@
 //!   globals. An index step ends a list or map path. Two index steps may
 //!   name the same item unless both are different constants. A read is checked
 //!   against every step it may overlap, while a write removes only the path
-//!   it names exactly.
+//!   it names exactly. A key that a loop computes names another item in the
+//!   next pass, so a path through it is there one through any item, less those
+//!   the pass before writes ([`Step::Except`]).
 //!
 //! A moved slot is empty and a moved field holds [`Value::Moved`]; reading
 //! either is an internal error, so a wrong analysis fails loudly instead of
@@ -73,13 +75,17 @@ pub(crate) const CHECKED: u8 = 32;
 pub(crate) type Path = Vec<Step>;
 
 /// One step of a path (decision 190).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Step {
     /// A struct's field or a layer's member, by its position.
     Field(usize),
     /// A list's item, by a key that is the same wherever this path is read
     /// or written.
     Index(Key),
+    /// Any item but those these keys name. Only in a live path: the items a
+    /// write to one item checks besides it, or those another pass of a loop
+    /// reads, less what is written before.
+    Except(Vec<Key>),
     /// Ends the path of a part that an op needs to be there, whatever is in it:
     /// `g.l[0] = 5` needs the list in `g.l` though nothing reads it after, and
     /// so does a read whose result nothing uses. The part can't move out before
@@ -127,9 +133,20 @@ enum IntegerExpr {
     },
 }
 
+impl IntegerExpr {
+    /// The keys of its operands.
+    fn keys(&self) -> Vec<Key> {
+        match self {
+            Self::Global { .. } => Vec::new(),
+            Self::Adapt { operand, .. } | Self::Neg { operand, .. } => vec![operand.1],
+            Self::Binary { lhs, rhs, .. } => vec![lhs.1, rhs.1],
+        }
+    }
+}
+
 impl Step {
     /// True if this step and `other` may name the same field or item.
-    fn may_alias(self, other: Self) -> bool {
+    fn may_alias(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Field(a), Self::Field(b)) => a == b,
             (Self::Index(Key::Const(a)), Self::Index(Key::Const(b))) => a == b,
@@ -137,6 +154,11 @@ impl Step {
             (Self::Index(Key::Const(_)), Self::Index(Key::Text(_)))
             | (Self::Index(Key::Text(_)), Self::Index(Key::Const(_))) => false,
             (Self::Index(_), Self::Index(_)) => true,
+            // One key names one item wherever both are read.
+            (Self::Index(k), Self::Except(but)) | (Self::Except(but), Self::Index(k)) => {
+                !but.contains(k)
+            }
+            (Self::Except(_), Self::Except(_)) => true,
             _ => false,
         }
     }
@@ -229,6 +251,11 @@ fn pass(f: &Function, m: &Module, strict: bool) -> (Moves, bool) {
         def: vec![None; n],
         versions: HashMap::new(),
         computed_keys: HashMap::new(),
+        computed: Vec::new(),
+        loops: HashMap::new(),
+        born: vec![0; n],
+        slots_born: vec![0],
+        loop_count: 0,
         users: vec![Vec::new(); n],
         flags: vec![0; n],
         takes: vec![Vec::new(); n],
@@ -238,7 +265,7 @@ fn pass(f: &Function, m: &Module, strict: bool) -> (Moves, bool) {
         checks: false,
     };
     a.index(&f.body);
-    a.version(&f.body, &mut HashMap::new(), &mut 0, &mut HashMap::new());
+    a.version(&f.body, 0, &mut HashMap::new(), &mut HashMap::new());
     a.live(&f.body, &Live::new(), true);
     let found = Moves {
         flags: a.flags,
@@ -256,6 +283,16 @@ struct Analysis<'f> {
     versions: HashMap<u32, u32>,
     /// The identity of each supported scalar integer operation or constant use.
     computed_keys: HashMap<ValueId, u32>,
+    /// The keys each [`Key::Computed`] is computed from.
+    computed: Vec<Vec<Key>>,
+    /// Each loop's number and the last number of a loop inside it, by its
+    /// result. The function's body is 0.
+    loops: HashMap<ValueId, (u32, u32)>,
+    /// The innermost loop defining each value.
+    born: Vec<u32>,
+    /// The innermost loop each slot version starts in, by version.
+    slots_born: Vec<u32>,
+    loop_count: u32,
     /// The op defining each value (`None` for a parameter or a loop variable).
     def: Vec<Option<&'f Op>>,
     /// The ops reading each value.
@@ -302,22 +339,24 @@ impl<'f> Analysis<'f> {
     /// one. A loop's body starts with new versions for the slots it writes,
     /// since a pass may follow another. At an integer operation, its operands
     /// already have their identities, including their slot versions at the read.
+    /// `inside` is the loop `r` is in, 0 for none.
     fn version(
         &mut self,
         r: &'f Region,
+        inside: u32,
         cur: &mut HashMap<u32, u32>,
-        next: &mut u32,
         expressions: &mut HashMap<IntegerExpr, u32>,
     ) {
         for op in &r.ops {
+            self.bear(op.result, inside);
             match &op.kind {
                 OpKind::LocalGet(s) => {
                     let v = *cur.entry(s.0).or_insert(0);
                     self.versions.insert(op.result.0, v);
                 }
                 OpKind::LocalSet(s, _) => {
-                    *next += 1;
-                    cur.insert(s.0, *next);
+                    let new = self.new_version(inside);
+                    cur.insert(s.0, new);
                 }
                 OpKind::Unary(..)
                 | OpKind::Binary(..)
@@ -327,6 +366,9 @@ impl<'f> Analysis<'f> {
                         let next =
                             u32::try_from(expressions.len()).expect("one identity per value");
                         let id = *expressions.entry(expr).or_insert(next);
+                        if id == next {
+                            self.computed.push(expr.keys());
+                        }
                         self.computed_keys.insert(op.result, id);
                     }
                 }
@@ -340,21 +382,105 @@ impl<'f> Analysis<'f> {
             for inner in &regions {
                 slots_written(inner, &mut written);
             }
-            let fresh = |cur: &mut HashMap<u32, u32>, next: &mut u32| {
-                for s in &written {
-                    *next += 1;
-                    cur.insert(*s, *next);
-                }
-            };
+            let mut within = inside;
             if matches!(op.kind, OpKind::For { .. } | OpKind::While { .. }) {
-                fresh(cur, next);
+                self.loop_count += 1;
+                within = self.loop_count;
+                for s in &written {
+                    let new = self.new_version(within);
+                    cur.insert(*s, new);
+                }
+            }
+            match &op.kind {
+                OpKind::For { var, .. } => self.bear(*var, within),
+                OpKind::Match { arms, .. } => {
+                    for (_, b) in arms.iter().flat_map(|a| &a.binds) {
+                        self.bear(*b, within);
+                    }
+                }
+                _ => {}
             }
             for inner in regions {
                 let mut c = cur.clone();
-                self.version(inner, &mut c, next, expressions);
+                self.version(inner, within, &mut c, expressions);
             }
-            fresh(cur, next);
+            if within != inside {
+                self.loops.insert(op.result, (within, self.loop_count));
+            }
+            for s in &written {
+                let new = self.new_version(inside);
+                cur.insert(*s, new);
+            }
         }
+    }
+
+    /// `v` is defined in loop `inside`.
+    fn bear(&mut self, v: ValueId, inside: u32) {
+        if let Some(b) = self.born.get_mut(v.0 as usize) {
+            *b = inside;
+        }
+    }
+
+    /// A slot version that starts in loop `inside`.
+    fn new_version(&mut self, inside: u32) -> u32 {
+        self.slots_born.push(inside);
+        u32::try_from(self.slots_born.len() - 1).expect("one version per write")
+    }
+
+    /// True if `key` may name another item in another pass of the loops
+    /// numbered `first` to `last`: something in them computes it.
+    fn varies(&self, key: Key, (first, last): (u32, u32)) -> bool {
+        let inside = |l: Option<&u32>| l.is_none_or(|l| (first..=last).contains(l));
+        let (mut work, mut seen) = (vec![key], std::collections::HashSet::new());
+        while let Some(k) = work.pop() {
+            match k {
+                Key::Const(_) | Key::Text(_) => {}
+                Key::Value(v) => {
+                    if inside(self.born.get(v as usize)) {
+                        return true;
+                    }
+                }
+                Key::Slot(_, version) => {
+                    if inside(self.slots_born.get(version as usize)) {
+                        return true;
+                    }
+                }
+                Key::Computed(id) => {
+                    if seen.insert(id) {
+                        work.extend(self.computed.get(id as usize).into_iter().flatten());
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The places live at the start of a pass of loop `op`, as the pass before
+    /// it sees them. A key the loop computes names another item there, so a
+    /// path through it is one through any item: `xs[i] = v` doesn't replace
+    /// what the next pass reads as `xs[i]`.
+    fn another_pass(&self, op: &Op, live: &Live) -> Live {
+        let Some(&loops) = self.loops.get(&op.result) else {
+            return live.clone();
+        };
+        let mut out = Live::new();
+        for (root, paths) in live {
+            out.entry(*root).or_default();
+            for p in paths {
+                let there = |s: &Step| match s {
+                    Step::Index(k) if self.varies(*k, loops) => Step::Except(Vec::new()),
+                    Step::Except(but) => Step::Except(
+                        but.iter()
+                            .copied()
+                            .filter(|k| !self.varies(*k, loops))
+                            .collect(),
+                    ),
+                    s => s.clone(),
+                };
+                mark_live(&mut out, *root, p.iter().map(there).collect());
+            }
+        }
+        out
     }
 
     fn scalar_integer(&self, v: ValueId) -> Option<Dt> {
@@ -484,8 +610,14 @@ impl<'f> Analysis<'f> {
             if let Some(d) = self.def.get_mut(op.result.0 as usize) {
                 *d = Some(op);
             }
-            if let OpKind::FieldSet { base, .. } = op.kind {
-                self.checks = self.checks || !self.looked_at(base).is_empty();
+            match op.kind {
+                OpKind::FieldSet { base, .. } => {
+                    self.checks = self.checks || !self.looked_at(base).is_empty();
+                }
+                OpKind::IndexSet { base, .. } => {
+                    self.checks = self.checks || self.converts_items(base);
+                }
+                _ => {}
             }
             for v in op.kind.operands() {
                 if let Some(u) = self.users.get_mut(v.0 as usize) {
@@ -565,7 +697,7 @@ impl<'f> Analysis<'f> {
                     let after = live;
                     let mut entry = self.live(body, &after, false);
                     kill(&mut entry, Root::Value(var.0), &[]);
-                    let head = union(&after, &entry);
+                    let head = union(&after, &self.another_pass(op, &entry));
                     if mark {
                         self.live(body, &head, true);
                     }
@@ -576,10 +708,13 @@ impl<'f> Analysis<'f> {
                     let after = live;
                     let first = self.live(cond, &after, false);
                     let entry = self.live(body, &first, false);
-                    let head = self.live(cond, &union(&after, &entry), false);
+                    let again = union(&after, &self.another_pass(op, &entry));
+                    let head = self.live(cond, &again, false);
                     if mark {
+                        let head = self.another_pass(op, &head);
                         let entry = self.live(body, &head, true);
-                        self.live(cond, &union(&after, &entry), true);
+                        let again = union(&after, &self.another_pass(op, &entry));
+                        self.live(cond, &again, true);
                     }
                     live = head;
                 }
@@ -733,6 +868,15 @@ impl<'f> Analysis<'f> {
             .collect()
     }
 
+    /// True if a write to an item of the list or map `v` may convert the others:
+    /// they may be untyped numbers, which take the type the new one has.
+    fn converts_items(&self, v: ValueId) -> bool {
+        match self.f.values.get(v.0 as usize) {
+            Some(Ty::List { args } | Ty::Map { args }) => args.iter().any(may_be_untyped),
+            _ => false,
+        }
+    }
+
     /// How many fields the struct or layer value `v` has, if its type says.
     fn field_count(&self, v: ValueId) -> Option<usize> {
         self.fields(self.f.values.get(v.0 as usize)?)
@@ -768,15 +912,28 @@ impl<'f> Analysis<'f> {
             if p.starts_with(w) {
                 continue;
             }
+            // Any item but some: now but this one too.
+            if let Some((Step::Index(k), before)) = w.split_last() {
+                if let (true, Some(Step::Except(but))) =
+                    (p.starts_with(before), p.get(before.len()))
+                {
+                    let mut but = but.clone();
+                    if !but.contains(k) {
+                        but.push(*k);
+                    }
+                    let mut q = p.clone();
+                    q[before.len()] = Step::Except(but);
+                    add_path(&mut out, q);
+                    continue;
+                }
+            }
             let rest = if w.starts_with(&p) {
                 self.all_but(s, &p, w)
             } else {
                 None
             };
             for q in rest.unwrap_or_else(|| vec![p]) {
-                if !out.contains(&q) {
-                    out.push(q);
-                }
+                add_path(&mut out, q);
             }
         }
         if out.is_empty() {
@@ -793,7 +950,7 @@ impl<'f> Analysis<'f> {
     fn all_but(&self, s: SlotId, p: &[Step], w: &[Step]) -> Option<Vec<Path>> {
         let field = |step: &Step| match step {
             Step::Field(i) => Some(*i),
-            Step::Index(_) | Step::Shell => None,
+            Step::Index(_) | Step::Except(_) | Step::Shell => None,
         };
         let mut ty: &'f Ty = &self.f.slots.get(s.0 as usize)?.ty;
         for step in p {
@@ -853,7 +1010,10 @@ impl<'f> Analysis<'f> {
                 OpKind::LocalGet(s2) if *s2 == s => {
                     let mut seen = Vec::new();
                     self.observed(op.result, &[], s, &mut HashMap::new(), &mut seen);
-                    let needed = |q: &Path| q.last() != Some(&Step::Shell) || overlaps(q, path);
+                    let needed = |q: &Path| {
+                        !matches!(q.last(), Some(Step::Shell | Step::Except(_)))
+                            || overlaps(q, path)
+                    };
                     if seen.iter().any(needed) {
                         return false;
                     }
@@ -910,12 +1070,13 @@ impl<'f> Analysis<'f> {
                 if !only {
                     break;
                 }
+                let ends = matches!(step, Step::Index(_));
                 path.push(step);
                 links.push(j);
                 cur = next.result;
                 j += 1;
                 // An index ends a chain (decision 190).
-                if matches!(step, Step::Index(_)) {
+                if ends {
                     break;
                 }
             }
@@ -962,8 +1123,11 @@ impl<'f> Analysis<'f> {
                     let step = self.set_step(kind, v).unwrap_or(Step::Field(usize::MAX));
                     let mut sub = Vec::new();
                     self.observed(u.result, at, s, paths, &mut sub);
-                    let field = extend(at, step);
+                    let field = extend(at, step.clone());
                     out.extend(sub.into_iter().filter(|q| !q.starts_with(&field)));
+                    if let (true, Step::Index(k)) = (self.strict && self.converts_items(v), &step) {
+                        out.push(extend(at, Step::Except(vec![*k])));
+                    }
                     if self.strict && matches!(kind, OpKind::FieldSet { .. }) {
                         out.extend(
                             self.looked_at(v)
@@ -977,11 +1141,12 @@ impl<'f> Analysis<'f> {
                 | OpKind::IndexSet { base, value, .. })
                     if *value == v && *base != v && self.set_step(kind, *base).is_some() =>
                 {
-                    // The value written is checked with the other fields.
-                    if self.strict
-                        && matches!(kind, OpKind::FieldSet { .. })
-                        && !self.looked_at(*base).is_empty()
-                    {
+                    // The value written is checked with the other fields or items.
+                    let checked = match kind {
+                        OpKind::FieldSet { .. } => !self.looked_at(*base).is_empty(),
+                        _ => self.converts_items(*base),
+                    };
+                    if self.strict && checked {
                         out.push(at.to_vec());
                     }
                     match paths.get(base) {
@@ -1063,14 +1228,15 @@ impl<'f> Analysis<'f> {
             OpKind::LocalGet(s2) => *s2 == s && at.is_empty(),
             OpKind::Field { base, .. } | OpKind::Index { base, .. } => match at.split_last() {
                 Some((last, rest)) => {
-                    self.step(op, *base) == Some(*last) && self.is_old(*base, rest, s)
+                    self.step(op, *base).as_ref() == Some(last) && self.is_old(*base, rest, s)
                 }
                 None => false,
             },
             OpKind::Call { func, args } if args.len() == 3 && self.is_get_or(*func) => {
                 match at.split_last() {
                     Some((last, rest)) => {
-                        self.step(op, args[0]) == Some(*last) && self.is_old(args[0], rest, s)
+                        self.step(op, args[0]).as_ref() == Some(last)
+                            && self.is_old(args[0], rest, s)
                     }
                     None => false,
                 }
@@ -1081,9 +1247,36 @@ impl<'f> Analysis<'f> {
 }
 
 fn mark_live(live: &mut Live, root: Root, path: Path) {
-    let paths = live.entry(root).or_default();
-    if !paths.contains(&path) {
+    add_path(live.entry(root).or_default(), path);
+}
+
+/// Adds `path` to `paths`. Two paths through any item but some join into one,
+/// which leaves out what both do, so a function with many branches keeps few.
+fn add_path(paths: &mut Vec<Path>, path: Path) {
+    let same = |a: &Step, b: &Step| a == b || matches!((a, b), (Step::Except(_), Step::Except(_)));
+    let known = paths
+        .iter_mut()
+        .find(|p| p.len() == path.len() && p.iter().zip(&path).all(|(a, b)| same(a, b)));
+    let Some(known) = known else {
         paths.push(path);
+        return;
+    };
+    for (a, b) in known.iter_mut().zip(&path) {
+        if let (Step::Except(a), Step::Except(b)) = (a, b) {
+            a.retain(|k| b.contains(k));
+        }
+    }
+}
+
+/// True if a value of static type `ty` may hold an untyped number.
+fn may_be_untyped(ty: &Ty) -> bool {
+    match ty {
+        Ty::Unknown | Ty::Error | Ty::Never | Ty::Param(_) | Ty::Hole(_) => true,
+        Ty::Tensor(t) => !matches!(t.dtype, Dt::Known(_)),
+        Ty::Struct { args, .. } | Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().any(may_be_untyped)
+        }
+        Ty::Str | Ty::Unit | Ty::Range | Ty::Layer { .. } => false,
     }
 }
 
@@ -1128,7 +1321,7 @@ const MAX_PATH: usize = 64;
 /// both. Index steps may alias unless both are different constants.
 fn overlaps(a: &[Step], b: &[Step]) -> bool {
     let may_prefix = |short: &[Step], long: &[Step]| {
-        short.len() <= long.len() && short.iter().zip(long).all(|(x, y)| x.may_alias(*y))
+        short.len() <= long.len() && short.iter().zip(long).all(|(x, y)| x.may_alias(y))
     };
     may_prefix(a, b) || may_prefix(b, a)
 }

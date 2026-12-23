@@ -513,3 +513,47 @@ fn a_check_sees_what_moved_out() {
         }
     }
 }
+
+/// A key that a loop computes names another item in the next pass, so writing
+/// `xs[i]` doesn't put back what the next pass reads as `xs[i]`.
+#[test]
+fn a_loop_key_names_another_item_in_the_next_pass() {
+    let start = "fn main() {
+    let mut xs: list[list[i64]] = [[0], [1], [2]];
+    let mut m: map[i64, list[i64]] = [0: [0], 1: [1], 2: [2]];
+    let five: list[i64] = [5];
+    let seven: list[i64] = [7];
+    let mut k = 0;
+";
+    for (body, want) in [
+        (
+            "for i in 0..3 { print(xs[i]); xs[2] = seven; let a = xs[2]; print(a); xs[i] = five; }",
+            "[0] [7] [1] [7] [7] [7]",
+        ),
+        (
+            "for i in 0..3 { print(m[i]); m[2] = seven; let a = m[2]; print(a); m[i] = five; }",
+            "[0] [7] [1] [7] [7] [7]",
+        ),
+        (
+            "while k < 3 { print(xs[k]); xs[2] = seven; let a = xs[2]; print(a); xs[k] = five; k = k + 1; }",
+            "[0] [7] [1] [7] [7] [7]",
+        ),
+        // A key computed from the loop variable, and one that isn't.
+        (
+            "for i in 0..3 { print(xs[(i + 1) % 3]); xs[2] = seven; let a = xs[2]; print(a); xs[(i + 1) % 3] = five; }",
+            "[1] [7] [7] [7] [0] [7]",
+        ),
+        (
+            "let j = k + 2; for i in 0..2 { print(xs[j]); let a = xs[j]; print(a); xs[j] = push(a, i); }",
+            "[2] [2] [2, 0] [2, 0]",
+        ),
+        // The key of an outer loop is the same in each pass of an inner one.
+        (
+            "for i in 0..2 { for j in 0..2 { let a = xs[i]; xs[i] = push(a, j); } print(xs[i]); }",
+            "[0, 0, 1] [1, 0, 1]",
+        ),
+    ] {
+        let (out, _) = both(&format!("{start}    {body}\n}}\n"));
+        assert_eq!(out.replace('\n', " ").trim(), want, "{body}");
+    }
+}
