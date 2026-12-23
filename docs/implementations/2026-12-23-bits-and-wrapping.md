@@ -121,6 +121,24 @@ and `M` set.
 288. **`to_bits` of a value that `grad` differentiates is a runtime error**, not
      a silent zero, because `f32_from_bits(to_bits(x))` gives `x` back. The error
      names `to_bits` and says how to avoid it.
+289. **A `let mut` variable has a type, so it is never "a number without a
+     type"** (corrects an example of decision 287). The question card for
+     decision 287 gave `let mut h = 5; wrapping_mul(h, 3)` as an error. That was
+     wrong: `h` is an `i64` slot, so the call runs as `i64`, in typed and
+     untyped code alike. What has no type is a literal, `let a = 5`, `len(x)`
+     and a size such as `N`.
+290. **`to_bits` refuses every float the gradient function was given**, and what
+     is computed from them, whether or not it is the target of the `grad` (makes
+     decision 288 exact). It is what the tape records, and a backend can follow
+     it without looking ahead to `wrt:`.
+291. **An operand must fit the type it takes before it wraps**, a typed number
+     beside a tensor too. This differs from `+`, which checks only its result:
+     on a `u8` tensor `[200, 1]`, `t + -1_i64` is `[199, 0]`, and
+     `wrapping_add(t, -1_i64)` is an error. Without it, 300 would become 44.
+292. **The moved-field bug gets a PR of its own**, after this one and before the
+     freeze commit. The rule to prove is that moving a value never changes a
+     program's result or its errors. The [pre-freeze plan](../self-hosting/pre-freeze.md) lists what the
+     PR covers.
 
 ## 6. Verification
 

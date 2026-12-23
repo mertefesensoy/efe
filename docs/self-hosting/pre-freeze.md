@@ -13,6 +13,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4a · Exact float rounding | One integer-only decimal-to-float routine for every float type, in the interpreter and the checker's range check (decision 246) | It matches Rust's parse on `f32` and `f64`, and is right at every midpoint, limit and smallest subnormal of `f16`, `bf16` and the `f8` types. |
 | 4b · Items entering lists and maps, and constraints | Check a value whose own type leaves something open against the static item type, on every way in (decision 254). Print and check `where E: float`, and settle containers that carry no item size (decision 255). | A size-3 tensor no longer enters size-2 items, an untyped caller can't pass an `i64` tensor to a float-only function, and the specification says exactly when an item's static size holds. Typed loops keep today's IR and speed. |
 | 4c · Float bits and wrapping | `to_bits`, `from_bits` and wrapping `+`, `-` and `*`, which the runtime in Efe needs (decision 284) | Every bit pattern survives, wrapping matches Rust, and the random generator and the map's hash written in Efe match the Rust ones. |
+| 4d · Moves change nothing | The interpreter keeps the type and sizes of a value that moved out, so a later check still sees them (decision 292) | A program gives the same result and the same errors with moves on and off, on structs and layers with sizes too, and loops of appends stay linear. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -31,7 +32,7 @@ the plan (decision 232). There is no release-workflow PR for now.
 
 PRs 1 to 4a have merged into `main`, each after its Linux, Windows, macOS
 and Rust 1.85 CI jobs passed. #32, #33, #35 and #36 also passed the owner's
-Linux review. PR 4b is in review, and then only PR 5 is left before the freeze.
+Linux review. PR 4b has merged (#37). PRs 4c, 4d and 5 are left before the freeze.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -285,12 +286,50 @@ runtime will be written in Efe, and its random generator and map hash multiply
 modulo 2^64, which Efe couldn't express. An executable's constants need a
 float's bits, and `exp` and `log` are usually written with them. These are
 built-ins, so they have to be in the format before it freezes. Decisions 284
-to 288 and the
+to 291 and the
 [record](../implementations/2026-12-23-bits-and-wrapping.md) have the rules.
 
 What compile-time autodiff may need waits for its own stage: summing down to
 another tensor's shape, adding at repeated indices, and choosing by a mask. No
 design says yet which of them the pass uses, and a guess frozen now would stay.
+
+## PR 4d · Moves change nothing
+
+The tests of PR 4c found a bug that is on `main` since PR 4. A value's last read
+moves it out of the struct that holds it, and a check that runs later no longer
+sees it. With
+`struct Out[N] { a: tensor[f32; N]; b: tensor[f32; N]; }`:
+
+```efe
+fn f(o: Out[_], u) {
+    let mut p = o;
+    let i = p.a;
+    p.b = u;
+    print(p.b, i);
+}
+```
+
+For an `o` of size 2, a `u` of size 3 is accepted. Adding `p.a` to the `print`
+makes the write an error, as it should be. A valid program can also stop, when
+the moved part is a field of a nested struct. The specification is right, and
+the interpreter is wrong. The PR comes after 4c and before the freeze commit
+(decision 292):
+
+- **The rule to prove:** moving a value never changes a program's result or its
+  errors. The place a value left keeps its type and sizes, rather than a copy of
+  the value, so nothing gets slower. If that doesn't work, the cost of the
+  alternative goes to the owner first.
+- Loops such as `s.items = push(s.items, x)` stay linear, and the allocation
+  tests prove it.
+- The same problem is looked for wherever a check or a result reads a value
+  after part of it moved: structs, layers, nested fields, enum payloads, lists
+  and maps.
+- PR 4b made the soundness mode skip fields that had just moved. Whether that
+  hid this bug is checked, and the skip becomes a comparison with the remembered
+  type.
+- movefuzz compares runs with moves on and off, with the text of the errors, and
+  generates structs and layers with sizes and untyped writes after a field's
+  last read. It is shown to find the bug with the fix taken out.
 
 ## PR 5 · Efe reader and freeze gate
 
