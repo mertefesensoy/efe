@@ -423,3 +423,84 @@ fn an_item_moves_only_when_the_read_and_the_write_name_it() {
         assert_eq!(out, format!("{want}\n"), "{body}");
     }
 }
+
+/// Programs in which a value moves out of a part of a struct or layer that a
+/// later write still checks, or needs (decision 292). With what each prints or
+/// says, moves on and off.
+#[test]
+fn a_check_sees_what_moved_out() {
+    let out = "struct In[N] { a: tensor[f32; N]; }\nstruct Out[N] { i: In[N]; a: tensor[f32; N]; b: tensor[f32; N]; }\nfn go(o: Out[_], u) { let mut p = o; BODY }\nfn main() { go(Out(i: In(a: ones(2)), a: ones(2), b: ones(2)), ones(SIZE)); }\n";
+    let gen_ = "struct G[type T] { v: T; l: list[T]; }\nfn go(o: G[_], x: list[u8], y: list[str], z: list[i16]) { let mut g = o; BODY }\nfn main() { go(G(v: VALUE, l: []), [1], [\"s\"], [1]); }\n";
+    let layer = "layer L { param a: tensor[f32; _, O]; param b: tensor[f32; O]; }\nfn u(x) -> _ { x }\nfn main() { let mut l = L(a: ones(2, 3), b: ones(3)); let i = l.a; l.b = u(ones(SIZE)); print(l.b, i); }\n";
+    let sized = |body: &str, n: &str| out.replace("BODY", body).replace("SIZE", n);
+    let generic = |body: &str, v: &str| gen_.replace("BODY", body).replace("VALUE", v);
+    let typed = |body: &str| {
+        format!(
+            "struct S {{ l: list[i64]; m: map[i64, i64]; i: I; }}\nstruct I {{ a: i64; b: i64; }}\nfn main() {{ let mut s = S(l: [2], m: [1: 2], i: I(a: 1, b: 2)); {body} }}\n"
+        )
+    };
+    let cases = [
+        // The size of a moved field still counts.
+        (
+            sized("let i = p.a; p.b = u; print(p.b, i);", "3"),
+            Err("(with N = 2)"),
+        ),
+        (
+            sized("let i = p.a; p.b = u; print(p.b, i);", "2"),
+            Ok("[1.0, 1.0] [1.0, 1.0]\n"),
+        ),
+        // A struct whose field moved out is still a valid one.
+        (
+            sized("let i = p.i.a; p.b = u; print(p.b, i);", "2"),
+            Ok("[1.0, 1.0] [1.0, 1.0]\n"),
+        ),
+        (layer.replace("SIZE", "4"), Err("(with O = 3)")),
+        (
+            layer.replace("SIZE", "3"),
+            Ok("[1.0, 1.0, 1.0] [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]\n"),
+        ),
+        // A moved field's type parameter, and an untyped number that has to
+        // fit the type a later write gives it.
+        (
+            generic("let i = g.v; g.l = hide(y); print(g.l, i);", "1_i64"),
+            Err("`T` is `i64` from field `v`"),
+        ),
+        (
+            generic("let i = g.v; g.l = hide(x); print(g.l, i);", "hide(300)"),
+            Err("300"),
+        ),
+        (
+            generic("let i = g.v; g.l = hide(x); print(g.l, i);", "hide(3)"),
+            Ok("[1] 3\n"),
+        ),
+        (
+            generic(
+                "let i = g.v; g.l = hide(x); g.l = hide(z); print(g.l, i);",
+                "hide(3)",
+            ),
+            Err("`T` is `u8`"),
+        ),
+        // A write inside a container needs the container.
+        (typed("let q = s.l; s.l[0] = 5; print(q);"), Ok("[2]\n")),
+        (typed("let q = s.m; s.m[1] = 5; print(q);"), Ok("[1: 2]\n")),
+        (
+            typed("let q = s.i; s.i.a = 5; print(q.a, q.b);"),
+            Ok("1 2\n"),
+        ),
+    ];
+    let still = Options {
+        moves: false,
+        ..Options::default()
+    };
+    for (src, want) in cases {
+        let src = src + "fn hide(x) -> _ { x }\n";
+        for options in [&Options::default(), &still] {
+            let got = common::outcome(&src, options).map(|(out, _)| out);
+            match (&want, &got) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "{src}"),
+                (Err(a), Err(b)) => assert!(b.contains(a), "{b}\n{src}"),
+                _ => panic!("wanted {want:?}, got {got:?}\n{src}"),
+            }
+        }
+    }
+}

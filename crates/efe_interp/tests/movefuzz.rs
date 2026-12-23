@@ -278,16 +278,19 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
             .stack_size(efe_interp::STACK_SIZE)
             .spawn_scoped(scope, || {
                 let mut out = Vec::new();
-                efe_interp::run(&module, &mut out, options).map(|_| out)
+                let run = efe_interp::run(&module, &mut out, options);
+                (run, String::from_utf8_lossy(&out).into_owned())
             })
             .unwrap()
             .join()
             .unwrap()
     });
+    let (run, out) = run;
     common::not_internal(&run, src);
     match run {
-        Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
-        Err(efe_interp::Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
+        Ok(_) => Ok(out),
+        // With what it printed before it stopped.
+        Err(efe_interp::Stop::Error(e)) => Err(out + &efe_interp::render(src, "t.efe", &e)),
         Err(other) => Err(format!("{other:?}")),
     }
 }
@@ -345,4 +348,219 @@ fn random_programs_run_the_same_with_moves_off() {
     );
     assert_eq!(nolower, 0, "every generated program lowers");
     assert!(ok > count * 9 / 10, "only {ok} ran to the end");
+}
+
+/// Structs and layers whose fields share a size or a type parameter
+/// (decision 292): a field's last read, then writes whose value the checker
+/// knows nothing of, which are checked against the fields still there.
+const SIZED: &str = "struct In[N] { a: tensor[f32; N]; n: i64; }
+struct Out[N] { i: In[N]; w: tensor[f32; N]; l: list[tensor[f32; N]]; k: i64; }
+struct Gen[type T] { v: T; l: list[T]; m: map[i64, T]; o: Option[T]; n: i64; }
+struct Both[N, type T] { g: Gen[T]; x: tensor[f32; N]; l: list[list[T]]; }
+struct Key[type K] where K: key { k: K; l: list[K]; }
+layer Lay { param w: tensor[f32; _, O]; param b: tensor[f32; O]; }
+fn u(x) -> _ { x }
+fn vecs(n: i64) -> list[tensor[f32; _]] { [ones(n)] }
+fn out(n: i64) -> Out[_] { Out(i: In(a: ones(n), n: 1), w: ones(n), l: vecs(n), k: 0) }
+fn grow[type T](xs: list[T], x: T) -> list[T] { push(xs, x) }
+";
+
+fn sized_value(r: &mut R) -> &'static str {
+    const VALUES: [&str; 26] = [
+        "ones(2)",
+        "ones(2)",
+        "ones(3)",
+        "zeros(2)",
+        "vecs(2)",
+        "vecs(3)",
+        "In(a: ones(2), n: 2)",
+        "In(a: ones(3), n: 3)",
+        "1",
+        "300",
+        "7_u8",
+        "7_i64",
+        "1.5",
+        "\"t\"",
+        "[1, 2]",
+        "[300]",
+        "li",
+        "lu",
+        "ls",
+        "[[1], [300]]",
+        "Option.Some(v: 5_u8)",
+        "Option.Some(v: 300)",
+        "Option.None",
+        "[1: 2]",
+        "[1: 7_u8]",
+        "ones(2, 3)",
+    ];
+    VALUES[usize::try_from(r.n(26)).expect("small")]
+}
+
+/// A value for a path of kind `kind`, mostly one that fits.
+fn fitting_value(r: &mut R, kind: char) -> &'static str {
+    let fits: &[&str] = match kind {
+        't' => &["ones(2)", "zeros(2)", "ones(3)"],
+        'n' => &["1", "7_i64"],
+        'v' => &["1", "7_i64", "300"],
+        'm' => &["[1: 2]", "[1: 300]"],
+        'o' => &["Option.Some(v: 5)", "Option.None"],
+        'l' => &["li", "li", "vecs(2)"],
+        _ => return sized_value(r),
+    };
+    if r.n(8) == 0 {
+        return sized_value(r);
+    }
+    fits[usize::try_from(r.n(fits.len() as u64)).expect("small")]
+}
+
+/// A path of a program's variables, with what kind of value it holds.
+const PATHS: [(&str, char); 25] = [
+    ("p.i.a", 't'),
+    ("p.i", 's'),
+    ("p.i.n", 'n'),
+    ("p.w", 't'),
+    ("p.l", 'l'),
+    ("p.l[0]", 't'),
+    ("p.k", 'n'),
+    ("g.v", 'v'),
+    ("g.l", 'l'),
+    ("g.l[0]", 'v'),
+    ("g.m", 'm'),
+    ("g.m[1]", 'v'),
+    ("g.o", 'o'),
+    ("g.n", 'n'),
+    ("b.g.v", 'v'),
+    ("b.g.l", 'l'),
+    ("b.g", 's'),
+    ("b.x", 't'),
+    ("b.l", 'l'),
+    ("b.l[0]", 'l'),
+    ("k.k", 'v'),
+    ("k.l", 'l'),
+    ("y.w", 't'),
+    ("y.b", 't'),
+    ("p.i.a[0]", 'n'),
+];
+
+fn sized_stmt(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
+    let path = |r: &mut R| PATHS[usize::try_from(r.n(25)).expect("small")];
+    match r.n(if depth < 2 { 14 } else { 11 }) {
+        0..=2 => {
+            let (p, _) = path(r);
+            write!(out, "let q{names} = {p};").unwrap();
+            // Kept until later, or dropped here.
+            if r.n(3) == 0 {
+                write!(out, " print(q{names});").unwrap();
+            }
+            *names += 1;
+        }
+        3..=6 => {
+            let (p, kind) = path(r);
+            write!(out, "{p} = u({});", fitting_value(r, kind)).unwrap();
+        }
+        7 => {
+            let ((to, a), (from, b)) = (path(r), path(r));
+            if a == b {
+                write!(out, "{to} = u({from});").unwrap();
+            } else {
+                write!(out, "print({from});").unwrap();
+            }
+        }
+        8 => {
+            let (p, x) = [
+                ("p.l", "ones(2)"),
+                ("g.l", "g.v"),
+                ("b.l", "b.g.l"),
+                ("k.l", "k.k"),
+            ][usize::try_from(r.n(4)).expect("small")];
+            write!(out, "{p} = grow({p}, {x});").unwrap();
+        }
+        9 => write!(
+            out,
+            "print({});",
+            ["p", "g", "b", "k", "p.i", "b.g"][usize::try_from(r.n(6)).expect("small")]
+        )
+        .unwrap(),
+        10 => out.push_str(
+            ["c = p; p = out(2);", "h = g;", "p = c;", "g = h;"]
+                [usize::try_from(r.n(4)).expect("small")],
+        ),
+        11 => {
+            out.push_str("if u(true) { ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" } else { ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" }");
+        }
+        12 => {
+            out.push_str("for j in 0..2 { ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" }");
+        }
+        _ => {
+            out.push_str("match g.o { Option.Some(v) => { print(v); ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" } Option.None => {} }");
+        }
+    }
+    out.push('\n');
+}
+
+fn sized_stmts(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
+    for _ in 0..=r.n(3) {
+        sized_stmt(r, depth, names, out);
+    }
+}
+
+fn sized_program(r: &mut R) -> String {
+    let mut body = String::new();
+    let mut names = 0;
+    for _ in 0..3 + r.n(6) {
+        sized_stmt(r, 0, &mut names, &mut body);
+    }
+    let (v, l) = [
+        ("1", "[2]"),
+        ("u(300)", "[]"),
+        ("u(1)", "u([300])"),
+        ("7_u8", "[2]"),
+        ("7_i64", "[2]"),
+        ("\"a\"", "[\"b\"]"),
+    ][usize::try_from(r.n(6)).expect("small")];
+    // The parameters' types leave sizes and type arguments open.
+    format!(
+        "{SIZED}fn go(p0: Out[_], g0: Gen[_], b0: Both[_, _], k0: Key[_], y0: Lay, li: list[i64], lu: list[u8], ls: list[str]) {{\nlet mut p = p0;\nlet mut g = g0;\nlet mut b = b0;\nlet mut k = k0;\nlet mut y = y0;\nlet mut c = p;\nlet mut h = g;\n{body}}}\nfn main() {{\ngo(out(2), Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.Some(v: {v}), n: 1), Both(g: Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.None, n: 1), x: ones(2), l: [{l}]), Key(k: 1, l: [2]), Lay(w: ones(2, 3), b: ones(3)), [1, 2], [3, 4], [\"s\"]);\n}}\n"
+    )
+}
+
+#[test]
+fn sized_structs_and_layers_run_the_same_with_moves_off() {
+    let count = env("EFE_MOVEFUZZ").unwrap_or(400).max(400);
+    let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut r = R(seed);
+    let (mut ran, mut stopped, mut uncompiled) = (0, 0, 0);
+    for _ in 0..count {
+        let src = sized_program(&mut r);
+        if efe_ir::lower_source(&src).is_none() {
+            uncompiled += 1;
+            if let Ok(dir) = std::env::var("EFE_DUMP") {
+                std::fs::write(format!("{dir}/n{uncompiled}.efe"), &src).unwrap();
+            }
+            continue;
+        }
+        let moved = result(&src, &Options::default());
+        let mut plain = Options::default();
+        plain.moves = false;
+        let still = result(&src, &plain);
+        assert_eq!(moved, still, "seed {seed}\n{src}");
+        if moved.is_ok() {
+            ran += 1;
+        } else {
+            stopped += 1;
+        }
+    }
+    eprintln!(
+        "{count} programs with sizes (seed {seed}): {ran} ran, {stopped} stopped, {uncompiled} don't compile"
+    );
+    assert!(ran > count / 20 && stopped > count / 20);
 }

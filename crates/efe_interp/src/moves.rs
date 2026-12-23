@@ -80,6 +80,11 @@ pub(crate) enum Step {
     /// A list's item, by a key that is the same wherever this path is read
     /// or written.
     Index(Key),
+    /// Ends the path of a container that a write inside it needs, whatever its
+    /// other parts hold: `g.l[0] = 5` needs the list in `g.l` though nothing
+    /// reads it after. The container can't move out before that write, and a
+    /// part of it can. Only in a live path.
+    Shell,
 }
 
 /// What names an item the same at a read and at a write (decision 190).
@@ -711,7 +716,7 @@ impl<'f> Analysis<'f> {
         let ty = self.f.values.get(v.0 as usize);
         let (dims, open): (&[DefId], bool) = match ty {
             Some(Ty::Struct { def, dims, .. }) => match self.m.struct_of(*def) {
-                Some(s) => (&s.dims, dims.iter().any(|d| *d == Dim::Unknown)),
+                Some(s) => (&s.dims, dims.contains(&Dim::Unknown)),
                 None => return Vec::new(),
             },
             Some(Ty::Layer { def, .. }) => match self.m.layer_of(*def) {
@@ -788,7 +793,7 @@ impl<'f> Analysis<'f> {
     fn all_but(&self, s: SlotId, p: &[Step], w: &[Step]) -> Option<Vec<Path>> {
         let field = |step: &Step| match step {
             Step::Field(i) => Some(*i),
-            Step::Index(_) => None,
+            Step::Index(_) | Step::Shell => None,
         };
         let mut ty: &'f Ty = &self.f.slots.get(s.0 as usize)?.ty;
         for step in p {
@@ -848,7 +853,8 @@ impl<'f> Analysis<'f> {
                 OpKind::LocalGet(s2) if *s2 == s => {
                     let mut seen = Vec::new();
                     self.observed(op.result, &[], s, &mut HashMap::new(), &mut seen);
-                    if !seen.is_empty() {
+                    let needed = |q: &Path| q.last() != Some(&Step::Shell) || overlaps(q, path);
+                    if seen.iter().any(needed) {
                         return false;
                     }
                 }
@@ -953,6 +959,9 @@ impl<'f> Analysis<'f> {
                     let mut sub = Vec::new();
                     self.observed(u.result, at, s, paths, &mut sub);
                     let field = extend(at, step);
+                    if !at.is_empty() {
+                        out.push(extend(at, Step::Shell));
+                    }
                     out.extend(sub.into_iter().filter(|q| !q.starts_with(&field)));
                     if self.strict && matches!(kind, OpKind::FieldSet { .. }) {
                         out.extend(
