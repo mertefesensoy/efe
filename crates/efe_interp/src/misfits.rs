@@ -788,6 +788,47 @@ mod tests {
         efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"))
     }
 
+    /// A chain 100,000 deep on a stack that recursion through it would use up.
+    #[test]
+    fn a_deep_value_takes_no_stack() {
+        let search = || {
+            let m = module(
+                "enum Chain[type T] { More(v: T, next: Chain[T]), End }
+                 fn main() { print(Chain.More(v: 1, next: Chain.End)); }",
+            );
+            let types = Types::new(&m);
+            let def = m.enums[0].def;
+            let number = |n| Value::Tensor(Tensor::i64(n).with_weak(true));
+            let RtKind::List(weak_int) = &weak(RtKind::List).kind else {
+                unreachable!()
+            };
+            let ty = types.node(RtKind::Enum(def, Box::new([Rc::clone(weak_int)])));
+            let link = |variant, fields: Vec<Value>| {
+                let ty = Some(Rc::clone(&ty));
+                let fields = fields.into();
+                Value::Enum(Rc::new(EnumVal {
+                    def,
+                    variant,
+                    fields,
+                    ty,
+                }))
+            };
+            let mut v = link(0, vec![number(300), link(1, Vec::new())]);
+            for _ in 0..100_000 {
+                v = link(0, vec![number(1), v]);
+            }
+            let left = types.leaves(&v);
+            assert!(left.iter().any(|l| l.number.as_int() == Some(300)));
+            assert!(left.iter().all(|l| l.route() == [Part::Arg(0)]));
+        };
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(search)
+            .expect("spawn")
+            .join()
+            .expect("found without recursion");
+    }
+
     /// Places in blocks against a set that moves each of them.
     #[test]
     fn places_match_a_plain_set() {

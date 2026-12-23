@@ -2527,6 +2527,10 @@ constants as patterns, unreachable arms, and the example.
   9;` is, because `constant_expr` accepts names of top-level constants and
   adaptive locals only. A typed local constant should fold through
   arithmetic too, so it can be a pattern.
+- **TODO: converting one of two swapped type parameters** takes twice as long for
+  each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
+  Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
+  `main` too; found by movefuzz in PR 4d.
 - **TODO: sort coverage intervals once** (from G2b's choice 19): coverage
   re-sorts and re-merges the intervals for every alternative, quadratic in
   an arm's alternatives; 20,000 integer arms take 4.8 s to check on Linux

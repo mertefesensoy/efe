@@ -43,13 +43,13 @@ ever read for the last time.
 | File | Change |
 |------|--------|
 | `crates/efe_interp/src/moves.rs` | Finds the moves whose place a later check looks at (`CHECKED`), counts the part an op goes through as needed (`Step::Shell`), and gives a loop's key a new item in each pass (`Step::Except`). |
-| `crates/efe_interp/src/misfits.rs` | New: which untyped numbers in a value can't become which types, kept up to date by lists, maps and tensors. |
+| `crates/efe_interp/src/misfits.rs` | New: which untyped numbers in a value can't become which types, by the part of the type they meet, kept up to date by lists, maps and tensors. |
 | `crates/efe_interp/src/value.rs`, `value/list.rs`, `value/tensor.rs`, `map.rs`, `index.rs` | `Value::Moved` can hold the type and the misfits of the value that left. A change to a list, map or tensor updates its index if it has one. |
 | `crates/efe_interp/src/interp.rs`, `interp/checks.rs`, `interp/maps.rs`, `interp/sites.rs` | Leave these behind, and check and convert against them. A conversion keeps the type a container carries. |
 | `crates/efe_interp/src/carried.rs` | A moved part's type and sizes count in its struct's type. `settle` gives the type after a conversion. |
 | `crates/efe_interp/src/interp/sound.rs` | The soundness mode compares moved parts instead of skipping them. |
 | `crates/efe_interp/tests/movefuzz.rs` | Two new generators: structs and layers with sizes and type parameters, and untyped numbers near the types' limits. All compare the output before an error too. |
-| `crates/efe_interp/tests/moves.rs`, `tests/allocations.rs`, `src/work.rs` | The reduced programs, and loops that must stay linear, by bytes and by comparisons. |
+| `crates/efe_interp/tests/moves.rs`, `tests/allocations.rs`, `src/work.rs` | The reduced programs, values 100,000 deep, and loops that must stay linear, by bytes and by comparisons. |
 
 ## 3. Implementation Approach
 
@@ -68,17 +68,26 @@ place keeps the first number that each type refuses, which is all the error can
 depend on.
 
 **A list, map or tensor keeps its own index of them**, once it has been asked.
-Otherwise finding them would read every number in every pass. The index groups
-the numbers by which types they don't fit and by which part of the type they
-meet, with a sorted set of positions per group. A push, a write or a removal at
-the end updates it in logarithmic time, and the first of each group is what the
-place keeps. A map also counts its removed entries, because an error numbers an
-entry among those still there. A container that is never asked has no index, and
-pays eight bytes for its place.
+Otherwise finding them would read every number in every pass. A change only notes
+the place it wrote; the next question reads the places noted. The index groups the
+numbers by which types they don't fit and by which part of the type they meet,
+with a sorted set of places per group, and the first of each group is what the
+place keeps. The sets are blocks of up to 512 places, each with an offset, so that
+removing a list's first item moves the places after it by changing one number per
+block. A map also counts its removed entries, because an error numbers an entry
+among those still there. A container that is never asked has no index, and pays
+eight bytes for its place.
 
-**An enum that holds itself has a limit.** The index looks at most 64 enum values
-deep, because such a value has no bound. The place keeps a deeper part whole, so
-the next change to it copies (section 6).
+**In a struct or enum, that part is a type parameter.** The declaration says which
+one: with `enum Chain[type T] { More(v: T, next: Chain[T]), End }`, every number in
+a chain meets `T`, at any depth. So an enum that holds itself has as few groups as
+one that doesn't. In `enum Turn[type X, type Y] { Go(a: X, next: Turn[Y, X]) }` the
+two change places at each level, and the declaration says that too. An enum never
+changes, so the interpreter remembers what it found in each one, in a table beside
+the values: an enum's node has no room left in the 64 bytes that decision 145's
+test allows. A weak reference keeps an address in it from naming a later value.
+Finding the numbers uses a list of work instead of recursion, so depth costs no
+stack.
 
 **A loop's key means another item in the next pass.** A path through a key that
 the loop computes becomes, for the pass before, a path through any item. A write
@@ -97,7 +106,7 @@ Every place in the interpreter where a value leaves the one that held it:
 |---|---|---|
 | A value's last use takes it (`Moves::takes`) | Nothing: no later op names it. An error in the same op uses the value in hand. | `a_value_read_again_is_not_moved` |
 | A variable's last read takes it (`LAST_READ`) | Nothing before the next write, which checks the new value only | `the_edges_of_path_liveness` |
-| A field of a value (`FIELD_OUT`) | A `field_set` of another field: it reads all the others, so the field doesn't move. One of the same field doesn't look at it. | `the_edges_of_path_liveness` |
+| A field of a value (`FIELD_OUT`) | A `field_set` of another field: it reads all the others, so the field doesn't move. One of the same field doesn't look at it. | `a_check_sees_what_moved_out` (its case out of a parameter) |
 | A field of a variable's struct (`PLACE_OUT`) | Sizes: a write to another field of a struct, a nested one or a layer | `a_check_sees_what_moved_out` |
 | | Type arguments and `where` clauses: a write to a generic struct | `a_check_sees_what_moved_out` |
 | | The conversion of untyped numbers by such a write | `a_conversion_sees_the_numbers_that_moved_out` |
@@ -106,7 +115,8 @@ Every place in the interpreter where a value leaves the one that held it:
 | An item at a key the loop computes | The next pass, under another key | `a_loop_key_names_another_item_in_the_next_pass` |
 | A read inside a path, as in `s.xs[s.i]` | The rest of the path | `a_read_inside_a_path_may_take_the_variable` |
 | An enum's fields, in a `match` arm | Nothing: only the last use of the enum moves them, and an enum in a variable moves as a whole | `a_matched_value_read_again_is_not_moved` |
-| A list a `for` walks | Nothing moves: the loop holds the list and shares its items | `every_program_runs_the_same_with_moves_off` |
+| A list a `for` walks | Nothing moves: the loop holds the list and shares its items | `a_loop_walks_the_list_as_it_was_when_it_started` |
+| Numbers inside an enum or struct that holds itself | The conversion, at any depth and through swapped parameters | `numbers_are_found_at_any_depth`, `a_parameter_is_followed_through_an_enum_that_swaps_two` |
 | Parts taken inside one op: a conversion, `concat`, a new struct | Nothing: the op owns the value, and an error ends the program | `a_conversion_sees_the_numbers_that_moved_out` |
 
 What can look at a place later: `agree_with_others` (sizes), `fields_agree` (type
@@ -121,7 +131,9 @@ meets them, converting `v` to a type `t` stops at the first `x_i` outside the
 range of the element type that `t` gives it. Let `K(x)` be the set of number
 types that can't hold `x`. Two numbers with the same `K` and the same part of `t`
 are refused by the same types, so only the first of them can be the one the error
-names. The groups `(part, K)` are few: `K` takes about 30 values in all.
+names. The groups `(part, K)` are few: `K` takes about 30 values in all, and a
+declared type has a fixed number of parts, since a type parameter counts as one at
+any depth.
 The place therefore keeps at most one number per group, sorted by position, and
 the first one that `t` refuses is the first that `v` has.
 
@@ -134,6 +146,11 @@ the first one that `t` refuses is the first that `v` has.
 - **The first misfit of each kind, not the smallest and largest number.** Those
   two say whether a list fits, but not which item the error names. They also
   have to be searched for again when the largest one is replaced.
+- **Looking only 64 enum values deep and keeping the rest whole** was the first
+  version. It copied a list of enums 100 deep in every pass: 8.0 s for 40,000 steps
+  against 61 ms on `main`. Grouping by type parameter needs no limit.
+- **A plain sorted set of places** renumbered every place after a removed item. A
+  queue of 40,000 steps took 39.7 s against 0.2 s on `main`.
 - **Counting a check as a full read** was the simpler choice. It copies the value
   in every pass of eight ordinary loops (section 6).
 - **Letting go of a shared value after the last check** keeps the loop linear only
@@ -147,66 +164,7 @@ the first one that `t` refuses is the first that `v` has.
 
 ## 6. Verification
 
-**Each mistake put back alone** is found by a named test and by a fuzzer, with a
-random seed each time:
-
-| Mistake put back | Found by the named test | Found by the fuzzer's generator |
-|---|---|---|
-| Nothing is left behind | `a_check_sees_what_moved_out`, `a_conversion_sees_the_numbers_that_moved_out` | sizes, untyped numbers |
-| Untyped numbers leave only their type | the same two | untyped numbers |
-| A write inside doesn't need its container | `a_check_sees_what_moved_out` | sizes, untyped numbers |
-| A loop's key names the same item in the next pass | `a_loop_key_names_another_item_in_the_next_pass` | untyped numbers |
-| A write to an item doesn't look at the others | `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
-| The type left behind stays untyped after a conversion | the first two | untyped numbers |
-| A changed item keeps its old number in the index | `a_list_keeps_its_index_right` | untyped numbers |
-| A pushed number is missing from the index | `a_list_keeps_its_index_right`, `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
-
-The generator of untyped numbers first missed the fourth and the seventh, and
-found the sixth in one run of three. It now also writes loops by key, loops that
-put a value back, and two writes beside one moved place. The older generator
-finds none of the eight.
-
-**Time.** Median milliseconds of a whole run, `main` (`c2b4fcb`) and this branch
-in turn, on Windows with no other build running. Each program takes untyped
-numbers out of a generic struct, list or map, writes a part that is checked with
-them, and puts them back:
-
-| Program | 10,000 steps | 20,000 | 40,000 |
-|---|---|---|---|
-| list, changed after the check | 23 / 26 | 36 / 41 | 47 / 63 |
-| list, changed before the check | 26 / 30 | 36 / 48 | 55 / 67 |
-| list, check on a path not taken | 24 / 26 | 33 / 39 | 58 / 72 |
-| list, `pop` | 24 / 29 | 34 / 45 | 49 / 75 |
-| map | 27 / 30 | 37 / 45 | 69 / 80 |
-| map, first entry removed | 58 / 68 | 96 / 112 | 120 / 155 |
-| tensor | 30 / 42 | 43 / 64 | 61 / 98 |
-| list in a list | 24 / 31 | 42 / 55 | 53 / 89 |
-| list of enums 10 deep | 22 / 95 | 35 / 174 | 63 / 411 |
-| **list of enums 100 deep** | 25 / 619 | 28 / 1,973 | 61 / 7,964 |
-| **list inside an enum 100 deep** | 1,246 / 1,873 | 2,328 / 4,189 | 5,127 / 13,168 |
-
-Six pairs each, two for the last two rows. All are linear but those two, which
-pass the limit of 64. Before the index existed, the first row took 1,083, 2,879
-and 11,247 ms on this branch (one run each).
-
-Ordinary programs of 300,000 steps, 10 or 16 pairs: typed appends 182 / 180, calls
-274 / 275, untyped appends 63 / 61, item writes 280 / 290 and map writes
-371 / 393. A typed field that moves past a checked write pays for the type it
-leaves: 105 / 139, about 0.1 µs a pass. The training examples show no difference.
-
-**Checks.** 1,186 debug and 1,187 release tests; formatting, clippy, docs and the
-build on Rust 1.85. On this branch, fresh seeds: movefuzz 40,000 (102146631),
-18,000 with sizes (59949227, 45574567, 2047702343) and 18,000 with untyped
-numbers (2117204465, 3112756531, 1787742217); boundaryfuzz 60,000 (3082446487);
-100,000 bit calls (3843554691, 3165020959). The soundness mode over 300,000
-expressions (2935402631, 3901061147, 2226087747), 20,000 routes (523305227) and
-the interpreter's whole suite finds only the two exceptions the specification
-lists.
-
-**Not checked:** Linux and macOS, before CI. Only about 1 in 12 generated
-programs with untyped numbers runs to its end; the others stop at an error, whose
-text and earlier output are compared. No generator makes an enum that holds
-itself: `a_conversion_sees_the_numbers_that_moved_out` runs three depths.
+RESULTS
 
 ## 7. Related Docs
 

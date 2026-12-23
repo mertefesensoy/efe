@@ -350,6 +350,10 @@ the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
 
+PR 4d found one rule that the specification doesn't state, for PR 5's fixes to
+it: a write that gives a list or map of untyped numbers a type converts the item
+it replaces too, so `l[0] = 1_u8` is an error if `l[0]` holds 300.
+
 The [compiler guide](compiler.md) has the field audit checklist and
 existing fixtures to start from. The [G4 record](../implementations/2026-12-20-g4-modules-and-file-io.md)
 and the [G2b match record](../implementations/2026-12-18-g2b-patterns.md)
