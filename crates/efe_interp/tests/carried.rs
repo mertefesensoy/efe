@@ -967,3 +967,69 @@ fn two[type T](x, y) -> list[T] { let l: list[T] = [x, y]; l }
         );
     }
 }
+
+#[test]
+fn a_struct_s_fields_agree_on_a_type_parameter() {
+    // As an enum's do (decision 193). A list of `S[i64]` could hold one whose
+    // second field was a text, and reading it printed `i64`.
+    let decls = "struct S[type T] { a: T; b: T; }
+struct M[type T] { m: map[str, T]; x: T; }
+fn u(x) -> _ { x }
+fn sum2(l: list[S[i64]]) -> i64 { l[0].a + l[0].b }
+fn bytes_of(l: list[S[u8]]) -> u8 { l[0].a + l[0].b }
+";
+    let main = |body: &str| format!("{decls}fn main() {{ {body} }}\n");
+    for (body, out) in [
+        ("print(sum2(u([S(a: u(1_i64), b: u(2_i64))])));", "3\n"),
+        // An untyped number takes the other field's type.
+        ("print(bytes_of(u([S(a: u(1), b: u(2_u8))])));", "3\n"),
+        (
+            "let mut s: _ = u(S(a: 1_u8, b: 2_u8)); s.b = u(3); print(bytes_of(u([s])));",
+            "4\n",
+        ),
+        // Sizes may differ.
+        (
+            "print(S(a: u(ones(1)), b: u(ones(2))));",
+            "S(a: [1.0], b: [1.0, 1.0])\n",
+        ),
+        (
+            "print(M(m: u([\"k\": 1_u8]), x: u(2)));",
+            "M(m: [\"k\": 1], x: 2)\n",
+        ),
+    ] {
+        assert_eq!(run(&main(body)), out, "{body}");
+    }
+    for (body, want) in [
+        (
+            "print(S(a: u(1_i64), b: u(\"s\")));",
+            "`S`'s `T` is `i64` from field `a` but `str` from field `b`",
+        ),
+        (
+            "print(M(m: u([\"k\": 1_u8]), x: u(\"s\")));",
+            "`M`'s `T` is `u8` from field `m` but `str` from field `x`",
+        ),
+        (
+            "print(S(a: u(ones(1)), b: u(ones(1, 1))));",
+            "`S`'s `T` is `tensor[{float}; 1]` from field `a` but `tensor[{float}; 1, 1]` from field `b`",
+        ),
+        // A write by name, and one of a value whose type isn't known.
+        (
+            "let mut s: _ = u(S(a: 1_i64, b: 2_i64)); s.b = \"s\"; print(s);",
+            "`S`'s `T` is `i64` from field `a` but `str` from field `b`",
+        ),
+        (
+            "let mut s = S(a: u(1_i64), b: u(2_i64)); s.b = u(\"s\"); print(s);",
+            "`S`'s `T` is `i64` from field `a` but `str` from field `b`",
+        ),
+        (
+            "print(S(a: u(1_u8), b: u(300)));",
+            "field `b` is 300, and `u8` holds only 0 to 255",
+        ),
+    ] {
+        let e = error(&main(body));
+        assert!(
+            e.starts_with(&format!("runtime error: {want}")),
+            "{body}\n{e}"
+        );
+    }
+}

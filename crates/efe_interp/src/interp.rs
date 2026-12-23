@@ -1540,7 +1540,8 @@ impl<'m, 'o> Interp<'m, 'o> {
             } => {
                 let b = self.get(fr, *base, at)?;
                 let v = self.get(fr, *value, at)?;
-                self.field_set(b, name, *index, v, &op.ty, at)
+                let v = self.field_set(b, name, *index, v, &op.ty, at)?;
+                self.settled(fr.func, op, v)
             }
             OpKind::EnumNew {
                 def,
@@ -1557,7 +1558,8 @@ impl<'m, 'o> Interp<'m, 'o> {
                     vals.push(self.get(fr, *v, at)?);
                 }
                 let layer = matches!(op.kind, OpKind::LayerNew { .. });
-                self.construct(*def, vals, layer, at)
+                let v = self.construct(*def, vals, layer, at)?;
+                self.settled(fr.func, op, v)
             }
             OpKind::Builtin {
                 func:
@@ -2320,8 +2322,20 @@ impl<'m, 'o> Interp<'m, 'o> {
         Ok(if layer {
             Value::Layer(agg)
         } else {
-            self.held_to_bounds(Value::Struct(agg), at)?
+            Value::Struct(agg)
         })
+    }
+
+    /// `v`, built or written by `op`: a generic struct whose type arguments
+    /// the op's type doesn't fix has fields that agree on them, and keeps its
+    /// declaration's `where` clause.
+    #[inline]
+    fn settled(&self, func: FuncId, op: &Op, v: Value) -> R<Value> {
+        let v = match self.site(func, op) {
+            Site::Settled => v,
+            _ => self.fields_agree(v).map_err(|e| self.fail(e, op.span))?,
+        };
+        self.held_to_bounds(v, op.span)
     }
 
     /// `v`, a struct or an enum just built or written, held to the `where`
@@ -2550,7 +2564,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         Ok(if layer {
             Value::Layer(agg)
         } else {
-            self.held_to_bounds(Value::Struct(agg), at)?
+            Value::Struct(agg)
         })
     }
 
@@ -3279,6 +3293,17 @@ impl<'m, 'o> Interp<'m, 'o> {
         Fail::new(format!(
             "{what} should be `{want}`{bound}, but it is `{shown}`"
         ))
+    }
+}
+
+/// True if `ty` names the type parameter `p`.
+fn names_type(ty: &Ty, p: DefId) -> bool {
+    match ty {
+        Ty::Param(q) => *q == p,
+        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().any(|a| names_type(a, p))
+        }
+        _ => false,
     }
 }
 

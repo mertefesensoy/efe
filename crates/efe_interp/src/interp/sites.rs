@@ -29,6 +29,9 @@ pub(super) enum Site {
     Sized(Box<[Option<Rc<RtTy>>]>, RefCell<Option<Rc<RtTy>>>),
     Push(Rc<RtTy>),
     Map(Rc<RtTy>, Rc<RtTy>),
+    /// A struct or layer built or written where it has no type arguments, or
+    /// closed ones: its fields agree on them already.
+    Settled,
     Insert(Rc<RtTy>, Rc<RtTy>),
 }
 
@@ -142,6 +145,16 @@ impl Interp<'_, '_> {
                     return None;
                 }
                 self.types.closed(elem).map(Site::Push)
+            }
+            (OpKind::StructNew { .. } | OpKind::FieldSet { .. }, Ty::Struct { def, args, .. })
+                if !args.is_empty() || self.m.struct_of(*def)?.type_params.is_empty() =>
+            {
+                args.iter()
+                    .all(|a| self.types.closed(a).is_some())
+                    .then_some(Site::Settled)
+            }
+            (OpKind::LayerNew { .. } | OpKind::FieldSet { .. }, Ty::Layer { .. }) => {
+                Some(Site::Settled)
             }
             (OpKind::MapNew(_), Ty::Map { args }) => Some(Site::Map(
                 self.types.closed(args.first()?)?,

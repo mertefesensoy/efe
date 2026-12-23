@@ -187,6 +187,16 @@ impl fmt::Debug for RtTy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Clash;
 
+/// A struct's field whose value doesn't agree with the earlier ones on what a
+/// type parameter is.
+pub(crate) struct FieldClash {
+    pub(crate) param: usize,
+    /// What the earlier fields made it.
+    pub(crate) bound: Option<Rc<RtTy>>,
+    pub(crate) field: usize,
+    pub(crate) got: Rc<RtTy>,
+}
+
 /// The carried types of one run: the module's declarations' flags, and the
 /// shared nodes.
 pub(crate) struct Types<'m> {
@@ -567,13 +577,12 @@ impl<'m> Types<'m> {
     }
 
     /// The type arguments struct `a` has by what its fields hold. Two sizes
-    /// that differ are `_`; a different kind, element type or rank clashes,
-    /// and gives the parameter and the field.
+    /// that differ are `_`; a different kind, element type or rank clashes.
     pub(crate) fn struct_args(
         &self,
         a: &Agg,
         layout: &StructLayout,
-    ) -> Result<Box<[Rc<RtTy>]>, (usize, usize)> {
+    ) -> Result<Box<[Rc<RtTy>]>, FieldClash> {
         let params = &layout.type_params;
         if params.is_empty() {
             return Ok(Box::new([]));
@@ -582,8 +591,14 @@ impl<'m> Types<'m> {
         for (i, (f, val)) in layout.fields.iter().zip(a.fields.iter()).enumerate() {
             if names_param(&f.ty) {
                 let got = self.of_value(val);
-                self.bind_params(&f.ty, &got, params, &mut binds, LOOSE, 0)
-                    .map_err(|k| (k, i))?;
+                if let Err(param) = self.bind_params(&f.ty, &got, params, &mut binds, LOOSE, 0) {
+                    return Err(FieldClash {
+                        param,
+                        bound: binds.swap_remove(param),
+                        field: i,
+                        got,
+                    });
+                }
             }
         }
         Ok(binds

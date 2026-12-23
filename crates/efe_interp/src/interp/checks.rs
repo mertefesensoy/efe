@@ -794,6 +794,56 @@ impl<'m> Interp<'m, '_> {
         Ok(())
     }
 
+    /// Struct `v`, just built or written, whose fields must agree on what each
+    /// type parameter is, as an enum's do (decision 193): a different kind,
+    /// element type or rank is an error, and an untyped number takes the type
+    /// the other fields fixed. Sizes may differ. Before, a list of `S[i64]`
+    /// could hold one whose second field was a text.
+    #[inline(never)]
+    pub(super) fn fields_agree(&self, v: Value) -> Result<Value, Fail> {
+        let Value::Struct(mut a) = v else {
+            return Ok(v);
+        };
+        let Some(layout) = self
+            .m
+            .struct_of(a.def)
+            .filter(|l| !l.type_params.is_empty())
+        else {
+            return Ok(Value::Struct(a));
+        };
+        let params = &layout.type_params;
+        let args = self.types.struct_args(&a, layout).map_err(|c| {
+            let earlier = layout.fields[..c.field]
+                .iter()
+                .find(|f| super::names_type(&f.ty, params[c.param]))
+                .map_or("?", |f| f.name.as_str());
+            Fail::new(format!(
+                "`{}`'s `{}` is `{}` from field `{earlier}` but `{}` from field `{}`",
+                self.m.def_name(a.def),
+                self.m.def_name(params[c.param]),
+                c.bound
+                    .as_ref()
+                    .map_or_else(|| "_".to_owned(), |b| self.types.show(b)),
+                self.types.show(&c.got),
+                layout.fields[c.field].name
+            ))
+        })?;
+        if args.iter().any(|t| t.flags & HAS_DT != 0) && a.fields.iter().any(holds_weak) {
+            for (f, val) in layout
+                .fields
+                .iter()
+                .zip(Rc::make_mut(&mut a).fields.iter_mut())
+            {
+                if holds_weak(val) {
+                    let t = self.types.target(&f.ty, params, &args, 0);
+                    let old = std::mem::replace(val, Value::Unit);
+                    *val = self.convert(old, &t, Spot::Field(f.name.as_str()))?;
+                }
+            }
+        }
+        Ok(Value::Struct(a))
+    }
+
     /// The type arguments `v`, a struct or an enum, carries against the
     /// `where` clause of its declaration (decision 263). A parameter nothing
     /// in `v` says holds: `Option.None` of a key.
