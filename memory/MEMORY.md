@@ -2280,7 +2280,10 @@ constants as patterns, unreachable arms, and the example.
   liveness, like `If`'s or `For`'s; G2's `match` is one). Run the fuzzer
   with `EFE_MOVEFUZZ=20000` in release after changing the pass. A moved slot is `None` and a
   moved field `Value::Moved`: reading either must stay an internal error,
-  and `moves.rs`'s on/off test must keep passing.
+  and `moves.rs`'s on/off test must keep passing. A new op that *checks* one
+  part of a value against the others must count as looking at them
+  (`CHECKED`, decision 292), and a new way to change a list, map or tensor
+  must update its `misfits` index.
 - **A `check` reason needs a golden;** unit-typed `check` ops print without
   `%n =` (`check %1, dropped_tail`), which `constructs.rs` reads too.
 - **Integer literal values** come only from `efe_lexer::int_value` (any

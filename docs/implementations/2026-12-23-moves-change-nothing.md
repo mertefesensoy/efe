@@ -76,6 +76,10 @@ place keeps. A map also counts its removed entries, because an error numbers an
 entry among those still there. A container that is never asked has no index, and
 pays eight bytes for its place.
 
+**An enum that holds itself has a limit.** The index looks at most 64 enum values
+deep, because such a value has no bound. The place keeps a deeper part whole, so
+the next change to it copies (section 6).
+
 **A loop's key means another item in the next pass.** A path through a key that
 the loop computes becomes, for the pass before, a path through any item. A write
 to `xs[i]` then takes `i` out of it, so `xs[i] = push(xs[i], v)` still moves. A
@@ -142,6 +146,25 @@ the first one that `t` refuses is the first that `v` has.
   moved field, which is where the wrong size was.
 
 ## 6. Verification
+
+**Each mistake put back alone** is found by a named test and by a fuzzer, with a
+random seed each time:
+
+| Mistake put back | Found by the named test | Found by the fuzzer's generator |
+|---|---|---|
+| Nothing is left behind | `a_check_sees_what_moved_out`, `a_conversion_sees_the_numbers_that_moved_out` | sizes, untyped numbers |
+| Untyped numbers leave only their type | the same two | untyped numbers |
+| A write inside doesn't need its container | `a_check_sees_what_moved_out` | sizes, untyped numbers |
+| A loop's key names the same item in the next pass | `a_loop_key_names_another_item_in_the_next_pass` | untyped numbers |
+| A write to an item doesn't look at the others | `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
+| The type left behind stays untyped after a conversion | the first two | untyped numbers |
+| A changed item keeps its old number in the index | `a_list_keeps_its_index_right` | untyped numbers |
+| A pushed number is missing from the index | `a_list_keeps_its_index_right`, `a_conversion_sees_the_numbers_that_moved_out` | untyped numbers |
+
+The generator of untyped numbers first missed the fourth and the seventh, and
+found the sixth in one run of three. It now also writes loops by key, loops that
+put a value back, and two writes beside one moved place. The older generator
+finds none of the eight.
 
 RESULTS
 
