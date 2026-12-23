@@ -566,7 +566,14 @@ impl<'f> Analysis<'f> {
                             let free = !overlaps_live(&live, slot, path)
                                 || (matches!(path.last(), Some(Step::Index(_)))
                                     && self.refilled_next(&r.ops, *end, *s, path));
-                            if mark && !dead && free {
+                            // The item moves where its path ends. A read
+                            // in between, as `s.i` in `s.xs[s.i]`, may have
+                            // taken the slot or this very item by then.
+                            if mark
+                                && !dead
+                                && free
+                                && !self.taken_between(&r.ops, &chains, (k, *end), *s, path)
+                            {
                                 let f = r.ops[*end].result;
                                 self.set(f, PLACE_OUT);
                                 self.places.insert(f, (*s, path.clone()));
@@ -736,6 +743,30 @@ impl<'f> Analysis<'f> {
             ty = *fields.get(wd)?;
         }
         Some(out)
+    }
+
+    /// True if a `local.get` of slot `s` between positions `from` and `end` in
+    /// `ops`, whose flags are set already, takes the whole slot, or starts a
+    /// chain that moves an item out of it that `path` may name. The read that
+    /// starts at `from` then goes through its own copy of the slot instead. No
+    /// op between the links of a chain holds a region ([`Self::chains`]).
+    fn taken_between(
+        &self,
+        ops: &'f [Op],
+        chains: &HashMap<usize, (usize, Path)>,
+        (from, end): (usize, usize),
+        s: SlotId,
+        path: &Path,
+    ) -> bool {
+        let has =
+            |v: ValueId, flag: u8| self.flags.get(v.0 as usize).is_some_and(|f| f & flag != 0);
+        (from + 1..end).any(|j| {
+            matches!(ops[j].kind, OpKind::LocalGet(s2) if s2 == s)
+                && (has(ops[j].result, LAST_READ)
+                    || chains
+                        .get(&j)
+                        .is_some_and(|(e, p)| has(ops[*e].result, PLACE_OUT) && overlaps(p, path)))
+        })
     }
 
     /// True if, after position `end` in `ops`, the next op touching slot `s`
