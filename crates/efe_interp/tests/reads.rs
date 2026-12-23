@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{error, run};
+use common::{error, outcome, run};
+use efe_interp::Options;
 
 const PARTS: &str = "struct Q[N] { a: tensor[f32; N]; }
 struct Rows { l: list[tensor[f32; 2]]; }
@@ -318,4 +319,47 @@ fn main() {{ print(Lin(W: ones(2, 3)).other()); }}
         e.starts_with("runtime error: this item of a `list[Lin]` should be a `Lin` with the sizes of this one (O = 3), but its sizes are others"),
         "{e}"
     );
+}
+
+#[test]
+fn a_moved_item_is_compared_as_a_copied_one() {
+    // `l[i] = f(l[i])` moves the item out of the list and puts it back. With
+    // moves off it is copied: the same result, and the same error.
+    let off = Options {
+        moves: false,
+        ..Options::default()
+    };
+    for (p, body, arg) in [
+        (L, "let mut k = l; k[1] = k[1] + 1.0; print(k);", "rows(#)"),
+        (L, "let mut k = l; k[1][0] = 5.0; print(k);", "rows(#)"),
+        (
+            M,
+            "let mut k = m; k[\"b\"] = k[\"b\"] + 1.0; print(k);",
+            "table(#)",
+        ),
+        (
+            M,
+            "let mut k = m; k[\"b\"] = get_or(k, \"b\", f2()) + 1.0; print(k);",
+            "table(#)",
+        ),
+        (
+            "m: map[str, list[tensor[f32; 2]]]",
+            "let mut k = m; k[\"k\"] = push(get_or(k, \"k\", []), f2()); print(k[\"k\"][1]);",
+            "[\"k\": rows(#)]",
+        ),
+        (
+            "l: list[Q[2]]",
+            "let mut k = l; k[1].a[0] = 5.0; print(k);",
+            "qs(#)",
+        ),
+    ] {
+        for n in ["2", "3"] {
+            let arg = arg.replace('#', n);
+            let src = format!("{PARTS}fn go({p}) {{ {body} }}\nfn main() {{ go(any({arg})); }}\n");
+            let text = |o: &Options| outcome(&src, o).map(|(out, _)| out);
+            let moved = text(&Options::default());
+            assert_eq!(moved, text(&off), "{body}");
+            assert_eq!(moved.is_ok(), n == "2", "{body}: {moved:?}");
+        }
+    }
 }

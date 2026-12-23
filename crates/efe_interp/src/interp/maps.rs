@@ -10,7 +10,7 @@ use efe_parser::Span;
 use super::checks::{Spot, holds_weak};
 use super::reads::Kept;
 use super::{Frame, Interp, R};
-use crate::carried::{Clash, HAS_DT, RtTy, UNKNOWN, WEAK};
+use crate::carried::{Clash, HAS_DT, OPEN, RtTy, UNKNOWN, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
 use crate::value::{EnumVal, ListVal, Value};
@@ -408,8 +408,13 @@ impl Interp<'_, '_> {
             return Err(self.internal("a moved `get_or` outside a map", at));
         };
         let mut map = std::mem::take(map);
+        // What the message of the call would name: the map, or the default.
+        let from = if map.val.flags & OPEN != 0 {
+            Some(Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
+        } else {
+            Self::open_argument(std::slice::from_ref(&default))
+        };
         let out = self.map_place_out(&mut map, &key, Some(default), at);
-        let from = Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val));
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }
@@ -419,7 +424,7 @@ impl Interp<'_, '_> {
             return Ok(v);
         }
         self.match_item(fr, op.result, v, at, |this| {
-            this.result_of("get_or", Some(&from))
+            this.result_of("get_or", from.as_ref())
         })
     }
 

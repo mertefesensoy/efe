@@ -123,4 +123,46 @@ mod tests {
             )
         });
     }
+
+    /// Decision 272: an item read from a container that carries `_` is
+    /// compared with its type, and nothing else of the container is, nor the
+    /// items of a list that is itself the item.
+    #[test]
+    fn reading_an_item_costs_the_same_at_any_length() {
+        for (name, body) in [
+            (
+                "the last item",
+                "l = push(l, ones(2)); s = s + len(last(l)) - 2;",
+            ),
+            (
+                "a list in a list",
+                "g[0] = push(g[0], ones(2)); s = s + len(g[0][0]) - 2;",
+            ),
+            (
+                "a generic call's result",
+                "l = push(l, ones(2)); s = s + len(first(l)) - 2;",
+            ),
+            (
+                "a map's list",
+                "m[\"a\"] = push(get_or(m, \"a\", []), ones(2)); s = s + len(m[\"a\"][0]) - 2;",
+            ),
+        ] {
+            linear(name, 500, |n| {
+                format!(
+                    "fn any(x) -> _ {{ x }}
+                     fn open() -> list[tensor[f32; _]] {{ let k = 2; let l: list[tensor[f32; _]] = [ones(k)]; l }}
+                     fn first[type T](l: list[T]) -> T {{ l[0] }}
+                     fn go(n: i64, l0: list[tensor[f32; 2]], g0: list[list[tensor[f32; 2]]], m0: map[str, list[tensor[f32; 2]]]) {{
+                         let mut l = l0;
+                         let mut g = g0;
+                         let mut m = m0;
+                         let mut s = n;
+                         for i in 0..n {{ {body} }}
+                         print(s);
+                     }}
+                     fn main() {{ go({n}, any(open()), any([open()]), any([\"a\": open()])); }}"
+                )
+            });
+        }
+    }
 }
