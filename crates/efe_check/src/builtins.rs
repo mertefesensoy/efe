@@ -23,6 +23,8 @@
 //! | `randint(low, high, n)` | `n` integers drawn from `low..high`, a `tensor[i64; n]` |
 //! | `sample(logits, temperature: t)` | one index drawn per row of the last dimension: `[..S, V]` gives `tensor[i64; ..S]`; `temperature:` is an optional float |
 //! | `print_text(x)` | `()`; `x` is a `u8` tensor of rank 0 or 1, printed as UTF-8 text |
+//! | `to_bits(x)` | the bits of each element, in the unsigned integer type of its width (see `bit_calls.rs`) |
+//! | `wrapping_add(a, b)`, `wrapping_sub`, `wrapping_mul` | integers, broadcast like `+`, modulo 2^width (see `bit_calls.rs`) |
 //!
 //! An axis counts from the end when negative (`-1` is the last), and must have
 //! a known value: a literal, `-1`, or a constant. When it or the tensor's rank
@@ -110,6 +112,10 @@ impl<'a> Checker<'a, '_> {
             "randint" => self.randint_rule(&positional, &named, span),
             "sample" => self.sample_rule(&positional, &named, span),
             "print_text" => self.print_text_rule(&positional, &named, span),
+            "to_bits" => self.bits_rule(&positional, &named, span),
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
+                self.wrapping_rule(name, &positional, &named, span)
+            }
             // `remove(m, k)` on a map (Stage G3c, decision 164); the
             // prelude's signature is the list's `remove(xs, i)`.
             "remove"
@@ -264,7 +270,7 @@ impl<'a> Checker<'a, '_> {
     /// labels in `labels`. Reports the first problem with `takes` (what the
     /// function takes) and `example`; false if there was one.
     #[allow(clippy::too_many_arguments)]
-    fn rule_args(
+    pub(crate) fn rule_args(
         &mut self,
         name: &str,
         positional: &[(Ty, Span)],
@@ -300,7 +306,7 @@ impl<'a> Checker<'a, '_> {
 
     /// A tensor argument; `Err` with the call's type when it isn't one: unknown
     /// for an unknown argument, an error (reported) for anything else.
-    fn tensor_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Result<TensorTy, Ty> {
+    pub(crate) fn tensor_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Result<TensorTy, Ty> {
         match &arg.0 {
             Ty::Tensor(t) => Ok((**t).clone()),
             Ty::Unknown => Err(Ty::Unknown),

@@ -2156,6 +2156,50 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      does. The inventory test fails if an op that reads an item is missing
      from that list. The soundness mode accepts only the exceptions the
      specification lists.
+284. **Float bits and wrapping arithmetic join `efe-ir 1`, in a PR of their
+     own before the freeze.** The runtime will be written in Efe, and `rng.rs`
+     and `map.rs` need wrapping 64-bit multiplication. The operations that
+     compile-time autodiff may need (summing down to another tensor's shape,
+     adding at repeated indices, choosing by a mask) wait for the autodiff
+     stage: no design says yet which ones the pass uses, and a guess frozen now
+     would stay. They then bring `efe-ir 2`. (Decisions 274 to 283 are on PR 5's
+     branch, which is rebased after this PR.)
+285. **Names.** `to_bits(x)`, and one function per type to go back, such as
+     `f32_from_bits(b)`, because 16 bits can be an `f16` or a `bf16`. The IR has
+     one `from_bits`, which takes its type from the line as `parse` does.
+     Wrapping is `wrapping_add`, `wrapping_sub` and `wrapping_mul`, for every
+     integer type, modulo 2^width.
+286. **`to_bits` takes signed integers too**, `i8` to `i64`, and gives the
+     unsigned integer of the same width. `i8_from_bits` to `i64_from_bits` go
+     back. An unsigned integer is returned unchanged, so generic code can call
+     it on any type that has an unsigned type of its width. `i4` and `bool` are
+     errors. Where the element type is a variable or unknown, the result's
+     element type is printed as unknown.
+287. **A number without a type is an error in them, with no default,** since the
+     width decides the answer. A literal beside a typed value takes its type and
+     must fit it, as with `+`. Tensors work element by element, and wrapping
+     broadcasts as `+` does.
+288. **`to_bits` of a value that `grad` differentiates is a runtime error**, not
+     a silent zero, because `f32_from_bits(to_bits(x))` gives `x` back. The error
+     names `to_bits` and says how to avoid it.
+289. **A `let mut` variable has a type, so it is never "a number without a
+     type"** (corrects an example of decision 287). The question card for
+     decision 287 gave `let mut h = 5; wrapping_mul(h, 3)` as an error. That was
+     wrong: `h` is an `i64` slot, so the call runs as `i64`, in typed and
+     untyped code alike. What has no type is a literal, `let a = 5`, `len(x)`
+     and a size such as `N`.
+290. **`to_bits` refuses every float the gradient function was given**, and what
+     is computed from them, whether or not it is the target of the `grad` (makes
+     decision 288 exact). It is what the tape records, and a backend can follow
+     it without looking ahead to `wrt:`.
+291. **An operand must fit the type it takes before it wraps**, a typed number
+     beside a tensor too. This differs from `+`, which checks only its result:
+     on a `u8` tensor `[200, 1]`, `t + -1_i64` is `[199, 0]`, and
+     `wrapping_add(t, -1_i64)` is an error. Without it, 300 would become 44.
+292. **The moved-field bug gets a PR of its own**, after this one and before the
+     freeze commit. The rule to prove is that moving a value never changes a
+     program's result or its errors. The [pre-freeze plan](../docs/self-hosting/pre-freeze.md) lists what the
+     PR covers.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2495,8 +2539,8 @@ constants as patterns, unreachable arms, and the example.
   `1.2345678901234567e-10`, common in data files, takes the big-integer path:
   about 600 ns, where it took 200. It has to stay integer-only and fall back
   to big integers whenever it can't be sure of the rounding.
-- **TODO from G1b:** a bit-pattern conversion between signed and unsigned
-  types (record choice 8), if a backend needs one.
+- **Bits and wrapping** (record `2026-12-23-bits-and-wrapping.md`, decisions
+  284 to 291) close G1b's TODO about signed and unsigned bit patterns.
 - **Measure stack, don't guess it.** A deep construct's stack cost per
   stage is found by bisecting a thread's size with a small probe binary
   (`scratchpad/stackprobe`: path dependencies on the crates, a stage name,

@@ -358,6 +358,7 @@ type checking lists what each takes.
 | Shapes and creation | `len` `transpose` `reshape` `expand` `zeros` `ones` `normal` `uniform` `zeros_like` `ones_like` |
 | Random draws | `randint` `sample` |
 | Checks | `finite` |
+| Bits and wrapping | `to_bits`, and `<type>_from_bits` for the six float types and `i8` to `i64` (`f32_from_bits` `i64_from_bits` …); `wrapping_add` `wrapping_sub` `wrapping_mul` |
 | Training | `cross_entropy` `parameters` |
 | Data | `load_idx` `load_bytes` |
 | Text (Stage G1c) | `bytes` `from_utf8` `from_utf8_lossy` `parse_bool` and `parse_<type>` for each numeric dtype (`parse_i64` `parse_f32` …); `str(x)` is the type `str` called |
@@ -917,6 +918,7 @@ fn unembed(h: tensor[E; ..S, D], table: tensor[E; V, D]) -> tensor[E; ..S, V];
 fn bytes(s: str) -> tensor[u8; _];                            // text, Stage G1c
 fn from_utf8(b: tensor[u8; _]) -> str;                        // also from_utf8_lossy
 fn parse_i64(s: str) -> i64;                                  // and parse_<type> for every type, and parse_bool
+fn f32_from_bits(b: tensor[u32; ..S]) -> tensor[f32; ..S];     // and <type>_from_bits for the other float types and i8 to i64
 ```
 
 `cross_entropy` gives an `f32` loss whatever the logits' type, as in
@@ -1383,6 +1385,25 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   bit in (arithmetic shift): `-128_i8 >> 7` is -1. Only the shift count is
   checked (`0` to the width minus one). `& | ^ !` work within the type's
   width, `i4` included.
+- **Bits and wrapping arithmetic** (decisions 284 to 288).
+  - `to_bits(x)` gives a number's bits as the unsigned integer of its width,
+    and `f32_from_bits(b)` and its like go back: `to_bits(1.5_f32)` is
+    `1069547520_u32`. Every pattern is kept, the sign of `-0.0` and each NaN
+    included. They are also how a signed integer becomes unsigned without a
+    range check: `to_bits(-5_i64)` is `18446744073709551611_u64`, where
+    `u64(-5)` is an error. `i4` and `bool` have no bits to give.
+  - `wrapping_add`, `wrapping_sub` and `wrapping_mul` compute modulo 2^width
+    where `+`, `-` and `*` stop at an overflow. All of them work element by
+    element, and the wrapping ones broadcast as `+` does.
+  - **A number without a type is an error**, because the width decides the
+    answer: `to_bits(1.5)` and `wrapping_add(200, 100)` don't compile, even
+    where the context has a type. One typed side is enough, and a literal
+    beside it must fit: `wrapping_add(x, 300)` with a `u8` `x` is an error,
+    never 44. `let mut h = 5;` makes an `i64` variable, so `h` has a type.
+  - **`to_bits` of a value that `grad` follows is a runtime error.** A function
+    that calls `grad` follows every float it is given and what it computes from
+    them. Call `to_bits` in its caller and pass the bits in, or use it on the
+    value the function returns.
 - **One exception to weak values matching typed code:** a bit operator on an
   untyped number alone computes it as an `i64`. With a `u8` `x`, typed code
   reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
@@ -1463,7 +1484,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   `grad`) is an error, and so is a tape whose nodes and saved tensors pass
   `tape_budget` (2 GiB). `max`, `min` and `argmax` send the gradient to the
   first of ties; `maximum` and `minimum` split it on ties; `relu` and `abs`
-  have slope 0 at 0. Rounding, comparisons and `finite` have no gradient.
+  have slope 0 at 0. Rounding, comparisons and `finite` have no gradient, and
+  `to_bits` of a value on the tape is an error.
 - **Data.** `load_idx("path")` reads an uncompressed IDX file, the format
   MNIST ships in: type codes 0x08 (`u8`), 0x09 (`i8`), 0x0B (`i16`), 0x0C
   (`i32`), 0x0D (`f32`) and 0x0E (`f64`), big-endian. A path is relative to
@@ -2952,7 +2974,8 @@ crates/efe_check/          type and shape checking
   src/error.rs             CheckError, CheckErrorKind, render_check_error
   src/decimal.rs           a decimal rounded once to any float type, in integers: literals, their range check and parse_<type>
   src/text.rs              byte offsets into a `str`: the rules and messages the interpreter shares
-  src/bits.rs              integer widths and shift counts: the rules and messages the interpreter shares
+  src/bits.rs              integer widths, shift counts and the type of a number's bits: the rules and messages the interpreter shares
+  src/bit_calls.rs         the rules of `to_bits` and the wrapping operations
   src/consts.rs            a constant's value while compiling, mirroring the run's weak arithmetic
   src/fmt.rs               format specs of f"…" holes: read, checked, padded; shared with the interpreter
   tests/                   rules, library, layers, Stage 4's built-ins, `str`, sample, stack and fuzz tests, golden snapshot
@@ -2982,6 +3005,7 @@ crates/efe_interp/         the interpreter
   src/value.rs             Value, Tensor, Data (storage per element type), conversions
   src/ops.rs               elementwise operators, broadcasting, matmul
   src/builtins.rs          the built-in functions
+  src/bits.rs              `to_bits`, `<type>_from_bits` and the wrapping operations
   src/index.rs             indexing and index assignment
   src/format.rs            how print shows values
   src/round.rs             rounding to bf16, f16 and FP8
@@ -2992,6 +3016,8 @@ crates/efe_interp/         the interpreter
   src/text.rs              load_bytes, and the lossy UTF-8 decoding of print_text and from_utf8_lossy
   src/parse.rs             parse_<type>: reading text as a value
   src/work.rs              a counter of comparisons for unit tests: checks must not walk a list's items
+  src/testing.rs           runs an Efe program in a unit test
+  tests/efe/               the random generator and the map's hash written in Efe, compared with rng.rs and map.rs
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
   tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types, maps and the boundary fuzzer
 crates/efe_cli/            the `efe` command

@@ -361,3 +361,117 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::{Agg, EnumVal, ListVal, Tensor};
+    use efe_resolve::DefId;
+
+    fn int(n: i64) -> Value {
+        Value::Tensor(Tensor::i64(n))
+    }
+
+    fn text(s: &str) -> Value {
+        Value::Str(Rc::new(s.to_owned()))
+    }
+
+    fn point(x: i64, y: i64) -> Value {
+        Value::Struct(Rc::new(Agg {
+            def: DefId(0),
+            fields: vec![int(x), int(y)].into(),
+        }))
+    }
+
+    fn shape(variant: u32, fields: Vec<Value>) -> Value {
+        Value::Enum(Rc::new(EnumVal {
+            def: DefId(1),
+            variant,
+            fields: fields.into(),
+            ty: None,
+        }))
+    }
+
+    fn list(items: Vec<Value>) -> Value {
+        Value::List(Rc::new(ListVal::new(items, Rc::new(RtTy::default()))))
+    }
+
+    /// `tests/efe/hash.efe` is [`hash`] in Efe, built on `wrapping_mul` and
+    /// `to_bits` (decision 284): the same hash for every kind of key.
+    #[test]
+    fn the_efe_version_gives_the_same_hash() {
+        let mut state = 0x5EED_2026_1223_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            state ^ (state >> 29)
+        };
+        let mut ints = vec![0, 1, -1, 255, 256, -256, i64::MAX, i64::MIN];
+        ints.extend((0..200).map(|i| i64::from_ne_bytes(next().to_ne_bytes()) >> (i % 64)));
+        let words = [
+            "",
+            "a",
+            "key",
+            "Şensoy",
+            "🦀 and 漢字",
+            "line\\nbreak",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ];
+        let mut cases: Vec<(String, Value)> = Vec::new();
+        for &n in &ints {
+            cases.push((format!("hash_i64(basis(), {n})"), int(n)));
+            let u = u64::from_ne_bytes(n.to_ne_bytes());
+            let v = Tensor::integer(efe_parser::Dtype::U64, i128::from(u)).expect("a u64");
+            cases.push((format!("hash_u64(basis(), {u})"), Value::Tensor(v)));
+        }
+        for b in [false, true] {
+            cases.push((
+                format!("hash_bool(basis(), {b})"),
+                Value::Tensor(Tensor::bool(b)),
+            ));
+        }
+        for (i, w) in words.iter().enumerate() {
+            let (x, y) = (ints[i * 5], ints[i * 7 + 1]);
+            // In the source, the escape is an escape.
+            let value = w.replace("\\n", "\n");
+            cases.push((format!("hash_str(basis(), \"{w}\")"), text(&value)));
+            cases.push((
+                format!("hash_point(basis(), Point(x: {x}, y: {y}))"),
+                point(x, y),
+            ));
+            cases.push((
+                format!(
+                    "hash_shape(basis(), Shape.Named(name: \"{w}\", at: Point(x: {x}, y: {y})))"
+                ),
+                shape(2, vec![text(&value), point(x, y)]),
+            ));
+            cases.push((
+                format!("hash_shape(basis(), Shape.Circle(r: {x}))"),
+                shape(1, vec![int(x)]),
+            ));
+            cases.push((
+                format!("hash_ints(basis(), [{x}, {y}, -7])"),
+                list(vec![int(x), int(y), int(-7)]),
+            ));
+            cases.push((
+                format!("hash_strs(basis(), [\"{w}\", \"z\"])"),
+                list(vec![text(&value), text("z")]),
+            ));
+        }
+        cases.push((
+            "hash_shape(basis(), Shape.Empty)".to_owned(),
+            shape(0, Vec::new()),
+        ));
+        cases.push(("hash_ints(basis(), [])".to_owned(), list(Vec::new())));
+        let calls: String = cases
+            .iter()
+            .map(|(c, _)| format!("    print({c});\n"))
+            .collect();
+        let got = crate::testing::run_with(include_str!("../tests/efe/hash.efe"), &calls);
+        assert_eq!(got.lines().count(), cases.len());
+        for (line, (call, key)) in got.lines().zip(&cases) {
+            assert_eq!(line, hash(key).to_string(), "{call}");
+        }
+    }
+}

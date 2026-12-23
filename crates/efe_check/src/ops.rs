@@ -889,7 +889,7 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    fn float_like(&mut self, dt: Dt) -> bool {
+    pub(crate) fn float_like(&mut self, dt: Dt) -> bool {
         match self.infer.resolve(dt) {
             Dt::Known(e) => is_float(e),
             Dt::Var(_) => self.infer.kind(dt) == Some(Kind::Float),

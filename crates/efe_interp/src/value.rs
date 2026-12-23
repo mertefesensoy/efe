@@ -569,8 +569,8 @@ use list::Items;
 mod fields;
 pub use fields::Fields;
 mod tensor;
-pub use tensor::Tensor;
 pub(crate) use tensor::with_tensor_elements;
+pub use tensor::{Flags, Tensor};
 
 impl Tensor {
     /// The number of dimensions.

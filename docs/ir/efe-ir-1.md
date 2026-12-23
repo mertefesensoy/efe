@@ -816,6 +816,8 @@ parameters as declared in `std/prelude.efe`:
 - **Lists and maps:** `push pop insert remove last concat chars get has
   keys values`;
 - **Parsing:** `parse` (every `parse_<type>`; the line's type says which);
+- **Bits and wrapping:** `to_bits from_bits wrapping_add wrapping_sub
+  wrapping_mul`, described [below](#bits-and-wrapping);
 - **Formatting:** `format %v, %spec` (one value of an f-string with its
   spec).
 
@@ -844,6 +846,86 @@ Other spellings in context:
 ```efe-ir
   %2 = grad %1, wrt: %model : @Lin @11:13..11:35
 ```
+
+### Bits and wrapping
+
+**`to_bits %a`** gives the bits of each element of `%a`, in the unsigned
+integer type of its width, and keeps the shape:
+
+| Element type of `%a` | Result |
+|---|---|
+| `f8e4m3`, `f8e5m2`, `i8`, `u8` | `u8` |
+| `f16`, `bf16`, `i16`, `u16` | `u16` |
+| `f32`, `i32`, `u32` | `u32` |
+| `f64`, `i64`, `u64` | `u64` |
+
+The bits of a signed integer are its two's complement, and an unsigned one is
+unchanged. An `i4` or a `bool` is a runtime error, since no unsigned type has
+its width. Where the element type of `%a` is a variable or unknown, so is the
+result's: the line prints `_`, and the value has the type above for the
+element type `%a` has as the program runs.
+
+**`from_bits %a`** goes back. The line's type names the result's element type
+`T`, and `%a` holds unsigned integers of `T`'s width. In source code there is
+one function per type, and all of them become this one form: `f16_from_bits`,
+`bf16_from_bits`, `f32_from_bits`, `f64_from_bits`, `f8e4m3_from_bits`,
+`f8e5m2_from_bits`, `i8_from_bits`, `i16_from_bits`, `i32_from_bits` and
+`i64_from_bits`. A weak integer takes the unsigned type and must fit it. An
+operand of any other element type is a runtime error.
+
+```efe-ir
+  %0 = from_bits %w : f16 @16:15..16:31
+  %1 = from_bits %w : bf16 @16:36..16:53
+```
+
+```efe-ir
+  %0 = to_bits %x : tensor[_; ..S] @25:11..25:21
+  %1 = to_bits %y : tensor[u32; 2] @25:23..25:33
+```
+
+**Every pattern is kept.** Both ops are exact for every bit pattern: the sign
+of `-0.0`, the infinities, and every NaN with its sign, its payload and whether
+it is quiet or signalling. So is everything that moves a float without
+computing with it: slots, globals, calls and returns, region results, struct
+fields, layer members and enum fields, lists and maps, `array`, `index`,
+`index_set`, `reshape`, `transpose`, `expand`, and `convert` to the type a
+value already has. An op that computes a float may give any NaN pattern when
+its result is a NaN, and that includes `neg`, `abs` and `convert` to another
+type.
+
+**`wrapping_add %a, %b`, `wrapping_sub %a, %b` and `wrapping_mul %a, %b`** take
+integers, `i4` included, and broadcast as `add` does. Each element is the exact
+sum, difference or product modulo 2^w, where w is the type's width: the one
+value of the type that differs from the exact result by a multiple of 2^w.
+`add`, `sub` and `mul` still stop at an overflow.
+
+Both operands must be values of one type before the operation. One of another
+type is converted as for `add`: a weak integer takes the other side's type, and
+a typed scalar beside a tensor of integers takes the tensor's. A value that type
+can't hold is a runtime error and never wraps, so 300 beside a `u8` stops the
+program.
+
+**A number without a type.** `to_bits` of a weak value, and a wrapping
+operation on two of them, is a runtime error, because the width decides the
+answer. A checked program meets it only through a value of unknown type.
+
+**Gradients.** `to_bits` of a value that is being followed for a gradient is a
+runtime error, since no gradient passes through its bits. While a call of a
+function marked `tape` runs, and no call of another such function encloses it,
+these are followed, in it and in everything it calls:
+
+- each float tensor or scalar it was given as an argument, alone or in the
+  fields of a struct or the members of a layer (its buffers too), whether or
+  not it is the target of the `grad`. An item of a list or map argument and a
+  field of an enum argument aren't followed;
+- each float result of an op with a followed operand, wherever it is kept,
+  except that of `round`, `floor`, `ceil`, `zeros_like` or `ones_like`, which
+  have a zero gradient, a draw of `normal` or `uniform`, and the result of
+  `grad` itself. An integer or a text computed from a followed float isn't
+  followed, and neither is a float made from it.
+
+What that outermost call returns is no longer followed. No other type is followed, so
+`from_bits` and the wrapping operations never raise this error.
 
 ## 10. Constants
 

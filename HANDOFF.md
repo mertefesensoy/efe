@@ -12,12 +12,12 @@ release zips for now (decision 232). **s390x is a TODO.** The Rust
 toolchain is the working seed and the reference for how programs behave.
 It can already train models on the CPU.
 
-**Next action** — Review and merge PR 4b of the
-[pre-freeze plan](docs/self-hosting/pre-freeze.md): with it, every value fits the
-type the IR prints for it, checked where untyped values meet typed code and where
-an item is read. Then build PR 5. PRs 1 to 4a have merged (#31, #32, #33, #35 and #36), so the
-`efe-ir 1` format is specified in
-[`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md). PR 4b must merge before PR 5,
+**Next action** — Review and merge PR 4c of the
+[pre-freeze plan](docs/self-hosting/pre-freeze.md), float bits and wrapping
+arithmetic ([record](docs/implementations/2026-12-23-bits-and-wrapping.md)). Then
+PR 4d fixes a bug in the interpreter's moves, and PR 5 follows. PRs 1 to 4b have
+merged (#31, #32, #33, #35, #36 and #37), so the `efe-ir 1` format is specified
+in [`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md). PRs 4c and 4d merge before PR 5,
 whose Efe reader declares `efe-ir 1` frozen with its byte-for-byte golden round
 trip.
 
@@ -81,7 +81,7 @@ Keep these smaller issues with the stages that can demonstrate a need.
 | When | Follow-up |
 |---|---|
 | Writing generated match tables | [G2b choices 4 and 19](docs/implementations/2026-12-18-g2b-patterns.md) track folding arithmetic on typed local constants as patterns and avoiding repeated sorting of coverage intervals. |
-| Encoding values in a backend | [G1b choice 8](docs/implementations/2026-12-17-g1b-bit-operations.md) leaves signed/unsigned bit reinterpretation open. A numeric cast has different semantics. |
+| Encoding values in a backend | [G1b choice 8](docs/implementations/2026-12-17-g1b-bit-operations.md) left signed/unsigned bit reinterpretation open, and `to_bits` and `i64_from_bits` now do it ([record](docs/implementations/2026-12-23-bits-and-wrapping.md)). A numeric cast has different semantics. |
 | Extending model code | Revisit differentiation with respect to locals or slices, genuine multi-head attention, rotary positions and top-k sampling independently of compiler bootstrap. |
 
 ## Reproduce the starting point

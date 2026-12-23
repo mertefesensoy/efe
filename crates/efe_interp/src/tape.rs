@@ -75,6 +75,10 @@ pub(crate) enum Class {
     /// It takes no tensor to differentiate (`zeros`, `normal`, `randint`,
     /// `load_idx`, `load_bytes`, `parse_*`).
     NoInput,
+    /// It can't take a value on the tape: a runtime error (decision 288).
+    /// `f32_from_bits(to_bits(x))` is `x` again, so a silent zero gradient
+    /// would be wrong with no sign of it.
+    Refused,
 }
 
 /// The class of each built-in. No catch-all: a new built-in must be
@@ -145,7 +149,11 @@ pub(crate) const fn builtin_class(b: Builtin) -> Class {
         | Builtin::WriteBytes
         | Builtin::Randint
         // A float read from text depends on no tensor.
-        | Builtin::Parse => Class::NoInput,
+        | Builtin::Parse
+        // Its input is an integer.
+        | Builtin::FromBits => Class::NoInput,
+        Builtin::WrappingAdd | Builtin::WrappingSub | Builtin::WrappingMul => Class::NotFloat,
+        Builtin::ToBits => Class::Refused,
     }
 }
 
@@ -851,6 +859,11 @@ fn matmul_back(
 /// tensor, or its gradient is zero. `inputs` are the op's tensor operands in
 /// order; `out` its result. Every op is classified, with no catch-all.
 pub(crate) fn rule(op: Op<'_>, inputs: &[&Tensor], out: &Tensor) -> Result<Option<Rule>, Fail> {
+    if let Op::Builtin(b, ..) = op {
+        if builtin_class(b) == Class::Refused {
+            return Err(refused(b));
+        }
+    }
     if !out.is_float() {
         return Ok(None);
     }
@@ -898,10 +911,21 @@ pub(crate) fn rule(op: Op<'_>, inputs: &[&Tensor], out: &Tensor) -> Result<Optio
             })
         }
         Op::Builtin(b, args, options) => match builtin_class(b) {
-            Class::Zero | Class::NotFloat | Class::NoInput => None,
+            Class::Zero | Class::NotFloat | Class::NoInput | Class::Refused => None,
             Class::Differentiable => Some(builtin_rule(b, args, options, inputs, out)?),
         },
     })
+}
+
+/// The error for a built-in of [`Class::Refused`] on a tracked value.
+fn refused(b: Builtin) -> Fail {
+    let name = b.name();
+    Fail::new(format!(
+        "`{name}` can't take a value that `grad` follows: no gradient passes through its bits"
+    ))
+    .hint(format!(
+        "a function that calls `grad` follows every float it is given and what it computes from them, so call `{name}` in its caller and pass the bits in, or on the value it returns"
+    ))
 }
 
 fn missing() -> Fail {
@@ -1024,5 +1048,50 @@ fn has_mark(v: &Value) -> bool {
         Value::Tensor(t) => t.mark().is_some(),
         Value::Struct(a) | Value::Layer(a) => a.fields.iter().any(has_mark),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `docs/ir/efe-ir-1.md`, "Bits and wrapping", names the built-ins whose
+    /// float result isn't followed though an operand is. A new one belongs in
+    /// that list too.
+    #[test]
+    fn the_specification_lists_the_zero_gradients() {
+        let named = |class: Class| -> Vec<&str> {
+            Builtin::ALL
+                .iter()
+                .filter(|b| builtin_class(**b) == class)
+                .map(|b| b.name())
+                .collect()
+        };
+        let mut zero = named(Class::Zero);
+        zero.sort_unstable();
+        assert_eq!(zero, ["ceil", "floor", "ones_like", "round", "zeros_like"]);
+        assert_eq!(named(Class::Refused), ["to_bits"]);
+        let mut none = named(Class::NoInput);
+        none.sort_unstable();
+        // Of these, only `normal` and `uniform` can have a followed operand.
+        assert_eq!(
+            none,
+            [
+                "from_bits",
+                "load_bytes",
+                "load_idx",
+                "normal",
+                "ones",
+                "parameters",
+                "parse",
+                "randint",
+                "read_bytes",
+                "read_text",
+                "uniform",
+                "write_bytes",
+                "write_text",
+                "zeros"
+            ]
+        );
     }
 }

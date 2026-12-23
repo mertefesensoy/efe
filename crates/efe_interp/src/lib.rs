@@ -54,6 +54,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod bits;
 mod builtins;
 mod carried;
 mod error;
@@ -71,6 +72,8 @@ mod parse;
 mod rng;
 mod round;
 mod tape;
+#[cfg(test)]
+mod testing;
 mod text;
 mod value;
 mod work;

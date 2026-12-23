@@ -432,6 +432,14 @@ fn expr(r: &mut R, depth: u32) -> String {
                 "same",
                 "halve",
                 "twice",
+                "to_bits",
+                "to_bits",
+                "bits_of",
+                "f32_from_bits",
+                "f64_from_bits",
+                "f16_from_bits",
+                "i64_from_bits",
+                "i8_from_bits",
                 "-",
                 "!",
             ]);
@@ -448,7 +456,17 @@ fn expr(r: &mut R, depth: u32) -> String {
             ])
         ),
         9 => {
-            let f = r.of(&["maximum", "minimum", "join", "pair", "expand3", "stack"]);
+            let f = r.of(&[
+                "maximum",
+                "minimum",
+                "join",
+                "pair",
+                "expand3",
+                "stack",
+                "wrapping_add",
+                "wrapping_mul",
+                "wraps",
+            ]);
             let two = expr(r, depth - 1);
             match f {
                 "stack" => format!("[{one}, {two}]"),
@@ -480,6 +498,8 @@ fn same[type A](x: A) -> A {{ x }}
 fn pair[type A](x: A, y: A) -> A {{ y }}
 fn halve(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float {{ x * 0.5 }}
 fn twice(x: tensor[E; ..S]) -> tensor[E; ..S] where E: number {{ x + x }}
+fn bits_of(x: tensor[E; ..S]) -> tensor[_; ..S] where E: number {{ to_bits(x) }}
+fn wraps(x: tensor[E; ..S], y: tensor[E; ..S]) -> tensor[E; ..S] where E: int {{ wrapping_sub(wrapping_mul(x, 3), y) }}
 fn join(x: tensor[E; M, ..], y: tensor[E; M, ..]) -> tensor[E; M, ..] {{ y }}
 fn go(p: bool, n: i64, a: tensor[f32; 2, 3], b: tensor[f32; _, 3], c: tensor[f32; 2, _], d: tensor[f32], e: tensor[_; 2, 3], f: tensor[f32; _], g: tensor[f32; 3], h: tensor[f16; B, 3], w: tensor[f32; B, _], x: tensor[f32; 1], y: tensor[f32; 1, _], i: tensor[i64; 3], u8s: tensor[u8; _], u, v) {{
     let r = {e};

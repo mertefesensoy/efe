@@ -292,3 +292,32 @@ enum FileIoKind {
     IsDirectory,
     Other,
 }
+
+// ----- Bits (decisions 285 and 286) -----
+//
+// The checker types four more by its own rules: `to_bits(x)`, which goes the
+// other way, and `wrapping_add`, `wrapping_sub` and `wrapping_mul`, which are
+// `+`, `-` and `*` on integers modulo 2^width. This part is last so that the
+// source locations of the functions above stay as they were.
+
+/// The `f16` whose bits are `b`, element by element: the sign of zero, the
+/// infinities and every NaN pattern are kept exactly.
+fn f16_from_bits(b: tensor[u16; ..S]) -> tensor[f16; ..S];
+/// As `f16_from_bits`, for a `bf16`.
+fn bf16_from_bits(b: tensor[u16; ..S]) -> tensor[bf16; ..S];
+/// As `f16_from_bits`, for an `f32`.
+fn f32_from_bits(b: tensor[u32; ..S]) -> tensor[f32; ..S];
+/// As `f16_from_bits`, for an `f64`.
+fn f64_from_bits(b: tensor[u64; ..S]) -> tensor[f64; ..S];
+/// As `f16_from_bits`, for an `f8e4m3`.
+fn f8e4m3_from_bits(b: tensor[u8; ..S]) -> tensor[f8e4m3; ..S];
+/// As `f16_from_bits`, for an `f8e5m2`.
+fn f8e5m2_from_bits(b: tensor[u8; ..S]) -> tensor[f8e5m2; ..S];
+/// The `i8` whose two's complement bits are `b`.
+fn i8_from_bits(b: tensor[u8; ..S]) -> tensor[i8; ..S];
+/// The `i16` whose two's complement bits are `b`.
+fn i16_from_bits(b: tensor[u16; ..S]) -> tensor[i16; ..S];
+/// The `i32` whose two's complement bits are `b`.
+fn i32_from_bits(b: tensor[u32; ..S]) -> tensor[i32; ..S];
+/// The `i64` whose two's complement bits are `b`.
+fn i64_from_bits(b: tensor[u64; ..S]) -> tensor[i64; ..S];

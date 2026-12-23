@@ -403,13 +403,13 @@ pub fn unary(op: UnOp, x: &Tensor) -> Result<Tensor, Fail> {
 }
 
 /// True for an integer element type.
-fn is_integer(dt: ElemType) -> bool {
+pub fn is_integer(dt: ElemType) -> bool {
     matches!(dt, ElemType::Num(d) if !is_float(d))
 }
 
 /// The error for a bit operator on something other than integers, as the
 /// checker words it, naming the element type (`{float}` for a weak one).
-fn not_integer(symbol: &str, t: &Tensor) -> Fail {
+pub fn not_integer(symbol: &str, t: &Tensor) -> Fail {
     Fail::new(format!(
         "`{symbol}` works on integers, not `{}`",
         elem_text(t)

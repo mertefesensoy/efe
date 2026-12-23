@@ -1,0 +1,96 @@
+// The interpreter's random generator, written in Efe: SplitMix64 seeding,
+// xoshiro256** and Lemire's unbiased draw. `crates/efe_interp/src/rng.rs`
+// has the Rust version and compares the two.
+
+struct Rng {
+    a: u64;
+    b: u64;
+    c: u64;
+    d: u64;
+}
+
+struct Draw {
+    rng: Rng;
+    x: u64;
+}
+
+/// SplitMix64's output for a state that was already advanced.
+fn mix(state: u64) -> u64 {
+    let y = wrapping_mul(state ^ (state >> 30), 0xBF58_476D_1CE4_E5B9);
+    let z = wrapping_mul(y ^ (y >> 27), 0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The generator for a seed: four SplitMix64 outputs.
+fn seeded(seed: u64) -> Rng {
+    let step = 0x9E37_79B9_7F4A_7C15_u64;
+    let s1 = wrapping_add(seed, step);
+    let s2 = wrapping_add(s1, step);
+    let s3 = wrapping_add(s2, step);
+    let s4 = wrapping_add(s3, step);
+    Rng(a: mix(s1), b: mix(s2), c: mix(s3), d: mix(s4))
+}
+
+fn rotate_left(x: u64, k: u64) -> u64 {
+    (x << k) | (x >> (64_u64 - k))
+}
+
+/// The next 64 bits, and the generator after them.
+fn next(r: Rng) -> Draw {
+    let x = wrapping_mul(rotate_left(wrapping_mul(r.b, 5), 7), 9);
+    let c = r.c ^ r.a;
+    let d = r.d ^ r.b;
+    let t = r.b << 17;
+    Draw(rng: Rng(a: r.a ^ d, b: r.b ^ c, c: c ^ t, d: rotate_left(d, 45)), x: x)
+}
+
+/// The high 64 bits of the 128-bit product `x * y`, from 32-bit halves.
+fn high_product(x: u64, y: u64) -> u64 {
+    let mask = 0xFFFF_FFFF_u64;
+    let x0 = x & mask;
+    let x1 = x >> 32;
+    let y0 = y & mask;
+    let y1 = y >> 32;
+    let low = x0 * y0;
+    let mid = x1 * y0 + (low >> 32);
+    let mid2 = x0 * y1 + (mid & mask);
+    x1 * y1 + (mid >> 32) + (mid2 >> 32)
+}
+
+/// A value in `0..s`, every one equally likely.
+fn below(r: Rng, s: u64) -> Draw {
+    let mut d = next(r);
+    let mut low = wrapping_mul(d.x, s);
+    if low < s {
+        let t = wrapping_sub(0_u64, s) % s;
+        while low < t {
+            d = next(d.rng);
+            low = wrapping_mul(d.x, s);
+        }
+    }
+    Draw(rng: d.rng, x: high_product(d.x, s))
+}
+
+/// A value in `[0, 1)` with 53 bits.
+fn unit(x: u64) -> f64 {
+    f64(x >> 11) * 1.1102230246251565e-16
+}
+
+fn stream(seed: u64, n: i64, s: u64) {
+    let mut r = seeded(seed);
+    for i in 0..n {
+        let d = next(r);
+        r = d.rng;
+        print(d.x);
+    }
+    for i in 0..n {
+        let d = below(r, s);
+        r = d.rng;
+        print(d.x);
+    }
+    for i in 0..n {
+        let d = next(r);
+        r = d.rng;
+        print(to_bits(unit(d.x)));
+    }
+}
