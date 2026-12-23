@@ -914,10 +914,12 @@ runtime error, since no gradient passes through its bits. While a call of a
 function marked `tape` runs, these are followed, in it and in what it calls:
 
 - each float tensor or scalar it was given as an argument, alone or in the
-  fields of a struct or the members of a layer, whether or not it is the target
-  of the `grad`;
-- each float computed from a followed one, unless the op is `round`, `floor`,
-  `ceil`, `zeros_like` or `ones_like`, which have a zero gradient.
+  fields of a struct or the members of a layer (its buffers too), whether or
+  not it is the target of the `grad`. An item of a list or map argument and a
+  field of an enum argument aren't followed;
+- each float computed from a followed one, wherever it is kept, except the
+  result of `round`, `floor`, `ceil`, `zeros_like` or `ones_like`, which have
+  a zero gradient, a draw of `normal` or `uniform`, and a gradient itself.
 
 A value the call returns is no longer followed. No other type is followed, so
 `from_bits` and the wrapping operations never raise this error.

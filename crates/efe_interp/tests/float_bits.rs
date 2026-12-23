@@ -499,6 +499,55 @@ fn to_bits_of_a_followed_value_stops() {
     assert_eq!(stops(src), FOLLOWED);
 }
 
+/// The specification's list of what is followed ("Bits and wrapping").
+#[test]
+fn what_a_gradient_follows() {
+    let program = |body: &str| {
+        format!(
+            "struct S {{ v: tensor[f32; 2]; }}\nlayer L {{ param w: tensor[f32; 2]; buffer b: tensor[f32; 2]; }}\nfn g(x: tensor[f32; 2], s: S, l: L, q: list[f32], o: Option[f32], k: tensor[i64; 2]) -> tensor[f32; 2] {{\n    let loss = sum(x .* x);\n    {body}\n    grad(loss, wrt: x)\n}}\nfn main() {{\n    let x: tensor[f32; 2] = [1.0, 2.0];\n    let r = g(x, S(v: x), L(w: x, b: x), [1.0, 2.0], Option.Some(v: 1.0), [1, 2]);\n}}\n"
+        )
+    };
+    for e in [
+        "x",
+        "s.v",
+        "l.w",
+        "l.b",
+        "x[0]",
+        "[x, x]",
+        "f16(x)",
+        "x % 2.0",
+        "max(x)",
+        "softmax(x)",
+        "norm(l)",
+        "loss",
+        "expand(x, 2, 2)",
+        "if x[0] > 0.0 { x } else { ones(2) }",
+    ] {
+        assert_eq!(
+            stops(&program(&format!("print(to_bits({e}));"))),
+            FOLLOWED,
+            "{e}"
+        );
+    }
+    for body in [
+        "let l2: list[tensor[f32; 2]] = [x]; print(to_bits(l2[0]));",
+        "let mut z: tensor[f32; 2] = ones(2); z[0] = x[0]; print(to_bits(z));",
+        "let d = grad(loss, wrt: x); print(to_bits(x - d));",
+    ] {
+        assert_eq!(stops(&program(body)), FOLLOWED, "{body}");
+    }
+    for body in [
+        "print(to_bits(q[0]));",
+        "print(to_bits(round(x)), to_bits(floor(x)), to_bits(ceil(x)));",
+        "print(to_bits(zeros_like(x)), to_bits(ones_like(x)), to_bits(f32(k)));",
+        "print(to_bits(normal(2, std: x[0])), to_bits(uniform(2, high: x[0])));",
+        "print(to_bits(grad(loss, wrt: x)));",
+        "match o { Option.Some(v) => { print(to_bits(v)); } Option.None => {} }",
+    ] {
+        assert_eq!(run(&program(body)).lines().count(), 1, "{body}");
+    }
+}
+
 #[test]
 fn the_ways_round_a_followed_value_work() {
     // As its message says: in the caller, passing the bits in, and on what
