@@ -21,7 +21,9 @@ pub(super) enum Site {
     List(Rc<RtTy>),
     Enum(Rc<RtTy>),
     Nullary(Rc<EnumVal>),
-    Partial(Box<[Option<Rc<RtTy>>]>),
+    /// The mask has the parameters whose types the checker knew: two fields of
+    /// different sizes are `_` there, as in typed code.
+    Partial(Box<[Option<Rc<RtTy>>]>, u128),
     /// As `Partial`, for a type open only in its sizes: the last type an enum
     /// was built with here too, since a loop mostly builds one size.
     Sized(Box<[Option<Rc<RtTy>>]>, RefCell<Option<Rc<RtTy>>>),
@@ -49,13 +51,12 @@ impl Site {
     }
 }
 
-/// True if `ty` says `_` for the size of a tensor in it.
+/// True if `ty` says `_` for the size of a tensor or a struct in it.
 fn open_size(ty: &Ty) -> bool {
     match ty {
         Ty::Tensor(t) => t.shape.prefix.contains(&Dim::Unknown),
-        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(open_size)
-        }
+        Ty::Struct { dims, args, .. } => dims.contains(&Dim::Unknown) || args.iter().any(open_size),
+        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => args.iter().any(open_size),
         _ => false,
     }
 }
@@ -110,7 +111,16 @@ impl Interp<'_, '_> {
                     None if self.types.closed(&op.ty).is_some() => {
                         Site::Sized(args.iter().map(closed).collect(), RefCell::new(None))
                     }
-                    None => Site::Partial(args.iter().map(closed).collect()),
+                    None => Site::Partial(
+                        args.iter().map(closed).collect(),
+                        args.iter().enumerate().fold(0, |m, (k, a)| {
+                            if *a == Ty::Unknown {
+                                m
+                            } else {
+                                m | 1 << (k % 128)
+                            }
+                        }),
+                    ),
                 })
             }
             (

@@ -2672,8 +2672,13 @@ impl<'m, 'o> Interp<'m, 'o> {
             self.deferred(deferred, &env, &format!("the fields of `{}`", owner()))
                 .map_err(|e| self.fail(e, at))?;
         }
+        let loose = match site {
+            Site::Partial(_, loose) => *loose,
+            Site::Dynamic => 0,
+            _ => crate::carried::LOOSE,
+        };
         let ty = self
-            .enum_carried(def, variant, site, &mut fields)
+            .enum_carried(def, variant, site, loose, &mut fields)
             .map_err(|e| self.fail(e, at))?;
         let built = Value::Enum(Rc::new(EnumVal {
             def,
@@ -3257,7 +3262,7 @@ impl<'m, 'o> Interp<'m, 'o> {
 }
 
 /// True if `ty` has a size written with the variable `d`.
-fn names_size(ty: &Ty, d: DefId) -> bool {
+pub(crate) fn names_size(ty: &Ty, d: DefId) -> bool {
     let names = |x: &Dim| {
         x.poly()
             .is_some_and(|p| p.atoms().any(|a| a == Atom::Name(d)))
@@ -3506,7 +3511,7 @@ fn subst_params(ty: &Ty, params: &[DefId], args: &[Ty]) -> Ty {
             .and_then(|i| args.get(i))
             .cloned()
             .unwrap_or(Ty::Unknown),
-        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } => {
+        Ty::Enum { .. } | Ty::Struct { .. } | Ty::List { .. } | Ty::Map { .. } => {
             ty.map_type_args(|a| subst_params(a, params, args))
         }
         other => other.clone(),

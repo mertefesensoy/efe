@@ -812,3 +812,90 @@ fn a_constructor_s_sizes_change_with_its_values() {
         "{e}"
     );
 }
+
+/// What `struct Q[N]` programs share: a list of `Q`s of one size, or of two.
+const SIZED: &str = "struct Q[N] { a: tensor[f32; N]; }
+struct Batch[N, type T] { x: list[tensor[f32; N]]; tag: T; }
+fn u(x) -> _ { x }
+fn q2() -> Q[2] { Q(a: ones(2)) }
+fn q3() -> Q[3] { Q(a: ones(3)) }
+fn r2() -> list[tensor[f32; 2]] { [ones(2)] }
+fn r3() -> list[tensor[f32; 3]] { [ones(3)] }
+fn twos(l: list[Q[2]]) -> i64 { len(l) }
+fn keyed(m: map[str, Q[2]]) -> i64 { len(m) }
+fn some(o: Option[Q[2]]) -> i64 { match o { Option.Some(v) => len(v.a), Option.None => 0 } }
+fn batches(l: list[Batch[2, i64]]) -> i64 { len(l) }
+";
+
+#[test]
+fn a_struct_carries_its_sizes() {
+    // Decision 272: the boundary sees the sizes of the structs inside.
+    let main = |call: &str| format!("{SIZED}fn main() {{ print({call}); }}\n");
+    for (call, out) in [
+        ("twos(u([q2(), q2()]))", "2\n"),
+        ("keyed(u([\"a\": q2()]))", "1\n"),
+        ("some(u(Option.Some(v: q2())))", "2\n"),
+        ("some(u(Option.None))", "0\n"),
+        // Sizes that differ widen, as a tensor's do, and pass.
+        ("twos(u(push(u([q2()]), q3())))", "2\n"),
+        ("batches(u([Batch(x: r2(), tag: 1)]))", "1\n"),
+        // Nothing in it says a size yet.
+        ("batches(u([Batch(x: [], tag: 1)]))", "1\n"),
+    ] {
+        assert_eq!(run(&main(call)), out, "{call}");
+    }
+    for (call, want, got) in [
+        (
+            "twos(u([q3()]))",
+            "argument `l` of `twos` should be `list[Q[2]]`",
+            "list[Q[3]]",
+        ),
+        (
+            "keyed(u([\"a\": q3()]))",
+            "argument `m` of `keyed` should be `map[str, Q[2]]`",
+            "map[str, Q[3]]",
+        ),
+        (
+            "some(u(Option.Some(v: q3())))",
+            "argument `o` of `some` should be `Option[Q[2]]`",
+            "Option[Q[3]]",
+        ),
+        // The size comes from what the list inside carries.
+        (
+            "batches(u([Batch(x: r3(), tag: 1)]))",
+            "argument `l` of `batches` should be `list[Batch[2, i64]]`",
+            "list[Batch[3, i64]]",
+        ),
+    ] {
+        let e = error(&main(call));
+        let want = format!("runtime error: {want}, but it is `{got}`\n");
+        assert!(e.starts_with(&want), "{call}\n{e}");
+    }
+}
+
+#[test]
+fn fields_of_one_type_whose_sizes_are_open_may_differ() {
+    // Typed code that says `_` for a size promises nothing about it.
+    let src = "enum Two[type T] { Of(a: T, b: T), No }
+struct Both[type T] { a: T; b: T; }
+fn u(x) -> _ { x }
+fn go(x: tensor[f32; _], y: tensor[f32; _]) {
+    print(Two.Of(a: x, b: y), Both(a: x, b: y));
+    print(u([Two.Of(a: x, b: y)]), u([Both(a: x, b: y)]));
+}
+fn main() { go(ones(1), ones(2)); }
+";
+    assert_eq!(
+        run(src),
+        "Two.Of(a: [1.0], b: [1.0, 1.0]) Both(a: [1.0], b: [1.0, 1.0])\n\
+         [Two.Of(a: [1.0], b: [1.0, 1.0])] [Both(a: [1.0], b: [1.0, 1.0])]\n"
+    );
+    // Where nothing says what `T` is, one enum still has one size for it.
+    let e = error(
+        "enum Two[type T] { Of(a: T, b: T), No }
+fn u(x) -> _ { x }
+fn main() { print(Two.Of(a: u(ones(1)), b: u(ones(2)))); }
+",
+    );
+    assert!(e.contains("`Two.Of`'s `T` is"), "{e}");
+}

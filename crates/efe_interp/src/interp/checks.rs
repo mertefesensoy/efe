@@ -14,7 +14,7 @@ use efe_resolve::DefId;
 
 use super::sites::Site;
 use super::{Env, Frame, Interp, R, subst_params};
-use crate::carried::{Clash, HAS_DT, RtDt, RtKind, RtTy, SHARED, WEAK};
+use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK};
 use crate::error::Fail;
 use crate::value::{Agg, ListVal, Value};
 
@@ -177,13 +177,15 @@ impl<'m> Interp<'m, '_> {
     /// A generic enum value's carried type (decision 193): its site's
     /// static type when that is closed, else its arguments from its fields,
     /// what the static type fixes seeding them. Fields that bind one type
-    /// variable to clashing types are an error. `None` for an enum without
-    /// type parameters.
+    /// variable to clashing types are an error; two sizes don't clash for a
+    /// parameter in the mask `loose`. `None` for an enum without type
+    /// parameters.
     pub(super) fn enum_carried(
         &self,
         def: DefId,
         variant: u32,
         site: &Site,
+        loose: u128,
         fields: &mut [Value],
     ) -> Result<Option<Rc<RtTy>>, Fail> {
         let Some(layout) = self.m.enum_of(def) else {
@@ -200,7 +202,7 @@ impl<'m> Interp<'m, '_> {
             let last = last.borrow();
             if let Some(t) = last.as_ref().filter(|t| {
                 let fields_of = layout.variants.get(variant as usize).map(|v| &v.fields);
-                same_sizes(t, params, fields_of.map_or(&[], |f| f), fields)
+                same_sizes(&self.types, t, params, fields_of.map_or(&[], |f| f), fields)
             }) {
                 return Ok(Some(Rc::clone(t)));
             }
@@ -221,7 +223,7 @@ impl<'m> Interp<'m, '_> {
         } else {
             (&mut big, &mut big_from)
         };
-        if let Site::Partial(args) | Site::Sized(args, _) = site {
+        if let Site::Partial(args, _) | Site::Sized(args, _) = site {
             for (b, a) in binds.iter_mut().zip(args) {
                 b.clone_from(a);
             }
@@ -243,7 +245,7 @@ impl<'m> Interp<'m, '_> {
             let before = binds.iter().enumerate().fold(0u128, |m, (k, b)| {
                 if b.is_some() { m | 1 << (k % 128) } else { m }
             });
-            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, 0) {
+            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, loose, 0) {
                 let owner = format!("{}.{}", layout.name, names.map_or("?", |v| v.name.as_str()));
                 let earlier = match from[k] {
                     Some(j) => format!("field `{}`", declared[j].name),
@@ -413,16 +415,30 @@ impl<'m> Interp<'m, '_> {
             Ty::Layer { def, .. } => matches!(&got.kind, RtKind::Layer(d) if d == def)
                 .then_some(())
                 .ok_or(Misfit::Type),
-            Ty::Enum { def, args } | Ty::Struct { def, args, .. } => {
-                let (RtKind::Enum(d, got_args) | RtKind::Struct(d, got_args)) = &got.kind else {
+            Ty::Enum { def, args } => {
+                let RtKind::Enum(d, got_args) = &got.kind else {
                     return Err(Misfit::Type);
                 };
-                let same_kind = matches!(
-                    (want, &got.kind),
-                    (Ty::Enum { .. }, RtKind::Enum(..)) | (Ty::Struct { .. }, RtKind::Struct(..))
-                );
-                if d != def || !same_kind {
+                if d != def {
                     return Err(Misfit::Type);
+                }
+                for (a, g) in args.iter().zip(got_args.iter()) {
+                    self.fit(a, g, env, deferred, binds, src, depth + 1)?;
+                }
+                Ok(())
+            }
+            Ty::Struct { def, dims, args } => {
+                let RtKind::Struct(d, got_args, sizes) = &got.kind else {
+                    return Err(Misfit::Type);
+                };
+                if d != def {
+                    return Err(Misfit::Type);
+                }
+                for (d, n) in dims.iter().zip(sizes.iter()) {
+                    if let Some(n) = n {
+                        let n = i64::try_from(*n).unwrap_or(i64::MAX);
+                        self.dim(d, n, env, deferred).map_err(|_| Misfit::Type)?;
+                    }
                 }
                 for (a, g) in args.iter().zip(got_args.iter()) {
                     self.fit(a, g, env, deferred, binds, src, depth + 1)?;
@@ -708,7 +724,7 @@ impl<'m> Interp<'m, '_> {
             _ => return Ok(()),
         };
         let got = self.types.of_value(v);
-        let (RtKind::Struct(_, args) | RtKind::Enum(_, args)) = &got.kind else {
+        let (RtKind::Struct(_, args, _) | RtKind::Enum(_, args)) = &got.kind else {
             return Ok(());
         };
         for (p, bound) in bounds {
@@ -854,18 +870,34 @@ impl<'m> Interp<'m, '_> {
 }
 
 /// True if an enum with the fields `vals`, declared as `declared`, has the type
-/// `t`: each field is a tensor declared as a type parameter, with the element
-/// type and the sizes `t` has for it. False says nothing.
-fn same_sizes(t: &RtTy, params: &[DefId], declared: &[FieldLayout], vals: &[Value]) -> bool {
+/// `t`: each field is a tensor or a struct declared as a type parameter, with
+/// the element type and the sizes `t` has for it. False says nothing.
+fn same_sizes(
+    types: &Types<'_>,
+    t: &RtTy,
+    params: &[DefId],
+    declared: &[FieldLayout],
+    vals: &[Value],
+) -> bool {
     let RtKind::Enum(_, args) = &t.kind else {
         return false;
     };
     !vals.is_empty()
         && declared.iter().zip(vals).all(|(f, v)| {
-            let (Ty::Param(p), Value::Tensor(x)) = (&f.ty, v) else {
+            let Ty::Param(p) = &f.ty else {
                 return false;
             };
             let arg = params.iter().position(|q| q == p).and_then(|i| args.get(i));
+            let x = match (v, arg.map(|a| &a.kind)) {
+                (Value::Tensor(x), _) => x,
+                (Value::Struct(_), Some(RtKind::Struct(_, args, sizes))) => {
+                    // The fast path of `add` says it without a node.
+                    return args.is_empty()
+                        && !sizes.contains(&None)
+                        && arg.is_some_and(|a| matches!(types.add(a, v), Ok(None)));
+                }
+                _ => return false,
+            };
             let Some(RtKind::Tensor {
                 dt: RtDt::Known(e),
                 dims: Some(dims),
@@ -1008,7 +1040,7 @@ impl<'m> Interp<'m, '_> {
                 Job::Enum { def, variant, n } => {
                     let mut fields = done.split_off(done.len() - n);
                     // From the fields as converted, as for a list.
-                    let ty = self.enum_carried(def, variant, &Site::Dynamic, &mut fields)?;
+                    let ty = self.enum_carried(def, variant, &Site::Dynamic, LOOSE, &mut fields)?;
                     done.push(Value::Enum(Rc::new(crate::value::EnumVal {
                         def,
                         variant,
@@ -1165,7 +1197,7 @@ impl<'m> Interp<'m, '_> {
                     todo.push(Job::Go(a, Rc::clone(kt), Spot::Key(i)));
                 }
             }
-            (Value::Struct(a), RtKind::Struct(d, args)) if a.def == *d && !args.is_empty() => {
+            (Value::Struct(a), RtKind::Struct(d, args, _)) if a.def == *d && !args.is_empty() => {
                 let Some(layout) = self.m.struct_of(a.def) else {
                     done.push(Value::Struct(a));
                     return Ok(());

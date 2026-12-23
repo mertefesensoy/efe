@@ -154,7 +154,7 @@ fn a_write_checks_the_result_where_the_type_doesnt_know() {
     assert_eq!(prints(&nested(2)), "1\n");
     assert_eq!(
         fails(&nested(3)),
-        "runtime error: field `l` of `R` should be `L[N]`, but it is `L`"
+        "runtime error: field `l` of `R` should be `L[N]`, but it is `L[3]`"
     );
 }
 
@@ -181,8 +181,8 @@ fn a_layer_s_members_agree_after_a_write() {
 }
 
 /// The limit of a check that never walks a list: one made with a `_` size,
-/// or that holds items of two sizes, carries `_`, and a list of structs
-/// carries the struct without its sizes. Those pass.
+/// or that holds items of two sizes, carries `_`, which passes. A list of
+/// structs carries their sizes (decision 272), so it is held to them.
 #[test]
 fn a_list_that_carries_no_size_passes() {
     assert_eq!(
@@ -192,13 +192,17 @@ fn a_list_that_carries_no_size_passes() {
         ),
         "2\n"
     );
+    let structs = |n: u8| {
+        format!(
+            "struct R[N] {{ qs: list[Q[N]]; c: tensor[f32; N]; }}
+             fn f(u, v) {{ print(len(R(qs: u, c: v).qs)); }}
+             fn main() {{ let l = [two()]; f(l, ones({n})); }}"
+        )
+    };
+    assert_eq!(prints(&structs(2)), "1\n");
     assert_eq!(
-        prints(
-            "struct R[N] { qs: list[Q[N]]; c: tensor[f32; N]; }
-             fn f(u, v) { print(len(R(qs: u, c: v).qs)); }
-             fn main() { let l = [two()]; f(l, ones(3)); }"
-        ),
-        "1\n"
+        fails(&structs(3)),
+        "runtime error: field `c` of `R` should be `tensor[f32; N]` (with N = 2), but it is `tensor[{float}; 3]`"
     );
     // Passing a list of known size through a `_` type keeps its size.
     assert_eq!(

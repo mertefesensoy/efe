@@ -236,10 +236,15 @@ impl<'m> Interp<'m, '_> {
             }
             (Ty::Str, RtKind::Str) | (Ty::Unit, RtKind::Unit) | (Ty::Range, RtKind::Range) => {}
             (Ty::Layer { def, .. }, RtKind::Layer(d)) if d == def => {}
-            (Ty::Struct { def, args, .. }, RtKind::Struct(d, have))
-            | (Ty::Enum { def, args }, RtKind::Enum(d, have))
-                if d == def =>
-            {
+            (Ty::Struct { def, dims, args }, RtKind::Struct(d, have, sizes)) if d == def => {
+                for (d, n) in dims.iter().zip(sizes.iter()) {
+                    self.compare_size(d, *n, env, found);
+                }
+                for (a, g) in args.iter().zip(have.iter()) {
+                    self.compare(a, g, env, held, found);
+                }
+            }
+            (Ty::Enum { def, args }, RtKind::Enum(d, have)) if d == def => {
                 for (a, g) in args.iter().zip(have.iter()) {
                     self.compare(a, g, env, held, found);
                 }
