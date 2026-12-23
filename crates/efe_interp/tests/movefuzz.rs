@@ -549,8 +549,10 @@ fn sized_structs_and_layers_run_the_same_with_moves_off() {
             continue;
         }
         let moved = result(&src, &Options::default());
-        let mut plain = Options::default();
-        plain.moves = false;
+        let plain = Options {
+            moves: false,
+            ..Options::default()
+        };
         let still = result(&src, &plain);
         assert_eq!(moved, still, "seed {seed}\n{src}");
         if moved.is_ok() {
