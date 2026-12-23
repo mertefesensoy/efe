@@ -34,7 +34,7 @@ impl<'a> Checker<'a, '_> {
     /// element type's width. Unknown where the element type is a variable or
     /// unknown.
     #[inline(never)]
-    pub(crate) fn to_bits_rule(
+    pub(crate) fn bits_rule(
         &mut self,
         positional: &[(Ty, Span)],
         named: &Named<'a>,

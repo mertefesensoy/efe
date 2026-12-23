@@ -112,7 +112,7 @@ impl<'a> Checker<'a, '_> {
             "randint" => self.randint_rule(&positional, &named, span),
             "sample" => self.sample_rule(&positional, &named, span),
             "print_text" => self.print_text_rule(&positional, &named, span),
-            "to_bits" => self.to_bits_rule(&positional, &named, span),
+            "to_bits" => self.bits_rule(&positional, &named, span),
             "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
                 self.wrapping_rule(name, &positional, &named, span)
             }
