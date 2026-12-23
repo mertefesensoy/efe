@@ -17,6 +17,7 @@ use efe_parser::{Expr, ExprKind, Span};
 
 use crate::checker::Checker;
 use crate::error::CheckErrorKind;
+use crate::generics::without_values;
 use crate::ty::Ty;
 
 impl<'a> Checker<'a, '_> {
@@ -204,7 +205,8 @@ impl<'a> Checker<'a, '_> {
             );
             return Some(Ty::Error);
         }
-        Some(Ty::list(elem))
+        // The first item's value isn't every item's.
+        Some(Ty::list(without_values(&elem)))
     }
 }
 
@@ -287,7 +289,7 @@ impl<'a> Checker<'a, '_> {
             param: MAP_KEY,
             name: Some(("map", "K")),
         });
-        Ty::map(key, value)
+        Ty::map(without_values(&key), without_values(&value))
     }
 
     /// The text of a map key whose value is known while compiling: an

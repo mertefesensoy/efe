@@ -483,7 +483,19 @@ error: matmul inner dimensions don't match
   is still checked. An element type that no argument of a call determines
   (all of them untyped) is unknown in the result, not its default; so is one
   that only a literal determines beside an untyped argument, since the
-  untyped one might be any type the literal adapts to.
+  untyped one might be any type the literal adapts to. A type is only claimed
+  where it is certain (decision 269): an operator with a side of unknown
+  element type, a reduction of one, and a broadcast against an open rank leave
+  open what the other side can't settle.
+- **An assignment is checked as a `let` is** (decision 261). A variable has
+  one type, written or inferred, so `let mut n = 1; n = u;` with an untyped
+  `u` holding text stops at the assignment.
+- **An `if` or a `match` has the type every branch guarantees** (decision
+  262). `let n = if c { u } else { 1.5 };` is of unknown type, and `let m: i64
+  = n;` is checked when the program runs. Where the expected type is known
+  directly, as in `let m: i64 = if c { u } else { 1.5 };`, a return, an
+  argument or a field, each known branch must fit it while compiling
+  (decision 269).
 - **Element types never mix.**
   - Two tensors, or two typed scalars, must share one element type:
     `bf16 + f32` is an error, with the hint `bf16(y)`.
@@ -534,6 +546,9 @@ error: matmul inner dimensions don't match
       depends on a call, or whose computation the run would stop (an
       overflow, `1 / 0`), is checked when the program runs, where it
       happens; so is any use in untyped code.
+  - **A whole number where a float is wanted is a float** (decision 267):
+    `sqrt(1 / 4)` is 0.5, as it is with a type annotation, and `let a = 9;
+    sqrt(a)` is 3.0. `sqrt(1_i64)` stays an error, and `print(1 / 4)` prints 0.
   - **An integer constant computed with `/` is never a float** (decision
     133). `let q = 7 / 2;` is 3, while `x * (7 / 2)` with an `f32` `x`
     divides exactly (10.5). So `x * q` is a compile error, "`q` is an
@@ -582,7 +597,8 @@ error: matmul inner dimensions don't match
   that fits), the hint suggests `.T`, which swaps the last two dimensions.
 - **Indexing.** An integer index drops a dimension, and a range slices it. A
   slice's size is `end - start` when both are known, so `x[.., ..T - 1]` has
-  size `T - 1`.
+  size `T - 1`. The number in a `let mut`, a list or a map may change, so
+  `let mut n = 2; ones(n)` has the size `_`.
 - **Calls.**
   - A function's sizes, rank variables and element-type variables are bound
     fresh at each call, from the arguments. Sizes written as arithmetic
@@ -753,7 +769,11 @@ error: matmul inner dimensions don't match
     `same(1, "a")` fails at the call ("`same`'s `T` is `{integer}` from its
     first argument but `str` from its second") and a float stops at a `key`
     bound (Stage G3b2, decisions 181 and 195; see "Carried types" under
-    "What running does").
+    "What running does"). It holds element-type variables to their bounds
+    too: `fn half(x: tensor[E; ..S]) … where E: float` stops an untyped `i64`
+    (decision 255).
+  - A struct's or enum's `where` clause holds where a value is built or
+    written, also in untyped code (decision 263).
 - **Lists** (Stage G3b, decisions 160, 162, 165, 168, 183, 184, 188).
   - `list[T]` holds items of one type. `[…]` is a list by its items or its
     context: text, enums, structs, lists or type variables make one
@@ -998,7 +1018,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   - a `check` op names its reason: `check %3, loaded_bytes` (`annotation`,
     `scalar_logic`, `loaded`, `loaded_bytes`, since Stage G1c
     `dropped_tail` and `dropped_return`, decision 126, and since Stage G3b2
-    `field` and `return`, decision 192);
+    `field` and `return`, decision 192, and `item`, decision 265);
   - a call from untyped code to a function whose parameters carry a list's
     element type, a generic type's arguments or a type variable is preceded
     by `check.call @f(%a, %b)` (Stage G3b2, decision 195), and a function's,
@@ -1099,6 +1119,8 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `self`'s members when needed.
 - A `let` annotation more precise than its value's type (an untyped
   parameter, a `tensor[_]`) becomes a `check` op, run when the program runs.
+  So does an assignment to a variable of such a type, and a value that enters
+  a list, map or generic enum of such an item type.
 - A function that contains a `grad` is marked `tape`.
 
 ### The verifier
@@ -1186,9 +1208,10 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   compares what it carries, never the items: the same cost at any size.
   - **What is carried:** a tensor's element type, rank and sizes; `str`; an
     enum's or a struct's declaration and type arguments; a list's element
-    type; a map's key and value types (Stage G3c, decision 204). A non-generic enum carries nothing (decision 145 checks it by its
-    enum), and a struct's type arguments come from its fields when a check
-    needs them.
+    type; a map's key and value types (Stage G3c, decision 204). A
+    non-generic enum carries nothing (decision 145 checks it by its enum).
+    A struct's sizes and type arguments come from its fields when a check
+    needs them, and a container carries them (decision 272).
   - **Where it comes from:** a `[…]` or a generic enum written where its
     type is fully known takes that type, one shared node per type; an
     untyped value given there is checked first (`let xs: list[i64] =
@@ -1202,17 +1225,35 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     static type, the list actually carries that shared type and the item
     needs no weak-number conversion. A list from a generic function can
     still carry an unknown type. Its first push establishes what it holds.
+  - **What enters** a container of known item type through `push`, `insert`,
+    `concat`, `xs[i] = v`, `m[k] = v`, a literal or a generic enum is checked
+    against that type, sizes included, where its own type leaves something
+    open (decisions 254 and 265): "this item should be `tensor[f32; 2]`, but
+    it is `tensor[f32; 3]`", or this key, this value, or field `v` of
+    `Option.Some`.
   - **Changes:** `push`, `insert`, `concat`, `xs[i] = v` and the `[…]` of
     untyped code keep one kind, element type and rank: anything else is an
     error where it happens (``` `push` can't put a `str` in a `list[i64]` ```).
     Sizes that differ widen to `_` (a list of variable-length sequences is
-    normal). A typed parameter with a size variable that meets `_` sizes
-    checks element type and rank only, leaving the sizes to the item reads.
+    normal). A typed place that meets `_` sizes checks element type and rank
+    only, leaving the sizes to the item reads.
+  - **What is read** (decisions 272 and 273). An item always has the sizes its
+    static type names. Where the container carries `_` for one, `xs[i]`, `m[k]`,
+    a `for`, `last`, a `match` binding and the result of a generic call compare
+    the item with its type: "this item of a `list[tensor[f32; _]]` should be
+    `tensor[f32; 2]`, but it is `tensor[f32; 3]`". Where it carries the size, or
+    the type names none, a read compares nothing. The container itself may stay
+    open, as may a slice of it or a list inside it.
+  - **Type parameters.** In a call of `fn pick[type T](a: T, x) -> T`, an
+    untyped `x` returned as `T` must be what `a` made it, and the fields of a
+    `struct S[type T] { a: T; b: T; }` agree on `T`, as an enum's do.
   - **Weak numbers convert** (decision 197), so untyped code matches typed
     code exactly. A weak number takes only a type of its kind (an integer
     any number type, a float a float type), at a change and at a boundary:
     one joining a list of known type converts there (`300` pushed onto a
-    `list[u8]` fails with "item 3 is 300, and `u8` holds only 0 to 255"),
+    `list[u8]` fails: "this item can't become `u8`"), a call converts its
+    untyped arguments to the type the others settle ("argument `b` of `same`
+    can't become `u8`: …", decision 268),
     a list whose type turns known converts its earlier weak items once, and
     a list or enum still carrying a weak type converts where it meets a
     known one. It converts in place when it is held only there; otherwise a
@@ -1222,26 +1263,28 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   - **The checks** are IR ops, emitted only where a value's static type
     isn't fully known and the type it meets carries a list's element type,
     a generic type's arguments or a type variable, so typed code runs none:
-    `check %v, field` and `check %v, return` (and `annotation` for a `let`
-    or a list literal's item), and `check.call @f(…)` before a call, which
+    `check %v, field` and `check %v, return` (`annotation` for a `let` or an
+    assignment, and `item` for what enters a container), and `check.call
+    @f(…)` before a call, which
     binds `f`'s type variables once across the arguments and holds them to
     `f`'s bounds (`where T: eq` in the IR), as one type: sizes that differ
     clash there, as `same(zeros(2), zeros(3))` fails to compile. A
     `check.call` only reads its arguments, so a value moved into the call
     is still held once. A method or a field found by name, of a value whose
     type wasn't known statically, is checked the same way where the name is
-    resolved, with no op before it. An assignment to an annotated `let mut`
-    isn't one of these boundaries. A write to a field is, whatever the
-    field's type.
+    resolved, with no op before it. An assignment to a variable and a write
+    to a field are boundaries whatever the type.
   - **Sizes across members** (decision 253). Building a struct or layer
     binds its sizes afresh and holds every member to them, by a tensor's
     shape and by what a list, map or generic value carries. A write to a
     member holds the result to them where the static type doesn't fix the
     size, which for a layer is always, so a layer can't be resized one
-    member at a time. A list that carries a `_` size passes.
-  - Bounds are held at calls, not where a value is built. A carried type
-    as deep as a million nested lists is built, joined, compared and
-    dropped without recursion; a check walks only the type it is given.
+    member at a time. A list that carries a `_` size passes, and its items are
+    held to the size when they are read.
+  - Bounds are held at calls, and a struct's or enum's also where a value is
+    built or     built or written (decision 263). A carried type as deep as a million nested
+    lists is built, joined, compared and dropped without recursion; a check
+    walks only the type it is given.
 - **Arithmetic.** Floats compute in `f32` (`f64` for `f64`), and each result
   is rounded to its element type, to nearest with ties to even; `@` and the
   reductions accumulate in `f32` (`f64`) and round once. Integers compute
@@ -2929,6 +2972,8 @@ crates/efe_interp/         the interpreter
   src/interp.rs            frames, regions, ops, calls, runtime type checks
   src/interp/checks.rs     carried types at construction and change; the `check`s and `check.call` that compare them
   src/carried.rs           carried types: nodes, flags, joins, without recursion
+  src/interp/reads.rs      the check of an item with its printed type when it is read
+  src/interp/sound.rs      the soundness mode for tests: every value against its printed type
   src/interp/sites.rs      carried types resolved at load time for lists, enums and maps
   tests/footprint.rs       standalone live allocation and peak measurement for G3d
   src/interp/maps.rs       map inserts, reads, the map built-ins, `get_or`'s move

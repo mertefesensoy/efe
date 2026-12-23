@@ -1,7 +1,8 @@
 # Exact float rounding
 
 - **Date:** 2026-12-22
-- **Status:** implemented, awaiting the owner's review
+- **Status:** implemented and merged
+  ([#36](https://github.com/mertefesensoy/efe/pull/36), `70ba538`)
 - **Scope:** `crates/efe_check` (the routine, the range check),
   `crates/efe_interp` (literals, `parse_<type>`, tests of linear time)
 
@@ -272,11 +273,23 @@ Windows 11, rustc 1.95.0, on `54d77ba`:
 | Movefuzz, 100,000 programs, seed 3277039362 | All the same with moves on and off. 23,131 write at a loop variable's key; a write ran at a match binding's item in 6,580 and at the binding itself in 6,225. |
 | Boundaryfuzz, 200,000 programs, seed 2197945491 | 121,266 fit and ran the same; 78,734 failed on the boundary's line in both forms |
 
-Not checked: Linux, macOS and Rust 1.85, which are left to the review and CI.
+CI's four jobs (Linux, Windows, macOS and Rust 1.85) passed on `f3d7026`.
 
 The edges of `f64` and `parse_f32`'s case above were added after that run, as
 tests only. They pass, with fmt, clippy, rustdoc and the tests of `efe_check`
 and `efe_interp`.
+
+### Linux review
+
+By the owner, on `f3d7026`, with rustc 1.97.0. It found nothing to fix.
+
+| Check | Result |
+|---|---|
+| Release tests | 1,085 passed. Windows has one more, a Windows-only test in `crates/efe_cli/tests/file_io.rs`. |
+| Movefuzz, 40,000 programs, seed 551203 | Passed |
+| Boundaryfuzz, 60,000 programs, seed 662204 | Passed |
+| An independent check in Python with exact fractions, over `f16`, `bf16`, `f8e5m2`, `f8e4m3` and `f32`, mostly at and beside midpoints | 60,000 texts and 52,009 literals, none wrong; 450 values too large, all rejected. It didn't cover `f64`. |
+| Instructions in a 3-step training run | 39,619,987,795, against 39,621,029,015 on `3c8d3f7`: 1,041,220 fewer |
 
 ### TODOs
 

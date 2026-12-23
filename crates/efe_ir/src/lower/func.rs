@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use efe_check::ty::Ty;
+use efe_check::ty::{Dt, TensorTy, Ty};
 use efe_parser::{Block, ConstDecl, Expr, ExprKind, FnDecl, Ident, IfExpr, Span, Stmt, StmtKind};
 use efe_resolve::{DefId, DefKind};
 
@@ -98,6 +98,11 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
 
     /// Appends an op to the current region; returns its value.
     pub(crate) fn emit(&mut self, kind: OpKind, ty: Ty, span: Span) -> ValueId {
+        let ty = if types::weak_int(&ty) {
+            self.settled_by(&kind, ty)
+        } else {
+            ty
+        };
         let result = self.new_value(ty.clone());
         let op = Op {
             result,
@@ -109,6 +114,49 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             region.push(op);
         }
         result
+    }
+
+    /// The type of the result of `kind`, which the checker left weak: that of
+    /// an operand that has one. The checker types a layer's size as it does a
+    /// literal, and in an initializer it is a parameter, an `i64`: `2 * N` is
+    /// computed as one.
+    #[inline(never)]
+    fn settled_by(&self, kind: &OpKind, ty: Ty) -> Ty {
+        let yields = |r: &Region| match r.ops.last().map(|op| &op.kind) {
+            Some(OpKind::Yield(Some(v))) => Some(*v),
+            _ => None,
+        };
+        let same: Vec<ValueId> = match kind {
+            OpKind::Binary(BinOp::Shl | BinOp::Shr, l, _) => vec![*l],
+            OpKind::Binary(_, l, r) => vec![*l, *r],
+            OpKind::Unary(_, v) => vec![*v],
+            OpKind::Array(items) => items.clone(),
+            OpKind::Builtin { func, args, .. } => {
+                let n = match func {
+                    Builtin::Maximum | Builtin::Minimum => 2,
+                    Builtin::Sum
+                    | Builtin::Max
+                    | Builtin::Min
+                    | Builtin::Transpose
+                    | Builtin::Reshape
+                    | Builtin::Expand => 1,
+                    _ => 0,
+                };
+                args.iter().take(n).copied().collect()
+            }
+            OpKind::If { .. } | OpKind::Match { .. } => {
+                kind.regions().into_iter().filter_map(yields).collect()
+            }
+            _ => return ty,
+        };
+        let known = same.iter().find_map(|v| match self.ty_of(*v) {
+            Ty::Tensor(t) if matches!(t.dtype, Dt::Known(_)) => Some(t.dtype),
+            _ => None,
+        });
+        match (known, ty) {
+            (Some(dtype), Ty::Tensor(t)) => Ty::from_tensor(TensorTy { dtype, ..*t }),
+            (_, ty) => ty,
+        }
     }
 
     /// Why an annotation checks `v`: what `load_idx` or `load_bytes` read
@@ -212,6 +260,13 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             ty: strip_value(&ty),
         });
         id
+    }
+
+    /// The type slot `s` was made with.
+    fn slot_ty(&self, s: SlotId) -> Ty {
+        self.slots
+            .get(s.0 as usize)
+            .map_or(Ty::Unknown, |s| s.ty.clone())
     }
 
     pub(crate) fn bind(&mut self, ident: Ident<'a>, b: Bind) {
@@ -358,6 +413,13 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
         }
     }
 
+    /// `v`, which enters a list, a map or a generic enum, checked against the
+    /// item type `want` its static type gives, where `v`'s own type leaves
+    /// something open (decisions 254 and 265).
+    pub(crate) fn item(&mut self, v: ValueId, want: &Ty, span: Span) -> ValueId {
+        self.boundary_if(v, want, CheckReason::Item, span, true)
+    }
+
     /// A `check` that `v`, the value of `e` that a function without `->`
     /// drops, is `()`, when `e`'s type isn't known statically.
     fn dropped(&mut self, v: ValueId, e: &Expr<'a>, reason: CheckReason) {
@@ -501,8 +563,12 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
             // Only a `let mut` root can be assigned; the checker made sure.
             _ => return Some(()),
         };
-        // `x = v`: nothing to read.
+        // `x = v`: nothing to read. The slot has one type, written or
+        // inferred, so the value is checked against it as a `let`'s is
+        // (decision 261).
         if steps.is_empty() {
+            let want = self.slot_ty(slot);
+            let v = self.boundary_if(v, &want, CheckReason::Annotation, span, true);
             self.emit(OpKind::LocalSet(slot, v), types::unit(), span);
             return Some(());
         }
@@ -560,6 +626,21 @@ impl<'c, 's, 'a> Fb<'c, 's, 'a> {
                     if let Some((_, want)) = want {
                         new = self.boundary_if(new, &want, CheckReason::Field, step.span, true);
                     }
+                }
+                // An item of a list, or a map's key and value.
+                match &base_tys[i] {
+                    Ty::List { args } => {
+                        if let Some(elem) = args.first() {
+                            new = self.item(new, elem, step.span);
+                        }
+                    }
+                    Ty::Map { args } => {
+                        if let ([k, v], Some(key)) = (&args[..], indices[i].first_mut()) {
+                            *key = self.item(*key, k, step.span);
+                            new = self.item(new, v, step.span);
+                        }
+                    }
+                    _ => {}
                 }
             }
             let write = match &step.kind {
@@ -972,7 +1053,8 @@ pub(crate) fn lower_fn<'a>(
     };
     let mut f = fb.finish(name, kind, params, vars, span);
     f.type_params = type_params;
-    f.bounds = cx.bounds_of(&f.type_params);
+    f.bounds = cx.bounds_of(&f.vars);
+    f.bounds.extend(cx.bounds_of(&f.type_params));
     f
 }
 

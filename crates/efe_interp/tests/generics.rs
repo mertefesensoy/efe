@@ -113,16 +113,16 @@ fn a_generic_struct_s_sizes_and_type_arguments_are_checked_at_a_typed_call() {
             "{wrong}: {e}"
         );
     }
-    // The type argument fails at the `check.call`, which shows a struct's
-    // sizes as `_` (they aren't carried); the size at `width`'s own entry.
+    // Either fails at the `check.call`, which shows the struct's own size and
+    // type argument (decision 272).
     let e = error(&format!(
         "{batch}fn main() {{\n    print(untyped(Batch(x: zeros(4), tag: 1)));\n}}\n"
     ));
-    assert!(e.contains("but it is `Batch[_, i64]`\n"), "{e}");
+    assert!(e.contains("but it is `Batch[4, i64]`\n"), "{e}");
     let e = error(&format!(
         "{batch}fn main() {{\n    print(untyped(Batch(x: zeros(3), tag: \"t\")));\n}}\n"
     ));
-    assert!(e.contains("but it is `Batch`\n"), "{e}");
+    assert!(e.contains("but it is `Batch[3, str]`\n"), "{e}");
 }
 
 #[test]

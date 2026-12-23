@@ -22,6 +22,8 @@
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
 //! --test movefuzz -- --nocapture`.
 
+mod common;
+
 use efe_interp::Options;
 use std::fmt::Write;
 
@@ -270,6 +272,7 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     };
     let broken = efe_ir::verify(&module);
     assert!(broken.is_empty(), "{broken:#?}\n{src}");
+    common::sound(&module, src, options);
     let run = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(efe_interp::STACK_SIZE)
@@ -281,6 +284,7 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
             .join()
             .unwrap()
     });
+    common::not_internal(&run, src);
     match run {
         Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
         Err(efe_interp::Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),

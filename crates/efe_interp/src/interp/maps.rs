@@ -8,8 +8,9 @@ use efe_ir::{Builtin, FuncId, Op, ValueId};
 use efe_parser::Span;
 
 use super::checks::{Spot, holds_weak};
+use super::reads::Kept;
 use super::{Frame, Interp, R};
-use crate::carried::{Clash, HAS_DT, RtTy, UNKNOWN, WEAK};
+use crate::carried::{Clash, HAS_DT, OPEN, RtTy, UNKNOWN, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
 use crate::value::{EnumVal, ListVal, Value};
@@ -137,6 +138,7 @@ impl Interp<'_, '_> {
     pub(super) fn map_index(
         &mut self,
         fr: &mut Frame,
+        id: ValueId,
         base: ValueId,
         indices: &[ValueId],
         at: Span,
@@ -150,7 +152,9 @@ impl Interp<'_, '_> {
         let key = self.get(fr, *k, at)?;
         match map.get(&key) {
             Some(Value::Moved) => Err(self.internal("a map value read after it was moved", at)),
-            Some(v) => Ok(v.clone()),
+            Some(v) => self.read_item(fr, id, map.val.flags, v.clone(), at, |this| {
+                this.item_of(&Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
+            }),
             None => Err(self.fail(self.missed(&map, &key), at)),
         }
     }
@@ -228,14 +232,12 @@ impl Interp<'_, '_> {
             Rc::make_mut(&mut map).insert(key, val);
             return Ok(Value::Map(map));
         }
-        let typed = matches!(self.site(fr.func, op), Site::Insert);
         let m = Rc::make_mut(&mut map);
         m.changed();
         // A typed site skips the bookkeeping only once the map carries its
         // types: one built by generic code carries unknown ones, which this
         // insert fixes, so untyped code can't add another kind later.
-        let settled = (m.key.flags | m.val.flags) & (UNKNOWN | WEAK) == 0;
-        let (key, val) = if typed && settled {
+        let (key, val) = if self.site(fr.func, op).can_insert(m) {
             // Every value here was checked while compiling (decision 204).
             (key, val)
         } else {
@@ -356,6 +358,10 @@ impl Interp<'_, '_> {
                 return Err(self.fail(f, at));
             }
             return match default {
+                // As the call would convert it (decision 268).
+                Some(d) if holds_weak(&d) => self
+                    .settle_arg(d, &map.val, "d", "get_or")
+                    .map_err(|e| self.fail(e, at)),
                 Some(d) => Ok(d),
                 None => Err(self.fail(self.missing_key(key), at)),
             };
@@ -402,11 +408,24 @@ impl Interp<'_, '_> {
             return Err(self.internal("a moved `get_or` outside a map", at));
         };
         let mut map = std::mem::take(map);
+        // What the message of the call would name: the map, or the default.
+        let from = if map.val.flags & OPEN != 0 {
+            Some(Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
+        } else {
+            Self::open_argument(std::slice::from_ref(&default))
+        };
         let out = self.map_place_out(&mut map, &key, Some(default), at);
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }
-        out
+        // A call's result, as if it had been called: the default too.
+        let v = out?;
+        if !self.claims(fr, op.result) {
+            return Ok(v);
+        }
+        self.match_item(fr, op.result, v, at, |this| {
+            this.result_of("get_or", from.as_ref())
+        })
     }
 
     /// True if `v` holds a map now.

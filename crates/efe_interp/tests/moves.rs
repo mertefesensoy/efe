@@ -352,6 +352,42 @@ fn a_matched_value_read_again_is_not_moved() {
     );
 }
 
+/// The item a path names moves where the path ends. A read inside the path,
+/// the variable's last use, had emptied it by then: an internal error.
+#[test]
+fn a_read_inside_a_path_may_take_the_variable() {
+    let start = "struct St { xs: list[str]; ys: list[str]; i: i64; }
+fn main() {
+    let mut s = St(xs: [\"a\", \"b\"], ys: [\"c\"], i: 1);
+    let mut t: map[str, list[i64]] = [\"a\": [1], \"b\": [2]];
+    let mut n = [\"a\": 1, \"b\": 2];
+";
+    for (body, want) in [
+        ("print(s.xs[s.i]);", "b"),
+        ("print(s.xs[len(s.ys)]);", "b"),
+        ("print(get_or(n, \"a\", get_or(n, \"z\", 5)));", "1"),
+        ("print(get_or(n, \"z\", n[\"b\"]));", "2"),
+        ("print(get_or(t, \"a\", push(t[\"b\"], 1)));", "[1]"),
+        ("print(get_or(t, \"z\", push(t[\"b\"], 1)));", "[2, 1]"),
+        // Both reads name the item that the assignment puts back.
+        (
+            "t[\"a\"] = push(get_or(t, \"a\", t[\"a\"]), 3); print(t);",
+            "[\"a\": [1, 3], \"b\": [2]]",
+        ),
+        (
+            "t[\"a\"] = get_or(t, \"a\", t[\"a\"]); print(t[\"a\"]);",
+            "[1]",
+        ),
+        (
+            "n[\"a\"] = get_or(n, \"a\", n[\"a\"]) + 1; print(n);",
+            "[\"a\": 2, \"b\": 2]",
+        ),
+    ] {
+        let (out, _) = both(&format!("{start}    {body}\n}}\n"));
+        assert_eq!(out, format!("{want}\n"), "{body}");
+    }
+}
+
 #[test]
 fn an_item_moves_only_when_the_read_and_the_write_name_it() {
     // Decision 190's edges, each the same with moves off: another item read

@@ -324,7 +324,7 @@ fn @future_mask() -> tensor[bf16; @T, @T] @129:1..139:2 {
   return %16 @138:5..138:6
 }
 
-fn @clip[dtype E, ..S](%g: tensor[E; ..S], %max_norm: E) -> tensor[E; ..S] @141:1..152:2 {
+fn @clip[dtype E, ..S](%g: tensor[E; ..S], %max_norm: E) -> tensor[E; ..S] where E: float @141:1..152:2 {
   %0 = norm %g : E @144:13..144:20
   %1 = finite %0 : bool @145:9..145:18
   %2 = not %1 : bool @145:8..145:18

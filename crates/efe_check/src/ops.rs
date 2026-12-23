@@ -33,7 +33,7 @@ use crate::checker::Checker;
 use crate::dim::{Dim, Poly};
 use crate::error::CheckErrorKind;
 use crate::infer::Kind;
-use crate::ty::{Dt, Shape, TensorTy, Ty, dim_text, is_float, is_int, shape_text};
+use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, dim_text, is_float, is_int, shape_text};
 
 /// A broadcast's operands, for the `expand` hint: each side's source text,
 /// and the dimensions that follow the broadcast ones on that side (a matmul's
@@ -84,6 +84,23 @@ impl<'a> Checker<'a, '_> {
         let (lt, rt) = match (l, r) {
             (Ty::Error, _) | (_, Ty::Error) => return Ty::Error,
             (Ty::Tensor(a), Ty::Tensor(b)) => (a, b),
+            // A known side that is no `bool` is wrong whatever the other is.
+            (Ty::Unknown | Ty::Never, Ty::Tensor(t))
+                if matches!(op, BinaryOp::And | BinaryOp::Or) =>
+            {
+                if self.not_bool(op, &t, rhs) {
+                    return Ty::Error;
+                }
+                return Ty::Unknown;
+            }
+            (Ty::Tensor(t), Ty::Unknown | Ty::Never)
+                if matches!(op, BinaryOp::And | BinaryOp::Or) =>
+            {
+                if self.not_bool(op, &t, lhs) {
+                    return Ty::Error;
+                }
+                return Ty::Unknown;
+            }
             (Ty::Unknown | Ty::Never, Ty::Tensor(_) | Ty::Unknown | Ty::Never)
             | (Ty::Tensor(_), Ty::Unknown | Ty::Never) => return Ty::Unknown,
             // A value whose type nothing fixed: operators pass no context
@@ -626,27 +643,7 @@ impl<'a> Checker<'a, '_> {
         rhs: &Expr<'a>,
     ) -> Ty {
         for (t, e) in [(lt, lhs), (rt, rhs)] {
-            let dt = self.infer.resolve(t.dtype);
-            let not_bool = match dt {
-                Dt::Known(e) => e != ElemType::Bool,
-                Dt::Var(_) => matches!(
-                    self.infer.kind(dt),
-                    Some(Kind::Number | Kind::Int | Kind::Float)
-                ),
-                // No bound makes `E` a `bool`.
-                Dt::Param(_) => true,
-                Dt::Unknown | Dt::Weak(_) => false,
-            };
-            if not_bool {
-                let shown = self.show_dt(dt);
-                let hint = self.fill_hint(e.span, Dt::Known(ElemType::Bool));
-                self.error(
-                    CheckErrorKind::WrongOperand,
-                    e.span,
-                    format!("`{}` needs `bool` operands, not `{shown}`", op.as_str()),
-                    None,
-                    hint,
-                );
+            if self.not_bool(op, t, e) {
                 return Ty::Error;
             }
         }
@@ -658,11 +655,49 @@ impl<'a> Checker<'a, '_> {
             self.scalar_then_tensor(op, &rt.shape, lhs, rhs);
             return Ty::Error;
         }
+        // So beside a scalar the whole is one, whatever rank the right side
+        // leaves open: any other stops the program.
+        if lt.shape.is_scalar() {
+            return Ty::scalar(Dt::Known(ElemType::Bool));
+        }
         let sides = Sides::elementwise(self.arg_text(lhs), self.arg_text(rhs));
+        // A left side that may be a scalar may short-circuit, and then the
+        // right side's sizes say nothing about the whole.
+        let maybe_scalar =
+            lt.shape.rest.is_some() && lt.shape.prefix.is_empty() && lt.shape.suffix.is_empty();
         match self.broadcast(op.as_str(), &lt.shape, &rt.shape, span, Some(sides)) {
+            Some(_) if maybe_scalar => Ty::tensor(Dt::Known(ElemType::Bool), Shape::unknown()),
             Some(shape) => Ty::tensor(Dt::Known(ElemType::Bool), shape),
             None => Ty::Error,
         }
+    }
+
+    /// Reports an operand of `&&` or `||` whose element type can't be `bool`;
+    /// true if it did.
+    fn not_bool(&mut self, op: BinaryOp, t: &TensorTy, e: &Expr<'a>) -> bool {
+        let dt = self.infer.resolve(t.dtype);
+        let not_bool = match dt {
+            Dt::Known(e) => e != ElemType::Bool,
+            Dt::Var(_) => matches!(
+                self.infer.kind(dt),
+                Some(Kind::Number | Kind::Int | Kind::Float)
+            ),
+            // No bound makes `E` a `bool`.
+            Dt::Param(_) => true,
+            Dt::Unknown | Dt::Weak(_) => false,
+        };
+        if not_bool {
+            let shown = self.show_dt(dt);
+            let hint = self.fill_hint(e.span, Dt::Known(ElemType::Bool));
+            self.error(
+                CheckErrorKind::WrongOperand,
+                e.span,
+                format!("`{}` needs `bool` operands, not `{shown}`", op.as_str()),
+                None,
+                hint,
+            );
+        }
+        not_bool
     }
 
     /// `c && m` with a scalar `c` and a tensor `m`: the scalar short-circuits,
@@ -720,7 +755,7 @@ impl<'a> Checker<'a, '_> {
             }
         }
         match self.infer.unify(l, r) {
-            Ok(dt) => Some(dt),
+            Ok(dt) => Some(certain_dt(&lt.shape, l, &rt.shape, r, dt)),
             Err(_) => {
                 self.dtype_error(op, l, r, lhs, rhs);
                 None
@@ -919,10 +954,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 Shape::known(dims)
             }
-            (Some(_), None) => a.clone(),
-            (None, Some(_)) => b.clone(),
-            (Some(x), Some(y)) if x == y => a.clone(),
-            _ => Shape::unknown(),
+            _ => open_broadcast(a, b),
         })
     }
 
@@ -959,8 +991,9 @@ impl<'a> Checker<'a, '_> {
                 return Ty::Error;
             }
         }
-        let dtype = match self.infer.unify(lt.dtype, rt.dtype) {
-            Ok(dt) => dt,
+        let (l, r) = (self.infer.resolve(lt.dtype), self.infer.resolve(rt.dtype));
+        let dtype = match self.infer.unify(l, r) {
+            Ok(dt) => certain_dt(&lt.shape, l, &rt.shape, r, dt),
             Err(_) => {
                 self.dtype_error(BinaryOp::MatMul, lt.dtype, rt.dtype, lhs, rhs);
                 return Ty::Error;
@@ -1053,7 +1086,7 @@ impl<'a> Checker<'a, '_> {
                 if ta.len() >= 2 && tb.len() >= 2 {
                     Shape {
                         prefix: Vec::new(),
-                        rest: Some(crate::ty::Rest::Unknown),
+                        rest: Some(Rest::Unknown),
                         suffix,
                     }
                 } else {
@@ -1062,6 +1095,73 @@ impl<'a> Checker<'a, '_> {
             }
         };
         Ty::tensor(dtype, shape)
+    }
+}
+
+/// The element type of an operator's result, where `joined` is what its
+/// sides' types `l` and `r` join to. Beside an unknown one, the other is
+/// certain only if the program would stop otherwise: two tensors, or two
+/// scalars, must have one type, and a scalar adapts to a tensor. So a known
+/// type holds if its side is surely a tensor or the unknown side a scalar, and
+/// a literal's, which adapts, never does.
+pub(crate) fn certain_dt(a: &Shape, l: Dt, b: &Shape, r: Dt, joined: Dt) -> Dt {
+    let tensor = |s: &Shape| !s.prefix.is_empty() || !s.suffix.is_empty();
+    let holds = |known: &Shape, dt: Dt, unknown: &Shape| {
+        !matches!(dt, Dt::Var(_)) && (tensor(known) || unknown.is_scalar())
+    };
+    match (l, r) {
+        (Dt::Unknown, Dt::Unknown) => Dt::Unknown,
+        (Dt::Unknown, dt) if !holds(b, dt, a) => Dt::Unknown,
+        (dt, Dt::Unknown) if !holds(a, dt, b) => Dt::Unknown,
+        _ => joined,
+    }
+}
+
+/// The shape of a broadcast of `a` and `b`, one of them at least of an open
+/// rank. The last sizes agree, so every one known on either side holds. The
+/// rest of a side holds only if that side is certain to be the longer one:
+/// `[3, ..]` with `[2, 3]` may be `[3]` with `[2, 3]`, which is `[2, 3]`.
+fn open_broadcast(a: &Shape, b: &Shape) -> Shape {
+    let least = |s: &Shape| s.prefix.len() + s.suffix.len();
+    // A side of the same open part as the other differs by its known sizes.
+    let same = a.rest == b.rest && a.rest != Some(Rest::Unknown);
+    let long = if (same || b.rest.is_none()) && least(a) >= least(b) {
+        Some((a, b))
+    } else if (same || a.rest.is_none()) && least(b) >= least(a) {
+        Some((b, a))
+    } else {
+        None
+    };
+    if let Some((long, short)) = long {
+        let mut out = long.clone();
+        for (d, s) in out
+            .suffix
+            .iter_mut()
+            .rev()
+            .zip(short.known_tail().iter().rev())
+        {
+            if *d == Dim::Unknown {
+                *d = s.clone();
+            }
+        }
+        return out;
+    }
+    let (ta, tb) = (a.known_tail(), b.known_tail());
+    let (long, short) = if ta.len() >= tb.len() {
+        (ta, tb)
+    } else {
+        (tb, ta)
+    };
+    let mut suffix = long.to_vec();
+    for (d, s) in suffix.iter_mut().rev().zip(short.iter().rev()) {
+        if *d == Dim::Unknown {
+            *d = s.clone();
+        }
+    }
+    Shape {
+        prefix: Vec::new(),
+        rest: Some(Rest::Unknown),
+        suffix,
     }
 }
 

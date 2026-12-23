@@ -1,0 +1,41 @@
+// `gradual` with values that take it to its end: what an untyped value meets
+// on the way through a typed program, and where it is checked.
+layer Gate {
+    buffer field: tensor[f32; 4] = ones(4);
+    fn go(self, x: tensor[f32; 4], k: f32) -> tensor[f32; 4] { x * k }
+}
+
+fn gradual(u, w, v: tensor[f32; 4]) -> tensor[f32; 4] {
+    let y: tensor[f32; 4] = w;
+    let z = u.field + u.go(v, k: 2.0);
+    y + v + z
+}
+
+// A slot has one type, written or inferred, and an assignment is checked
+// against it (decision 261).
+fn assigned(u) -> i64 {
+    let mut n = 1;
+    n = u;
+    n
+}
+
+// A join has the type every branch guarantees (decision 262). Where a typed
+// place takes it directly, each branch is held to that type.
+fn joined(c: bool, u) -> i64 {
+    let n = if c { u } else { 1_i64 };
+    let m: i64 = if c { 2 } else { u };
+    let k: i64 = n;
+    k + m
+}
+
+// Only the context says what `T` is, so the result is checked.
+fn cast[type T](x) -> T {
+    x
+}
+
+fn main() {
+    print(gradual(Gate(), ones(4), ones(4)));
+    print(assigned(2), joined(true, 5), joined(false, 5));
+    let t: str = cast("text");
+    print(t);
+}

@@ -293,10 +293,10 @@ impl<'s, 'a> Cx<'s, 'a> {
         self.type_params.get(&def).cloned().unwrap_or_default()
     }
 
-    /// The bounds on `params` (`where T: eq`), own and implied, sorted by
-    /// parameter (Stage G3b2).
+    /// The bounds on `params` (`where E: float, T: eq`), own and implied, in
+    /// the order of `params`, which is that of the brackets (Stage G3b2).
     pub(crate) fn bounds_of(&self, params: &[DefId]) -> Vec<(DefId, efe_parser::BoundKind)> {
-        let mut out: Vec<_> = params
+        params
             .iter()
             .filter_map(|p| {
                 let i = self
@@ -306,9 +306,7 @@ impl<'s, 'a> Cx<'s, 'a> {
                     .ok()?;
                 Some(self.checked.type_bounds[i])
             })
-            .collect();
-        out.sort_unstable_by_key(|(d, _)| *d);
-        out
+            .collect()
     }
 
     /// The type of an enum value built at `span`: the checker's, with its

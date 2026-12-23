@@ -21,8 +21,8 @@ use efe_check::dim::{Atom, Dim};
 use efe_check::ty::{Dt, Rest, Shape, TensorTy, Ty, WeakKind};
 use efe_ir::{
     ArmPattern, BinOp, Builtin, BuiltinOpt, CheckReason, Const, EnumLayout, FieldLayout, FnKind,
-    Function, Global, LayerLayout, Logic, MatchArm, MemberLayout, MemberRole, Module, Op, OpKind,
-    Param, Region, Slot, StructLayout, UnOp, VariantLayout,
+    Function, Global, Items, LayerLayout, Logic, MatchArm, MemberLayout, MemberRole, Module, Op,
+    OpKind, Param, Region, Slot, StructLayout, UnOp, VariantLayout,
 };
 use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefKind;
@@ -197,16 +197,9 @@ forms!(atom_form, ATOM_FORMS, Atom, {
     Atom::Fresh(_) => "Atom::Fresh",
 });
 
-/// `where` on a type parameter takes `eq` or `key` (decision 167). A bound
-/// on an element-type variable guides the checker and isn't in the IR.
-const NO_DTYPE_BOUND: &str = "only an element-type variable takes it, and the IR has no such bound";
-
 /// Forms no checked program holds, each with the reason. The test fails if a
 /// golden has one, so an entry can't outlive its reason.
 const NEVER: &[(&str, &str)] = &[
-    ("float", NO_DTYPE_BOUND),
-    ("int", NO_DTYPE_BOUND),
-    ("number", NO_DTYPE_BOUND),
     (
         "dim.unbound",
         "a backstop: the checker rejects a layer whose size nothing binds (decision 80)",
@@ -979,4 +972,132 @@ fn sides(x: tensor[f32; SIDE]) {}
         }
     }
     assert!(printed.len() > 700, "{}", printed.len());
+}
+
+/// The ops of a table of the specification's "Reading an item": the words in
+/// backquotes in the first column of the table under `heading`.
+fn table_under(spec: &str, heading: &str) -> BTreeSet<String> {
+    let after = spec
+        .split_once(heading)
+        .unwrap_or_else(|| panic!("the specification has no {heading:?}"))
+        .1;
+    after
+        .lines()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .skip(2)
+        .flat_map(|l| {
+            let first = l.split('|').nth(1).unwrap_or_default();
+            first
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Every op and built-in that reads an item is in the specification's list,
+/// and so is every one that takes a container as a whole (decision 273).
+/// `OpKind::items` and `Builtin::items` have no wildcard, so a new op doesn't
+/// compile until it says what it does, and it then fails here until the list
+/// has it. The interpreter compares exactly the ops they call `Read`.
+#[test]
+fn the_specification_lists_every_op_that_reads_an_item() {
+    let spec = std::fs::read_to_string(root().join("docs/ir/efe-ir-1.md"))
+        .expect("read the spec")
+        .replace("\r\n", "\n");
+    let read = table_under(&spec, "### Reading an item");
+    let whole = table_under(&spec, "**Ops that take a container as a whole.**");
+    let mut kinds: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    let mut note = |items: Items, name: &str| {
+        let kind = match items {
+            Items::Read => "read",
+            Items::Whole => "whole",
+            Items::None => return,
+        };
+        kinds.entry(kind).or_default().insert(name.to_owned());
+    };
+    for b in Builtin::ALL {
+        note(b.items(), b.name());
+    }
+    // One op of every form is in a golden, as the first test requires.
+    for (_, m, _) in goldens() {
+        for f in &m.functions {
+            let mut regions = vec![&f.body];
+            while let Some(r) = regions.pop() {
+                for op in &r.ops {
+                    regions.extend(op.kind.regions());
+                    if !matches!(op.kind, OpKind::Builtin { .. }) {
+                        note(op.kind.items(), op.kind.name());
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(read, kinds["read"], "the ops that read an item");
+    // `index` of a range is a list as a whole.
+    let mut wholes = kinds["whole"].clone();
+    wholes.insert("index".to_owned());
+    assert_eq!(whole, wholes, "the ops that take a container as a whole");
+}
+
+/// The prelude's own signatures say which functions can give an item out: one
+/// that takes a container of `T` and returns a `T`. A built-in like that must
+/// be `Items::Read`, one that returns a container of it `Items::Whole`, and
+/// the specification names a function written in Efe.
+#[test]
+fn the_prelude_s_signatures_agree_about_items() {
+    let prelude = std::fs::read_to_string(root().join("std/prelude.efe"))
+        .expect("read the prelude")
+        .replace("\r\n", "\n");
+    let spec = std::fs::read_to_string(root().join("docs/ir/efe-ir-1.md")).expect("read the spec");
+    let spec = spec
+        .split_once("### Reading an item")
+        .expect("the section")
+        .1;
+    let (mut items, mut containers) = (Vec::new(), Vec::new());
+    for line in prelude.lines().filter_map(|l| l.strip_prefix("fn ")) {
+        let Some((name, rest)) = line.split_once('[') else {
+            continue;
+        };
+        if name.contains('(') {
+            continue;
+        }
+        let (vars, rest) = rest.split_once("](").expect("a parameter list");
+        let (params, ret) = rest.split_once(") -> ").expect("a result");
+        let ret = ret
+            .split(" where ")
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches([';', '{', ' ']);
+        let vars: Vec<&str> = vars
+            .split(", ")
+            .map(|v| v.trim_start_matches("type "))
+            .collect();
+        assert!(
+            params.contains("list[") || params.contains("map["),
+            "{line}"
+        );
+        let names = |v: &&&str| ret.split(|c: char| !c.is_alphanumeric()).any(|w| w == **v);
+        if vars.contains(&ret) {
+            items.push(name);
+        } else if vars.iter().any(|v| names(&v)) {
+            containers.push(name);
+        }
+    }
+    assert_eq!(items, ["last", "get_or"]);
+    for name in items.iter().chain(&containers) {
+        let want = if items.contains(name) {
+            Items::Read
+        } else {
+            Items::Whole
+        };
+        match Builtin::from_name(name) {
+            Some(b) => assert_eq!(b.items(), want, "{name}"),
+            None => assert!(spec.contains(&format!("`@std.{name}`")), "{name}"),
+        }
+    }
+    assert!(containers.contains(&"get") && containers.contains(&"reverse"));
 }

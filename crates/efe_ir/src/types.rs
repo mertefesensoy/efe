@@ -397,6 +397,16 @@ pub(crate) fn weak_or_unknown(dt: Dt) -> bool {
     matches!(dt, Dt::Unknown | Dt::Weak(_))
 }
 
+/// True for `{integer}`, or a tensor of it.
+pub(crate) fn weak_int(ty: &Ty) -> bool {
+    matches!(ty, Ty::Tensor(t) if t.dtype == Dt::Weak(efe_check::ty::WeakKind::Int))
+}
+
+/// True for `{float}`: a number no context typed, of float kind.
+pub(crate) fn weak_float(ty: &Ty) -> bool {
+    matches!(ty, Ty::Tensor(t) if t.dtype == Dt::Weak(efe_check::ty::WeakKind::Float))
+}
+
 /// True if `value`'s type leaves unknown something `want` knows, so a value
 /// of it must be checked against `want` when the program runs: an element
 /// type, a rank, a size, or the whole type.
@@ -431,6 +441,73 @@ pub(crate) fn needs_check(value: &Ty, want: &Ty) -> bool {
             a.iter().zip(b).any(|(x, y)| needs_check(x, y))
         }
         _ => false,
+    }
+}
+
+/// True if a value of type `got` gives an element type to one of the variables
+/// `bounded` that `want` names, and its type doesn't say which.
+pub(crate) fn meets_bound(got: &Ty, want: &Ty, bounded: &[DefId]) -> bool {
+    let Ty::Tensor(w) = want else {
+        // Inside a list or a generic type, what it carries is checked anyway.
+        return false;
+    };
+    matches!(w.dtype, Dt::Param(d) if bounded.contains(&d))
+        && match got {
+            Ty::Tensor(g) => weak_or_unknown(g.dtype),
+            _ => got.is_gradual(),
+        }
+}
+
+/// True if `ty` leaves open an element type, a rank or a whole type somewhere:
+/// more than sizes.
+pub(crate) fn open_kind(ty: &Ty) -> bool {
+    match ty {
+        Ty::Unknown | Ty::Error => true,
+        Ty::Tensor(t) => t.dtype == Dt::Unknown || t.shape.rest == Some(Rest::Unknown),
+        Ty::Struct { args, .. } | Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().any(open_kind)
+        }
+        _ => false,
+    }
+}
+
+/// Each type variable `want` names, with the part of `got` at its place.
+pub(crate) fn bind_params(want: &Ty, got: &Ty, found: &mut impl FnMut(DefId, &Ty)) {
+    match (want, got) {
+        (Ty::Param(p), _) => found(*p, got),
+        (Ty::List { args: a }, Ty::List { args: b })
+        | (Ty::Map { args: a }, Ty::Map { args: b })
+        | (Ty::Enum { args: a, .. }, Ty::Enum { args: b, .. })
+        | (Ty::Struct { args: a, .. }, Ty::Struct { args: b, .. }) => {
+            for (x, y) in a.iter().zip(b) {
+                bind_params(x, y, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Adds the type variables `ty` names to `out`.
+pub(crate) fn params_in(ty: &Ty, out: &mut Vec<DefId>) {
+    bind_params(ty, ty, &mut |p, _| out.push(p));
+}
+
+/// `ty`, a call's static type, with a part unknown where the declared result
+/// type `ret` names a type variable no parameter does.
+pub(crate) fn without_free(ret: &Ty, ty: &Ty, met: &[DefId]) -> Ty {
+    match (ret, ty) {
+        (Ty::Param(p), _) if !met.contains(p) => Ty::Unknown,
+        (Ty::List { args: a } | Ty::Map { args: a }, Ty::List { .. } | Ty::Map { .. })
+        | (Ty::Enum { args: a, .. }, Ty::Enum { .. })
+        | (Ty::Struct { args: a, .. }, Ty::Struct { .. }) => {
+            let mut at = 0;
+            ty.map_type_args(|t| {
+                at += 1;
+                a.get(at - 1)
+                    .map_or_else(|| t.clone(), |r| without_free(r, t, met))
+            })
+        }
+        _ => ty.clone(),
     }
 }
 

@@ -1,8 +1,10 @@
 //! Per-operation type decisions. One entry per result, shared by lists,
 //! enums and maps. Resolve closed types when loading a module, including
 //! the known arguments of partially inferred generic enums.
+use std::cell::RefCell;
 use std::rc::Rc;
 
+use efe_check::dim::Dim;
 use efe_check::ty::Ty;
 use efe_ir::{Builtin, FuncId, Function, Op, OpKind, ValueId};
 
@@ -19,10 +21,18 @@ pub(super) enum Site {
     List(Rc<RtTy>),
     Enum(Rc<RtTy>),
     Nullary(Rc<EnumVal>),
-    Partial(Box<[Option<Rc<RtTy>>]>),
+    /// The mask has the parameters whose types the checker knew: two fields of
+    /// different sizes are `_` there, as in typed code.
+    Partial(Box<[Option<Rc<RtTy>>]>, u128),
+    /// As `Partial`, for a type open only in its sizes: the last type an enum
+    /// was built with here too, since a loop mostly builds one size.
+    Sized(Box<[Option<Rc<RtTy>>]>, RefCell<Option<Rc<RtTy>>>),
     Push(Rc<RtTy>),
     Map(Rc<RtTy>, Rc<RtTy>),
-    Insert,
+    /// A struct or layer built or written where it has no type arguments, or
+    /// closed ones: its fields agree on them already.
+    Settled,
+    Insert(Rc<RtTy>, Rc<RtTy>),
 }
 
 impl Site {
@@ -32,26 +42,26 @@ impl Site {
         matches!(self, Self::Push(elem) if Rc::ptr_eq(elem, &list.elem)
             && elem.flags & (UNKNOWN | WEAK) == 0 && !super::checks::holds_weak(x))
     }
+
+    /// Whether an insert can skip the join: the map carries exactly the types
+    /// the key and the value have here. A static type that leaves a rank or a
+    /// variable open is never closed, and one that says `_` for a size is
+    /// another type than one that names it.
+    pub(super) fn can_insert(&self, map: &crate::map::MapVal) -> bool {
+        matches!(self, Self::Insert(key, val)
+            if Rc::ptr_eq(key, &map.key) && Rc::ptr_eq(val, &map.val)
+                && (key.flags | val.flags) & (UNKNOWN | WEAK) == 0)
+    }
 }
 
-/// True if `ty` has nothing unknown or variable in it, so the checker has
-/// checked every value that reaches a site of it.
-fn fully_known(ty: &Ty) -> bool {
-    let mut work = vec![ty];
-    while let Some(t) = work.pop() {
-        match t {
-            Ty::Unknown | Ty::Error | Ty::Hole(_) | Ty::Param(_) | Ty::Never => return false,
-            Ty::Tensor(tt) if !matches!(tt.dtype, efe_check::ty::Dt::Known(_)) => return false,
-            Ty::List { args }
-            | Ty::Map { args }
-            | Ty::Enum { args, .. }
-            | Ty::Struct { args, .. } => {
-                work.extend(args);
-            }
-            _ => {}
-        }
+/// True if `ty` says `_` for the size of a tensor or a struct in it.
+fn open_size(ty: &Ty) -> bool {
+    match ty {
+        Ty::Tensor(t) => t.shape.prefix.contains(&Dim::Unknown),
+        Ty::Struct { dims, args, .. } => dims.contains(&Dim::Unknown) || args.iter().any(open_size),
+        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => args.iter().any(open_size),
+        _ => false,
     }
-    true
 }
 
 impl Interp<'_, '_> {
@@ -95,9 +105,25 @@ impl Interp<'_, '_> {
             (OpKind::EnumNew { def, .. }, Ty::Enum { args, .. })
                 if !self.m.enum_of(*def)?.type_params.is_empty() =>
             {
-                Some(match self.types.closed(&op.ty) {
+                // An enum holds what it was built from for good, so where its
+                // type leaves a size open it carries the values' own: an
+                // annotation that names the size can then tell.
+                let closed = |t: &Ty| (!open_size(t)).then(|| self.types.closed(t))?;
+                Some(match closed(&op.ty) {
                     Some(t) => Site::Enum(t),
-                    None => Site::Partial(args.iter().map(|a| self.types.closed(a)).collect()),
+                    None if self.types.closed(&op.ty).is_some() => {
+                        Site::Sized(args.iter().map(closed).collect(), RefCell::new(None))
+                    }
+                    None => Site::Partial(
+                        args.iter().map(closed).collect(),
+                        args.iter().enumerate().fold(0, |m, (k, a)| {
+                            if *a == Ty::Unknown {
+                                m
+                            } else {
+                                m | 1 << (k % 128)
+                            }
+                        }),
+                    ),
                 })
             }
             (
@@ -120,10 +146,22 @@ impl Interp<'_, '_> {
                 }
                 self.types.closed(elem).map(Site::Push)
             }
+            (OpKind::StructNew { .. } | OpKind::FieldSet { .. }, Ty::Struct { def, args, .. })
+                if !args.is_empty() || self.m.struct_of(*def)?.type_params.is_empty() =>
+            {
+                args.iter()
+                    .all(|a| self.types.closed(a).is_some())
+                    .then_some(Site::Settled)
+            }
+            (OpKind::LayerNew { .. } | OpKind::FieldSet { .. }, Ty::Layer { .. }) => {
+                Some(Site::Settled)
+            }
             (OpKind::MapNew(_), Ty::Map { args }) => Some(Site::Map(
                 self.types.closed(args.first()?)?,
                 self.types.closed(args.get(1)?)?,
             )),
+            // A key and a value of closed types, into a map that carries the
+            // same two: joining them would change nothing.
             (
                 OpKind::IndexSet {
                     base,
@@ -131,13 +169,14 @@ impl Interp<'_, '_> {
                     value,
                 },
                 _,
-            ) => {
-                let base = ty(base)?;
-                (matches!(base, Ty::Map { .. })
-                    && fully_known(base)
-                    && indices.iter().all(|i| ty(i).is_some_and(fully_known))
-                    && fully_known(ty(value)?))
-                .then_some(Site::Insert)
+            ) if matches!(ty(base)?, Ty::Map { .. }) => {
+                let [key] = indices.as_slice() else {
+                    return None;
+                };
+                Some(Site::Insert(
+                    self.types.closed(ty(key)?)?,
+                    self.types.closed(ty(value)?)?,
+                ))
             }
             _ => None,
         }

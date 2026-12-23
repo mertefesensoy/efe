@@ -40,7 +40,7 @@ use crate::error::CheckErrorKind;
 use crate::expr::{Subst, value_of};
 use crate::infer::Kind;
 use crate::library::{LibFn, VarSort, library_fn};
-use crate::ops::{Sides, same_kind};
+use crate::ops::{Sides, certain_dt, same_kind};
 use crate::ty::{Dt, Rest, Shape, TensorTy, Ty, f32_ty, i64_ty, shape_text, u8_ty};
 
 /// The built-ins that take `axis:`.
@@ -87,12 +87,21 @@ impl<'a> Checker<'a, '_> {
         }
         match name {
             "print" => Ty::Unit,
-            "normal" => self.random_rule(name, &positional, &named, &["mean", "std"], span),
-            "uniform" => self.random_rule(name, &positional, &named, &["low", "high"], span),
+            "normal" => {
+                self.made.insert((span.start, span.end));
+                self.random_rule(name, &positional, &named, &["mean", "std"], span)
+            }
+            "uniform" => {
+                self.made.insert((span.start, span.end));
+                self.random_rule(name, &positional, &named, &["low", "high"], span)
+            }
             "len" => self.len_rule(&positional, &named, span),
             "transpose" => self.transpose_rule(&positional, &named, span),
             "reshape" => self.reshape_rule(&positional, &named, span),
-            "zeros" | "ones" => self.fill_rule(name, &positional, &named, span),
+            "zeros" | "ones" => {
+                self.made.insert((span.start, span.end));
+                self.fill_rule(name, &positional, &named, span)
+            }
             "expand" => self.expand_rule(&positional, &named, span),
             "maximum" | "minimum" => self.extremum_rule(name, &positional, &named, span),
             "parameters" => self.parameters_rule(&positional, &named, span),
@@ -776,7 +785,7 @@ impl<'a> Checker<'a, '_> {
             _ => None,
         };
         let dtype = match adapted.map_or_else(|| self.infer.unify(l, r).ok(), Some) {
-            Some(dt) => dt,
+            Some(dt) => certain_dt(&a.shape, l, &b.shape, r, dt),
             None => {
                 let (x, y) = (self.show_dt(l), self.show_dt(r));
                 self.error(
@@ -1118,6 +1127,13 @@ impl<'a> Checker<'a, '_> {
             let param = f.params.first().map_or("x", |p| p.0);
             self.element_error(name, param, need, x.dtype, positional[0].1);
             return Ty::Error;
+        };
+        // The bound says what the element type may be, not what it is: an
+        // unknown one stays unknown, as it does without `axis:`.
+        let dtype = if self.infer.resolve(x.dtype) == Dt::Unknown {
+            Dt::Unknown
+        } else {
+            dtype
         };
         let Some((label, axis_ty, at)) = named.first() else {
             return Ty::Error;

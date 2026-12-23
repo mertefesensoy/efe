@@ -8,13 +8,13 @@ use std::rc::Rc;
 
 use efe_check::dim::{Dim, Poly};
 use efe_check::ty::{Dt, Rest, Ty};
-use efe_ir::{CheckReason, FuncId, Op, ValueId};
+use efe_ir::{CheckReason, FieldLayout, FuncId, Op, OpKind, ValueId};
 use efe_parser::{BoundKind, ElemType};
 use efe_resolve::DefId;
 
 use super::sites::Site;
-use super::{Env, Frame, Interp, R, subst_params};
-use crate::carried::{Clash, HAS_DT, RtDt, RtKind, RtTy, SHARED, WEAK};
+use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
+use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK, names_param};
 use crate::error::Fail;
 use crate::value::{Agg, ListVal, Value};
 
@@ -42,14 +42,30 @@ pub(super) type Binds = HashMap<DefId, (Rc<RtTy>, usize)>;
 
 /// True if a value of type `want` carries something a run-time check of a
 /// value of unknown type compares: a list's element type, a generic type's
-/// arguments, or a type variable. A tensor, `str` or a non-generic record
-/// is checked by `conform` alone.
+/// arguments, a struct's sizes, which only a list in it may know, or a type
+/// variable. A tensor, `str` or another record is checked by `conform` alone.
 pub(crate) fn carries(want: &Ty) -> bool {
     match want {
         Ty::List { .. } | Ty::Map { .. } | Ty::Param(_) => true,
-        Ty::Enum { args, .. } | Ty::Struct { args, .. } => !args.is_empty(),
+        Ty::Enum { args, .. } => !args.is_empty(),
+        Ty::Struct { dims, args, .. } => !args.is_empty() || !dims.is_empty(),
         _ => false,
     }
+}
+
+/// True if `f` has a `check` against a type that names a type parameter.
+pub(super) fn checks_params(f: &efe_ir::Function) -> bool {
+    let mut work = vec![&f.body];
+    while !f.type_params.is_empty() {
+        let Some(r) = work.pop() else { break };
+        for op in &r.ops {
+            if matches!(op.kind, OpKind::Check { .. }) && names_param(&op.ty) {
+                return true;
+            }
+            work.extend(op.kind.regions());
+        }
+    }
+    false
 }
 
 /// `first`, `second`, … for the argument or field at `i`.
@@ -177,13 +193,15 @@ impl<'m> Interp<'m, '_> {
     /// A generic enum value's carried type (decision 193): its site's
     /// static type when that is closed, else its arguments from its fields,
     /// what the static type fixes seeding them. Fields that bind one type
-    /// variable to clashing types are an error. `None` for an enum without
-    /// type parameters.
+    /// variable to clashing types are an error; two sizes don't clash for a
+    /// parameter in the mask `loose`. `None` for an enum without type
+    /// parameters.
     pub(super) fn enum_carried(
         &self,
         def: DefId,
         variant: u32,
         site: &Site,
+        loose: u128,
         fields: &mut [Value],
     ) -> Result<Option<Rc<RtTy>>, Fail> {
         let Some(layout) = self.m.enum_of(def) else {
@@ -196,6 +214,15 @@ impl<'m> Interp<'m, '_> {
             return Ok(Some(Rc::clone(closed)));
         }
         let params = &layout.type_params;
+        if let Site::Sized(_, last) = site {
+            let last = last.borrow();
+            if let Some(t) = last.as_ref().filter(|t| {
+                let fields_of = layout.variants.get(variant as usize).map(|v| &v.fields);
+                same_sizes(&self.types, t, params, fields_of.map_or(&[], |f| f), fields)
+            }) {
+                return Ok(Some(Rc::clone(t)));
+            }
+        }
         // On the stack for up to four type parameters: this runs for every
         // value built where its type isn't closed.
         let n = params.len();
@@ -212,7 +239,7 @@ impl<'m> Interp<'m, '_> {
         } else {
             (&mut big, &mut big_from)
         };
-        if let Site::Partial(args) = site {
+        if let Site::Partial(args, _) | Site::Sized(args, _) = site {
             for (b, a) in binds.iter_mut().zip(args) {
                 b.clone_from(a);
             }
@@ -234,7 +261,7 @@ impl<'m> Interp<'m, '_> {
             let before = binds.iter().enumerate().fold(0u128, |m, (k, b)| {
                 if b.is_some() { m | 1 << (k % 128) } else { m }
             });
-            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, 0) {
+            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, loose, 0) {
                 let owner = format!("{}.{}", layout.name, names.map_or("?", |v| v.name.as_str()));
                 let earlier = match from[k] {
                     Some(j) => format!("field `{}`", declared[j].name),
@@ -256,8 +283,6 @@ impl<'m> Interp<'m, '_> {
                 }
             }
         }
-        // A bound is held at a typed call (decision 181), as a struct's is,
-        // not where the value is built.
         let reused = same.filter(|t| match &t.kind {
             RtKind::Enum(_, theirs) => {
                 theirs.len() == binds.len()
@@ -291,6 +316,9 @@ impl<'m> Interp<'m, '_> {
                     }
                 }
             }
+        }
+        if let Site::Sized(_, last) = site {
+            *last.borrow_mut() = Some(Rc::clone(&ty));
         }
         Ok(Some(ty))
     }
@@ -403,16 +431,30 @@ impl<'m> Interp<'m, '_> {
             Ty::Layer { def, .. } => matches!(&got.kind, RtKind::Layer(d) if d == def)
                 .then_some(())
                 .ok_or(Misfit::Type),
-            Ty::Enum { def, args } | Ty::Struct { def, args, .. } => {
-                let (RtKind::Enum(d, got_args) | RtKind::Struct(d, got_args)) = &got.kind else {
+            Ty::Enum { def, args } => {
+                let RtKind::Enum(d, got_args) = &got.kind else {
                     return Err(Misfit::Type);
                 };
-                let same_kind = matches!(
-                    (want, &got.kind),
-                    (Ty::Enum { .. }, RtKind::Enum(..)) | (Ty::Struct { .. }, RtKind::Struct(..))
-                );
-                if d != def || !same_kind {
+                if d != def {
                     return Err(Misfit::Type);
+                }
+                for (a, g) in args.iter().zip(got_args.iter()) {
+                    self.fit(a, g, env, deferred, binds, src, depth + 1)?;
+                }
+                Ok(())
+            }
+            Ty::Struct { def, dims, args } => {
+                let RtKind::Struct(d, got_args, sizes) = &got.kind else {
+                    return Err(Misfit::Type);
+                };
+                if d != def {
+                    return Err(Misfit::Type);
+                }
+                for (d, n) in dims.iter().zip(sizes.iter()) {
+                    if let Some(n) = n {
+                        let n = i64::try_from(*n).unwrap_or(i64::MAX);
+                        self.dim(d, n, env, deferred).map_err(|_| Misfit::Type)?;
+                    }
                 }
                 for (a, g) in args.iter().zip(got_args.iter()) {
                     self.fit(a, g, env, deferred, binds, src, depth + 1)?;
@@ -443,6 +485,52 @@ impl<'m> Interp<'m, '_> {
         }
     }
 
+    /// What the item `v`, checked in function `func`, is to the op that takes
+    /// it: a map's key or its value, an enum's field, or an item (decision
+    /// 265). Walks the function, so only a failed check asks.
+    #[cold]
+    pub(super) fn item_name(&self, func: FuncId, v: ValueId) -> String {
+        let mut regions = vec![&self.m.function(func).body];
+        while let Some(r) = regions.pop() {
+            for op in &r.ops {
+                regions.extend(op.kind.regions());
+                let Some(i) = op.kind.operands().iter().position(|x| *x == v) else {
+                    continue;
+                };
+                let of = |base: ValueId| self.m.function(func).values.get(base.0 as usize);
+                return match &op.kind {
+                    OpKind::MapNew(_) if i % 2 == 0 => "this key".to_owned(),
+                    OpKind::MapNew(_) => "this value".to_owned(),
+                    OpKind::IndexSet { base, .. } if matches!(of(*base), Some(Ty::Map { .. })) => {
+                        if i == 1 { "this key" } else { "this value" }.to_owned()
+                    }
+                    OpKind::EnumNew { def, variant, .. } => self
+                        .m
+                        .enum_of(*def)
+                        .and_then(|e| e.variants.get(*variant as usize))
+                        .and_then(|x| Some((x, x.fields.get(i)?)))
+                        .map_or_else(
+                            || "this item".to_owned(),
+                            |(x, f)| {
+                                format!(
+                                    "field `{}` of `{}.{}`",
+                                    f.name,
+                                    self.m.def_name(*def),
+                                    x.name
+                                )
+                            },
+                        ),
+                    OpKind::Builtin {
+                        func: efe_ir::Builtin::Concat,
+                        ..
+                    } => "this list".to_owned(),
+                    _ => "this item".to_owned(),
+                };
+            }
+        }
+        "this item".to_owned()
+    }
+
     /// The carried-type part of a `check` (decision 192), after `conform`
     /// passed: a list's element type and a generic type's arguments.
     pub(super) fn check_carried(
@@ -459,9 +547,17 @@ impl<'m> Interp<'m, '_> {
         let got = self.types.of_value(v);
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
-        match self.fit(want, &got, env, &mut deferred, &mut binds, 0, 0) {
-            Ok(()) => Ok(()),
-            Err(_) => {
+        let mut fits = self
+            .fit(want, &got, env, &mut deferred, &mut binds, 0, 0)
+            .is_ok();
+        // What each field of a struct carries: where two differ in a size, the
+        // struct's own type leaves it open.
+        if let (true, Ty::Struct { dims, args, .. }, Value::Struct(a)) = (fits, want, v) {
+            fits = self.nested_sizes(a, dims, args, env, &mut deferred).is_ok();
+        }
+        match fits {
+            true => Ok(()),
+            false => {
                 let what = match (named, reason) {
                     (Some(what), _) => what,
                     (None, CheckReason::Field) => "this field's value",
@@ -514,7 +610,7 @@ impl<'m> Interp<'m, '_> {
         let Some(layout) = self.m.struct_of(a.def) else {
             return Ok(());
         };
-        if layout.dims.is_empty() {
+        if layout.dims.is_empty() && args.is_empty() {
             return Ok(());
         }
         let mut inner = Env::default();
@@ -535,6 +631,90 @@ impl<'m> Interp<'m, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The sizes struct `a` has, matched to `dims`, those its type gives it:
+    /// for the soundness mode, which must not bind anything of its caller's.
+    pub(super) fn struct_sizes(
+        &self,
+        a: &Agg,
+        dims: &[Dim],
+        args: &[Ty],
+        env: &mut Env,
+    ) -> Result<(), Fail> {
+        self.nested_sizes(a, dims, args, env, &mut Vec::new())
+    }
+
+    /// What `f`'s type parameters stand for in this call, by its arguments:
+    /// their kinds, element types and ranks. Sizes that differ are `_`.
+    #[inline(never)]
+    pub(super) fn bound_params(&self, f: &efe_ir::Function, fr: &Frame) -> Vec<Option<Rc<RtTy>>> {
+        let mut binds = vec![None; f.type_params.len()];
+        for p in &f.params {
+            if let (true, Some(Some(v))) = (names_param(&p.ty), fr.values.get(p.value.0 as usize)) {
+                let got = self.types.of_value(v);
+                // `check.call` refused arguments that clash.
+                let _ = self
+                    .types
+                    .bind_params(&p.ty, &got, &f.type_params, &mut binds, LOOSE, 0);
+            }
+        }
+        binds
+    }
+
+    /// `v`, checked by `op` against a type that names a type parameter of the
+    /// function: held to what the parameter stands for in this call, an
+    /// untyped number converted to it. A size isn't compared: what the caller
+    /// is promised is compared with the call's result (decision 272). The
+    /// first value of a parameter no argument binds says what it is.
+    #[inline(never)]
+    pub(super) fn check_params(
+        &self,
+        fr: &mut Frame,
+        op: &Op,
+        v: Value,
+        reason: CheckReason,
+    ) -> Result<Value, Fail> {
+        if !names_param(&op.ty) {
+            return Ok(v);
+        }
+        let params = &self.m.function(fr.func).type_params;
+        let v = if holds_weak(&v) {
+            let bound: Vec<Rc<RtTy>> = fr
+                .params
+                .iter()
+                .map(|b| b.clone().unwrap_or_else(|| self.types.unknown()))
+                .collect();
+            let target = self.types.target(&op.ty, params, &bound, 0);
+            self.convert(v, &target, Spot::Whole).map_err(|e| Fail {
+                message: format!(
+                    "{} can't become `{}`: {}",
+                    self.checked_name(fr.func, op.result, reason),
+                    self.types.show(&target),
+                    e.message
+                ),
+                hint: e.hint,
+            })?
+        } else {
+            v
+        };
+        let got = self.types.of_value(&v);
+        self.types
+            .bind_params(&op.ty, &got, params, &mut fr.params, LOOSE, 0)
+            .map_err(|k| {
+                let bound = fr.params[k]
+                    .as_ref()
+                    .map_or_else(|| "_".to_owned(), |b| self.types.show(b));
+                let mut want = String::new();
+                write_ty(&mut want, &op.ty, &ModuleNames(self.m));
+                Fail::new(format!(
+                    "{} should be `{want}` (with {} = {bound}), but it is `{}`",
+                    self.checked_name(fr.func, op.result, reason),
+                    self.m.def_name(params[k]),
+                    self.types.show(&got)
+                ))
+            })?;
+        Ok(v)
     }
 
     /// `check.call @f(…)` (decision 195): the arguments checked by
@@ -600,29 +780,11 @@ impl<'m> Interp<'m, '_> {
                 }
             }
         }
-        // A weak argument meets what its type variables bound (decision
-        // 197): a number they can't hold fails at the call, as typed code
-        // refuses it while compiling. The callee takes the value as it is
-        // (one function serves every type); the next typed boundary
-        // converts it, and a list keeps the copy made here for it.
-        if !f.type_params.is_empty() && vals.iter().any(|v| holds_weak(v)) {
-            let args: Vec<Rc<RtTy>> = f
-                .type_params
-                .iter()
-                .map(|p| {
-                    binds
-                        .get(p)
-                        .map_or_else(|| self.types.unknown(), |(t, _)| Rc::clone(t))
-                })
-                .collect();
-            for (p, v) in f.params.iter().zip(vals) {
-                if holds_weak(v) {
-                    let target = self.types.target(&p.ty, &f.type_params, &args, 0);
-                    self.convert((*v).clone(), &target, Spot::Whole)?;
-                }
-            }
-        }
         for (p, bound) in &f.bounds {
+            if !bound.on_types() {
+                self.element_bound(f, *p, *bound, vals)?;
+                continue;
+            }
             let Some((t, src)) = binds.get(p) else {
                 continue;
             };
@@ -640,6 +802,260 @@ impl<'m> Interp<'m, '_> {
         }
         Ok(())
     }
+
+    /// Struct `v`, just built or written, whose fields must agree on what each
+    /// type parameter is, as an enum's do (decision 193): a different kind,
+    /// element type or rank is an error, and an untyped number takes the type
+    /// the other fields fixed. Sizes may differ. Before, a list of `S[i64]`
+    /// could hold one whose second field was a text.
+    #[inline(never)]
+    pub(super) fn fields_agree(&self, v: Value) -> Result<Value, Fail> {
+        let Value::Struct(mut a) = v else {
+            return Ok(v);
+        };
+        let Some(layout) = self
+            .m
+            .struct_of(a.def)
+            .filter(|l| !l.type_params.is_empty())
+        else {
+            return Ok(Value::Struct(a));
+        };
+        let params = &layout.type_params;
+        let args = self.types.struct_args(&a, layout).map_err(|c| {
+            let earlier = layout.fields[..c.field]
+                .iter()
+                .find(|f| super::names_type(&f.ty, params[c.param]))
+                .map_or("?", |f| f.name.as_str());
+            Fail::new(format!(
+                "`{}`'s `{}` is `{}` from field `{earlier}` but `{}` from field `{}`",
+                self.m.def_name(a.def),
+                self.m.def_name(params[c.param]),
+                c.bound
+                    .as_ref()
+                    .map_or_else(|| "_".to_owned(), |b| self.types.show(b)),
+                self.types.show(&c.got),
+                layout.fields[c.field].name
+            ))
+        })?;
+        if args.iter().any(|t| t.flags & HAS_DT != 0) && a.fields.iter().any(holds_weak) {
+            for (f, val) in layout
+                .fields
+                .iter()
+                .zip(Rc::make_mut(&mut a).fields.iter_mut())
+            {
+                if holds_weak(val) {
+                    let t = self.types.target(&f.ty, params, &args, 0);
+                    let old = std::mem::replace(val, Value::Unit);
+                    *val = self.convert(old, &t, Spot::Field(f.name.as_str()))?;
+                }
+            }
+        }
+        Ok(Value::Struct(a))
+    }
+
+    /// The type arguments `v`, a struct or an enum, carries against the
+    /// `where` clause of its declaration (decision 263). A parameter nothing
+    /// in `v` says holds: `Option.None` of a key.
+    #[inline(never)]
+    pub(super) fn check_bounds(&self, v: &Value) -> Result<(), Fail> {
+        let (def, params, bounds) = match v {
+            Value::Struct(a) => match self.m.struct_of(a.def) {
+                Some(s) => (a.def, &s.type_params, &s.bounds),
+                None => return Ok(()),
+            },
+            Value::Enum(e) => match self.m.enum_of(e.def) {
+                Some(l) => (e.def, &l.type_params, &l.bounds),
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let got = self.types.of_value(v);
+        let (RtKind::Struct(_, args, _) | RtKind::Enum(_, args)) = &got.kind else {
+            return Ok(());
+        };
+        for (p, bound) in bounds {
+            let arg = params.iter().position(|x| x == p).and_then(|i| args.get(i));
+            if let Some(t) = arg.filter(|t| !t.satisfies(*bound)) {
+                return Err(Fail::new(format!(
+                    "`{}`'s `{}` is `{}`, which isn't `{}`",
+                    self.m.def_name(def),
+                    self.m.def_name(*p),
+                    self.types.show(t),
+                    bound.as_str()
+                ))
+                .hint(bound_hint(*bound)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every argument that gives element-type variable `var` of `f` its type,
+    /// held to `var`'s bound. An untyped integer can become a float, and an
+    /// untyped float can't become an integer.
+    #[inline(never)]
+    fn element_bound(
+        &self,
+        f: &efe_ir::Function,
+        var: DefId,
+        bound: BoundKind,
+        vals: &[&Value],
+    ) -> Result<(), Fail> {
+        for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
+            let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, v) else {
+                continue;
+            };
+            if want.dtype != Dt::Param(var) {
+                continue;
+            }
+            let holds = match bound {
+                BoundKind::Float => t.is_float() || (t.weak && t.is_int()),
+                BoundKind::Int => t.is_int(),
+                _ => t.is_float() || t.is_int(),
+            };
+            if !holds {
+                let shown = match crate::carried::Types::tensor_dt(t) {
+                    RtDt::Known(e) => e.as_str(),
+                    RtDt::WeakInt => "{integer}",
+                    RtDt::WeakFloat => "{float}",
+                };
+                return Err(Fail::new(format!(
+                    "`{}`'s `{}` is `{shown}` from its {} argument, which isn't `{}`",
+                    f.name,
+                    self.m.def_name(var),
+                    ordinal(k),
+                    bound.as_str()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Argument `param` of a call of `callee` converted to `target`; the error
+    /// of one that can't be names both.
+    pub(super) fn settle_arg(
+        &self,
+        arg: Value,
+        target: &Rc<RtTy>,
+        param: &str,
+        callee: &str,
+    ) -> Result<Value, Fail> {
+        self.convert(arg, target, Spot::Whole).map_err(|e| Fail {
+            message: format!(
+                "argument `{param}` of `{callee}` can't become `{}`: {}",
+                self.types.show(target),
+                e.message
+            ),
+            hint: e.hint,
+        })
+    }
+
+    /// The arguments of a call of `f` with their weak numbers converted to the
+    /// type the call settles on (decision 268): what the other arguments bind
+    /// `f`'s type and element-type variables to, whichever comes first. Where
+    /// only weak ones could say, they stay as they are.
+    #[inline(never)]
+    pub(super) fn settle_args(
+        &self,
+        f: &efe_ir::Function,
+        args: Vec<Value>,
+        env: &mut Env,
+    ) -> Result<Vec<Value>, Fail> {
+        // An element-type variable is bound by the first argument that has a
+        // type of its own.
+        for (p, a) in f.params.iter().zip(&args) {
+            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
+                if let (Dt::Param(d), false) = (want.dtype, t.weak) {
+                    env.dtypes.entry(d).or_insert_with(|| t.dtype());
+                }
+            }
+        }
+        // Untyped integers alone, where the bound asks for a float, are floats,
+        // as in typed code.
+        for (p, a) in f.params.iter().zip(&args) {
+            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
+                if let Dt::Param(d) = want.dtype {
+                    if t.is_int() && f.bounds.contains(&(d, BoundKind::Float)) {
+                        env.dtypes
+                            .entry(d)
+                            .or_insert(ElemType::Num(efe_parser::Dtype::F32));
+                    }
+                }
+            }
+        }
+        if f.type_params.is_empty() {
+            return Ok(args);
+        }
+        let (mut binds, mut deferred) = (Binds::new(), Vec::new());
+        let mut own = Env::default();
+        for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
+            // What doesn't fit is reported where the argument is checked.
+            let got = self.types.of_value(a);
+            let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k, 0);
+        }
+        let bound: Vec<Rc<RtTy>> = f
+            .type_params
+            .iter()
+            .map(|p| {
+                binds
+                    .get(p)
+                    .map_or_else(|| self.types.unknown(), |(t, _)| Rc::clone(t))
+            })
+            .collect();
+        f.params
+            .iter()
+            .zip(args)
+            .map(|(p, a)| {
+                if !holds_weak(&a) {
+                    return Ok(a);
+                }
+                let target = self.types.target(&p.ty, &f.type_params, &bound, 0);
+                self.settle_arg(a, &target, &p.name, &f.name)
+            })
+            .collect()
+    }
+}
+
+/// True if an enum with the fields `vals`, declared as `declared`, has the type
+/// `t`: each field is a tensor or a struct declared as a type parameter, with
+/// the element type and the sizes `t` has for it. False says nothing.
+fn same_sizes(
+    types: &Types<'_>,
+    t: &RtTy,
+    params: &[DefId],
+    declared: &[FieldLayout],
+    vals: &[Value],
+) -> bool {
+    let RtKind::Enum(_, args) = &t.kind else {
+        return false;
+    };
+    !vals.is_empty()
+        && declared.iter().zip(vals).all(|(f, v)| {
+            let Ty::Param(p) = &f.ty else {
+                return false;
+            };
+            let arg = params.iter().position(|q| q == p).and_then(|i| args.get(i));
+            let x = match (v, arg.map(|a| &a.kind)) {
+                (Value::Tensor(x), _) => x,
+                (Value::Struct(_), Some(RtKind::Struct(_, args, sizes))) => {
+                    // The fast path of `add` says it without a node.
+                    return args.is_empty()
+                        && !sizes.contains(&None)
+                        && arg.is_some_and(|a| matches!(types.add(a, v), Ok(None)));
+                }
+                _ => return false,
+            };
+            let Some(RtKind::Tensor {
+                dt: RtDt::Known(e),
+                dims: Some(dims),
+            }) = arg.map(|a| &a.kind)
+            else {
+                return false;
+            };
+            !x.weak
+                && x.dtype() == *e
+                && dims.len() == x.rank()
+                && dims.iter().zip(x.shape()).all(|(d, n)| *d == Some(*n))
+        })
 }
 
 /// The hint for a list that can't hold an item.
@@ -770,7 +1186,7 @@ impl<'m> Interp<'m, '_> {
                 Job::Enum { def, variant, n } => {
                     let mut fields = done.split_off(done.len() - n);
                     // From the fields as converted, as for a list.
-                    let ty = self.enum_carried(def, variant, &Site::Dynamic, &mut fields)?;
+                    let ty = self.enum_carried(def, variant, &Site::Dynamic, LOOSE, &mut fields)?;
                     done.push(Value::Enum(Rc::new(crate::value::EnumVal {
                         def,
                         variant,
@@ -927,7 +1343,7 @@ impl<'m> Interp<'m, '_> {
                     todo.push(Job::Go(a, Rc::clone(kt), Spot::Key(i)));
                 }
             }
-            (Value::Struct(a), RtKind::Struct(d, args)) if a.def == *d && !args.is_empty() => {
+            (Value::Struct(a), RtKind::Struct(d, args, _)) if a.def == *d && !args.is_empty() => {
                 let Some(layout) = self.m.struct_of(a.def) else {
                     done.push(Value::Struct(a));
                     return Ok(());
@@ -997,6 +1413,12 @@ pub(super) fn differs(old: &Value, new: &Value) -> bool {
         (Value::List(a), Value::List(b)) => !Rc::ptr_eq(a, b),
         (Value::Enum(a), Value::Enum(b)) => !Rc::ptr_eq(a, b),
         (Value::Struct(a), Value::Struct(b)) => !Rc::ptr_eq(a, b),
-        _ => false,
+        (Value::Map(a), Value::Map(b)) => !Rc::ptr_eq(a, b),
+        // Nothing in these converts.
+        (Value::Str(_) | Value::Unit | Value::Range(..) | Value::Layer(_) | Value::Moved, _) => {
+            false
+        }
+        // A conversion keeps the kind of value.
+        _ => true,
     }
 }

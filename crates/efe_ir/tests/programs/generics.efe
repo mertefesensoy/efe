@@ -7,3 +7,13 @@ fn halve(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float {
 fn use_both(a: tensor[f32; 2], b: tensor[bf16; 3, 3]) -> f32 {
     sum(halve(a)) + f32(sum(halve(b)))
 }
+
+// A bound on an element type is printed, and a call that leaves the type open
+// is checked against it when it runs (decision 255).
+fn at(x: tensor[E; _], i: tensor[I; _]) -> E where E: number, I: int {
+    x[i[0]]
+}
+
+fn untyped(u, x: tensor[f32; 3]) {
+    print(halve(u), at(x, u), at(x, [0, 2]));
+}

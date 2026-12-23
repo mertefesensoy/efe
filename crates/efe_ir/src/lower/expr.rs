@@ -252,7 +252,16 @@ impl<'a> Fb<'_, '_, 'a> {
                 // its construction only as the parameter, which any value
                 // is: here it is checked as what the context fixed.
                 let wanted = types::carries(&want) || matches!(d, Ty::Param(_));
-                self.boundary_if(v, &want, CheckReason::Field, span, wanted)
+                // Declared with a type parameter, the value is an item of
+                // the enum, as a list's is of the list (decision 265).
+                let mut named = Vec::new();
+                types::params_in(d, &mut named);
+                let reason = if named.is_empty() {
+                    CheckReason::Field
+                } else {
+                    CheckReason::Item
+                };
+                self.boundary_if(v, &want, reason, span, wanted)
             })
             .collect();
         self.emit(
@@ -395,7 +404,7 @@ impl<'a> Fb<'_, '_, 'a> {
             .enumerate()
             .map(|(i, x)| {
                 let want = if i % 2 == 0 { &k } else { &v };
-                self.boundary_if(x, want, CheckReason::Annotation, span, true)
+                self.item(x, want, span)
             })
             .collect();
         self.emit(OpKind::MapNew(values), ty, span)
@@ -421,7 +430,7 @@ impl<'a> Fb<'_, '_, 'a> {
             let elem = args.first().cloned().unwrap_or(Ty::Unknown);
             let values = values
                 .into_iter()
-                .map(|v| self.boundary_if(v, &elem, CheckReason::Annotation, span, true))
+                .map(|v| self.item(v, &elem, span))
                 .collect();
             return self.emit(OpKind::ListNew(values), ty, span);
         }
@@ -460,6 +469,11 @@ impl<'a> Fb<'_, '_, 'a> {
                     Ty::Tensor(t) if !types::weak_or_unknown(t.dtype) => {
                         self.emit(OpKind::Adapt(v), super::strip_value(&ty), span)
                     }
+                    // `let a = 9; sqrt(a)`: a whole number where a float is
+                    // wanted is a float (decision 267).
+                    _ if types::weak_float(&ty) && !types::weak_float(&self.ty_of(v)) => {
+                        self.emit(OpKind::Adapt(v), super::strip_value(&ty), span)
+                    }
                     _ => v,
                 },
                 Some(Bind::Value(v)) => v,
@@ -492,7 +506,9 @@ impl<'a> Fb<'_, '_, 'a> {
             // is an `i64` unless it meets another type.
             Some(DimSource::Value(v)) => {
                 let weak = matches!(&ty, Ty::Tensor(t) if types::weak_or_unknown(t.dtype));
-                if weak || same_dtype(&self.ty_of(v), &ty) {
+                if types::weak_float(&ty) {
+                    self.emit(OpKind::Adapt(v), ty, span)
+                } else if weak || same_dtype(&self.ty_of(v), &ty) {
                     v
                 } else {
                     self.emit(OpKind::Convert(v), ty, span)
@@ -707,9 +723,10 @@ impl<'a> Fb<'_, '_, 'a> {
     }
 
     /// The right side of a scalar short-circuit: checked to be a scalar
-    /// `bool` when its rank isn't known statically.
+    /// `bool` unless its type says so. It becomes the value of the whole, so
+    /// an unknown element type counts as much as an unknown rank.
     fn scalar_logic(&mut self, r: ValueId, span: Span) -> ValueId {
-        if types::rank_class(&self.ty_of(r)) == RankClass::Scalar {
+        if !types::needs_check(&self.ty_of(r), &types::scalar("bool")) {
             return r;
         }
         self.emit(
@@ -774,17 +791,7 @@ impl<'a> Fb<'_, '_, 'a> {
                             .iter()
                             .find(|(_, f)| **f == func)
                             .map(|(d, _)| *d);
-                        if let Some(def) = def {
-                            self.check_call(def, func, &ordered, span);
-                        }
-                        self.emit(
-                            OpKind::Call {
-                                func,
-                                args: ordered,
-                            },
-                            ty,
-                            span,
-                        )
+                        self.call_fn(def, func, ordered, ty, span)
                     }
                     None => {
                         let mut labelled: Vec<(Option<String>, ValueId)> =
@@ -817,15 +824,7 @@ impl<'a> Fb<'_, '_, 'a> {
                         };
                         let names = self.param_names(func, false);
                         let ordered = pair(&names, first, args, &arg_values);
-                        self.check_call(def, func, &ordered, span);
-                        self.emit(
-                            OpKind::Call {
-                                func,
-                                args: ordered,
-                            },
-                            ty,
-                            span,
-                        )
+                        self.call_fn(Some(def), func, ordered, ty, span)
                     }
                     DefKind::Struct => {
                         let names: Vec<String> = self
@@ -921,31 +920,90 @@ impl<'a> Fb<'_, '_, 'a> {
         }
     }
 
-    /// A function's parameter names, without `self` for a method.
-    /// A `check.call` before a call of function `def` (Stage G3b2,
-    /// decisions 192 and 195), when an argument's type isn't fully known
-    /// statically and its parameter's type carries something it may get
-    /// wrong: a list's element type, a generic type's arguments or a type
-    /// variable. A call of typed values emits nothing.
-    fn check_call(
+    /// A call of function `def`, its arguments in parameter order, of static
+    /// type `ty`: a `check.call` first where one is needed, and a `check` of a
+    /// result only its context gives a type.
+    #[inline(never)]
+    fn call_fn(
         &mut self,
-        def: efe_resolve::DefId,
+        def: Option<efe_resolve::DefId>,
         func: crate::ir::FuncId,
-        args: &[ValueId],
+        args: Vec<ValueId>,
+        ty: Ty,
         span: Span,
-    ) {
-        let Some(decl) = self.cx.fn_decls.get(&def).copied() else {
-            return;
+    ) -> ValueId {
+        let decl = def.and_then(|d| self.cx.fn_decls.get(&d).copied());
+        let Some(decl) = decl else {
+            return self.emit(OpKind::Call { func, args }, ty, span);
         };
         let wants: Vec<Ty> = decl
             .params
             .iter()
             .map(|p| p.ty.as_ref().map_or(Ty::Unknown, |t| self.cx.annotation(t)))
             .collect();
-        let needed = args.iter().zip(&wants).any(|(a, want)| {
+        let bounded: Vec<efe_resolve::DefId> = decl
+            .bounds
+            .iter()
+            .filter(|b| !b.kind.on_types())
+            .filter_map(|b| self.cx.use_def(b.var.span))
+            .collect();
+        self.check_call(&wants, &bounded, func, &args, span);
+        // `let n: i64 = cast(u)` with `fn cast[type T](x) -> T`: no argument
+        // says what `T` is, so the call doesn't either. A body gives such a
+        // value only from one of unknown type, or none (`fn fresh[type T]() ->
+        // list[T]`).
+        let mut met = Vec::new();
+        for want in &wants {
+            types::params_in(want, &mut met);
+        }
+        let ret = decl
+            .ret
+            .as_ref()
+            .map_or(Ty::Unit, |t| self.cx.annotation(t));
+        let certain = types::without_free(&ret, &ty, &met);
+        let v = self.emit(OpKind::Call { func, args }, certain, span);
+        self.boundary_if(v, &ty, CheckReason::Annotation, span, true)
+    }
+
+    /// A `check.call` before a call of a function with parameters of types
+    /// `wants` (Stage G3b2, decisions 192 and 195), when an argument's type
+    /// isn't fully known statically and its parameter's type carries something
+    /// it may get wrong: a list's element type, a generic type's arguments or
+    /// a type variable, one of element types included when it is `bounded`.
+    /// Two arguments that meet one type variable are checked where either
+    /// leaves an element type or a rank open, since both must have one type;
+    /// sizes may differ, so an open one matters only where the first argument,
+    /// which gives the variable its static type, knows it. A call of typed
+    /// values emits nothing.
+    fn check_call(
+        &mut self,
+        wants: &[Ty],
+        bounded: &[efe_resolve::DefId],
+        func: crate::ir::FuncId,
+        args: &[ValueId],
+        span: Span,
+    ) {
+        let mut bound: Vec<(efe_resolve::DefId, Ty)> = Vec::new();
+        let mut needed = false;
+        for (a, want) in args.iter().zip(wants) {
             let got = self.ty_of(*a);
-            types::carries(want) && types::needs_check(&got, want)
-        });
+            needed |= types::carries(want) && types::needs_check(&got, want);
+            // `where E: float`, met by an element type nothing here knows
+            // (decision 255).
+            needed |= types::meets_bound(&got, want, bounded);
+            types::bind_params(
+                want,
+                &got,
+                &mut |p, t| match bound.iter().find(|(q, _)| *q == p) {
+                    Some((_, first)) => {
+                        needed |= types::open_kind(t)
+                            || types::open_kind(first)
+                            || types::needs_check(t, first);
+                    }
+                    None => bound.push((p, t.clone())),
+                },
+            );
+        }
         if needed {
             self.emit(
                 OpKind::CheckCall {
@@ -958,6 +1016,7 @@ impl<'a> Fb<'_, '_, 'a> {
         }
     }
 
+    /// A function's parameter names, without `self` for a method.
     fn param_names(&self, func: crate::ir::FuncId, method: bool) -> Vec<&'a str> {
         let decl = self
             .cx
@@ -1010,13 +1069,28 @@ impl<'a> Fb<'_, '_, 'a> {
                 }
             }
         }
-        let positional: Vec<ValueId> = match self.cx.lib_params.get(name) {
+        let mut positional: Vec<ValueId> = match self.cx.lib_params.get(name) {
             Some(names) => {
                 let plain: Vec<Arg<'a>> = plain_args.into_iter().cloned().collect();
                 pair(names, first, &plain, &plain_values)
             }
             None => first.into_iter().chain(plain_values).collect(),
         };
+        // What a list takes in, against the item type its result has: a value
+        // of `push` and `insert`, and a whole list of `concat`.
+        if let Ty::List { args } = &ty {
+            let enters = match func {
+                Builtin::Push => args.first().map(|t| (1, t)),
+                Builtin::Insert => args.first().map(|t| (2, t)),
+                Builtin::Concat => Some((1, &ty)),
+                _ => None,
+            };
+            if let Some((i, want)) = enters {
+                if let Some(slot) = positional.get_mut(i) {
+                    *slot = self.item(*slot, want, span);
+                }
+            }
+        }
         // `norm` of a layer: the global L2 norm of its params.
         if func == Builtin::Norm && options.is_empty() {
             if let Some(&x) = positional.first() {

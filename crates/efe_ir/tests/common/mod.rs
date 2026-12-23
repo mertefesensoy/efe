@@ -80,6 +80,7 @@ pub const PROGRAMS: &[&str] = &[
     "grad",
     "gradual",
     "int_floats",
+    "items",
     "layers",
     "lets",
     "library",
@@ -91,6 +92,7 @@ pub const PROGRAMS: &[&str] = &[
     "pipes",
     "places",
     "rare",
+    "reads",
     "returns",
     "short_circuit",
     "sizes",
@@ -100,6 +102,7 @@ pub const PROGRAMS: &[&str] = &[
     "type_names",
     "type_params",
     "unknown_args",
+    "untyped",
     "values",
 ];
 

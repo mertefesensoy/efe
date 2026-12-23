@@ -283,6 +283,15 @@ What each form means:
 - **Weak types.** `{integer}` and `{float}` are weak numbers: the type of
   an untyped constant, or an adaptive local's value, before a use gives
   it one (section 10).
+- **What a printed type promises.** A value always fits the type printed for
+  it: its kind, element type, rank and every size the type names. What
+  nothing guarantees is printed as unknown (decision 269). Two exceptions:
+  - an empty list or map, and an enum's variant without the value, such as
+    `Option.None`, fit any item type. They carry none, and take the item type
+    of the first typed place they reach (decision 270);
+  - a list, map or enum may leave open a size its type names, and so may a
+    struct whose size only a container in it knows. An item read from it never
+    does: see [items](#items) (decision 272).
 - **The rest.** `()` is unit, `str` a string, `range` an integer range,
   and `never` the type of an `if` or `match`, used as a value, whose every
   branch leaves the function. Such an op defines no usable value and is
@@ -315,7 +324,7 @@ Field   = Ident, ":", SP, Type ;
 Params  = "[", Param, { ",", SP, Param }, "]" ;
 Param   = Ident | "..", Ident | "dtype", SP, Ident | "type", SP, Ident ;
 Where   = SP, "where", SP, Bound, { ",", SP, Bound } ;
-Bound   = Ident, ":", SP, ( "eq" | "key" ) ;
+Bound   = Ident, ":", SP, ( "eq" | "key" | "float" | "int" | "number" ) ;
 Layer   = "layer", SP, "@", Name, [ "[", Ident, { ",", SP, Ident }, "]" ], SP, "{", NL,
           { "  ", ( "param" | "buffer" ), SP, Ident, ":", SP, Type, [ SP, "=", SP, "@", Member ], NL },
           { "  fn", SP, Ident, SP, "=", SP, "@", Member, NL },
@@ -325,10 +334,11 @@ Member  = Name, "::", Ident, [ "::", Ident ] ;
 
 - **An empty struct or enum** is `{`, two spaces and `}`.
 - **Bounds.** `T: eq` says `==` compares `T`'s values, and `T: key` that they
-  can be a map's keys. A bound on an element-type variable (`where E: float`)
-  guides the checker, isn't printed, and isn't checked at run time. **This
-  changes before the freeze (decision 255):** PR 4b prints it and checks it
-  for untyped callers.
+  can be a map's keys. On a function's element-type variable, `E: float`
+  says `E` is a float type, `E: int` an integer type, and `E: number` either,
+  so not `bool` (decision 255). The bounds of element-type variables come
+  first, then those of type variables, each in the order of the brackets. A
+  variable has at most one.
 - **Variants and fields** keep their declared order. A variant's index is
   its position, and a field's index is its position.
 - **Prelude enums** are named `@std.Option` and `@std.Result`. Every
@@ -488,23 +498,23 @@ the op's location.
 | `list.new %a, …` | `list[T]` | A list of the items in order. With no operands it is `[]`. |
 | `map.new %k: %v, …` | `map[K, V]` | A map of the pairs in order. With no operands it is `[:]`. |
 | `range %a..%b` | `range` | Either bound may be absent. The end is exclusive. |
-| `index %b[%i, …]` | | One integer per dropped dimension, or a range per sliced one. On a list, one integer. On a map, a key; a missing key is a runtime error. |
+| `index %b[%i, …]` | | One integer per dropped dimension, or a range per sliced one. On a list, one integer gives the item, and a range gives the list of its items. On a map, a key; a missing key is a runtime error. An item is compared with the line's type: see [reading an item](#reading-an-item). |
 | `index_set %b[%i, …], %v` | `%b`'s | The value form of `b[i] = v`: `%b` with that element replaced. A map gains or replaces the key. On a list or map, see [items](#items). |
 | `field %b.f`, `field %b.?f` | | A struct field or layer member. `?f` means `%b`'s type is unknown, so the field is looked up by name at run time; there `T` on a tensor transposes. |
 | `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`: `%b` with that field or member replaced, checked as [members](#members) says. |
 | `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
 | `enum.new @E::V(%a, …)`, `enum.new @E::V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
-| `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. |
+| `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. Weak arguments take the type the call settles on: see [calls](#calls). The result may be an [item](#reading-an-item). |
 | `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label. |
 | built-in name, then `%a, …`, then `opt: %v, …` | | A built-in call; see the list below. |
 | `print %a, …, label: %b, …` | `()` | Writes the arguments on one line, separated by single spaces, a labelled one as `label: value`, then a newline; positional arguments come first. With no operands it writes an empty line. Values are displayed as `efe run` displays them (a string without quotes). |
 | `grad %loss, wrt: %x` | `%x`'s | The gradient of the scalar `%loss` with respect to a tensor or a layer. |
-| `check %v, reason` | the line's type | `%v` checked against the line's type at run time; a mismatch is a runtime error whose message the reason selects. |
+| `check %v, reason` | the line's type | `%v` checked against the line's type at run time; a mismatch is a runtime error whose message the reason selects. See [checks](#checks). |
 | `check.call @f(%a, …)` | `()` | Checks the arguments of the following call to `@f` against its parameter types: one binding of `f`'s type variables serves every argument, and their bounds must hold. |
-| `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. |
-| `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). |
-| `match %v {…}` | the line's type, or none | Section 8. |
-| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244). |
+| `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. A slot has one type, printed with it, and a `check %v, annotation` comes before a `local.set` of a value whose own type leaves something of that open (decision 261). |
+| `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). The line's type is what every region guarantees, here and in `match`: a part one of them leaves open is unknown (decision 262). |
+| `match %v {…}` | the line's type, or none | Section 8. A binding is an [item](#reading-an-item) of the enum. |
+| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244). An item of a list is compared with it: see [reading an item](#reading-an-item). |
 | `while {…} do {…}` | none | Runs the condition region; while its `condition` holds, runs the body. |
 | `and_then %l {…}`, `or_else %l {…}` | the line's type | `&&` and `||` where `%l`'s rank is unknown statically. A scalar `%l` short-circuits, and the right-hand region must then yield a scalar `bool`. A tensor `%l` runs the region and combines elementwise. |
 | `yield [%v]` | | Ends an `if`, `match` arm or short-circuit region with its value, or a loop body with none. |
@@ -521,25 +531,78 @@ costs the same at any length. A backend must keep these types, because the
 checks below read them.
 
 - **What is in one.** A tensor's element type, rank and sizes; `str`,
-  `()` and `range`; a struct or enum with its type arguments, but not a
-  struct's sizes; a layer; a list or map with what it carries. Any part may
-  be unknown.
+  `()` and `range`; a struct with its sizes and type arguments; an enum with
+  its type arguments; a layer, without its sizes; a list or map with what it
+  carries. Any part may be unknown, and a size that is unknown is *open*,
+  written `_`.
 - **When a value is made.** `list.new`, `map.new` and `enum.new` whose
   line's type is closed give the value that type. A closed type names no
   variable, constant size, `..`, `unknown`, unknown element type or weak
   number; an unknown size `_` may appear and is carried as unknown. Any
   other `list.new` or `map.new` joins the types of its operands, starting
   from unknown. Any other `enum.new` starts from the arguments of its line's
-  type that are closed, and finds the rest from its fields.
+  type that are closed, and finds the rest from its fields. Two fields may give
+  one parameter different sizes only where the line's type says something for
+  it other than `unknown`.
 - **When it changes.** Adding or replacing an item joins the carried type
   with the item's.
-- **Joining.** An unknown part takes the other's. Two sizes that differ
-  become unknown. A weak integer takes any number type, a weak float any
+- **Joining.** An unknown part takes the other's. Two sizes that differ, or of
+  which one is open, become open. A weak integer takes any number type, a weak float any
   float type, and a weak integer with a weak float is a weak float. Any
   other difference is a runtime error.
 
-A value of another kind has the type its own contents give it: a tensor its
-element type and shape, a struct the type arguments its fields imply.
+A value of another kind has the type its own contents give it. A tensor has its
+element type and shape. A struct has a size by the first field declared with
+that size alone: a tensor's shape, a struct's own size, or a size that a list,
+map or enum in the field carries. If only containers could say and they leave
+it open, it is open. A struct has a type argument by joining what its fields
+declared with that parameter have.
+
+### Calls
+
+- **Weak arguments.** `call @f` settles each type variable and element-type
+  variable of `f` from the arguments that have a type of their own, and
+  converts the weak ones that meet it (decision 268): an integer to any
+  number type, a float to a float type. One that can't become it is a runtime
+  error that names the argument and the type. The order of the arguments
+  doesn't matter. Where `f`'s bound is `float` and only weak integers meet
+  the variable, it is `f32`. Where only weak arguments could settle a
+  variable and it has no such bound, they stay weak.
+- **`check.call`** comes before a `call` when the static types of its
+  arguments don't prove it: one leaves open what its parameter's type
+  carries, two that meet one type variable leave an element type or a rank
+  open, or one leaves open an element type that `f` bounds.
+- **Entering `f`.** Each argument is matched with its parameter's type, with
+  one binding of `f`'s variables for the call. A tensor binds the sizes, the
+  rank and the element type its parameter names; so does what a list, map, enum
+  or struct carries, where it isn't open. A mismatch is a runtime error.
+- **A result only its context types.** `let n: i64 = cast(%u)` with `fn
+  @cast[type T](%x: unknown) -> T` is a `call … : unknown` and then a `check
+  …, annotation : i64`, since no argument says what `T` is.
+
+```efe-ir
+  %16 = call @cast(%15) : unknown @39:18..39:30
+  %17 = check %16, annotation : str @39:18..39:30
+```
+
+### Checks
+
+`check %v, reason : T` matches `%v` with `T` as a member is matched with its
+declared type in step 2 [below](#members), with the function's own variables: a
+bound one must agree, and an unbound one is bound for the rest of the call. An
+open size passes.
+
+A type parameter in `T` stands for what the call's arguments made of it: what
+the arguments whose types name it carry, joined. The value's kind, element type
+and rank must agree with that, and a weak number is converted to it. The sizes
+aren't compared here, but the call's result is. A parameter no argument names
+is what the first such check makes it.
+
+```efe
+fn pick[type T](a: T, x) -> T { x }
+```
+
+`pick(1_i64, "s")` stops at the `check %x, return : T` in `pick`.
 
 ### Members
 
@@ -569,18 +632,27 @@ element type and shape, a struct the type arguments its fields imply.
      the carried type that is unknown matches anything. The items aren't
      looked at;
    - `str`, `()`, `range` and `bool` must be the same type, and `unknown` or
-     a type parameter matches any value. Where one member's declared type
-     names a type parameter twice, what the two parts carry must agree;
-     across members it isn't compared.
-3. Any mismatch is a runtime error at the op's location.
+     a type parameter matches any value.
+3. A struct's type parameter must be one thing in all its members, as in
+   `enum.new`: what the members declared with it have is joined, and a
+   different kind, element type or rank is an error. Two sizes that differ
+   aren't: the struct then has an open size there. A weak number takes the type
+   the others fix.
+4. Any mismatch is a runtime error at the op's location.
 
 ```efe-ir
   %2 = check %rows, field : list[tensor[f32; _]] @17:5..17:51
   %3 = struct.new @Batch(%2, %0, %1) : @Batch[N] @17:5..17:51
 ```
 
-So a list carrying an unknown item size passes, as does a list of structs,
-whose sizes a carried type doesn't have.
+So a list that leaves the item size open passes. A list of structs carries their
+sizes, and is held to them.
+
+**The `where` clause.** Where the declaration of a struct or an enum has one,
+`struct.new`, `enum.new` and `field_set` compare what the value now carries
+for each bounded parameter with its bound (decision 263): `struct.new @S` of
+`struct @S[type K] where K: key` with a float field `K` is a runtime error. A
+parameter nothing in the value says, as in a variant without fields, holds.
 
 `field_set` replaces one member. Its rule covers structs and layers alike:
 
@@ -594,7 +666,8 @@ whose sizes a carried type doesn't have.
   the line's type doesn't give that size, the result is matched as in steps
   1 to 3. The other members whose declared types name a size of the
   declaration come first, in declared order, and the value written comes
-  last. The line's type gives a size when it is a struct type with a known
+  last. Likewise a type parameter that the line's type leaves unknown is
+  matched as in step 3. The line's type gives a size when it is a struct type with a known
   size in that place. A layer's type never gives one, and neither does
   `unknown`.
 - Otherwise nothing more is checked.
@@ -606,49 +679,127 @@ whose sizes a carried type doesn't have.
 
 ### Items
 
-**This changes before the freeze (decision 254).** Today `index_set` on a
-list or map, `push`, `insert`, `concat` and the prelude functions built on
-them check an item only by joining its type to the carried type. An item of
-another element type, rank or kind is a runtime error. An item of another
-size isn't: the carried size becomes unknown, even where the static type
-`list[tensor[f32; 2]]` says otherwise. PR 4b makes lowering emit a `check`
-for such an item where its own type leaves the size open.
+A value that enters a list, a map or a generic enum is checked against the
+item type the container's static type gives, where the value's own type
+leaves something open (decisions 254 and 265). A `check %v, item` before the
+op does it: the kind, the element type, the rank and every size the item type
+names. Where the types already prove it, there is no check. It covers:
 
-**An item's static size isn't guaranteed (decision 255).** The type printed
-for a value read from a list, map or generic enum can name sizes the value
-doesn't have. Its kind, element type and rank do hold.
+- `push` and `insert`: the item. `concat`: the second list as a whole;
+- `index_set` on a list: the item. On a map: the key and the value;
+- `list.new`: each item. `map.new`: each key and each value;
+- `enum.new`: each field declared with one of the enum's type parameters.
 
-- **When.** The container's carried type doesn't have the size its static
-  type claims, and an unknown part of a carried type matches anything:
-  - it was made as `list[tensor[f32; _]]`, or holds items of different
-    sizes, so it carries `_`;
-  - its items are structs, whose sizes a carried type never has.
-- **Example.** `%l` is a parameter of type `list[tensor[f32; 2]]`, and the
-  caller passes a `list[tensor[f32; _]]` holding a size-3 tensor.
-  `check.call` passes, and then `index %l[%0] : tensor[f32; 2]` yields a
-  tensor of size 3. No error follows unless a later op checks the size.
-- **Where.** Every way of reading an item: `index` (an item or a slice), a
-  `for` over a list, `last`, `get`, `values`, a match arm's bindings, and
-  the prelude functions built on them, such as `@std.get_or`. It is the same
-  for a container held in a struct's field or in another container.
-- **What a backend must do.** Take the sizes of such a value from the value,
-  not from the line's type. Allocating or indexing by the printed size would
-  be wrong.
+```efe-ir
+  %0 = check %x, item : tensor[f32; 2] @5:17..5:27
+  %1 = push %l, %0 : list[tensor[f32; 2]] @5:17..5:27
+```
 
-This is to be settled before the freeze, in PR 4b.
+The op then joins the item's type to the carried type. An item whose element
+type, rank or kind doesn't join is a runtime error, also in a container of
+unknown item type.
+
+**A container may leave a size open.** The type a list, map or enum carries can
+have `_` where its printed type names a size, and so can a struct whose size only
+a container in it knows. `check`, `check.call` and the entry of a function let
+it pass, since the items may all fit and nobody has looked. An empty container
+and `@std.Option::None` go further: they carry nothing for their item type.
+These are the only two exceptions to the rule that a value fits its printed
+type.
+
+### Reading an item
+
+An item never leaves a size open that its printed type names (decisions 272 and
+273). The ops below match the value they read with the type the text prints for
+it, as part of what they mean. No op or reason is printed for that.
+
+| Op | The item | Compared with | Container |
+|---|---|---|---|
+| `index` | `%b[%i]` of a list; `%b[%k]` of a map | The line's type | `%b` |
+| `for` | `%i`, at the start of each step, if it runs over a list | `%i`'s type | The list |
+| `match` | Each field an arm binds, once the arm is chosen | The binding's type | The enum |
+| `last` | The last item | The line's type | The list |
+| `call` | The result, if `f`'s declared return type names a type parameter of `f`, or a size or rank variable of `f` that no parameter of tensor type has as a dimension of its own | The line's type | |
+| `call.method` | Nothing: its type is `unknown` | | |
+
+`call` covers the functions of the prelude that are written in Efe. Of those,
+`@std.get_or` returns an item and `@std.reverse` a list as a whole. The others,
+such as `@std.contains`, return no item. In their bodies an item's type is `T` or
+`V`, which names no size.
+
+**What is compared.** The item is matched with its printed type as a member is
+with its declared type (step 2 of [members](#members)), with the function's own
+variables:
+
+- a tensor's sizes, and the rank and sizes `..S` stands for;
+- a struct's sizes, and each of its fields with that field's type;
+- a layer of type `own @L`, whose members must have the sizes of the layer whose
+  method runs. A plain `@L` names no size;
+- a list, map or enum by the type it carries. A size it leaves open passes, so
+  reading a list out of a list is fine, and its items are compared when they are
+  read in turn. A size that differs doesn't pass.
+
+A size or rank variable that nothing has bound in this call takes the item's,
+and later items must agree with it. In `fn f(%h: @Held[N])` with `struct @Held[N]
+{ l: list[tensor[f32; N]] }`, only an item says what `N` is.
+
+**A mismatch** is a runtime error at the op's location that names the type the
+container carries, the item's type and the printed one. In `for`, it is an error
+when the loop reaches the item, and in `match` before the arm's body runs.
+
+**When it can be skipped.** Each of these gives the same result as comparing:
+
+- the printed type names no size: neither a size nor a rank variable nor `own`
+  anywhere in it. Reading a `list[i64]` compares nothing;
+- the type the container carries has no open size in its item type (the key and
+  value types of a map, the arguments of an enum). A layer always counts as
+  open. The container was matched with its type where it was made or crossed a
+  boundary, so its items fit. This doesn't hold for a `call`, whose arguments can
+  hold an open container out of sight, such as one in a list.
+
+```efe-ir
+  %1 = index %grid[%0] : list[tensor[f32; 2]] @9:21..9:28
+  %2 = const 0 : {integer} @9:29..9:30
+  %3 = index %1[%2] : tensor[f32; 2] @9:21..9:31
+```
+
+`%1` may carry `list[tensor[f32; _]]`. `%3` has size 2, or the program stops at
+`9:21`.
+
+**Ops that take a container as a whole.** None of them gives an item, and none
+compares a size:
+
+| Op | What it gives |
+|---|---|
+| `index` of a list with a range, `push`, `pop`, `insert`, `remove`, `concat`, `index_set` | A list or map whose type is the operand's, joined with what enters. An open size stays open |
+| `keys`, `values`, `get` | A list or an `@std.Option` that carries the map's key or value type |
+| `list.new`, `map.new`, `enum.new` | The container, as under [carried types](#carried-types) |
+| `len`, `has` | A number or a `bool` |
+| `eq`, `ne` | A `bool`. Tensors with a rank can't be compared, so no size matters |
+| `print`, `format` | Text, which shows each item as it is |
+
+No op makes a tensor of a list. `array` takes its items as operands, each of
+which has been read already. `field` gives a field of a struct or layer, which
+was matched with its type as a whole.
 
 ### Reasons, built-ins and options
 
 **Check reasons:**
 
-- `annotation`: a `let` annotation more precise than the value;
+- `annotation`: a `let` annotation, or the type of the variable assigned,
+  more precise than the value. Also a call's result that only its context
+  types;
 - `scalar_logic`: the right side of `&&`/`||` must be a scalar `bool`;
 - `loaded`: what `load_idx` read;
 - `loaded_bytes`: what `load_bytes` read;
 - `dropped_tail`: a body without `->` must end in `()`;
 - `dropped_return`: a `return` in a function without `->`;
 - `field`: a field's carried type;
-- `return`: a return value's carried type.
+- `return`: a return value's carried type;
+- `item`: a value that enters a list, a map or a generic enum. The op that
+  takes the checked value says what the message calls it: a key or a value for
+  `map.new` and for `index_set` on a map, the field of an `enum.new`, the list
+  of a `concat`, and an item otherwise.
 
 **Built-ins.** Each is spelled as the function of the same name, with its
 parameters as declared in `std/prelude.efe`:
@@ -727,6 +878,10 @@ is 1152921642045800448. Through `f64` it would be 1152921504606846976.
   to `f64` when its `const` runs. `adapt` and `global.get` to another
   float type then convert that `f64`, to nearest with ties to even. A weak
   constant can therefore round twice, by design (decisions 128 and 136).
+- **An integer where a float is wanted.** A whole number written without a
+  point can have the type `{float}`: `const 1 : {float}` is the `f64` 1.0. An
+  integer that has a value of its own first, such as a constant or a size, is
+  an `adapt %a : {float}` (decision 267).
 
 ```efe-ir
 fn @main() @8:1..23:2 {
@@ -803,8 +958,7 @@ printed:
 - declaration identifiers;
 - the known integer value a scalar's type may carry during checking. The
   seed's `push` compares static types to pick a faster path, so the value
-  can change its speed, never its result;
-- a bound on an element-type variable, until PR 4b (decision 255).
+  can change its speed, never its result.
 
 The prelude's source offsets are printed as `@std:` locations instead.
 

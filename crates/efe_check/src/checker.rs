@@ -163,6 +163,17 @@ pub(crate) struct Checker<'a, 'r> {
     /// The list type a typed position expects of each `[…]` literal, by
     /// span (decision 160).
     pub(crate) list_ctx: HashMap<(usize, usize), Ty>,
+    /// The types of the branches of each `if` and `match` used as a value, by
+    /// its span (decision 269).
+    pub(crate) joined: HashMap<(usize, usize), Vec<Ty>>,
+    /// The calls of `zeros`, `ones`, `normal` and `uniform`. Only their own
+    /// type says what they make, so one that nothing typed is a weak number,
+    /// as a literal is, whatever stands beside it.
+    pub(crate) made: HashSet<(usize, usize)>,
+    /// The element-type variables of each call of a function with a body. A
+    /// call settles them when it runs, so one that nothing typed takes its
+    /// default here too.
+    pub(crate) settled: Vec<Dt>,
     /// Each literal, range or constant pattern alternative's folded value.
     pub(crate) pattern_values: Vec<(Span, crate::patterns::PatternValue)>,
     pub(crate) layers: HashMap<DefId, LayerInfo<'a>>,
@@ -256,6 +267,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             calls: Vec::new(),
             deferred_eq: Vec::new(),
             list_ctx: HashMap::new(),
+            joined: HashMap::new(),
+            made: HashSet::new(),
+            settled: Vec::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -325,7 +339,17 @@ impl<'a, 'r> Checker<'a, 'r> {
         // An element type that became a type argument (`Option.Some(v: 1)`)
         // takes its default with the argument, so the value and its type
         // agree: not weak (Stage G3a).
+        // So does one that types a call's element-type variable: the callee
+        // binds its default when it runs.
         let mut in_args: HashSet<Dt> = HashSet::new();
+        for dt in std::mem::take(&mut self.settled) {
+            let dt = self.infer.resolve(dt);
+            // Not where an argument of unknown type may bind it: that one's
+            // type settles the untyped literals beside it (decision 268).
+            if matches!(dt, Dt::Var(_)) && !self.infer.is_loose(dt) {
+                in_args.insert(dt);
+            }
+        }
         for (_, ty) in &types {
             let mut work: Vec<Ty> = match self.resolve_holes(ty.clone()) {
                 Ty::Enum { args, .. }
@@ -351,10 +375,19 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
         let mut weak: Vec<Span> = Vec::new();
-        for (span, ty) in &types {
+        for (span, ty) in &mut types {
             if let Ty::Tensor(t) = ty {
                 let dt = self.infer.resolve(t.dtype);
-                if matches!(dt, Dt::Var(_)) && !in_args.contains(&dt) {
+                if !matches!(dt, Dt::Var(_)) || in_args.contains(&dt) {
+                    continue;
+                }
+                // What a tensor literal with an item of unknown type holds,
+                // and whatever is computed from it, isn't known to be a weak
+                // number; the untyped literals in it are.
+                let made = self.made.contains(&(span.start, span.end));
+                if self.infer.is_loose(dt) && !made && !self.is_number(*span) {
+                    t.dtype = Dt::Unknown;
+                } else {
                     weak.push(*span);
                 }
             }
@@ -383,7 +416,12 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut patterns = self.pattern_values;
         patterns.sort_by_key(|(s, _)| (s.start, s.end));
         patterns.dedup_by_key(|(s, _)| (s.start, s.end));
-        let mut type_bounds: Vec<_> = self.type_bounds.iter().map(|(d, b)| (*d, *b)).collect();
+        let mut type_bounds: Vec<_> = self
+            .type_bounds
+            .iter()
+            .chain(&self.bounds)
+            .map(|(d, b)| (*d, *b))
+            .collect();
         type_bounds.sort_unstable_by_key(|(d, _)| *d);
         Checked {
             types,
@@ -1569,7 +1607,13 @@ impl<'a, 'r> Checker<'a, 'r> {
                 let got = self.expr(value);
                 let constant = !*mutable && ty.is_none() && self.constant_expr(value);
                 let division = constant && self.has_division(value);
-                self.bind_let(*name, ty.as_ref(), got, value.span, (constant, division));
+                self.bind_let(
+                    (*name, *mutable),
+                    ty.as_ref(),
+                    got,
+                    value.span,
+                    (constant, division),
+                );
                 if let Some(def) = self.def_of(*name) {
                     if self.adaptive.contains_key(&def) {
                         self.note_value(def, value);
@@ -1622,7 +1666,7 @@ impl<'a, 'r> Checker<'a, 'r> {
     #[inline(never)]
     fn bind_let(
         &mut self,
-        name: Ident<'a>,
+        (name, mutable): (Ident<'a>, bool),
         ty: Option<&Type<'a>>,
         got: Ty,
         at: Span,
@@ -1658,7 +1702,12 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             None => got,
         };
-        let bound = self.zonk(&bound, true);
+        let mut bound = self.zonk(&bound, true);
+        // A `let mut` may hold another number later, so its first one is no
+        // size: `let mut n = 2; n = 3; ones(n)` has size 3.
+        if mutable {
+            bound = crate::generics::without_values(&bound);
+        }
         self.locals.insert(def, bound);
     }
 
@@ -2165,9 +2214,13 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// Reports when `got` doesn't fit where `expected` is needed; `what` names
     /// the place ("this `let`", "the returned value").
     pub(crate) fn expect(&mut self, got: &Ty, expected: &Ty, span: Span, what: &str) -> bool {
-        if self.fits(got, expected) {
+        // An `if` or a `match` here meets the expected type directly, so each
+        // of its branches must fit it (decision 269).
+        let branch = self.branch_misfit(span, expected);
+        if branch.is_none() && self.fits(got, expected) {
             return true;
         }
+        let got = branch.as_ref().unwrap_or(got);
         let (g, e) = (self.show(got), self.show(expected));
         // The hint only when converting fixes it: the shapes already fit.
         let hint = match (got, expected) {
@@ -2772,6 +2825,14 @@ impl<'a, 'r> Checker<'a, 'r> {
             label,
             hint,
         });
+    }
+
+    /// True if the source at `span` is a number written out, signed or not.
+    fn is_number(&self, span: Span) -> bool {
+        let text = self.text(span);
+        text.trim_start_matches('-')
+            .starts_with(|c: char| c.is_ascii_digit())
+            && efe_lexer::lex(text).tokens.len() <= 3
     }
 
     /// Records the type of the expression at `span`.

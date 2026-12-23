@@ -482,3 +482,359 @@ fn direct(y: tensor[f32; _], z: tensor[_; 2]) {
         "{text}"
     );
 }
+
+/// The type of the value `r` is set to in `fn f(…) { let r = <e>; print(r); }`.
+fn printed(params: &str, e: &str) -> String {
+    let text = common::ir(&format!(
+        "fn f({params}) {{\n    let r = {e};\n    print(r);\n}}\n"
+    ));
+    let r = text
+        .lines()
+        .find_map(|l| l.strip_prefix("  print "))
+        .and_then(|l| l.split(' ').next())
+        .unwrap_or_else(|| panic!("no print in\n{text}"));
+    text.lines()
+        .find_map(|l| l.strip_prefix(&format!("  {r} = ")))
+        .and_then(|l| l.split_once(" : ")?.1.rsplit_once(" @"))
+        .unwrap_or_else(|| panic!("no {r} in\n{text}"))
+        .0
+        .to_owned()
+}
+
+/// A broadcast keeps only the sizes that hold whichever side is longer. With
+/// `x: tensor[f32; 3, ..]`, the sum with a 2 by 3 tensor is 2 by 3 when `x` has
+/// rank 1.
+#[test]
+fn a_broadcast_with_an_open_rank_claims_what_is_certain() {
+    let params = "x: tensor[f32; 3, ..], y: tensor[f32; .., 3], z: tensor[f32], b: tensor[f32; 2, 3], c: tensor[f32; 3], s: tensor[f32; 4, .., 3], u: tensor[f32; _, _]";
+    for (e, want) in [
+        ("x + b", "tensor[f32; .., 2, 3]"),
+        ("b + x", "tensor[f32; .., 2, 3]"),
+        ("b .* z", "tensor[f32; .., 2, 3]"),
+        ("maximum(x, b)", "tensor[f32; .., 2, 3]"),
+        // The open side can't be the shorter one here.
+        ("x + c", "tensor[f32; 3, ..]"),
+        ("s + b", "tensor[f32; 4, .., 3]"),
+        ("y - c", "tensor[f32; .., 3]"),
+        // Neither is certain to be the longer.
+        ("x + y", "tensor[f32; .., 3]"),
+        ("x + z", "tensor[f32]"),
+        // A size one side leaves out comes from the other.
+        ("z + (y + u)", "tensor[f32; .., _, 3]"),
+        ("x < b", "tensor[bool; .., 2, 3]"),
+    ] {
+        assert_eq!(printed(params, e), want, "{e}");
+    }
+    // One rank variable on both sides: the known sizes say which is longer.
+    let params = "x: tensor[f32; 2, ..S], y: tensor[f32; ..S]";
+    assert_eq!(printed(params, "x + y"), "tensor[f32; 2, ..S]");
+    assert_eq!(printed(params, "y + x"), "tensor[f32; 2, ..S]");
+    assert_eq!(printed(params, "y + y"), "tensor[f32; ..S]");
+}
+
+/// An unknown element type stays unknown in a result, unless the program would
+/// stop with any but the other side's: two tensors, or two scalars, must have
+/// one type, while a scalar adapts to a tensor and a literal to anything.
+#[test]
+fn a_result_claims_an_element_type_only_if_it_is_certain() {
+    let params =
+        "e: tensor[_; 3], u, d: tensor[_], a: tensor[f32; 3], x: f32, i: tensor[i64; 3], n: i64";
+    for (e, want) in [
+        // Beside a literal or a size, which adapt.
+        ("e + 1", "tensor[_; 3]"),
+        ("0.5 * e", "tensor[_; 3]"),
+        ("maximum(e, 1)", "tensor[_; 3]"),
+        ("e[0] + 2", "_"),
+        ("e & 7", "tensor[_; 3]"),
+        // A known scalar adapts to a tensor of unknown type.
+        ("e * x", "tensor[_; 3]"),
+        ("d + x", "tensor[_]"),
+        // Two tensors and two scalars agree, and a scalar adapts.
+        ("e + a", "tensor[f32; 3]"),
+        ("d + a", "tensor[f32; .., 3]"),
+        ("e[0] * x", "f32"),
+        ("a + e[0]", "tensor[f32; 3]"),
+        ("e @ a", "f32"),
+        ("e @ [1, 2, 3]", "_"),
+        // The left side's type, whatever the count's.
+        ("i << e[0]", "tensor[i64; 3]"),
+        ("e << n", "tensor[_; 3]"),
+        // A literal's items: a typed one decides, an untyped one doesn't.
+        ("[1.5_f32, u]", "tensor[f32; 2]"),
+        ("[e[0], 1]", "tensor[_; 2]"),
+        ("[1, 2]", "tensor[i64; 2]"),
+    ] {
+        assert_eq!(printed(params, e), want, "{e}");
+    }
+}
+
+/// A reduction along an axis keeps an unknown element type unknown, as one
+/// without `axis:` does. Its bound gave it a default.
+#[test]
+fn a_reduction_of_an_unknown_element_type_claims_none() {
+    let params = "e: tensor[_; 3], a: tensor[f32; 3]";
+    for (e, want) in [
+        ("mean(e, axis: 0)", "_"),
+        ("max(e, axis: 0)", "_"),
+        ("softmax(e, axis: 0)", "tensor[_; 3]"),
+        ("sum(a, axis: 0)", "f32"),
+        ("argmax(e, axis: 0)", "i64"),
+        ("mean(e)", "_"),
+    ] {
+        assert_eq!(printed(params, e), want, "{e}");
+    }
+}
+
+/// A join is typed by what every branch guarantees, whichever comes first
+/// (decision 262). It took the known branch's type, or the first that the
+/// other fitted.
+#[test]
+fn a_join_claims_what_every_branch_guarantees() {
+    let params = "c: bool, k: Option[i64], u, v: tensor[f32; _], a: tensor[f32; 2], d: tensor[f32], l: list[i64], w: list[_], m: map[str, i64], x: i64, e: tensor[_; 2]";
+    for (left, right, want) in [
+        ("u", "x", "unknown"),
+        ("u", "1", "unknown"),
+        ("u", "a", "unknown"),
+        ("u", "l", "unknown"),
+        ("v", "a", "tensor[f32; _]"),
+        ("d", "a", "tensor[f32]"),
+        ("e", "a", "tensor[_; 2]"),
+        ("w", "l", "list[unknown]"),
+        ("[]", "l", "list[i64]"),
+        ("1", "x", "i64"),
+        ("a", "ones(2)", "tensor[f32; 2]"),
+        ("m", "[:]", "map[str, i64]"),
+        ("l", "push(l, 1)", "list[i64]"),
+        ("Option.None", "k", "@std.Option[i64]"),
+        ("x", "{ let q = 1; { u } }", "unknown"),
+        ("x", "if c { u } else { 2 }", "unknown"),
+    ] {
+        for (p, q) in [(left, right), (right, left)] {
+            let e = format!("if c {{ {p} }} else {{ {q} }}");
+            assert_eq!(printed(params, &e), want, "{e}");
+            let e = format!("match k {{ Option.Some(..) => {p}, Option.None => {q} }}");
+            assert_eq!(printed(params, &e), want, "{e}");
+        }
+    }
+    // A branch that leaves gives nothing.
+    let e = "if c { x } else { return; }";
+    assert_eq!(printed(params, e), "i64");
+}
+
+/// An assignment is checked where the value's type leaves open what the
+/// variable's says, and typed code gets no check (decision 261).
+#[test]
+fn an_assignment_is_checked_only_where_its_type_is_open() {
+    let text = common::ir(
+        "fn f(u, v: tensor[f32; _]) {\n    let mut n = 1;\n    n = u;\n    let mut x = ones(2);\n    x = v;\n    let mut y: _ = u;\n    y = 1;\n}\n",
+    );
+    assert_eq!(text.matches(" = check ").count(), 2, "{text}");
+    assert!(
+        text.contains("= check %u, annotation : i64 @3:5..3:11"),
+        "{text}"
+    );
+    assert!(
+        text.contains("= check %v, annotation : tensor[f32; 2] @5:5..5:11"),
+        "{text}"
+    );
+    let typed = common::ir(
+        "fn f(l: list[i64], x: tensor[f32; 3]) -> i64 {\n    let mut s = 0;\n    let mut y = x;\n    let mut k = l;\n    for i in l {\n        s = s + i;\n        y = y * 2.0 + x;\n        k = push(k, s);\n    }\n    s\n}\n",
+    );
+    assert!(!typed.contains("check"), "{typed}");
+}
+
+/// A weak integer used as a float is adapted, and one used as an integer isn't
+/// (decision 267).
+#[test]
+fn a_weak_integer_adapts_to_a_float_use() {
+    let text = common::ir("fn f() {\n    let a = 9;\n    print(sqrt(a), a);\n}\n");
+    assert!(
+        text.contains("  %1 = adapt %0 : {float} @3:16..3:17\n  %2 = sqrt %1 : {float}"),
+        "{text}"
+    );
+    assert!(text.contains("  print %2, %0 "), "{text}");
+}
+
+/// A call settles its element-type variables when it runs, so an untyped
+/// literal that types one has its default, not a weak type.
+#[test]
+fn a_call_settles_the_element_type_of_untyped_literals() {
+    let src = |e: &str| {
+        format!(
+            "fn half(x: tensor[E; 2]) -> tensor[E; 2] where E: float {{ x * 0.5 }}\nfn twice(x: E, y: tensor[E; 2]) -> E where E: number {{ x + x + y[0] }}\nfn f() {{ {e} }}\n"
+        )
+    };
+    let text = common::ir(&src("print(half([2.0, 4.0]), twice(1, [2, 3]));"));
+    assert!(text.contains("call @half(%2) : tensor[f32; 2]"), "{text}");
+    assert!(text.contains("const 2.0 : f32"), "{text}");
+    assert!(
+        text.contains("call @twice(") && text.contains(") : i64 @3"),
+        "{text}"
+    );
+    // A context still comes first.
+    let text = common::ir(&src("let y: tensor[f64; 2] = half([2.0, 4.0]);"));
+    assert!(text.contains("call @half(%2) : tensor[f64; 2]"), "{text}");
+    // A built-in settles nothing.
+    let text = common::ir(&src("print(sqrt(2.0));"));
+    assert!(text.contains("sqrt %0 : {float}"), "{text}");
+}
+
+/// A generic call is checked where the types its arguments give one type
+/// variable differ in what they know, and a result that only its context gives
+/// a type is checked as an untyped value is.
+#[test]
+fn a_generic_call_checks_partly_typed_arguments() {
+    let head = "fn add[type T](l: list[T], x: T) -> list[T] { push(l, x) }\nfn cast[type T](x) -> T { x }\nfn fresh[type T]() -> list[T] { [] }\n";
+    let params = "l: list[tensor[f32; 2]], w: list[tensor[f32; _]], a: tensor[f32; 2], v: tensor[f32; _], d: tensor[f32], m: map[str, list[i64]], k: list, u";
+    let ir = |e: &str| {
+        let text = common::ir(&format!("{head}fn f({params}) {{\n    {e}\n}}\n"));
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for e in [
+        "print(add(l, v));",
+        "print(add(l, d));",
+        "print(add(l, u));",
+        "print(add([v], d));",
+        "print(get_or(m, \"z\", k));",
+    ] {
+        assert!(ir(e).contains("  check.call @"), "{e}");
+    }
+    // What is known agrees, or only sizes are open in the first.
+    for e in [
+        "print(add(l, a));",
+        "print(add(w, a));",
+        "print(add(w, v));",
+    ] {
+        assert!(!ir(e).contains("check"), "{e}: {}", ir(e));
+    }
+    let text = ir("let n: i64 = cast(u); print(n);");
+    assert!(
+        text.contains("  %0 = call @cast(%u) : unknown")
+            && text.contains("  %1 = check %0, annotation : i64"),
+        "{text}"
+    );
+    let text = ir("let n: list[i64] = fresh(); print(n);");
+    assert!(text.contains("call @fresh() : list[unknown]"), "{text}");
+}
+
+/// An untyped literal beside an argument of unknown type stays weak: that
+/// one's type settles it when the call runs, so the result's isn't known
+/// (decision 268). Two arguments of open rank may not have one type.
+#[test]
+fn a_literal_beside_an_argument_of_unknown_type_stays_weak() {
+    let head = "fn two(x: tensor[E], y: tensor[E]) -> tensor[E] { y }\nfn pair[type A](x: A, y: A) -> A { y }\n";
+    let ir = |e: &str| {
+        let text = common::ir(&format!(
+            "{head}fn f(u, w: tensor[_; 3], v: tensor[f32], z: tensor[f32]) {{\n    print({e});\n}}\n"
+        ));
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for (e, result) in [
+        ("two(7, u)", "tensor[_]"),
+        ("two(u, 7)", "tensor[_]"),
+        ("pair(7, u)", "_"),
+        ("pair(u, 7)", "unknown"),
+    ] {
+        let text = ir(e);
+        assert!(text.contains(" = const 7 : {integer} "), "{text}");
+        assert!(text.contains(&format!(") : {result} @")), "{text}");
+    }
+    assert!(ir("two(7, 8)").contains(" = const 7 : i64 "));
+    // What makes a tensor from its type alone says which.
+    for e in ["pair(ones(3), w)", "two(zeros(3), u)", "pair(normal(3), u)"] {
+        assert!(ir(e).contains(" : tensor[{float}; 3] "), "{}", ir(e));
+    }
+    for e in ["pair(v, z)", "pair(w, [0.5, 1.5, 2.5])"] {
+        assert!(ir(e).contains("  check.call @pair("), "{e}");
+    }
+}
+
+/// `where E: float` is printed, and checked when a call leaves the element
+/// type open, and only then (decision 255).
+#[test]
+fn a_bound_on_an_element_type_is_checked_when_it_is_open() {
+    let head = "fn half(x: tensor[E; ..S]) -> tensor[E; ..S] where E: float { x * 0.5 }\nfn two(x: tensor[E], y: tensor[E]) -> tensor[E] { y }\nfn pair[type A](x: A, y: A) -> A { y }\n";
+    let ir = |e: &str| {
+        let text = common::ir(&format!(
+            "{head}fn f(u, x: tensor[f16; 3], w: tensor[_; 3], v: tensor[f32], z: tensor[f32]) {{\n    print({e});\n}}\n"
+        ));
+        assert!(text.contains("tensor[E; ..S] where E: float @"), "{text}");
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for e in ["half(u)", "half(w)"] {
+        assert!(ir(e).contains("  check.call @half("), "{e}");
+    }
+    for e in ["half(x)", "half(1.5)", "half(half(x))"] {
+        assert!(!ir(e).contains("check"), "{e}");
+    }
+}
+
+/// Every way a value enters a list, a map or a generic enum is checked where
+/// its type leaves something open, and only there (decisions 254, 265).
+#[test]
+fn an_item_is_checked_where_its_type_is_open() {
+    let ir = |body: &str| {
+        let text = common::ir(&format!(
+            "enum Tree[type T] {{ Leaf(v: T), Two(a: T, b: T) }}\nfn f(l: list[tensor[f32; 2]], m: map[str, tensor[f32; 2]], w: list[tensor[f32; _]], a: tensor[f32; 2], v: tensor[f32; _], u) {{\n    let mut l = l;\n    let mut m = m;\n    let mut w = w;\n    {body}\n    print(l, m, w);\n}}\n"
+        ));
+        text.split("fn @f(").nth(1).expect("f").to_owned()
+    };
+    for (body, checks) in [
+        ("l = push(l, v);", 1),
+        ("l = insert(l, 0, u);", 1),
+        ("l = concat(l, w);", 1),
+        ("l = concat(l, [u]);", 1),
+        ("l[0] = v;", 1),
+        ("m[\"a\"] = v;", 1),
+        ("m[u] = a;", 1),
+        ("m[u] = v;", 2),
+        ("m = [\"a\": a, u: v];", 2),
+        ("let k: list[tensor[f32; 2]] = [a, v]; print(k);", 1),
+        ("print(Tree.Two(a: a, b: v));", 1),
+        ("print(Tree.Two(a: a, b: u));", 1),
+        // Known, or nothing to know.
+        ("l = push(l, a);", 0),
+        ("l[0] = a;", 0),
+        ("m[\"a\"] = a;", 0),
+        ("l = concat(l, [a]);", 0),
+        ("w = push(w, a);", 0),
+        ("w = push(w, v);", 0),
+        ("w[0] = v;", 0),
+        ("let mut g: list = []; g = push(g, u); print(g);", 0),
+        ("print(Tree.Two(a: a, b: a));", 0),
+    ] {
+        let text = ir(body);
+        let n = text.matches(", item : ").count();
+        assert_eq!(n, checks, "{body}\n{text}");
+        assert_eq!(text.matches(" = check ").count(), checks, "{body}\n{text}");
+    }
+}
+
+/// `&&` and `||` with a scalar on the left give a scalar, also when the right
+/// side leaves its rank open. One that may be a scalar promises no size.
+#[test]
+fn a_short_circuit_promises_only_what_the_left_side_does() {
+    for (e, ty) in [
+        ("p && (g == d)", "bool"),
+        ("p || (d > 0.0)", "bool"),
+        ("p && (d > 0.0) && p", "bool"),
+        ("(d > 0.0) && p", "tensor[bool]"),
+        ("(d > 0.0) || (g > 0.0)", "tensor[bool]"),
+        ("(d == g) || (d > 0.0)", "tensor[bool; .., 3]"),
+        ("(g > 0.0) && (d > 0.0)", "tensor[bool; .., 3]"),
+    ] {
+        let text = common::ir(&format!(
+            "fn f(p: bool, d: tensor[f32], g: tensor[f32; 3]) {{\n    let r: _ = {e};\n    print(r);\n}}\n"
+        ));
+        let v = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("print %"))
+            .and_then(|l| l.split(' ').next())
+            .expect("a print");
+        let line = text
+            .lines()
+            .find(|l| l.trim().starts_with(&format!("%{v} = ")))
+            .expect("its value");
+        assert!(line.contains(&format!(" : {ty} @")), "{e}: {line}\n{text}");
+    }
+}

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::error;
+use common::{error, run};
 
 #[test]
 fn a_shape_error_points_at_the_op_and_lists_the_calls() {
@@ -418,4 +418,134 @@ fn an_overflow_hint_names_a_type_that_holds_the_result() {
     for (body, want) in cases {
         assert_eq!(hint(body), want, "{body}");
     }
+}
+
+/// The right side of a short-circuit becomes its value, so it is checked
+/// unless its type is a scalar `bool`: a scalar of unknown element type went
+/// through, and `let b: bool` held a float.
+#[test]
+fn a_short_circuit_checks_a_right_side_of_unknown_element_type() {
+    let src = |e: &str| {
+        format!(
+            "fn any(x) -> _ {{ x }}\nfn go(e: tensor[_; 3]) {{ let b: bool = {e}; print(b); }}\nfn main() {{ go(any(ones(3))); }}\n"
+        )
+    };
+    for e in ["true && sum(e)", "false || sum(e)"] {
+        assert!(
+            error(&src(e)).starts_with(
+                "runtime error: the right side of a short-circuit, beside a scalar left side, should be `bool`"
+            ),
+            "{e}"
+        );
+    }
+    assert_eq!(run(&src("true && sum(e) > 0.0")), "true\n");
+}
+
+/// Each of these held a value of another type than its `let` names, because an
+/// unknown element type beside a literal was given a default.
+#[test]
+fn an_unknown_element_type_is_checked_at_the_annotation() {
+    for (ty, e, arg) in [
+        ("tensor[i64; 3]", "e + 1", "u8([1, 2, 3])"),
+        ("tensor[f32; 3]", "0.5 + e", "f16([1.0, 2.0, 3.0])"),
+        ("tensor[i64; 3]", "maximum(e, 1)", "u8([1, 2, 3])"),
+        (
+            "tensor[f32; 3]",
+            "softmax(e, axis: 0)",
+            "f64([1.0, 2.0, 3.0])",
+        ),
+    ] {
+        let src = format!(
+            "fn any(x) -> _ {{ x }}\nfn go(e: tensor[_; 3]) {{ let r: {ty} = {e}; print(r); }}\nfn main() {{ go(any({arg})); }}\n"
+        );
+        let found = error(&src);
+        assert!(
+            found.starts_with(&format!("runtime error: this value should be `{ty}`")),
+            "{e}: {found}"
+        );
+    }
+}
+
+/// A reduction of an unknown element type is checked at the annotation.
+#[test]
+fn an_unknown_reduction_is_checked_at_the_annotation() {
+    for (ty, e, arg) in [
+        ("f32", "mean(e, axis: 0)", "f64([1.0, 2.0, 3.0])"),
+        ("i64", "max(e, axis: 0)", "f32([1.0, 2.0, 3.0])"),
+    ] {
+        let src = format!(
+            "fn any(x) -> _ {{ x }}\nfn go(e: tensor[_; 3]) {{ let r: {ty} = {e}; print(r); }}\nfn main() {{ go(any({arg})); }}\n"
+        );
+        let found = error(&src);
+        assert!(
+            found.starts_with(&format!("runtime error: this value should be `{ty}`")),
+            "{e}: {found}"
+        );
+    }
+}
+
+/// Each of these stored text in an `i64`: the `if` or `match` was typed by the
+/// branch that is known.
+#[test]
+fn a_join_with_an_unknown_branch_is_checked_later() {
+    for e in [
+        "if c { u } else { 1_i64 }",
+        "if c == false { 1_i64 } else { u }",
+        "if c == false { 1 } else if c { u } else { 2 }",
+        "match k { Option.Some(..) => u, Option.None => 1_i64 }",
+        "match k { Option.None => 1, Option.Some(..) => u }",
+        "if c { { { u } } } else { { 1_i64 } }",
+    ] {
+        let src = |arg: &str| {
+            format!(
+                "fn go(c: bool, k: Option[i64], u) {{ let n = {e}; let m: i64 = n; print(m); }}\nfn main() {{ go(true, Option.Some(v: 1), {arg}); }}\n"
+            )
+        };
+        assert!(
+            error(&src("\"text\""))
+                .starts_with("runtime error: this value should be `i64`, but it is `str`"),
+            "{e}"
+        );
+        assert_eq!(run(&src("5")), "5\n", "{e}");
+    }
+}
+
+/// A variable has one type, written or inferred, and an assignment is held to
+/// it as a `let` is (decision 261). Each of these left another value in the
+/// variable.
+#[test]
+fn an_assignment_is_checked_against_the_variable_s_type() {
+    for (start, want, arg, got) in [
+        ("let mut n: i64 = 1;", "i64", "\"text\"", "str"),
+        ("let mut n = 1;", "i64", "\"text\"", "str"),
+        ("let mut n = 1;", "i64", "1.5_f32", "f32"),
+        (
+            "let mut n = ones(2);",
+            "tensor[f32; 2]",
+            "f32(ones(3))",
+            "tensor[f32; 3]",
+        ),
+        ("let mut n: list[i64] = [];", "list[i64]", "1_i64", "i64"),
+    ] {
+        for body in ["n = u;", "for i in 0..2 { n = u; }", "if true { n = u; }"] {
+            let src =
+                format!("fn go(u) {{ {start} {body} print(n); }}\nfn main() {{ go({arg}); }}\n");
+            assert!(
+                error(&src).starts_with(&format!(
+                    "runtime error: this value should be `{want}`, but it is `{got}`"
+                )),
+                "{src}: {}",
+                error(&src)
+            );
+        }
+    }
+    // An untyped number takes the variable's type, and must fit it.
+    let set = |arg: &str| {
+        format!(
+            "fn go(u) {{ let mut n: u8 = 1; n = u; print(n + n); }}\nfn main() {{ go({arg}); }}\n"
+        )
+    };
+    assert_eq!(run(&set("7")), "14\n");
+    assert!(error(&set("200")).contains("`+` overflows `u8`"));
+    assert!(error(&set("300")).contains("300"));
 }

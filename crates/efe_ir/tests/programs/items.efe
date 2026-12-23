@@ -1,0 +1,32 @@
+// A value that enters a list, a map or a generic enum is checked against the
+// item type where its own type leaves something open (`check …, item`,
+// decisions 254 and 265).
+fn entering(l: list[tensor[f32; 2]], x: tensor[f32; _], u, more) -> list[tensor[f32; 2]] {
+    let mut n = push(l, x);
+    n = insert(n, 0, u);
+    n = concat(n, more);
+    n[1] = x;
+    n
+}
+
+fn keyed(m: map[str, i64], k, v) -> map[str, i64] {
+    let mut out = m;
+    out[k] = v;
+    out
+}
+
+fn literals(x: tensor[f32; _], k, v) {
+    let l: list[tensor[f32; 2]] = [x, ones(2)];
+    let m: map[str, i64] = [k: v];
+    let o: Option[tensor[f32; 2]] = Option.Some(v: x);
+    print(l, m, o);
+}
+
+// Fully known types need no check.
+fn known(l: list[tensor[f32; 2]], x: tensor[f32; 2], m: map[str, i64]) -> i64 {
+    let mut n = push(l, x);
+    n[0] = x;
+    let mut c = m;
+    c["a"] = len(n);
+    len(c)
+}
