@@ -166,7 +166,47 @@ found the sixth in one run of three. It now also writes loops by key, loops that
 put a value back, and two writes beside one moved place. The older generator
 finds none of the eight.
 
-RESULTS
+**Time.** Median milliseconds of a whole run, `main` (`c2b4fcb`) and this branch
+in turn, on Windows with no other build running. Each program takes untyped
+numbers out of a generic struct, list or map, writes a part that is checked with
+them, and puts them back:
+
+| Program | 10,000 steps | 20,000 | 40,000 |
+|---|---|---|---|
+| list, changed after the check | 23 / 26 | 36 / 41 | 47 / 63 |
+| list, changed before the check | 26 / 30 | 36 / 48 | 55 / 67 |
+| list, check on a path not taken | 24 / 26 | 33 / 39 | 58 / 72 |
+| list, `pop` | 24 / 29 | 34 / 45 | 49 / 75 |
+| map | 27 / 30 | 37 / 45 | 69 / 80 |
+| map, first entry removed | 58 / 68 | 96 / 112 | 120 / 155 |
+| tensor | 30 / 42 | 43 / 64 | 61 / 98 |
+| list in a list | 24 / 31 | 42 / 55 | 53 / 89 |
+| list of enums 10 deep | 22 / 95 | 35 / 174 | 63 / 411 |
+| **list of enums 100 deep** | 25 / 619 | 28 / 1,973 | 61 / 7,964 |
+| **list inside an enum 100 deep** | 1,246 / 1,873 | 2,328 / 4,189 | 5,127 / 13,168 |
+
+Six pairs each, two for the last two rows. All are linear but those two, which
+pass the limit of 64. Before the index existed, the first row took 1,083, 2,879
+and 11,247 ms on this branch (one run each).
+
+Ordinary programs of 300,000 steps, 10 or 16 pairs: typed appends 182 / 180, calls
+274 / 275, untyped appends 63 / 61, item writes 280 / 290 and map writes
+371 / 393. A typed field that moves past a checked write pays for the type it
+leaves: 105 / 139, about 0.1 µs a pass. The training examples show no difference.
+
+**Checks.** 1,186 debug and 1,187 release tests; formatting, clippy, docs and the
+build on Rust 1.85. On this branch, fresh seeds: movefuzz 40,000 (102146631),
+18,000 with sizes (59949227, 45574567, 2047702343) and 18,000 with untyped
+numbers (2117204465, 3112756531, 1787742217); boundaryfuzz 60,000 (3082446487);
+100,000 bit calls (3843554691, 3165020959). The soundness mode over 300,000
+expressions (2935402631, 3901061147, 2226087747), 20,000 routes (523305227) and
+the interpreter's whole suite finds only the two exceptions the specification
+lists.
+
+**Not checked:** Linux and macOS, before CI. Only about 1 in 12 generated
+programs with untyped numbers runs to its end; the others stop at an error, whose
+text and earlier output are compared. No generator makes an enum that holds
+itself: `a_conversion_sees_the_numbers_that_moved_out` runs three depths.
 
 ## 7. Related Docs
 
