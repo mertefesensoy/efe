@@ -142,10 +142,12 @@ $env:EFE_BOUNDARYFUZZ = "50000"; cargo test --release -p efe_interp --test bound
 | SplitMix64, xoshiro256** and Lemire's draw: 40 seeds, 25 outputs of each kind | `rng::tests::the_efe_version_gives_the_same_draws` |
 | The map's hash: 462 keys (integers with negatives, `u64`, `bool`, `str`, enums, structs, lists) | `map::tests::the_efe_version_gives_the_same_hash` |
 | Untyped code refuses what typed code refuses, and prints the same otherwise | `bit_functions_agree_between_typed_and_untyped_code` |
-| What a gradient follows, as the specification lists it | `what_a_gradient_follows` |
+| What a gradient follows, as the specification lists it | `what_a_gradient_follows`, `an_inner_gradient_function_does_not_end_the_following` and `the_specification_lists_the_zero_gradients` |
+| Globals keep a signalling NaN of each float type | `patterns_survive_globals` |
 
 For the 16-bit types, a debug run takes every zero, subnormal, infinity and NaN
 through every place, and one normal value in 13. A release run takes all 65,536.
+CI runs this test in debug only, so the full set has run on Windows only.
 The random patterns of `f32` and `f64` use the seed `0x5EED_2026_1223`.
 
 ### Mistakes put back
@@ -173,7 +175,8 @@ here is why the code never converts.
 
 ### Final checks
 
-On Windows, with rustc 1.97.0:
+On Windows, with rustc 1.97.0, at `c24b12c`. What came after it changed only
+tests and text, and the tests it touched ran again:
 
 - The debug suite (1,171 passed, one ignored) and the release suite (1,172
   passed), the footprint gates, clippy, rustfmt, the documentation and a build
@@ -191,9 +194,10 @@ measured.
 
 ### An older bug these tests found
 
-The suite was also run in the soundness mode, which reported a struct in
-`float_bits.rs` whose size didn't fit. The struct is fine. The cause is on `main`
-since PR 4, and isn't changed here. A field's last read moves it out of the
+The release suite of `efe_interp` was also run in the soundness mode. It isn't
+clean: besides 331 findings of the two kinds the specification excepts, it
+reported 95 sizes that don't fit, all of one struct in `float_bits.rs`. The
+struct is fine. The cause is on `main` since PR 4, and isn't changed here. A field's last read moves it out of the
 struct, and the size check of a later write then sees the struct without it:
 
 - **A valid program stops.** With `struct Out[N] { i: In[N]; w: tensor[f32; N]; }`

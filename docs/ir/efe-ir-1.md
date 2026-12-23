@@ -911,17 +911,20 @@ answer. A checked program meets it only through a value of unknown type.
 
 **Gradients.** `to_bits` of a value that is being followed for a gradient is a
 runtime error, since no gradient passes through its bits. While a call of a
-function marked `tape` runs, these are followed, in it and in what it calls:
+function marked `tape` runs, and no call of another such function encloses it,
+these are followed, in it and in everything it calls:
 
 - each float tensor or scalar it was given as an argument, alone or in the
   fields of a struct or the members of a layer (its buffers too), whether or
   not it is the target of the `grad`. An item of a list or map argument and a
   field of an enum argument aren't followed;
-- each float computed from a followed one, wherever it is kept, except the
-  result of `round`, `floor`, `ceil`, `zeros_like` or `ones_like`, which have
-  a zero gradient, a draw of `normal` or `uniform`, and a gradient itself.
+- each float result of an op with a followed operand, wherever it is kept,
+  except that of `round`, `floor`, `ceil`, `zeros_like` or `ones_like`, which
+  have a zero gradient, a draw of `normal` or `uniform`, and the result of
+  `grad` itself. An integer or a text computed from a followed float isn't
+  followed, and neither is a float made from it.
 
-A value the call returns is no longer followed. No other type is followed, so
+What that outermost call returns is no longer followed. No other type is followed, so
 `from_bits` and the wrapping operations never raise this error.
 
 ## 10. Constants

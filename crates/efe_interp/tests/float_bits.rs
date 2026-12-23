@@ -553,6 +553,52 @@ fn what_a_gradient_follows() {
     }
 }
 
+/// Only the outermost call of a function with a `grad` decides: what an inner
+/// one returns, its own `grad` not reached, is still followed.
+#[test]
+fn an_inner_gradient_function_does_not_end_the_following() {
+    let program = |inside: &str, after: &str| {
+        format!(
+            "fn maybe(x: tensor[f32; 2], c: bool) -> tensor[f32; 2] {{\n    let y = x * 2.0;\n    if c {{ let l = sum(y); return grad(l, wrt: x); }}\n    y\n}}\nfn outer(x: tensor[f32; 2], k: list[f32]) -> tensor[f32; 2] {{\n    let l = sum(x .* x);\n    {inside}\n    grad(l, wrt: x)\n}}\nfn main() {{\n    let x: tensor[f32; 2] = [1.0, 2.0];\n    let r = outer(x, [1.0]);\n    {after}\n}}\n"
+        )
+    };
+    for inside in [
+        "print(to_bits(maybe(x, false)));",
+        "let q = maybe(x, false); print(to_bits(x));",
+    ] {
+        assert_eq!(stops(&program(inside, "")), FOLLOWED, "{inside}");
+    }
+    for (inside, after) in [
+        ("print(to_bits(maybe([k[0], 1.0], false)));", ""),
+        ("print(to_bits(parse_f32(str(x[0]))));", ""),
+        ("", "print(to_bits(maybe(x, false)), to_bits(r));"),
+    ] {
+        assert_eq!(
+            run(&program(inside, after)).lines().count(),
+            1,
+            "{inside}{after}"
+        );
+    }
+}
+
+/// Globals keep a pattern, signalling NaNs included.
+#[test]
+fn patterns_survive_globals() {
+    for (t, u, bits) in [
+        ("f8e4m3", "u8", "0xFF"),
+        ("f8e5m2", "u8", "0x7D"),
+        ("f16", "u16", "0x7C01"),
+        ("bf16", "u16", "0xFF81"),
+        ("f32", "u32", "0x7F80_0001"),
+        ("f64", "u64", "0x7FF0_0000_0000_0001"),
+    ] {
+        let src = format!(
+            "let A = {t}_from_bits({bits}_{u});\nlet T: tensor[{t}; 2] = [A, A];\nfn read() -> {t} {{ A }}\nfn main() {{ print(to_bits(A) == {bits}_{u}, to_bits({t}(A)) == {bits}_{u}, to_bits(T)[1] == {bits}_{u}, to_bits(read()) == {bits}_{u}); }}\n"
+        );
+        assert_eq!(run(&src), "true true true true\n", "{t}");
+    }
+}
+
 #[test]
 fn the_ways_round_a_followed_value_work() {
     // As its message says: in the caller, passing the bits in, and on what

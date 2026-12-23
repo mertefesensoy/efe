@@ -1050,3 +1050,48 @@ fn has_mark(v: &Value) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `docs/ir/efe-ir-1.md`, "Bits and wrapping", names the built-ins whose
+    /// float result isn't followed though an operand is. A new one belongs in
+    /// that list too.
+    #[test]
+    fn the_specification_lists_the_zero_gradients() {
+        let named = |class: Class| -> Vec<&str> {
+            Builtin::ALL
+                .iter()
+                .filter(|b| builtin_class(**b) == class)
+                .map(|b| b.name())
+                .collect()
+        };
+        let mut zero = named(Class::Zero);
+        zero.sort_unstable();
+        assert_eq!(zero, ["ceil", "floor", "ones_like", "round", "zeros_like"]);
+        assert_eq!(named(Class::Refused), ["to_bits"]);
+        let mut none = named(Class::NoInput);
+        none.sort_unstable();
+        // Of these, only `normal` and `uniform` can have a followed operand.
+        assert_eq!(
+            none,
+            [
+                "from_bits",
+                "load_bytes",
+                "load_idx",
+                "normal",
+                "ones",
+                "parameters",
+                "parse",
+                "randint",
+                "read_bytes",
+                "read_text",
+                "uniform",
+                "write_bytes",
+                "write_text",
+                "zeros"
+            ]
+        );
+    }
+}
