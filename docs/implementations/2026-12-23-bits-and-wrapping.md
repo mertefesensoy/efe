@@ -1,7 +1,8 @@
 # Float bits and wrapping arithmetic
 
 - **Date:** 2026-12-23
-- **Status:** implemented, waiting for review
+- **Status:** merged into `main` as `c2b4fcb` (#38). Passed the owner's Linux
+  review on 23 December 2026
 - **Scope:** `std/prelude.efe`, `crates/efe_resolve`, `crates/efe_check`,
   `crates/efe_ir`, `crates/efe_interp`, `docs/ir/efe-ir-1.md`
 
@@ -209,6 +210,22 @@ tests and text, and the tests it touched ran again:
 **Not checked:** 32-bit x86, whose older floating-point registers can change a
 signalling NaN when a float is moved. Efe doesn't target it. Speed wasn't
 measured.
+
+### Linux review
+
+By the owner, on `81f409d`, with rustc 1.97.0. It found nothing to fix.
+
+| Check | Result |
+|---|---|
+| Release tests | 1,174 passed |
+| Soundness mode, 200,000 expressions, seed 93001 | Clean |
+| Soundness mode, 50,000 sizes, seed 93002 | Clean |
+| Soundness mode, boundaryfuzz 40,000, seed 93003 | Clean |
+| Soundness mode, 40,000 routes, seed 93004 | Clean |
+| Movefuzz, 20,000 programs, seed 93005 | Passed |
+| An independent version in Python | 18,000 wrapping cases and 18,000 bit cases, none wrong. It didn't cover `bf16`, `f8e4m3` or `f8e5m2`. |
+| xoshiro256** and SplitMix64 against a separate Python version | Equal after 20,000 steps |
+| Instructions in a 3-step training run | 39,622,269,170, against 39,620,427,690 before: 1,841,480 more, under 0.005% |
 
 ### An older bug these tests found
 

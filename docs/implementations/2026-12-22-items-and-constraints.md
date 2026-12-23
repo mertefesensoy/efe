@@ -1,7 +1,7 @@
 # Items entering lists and maps, and constraints
 
 - **Date:** 2026-12-22
-- **Status:** implemented, waiting for the Linux review and the merge
+- **Status:** merged into `main` as `67fcffe` (#37)
 - **Scope:** `crates/efe_check`, `crates/efe_ir` (lowering, printer,
   verifier), `crates/efe_interp`, `docs/ir/efe-ir-1.md`
 

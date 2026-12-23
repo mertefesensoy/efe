@@ -30,9 +30,9 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4a have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33, #35 and #36 also passed the owner's
-Linux review. PR 4b has merged (#37). PRs 4c, 4d and 5 are left before the freeze.
+PRs 1 to 4c have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35, #36 and #38 also passed the owner's
+Linux review. PRs 4d and 5 are left before the freeze.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -41,6 +41,8 @@ Linux review. PR 4b has merged (#37). PRs 4c, 4d and 5 are left before the freez
 | 3 · Directory-listing cache | [#33](https://github.com/mertefesensoy/efe/pull/33) | `ebfe25c` |
 | 4 · IR freeze candidate | [#35](https://github.com/mertefesensoy/efe/pull/35) | `b6650ec` |
 | 4a · Exact float rounding | [#36](https://github.com/mertefesensoy/efe/pull/36) | `70ba538` |
+| 4b · Items entering lists and maps, and constraints | [#37](https://github.com/mertefesensoy/efe/pull/37) | `67fcffe` |
+| 4c · Float bits and wrapping | [#38](https://github.com/mertefesensoy/efe/pull/38) | `c2b4fcb` |
 
 ## PR 1 · Repeated integer keys
 
