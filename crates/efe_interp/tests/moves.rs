@@ -487,6 +487,15 @@ fn a_check_sees_what_moved_out() {
             typed("let q = s.i; s.i.a = 5; print(q.a, q.b);"),
             Ok("1 2\n"),
         ),
+        // So does a read whose result nothing uses.
+        (
+            "fn main() { let z: list[i64] = [5]; let mut l: list[list[i64]] = [[2]]; let q = l[0]; print(q); let r = l[0]; l[0] = z; }\n".to_owned(),
+            Ok("[2]\n"),
+        ),
+        (
+            "struct S { l: list[list[i64]]; }\nfn main() { let z: list[i64] = [5]; let mut s = S(l: [[2]]); let q = s.l[0]; print(q); let r = s.l[0]; s.l[0] = z; }\n".to_owned(),
+            Ok("[2]\n"),
+        ),
     ];
     let still = Options {
         moves: false,

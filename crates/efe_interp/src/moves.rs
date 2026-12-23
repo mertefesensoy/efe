@@ -80,10 +80,10 @@ pub(crate) enum Step {
     /// A list's item, by a key that is the same wherever this path is read
     /// or written.
     Index(Key),
-    /// Ends the path of a container that a write inside it needs, whatever its
-    /// other parts hold: `g.l[0] = 5` needs the list in `g.l` though nothing
-    /// reads it after. The container can't move out before that write, and a
-    /// part of it can. Only in a live path.
+    /// Ends the path of a part that an op needs to be there, whatever is in it:
+    /// `g.l[0] = 5` needs the list in `g.l` though nothing reads it after, and
+    /// so does a read whose result nothing uses. The part can't move out before
+    /// that op, and what is inside it can. Only in a live path.
     Shell,
 }
 
@@ -944,7 +944,11 @@ impl<'f> Analysis<'f> {
             if let (Some(step), true) = (self.step(u, v), at.len() < MAX_PATH) {
                 // A field, or an index of a list ending the path.
                 if !at.iter().any(|x| matches!(x, Step::Index(_))) {
-                    self.observed(u.result, &extend(at, step), s, paths, out);
+                    // The part has to be there for this op, whatever is read of
+                    // it: `s.l[0] = v`, or a read nothing uses.
+                    let part = extend(at, step);
+                    out.push(extend(&part, Step::Shell));
+                    self.observed(u.result, &part, s, paths, out);
                     continue;
                 }
             }
@@ -959,9 +963,6 @@ impl<'f> Analysis<'f> {
                     let mut sub = Vec::new();
                     self.observed(u.result, at, s, paths, &mut sub);
                     let field = extend(at, step);
-                    if !at.is_empty() {
-                        out.push(extend(at, Step::Shell));
-                    }
                     out.extend(sub.into_iter().filter(|q| !q.starts_with(&field)));
                     if self.strict && matches!(kind, OpKind::FieldSet { .. }) {
                         out.extend(
