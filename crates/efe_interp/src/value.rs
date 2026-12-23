@@ -18,7 +18,7 @@ use efe_resolve::DefId;
 
 use crate::carried::RtTy;
 use crate::error::Fail;
-use crate::misfits::{Cache, Misfits, Part};
+use crate::misfits::Cache;
 use crate::round::{self, BF16, F8E4M3, F8E5M2, F16};
 
 /// A tensor's elements, one variant per element type.
@@ -745,7 +745,7 @@ pub struct ListVal {
     pub(crate) converted: RefCell<Option<(usize, Rc<ListVal>)>>,
     /// The untyped numbers in it that not every type can hold, once a check
     /// may need them (decision 292). Kept up to date by the methods below.
-    misfits: Cache,
+    pub(crate) misfits: Cache,
 }
 
 impl ListVal {
@@ -766,17 +766,9 @@ impl ListVal {
         }
     }
 
-    /// The index of its misfits, made now if there is none.
-    pub(crate) fn misfits(&self) -> &Misfits {
-        self.misfits.get(|| match &self.items {
-            Items::Values(v) => Misfits::of_items(v.iter()),
-            Items::I64(_) => Misfits::default(),
-        })
-    }
-
     pub(crate) fn push(&mut self, v: Value) {
         if let Some(of) = self.misfits.known() {
-            of.put(Part::Item, self.items.len(), &v);
+            of.put(self.items.len());
         }
         self.items.push(v);
     }
@@ -791,7 +783,7 @@ impl ListVal {
     pub(crate) fn insert(&mut self, i: usize, v: Value) {
         if let Some(of) = self.misfits.known() {
             of.shift(i, true);
-            of.put(Part::Item, i, &v);
+            of.put(i);
         }
         self.items.insert(i, v);
     }
@@ -806,8 +798,7 @@ impl ListVal {
 
     pub(crate) fn set(&mut self, i: usize, v: Value) {
         if let Some(of) = self.misfits.known() {
-            of.clear(i);
-            of.put(Part::Item, i, &v);
+            of.put(i);
         }
         self.items.set(i, v);
     }
@@ -825,8 +816,7 @@ impl ListVal {
     /// Moves item `i` out, leaving `was`.
     pub(crate) fn take(&mut self, i: usize, was: Was) -> Value {
         if let Some(of) = self.misfits.known() {
-            of.clear(i);
-            of.put(Part::Item, i, &Value::Moved(was.clone()));
+            of.put(i);
         }
         self.items.take(i, was)
     }

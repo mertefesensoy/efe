@@ -16,7 +16,7 @@ use super::sites::Site;
 use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
 use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK, names_param};
 use crate::error::Fail;
-use crate::misfits::{self, Left, Part, Was, What, holds_weak};
+use crate::misfits::{Left, Part, Place, Was, holds_weak};
 use crate::value::{Agg, ListVal, Value};
 
 /// The deepest a check walks a wanted type (a static type of the program,
@@ -1246,10 +1246,10 @@ impl<'m> Interp<'m, '_> {
             // It moved out: the error it would give, and the type it would have
             // (decision 292).
             (Value::Moved(was), _) => {
-                self.left_fits(was.left(), &target, spot)?;
+                self.left_fits(&was.lefts(), &target, spot)?;
                 let ty = was.ty().map(|t| self.types.settle(t, &target, 0));
                 done.push(Value::Moved(match ty {
-                    Some(t) => Was::new(t, was.left().to_vec()),
+                    Some(t) => Was::new(t, was.lefts()),
                     None => was,
                 }));
             }
@@ -1386,47 +1386,44 @@ impl<'m> Interp<'m, '_> {
     #[inline(never)]
     fn left_fits(&self, left: &[Left], target: &Rc<RtTy>, spot: Spot<'m>) -> Result<(), Fail> {
         for l in left {
-            let (mut ty, mut spot) = (Rc::clone(target), spot);
-            for (part, &i) in l.route.iter().zip(&l.at) {
-                let field = |fields: &'m [FieldLayout], k: usize, params: &[DefId], args: &[_]| {
-                    fields.get(k).map(|f| {
-                        let name = Spot::Field(f.name.as_str());
-                        (self.types.target(&f.ty, params, args, 0), name)
-                    })
-                };
+            let mut ty = Rc::clone(target);
+            for part in l.route() {
                 let next = match (part, &ty.kind) {
                     _ if ty.flags & HAS_DT == 0 => None,
-                    (Part::Item, RtKind::List(t)) => Some((Rc::clone(t), Spot::Item(i))),
-                    (Part::Key, RtKind::Map(t, _)) => Some((Rc::clone(t), Spot::Key(i / 2))),
-                    (Part::Value, RtKind::Map(_, t)) => Some((Rc::clone(t), Spot::Value(i / 2))),
-                    (Part::Field(k), RtKind::Struct(d, args, _)) => {
-                        let s = self.m.struct_of(*d);
-                        s.and_then(|s| field(&s.fields, *k, &s.type_params, args))
-                    }
-                    (Part::Of(v, k), RtKind::Enum(d, args)) => {
-                        let e = self.m.enum_of(*d);
-                        let of = e.and_then(|e| Some((e, e.variants.get(*v as usize)?)));
-                        of.and_then(|(e, v)| field(&v.fields, *k, &e.type_params, args))
+                    (Part::Item, RtKind::List(t))
+                    | (Part::Key, RtKind::Map(t, _))
+                    | (Part::Value, RtKind::Map(_, t)) => Some(t),
+                    (Part::Arg(k), RtKind::Struct(_, args, _) | RtKind::Enum(_, args)) => {
+                        args.get(*k)
                     }
                     _ => None,
                 };
-                (ty, spot) = next.unwrap_or_else(|| (self.types.unknown(), spot));
+                ty = next.map_or_else(|| self.types.unknown(), Rc::clone);
             }
-            match (&l.what, &ty.kind) {
-                (What::Whole(v), _) => {
-                    self.convert(v.clone(), &ty, spot)?;
-                }
-                (
-                    What::Number(n, kinds),
-                    RtKind::Tensor {
-                        dt: RtDt::Known(e), ..
-                    },
-                ) if dt_fits(crate::carried::Types::tensor_dt(n), *e)
-                    && misfits::holds(*kinds, *e) =>
-                {
-                    self.adopt_at(n, *e, spot)?;
-                }
-                _ => {}
+            let RtKind::Tensor {
+                dt: RtDt::Known(e), ..
+            } = ty.kind
+            else {
+                continue;
+            };
+            if dt_fits(crate::carried::Types::tensor_dt(&l.number), e) && l.refuses(e) {
+                let field = |fields: &'m [FieldLayout], k: usize| {
+                    fields.get(k).map_or(spot, |f| Spot::Field(f.name.as_str()))
+                };
+                let spot = match l.place {
+                    Place::Whole => spot,
+                    Place::Item(i) => Spot::Item(i),
+                    Place::Key(i) => Spot::Key(i),
+                    Place::Value(i) => Spot::Value(i),
+                    Place::Field(d, None, k) => {
+                        self.m.struct_of(d).map_or(spot, |s| field(&s.fields, k))
+                    }
+                    Place::Field(d, Some(v), k) => {
+                        let of = self.m.enum_of(d).and_then(|e| e.variants.get(v as usize));
+                        of.map_or(spot, |v| field(&v.fields, k))
+                    }
+                };
+                self.adopt_at(&l.number, e, spot)?;
             }
         }
         Ok(())

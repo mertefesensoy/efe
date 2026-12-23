@@ -31,7 +31,7 @@ use std::rc::Rc;
 use efe_parser::ElemType;
 
 use crate::carried::RtTy;
-use crate::misfits::{Cache, Misfits, Part, Was};
+use crate::misfits::{Cache, Was};
 use crate::value::{Value, list::Items};
 
 /// FNV-1a's offset basis and prime, 64 bits.
@@ -61,7 +61,7 @@ pub struct MapVal {
     /// a list's under decision 197), dropped when it changes.
     pub(crate) converted: RefCell<Option<(usize, Rc<MapVal>)>>,
     /// The untyped numbers in it that not every type can hold, as a list's.
-    misfits: Cache,
+    pub(crate) misfits: Cache,
 }
 
 impl MapVal {
@@ -79,9 +79,10 @@ impl MapVal {
         }
     }
 
-    /// The index of its misfits, made now if there is none.
-    pub(crate) fn misfits(&self) -> &Misfits {
-        self.misfits.get(|| Misfits::of_entries(&self.entries))
+    /// The key of entry `at / 2`, or its value if `at` is odd.
+    pub(crate) fn at(&self, at: usize) -> Option<&Value> {
+        let (key, val) = self.entries.get(at / 2)?.as_ref()?;
+        Some(if at % 2 == 0 { key } else { val })
     }
 
     /// The number of live entries.
@@ -148,8 +149,7 @@ impl MapVal {
     /// Entry `e`'s value replaced by `val`.
     fn put(&mut self, e: usize, val: Value) -> Option<Value> {
         if let Some(of) = self.misfits.known() {
-            of.clear(2 * e + 1);
-            of.put(Part::Value, 2 * e + 1, &val);
+            of.put(2 * e + 1);
         }
         let (_, v) = self.entries[e].as_mut()?;
         Some(std::mem::replace(v, val))
@@ -169,8 +169,6 @@ impl MapVal {
         let e = self.entries.len();
         if let Some(of) = self.misfits.known() {
             of.entry(None);
-            of.put(Part::Key, 2 * e, &key);
-            of.put(Part::Value, 2 * e + 1, &val);
         }
         self.entries.push(Some((key, val)));
         self.len += 1;

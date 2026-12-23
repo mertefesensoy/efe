@@ -7,7 +7,7 @@ use std::rc::Rc;
 use efe_parser::{Dtype, ElemType};
 
 use super::{Data, F8E4M3, F8E5M2, F16, int_range, round};
-use crate::misfits::{Cache, Misfits};
+use crate::misfits::Cache;
 use crate::tape::Mark;
 
 // Select each tensor's representation outside the supplied loop. An array
@@ -274,11 +274,9 @@ impl Tensor {
     }
 
     /// The index of the untyped numbers in an array, `None` for a scalar.
-    pub(crate) fn misfits(&self) -> Option<&Misfits> {
+    pub(crate) fn misfits(&self) -> Option<&Cache> {
         match self {
-            Self::Array(a, _) if !a.shape.is_empty() => {
-                Some(a.misfits.get(|| Misfits::of_tensor(self)))
-            }
+            Self::Array(a, _) if !a.shape.is_empty() => Some(&a.misfits),
             _ => None,
         }
     }
@@ -296,7 +294,7 @@ impl Tensor {
     pub(crate) fn put_misfits(&mut self, mut kept: Cache, starts: &[usize], block: usize) {
         let Some(of) = kept.known() else { return };
         for &s in starts {
-            of.elements(self, s..s + block);
+            (s..s + block).for_each(|i| of.put(i));
         }
         if let Self::Array(a, _) = self {
             if let Some(a) = Rc::get_mut(a) {

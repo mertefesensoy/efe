@@ -61,6 +61,14 @@ impl Items {
         }
     }
 
+    /// Item `index` where items are kept as values.
+    pub(crate) fn value(&self, index: usize) -> Option<&Value> {
+        match self {
+            Self::Values(v) => v.get(index),
+            Self::I64(_) => None,
+        }
+    }
+
     pub(crate) fn slice(&self, range: Range<usize>) -> Self {
         match self {
             Self::Values(v) => Self::Values(v[range].to_vec()),

@@ -220,9 +220,16 @@ pub(crate) struct Types<'m> {
     /// share it. Bounded by the program's types: only shared arguments key
     /// it.
     enums: RefCell<HashMap<(DefId, usize, usize), Rc<RtTy>>>,
+    /// The untyped numbers found in enum values.
+    pub(crate) memo: RefCell<crate::misfits::Memo>,
 }
 
 impl<'m> Types<'m> {
+    /// The module, for its declarations.
+    pub(crate) fn module(&self) -> &'m Module {
+        self.m
+    }
+
     pub(crate) fn new(m: &'m Module) -> Self {
         let leaf = |kind, flags| {
             Rc::new(RtTy {
@@ -241,6 +248,7 @@ impl<'m> Types<'m> {
             interned: RefCell::new(HashMap::new()),
             scalars: RefCell::new(HashMap::new()),
             enums: RefCell::new(HashMap::new()),
+            memo: RefCell::default(),
         }
     }
 

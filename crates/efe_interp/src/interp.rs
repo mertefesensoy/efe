@@ -2601,7 +2601,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         // A check may convert the list's untyped numbers, this item too.
         let was = if checked && elem.flags & crate::carried::WEAK != 0 {
             let item = l.items.get(i).unwrap_or(Value::Unit);
-            Was::new(self.types.of_value(&item), misfits::leaves(&item))
+            Was::new(self.types.of_value(&item), self.types.leaves(&item))
         } else {
             Was::default()
         };
@@ -3422,7 +3422,7 @@ fn names_type(ty: &Ty, p: DefId) -> bool {
 /// untyped numbers that not every type can hold if `keeps`.
 fn leave(place: &mut Value, keeps: bool, types: &Types<'_>) -> Value {
     let was = if keeps {
-        Was::new(types.of_value(place), misfits::leaves(place))
+        Was::new(types.of_value(place), types.leaves(place))
     } else {
         Was::default()
     };

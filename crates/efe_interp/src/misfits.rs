@@ -8,17 +8,25 @@
 //!
 //! Finding them means reading every number, and a loop would do that in every
 //! pass. So a list, map or tensor that was asked once keeps an index of its
-//! misfits ([`Misfits`]), which a change updates in logarithmic time. One that
-//! was never asked has none and pays nothing.
+//! misfits ([`Misfits`]): a change notes its place in logarithmic time, and the
+//! next question reads only the places noted. One that was never asked has none.
+//! An enum never changes, so what was found in one is remembered ([`Memo`]).
+//!
+//! Numbers count as one class if they meet the same part of a type and don't
+//! fit the same types. In a struct or enum that part is a type parameter, so an
+//! enum that holds itself has as few classes as one that doesn't.
 
-use std::cell::OnceCell;
-use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::{Rc, Weak};
 
+use efe_check::ty::Ty;
+use efe_ir::FieldLayout;
 use efe_parser::{Dtype, ElemType};
+use efe_resolve::DefId;
 
-use crate::carried::{RtTy, WEAK};
-use crate::value::{Data, Tensor, Value, float_holds, int_range, is_float};
+use crate::carried::{RtTy, Types, WEAK};
+use crate::value::{Data, EnumVal, Tensor, Value, float_holds, int_range, is_float};
 
 /// A set of number types, one bit each, in the order of [`TYPES`].
 type Kinds = u16;
@@ -41,24 +49,17 @@ const TYPES: [Dtype; 15] = [
     Dtype::F8E5M2,
 ];
 
-/// The most enum values looked into at once. An enum may hold itself, so a
-/// value of one has no bound; what is deeper is kept whole.
-const MAX_ENUMS: u32 = 64;
-
-/// One step from a value to a number in it. It says which part of a type the
-/// number meets, and not which item it is.
+/// One step from a value's type to a part of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
-    /// An item of a list.
+    /// The items of a list.
     Item,
-    /// A key of a map.
+    /// The keys of a map.
     Key,
-    /// A value of a map.
+    /// The values of a map.
     Value,
-    /// A field of a struct.
-    Field(usize),
-    /// A field of a variant of an enum.
-    Of(u32, usize),
+    /// What the type parameter at this place of a struct or enum stands for.
+    Arg(usize),
 }
 
 /// The numbers of a value that meet one part of its type and don't fit the
@@ -69,39 +70,44 @@ struct Class {
     kinds: Kinds,
 }
 
-impl Class {
-    fn under(part: Part, inner: &Self) -> Self {
-        let mut route = Vec::with_capacity(inner.route.len() + 1);
-        route.push(part);
-        route.extend(&inner.route);
-        Self {
-            route,
-            kinds: inner.kinds,
-        }
+/// Where an error says a number is: the last step to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// It is the value.
+    Whole,
+    /// An item of a list, by its index.
+    Item(usize),
+    /// The key of a map's entry.
+    Key(usize),
+    /// The value of a map's entry.
+    Value(usize),
+    /// Field `.2` of a struct, or of variant `.1` of an enum.
+    Field(DefId, Option<u32>, usize),
+}
+
+/// The first number of a class in a value.
+#[derive(Debug, Clone)]
+pub(crate) struct Left {
+    class: Class,
+    /// The number, in a tensor of one element if it is in a tensor.
+    pub(crate) number: Tensor,
+    pub(crate) place: Place,
+}
+
+impl Left {
+    /// The part of the value's type it meets.
+    pub(crate) fn route(&self) -> &[Part] {
+        &self.class.route
+    }
+
+    /// True if it can't become `e`.
+    pub(crate) fn refuses(&self, e: ElemType) -> bool {
+        holds(self.class.kinds, e)
     }
 }
 
-/// What a value that moved out left for a later check: the first number of
-/// each class, in the order a conversion meets them.
-#[derive(Debug, Clone)]
-pub(crate) struct Left {
-    /// The parts from the value to `what`.
-    pub(crate) route: Vec<Part>,
-    /// For each part, which one it is: an item's index, twice an entry's index
-    /// for a key and one more for a value, a field's. Then the element, for a
-    /// tensor. In the order of a conversion.
-    pub(crate) at: Vec<usize>,
-    pub(crate) what: What,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum What {
-    /// An untyped number, a tensor of one element if it is in a tensor, and
-    /// the types it can't become.
-    Number(Tensor, Kinds),
-    /// A part with no index, kept whole.
-    Whole(Value),
-}
+/// The first number of each class, in the order a conversion meets them.
+pub(crate) type Lefts = Rc<Vec<Left>>;
 
 /// The types the untyped number at `i` of `t` can't become, though its kind
 /// could: a float never becomes an integer, which its type says already.
@@ -139,7 +145,7 @@ fn floats() -> Kinds {
 }
 
 /// True if `kinds` holds `e`.
-pub(crate) fn holds(kinds: Kinds, e: ElemType) -> bool {
+fn holds(kinds: Kinds, e: ElemType) -> bool {
     let ElemType::Num(d) = e else { return false };
     TYPES
         .iter()
@@ -150,39 +156,48 @@ pub(crate) fn holds(kinds: Kinds, e: ElemType) -> bool {
 /// An index of the misfits of a list, a map or a tensor: for each class, where
 /// its numbers are. A list's item or a tensor's element is its index. Entry `e`
 /// of a map is `2 e` for its key and `2 e + 1` for its value, holes counted.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Misfits {
     classes: Vec<(Class, BTreeSet<usize>)>,
-    /// Something in it can't be indexed, so it is kept whole.
-    opaque: bool,
+    /// Places written since the last question.
+    unread: BTreeSet<usize>,
     /// Of a map: how many entries are holes before each.
     holes: Holes,
+    /// The last answer, until something changes.
+    left: Option<Lefts>,
 }
 
 impl Misfits {
-    fn add(&mut self, class: Class, at: usize) {
-        match self.classes.iter_mut().find(|(c, _)| *c == class) {
-            Some((_, places)) => {
-                places.insert(at);
-            }
-            None => self.classes.push((class, BTreeSet::from([at]))),
+    /// Of a list or tensor with `n` places.
+    fn all(n: usize) -> Self {
+        Self {
+            unread: (0..n).collect(),
+            ..Self::default()
         }
     }
 
-    /// `v` is now the `part` at `at`, where nothing was.
-    pub(crate) fn put(&mut self, part: Part, at: usize, v: &Value) {
-        match classes(v, &mut MAX_ENUMS.clone()) {
-            Some(found) => {
-                for c in &found {
-                    self.add(Class::under(part, c), at);
-                }
+    /// Of a map's entries, holes included.
+    fn of_entries(entries: &[Option<(Value, Value)>]) -> Self {
+        let mut all = Self::all(2 * entries.len());
+        for (e, entry) in entries.iter().enumerate() {
+            all.holes.push();
+            if entry.is_none() {
+                all.entry(Some(e));
             }
-            None => self.opaque = true,
         }
+        all
+    }
+
+    /// Something else is at `at` now.
+    pub(crate) fn put(&mut self, at: usize) {
+        self.clear(at);
+        self.unread.insert(at);
     }
 
     /// Nothing is at `at` now.
     pub(crate) fn clear(&mut self, at: usize) {
+        self.left = None;
+        self.unread.remove(&at);
         for (_, places) in &mut self.classes {
             places.remove(&at);
         }
@@ -190,7 +205,9 @@ impl Misfits {
 
     /// What was at `from` or after it has moved by one place, up or down.
     pub(crate) fn shift(&mut self, from: usize, up: bool) {
-        for (_, places) in &mut self.classes {
+        self.left = None;
+        let sets = self.classes.iter_mut().map(|(_, places)| places);
+        for places in sets.chain([&mut self.unread]) {
             let moved = places.split_off(&from);
             places.extend(moved.into_iter().map(|i| if up { i + 1 } else { i - 1 }));
         }
@@ -204,90 +221,114 @@ impl Misfits {
                 self.clear(2 * e + 1);
                 self.holes.add(e);
             }
-            None => self.holes.push(),
+            None => {
+                let e = self.holes.0.len();
+                self.holes.push();
+                self.put(2 * e);
+                self.put(2 * e + 1);
+            }
         }
     }
 
-    /// The elements of `t` at `places` were written.
-    pub(crate) fn elements(&mut self, t: &Tensor, places: std::ops::Range<usize>) {
-        for i in places {
-            self.clear(i);
+    fn add(&mut self, class: Class, at: usize) {
+        match self.classes.iter_mut().find(|(c, _)| *c == class) {
+            Some((_, places)) => {
+                places.insert(at);
+            }
+            None => self.classes.push((class, BTreeSet::from([at]))),
+        }
+    }
+
+    /// The first place of each class that has one.
+    fn firsts(&self) -> impl Iterator<Item = (&Class, usize)> {
+        self.classes
+            .iter()
+            .filter_map(|(c, places)| Some((c, *places.first()?)))
+    }
+
+    /// What a list or map leaves. `inside` finds it in what is at a place, `part`
+    /// is the part of the type that meets, and `place` what an error calls it.
+    fn answer(
+        &mut self,
+        inside: impl Fn(usize) -> Lefts,
+        part: impl Fn(usize) -> Part,
+        place: impl Fn(usize, &Holes) -> Place,
+    ) -> Lefts {
+        if let Some(left) = &self.left {
+            return Rc::clone(left);
+        }
+        for at in std::mem::take(&mut self.unread) {
+            for l in inside(at).iter() {
+                let mut route = Vec::with_capacity(l.class.route.len() + 1);
+                route.push(part(at));
+                route.extend(&l.class.route);
+                let kinds = l.class.kinds;
+                self.add(Class { route, kinds }, at);
+            }
+        }
+        let mut out: Vec<(usize, usize, Left)> = Vec::new();
+        for (class, at) in self.firsts() {
+            let of = inside(at);
+            let same = |l: &Left| l.class.kinds == class.kinds && l.class.route == class.route[1..];
+            if let Some(j) = of.iter().position(same) {
+                let left = Left {
+                    class: class.clone(),
+                    number: of[j].number.clone(),
+                    place: match of[j].place {
+                        Place::Whole => place(at, &self.holes),
+                        deeper => deeper,
+                    },
+                };
+                out.push((at, j, left));
+            }
+        }
+        out.sort_by_key(|(at, j, _)| (*at, *j));
+        let left = Rc::new(out.into_iter().map(|(_, _, l)| l).collect());
+        self.left = Some(Rc::clone(&left));
+        left
+    }
+
+    /// The first element of each class of the tensor `t`, in order.
+    fn elements(&mut self, t: &Tensor) -> Vec<(usize, Kinds)> {
+        for i in std::mem::take(&mut self.unread) {
             let kinds = kinds_at(t, i);
             if kinds != 0 {
                 let route = Vec::new();
                 self.add(Class { route, kinds }, i);
             }
         }
-    }
-
-    /// Of an untyped tensor.
-    pub(crate) fn of_tensor(t: &Tensor) -> Self {
-        let mut all = Self::default();
-        all.elements(t, 0..t.len());
-        all
-    }
-
-    /// Of a list's items.
-    pub(crate) fn of_items<'v>(items: impl Iterator<Item = &'v Value>) -> Self {
-        let mut all = Self::default();
-        for (i, v) in items.enumerate() {
-            all.put(Part::Item, i, v);
-            if all.opaque {
-                break;
-            }
-        }
-        all
-    }
-
-    /// Of a map's entries, holes included.
-    pub(crate) fn of_entries(entries: &[Option<(Value, Value)>]) -> Self {
-        let mut all = Self::default();
-        for (e, entry) in entries.iter().enumerate() {
-            all.entry(None);
-            match entry {
-                Some((k, v)) => {
-                    all.put(Part::Key, 2 * e, k);
-                    all.put(Part::Value, 2 * e + 1, v);
-                }
-                None => all.holes.add(e),
-            }
-            if all.opaque {
-                break;
-            }
-        }
-        all
-    }
-
-    fn found(&self) -> impl Iterator<Item = (&Class, usize)> {
-        self.classes
-            .iter()
-            .filter_map(|(c, places)| Some((c, *places.first()?)))
-    }
-
-    fn first(&self, route: &[Part], kinds: Kinds) -> Option<usize> {
-        self.found()
-            .find(|(c, _)| c.kinds == kinds && c.route == route)
-            .map(|(_, at)| at)
+        let mut firsts: Vec<_> = self.firsts().map(|(c, i)| (i, c.kinds)).collect();
+        firsts.sort_unstable();
+        firsts
     }
 }
 
 /// Where a list, map or tensor keeps its index once asked. No part of its
 /// value: a copy starts without one, and all are equal.
 #[derive(Debug, Default)]
-pub(crate) struct Cache(OnceCell<Box<Misfits>>);
+pub(crate) struct Cache(RefCell<Option<Box<Misfits>>>);
 
 impl Cache {
-    pub(crate) fn get(&self, find: impl FnOnce() -> Misfits) -> &Misfits {
-        self.0.get_or_init(|| Box::new(find()))
-    }
-
     /// The index to update, if there is one.
     pub(crate) fn known(&mut self) -> Option<&mut Misfits> {
-        self.0.get_mut().map(|b| &mut **b)
+        self.0.get_mut().as_deref_mut()
     }
 
     pub(crate) fn take(&mut self) -> Self {
-        Self(std::mem::take(&mut self.0))
+        std::mem::take(self)
+    }
+
+    /// The places to read before the next answer, or `None` if there is one.
+    fn unread(&self, find: impl FnOnce() -> Misfits) -> Option<Vec<usize>> {
+        let mut index = self.0.borrow_mut();
+        let of = index.get_or_insert_with(|| Box::new(find()));
+        of.left
+            .is_none()
+            .then(|| of.unread.iter().copied().collect())
+    }
+
+    fn with<T>(&self, find: impl FnOnce() -> Misfits, f: impl FnOnce(&mut Misfits) -> T) -> T {
+        f(self.0.borrow_mut().get_or_insert_with(|| Box::new(find())))
     }
 }
 
@@ -300,6 +341,29 @@ impl Clone for Cache {
 impl PartialEq for Cache {
     fn eq(&self, _: &Self) -> bool {
         true
+    }
+}
+
+/// What was found in enum values, by address. A weak reference keeps the
+/// address from naming another value; those of dropped values go once they are
+/// half of all.
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    found: HashMap<*const EnumVal, (Weak<EnumVal>, Lefts)>,
+    limit: usize,
+}
+
+impl Memo {
+    fn get(&self, e: &Rc<EnumVal>) -> Option<Lefts> {
+        self.found.get(&Rc::as_ptr(e)).map(|(_, l)| Rc::clone(l))
+    }
+
+    fn set(&mut self, e: &Rc<EnumVal>, left: Lefts) {
+        if self.found.len() >= self.limit {
+            self.found.retain(|_, (e, _)| e.strong_count() > 0);
+            self.limit = (2 * self.found.len()).max(256);
+        }
+        self.found.insert(Rc::as_ptr(e), (Rc::downgrade(e), left));
     }
 }
 
@@ -354,111 +418,6 @@ pub(crate) fn holds_weak(v: &Value) -> bool {
     }
 }
 
-/// The classes of the numbers in `v`, or `None` if part of it has no index.
-/// `enums` is how many more enum values it may look into.
-fn classes(v: &Value, enums: &mut u32) -> Option<Vec<Class>> {
-    if !holds_weak(v) {
-        return Some(Vec::new());
-    }
-    let mut out = Vec::new();
-    let inside = |of: &Misfits| {
-        let all = of.found().map(|(c, _)| c.clone()).collect();
-        (!of.opaque).then_some(all)
-    };
-    let mut fields = |fields: &[Value], part: &dyn Fn(usize) -> Part, enums: &mut u32| {
-        for (k, f) in fields.iter().enumerate() {
-            for c in classes(f, enums)? {
-                let c = Class::under(part(k), &c);
-                if !out.contains(&c) {
-                    out.push(c);
-                }
-            }
-        }
-        Some(())
-    };
-    match v {
-        Value::Tensor(t) => {
-            let mut all: Vec<Class> = match t.misfits() {
-                Some(of) => inside(of)?,
-                None => vec![Class {
-                    route: Vec::new(),
-                    kinds: kinds_at(t, 0),
-                }],
-            };
-            if t.idiv {
-                all.push(Class {
-                    route: Vec::new(),
-                    kinds: floats(),
-                });
-            }
-            all.retain(|c| c.kinds != 0);
-            return Some(all);
-        }
-        Value::List(l) => return inside(l.misfits()),
-        Value::Map(m) => return inside(m.misfits()),
-        Value::Struct(a) => fields(&a.fields, &Part::Field, enums)?,
-        Value::Enum(e) => {
-            *enums = enums.checked_sub(1)?;
-            fields(&e.fields, &|k| Part::Of(e.variant, k), enums)?;
-        }
-        Value::Moved(was) => {
-            for l in was.left() {
-                let What::Number(_, kinds) = l.what else {
-                    return None;
-                };
-                let route = l.route.clone();
-                out.push(Class { route, kinds });
-            }
-        }
-        _ => {}
-    }
-    Some(out)
-}
-
-/// The first number of class `route`, `kinds` in `v`, and where it is.
-fn first(v: &Value, route: &[Part], kinds: Kinds, at: &mut Vec<usize>) -> Option<Tensor> {
-    let next = |i: usize, at: &mut Vec<usize>, item: &Value| {
-        at.push(i);
-        first(item, route.get(1..)?, kinds, at)
-    };
-    match (v, route.first()) {
-        (Value::Tensor(t), None) => {
-            let Some(of) = t.misfits() else {
-                return Some(t.clone());
-            };
-            // An integer computed with `/`: any element says so, or none.
-            if t.idiv && t.len() == 0 {
-                return Some(t.clone());
-            }
-            let i = of.first(route, kinds).or(t.idiv.then_some(0))?;
-            at.push(i);
-            Some(one_element(t, i))
-        }
-        (Value::List(l), Some(Part::Item)) => {
-            let i = l.misfits().first(route, kinds)?;
-            next(i, at, &l.items.get(i)?)
-        }
-        (Value::Map(m), Some(Part::Key | Part::Value)) => {
-            let i = m.misfits().first(route, kinds)?;
-            let (k, val) = m.entries.get(i / 2)?.as_ref()?;
-            let shown = i - 2 * m.misfits().holes.before(i / 2);
-            next(shown, at, if i % 2 == 0 { k } else { val })
-        }
-        (Value::Struct(a), Some(Part::Field(k))) => next(*k, at, a.fields.get(*k)?),
-        (Value::Enum(e), Some(Part::Of(variant, k))) if e.variant == *variant => {
-            next(*k, at, e.fields.get(*k)?)
-        }
-        (Value::Moved(was), _) => was.left().iter().find_map(|l| match &l.what {
-            What::Number(n, x) if *x == kinds && l.route == route => {
-                at.extend(&l.at);
-                Some(n.clone())
-            }
-            _ => None,
-        }),
-        _ => None,
-    }
-}
-
 /// Element `i` of `t` as a tensor of one element, untyped as `t` is.
 fn one_element(t: &Tensor, i: usize) -> Tensor {
     let data: Data = t.data().gather(&[i]);
@@ -467,82 +426,206 @@ fn one_element(t: &Tensor, i: usize) -> Tensor {
     out
 }
 
-/// What `v` leaves when it moves out of a place a check still looks at.
-pub(crate) fn leaves(v: &Value) -> Vec<Left> {
-    let mut out = Vec::new();
-    leave_in(
-        v,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &mut MAX_ENUMS.clone(),
-        &mut out,
-    );
-    out.sort_by(|a, b| a.at.cmp(&b.at));
-    out
+impl Types<'_> {
+    /// What `v` leaves when it moves out of a place a check still looks at.
+    pub(crate) fn leaves(&self, v: &Value) -> Lefts {
+        // What holds others comes after them, so that `found` never goes deep:
+        // a value may be nested without limit.
+        let mut todo = vec![(v, false)];
+        while let Some((v, ready)) = todo.pop() {
+            if !holds_weak(v) {
+                continue;
+            }
+            if ready {
+                self.found(v);
+                continue;
+            }
+            match v {
+                Value::Struct(a) => todo.extend(a.fields.iter().map(|f| (f, false))),
+                Value::Enum(e) if self.memo.borrow().get(e).is_none() => {
+                    todo.push((v, true));
+                    todo.extend(e.fields.iter().map(|f| (f, false)));
+                }
+                Value::List(l) => {
+                    if let Some(unread) = l.misfits.unread(|| Misfits::all(l.items.len())) {
+                        todo.push((v, true));
+                        let items = unread.into_iter().filter_map(|i| l.items.value(i));
+                        todo.extend(items.filter(|v| nests(v)).map(|v| (v, false)));
+                    }
+                }
+                Value::Map(m) => {
+                    if let Some(unread) = m.misfits.unread(|| Misfits::of_entries(&m.entries)) {
+                        todo.push((v, true));
+                        let items = unread.into_iter().filter_map(|at| m.at(at));
+                        todo.extend(items.filter(|v| nests(v)).map(|v| (v, false)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.found(v)
+    }
+
+    fn found(&self, v: &Value) -> Lefts {
+        if !holds_weak(v) {
+            return Lefts::default();
+        }
+        let within = |v: Option<&Value>| v.map(|v| self.found(v)).unwrap_or_default();
+        match v {
+            Value::Tensor(t) => Rc::new(in_tensor(t)),
+            Value::List(l) => l.misfits.with(
+                || Misfits::all(l.items.len()),
+                |of| {
+                    of.answer(
+                        |i| within(l.items.value(i)),
+                        |_| Part::Item,
+                        |i, _| Place::Item(i),
+                    )
+                },
+            ),
+            Value::Map(m) => m.misfits.with(
+                || Misfits::of_entries(&m.entries),
+                |of| {
+                    of.answer(
+                        |at| within(m.at(at)),
+                        |at| [Part::Key, Part::Value][at % 2],
+                        |at, holes| {
+                            let e = at / 2 - holes.before(at / 2);
+                            [Place::Key(e), Place::Value(e)][at % 2]
+                        },
+                    )
+                },
+            ),
+            Value::Struct(a) => {
+                let of = self.module().struct_of(a.def);
+                let (fields, params) = of.map_or((&[][..], &[][..]), |s| {
+                    (s.fields.as_slice(), s.type_params.as_slice())
+                });
+                let place = |k| Place::Field(a.def, None, k);
+                Rc::new(self.in_fields(a.fields.iter(), fields, params, place))
+            }
+            Value::Enum(e) => {
+                if let Some(left) = self.memo.borrow().get(e) {
+                    return left;
+                }
+                let of = self.module().enum_of(e.def);
+                let of = of.and_then(|d| Some((d, d.variants.get(e.variant as usize)?)));
+                let (fields, params) = of.map_or((&[][..], &[][..]), |(d, v)| {
+                    (v.fields.as_slice(), d.type_params.as_slice())
+                });
+                let place = |k| Place::Field(e.def, Some(e.variant), k);
+                let left = Rc::new(self.in_fields(e.fields.iter(), fields, params, place));
+                self.memo.borrow_mut().set(e, Rc::clone(&left));
+                left
+            }
+            Value::Moved(was) => was.lefts(),
+            _ => Lefts::default(),
+        }
+    }
+
+    /// What a struct's or a variant's `values` leave together.
+    fn in_fields<'v>(
+        &self,
+        values: impl Iterator<Item = &'v Value>,
+        fields: &[FieldLayout],
+        params: &[DefId],
+        place: impl Fn(usize) -> Place,
+    ) -> Vec<Left> {
+        let mut out: Vec<Left> = Vec::new();
+        for (k, (v, f)) in values.zip(fields).enumerate() {
+            for l in self.found(v).iter() {
+                let Some(route) = through(&f.ty, params, &l.class.route) else {
+                    continue;
+                };
+                let kinds = l.class.kinds;
+                let class = Class { route, kinds };
+                if out.iter().all(|o| o.class != class) {
+                    out.push(Left {
+                        class,
+                        number: l.number.clone(),
+                        place: match l.place {
+                            Place::Whole => place(k),
+                            deeper => deeper,
+                        },
+                    });
+                }
+            }
+        }
+        out
+    }
 }
 
-fn leave_in(
-    v: &Value,
-    route: &mut Vec<Part>,
-    at: &mut Vec<usize>,
-    enums: &mut u32,
-    out: &mut Vec<Left>,
-) {
-    if !holds_weak(v) {
-        return;
-    }
-    let parts: Option<(&[Value], Option<u32>)> = match v {
-        Value::Struct(a) => Some((&a.fields, None)),
-        Value::Enum(e) if *enums > 0 => {
-            *enums -= 1;
-            Some((&e.fields, Some(e.variant)))
+/// True if `v` may hold other values.
+fn nests(v: &Value) -> bool {
+    matches!(
+        v,
+        Value::Struct(_) | Value::Enum(_) | Value::List(_) | Value::Map(_)
+    )
+}
+
+/// The part of a struct or enum that `route` in a field declared `ty` meets:
+/// one of its type parameters, and what is left of the route in that. `None`
+/// where the declaration gives the numbers no type to take.
+fn through(ty: &Ty, params: &[DefId], route: &[Part]) -> Option<Vec<Part>> {
+    let mut ty = ty;
+    let mut route = route;
+    loop {
+        if let Ty::Param(p) = ty {
+            let mut out = vec![Part::Arg(params.iter().position(|q| q == p)?)];
+            out.extend(route);
+            return Some(out);
         }
-        _ => None,
-    };
-    if let Some((fields, variant)) = parts {
-        for (k, f) in fields.iter().enumerate() {
-            route.push(variant.map_or(Part::Field(k), |v| Part::Of(v, k)));
-            at.push(k);
-            leave_in(f, route, at, enums, out);
-            route.pop();
-            at.pop();
-        }
-        return;
+        let (part, rest) = route.split_first()?;
+        ty = match (part, ty) {
+            (Part::Item, Ty::List { args }) | (Part::Key, Ty::Map { args }) => args.first()?,
+            (Part::Value, Ty::Map { args }) => args.get(1)?,
+            (Part::Arg(k), Ty::Struct { args, .. } | Ty::Enum { args, .. }) => args.get(*k)?,
+            _ => return None,
+        };
+        route = rest;
     }
-    let whole = |what: Value| Left {
-        route: route.clone(),
-        at: at.clone(),
-        what: What::Whole(what),
-    };
-    if matches!(v, Value::Enum(_)) {
-        out.push(whole(v.clone()));
-        return;
-    }
-    let Some(found) = classes(v, &mut MAX_ENUMS.clone()) else {
-        out.push(whole(v.clone()));
-        return;
-    };
-    for c in found {
-        let mut place = at.clone();
-        if let Some(n) = first(v, &c.route, c.kinds, &mut place) {
-            let mut route = route.clone();
-            route.extend(&c.route);
+}
+
+/// What a tensor or a number leaves.
+fn in_tensor(t: &Tensor) -> Vec<Left> {
+    let mut out: Vec<Left> = Vec::new();
+    let mut add = |kinds: Kinds, number: Tensor| {
+        if kinds != 0 && out.iter().all(|l| l.class.kinds != kinds) {
+            let route = Vec::new();
             out.push(Left {
-                route,
-                at: place,
-                what: What::Number(n, c.kinds),
+                class: Class { route, kinds },
+                number,
+                place: Place::Whole,
             });
         }
+    };
+    let array = t.misfits();
+    // An integer computed with `/`: any element says so.
+    if t.idiv {
+        let one = match array {
+            Some(_) if t.len() > 0 => one_element(t, 0),
+            _ => t.clone(),
+        };
+        add(floats(), one);
     }
+    match array {
+        Some(cache) => {
+            for (i, kinds) in cache.with(|| Misfits::all(t.len()), |of| of.elements(t)) {
+                add(kinds, one_element(t, i));
+            }
+        }
+        None => add(kinds_at(t, 0), t.clone()),
+    }
+    out
 }
 
 /// What a moved value left, its type and its misfits, shared.
 #[derive(Debug, Clone, Default)]
-pub struct Was(Option<Rc<(Rc<RtTy>, Vec<Left>)>>);
+pub struct Was(Option<Rc<(Rc<RtTy>, Lefts)>>);
 
 impl Was {
     /// A value of type `ty` whose misfits are `left`.
-    pub(crate) fn new(ty: Rc<RtTy>, left: Vec<Left>) -> Self {
+    pub(crate) fn new(ty: Rc<RtTy>, left: Lefts) -> Self {
         Self(Some(Rc::new((ty, left))))
     }
 
@@ -552,8 +635,10 @@ impl Was {
     }
 
     /// Its misfits.
-    pub(crate) fn left(&self) -> &[Left] {
-        self.0.as_deref().map_or(&[], |(_, l)| l)
+    pub(crate) fn lefts(&self) -> Lefts {
+        self.0
+            .as_deref()
+            .map_or_else(Lefts::default, |(_, l)| Rc::clone(l))
     }
 }
 
@@ -610,20 +695,25 @@ mod tests {
     }
 
     /// What `v` leaves, as text: the numbers, their places and their types.
-    fn left(v: &Value) -> String {
-        format!("{:?}", leaves(v))
+    fn left(types: &Types<'_>, v: &Value) -> String {
+        format!("{:?}", types.leaves(v))
+    }
+
+    fn module(src: &str) -> efe_ir::Module {
+        efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"))
     }
 
     /// After any changes the index says what one made afresh says.
     #[test]
     fn a_list_keeps_its_index_right() {
+        let m = module("fn main() {}");
+        let types = Types::new(&m);
         let mut r = R(0x5EED_2026_1223);
         for nested in [false, true] {
             let mut l = list(Vec::new());
             if nested {
                 l.elem = weak(RtKind::List);
             }
-            let _ = l.misfits();
             let item = |r: &mut R| {
                 if nested {
                     Value::List(Rc::new(list((0..r.n(3)).map(|_| r.number()).collect())))
@@ -652,7 +742,7 @@ mod tests {
                     7 if n > 0 => {
                         let i = r.n(n);
                         let old = l.items.get(i).unwrap();
-                        let was = Was::new(Rc::clone(&l.elem), leaves(&old));
+                        let was = Was::new(Rc::clone(&l.elem), types.leaves(&old));
                         let out = l.take(i, was);
                         let more = list(vec![out, x]);
                         l.set(i, more.items.get(0).unwrap());
@@ -662,7 +752,7 @@ mod tests {
                 }
                 let fresh = l.clone();
                 let (kept, fresh) = (Value::List(Rc::new(l)), Value::List(Rc::new(fresh)));
-                assert_eq!(left(&kept), left(&fresh), "step {step}");
+                assert_eq!(left(&types, &kept), left(&types, &fresh), "step {step}");
                 let Value::List(back) = kept else {
                     unreachable!()
                 };
@@ -673,12 +763,13 @@ mod tests {
 
     #[test]
     fn a_map_keeps_its_index_right() {
+        let m = module("fn main() {}");
+        let types = Types::new(&m);
         let mut r = R(0x5EED_2026_1224);
         let RtKind::Map(key, val) = &weak(|n| RtKind::Map(Rc::clone(&n), n)).kind else {
             unreachable!()
         };
         let mut m = MapVal::new(Rc::clone(key), Rc::clone(val));
-        let _ = m.misfits();
         for step in 0..6_000 {
             let k = r.n(40) as i128 * 13 - 20;
             let k = Value::Tensor(Tensor::i64(k as i64).with_weak(true));
@@ -692,14 +783,14 @@ mod tests {
                 }
                 _ => {
                     if let Some(old) = m.get(&k).cloned() {
-                        let out = m.take(&k, Was::new(Rc::clone(val), leaves(&old)));
+                        let out = m.take(&k, Was::new(Rc::clone(val), types.leaves(&old)));
                         assert_eq!(out, Some(old));
                     }
                 }
             }
             let fresh = m.clone();
             let (kept, fresh) = (Value::Map(Rc::new(m)), Value::Map(Rc::new(fresh)));
-            assert_eq!(left(&kept), left(&fresh), "step {step}");
+            assert_eq!(left(&types, &kept), left(&types, &fresh), "step {step}");
             let Value::Map(back) = kept else {
                 unreachable!()
             };
@@ -709,9 +800,10 @@ mod tests {
 
     #[test]
     fn a_tensor_keeps_its_index_right() {
+        let m = module("fn main() {}");
+        let types = Types::new(&m);
         let mut r = R(0x5EED_2026_1225);
         let mut t = Tensor::new(vec![4, 5], Data::I64(vec![1; 20])).with_weak(true);
-        let _ = t.misfits();
         for step in 0..2_000 {
             let i = Value::Tensor(Tensor::i64(r.n(4) as i64));
             let j = Value::Tensor(Tensor::i64(r.n(5) as i64));
@@ -722,8 +814,8 @@ mod tests {
             t = crate::index::index_set(t, &at, &x, &mut false).unwrap();
             let fresh = Tensor::new(vec![4, 5], t.data().into_owned()).with_weak(true);
             assert_eq!(
-                left(&Value::Tensor(t.clone())),
-                left(&Value::Tensor(fresh)),
+                left(&types, &Value::Tensor(t.clone())),
+                left(&types, &Value::Tensor(fresh)),
                 "step {step}"
             );
         }

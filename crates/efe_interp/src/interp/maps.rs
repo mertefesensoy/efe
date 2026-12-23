@@ -376,7 +376,7 @@ impl Interp<'_, '_> {
         m.changed();
         let was = match m.get(key) {
             Some(v) if checked && m.val.flags & WEAK != 0 => {
-                Was::new(self.types.of_value(v), crate::misfits::leaves(v))
+                Was::new(self.types.of_value(v), self.types.leaves(v))
             }
             _ => Was::default(),
         };
