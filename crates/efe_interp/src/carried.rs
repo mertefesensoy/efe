@@ -550,7 +550,7 @@ impl<'m> Types<'m> {
             Value::Str(_) => self.text(),
             Value::Unit => Rc::clone(&self.unit),
             Value::Range(..) => Rc::clone(&self.range),
-            Value::Moved => self.unknown(),
+            Value::Moved(was) => was.0.clone().unwrap_or_else(|| self.unknown()),
             Value::List(l) => self.node(RtKind::List(Rc::clone(&l.elem))),
             Value::Map(m) => self.node(RtKind::Map(Rc::clone(&m.key), Rc::clone(&m.val))),
             Value::Enum(e) => match &e.ty {
@@ -630,6 +630,8 @@ impl<'m> Types<'m> {
                 {
                     size_in(ty, &self.of_value(v), d)
                 }
+                // Its value moved out: the type it left says (decision 292).
+                (ty, Value::Moved(was)) => size_in(ty, was.0.as_ref()?, d),
                 _ => None,
             })
     }

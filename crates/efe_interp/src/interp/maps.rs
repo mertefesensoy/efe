@@ -13,7 +13,7 @@ use super::{Frame, Interp, R};
 use crate::carried::{Clash, HAS_DT, OPEN, RtTy, UNKNOWN, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
-use crate::value::{EnumVal, ListVal, Value};
+use crate::value::{EnumVal, ListVal, Value, Was};
 
 impl Interp<'_, '_> {
     /// `[k: v, …]`: the map its site's closed type carries, or one whose
@@ -151,7 +151,7 @@ impl Interp<'_, '_> {
         };
         let key = self.get(fr, *k, at)?;
         match map.get(&key) {
-            Some(Value::Moved) => Err(self.internal("a map value read after it was moved", at)),
+            Some(Value::Moved(_)) => Err(self.internal("a map value read after it was moved", at)),
             Some(v) => self.read_item(fr, id, map.val.flags, v.clone(), at, |this| {
                 this.item_of(&Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
             }),
@@ -345,12 +345,14 @@ impl Interp<'_, '_> {
     /// and 201): the value at `key` moves out, leaving a placeholder the
     /// assignment after it refills, so `m[k] = push(m[k], v)` changes it in
     /// place. With a default (`get_or`), a missing key gives the default;
-    /// without, it is the error a plain read gives.
+    /// without, it is the error a plain read gives. With `shares`, a map with
+    /// untyped numbers keeps its value, which a check may still convert.
     pub(super) fn map_place_out(
         &mut self,
         map: &mut Rc<MapVal>,
         key: &Value,
         default: Option<Value>,
+        shares: bool,
         at: Span,
     ) -> R<Value> {
         if map.get(key).is_none() {
@@ -371,8 +373,17 @@ impl Interp<'_, '_> {
         }
         let m = Rc::make_mut(map);
         m.changed();
-        match m.get_mut(key).map(|v| std::mem::replace(v, Value::Moved)) {
-            Some(Value::Moved) | None => {
+        // As in `place_out`: a check may convert the map's untyped numbers.
+        let shares = shares && (m.key.flags | m.val.flags) & WEAK != 0;
+        let got = m.get_mut(key).map(|v| {
+            if shares {
+                v.clone()
+            } else {
+                std::mem::replace(v, Value::Moved(Was::default()))
+            }
+        });
+        match got {
+            Some(Value::Moved(_)) | None => {
                 Err(self.internal("a map value read after it was moved", at))
             }
             Some(v) => Ok(v),
@@ -404,6 +415,7 @@ impl Interp<'_, '_> {
             return Err(self.internal("a moved value without its path", at));
         };
         let down = path.split_last().map_or(&[][..], |(_, d)| d);
+        let shares = fr.moves.has(op.result, crate::moves::CHECKED);
         let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) else {
             return Err(self.internal("a moved `get_or` outside a map", at));
         };
@@ -414,7 +426,7 @@ impl Interp<'_, '_> {
         } else {
             Self::open_argument(std::slice::from_ref(&default))
         };
-        let out = self.map_place_out(&mut map, &key, Some(default), at);
+        let out = self.map_place_out(&mut map, &key, Some(default), shares, at);
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }

@@ -53,13 +53,13 @@ use crate::carried::{RtTy, Types};
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
-use crate::moves::{self, FIELD_OUT, LAST_READ, Moves, PLACE_OUT, Step};
+use crate::moves::{self, CHECKED, FIELD_OUT, LAST_READ, Moves, PLACE_OUT, Step};
 use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
 use crate::value::{
-    Agg, Data, EnumVal, Fields, ListVal, Tensor, Value, adopt, convert, is_float, tensor_type_text,
-    type_text,
+    Agg, Data, EnumVal, Fields, ListVal, Tensor, Value, Was, adopt, convert, is_float,
+    tensor_type_text, type_text,
 };
 use crate::{Options, Stats};
 
@@ -2259,7 +2259,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     _ => None,
                 };
                 match got {
-                    Some(Value::Moved) => Err(self.moved(name, at)),
+                    Some(Value::Moved(_)) => Err(self.moved(name, at)),
                     Some(v) => Ok(v),
                     None => Err(self.fail(
                         Fail::new(format!("`{}` has no field `{name}`", self.m.def_name(def))),
@@ -2436,8 +2436,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         let mut env = Env::default();
         let mut deferred = Vec::new();
         for (k, other) in agg.fields.iter().enumerate() {
-            // The member being written may have moved out for this write.
-            if k == i || matches!(other, Value::Moved) || !self.sized(agg.def, layer, k) {
+            if k == i || !self.sized(agg.def, layer, k) {
                 continue;
             }
             self.member(
@@ -2478,17 +2477,19 @@ impl<'m, 'o> Interp<'m, 'o> {
         at: Span,
     ) -> R<Value> {
         let i = index.map(|i| i as usize);
+        let keeps = self.sound.is_some();
+        let types = &self.types;
         let got = match fr.values.get_mut(base.0 as usize) {
             Some(Some(Value::Struct(a) | Value::Layer(a))) => i.and_then(|i| {
                 Rc::make_mut(a)
                     .fields
                     .get_mut(i)
-                    .map(|f| std::mem::replace(f, Value::Moved))
+                    .map(|f| leave(f, keeps, types))
             }),
             _ => None,
         };
         match got {
-            Some(Value::Moved) => Err(self.moved(name, at)),
+            Some(Value::Moved(_)) => Err(self.moved(name, at)),
             Some(v) => Ok(v),
             None => Err(self.internal(&format!("no field `{name}` to move out"), at)),
         }
@@ -2512,15 +2513,25 @@ impl<'m, 'o> Interp<'m, 'o> {
         let Step::Field(last) = *last else {
             return Err(self.internal("a field path ending in an index", at));
         };
+        let checked = fr.moves.has(op.result, CHECKED);
+        let keeps = checked || self.sound.is_some();
+        let types = &self.types;
         let got = match Self::walk_place(fr, *s, down) {
-            Some(Value::Struct(a) | Value::Layer(a)) => Rc::make_mut(a)
-                .fields
-                .get_mut(last)
-                .map(|f| std::mem::replace(f, Value::Moved)),
+            Some(Value::Struct(a) | Value::Layer(a)) => {
+                Rc::make_mut(a).fields.get_mut(last).map(|f| {
+                    // A check may still convert its untyped numbers, and that
+                    // can fail: only the value itself says (decision 292).
+                    if checked && checks::holds_weak(f) {
+                        f.clone()
+                    } else {
+                        leave(f, keeps, types)
+                    }
+                })
+            }
             _ => None,
         };
         match got {
-            Some(Value::Moved) => Err(self.moved(name, at)),
+            Some(Value::Moved(_)) => Err(self.moved(name, at)),
             Some(v) => Ok(v),
             None => Err(self.internal(&format!("no field `{name}` to move out"), at)),
         }
@@ -2568,10 +2579,11 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Err(self.internal("a moved item without its path", at));
         };
         let down = path.split_last().map_or(&[][..], |(_, d)| d);
+        let shares = fr.moves.has(op.result, CHECKED);
         // A map's value moves out the same way (Stage G3c).
         if let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) {
             let mut map = std::mem::take(map);
-            let out = self.map_place_out(&mut map, &key_value, None, at);
+            let out = self.map_place_out(&mut map, &key_value, None, shares, at);
             let from = Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val));
             let flags = map.val.flags;
             if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
@@ -2593,8 +2605,15 @@ impl<'m, 'o> Interp<'m, 'o> {
         let l = Rc::make_mut(list);
         l.changed();
         let elem = Rc::clone(&l.elem);
-        match l.items.take(i) {
-            Value::Moved => Err(self.internal("a list item read after it was moved", at)),
+        // As in `place_out`: a check may convert the list's untyped numbers.
+        let kept = if shares && elem.flags & crate::carried::WEAK != 0 {
+            l.items.get(i)
+        } else {
+            None
+        };
+        let item = kept.unwrap_or_else(|| l.items.take(i));
+        match item {
+            Value::Moved(_) => Err(self.internal("a list item read after it was moved", at)),
             v => self.read_item(fr, op.result, elem.flags, v, at, |this| {
                 this.item_of(&Kept::List(elem.clone()))
             }),
@@ -3075,6 +3094,14 @@ impl<'m, 'o> Interp<'m, 'o> {
             // A type variable may be any value: one function serves every
             // type (Stage G3a), and the checker checked each use.
             (Ty::Unknown | Ty::Error | Ty::Never | Ty::Param(_) | Ty::Hole(_), v) => Ok(v),
+            // A part that moved out is held to the type it left (decision 292).
+            (ty, Value::Moved(was)) => {
+                if let Some(t) = &was.0 {
+                    self.fit(ty, t, env, deferred, &mut checks::Binds::new(), 0, 0)
+                        .map_err(|_| Fail::new(""))?;
+                }
+                Ok(Value::Moved(was))
+            }
             (Ty::Tensor(tt), Value::Tensor(t)) => {
                 let t = match tt.dtype {
                     Dt::Known(e) => self.element(t, e)?,
@@ -3395,6 +3422,12 @@ fn names_type(ty: &Ty, p: DefId) -> bool {
         }
         _ => false,
     }
+}
+
+/// Takes the value in `place`, leaving that it moved, with its type if `keeps`.
+fn leave(place: &mut Value, keeps: bool, types: &Types<'_>) -> Value {
+    let was = keeps.then(|| types.of_value(place));
+    std::mem::replace(place, Value::Moved(Was(was)))
 }
 
 /// True if `ty` has a size written with the variable `d`.

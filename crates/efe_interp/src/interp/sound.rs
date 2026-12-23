@@ -205,10 +205,6 @@ impl<'m> Interp<'m, '_> {
     /// How `v` fails to fit `ty`, if it does: what is certainly wrong before
     /// what is only open.
     fn misfit(&self, v: &Value, ty: &Ty, env: &Env, held: &mut Held) -> Option<(Misfit, String)> {
-        // A part that moved out leaves nothing to compare.
-        if matches!(v, Value::Moved) {
-            return None;
-        }
         let got = self.types.of_value(v);
         let mut found = Vec::new();
         self.compare(ty, &got, env, held, &mut found);
@@ -377,11 +373,7 @@ impl<'m> Interp<'m, '_> {
     ) {
         match (ty, v) {
             (Ty::Struct { def, dims, args }, Value::Struct(a)) if a.def == *def => {
-                // A struct whose field moved out for a write is compared
-                // when the field is back.
-                if a.fields.iter().any(|x| matches!(x, Value::Moved)) {
-                    return;
-                }
+                // A field that moved out left its type to compare.
                 let mut sizes = env.clone();
                 if self.struct_sizes(a, dims, args, &mut sizes).is_err() {
                     found.push(Misfit::Size);
@@ -392,10 +384,8 @@ impl<'m> Interp<'m, '_> {
                     return;
                 };
                 for (member, val) in layout.members.iter().zip(a.fields.iter()) {
-                    if !matches!(val, Value::Moved) {
-                        let got = self.types.of_value(val);
-                        self.compare(&member.ty, &got, env, held, found);
-                    }
+                    let got = self.types.of_value(val);
+                    self.compare(&member.ty, &got, env, held, found);
                 }
             }
             _ => {}

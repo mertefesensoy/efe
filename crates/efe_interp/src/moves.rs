@@ -38,7 +38,8 @@
 //!
 //! A moved slot is empty and a moved field holds [`Value::Moved`]; reading
 //! either is an internal error, so a wrong analysis fails loudly instead of
-//! computing with a stand-in. Moving never changes what a program computes,
+//! computing with a stand-in. A write to one field may check others, which reads
+//! their types and not their values ([`CHECKED`], decision 292). Moving never changes what a program computes,
 //! only whether a write copies: [`crate::Options::moves`] turns it off, and
 //! tests (the owner's fuzzer among them) run programs both ways.
 //!
@@ -46,9 +47,14 @@
 
 use std::collections::HashMap;
 
+use efe_check::dim::Dim;
 use efe_check::ty::{Dt, Ty, WeakKind, is_int};
 use efe_ir::{BinOp, Function, GlobalId, Module, Op, OpKind, Region, SlotId, UnOp, ValueId};
 use efe_parser::ElemType;
+use efe_resolve::DefId;
+
+use crate::carried::names_param;
+use crate::interp::names_size;
 
 /// A `local.get`: the slot's last read before it is written, so it takes the
 /// slot's value and leaves the slot empty.
@@ -59,6 +65,9 @@ pub(crate) const FIELD_OUT: u8 = 4;
 /// A `field` ending a read of a slot's field path: that path's last use, so
 /// it moves the field out of the struct in the slot (see [`Moves::place`]).
 pub(crate) const PLACE_OUT: u8 = 16;
+/// Of a [`PLACE_OUT`] read: before the place is refilled, a write to another
+/// field may check the struct whole, this part included (decision 292).
+pub(crate) const CHECKED: u8 = 32;
 
 /// A path inside a value: its steps, outermost first; empty for the whole.
 pub(crate) type Path = Vec<Step>;
@@ -189,6 +198,25 @@ impl Moves {
 
 /// The moves of `f`, a function of `m`.
 pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
+    let (mut found, checks) = pass(f, m, false);
+    // What moves out only while the checks of field writes don't count as
+    // reads is what such a check still looks at.
+    if checks {
+        let (strict, _) = pass(f, m, true);
+        for v in found.places.keys() {
+            if !strict.has(*v, PLACE_OUT) {
+                if let Some(flags) = found.flags.get_mut(v.0 as usize) {
+                    *flags |= CHECKED;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// One pass over `f`, with the checks a field write makes of the other fields
+/// counted as reads if `strict`; and whether `f` has such a write.
+fn pass(f: &Function, m: &Module, strict: bool) -> (Moves, bool) {
     let n = f.values.len();
     let mut a = Analysis {
         f,
@@ -201,15 +229,18 @@ pub(crate) fn analyze(f: &Function, m: &Module) -> Moves {
         takes: vec![Vec::new(); n],
         places: HashMap::new(),
         texts: std::cell::RefCell::new(HashMap::new()),
+        strict,
+        checks: false,
     };
     a.index(&f.body);
     a.version(&f.body, &mut HashMap::new(), &mut 0, &mut HashMap::new());
     a.live(&f.body, &Live::new(), true);
-    Moves {
+    let found = Moves {
         flags: a.flags,
         takes: a.takes,
         places: a.places,
-    }
+    };
+    (found, a.checks)
 }
 
 struct Analysis<'f> {
@@ -229,6 +260,10 @@ struct Analysis<'f> {
     places: HashMap<ValueId, (SlotId, Path)>,
     /// The number of each text constant used as a key (`Key::Text`).
     texts: std::cell::RefCell<HashMap<String, u32>>,
+    /// Counts the checks of a field write as reads ([`Self::looked_at`]).
+    strict: bool,
+    /// Some field write checks another field.
+    checks: bool,
 }
 
 /// How one op uses one of its operands, for liveness.
@@ -443,6 +478,9 @@ impl<'f> Analysis<'f> {
         for op in &r.ops {
             if let Some(d) = self.def.get_mut(op.result.0 as usize) {
                 *d = Some(op);
+            }
+            if let OpKind::FieldSet { base, .. } = op.kind {
+                self.checks = self.checks || !self.looked_at(base).is_empty();
             }
             for v in op.kind.operands() {
                 if let Some(u) = self.users.get_mut(v.0 as usize) {
@@ -663,6 +701,31 @@ impl<'f> Analysis<'f> {
                 None => mark_live(live, root, Vec::new()),
             },
         }
+    }
+
+    /// The fields of the struct or layer `v` that a write to one of its fields
+    /// may check: those declared with its sizes, where its type leaves one
+    /// open, or with its type parameters. More than the write's own check
+    /// reads is safe here.
+    fn looked_at(&self, v: ValueId) -> Vec<usize> {
+        let ty = self.f.values.get(v.0 as usize);
+        let (dims, open): (&[DefId], bool) = match ty {
+            Some(Ty::Struct { def, dims, .. }) => match self.m.struct_of(*def) {
+                Some(s) => (&s.dims, dims.iter().any(|d| *d == Dim::Unknown)),
+                None => return Vec::new(),
+            },
+            Some(Ty::Layer { def, .. }) => match self.m.layer_of(*def) {
+                Some(l) => (&l.dims, true),
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        let fields = ty.and_then(|t| self.fields(t)).unwrap_or_default();
+        (0..fields.len())
+            .filter(|&i| {
+                names_param(fields[i]) || (open && dims.iter().any(|d| names_size(fields[i], *d)))
+            })
+            .collect()
     }
 
     /// How many fields the struct or layer value `v` has, if its type says.
@@ -891,11 +954,26 @@ impl<'f> Analysis<'f> {
                     self.observed(u.result, at, s, paths, &mut sub);
                     let field = extend(at, step);
                     out.extend(sub.into_iter().filter(|q| !q.starts_with(&field)));
+                    if self.strict && matches!(kind, OpKind::FieldSet { .. }) {
+                        out.extend(
+                            self.looked_at(v)
+                                .into_iter()
+                                .map(|j| extend(at, Step::Field(j)))
+                                .filter(|q| *q != field),
+                        );
+                    }
                 }
                 kind @ (OpKind::FieldSet { base, value, .. }
                 | OpKind::IndexSet { base, value, .. })
                     if *value == v && *base != v && self.set_step(kind, *base).is_some() =>
                 {
+                    // The value written is checked with the other fields.
+                    if self.strict
+                        && matches!(kind, OpKind::FieldSet { .. })
+                        && !self.looked_at(*base).is_empty()
+                    {
+                        out.push(at.to_vec());
+                    }
                     match paths.get(base) {
                         Some(bp)
                             if extend(

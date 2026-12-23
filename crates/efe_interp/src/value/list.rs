@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use efe_parser::{Dtype, ElemType};
 
-use super::{Tensor, Value};
+use super::{Tensor, Value, Was};
 use crate::carried::{RtDt, RtKind, RtTy};
 
 #[derive(Debug, Clone)]
@@ -134,7 +134,7 @@ impl Items {
     pub(crate) fn take(&mut self, index: usize) -> Value {
         match self {
             Self::I64(v) => integer(v[index]),
-            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved),
+            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved(Was::default())),
         }
     }
 

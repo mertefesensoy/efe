@@ -881,7 +881,7 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                     return false;
                 }
             }
-            (Value::Unit, Value::Unit) | (Value::Moved, Value::Moved) => {}
+            (Value::Unit, Value::Unit) | (Value::Moved(_), Value::Moved(_)) => {}
             _ => return false,
         }
     }
@@ -911,10 +911,23 @@ pub enum Value {
     Range(Rc<(Option<i64>, Option<i64>)>),
     /// `()`.
     Unit,
-    /// A struct's field whose value moved out to be replaced (C10,
-    /// decision 122): the assignment that refills it comes before any read.
-    /// Never seen by a program; reading one is an internal error.
-    Moved,
+    /// A part whose value moved out (C10, decision 122): nothing reads it
+    /// before an assignment refills it, and reading one is an internal error.
+    /// Where a check of the whole may still look at the part, it keeps the
+    /// type the value had, sizes included (decision 292), so the check sees
+    /// what it would have seen without the move.
+    Moved(Was),
+}
+
+/// The type of a value that moved out of its place, where something may still
+/// check it. No part of a value's identity: all are equal.
+#[derive(Debug, Clone, Default)]
+pub struct Was(pub(crate) Option<Rc<RtTy>>);
+
+impl PartialEq for Was {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Value {
@@ -940,7 +953,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Map(_) => "map".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
-        Value::Moved => "<moved>".to_owned(),
+        Value::Moved(_) => "<moved>".to_owned(),
     }
 }
 

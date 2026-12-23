@@ -1415,7 +1415,7 @@ pub(super) fn differs(old: &Value, new: &Value) -> bool {
         (Value::Struct(a), Value::Struct(b)) => !Rc::ptr_eq(a, b),
         (Value::Map(a), Value::Map(b)) => !Rc::ptr_eq(a, b),
         // Nothing in these converts.
-        (Value::Str(_) | Value::Unit | Value::Range(..) | Value::Layer(_) | Value::Moved, _) => {
+        (Value::Str(_) | Value::Unit | Value::Range(..) | Value::Layer(_) | Value::Moved(_), _) => {
             false
         }
         // A conversion keeps the kind of value.
