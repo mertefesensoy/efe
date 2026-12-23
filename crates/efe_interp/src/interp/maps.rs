@@ -7,12 +7,13 @@ use super::sites::Site;
 use efe_ir::{Builtin, FuncId, Op, ValueId};
 use efe_parser::Span;
 
-use super::checks::{Spot, holds_weak};
+use super::checks::Spot;
 use super::reads::Kept;
 use super::{Frame, Interp, R};
 use crate::carried::{Clash, HAS_DT, OPEN, RtTy, UNKNOWN, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
+use crate::misfits::holds_weak;
 use crate::value::{EnumVal, ListVal, Value, Was};
 
 impl Interp<'_, '_> {
@@ -345,14 +346,14 @@ impl Interp<'_, '_> {
     /// and 201): the value at `key` moves out, leaving a placeholder the
     /// assignment after it refills, so `m[k] = push(m[k], v)` changes it in
     /// place. With a default (`get_or`), a missing key gives the default;
-    /// without, it is the error a plain read gives. With `shares`, a map with
-    /// untyped numbers keeps its value, which a check may still convert.
+    /// without, it is the error a plain read gives. With `checked`, a check may
+    /// still convert the map's untyped numbers, this value's too.
     pub(super) fn map_place_out(
         &mut self,
         map: &mut Rc<MapVal>,
         key: &Value,
         default: Option<Value>,
-        shares: bool,
+        checked: bool,
         at: Span,
     ) -> R<Value> {
         if map.get(key).is_none() {
@@ -373,16 +374,13 @@ impl Interp<'_, '_> {
         }
         let m = Rc::make_mut(map);
         m.changed();
-        // As in `place_out`: a check may convert the map's untyped numbers.
-        let shares = shares && (m.key.flags | m.val.flags) & WEAK != 0;
-        let got = m.get_mut(key).map(|v| {
-            if shares {
-                v.clone()
-            } else {
-                std::mem::replace(v, Value::Moved(Was::default()))
+        let was = match m.get(key) {
+            Some(v) if checked && m.val.flags & WEAK != 0 => {
+                Was::new(self.types.of_value(v), crate::misfits::leaves(v))
             }
-        });
-        match got {
+            _ => Was::default(),
+        };
+        match m.take(key, was) {
             Some(Value::Moved(_)) | None => {
                 Err(self.internal("a map value read after it was moved", at))
             }
@@ -415,7 +413,7 @@ impl Interp<'_, '_> {
             return Err(self.internal("a moved value without its path", at));
         };
         let down = path.split_last().map_or(&[][..], |(_, d)| d);
-        let shares = fr.moves.has(op.result, crate::moves::CHECKED);
+        let checked = fr.moves.has(op.result, crate::moves::CHECKED);
         let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) else {
             return Err(self.internal("a moved `get_or` outside a map", at));
         };
@@ -426,7 +424,7 @@ impl Interp<'_, '_> {
         } else {
             Self::open_argument(std::slice::from_ref(&default))
         };
-        let out = self.map_place_out(&mut map, &key, Some(default), shares, at);
+        let out = self.map_place_out(&mut map, &key, Some(default), checked, at);
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }

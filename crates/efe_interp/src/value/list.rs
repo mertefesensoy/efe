@@ -131,10 +131,10 @@ impl Items {
         }
     }
 
-    pub(crate) fn take(&mut self, index: usize) -> Value {
+    pub(crate) fn take(&mut self, index: usize, was: Was) -> Value {
         match self {
             Self::I64(v) => integer(v[index]),
-            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved(Was::default())),
+            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved(was)),
         }
     }
 

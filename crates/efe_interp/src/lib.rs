@@ -66,6 +66,7 @@ mod idx;
 mod index;
 mod interp;
 mod map;
+mod misfits;
 mod moves;
 mod ops;
 mod parse;

@@ -136,7 +136,9 @@ pub fn index_set(
         )));
     }
     let len = value.len().max(1);
+    let kept = x.take_misfits();
     let data = x.data_mut(copied);
     data.scatter_blocks(&starts, block, &value.data(), len);
+    x.put_misfits(kept, &starts, block);
     Ok(x)
 }

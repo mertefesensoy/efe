@@ -31,6 +31,7 @@ use std::rc::Rc;
 use efe_parser::ElemType;
 
 use crate::carried::RtTy;
+use crate::misfits::{Cache, Misfits, Part, Was};
 use crate::value::{Value, list::Items};
 
 /// FNV-1a's offset basis and prime, 64 bits.
@@ -59,6 +60,8 @@ pub struct MapVal {
     /// Its copy converted for the last target type it met (decision 204, as
     /// a list's under decision 197), dropped when it changes.
     pub(crate) converted: RefCell<Option<(usize, Rc<MapVal>)>>,
+    /// The untyped numbers in it that not every type can hold, as a list's.
+    misfits: Cache,
 }
 
 impl MapVal {
@@ -72,7 +75,13 @@ impl MapVal {
             key,
             val,
             converted: RefCell::new(None),
+            misfits: Cache::default(),
         }
+    }
+
+    /// The index of its misfits, made now if there is none.
+    pub(crate) fn misfits(&self) -> &Misfits {
+        self.misfits.get(|| Misfits::of_entries(&self.entries))
     }
 
     /// The number of live entries.
@@ -130,19 +139,27 @@ impl MapVal {
             .map(|(_, v)| v)
     }
 
-    /// `key`'s value, to write in place.
-    pub(crate) fn get_mut(&mut self, key: &Value) -> Option<&mut Value> {
+    /// Moves `key`'s value out, leaving `was`.
+    pub(crate) fn take(&mut self, key: &Value, was: Was) -> Option<Value> {
         let e = self.find(key)?;
-        self.entries[e].as_mut().map(|(_, v)| v)
+        self.put(e, Value::Moved(was))
+    }
+
+    /// Entry `e`'s value replaced by `val`.
+    fn put(&mut self, e: usize, val: Value) -> Option<Value> {
+        if let Some(of) = self.misfits.known() {
+            of.clear(2 * e + 1);
+            of.put(Part::Value, 2 * e + 1, &val);
+        }
+        let (_, v) = self.entries[e].as_mut()?;
+        Some(std::mem::replace(v, val))
     }
 
     /// Sets `key` to `val`: a key already there keeps its place; a new one
     /// goes at the end (decision 163).
     pub(crate) fn insert(&mut self, key: Value, val: Value) {
         if let Some(e) = self.find(&key) {
-            if let Some((_, v)) = &mut self.entries[e] {
-                *v = val;
-            }
+            self.put(e, val);
             return;
         }
         if (self.entries.len() + 1) * 2 > self.table.len() {
@@ -150,6 +167,11 @@ impl MapVal {
         }
         let h = hash(&key);
         let e = self.entries.len();
+        if let Some(of) = self.misfits.known() {
+            of.entry(None);
+            of.put(Part::Key, 2 * e, &key);
+            of.put(Part::Value, 2 * e + 1, &val);
+        }
         self.entries.push(Some((key, val)));
         self.len += 1;
         self.place(h, e);
@@ -168,6 +190,9 @@ impl MapVal {
         self.table[slot] = GONE;
         let old = self.entries[e].take();
         self.len -= 1;
+        if let Some(of) = self.misfits.known() {
+            of.entry(Some(e));
+        }
         // Holes past the live entries: compact, keeping the order.
         if self.entries.len() - self.len > self.len.max(8) {
             self.rebuild(self.len * 2);
@@ -180,6 +205,11 @@ impl MapVal {
 
     /// The table rebuilt for at least `room` entries, the holes dropped.
     fn rebuild(&mut self, room: usize) {
+        // The entries move up into the holes. Found again when asked, at the
+        // cost of this.
+        if self.entries.len() > self.len {
+            self.misfits.take();
+        }
         self.entries.retain(Option::is_some);
         let cap = (room.max(4) * 2).next_power_of_two();
         self.table = vec![EMPTY; cap];
@@ -213,6 +243,7 @@ impl Clone for MapVal {
             key: Rc::clone(&self.key),
             val: Rc::clone(&self.val),
             converted: RefCell::new(None),
+            misfits: Cache::default(),
         }
     }
 }

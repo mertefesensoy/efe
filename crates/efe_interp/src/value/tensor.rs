@@ -7,6 +7,7 @@ use std::rc::Rc;
 use efe_parser::{Dtype, ElemType};
 
 use super::{Data, F8E4M3, F8E5M2, F16, int_range, round};
+use crate::misfits::{Cache, Misfits};
 use crate::tape::Mark;
 
 // Select each tensor's representation outside the supplied loop. An array
@@ -47,6 +48,8 @@ pub struct Array {
     shape: Vec<usize>,
     data: Rc<Data>,
     mark: Option<Mark>,
+    /// Of untyped numbers, once a check may need them.
+    misfits: Cache,
 }
 
 // Preserve each dtype's actual bits, including low-precision floats. Only
@@ -130,6 +133,7 @@ impl Tensor {
                 shape,
                 data: Rc::new(data),
                 mark: None,
+                misfits: Cache::default(),
             }),
             Flags::default(),
         )
@@ -209,6 +213,7 @@ impl Tensor {
                     shape: Vec::new(),
                     data: Rc::new(self.data().into_owned()),
                     mark,
+                    misfits: Cache::default(),
                 }),
                 **self,
             );
@@ -223,6 +228,7 @@ impl Tensor {
                 shape: self.shape().to_vec(),
                 data: Rc::new(Data::Bool(Vec::new())),
                 mark: self.mark(),
+                misfits: Cache::default(),
             }),
             **self,
         )
@@ -244,6 +250,7 @@ impl Tensor {
                 shape,
                 data,
                 mark: None,
+                misfits: Cache::default(),
             }),
             **self,
         )
@@ -261,8 +268,41 @@ impl Tensor {
             unreachable!("indexed scalar")
         };
         let a = Rc::make_mut(a);
+        a.misfits.take();
         *copied = Rc::strong_count(&a.data) > 1;
         Rc::make_mut(&mut a.data)
+    }
+
+    /// The index of the untyped numbers in an array, `None` for a scalar.
+    pub(crate) fn misfits(&self) -> Option<&Misfits> {
+        match self {
+            Self::Array(a, _) if !a.shape.is_empty() => {
+                Some(a.misfits.get(|| Misfits::of_tensor(self)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The array's index, taken out while its elements change.
+    pub(crate) fn take_misfits(&mut self) -> Cache {
+        match self {
+            Self::Array(a, _) => Rc::get_mut(a).map(|a| a.misfits.take()).unwrap_or_default(),
+            _ => Cache::default(),
+        }
+    }
+
+    /// Puts back what [`Self::take_misfits`] took, with the elements of
+    /// the blocks written read again.
+    pub(crate) fn put_misfits(&mut self, mut kept: Cache, starts: &[usize], block: usize) {
+        let Some(of) = kept.known() else { return };
+        for &s in starts {
+            of.elements(self, s..s + block);
+        }
+        if let Self::Array(a, _) = self {
+            if let Some(a) = Rc::get_mut(a) {
+                a.misfits = kept;
+            }
+        }
     }
 
     pub(crate) fn array_data(&self) -> Option<&Data> {

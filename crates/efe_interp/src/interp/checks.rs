@@ -16,6 +16,7 @@ use super::sites::Site;
 use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
 use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK, names_param};
 use crate::error::Fail;
+use crate::misfits::{self, Left, Part, Was, What, holds_weak};
 use crate::value::{Agg, ListVal, Value};
 
 /// The deepest a check walks a wanted type (a static type of the program,
@@ -163,6 +164,7 @@ impl<'m> Interp<'m, '_> {
     /// `elem` gives a type, its items convert, once (decision 197).
     pub(super) fn retype(&self, list: &mut ListVal, elem: Rc<RtTy>) -> Result<(), Fail> {
         if list.elem.flags & WEAK != 0 && elem.flags & HAS_DT != 0 {
+            list.forget_misfits();
             for (i, it) in list.items.values_mut().iter_mut().enumerate() {
                 if holds_weak(it) {
                     let v = std::mem::replace(it, Value::Unit);
@@ -1111,11 +1113,14 @@ enum Job<'m> {
     List {
         /// The shared original, to keep the copy in, and the copy's key.
         cache: Option<(Rc<ListVal>, usize)>,
+        /// What it carries then.
+        elem: Rc<RtTy>,
         n: usize,
     },
     Enum {
         def: DefId,
         variant: u32,
+        ty: Option<Rc<RtTy>>,
         n: usize,
     },
     Struct {
@@ -1125,22 +1130,10 @@ enum Job<'m> {
     /// A map from its last `2 n` values, keys and values alternating.
     Map {
         cache: Option<(Rc<crate::map::MapVal>, usize)>,
+        key: Rc<RtTy>,
+        val: Rc<RtTy>,
         n: usize,
     },
-}
-
-/// True if `v` holds a weak number where a conversion could reach it: a
-/// struct's fields are looked at, a struct inside a struct too (bounded by
-/// the declarations, which can't nest without an enum or a list between).
-pub(super) fn holds_weak(v: &Value) -> bool {
-    match v {
-        Value::Tensor(t) => t.weak,
-        Value::List(l) => l.elem.flags & WEAK != 0,
-        Value::Map(m) => (m.key.flags | m.val.flags) & WEAK != 0,
-        Value::Enum(e) => e.ty.as_ref().is_some_and(|t| t.flags & WEAK != 0),
-        Value::Struct(a) => a.fields.iter().any(holds_weak),
-        _ => false,
-    }
 }
 
 impl<'m> Interp<'m, '_> {
@@ -1163,18 +1156,15 @@ impl<'m> Interp<'m, '_> {
                 Job::Go(v, target, spot) => {
                     self.convert_one(v, target, spot, &mut todo, &mut done)?
                 }
-                Job::List { cache, n } => {
+                Job::List { cache, elem, n } => {
                     let items = done.split_off(done.len() - n);
-                    // What the items are now, not the target: an item the
-                    // target doesn't describe stays as it was, and the
-                    // check after the conversion must see it.
-                    let mut elem = self.types.unknown();
+                    let mut has = self.types.unknown();
                     for it in &items {
                         // A clash: an item the target couldn't take, in a
                         // value nothing checked first. The caller reports
                         // the mismatch.
-                        if let Some(j) = self.types.add(&elem, it).map_err(|Clash| Fail::new(""))? {
-                            elem = j;
+                        if let Some(j) = self.types.add(&has, it).map_err(|Clash| Fail::new(""))? {
+                            has = j;
                         }
                     }
                     let list = Rc::new(ListVal::new(items, elem));
@@ -1183,10 +1173,15 @@ impl<'m> Interp<'m, '_> {
                     }
                     done.push(Value::List(list));
                 }
-                Job::Enum { def, variant, n } => {
+                Job::Enum {
+                    def,
+                    variant,
+                    ty,
+                    n,
+                } => {
                     let mut fields = done.split_off(done.len() - n);
-                    // From the fields as converted, as for a list.
-                    let ty = self.enum_carried(def, variant, &Site::Dynamic, LOOSE, &mut fields)?;
+                    // Only for a clash, as for a list.
+                    self.enum_carried(def, variant, &Site::Dynamic, LOOSE, &mut fields)?;
                     done.push(Value::Enum(Rc::new(crate::value::EnumVal {
                         def,
                         variant,
@@ -1201,9 +1196,8 @@ impl<'m> Interp<'m, '_> {
                         fields: fields.into(),
                     })));
                 }
-                Job::Map { cache, n } => {
+                Job::Map { cache, key, val, n } => {
                     let flat = done.split_off(done.len() - 2 * n);
-                    // Its types from what it now holds, as a list's.
                     let mut map =
                         crate::map::MapVal::new(self.types.unknown(), self.types.unknown());
                     let mut it = flat.into_iter();
@@ -1224,6 +1218,7 @@ impl<'m> Interp<'m, '_> {
                         }
                         map.insert(k, v);
                     }
+                    (map.key, map.val) = (key, val);
                     let map = Rc::new(map);
                     if let Some((orig, key)) = cache {
                         *orig.converted.borrow_mut() = Some((key, Rc::clone(&map)));
@@ -1248,6 +1243,16 @@ impl<'m> Interp<'m, '_> {
             return Ok(());
         }
         match (v, &target.kind) {
+            // It moved out: the error it would give, and the type it would have
+            // (decision 292).
+            (Value::Moved(was), _) => {
+                self.left_fits(was.left(), &target, spot)?;
+                let ty = was.ty().map(|t| self.types.settle(t, &target, 0));
+                done.push(Value::Moved(match ty {
+                    Some(t) => Was::new(t, was.left().to_vec()),
+                    None => was,
+                }));
+            }
             // Only a type of its kind: a weak integer any number type, a weak
             // float a float type. Anything else stays, for the check after.
             (
@@ -1268,6 +1273,7 @@ impl<'m> Interp<'m, '_> {
                         }
                     }
                 }
+                let now = self.types.settle(&l.elem, elem, 0);
                 let (items, cache) = match Rc::try_unwrap(l) {
                     Ok(mut owned) => (std::mem::take(&mut owned.items).into_values(), None),
                     Err(shared) => {
@@ -1277,6 +1283,7 @@ impl<'m> Interp<'m, '_> {
                 };
                 todo.push(Job::List {
                     cache,
+                    elem: now,
                     n: items.len(),
                 });
                 for (i, it) in items.into_iter().enumerate().rev() {
@@ -1288,6 +1295,7 @@ impl<'m> Interp<'m, '_> {
                     done.push(Value::Enum(e));
                     return Ok(());
                 };
+                let ty = e.ty.as_ref().map(|t| self.types.settle(t, &target, 0));
                 let (variant, fields) = match Rc::try_unwrap(e) {
                     Ok(mut owned) => (owned.variant, std::mem::take(&mut owned.fields)),
                     Err(shared) => (shared.variant, shared.fields.clone()),
@@ -1300,6 +1308,7 @@ impl<'m> Interp<'m, '_> {
                 todo.push(Job::Enum {
                     def: *d,
                     variant,
+                    ty,
                     n: fields.len(),
                 });
                 for (f, val) in declared.iter().zip(fields.into_vec()).rev() {
@@ -1321,6 +1330,10 @@ impl<'m> Interp<'m, '_> {
                         }
                     }
                 }
+                let now = (
+                    self.types.settle(&m.key, kt, 0),
+                    self.types.settle(&m.val, vt, 0),
+                );
                 let (entries, cache): (Vec<(Value, Value)>, _) = match Rc::try_unwrap(m) {
                     Ok(mut owned) => (
                         std::mem::take(&mut owned.entries)
@@ -1336,6 +1349,8 @@ impl<'m> Interp<'m, '_> {
                 };
                 todo.push(Job::Map {
                     cache,
+                    key: now.0,
+                    val: now.1,
                     n: entries.len(),
                 });
                 for (i, (a, b)) in entries.into_iter().enumerate().rev() {
@@ -1362,6 +1377,57 @@ impl<'m> Interp<'m, '_> {
                 }
             }
             (v, _) => done.push(v),
+        }
+        Ok(())
+    }
+
+    /// The error of converting to `target` a value that moved out and left
+    /// `left`: that of the first number that doesn't fit.
+    #[inline(never)]
+    fn left_fits(&self, left: &[Left], target: &Rc<RtTy>, spot: Spot<'m>) -> Result<(), Fail> {
+        for l in left {
+            let (mut ty, mut spot) = (Rc::clone(target), spot);
+            for (part, &i) in l.route.iter().zip(&l.at) {
+                let field = |fields: &'m [FieldLayout], k: usize, params: &[DefId], args: &[_]| {
+                    fields.get(k).map(|f| {
+                        let name = Spot::Field(f.name.as_str());
+                        (self.types.target(&f.ty, params, args, 0), name)
+                    })
+                };
+                let next = match (part, &ty.kind) {
+                    _ if ty.flags & HAS_DT == 0 => None,
+                    (Part::Item, RtKind::List(t)) => Some((Rc::clone(t), Spot::Item(i))),
+                    (Part::Key, RtKind::Map(t, _)) => Some((Rc::clone(t), Spot::Key(i / 2))),
+                    (Part::Value, RtKind::Map(_, t)) => Some((Rc::clone(t), Spot::Value(i / 2))),
+                    (Part::Field(k), RtKind::Struct(d, args, _)) => {
+                        let s = self.m.struct_of(*d);
+                        s.and_then(|s| field(&s.fields, *k, &s.type_params, args))
+                    }
+                    (Part::Of(v, k), RtKind::Enum(d, args)) => {
+                        let e = self.m.enum_of(*d);
+                        let of = e.and_then(|e| Some((e, e.variants.get(*v as usize)?)));
+                        of.and_then(|(e, v)| field(&v.fields, *k, &e.type_params, args))
+                    }
+                    _ => None,
+                };
+                (ty, spot) = next.unwrap_or_else(|| (self.types.unknown(), spot));
+            }
+            match (&l.what, &ty.kind) {
+                (What::Whole(v), _) => {
+                    self.convert(v.clone(), &ty, spot)?;
+                }
+                (
+                    What::Number(n, kinds),
+                    RtKind::Tensor {
+                        dt: RtDt::Known(e), ..
+                    },
+                ) if dt_fits(crate::carried::Types::tensor_dt(n), *e)
+                    && misfits::holds(*kinds, *e) =>
+                {
+                    self.adopt_at(n, *e, spot)?;
+                }
+                _ => {}
+            }
         }
         Ok(())
     }

@@ -18,6 +18,7 @@ use efe_resolve::DefId;
 
 use crate::carried::RtTy;
 use crate::error::Fail;
+use crate::misfits::{Cache, Misfits, Part};
 use crate::round::{self, BF16, F8E4M3, F8E5M2, F16};
 
 /// A tensor's elements, one variant per element type.
@@ -742,6 +743,9 @@ pub struct ListVal {
     /// function called on it in a loop converts it once (decision 197).
     /// Dropped when the list changes.
     pub(crate) converted: RefCell<Option<(usize, Rc<ListVal>)>>,
+    /// The untyped numbers in it that not every type can hold, once a check
+    /// may need them (decision 292). Kept up to date by the methods below.
+    misfits: Cache,
 }
 
 impl ListVal {
@@ -758,7 +762,78 @@ impl ListVal {
             items,
             elem,
             converted: RefCell::new(None),
+            misfits: Cache::default(),
         }
+    }
+
+    /// The index of its misfits, made now if there is none.
+    pub(crate) fn misfits(&self) -> &Misfits {
+        self.misfits.get(|| match &self.items {
+            Items::Values(v) => Misfits::of_items(v.iter()),
+            Items::I64(_) => Misfits::default(),
+        })
+    }
+
+    pub(crate) fn push(&mut self, v: Value) {
+        if let Some(of) = self.misfits.known() {
+            of.put(Part::Item, self.items.len(), &v);
+        }
+        self.items.push(v);
+    }
+
+    pub(crate) fn pop(&mut self) {
+        self.items.pop();
+        if let Some(of) = self.misfits.known() {
+            of.clear(self.items.len());
+        }
+    }
+
+    pub(crate) fn insert(&mut self, i: usize, v: Value) {
+        if let Some(of) = self.misfits.known() {
+            of.shift(i, true);
+            of.put(Part::Item, i, &v);
+        }
+        self.items.insert(i, v);
+    }
+
+    pub(crate) fn remove(&mut self, i: usize) {
+        self.items.remove(i);
+        if let Some(of) = self.misfits.known() {
+            of.clear(i);
+            of.shift(i, false);
+        }
+    }
+
+    pub(crate) fn set(&mut self, i: usize, v: Value) {
+        if let Some(of) = self.misfits.known() {
+            of.clear(i);
+            of.put(Part::Item, i, &v);
+        }
+        self.items.set(i, v);
+    }
+
+    pub(crate) fn append(&mut self, more: Items) {
+        if self.misfits.known().is_some() {
+            for v in more.into_values() {
+                self.push(v);
+            }
+        } else {
+            self.items.append(more);
+        }
+    }
+
+    /// Moves item `i` out, leaving `was`.
+    pub(crate) fn take(&mut self, i: usize, was: Was) -> Value {
+        if let Some(of) = self.misfits.known() {
+            of.clear(i);
+            of.put(Part::Item, i, &Value::Moved(was.clone()));
+        }
+        self.items.take(i, was)
+    }
+
+    /// Drops the index: its items are about to change type.
+    pub(crate) fn forget_misfits(&mut self) {
+        self.misfits.take();
     }
 
     /// Drops the converted copy: the list is about to change.
@@ -919,16 +994,7 @@ pub enum Value {
     Moved(Was),
 }
 
-/// The type of a value that moved out of its place, where something may still
-/// check it. No part of a value's identity: all are equal.
-#[derive(Debug, Clone, Default)]
-pub struct Was(pub(crate) Option<Rc<RtTy>>);
-
-impl PartialEq for Was {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
+pub use crate::misfits::Was;
 
 impl Value {
     /// The tensor, if this is one.

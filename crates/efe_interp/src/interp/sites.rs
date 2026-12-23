@@ -40,7 +40,7 @@ impl Site {
     /// Only a list carrying the exact closed type can skip the join.
     pub(super) fn can_push(&self, list: &ListVal, x: &Value) -> bool {
         matches!(self, Self::Push(elem) if Rc::ptr_eq(elem, &list.elem)
-            && elem.flags & (UNKNOWN | WEAK) == 0 && !super::checks::holds_weak(x))
+            && elem.flags & (UNKNOWN | WEAK) == 0 && !crate::misfits::holds_weak(x))
     }
 
     /// Whether an insert can skip the join: the map carries exactly the types

@@ -566,3 +566,272 @@ fn sized_structs_and_layers_run_the_same_with_moves_off() {
     );
     assert!(ran > count / 20 && stopped > count / 20);
 }
+
+/// Untyped numbers inside structs, lists and maps (decision 292). They take the
+/// type of the first typed one written beside them, and one that doesn't fit is
+/// an error naming its place, whether or not it has moved out by then.
+const UNTYPED: &str = "struct G[type T] { v: T; l: list[T]; m: map[i64, T]; o: Option[T]; n: i64; }
+struct B[type T] { g: G[T]; v: T; r: list[list[T]]; }
+struct W[type T] { t: T; s: T; r: list[T]; }
+struct D[type K, type V] where K: key { k: K; v: V; m: map[K, V]; p: Pair[V, K]; }
+enum Pair[type X, type Y] { Both(a: X, l: list[Y]), One(a: X) }
+fn u(x) -> _ { x }
+fn list1(x) -> _ { push([], x) }
+fn list2(x, y) -> _ { push(push([], x), y) }
+fn map2(x, y) -> _ { let mut m: map[i64, _] = [:]; m[0] = x; m[1] = y; m }
+fn gen(x, y) -> _ { G(v: u(1), l: list2(x, y), m: map2(y, x), o: Option.Some(v: x), n: 1) }
+";
+
+const NUMBERS: [&str; 14] = [
+    "u(1)",
+    "u(3)",
+    "u(3)",
+    "u(300)",
+    "u(300)",
+    "u(-1)",
+    "u(-1)",
+    "u(200)",
+    "u(70000)",
+    "u(5000000000)",
+    "u(2.5)",
+    "u(100000.5)",
+    "u(1.0e300)",
+    "(u(7) / u(2))",
+];
+
+const TYPED: [&str; 10] = [
+    "1_u8",
+    "1_u8",
+    "2_i8",
+    "1_i16",
+    "3_i64",
+    "1_u64",
+    "1.0_f16",
+    "1.0_f32",
+    "2.0_f8e4m3",
+    "\"t\"",
+];
+
+fn pick(r: &mut R, from: &[&'static str]) -> &'static str {
+    from[usize::try_from(r.n(from.len() as u64)).expect("small")]
+}
+
+/// A number, one in `typed` with a type.
+fn number(r: &mut R, typed: u64) -> &'static str {
+    if r.n(typed) == 0 {
+        pick(r, &TYPED)
+    } else {
+        pick(r, &NUMBERS)
+    }
+}
+
+/// The places of a program, and what kind of value each holds.
+const PLACES: [(&str, char); 34] = [
+    ("g.v", 'v'),
+    ("g.l", 'l'),
+    ("g.l", 'l'),
+    ("g.l[0]", 'v'),
+    ("g.l[k]", 'v'),
+    ("g.m", 'm'),
+    ("g.m[0]", 'v'),
+    ("g.m[k]", 'v'),
+    ("g.o", 'o'),
+    ("b.g", 'g'),
+    ("b.g.v", 'v'),
+    ("b.g.l", 'l'),
+    ("b.g.l[1]", 'v'),
+    ("b.g.m", 'm'),
+    ("b.v", 'v'),
+    ("b.r", 'r'),
+    ("b.r[0]", 'l'),
+    ("b.r[k]", 'l'),
+    ("l", 'l'),
+    ("l[0]", 'v'),
+    ("l[k]", 'v'),
+    ("m", 'm'),
+    ("m[1]", 'v'),
+    ("r", 'r'),
+    ("r[0]", 'l'),
+    ("r[k]", 'l'),
+    ("w.t", 't'),
+    ("w.s", 't'),
+    ("w.r", 'x'),
+    ("w.r[0]", 't'),
+    ("d.k", 'v'),
+    ("d.v", 'v'),
+    ("d.m", 'm'),
+    ("d.p", 'p'),
+];
+
+/// A value of `kind`, now and then one with a type.
+fn value_of(r: &mut R, kind: char, typed: u64) -> String {
+    let (x, y) = (number(r, typed), number(r, typed.saturating_mul(3)));
+    match kind {
+        'v' => x.to_owned(),
+        'l' => format!("list2({y}, {x})"),
+        'm' => format!("map2({y}, {x})"),
+        'o' if r.n(3) == 0 => "Option.None".to_owned(),
+        'o' => format!("Option.Some(v: {x})"),
+        'g' => format!("gen({x}, {y})"),
+        'r' => format!("list2(list1({x}), list2({y}, {x}))"),
+        't' => format!("expand({x}, 2)"),
+        'x' => format!("list1(expand({x}, 2))"),
+        _ if r.n(2) == 0 => format!("Pair.One(a: {x})"),
+        _ => format!("Pair.Both(a: {x}, l: list1({y}))"),
+    }
+}
+
+/// A change in place to `name`, which holds a `kind`.
+fn change(r: &mut R, name: &str, kind: char, typed: u64) -> String {
+    let x = number(r, typed);
+    match (kind, r.n(6)) {
+        ('l', 0) => format!("{name}[0] = {x};"),
+        ('l', 1) => format!("{name} = insert({name}, 0, {x});"),
+        ('l', 2) => format!("if len({name}) > 2 {{ {name} = remove({name}, 0); }}"),
+        ('l', 3) => format!("if len({name}) > 2 {{ {name} = pop({name}); }}"),
+        ('l', 4) => format!("{name} = concat({name}, list1({x}));"),
+        ('l', _) => format!("{name} = push({name}, {x});"),
+        ('m', 0) => format!("if len({name}) > 2 {{ {name} = remove({name}, len({name}) - 1); }}"),
+        ('m', 1..=3) => format!("{name}[len({name})] = {x};"),
+        ('m', _) => format!("{name}[0] = {x};"),
+        ('r', 0..=2) => format!("{name}[0] = push({name}[0], {x});"),
+        ('r', _) => format!("{name} = push({name}, list1({x}));"),
+        ('t', _) => format!("{name}[1] = {x};"),
+        _ => String::new(),
+    }
+}
+
+fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut String) {
+    for _ in 0..=r.n(3) {
+        let (p, kind) = PLACES[usize::try_from(r.n(34)).expect("small")];
+        let q = *names;
+        match r.n(if depth < 2 { 16 } else { 12 }) {
+            // Out, and perhaps changed there; read later, or not at all.
+            0..=2 => {
+                *names += 1;
+                write!(out, "let mut q{q} = {p}; ").unwrap();
+                if r.n(3) > 0 {
+                    out.push_str(&change(r, &format!("q{q}"), kind, typed));
+                }
+                if r.n(3) > 0 {
+                    write!(out, " print(q{q});").unwrap();
+                }
+            }
+            // Out, changed, another place written, and back.
+            3..=5 => {
+                *names += 1;
+                let (other, k) = PLACES[usize::try_from(r.n(34)).expect("small")];
+                let v = value_of(r, k, 3);
+                let c = change(r, &format!("q{q}"), kind, typed);
+                if r.n(2) == 0 {
+                    write!(out, "let mut q{q} = {p}; {c} {other} = {v}; {p} = q{q};").unwrap();
+                } else {
+                    write!(out, "let mut q{q} = {p}; {other} = {v}; {c} {p} = q{q};").unwrap();
+                }
+            }
+            6..=8 => {
+                let v = value_of(r, kind, 4);
+                write!(out, "{p} = {v};").unwrap();
+            }
+            9 => write!(out, "print({p});").unwrap(),
+            10 => out.push_str(&change(r, p, kind, typed)),
+            11 => write!(
+                out,
+                "print({});",
+                pick(r, &["g", "b", "l", "m", "r", "w", "d"])
+            )
+            .unwrap(),
+            12 | 13 => {
+                out.push_str("if u(k == 0) { ");
+                untyped_stmts(r, depth + 1, names, typed, out);
+                out.push_str(" } else { ");
+                untyped_stmts(r, depth + 1, names, typed, out);
+                out.push_str(" }");
+            }
+            14 => {
+                write!(out, "for i{q} in 0..2 {{ ").unwrap();
+                *names += 1;
+                untyped_stmts(r, depth + 1, names, typed, out);
+                write!(out, " k = i{q}; }}").unwrap();
+            }
+            _ => {
+                out.push_str("match g.o { Option.Some(v) => { print(v); ");
+                untyped_stmts(r, depth + 1, names, typed, out);
+                out.push_str(" } Option.None => {} }");
+            }
+        }
+        out.push('\n');
+    }
+}
+
+fn untyped_program(r: &mut R) -> String {
+    let (mut body, mut names) = (String::new(), 0);
+    // How rare a typed number is: a program that meets one early stops early.
+    let typed = [4, 12, 40][usize::try_from(r.n(3)).expect("small")];
+    for _ in 0..2 + r.n(3) {
+        untyped_stmts(r, 0, &mut names, typed, &mut body);
+    }
+    let mut n = || number(r, 40);
+    let (g, b, l, m) = (
+        format!("gen({}, {})", n(), n()),
+        format!(
+            "B(g: gen({}, u(2)), v: {}, r: list2(list1({}), list1({})))",
+            n(),
+            n(),
+            n(),
+            n()
+        ),
+        format!("list2({}, {})", n(), n()),
+        format!("map2({}, {})", n(), n()),
+    );
+    let w = format!(
+        "W(t: expand({}, 2), s: expand(u(1), 2), r: list1(expand({}, 2)))",
+        n(),
+        n()
+    );
+    let d = format!(
+        "D(k: u(1), v: {}, m: map2({}, u(4)), p: Pair.Both(a: {}, l: list1(u(5))))",
+        n(),
+        n(),
+        n()
+    );
+    format!(
+        "{UNTYPED}fn go(g0: G[_], b0: B[_], l0: list[_], m0: map[i64, _], r0: list[list[_]], w0: W[_], d0: D[_, _]) {{\nlet mut g = g0; let mut b = b0; let mut l = l0; let mut m = m0; let mut r = r0; let mut w = w0; let mut d = d0; let mut k = 0;\n{body}}}\nfn main() {{\ngo({g}, {b}, {l}, {m}, list2({l}, list1(u(9))), {w}, {d});\n}}\n"
+    )
+}
+
+#[test]
+fn untyped_numbers_run_the_same_with_moves_off() {
+    let count = env("EFE_MOVEFUZZ").unwrap_or(400).max(400);
+    let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut r = R(seed);
+    let plain = Options {
+        moves: false,
+        ..Options::default()
+    };
+    let (mut ran, mut stopped, mut misfit, mut uncompiled) = (0, 0, 0, 0);
+    for _ in 0..count {
+        let src = untyped_program(&mut r);
+        if efe_ir::lower_source(&src).is_none() {
+            uncompiled += 1;
+            if let Ok(dir) = std::env::var("EFE_DUMP") {
+                std::fs::write(format!("{dir}/n{uncompiled}.efe"), &src).unwrap();
+            }
+            continue;
+        }
+        let moved = result(&src, &Options::default());
+        let still = result(&src, &plain);
+        assert_eq!(moved, still, "seed {seed}\n{src}");
+        match moved {
+            Ok(_) => ran += 1,
+            Err(e) => {
+                stopped += 1;
+                misfit += u64::from(e.contains("holds only") || e.contains("largest finite"));
+            }
+        }
+    }
+    eprintln!(
+        "{count} programs with untyped numbers (seed {seed}): {ran} ran, {stopped} stopped, {misfit} of them at a number that doesn't fit, {uncompiled} don't compile"
+    );
+    assert!(ran > count / 20 && misfit > count / 20);
+}

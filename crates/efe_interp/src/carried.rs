@@ -550,7 +550,7 @@ impl<'m> Types<'m> {
             Value::Str(_) => self.text(),
             Value::Unit => Rc::clone(&self.unit),
             Value::Range(..) => Rc::clone(&self.range),
-            Value::Moved(was) => was.0.clone().unwrap_or_else(|| self.unknown()),
+            Value::Moved(was) => was.ty().cloned().unwrap_or_else(|| self.unknown()),
             Value::List(l) => self.node(RtKind::List(Rc::clone(&l.elem))),
             Value::Map(m) => self.node(RtKind::Map(Rc::clone(&m.key), Rc::clone(&m.val))),
             Value::Enum(e) => match &e.ty {
@@ -631,7 +631,7 @@ impl<'m> Types<'m> {
                     size_in(ty, &self.of_value(v), d)
                 }
                 // Its value moved out: the type it left says (decision 292).
-                (ty, Value::Moved(was)) => size_in(ty, was.0.as_ref()?, d),
+                (ty, Value::Moved(was)) => size_in(ty, was.ty()?, d),
                 _ => None,
             })
     }
@@ -690,6 +690,44 @@ impl<'m> Types<'m> {
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+
+    /// `ty`, what a value carries, once its untyped numbers have become what
+    /// `target` says: everything else stays, sizes too. As the specification
+    /// has it, a carried type only gains, so an emptied list still carries one.
+    pub(crate) fn settle(&self, ty: &Rc<RtTy>, target: &Rc<RtTy>, depth: usize) -> Rc<RtTy> {
+        if ty.flags & WEAK == 0 || target.flags & HAS_DT == 0 || depth > MAX_DEPTH {
+            return Rc::clone(ty);
+        }
+        let all = |a: &[Rc<RtTy>], b: &[Rc<RtTy>]| {
+            let settled = |(a, b)| self.settle(a, b, depth + 1);
+            a.iter().zip(b).map(settled).collect()
+        };
+        match (&ty.kind, &target.kind) {
+            (RtKind::Tensor { dt, dims }, RtKind::Tensor { dt: to, .. }) => {
+                match join_dt(*dt, *to) {
+                    Ok(dt) => self.node(RtKind::Tensor {
+                        dt,
+                        dims: dims.clone(),
+                    }),
+                    Err(Clash) => Rc::clone(ty),
+                }
+            }
+            (RtKind::List(a), RtKind::List(b)) => {
+                self.node(RtKind::List(self.settle(a, b, depth + 1)))
+            }
+            (RtKind::Map(k, v), RtKind::Map(kt, vt)) => self.node(RtKind::Map(
+                self.settle(k, kt, depth + 1),
+                self.settle(v, vt, depth + 1),
+            )),
+            (RtKind::Struct(d, a, sizes), RtKind::Struct(e, b, _)) if d == e => {
+                self.node(RtKind::Struct(*d, all(a, b), sizes.clone()))
+            }
+            (RtKind::Enum(d, a), RtKind::Enum(e, b)) if d == e => {
+                self.enum_node(*d, all(a, b), false)
+            }
+            _ => Rc::clone(ty),
         }
     }
 

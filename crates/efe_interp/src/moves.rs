@@ -83,8 +83,8 @@ pub(crate) enum Step {
     /// or written.
     Index(Key),
     /// Any item but those these keys name. Only in a live path: the items a
-    /// write to one item checks besides it, or those another pass of a loop
-    /// reads, less what is written before.
+    /// write to one of them converts, or one that another pass of a loop reads,
+    /// less those written before.
     Except(Vec<Key>),
     /// Ends the path of a part that an op needs to be there, whatever is in it:
     /// `g.l[0] = 5` needs the list in `g.l` though nothing reads it after, and
@@ -868,8 +868,8 @@ impl<'f> Analysis<'f> {
             .collect()
     }
 
-    /// True if a write to an item of the list or map `v` may convert the others:
-    /// they may be untyped numbers, which take the type the new one has.
+    /// True if a write to an item of the list or map `v` may convert what it
+    /// holds: untyped numbers, which take the type the new one has.
     fn converts_items(&self, v: ValueId) -> bool {
         match self.f.values.get(v.0 as usize) {
             Some(Ty::List { args } | Ty::Map { args }) => args.iter().any(may_be_untyped),
@@ -1125,8 +1125,9 @@ impl<'f> Analysis<'f> {
                     self.observed(u.result, at, s, paths, &mut sub);
                     let field = extend(at, step.clone());
                     out.extend(sub.into_iter().filter(|q| !q.starts_with(&field)));
-                    if let (true, Step::Index(k)) = (self.strict && self.converts_items(v), &step) {
-                        out.push(extend(at, Step::Except(vec![*k])));
+                    // The old item too: it converts with the others first.
+                    if self.strict && self.converts_items(v) {
+                        out.push(extend(at, Step::Except(Vec::new())));
                     }
                     if self.strict && matches!(kind, OpKind::FieldSet { .. }) {
                         out.extend(
