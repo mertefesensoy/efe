@@ -253,6 +253,41 @@ fn a_container_may_stay_open() {
 }
 
 #[test]
+fn a_list_that_a_call_returns_is_compared_too() {
+    // A map that carries `_` hides a list of size 3 behind a type that says 2.
+    // The list itself may be open: then its items are compared when read.
+    let src = |body: &str, held: &str| {
+        format!(
+            "{PARTS}fn all(n: i64) -> list[tensor[f32; _]] {{ let l: list[tensor[f32; _]] = [ones(n)]; l }}
+fn go(m: map[str, list[tensor[f32; 2]]]) {{ let l = get_or(m, \"a\", []); {body} }}
+fn main() {{ go(any([\"b\": all(2), \"a\": {held}])); }}\n"
+        )
+    };
+    let three = "{ let l: list[tensor[f32; 3]] = [ones(3)]; l }";
+    let two = "{ let l: list[tensor[f32; 2]] = [ones(2)]; l }";
+    assert_eq!(run(&src("print(l);", two)), "[[1.0, 1.0]]\n");
+    assert_eq!(
+        run(&src("print(len(l), l[0]);", "rows(3)")),
+        "2 [1.0, 1.0]\n"
+    );
+    for (body, held, want) in [
+        (
+            "print(len(l));",
+            three,
+            "what `get_or` read from a `map[str, list[tensor[f32; _]]]` should be `list[tensor[f32; 2]]`, but it is `list[tensor[f32; 3]]`",
+        ),
+        (
+            "print(l[1]);",
+            "rows(3)",
+            "this item of a `list[tensor[f32; _]]` should be `tensor[f32; 2]`, but it is `tensor[f32; 3]`",
+        ),
+    ] {
+        let e = error(&src(body, held));
+        assert!(e.contains(want), "{e}");
+    }
+}
+
+#[test]
 fn a_size_variable_is_one_size_in_a_call() {
     let at = |body: &str| format!("{PARTS}{body}\n");
     // Bound by the tensor beside the list.

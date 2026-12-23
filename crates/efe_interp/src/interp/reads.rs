@@ -16,14 +16,14 @@
 use std::rc::Rc;
 
 use efe_check::dim::{Atom, Dim, Poly};
-use efe_check::ty::{Rest, Ty};
+use efe_check::ty::{Dt, Rest, Shape, Ty};
 use efe_ir::{Function, Items, MatchArm, Module, OpKind, ValueId};
 use efe_parser::Span;
 use efe_resolve::DefId;
 
 use super::checks::Binds;
 use super::{Env, Frame, Interp, R, to_i64};
-use crate::carried::{OPEN, RtKind, RtTy, names_param};
+use crate::carried::{OPEN, RtDt, RtKind, RtTy, names_param};
 use crate::error::Fail;
 use crate::value::{ListVal, Value};
 
@@ -155,6 +155,41 @@ fn open_container(v: &Value) -> Option<Kept> {
     }
 }
 
+/// True if a tensor of the sizes `got`, `None` for `_`, surely has those that
+/// `shape` names: constants, and variables bound already.
+fn sizes_fit(shape: &Shape, got: impl ExactSizeIterator<Item = Option<usize>>, env: &Env) -> bool {
+    shape.rest.is_none()
+        && shape.prefix.len() == got.len()
+        && shape.prefix.iter().zip(got).all(|(d, n)| match (d, n) {
+            (Dim::Unknown, _) | (_, None) => true,
+            (Dim::Known(p), Some(n)) => {
+                let want = p.as_constant().or_else(|| match p.as_atom() {
+                    Some(Atom::Name(d)) => env.dims.get(&d).copied(),
+                    _ => None,
+                });
+                want == Some(to_i64(n))
+            }
+        })
+}
+
+/// [`Interp::fits_at_once`] for a list's items: `elem` is the type the list
+/// carries for them, `ty` the one that is printed. A `_` it carries passes,
+/// since the list may stay open.
+fn carried_at_once(ty: &Ty, elem: &RtTy, env: &Env) -> bool {
+    crate::work::compared();
+    let (
+        Ty::Tensor(t),
+        RtKind::Tensor {
+            dt: RtDt::Known(e),
+            dims: Some(dims),
+        },
+    ) = (ty, &elem.kind)
+    else {
+        return false;
+    };
+    t.dtype == Dt::Known(*e) && sizes_fit(&t.shape, dims.iter().copied(), env)
+}
+
 impl<'m> Interp<'m, '_> {
     /// True if value `id` is an item matched with its printed type.
     #[inline(always)]
@@ -208,24 +243,19 @@ impl<'m> Interp<'m, '_> {
         })
     }
 
-    /// True if `v` is a tensor with the sizes `ty` names, all known already.
-    /// False says nothing.
+    /// True if `v` is a tensor with the sizes `ty` names, or a list that
+    /// carries them, and all are known already. False says nothing: the full
+    /// comparison decides.
     fn fits_at_once(&self, v: &Value, ty: &Ty, env: &Env) -> bool {
-        let (Ty::Tensor(t), Value::Tensor(x)) = (ty, v) else {
-            return false;
-        };
-        t.shape.rest.is_none()
-            && t.shape.prefix.len() == x.rank()
-            && t.shape.prefix.iter().zip(x.shape()).all(|(d, n)| match d {
-                Dim::Unknown => true,
-                Dim::Known(p) => {
-                    let want = p.as_constant().or_else(|| match p.as_atom() {
-                        Some(Atom::Name(d)) => env.dims.get(&d).copied(),
-                        _ => None,
-                    });
-                    want == Some(to_i64(*n))
-                }
-            })
+        match (ty, v) {
+            (Ty::Tensor(t), Value::Tensor(x)) => {
+                sizes_fit(&t.shape, x.shape().iter().map(|n| Some(*n)), env)
+            }
+            (Ty::List { args }, Value::List(l)) => args
+                .first()
+                .is_some_and(|a| carried_at_once(a, &l.elem, env)),
+            _ => false,
+        }
     }
 
     /// `v` against `ty`: itself, then what the containers in it carry, whose
@@ -253,6 +283,12 @@ impl<'m> Interp<'m, '_> {
     ) -> Option<String> {
         // A list's element type directly, without a node for the list.
         if let (Ty::List { args }, Value::List(l)) = (ty, v) {
+            if args
+                .first()
+                .is_some_and(|a| carried_at_once(a, &l.elem, env))
+            {
+                return None;
+            }
             let fits = args.first().is_none_or(|a| {
                 self.fit(a, &l.elem, env, deferred, &mut Binds::new(), 0, 0)
                     .is_ok()
