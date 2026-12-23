@@ -519,6 +519,10 @@ const PARTS: &str = "struct Q[N] { a: tensor[f32; N]; }
 struct Two { x: %T; k: i64; }
 struct Box[type A] { v: A; }
 enum Full[type A] { Of(v: A), No }
+struct Bag[type A] { l: list[A]; m: map[str, A]; }
+struct Pair[type A] { a: A; b: A; }
+struct Rows { l: list[tensor[f32; 2]]; }
+struct Held[N] { l: list[tensor[f32; N]]; }
 enum K { A, B }
 layer Net { param w: tensor[f32; 2]; fn take(self, x: %T) -> %T { x } fn same[type A](self, x: A) -> A { x } }
 fn any(x) -> _ { x }
@@ -532,6 +536,16 @@ fn lt(n: i64) -> list[tensor[f32; _]] { let l: list[tensor[f32; _]] = [ones(n) *
 fn good() -> %T { %G }
 fn goods() -> list[%T] { let l: list[%T] = [good()]; l }
 fn goodm() -> map[str, %T] { let m: map[str, %T] = [\"a\": good()]; m }
+fn mt(n: i64) -> map[str, tensor[f32; _]] { let m: map[str, tensor[f32; _]] = [\"a\": ones(n) * 1.0]; m }
+fn mixed(n: i64) -> list[tensor[f32; _]] { let l: list[tensor[f32; _]] = [f2(), ones(n) * 1.0]; l }
+fn lq(n: i64) -> list[Q[_]] { let l: list[Q[_]] = [Q(a: ones(n) * 1.0)]; l }
+fn pick[type A](a: A, x) -> A { x }
+fn first[type A](l: list[A]) -> A { l[0] }
+fn at[type A](m: map[str, A]) -> A { m[\"a\"] }
+fn inner[type A](b: Bag[A]) -> A { b.l[0] }
+fn opened[type A](o: Option[A], a: A) -> A { match o { Option.Some(v) => v, Option.None => a } }
+fn sized(l: list[tensor[E; N, ..R]], w: tensor[E; N, ..R]) -> tensor[E; N, ..R] { l[0] }
+fn rows(h: Held[N]) -> tensor[f32; N] { h.l[0] }
 fn take(x: %T) -> %T { x }
 fn add[type A](l: list[A], x: A) -> list[A] { push(l, x) }
 fn pair[type A](a: A, b: A) -> list[A] { let l: list[A] = [a, b]; l }
@@ -540,23 +554,31 @@ fn cast[type A](x) -> A { x }
 fn wrap[type A](x) -> list[A] { let l: list[A] = weak(x); l }
 ";
 
-/// A type, a value of it, and values that fit it or don't.
-const TYPES: &[(&str, &str, &[&str])] = &[
+/// A type, a value of it, values that fit it or don't, and statements that read
+/// all that a value `e` of it holds.
+const TYPES: &[(&str, &str, &[&str], &str)] = &[
     (
         "i64",
         "1",
         &[
             "7", "300", "7_i64", "5_u8", "1.5_f32", "\"s\"", "ones(2)", "true",
         ],
+        "",
     ),
-    ("u8", "1", &["7", "300", "5_u8", "7_i64", "2.5", "\"s\""]),
+    (
+        "u8",
+        "1",
+        &["7", "300", "5_u8", "7_i64", "2.5", "\"s\""],
+        "",
+    ),
     (
         "f32",
         "1.5",
         &["7", "2.5", "1.5_f32", "1.5_f64", "7_i64", "\"s\"", "f2()"],
+        "",
     ),
-    ("str", "\"g\"", &["\"s\"", "7", "[\"a\"]"]),
-    ("bool", "true", &["false", "7", "ones(2) > 0.0"]),
+    ("str", "\"g\"", &["\"s\"", "7", "[\"a\"]"], ""),
+    ("bool", "true", &["false", "7", "ones(2) > 0.0"], ""),
     (
         "tensor[f32; 2]",
         "ones(2)",
@@ -571,16 +593,19 @@ const TYPES: &[(&str, &str, &[&str])] = &[
             "1.5",
             "\"s\"",
         ],
+        "",
     ),
     (
         "Q[2]",
         "Q(a: ones(2))",
         &["Q(a: f2())", "Q(a: f3())", "Box(v: 1)", "\"s\""],
+        "print(e.a);",
     ),
     (
         "list[i64]",
         "[1]",
         &["weak(7)", "weak(\"s\")", "weak(5_u8)", "[\"a\"]", "[1, 2]"],
+        "for y in e { print(y); }",
     ),
     (
         "list[tensor[f32; 2]]",
@@ -592,6 +617,7 @@ const TYPES: &[(&str, &str, &[&str])] = &[
             "weak(f3())",
             "weak(ints2())",
         ],
+        "for y in e { print(y); } print(e[0], last(e), first(e), sized(e, f2()));",
     ),
     (
         "map[str, u8]",
@@ -603,6 +629,7 @@ const TYPES: &[(&str, &str, &[&str])] = &[
             "wmap(\"s\")",
             "weak(7)",
         ],
+        "print(e[\"a\"]);",
     ),
     (
         "Option[i64]",
@@ -613,6 +640,7 @@ const TYPES: &[(&str, &str, &[&str])] = &[
             "Option.None",
             "7",
         ],
+        "match e { Option.Some(v) => print(v), Option.None => {} }",
     ),
     (
         "Option[tensor[f32; 2]]",
@@ -622,11 +650,13 @@ const TYPES: &[(&str, &str, &[&str])] = &[
             "Option.Some(v: f3())",
             "Option.None",
         ],
+        "match e { Option.Some(v) => print(v), Option.None => {} } print(opened(e, f2()));",
     ),
     (
         "Box[map[str, u8]]",
         "Box(v: [\"a\": 1])",
         &["Box(v: wmap(7))", "Box(v: wmap(5_u8))", "Box(v: 7)"],
+        "print(e.v[\"a\"]);",
     ),
     (
         "Box[list[f32]]",
@@ -636,11 +666,124 @@ const TYPES: &[(&str, &str, &[&str])] = &[
             "Box(v: weak(2.5))",
             "Box(v: weak(\"s\"))",
         ],
+        "print(e.v[0]);",
     ),
     (
         "Net",
         "Net(w: ones(2))",
         &["Net(w: ones(2))", "Q(a: f2())", "7"],
+        "",
+    ),
+    (
+        "list[list[tensor[f32; 2]]]",
+        "[[f2()]]",
+        &[
+            "weak(lt(2))",
+            "weak(lt(3))",
+            "weak(weak(f3()))",
+            "[mixed(3)]",
+            "[mixed(2)]",
+        ],
+        "for y in e { for z in y { print(z); } } print(e[0][0], last(last(e)), first(first(e)));",
+    ),
+    (
+        "map[str, tensor[f32; 2]]",
+        "[\"a\": f2()]",
+        &[
+            "mt(2)",
+            "mt(3)",
+            "wmap(f2())",
+            "wmap(f3())",
+            "wmap(ints2())",
+        ],
+        "for y in values(e) { print(y); } print(e[\"a\"], get_or(e, \"a\", f2()), at(e)); match get(e, \"a\") { Option.Some(v) => print(v), Option.None => {} }",
+    ),
+    (
+        "map[str, list[tensor[f32; 2]]]",
+        "[\"a\": [f2()]]",
+        &[
+            "wmap(lt(2))",
+            "wmap(lt(3))",
+            "wmap(mixed(3))",
+            "wmap(weak(f3()))",
+        ],
+        "print(last(e[\"a\"]), at(e)[0]);",
+    ),
+    (
+        "list[Q[2]]",
+        "[Q(a: ones(2))]",
+        &["lq(2)", "lq(3)", "weak(Q(a: f2()))", "weak(Q(a: f3()))"],
+        "for q in e { print(q.a); } print(e[0].a, first(e));",
+    ),
+    (
+        "Option[Q[2]]",
+        "Option.Some(v: Q(a: ones(2)))",
+        &[
+            "Option.Some(v: Q(a: f2()))",
+            "Option.Some(v: Q(a: f3()))",
+            "Option.Some(v: lq(3)[0])",
+            "Option.None",
+        ],
+        "match e { Option.Some(v) => print(v.a), Option.None => {} }",
+    ),
+    (
+        "Option[list[tensor[f32; 2]]]",
+        "Option.Some(v: [f2()])",
+        &[
+            "Option.Some(v: lt(2))",
+            "Option.Some(v: lt(3))",
+            "Option.Some(v: mixed(3))",
+            "Option.None",
+        ],
+        "match e { Option.Some(v) => print(last(v)), Option.None => {} }",
+    ),
+    (
+        "Bag[tensor[f32; 2]]",
+        "Bag(l: [f2()], m: [\"a\": f2()])",
+        &[
+            "Bag(l: lt(2), m: mt(2))",
+            "Bag(l: lt(2), m: mt(3))",
+            "Bag(l: lt(3), m: mt(2))",
+            "Bag(l: weak(f3()), m: wmap(f2()))",
+        ],
+        "print(inner(e), at(e.m), e.l[0], e.m[\"a\"]);",
+    ),
+    (
+        "Pair[tensor[f32; 2]]",
+        "Pair(a: f2(), b: f2())",
+        &[
+            "Pair(a: any(f2()), b: any(f3()))",
+            "Pair(a: any(f2()), b: any(f2()))",
+            "Pair(a: any(f2()), b: any(\"s\"))",
+        ],
+        "print(e.a, e.b);",
+    ),
+    (
+        "Pair[list[tensor[f32; 2]]]",
+        "Pair(a: [f2()], b: [f2()])",
+        &["Pair(a: lt(2), b: lt(3))", "Pair(a: lt(2), b: mixed(2))"],
+        "print(e.a[0], last(e.b));",
+    ),
+    (
+        "Rows",
+        "Rows(l: [f2()])",
+        &[
+            "Rows(l: any(lt(2)))",
+            "Rows(l: any(lt(3)))",
+            "Rows(l: any(mixed(3)))",
+        ],
+        "for y in e.l { print(y); } print(e.l[0]);",
+    ),
+    (
+        "Held[2]",
+        "Held(l: any(weak(f2())))",
+        &[
+            "Held(l: lt(2))",
+            "Held(l: lt(3))",
+            "Held(l: any(weak(f3())))",
+            "Held(l: any(weak(f2())))",
+        ],
+        "print(e.l[0], rows(e));",
     ),
 ];
 
@@ -693,6 +836,36 @@ const ROUTES: &[Route] = &[
         'v',
     ),
     ("block", "let n = { let q = 1; u };", 'v'),
+    (
+        "generic function, untyped result",
+        "let n = pick(good(), u);",
+        'v',
+    ),
+    (
+        "generic function reads an item",
+        "let l: list[%T] = any(weak(u)); let n = first(l);",
+        'v',
+    ),
+    (
+        "in a struct's list",
+        "let b: Bag[%T] = any(Bag(l: weak(u), m: wmap(u))); let n = inner(b);",
+        'v',
+    ),
+    (
+        "in an enum's payload",
+        "let o: Option[%T] = any(Option.Some(v: u)); let n = opened(o, good());",
+        'v',
+    ),
+    (
+        "two fields of one type",
+        "let p: Pair[%T] = any(Pair(a: any(good()), b: u)); let n = p.b;",
+        'v',
+    ),
+    (
+        "two fields of one type, in a list",
+        "let l: list[Pair[%T]] = any(weak(Pair(a: any(good()), b: u))); let n = l[0].b;",
+        'v',
+    ),
     ("argument", "let n = take(u);", 'v'),
     ("method argument", "let n = Net(w: ones(2)).take(u);", 'v'),
     (
@@ -802,7 +975,7 @@ const ROUTES: &[Route] = &[
 
 /// One program of one route: the route's name and the source.
 fn route(r: &mut R) -> (&'static str, String) {
-    let (ty, good, values) = TYPES[r.n(TYPES.len() as u64) as usize];
+    let (ty, good, values, deep) = TYPES[r.n(TYPES.len() as u64) as usize];
     let (name, body, holds) = ROUTES[r.n(ROUTES.len() as u64) as usize];
     let value = values[r.n(values.len() as u64) as usize];
     // Mostly a parameter without a type; sometimes one known in part.
@@ -830,7 +1003,7 @@ fn route(r: &mut R) -> (&'static str, String) {
     };
     let flag = r.n(2) == 0;
     let src = format!(
-        "{PARTS}fn go(c: bool, k: K, u{part}) {{\n    {body}\n    {read}\n    let e: %T = x;\n    print(take(e));\n}}\nfn main() {{\n    go({flag}, K.A, any({value}));\n}}\n"
+        "{PARTS}fn go(c: bool, k: K, u{part}) {{\n    {body}\n    {read}\n    let e: %T = x;\n    print(take(e));\n    {deep}\n}}\nfn main() {{\n    go({flag}, K.A, any({value}));\n}}\n"
     );
     (name, src.replace("%G", good).replace("%T", ty))
 }
@@ -866,17 +1039,7 @@ fn untyped_values_fit_their_printed_types() {
             stopped += 1;
         }
         // The first is the cause; what reads it afterwards follows from it.
-        // An empty container fits any item type (decision 270). Whether a
-        // container of open size may stand where a size is printed, and
-        // whether a struct's sizes are carried, is open until the read
-        // options are measured (decisions 255 and 264).
-        let open = |m: &efe_interp::Mismatch| match m.misfit {
-            Misfit::Open => true,
-            Misfit::Size => m.printed == "Q[2]",
-            _ => false,
-        };
-        let first = mismatches.iter().find(|m| m.misfit != Misfit::Empty);
-        if let Some(m) = first.filter(|m| !open(m)) {
+        if let Some(m) = mismatches.iter().find(|m| !m.misfit.is_excepted()) {
             let place = m.place.split('$').next().unwrap_or("");
             let place = format!("{place}: `{}` holds `{}`", m.printed, m.got);
             let entry = found

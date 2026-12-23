@@ -8,6 +8,7 @@ use efe_ir::{Builtin, FuncId, Op, ValueId};
 use efe_parser::Span;
 
 use super::checks::{Spot, holds_weak};
+use super::reads::Kept;
 use super::{Frame, Interp, R};
 use crate::carried::{Clash, HAS_DT, RtTy, UNKNOWN, WEAK};
 use crate::error::Fail;
@@ -137,6 +138,7 @@ impl Interp<'_, '_> {
     pub(super) fn map_index(
         &mut self,
         fr: &mut Frame,
+        id: ValueId,
         base: ValueId,
         indices: &[ValueId],
         at: Span,
@@ -150,7 +152,9 @@ impl Interp<'_, '_> {
         let key = self.get(fr, *k, at)?;
         match map.get(&key) {
             Some(Value::Moved) => Err(self.internal("a map value read after it was moved", at)),
-            Some(v) => Ok(v.clone()),
+            Some(v) => self.read_item(fr, id, map.val.flags, v.clone(), at, |this| {
+                this.item_of(&Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
+            }),
             None => Err(self.fail(self.missed(&map, &key), at)),
         }
     }
@@ -405,10 +409,18 @@ impl Interp<'_, '_> {
         };
         let mut map = std::mem::take(map);
         let out = self.map_place_out(&mut map, &key, Some(default), at);
+        let from = Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val));
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }
-        out
+        // A call's result, as if it had been called: the default too.
+        let v = out?;
+        if !self.claims(fr, op.result) {
+            return Ok(v);
+        }
+        self.match_item(fr, op.result, v, at, |this| {
+            this.result_of("get_or", Some(&from))
+        })
     }
 
     /// True if `v` holds a map now.

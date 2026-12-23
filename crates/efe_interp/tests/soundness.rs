@@ -518,7 +518,7 @@ fn main() {{
         } else {
             stopped += 1;
         }
-        if let Some(m) = found.iter().find(|m| m.misfit != Misfit::Empty) {
+        if let Some(m) = found.iter().find(|m| !m.misfit.is_excepted()) {
             let key = format!("{:?} | {}", m.misfit, m.place);
             let entry = kinds.entry(key).or_insert_with(|| (0, String::new()));
             entry.0 += 1;

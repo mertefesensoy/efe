@@ -42,12 +42,13 @@ pub(super) type Binds = HashMap<DefId, (Rc<RtTy>, usize)>;
 
 /// True if a value of type `want` carries something a run-time check of a
 /// value of unknown type compares: a list's element type, a generic type's
-/// arguments, or a type variable. A tensor, `str` or a non-generic record
-/// is checked by `conform` alone.
+/// arguments, a struct's sizes, which only a list in it may know, or a type
+/// variable. A tensor, `str` or another record is checked by `conform` alone.
 pub(crate) fn carries(want: &Ty) -> bool {
     match want {
         Ty::List { .. } | Ty::Map { .. } | Ty::Param(_) => true,
-        Ty::Enum { args, .. } | Ty::Struct { args, .. } => !args.is_empty(),
+        Ty::Enum { args, .. } => !args.is_empty(),
+        Ty::Struct { dims, args, .. } => !args.is_empty() || !dims.is_empty(),
         _ => false,
     }
 }
@@ -546,9 +547,17 @@ impl<'m> Interp<'m, '_> {
         let got = self.types.of_value(v);
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
-        match self.fit(want, &got, env, &mut deferred, &mut binds, 0, 0) {
-            Ok(()) => Ok(()),
-            Err(_) => {
+        let mut fits = self
+            .fit(want, &got, env, &mut deferred, &mut binds, 0, 0)
+            .is_ok();
+        // What each field of a struct carries: where two differ in a size, the
+        // struct's own type leaves it open.
+        if let (true, Ty::Struct { dims, args, .. }, Value::Struct(a)) = (fits, want, v) {
+            fits = self.nested_sizes(a, dims, args, env, &mut deferred).is_ok();
+        }
+        match fits {
+            true => Ok(()),
+            false => {
                 let what = match (named, reason) {
                     (Some(what), _) => what,
                     (None, CheckReason::Field) => "this field's value",
@@ -601,7 +610,7 @@ impl<'m> Interp<'m, '_> {
         let Some(layout) = self.m.struct_of(a.def) else {
             return Ok(());
         };
-        if layout.dims.is_empty() {
+        if layout.dims.is_empty() && args.is_empty() {
             return Ok(());
         }
         let mut inner = Env::default();

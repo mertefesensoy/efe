@@ -40,13 +40,24 @@ pub enum Misfit {
     Size,
     /// Two values of one type variable have different types.
     Variable,
-    /// A container carries an unknown size where the printed type names one.
-    /// Its items may fit; nothing says so.
+    /// A container, or a struct whose size only a container in it knows,
+    /// carries an unknown size where the printed type names one. An item is
+    /// compared when it is read (decision 272).
     Open,
     /// A container carries nothing for a part of the printed type, because it
     /// holds no value there: an empty list, `Option.None`. Nothing can be
     /// wrong, but the carried type doesn't have the printed one either.
     Empty,
+}
+
+impl Misfit {
+    /// True for the exceptions the specification lists, under "Items": a
+    /// container may hold nothing, and may leave a size open. A tensor or a
+    /// value read from a container has no exception.
+    #[must_use]
+    pub const fn is_excepted(self) -> bool {
+        matches!(self, Self::Open | Self::Empty)
+    }
 }
 
 /// The places a run compared, each with its function.

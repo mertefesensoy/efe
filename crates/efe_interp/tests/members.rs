@@ -58,7 +58,7 @@ fn one_binding_serves_every_field() {
              fn f(u) { print(S(a: u)); }
              fn main() { let l: list[tensor[f32; 2, 3]] = [ones(2, 3)]; f(l); }"
         ),
-        "runtime error: field `a` of `S` should be `list[tensor[f32; N, N]]`, but it is `list[tensor[f32; 2, 3]]`"
+        "runtime error: field `a` of `S` should be `list[tensor[f32; N, N]]` (with N = 2), but it is `list[tensor[f32; 2, 3]]`"
     );
     assert_eq!(
         fails(
@@ -154,7 +154,7 @@ fn a_write_checks_the_result_where_the_type_doesnt_know() {
     assert_eq!(prints(&nested(2)), "1\n");
     assert_eq!(
         fails(&nested(3)),
-        "runtime error: field `l` of `R` should be `L[N]`, but it is `L[3]`"
+        "runtime error: field `l` of `R` should be `L[N]` (with N = 2), but it is `L[3]`"
     );
 }
 

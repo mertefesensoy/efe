@@ -836,6 +836,94 @@ impl Builtin {
     }
 }
 
+/// What an op does with the items of a list, a map or a generic enum. The
+/// specification's "Items" section has the ops of the first two kinds, and
+/// the inventory test compares it with [`OpKind::items`] and
+/// [`Builtin::items`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Items {
+    /// It gives an item, which is matched with its printed type (decision
+    /// 272).
+    Read,
+    /// It takes a container as a whole, and gives no item of it: another
+    /// container that carries the type on, or something without sizes.
+    Whole,
+    /// It takes no container, or hands one on as it is.
+    None,
+}
+
+impl Builtin {
+    /// What the built-in does with a container's items. No arm for the rest:
+    /// a new built-in has to say.
+    #[must_use]
+    pub const fn items(self) -> Items {
+        match self {
+            Self::Last => Items::Read,
+            Self::Len
+            | Self::Push
+            | Self::Pop
+            | Self::Insert
+            | Self::Remove
+            | Self::Concat
+            | Self::Get
+            | Self::Has
+            | Self::Keys
+            | Self::Values
+            | Self::Format => Items::Whole,
+            Self::Abs
+            | Self::Exp
+            | Self::Log
+            | Self::Sqrt
+            | Self::Round
+            | Self::Floor
+            | Self::Ceil
+            | Self::Sin
+            | Self::Cos
+            | Self::Tanh
+            | Self::Relu
+            | Self::Gelu
+            | Self::Sigmoid
+            | Self::Softmax
+            | Self::Sum
+            | Self::Mean
+            | Self::Max
+            | Self::Min
+            | Self::Norm
+            | Self::Argmax
+            | Self::ZerosLike
+            | Self::OnesLike
+            | Self::Finite
+            | Self::CrossEntropy
+            | Self::Embed
+            | Self::Unembed
+            | Self::Transpose
+            | Self::Reshape
+            | Self::Zeros
+            | Self::Ones
+            | Self::Normal
+            | Self::Uniform
+            | Self::Expand
+            | Self::Maximum
+            | Self::Minimum
+            | Self::Parameters
+            | Self::LoadIdx
+            | Self::LoadBytes
+            | Self::ReadText
+            | Self::ReadBytes
+            | Self::WriteText
+            | Self::WriteBytes
+            | Self::Randint
+            | Self::Sample
+            | Self::PrintText
+            | Self::Bytes
+            | Self::FromUtf8
+            | Self::FromUtf8Lossy
+            | Self::Parse
+            | Self::Chars => Items::None,
+        }
+    }
+}
+
 /// A named option of a built-in call: `axis:`, `mean:`, `std:`, `low:`,
 /// `high:`, `temperature:`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1198,6 +1286,53 @@ pub enum OpKind {
 }
 
 impl OpKind {
+    /// What the op does with the items of a container it takes. No arm for the
+    /// rest: a new op has to say.
+    #[must_use]
+    pub const fn items(&self) -> Items {
+        match self {
+            // `index` of a range is a list as a whole; the type tells.
+            Self::Index { .. }
+            | Self::For { .. }
+            | Self::Match { .. }
+            | Self::Call { .. }
+            | Self::CallMethod { .. } => Items::Read,
+            Self::Binary(BinOp::Eq | BinOp::Ne, ..)
+            | Self::ListNew(_)
+            | Self::MapNew(_)
+            | Self::EnumNew { .. }
+            | Self::IndexSet { .. }
+            | Self::Print(_) => Items::Whole,
+            Self::Builtin { func, .. } => func.items(),
+            Self::Const(_)
+            | Self::GlobalGet(_)
+            | Self::Dim { .. }
+            | Self::DimUnbound { .. }
+            | Self::Unary(..)
+            | Self::Binary(..)
+            | Self::Convert(_)
+            | Self::Adapt(_)
+            | Self::Array(_)
+            | Self::Range { .. }
+            | Self::Field { .. }
+            | Self::FieldSet { .. }
+            | Self::StructNew { .. }
+            | Self::LayerNew { .. }
+            | Self::Grad { .. }
+            | Self::Check { .. }
+            | Self::CheckCall { .. }
+            | Self::LocalGet(_)
+            | Self::LocalSet(..)
+            | Self::If { .. }
+            | Self::While { .. }
+            | Self::LogicThen { .. }
+            | Self::Yield(_)
+            | Self::Return(_)
+            | Self::Condition(_)
+            | Self::Unreachable => Items::None,
+        }
+    }
+
     /// True for the four terminators.
     #[must_use]
     pub const fn is_terminator(&self) -> bool {

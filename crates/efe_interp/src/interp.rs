@@ -66,9 +66,11 @@ use crate::{Options, Stats};
 mod checks;
 mod file_io;
 mod maps;
+mod reads;
 mod sites;
 pub(crate) mod sound;
 
+use reads::Kept;
 use sites::Site;
 
 /// What a region ended with.
@@ -142,6 +144,11 @@ pub(crate) struct Interp<'m, 'o> {
     types: Types<'m>,
     /// Carried types by function and operation (decisions 199 and 204).
     sites: Vec<Vec<Site>>,
+    /// Which values of each function are items matched with their printed type
+    /// when they are read (decision 272).
+    claims: Vec<Vec<bool>>,
+    /// Which parameters of each function name a size inside a container.
+    sized: Vec<Vec<bool>>,
     /// Which functions check a value against a type parameter of their own.
     checks_params: Vec<bool>,
     /// False to skip a map's type bookkeeping (`Options::map_types`).
@@ -156,6 +163,12 @@ impl<'m, 'o> Interp<'m, 'o> {
     pub(crate) fn new(m: &'m Module, out: &'o mut dyn Write, options: &Options) -> Self {
         let mut this = Self::bare(m, out, options);
         this.sites = m.functions.iter().map(|f| this.sites_of(f)).collect();
+        this.claims = m.functions.iter().map(|f| reads::claims_of(m, f)).collect();
+        this.sized = m
+            .functions
+            .iter()
+            .map(|f| reads::sized_containers(m, f))
+            .collect();
         this.checks_params = m.functions.iter().map(checks::checks_params).collect();
         this
     }
@@ -182,6 +195,8 @@ impl<'m, 'o> Interp<'m, 'o> {
             depth: 0,
             types: Types::new(m),
             sites: Vec::new(),
+            claims: Vec::new(),
+            sized: Vec::new(),
             checks_params: Vec::new(),
             map_types: options.map_types,
             sound: None,
@@ -632,7 +647,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             args
         };
         let mut deferred = Vec::new();
-        for (p, a) in f.params.iter().zip(args) {
+        for (k, (p, a)) in f.params.iter().zip(args).enumerate() {
             if let Some(d) = p.size_of {
                 if let Some(n) = a.tensor().and_then(Tensor::as_int) {
                     fr.env.dims.insert(d, i64::try_from(n).unwrap_or(i64::MAX));
@@ -640,7 +655,17 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             let shown = type_text(&a, &|d| self.m.def_name(d).to_owned());
             match self.conform(a, &p.ty, &mut fr.env, &mut deferred) {
-                Ok(v) => fr.values[p.value.0 as usize] = Some(v),
+                Ok(v) => {
+                    if self.sized[fr.func.0 as usize][k] {
+                        let got = self.argument_sizes(&v, &p.ty, &mut fr.env, &mut deferred);
+                        if let Some(got) = got {
+                            let what = format!("argument `{}` of `{}`", p.name, f.name);
+                            let fail = self.mismatch(Fail::new(""), &what, &p.ty, &got, &fr.env);
+                            return Err(self.fail(fail, at));
+                        }
+                    }
+                    fr.values[p.value.0 as usize] = Some(v);
+                }
                 Err(e) => {
                     let fail = self.mismatch(
                         e,
@@ -782,7 +807,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         let Some(arm) = chosen else {
             return Err(self.no_arm(&v, op.span));
         };
+        let carried = match &v {
+            Value::Enum(e) => e.ty.clone().filter(|t| t.flags & crate::carried::OPEN != 0),
+            _ => None,
+        };
         bind_arm(fr, arm, v);
+        if let Some(t) = carried {
+            self.match_bindings(fr, arm, &t, op.span)?;
+        }
         if self.sound.is_some() {
             for (_, b) in &arm.binds {
                 self.sound_value(f, fr, *b, "a binding of `match`", op.span);
@@ -892,7 +924,8 @@ impl<'m, 'o> Interp<'m, 'o> {
                 return Err(self.internal("a list loop without a list", op.span));
             };
             for i in 0..items.items.len() {
-                fr.values[var.0 as usize] = items.items.get(i);
+                let item = items.items.get(i).unwrap_or(Value::Unit);
+                fr.values[var.0 as usize] = Some(self.read_list(fr, *var, &items, item, op.span)?);
                 if self.sound.is_some() {
                     self.sound_value(f, fr, *var, "the variable of `for`", op.span);
                 }
@@ -1107,7 +1140,21 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             _ => return Ok(Flow::Next),
         };
-        let v = self.invoke(func, args, op.span, Some(op.span))?;
+        // A function gives out an item it read as its `T`, or of a size only
+        // this call's type says.
+        let claims = self.claims(fr, op.result);
+        let from = if claims {
+            Self::open_argument(&args)
+        } else {
+            None
+        };
+        let mut v = self.invoke(func, args, op.span, Some(op.span))?;
+        if claims {
+            let name = &self.m.function(func).name;
+            v = self.match_item(fr, op.result, v, op.span, |this| {
+                this.result_of(name, from.as_ref())
+            })?;
+        }
         fr.values[op.result.0 as usize] = Some(v);
         Ok(Flow::Next)
     }
@@ -1453,10 +1500,10 @@ impl<'m, 'o> Interp<'m, 'o> {
                     return self.text_index(fr, *base, indices, at);
                 }
                 if Self::is_list(fr, *base) {
-                    return self.list_index(fr, *base, indices, at);
+                    return self.list_index(fr, op.result, *base, indices, at);
                 }
                 if Self::is_map(fr, *base) {
-                    return self.map_index(fr, *base, indices, at);
+                    return self.map_index(fr, op.result, *base, indices, at);
                 }
                 let t = self.tensor(fr, *base, at, "an indexed value")?;
                 let mut items = Vec::with_capacity(indices.len());
@@ -1612,6 +1659,12 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
                 if matches!(vals.first(), Some(Value::Map(_))) {
                     return self.map_builtin(*b, vals, at);
+                }
+                if let (Builtin::Last, Some(Value::List(l))) = (*b, vals.first()) {
+                    let Some(v) = l.items.get(l.items.len().wrapping_sub(1)) else {
+                        return Err(fail(self, Fail::new("`last` of an empty list")));
+                    };
+                    return self.read_list(fr, op.result, l, v, at);
                 }
                 self.list_builtin(*b, vals, fr.func, op)
                     .map_err(|e| fail(self, e))
@@ -1803,12 +1856,6 @@ impl<'m, 'o> Interp<'m, 'o> {
                 ))
             })
         };
-        if b == Builtin::Last {
-            return list
-                .items
-                .get(len.wrapping_sub(1))
-                .ok_or_else(|| Fail::new("`last` of an empty list"));
-        }
         if Rc::strong_count(&list) > 1 {
             self.stats.copies += 1;
         }
@@ -1892,6 +1939,7 @@ impl<'m, 'o> Interp<'m, 'o> {
     fn list_index(
         &mut self,
         fr: &mut Frame,
+        id: ValueId,
         base: ValueId,
         indices: &[ValueId],
         at: Span,
@@ -1928,6 +1976,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                         at,
                     ));
                 }
+                // A list as a whole, so it may keep an open size.
                 Ok(Value::List(Rc::new(ListVal::with_items(
                     list.items.slice(a..b),
                     Rc::clone(&list.elem),
@@ -1936,7 +1985,10 @@ impl<'m, 'o> Interp<'m, 'o> {
             v => {
                 let k = v.tensor().and_then(Tensor::as_int);
                 match k.and_then(|k| usize::try_from(k).ok()).filter(|&k| k < n) {
-                    Some(k) => Ok(list.items.get(k).unwrap_or(Value::Unit)),
+                    Some(k) => {
+                        let v = list.items.get(k).unwrap_or(Value::Unit);
+                        self.read_list(fr, id, &list, v, at)
+                    }
                     None => Err(self.fail(self.bad_list_index(&v, k, n), at)),
                 }
             }
@@ -2520,10 +2572,12 @@ impl<'m, 'o> Interp<'m, 'o> {
         if let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) {
             let mut map = std::mem::take(map);
             let out = self.map_place_out(&mut map, &key_value, None, at);
+            let from = Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val));
+            let flags = map.val.flags;
             if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
                 *slot = map;
             }
-            return out;
+            return self.read_item(fr, op.result, flags, out?, at, |this| this.item_of(&from));
         }
         let Some(Value::List(list)) = Self::walk_place(fr, *s, down) else {
             return Err(self.internal("a moved item outside a list", at));
@@ -2538,9 +2592,12 @@ impl<'m, 'o> Interp<'m, 'o> {
         }
         let l = Rc::make_mut(list);
         l.changed();
+        let elem = Rc::clone(&l.elem);
         match l.items.take(i) {
             Value::Moved => Err(self.internal("a list item read after it was moved", at)),
-            v => Ok(v),
+            v => self.read_item(fr, op.result, elem.flags, v, at, |this| {
+                this.item_of(&Kept::List(elem.clone()))
+            }),
         }
     }
 
@@ -3261,23 +3318,41 @@ impl<'m, 'o> Interp<'m, 'o> {
         let mut want = String::new();
         write_ty(&mut want, ty, &ModuleNames(self.m));
         let mut bound = String::new();
-        if let Ty::Tensor(t) = ty {
-            let mut names: Vec<(String, i64)> = Vec::new();
-            for d in t.shape.prefix.iter().chain(&t.shape.suffix) {
-                if let Some(p) = d.poly() {
-                    for a in p.atoms() {
-                        if let Atom::Name(def) = a {
-                            if let Some(n) = env.dims.get(&def) {
-                                let name = self.m.def_name(def).to_owned();
-                                if !names.iter().any(|(x, _)| *x == name) {
-                                    names.push((name, *n));
-                                }
-                            }
+        // Another layer of the same declaration, whose sizes no type shows.
+        if let Ty::Layer { def, own: true } = ty {
+            if shown == self.m.def_name(*def) {
+                let sizes: Vec<String> = self
+                    .m
+                    .layer_of(*def)
+                    .into_iter()
+                    .flat_map(|l| &l.dims)
+                    .filter_map(|d| {
+                        let n = env.dims.get(d)?;
+                        Some(format!("{} = {n}", self.m.def_name(*d)))
+                    })
+                    .collect();
+                return Fail::new(format!(
+                    "{what} should be a `{want}` with the sizes of this one ({}), but its sizes \
+                     are others",
+                    sizes.join(", ")
+                ));
+            }
+        }
+        let mut names: Vec<(String, i64)> = Vec::new();
+        each_size(ty, &mut |d| {
+            for a in d.poly().into_iter().flat_map(Poly::atoms) {
+                if let Atom::Name(def) = a {
+                    if let Some(n) = env.dims.get(&def) {
+                        let name = self.m.def_name(def).to_owned();
+                        if !names.iter().any(|(x, _)| *x == name) {
+                            names.push((name, *n));
                         }
                     }
                 }
             }
-            let mut parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+        });
+        let mut parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+        if let Ty::Tensor(t) = ty {
             // The element type another argument settled, where this value
             // doesn't have it (decision 268).
             let held = shown.trim_start_matches("tensor[").split([';', ']']).next();
@@ -3286,13 +3361,28 @@ impl<'m, 'o> Interp<'m, 'o> {
                     parts.insert(0, format!("{} = {}", self.m.def_name(d), e.as_str()));
                 }
             }
-            if !parts.is_empty() {
-                bound = format!(" (with {})", parts.join(", "));
-            }
+        }
+        if !parts.is_empty() {
+            bound = format!(" (with {})", parts.join(", "));
         }
         Fail::new(format!(
             "{what} should be `{want}`{bound}, but it is `{shown}`"
         ))
+    }
+}
+
+/// Calls `f` with every size written in `ty`.
+fn each_size(ty: &Ty, f: &mut impl FnMut(&Dim)) {
+    match ty {
+        Ty::Tensor(t) => t.shape.prefix.iter().chain(&t.shape.suffix).for_each(f),
+        Ty::Struct { dims, args, .. } => {
+            dims.iter().for_each(&mut *f);
+            args.iter().for_each(|a| each_size(a, f));
+        }
+        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args.iter().for_each(|a| each_size(a, f));
+        }
+        _ => {}
     }
 }
 
