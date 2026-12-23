@@ -2140,6 +2140,22 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        is part of the normal test suite, with a short fuzz run.
      - A new cause joins the list and is fixed too, unless it needs a decision
        about the language.
+272. **An item is checked when it is read, and a carried type has a struct's
+     sizes.** A container may carry a size its printed type names as unknown,
+     and may cross a boundary like that. An item read from it never does: it
+     is matched with its printed type at the read, and a mismatch is a runtime
+     error there that names the container's type and the item's. A list of
+     sized structs carries their sizes, so reading one costs nothing extra.
+     Refusing or scanning such a container at the boundary, and printing the
+     item's size as unknown, were measured and not taken. This settles
+     decisions 255 and 264.
+273. **The check on read is part of what the reading ops mean.** No op and no
+     reason is printed for it, so typed programs keep their IR. The
+     specification lists every op and call it applies to, what is compared and
+     when it can be skipped, and what every op that takes a whole container
+     does. The inventory test fails if an op that reads an item is missing
+     from that list. The soundness mode accepts only the exceptions the
+     specification lists.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
