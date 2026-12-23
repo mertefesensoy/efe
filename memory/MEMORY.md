@@ -2521,8 +2521,8 @@ constants as patterns, unreachable arms, and the example.
   `1.2345678901234567e-10`, common in data files, takes the big-integer path:
   about 600 ns, where it took 200. It has to stay integer-only and fall back
   to big integers whenever it can't be sure of the rounding.
-- **TODO from G1b:** a bit-pattern conversion between signed and unsigned
-  types (record choice 8), if a backend needs one.
+- **Bits and wrapping** (record `2026-12-23-bits-and-wrapping.md`, decisions
+  284 to 288) close G1b's TODO about signed and unsigned bit patterns.
 - **Measure stack, don't guess it.** A deep construct's stack cost per
   stage is found by bisecting a thread's size with a small probe binary
   (`scratchpad/stackprobe`: path dependencies on the crates, a stage name,

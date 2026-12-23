@@ -215,7 +215,8 @@ commit; 3 differs from Rust (`0x_FF` is an error):
    range, as in Rust (decision 77's check, with the text as written). G1
    has no bit-pattern conversion between signed and unsigned types; masks
    and shifts cover instruction encoding (`(x << 56) >> 56` sign-extends).
-   A `bits` conversion is a TODO if a backend needs it.
+   A `bits` conversion is a TODO if a backend needs it (done since, as
+   `to_bits`: [record](2026-12-23-bits-and-wrapping.md)).
 9. **An untyped number under a bit operator becomes an integer** (unified
    with an `int` variable), so `1.5 & 1` is an error at compile time and
    `!5` is −6.

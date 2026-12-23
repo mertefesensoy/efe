@@ -67,6 +67,11 @@ fn check(b: {u}, c: bool) -> i64 {{
     bad = bad + differs(a[0], b) + differs(a[1], b) + differs(t[1, 0], b);
     bad = bad + differs(reshape(t, 4)[3], b) + differs(transpose(t, 0, 1)[1, 0], b);
     bad = bad + differs(expand(x, 3)[2], b) + differs(row(a)[1], b) + differs(t[0..1][0, 1], b);
+    // Whole tensors at once.
+    let both = to_bits(a);
+    let back = {t}_from_bits(both);
+    if both[0] != b || both[1] != b || to_bits(t)[1, 1] != b {{ bad = bad + 1; }}
+    bad = bad + differs(back[0], b) + differs(back[1], b);
     // Fields, payloads, maps.
     let mut s = Box(v: x, t: a, l: l, inner: Leaf(v: x));
     bad = bad + differs(s.v, b) + differs(s.t[1], b) + differs(s.l[0], b) + differs(s.inner.v, b);
