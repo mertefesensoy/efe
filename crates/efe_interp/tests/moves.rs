@@ -449,6 +449,11 @@ fn a_check_sees_what_moved_out() {
             sized("let i = p.a; p.b = u; print(p.b, i);", "2"),
             Ok("[1.0, 1.0] [1.0, 1.0]\n"),
         ),
+        // Out of the parameter itself, which nothing writes.
+        (
+            sized("let i = o.a; let mut q = o; q.b = u; print(q.b, i);", "3"),
+            Err("(with N = 2)"),
+        ),
         // A struct whose field moved out is still a valid one.
         (
             sized("let i = p.i.a; p.b = u; print(p.b, i);", "2"),

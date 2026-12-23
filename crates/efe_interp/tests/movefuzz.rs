@@ -576,6 +576,7 @@ struct W[type T] { t: T; s: T; r: list[T]; }
 struct D[type K, type V] where K: key { k: K; v: V; m: map[K, V]; p: Pair[V, K]; }
 enum Pair[type X, type Y] { Both(a: X, l: list[Y]), One(a: X) }
 fn u(x) -> _ { x }
+fn either(c, x, y) -> _ { if c { x } else { y } }
 fn list1(x) -> _ { push([], x) }
 fn list2(x, y) -> _ { push(push([], x), y) }
 fn map2(x, y) -> _ { let mut m: map[i64, _] = [:]; m[0] = x; m[1] = y; m }
@@ -701,11 +702,83 @@ fn change(r: &mut R, name: &str, kind: char, typed: u64) -> String {
     }
 }
 
+/// A loop that takes one place out, changes it and puts it back in every pass,
+/// beside a write that has a type in the last one.
+fn same_loop(r: &mut R, q: u32, typed: u64, out: &mut String) {
+    let (p, kind, beside) = [
+        ("g.l", 'l', "g.v"),
+        ("g.l", 'l', "g.v"),
+        ("g.m", 'm', "g.v"),
+        ("g.m", 'm', "g.v"),
+        ("b.r", 'r', "b.v"),
+        ("b.g.l", 'l', "b.g.v"),
+        ("b.r[k]", 'l', "b.v"),
+        ("d.m", 'm', "d.v"),
+        ("r[1]", 'l', "r[0][0]"),
+    ][usize::try_from(r.n(9)).expect("small")];
+    let passes = 2 + r.n(3);
+    write!(out, "for i{q} in 0..{passes} {{ let mut q{q} = {p}; ").unwrap();
+    let mut changes = String::new();
+    for _ in 0..1 + r.n(3) {
+        changes.push_str(&change(r, &format!("q{q}"), kind, typed * 4));
+        changes.push(' ');
+    }
+    let first = pick(r, &["u(1)", "u(3)", "u(300)"]);
+    let last = pick(r, &TYPED[..8]);
+    let write = format!(
+        "{beside} = either(i{q} == {}, {last}, {first}); ",
+        passes - 1
+    );
+    if r.n(3) == 0 {
+        out.push_str(&write);
+        out.push_str(&changes);
+    } else {
+        out.push_str(&changes);
+        out.push_str(&write);
+    }
+    write!(out, "{p} = q{q}; }}").unwrap();
+}
+
+/// A loop over the items of a list or map, by the loop's own key and others.
+fn key_loop(r: &mut R, q: u32, out: &mut String) {
+    let (p, kind) = [
+        ("r", 'l'),
+        ("l", 'v'),
+        ("m", 'v'),
+        ("b.r", 'l'),
+        ("g.l", 'v'),
+        ("g.m", 'v'),
+    ][usize::try_from(r.n(6)).expect("small")];
+    let i = format!("i{q}");
+    let next = format!("(i{q} + 1) % 2");
+    let keys = [i.as_str(), i.as_str(), "0", "1", "k", next.as_str()];
+    write!(out, "for i{q} in 0..2 {{ ").unwrap();
+    for j in 0..2 + r.n(4) {
+        let key = keys[usize::try_from(r.n(6)).expect("small")];
+        match r.n(6) {
+            0 => write!(out, "print({p}[{key}]); "),
+            1 | 2 => write!(out, "let a{q}x{j} = {p}[{key}]; print(a{q}x{j}); "),
+            3 if kind == 'l' => write!(out, "{p}[{key}] = push({p}[{key}], {}); ", number(r, 90)),
+            _ => write!(out, "{p}[{key}] = {}; ", value_of(r, kind, 90)),
+        }
+        .unwrap();
+    }
+    out.push('}');
+}
+
 fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut String) {
     for _ in 0..=r.n(3) {
         let (p, kind) = PLACES[usize::try_from(r.n(34)).expect("small")];
         let q = *names;
-        match r.n(if depth < 2 { 16 } else { 12 }) {
+        match r.n(if depth < 2 { 22 } else { 12 }) {
+            16..=18 => {
+                *names += 1;
+                same_loop(r, q, typed, out);
+            }
+            19..=21 => {
+                *names += 1;
+                key_loop(r, q, out);
+            }
             // Out, and perhaps changed there; read later, or not at all.
             0..=2 => {
                 *names += 1;
