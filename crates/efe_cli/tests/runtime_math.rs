@@ -45,6 +45,8 @@ struct Function {
     name: &'static str,
     module: &'static str,
     exact: fn(u32) -> exact::Verdict,
+    /// The hash of the code ([`code`]) that gave the nearest `f32` for all 2^32 arguments.
+    checked: Option<u64>,
     /// Argument and result, as bits. By C's Annex F, and by hand: no script made them.
     special: &'static [(u32, u32)],
 }
@@ -54,6 +56,7 @@ const FUNCTIONS: &[Function] = &[
         name: "exp",
         module: "exp",
         exact: exact::exp,
+        checked: Some(0xB64B_216F_6F55_D24D),
         special: &[
             (0x0000_0000, 0x3F80_0000), // 0: 1
             (0x8000_0000, 0x3F80_0000), // -0: 1
@@ -73,6 +76,7 @@ const FUNCTIONS: &[Function] = &[
         name: "log",
         module: "log",
         exact: exact::log,
+        checked: None,
         special: &[
             (0x0000_0000, 0xFF80_0000), // 0: -infinity
             (0x8000_0000, 0xFF80_0000), // -0: -infinity
@@ -92,6 +96,7 @@ const FUNCTIONS: &[Function] = &[
         name: "sin",
         module: "sincos",
         exact: exact::sin,
+        checked: None,
         special: &[
             (0x0000_0000, 0x0000_0000), // 0: 0
             (0x8000_0000, 0x8000_0000), // -0: -0
@@ -109,6 +114,7 @@ const FUNCTIONS: &[Function] = &[
         name: "cos",
         module: "sincos",
         exact: exact::cos,
+        checked: None,
         special: &[
             (0x0000_0000, 0x3F80_0000), // 0: 1
             (0x8000_0000, 0x3F80_0000), // -0: 1
@@ -126,6 +132,7 @@ const FUNCTIONS: &[Function] = &[
         name: "tanh",
         module: "tanh",
         exact: exact::tanh,
+        checked: None,
         special: &[
             (0x0000_0000, 0x0000_0000), // 0: 0
             (0x8000_0000, 0x8000_0000), // -0: -0
@@ -623,6 +630,50 @@ fn the_scalar_form_gives_the_same() {
     }
 }
 
+/// What the results of a function depend on: its module, the shared parts, and the tables
+/// that its module names. Without comments and empty lines.
+fn code(f: &Function) -> String {
+    let lines = |name: &str| -> String {
+        read(&format!("runtime/math/{name}.efe"))
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("//"))
+            .map(|l| format!("{l}\n"))
+            .collect()
+    };
+    let module = lines(f.module);
+    let tables = lines("tables");
+    let named = |table: &str| {
+        let name = table.split(':').next().expect("a name");
+        module
+            .match_indices(&format!("tables.{name}"))
+            .any(|(at, found)| {
+                let after = module[at + found.len()..].chars().next();
+                !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+    };
+    let used: Vec<&str> = tables.split("pub let ").filter(|t| named(t)).collect();
+    module + &lines("parts") + &used.concat()
+}
+
+/// The tests here can't notice every change: a table entry that is off by 2^-37 makes one
+/// result in many thousands wrong. Only the check of all arguments can, so this test asks
+/// for it whenever the code isn't the one that passed it.
+#[test]
+fn the_code_is_the_one_that_was_checked() {
+    for f in FUNCTIONS {
+        let hash = fnv1a(code(f).bytes());
+        println!("{}: {hash:016x}", f.name);
+        if let Some(checked) = f.checked {
+            assert!(
+                hash == checked,
+                "the code of `{}` has changed. Check it for all arguments (see the top of \
+                 this file), and then put 0x{hash:016X} into `checked`",
+                f.name
+            );
+        }
+    }
+}
+
 /// Nothing in the functions may depend on the platform or hide a rounding: no other math
 /// function, no reduction, no branch.
 #[test]
@@ -828,6 +879,7 @@ fn every_f32() {
                 .map(|x| format!("0x{x:08X}"))
                 .collect();
             println!("the hash of their hashes is {hash:016x}");
+            println!("the hash of the code is {:016x}", fnv1a(code(f).bytes()));
             println!("{} hard cases: {}", hard.len(), hard.join(", "));
         }
     }

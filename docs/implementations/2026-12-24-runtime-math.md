@@ -287,6 +287,11 @@ an exhaustive test covers all of the code, and the port stays line by line.
 more precision: its own rounding errors would need the analysis that the check is meant to
 replace.
 
+**math-6. More precision than `f32` needs.** The hard cases show that `exp` and `log` could do without
+five of their operations' results (section 6). They stay: they cost a few additions and
+multiplications, and without them correct rounding would hold only because no argument happens to be
+unlucky. `f64` needs the same steps anyway.
+
 ## 6. Verification
 
 ```bash
@@ -311,6 +316,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `a_sum_is_rounded_once` | `parts.round32` on sums on, beside and one `f64` away from the middle between two `f32`s |
 | `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
 | `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
+| `the_code_is_the_one_that_was_checked` | The code of `exp` is what passed for all 2^32 arguments. The other functions join when they have passed |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
 Only Windows 11, x86-64, rustc 1.95.0 so far.
@@ -324,26 +330,41 @@ form is compared at the reference points and the special values. Beyond those, a
 script ran it at 100,000 random arguments for each function and compared the results with
 `exact.py`: none was wrong (efe.exe built in release from 17c4f1f).
 
-**Faults made on purpose.** Each was made in the source, and `runtime_math` ran in a debug build.
+**Hard cases.** The run also lists every argument whose exact result lies within `2^-25` of a step of the
+middle between two `f32`s: 34 for `exp` and 134 for `log`. They are in the reference files, where Python
+found the same results. A change that moves the result by less than `2^-25` of a step can only make one
+of these arguments wrong, and all of them are tested. So such a change is either noticed or harmless.
 
-| Fault | Tests that failed |
+**What the tests can't notice.** Between that and an error of about `2^-10` of a step there is a gap. With
+one entry of `EXP_POWER` off by `2^-37` every point passes: only one argument in 32 uses the entry, and
+only one of those in some thousands is near enough to a middle. The check of all arguments does find
+such an error, so the code is tied to it. `the_code_is_the_one_that_was_checked` holds a hash of the
+code that passed: the module, `parts.efe` and the tables that the module names, without comments. When it
+changes, the test fails and asks for the check again.
+
+**Faults made on purpose.** Each was planted in a copy of the sources, one at a time, and `runtime_math`
+ran in a release build. Each of these makes at least one test fail, besides the one that compares the
+hash of the code:
+
+| Function | Faults |
 |---|---|
-| `exp`: a wrong entry of `EXP_POWER` | 2 |
-| `exp`: infinity from 88.5 on, not 89 | 2 |
-| `exp`: the NaN isn't fixed | 3 |
-| `log`: negative arguments don't give a NaN | 4 |
-| `log`: +infinity for 0 | 3 |
-| `exp`: `1/5!` in place of `1/6!` | none |
-| `exp`: no `EXP_STEP_LO` | none |
-| `log`: an entry of `LOG_LO` is 0 | none |
-| `log`: without what `base + r` loses | none |
-| `log`: the series ends at `r^7/7` | none |
-| both: no rounding to an odd `f64` | none |
+| `exp` | infinity from 88.5 on, not 89; the NaN isn't fixed; `1/5!` in place of `1/6!`; the series lacks `r^5/5!`; no `EXP_STEP_LO` |
+| `log` | negative arguments don't give a NaN; +infinity for 0; an entry of `LOG_LO` is 0; the series ends at `r^5/5`; no `LN2_LO` |
+| `sin`, `cos` | `1/4!` in place of `1/3!`; infinity isn't a NaN; the last bit of the third word of `TURN`; a lost sign; a cosine from the wrong point of the turn |
+| `tanh` | the NaN isn't fixed; 1 from 8.5 on; a wrong coefficient of `s^5` |
+| `round32` | no step to an odd number; a step from an odd one; a step of half the size inwards; the sign of the sum ignored; no step for a loss below 0 |
 
-So `cargo test` doesn't guard the last bits yet: these faults change the value by so little that no
-reference point is near enough to a middle. `make_tables.py --check` does find the zero in `LOG_LO`.
-The run over all arguments lists the ones nearest to a middle. They go into the reference
-files, and then the six get another try.
+These make none fail, for the reason above: each moves the result by at most about `2^-28` of a step. So they
+change no `f32`, and the code is a little more precise than it has to be.
+
+| Function | Faults |
+|---|---|
+| `exp` | the last bit of an entry of `EXP_POWER`; no `EXP_REST`; the series ends at `r^6/6!`; the sum is rounded to an `f64` first |
+| `log` | without what `base + r` loses; the series ends at `r^7/7` |
+
+For `sin`, `cos` and `tanh` the hard cases are still to come. Until then a fault of that size there isn't
+known to be harmless: the last bit of the fourth word of `TURN`, or the series of `tanh` used up to
+1/4, make no test fail.
 
 ## 7. Related Docs
 
