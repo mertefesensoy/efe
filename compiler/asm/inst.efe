@@ -36,8 +36,10 @@
 //   where `.text` wants one and nowhere else, and what follows it, names and local
 //   labels defined twice or never, jumps out of a function, `call` of a name outside
 //   `.text`, anything but `.p2align` in `.text` before its first label that isn't local
-//   (so `.byte 1` and `.L1:` too), bytes in `.bss`, labels in a section without
-//   bytes, and an address in the same section whose distance doesn't fit in 32 bits.
+//   (so `.byte 1` and `.L1:` too), instructions and local labels in another section,
+//   bytes in `.bss`, labels in a section without bytes, a section of more than 2^30
+//   bytes, a `name + n` that is neither inside the name's section nor at its end, and
+//   an import slot with an offset.
 //
 // So nothing is checked twice, and each side can rely on what the comments below
 // promise. A line's error is reported before the next line is read. What only the
@@ -94,7 +96,7 @@ pub enum Statement {
     Address(how: object.How, to: Name),
     /// `.ascii`, with the escapes replaced. It may be empty.
     Ascii(bytes: list[u8]),
-    /// `.zero`: `n` is from 0 to 2^31 - 1.
+    /// `.zero`: `n` is from 0 to 2^30.
     Zero(n: i64),
 }
 
@@ -138,6 +140,7 @@ pub struct Place {
 pub let NONE = -1;
 
 /// A name in an operand or a directive, what is added to its address, and the column
-/// of the name. `add` fits in 32 bits with its sign. `object.is_name` accepts the
-/// name. Whether it is defined, `assemble` finds out.
+/// of the name. `add` fits in 32 bits with its sign: one that doesn't can't stay inside
+/// a section, so the parser refuses it at once. `object.is_name` accepts the name.
+/// Whether it is defined, and `add` stays inside its section, `assemble` finds out.
 pub struct Name { text: str; add: i64; col: i64; }
