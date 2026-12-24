@@ -186,8 +186,8 @@ leaves 0 there. The text said that the walk of a dead object skips such a 0, but
 too, nor that they drop the part they replace. Followed to the letter, the section's own first example leaks or crashes. Now
 one table says what an op drops of what it took, replaced or took out, and one part of the section says what may meet a 0.
 A key that a map has already is in that table too. The listing ran natively, and without its test for 0 it crashed.
-The model had hidden this, since its `drop` passed over a 0 everywhere. Now exactly the two places of the text may meet
-one, anything else is a fault, and the keys of maps have counts. 76 planted mistakes were noticed, each by the run with real
+The model had hidden this, since its `drop` passed over a 0 everywhere. Then exactly the two places of the text might meet
+one (three since the fourth check, above), anything else was a fault, and the keys of maps had counts. 76 planted mistakes were noticed, each by the run with real
 counts and none by the checker of the steps, which takes the table of operands and the types with a count from the backend.
 
 **Draft 8 of the assembly contract** makes the table "AVX2 and F16C" part of the contract, and every instruction that isn't
