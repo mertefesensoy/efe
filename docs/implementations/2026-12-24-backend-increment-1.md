@@ -599,6 +599,9 @@ ignores them, so it has to be changed when increment 5 comes.
 **A third one stays for good:** on a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the line above where the interpreter goes on, because
 it writes up to 65,536 bytes at once (section 11). It takes an unusual parent process, and no test compares it.
 
+**A fourth one was found in S5, and the owner hasn't seen it yet:** if stderr can't be written, `efe run` ends with status 101 after an error, because `eprint!` panics (run, with a handle that may only be
+read). The native program ends with 3, as section 11 says. The test pins 3 for it, and compares only stdout.
+
 ### Questions about the design
 
 All eight are settled with the list above. Track E had answered them in `backend.md` at 02fb03f. They stay here because that text names them by number.

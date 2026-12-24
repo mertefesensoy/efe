@@ -6,7 +6,7 @@
 mod backend_common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use backend_common::{
     Program, assemble, compile, compile_with, file, modules, program, raw, runtime, runtime_line,
@@ -140,23 +140,51 @@ fn from_environment(text: &str) -> String {
     )
 }
 
-/// Runs each case of a program natively and in the interpreter, and compares them. Gives the
-/// native outputs.
-#[track_caller]
-fn cases_agree(test: &str, source: &dyn Fn(&str) -> Program, count: usize) -> Vec<Output> {
-    let folder = folder(test);
-    let got = compile(&[source(WHICH)]).remove(0);
-    let exe = build(&folder, &got, &from_environment);
-    (0..count)
-        .map(|case| {
-            let program = source(&WHICH.replace('0', &case.to_string()));
-            write(&folder, &program);
-            let want = output(&mut interpreter(&folder, &program));
-            let native = output(Command::new(&exe).env("EFE_CASE", case.to_string()));
-            same(&native, &want, &format!("{test}, case {case}"));
-            native
-        })
-        .collect()
+/// A program with cases: the native one, and its source for the interpreter.
+struct Cases<'a> {
+    folder: PathBuf,
+    exe: PathBuf,
+    source: &'a dyn Fn(&str) -> Program,
+}
+
+impl<'a> Cases<'a> {
+    /// `source` gives the program with this line in place of `WHICH`.
+    #[track_caller]
+    fn new(test: &str, source: &'a dyn Fn(&str) -> Program) -> Self {
+        let folder = folder(test);
+        let got = compile(&[source(WHICH)]).remove(0);
+        let exe = build(&folder, &got, &from_environment);
+        Self {
+            folder,
+            exe,
+            source,
+        }
+    }
+
+    fn native(&self, case: usize) -> Command {
+        let mut command = Command::new(&self.exe);
+        command.env("EFE_CASE", case.to_string());
+        command
+    }
+
+    /// Run it before the next call, which writes other source files.
+    fn interpreter(&self, case: usize) -> Command {
+        let program = (self.source)(&WHICH.replace('0', &case.to_string()));
+        write(&self.folder, &program);
+        interpreter(&self.folder, &program)
+    }
+
+    /// Runs a case natively and in the interpreter, and compares them.
+    #[track_caller]
+    fn agree(&self, case: usize) -> Output {
+        let native = output(&mut self.native(case));
+        same(
+            &native,
+            &output(&mut self.interpreter(case)),
+            &format!("case {case}"),
+        );
+        native
+    }
 }
 
 /// The program of the slice: a sum, and a sum that no `i64` holds.
@@ -164,14 +192,16 @@ fn cases_agree(test: &str, source: &dyn Fn(&str) -> Program, count: usize) -> Ve
 fn slice() {
     let src = text(&file("slice.efe"));
     assert_eq!(src.matches(WHICH).count(), 1);
-    let got = cases_agree("slice", &|which| program(&src.replace(WHICH, which)), 2);
-    assert_eq!(got[0].status.code(), Some(0));
-    assert_eq!(got[1].status.code(), Some(3));
-    assert_eq!(got[1].stdout, b"sum: 5\n");
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("slice", &source);
+    assert_eq!(cases.agree(0).status.code(), Some(0));
+    let stopped = cases.agree(1);
+    assert_eq!(stopped.status.code(), Some(3));
+    assert_eq!(stopped.stdout, b"sum: 5\n");
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
-/// and a carriage return ends one of its lines.
+/// and a carriage return ends one of its lines. The module's error stands in line 1003.
 #[test]
 fn reports() {
     let source = |which: &str| {
@@ -199,14 +229,15 @@ fn reports() {
                  if which() == 8 {{ c11(5000000000000000000); }}\n\
              }}\n"
         );
-        let shapes = "pub fn grow(\n    n: i64) -> i64 {\n    let größer = n +\n        \
+        let shapes = "\n".repeat(1000)
+            + "pub fn grow(\n    n: i64) -> i64 {\n    let größer = n +\n        \
             5000000000000000000; größer\n}\n";
-        modules("main.efe", &main, &[("geo.shapes", shapes)])
+        modules("main.efe", &main, &[("geo.shapes", &shapes)])
     };
-    let got = cases_agree("reports", &source, 9);
-    assert_eq!(got[0].status.code(), Some(0));
-    for (case, got) in got.iter().enumerate().skip(1) {
-        assert_eq!(got.status.code(), Some(3), "case {case}");
+    let cases = Cases::new("reports", &source);
+    assert_eq!(cases.agree(0).status.code(), Some(0));
+    for case in 1..=8 {
+        assert_eq!(cases.agree(case).status.code(), Some(3), "case {case}");
     }
 }
 
@@ -221,7 +252,8 @@ fn with_fault(test: &str, faults: &[(&str, &str, &str)]) -> String {
         })
     };
     let src = "fn f() {\n    print(\"a\", \"b\");\n}\n\nfn main() { f(); }\n";
-    let got = compile_with(&runtime(&change), &raw(), &[program(src)]).remove(0);
+    let raw = change("raw.s", raw());
+    let got = compile_with(&runtime(&change), &raw, &[program(src)]).remove(0);
     let exe = build(&folder(test), &got, &str::to_owned);
     show(&output(&mut Command::new(exe)))
 }
@@ -295,4 +327,114 @@ fn prints_more_than_the_buffer_holds() {
     );
     let got = agrees("buffer", &program(&src));
     assert_eq!(got.stdout.len(), 65_536 + 2 + 65_536 + 66_003);
+}
+
+// ----- Where the output goes -----
+
+/// Case 0 prints a line, case 1 a line before an error, and case 2 more than a pipe holds.
+fn some_output(which: &str) -> Program {
+    let long = "0123456789abcdef".repeat(64);
+    program(&format!(
+        "fn add(a: i64, b: i64) -> i64 {{ a + b }}\n{which}\
+         fn line() {{ print(\"{long}\"); }}\n\
+         fn eight() {{ line(); line(); line(); line(); line(); line(); line(); line(); }}\n\
+         fn all() {{ eight(); eight(); eight(); eight(); eight(); eight(); eight(); eight(); }}\n\
+         fn main() {{\n    print(\"a line\");\n    \
+             if which() == 1 {{ add(9223372036854775807, 1); }}\n    \
+             if which() == 2 {{ all(); all(); all(); }}\n}}\n"
+    ))
+}
+
+/// Stdout or stderr that can't be written, and one file for both.
+#[test]
+fn streams() {
+    let cases = Cases::new("streams", &some_output);
+    let note = cases.folder.join("read-only.txt");
+    std::fs::write(&note, "").expect("write a file");
+    // A file that is open for reading only, so every write to it fails.
+    let closed = || std::fs::File::open(&note).expect("open a file");
+
+    // The reader goes away, as with `| head`. That is no error.
+    let gone = |command: &mut Command| {
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run a program");
+        drop(child.stdout.take());
+        child.wait_with_output().expect("run a program")
+    };
+    let native = gone(&mut cases.native(2));
+    assert_eq!(show(&native), "status Some(0)\n");
+    same(
+        &native,
+        &gone(&mut cases.interpreter(2)),
+        "without a reader",
+    );
+
+    // Both say what is wrong, but only the interpreter knows Windows' words for it.
+    for case in [0, 1] {
+        let native = output(cases.native(case).stdout(closed()));
+        let want = "status Some(2)\nerror: cannot write to stdout: Windows error 5\n";
+        assert_eq!(show(&native), want, "case {case}");
+        let other = show(&output(cases.interpreter(case).stdout(closed())));
+        let start = "status Some(2)\nerror: cannot write to stdout: ";
+        assert!(other.starts_with(start), "case {case}: {other}");
+    }
+
+    // The status says that there was an error, even if nothing can be said about it. The
+    // interpreter ends with 101 here, a panic in Rust, so only stdout is compared.
+    let native = output(cases.native(1).stderr(closed()));
+    assert_eq!(show(&native), "status Some(3)\na line\n");
+    let other = output(cases.interpreter(1).stderr(closed()));
+    assert_eq!(native.stdout, other.stdout);
+
+    // What was printed stands before the report.
+    let both = |command: &mut Command| {
+        let path = cases.folder.join("both.txt");
+        let to = std::fs::File::create(&path).expect("create a file");
+        let other = to.try_clone().expect("the same file again");
+        let status = command.stdout(to).stderr(other).status();
+        (status.expect("run a program").code(), text(&path))
+    };
+    let native = both(&mut cases.native(1));
+    assert!(
+        native.1.starts_with("a line\nruntime error: "),
+        "{native:?}"
+    );
+    assert_eq!(native, both(&mut cases.interpreter(1)));
+}
+
+/// Windows may take fewer bytes than asked.
+#[test]
+fn writes_in_small_parts() {
+    let few = (
+        "raw.s",
+        "  lea r9, [rbp - 16] ",
+        "  cmp r8, 3\n  jbe .L3\n  mov r8d, 3\n.L3:\n  lea r9, [rbp - 16] ",
+    );
+    assert_eq!(with_fault("small", &[few]), "status Some(0)\na b\n");
+}
+
+/// Windows says that it took no byte, and gives no reason. The bytes are there all the same,
+/// because here only the answer is wrong.
+#[test]
+fn stops_if_nothing_is_written() {
+    let none = ("raw.s", "  mov eax, dword ptr [rbp - 16]", "  mov eax, 0");
+    assert_eq!(
+        with_fault("nothing", &[none]),
+        "status Some(2)\na b\nerror: cannot write to stdout: failed to write the buffered data\n"
+    );
+}
+
+/// A program without a stdout: Windows gives it no handle. What it prints is lost, and that
+/// is no error.
+#[test]
+fn runs_without_stdout() {
+    let none = (
+        "raw.s",
+        "  call qword ptr [rip + __imp_GetStdHandle]",
+        "  call qword ptr [rip + __imp_GetStdHandle]\n  mov eax, 0",
+    );
+    assert_eq!(with_fault("no-stdout", &[none]), "status Some(0)\n");
 }

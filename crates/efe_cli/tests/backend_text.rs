@@ -75,6 +75,16 @@ fn the_whole_text() {
     );
 }
 
+/// The same input gives the same text, whatever was compiled before it in this process.
+#[test]
+fn the_same_text_twice() {
+    let slice = program(&text(&file("slice.efe")));
+    let other = program("fn main() { print(\"another\", 7_i64); }");
+    let got = compile(&[slice.clone(), other, slice]);
+    assert_eq!(got[0], got[2]);
+    assert_ne!(got[0], got[1]);
+}
+
 /// A user's own module `raw` is a module like any other.
 #[test]
 fn a_program_may_have_a_module_raw() {
