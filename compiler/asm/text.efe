@@ -77,7 +77,7 @@ pub fn next(r0: Reader) -> Reader {
 
 let END = "expected the end of the line";
 /// The largest number of a `.zero`.
-let ZERO_MAX = 2147483647;
+let ZERO_MAX = 1073741824;
 
 /// Reads a comment, if there is one, and the end of the line, and goes to the next
 /// line. `want` is the error if something else is there. After an error the place
@@ -260,7 +260,7 @@ fn address(r0: Reader, how: object.How, want: str) -> Reader {
     let mut r = r0;
     r.c = operand.name(r.c, want);
     let from = r.c.pos;
-    r.c = operand.addend(r.c, operand.ADDEND_MAX);
+    r.c = operand.addend(r.c, operand.ADDEND_MIN, operand.ADDEND_MAX);
     r.c.name.add = r.c.num;
     r.got.is = inst.Statement.Address(how: how, to: r.c.name);
     let bare = r.c.pos == from;

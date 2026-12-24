@@ -1,5 +1,6 @@
 # Every form of the dialect that the parser tells apart, each spelled in the one way that
-# `write.efe` spells it. The instructions exist, so LLVM takes this file too.
+# `write.efe` spells it. The instructions exist, and every offset stays inside its section, so
+# LLVM takes this file too.
 .intel_syntax noprefix
 
 # Sections and padding.
@@ -96,8 +97,6 @@ _start:
   mov rax, qword ptr [rip + str.0]
   mov rax, qword ptr [rip + str.0 + 8]
   mov rax, qword ptr [rip + str.0 - 8]
-  mov rax, qword ptr [rip + str.0 + 2147483647]
-  mov rax, qword ptr [rip + str.0 - 2147483648]
   lea rax, [rip + str.0]
   mov dword ptr [rip + global.x + 4], 5
 
@@ -146,8 +145,6 @@ global.x:
   .quad str.0
   .quad str.0 + 8
   .quad str.0 - 8
-  .quad str.0 + 2147483647
-  .quad str.0 - 2147483648
 
 .bss
 global.Y_2:
@@ -156,6 +153,8 @@ global.Y_2:
 
 .section .rdata,"dr"
 .p2align 0
+pad.0:
+  .zero 8
 str.0:
   .ascii ""
   .ascii " !#$%&'()*+,-./0123456789:;<=>?@AZ[]^_`az{|}~"
@@ -167,10 +166,11 @@ str.0:
 .p2align 2
 unwind.0:
   .byte 1, 4, 2, 5, 4, 3, 1, 80
+pad.1:
+  .long 0
 
 .section .pdata,"dr"
 pdata.0:
   .rva _start
   .rva end.0 + 1
-  .rva unwind.0
-  .rva unwind.0 - 4
+  .rva pad.1 - 8

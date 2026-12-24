@@ -19,10 +19,13 @@ import asm.inst;
 
 // ----- Limits -----
 
-/// The largest displacement: 32 bits with a sign. The smallest is one further from 0.
+/// A displacement has 32 bits with its sign.
+let DISPLACEMENT_MIN = -2147483648;
 let DISPLACEMENT_MAX = 2147483647;
-/// The same for what is added to a name.
-pub let ADDEND_MAX = 2147483647;
+/// What is added to a name only has to fit in an `i64` here. How far it may go depends on
+/// the name's section, which `assemble` knows.
+pub let ADDEND_MIN = -9223372036854775808;
+pub let ADDEND_MAX = 9223372036854775807;
 /// The largest number of a local label.
 let LOCAL_MAX = 9223372036854775807;
 
@@ -142,6 +145,9 @@ fn remark(src: str, at: i64, end: i64) -> str {
     if is_local(src, at) {
         return ": only a jump takes a local label";
     }
+    if src[at..end] == "__imp_" {
+        return ": an import slot has the name of its function behind `__imp_`";
+    }
     for i in at..end {
         if src[i] >= 65 && src[i] <= 90 {
             return ": words are lowercase";
@@ -235,16 +241,24 @@ pub fn eat_word(c0: Cursor, word: str) -> Cursor {
 /// Reads a number into `num`, `big` and `fits`: `[ "-" ]` and decimal digits without
 /// a leading zero, or `0x` and hexadecimal digits. `want` is the error if none is there.
 pub fn number(c0: Cursor, want: str) -> Cursor {
+    let from = blanks(c0.src, c0.pos);
+    if byte(c0.src, from) == 45 {
+        unsigned(c0, from + 1, true, "expected a digit after `-`")
+    } else {
+        unsigned(c0, from, false, want)
+    }
+}
+
+/// Reads the number at `first`, which has no sign of its own, as `number` does. If
+/// `minus`, a sign in front of it makes it negative.
+fn unsigned(c0: Cursor, first: i64, minus: bool, want: str) -> Cursor {
     let mut c = c0;
-    let from = blanks(c.src, c.pos);
-    let minus = byte(c.src, from) == 45;
-    let first = if minus { from + 1 } else { from };
     if byte(c.src, first) == 48 && byte(c.src, first + 1) == 120 {
         return hexadecimal(c, first + 2, minus);
     }
     let end = digits_end(c.src, first);
     if end == first {
-        return wrong(c, first, if minus { "expected a digit after `-`" } else { want });
+        return wrong(c, first, want);
     }
     if end > first + 1 && c.src[first] == 48 {
         return wrong(c, first, "expected a decimal number without a leading zero");
@@ -381,9 +395,9 @@ pub fn name(c0: Cursor, want: str) -> Cursor {
     c
 }
 
-/// Reads `+ n` or `- n`, if one is there, into `num`: 0 if none is. It is from
-/// `-most - 1` to `most`, and `n` has no sign of its own.
-pub fn addend(c0: Cursor, most: i64) -> Cursor {
+/// Reads `+ n` or `- n`, if one is there, into `num`: 0 if none is. It is from `least`,
+/// which is negative, to `most`, and `n` has no sign of its own.
+pub fn addend(c0: Cursor, least: i64, most: i64) -> Cursor {
     let mut c = c0;
     let sign = blanks(c.src, c.pos);
     let minus = byte(c.src, sign) == 45;
@@ -395,11 +409,12 @@ pub fn addend(c0: Cursor, most: i64) -> Cursor {
     if byte(c.src, from) == 45 {
         return wrong(c, from, "expected a number without a sign");
     }
-    c.pos = from;
-    c = between(c, 0, if minus { most + 1 } else { most }, "expected a number");
-    // A number that was refused may be -2^63, which has no opposite.
-    if c.ok && minus {
-        c.num = -c.num;
+    // The sign belongs to the value from the start: -2^63 fits in an `i64`, and 2^63 doesn't.
+    c = unsigned(c, from, minus, "expected a number");
+    if c.ok && (!c.fits || c.big || c.num < least || c.num > most) {
+        let end = c.pos;
+        let last = if minus { str(least)[1..] } else { str(most) };
+        return outside(c, from, end, f"0 to {last}");
     }
     c
 }
@@ -520,7 +535,7 @@ fn address(c0: Cursor, bits: i64) -> Cursor {
     match byte(c.src, from) {
         48..58 | 45 => {
             // A displacement alone has its sign like any other number.
-            c = between(c, -DISPLACEMENT_MAX - 1, DISPLACEMENT_MAX, "expected a number");
+            c = between(c, DISPLACEMENT_MIN, DISPLACEMENT_MAX, "expected a number");
             at.disp = c.num;
             c = eat(c, "]");
             c.got = inst.Operand.Mem(bits: bits, at: at);
@@ -551,7 +566,7 @@ fn address(c0: Cursor, bits: i64) -> Cursor {
             at.scale = c.num;
         }
     }
-    c = last_part(c, DISPLACEMENT_MAX);
+    c = last_part(c, DISPLACEMENT_MIN, DISPLACEMENT_MAX);
     at.disp = c.num;
     c.got = inst.Operand.Mem(bits: bits, at: at);
     c
@@ -618,16 +633,16 @@ fn index(c0: Cursor, from: i64) -> Cursor {
 fn relative(c0: Cursor, bits: i64) -> Cursor {
     let mut c = eat(c0, "+");
     c = name(c, "expected a name");
-    c = last_part(c, ADDEND_MAX);
+    c = last_part(c, ADDEND_MIN, ADDEND_MAX);
     c.name.add = c.num;
     c.got = inst.Operand.Rip(bits: bits, to: c.name);
     c
 }
 
 /// Reads the end of an address: `+ n` or `- n` into `num`, as `addend` does, and `]`.
-fn last_part(c0: Cursor, most: i64) -> Cursor {
+fn last_part(c0: Cursor, least: i64, most: i64) -> Cursor {
     let from = c0.pos;
-    let mut c = addend(c0, most);
+    let mut c = addend(c0, least, most);
     let at = blanks(c.src, c.pos);
     if byte(c.src, at) != 93 {
         return wrong(c, at, if c.pos == from { "expected `+`, `-` or `]`" } else { "expected `]`" });

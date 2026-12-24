@@ -102,6 +102,22 @@ rax:
 a.b::
     1:5: expected the end of the line, but found `:`
 
+// an import slot without a function
+__imp_:
+    1:1: expected a label, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+__imp_
+    1:1: expected an instruction, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+call __imp_
+    1:6: expected a register, a number, an address or a label, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+call qword ptr [rip + __imp_]
+    1:23: expected a name, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+call qword ptr [__imp_]
+    1:17: expected a 64-bit register, `rip` or a number, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+.quad __imp_
+    1:7: expected a number or a name, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+.rva __imp_ + 8
+    1:6: expected a name, but found `__imp_`: an import slot has the name of its function behind `__imp_`
+
 // directives
 .globl a.b
     1:1: expected a directive, but found `.globl`
@@ -205,10 +221,10 @@ a.b::
     1:11: expected `+`, `-` or the end of the line, but found `1`
 .quad a.b + 1 + 1
     1:15: expected the end of the line, but found `+`
-.quad a.b + 2147483648
-    1:13: expected a number from 0 to 2147483647, but found `2147483648`
-.quad a.b - 2147483649
-    1:13: expected a number from 0 to 2147483648, but found `2147483649`
+.quad a.b + 9223372036854775808
+    1:13: expected a number from 0 to 9223372036854775807, but found `9223372036854775808`
+.quad a.b - 9223372036854775809
+    1:13: expected a number from 0 to 9223372036854775808, but found `9223372036854775809`
 .rva
     1:5: expected a name, but found the end of the line
 .rva 1
@@ -220,9 +236,9 @@ a.b::
 .zero
     1:6: expected a number, but found the end of the line
 .zero -1
-    1:7: expected a number from 0 to 2147483647, but found `-1`
-.zero 2147483648
-    1:7: expected a number from 0 to 2147483647, but found `2147483648`
+    1:7: expected a number from 0 to 1073741824, but found `-1`
+.zero 1073741825
+    1:7: expected a number from 0 to 1073741824, but found `1073741825`
 .zero 1, 2
     1:8: expected the end of the line, but found `,`
 
@@ -457,10 +473,10 @@ mov rax, [rip - a.b]
     1:15: expected `+`, but found `-`
 mov rax, [rip a.b]
     1:15: expected `+`, but found `a.b`
-mov rax, [rip + a.b + 2147483648]
-    1:23: expected a number from 0 to 2147483647, but found `2147483648`
-mov rax, [rip + a.b - 2147483649]
-    1:23: expected a number from 0 to 2147483648, but found `2147483649`
+mov rax, [rip + a.b + 9223372036854775808]
+    1:23: expected a number from 0 to 9223372036854775807, but found `9223372036854775808`
+mov rax, [rip + a.b - 9223372036854775809]
+    1:23: expected a number from 0 to 9223372036854775808, but found `9223372036854775809`
 mov rax, [rip + a.b + c.d]
     1:23: expected a number, but found `c.d`
 mov rax, [rip + a.b*2]

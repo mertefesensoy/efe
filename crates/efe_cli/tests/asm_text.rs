@@ -163,7 +163,8 @@ mod reference {
     }
 
     fn is_name(w: &str) -> bool {
-        w.starts_with('_') || (w.contains('.') && w.starts_with(|c: char| c.is_ascii_alphabetic()))
+        (w.starts_with('_') && w != "__imp_")
+            || (w.contains('.') && w.starts_with(|c: char| c.is_ascii_alphabetic()))
     }
 
     /// `.L<n>` in its one spelling.
@@ -191,11 +192,13 @@ mod reference {
         }
     }
 
-    /// Nothing, `+ n` or `- n`, as it is written back.
-    fn addend(t: &[Tok]) -> Option<String> {
+    /// Nothing, `+ n` or `- n`, as it is written back. It has `bits` bits with its sign.
+    fn addend(t: &[Tok], bits: u32) -> Option<String> {
         match t {
             [] => Some(String::new()),
-            [P(_, sign @ ('+' | '-')), N(_, n)] if *n < (1 << 31) + i128::from(*sign == '-') => {
+            [P(_, sign @ ('+' | '-')), N(_, n)]
+                if *n < (1 << (bits - 1)) + i128::from(*sign == '-') =>
+            {
                 Some(if *n == 0 {
                     String::new()
                 } else {
@@ -213,9 +216,11 @@ mod reference {
         let reg = |r: &str| LONG.contains(&r);
         let index = |r: &str| reg(r) && r != "rsp";
         let scale = |s: &i128| [2, 4, 8].contains(s);
+        let mut bits = 32;
         let (start, rest) = match t {
             [W(_, "rip"), P(_, '+'), W(at, name), rest @ ..] if is_name(name) => {
                 columns.push_str(&format!("@{at}"));
+                bits = 64;
                 (format!("rip + {name}"), rest)
             }
             [W(_, b), P(_, '+'), W(_, i), P(_, '*'), N(_, s), rest @ ..]
@@ -232,7 +237,7 @@ mod reference {
             [W(_, b), rest @ ..] if reg(b) => ((*b).to_owned(), rest),
             _ => return None,
         };
-        Some(start + &addend(rest)?)
+        Some(start + &addend(rest, bits)?)
     }
 
     /// One operand without the commas around it.
@@ -287,13 +292,13 @@ mod reference {
                 _ => return None,
             },
             [W(_, ".zero"), rest @ ..] => match signed(rest)? {
-                (n, []) if (0..1 << 31).contains(&n) => format!(".zero {n}"),
+                (n, []) if (0..=1 << 30).contains(&n) => format!(".zero {n}"),
                 _ => return None,
             },
             [W(_, ".ascii"), S(s)] => format!(".ascii {}", string(s)?),
             [W(_, w @ (".quad" | ".rva")), W(at, name), rest @ ..] if is_name(name) => {
                 columns = format!("@{at}");
-                format!("{w} {name}{}", addend(rest)?)
+                format!("{w} {name}{}", addend(rest, 64)?)
             }
             [
                 W(_, w @ (".byte" | ".short" | ".long" | ".quad")),
@@ -491,7 +496,8 @@ fn spellings_are_read() {
             "lea rax, [rip + rax.0]",
             "1:1 [5 10@17] lea rax, [rip + rax.0]",
         ),
-        ("call __imp_", "1:1 [6@6] call __imp_"),
+        ("call __imp_x", "1:1 [6@6] call __imp_x"),
+        (".rva __imp", "1:1 [@6] .rva __imp"),
         ("_:", "1:1 [] _:"),
         ("mov.x:", "1:1 [] mov.x:"),
         ("A.$:", "1:1 [] A.$:"),
@@ -641,13 +647,13 @@ fn numbers_end_where_they_should() {
         (".long ", -(1 << 31), (1 << 32) - 1, ""),
         (".quad ", -(1 << 63), (1 << 64) - 1, ""),
         (".byte 1, ", -128, 255, ", 1"),
-        (".zero ", 0, (1 << 31) - 1, ""),
+        (".zero ", 0, 1 << 30, ""),
         (".p2align ", 0, 12, ""),
         ("lea rax, [", -(1 << 31), (1 << 31) - 1, "]"),
         ("lea rax, [rbx + rcx*2 + ", 0, (1 << 31) - 1, "]"),
         ("lea rax, [rbx - ", 0, 1 << 31, "]"),
-        ("lea rax, [rip + a.b - ", 0, 1 << 31, "]"),
-        (".quad a.b + ", 0, (1 << 31) - 1, ""),
+        ("lea rax, [rip + a.b - ", 0, 1 << 63, "]"),
+        (".quad a.b + ", 0, (1 << 63) - 1, ""),
     ];
     let decimal = |n: i128| n.to_string();
     let hexadecimal = |n: i128| {
@@ -792,11 +798,9 @@ fn changed_text_is_read_or_refused() {
     let forms = text(&file("forms.s"));
     let errors = errors();
     // The refused texts too: a change may mend one, or break it in another way.
-    let good: Vec<&str> = forms
-        .lines()
-        .filter(|l| !l.is_empty())
-        .chain(errors.iter().map(|(src, _)| src.trim_end_matches('\n')))
-        .collect();
+    let mut good: Vec<&str> = forms.lines().filter(|l| !l.is_empty()).collect();
+    let fine = good.len();
+    good.extend(errors.iter().map(|(src, _)| src.trim_end_matches('\n')));
     let accepted: usize = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..4)
             .map(|k| {
@@ -808,7 +812,7 @@ fn changed_text_is_read_or_refused() {
                         // Good lines come three times as often as refused ones.
                         let sources: Vec<String> = (0..50)
                             .map(|_| {
-                                let only = if r.below(4) > 0 { 140 } else { good.len() };
+                                let only = if r.below(4) > 0 { fine } else { good.len() };
                                 mutant(&mut r, &good[..only])
                             })
                             .collect();
