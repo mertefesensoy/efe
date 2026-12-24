@@ -49,7 +49,7 @@ use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
 
 use crate::builtins;
-use crate::carried::{RtTy, Types};
+use crate::carried::{RtTy, Types, parts};
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
@@ -3131,7 +3131,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             // A part that moved out is held to the type it left (decision 292).
             (ty, Value::Moved(was)) => {
                 if let Some(t) = was.ty() {
-                    self.fit(ty, t, env, deferred, &mut checks::Binds::new(), 0, 0)
+                    self.fit(ty, t, env, deferred, &mut checks::Binds::new(), 0)
                         .map_err(|_| Fail::new(""))?;
                 }
                 Ok(Value::Moved(was))
@@ -3189,7 +3189,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .as_ref()
                     .is_some_and(|t| t.flags & crate::carried::WEAK != 0)
                 {
-                    let target = self.types.target(ty, &[], &[], 0);
+                    let target = self.types.target(ty, &[], &[]);
                     self.convert(Value::Enum(e), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::Enum(e))
@@ -3200,7 +3200,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             // type). One carrying weak numbers converts (decision 197).
             (Ty::Map { .. }, Value::Map(map)) => {
                 if (map.key.flags | map.val.flags) & crate::carried::WEAK != 0 {
-                    let target = self.types.target(ty, &[], &[], 0);
+                    let target = self.types.target(ty, &[], &[]);
                     self.convert(Value::Map(map), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::Map(map))
@@ -3208,7 +3208,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             (Ty::List { .. }, Value::List(l)) => {
                 if l.elem.flags & crate::carried::WEAK != 0 {
-                    let target = self.types.target(ty, &[], &[], 0);
+                    let target = self.types.target(ty, &[], &[]);
                     self.convert(Value::List(l), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::List(l))
@@ -3439,28 +3439,23 @@ impl<'m, 'o> Interp<'m, 'o> {
 
 /// Calls `f` with every size written in `ty`.
 fn each_size(ty: &Ty, f: &mut impl FnMut(&Dim)) {
-    match ty {
-        Ty::Tensor(t) => t.shape.prefix.iter().chain(&t.shape.suffix).for_each(f),
-        Ty::Struct { dims, args, .. } => {
-            dims.iter().for_each(&mut *f);
-            args.iter().for_each(|a| each_size(a, f));
+    for ty in parts(ty) {
+        match ty {
+            Ty::Tensor(t) => t
+                .shape
+                .prefix
+                .iter()
+                .chain(&t.shape.suffix)
+                .for_each(&mut *f),
+            Ty::Struct { dims, .. } => dims.iter().for_each(&mut *f),
+            _ => {}
         }
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().for_each(|a| each_size(a, f));
-        }
-        _ => {}
     }
 }
 
 /// True if `ty` names the type parameter `p`.
 fn names_type(ty: &Ty, p: DefId) -> bool {
-    match ty {
-        Ty::Param(q) => *q == p,
-        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(|a| names_type(a, p))
-        }
-        _ => false,
-    }
+    parts(ty).any(|t| matches!(t, Ty::Param(q) if *q == p))
 }
 
 /// Takes the value in `place`, leaving that it moved, with its type and the
@@ -3480,16 +3475,11 @@ pub(crate) fn names_size(ty: &Ty, d: DefId) -> bool {
         x.poly()
             .is_some_and(|p| p.atoms().any(|a| a == Atom::Name(d)))
     };
-    match ty {
+    parts(ty).any(|ty| match ty {
         Ty::Tensor(t) => t.shape.prefix.iter().chain(&t.shape.suffix).any(names),
-        Ty::Struct { dims, args, .. } => {
-            dims.iter().any(names) || args.iter().any(|a| names_size(a, d))
-        }
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(|a| names_size(a, d))
-        }
+        Ty::Struct { dims, .. } => dims.iter().any(names),
         _ => false,
-    }
+    })
 }
 
 /// `B = 3, T = 5` for the sizes `p` names that `env` binds, as ` (with …)`.

@@ -9,7 +9,7 @@ use efe_check::ty::Ty;
 use efe_ir::{Builtin, FuncId, Function, Op, OpKind, ValueId};
 
 use super::Interp;
-use crate::carried::{RtTy, UNKNOWN, WEAK};
+use crate::carried::{RtTy, UNKNOWN, WEAK, parts};
 use crate::value::{EnumVal, Fields, ListVal, Value};
 
 /// One of these replaces the old map-only entry at the same index.
@@ -56,12 +56,11 @@ impl Site {
 
 /// True if `ty` says `_` for the size of a tensor or a struct in it.
 fn open_size(ty: &Ty) -> bool {
-    match ty {
+    parts(ty).any(|ty| match ty {
         Ty::Tensor(t) => t.shape.prefix.contains(&Dim::Unknown),
-        Ty::Struct { dims, args, .. } => dims.contains(&Dim::Unknown) || args.iter().any(open_size),
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => args.iter().any(open_size),
+        Ty::Struct { dims, .. } => dims.contains(&Dim::Unknown),
         _ => false,
-    }
+    })
 }
 
 impl Interp<'_, '_> {
@@ -140,11 +139,10 @@ impl Interp<'_, '_> {
                 let Ty::List { args } = ty(base)? else {
                     return None;
                 };
-                let elem = args.first()?;
-                if elem != ty(item)? {
-                    return None;
-                }
-                self.types.closed(elem).map(Site::Push)
+                // One type has one node.
+                let elem = self.types.closed(args.first()?)?;
+                let item = self.types.closed(ty(item)?)?;
+                Rc::ptr_eq(&elem, &item).then_some(Site::Push(elem))
             }
             (OpKind::StructNew { .. } | OpKind::FieldSet { .. }, Ty::Struct { def, args, .. })
                 if !args.is_empty() || self.m.struct_of(*def)?.type_params.is_empty() =>
