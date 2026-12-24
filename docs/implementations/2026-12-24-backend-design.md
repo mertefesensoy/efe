@@ -59,7 +59,7 @@ here:
 | backend-design-9 | The prologue ends with `mov rbp, rsp`, so one unwind record serves every frame | One record for each frame size |
 | backend-design-10 | Probes from 4,096 bytes of frame on, before `sub rsp` | Relying on the guard area being larger than one page, as it is on this machine |
 | backend-design-11 | A write tests whether the part it replaces is 0, and `drop` doesn't | `drop` tests always: two more instructions at every drop, and an address that is 0 by mistake would pass without a word. Or the backend proves that a part is there: it can't, since that depends on counts and branches |
-| backend-design-12 | The third net refuses a `-` in an address and says what it doesn't see. It doesn't follow an address through variables, arguments, results or memory | Refuse every `-` whose result goes into a variable or an argument. Lengths are `u64` as addresses are, so that would refuse right code, such as `raw.write_file(h, at + done, n - done)` |
+| backend-design-12 | The third net refuses a `-` where an address starts and in its chain of additions, not in a term that is added, and says what it doesn't see. It doesn't follow an address through variables, arguments, results or memory | Refuse every `-` whose result goes into a variable or an argument. Lengths are `u64` as addresses are, so that would refuse right code, such as `raw.write_file(h, at + done, n - done)` |
 
 **The owner's answers after the first version** (2026-12-24): a sum starts from its first term, and the sum
 of nothing is `0.0` (F12); the first of equal numbers wins (F13); the order of additions stays, is decided
@@ -143,6 +143,16 @@ The random generator is written down, with its seeding and `randint`. The three 
 
 *A question for the owner:* the sentence for F17 says "in full and no size in it is `_`". A size that is left out, as in `Option[M]`, has
 to count as `_` there. The seed does it that way, and the IR prints `M[_]` and `M` alike. The sentence itself is unchanged.
+
+**The fourth check** (`backend-7a4ab81.md`), with the lead's decisions (`_lead\plans\backend-md-4.md`). First what touches increment 1:
+
+- The third net refused the read of a frame's place, which the report of an error needs, and also right code such as `s + 32 + (n - 1)`. Now only the
+  start and the chain of additions must be free of a `-`. The price is one more thing that it doesn't see, `raw.state() + (xs - raw.state())`, which the
+  stricter rule found. It is on the list.
+- `# plain` stood free for every line that the file with the prologue prints. In the program's code the scan now allows it only on the store of a stack probe.
+- Import slots are harmless only in `raw.s`, and no operand touches the saved `rbp` or the return address. The second matters: `pop rbp` would hand the caller an
+  object as its frame. Two simple rules close it, one for `rbp` and one for `rsp`.
+- **Open, for the owner:** whether each line goes out at once, as in the seed (finding 3). The text says nothing about it yet.
 
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
@@ -238,6 +248,12 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - **Names without brackets (F17),** again with that `efe.exe`: 28 types as the argument of a list, an `Option` and a map, each
   made empty, its type hidden, and handed to a place with `str` and to one of its own type. All 168 programs do what the three
   paragraphs say, and the error names the type that they give (`_lead\probes\lead\left\f17\gen.py`).
+- **The two nets, after the fourth check,** with the same scripts and the `efe.exe` of a24b0b4: the scan finds 99 of 99 planted pieces and accepts 33 harmless ones, and of the
+  checker's 47 lines still 42. The third net accepts 33 right functions, and the runtime of increment 1 as it stood on 2026-12-25. Of 57 mistakes it finds 48, or 45 in a file that may call `plain`
+  and `numbers`. Neither has anything against the listings here, or against `slice.s`, `calls.s` and `raw.s` of that day.
+- **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
+  4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
+  faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 

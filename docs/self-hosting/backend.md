@@ -850,20 +850,29 @@ changes.
 
    - it adds a constant of at least 4 to its registers: `[rax + 16]`, `[rax + rcx*8 + 32]`. So
      `[rax]`, `[rax + 0]`, `[rax + 2]`, `[rax - 8]`, `[rax + rcx*8]` and `[rcx*8]` are errors;
-   - or it is `rsp` or `rbp` with a constant, and no index: `[rsp + rax]` and `[rbp + rax*8]` are
-     errors;
+   - or it is `rsp` or `rbp`, alone or with a constant, and no index: `[rsp]` and `[rbp - 16]` are
+     fine, `[rsp + rax]` and `[rbp + rax*8]` are errors;
    - or it is `[rip + name]`, without an offset, and the name isn't an object's. The word of the
      label says that: `const`, `layout` (a layout table of section 5), `places`, `lines`, `files`,
-     `text`, `global`, and all of `rt.raw.…` and `__imp_…` aren't objects. `str`, `empty`, `none`
-     and `type` (a type node) are, and only `lea` may name them. **A word on neither list is an
-     error,** so a new kind of label has to be put on one of them first. With an offset, as in
-     `[rip + const.3 + 32]`, the operand could reach the object that comes next.
+     `text`, `global` and all of `rt.raw.…` aren't objects. `str`, `empty`, `none` and `type` (a type
+     node) are, and only `lea` may name them. `__imp_…` is harmless only inside a function
+     `rt.raw.…`, because the stubs there are all that calls Windows, and `ReadFile` can write over a
+     count. **A word on neither list is an error,** so a new kind of label has to be put on one of
+     them first. With an offset, as in `[rip + const.3 + 32]`, the operand could reach the object
+     that comes next.
 
    **`rsp` and `rbp` are harmless only as long as no other address gets into them.** So they change
    in these ways and no other: `push rbp`, `mov rbp, rsp`, `sub rsp, N` with a number,
    `lea rsp, [rbp]`, and `pop rbp` right before `ret`. Section 11 asks the same of `raw.s`. A `mov`
    may copy one of them to another place. Any other instruction with one of them outside of an
    address is an error, such as `mov rbp, rax`, and so is any other `push` or `pop`.
+
+   **No operand touches the saved `rbp` or the return address,** the 16 bytes from `[rbp]` on. If a
+   home were stored there, `pop rbp` would put an object's address into `rbp`, and the caller would
+   look for its homes inside that object. So an operand that starts from `rbp` ends at or below it,
+   or starts at `[rbp + 16]` or above. One that starts from `rsp` lies within the `N` bytes of the
+   function's own `sub rsp, N`. (`lea` touches nothing. A report reads the chain of frames through
+   `raw.frame()` and another register.)
 
    **Bytes in `.text` are an error,** because an instruction written with `.byte` has no operand to
    look at: `.byte 0x83, 0x38, 0x01` is `cmp dword ptr [rax], 1`. In `.text` the scan accepts
@@ -882,7 +891,8 @@ changes.
    | Allowed | Why |
    |---|---|
    | Lines that end with `# count`, printed by `count.efe` | They are the counts |
-   | Lines that end with `# plain`, printed for the runtime's `raw.load…` and `raw.store…`, and by the loop of stack probes | The third net has checked the address; a probe writes below the stack |
+   | In functions of the runtime: lines that end with `# plain`, printed for `raw.load…` and `raw.store…` | The third net has checked the address |
+   | In the program's functions and `_start`: `# plain` on `mov dword ptr [rcx], eax` right after `sub rcx, 4096`, and nowhere else | The loop of stack probes ([section 8](#8-the-stack)), which writes below the stack |
    | In `raw.s`: `copy`, `copy_up`, `fill` and the kernels, each by its full name | They get addresses of bytes and elements, which the third net checks where Efe passes them on |
 
    A mark or a name on this list excuses a missing constant, and a name also `rep movsb` and
@@ -890,9 +900,10 @@ changes.
 
    **A mark that comes from another place is an error too,** but the scan can't see it, because a
    text doesn't say who printed a line. A test on the backend's source does it: `# count` stands only
-   in `count.efe`, and `# plain` only in the two files that print the lines of the second row. In
-   `raw.s` the scan accepts no mark at all. A mark put together from pieces, as `"# " + "count"`,
-   would pass that test.
+   in `count.efe`, and `# plain` only in the file that replaces the calls of `raw` and in the one
+   that prints the prologue. The second may print every other op too. So the scan looks itself where
+   `# plain` stands in the program's code, which the same file prints. In `raw.s` it accepts no mark
+   at all. A mark put together from pieces, as `"# " + "count"`, would pass the test on the source.
 
    **What the scan doesn't see:**
 
@@ -907,8 +918,8 @@ changes.
    If one of these changes a count, the first net still finds it. A read that way passes all three.
 3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
    a load and a comparison of registers, and a `raw.copy` of a whole object also copies its count.
-   The first two nets don't see that, since the loads of `raw` are marked. So
-   the check looks at every address that the runtime's Efe code gives to a function of `raw`.
+   The first two nets don't see that, since the loads of `raw` are marked. So the check looks at
+   every address that the runtime's Efe code gives to a function of `raw`.
 
    **Which parameters are addresses** stands in the check, with one row for each function of `raw`:
    the first of `load…`, `store…` and `fill`, both of `copy` and `copy_up`, every one that a kernel
@@ -922,8 +933,10 @@ changes.
 
    - The start is a parameter, a variable, or what `raw.load64` or a function gave. It can't be a
      product, a conversion, an `if` or a `wrapping_sub`.
-   - There is no `-` in the sum. One inside a product is fine, as in `xs + 32 + (n - 1) * 8`: a `u64`
-     is never below 0 and `+` is checked, so what is added to the start can't move it back.
+   - Neither the start nor the chain of additions is a `-`: `(xs - 16) + 16` and `xs + 32 - 8` are
+     errors. A term that is added may be one, or have one inside, as in `s + 32 + (n - 1)` and
+     `xs + 32 + (n - 1) * 8`. A `u64` is never below 0 and `+` is checked, so what is added can't
+     move the start back.
    - A function that starts an address with a parameter and adds no such constant, as
      `store(at, step, p)` and a hash over `at + i` do, puts the same demand on its callers. One that
      generated code calls may have no such parameter.
@@ -935,7 +948,12 @@ changes.
    such memory may call it: those for free blocks, the blocks of maps, output, Windows' texts, the
    chain of frames, and the tables of places, lines and files. **The files that copy, free, compare
    and print objects never need it.** A layout table starts with a 0 that nobody reads, so all its
-   addresses add at least 4.
+   addresses add at least 4. Two things follow for the report of an error:
+
+   - **The word before a frame,** which holds its place, is `raw.load32(raw.plain(f - 4))`. The other
+     spelling, `raw.plain(f) - 4`, is an error, because the chain ends in a `-`.
+   - **`plain` holds only in the sum where it stands,** not over the result of a function. If
+     `place_at(p)` gives `raw.places() + (p - 1) * 12`, its callers write `raw.plain(place_at(p))`.
 
    **A tensor's numbers** are reached through `raw.numbers(t)`, which loads the address at +24. A sum
    may start with it, as in `raw.numbers(t) + i * 4`. The same load written as `raw.load64(t + 24)`
@@ -949,9 +967,9 @@ changes.
      again;
    - in the files that may call them, `plain` and `numbers` with the wrong thing: `raw.plain(xs)`, or
      `raw.numbers(xs)` for a struct;
-   - an object further back in a sum that needs no constant. `raw.plain(n) + xs` looks like the right
-     `raw.plain(buffer) + used`, and in `raw.state() + (xs - raw.state()) * 1` the product hides the
-     `-`.
+   - an object that isn't the start of the sum. `raw.plain(n) + xs` looks like the right
+     `raw.plain(buffer) + used`. In `raw.state() + (xs - raw.state())` and `n + (xs - 16) + 16` the
+     `-` is in a term that is added.
 
    **Why a `-` isn't refused everywhere.** That would close the first of these. But lengths are `u64`
    as addresses are, and right code needs a `-` in variables and arguments:
@@ -2659,17 +2677,17 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
-| The second net for counts | A script, on 69 ways to reach a count, to change `rsp` or `rbp`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 26 harmless pieces; the 396 lines of listings here, and 2,303 lines of the files they come from | All 79 found and nothing harmless. In the listings only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The second net for counts | A script, on 89 ways to reach a count, to change `rsp`, `rbp` or what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 33 harmless pieces; the 396 lines of listings here, 2,303 lines of the files they come from, and the 299 lines of the first two expected texts and of `raw.s` in increment 1 | All 99 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of Windows and of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
-| The third net for counts | A script, on 25 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers and two kernels | All accepted, with `plain` and `numbers` each in its own files |
-| The same with a mistake | The 14 earlier ones, 25 of the checker's and 10 more, each in a file that may call `plain` and `numbers` and in one that may not | In the file that may: 14, 20 and 6 found. In the other: 14, 21 and 8. What passes is on the third net's list in section 6 |
+| The third net for counts | A script, on 33 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, and the places of a report. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
+| The same with a mistake | The 14 earlier ones, 25 of the checker's and 18 more, each in a file that may call `plain` and `numbers` and in one that may not | In the file that may: 14, 19 and 12 found. In the other: 14, 20 and 14. What passes is on the third net's list in section 6 |
 | Pipes that don't wait, the path of a module, and `randint` | Six programs on a full pipe and 20,000 lines through three pipes with a reader, beside a program in C; 26 spellings of the entry's path; 50 numbers against a version in Python | As in sections 11, 9 and 10. An entry in a root was only read, and no native program was run on a pipe |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
 | `max`, `min`, `maximum`, `minimum` as in section 10, `f32` and `f64` | In assembly against the rules in C: 64 pairs of special values, and 4,680 rows of one to four, in lanes; the pairs one at a time too | None different. With the operands of `minimum` exchanged, 128 were |
 | Where a sum starts | Rust, `f32` and `f64`, 16,104 rows of one to four special values: from the first term, from `-0.0` and from `+0.0`, for `sum` and the terms of `norm`, `softmax` and `cross_entropy` | From `-0.0`, none different. From `+0.0`, only sums of nothing but `-0.0` |
-| The kernel for `bf16` | In assembly against the rule of `round.rs`: every upper half of an `f32` with 8 lower halves, 524,288 numbers with 2,046 NaNs, now bit for bit also for NaNs | None different. With something added to a NaN, 896 were wrong, and without 0x40, 1,022 |
+| The kernel for `bf16` | The listing in assembly against the rule of `round.rs`, written by its definition in C: every `f32`, 4,294,967,296 values with all 16,777,214 NaNs, bit for bit. The program saves `xmm6` and `xmm7` around the kernel, which an earlier one didn't | None different |
 | The fixed NaN and the least numbers | `convert` in the seed from `f32` and `f64` to each narrow type; `vcvtps2ph` and `cvtsd2ss` on this processor; MXCSR at the start of a program without C's runtime | As the table of section 10; `1f80` |
 | The integer rules of section 10 | A model on 64-bit words against exact integers in Python: 8 ops for every pair of the nine types, `neg` and `abs`, at the edges, 243,040 results | None different. With the text of the first version, 11,819 were |
 | Integers to `f32`, `f64` and `bf16` | The steps of section 10 in Rust, 3,001,927 integers with those beside every halfway point | None different. Through the nearest `f64`, 84 of the `bf16` ones were |
