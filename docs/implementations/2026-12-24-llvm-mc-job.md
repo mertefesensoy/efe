@@ -16,6 +16,7 @@ replaces `cases.txt` and `check.py` once it exists.
 |---|---|
 | `.github/workflows/llvm-mc.yml` | New: on each pull request, installs Ubuntu's `llvm-22`, checks that it is 22.1.2, and compares |
 | `.github/llvm-mc/cases.txt` | New: 189 cases, each with the bytes and relocations that the contract expects |
+| `.github/llvm-mc/integers.txt` | New: 1,905 cases of the encoder's integer instructions, a copy of track C's test file at 209d6e3 |
 | `.github/llvm-mc/check.py` | New: assembles each case alone and compares `.text` and its relocations |
 
 ## Implementation Approach

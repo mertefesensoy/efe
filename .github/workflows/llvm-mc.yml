@@ -39,3 +39,5 @@ jobs:
           fi
       - name: Compare
         run: python3 .github/llvm-mc/check.py /usr/lib/llvm-22/bin/llvm-mc .github/llvm-mc/cases.txt
+      - name: Compare the encoder's integer cases
+        run: python3 .github/llvm-mc/check.py /usr/lib/llvm-22/bin/llvm-mc .github/llvm-mc/integers.txt
