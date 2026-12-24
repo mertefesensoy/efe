@@ -452,7 +452,7 @@ fn largest_text() {
     let files = [
         (code_of(139) + "ret\n", ""),
         (code_of(140) + "  ret\n", "18:3"),
-        (code_of(135) + ".p2align 2, 0xcc\nfn.b:\nret\n", ""),
+        (code_of(137) + ".p2align 2, 0xcc\nfn.b:\n", ""),
         (code_of(135) + ".p2align 4, 0xcc\nfn.b:\n", "18:1"),
         // 140 and 141 bytes, 3 of them because the jump is long.
         (jump(7) + "fn.b:\n", ""),
