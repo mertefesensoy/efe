@@ -229,7 +229,9 @@ A weak number may add 32, "made by `/`", or 64, "made by a bit operation". The l
 a weak integer from a division never becomes a float, and an error about the other has its own hint
 (read).
 
-**Which ops pass the marks on** (run in untyped code, 54 expressions):
+**Which ops pass the marks on** (run in untyped code, 54 expressions, and 28 more by the
+coordinator). **This is open, as F18:** the IR text says only that such an integer "never becomes a
+float". The rules below are the seed's, which the coordinator recommends to the owner:
 
 - `+ - * / % **`, `&`, `|` and `^` give the marks of both sides and their own, and a shift those of
   its left side. `neg`, `!`, `round`, `floor`, `ceil` and `reshape` keep them. So does everything
@@ -2315,6 +2317,12 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 | **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors. | Not now. Decided again in increment 8. If the order changes, the interpreter and native code change in the same PR | By then the cost can be measured |
 | **Is a key of another type in a map an error if the map holds an equal number?** Only untyped code can ask | Yes, always. A lookup takes the keys that `index_set` could store (F16, section 5) | Otherwise it depends on what the map holds whether a program stops |
 | **Is a user's own module `raw` refused?** | No, it is an ordinary module (section 3) | Refusing it later would break programs, and allowing it costs nothing |
+
+### Still open
+
+| | Question | This document says |
+|---|---|---|
+| F18 | What does an op give whose operand is a weak integer from a division? | The seed's rule: arithmetic, bit operations, shifts from the left side, `neg`, `!`, `round`, `floor`, `ceil` and `reshape` pass the mark on, and every other op loses it (section 4) |
 
 ### Risks
 
