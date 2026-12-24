@@ -167,6 +167,8 @@ Then what belongs before increments 3 and 4:
   `rt.free.object` needs the mark `# count`. I chose the mark because it is one word in `count.efe`, and without it a wrong call has no operand that a net could look at.
 - **A write past the end of an object** is on both lists of what the nets don't see, and gets tests at the limit of each size.
 - The second word of a global takes a `lea` first. The scan refuses the shorter form.
+- An empty `list[tensor[f32]]` carries nothing, because its rank is unknown, though the IR prints no `_`. The table has a row for it now.
+- On a pipe that doesn't wait, the seed can also stop where a native program finishes. The text named only the other direction.
 - In gradual code, a list and a map may be checked whole before the part is back, like a struct.
 
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
@@ -270,6 +272,8 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   24 programs, the IR reader on six files, and 1,100 random programs, 2,200 runs, none wrong and no object left. In the 500 new ones the copy took over a 0 502 times. In the 600 older
   ones it never did, so they couldn't have found this. Of 87 planted mistakes 85 were noticed, and the other two change nothing, since the value has no count. An analysis that takes too much
   failed in 11 of 80 runs. The checker's own model, which also takes parts before branches and with early returns, was right with the new rule in 460 programs.
+- **The small points of the fourth check,** with that `efe.exe` (`net4\p10\rank.py` and `late.py`): 36 empty containers of `tensor[f32]`, `tensor[f32; _]`, `tensor[f32; 3]` and a struct with a tensor,
+  of which 4 aren't Efe, because a tensor or such a struct can't be a key; and a pipe of 4,096 bytes whose reader comes late, three runs each for the seed and a C program.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.

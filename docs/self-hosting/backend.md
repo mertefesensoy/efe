@@ -504,14 +504,15 @@ For an enum, the fields can matter too:
 | `list.new : list[T]`, `: list[tensor[E; 3]]`, `: list[tensor[f32; N]]`, `: list[@S[N]]`, `: list[tensor[f32; ..S]]`, `: list[list[T]]` | Static | `list` of a node of kind 1 | 255 |
 | `list.new : list[@Box]`, where `Box` declares a type parameter, as in `struct Box[type T]` | Static | The same: the bare name leaves the parameter unknown. A `struct M[N]`, with sizes only, is in the second row | 255 |
 | `list.new : unknown`, `: list[unknown]`, `: list[_]`, `: list[tensor[_; 3]]` | Static | The same | 255 |
+| `list.new : list[tensor[f32]]`. **The rank is unknown, though the type prints no `_`** (run, also as a map's value, and in `Option` and an enum) | Static | The same | 255 |
 | `[1, 2][0..0]`, `remove`, `pop` | On the heap | The operand's, unchanged | 6 |
 | `enum.new @std.Option::None : @std.Option[i64]` | Static | `Option[i64]` | 1, the variant |
-| The same with `Option[T]`, and with `Option[tensor[f32; _]]`, unlike a list | Static | `Option` of a node of kind 1 | 1 |
+| The same with `Option[T]`, `Option[tensor[f32]]`, and with `Option[tensor[f32; _]]`, unlike a list | Static | `Option` of a node of kind 1 | 1 |
 | The same with `Option[@M]` or `Option[list[@M]]`, where `struct M[N]` declares a size. The bare name leaves it open, as `M[_]` does, and the IR prints both alike. Unlike `list[@M]`, which is in the second row | Static | `Option` of a node of kind 1. `Option[@M[3]]` is written in full, so there the node is that type | 1 |
 | The same with `Option[@L]` for a layer `L`, whatever sizes its parameters have. A layer's name is always in full | Static | `Option[L]` | 1 |
 | `enum.new @E3::X : @E3[i64, T]`, with `enum E3[type A, type B] { X, … }` | Static | `E3` of `i64` and a node of kind 1 | 0 |
 | `enum.new @std.Option::Some(t) : @std.Option[tensor[f32; 3]]` | On the heap | Static: the line says it | 0 |
-| The same with `Option[tensor[f32; _]]`, `Option[T]` or `Option[unknown]` | On the heap | Made from `t`: `Option[tensor[f32; 3]]` if it has 3 numbers | 0 |
+| The same with `Option[tensor[f32; _]]`, `Option[tensor[f32]]`, `Option[T]` or `Option[unknown]` | On the heap | Made from `t`: `Option[tensor[f32; 3]]` if it has 3 numbers | 0 |
 | `enum.new @std.Option::Some(m) : @std.Option[@M]` | On the heap | Made from `m`: `Option[M[3]]` if its size is 3 | 0 |
 | `get` that finds nothing | The static one if the line's type is the one the map carries, else on the heap | `Option` of what the map carries | 1 |
 
@@ -523,7 +524,8 @@ For an enum, the fields can matter too:
   in `l`, carries nothing.
 - A named size doesn't count as written in full, even if it is a constant such as `let N = 3;`.
 - A named size *inside a struct's own declaration* does no harm: with
-  `struct S { a: tensor[f32; M]; }`, `list[S]` is written in full.
+  `struct S { a: tensor[f32; M]; }`, `list[S]` is written in full. Neither does a tensor without a
+  rank there, as in `struct S { a: tensor[f32]; }` (run).
 - A map is written in full only if both its key and its value are.
 
 A typed place that receives an empty container changes nothing in it. So a variable of static type
@@ -2275,9 +2277,12 @@ is waiting already. The seed writes line by line, and a native program up to 65,
 So a native program can stop with the error above where the seed doesn't. With a reader that emptied
 the pipe all the time, the seed wrote 20,000 lines through pipes of 4,096, 65,536 and 262,144 bytes.
 A C program that wrote 65,536 bytes at a time stopped each time, after one, two and five writes
-(run). If nobody reads, the seed stops as well (run). It takes an unusual parent process to get
-there: Git Bash makes pipes that wait (run). Writing smaller pieces wouldn't cure it, since requests
-of 4,096 bytes failed too.
+(run). If nobody reads, the seed stops as well (run). **It can also be the other way round:** with a
+reader that came 0.7 s late to a pipe of 4,096 bytes, the seed stopped after 4,082 bytes of 300
+lines. A C program that wrote 5,100 bytes at once after a second, as a native program does at its
+end, finished (run, three times each). It takes an unusual parent process to get there: Git Bash
+makes pipes that wait (run). Writing smaller pieces wouldn't cure it, since requests of 4,096 bytes
+failed too.
 
 `WriteConsoleW` counts in units of UTF-16, and `write_all` for a console goes on in the same way.
 `ReadFile` may give fewer bytes than asked too: reading goes on until it gives 0, which is the end
@@ -2681,7 +2686,8 @@ stays for good:
    (section 11). The status is 2 in both. The line goes to stderr with `write_all` directly.
    Through the buffer, a failed flush would call itself.
 3. On a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the error of point 2
-   where the seed goes on, because it writes larger pieces (section 11). No increment changes that.
+   where the seed goes on, because it writes larger pieces, and the seed can stop where the native
+   program goes on, because it writes earlier (section 11). No increment changes that.
    Smaller pieces fail there too, and waiting until there is room would hang where the seed stops,
    if nobody reads. It takes an unusual parent process, and no test compares it.
 
@@ -2748,7 +2754,7 @@ reads another syntax and may choose other encodings.
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
 | The third net for counts | A script, on 36 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, the places of a report, a new object, and a copy and a walk with a part that is 0. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
 | The same with a mistake | The 14 earlier ones, 25 of the checker's and 38 more, each in a file that may call `plain`, `numbers`, `fresh` and `link`, and in one that may not | In the file that may: 14, 19 and 20 found. In the other: 14, 20 and 26. What passes is on the third net's list in section 6 |
-| Pipes that don't wait, the path of a module, and `randint` | Six programs on a full pipe and 20,000 lines through three pipes with a reader, beside a program in C; 26 spellings of the entry's path; 50 numbers against a version in Python | As in sections 11, 9 and 10. An entry in a root was only read, and no native program was run on a pipe |
+| Pipes that don't wait, the path of a module, and `randint` | Six programs on a full pipe and 20,000 lines through three pipes with a reader, 300 lines with a reader that comes late, beside a program in C; 26 spellings of the entry's path; 50 numbers against a version in Python | As in sections 11, 9 and 10. An entry in a root was only read, and no native program was run on a pipe |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
@@ -2795,7 +2801,7 @@ Rust program on a busy machine and are good for comparing, not for planning.
 refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, which is an
 option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)). **One more
 comes with the buffer of 65,536 bytes:** on a pipe that doesn't wait, a native program can stop where
-the seed doesn't ([section 11](#11-the-runtime)).
+the seed doesn't, and the reverse ([section 11](#11-the-runtime)).
 
 ## 14. Decided questions, risks and where to look
 
