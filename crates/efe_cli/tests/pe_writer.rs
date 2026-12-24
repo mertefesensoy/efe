@@ -2020,6 +2020,8 @@ fn generated(r: &mut R, shape: usize) -> String {
     if tables && shape != RECORDS_WITHOUT_FUNCTIONS {
         let size = m.sections[0].2;
         let mut cuts: Vec<usize> = (0..2 + r.n(8)).map(|_| r.n(size + 1)).collect();
+        // Often from the first byte of the code, and to its last.
+        cuts.extend([0, size].into_iter().filter(|_| r.rarely(2)));
         cuts.sort_unstable();
         cuts.dedup();
         for pair in cuts.windows(2) {
