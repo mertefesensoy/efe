@@ -17,12 +17,13 @@ struct P { a: i64; b: bool; }
 struct Q { a: i64; b: bool; }
 struct Box[type T] { v: T; }
 enum E { A, B(n: u8), C(l: list[i64]) }
+enum Two[type A, type B] { L(a: A), R(b: B), N }
 fn ask[type K, type V](m: map[K, V], k: K) -> bool where K: key { has(m, k) }
 fn untyped(a, b) -> _ { let mut m = u([:]); m[a] = 1; m[b] = 2; m }
 ";
 
 /// Maps with one or two entries, or none, of every kind of key.
-const MAPS: [&str; 22] = [
+const MAPS: [&str; 24] = [
     "u([:])",
     "u([1_u8: 1])",
     "u([1: 1, -1: 2])",
@@ -46,10 +47,13 @@ const MAPS: [&str; 22] = [
     "untyped(Option.Some(v: u(1)), Option.Some(v: u(300)))",
     "untyped(push([], u(1)), push([], u(-1)))",
     "u([u([]): 1])",
+    // Their type says nothing about one argument.
+    "u([Result.Ok(v: 1): 1])",
+    "u([push([], Two.L(a: 1)): 1, push([], Two.N): 2])",
 ];
 
 /// Keys of every kind, some equal to one above in their first number only.
-const KEYS: [&str; 50] = [
+const KEYS: [&str; 58] = [
     "1_i4",
     "1_i8",
     "1_u8",
@@ -100,6 +104,15 @@ const KEYS: [&str; 50] = [
     "Box(v: push([], 1_i64)[0..0])",
     "E.C(l: [])",
     "u([1: 1])",
+    // Nothing says one of the type arguments. A float inside is still a float.
+    "Result.Ok(v: 1.5)",
+    "Result.Err(e: 1.5)",
+    "Two.L(a: 1.5)",
+    "Two.R(b: 1.5)",
+    "push([], Two.L(a: 1.5))",
+    "Result.Ok(v: 1)",
+    "Two.L(a: 1)",
+    "push([], Two.N)",
 ];
 
 /// The ways to ask a map for a key. Each prints whether the map has it.
@@ -321,4 +334,59 @@ fn maps_with_keys_of_two_types_differ() {
 "
     );
     assert_eq!(run(&src), "false false\ntrue true\nfalse\n");
+}
+
+/// A key with a float inside is refused also where nothing says the rest of its type:
+/// `Result.Ok(v: 1.5)` in untyped code carries `Result[f32, _]`. It was stored, a second
+/// write added it again, and a map that held it wasn't equal to itself.
+#[test]
+fn a_float_inside_a_key_of_an_open_type_is_refused() {
+    let program = |body: &str| format!("{HEAD}fn main() {{ {body} }}\n");
+    let shapes = [
+        ("Result.Ok(v: X)", "Result["),
+        ("Result.Err(e: X)", "Result[_, "),
+        ("Two.L(a: X)", "Two["),
+        ("Two.R(b: X)", "Two[_, "),
+        ("push([], Two.L(a: X))", "list[Two["),
+        ("push([], Two.R(b: X))", "list[Two[_, "),
+        ("Box(v: Two.L(a: X))", "Box[Two["),
+        ("Result.Ok(v: Result.Err(e: X))", "Result[Result[_, "),
+    ];
+    for (shape, ty) in shapes {
+        for (float, name) in [("1.5", "f32"), ("1.5_f64", "f64"), ("u(1.5)", "{float}")] {
+            let key = shape.replace('X', float);
+            let says =
+                format!("a map's key can't have a float inside, and this one is `{ty}{name}");
+            for body in [
+                // Written.
+                "let mut m = u([:]); m[u(K)] = 1;",
+                "let m = u([u(K): 1]);",
+                "let m = untyped(K, K);",
+                // Looked up.
+                "print(has(u([:]), u(K)));",
+                "let v = get(u([:]), u(K));",
+                "print(u([:])[u(K)]);",
+                "let m = remove(u([:]), u(K));",
+                // In `==`, which finds each key of one map in the other.
+                "print(u([u(K): 1]) == u([:]));",
+                "print(u([:]) == u([u(K): 1]));",
+                "print(u([1: u([u(K): 1])]) == u([1: u([u(K): 1])]));",
+            ] {
+                let src = program(&body.replace('K', &key));
+                let e = common::error(&src);
+                assert!(e.contains(&says), "{src}{e}");
+            }
+            // The same value outside a key compares as any other.
+            let src = program(&"print(u(K) == u(K), u([1: K]) == u([1: K]));".replace('K', &key));
+            assert_eq!(run(&src), "true true\n", "{src}");
+        }
+        // Without a float, a second write replaces the value and the map equals itself.
+        for value in ["1", "u(1)", "true", "\"a\""] {
+            let key = shape.replace('X', value);
+            let body = "let mut m = u([:]); m[u(K)] = 1; m[u(K)] = 2;
+                print(len(m), m[u(K)], has(m, u(K)), m == m, m == u([u(K): 2]));";
+            let src = program(&body.replace('K', &key));
+            assert_eq!(run(&src), "1 2 true true true\n", "{src}");
+        }
+    }
 }

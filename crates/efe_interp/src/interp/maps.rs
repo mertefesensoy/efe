@@ -10,7 +10,7 @@ use efe_parser::Span;
 use super::checks::Spot;
 use super::reads::Kept;
 use super::{Frame, Interp, R};
-use crate::carried::{Clash, HAS_DT, OPEN, RtKind, RtTy, UNKNOWN, WEAK};
+use crate::carried::{Clash, HAS_DT, OPEN, RtKind, RtTy, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
 use crate::misfits::holds_weak;
@@ -160,7 +160,7 @@ impl Interp<'_, '_> {
     /// when it runs, typed code while compiling.
     fn not_a_key(&self, t: &RtTy) -> Option<Fail> {
         use crate::carried::{FLOAT, NOT_EQ, NOT_KEY};
-        if t.flags & FLOAT != 0 && t.flags & UNKNOWN == 0 {
+        if t.flags & FLOAT != 0 {
             return Some(
                 Fail::new(format!(
                     "a map's key can't have a float inside, and this one is `{}`",
