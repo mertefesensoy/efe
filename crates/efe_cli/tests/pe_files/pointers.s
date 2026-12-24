@@ -48,7 +48,8 @@ str.0:
   .ascii "one\ntwo\nthree\n"
 .p2align 3
 type.0:
-  .quad type.0, str.0
+  .quad type.0
+  .quad str.0
 .data
 .p2align 3
 global.lines:
@@ -56,7 +57,13 @@ global.lines:
 global.print:
   .quad fn.print
 table.0:
-  .quad str.0, 4, str.0 + 4, 4, str.0 + 8, 6, 0
+  .quad str.0
+  .quad 4
+  .quad str.0 + 4
+  .quad 4
+  .quad str.0 + 8
+  .quad 6
+  .quad 0
 .bss
 .p2align 3
 global.out:
