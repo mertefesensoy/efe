@@ -412,7 +412,11 @@ Run on Windows 11 with rustc 1.95.0:
 - **Mutations.** 10,000 changed goldens of every size, seed 2593066781: 9,586 were
   refused with a place and a reason, 414 were valid and came back. An earlier run with
   seed 2704255230 had the same outcome.
-- **Fuzzers.** FINALFUZZ
+- **Fuzzers.** The IR of 9,186 different programs from movefuzz, boundaryfuzz with its
+  routes, the soundness test's expressions and sizes, and the interpreter's other
+  tests: 6,121 with the default seeds and 3,065 with 95001 to 95005. All come back.
+- **Suites.** 1,198 tests in debug and 1,199 in release, fmt, Clippy and the docs, and a
+  build with Rust 1.85.
 
 **Not checked.** Linux and macOS outside CI. The mutations change files at random, so
 they rarely reach the rules that compare types; the invalid files cover those. The
