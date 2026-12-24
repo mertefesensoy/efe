@@ -2624,8 +2624,9 @@ in the IR (run by the coordinator).
 ## 13. What was checked
 
 Everything ran on one machine: Windows 11 build 26300, x86-64 with AVX2, other work running beside
-it. "The seed" is the release build of 17c4f1f. **Not run anywhere:** Linux, macOS, another
-processor, a debug build of the seed.
+it. "The seed" is the release build of 17c4f1f, but of a24b0b4 in the rows for the third net and in
+the one for pipes, paths and `randint`. **Not run anywhere:** Linux, macOS, another processor, a
+debug build of the seed.
 
 **The assembly in this document.** A script copied it from the files that were run, changed its
 syntax to Microsoft's (`ml64` 14.44), and linked it with a throwaway runtime in C. This shows what
@@ -2652,6 +2653,7 @@ reads another syntax and may choose other encodings.
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
 | The third net for counts | A script, on 25 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers and two kernels | All accepted, with `plain` and `numbers` each in its own files |
 | The same with a mistake | The 14 earlier ones, 25 of the checker's and 10 more, each in a file that may call `plain` and `numbers` and in one that may not | In the file that may: 14, 20 and 6 found. In the other: 14, 21 and 8. What passes is on the third net's list in section 6 |
+| Pipes that don't wait, the path of a module, and `randint` | Six programs on a full pipe and 20,000 lines through three pipes with a reader, beside a program in C; 26 spellings of the entry's path; 50 numbers against a version in Python | As in sections 11, 9 and 10. An entry in a root was only read, and no native program was run on a pipe |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
