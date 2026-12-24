@@ -21,6 +21,7 @@ brackets-size-in-enum	3:18 (byte 27): a variable of this kind can't be declared 
 brackets-type-in-layer	8:15 (byte 303): a variable of this kind can't be declared by `layer`
 call-argument-type	102:3 (byte 2772): the argument for `s` of `@area` doesn't fit its type /   the op comes from the entry file, 46:5..46:20
 call-arguments	102:15 (byte 2784): `@area` takes 4 arguments, but 3 are given
+call-method-label-twice	115:34 (byte 3400): the label `k` is given twice
 check-call-arguments	101:15 (byte 2735): `@area` takes 4 arguments, but 3 are given
 close-of-if	84:1 (byte 2333): expected the line `  } else {` and the end of the line, because a terminator ends its region
 close-of-while	94:1 (byte 2558): expected the line `  } do {` and the end of the line, because a terminator ends its region
@@ -164,11 +165,12 @@ op-operands-too-many	37:21 (byte 1063): expected ` : `, but found `,`
 op-two-spaces	37:15 (byte 1057): expected `%`, but found a space
 op-unknown	37:3 (byte 1045): no operation is called `matmull`
 operand-after-a-label	82:18 (byte 2295): an operand without a label comes before the ones with one
-option-twice	109:3 (byte 3132): the option `axis` is given twice
+option-twice	109:28 (byte 3157): the label `axis` is given twice
 option-unknown	109:3 (byte 3132): no built-in has an option `axes`
 parameter-twice	41:59 (byte 1179): the parameter `a` is declared twice
 prelude-has-no-modules	3:1 (byte 10): the prelude has only enums and functions, called `@std.` and one name
 prelude-has-no-struct	5:1 (byte 120): the prelude has only enums and functions, called `@std.` and one name
+print-label-twice	82:18 (byte 2295): the label `x` is given twice
 reason-unknown	98:21 (byte 2655): a check has no reason `scalar`
 region-empty	75:5 (byte 2171): this region doesn't end in a terminator
 region-of-an-op-without-one	37:52 (byte 1094): expected the end of the line, but found a space

@@ -2603,6 +2603,11 @@ constants as patterns, unreachable arms, and the example.
   an index (decision 190), so `rs[k].ops = push(rs[k].ops, x)` takes 0.40 s for
   20,000 appends and 5.0 s for 80,000, where `rows[k] = push(rows[k], x)` takes
   0.034 and 0.059 s. The IR reader appends an op to its region that way.
+- **Two seed bugs to settle before the freeze** (found in PR 5's review). A constant
+  that reads another one through a call can be evaluated before it: `let N = f(); fn
+  f() -> i64 { M } let M = 3;` stops with an internal error, because `order_globals`
+  doesn't look into called functions. `fn u() {} let G = u();` breaks a rule of the
+  IR verifier in `efe ir`. The first changes the printed order, so the owner decides.
 - **Optional TODO: `codegen-units = 1` for release builds.** With the default,
   code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
   PR 4d. With one unit the difference was 2% or less, with about 1% more

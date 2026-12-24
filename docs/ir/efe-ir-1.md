@@ -1,6 +1,7 @@
 # `efe-ir 1`: the Efe IR text format
 
-**Status:** freeze candidate (PR 4). PR 5's Efe reader declares it frozen
+**Status:** freeze candidate (PR 4). PR 5's Efe reader reads it, and a commit
+after the owner's review declares it frozen
 once it parses and reprints every golden byte for byte. After the freeze,
 this file changes only for wording that leaves the meaning alone. Any
 other change goes into `efe-ir-2.md` (decision 233).
@@ -609,7 +610,7 @@ has the details that don't fit in a row.
 | `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value of that declaration, with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
 | `enum.new @E::V(%a, …)`, `enum.new @E::V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
 | `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. Weak arguments take the type the call settles on: see [calls](#calls). The result may be an [item](#reading-an-item). |
-| `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label, positional ones first. |
+| `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label, positional ones first. No label is given twice, as in `print`. |
 | built-in name, then `%a, …`, then `opt: %v, …` | | A built-in call; see the list below. |
 | `print %a, …, label: %b, …` | `()` | Writes the arguments on one line, separated by single spaces, a labelled one as `label: value`, then a newline; positional arguments come first. With no operands it writes an empty line. Values are displayed as `efe run` displays them (a string without quotes). |
 | `grad %loss, wrt: %x` | `%x`'s | The gradient of the scalar `%loss` with respect to a tensor or a layer. |
@@ -689,8 +690,8 @@ declared with that parameter have.
   unbound one is bound. A weak number takes the return type's element type. A
   mismatch is a runtime error at the `return`. No `check` is printed for the kind,
   the element type or the sizes, only for what a value carries. Where the static
-  types prove all of it, a backend can leave the comparison out. So does a global's
-  `return`.
+  types prove all of it, a backend can leave the comparison out. In a global's body
+  a `check %v, annotation` does this instead.
 - **A result only its context types.** `let n: i64 = cast(%u)` with `fn
   @cast[type T](%x: unknown) -> T` is a `call … : unknown` and then a `check
   …, annotation : i64`, since no argument says what `T` is.
@@ -973,9 +974,11 @@ on both sides, except:
   A weak integer computed with `div` never becomes a float;
 - two weak numbers give a weak one, a `{float}` if either is. They compute as `i64`
   (or `u64` for a result above it) and as `f64`;
-- a typed scalar beside a tensor with a rank takes the tensor's element type where
-  both are integers or both are floats. The integer isn't converted first: only the
-  result must fit.
+- a typed scalar can stand beside a tensor with a rank where both are integers or
+  both are floats, and the result has the tensor's element type. The scalar isn't
+  converted to that type first. Arithmetic uses its value as described below, and
+  only the result must fit. A comparison is exact: 0.1 as an `f64` doesn't equal
+  0.1 as an `f32`.
 
 Any other pair is a runtime error. Integers and floats never mix, and `bool` meets
 only `bool`.
@@ -983,7 +986,8 @@ only `bool`.
 **Broadcasting.** The shapes are equal, one side is a scalar, or the shape of lower
 rank is the end of the other's. A size of 1 isn't stretched: `expand` does that.
 
-**Floats** compute in `f32`, or in `f64` for `f64`, and each result is rounded once to
+**Floats** compute in `f32`, or in `f64` where the result is `f64`: each operand is
+converted to that first, and each result is rounded once to
 the element type, to nearest with ties to even. `matmul` and the reductions
 accumulate in that wider type and round once.
 
@@ -1025,6 +1029,7 @@ own. A size, an index, a count and an axis are integer scalars.
 | `load_idx %path` | | An IDX file as a tensor |
 | `load_bytes %path` | | A file's bytes, a `tensor[u8; _]` |
 | `print_text %x` | | Prints a `u8` scalar or row as `print` does its text, with U+FFFD for bytes that aren't UTF-8 |
+| `parameters %layer, …` | | Always a runtime error, kept for an older form of `grad` |
 | `parse %s` | | The value that the string `%s` writes, of the line's type; other text is a runtime error |
 | `format %v, %spec` | | The text of `%v` by the spec: `[[fill] align] ["0"] [width] ["." precision] [type]`, with an `align` of `<`, `>` or `^` and a `type` of `x`, `X`, `b` or `o` |
 
@@ -1207,8 +1212,8 @@ Every other character appears as itself, and no character is escaped another way
 
 ## 11. What a reader checks, and facts it derives
 
-**Checked.** A reader rejects a file that breaks a rule of sections 2 to 8, but where
-one says otherwise. Of sections 9 and 10 it checks the spelling, that every name
+**Checked.** A reader rejects a file that breaks a rule of sections 2 to 8, but those
+listed below and where one says otherwise. Of sections 9 and 10 it checks the spelling, that every name
 exists, the number of operands where a declaration fixes it, the options' names, and
 that `struct.new`, `layer.new` and `enum.new` have the type they make.
 
@@ -1224,7 +1229,10 @@ writes, and a backend relies on it, but a reader need not check it:
   that `unreachable` follows it;
 - where `own` is used, and the parameters that `size_of` marks;
 - an uppercase first letter of an element-type variable;
-- that a global read through a call comes before the global that makes the call.
+- that a constant a type names as a size is an integer, and comes before a global
+  that needs it; and that a global read through a call comes before the global that
+  makes the call. The Rust seed has a known bug here: it doesn't look into the
+  functions that a global calls.
 
 **Derived.**
 These follow from the text by fixed rules, without scope reasoning:
@@ -1269,6 +1277,7 @@ The prelude's source offsets are printed as `@std:` locations instead.
 
 ## 13. Versions
 
-`efe-ir 1` is frozen when PR 5's reader round-trips every golden. After
-that, any change to the grammar or to the meaning of a form, including an
+`efe-ir 1` isn't frozen yet. The reader in Efe, `compiler/ir_check.efe`, reads and
+reprints every golden. The freeze is a change of its own after the owner's review.
+After that, any change to the grammar or to the meaning of a form, including an
 added form, requires a new version number and a new document.

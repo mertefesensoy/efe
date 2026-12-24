@@ -352,6 +352,9 @@ the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
 
+PR 5's review found two bugs in the seed, in its record. One prints globals in an
+order that the specification forbids, so it has to be settled before the freeze.
+
 PR 4d found one rule that the specification didn't state, and PR 5 added it: a
 write that gives a list or map of untyped numbers a type converts the item
 it replaces too, so `l[0] = 1_u8` is an error if `l[0]` holds 300.

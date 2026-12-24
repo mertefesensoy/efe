@@ -1275,6 +1275,9 @@ fn labelled(p0: Parser) -> Parser {
         if source.byte(p.t.c.src, at) != 37 {
             p.t.c = token.ident(p.t.c, "a value or a label");
             label = p.t.c.text;
+            for a in p.args {
+                if a.label == label { p = fail(p, at, f"the label `{label}` is given twice"); }
+            }
             p = eat(p, ": ");
         } else if label != "" {
             p = fail(p, at, "an operand without a label comes before the ones with one");

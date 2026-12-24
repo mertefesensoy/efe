@@ -31,7 +31,7 @@ data structures are the backend's input.
 | `compiler/ir/print.efe` | The canonical text, from the tables alone. |
 | `crates/efe_cli/tests/ir_reader.rs` | The gate, the invalid files, the changed fields, the mutations and the command. |
 | `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
-| `crates/efe_cli/tests/ir_files/` | Three valid files, one invalid file per rule, and `errors.txt` with the error of each. |
+| `crates/efe_cli/tests/ir_files/` | Five valid files, one invalid file per rule, and `errors.txt` with the error of each. |
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. |
 | `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
 | `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
@@ -125,8 +125,13 @@ specification, and the Rust printer keeps them by construction:
 - the order of declarations, and that names differ;
 - a global uses only the globals before it, and has no `grad`;
 - `struct.new` and `layer.new` have the type of their declaration;
-- each option of a built-in is given at most once;
-- which ops may have no value, and that nothing reads a value that isn't written.
+- each option of a built-in and each label is given at most once;
+- the order of the kinds in brackets, no variable called `_`, and no type variable
+  called like a word of the type grammar;
+- the prelude has only enums and functions, and no modules;
+- an `untyped` global is a scalar, and a range pattern has a bound;
+- which ops may have no value or the type `()`, that a `const` without a type is
+  `const ()`, and that nothing reads a value that isn't written.
 
 ### What Efe offers a reader
 
@@ -241,13 +246,15 @@ and tried about a hundred files. Each finding below was confirmed by running it.
 
 | Finding | Now |
 |---|---|
-| The reader refused a type parameter called `_T`, which `efe ir` prints | Fixed. No golden or fuzzer had such a name. `valid-names.ir` does. |
+| The reader refused a type parameter called `_T`, which `efe ir` prints | Fixed. No golden or fuzzer had such a name. `valid-names.ir` does, and so do two files from real programs with names such as `unknown`, `own` and `∂n`. |
 | An element-type variable called `tr` got the number of the type `str`, and the reader reported its own bug | Fixed: keys have a separator that no name has |
 | The order of variables in brackets was missing, and an example suggested another one | Section 7, and the reader checks it |
 | `return` compares its value with the return type when it runs, and nothing said so | Section 9, "Calls" |
 | Strings in `add`, comparisons, `index` and `len`; operands of two types; broadcasting; ranges of `convert` and shifts; indices; the 21 built-ins that the prelude doesn't declare; `main` and exit statuses | Section 9, "What the operations compute" |
 | `never` was described in two ways that disagree | Section 6 |
 | Which rules a reader checks and which a backend only relies on | Section 11 |
+| `print` or a method call with one label twice | The specification says no, as the seed's checker does, and the reader refuses it |
+| A global of type `{integer}` without `untyped` | Left as it is: the reader accepts it, and `untyped` alone says that a use converts it |
 | An op with the type `()` that can't have it, `const 1` without a type, a pattern `..`, an untyped global with a rank, a variable named like a type, structs in the prelude | The specification says so, and the reader refuses them |
 
 ### Two bugs in the Rust seed, not fixed here
@@ -255,7 +262,9 @@ and tried about a hundred files. Each finding below was confirmed by running it.
 Both are older than this branch, and both came out of the review. The owner decides
 where they go.
 
-- **A constant that reads another through a call can be evaluated first.** With `let
+- **A constant that reads another through a call can be evaluated first.** This one
+  should be settled before the freeze, since the specification promises an order that
+  the seed breaks, and a fix changes printed IR. With `let
   N = f(); fn f() -> i64 { g() } fn g() -> i64 { M } let M = 3;`, `efe ir` prints `@N`
   before `@M`, and `efe run` stops with "internal error in the interpreter: constant
   `M` used before it is computed". `order_globals` in `crates/efe_ir/src/lower/mod.rs`
@@ -396,12 +405,13 @@ Run on Windows 11 with rustc 1.95.0:
 
 - **Goldens and examples.** All 41 goldens and the four other examples that compile
   come back byte for byte. So does the reader's own IR, 908,042 bytes.
-- **Invalid files.** 255 files, each with the error that its rule should give. I read
+- **Invalid files.** 257 files, each with the error that its rule should give. I read
   every line of `errors.txt`.
 - **The gate isn't trivial.** 70 changes, one stored field each: every one shows in the
   text, and no two give the same text. Each op's position in the file is right.
-- **Mutations.** 10,000 changed goldens of every size, seed 2704255230: 9,645 were
-  refused with a place and a reason, 355 were valid and came back. FINALMUT
+- **Mutations.** 10,000 changed goldens of every size, seed 2593066781: 9,586 were
+  refused with a place and a reason, 414 were valid and came back. An earlier run with
+  seed 2704255230 had the same outcome.
 - **Fuzzers.** FINALFUZZ
 
 **Not checked.** Linux and macOS outside CI. The mutations change files at random, so
