@@ -65,6 +65,35 @@ again in increment 8, and changes in the interpreter and native code in the same
 `--seed N` is an option of the compiler; a user's own module `raw` is ordinary; backend-design-6 is
 confirmed; and both contracts are at draft 6. The document has the reasons in section 14.
 
+**The independent check** of the first version (commit 99a3f60) found five places with a wrong result,
+seven contradictions and nine gaps, A1 to C9. Each was run or worked out again before the text
+changed. This is what became of them. F1, F14 and F15 are the owner's answers to three.
+
+| Finding | Answer |
+|---|---|
+| A1 `bf16` and NaN | Right. The step was missing in the text only: the test program had it. The document has a tested listing now. |
+| A2 `neg`, `abs`, `/` by -1 | Right. The range check follows them too. |
+| A3 mixed signs in narrow types | Right, and wider than reported: an `i64` scalar beside a narrow tensor has the same problem in a product, and `&`, `\|` and `^` can leave the range. The rule now goes by the two types, and a model of it ran on every pair. |
+| A4 `get_or` and the limits | Right. F14: both limits count it. At a limit, native code makes the ordinary call, which reports the error itself. |
+| A5 `maximum` with a wider scalar | Right. F15: they convert as `add` does. |
+| B2 members of a layer | Right. A layer is laid out as a struct. |
+| B3 empty containers | Right. F1 in the owner's words, decided from the written type alone. |
+| B4 `None` of a type made at run time | Right. It is an object on the heap. |
+| B5 size of a long list | Right. The rule changed, not only the figure: a full block moves to the next power of two. |
+| B6 the place of an internal error | Right. The cold block passes it and stores nothing. |
+| C3 constant data | Right. `raw.text` and `raw.node`, with a constant as argument. |
+| C4 weak integers | Right. They have a table of their own. |
+| C5 weak tensors | Right. One code for the whole tensor, in its node. |
+| C6 which error comes first | Right. Two rounds, as for `@`. |
+| C7 initializers | Right. Each is a function that `_start` calls as it calls `main`. |
+| C8 conversions | Right. A table says how each rounds once. |
+| C9 `gelu`, `sigmoid`, draws, `sample` | Right. Their steps are listed. |
+
+**PR 43** (draft, not merged) changes loops, sizes, powers and conversions in the seed. The document follows it
+where it says so: a loop's bounds may have other types than its variable, the first and the last number
+are checked before the first step, a range keeps the types of its bounds, and a size past `i64` fits
+nothing.
+
 **What changed against the plan of the investigation:** the storage tag moved into the list; `push` takes a
 code, not a type node; map entries use whole words; `adc`, `sbb` and the one-operand `imul` are needed from increment 2
 on; the epilogue uses `lea rsp, [rbp]`; unwind tables are in; a test for stack probes needs a frame

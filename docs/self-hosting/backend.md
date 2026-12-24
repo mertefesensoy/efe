@@ -5,9 +5,12 @@
 
 **Status:** design, 2026-12-24, for an outside review. No backend code exists, and none is written
 before that review. The seed described here is `main` at 17c4f1f. The IR is `efe-ir 1` as it will be
-frozen, with the thirteen clarifications the owner accepted on 2026-12-24 (F1 to F13). F12 and F13
+frozen, with the fifteen clarifications the owner accepted on 2026-12-24 (F1 to F15). F12 and F13
 also change the seed: the sum of nothing, and which of two equal zeros `max`, `min` and `minimum`
-give. This document describes the seed after that change.
+give. So do F14 and F15: the limits of a `get_or` that moves, and the operands of `maximum` and
+`minimum`. This document describes the seed after these changes, and says where the seed of 17c4f1f
+still differs. It also follows PR 43, a draft that isn't merged, on loops, sizes and powers, and
+marks each place.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -136,6 +139,7 @@ instead:
 | Functions | Become |
 |---|---|
 | `load8` to `load64`, `store8` to `store64`, `state()` | One `mov`, or one `lea` for the address of the runtime's variables |
+| `text("…")`, `node("str")` | One `lea`: the address of a constant string, or of a static type node (section 11) |
 | `keep`, `drop`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
 | `link`, `linked` | The chain of dead objects, also in `count.efe` |
 | `copy`, `copy_up`, `fill` | A call of `rt.raw.copy` and so on, in `runtime/raw.s` |
@@ -295,8 +299,8 @@ Fields come in declared order, each aligned to its size.
 | List | header, +16 length, +24 capacity, +32 the items | 32 + capacity × step |
 | Struct | header, +16 the fields | below |
 | Enum | header with the variant in the tag, +16 the variant's fields | below |
-| Layer | as a struct; each member is a tensor or a layer, 8 bytes | 16 + 8 × members |
-| `range` | header, +16 start, +24 end, +32 flags: has a start, has an end, and whether each is a `u64` above `i64` | 48 |
+| Layer | exactly as a struct: `param` and `buffer` members in declared order, each by its declared type, which can be a scalar, a string or a list too | below |
+| `range` | header, +16 start, +24 end, +32 the code of the start, +36 the code of the end, 4 bytes each, and 0 for a bound that is missing. A range keeps the types of its bounds (PR 43, not merged) | 48 |
 | Tensor | header with the rank in the tag, +16 number of elements, +24 address of the first element, +32 owner, +40 the sizes, 8 each, then the elements | below |
 | Map | header, +16 live entries, +24 used entries, +32 capacity, +40 address of the entries, +48 address of the table, +56 table size less one | 64, and two blocks |
 
@@ -306,18 +310,26 @@ anything of two words 16.
 | Example | Bytes | Size |
 |---|---|---|
 | `List.Cons(head: i64, tail: List)` | 0 header, 16 `head`, 24 `tail` | **32** |
-| `List.Nil`, `Option.None` | One static object for each variant and carried type | 0 for each value |
+| `List.Nil`, `Option.None` | One static object for each variant and each type that the program writes in full | 0 for each value |
+| `Option.None` of a type made at run time | 0 header, with a counted node | 16 |
 | `Option.Some(v: T)` | 0 header, 16 code, 24 payload | 32 |
 | `struct P { x: f32; y: f32; on: bool; }` | 0 header, 16 `x`, 20 `y`, 24 `on` | 32 |
 | `struct Loc` of four `i64` | 0 header, 16, 24, 32, 40 | 48 |
+| `layer L { param W: tensor[f32]; buffer s: str; param k: f64; }` | 0 header, 16 `W`, 32 `s`, 40 `k`. `W` may be a scalar, so it takes two words | 48 |
 | `list[u8]` of `n` | | 32 + n, rounded |
-| `list[i64]` grown to 1,000,000 by `push` | Capacity 1,048,576 | 8,388,640 |
+| `list[i64]` grown to 1,000,000 by `push` | Capacity 1,048,572 | 8,388,608 |
 | `tensor[f32; 2, 3]` | 0 header, 16 six, 24 address, 32 owner, 40 two, 48 three, 56 to 80 the numbers | 80 |
 | One entry of `map[str, i64]` | 0 hash, 4 live, 8 key, 16 value | 24 |
 
 The project's limits are 64 bytes for a cons cell, and 16 MB for a `list[i64]` of a million items
 built with `push` (decision 169). While that list grows for the last time, the old and the new block
-are there together: 12.6 MB.
+are there together: 12,582,912 bytes.
+
+**Growing.** A list or string without room moves to a new block whose size is the next power of two,
+in bytes with the header, that holds what enters: 64, 128, 256 and so on. The capacity is what fits
+into the block. All these sizes are in the table of section 11, so no byte is lost, and `n` pushes
+copy fewer than 2 × `n` items. The two blocks of a map grow the same way. A list or string that is
+made in one piece takes only what it needs.
 
 **Layout tables.** Copying, freeing, comparing, printing and looking a field up by name all read one
 static table per struct, layer and variant: +0 the number of fields (4 bytes), +4 the object's size
@@ -337,19 +349,46 @@ that a slice of whole rows can later share its parent's numbers without a new la
 without gaps can be shared (D6), so `transpose` always copies. The elements start at 40 + 8 × rank,
 which isn't a multiple of 32. So vector code uses unaligned loads and stores only.
 
+**Weak tensors.** `[7, 8]` in untyped code is a tensor of weak integers. "Weak", its marks and its
+code hold for the whole tensor, as in the seed. So they are the element code in the header's node:
+17, 18 or 19, plus 32 or 64. These are a few static nodes. An element takes 8 bytes.
+
+- An op with two weak sides computes all elements first. If all fit `i64`, the code of the result is
+  17. Else, if all fit `u64`, it is 18. Else it is an error at the first element that doesn't fit
+  `u64`. So two times 2^63 - 1 plus `[1, 1]` gives two times 2^63 (run), and a tensor with both -1
+  and 2^63 can't exist.
+- `sum` and `@` don't change the code. The `sum` of two times 2^63 - 1 stops at `i64`, where `+`
+  would go on (run).
+- A weak tensor that meets a typed one takes its element type first, as a scalar does. After a `/`
+  it can't become a float: `[7, 8] / 2` plus a `tensor[f32; 2]` is an error (run).
+- Where both the shapes and the element types of two tensors are wrong, the error is about the
+  shapes (run).
+
 ### Empty containers
 
-F1 in the owner's words: an empty list or map made by a line whose item type is unknown carries no
-item type, and neither does a variant without the value. It keeps carrying none until an item
-enters. Any other empty container carries its item type.
+F1 in the owner's words: "An empty list or map, or a variant without the value, such as
+`Option.None`, carries its item type only if the line that made it writes that type in full: with no
+unknown, type parameter, element-type variable, named size or rank variable in it. Only a size may
+be `_`. Any other carries none, fits any item type, and keeps carrying none in any typed place until
+an item enters. A container emptied by a slice or `remove` keeps the type it carried."
+
+So the backend decides it when compiling, from the type that the line prints:
 
 | Made by | Object | Node | Tag |
 |---|---|---|---|
 | `list.new : list[i64]` | Static, one for each type | `list[i64]` | 6 |
-| `list.new : unknown`, `: list[unknown]` or `: list[_]` | Static | `list` of a node of kind 1 | 255 |
+| `list.new : list[tensor[f32; _]]`, `: list[list[i64]]`, `: list[@S]`, `: list[@S[3]]` | Static | The whole type | 0 |
+| `list.new : list[T]`, `: list[tensor[E; 3]]`, `: list[tensor[f32; N]]`, `: list[@S[N]]`, `: list[tensor[f32; ..S]]`, `: list[list[T]]` | Static | `list` of a node of kind 1 | 255 |
+| `list.new : unknown`, `: list[unknown]`, `: list[_]`, `: list[tensor[_; 3]]` | Static | The same | 255 |
 | `[1, 2][0..0]`, `remove`, `pop` | On the heap | The operand's, unchanged | 6 |
 | `enum.new @std.Option::None : @std.Option[i64]` | Static | `Option[i64]` | 1, the variant |
-| `enum.new @std.Option::None : unknown` or `: @std.Option` | Static | `Option` of a node of kind 1 | 1 |
+| `enum.new @std.Option::None` with any type that isn't written in full | Static | `Option` of a node of kind 1 | 1 |
+| `get` that finds nothing | The static one if the line's type is the one the map carries, else on the heap | `Option` of what the map carries | 1 |
+
+- A named size doesn't count as written in full, even if it is a constant such as `let N = 3;`.
+- A named size *inside a struct's own declaration* does no harm: with
+  `struct S { a: tensor[f32; M]; }`, `list[S]` is written in full.
+- A map is written in full only if both its key and its value are.
 
 A typed place that receives an empty container changes nothing in it. So a variable of static type
 `list[i64]` can hold a list with tag 255, and `push` must not trust the static type. That is why an
@@ -427,10 +466,10 @@ list has count 1 and grows in place. `field_set` finds a struct with count 1 and
 | `x = step(x)`, `St(out: st.out + "x", n: st.n)` | Arguments and fields of a value read once move |
 | `a[i].xs = push(a[i].xs, v)` | **Not linear, in the seed neither:** a path ends at its first index |
 
-Moves change cost, never a result (decision 292). So native code must be linear wherever the seed
-is, and needn't copy where the seed copies. Until gradual code (increment 7), a read whose struct
-may still be checked before it is refilled shares instead of moving. It then copies, and stays
-correct.
+Moves change cost, never a result (decision 292), and never where a limit stops the program (F14,
+section 9). So native code must be linear wherever the seed is, and needn't copy where the seed
+copies. Until gradual code (increment 7), a read whose struct may still be checked before it is
+refilled shares instead of moving. It then copies, and stays correct.
 
 ### `push` in place, in full
 
@@ -487,8 +526,8 @@ fn.squares:
 
 - `empty.0` is static, with count 0. So the first `push` copies it into a new list, and `$xs` never
   needs a special case.
-- Each later one finds count 1 and room for the item, and stores 8 bytes. A full list doubles, and
-  the block's spare bytes count as capacity.
+- Each later one finds count 1 and room for the item, and stores 8 bytes. A full list moves to a
+  block of the next power of two bytes (section 5).
 - The range has no object. One that only a `for` or a slice in the same function uses is two or
   three words in the frame.
 
@@ -753,6 +792,25 @@ fn.twice:
 `rt.dyn.add` compares the two codes and calls the typed operation, or reports the interpreter's
 error.
 
+### Loops over a range
+
+These are the rules of PR 43, which isn't merged. The seed at 17c4f1f runs too few steps above the
+largest `i64`.
+
+- **Both bounds have the variable's type:** nothing is checked. The loop compares the next number
+  with the end, `jge` for signed types and `jae` for unsigned ones, as in `fn.squares`. Adding 1
+  can't overflow, because the number was below the end. A missing start is 0.
+- **Any other known type of the variable:** before the first step, the bounds are compared exactly,
+  by sign first, as in section 10. If the start isn't below the end, there is no step and no error.
+  Otherwise the first number and the last, the end less 1, must fit the variable's type. If not, it
+  is an error before the first step.
+- **A variable of unknown type** takes the type of the bounds. Two typed bounds of different types
+  are an error, also for an empty range. A weak bound takes the other's type, and two weak ones give
+  `i64`. Then the check above follows.
+
+After such a check the loop runs up to and *including* the last number, and compares for equality
+before it adds 1. `253..256` with a `u8` variable runs three times, and there is no `u8` after 255.
+
 ### Generic functions
 
 One body serves every type (D7). A parameter of type `T` has two words, and `list[T]` one:
@@ -770,7 +828,13 @@ back as code 6 in `rdx` and the number in `rax`, and the caller, whose line says
 
 What a body can't know from the text it finds in its arguments:
 
-- **Sizes** such as `N` in `tensor[f32; N]`: one hidden home each, -1 until something binds it.
+- **Sizes** such as `N` in `tensor[f32; N]`: one hidden home each, -1 until something binds it. No
+  dimension is negative or above 2^63 - 1, and making a tensor with a larger one is an error, also
+  an empty tensor (PR 43, not merged).
+- **A size with arithmetic,** such as `4 * D + 1`, is computed in `i64` in its printed order,
+  products before sums, with `jo` after every step. If a name in it isn't bound yet, it says
+  nothing. If a step overflows, or a constant in it is past `i64`, no dimension has that size, and
+  the comparison fails (PR 43, not merged).
 - **Type and rank variables,** where a `check` or an item needs them: one hidden home with the
   address of a node, 0 until bound.
 - **Matching the arguments** happens at the function's entry, only for parameters whose types name
@@ -855,7 +919,8 @@ own `RtlCaptureStackBackTrace` returned 62 frames, the most it was asked for (ru
 The limits make the stack's need a number that the backend knows:
 
 ```text
-main's frame + 1,000 × the largest other frame + the deepest path in the runtime + 1 MiB for Windows
+the largest frame of main and the initializers + 1,000 × the largest other frame
+    + the deepest path in the runtime + 1 MiB for Windows
 ```
 
 A frame here is `N` + 16, with the pushed `rbp` and the return address. The runtime's functions
@@ -996,8 +1061,8 @@ runtime error: index 2 is out of range for a list of length 2
 cold block. So when an error is reported, each open frame has the place of its running op in
 `[rbp - 4]` (P5). The report follows the chain of `rbp` up to `_start`:
 
-- A frame with place 0 is skipped. Runtime functions store 0 on entry and nothing else, so an error
-  inside `rt.list.push` is reported at the `push`.
+- A frame with place 0 is skipped. Runtime functions store 0 on entry and never anything else, so an
+  error inside `rt.list.push` is reported at the `push`.
 - The first place that isn't 0 is the error's. The next ten are `called from` notes, and the rest
   are counted: `and 990 more calls`.
 
@@ -1027,13 +1092,18 @@ care:
 - **Windows' own errors** for files come from Rust's library in the seed, such as `(os error 2)`.
   The native text uses `FormatMessageW` and is compared for the usual cases.
 
-A failed check inside the runtime itself is an internal error with the runtime's own file and line.
+**A failed check inside the runtime itself** is an internal error with the runtime's own file and
+line, and then the program's place as usual. The cold block passes the number of its place to
+`rt.fail.internal` as an argument, and doesn't store it. So the frame keeps its 0.
 
 ### Limits
 
 **Calls.** A function adds 1 to a counter on entry, and takes it off before it returns. `main`,
-called by `_start`, isn't counted, so the counter starts at -1 for it. The check comes before
-anything else, as in the seed: before the arguments are matched.
+called by `_start`, isn't counted, so the counter starts at -1 for it. **Each global's initializer
+is a function too,** and `_start` calls it in the same way. So a function that an initializer calls
+has the same 1,000 calls as one that `main` calls, as in the seed: `down(999)` works in both, and
+`down(1000)` in neither (run). The check comes before anything else, as in the seed: before the
+arguments are matched.
 
 ```asm
 fn.down:
@@ -1058,10 +1128,22 @@ So the counter `rt.raw.blocks` holds only the blocks of the functions further ou
   printed.
 - Entering a block at depth `d` compares the counter with 5,000 - `d`, and stops if it is larger.
 
-**When none of it is printed.** Without a cycle in the call graph, the deepest chain is known. If it
-is below 1,000, calls aren't counted. If no call is more than 4 blocks deep and no function nests
-more than 1,000, then 1,000 calls open at most 4 × 1,000 + 1,000 = 5,000 blocks, and blocks aren't
-counted either.
+**A `get_or` that moves** (F14). `m[k] = push(get_or(m, k, []), v)` reads the map's value in place,
+and `get_or` is never called. It still counts as one call and one block, the arm of the `match` in
+`get_or`, against both limits. Before the read, `d` blocks deep, the backend prints two comparisons:
+
+- `rt.raw.calls` with 999: the call would be one too many if it is larger;
+- `rt.raw.blocks` with 5,000 - `d` - 1: so would the block.
+
+If either is, the code jumps to a cold block that makes the **ordinary call** of `fn.std.get_or`.
+That call reaches its own check and reports the error, with the same text, place and notes. So
+nothing about the error is written twice. The seed of 17c4f1f counts neither here, until EFE changes
+it.
+
+**When none of it is printed.** Without a cycle in the call graph, the deepest chain is known. (A
+`get_or` that moves is a call in this graph too.) If it is below 1,000, calls aren't counted. If no
+call is more than 4 blocks deep and no function nests more than 1,000, then 1,000 calls open at most
+4 × 1,000 + 1,000 = 5,000 blocks, and blocks aren't counted either.
 
 Counting and storing the place cost 1.5 to 1.8 ns a call (measured, indicative).
 
@@ -1446,11 +1528,31 @@ four numbers, in both types and both ways.
 | Loads, stores and count changes | Printed in place | Natively |
 
 - **Efe on `raw` uses numbers only:** no `str`, list, struct or tensor, because those would call the
-  runtime again. The backend checks it from the types.
+  runtime again. The backend checks it from the types. The one exception is a text constant that
+  only a call of `raw.text` or `raw.node` reads.
 - **It is compiled in a mode of its own:** no call or block counts, place 0, and a failed check is
   an internal error. Its call graph has no cycle (section 8). Walking a value uses a work list on
   the heap.
 - Only the runtime functions that a program reaches are printed.
+
+**Constants in the runtime.** Its messages need texts, and the strings and results it makes need
+type nodes. Two functions of `raw` give their addresses. Both lower with today's seed (run):
+
+| In the runtime | Becomes |
+|---|---|
+| `raw.text(" overflows ")` | The address of that constant, a static `str` object. So a message is put together by the function that joins any two strings. |
+| `raw.node("str")` | The address of a static node: `str`, `range`, `()`, nothing known, or a number, by its name |
+
+The argument must be a constant in the call itself. The backend refuses the runtime otherwise, and
+also for a name that it doesn't know. What depends on the program comes from the generated code
+instead, as one more argument of the call:
+
+- **An op that makes an enum** (`get`, `read_text`, `read_bytes`, `write_text`, `write_bytes` and so
+  on) gets the static node of the line's type, or the layout table of the enum if that type isn't
+  written in full. The runtime then makes a counted node from it and from what the operand carries.
+- **The numbers of the variants** of `Option`, `Result` and `FileIoError` are constants in the
+  runtime. The backend compares them, by name and fields, with the prelude's declarations in the
+  program's IR, and refuses a program whose prelude differs.
 
 ### Memory
 
@@ -1477,7 +1579,8 @@ four numbers, in both types and both ways.
 2. If the text contains an AVX2 or F16C instruction, the processor check.
 3. The runtime's variables, and the program's arguments, split from `GetCommandLineW` by the rules
    of Microsoft's C runtime. `CommandLineToArgvW` would need `shell32.dll`.
-4. The globals, in the order the IR prints them. Errors there have places too.
+4. The globals, in the order the IR prints them: one call of each initializer (section 9). Errors
+   there have places too.
 5. `fn.main`, then the exit status of section 9. It writes what is left in the output buffer and
    calls `ExitProcess`.
 
@@ -1730,6 +1833,9 @@ reads another syntax and may choose other encodings.
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
 | The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
 | Powers, mixed integer types, weak integers, and which error of a tensor comes first | In the seed, each example that section 10 marks as run | As in section 10 |
+| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type | As in section 5 |
+| The size of a list that grows | Worked out by a script, for items of 1, 8 and 16 bytes and five first lengths | 12,582,912 bytes at most for a million `i64`, and 1.05 items copied for each |
+| `raw.text` and `raw.node` | Type-checked and lowered by the seed | As written |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
