@@ -609,7 +609,10 @@ impl<'a> Checker<'a, '_> {
             return match operand {
                 Ty::Unknown | Ty::Error => operand,
                 // A layer negates member by member, as `-g`.
-                Ty::Layer { def, .. } if op == UnaryOp::Neg => Ty::Layer { def, own: false },
+                Ty::Layer { def, .. } if op == UnaryOp::Neg => {
+                    self.layers_made.push((span, def));
+                    Ty::Layer { def, own: false }
+                }
                 other => {
                     let shown = self.show(&other);
                     let sym = if op == UnaryOp::Neg { "-" } else { "!" };

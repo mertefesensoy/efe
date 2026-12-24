@@ -7,7 +7,8 @@
 //! layer, and an edge for each name of one inside another: in an expression, as a
 //! size in a type, and through the fields of a type, whose sizes are read when a
 //! value meets it. Building a layer also runs its members' initializers, so that is
-//! a node of its own. A method call leads to the method that the receiver's type
+//! a node of its own; arithmetic on layers makes new ones without that. A method
+//! call leads to the method that the receiver's type
 //! says. Where the type is unknown it leads to every method of that name whose layer
 //! something needed by a constant builds: before `main` no other layer exists.
 
@@ -173,8 +174,9 @@ impl Graph {
     }
 
     /// Follows calls of a method by name alone to the methods they can run before
-    /// `main`: those of layers that something a constant needs builds. `named` has
-    /// each such node's methods, with the node that builds the method's layer.
+    /// `main`: those of layers that something a constant needs makes. `named` has
+    /// each such node's methods, with the node that says the method's layer exists.
+    /// Such a method can make another layer, whose methods then count too.
     fn link_named(&mut self, named: &HashMap<usize, Vec<(usize, usize)>>) {
         let mut waiting: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         let mut met = vec![false; self.nodes.len()];
@@ -183,11 +185,11 @@ impl Graph {
             met[c] = true;
         }
         while let Some(n) = work.pop() {
-            for &(m, build) in named.get(&n).into_iter().flatten() {
-                if met[build] {
+            for &(m, made) in named.get(&n).into_iter().flatten() {
+                if met[made] {
                     self.nodes[n].to.push(m);
                 } else {
-                    waiting.entry(build).or_default().push((n, m));
+                    waiting.entry(made).or_default().push((n, m));
                 }
             }
             let mut next = self.nodes[n].to.clone();
@@ -260,8 +262,9 @@ impl<'a> Checker<'a, '_> {
         } else if direct {
             "a constant can only use constants that don't use it in turn".to_owned()
         } else {
-            "a constant is computed before `main` starts, after everything the functions it \
-             calls may read"
+            "a constant is computed before `main` starts, after all that the functions it \
+             calls can read, even in a branch they don't take: pass the value as an \
+             argument, or split the function"
                 .to_owned()
         };
         self.error(
@@ -285,14 +288,15 @@ impl<'a> Checker<'a, '_> {
         // What a use of a declaration as a value or in a type leads to.
         let mut value_of: HashMap<DefId, usize> = HashMap::new();
         let mut type_of: HashMap<DefId, usize> = HashMap::new();
-        // Each method by name, with the node that builds its layer.
+        // Each method by name, with the node that says its layer exists.
         let mut methods: HashMap<&'a str, Vec<(usize, usize)>> = HashMap::new();
+        // The node that says a value of the layer exists.
+        let mut made: HashMap<DefId, usize> = HashMap::new();
         // Which node each part of the file belongs to: the items, and before them
         // a layer's methods and initializers. Each list is in order and disjoint.
         let mut items: Vec<(Span, usize)> = Vec::new();
         let mut parts: Vec<(Span, usize)> = Vec::new();
         let mut constants = Vec::new();
-        let mut builds: Vec<(usize, usize)> = Vec::new();
         for item in &file.items {
             let (name, is_constant) = match &item.kind {
                 ItemKind::Fn(d) => (d.name, false),
@@ -318,13 +322,17 @@ impl<'a> Checker<'a, '_> {
             };
             let build = graph.add(Some(shown.clone()));
             value_of.insert(def, build);
-            builds.push((build, n));
+            let exists = graph.add(Some(shown.clone()));
+            made.insert(def, exists);
+            graph.nodes[build].to.extend([n, exists]);
             for member in &layer.members {
                 match &member.kind {
                     MemberKind::Fn(decl) => {
                         let m = graph.add(Some(format!("{shown}.{}", decl.name.name)));
+                        // `self` is a value of the layer's type.
+                        graph.nodes[m].to.push(n);
                         parts.push((member.span, m));
-                        methods.entry(decl.name.name).or_default().push((m, build));
+                        methods.entry(decl.name.name).or_default().push((m, exists));
                         if let Some(def) = self.def_of(decl.name) {
                             value_of.insert(def, m);
                         }
@@ -341,8 +349,11 @@ impl<'a> Checker<'a, '_> {
             graph.nodes[n].constant = Some(i);
         }
         graph.constants = constants;
-        for (build, ty) in builds {
-            graph.nodes[build].to.push(ty);
+        // A layer made by arithmetic has new layers for its members too.
+        for (&def, &n) in &made {
+            for (_, inner, _) in self.layer_edges(def) {
+                graph.nodes[n].to.extend(made.get(&inner));
+            }
         }
         let within = |list: &[(Span, usize)], at: Span| {
             let i = list.partition_point(|(s, _)| s.start <= at.start);
@@ -358,6 +369,11 @@ impl<'a> Checker<'a, '_> {
             };
             if let (Some(&t), Some(from)) = (target, owner(u.span)) {
                 graph.nodes[from].to.push(t);
+            }
+        }
+        for (at, def) in &self.layers_made {
+            if let (Some(&n), Some(from)) = (made.get(def), owner(*at)) {
+                graph.nodes[from].to.push(n);
             }
         }
         // One node for all the calls of a method by name.

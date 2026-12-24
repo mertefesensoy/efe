@@ -28,8 +28,12 @@
 //!   once, defined at the start of its region with the field's type. Each
 //!   arm's region ends as an `if`'s does.
 //! - **Spans** lie in the source and inside their function's span.
+//! - **The order of globals** (decision 295). No function that a global's body
+//!   can reach reads that global or a later one: see [`order`].
 //! - **The tape.** A function is marked `tape` exactly when it contains a
 //!   `grad`.
+
+mod order;
 
 use std::fmt;
 
@@ -115,6 +119,7 @@ pub(crate) fn verify(m: &Module) -> Vec<VerifyError> {
             layout(m, &l.name, &l.dims, &x.ty, &mut errors);
         }
     }
+    order::verify(m, &mut errors);
     errors
 }
 

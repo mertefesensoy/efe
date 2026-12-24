@@ -159,6 +159,8 @@ pub(crate) struct Checker<'a, 'r> {
     pub(crate) calls: Vec<crate::generics::CallSite>,
     /// What each method call may run, by the span of the method's name.
     pub(crate) method_calls: Vec<(Span, crate::const_order::Called<'a>)>,
+    /// The layer that each operator on layers makes, by the operator's span.
+    pub(crate) layers_made: Vec<(Span, DefId)>,
     /// `==` and `!=` on a record whose type arguments weren't all fixed
     /// yet: the record, the operator and its left side, checked once types
     /// settle.
@@ -274,6 +276,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             made: HashSet::new(),
             settled: Vec::new(),
             method_calls: Vec::new(),
+            layers_made: Vec::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -1146,7 +1149,7 @@ impl<'a, 'r> Checker<'a, 'r> {
 
     /// The layer-typed members of `layer`: name, the layer it holds, and its
     /// span.
-    fn layer_edges(&self, layer: DefId) -> Vec<(&'a str, DefId, Span)> {
+    pub(crate) fn layer_edges(&self, layer: DefId) -> Vec<(&'a str, DefId, Span)> {
         self.layers.get(&layer).map_or_else(Vec::new, |info| {
             info.members
                 .iter()
