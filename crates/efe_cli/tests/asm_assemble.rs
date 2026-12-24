@@ -355,6 +355,22 @@ fn check(folder: &Path, args: &[&str]) -> (Option<i32>, String) {
     (done.status.code(), error.replace("\r\n", "\n"))
 }
 
+/// The shared example of the contracts, through the parser, the encoder and `assemble`:
+/// `hello.s` gives exactly `hello.obj.txt`, every byte of the file, on every system.
+/// Nothing is trimmed and no line end is changed on either side.
+#[test]
+fn hello_s_gives_exactly_hello_obj_txt() {
+    let folder = folder("asm_check_hello");
+    let source = golden("text/hello.s").canonicalize().expect("hello.s");
+    let source = source.to_str().expect("a path");
+    let done = check(&folder, &[source, "hello.obj.txt"]);
+    assert_eq!(done, (Some(0), String::new()));
+    let expected = std::fs::read(golden("whole/hello.obj.txt")).expect("the shared object");
+    let got = std::fs::read(folder.join("hello.obj.txt")).expect("the object");
+    assert_eq!(expected.len(), 712);
+    assert!(got == expected, "{}", String::from_utf8_lossy(&got));
+}
+
 /// From a file to a file: the shared example and the writer's three programs.
 #[test]
 fn from_file_to_file() {

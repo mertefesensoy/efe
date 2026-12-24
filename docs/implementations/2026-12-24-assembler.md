@@ -174,7 +174,7 @@ their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtract
 - **asm-13. A file with nothing but `.intel_syntax noprefix`** gives an object without sections. The writer
   refuses it, because it has no `_start`.
 
-**Proposed for draft 7 of the contract, and not accepted yet:** `mov` with 8 and 16 bits in all its forms,
+**Proposed for draft 7 of the contract, and waiting for its outside review** (points 1 to 3)**:** `mov` with 8 and 16 bits in all its forms,
 `imul` with an immediate only with three operands, and asm-11. The code already does all three.
 
 ## 6. Verification
@@ -238,7 +238,9 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
 **Increment 4, whole files** (Windows 11, rustc 1.95.0, debug build unless it says otherwise). These tests go through
 the parser, `assemble` and `object.text`, and `object.broken` finds nothing in any object:
 
-- The shared example gives exactly the shared object. A second file has every section in another order
+- **`hello.s` gives exactly `hello.obj.txt`**: `hello_s_gives_exactly_hello_obj_txt` runs the driver and compares all
+  712 bytes of the file, without trimming anything. It has nothing that depends on the system, but only
+  Windows has run it so far. A second file has every section in another order
   than the object's, comes back to `.text`, and uses names before they are defined.
 - Three programs of the executable writer's tests give the objects that its author made by hand from the
   same texts (`dumpbin` had read those back). One of them, `pointers`, names `ws2_32.dll` and `ntdll.dll` for two
