@@ -2251,8 +2251,9 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
 305. **A lookup in a map refuses every key that `m[k] = v` would** (F16): a key of
-     another type, one that can't be a key, and one whose type an untyped key in
-     the map doesn't fit, whether or not the map holds an equal number. The one
+     another type, one that can't be a key (a float inside counts also where the
+     rest of its type is unknown), and one whose type an untyped key in the map
+     doesn't fit, whether or not the map holds an equal number. The one
      exception is an untyped integer that the map's type can't hold: the map
      doesn't have it. It follows that maps with keys of two types aren't equal.
      Record: `2026-12-24-map-keys.md`.
