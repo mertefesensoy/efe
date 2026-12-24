@@ -315,3 +315,190 @@ fn a_power_with_a_large_exponent() {
             .contains("overflows `u64`")
     );
 }
+
+/// The places that compare a size `S` with a value of size 4, each a program that is
+/// fine with `_` or 4 for it.
+const PLACES: [(&str, &str); 17] = [
+    ("fn f(x: tensor[f32; S]) { print(x); }", "f(hide(ones(4)));"),
+    ("fn f(x) -> tensor[f32; S] { x }", "print(f(ones(4)));"),
+    ("", "let x: tensor[f32; S] = hide(ones(4)); print(x);"),
+    (
+        "struct B { x: tensor[f32; S]; }",
+        "print(B(x: hide(ones(4))));",
+    ),
+    (
+        "struct B { x: tensor[f32; S]; }",
+        "let mut b = B(x: hide(ones(K))); b.x = hide(ones(4)); print(b);",
+    ),
+    (
+        "layer L { param x: tensor[f32; S]; }",
+        "print(L(x: hide(ones(4))).x);",
+    ),
+    (
+        "enum E { A(x: tensor[f32; S]), B }",
+        "print(E.A(x: hide(ones(4))));",
+    ),
+    (
+        "struct Box[D] { x: tensor[f32; D]; }",
+        "let b: Box[S] = hide(Box(x: ones(4))); print(b);",
+    ),
+    (
+        "struct Box[D] { l: list[tensor[f32; D]]; }",
+        "let b: Box[S] = hide(Box(l: hide(one()))); print(b);",
+    ),
+    (
+        "",
+        "let l: list[tensor[f32; S]] = hide(one()); print(l[0]);",
+    ),
+    (
+        "fn f(l: list[tensor[f32; S]]) { for x in l { print(x); } }",
+        "f(hide(one()));",
+    ),
+    (
+        "",
+        "let m: map[str, tensor[f32; S]] = hide([\"a\": ones(4)]); print(m[\"a\"]);",
+    ),
+    (
+        "fn f(o: Option[tensor[f32; S]]) { match o { Option.Some(v: x) => print(x), Option.None => {} } }",
+        "f(hide(Option.Some(v: ones(4))));",
+    ),
+    (
+        "fn f(x: tensor[f32; 2, S]) { print(x[0]); }",
+        "f(hide(ones(2, 4)));",
+    ),
+    // The list leaves the size open, and an item read from it doesn't (decision 272).
+    (
+        "struct Box[D] { l: list[tensor[f32; D]]; }",
+        "let b: Box[S] = hide(Box(l: hide(open()))); let l = b.l; print(l[0]);",
+    ),
+    (
+        "",
+        "let l: list[tensor[f32; S]] = hide(open()); print(l[0]);",
+    ),
+    (
+        "fn f(l: list[tensor[f32; S]]) { for x in l { print(x); } }",
+        "f(hide(open()));",
+    ),
+];
+
+/// A size past `i64` is an error, where one that isn't known passes (decision 300).
+#[test]
+fn a_size_past_i64_fits_nothing_anywhere() {
+    let program = |(decl, body): (&str, &str), consts: &str, size: &str, made: &str| {
+        // `K` makes a value of the size that is asked for, where a place needs one.
+        let body = body
+            .replace("ones(K)", made)
+            .replace("; S]", &format!("; {size}]"));
+        let body = body.replace("[S]", &format!("[{size}]"));
+        let decl = decl
+            .replace(", S]", &format!(", {size}]"))
+            .replace("; S]", &format!("; {size}]"));
+        format!(
+            "{consts}\nfn hide(x) -> _ {{ x }}\nfn one() -> list[tensor[f32; 4]] {{ [ones(4)] }}\nfn open() -> list[tensor[f32; _]] {{ [ones(4)] }}\n{decl}\nfn main() {{ {body} }}"
+        )
+    };
+    let big = "let N = big();\nfn big() -> u64 { 18446744073709551615_u64 }";
+    let k = "let N = k();\nfn k() -> i64 { 1099511627776 }";
+    for place in PLACES {
+        let open = run(&program(place, "", "_", "ones(4)"));
+        assert_eq!(
+            run(&program(
+                place,
+                "let N = k();\nfn k() -> i64 { 2 }",
+                "N * N",
+                "ones(4)"
+            )),
+            open
+        );
+        for (consts, size) in [
+            (big, "N"),
+            ("let N = 18446744073709551615_u64;", "N"),
+            (big, "N - 1"),
+            (k, "N * N"),
+            (k, "N * N * N"),
+            (
+                "let N = k();\nfn k() -> i64 { 9223372036854775807 }",
+                "N + 1",
+            ),
+        ] {
+            let src = program(place, consts, size, "ones(4)");
+            let e = error(&src);
+            assert!(e.contains(&size.replace("; ", "")), "{src}\n{e}");
+            assert!(
+                e.contains("should be") || e.contains("don't agree"),
+                "{src}\n{e}"
+            );
+        }
+    }
+}
+
+/// The steps count, in the printed order, and not only the result.
+#[test]
+fn a_size_overflows_at_any_step() {
+    let k = "fn k(n: i64) -> i64 { n }\nfn hide(x) -> _ { x }";
+    let f = |consts: &str, size: &str| {
+        format!(
+            "{consts}\n{k}\nfn f(x: tensor[f32; {size}]) {{ print(\"fits\"); }}\nfn main() {{ f(hide(ones(4))); }}"
+        )
+    };
+    // 2^80 - 2^80 + 4.
+    let same = "let A = k(1099511627776);\nlet B = k(1099511627776);";
+    assert!(error(&f(same, "A * A - A * B + 4")).contains("`tensor[f32; A * A - A * B + 4]`"));
+    // These terms cancel while compiling, so nothing is left to compute.
+    assert_eq!(run(&f(same, "A * B - B * A + 4")), "fits\n");
+    // Printed as `A - B + C`, which stays within `i64`, and as `A + B - C`, which
+    // leaves it at the first step.
+    let order = |b: i64, c: i64| {
+        format!("let A = k(9223372036854775807);\nlet B = k({b});\nlet C = k({c});")
+    };
+    assert_eq!(
+        run(&f(&order(9_223_372_036_854_775_806, 3), "C + A - B")),
+        "fits\n"
+    );
+    let e = error(&f(&order(3, 9_223_372_036_854_775_806), "A - C + B"));
+    assert!(e.contains("`tensor[f32; A + B - C]`"), "{e}");
+}
+
+/// Sizes that arguments bind, compared once all of them are.
+#[test]
+fn a_size_past_i64_from_two_arguments() {
+    let f = |sizes: &str| {
+        format!(
+            "fn hide(x) -> _ {{ x }}\nfn f(x: tensor[f32; A * B], y: tensor[f32; A, 0], z: tensor[f32; B, 0]) {{ print(x); }}\nfn main() {{ f(hide(ones(4)){sizes}); }}"
+        )
+    };
+    assert_eq!(
+        run(&f(", hide(zeros(2, 0)), hide(zeros(2, 0))")),
+        "[1.0, 1.0, 1.0, 1.0]\n"
+    );
+    let e = error(&f(
+        ", hide(zeros(4294967296, 0)), hide(zeros(4294967296, 0))",
+    ));
+    assert!(e.contains("`A * B` should be past the largest size (with A = 4294967296, B = 4294967296), but it is 4"), "{e}");
+}
+
+/// Every dimension fits an `i64`, of an empty tensor too.
+#[test]
+fn a_dimension_is_at_most_the_largest_i64() {
+    assert_eq!(
+        run(
+            "fn main() { let x = zeros(9223372036854775807, 0); print(len(x)); print(len(zeros(0, 4000000000, 4000000000))); }"
+        ),
+        "9223372036854775807\n0\n"
+    );
+    for make in [
+        "zeros(n, 0)",
+        "ones(0, n)",
+        "zeros(n)",
+        "reshape(zeros(0), 0, n)",
+        "expand(zeros(1, 0), n, 0)",
+        "normal(n, 0)",
+    ] {
+        let src = format!("fn main() {{ let n = 9223372036854775808_u64; print(len({make})); }}");
+        assert!(
+            error(&src).contains("a dimension of a tensor is at most 9223372036854775807"),
+            "{src}\n{}",
+            error(&src)
+        );
+    }
+}

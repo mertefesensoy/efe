@@ -57,6 +57,25 @@ pub struct Poly {
     terms: Vec<(Mono, i64)>,
 }
 
+/// What a size comes to while a program runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeValue {
+    /// It names a size that nothing has bound yet, so it says nothing.
+    Unknown,
+    /// This, which no dimension has if it is negative.
+    Is(i64),
+    /// It leaves `i64`, so no dimension has it.
+    TooLarge,
+}
+
+/// A term as it is printed.
+struct Term {
+    /// `B * T`.
+    names: String,
+    atoms: Vec<Atom>,
+    c: i64,
+}
+
 /// One dimension of a tensor: a size, or unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Dim {
@@ -118,6 +137,56 @@ impl Poly {
             [(mono, c)] if mono.is_empty() => Some(*c),
             _ => None,
         }
+    }
+
+    /// The size with each atom's value from `value`, which gives `None` for one that
+    /// isn't known yet. It is computed as it is printed, from left to right, products
+    /// before sums, and past `i64` at any step it is [`SizeValue::TooLarge`]
+    /// (decision 300).
+    pub fn value(
+        &self,
+        value: &mut impl FnMut(Atom) -> Option<i128>,
+        name: &impl Fn(Atom) -> String,
+    ) -> SizeValue {
+        // No step can be larger than the sum of all magnitudes. If that fits, as it
+        // nearly always does, the order doesn't matter.
+        let (mut sum, mut most) = (0_i128, 0_i128);
+        let mut fits = true;
+        for (mono, c) in &self.terms {
+            let (mut term, mut size) = (i128::from(*c), i128::from(c.unsigned_abs()));
+            for &atom in mono {
+                let Some(x) = value(atom) else {
+                    return SizeValue::Unknown;
+                };
+                fits &= i64::try_from(x).is_ok();
+                term = term.saturating_mul(x);
+                size = size.saturating_mul(x.saturating_abs().max(1));
+            }
+            sum = sum.saturating_add(term);
+            most = most.saturating_add(size);
+        }
+        if !fits {
+            return SizeValue::TooLarge;
+        }
+        if most <= i128::from(i64::MAX) {
+            return i64::try_from(sum).map_or(SizeValue::TooLarge, SizeValue::Is);
+        }
+        let mut step = || -> Option<i64> {
+            let mut sum = 0_i64;
+            for t in self.printed(name) {
+                let mut term = i64::try_from(t.c.unsigned_abs()).ok()?;
+                for atom in t.atoms {
+                    term = term.checked_mul(i64::try_from(value(atom)?).ok()?)?;
+                }
+                sum = if t.c < 0 {
+                    sum.checked_sub(term)?
+                } else {
+                    sum.checked_add(term)?
+                };
+            }
+            Some(sum)
+        };
+        step().map_or(SizeValue::TooLarge, SizeValue::Is)
     }
 
     /// The atom, if the polynomial is exactly `1 · atom`: a plain name.
@@ -247,6 +316,28 @@ impl Poly {
         Ok(sum)
     }
 
+    /// The terms in the order they are printed in.
+    fn printed(&self, name: &impl Fn(Atom) -> String) -> Vec<Term> {
+        let mut terms: Vec<Term> = self
+            .terms
+            .iter()
+            .map(|(mono, c)| {
+                let mut named: Vec<(String, Atom)> = mono.iter().map(|&a| (name(a), a)).collect();
+                named.sort();
+                let (names, atoms): (Vec<String>, Vec<Atom>) = named.into_iter().unzip();
+                Term {
+                    names: names.join(" * "),
+                    atoms,
+                    c: *c,
+                }
+            })
+            .collect();
+        terms.sort_by(|a, b| {
+            (b.atoms.len().cmp(&a.atoms.len())).then_with(|| a.names.cmp(&b.names))
+        });
+        terms
+    }
+
     /// Writes the polynomial: `4 * D`, `B * T - 1`, `-D`, `0`. Atoms are named
     /// by `name`; within a term they are sorted by name, and terms of higher
     /// degree come first, so the text is deterministic.
@@ -255,17 +346,7 @@ impl Poly {
             out.push('0');
             return;
         }
-        let mut shown: Vec<(usize, String, i64)> = self
-            .terms
-            .iter()
-            .map(|(mono, c)| {
-                let mut names: Vec<String> = mono.iter().map(|&a| name(a)).collect();
-                names.sort();
-                (mono.len(), names.join(" * "), *c)
-            })
-            .collect();
-        shown.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (i, (degree, names, c)) in shown.iter().enumerate() {
+        for (i, Term { names, atoms, c }) in self.printed(name).iter().enumerate() {
             let negative = *c < 0;
             let magnitude = c.unsigned_abs();
             if i == 0 {
@@ -275,7 +356,7 @@ impl Poly {
             } else {
                 out.push_str(if negative { " - " } else { " + " });
             }
-            if *degree == 0 {
+            if atoms.is_empty() {
                 let _ = write!(out, "{magnitude}");
             } else if magnitude == 1 {
                 out.push_str(names);
@@ -377,5 +458,115 @@ mod tests {
         assert_eq!(Poly::constant(2).mul(&a(3)).unwrap().as_atom(), None);
         assert_eq!(Poly::constant(7).as_constant(), Some(7));
         assert_eq!(a(0).as_constant(), None);
+    }
+
+    /// `text` in `i64`, one step after another, as section 6 of the IR's specification
+    /// says; `None` if a step overflows.
+    fn compute(text: &str, value: &[i64; 4]) -> Option<i64> {
+        let (mut sum, mut negative) = (0_i64, text.starts_with('-'));
+        for (i, word) in text
+            .trim_start_matches('-')
+            .split_inclusive([' '])
+            .collect::<String>()
+            .replace(" * ", "*")
+            .split(' ')
+            .enumerate()
+        {
+            if i % 2 == 1 {
+                negative = word == "-";
+                continue;
+            }
+            let mut term = None::<i64>;
+            for f in word.split('*') {
+                let x = match f {
+                    "B" => value[0],
+                    "T" => value[1],
+                    "D" => value[2],
+                    "V" => value[3],
+                    n => n.parse().ok()?,
+                };
+                term = Some(term.map_or(Some(x), |t| t.checked_mul(x))?);
+            }
+            let term = term?;
+            sum = if negative {
+                sum.checked_sub(term)?
+            } else {
+                sum.checked_add(term)?
+            };
+        }
+        Some(sum)
+    }
+
+    #[test]
+    fn a_size_is_computed_as_it_is_printed() {
+        let mut state = 0x5EED_2026_1224_u64;
+        let mut next = |n: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(state >> 33).expect("31 bits") % n
+        };
+        let large = [
+            0,
+            1,
+            2,
+            3,
+            5,
+            -1,
+            -7,
+            1 << 20,
+            1 << 31,
+            1 << 32,
+            1 << 40,
+            1 << 62,
+            i64::MAX - 1,
+            i64::MAX,
+            i64::MIN,
+        ];
+        let (mut fine, mut too_large) = (0, 0);
+        for _ in 0..40_000 {
+            let mut p = Poly::default();
+            for _ in 0..=next(4) {
+                let mut term = Poly::constant([1, 1, -1, 2, -3, 7, 1 << 33][next(7)]);
+                for _ in 0..next(4) {
+                    term = term
+                        .mul(&a(u32::try_from(next(4)).expect("small")))
+                        .expect("small");
+                }
+                p = p.add(&term).expect("small");
+            }
+            let value: [i64; 4] = std::array::from_fn(|_| large[next(large.len())]);
+            let name = |atom| match atom {
+                Atom::Name(DefId(n)) => ["B", "T", "D", "V"][n as usize].to_owned(),
+                Atom::Fresh(_) => "_".to_owned(),
+            };
+            let got = p.value(
+                &mut |atom| match atom {
+                    Atom::Name(DefId(n)) => Some(value[n as usize].into()),
+                    Atom::Fresh(_) => None,
+                },
+                &name,
+            );
+            let want = compute(&text(&p), &value);
+            assert_eq!(
+                got,
+                want.map_or(SizeValue::TooLarge, SizeValue::Is),
+                "{} {value:?}",
+                text(&p)
+            );
+            if want.is_some() {
+                fine += 1
+            } else {
+                too_large += 1
+            }
+        }
+        assert!(fine > 5_000 && too_large > 5_000, "{fine} {too_large}");
+        // One that isn't bound says nothing, whatever the others are.
+        let p = a(0).mul(&a(1)).expect("small").add(&a(2)).expect("small");
+        let got = p.value(
+            &mut |atom| (atom != Atom::Name(DefId(2))).then_some(1 << 40),
+            &|_| String::new(),
+        );
+        assert_eq!(got, SizeValue::Unknown);
     }
 }

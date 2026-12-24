@@ -497,7 +497,17 @@ fn keep_mark(t: &Tensor, mut out: Tensor) -> Result<Tensor, Fail> {
 /// tensor is made through this check, so for any live tensor the product of
 /// any of its sizes fits a `usize`: strides, block lengths and a reduction's
 /// result count can then be multiplied without overflow.
+///
+/// Each size alone must fit an `i64`, which `len` gives, so that of an empty tensor too
+/// (decision 300).
 pub fn element_count(shape: &[usize]) -> Result<usize, Fail> {
+    if shape.iter().any(|&d| i64::try_from(d).is_err()) {
+        return Err(Fail::new(format!(
+            "a dimension of a tensor is at most {}, so none has the shape {}",
+            i64::MAX,
+            shape_text(shape)
+        )));
+    }
     let nonzero = shape
         .iter()
         .filter(|&&d| d != 0)

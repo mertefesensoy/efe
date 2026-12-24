@@ -39,7 +39,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::rc::Rc;
 
-use efe_check::dim::{Atom, Dim, Poly};
+use efe_check::dim::{Atom, Dim, Poly, SizeValue};
 use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
 use efe_ir::{
     ArmPattern, BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MatchArm, MemberRole,
@@ -3298,9 +3298,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
         }
         match self.eval(p, env) {
-            Some(n) if n != got => Err(Fail::new("")),
-            Some(_) => Ok(()),
-            None => {
+            SizeValue::Is(n) if n == got => Ok(()),
+            SizeValue::Is(_) | SizeValue::TooLarge => Err(Fail::new("")),
+            SizeValue::Unknown => {
                 deferred.push((p.clone(), got));
                 Ok(())
             }
@@ -3310,19 +3310,18 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// The deferred sizes, now that every argument bound what it could.
     fn deferred(&self, deferred: Vec<(Poly, i64)>, env: &Env, what: &str) -> Result<(), Fail> {
         for (p, got) in deferred {
-            if let Some(n) = self.eval(&p, env) {
-                if n != got {
-                    let mut text = String::new();
-                    p.write(&mut text, &|a| match a {
-                        Atom::Name(d) => self.m.def_name(d).to_owned(),
-                        Atom::Fresh(_) => "_".to_owned(),
-                    });
-                    return Err(Fail::new(format!(
-                        "the sizes of {what} don't agree: `{text}` should be {n}{}, but it is {got}",
-                        bindings(&p, env, self.m)
-                    )));
-                }
-            }
+            let n = match self.eval(&p, env) {
+                SizeValue::Unknown => continue,
+                SizeValue::Is(n) if n == got => continue,
+                SizeValue::Is(n) => n.to_string(),
+                SizeValue::TooLarge => "past the largest size".to_owned(),
+            };
+            let mut text = String::new();
+            p.write(&mut text, &|a| self.atom_name(a));
+            return Err(Fail::new(format!(
+                "the sizes of {what} don't agree: `{text}` should be {n}{}, but it is {got}",
+                bindings(&p, env, self.m)
+            )));
         }
         Ok(())
     }
@@ -3335,26 +3334,49 @@ impl<'m, 'o> Interp<'m, 'o> {
     }
 
     /// A size's value: constants and the sizes `env` binds substituted.
-    fn eval(&self, p: &Poly, env: &Env) -> Option<i64> {
-        let q = p
-            .substitute(&mut |atom| match atom {
+    fn eval(&self, p: &Poly, env: &Env) -> SizeValue {
+        let value = p.value(
+            &mut |atom| match atom {
                 Atom::Name(d) => match self.kind(d) {
-                    DefKind::DimVar { .. } => env.dims.get(&d).map(|n| Poly::constant(*n)),
-                    DefKind::Const => self.global_int(d).map(Poly::constant),
+                    DefKind::DimVar { .. } => env.dims.get(&d).map(|n| i128::from(*n)),
+                    DefKind::Const => self.global_int(d),
                     _ => None,
                 },
                 Atom::Fresh(_) => None,
-            })
-            .ok()?;
-        q.as_constant()
+            },
+            &|atom| self.atom_name(atom),
+        );
+        if value != SizeValue::Unknown {
+            return value;
+        }
+        // One isn't known, but it can still drop out, as in `A * B` with `A` 0.
+        let q = p.substitute(&mut |atom| match atom {
+            Atom::Name(d) => match self.kind(d) {
+                DefKind::DimVar { .. } => env.dims.get(&d).map(|n| Poly::constant(*n)),
+                DefKind::Const => self
+                    .global_int(d)
+                    .and_then(|n| i64::try_from(n).ok())
+                    .map(Poly::constant),
+                _ => None,
+            },
+            Atom::Fresh(_) => None,
+        });
+        q.ok()
+            .and_then(|q| q.as_constant())
+            .map_or(SizeValue::Unknown, SizeValue::Is)
     }
 
-    fn global_int(&self, d: DefId) -> Option<i64> {
+    fn atom_name(&self, atom: Atom) -> String {
+        match atom {
+            Atom::Name(d) => self.m.def_name(d).to_owned(),
+            Atom::Fresh(_) => "_".to_owned(),
+        }
+    }
+
+    fn global_int(&self, d: DefId) -> Option<i128> {
         let g = self.m.global_of(d)?;
         let v = self.globals.get(g.0 as usize)?.as_ref()?;
-        v.tensor()
-            .and_then(Tensor::as_int)
-            .and_then(|n| i64::try_from(n).ok())
+        v.tensor().and_then(Tensor::as_int)
     }
 
     /// The message for a value of type `shown` that doesn't fit `ty`.
