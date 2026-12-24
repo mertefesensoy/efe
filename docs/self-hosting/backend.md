@@ -139,8 +139,9 @@ instead:
 | Functions | Become |
 |---|---|
 | `load8` to `load64`, `store8` to `store64`, `state()` | One `mov`, or one `lea` for the address of the runtime's variables |
+| `plain_load8` to `plain_store64` | The same `mov`, for memory without a header (section 6, the third net) |
 | `text("…")`, `node("str")` | One `lea`: the address of a constant string, or of a static type node (section 11) |
-| `keep`, `drop`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
+| `keep`, `drop`, `drop_later`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
 | `link`, `linked` | The chain of dead objects, also in `count.efe` |
 | `copy`, `copy_up`, `fill` | A call of `rt.raw.copy` and so on, in `runtime/raw.s` |
 | `write_file`, `virtual_alloc` and so on, one for each Windows function | A call of its stub in `runtime/raw.s` |
@@ -402,35 +403,66 @@ is. A static object has count 0, so the first `push` always copies it into a lis
 1. Each home, field and item that has an object's address holds one count of it.
 2. **An argument belongs to the function that is called.** It drops the argument or passes it on. A
    result belongs to the caller.
-3. An op of the runtime *takes* or *borrows* each operand, by a fixed table:
+3. Every op *takes* or *borrows* each operand, by a fixed table. In the backend each op has a row of
+   its own, and one without a row stops it, so a new op can't be forgotten. In short:
 
    | Taken | Borrowed |
    |---|---|
-   | The container of `push`, `pop`, `insert`, `remove`, `index_set`, `field_set`; the left side of `add` and `concat`; every item, key, value or field that enters something | Everything else: `len`, `index`, `eq`, `print`, `get`, `has`, the right side of `add` |
+   | The container of `push`, `pop`, `insert`, `remove`, `index_set`, `field_set`; the left side of `add` and `concat` | Everything else: `len`, `index`, `eq`, `print`, `get`, `has`, `keys`, the right side of `add`, the list of a `for`, the value of a `match`, and `check.call`, which only looks at the arguments |
+   | Whatever enters an object: the operands of `struct.new`, `enum.new`, `list.new`, `map.new`, `layer.new` and `array`; the new item, key, value or field of `push`, `insert`, `index_set`, `field_set` | |
+   | The arguments of `call` and `call.method`, and the operand of `local.set`, `yield` and `return` | |
 
-4. A value's **last use moves it**: the home is empty afterwards, and no count changes. Any other
-   use that takes adds one count first.
-5. **A value is dropped as soon as no path ahead reads it** (P3): right after the op that read it
-   last, or on entering the region where it is no longer needed.
+4. **A last use moves.** If an op takes a value and no path ahead reads it, the address goes into
+   the op: the home is empty, and no count changes. Otherwise the op gets a count of its own. An op
+   that names a value in several taken places adds one count for each, less one if the last of them
+   can move: it can't if the op also borrows the value, or if a path ahead reads it. So `f(x, x)`
+   adds one count, not none.
+5. **An op that borrows and gives back the same object adds a count.** `check`, `adapt`, `convert`
+   to the same type, `reshape`, and `round`, `floor` or `ceil` of whole numbers can do that.
+6. **A value is dropped as soon as no path ahead reads it** (P3). The next part says where.
 
 A runtime error ends the process, so nothing is ever unwound or cleaned up.
 
 ### Who holds what, at every op
 
-The backend works out the **held set** of each op: the values and variables that a path from here
-still reads. One backward pass over the regions finds it. A loop is passed over until nothing
-changes, because the next pass of the loop also reads. The rules follow from it:
+The backend works out the **held set** of each point of a function: the parameters, values, bindings
+and variables that a path from there still reads. One backward pass over the regions finds it. A
+loop is passed over until nothing changes, because the next pass of the loop also reads. A `for`
+reads its list on every pass, up to the last. So the loop holds the list, and a `push` to the
+variable meanwhile makes a copy, as the language says.
 
-- After an op, everything that was held before it and isn't now is moved into the op, if the op
-  takes it, or dropped.
-- An `if` or `match` may need a value in one region only. The others drop it at their start. So both
-  sides leave a branch with the same held set, and **no flag at run time says whether a home is
-  full**.
-- `return` from inside loops and matches needs no list of its own: what only the other paths read
-  was dropped where this path left them. This prints the same drops several times, which costs code
-  size, never correctness.
-- A `for` over a list holds the list for the whole loop, so a `push` to the variable meanwhile makes
-  a copy, as the language says.
+**One rule covers every way from one point to the next:**
+
+> First, what this step defines gets its count. Then everything that was held before or was just
+> defined, and isn't in the held set of the point it leads to, is dropped.
+
+| Step | Defines | So it drops, for example |
+|---|---|---|
+| Into the function | Its parameters | A parameter that nothing reads |
+| From an op to the next | The op's result | An operand that was read for the last time and not taken; a result that nothing reads; a variable that is set and never read |
+| Into a region of an `if` | Nothing | What only the other region reads |
+| Into an arm of a `match` | The bindings | The matched value itself; a binding that nothing reads |
+| Into the body of a `for` | The item | An item that nothing reads |
+| Out of a loop | Nothing | The list of a `for`, and what only the body or the condition reads |
+| Past the region of an `and_then` or `or_else`, if the left side decides | Nothing: the result is that `bool` | What only the region reads. This is the one step without a region of its own to print the drops in |
+| `return` | Nothing | Nothing is left but the result, which moves out |
+
+Four things follow:
+
+- **No flag at run time says whether a home is full.** All ways into a point leave the same homes
+  full: those in its held set. A variable that every way in has set belongs to it, also if it was
+  empty before the branch.
+- **The order inside a step matters.** In `match`, a binding loaded after the enum was dropped would
+  be freed memory. And because the enum is dropped on the way into the arm, not after the `match`, a
+  list bound there can have a count of 1 again and grow in place.
+- **`return` inside loops and matches needs no list of its own.** What only the other ways read was
+  dropped where this way left them. A `return x;` inside `for x in xs` drops `xs` after `x` got its
+  count. The same drops are printed several times, which costs code size, never correctness.
+- **The rule can be checked without knowing the held sets.** A checker reads only the steps that the
+  backend chose, walks every way through a function, and stops at a read or a drop of an empty home,
+  a store into a full one, two ways that meet with different homes full, and anything full at a
+  `return`. It becomes part of the backend's tests. A model of these rules went through it first
+  ([section 13](#13-what-was-checked)).
 
 A home whose value moved out or was dropped keeps its old bits. The held set says that nobody reads
 them. A **field or item** that moved out holds 0, because its object is still there and may be freed
@@ -453,9 +485,16 @@ the IR text doesn't contain it. It needs nothing that the text doesn't print.
 ```
 
 This is `s.xs = push(s.xs, v)`. The path `$s.xs` isn't read again before it is written, so `%0` and
-`%1` compile as **one place read**: unless the struct in `$s` has a count of exactly 1, it is copied
-first. Then the list's address is taken out of its field, 0 is left there, and no count changes. The
-list has count 1 and grows in place. `field_set` finds a struct with count 1 and stores one word.
+`%1` compile as **one place read**. If the struct in `$s` has a count of 1, the list's address is
+taken out of its field, 0 is left there, and no count changes. The list has count 1 and grows in
+place. `field_set` finds a struct with count 1 and stores one word.
+
+**The part is taken only if every object on the way has a count of 1:** for `st.a.out` the struct in
+`st` and the one in `a`, for `m[k]` the map. If one of them is shared, somebody else reads this
+field too, and a 0 there would break their value. So the part then gets a count like any other read,
+and the write that follows copies what is shared. The next pass of the loop finds counts of 1. The
+same holds for a field of a value that isn't in a variable, such as the parameter in
+`St(out: st.out + "x", n: st.n)`: nothing reads `st.out` again, but the caller may still hold `st`.
 
 | Source | Linear, because |
 |---|---|
@@ -464,6 +503,7 @@ list has count 1 and grows in place. `field_set` finds a struct with count 1 and
 | `xs[i] = push(xs[i], v)`, `m[k] = push(get_or(m, k, []), v)` | The item moves out, if the index is the same at both ends |
 | `st.w[i] = v` | As for a field, then one store |
 | `x = step(x)`, `St(out: st.out + "x", n: st.n)` | Arguments and fields of a value read once move |
+| `s = match s { S.A(xs: xs) => S.A(xs: push(xs, v)), … }` | The binding gets its count, then the enum is dropped on the way into the arm and freed, so the list is back at 1 |
 | `a[i].xs = push(a[i].xs, v)` | **Not linear, in the seed neither:** a path ends at its first index |
 
 Moves change cost, never a result (decision 292), and never where a limit stops the program (F14,
@@ -558,13 +598,14 @@ uses `raw.copy_up`, which starts at the end. `rep movsb` runs upwards only, and 
 ### One place for every change of a count
 
 The place is one source file, **`compiler/backend/count.efe`**. Nothing else in the backend prints
-an instruction that reads or writes offset 0 of an object. It has six functions:
+an instruction that reads or writes offset 0 of an object. It has seven functions:
 
 | Function | Prints | Meaning |
 |---|---|---|
 | `fresh` | `mov dword ptr [rax], 1`, with the tag and the node | A new object |
 | `keep` | `cmp dword ptr [rax], 0`, `jle` past the next, `add dword ptr [rax], 1` | One more holder |
 | `drop` | The same test, `sub dword ptr [rax], 1`, and at 0 a call of `rt.free.object` | One holder less, and the object is freed at 0 |
+| `drop_later` | The same test and `sub`, and at 0 the object goes on the chain. It calls nothing | A drop inside `rt.free.object`, and nowhere else |
 | `sole` | `cmp dword ptr [rax], 1` | May this be written in place? |
 | `link`, `linked` | One 8-byte store and one load | The chain of dead objects, which reuses these bytes |
 
@@ -578,7 +619,7 @@ an instruction that reads or writes offset 0 of an object. It has six functions:
 `keep` and `drop` get a second way for negative counts, with `lock`, and this file is all that
 changes.
 
-**How a test finds a change made anywhere else.** Two nets, because each has holes:
+**How a test finds a change made anywhere else.** Three nets, because each has holes:
 
 1. **Another encoding.** A switch of the backend, for tests only, stores a count of `n` as
    `4 n + 1`, so `fresh` writes 5, `keep` adds 4 and `sole` compares with 5. Constants get -3.
@@ -589,11 +630,22 @@ changes.
    object that is never freed.
 2. **A scan of the text.** `count.efe` ends each of its lines with `# count`. In the assembly of
    every test, and in `raw.s`, an `add`, `sub` or `cmp` on `dword ptr [register]` without that mark
-   is an error, and so is the mark in any other source file. This catches a stray `cmp` with 1,
-   which the first net can't see, because it only makes a write copy.
+   is an error, and so is the mark in any other source file. This catches a stray
+   `cmp dword ptr [rax], 1`, which the first net can't see, because it only makes a write copy. It
+   sees single instructions only.
+3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
+   a load and a comparison of registers, and a `raw.copy` of a whole object also copies its count.
+   Neither of the first two nets sees that. So the address given to `load`, `store`, `copy`,
+   `copy_up` and `fill` must be a sum in which constants of at least 4 are added, such as `xs + 16`
+   or `xs + 32 + n * step`, or start from `raw.state()`. Anything else is an error of the backend. A
+   function that uses a parameter as an address, such as `store(at, step, p)`, puts the same demand
+   on its callers, and one that generated code calls may have no such parameter. Memory without a
+   header, which is a map's blocks, chunks and buffers, is reached by `raw.plain_load32(at)` and so
+   on. Only `map.efe`, `memory.efe` and `output.efe` may call those.
 
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
-one fail, and one that prints `add dword ptr [rax], 1` itself the second.
+one fail, one that prints `add dword ptr [rax], 1` itself the second, and `raw.load32(xs) == 1` the
+third.
 
 ### Freeing, without recursion
 
@@ -605,11 +657,12 @@ bits 63..20   the next dead object's address, divided by 16
 bits 19..0    this object's own tag, which the walk still needs
 ```
 
-`rt.free.object` puts the object on the chain, and if it isn't already running, it works until the
-chain is empty: take one, drop each address inside it as its node or layout says, drop its node,
-give the block back. No memory is needed for this, and the stack stays flat. Heap addresses are
-multiples of 16 below 2^47, so 44 bits are enough. An enum of more than 2^20 variants is refused by
-the backend.
+`rt.free.object` puts the object on the chain, and then works until the chain is empty: take one,
+`drop_later` each address inside it as its node or layout says and then its node, and give the block
+back. An object inside whose count reaches 0 goes on the same chain, so the function never calls
+itself. No memory is needed for this, the stack stays flat, and the runtime's call graph has no
+cycle ([section 8](#8-the-stack)). Heap addresses are multiples of 16 below 2^47, so 44 bits are
+enough. An enum of more than 2^20 variants is refused by the backend.
 
 A probe with this encoding freed a list of 1,000,000 nodes of 32 bytes, with every tag intact and
 never more than one object on the chain (run, in C).
@@ -1822,6 +1875,11 @@ reads another syntax and may choose other encodings.
 | Stack probes | Frames of 4,080 to 65,984 bytes, up to 901 calls, with and without probes | As in section 8 |
 | The stub for `WriteFile`, the processor check | Run | Text printed; AVX2 found |
 | The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
+| **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 436 functions of 47 IR files: the goldens, the IR reader and own programs, with 600 `return`s | Nothing left, dropped twice, or read when empty |
+| The same model with real counts on a heap, against `efe run` | 13 programs; the IR reader itself, on four IR files; 600 random programs that share, change, branch, loop and return early. Each with parts taken out of their places and without | The same output, and no object alive at exit |
+| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, the order in `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
+| The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
+| The third net for counts | A script, on a `push` in Efe and nine functions with a mistake | `push` accepted, all nine refused |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
@@ -1839,6 +1897,11 @@ reads another syntax and may choose other encodings.
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
+
+**What the model of section 6 leaves out.** It takes parts out of their places only where the read,
+the call and the write stand in one straight piece of code, which is less than `moves.rs` does.
+Tensors, layers and `grad` were checked on their steps only, not run. It knows no carried types and
+no limits, and it stops where the seed reports a runtime error.
 
 **Assumed:** Microsoft's documented forms of epilogues, the names of Windows functions, 1 MiB being
 enough for Windows' own frames, 4 cycles for an addition, and that programs written this way are
@@ -1865,7 +1928,7 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 
 | Risk | What limits it |
 |---|---|
-| **A wrong held set** frees an object that is still used, or never frees one. It is the most likely serious bug. | The test build of section 6: no object may be alive at exit, on every program. Freed blocks are overwritten in that build. |
+| **A wrong held set** frees an object that is still used, or never frees one. It is the most likely serious bug. | The checker of section 6, on the steps of every function. The test build: no object may be alive at exit, on every program, and freed blocks are overwritten. A model of the rules has gone through both ([section 13](#13-what-was-checked)). |
 | **The port of `moves.rs`** misses a case, and a loop becomes quadratic without any wrong result. | Each row of the table in section 6 is timed at two sizes. The count of copies is compared with the seed's own. |
 | **The runtime is the largest part,** and its `raw` code can't run in the interpreter. | As much as possible is Efe on plain values. The rest has the test build, and the comparisons of each increment. |
 | **232 error messages** drift from the seed's. | Each message gets a program that provokes it, run in both. A new `Fail::new` in the seed without one fails a count in the tests. |
@@ -1876,13 +1939,15 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 
 ### Where a reviewer should look hardest
 
-1. **Section 6, the held set and its drops:** `if` regions, `return` inside loops, and a field moved
-   out before its struct is freed. Is there a path where an object's last holder is forgotten, or
-   dropped twice?
+1. **Section 6, the table of taken operands and the rule for each step.** The model found no way
+   that forgets an object or drops it twice, but it follows this table. Is an op in the wrong
+   column? And is there a part that is taken out of its place, and then read or shared before it is
+   refilled, in code that isn't one straight piece?
 2. **Section 4, P1 and the empty list:** typed code trusts its step only after the bounds check. Is
    there an op on a `list[i64]` that reads storage without one, when the list carries nothing or
    something else?
-3. **Section 6, the tests for counts:** can a change of a count outside `count.efe` pass both nets?
+3. **Section 6, the tests for counts:** can a read or a change of a count outside `count.efe` pass
+   all three nets?
 4. **Section 7, one unwind record for every frame:** is it right that everything after
    `mov rbp, rsp` belongs to the body, with the probes before `sub rsp`?
 5. **Section 8, the threshold:** `N` + 8 ≤ 4,096, and whether the runtime's deepest path plus 1 MiB

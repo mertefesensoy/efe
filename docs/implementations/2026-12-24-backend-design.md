@@ -76,11 +76,15 @@ changed. This is what became of them. F1, F14 and F15 are the owner's answers to
 | A3 mixed signs in narrow types | Right, and wider than reported: an `i64` scalar beside a narrow tensor has the same problem in a product, and `&`, `\|` and `^` can leave the range. The rule now goes by the two types, and a model of it ran on every pair. |
 | A4 `get_or` and the limits | Right. F14: both limits count it. At a limit, native code makes the ordinary call, which reports the error itself. |
 | A5 `maximum` with a wider scalar | Right. F15: they convert as `add` does. |
+| B1 a cycle in the runtime's calls | Right. A seventh function in `count.efe`, `drop_later`, only links a dead object to the chain. |
 | B2 members of a layer | Right. A layer is laid out as a struct. |
 | B3 empty containers | Right. F1 in the owner's words, decided from the written type alone. |
 | B4 `None` of a type made at run time | Right. It is an object on the heap. |
 | B5 size of a long list | Right. The rule changed, not only the figure: a full block moves to the next power of two. |
 | B6 the place of an internal error | Right. The cold block passes it and stores nothing. |
+| B7 the second net for counts | Right. A third net checks the addresses in the runtime's IR. Tried on a `push` in Efe and nine planted mistakes. |
+| C1 values that nothing reads | Right. One rule for every step from one point to the next replaces the list of cases. |
+| C2 other rules of ownership | Right in all five. The rule and the table of operands cover the first four. For the fifth, a part of a shared struct gets a count, and nothing is copied until the write. |
 | C3 constant data | Right. `raw.text` and `raw.node`, with a constant as argument. |
 | C4 weak integers | Right. They have a table of their own. |
 | C5 weak tensors | Right. One code for the whole tensor, in its node. |
@@ -88,6 +92,17 @@ changed. This is what became of them. F1, F14 and F15 are the owner's answers to
 | C7 initializers | Right. Each is a function that `_start` calls as it calls `main`. |
 | C8 conversions | Right. A table says how each rounds once. |
 | C9 `gelu`, `sigmoid`, draws, `sample` | Right. Their steps are listed. |
+
+**The rules of section 6 were written as a model first,** in Python and outside the repository, and only then as text.
+One part chooses the steps from the IR of a program. Another sees only the steps and follows every way
+through a function. A third runs the program with real counts and compares its output with the seed's.
+It showed four more things that the text has to say. The first two were missing in the table of operands, and the
+other two were mistakes in the model itself, which the random programs found:
+
+- `array` takes its operands, as `list.new` does. Without that, its items were freed twice.
+- `check.call` borrows: it looks at the arguments, and the `call` after it takes them.
+- After a branch, everything that is read later is held, also a variable that only the branch has filled.
+- The condition of a `while` can drop a value itself, if the body always returns and nothing else reads it.
 
 **PR 43** (draft, not merged) changes loops, sizes, powers and conversions in the seed. The document follows it
 where it says so: a loop's bounds may have other types than its variable, the first and the last number
@@ -116,10 +131,14 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 
 - `llvm-mc` 22.1.2 in CI (draft PR 42, commit 989dd7d) gave the expected bytes for all 51 example lines of the
   table of AVX2 and F16C forms.
+- The model of section 6 left nothing alive and dropped nothing twice: 436 functions of 47 IR files on every way
+  through them, then 13 programs, the IR reader on four files, and 600 random programs against the seed's output.
+  With any one of the rules left out it reported a fault.
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 
-**Not covered:** the listings in `llvm-mc`, and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS,
+**Not covered:** parts taken out of their places across branches, which `moves.rs` also finds: the model does it in
+straight code only. Tensors, layers and `grad` in the model were checked, not run. The listings in `llvm-mc`, and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS,
 another processor. Any figure for the speed of whole programs. Increments 7 to 9 (gradual code,
 tensors, layers) are designed on paper, but for the kernels and layouts named in section 13.
 
