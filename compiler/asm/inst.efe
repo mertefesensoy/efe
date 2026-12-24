@@ -37,9 +37,9 @@
 //   labels defined twice or never, jumps out of a function, `call` of a name outside
 //   `.text`, anything but `.p2align` in `.text` before its first label that isn't local
 //   (so `.L1:` too), directives that make data in `.text`, also `.zero 0`, instructions
-//   and local labels in another section, bytes in `.bss`, labels in a section without bytes, a section of more than 2^30
-//   bytes, a `name + n` that is neither inside the name's section nor at its end, and
-//   an import slot with an offset.
+//   and local labels in another section, bytes in `.bss`, labels in a section without
+//   bytes, a section of more than 2^30 bytes, a `name + n` that is neither inside the
+//   name's section nor at its end, and an import slot with an offset.
 //
 // So nothing is checked twice, and each side can rely on what the comments below
 // promise. A line's error is reported before the next line is read. What only the
