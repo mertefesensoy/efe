@@ -921,7 +921,12 @@ fn unwind_tables_are_in_order_and_complete() {
     let no_records = no_records.replacen(&no_records[start..end], "", 1);
     let no_records = no_records.replace("symbol unwind.0 .xdata 0 line 30\n", "");
 
+    // The writer adds an `.rdata` for the imports, so the sections after it have other
+    // numbers in the program than in the object.
+    let own = "section .rdata align 1 size 13\n  48 65 6c 6c 6f 2c 20 45 66 65 21 0d 0a\n";
+    let no_rdata = edit(own, "").replace("symbol str.0 .rdata 0", "symbol str.0 .text 63");
     let fits = [
+        no_rdata,
         // Without a gap, and with a large one. Each entry has a record of its own, whose
         // prologue has 4 bytes, so no function is shorter.
         with_functions(&[[0, 16, 0], [16, 63, 8]]),
@@ -945,6 +950,12 @@ fn unwind_tables_are_in_order_and_complete() {
         ),
         (
             with_functions(&[[0, 17, 0], [16, 63, 0]]),
+            order.to_owned(),
+            43,
+        ),
+        // Places from 2^31 on count as large ones, not as negative ones.
+        (
+            with_functions(&[[i32::MAX - 9, i32::MAX, 0], [0, 63, 0]]),
             order.to_owned(),
             43,
         ),
