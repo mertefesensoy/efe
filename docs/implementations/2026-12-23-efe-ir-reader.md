@@ -34,6 +34,7 @@ data structures are the backend's input.
 | `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
 | `crates/efe_cli/tests/ir_files/` | Seven valid files, one invalid file per rule, and `errors.txt` with the error of each. |
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. `orderfuzz.rs` writes its programs with neighbouring globals swapped too. |
+| `crates/efe_interp/tests/spec_text.rs` | New: each sentence on the other freeze points, with the programs that show it. |
 | `crates/efe_interp/tests/common/swapped.rs`, `tests/efe/constants/` | Swaps two globals of a module, and a program for each way that a global can need another. |
 | `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
 | `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
