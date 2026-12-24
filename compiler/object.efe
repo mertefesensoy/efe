@@ -295,10 +295,11 @@ pub fn broken(o: Object) -> str {
         if r.offset < free {
             return f"the relocation of line {r.line} is out of order or overlaps the one before";
         }
-        free = r.offset + width(r.how);
-        if free > len(o.sections[section].data) {
+        // Nothing is added to the offset before it is known to be small.
+        if r.offset > len(o.sections[section].data) - width(r.how) {
             return f"the relocation of line {r.line} is outside its section's bytes";
         }
+        free = r.offset + width(r.how);
         if r.symbol.n < 0 || r.symbol.n >= len(o.symbols) {
             return f"the relocation of line {r.line} has no symbol";
         }
