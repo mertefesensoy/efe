@@ -9,6 +9,7 @@
 // This file owns the buffer, so it may use `raw.plain`.
 
 import raw;
+import wide;
 
 // ----- The buffer -----
 
@@ -90,7 +91,26 @@ pub fn text(s: u64) {
 
 /// Adds `v` in decimal.
 pub fn number(v: u64) {
-    let mut unit = first_unit(v);
+    digits(v, first_unit(v));
+}
+
+/// Adds high * 2^64 + low in decimal.
+pub fn wide_number(high: u64, low: u64) {
+    let mut n: u64 = 4;
+    while n > 0 && wide.group(high, low, n) == 0 {
+        n = n - 1;
+    }
+    number(wide.group(high, low, n));
+    while n > 0 {
+        n = n - 1;
+        digits(wide.group(high, low, n), 100000000);
+    }
+}
+
+/// Adds the digits of `v` from the one that stands for `first`, a power of ten, to the last.
+/// Those in front may be 0.
+fn digits(v: u64, first: u64) {
+    let mut unit = first;
     while unit > 0 {
         byte(48 + v / unit % 10);
         unit = unit / 10;

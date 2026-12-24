@@ -1,0 +1,34 @@
+// For the tests: the runtime's numbers of two words. The arguments are pairs of words. For
+// each pair, one line has the five groups of digits of high * 2^64 + low, and then both words
+// of the sum of the two. A last argument `size` gives the sizes of the words before it, which
+// are `i64`s then.
+
+import wide;
+
+fn main(args: list[str]) {
+    if last(args) == "size" {
+        for a in args[..len(args) - 1] {
+            print(wide.size(parse_i64(a)));
+        }
+        return;
+    }
+    let mut i = 0;
+    while i < len(args) {
+        let high = word(args[i]);
+        let low = word(args[i + 1]);
+        print(
+            wide.group(high, low, 4), wide.group(high, low, 3), wide.group(high, low, 2), wide.group(high, low, 1),
+            wide.group(high, low, 0), wide.sum_high(high, low), wide.sum_low(high, low),
+        );
+        i = i + 2;
+    }
+}
+
+/// `parse_i64` can't read the upper half of the `u64`s.
+fn word(digits: str) -> u64 {
+    let mut out: u64 = 0;
+    for i in 0..len(digits) {
+        out = out * 10 + u64(digits[i] - 48);
+    }
+    out
+}

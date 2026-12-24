@@ -36,7 +36,10 @@ inside one of them.
 | `compiler/backend/program.efe` | `compile`: the program's functions (S1), then `_start`, what the program needs of the runtime, the unwind tables and the sections (S3). |
 | `compiler/backend/cut.efe` | Cuts `raw.s` into functions, and checks its rules line by line (S3). |
 | `runtime/raw.s` | `copy`, three stubs for Windows, the runtime's variables and the buffer (S3). |
-| `runtime/runtime.efe`, `start.efe`, `output.efe`, `print.efe`, `fail.efe` | Start and end, the buffer, printing, the last words of an internal error (S3). |
+| `runtime/runtime.efe`, `start.efe`, `output.efe`, `print.efe` | Start and end, the buffer, printing (S3). |
+| `runtime/report.efe` | The report of an error: frames, places, the source line, carets, help and notes (S4). |
+| `runtime/wide.efe` | Exact sums of two words, and their decimal digits, in plain Efe (S4). |
+| `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S3). |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). |
 | `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command (S3). |
@@ -522,6 +525,11 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 - **backend-16. While an error is reported, the handle of stdout in the runtime's variables is 0.** That tells `flush` that nothing more can be said if
   stderr can't be written. A comparison of both handles wouldn't do, since a parent process can give one handle for both.
 
+- **backend-17. An exact result has a sign and 128 bits,** as two words and nine digits at a time (`wide.efe`). A sum of two `i64`s needs 65 bits: -2^63 - 2^63 is -2^64.
+  G1 will need the full width for products, and the test compares it with Rust's `u128` already.
+- **backend-18. One `.exe` serves all cases of a program.** After the scan and the check of the unwind entries, the test replaces `fn.which` with a body that reads the case's number from the
+  environment. That body is the only code in a native test that the backend didn't print.
+
 ### Where the plan departs from the design
 
 **The complete list, compared with `backend.md` at e8f7a4b,** the text that the outside review and its five changes stand on. **The owner accepted
@@ -651,6 +659,14 @@ as the backend printed it,** before any test puts a function of its own in. 26 w
 (`net.py`), started by hand on the runtime's IR, refuses nothing. The Windows tests take 5.3 to 5.7 s (five runs, debug build, 8 GB of memory free). With 3.6 GB free
 and other tracks building, they took up to 126 s, and one of eight runs ended without a result. Its output wasn't kept, so the cause isn't known. **Not checked in S3:** a check that
 fails, and what happens when stdout can't be written.
+
+**S4.** Both cases of `slice.efe`, and nine of a second program, give the interpreter's stdout, stderr and status, byte for byte. The second one has a byte-order mark, a line that ends
+with a carriage return, tabs and a character of two bytes before the carets, a gutter of two digits, an expression over two lines, another file, -2^63 as a printed value, results that need 64 and 65 bits, both hints, and
+10, 11 and 12 calls on the way to the error. `wide.efe` is compared with `u128` on 625 pairs of words and with `unsigned_abs` on 106 numbers, on every system. Three faults put into the
+runtime show an internal error with a place of the program, one while another is reported, and one after `main` has ended.
+The scan has the rules that `backend.md` got with 14f51a4 too: nothing touches the 16 bytes from `[rbp]` on, or lies outside of the frame from `rsp`; the probe's mark needs `sub rcx, 4096` before it; no
+mark in `raw.s`; `rt.free.object` only with its mark. It finds all 114 planted lines, and none of 39 right ones. The runtime's list of ops lost seven that it doesn't use. Dropping any other one stops the
+runtime (tried by hand, one at a time). **Not checked in S4:** an error of stdout, and reports with a line of 100 or more.
 
 ## 7. Related Docs
 

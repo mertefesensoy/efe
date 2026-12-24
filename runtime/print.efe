@@ -2,18 +2,13 @@
 // them, and a line end at the end.
 
 import output;
+import wide;
 
 pub fn int(v: i64) {
     if v < 0 {
         output.byte(45);
     }
-    output.number(size(v));
-}
-
-/// `v` without its sign. -2^63 has no opposite in `i64`, so 1 is added only after the
-/// conversion.
-pub fn size(v: i64) -> u64 {
-    if v < 0 { u64(-1 - v) + 1 } else { u64(v) }
+    output.number(wide.size(v));
 }
 
 /// The bytes of the text object `s`, as they are.

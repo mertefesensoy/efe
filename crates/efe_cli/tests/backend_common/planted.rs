@@ -1,9 +1,8 @@
 //! The planted cases of the scan for counts: all those of the model that the design was
-//! checked with, and those of its fourth check: Windows reached from outside of `raw.s`, and the
-//! mark `plain` in the program's code.
+//! checked with, up to its fourth check, and some more.
 
 /// Lines that the scan has to find, in a function of the program.
-pub const PLANTED: [&str; 69] = [
+pub const PLANTED: [&str; 79] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -73,11 +72,22 @@ pub const PLANTED: [&str; 69] = [
     "call rt.raw.read_file",
     "call rt.raw.write_console",
     "_start:\n  call rt.raw.write_file",
+    // What is saved at [rbp], and what isn't the function's own below [rsp].
+    "mov qword ptr [rbp], rax",
+    "mov qword ptr [rbp + 8], rax",
+    "mov dword ptr [rbp + 12], eax",
+    "mov qword ptr [rbp - 4], rax",
+    "mov rax, qword ptr [rbp]",
+    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 32], rax",
+    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 28], rax",
+    "mov rbp, rsp\n  sub rsp, 32\n  movups xmmword ptr [rsp + 24], xmm0",
+    "mov rbp, rsp\n  mov qword ptr [rsp], rax",
+    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp - 8], rax",
 ];
 
 /// Lines that a mark or the name of a function doesn't excuse: the label before them, the
 /// line, and the marks that the text may have.
-pub const UNEXCUSED: [(&str, &str, &[&str]); 16] = [
+pub const UNEXCUSED: [(&str, &str, &[&str]); 28] = [
     ("rt.raw.copy_count:", "add dword ptr [rcx], 1", &[]),
     ("rt.raw.copy:", "mov rbp, rax", &[]),
     ("rt.raw.dot_i64:", "mov eax, dword ptr [rip + str.3]", &[]),
@@ -110,10 +120,43 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 16] = [
     ("fn.f:", "mov dword ptr [rax], ecx   # plain", &["plain"]),
     ("fn.f:", "mov eax, dword ptr [rax]   # plain", &["plain"]),
     ("_start:", "mov dword ptr [rcx], ecx   # plain", &["plain"]),
+    // The right line for a probe, and nothing before it that makes it one.
+    ("fn.f:", "mov dword ptr [rcx], eax   # plain", &["plain"]),
+    (
+        "fn.f:\n  sub rcx, 4096",
+        "mov dword ptr [rcx], edx   # plain",
+        &["plain"],
+    ),
+    (
+        "fn.f:\n  sub rcx, 8192",
+        "mov dword ptr [rcx], eax   # plain",
+        &["plain"],
+    ),
+    ("_start:", "lea rax, [rip + __imp_ReadFile]", &[]),
+    (
+        "rt.raw.copy:",
+        "sub dword ptr [rcx], 1   # count",
+        &["count"],
+    ),
+    (
+        "rt.raw.write_file:",
+        "mov eax, dword ptr [rcx + 8]   # plain",
+        &["plain"],
+    ),
+    ("fn.f:", "call rt.free.object", &["count"]),
+    (
+        "rt.list.push:",
+        "call rt.free.object   # plain",
+        &["count", "plain"],
+    ),
+    ("fn.f:", "lea rax, [rip + rt.free.object]", &["count"]),
+    ("fn.f:", "jmp rt.free.object   # count", &["count"]),
+    ("rt.raw.copy:", "call rt.free.object   # count", &["count"]),
+    ("fn.f:", "call rt.free.objects   # count", &["count"]),
 ];
 
 /// Lines that are right.
-pub const FINE: [&str; 28] = [
+pub const FINE: [&str; 32] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -123,7 +166,6 @@ pub const FINE: [&str; 28] = [
     "add dword ptr [rip + rt.raw.calls], 1",
     "rt.raw.write_file:\n  call qword ptr [rip + __imp_WriteFile]",
     "mov qword ptr [rsp], 7",
-    "mov rax, qword ptr [rbp]",
     "mulsd xmm0, qword ptr [rip + const.3]",
     "mov rax, qword ptr [rip + global.main.G]",
     ".p2align 4, 0xcc",
@@ -142,6 +184,22 @@ pub const FINE: [&str; 28] = [
     "rt.raw.copy:\n  mov al, byte ptr [rcx]",
     "lea rax, [rbp - 65536]",
     "mov qword ptr [rbp - 16], rsp",
+    "mov rax, qword ptr [rbp + 16]",
+    "lea rax, [rbp]",
+    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 24], rax\n  mov qword ptr [rbp - 8], rax",
+    "rt.free.object:\n  push rbp",
+    "mov byte ptr [rbp - 1], al",
+];
+
+/// The same, with the marks that they need.
+pub const MARKED: [&str; 7] = [
+    "fn.f:\n.L1:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
+    "_start:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
+    "rt.heap.alloc:\n  mov rax, qword ptr [rax]   # plain",
+    "fn.f:\n  cmp dword ptr [rax], 1   # count",
+    "rt.list.push:\n  cmp dword ptr [rax], 1   # count",
+    "fn.f:\n  call rt.free.object   # count",
+    "rt.list.push:\n  call rt.free.object   # count",
 ];
 
 /// What the scan can't see (section 6). If it finds one of these one day, the design says too little.

@@ -16,8 +16,11 @@ const OTHERS: [&str; 7] = [
 ];
 /// The functions of `raw.s` that get the address of bytes, by their full names.
 const BYTES: [&str; 3] = ["rt.raw.copy", "rt.raw.copy_up", "rt.raw.fill"];
-/// The one line of a program's own function that may have the mark `plain`: a stack probe.
-const PROBE: &str = "mov dword ptr [rcx], eax";
+/// The one place in the program's code that may have the mark `plain`, with the line before
+/// it: the loop of stack probes.
+const PROBE: (&str, &str) = ("sub rcx, 4096", "mov dword ptr [rcx], eax");
+/// Frees an object. Only `drop` prints a call of it, with the mark `count`.
+const FREE: &str = "rt.free.object";
 /// What code of the program may call in `raw.s`.
 const NO_ADDRESS: [&str; 1] = ["rt.raw.has_avx2"];
 const STACK: [&str; 8] = ["rsp", "esp", "sp", "spl", "rbp", "ebp", "bp", "bpl"];
@@ -42,6 +45,9 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
         .collect();
     let mut out = Vec::new();
     let mut function = "";
+    // The N of the function's `sub rsp, N`: `None` before its `mov rbp, rsp`.
+    let mut frame: Option<i64> = None;
+    let mut before = "";
     let mut code = true; // A piece of text starts in `.text`.
     for (n, line) in lines.iter().enumerate() {
         let st = bare[n].as_str();
@@ -59,16 +65,36 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
         if let Some(name) = st.strip_suffix(':') {
             if !name.starts_with('.') {
                 function = line.split(':').next().unwrap_or("");
+                frame = None;
+                before = "";
             }
         } else if st.starts_with('.') && !st.starts_with(".p2align ") {
             bad("bytes in `.text` that are no instruction");
         } else if mark.is_some_and(|m| !marks.contains(&m)) {
             bad("a mark that this text may not have");
-        } else if mark == Some("plain") && !function.starts_with("rt.") && st != PROBE {
-            bad("`plain` in the program's code, on a line that is no stack probe");
         } else if !st.is_empty() && !st.starts_with('.') {
+            let last = std::mem::replace(&mut before, st);
+            if st == "mov rbp, rsp" {
+                frame = Some(0);
+            } else if let Some(size) = st.strip_prefix("sub rsp, ").and_then(number) {
+                frame = Some(size);
+            }
+            if mark.is_some() && function.starts_with("rt.raw.") {
+                bad("a mark in `raw.s`");
+                continue;
+            }
+            if mark == Some("plain") && !function.starts_with("rt.") && (last, st) != PROBE {
+                bad("`plain` in the program's code, on a line that is no stack probe");
+                continue;
+            }
+            if st.contains(FREE) {
+                if mark != Some("count") || st.strip_prefix("call ") != Some(FREE) {
+                    bad("an object is freed, and not by `drop`");
+                }
+                continue;
+            }
             let next = bare[n + 1..].iter().find(|b| !b.is_empty());
-            let (why, excuse) = suspect(st, next.map_or("", |b| b), function);
+            let (why, excuse) = suspect(st, next.map_or("", |b| b), function, frame);
             let excused = match excuse {
                 Excuse::Nothing => false,
                 Excuse::Name => BYTES.contains(&function),
@@ -88,8 +114,8 @@ fn comment(line: &str) -> Option<&str> {
 }
 
 /// Why the instruction may touch a count, or "", and what excuses it. `next` is the
-/// statement after it.
-fn suspect(st: &str, next: &str, function: &str) -> (&'static str, Excuse) {
+/// statement after it, and `frame` the size of its function's frame.
+fn suspect(st: &str, next: &str, function: &str, frame: Option<i64>) -> (&'static str, Excuse) {
     let fine = ("", Excuse::Nothing);
     let bad = |why| (why, Excuse::Nothing);
     let name = st.strip_prefix("rep ").unwrap_or(st);
@@ -153,11 +179,19 @@ fn suspect(st: &str, next: &str, function: &str) -> (&'static str, Excuse) {
         return bad("an address without a register");
     }
     if registers.iter().any(|r| names_stack(r)) {
-        // With a constant or without one.
-        return if registers == ["rsp"] || registers == ["rbp"] {
-            fine
-        } else {
+        // `lea` touches nothing. At [rbp] is what `pop rbp` gives the caller, and after it the
+        // return address.
+        let end = offset + size(st);
+        return if registers != ["rsp"] && registers != ["rbp"] {
             bad("an index beside `rsp` or `rbp`")
+        } else if lea {
+            fine
+        } else if registers == ["rbp"] && offset < 16 && end > 0 {
+            bad("the saved `rbp` or the return address")
+        } else if registers == ["rsp"] && frame.is_some_and(|n| offset < 0 || end > n) {
+            bad("outside of the function's frame")
+        } else {
+            fine
         };
     }
     if registers[0] == "rip" {
@@ -209,6 +243,22 @@ fn terms(address: &str) -> Vec<(bool, &str)> {
         }
     }
     out
+}
+
+/// How many bytes the operand in memory has. One that doesn't say it has at least 1.
+fn size(st: &str) -> i64 {
+    let word = st
+        .split(" ptr [")
+        .next()
+        .and_then(|s| s.split(' ').next_back());
+    match word {
+        Some("word") => 2,
+        Some("dword") => 4,
+        Some("qword") => 8,
+        Some("xmmword") => 16,
+        Some("ymmword") => 32,
+        _ => 1,
+    }
 }
 
 fn number(term: &str) -> Option<i64> {

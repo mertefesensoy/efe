@@ -87,10 +87,12 @@ fn lower(entry: &str, read: &dyn Fn(&str) -> String) -> (Module, Sources) {
 
 /// A tool written in Efe, as if it stood in `compiler/`.
 pub fn compile_tool(entry: &str) -> Module {
-    lower(entry, &|path| {
-        text(&repository().join("compiler").join(path))
-    })
-    .0
+    compile_tool_in("compiler", entry)
+}
+
+/// The same for another folder of the repository.
+pub fn compile_tool_in(folder: &str, entry: &str) -> Module {
+    lower(entry, &|path| text(&repository().join(folder).join(path))).0
 }
 
 /// Runs `f` on a thread with the stack that `efe run` has.
@@ -174,6 +176,17 @@ pub fn runtime(change: &dyn Fn(&str, String) -> String) -> String {
     let read = |path: &str| change(path, text(&repository().join("runtime").join(path)));
     let (module, sources) = lower(&read("runtime.efe"), &read);
     efe_ir::print_sources(&module, &sources)
+}
+
+/// The number of the line in a file of the runtime that `part` starts on. It stands there
+/// once.
+pub fn runtime_line(file: &str, part: &str) -> usize {
+    let text = text(&repository().join("runtime").join(file));
+    assert_eq!(text.matches(part).count(), 1, "{part}");
+    text[..text.find(part).expect("it is there")]
+        .matches('\n')
+        .count()
+        + 1
 }
 
 /// The runtime's IR as it is.
@@ -266,6 +279,27 @@ fn statements(text: &str, section: &str) -> Vec<String> {
     out
 }
 
+/// Checks what every text of the backend must keep to, and what nothing later can notice:
+/// each function has an unwind entry from its label to its own end, no access could touch a
+/// count, and every frame is a multiple of 16 below a page. The names come from the lines
+/// of `.text`, and not from the backend.
+#[track_caller]
+pub fn well_formed(text: &str) {
+    let want: Vec<[String; 3]> = functions(text)
+        .iter()
+        .map(|(name, end)| [name.clone(), end.clone(), "unwind.0".to_owned()])
+        .collect();
+    assert_eq!(unwind_entries(text), want);
+    assert_eq!(scan::scan(text, &["plain"]), Vec::<String>::new());
+    for line in text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("sub rsp, "))
+    {
+        let n: u32 = line.parse().expect("a number");
+        assert!(n % 16 == 0 && n <= 4080, "{n}");
+    }
+}
+
 /// The words of a line, with one space between two.
 pub fn words(line: &str) -> String {
     line.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -290,4 +324,16 @@ pub fn golden(name: &str, got: &str) {
         std::fs::write(&path, got).expect("write the golden");
     }
     assert!(got == text(&path), "{name} differs. Now it is:\n{got}");
+}
+
+/// Numbers that look random, and are the same in every run (xorshift).
+pub struct Random(pub u64);
+
+impl Random {
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
 }

@@ -3,12 +3,12 @@
 
 mod backend_common;
 
-use backend_common::planted::{FINE, MISSED, PLANTED, UNEXCUSED};
+use backend_common::planted::{FINE, MARKED, MISSED, PLANTED, UNEXCUSED};
 use backend_common::scan::scan;
 use backend_common::{
-    Program, assemble, compile, compile_tool, compile_with, file, functions, golden, modules,
-    on_stack, program, program_part, raw, real_runtime, repository, run, runtime, text,
-    unwind_entries,
+    Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
+    functions, golden, modules, on_stack, program, program_part, raw, real_runtime, repository,
+    run, runtime, runtime_line, text, well_formed,
 };
 
 fn tool(name: &str) -> efe_ir::Module {
@@ -55,20 +55,14 @@ fn the_text_of_regions() {
     assert_eq!(got[1], "assembled: \n");
 }
 
-/// A whole text: the assembler takes it, and every function has an unwind entry that goes
-/// from its label to its own end. Nothing later can notice a missing entry. The names come
-/// from the lines of `.text`, and not from the backend.
+/// A whole text: the assembler takes it, and it keeps to what `well_formed` asks.
 #[test]
 fn the_whole_text() {
     let got = compile(&[program(&text(&file("slice.efe")))]).remove(0);
     assert_eq!(assemble(&got, None), "");
 
+    well_formed(&got);
     let functions = functions(&got);
-    let want: Vec<[String; 3]> = functions
-        .iter()
-        .map(|(name, end)| [name.clone(), end.clone(), "unwind.0".to_owned()])
-        .collect();
-    assert_eq!(unwind_entries(&got), want);
     assert!(functions.len() > 15, "{functions:?}");
     // Each group in its place, and nothing that isn't reached.
     let names: Vec<&str> = functions.iter().map(|f| f.0.as_str()).collect();
@@ -79,15 +73,6 @@ fn the_whole_text() {
             .iter()
             .all(|n| n.starts_with("rt.raw."))
     );
-
-    assert_eq!(scan(&got, &["plain"]), Vec::<String>::new());
-    for line in got
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("sub rsp, "))
-    {
-        let n: u32 = line.parse().expect("a number");
-        assert!(n % 16 == 0 && n <= 4080, "{n}");
-    }
 }
 
 /// A user's own module `raw` is a module like any other.
@@ -122,9 +107,14 @@ fn the_scan_finds_what_was_planted() {
         let text = format!("{label}\n  {line}");
         assert!(!scan(&text, marks).is_empty(), "excused: {text}");
     }
-    // A stack probe.
-    let probe = "fn.f:\n  mov dword ptr [rcx], eax   # plain";
-    assert_eq!(scan(probe, &["plain"]), Vec::<String>::new());
+    for line in MARKED {
+        assert_eq!(
+            scan(line, &["count", "plain"]),
+            Vec::<String>::new(),
+            "{line}"
+        );
+        assert!(!scan(line, &[]).is_empty(), "without its mark: {line}");
+    }
     for line in FINE {
         assert_eq!(scan(&indented(line), &[]), Vec::<String>::new(), "{line}");
     }
@@ -334,6 +324,7 @@ fn with_runtime(file: &str, old: &str, new: &str) -> String {
 /// The backend looks at the runtime before it prints a call of it.
 #[test]
 fn refuses_another_runtime() {
+    // LINE is the line in the runtime's file where the change starts.
     let cases = [
         // Nothing is wrong with this one, so the others say something.
         (
@@ -364,29 +355,33 @@ fn refuses_another_runtime() {
             "print.efe",
             "output.byte(32);",
             "output.byte(u64(abs(-32_i64)));",
-            "error: runtime/print.efe:25:21: the native backend can't compile `abs` yet",
+            "error: runtime/print.efe:LINE:21: the native backend can't compile `abs` yet",
         ),
         // A cycle of one function, and of two.
         (
             "print.efe",
             "output.byte(32);",
             "space();",
-            "error: runtime/print.efe:25:5: a call in the runtime leads back to its own function",
+            "error: runtime/print.efe:LINE:5: a call in the runtime leads back to its own function",
         ),
         (
             "print.efe",
             "output.byte(32);\n}\n\npub fn line() {",
             "line();\n}\n\npub fn line() {\n    space();",
-            "error: runtime/print.efe:29:5: a call in the runtime leads back to its own function",
+            "error: runtime/print.efe:LINE+4:5: a call in the runtime leads back to its own function",
         ),
         (
             "print.efe",
             "pub fn space() {",
             "let G = 1;\npub fn space() {",
-            "error: runtime/print.efe:24:1: the native backend can't compile a global yet",
+            "error: runtime/print.efe:LINE:1: the native backend can't compile a global yet",
         ),
     ];
     for (file, old, new, want) in cases {
+        let line = runtime_line(file, old);
+        let want = want
+            .replace("LINE+4", &(line + 4).to_string())
+            .replace("LINE", &line.to_string());
         assert_eq!(with_runtime(file, old, new), want, "{new}");
     }
     // A stub that isn't there.
@@ -396,6 +391,71 @@ fn refuses_another_runtime() {
         got,
         "error: runtime/raw.s: the function `rt.raw.exit` is missing"
     );
+}
+
+/// Sums and decimal text of numbers of two words, against Rust's `u128`.
+#[test]
+fn wide_numbers() {
+    let tool = compile_tool_in("runtime", &text(&file("tools/wide.efe")));
+    let half = 1_u64 << 32;
+    let mut words = vec![
+        0,
+        1,
+        9,
+        10,
+        999_999_999,
+        1_000_000_000,
+        half - 1,
+        half,
+        half + 1,
+    ];
+    words.extend([
+        (1 << 63) - 1,
+        1 << 63,
+        (1 << 63) + 1,
+        10_u64.pow(19),
+        u64::MAX - 1,
+        u64::MAX,
+    ]);
+    let mut pairs = Vec::new();
+    for &high in &words {
+        pairs.extend(words.iter().map(|&low| (high, low)));
+    }
+    let mut random = Random(0x2545_F491_4F6C_DD1D);
+    pairs.extend((0..400).map(|i| (random.next() >> (i % 64), random.next() >> (i / 7 % 64))));
+
+    let args: Vec<String> = pairs
+        .iter()
+        .flat_map(|p| [p.0.to_string(), p.1.to_string()])
+        .collect();
+    let got = on_stack(|| run(&tool, &args));
+    assert_eq!(got.lines().count(), pairs.len());
+    for ((high, low), got) in pairs.iter().zip(got.lines()) {
+        let number = u128::from(*high) << 64 | u128::from(*low);
+        let group = |n: u32| number / 10_u128.pow(9 * n) % 1_000_000_000;
+        let sum = u128::from(*high) + u128::from(*low);
+        let want = format!(
+            "{} {} {} {} {} {} {}",
+            group(4),
+            group(3),
+            group(2),
+            group(1),
+            group(0),
+            sum >> 64,
+            sum as u64
+        );
+        assert_eq!(got, want, "{high} {low}");
+    }
+
+    let mut signed = vec![0, 1, -1, i64::MAX, i64::MIN, i64::MIN + 1];
+    signed.extend((0..100).map(|i| random.next() as i64 >> (i % 64)));
+    let mut args: Vec<String> = signed.iter().map(i64::to_string).collect();
+    args.push("size".to_owned());
+    let want: String = signed
+        .iter()
+        .map(|v| format!("{}\n", v.unsigned_abs()))
+        .collect();
+    assert_eq!(on_stack(|| run(&tool, &args)), want);
 }
 
 // ----- Refusals -----
@@ -642,13 +702,8 @@ fn walks_random_graphs() {
         open.pop();
         Some(out)
     }
-    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
-    let mut below = |n: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed % n
-    };
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut below = |n: u64| random.next() % n;
     let mut graphs = Vec::new();
     let mut want = Vec::new();
     for _ in 0..400 {
