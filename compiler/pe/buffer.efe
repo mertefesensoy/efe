@@ -43,11 +43,11 @@ pub fn signed32(b: tensor[u8; _], at: i64) -> i64 {
     low + ((if high >= 128 { high - 256 } else { high }) << 24)
 }
 
-/// The signed number in the 8 bytes at `at`.
+/// The signed number in the 8 bytes at `at`. The last byte's top bit becomes the sign,
+/// since `<<` drops what leaves the 64 bits.
 pub fn signed64(b: tensor[u8; _], at: i64) -> i64 {
-    let mut v = i64(b[at + 7]);
-    v = if v >= 128 { v - 256 } else { v };
-    for i in 1..8 {
+    let mut v = 0;
+    for i in 0..8 {
         v = (v << 8) | i64(b[at + 7 - i]);
     }
     v
