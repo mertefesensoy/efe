@@ -70,8 +70,7 @@ pub enum Statement {
     End,
     /// `.intel_syntax noprefix`.
     Syntax,
-    /// A label with a name: letters, digits, `_`, `.` and `$`, the first a letter or
-    /// `_`, and it has a `.` or starts with `_`.
+    /// A label with a name, one that `object.is_name` accepts.
     Label(name: str),
     /// The label `.L<n>`, `n` without a sign or a leading zero.
     Local(n: i64),
@@ -133,6 +132,6 @@ pub struct Place {
 pub let NONE = -1;
 
 /// A name in an operand or a directive, what is added to its address, and the column
-/// of the name. `add` fits in 32 bits with its sign. The name is formed as a
-/// label's. Whether it is defined, `assemble` finds out.
+/// of the name. `add` fits in 32 bits with its sign. `object.is_name` accepts the
+/// name. Whether it is defined, `assemble` finds out.
 pub struct Name { text: str; add: i64; col: i64; }

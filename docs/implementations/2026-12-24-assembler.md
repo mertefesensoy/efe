@@ -99,8 +99,8 @@ so there are at most `n + 1` rounds.
 - **asm-5. A width in bits also tells the kind of register**: 8 to 64 are the general registers, 128
   and 256 the vector ones. So a register and a size in front of an address compare as numbers.
 - **asm-6. No byte goldens before the outside review** of the two contracts, as the owner decided.
-  Until then tests use the shared example, which is part of the contract, and rules checked by
-  code. Comparisons with Microsoft's `dumpbin` and with the LLVM 22.1.2 inside `rustc` are made by hand
+  Draft 5 of the contracts, from the same day, says that it has passed. The tests of increment 1 use
+  none. Comparisons with Microsoft's `dumpbin` and with the LLVM 22.1.2 inside `rustc` are made by hand
   and described here. Nothing from either is in the repository.
 - **asm-7. The file's last line ends in LF too.** The contract asks for LF line ends, and a missing
   one usually means that the text was cut off.
