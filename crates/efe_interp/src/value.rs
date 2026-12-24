@@ -18,6 +18,7 @@ use efe_resolve::DefId;
 
 use crate::carried::RtTy;
 use crate::error::Fail;
+use crate::misfits::Cache;
 use crate::round::{self, BF16, F8E4M3, F8E5M2, F16};
 
 /// A tensor's elements, one variant per element type.
@@ -742,6 +743,9 @@ pub struct ListVal {
     /// function called on it in a loop converts it once (decision 197).
     /// Dropped when the list changes.
     pub(crate) converted: RefCell<Option<(usize, Rc<ListVal>)>>,
+    /// The untyped numbers in it that not every type can hold, once a check
+    /// may need them (decision 292). Kept up to date by the methods below.
+    pub(crate) misfits: Cache,
 }
 
 impl ListVal {
@@ -758,7 +762,68 @@ impl ListVal {
             items,
             elem,
             converted: RefCell::new(None),
+            misfits: Cache::default(),
         }
+    }
+
+    pub(crate) fn push(&mut self, v: Value) {
+        if let Some(of) = self.misfits.known() {
+            of.put(self.items.len());
+        }
+        self.items.push(v);
+    }
+
+    pub(crate) fn pop(&mut self) {
+        self.items.pop();
+        if let Some(of) = self.misfits.known() {
+            of.clear(self.items.len());
+        }
+    }
+
+    pub(crate) fn insert(&mut self, i: usize, v: Value) {
+        if let Some(of) = self.misfits.known() {
+            of.shift(i, true);
+            of.put(i);
+        }
+        self.items.insert(i, v);
+    }
+
+    pub(crate) fn remove(&mut self, i: usize) {
+        self.items.remove(i);
+        if let Some(of) = self.misfits.known() {
+            of.clear(i);
+            of.shift(i, false);
+        }
+    }
+
+    pub(crate) fn set(&mut self, i: usize, v: Value) {
+        if let Some(of) = self.misfits.known() {
+            of.put(i);
+        }
+        self.items.set(i, v);
+    }
+
+    pub(crate) fn append(&mut self, more: Items) {
+        if self.misfits.known().is_some() {
+            for v in more.into_values() {
+                self.push(v);
+            }
+        } else {
+            self.items.append(more);
+        }
+    }
+
+    /// Moves item `i` out, leaving `was`.
+    pub(crate) fn take(&mut self, i: usize, was: Was) -> Value {
+        if let Some(of) = self.misfits.known() {
+            of.put(i);
+        }
+        self.items.take(i, was)
+    }
+
+    /// Drops the index: its items are about to change type.
+    pub(crate) fn forget_misfits(&mut self) {
+        self.misfits.take();
     }
 
     /// Drops the converted copy: the list is about to change.
@@ -881,7 +946,7 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
                     return false;
                 }
             }
-            (Value::Unit, Value::Unit) | (Value::Moved, Value::Moved) => {}
+            (Value::Unit, Value::Unit) | (Value::Moved(_), Value::Moved(_)) => {}
             _ => return false,
         }
     }
@@ -911,11 +976,15 @@ pub enum Value {
     Range(Rc<(Option<i64>, Option<i64>)>),
     /// `()`.
     Unit,
-    /// A struct's field whose value moved out to be replaced (C10,
-    /// decision 122): the assignment that refills it comes before any read.
-    /// Never seen by a program; reading one is an internal error.
-    Moved,
+    /// A part whose value moved out (C10, decision 122): nothing reads it
+    /// before an assignment refills it, and reading one is an internal error.
+    /// Where a check of the whole may still look at the part, it keeps the
+    /// type the value had, sizes included (decision 292), so the check sees
+    /// what it would have seen without the move.
+    Moved(Was),
 }
+
+pub use crate::misfits::Was;
 
 impl Value {
     /// The tensor, if this is one.
@@ -940,7 +1009,7 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Map(_) => "map".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
-        Value::Moved => "<moved>".to_owned(),
+        Value::Moved(_) => "<moved>".to_owned(),
     }
 }
 

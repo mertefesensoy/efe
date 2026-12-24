@@ -106,7 +106,7 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
                 continue;
             }
             // Never printed: a moved field is refilled before any read.
-            Value::Moved => {
+            Value::Moved(_) => {
                 out.push_str("<moved>");
                 continue;
             }

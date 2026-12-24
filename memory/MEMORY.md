@@ -2280,7 +2280,10 @@ constants as patterns, unreachable arms, and the example.
   liveness, like `If`'s or `For`'s; G2's `match` is one). Run the fuzzer
   with `EFE_MOVEFUZZ=20000` in release after changing the pass. A moved slot is `None` and a
   moved field `Value::Moved`: reading either must stay an internal error,
-  and `moves.rs`'s on/off test must keep passing.
+  and `moves.rs`'s on/off test must keep passing. A new op that *checks* one
+  part of a value against the others must count as looking at them
+  (`CHECKED`, decision 292), and a new way to change a list, map or tensor
+  must update its `misfits` index.
 - **A `check` reason needs a golden;** unit-typed `check` ops print without
   `%n =` (`check %1, dropped_tail`), which `constructs.rs` reads too.
 - **Integer literal values** come only from `efe_lexer::int_value` (any
@@ -2524,6 +2527,10 @@ constants as patterns, unreachable arms, and the example.
   9;` is, because `constant_expr` accepts names of top-level constants and
   adaptive locals only. A typed local constant should fold through
   arithmetic too, so it can be a pattern.
+- **TODO: converting one of two swapped type parameters** takes twice as long for
+  each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
+  Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
+  `main` too; found by movefuzz in PR 4d.
 - **TODO: sort coverage intervals once** (from G2b's choice 19): coverage
   re-sorts and re-merges the intervals for every alternative, quadratic in
   an arm's alternatives; 20,000 integer arms take 4.8 s to check on Linux

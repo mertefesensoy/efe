@@ -2653,7 +2653,9 @@ The following are deliberately left out of v1:
     copies; values read again aren't moved (`emit(out, out)`, the field read
     whole on the right side, loops, branches, `while`); gradients through
     moved values; and every IR test program and example run with moves on
-    and off, printing the same. In `lets.rs`, local constants at two types,
+    and off, printing the same. Since decision 292 also what a later check
+    must still see of a value that moved out: its type, its sizes and the
+    untyped numbers in it. In `lets.rs`, local constants at two types,
     from bit operators, floats, sizes, computed where the `let` is (`1 / 0`
     in a function never called), the deliberate `0.21`, and errors at the
     use. In `untyped_bits.rs`, also 200 let-bound masks against typed and

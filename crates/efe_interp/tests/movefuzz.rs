@@ -278,16 +278,19 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
             .stack_size(efe_interp::STACK_SIZE)
             .spawn_scoped(scope, || {
                 let mut out = Vec::new();
-                efe_interp::run(&module, &mut out, options).map(|_| out)
+                let run = efe_interp::run(&module, &mut out, options);
+                (run, String::from_utf8_lossy(&out).into_owned())
             })
             .unwrap()
             .join()
             .unwrap()
     });
+    let (run, out) = run;
     common::not_internal(&run, src);
     match run {
-        Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
-        Err(efe_interp::Stop::Error(e)) => Err(efe_interp::render(src, "t.efe", &e)),
+        Ok(_) => Ok(out),
+        // With what it printed before it stopped.
+        Err(efe_interp::Stop::Error(e)) => Err(out + &efe_interp::render(src, "t.efe", &e)),
         Err(other) => Err(format!("{other:?}")),
     }
 }
@@ -345,4 +348,649 @@ fn random_programs_run_the_same_with_moves_off() {
     );
     assert_eq!(nolower, 0, "every generated program lowers");
     assert!(ok > count * 9 / 10, "only {ok} ran to the end");
+}
+
+/// Structs and layers whose fields share a size or a type parameter
+/// (decision 292): a field's last read, then writes whose value the checker
+/// knows nothing of, which are checked against the fields still there.
+const SIZED: &str = "struct In[N] { a: tensor[f32; N]; n: i64; }
+struct Out[N] { i: In[N]; w: tensor[f32; N]; l: list[tensor[f32; N]]; k: i64; }
+struct Gen[type T] { v: T; l: list[T]; m: map[i64, T]; o: Option[T]; n: i64; }
+struct Both[N, type T] { g: Gen[T]; x: tensor[f32; N]; l: list[list[T]]; }
+struct Key[type K] where K: key { k: K; l: list[K]; }
+layer Lay { param w: tensor[f32; _, O]; param b: tensor[f32; O]; }
+fn u(x) -> _ { x }
+fn vecs(n: i64) -> list[tensor[f32; _]] { [ones(n)] }
+fn out(n: i64) -> Out[_] { Out(i: In(a: ones(n), n: 1), w: ones(n), l: vecs(n), k: 0) }
+fn grow[type T](xs: list[T], x: T) -> list[T] { push(xs, x) }
+";
+
+fn sized_value(r: &mut R) -> &'static str {
+    const VALUES: [&str; 26] = [
+        "ones(2)",
+        "ones(2)",
+        "ones(3)",
+        "zeros(2)",
+        "vecs(2)",
+        "vecs(3)",
+        "In(a: ones(2), n: 2)",
+        "In(a: ones(3), n: 3)",
+        "1",
+        "300",
+        "7_u8",
+        "7_i64",
+        "1.5",
+        "\"t\"",
+        "[1, 2]",
+        "[300]",
+        "li",
+        "lu",
+        "ls",
+        "[[1], [300]]",
+        "Option.Some(v: 5_u8)",
+        "Option.Some(v: 300)",
+        "Option.None",
+        "[1: 2]",
+        "[1: 7_u8]",
+        "ones(2, 3)",
+    ];
+    VALUES[usize::try_from(r.n(26)).expect("small")]
+}
+
+/// A value for a path of kind `kind`, mostly one that fits.
+fn fitting_value(r: &mut R, kind: char) -> &'static str {
+    let fits: &[&str] = match kind {
+        't' => &["ones(2)", "zeros(2)", "ones(3)"],
+        'n' => &["1", "7_i64"],
+        'v' => &["1", "7_i64", "300"],
+        'm' => &["[1: 2]", "[1: 300]"],
+        'o' => &["Option.Some(v: 5)", "Option.None"],
+        'l' => &["li", "li", "vecs(2)"],
+        _ => return sized_value(r),
+    };
+    if r.n(8) == 0 {
+        return sized_value(r);
+    }
+    fits[usize::try_from(r.n(fits.len() as u64)).expect("small")]
+}
+
+/// A path of a program's variables, with what kind of value it holds.
+const PATHS: [(&str, char); 25] = [
+    ("p.i.a", 't'),
+    ("p.i", 's'),
+    ("p.i.n", 'n'),
+    ("p.w", 't'),
+    ("p.l", 'l'),
+    ("p.l[0]", 't'),
+    ("p.k", 'n'),
+    ("g.v", 'v'),
+    ("g.l", 'l'),
+    ("g.l[0]", 'v'),
+    ("g.m", 'm'),
+    ("g.m[1]", 'v'),
+    ("g.o", 'o'),
+    ("g.n", 'n'),
+    ("b.g.v", 'v'),
+    ("b.g.l", 'l'),
+    ("b.g", 's'),
+    ("b.x", 't'),
+    ("b.l", 'l'),
+    ("b.l[0]", 'l'),
+    ("k.k", 'v'),
+    ("k.l", 'l'),
+    ("y.w", 't'),
+    ("y.b", 't'),
+    ("p.i.a[0]", 'n'),
+];
+
+fn sized_stmt(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
+    let path = |r: &mut R| PATHS[usize::try_from(r.n(25)).expect("small")];
+    match r.n(if depth < 2 { 14 } else { 11 }) {
+        0..=2 => {
+            let (p, _) = path(r);
+            write!(out, "let q{names} = {p};").unwrap();
+            // Kept until later, or dropped here.
+            if r.n(3) == 0 {
+                write!(out, " print(q{names});").unwrap();
+            }
+            *names += 1;
+        }
+        3..=6 => {
+            let (p, kind) = path(r);
+            write!(out, "{p} = u({});", fitting_value(r, kind)).unwrap();
+        }
+        7 => {
+            let ((to, a), (from, b)) = (path(r), path(r));
+            if a == b {
+                write!(out, "{to} = u({from});").unwrap();
+            } else {
+                write!(out, "print({from});").unwrap();
+            }
+        }
+        8 => {
+            let (p, x) = [
+                ("p.l", "ones(2)"),
+                ("g.l", "g.v"),
+                ("b.l", "b.g.l"),
+                ("k.l", "k.k"),
+            ][usize::try_from(r.n(4)).expect("small")];
+            write!(out, "{p} = grow({p}, {x});").unwrap();
+        }
+        9 => write!(
+            out,
+            "print({});",
+            ["p", "g", "b", "k", "p.i", "b.g"][usize::try_from(r.n(6)).expect("small")]
+        )
+        .unwrap(),
+        10 => out.push_str(
+            ["c = p; p = out(2);", "h = g;", "p = c;", "g = h;"]
+                [usize::try_from(r.n(4)).expect("small")],
+        ),
+        11 => {
+            out.push_str("if u(true) { ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" } else { ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" }");
+        }
+        12 => {
+            out.push_str("for j in 0..2 { ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" }");
+        }
+        _ => {
+            out.push_str("match g.o { Option.Some(v) => { print(v); ");
+            sized_stmts(r, depth + 1, names, out);
+            out.push_str(" } Option.None => {} }");
+        }
+    }
+    out.push('\n');
+}
+
+fn sized_stmts(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
+    for _ in 0..=r.n(3) {
+        sized_stmt(r, depth, names, out);
+    }
+}
+
+fn sized_program(r: &mut R) -> String {
+    let mut body = String::new();
+    let mut names = 0;
+    for _ in 0..3 + r.n(6) {
+        sized_stmt(r, 0, &mut names, &mut body);
+    }
+    let (v, l) = [
+        ("1", "[2]"),
+        ("u(300)", "[]"),
+        ("u(1)", "u([300])"),
+        ("7_u8", "[2]"),
+        ("7_i64", "[2]"),
+        ("\"a\"", "[\"b\"]"),
+    ][usize::try_from(r.n(6)).expect("small")];
+    // The parameters' types leave sizes and type arguments open.
+    format!(
+        "{SIZED}fn go(p0: Out[_], g0: Gen[_], b0: Both[_, _], k0: Key[_], y0: Lay, li: list[i64], lu: list[u8], ls: list[str]) {{\nlet mut p = p0;\nlet mut g = g0;\nlet mut b = b0;\nlet mut k = k0;\nlet mut y = y0;\nlet mut c = p;\nlet mut h = g;\n{body}}}\nfn main() {{\ngo(out(2), Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.Some(v: {v}), n: 1), Both(g: Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.None, n: 1), x: ones(2), l: [{l}]), Key(k: 1, l: [2]), Lay(w: ones(2, 3), b: ones(3)), [1, 2], [3, 4], [\"s\"]);\n}}\n"
+    )
+}
+
+#[test]
+fn sized_structs_and_layers_run_the_same_with_moves_off() {
+    let count = env("EFE_MOVEFUZZ").unwrap_or(400).max(400);
+    let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut r = R(seed);
+    let (mut ran, mut stopped, mut uncompiled) = (0, 0, 0);
+    for _ in 0..count {
+        let src = sized_program(&mut r);
+        if efe_ir::lower_source(&src).is_none() {
+            uncompiled += 1;
+            if let Ok(dir) = std::env::var("EFE_DUMP") {
+                std::fs::write(format!("{dir}/n{uncompiled}.efe"), &src).unwrap();
+            }
+            continue;
+        }
+        let moved = result(&src, &Options::default());
+        let plain = Options {
+            moves: false,
+            ..Options::default()
+        };
+        let still = result(&src, &plain);
+        assert_eq!(moved, still, "seed {seed}\n{src}");
+        if moved.is_ok() {
+            ran += 1;
+        } else {
+            stopped += 1;
+        }
+    }
+    eprintln!(
+        "{count} programs with sizes (seed {seed}): {ran} ran, {stopped} stopped, {uncompiled} don't compile"
+    );
+    assert!(ran > count / 20 && stopped > count / 20);
+}
+
+/// Untyped numbers inside structs, lists and maps (decision 292). They take the
+/// type of the first typed one written beside them, and one that doesn't fit is
+/// an error naming its place, whether or not it has moved out by then.
+const UNTYPED: &str = "struct G[type T] { v: T; l: list[T]; m: map[i64, T]; o: Option[T]; n: i64; }
+struct B[type T] { g: G[T]; v: T; r: list[list[T]]; }
+struct W[type T] { t: T; s: T; r: list[T]; }
+struct D[type K, type V] where K: key { k: K; v: V; m: map[K, V]; p: Pair[V, K]; }
+enum Pair[type X, type Y] { Both(a: X, l: list[Y]), One(a: X) }
+enum Chain[type T] { More(v: T, l: list[T], next: Chain[T]), End }
+enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]), Stop(l: list[Y]) }
+struct Tree[type T] { v: T; kids: list[Tree[T]]; }
+struct N[type X, type Y] { c: Chain[X]; t: Turn[X, Y]; k: Tree[Y]; x: X; y: Y; }
+fn u(x) -> _ { x }
+fn either(c, x, y) -> _ { if c { x } else { y } }
+fn list1(x) -> _ { push([], x) }
+fn list2(x, y) -> _ { push(push([], x), y) }
+fn map2(x, y) -> _ { let mut m: map[i64, _] = [:]; m[0] = x; m[1] = y; m }
+fn chain(n: i64, x, y) -> _ { let mut c = u(Chain.End); for i in 0..n { c = Chain.More(v: either(i == 0, x, u(1)), l: list1(either(i == 1, y, u(2))), next: c); } c }
+fn turn(n: i64, x, y) -> _ { let mut t = u(Turn.Stop(l: list1(y))); for i in 0..n { t = Turn.Go(a: u(1), b: either(i == n / 2, x, u(3)), next: t); } t }
+fn tree(n: i64, x) -> _ { let mut t = Tree(v: x, kids: u([])); for i in 0..n { t = Tree(v: u(1), kids: list1(t)); } t }
+fn dive(c, x) -> _ { match c { Chain.More(v, l, next) => Chain.More(v: v, l: push(l, x), next: dive(next, x)), Chain.End => Chain.More(v: x, l: list1(x), next: c) } }
+fn gen(x, y) -> _ { G(v: u(1), l: list2(x, y), m: map2(y, x), o: Option.Some(v: x), n: 1) }
+";
+
+const NUMBERS: [&str; 14] = [
+    "u(1)",
+    "u(3)",
+    "u(3)",
+    "u(300)",
+    "u(300)",
+    "u(-1)",
+    "u(-1)",
+    "u(200)",
+    "u(70000)",
+    "u(5000000000)",
+    "u(2.5)",
+    "u(100000.5)",
+    "u(1.0e300)",
+    "(u(7) / u(2))",
+];
+
+const TYPED: [&str; 10] = [
+    "1_u8",
+    "1_u8",
+    "2_i8",
+    "1_i16",
+    "3_i64",
+    "1_u64",
+    "1.0_f16",
+    "1.0_f32",
+    "2.0_f8e4m3",
+    "\"t\"",
+];
+
+fn pick(r: &mut R, from: &[&'static str]) -> &'static str {
+    from[usize::try_from(r.n(from.len() as u64)).expect("small")]
+}
+
+/// A number, one in `typed` with a type.
+fn number(r: &mut R, typed: u64) -> &'static str {
+    if r.n(typed) == 0 {
+        pick(r, &TYPED)
+    } else {
+        pick(r, &NUMBERS)
+    }
+}
+
+/// The places of a program, and what kind of value each holds.
+const PLACES: [(&str, char); 43] = [
+    ("g.v", 'v'),
+    ("g.l", 'l'),
+    ("g.l", 'l'),
+    ("g.l[0]", 'v'),
+    ("g.l[k]", 'v'),
+    ("g.m", 'm'),
+    ("g.m[0]", 'v'),
+    ("g.m[k]", 'v'),
+    ("g.o", 'o'),
+    ("b.g", 'g'),
+    ("b.g.v", 'v'),
+    ("b.g.l", 'l'),
+    ("b.g.l[1]", 'v'),
+    ("b.g.m", 'm'),
+    ("b.v", 'v'),
+    ("b.r", 'r'),
+    ("b.r[0]", 'l'),
+    ("b.r[k]", 'l'),
+    ("l", 'l'),
+    ("l[0]", 'v'),
+    ("l[k]", 'v'),
+    ("m", 'm'),
+    ("m[1]", 'v'),
+    ("r", 'r'),
+    ("r[0]", 'l'),
+    ("r[k]", 'l'),
+    ("w.t", 't'),
+    ("w.s", 't'),
+    ("w.r", 'x'),
+    ("w.r[0]", 't'),
+    ("d.k", 'v'),
+    ("d.v", 'v'),
+    ("d.m", 'm'),
+    ("d.p", 'p'),
+    ("n.c", 'c'),
+    ("n.c", 'c'),
+    ("n.t", 'n'),
+    ("n.t", 'n'),
+    ("n.k", 'k'),
+    ("n.k.v", 'v'),
+    ("n.k.kids", 'K'),
+    ("n.x", 'v'),
+    ("n.y", 'v'),
+];
+
+/// A value of `kind`, now and then one with a type.
+fn value_of(r: &mut R, kind: char, typed: u64) -> String {
+    let (x, y) = (number(r, typed), number(r, typed.saturating_mul(3)));
+    match kind {
+        'v' => x.to_owned(),
+        'l' => format!("list2({y}, {x})"),
+        'm' => format!("map2({y}, {x})"),
+        'o' if r.n(3) == 0 => "Option.None".to_owned(),
+        'o' => format!("Option.Some(v: {x})"),
+        'g' => format!("gen({x}, {y})"),
+        'r' => format!("list2(list1({x}), list2({y}, {x}))"),
+        't' => format!("expand({x}, 2)"),
+        'x' => format!("list1(expand({x}, 2))"),
+        'c' => format!("chain({}, {x}, {y})", pick(r, &["0", "2", "80"])),
+        'n' => format!("turn({}, {x}, {y})", pick(r, &["0", "1", "2", "5"])),
+        'k' => format!("tree({}, {x})", pick(r, &["0", "2", "80"])),
+        'K' => format!("list2(tree(1, {x}), tree(0, {y}))"),
+        _ if r.n(2) == 0 => format!("Pair.One(a: {x})"),
+        _ => format!("Pair.Both(a: {x}, l: list1({y}))"),
+    }
+}
+
+/// A change in place to `name`, which holds a `kind`.
+fn change(r: &mut R, name: &str, kind: char, typed: u64) -> String {
+    let x = number(r, typed);
+    match (kind, r.n(6)) {
+        ('l', 0) => format!("{name}[0] = {x};"),
+        ('l', 1) => format!("{name} = insert({name}, 0, {x});"),
+        ('l', 2) => format!("if len({name}) > 2 {{ {name} = remove({name}, 0); }}"),
+        ('l', 3) => format!("if len({name}) > 2 {{ {name} = pop({name}); }}"),
+        ('l', 4) => format!("{name} = concat({name}, list1({x}));"),
+        ('l', _) => format!("{name} = push({name}, {x});"),
+        ('m', 0) => format!("if len({name}) > 2 {{ {name} = remove({name}, len({name}) - 1); }}"),
+        ('m', 1..=3) => format!("{name}[len({name})] = {x};"),
+        ('m', _) => format!("{name}[0] = {x};"),
+        ('r', 0..=2) => format!("{name}[0] = push({name}[0], {x});"),
+        ('r', _) => format!("{name} = push({name}, list1({x}));"),
+        ('t', _) => format!("{name}[1] = {x};"),
+        ('c', 0..=2) => format!("{name} = Chain.More(v: {x}, l: list1(u(1)), next: {name});"),
+        ('c', _) => format!("{name} = dive({name}, {x});"),
+        ('n', 0..=2) => format!(
+            "{name} = match {name} {{ Turn.Go(next, ..) => next, Turn.Stop(l) => Turn.Stop(l: push(l, {x})) }};"
+        ),
+        ('k', 0..=2) => format!("{name}.kids = push({name}.kids, tree(1, {x}));"),
+        ('k', _) => format!("{name}.v = {x};"),
+        ('K', _) => format!("{name} = push({name}, tree(2, {x}));"),
+        _ => String::new(),
+    }
+}
+
+/// A loop that takes one place out, changes it and puts it back in every pass,
+/// beside a write that has a type in the last one.
+fn same_loop(r: &mut R, q: u32, typed: u64, out: &mut String) {
+    let (p, kind, beside) = [
+        ("g.l", 'l', "g.v"),
+        ("g.l", 'l', "g.v"),
+        ("g.m", 'm', "g.v"),
+        ("g.m", 'm', "g.v"),
+        ("b.r", 'r', "b.v"),
+        ("b.g.l", 'l', "b.g.v"),
+        ("b.r[k]", 'l', "b.v"),
+        ("d.m", 'm', "d.v"),
+        ("r[1]", 'l', "r[0][0]"),
+        ("n.c", 'c', "n.x"),
+        ("n.t", 'n', "n.x"),
+        ("n.t", 'n', "n.y"),
+        ("n.k", 'k', "n.y"),
+    ][usize::try_from(r.n(13)).expect("small")];
+    let passes = 2 + r.n(3);
+    write!(out, "for i{q} in 0..{passes} {{ let mut q{q} = {p}; ").unwrap();
+    let mut changes = String::new();
+    for _ in 0..1 + r.n(3) {
+        changes.push_str(&change(r, &format!("q{q}"), kind, typed * 4));
+        changes.push(' ');
+    }
+    let first = pick(r, &["u(1)", "u(3)", "u(300)"]);
+    let last = pick(r, &TYPED[..8]);
+    let write = format!(
+        "{beside} = either(i{q} == {}, {last}, {first}); ",
+        passes - 1
+    );
+    if r.n(3) == 0 {
+        out.push_str(&write);
+        out.push_str(&changes);
+    } else {
+        out.push_str(&changes);
+        out.push_str(&write);
+    }
+    write!(out, "{p} = q{q}; }}").unwrap();
+}
+
+/// Two writes with types beside one place that moved out: the second meets the
+/// type that the first gave what the place held.
+fn two_writes(r: &mut R, q: u32, out: &mut String) {
+    let (p, beside) = [
+        ("g.l", "g.v"),
+        ("g.m", "g.v"),
+        ("g.v", "g.l[0]"),
+        ("b.r", "b.v"),
+        ("b.g", "b.v"),
+        ("d.m", "d.v"),
+        ("l[1]", "l[0]"),
+        ("m[1]", "m[0]"),
+        ("n.c", "n.x"),
+        ("n.t", "n.x"),
+        ("n.t", "n.y"),
+        ("n.k", "n.y"),
+    ][usize::try_from(r.n(12)).expect("small")];
+    let (first, second) = (pick(r, &TYPED[..8]), pick(r, &TYPED[..8]));
+    write!(
+        out,
+        "let q{q} = {p}; {beside} = {first}; {beside} = {second}; print(q{q});"
+    )
+    .unwrap();
+}
+
+/// A loop over the items of a list or map, by the loop's own key and others.
+fn key_loop(r: &mut R, q: u32, out: &mut String) {
+    let (p, kind) = [
+        ("r", 'l'),
+        ("l", 'v'),
+        ("m", 'v'),
+        ("b.r", 'l'),
+        ("g.l", 'v'),
+        ("g.m", 'v'),
+    ][usize::try_from(r.n(6)).expect("small")];
+    let i = format!("i{q}");
+    let next = format!("(i{q} + 1) % 2");
+    let keys = [i.as_str(), i.as_str(), "0", "1", "k", next.as_str()];
+    write!(out, "for i{q} in 0..2 {{ ").unwrap();
+    // An item read, another written and taken out, and one put back.
+    if r.n(2) == 0 {
+        let [a, b, c] = [(); 3].map(|()| keys[usize::try_from(r.n(6)).expect("small")]);
+        let (x, y) = (value_of(r, kind, 9_999), value_of(r, kind, 9_999));
+        write!(
+            out,
+            "print({p}[{a}]); {p}[{b}] = {x}; let a{q} = {p}[{b}]; print(a{q}); {p}[{c}] = {y}; }}"
+        )
+        .unwrap();
+        return;
+    }
+    for j in 0..2 + r.n(4) {
+        let key = keys[usize::try_from(r.n(6)).expect("small")];
+        match r.n(6) {
+            0 => write!(out, "print({p}[{key}]); "),
+            1 | 2 => write!(out, "let a{q}x{j} = {p}[{key}]; print(a{q}x{j}); "),
+            3 if kind == 'l' => write!(out, "{p}[{key}] = push({p}[{key}], {}); ", number(r, 90)),
+            _ => write!(out, "{p}[{key}] = {}; ", value_of(r, kind, 90)),
+        }
+        .unwrap();
+    }
+    out.push('}');
+}
+
+fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut String) {
+    for _ in 0..=r.n(3) {
+        let (p, kind) = PLACES[usize::try_from(r.n(43)).expect("small")];
+        let q = *names;
+        match r.n(if depth < 2 { 25 } else { 12 }) {
+            16..=18 => {
+                *names += 1;
+                same_loop(r, q, typed, out);
+            }
+            19..=21 => {
+                *names += 1;
+                key_loop(r, q, out);
+            }
+            22..=24 => {
+                *names += 1;
+                two_writes(r, q, out);
+            }
+            // Out, and perhaps changed there; read later, or not at all.
+            0..=2 => {
+                *names += 1;
+                write!(out, "let mut q{q} = {p}; ").unwrap();
+                if r.n(3) > 0 {
+                    out.push_str(&change(r, &format!("q{q}"), kind, typed));
+                }
+                if r.n(3) > 0 {
+                    write!(out, " print(q{q});").unwrap();
+                }
+            }
+            // Out, changed, another place written, and back.
+            3..=5 => {
+                *names += 1;
+                let (other, k) = PLACES[usize::try_from(r.n(43)).expect("small")];
+                let v = value_of(r, k, 3);
+                let c = change(r, &format!("q{q}"), kind, typed);
+                if r.n(2) == 0 {
+                    write!(out, "let mut q{q} = {p}; {c} {other} = {v}; {p} = q{q};").unwrap();
+                } else {
+                    write!(out, "let mut q{q} = {p}; {other} = {v}; {c} {p} = q{q};").unwrap();
+                }
+            }
+            6..=8 => {
+                let v = value_of(r, kind, 4);
+                write!(out, "{p} = {v};").unwrap();
+            }
+            9 => write!(out, "print({p});").unwrap(),
+            10 => out.push_str(&change(r, p, kind, typed)),
+            11 => write!(
+                out,
+                "print({});",
+                pick(r, &["g", "b", "l", "m", "r", "w", "d", "n"])
+            )
+            .unwrap(),
+            12 | 13 => {
+                out.push_str("if u(k == 0) { ");
+                untyped_stmts(r, depth + 1, names, typed, out);
+                out.push_str(" } else { ");
+                untyped_stmts(r, depth + 1, names, typed, out);
+                out.push_str(" }");
+            }
+            14 => {
+                write!(out, "for i{q} in 0..2 {{ ").unwrap();
+                *names += 1;
+                untyped_stmts(r, depth + 1, names, typed, out);
+                write!(out, " k = i{q}; }}").unwrap();
+            }
+            _ => {
+                out.push_str("match g.o { Option.Some(v) => { print(v); ");
+                untyped_stmts(r, depth + 1, names, typed, out);
+                out.push_str(" } Option.None => {} }");
+            }
+        }
+        out.push('\n');
+    }
+}
+
+fn untyped_program(r: &mut R) -> String {
+    let (mut body, mut names) = (String::new(), 0);
+    // How rare a typed number is: a program that meets one early stops early.
+    let typed = [4, 12, 40][usize::try_from(r.n(3)).expect("small")];
+    for _ in 0..2 + r.n(3) {
+        untyped_stmts(r, 0, &mut names, typed, &mut body);
+    }
+    let mut n = || number(r, 40);
+    let (g, b, l, m) = (
+        format!("gen({}, {})", n(), n()),
+        format!(
+            "B(g: gen({}, u(2)), v: {}, r: list2(list1({}), list1({})))",
+            n(),
+            n(),
+            n(),
+            n()
+        ),
+        format!("list2({}, {})", n(), n()),
+        format!("map2({}, {})", n(), n()),
+    );
+    let w = format!(
+        "W(t: expand({}, 2), s: expand(u(1), 2), r: list1(expand({}, 2)))",
+        n(),
+        n()
+    );
+    let d = format!(
+        "D(k: u(1), v: {}, m: map2({}, u(4)), p: Pair.Both(a: {}, l: list1(u(5))))",
+        n(),
+        n(),
+        n()
+    );
+    let deep = format!(
+        "N(c: chain({}, {}, {}), t: turn({}, {}, {}), k: tree({}, {}), x: u(1), y: u(1))",
+        pick(r, &["1", "3", "80"]),
+        number(r, 40),
+        number(r, 40),
+        // Not deep: converting one of two parameters that change places at
+        // each level takes twice as long for each.
+        pick(r, &["1", "2", "5"]),
+        number(r, 40),
+        number(r, 40),
+        pick(r, &["0", "1", "80"]),
+        number(r, 40),
+    );
+    format!(
+        "{UNTYPED}fn go(g0: G[_], b0: B[_], l0: list[_], m0: map[i64, _], r0: list[list[_]], w0: W[_], d0: D[_, _], n0: N[_, _]) {{\nlet mut g = g0; let mut b = b0; let mut l = l0; let mut m = m0; let mut r = r0; let mut w = w0; let mut d = d0; let mut n = n0; let mut k = 0;\n{body}}}\nfn main() {{\ngo({g}, {b}, {l}, {m}, list2({l}, list1(u(9))), {w}, {d}, {deep});\n}}\n"
+    )
+}
+
+#[test]
+fn untyped_numbers_run_the_same_with_moves_off() {
+    let count = env("EFE_MOVEFUZZ").unwrap_or(400).max(400);
+    let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut r = R(seed);
+    let plain = Options {
+        moves: false,
+        ..Options::default()
+    };
+    let (mut ran, mut stopped, mut misfit, mut uncompiled) = (0, 0, 0, 0);
+    for _ in 0..count {
+        let src = untyped_program(&mut r);
+        if efe_ir::lower_source(&src).is_none() {
+            uncompiled += 1;
+            if let Ok(dir) = std::env::var("EFE_DUMP") {
+                std::fs::write(format!("{dir}/n{uncompiled}.efe"), &src).unwrap();
+            }
+            continue;
+        }
+        let moved = result(&src, &Options::default());
+        let still = result(&src, &plain);
+        assert_eq!(moved, still, "seed {seed}\n{src}");
+        match moved {
+            Ok(_) => ran += 1,
+            Err(e) => {
+                stopped += 1;
+                misfit += u64::from(e.contains("holds only") || e.contains("largest finite"));
+            }
+        }
+    }
+    eprintln!(
+        "{count} programs with untyped numbers (seed {seed}): {ran} ran, {stopped} stopped, {misfit} of them at a number that doesn't fit, {uncompiled} don't compile"
+    );
+    assert!(ran > count / 20 && misfit > count / 20);
 }

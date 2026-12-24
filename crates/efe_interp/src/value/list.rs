@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use efe_parser::{Dtype, ElemType};
 
-use super::{Tensor, Value};
+use super::{Tensor, Value, Was};
 use crate::carried::{RtDt, RtKind, RtTy};
 
 #[derive(Debug, Clone)]
@@ -58,6 +58,14 @@ impl Items {
         match self {
             Self::Values(v) => v.get(index).cloned(),
             Self::I64(v) => v.get(index).copied().map(integer),
+        }
+    }
+
+    /// Item `index` where items are kept as values.
+    pub(crate) fn value(&self, index: usize) -> Option<&Value> {
+        match self {
+            Self::Values(v) => v.get(index),
+            Self::I64(_) => None,
         }
     }
 
@@ -131,10 +139,10 @@ impl Items {
         }
     }
 
-    pub(crate) fn take(&mut self, index: usize) -> Value {
+    pub(crate) fn take(&mut self, index: usize, was: Was) -> Value {
         match self {
             Self::I64(v) => integer(v[index]),
-            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved),
+            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved(was)),
         }
     }
 

@@ -7,13 +7,14 @@ use super::sites::Site;
 use efe_ir::{Builtin, FuncId, Op, ValueId};
 use efe_parser::Span;
 
-use super::checks::{Spot, holds_weak};
+use super::checks::Spot;
 use super::reads::Kept;
 use super::{Frame, Interp, R};
 use crate::carried::{Clash, HAS_DT, OPEN, RtTy, UNKNOWN, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
-use crate::value::{EnumVal, ListVal, Value};
+use crate::misfits::holds_weak;
+use crate::value::{EnumVal, ListVal, Value, Was};
 
 impl Interp<'_, '_> {
     /// `[k: v, …]`: the map its site's closed type carries, or one whose
@@ -151,7 +152,7 @@ impl Interp<'_, '_> {
         };
         let key = self.get(fr, *k, at)?;
         match map.get(&key) {
-            Some(Value::Moved) => Err(self.internal("a map value read after it was moved", at)),
+            Some(Value::Moved(_)) => Err(self.internal("a map value read after it was moved", at)),
             Some(v) => self.read_item(fr, id, map.val.flags, v.clone(), at, |this| {
                 this.item_of(&Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
             }),
@@ -345,12 +346,14 @@ impl Interp<'_, '_> {
     /// and 201): the value at `key` moves out, leaving a placeholder the
     /// assignment after it refills, so `m[k] = push(m[k], v)` changes it in
     /// place. With a default (`get_or`), a missing key gives the default;
-    /// without, it is the error a plain read gives.
+    /// without, it is the error a plain read gives. With `checked`, a check may
+    /// still convert the map's untyped numbers, this value's too.
     pub(super) fn map_place_out(
         &mut self,
         map: &mut Rc<MapVal>,
         key: &Value,
         default: Option<Value>,
+        checked: bool,
         at: Span,
     ) -> R<Value> {
         if map.get(key).is_none() {
@@ -371,8 +374,15 @@ impl Interp<'_, '_> {
         }
         let m = Rc::make_mut(map);
         m.changed();
-        match m.get_mut(key).map(|v| std::mem::replace(v, Value::Moved)) {
-            Some(Value::Moved) | None => {
+        // A second look for the key, so only where a check may ask.
+        let was = if checked && m.val.flags & WEAK != 0 {
+            let left = |v| Was::new(self.types.of_value(v), self.types.leaves(v));
+            m.get(key).map(left).unwrap_or_default()
+        } else {
+            Was::default()
+        };
+        match m.take(key, was) {
+            Some(Value::Moved(_)) | None => {
                 Err(self.internal("a map value read after it was moved", at))
             }
             Some(v) => Ok(v),
@@ -404,6 +414,7 @@ impl Interp<'_, '_> {
             return Err(self.internal("a moved value without its path", at));
         };
         let down = path.split_last().map_or(&[][..], |(_, d)| d);
+        let checked = fr.moves.has(op.result, crate::moves::CHECKED);
         let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) else {
             return Err(self.internal("a moved `get_or` outside a map", at));
         };
@@ -414,7 +425,7 @@ impl Interp<'_, '_> {
         } else {
             Self::open_argument(std::slice::from_ref(&default))
         };
-        let out = self.map_place_out(&mut map, &key, Some(default), at);
+        let out = self.map_place_out(&mut map, &key, Some(default), checked, at);
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }

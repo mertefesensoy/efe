@@ -423,3 +423,339 @@ fn an_item_moves_only_when_the_read_and_the_write_name_it() {
         assert_eq!(out, format!("{want}\n"), "{body}");
     }
 }
+
+/// Programs in which a value moves out of a part of a struct or layer that a
+/// later write still checks, or needs (decision 292). With what each prints or
+/// says, moves on and off.
+#[test]
+fn a_check_sees_what_moved_out() {
+    let out = "struct In[N] { a: tensor[f32; N]; }\nstruct Out[N] { i: In[N]; a: tensor[f32; N]; b: tensor[f32; N]; }\nfn go(o: Out[_], u) { let mut p = o; BODY }\nfn main() { go(Out(i: In(a: ones(2)), a: ones(2), b: ones(2)), ones(SIZE)); }\n";
+    let gen_ = "struct G[type T] { v: T; l: list[T]; }\nfn go(o: G[_], x: list[u8], y: list[str], z: list[i16]) { let mut g = o; BODY }\nfn main() { go(G(v: VALUE, l: []), [1], [\"s\"], [1]); }\n";
+    let layer = "layer L { param a: tensor[f32; _, O]; param b: tensor[f32; O]; }\nfn u(x) -> _ { x }\nfn main() { let mut l = L(a: ones(2, 3), b: ones(3)); let i = l.a; l.b = u(ones(SIZE)); print(l.b, i); }\n";
+    let sized = |body: &str, n: &str| out.replace("BODY", body).replace("SIZE", n);
+    let generic = |body: &str, v: &str| gen_.replace("BODY", body).replace("VALUE", v);
+    let typed = |body: &str| {
+        format!(
+            "struct S {{ l: list[i64]; m: map[i64, i64]; i: I; }}\nstruct I {{ a: i64; b: i64; }}\nfn main() {{ let mut s = S(l: [2], m: [1: 2], i: I(a: 1, b: 2)); {body} }}\n"
+        )
+    };
+    let cases = [
+        // The size of a moved field still counts.
+        (
+            sized("let i = p.a; p.b = u; print(p.b, i);", "3"),
+            Err("(with N = 2)"),
+        ),
+        (
+            sized("let i = p.a; p.b = u; print(p.b, i);", "2"),
+            Ok("[1.0, 1.0] [1.0, 1.0]\n"),
+        ),
+        // Out of the parameter itself, which nothing writes.
+        (
+            sized("let i = o.a; let mut q = o; q.b = u; print(q.b, i);", "3"),
+            Err("(with N = 2)"),
+        ),
+        // A struct whose field moved out is still a valid one.
+        (
+            sized("let i = p.i.a; p.b = u; print(p.b, i);", "2"),
+            Ok("[1.0, 1.0] [1.0, 1.0]\n"),
+        ),
+        (layer.replace("SIZE", "4"), Err("(with O = 3)")),
+        (
+            layer.replace("SIZE", "3"),
+            Ok("[1.0, 1.0, 1.0] [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]\n"),
+        ),
+        // A moved field's type parameter, and an untyped number that has to
+        // fit the type a later write gives it.
+        (
+            generic("let i = g.v; g.l = hide(y); print(g.l, i);", "1_i64"),
+            Err("`T` is `i64` from field `v`"),
+        ),
+        (
+            generic("let i = g.v; g.l = hide(x); print(g.l, i);", "hide(300)"),
+            Err("300"),
+        ),
+        (
+            generic("let i = g.v; g.l = hide(x); print(g.l, i);", "hide(3)"),
+            Ok("[1] 3\n"),
+        ),
+        (
+            generic(
+                "let i = g.v; g.l = hide(x); g.l = hide(z); print(g.l, i);",
+                "hide(3)",
+            ),
+            Err("`T` is `u8`"),
+        ),
+        // A write inside a container needs the container.
+        (typed("let q = s.l; s.l[0] = 5; print(q);"), Ok("[2]\n")),
+        (typed("let q = s.m; s.m[1] = 5; print(q);"), Ok("[1: 2]\n")),
+        (
+            typed("let q = s.i; s.i.a = 5; print(q.a, q.b);"),
+            Ok("1 2\n"),
+        ),
+        // So does a read whose result nothing uses.
+        (
+            "fn main() { let z: list[i64] = [5]; let mut l: list[list[i64]] = [[2]]; let q = l[0]; print(q); let r = l[0]; l[0] = z; }\n".to_owned(),
+            Ok("[2]\n"),
+        ),
+        (
+            "struct S { l: list[list[i64]]; }\nfn main() { let z: list[i64] = [5]; let mut s = S(l: [[2]]); let q = s.l[0]; print(q); let r = s.l[0]; s.l[0] = z; }\n".to_owned(),
+            Ok("[2]\n"),
+        ),
+    ];
+    let still = Options {
+        moves: false,
+        ..Options::default()
+    };
+    for (src, want) in cases {
+        let src = src + "fn hide(x) -> _ { x }\n";
+        for options in [&Options::default(), &still] {
+            let got = common::outcome(&src, options).map(|(out, _)| out);
+            match (&want, &got) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "{src}"),
+                (Err(a), Err(b)) => assert!(b.contains(a), "{b}\n{src}"),
+                _ => panic!("wanted {want:?}, got {got:?}\n{src}"),
+            }
+        }
+    }
+}
+
+/// A key that a loop computes names another item in the next pass, so writing
+/// `xs[i]` doesn't put back what the next pass reads as `xs[i]`.
+#[test]
+fn a_loop_key_names_another_item_in_the_next_pass() {
+    let start = "fn main() {
+    let mut xs: list[list[i64]] = [[0], [1], [2]];
+    let mut m: map[i64, list[i64]] = [0: [0], 1: [1], 2: [2]];
+    let five: list[i64] = [5];
+    let seven: list[i64] = [7];
+    let mut k = 0;
+";
+    for (body, want) in [
+        (
+            "for i in 0..3 { print(xs[i]); xs[2] = seven; let a = xs[2]; print(a); xs[i] = five; }",
+            "[0] [7] [1] [7] [7] [7]",
+        ),
+        (
+            "for i in 0..3 { print(m[i]); m[2] = seven; let a = m[2]; print(a); m[i] = five; }",
+            "[0] [7] [1] [7] [7] [7]",
+        ),
+        (
+            "while k < 3 { print(xs[k]); xs[2] = seven; let a = xs[2]; print(a); xs[k] = five; k = k + 1; }",
+            "[0] [7] [1] [7] [7] [7]",
+        ),
+        // A key computed from the loop variable, and one that isn't.
+        (
+            "for i in 0..3 { print(xs[(i + 1) % 3]); xs[2] = seven; let a = xs[2]; print(a); xs[(i + 1) % 3] = five; }",
+            "[1] [7] [7] [7] [0] [7]",
+        ),
+        (
+            "let j = k + 2; for i in 0..2 { print(xs[j]); let a = xs[j]; print(a); xs[j] = push(a, i); }",
+            "[2] [2] [2, 0] [2, 0]",
+        ),
+        // The key of an outer loop is the same in each pass of an inner one.
+        (
+            "for i in 0..2 { for j in 0..2 { let a = xs[i]; xs[i] = push(a, j); } print(xs[i]); }",
+            "[0, 0, 1] [1, 0, 1]",
+        ),
+    ] {
+        let (out, _) = both(&format!("{start}    {body}\n}}\n"));
+        assert_eq!(out.replace('\n', " ").trim(), want, "{body}");
+    }
+}
+
+/// Untyped numbers in a list, map or tensor that a write converts, when the one
+/// that doesn't fit has moved out or changed since (decision 292). What each
+/// prints or says, moves on and off.
+#[test]
+fn a_conversion_sees_the_numbers_that_moved_out() {
+    let program = "struct G[type T] { v: T; l: list[T]; m: map[str, T]; o: Option[T]; p: P[T]; r: list[list[T]]; }
+struct P[type T] { a: T; b: list[T]; }
+struct W[type T] { t: T; s: T; }
+enum E[type T] { More(v: T, l: list[T], next: E[T]), End }
+struct C[type T] { e: E[T]; v: T; }
+fn u(x) -> _ { x }
+fn two(x, y) -> _ { push(push([], x), y) }
+fn pair(x, y) -> _ { let mut m: map[str, _] = [:]; m[\"a\"] = x; m[\"b\"] = y; m }
+fn deep(n: i64, x) -> _ { let mut e = u(E.More(v: x, l: two(1, 2), next: E.End)); for i in 0..n { e = E.More(v: u(1), l: two(1, 2), next: e); } e }
+fn go(l0: list[_], m0: map[str, _], r0: list[list[_]], g0: G[_], w0: W[_], c0: C[_], y, z) {
+    let mut l = l0; let mut m = m0; let mut r = r0; let mut g = g0; let mut w = w0; let mut c = c0;
+    BODY
+}
+fn main() {
+    let ok = u(5);
+    go(two(u(1), u(300)), pair(u(1), u(300)), two(two(ok, ok), two(ok, u(300))),
+       G(v: ok, l: two(ok, u(300)), m: pair(ok, ok), o: Option.None, p: P(a: ok, b: two(ok, ok)), r: two(two(ok, ok), two(ok, ok))),
+       W(t: expand(u(300), 2), s: expand(ok, 2)), C(e: deep(DEEP, u(300)), v: ok), u(1_u8), u(1_i64));
+}
+";
+    let item = "item 1 is 300, and `u8` holds only 0 to 255";
+    let cases = [
+        // A write to an item converts the others, and the one it replaces.
+        ("let q = l[1]; l[0] = y; print(q);", Err(item)),
+        (
+            "let q = m[\"b\"]; m[\"a\"] = y; print(q);",
+            Err("the value of entry 1 is 300"),
+        ),
+        ("let q = l[1]; print(q); l[1] = y;", Err(item)),
+        (
+            "let q = get_or(m, \"b\", 0); print(q); m[\"b\"] = y;",
+            Err("the value of entry 1 is 300"),
+        ),
+        ("let q = r[1]; r[0] = two(y, y); print(q);", Err(item)),
+        ("let q = l[1]; l[0] = z; print(q);", Ok("300\n")),
+        // Changed after it moved out: the check still sees what was there.
+        (
+            "let mut q = g.l; q[1] = u(2); g.v = y; print(q);",
+            Err(item),
+        ),
+        (
+            "let mut q = g.l; q = push(q, u(-1)); g.v = z; g.l = q; print(g.l);",
+            Ok("[5, 300, -1]\n"),
+        ),
+        (
+            "let mut q = w.t; q[0] = u(2); w.s = expand(y, 2); print(q);",
+            Err("can't convert 300 to `u8`"),
+        ),
+        // Changed before it is there again, so the check sees the change.
+        (
+            "let mut q = g.l; q[1] = u(2); g.l = q; let s = g.l; g.v = y; print(s, g.v);",
+            Ok("[5, 2] 1\n"),
+        ),
+        (
+            "let mut q = g.l; q = pop(q); g.l = q; let s = g.l; g.v = y; print(s, g.v);",
+            Ok("[5] 1\n"),
+        ),
+        (
+            "g.m[\"c\"] = u(-1); let mut q = remove(g.m, \"a\"); g.m = q; q = g.m; g.l = []; g.v = y; print(q);",
+            Err("the value of entry 1 is -1"),
+        ),
+        (
+            "g.r[1] = push(g.r[1], u(-1)); let q = g.r; g.l = []; g.v = y; print(q);",
+            Err("item 2 is -1"),
+        ),
+        (
+            "g.p.b[1] = u(-1); let q = g.p.b; g.l = []; g.v = y; print(q);",
+            Err("item 1 is -1"),
+        ),
+        (
+            "g.l = []; g.o = Option.Some(v: u(-1)); let q = g.o; g.v = y; print(q);",
+            Err("field `v` is -1"),
+        ),
+        // The type it left is the one the write gave it.
+        (
+            "g.l = []; let q = g.m; g.v = y; g.v = z; print(q);",
+            Err("`T` is `i64` from field `v` but `map[str, u8]` from field `m`"),
+        ),
+        // An enum that holds itself, less and more than 64 deep.
+        (
+            "let q = c.e; c.v = y; match q { E.More(v, ..) => print(v), E.End => {} }",
+            Err("field `v` is 300"),
+        ),
+        (
+            "let q = c.e; c.v = z; match q { E.More(v, ..) => print(v), E.End => {} }",
+            Ok("DEEP\n"),
+        ),
+    ];
+    let still = off();
+    for deep in ["0", "3", "200"] {
+        for (body, want) in &cases {
+            let src = program.replace("BODY", body).replace("DEEP", deep);
+            for options in [&Options::default(), &still] {
+                let got = common::outcome(&src, options).map(|(out, _)| out);
+                match (want, &got) {
+                    (Ok("DEEP\n"), Ok(b)) => {
+                        assert_eq!(b, if deep == "0" { "300\n" } else { "1\n" }, "{src}");
+                    }
+                    (Ok(a), Ok(b)) => assert_eq!(a, b, "{src}"),
+                    (Err(a), Err(b)) => assert!(b.contains(a), "wanted {a}: {b}\n{src}"),
+                    _ => panic!("wanted {want:?}, got {got:?}\n{src}"),
+                }
+            }
+        }
+    }
+}
+
+/// A conversion keeps the type a list or map carries, though it is empty by
+/// then, as the specification has it: a carried type only gains.
+#[test]
+fn an_emptied_list_keeps_its_type_when_it_converts() {
+    let program = "struct G[type T] { l: list[T]; m: map[i64, T]; v: T; }
+fn u(x) -> _ { x }
+fn go(g0: G[_], y, z) { let mut g = g0; g.l = pop(g.l); g.v = y; g.v = z; print(g.l, g.v); }
+fn main() { go(G(l: push([], u(1)), m: [:], v: u(2)), u(1_u8), u(LAST)); }
+";
+    for options in [&Options::default(), &off()] {
+        let run = |last: &str| common::outcome(&program.replace("LAST", last), options);
+        assert_eq!(run("2_u8").expect("runs").0, "[] 2\n");
+        let error = run("\"x\"").expect_err("a text beside `u8`");
+        assert!(
+            error.contains("`T` is `u8` from field `l` but `str` from field `v`"),
+            "{error}"
+        );
+    }
+}
+
+/// Numbers count by the type parameter they meet, which the declaration says:
+/// here `X` and `Y` change places at each level, though both hold integers.
+#[test]
+fn a_parameter_is_followed_through_an_enum_that_swaps_two() {
+    let program = "enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]), Stop }
+struct N[type X, type Y] { t: Turn[X, Y]; x: X; y: Y; }
+fn u(x) -> _ { x }
+fn go(n0: N[_, _], z) { let mut n = n0; let t = n.t; n.FIELD = z; print(n.FIELD); print(match t { Turn.Go(a, ..) => a, Turn.Stop => 0 }); }
+fn main() {
+    let inner = Turn.Go(a: u(A), b: u(B), next: Turn.Stop);
+    go(N(t: Turn.Go(a: u(1), b: u(2), next: inner), x: u(3), y: u(4)), u(5_u8));
+}
+";
+    for options in [&Options::default(), &off()] {
+        for (field, a, b, want) in [
+            ("x", "300", "6", Ok("5\n1\n")),
+            ("x", "6", "300", Err("field `b` is 300")),
+            ("y", "6", "300", Ok("5\n1\n")),
+            ("y", "300", "6", Err("field `a` is 300")),
+        ] {
+            let src = program
+                .replace("FIELD", field)
+                .replace("u(A)", &format!("u({a})"))
+                .replace("u(B)", &format!("u({b})"));
+            match (want, common::outcome(&src, options)) {
+                (Ok(want), Ok((out, _))) => assert_eq!(out, want, "{src}"),
+                (Err(want), Err(e)) => assert!(e.contains(want), "{e}\n{src}"),
+                (_, got) => panic!("wanted {want:?}, got {got:?}\n{src}"),
+            }
+        }
+    }
+}
+
+/// Finding the numbers takes no stack, however deep a value is.
+#[test]
+fn numbers_are_found_at_any_depth() {
+    let program = "enum Chain[type T] { More(v: T, next: Chain[T]), End }
+struct Tree[type T] { v: T; kids: list[Tree[T]]; }
+struct Q[type T] { c: Chain[T]; t: list[Tree[T]]; last: T; }
+fn u(x) -> _ { x }
+fn chain(n: i64, x) -> _ { let mut c = u(Chain.More(v: x, next: Chain.End)); for i in 0..n { c = Chain.More(v: u(1), next: c); } c }
+fn tree(n: i64, x) -> _ { let mut t = Tree(v: x, kids: u([])); for i in 0..n { t = Tree(v: u(1), kids: push([], t)); } t }
+fn go(g0: Q[_], y) { let mut g = g0; FIRST; g.last = y; print(g.last, len(t), match c { Chain.More(v, ..) => v, Chain.End => 0 }); }
+fn main() { go(Q(c: chain(100000, u(CHAIN)), t: push([], tree(TREE, u(LEAF))), last: u(2)), u(1_u8)); }
+";
+    for options in [&Options::default(), &off()] {
+        for (chain, leaf, want) in [
+            ("7", "7", None),
+            ("300", "7", Some("300")),
+            ("7", "301", Some("301")),
+        ] {
+            let src = program
+                .replace("FIRST", "let c = g.c; let t = g.t")
+                .replace("CHAIN", chain)
+                .replace("TREE", "20000")
+                .replace("LEAF", leaf);
+            match (want, common::outcome(&src, options)) {
+                (None, Ok((out, _))) => assert_eq!(out, "1 1 1\n"),
+                (Some(n), Err(e)) => assert!(e.contains(&format!("field `v` is {n}")), "{e}"),
+                (_, got) => panic!("wanted {want:?}, got {:?}", got.map(|(o, _)| o)),
+            }
+        }
+    }
+}
