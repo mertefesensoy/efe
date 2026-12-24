@@ -1,5 +1,5 @@
 //! Correctly rounded `f32` results from integers alone, fast enough for all 2^32
-//! arguments. It shares nothing with the Efe functions, and little with
+//! arguments. It shares only the digits of ln 2 and pi with the Efe functions, and little with
 //! `runtime/math/reference/exact.py`, which decides what this leaves open.
 //!
 //! A number is a multiple of one *unit*, 2^-120, in a `u128`. Every step rounds down, so a

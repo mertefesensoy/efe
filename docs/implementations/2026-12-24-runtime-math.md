@@ -50,7 +50,7 @@ What the owner decided for this track:
 | # | Piece | State |
 |---|---|---|
 | 1 | The reference script with its proof of precision, and the reference results | done for the five functions in `f32` and the narrow types |
-| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | both are written and pass; the check over 2^32 inputs hasn't finished yet |
+| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | `exp` done; `log` lacks the check of most numbers below 0, which all give a NaN |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
 | 4 | `tanh` in `f32` | the same |
 | 5 | The five functions in `f64` | to do |
@@ -321,14 +321,33 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 
 Only Windows 11, x86-64, rustc 1.95.0 so far.
 
-**All 2^32 arguments.** The run isn't finished. The code of commit 647d48c has passed parts 0 to 2213 of
-4,096 for `exp`, which are the arguments from 0 to 8a5fffff, and none yet for `log`. Until it has
-finished, "the nearest `f32`" is checked at the points above only.
+**All 2^32 arguments.** 4,096 parts of 2^20 for each function, in the wide form, release build. A part is
+only logged after all its results were compared.
+
+| Function | Code of commit | Parts that ran, all right | Hash of the hashes |
+|---|---|---|---|
+| `exp` | 647d48c | **0 to 4095: every `f32`** | `9f1d7f9e61f46e98` |
+| `log` | 647d48c | 0 to 2726: every number from 0 up, infinity, the positive NaNs, and some below 0 | |
+| `sin`, `cos`, `tanh` | ce19a61 | none yet | |
+
+Since 647d48c only comments of `exp.efe` and `log.efe` have changed: the hashes of their code are equal.
+So `exp32` gives the nearest `f32` for every argument, and `log32` for every positive one.
+
+The hash covers the bits of all results, the NaNs too. So the same run on Linux or macOS shows with
+one number whether the interpreter gives the same bits there.
+
+Measured on this laptop while other work ran on it: with 8 threads about 2.4 parts a second for `exp`
+and `log`, 422 s for a turn. With one thread a part takes 2.3 s for `exp`, 3.4 s for `log`, 5.5 s for
+`sin`, 5.0 s for `cos` and 4.2 s for `tanh`. So `sin`, `cos` and `tanh` need about 2.8 hours with 8
+threads (estimated). The numbers from 0 up come first and take half of that. They hold nearly
+all of the evidence: the three functions compute with the size of the argument only, and put the
+sign on at the end.
 
 **The scalar form at other arguments.** The run over all arguments uses the wide form. The scalar
-form is compared at the reference points and the special values. Beyond those, a throwaway
-script ran it at 100,000 random arguments for each function and compared the results with
-`exact.py`: none was wrong (efe.exe built in release from 17c4f1f).
+form is compared at the reference points, the hard cases and the special values. Beyond those, a
+throwaway script ran it at random arguments and compared the results with `exact.py`: 100,000 each for
+`exp` and `log`, 40,000 each for `sin`, `cos` and `tanh`. None was wrong (efe.exe built in release from
+17c4f1f).
 
 **Hard cases.** The run also lists every argument whose exact result lies within `2^-25` of a step of the
 middle between two `f32`s: 34 for `exp` and 134 for `log`. They are in the reference files, where Python
