@@ -2033,3 +2033,140 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
         }
     });
 }
+
+// ----- Times -----
+
+/// Makes an object with so many bytes of code, calls, addresses and functions, writes the
+/// program if the first argument asks for it, and prints its size.
+const TIMED: &str = r#"
+import object;
+import pe.read as reader;
+import pe.write as writer;
+
+fn main(args: list[str]) -> Result[i64, str] {
+    if args[0] == "read" {
+        let text = match read_text(args[1]) {
+            Result.Ok(v: text) => text,
+            Result.Err(..) => { return Result.Err(e: "no file"); }
+        };
+        return match reader.read(text) {
+            Result.Ok(v: o) => { print(len(o.sections[0].data)); Result.Ok(v: 0) }
+            Result.Err(e) => Result.Err(e: e.why),
+        };
+    }
+    let o = made(parse_i64(args[1]), parse_i64(args[2]), parse_i64(args[3]), parse_i64(args[4]));
+    if args[0] == "make" {
+        print(len(o.relocs));
+        return Result.Ok(v: 0);
+    }
+    match writer.write(o, object.Target(entry: "_start", stack_reserve: 8192, stack_commit: 4096)) {
+        Result.Ok(v: b) => { print(len(b)); Result.Ok(v: 0) }
+        Result.Err(e) => Result.Err(e: e.why),
+    }
+}
+
+fn made(code: i64, calls: i64, addresses: i64, functions: i64) -> object.Object {
+    let text = object.SectionId(n: 0);
+    let start = object.SymbolId(n: 0);
+    let mut o = object.Object(
+        sections: [object.Section(kind: object.Kind.Text, align: 16, data: nothing(code), size: code)],
+        symbols: [object.Symbol(name: "_start", place: object.Place.In(section: text, offset: 0), line: 1)],
+        relocs: [], imports: [],
+    );
+    for i in 0..calls {
+        o.relocs = push(o.relocs, object.Reloc(section: text, offset: 4 * i, symbol: start, how: object.How.Rel32, line: 1));
+    }
+    if addresses > 0 {
+        let data = object.SectionId(n: len(o.sections));
+        o.sections = push(o.sections, object.Section(kind: object.Kind.Data, align: 16, data: nothing(8 * addresses), size: 8 * addresses));
+        for i in 0..addresses {
+            o.relocs = push(o.relocs, object.Reloc(section: data, offset: 8 * i, symbol: start, how: object.How.Addr64, line: 1));
+        }
+    }
+    if functions > 0 {
+        let table = object.SectionId(n: len(o.sections));
+        let mut bytes: list[u8] = [];
+        for i in 0..functions {
+            for place in [16 * i, 16 * i + 16, 0] {
+                for k in 0..4 {
+                    bytes = push(bytes, u8((place >> (8 * k)) & 0xFF));
+                }
+            }
+        }
+        o.sections = push(o.sections, object.Section(kind: object.Kind.Pdata, align: 4, data: bytes, size: len(bytes)));
+        let records = object.SectionId(n: len(o.sections));
+        o.sections = push(o.sections, object.Section(kind: object.Kind.Xdata, align: 4, data: [1, 0, 0, 0], size: 4));
+        o.symbols = push(o.symbols, object.Symbol(name: "unwind.0", place: object.Place.In(section: records, offset: 0), line: 1));
+        for i in 0..3 * functions {
+            let symbol = if i % 3 == 2 { object.SymbolId(n: 1) } else { start };
+            o.relocs = push(o.relocs, object.Reloc(section: table, offset: 4 * i, symbol: symbol, how: object.How.Rva32, line: 1));
+        }
+    }
+    o
+}
+
+fn nothing(n: i64) -> list[u8] {
+    let mut out: list[u8] = [];
+    for i in 0..n {
+        out = push(out, 0);
+    }
+    out
+}
+"#;
+
+/// Prints how long the writer takes, each time the shortest of three runs. Nothing here
+/// can fail for being slow. The figures count only in a release build on a quiet machine:
+/// `cargo test --release -p efe_cli --test pe_writer how_long -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run explicitly with --ignored"]
+fn how_long_writing_takes() {
+    on_large_stack(|| {
+        let program = compile(TIMED);
+        let shortest = |args: &[&str]| {
+            let time = |_| {
+                let start = std::time::Instant::now();
+                let printed = run(&program, args).expect("it runs");
+                (start.elapsed().as_secs_f64(), printed)
+            };
+            let runs = (0..3).map(time);
+            runs.min_by(|a, b| a.0.total_cmp(&b.0)).expect("three runs")
+        };
+        println!(
+            "| Code | Calls | Addresses | Functions | Making the object | Writing it | Bytes |"
+        );
+        println!("|---|---|---|---|---|---|---|");
+        for row in [
+            ["65536", "0", "0", "0"],
+            ["1048576", "0", "0", "0"],
+            ["4194304", "0", "0", "0"],
+            ["1048576", "50000", "0", "0"],
+            ["1048576", "100000", "0", "0"],
+            ["1048576", "0", "50000", "0"],
+            ["1048576", "0", "100000", "0"],
+            ["1048576", "0", "0", "10000"],
+            ["1048576", "0", "0", "20000"],
+        ] {
+            let [code, calls, addresses, functions] = row;
+            let (make, _) = shortest(&["make", code, calls, addresses, functions]);
+            let (both, bytes) = shortest(&["write", code, calls, addresses, functions]);
+            println!(
+                "| {code} | {calls} | {addresses} | {functions} | {make:.2} s | {:.2} s | {} |",
+                both - make,
+                bytes.trim()
+            );
+        }
+        let folder = Folder::new("times");
+        println!("| Code in the text form | Reading it |\n|---|---|");
+        for size in [16_384, 65_536] {
+            let code = format!(
+                "section .text align 16 size {size}\n{}",
+                rows(&vec![0xC3; size])
+            );
+            let path = folder.file("long.txt");
+            let text = format!("object 1\n{code}symbol _start .text 0 line 1\n");
+            std::fs::write(&path, text).expect("write the object");
+            let (read, _) = shortest(&["read", &path]);
+            println!("| {size} | {read:.2} s |");
+        }
+    });
+}
