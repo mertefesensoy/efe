@@ -17,9 +17,10 @@
 //!     cargo test --release -p efe_cli --test runtime_math every_f32 -- --nocapture
 //! ```
 //!
-//! - `EFE_MATH_ALL` names the functions, with commas between them, or `all`;
-//! - `EFE_MATH_LOG` is a file that gets a line for each finished part of 2^20 arguments. Parts
-//!   it already lists are skipped, so repeat the command until none is left;
+//! - `EFE_MATH_ALL` is `all`, or names functions with commas between them. A part is 2^20
+//!   arguments, by their bits, and `sin:920-2039` asks for these parts of `sin` only;
+//! - `EFE_MATH_LOG` is a file that gets a line for each finished part. Parts it already lists
+//!   are skipped, so repeat the command until none is left;
 //! - `EFE_MATH_MINUTES` is when a run stops taking new parts, 5 unless it is set;
 //! - `EFE_MATH_THREADS` is the number of threads, 4 unless it is set.
 
@@ -779,6 +780,26 @@ fn compare(f: &Function, first: u32, count: usize) -> (u64, Vec<u32>) {
 /// The finished parts of each function: the hash of the results and the hard cases.
 type Done = BTreeMap<(String, usize), (u64, Vec<u32>)>;
 
+/// The parts that `EFE_MATH_ALL` asks for, in its order: `all`, or functions with commas
+/// between them, each with a range of parts if not all are meant, as in `sin:920-2039`.
+fn wanted(which: &str) -> Vec<(&'static Function, usize)> {
+    if which == "all" {
+        let every = |f| (0..PARTS).map(move |p| (f, p));
+        return FUNCTIONS.iter().flat_map(every).collect();
+    }
+    let mut out = Vec::new();
+    for item in which.split(',') {
+        let (name, range) = item.split_once(':').unwrap_or((item, "0-4095"));
+        let f = FUNCTIONS.iter().find(|f| f.name == name);
+        let f = f.unwrap_or_else(|| panic!("no function `{name}`"));
+        let (first, last) = range.split_once('-').expect("a range as 920-2039");
+        let part = |s: &str| s.parse::<usize>().expect("the number of a part");
+        assert!(part(last) < PARTS, "the last part is {}", PARTS - 1);
+        out.extend((part(first)..=part(last)).map(|p| (f, p)));
+    }
+    out
+}
+
 /// Reads a log, where a line is `exp 0123 <hash> <hard cases>…`.
 fn finished(log: &str) -> Done {
     log.lines()
@@ -824,16 +845,9 @@ fn every_f32() {
             .open(&path)
             .expect("open the log"),
     );
-    let functions: Vec<&Function> = FUNCTIONS
-        .iter()
-        .filter(|f| which == "all" || which.split(',').any(|n| n == f.name))
-        .collect();
     let done = finished(&log);
-    // First the numbers from 0 up of every function, then the ones below 0.
-    let todo: Vec<(&Function, usize)> = [0..PARTS / 2, PARTS / 2..PARTS]
-        .iter()
-        .flat_map(|half| functions.iter().map(move |f| (f, half.clone())))
-        .flat_map(|(f, half)| half.map(move |p| (*f, p)))
+    let todo: Vec<(&Function, usize)> = wanted(&which)
+        .into_iter()
         .filter(|(f, p)| !done.contains_key(&(f.name.to_owned(), *p)))
         .collect();
     let (done, next) = (Mutex::new(done), AtomicUsize::new(0));
@@ -864,7 +878,11 @@ fn every_f32() {
         }
     });
     let done = done.into_inner().unwrap();
-    for f in functions {
+    let left = todo
+        .iter()
+        .filter(|(f, p)| !done.contains_key(&(f.name.to_owned(), *p)));
+    println!("{} of the wanted parts are left", left.count());
+    for f in FUNCTIONS {
         let parts: Vec<&(u64, Vec<u32>)> = done
             .iter()
             .filter(|((name, _), _)| name == f.name)
