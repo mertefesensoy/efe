@@ -167,8 +167,13 @@ const NARROW: [(&str, &str, u32, u32); 4] = [
     ("f8e5m2", "u8", 0x7C, 0x7E),
 ];
 
+/// The folder with `runtime/math`. `EFE_MATH_ROOT` names another one, so that a planted fault
+/// can be tried in a copy.
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    std::env::var_os("EFE_MATH_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        PathBuf::from,
+    )
 }
 
 fn read(path: &str) -> String {

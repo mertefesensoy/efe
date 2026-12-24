@@ -42,8 +42,10 @@ What the owner decided for this track:
 | `runtime/math/tables.efe` | Constants and tables, as exact bits. |
 | `runtime/math/parts.efe` | What the functions share: masks, a table lookup, rounding once, the one NaN. |
 | `runtime/math/exp.efe`, `log.efe`, `sincos.efe`, `tanh.efe` | `exp32`, `log32`, `sin32`, `cos32` and `tanh32`. |
+| `runtime/math/exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe`, `parts64.efe` | The same for `f64`, and what they share. |
 | `crates/efe_cli/tests/runtime_math.rs` | The tests, and the check over all 2^32 arguments. |
-| `crates/efe_cli/tests/runtime_math/exact.rs` | Correctly rounded `f32` results from integers alone. |
+| `crates/efe_cli/tests/runtime_math/exact.rs`, `exact64.rs` | Correctly rounded `f32` results, and bounds around `f64` results, from integers alone. |
+| `crates/efe_cli/tests/runtime_math/double.rs` | The tests of the `f64` functions. |
 
 ### The plan
 
@@ -53,7 +55,7 @@ What the owner decided for this track:
 | 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | `exp` done; `log` lacks the check of most numbers below 0, which all give a NaN |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
 | 4 | `tanh` in `f32` | the same |
-| 5 | The five functions in `f64` (4.7) | planned |
+| 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
 | 6 | `**` in `f32` and `f64` | to do |
 | 7 | What the narrow types still lack | to do |
 
@@ -151,7 +153,10 @@ sign, seven squarings instead of eight, ties rounded up, a wrong quadrant.
 One file for each function holds, as bits in hex:
 
 - `f32`: 900 to 963 points, each with the nearest `f32` and the rest up to the exact value in 1/65536 of
-  the distance between floats there, so a test measures an error instead of just seeing one. They are
+  the distance between floats there, so a test measures an error instead of just seeing one. (Up to
+  commit ed835cf that rest was off by up to 0.25 of a step where a result is close to 0: the bounds were
+  only as close as rounding needs. The results themselves were right. `exact64.rs` disagreed with
+  the first `f64` file and so found it. `check.py` checks the rest now.) They are
   chosen by kind: any argument, near overflow, subnormal arguments and results, around the
   smallest normal result, near 1, and where a table changes from one entry to the next. For `sin` and
   `cos` also the 20 largest `f32`s and, for each power of 2 from `2^-23` to `2^104` times a whole number
@@ -255,21 +260,31 @@ itself, so the sum is within `2^-53` of the exact result. Measured: at most `2^-
 arguments. That is less precise than the others. But only about `2^27` arguments have a result that
 isn't trivial, and most of them are far better.
 
-### 4.7 The plan for `f64`
+### 4.7 The five functions in `f64`
 
-**Target.** The owner accepted less than 1 ulp. The design below should give at most about 0.55 ulp, and
-0.65 for `tanh`. Each function gets a bound derived by hand and a measured error, and a test fails
-above the bound.
+**Target.** The owner accepted less than 1 ulp. A step is the distance between neighbouring `f64`s.
 
 **Design.** The same steps and tables as for `f32`. The result is again `high + low`, and the last
-addition rounds it. What changes, because an `f64` argument has 53 bits and not 24:
+addition rounds it. What differs, because an `f64` argument has 53 bits and not 24:
 
-| Function | Change |
+| Function | Difference |
 |---|---|
 | `exp` | A whole number up to 34,441 needs a first part of `ln2/32` with at most 37 bits. The power of 2 is multiplied in last, as two factors, so that a result next to the largest doesn't overflow on the way. A result below the normal range is first rounded to a multiple of its last bit, by adding and subtracting a power of 2: otherwise it would be rounded twice. |
-| `log` | `z c` no longer fits. `z` is split into 32 bits and the rest, both products are exact, and `r` has two parts. An argument below the normal range is multiplied by `2^54` first. |
-| `sin`, `cos` | 192 bits of `1/(2 pi)` instead of 128, from a table of 1,216. The fraction of the turn is added up from five pieces without loss, because the nearest `f64` to a multiple of `pi/2` leaves only about `2^-62` of it. |
-| `tanh` | The series serves arguments up to 1/4 and goes to `s^23`. At 1/16, where it ends for `f32`, the other formula is off by up to 0.6 ulp before the last rounding. |
+| `log` | `z c` doesn't fit. `z` is split into 32 bits and the rest, both products are exact, and `r` has two parts. An argument below the normal range is multiplied by `2^54` first. |
+| `sin`, `cos` | 192 bits of `1/(2 pi)` instead of 128, from a table of 1,216. The fraction of the turn is added up from four pieces of 32 bits without loss, because the nearest `f64` to a multiple of `pi/2` leaves only about `2^-62` of it. |
+| `tanh` | The series serves arguments up to 1/4 and goes to `s^23`. At 1/16, where it ends for `f32`, the other formula would be off by up to 0.6 of a step before the last rounding. |
+
+**Error.** The last rounding adds up to half a step to these:
+
+| Function | Before the last rounding, by hand | Measured | What decides it |
+|---|---|---|---|
+| `exp` | 0.036 | 0.024 | the same terms as for `f32` (4.3), `2^-57.8` of the result |
+| `log` | 0.03 | 0.010 | near 1, the roundings in `r^2/2`: about `2^-59` of the result. Elsewhere about `2^-65`, and a result of 0.0039 has steps of `2^-60` |
+| `sin`, `cos` | 0.012 | 0.006 | `sin a (cos r - 1)` for the point next to 0: about `2^-64`, and a result of 0.049 has steps of `2^-57` |
+| `tanh` | 0.15 | 0.069 | from 1/4 on, the second part, `2^-5.6` of the result with about eight roundings |
+
+"Measured" is the largest of 8,000 arguments for each of two to four ranges, computed by the same
+operations in Python with exact fractions. So the bounds in the tests are 0.55 ulp, and 0.7 for `tanh`.
 
 **Files.** `exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe` and `parts64.efe`. The `f32` files stay as they
 are, so the hashes of their code stay valid. New tables go into `tables.efe`: a hash covers only the
@@ -277,22 +292,20 @@ tables that a module names.
 
 **Measuring without a full run.** 2^64 arguments can't be checked. Instead:
 
-1. *Reference points*, about 1,000 for each function in an `[f64]` section, by the same script as for `f32`. It gives the
-   nearest `f64` and what is left up to the exact value, so the test measures the error.
-2. *Sweeps.* A second file of integer arithmetic, `exact64.rs`, encloses the exact result to about `2^-50` of a
-   step. `cargo test` compares some ten thousand arguments with it, and a run by hand in a release
-   build many millions. An argument is `first + i * stride` as a pattern, so a sweep covers all sizes evenly or
-   any range closely.
-3. *The error before the last rounding*, from the operations repeated in Python with exact
-   fractions. The error of the result is at most that plus half a step.
+1. *Reference points*, 900 to 1,028 for each function in an `[f64]` section, by the same script as for `f32`.
+2. *Sweeps.* `exact64.rs` encloses the exact result in integers, much closer than a step. `cargo test`
+   compares 32,768 arguments of each function with it, and a run by hand in a release build many
+   millions. An argument is `first + i * stride` as a pattern, so a sweep covers all sizes evenly or any
+   range closely.
+3. *The error before the last rounding*, as above.
 
 **Finding hard cases.** Two things make an argument hard:
 
 - *An angle near a multiple of `pi/2`*, where the reduction cancels nearly everything. For each exponent the
   worst ones are multiples of a denominator in the continued fraction of `2^e / (pi/2)`, so the
-  script finds them exactly, as for `f32`.
+  script finds them exactly, as for `f32`. The 100 worst of all exponents are among the points.
 - *A result near the middle between two floats.* These aren't needed for a bound below 1 ulp, but
-  they show the largest error. The sweeps print the arguments with the largest errors. The
+  they show the largest error. The sweeps print the arguments with the largest errors, and the
   worst go into the reference file, where Python confirms them. This finds the worst of the arguments
   tried, not of all.
 
@@ -358,6 +371,10 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `a_sum_is_rounded_once` | `parts.round32` on sums on, beside and one `f64` away from the middle between two `f32`s |
 | `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
 | `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
+| `f64_results_are_within_their_bound` | The error at each `f64` reference point: at most 0.55 ulp, and 0.7 for `tanh` |
+| `special_values_of_f64`, `the_scalar_form_of_f64_gives_the_same` | As for `f32`, NaNs bit by bit |
+| `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
+| `a_sweep_over_f64` | 32,768 arguments of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
 | `the_code_is_the_one_that_was_checked` | The code of `exp` is what passed for all 2^32 arguments. The other functions join when they have passed |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
