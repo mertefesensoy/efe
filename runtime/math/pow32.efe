@@ -27,10 +27,9 @@ pub fn pow32(x: f32, y: f32) -> f32 {
     let third = r .* tables.PART7 - tables.PART6;
     let fourth = r .* tables.PART9 - 0.125;
     let tail = s .* (first + s .* (second + s .* (third + s .* fourth)));
-    let base = k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i));
-    let sum = base + r;
-    let lost = (base - sum) + r;
-    let low = lost + ((k .* tables.LN2_LO + f64_from_bits(parts.at(tables.LOG_LO, i))) + tail);
+    // `sum` is exact: its terms are multiples of 2^-42, and it is below 2^7.
+    let sum = (k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i))) + r;
+    let low = (k .* tables.LN2_LO + f64_from_bits(parts.at(tables.LOG_LO, i))) + tail;
     // 2^200 stands for infinity in the logarithms of 0 and infinity, and in y. It makes p large
     // enough for any other factor but 0. A NaN in y becomes 0.
     let zero = parts.mask(b == 0);

@@ -296,7 +296,8 @@ fn rounded(n: u64, e: i32) -> u32 {
     low32(((last + 149) as u64) << 23) + low32(m)
 }
 
-/// Every pair whose exact result is the middle between two `f32`s, apart from powers of 2 in x.
+/// Every pair whose exact result is the middle between two `f32`s. Of the powers of 2 that x can have
+/// as a factor, only the smallest, 1 and the largest.
 ///
 /// x^y with y = n / 2^k needs x = b^(2^k) times a power of 2, with b odd, and gives b^n times one. In
 /// the normal range a middle has 25 bits, so n > 1 and b < 2^12.5. Below it the last bit
@@ -332,7 +333,13 @@ fn every_tie_goes_to_even() {
                 };
                 if result >= 1 << 24 {
                     kinds[0] += 1;
-                    for a in [0, -3, 2] {
+                    // x and the result are normal numbers from the smallest a to the largest one.
+                    // At the ends y ln x is large, and so is its error.
+                    let times = n as i32;
+                    let digits = 64 - b.pow(1 << k).leading_zeros() as i32;
+                    let smallest = (-126 >> k).max((-126 - 24) / times);
+                    let largest = ((128 - digits) >> k).min((128 - 25) / times);
+                    for a in [smallest, 0, largest] {
                         add(b, k, a, n);
                     }
                 } else if n > 1 && 150 % n == 0 {
