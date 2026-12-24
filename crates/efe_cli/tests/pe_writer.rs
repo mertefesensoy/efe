@@ -924,8 +924,8 @@ fn with_functions(entries: &[[i32; 3]]) -> String {
     with_table(&bytes, &relocs.collect::<Vec<_>>())
 }
 
-/// Windows looks a function up by halving `.pdata`, and reads a record only at a multiple
-/// of 4. The writer refuses a table that breaks this, and changes nothing in it.
+/// Windows looks a function up by halving `.pdata`, and Microsoft asks for records at
+/// multiples of 4. The writer refuses a table that breaks this, and changes nothing in it.
 #[test]
 fn unwind_tables_are_in_order_and_complete() {
     let one = with_functions(&[[0, 63, 0]]);
@@ -1028,6 +1028,210 @@ fn unwind_tables_are_in_order_and_complete() {
             .write(&changed("symbol _start", plain))
             .expect_err("too short");
         assert_eq!(error, format!(": {}", size(1)));
+    });
+}
+
+/// [`with_functions`] with `record` as all of its `.xdata`.
+fn with_record(record: &[u8], entries: &[[i32; 3]]) -> String {
+    let text = with_functions(entries);
+    let start = text.find("section .xdata").expect("it has records");
+    let end = text.find("symbol _start").expect("it has an entry");
+    let records = format!(
+        "section .xdata align 4 size {}\n{}",
+        record.len(),
+        rows(record)
+    );
+    text.replacen(&text[start..end], &records, 1)
+}
+
+/// Records that the writer takes: the bytes of `.xdata`, and the table of functions.
+fn right_records() -> Vec<(Vec<u8>, Vec<[i32; 3]>)> {
+    let many = |last: usize| {
+        // 255 steps at one place, and the 2 bytes after them.
+        let mut b = vec![1, 4, 255, 5];
+        (0..256).for_each(|_| b.extend([4, 3]));
+        b.truncate(last);
+        b
+    };
+    let all = vec![[0, 63, 0]];
+    vec![
+        // No steps, up to the last byte of `.xdata`, also as the second record there.
+        (vec![1, 0, 0, 0], all.clone()),
+        (
+            vec![1, 4, 2, 5, 4, 3, 1, 0x50, 1, 0, 0, 0],
+            vec![[0, 4, 0], [4, 5, 8]],
+        ),
+        // Each kind alone. The 2 bytes after an odd number of steps can have any value.
+        (vec![1, 1, 1, 0, 1, 0x50, 0xFF, 0xFF], all.clone()),
+        (vec![1, 4, 1, 0, 4, 0x42, 9, 9], all.clone()),
+        (vec![1, 4, 1, 5, 4, 3, 0, 0], all.clone()),
+        // All three, with kind 3 in the middle and at the end.
+        (vec![1, 8, 3, 5, 8, 0x42, 4, 3, 1, 0x50, 0, 0], all.clone()),
+        (vec![1, 4, 2, 5, 4, 0x50, 3, 3], all.clone()),
+        // Two steps at one place, and a last step before the end of the prologue.
+        (vec![1, 4, 2, 5, 4, 3, 4, 0x50], all.clone()),
+        (vec![1, 9, 2, 5, 4, 3, 1, 0x50], all.clone()),
+        // A prologue as long as the function: of 4 bytes, and of all 63.
+        (vec![1, 4, 2, 5, 4, 3, 1, 0x50], vec![[0, 4, 0]]),
+        (vec![1, 63, 0, 0], all.clone()),
+        // The upper four bits aren't the kind, and not the frame register.
+        (vec![1, 4, 1, 0, 4, 0xF0, 0, 0], all.clone()),
+        (vec![1, 0, 0, 0x10], all.clone()),
+        (many(516), all),
+    ]
+}
+
+/// Records that the writer refuses: the bytes of `.xdata`, the table of functions, what is
+/// wrong with the record, the number of its entry, and the line.
+type Broken = (Vec<u8>, Vec<[i32; 3]>, String, usize, usize);
+
+fn broken_records() -> Vec<Broken> {
+    let mut out: Vec<Broken> = Vec::new();
+    let mut add = |record: &[u8], entries: &[[i32; 3]], why: &str, entry: usize| {
+        let line = 39 + 3 * entry;
+        out.push((
+            record.to_vec(),
+            entries.to_vec(),
+            why.to_owned(),
+            entry,
+            line,
+        ));
+    };
+    let all = [[0, 63, 0]];
+    let good = [1, 4, 2, 5, 4, 3, 1, 0x50];
+
+    // The header has 1 to 3 bytes, alone and after a right record.
+    for left in 1..4 {
+        let why = format!("has a header of 4 bytes, and .xdata ends after {left}");
+        add(&[1, 0, 0][..left], &all, &why, 1);
+        let two = [&good[..], &[1, 0, 0][..left]].concat();
+        add(&two, &[[0, 16, 0], [16, 63, 8]], &why, 2);
+    }
+    // Another version, and version 1 with each of the flags.
+    for first in [0, 2, 3, 9, 0x11, 0x21] {
+        let why = format!("starts with the byte {first}, and it must be 1");
+        add(&[first, 4, 2, 5, 4, 3, 1, 0x50], &all, &why, 1);
+    }
+    // The second function's record is in the middle of the first one's.
+    let why = "starts with the byte 4, and it must be 1";
+    add(&good, &[[0, 16, 0], [16, 63, 4]], why, 2);
+    // The steps, or the 2 bytes after an odd number, aren't all there.
+    let mut many = vec![1, 4, 255, 5];
+    (0..256).for_each(|_| many.extend([4, 3]));
+    for (record, size) in [
+        (&good[..4], 8),
+        (&good[..7], 8),
+        (&[1, 4, 1, 5, 4, 3], 8),
+        (&[1, 4, 1, 5, 4, 3, 0], 8),
+        (&[1, 4, 3, 5, 4, 3, 4, 3, 1, 0x50], 12),
+        (&[1, 4, 255, 5, 4, 3, 1, 0x50], 516),
+        (&many[..514], 516),
+        (&many[..515], 516),
+    ] {
+        let why = format!(
+            "has {size} bytes with its steps, and .xdata ends after {}",
+            record.len()
+        );
+        add(record, &all, &why, 1);
+    }
+    // Every other kind, in the last step, and one in the first.
+    for kind in [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
+        let why = format!("has kind {kind} in step 2, and a step's kind must be 0, 2 or 3");
+        add(&[1, 4, 2, 5, 4, 3, 1, 0x50 + kind], &all, &why, 1);
+    }
+    let why = "has kind 1 in step 1, and a step's kind must be 0, 2 or 3";
+    add(&[1, 4, 1, 0, 4, 1, 0, 0], &all, why, 1);
+    // A step after the prologue, and steps that go up, each by a single byte.
+    let why = "has step 1 at 5, and its prologue ends at 4";
+    add(&[1, 4, 2, 5, 5, 3, 1, 0x50], &all, why, 1);
+    let up = |k: usize, at: u8, before: u8| {
+        format!(
+            "has step {k} at {at} and step {} at {before}, and the steps must go from the last to the first",
+            k - 1
+        )
+    };
+    add(&[1, 4, 2, 5, 3, 0x50, 4, 3], &all, &up(2, 4, 3), 1);
+    // The third step isn't after the prologue, nor after the first one.
+    let third = [1, 8, 3, 5, 8, 0x42, 1, 0x50, 2, 3, 0, 0];
+    add(&third, &all, &up(3, 2, 1), 1);
+    // A frame register that no step sets, without steps and with both other kinds.
+    for register in [1, 5, 15] {
+        let why = format!("names the frame register {register}, and no step of kind 3 sets it");
+        add(&[1, 0, 0, register], &all, &why, 1);
+        let other = [1, 4, 2, 0x10 + register, 4, 0x42, 1, 0x50];
+        add(&other, &all, &why, 1);
+    }
+    // The step without a register, first and last. The upper bits don't name one.
+    let why = "has a step of kind 3, and names no frame register";
+    add(&[1, 4, 2, 0, 4, 3, 1, 0x50], &all, why, 1);
+    add(&[1, 4, 2, 0x10, 4, 0x50, 1, 3], &all, why, 1);
+    // One byte more than the function has. Two functions share the second record, and only
+    // the second one is too short for it.
+    let why = "has a prologue of 4 bytes, and the function has 3";
+    add(&good, &[[0, 3, 0]], why, 1);
+    add(&good, &[[0, 4, 0], [16, 19, 0]], why, 2);
+    let why = "has a prologue of 64 bytes, and the function has 63";
+    add(&[1, 64, 0, 0], &all, why, 1);
+    out
+}
+
+/// What a record has to be is point 8 of the contract. Windows reads it when it looks for a
+/// function's caller, and with a broken one it can miss the caller or never stop looking.
+#[test]
+fn a_broken_unwind_record_is_refused() {
+    on_large_stack(|| {
+        let folder = Folder::new("records");
+        for (record, entries) in right_records() {
+            let text = with_record(&record, &entries);
+            let file = folder
+                .write(&text)
+                .unwrap_or_else(|e| panic!("{e} for:\n{text}"));
+            matches(&object(&text), &file).unwrap_or_else(|e| panic!("{e} for:\n{text}"));
+        }
+        for (record, entries, why, entry, line) in broken_records() {
+            let text = with_record(&record, &entries);
+            let error = folder.write(&text).expect_err(&why);
+            assert_eq!(
+                error,
+                format!(
+                    ": the unwind record of entry {entry} of .pdata {why} (line {line} of the assembly text)"
+                )
+            );
+        }
+    });
+}
+
+/// The tests' own checker refuses the same records. The writer makes no file with one, so
+/// each is put into a finished program whose record has neither a prologue nor steps.
+#[test]
+fn the_checker_refuses_the_same_unwind_records() {
+    on_large_stack(|| {
+        let folder = Folder::new("checker");
+        let mut tried = 0;
+        for (record, entries, why, ..) in broken_records() {
+            if record.len() < 4 {
+                continue;
+            }
+            let mut plain = vec![0; record.len()];
+            plain[0] = 1;
+            let at_first: Vec<[i32; 3]> = entries.iter().map(|e| [e[0], e[1], 0]).collect();
+            let mut file = folder
+                .write(&with_record(&plain, &at_first))
+                .expect("a sound program");
+            let image = pe_image::check(&file).expect("a sound program");
+            let place = |name: &str| image.section(name).expect("it is there").at;
+            let (table, records) = (place(".pdata"), place(".xdata"));
+            file[records..records + record.len()].copy_from_slice(&record);
+            for (k, entry) in entries.iter().enumerate() {
+                // The field has the place of the first record. None is 256 bytes further on.
+                file[table + 12 * k + 8] += u8::try_from(entry[2]).expect("a small place");
+            }
+            let error = pe_image::check(&file).expect_err(&why);
+            assert!(error.contains("unwind record"), "{error} for {why}");
+            tried += 1;
+        }
+        // All but the three whose `.xdata` is shorter than a header.
+        assert_eq!(tried, broken_records().len() - 3);
     });
 }
 

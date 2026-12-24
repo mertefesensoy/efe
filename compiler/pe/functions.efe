@@ -10,8 +10,8 @@
 import object;
 import pe.buffer;
 
-/// Where a section is in memory.
-pub struct Area { rva: i64; size: i64; }
+/// Where a section is in memory, and `at` which place in the file.
+pub struct Area { rva: i64; at: i64; size: i64; }
 
 /// What is wrong with the finished table of `size` bytes at `at` in `b`, or no `why`. The
 /// functions have to be in `code`, and their unwind records in `records`. `relocs` are the
@@ -23,6 +23,8 @@ pub fn check(b: tensor[u8; _], at: i64, size: i64, code: Area, records: Area, re
     }
     let mut next = 0;
     let mut free = 0;
+    // The last record without a fault. Most programs have one record for all functions.
+    let mut sound = -1;
     for i in 0..size / 12 {
         // Each field is an address, so each needs the relocation that makes it one. All
         // those before `next` were right, so the next one starts in this field or later.
@@ -59,9 +61,68 @@ pub fn check(b: tensor[u8; _], at: i64, size: i64, code: Area, records: Area, re
         if record % 4 != 0 {
             return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata is at {record} in .xdata, and it must be at a multiple of 4");
         }
+        if record != sound {
+            let why = fault(b, records.at + record, records.size - record);
+            if why != "" {
+                return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata {why}");
+            }
+            sound = record;
+        }
+        let prologue = i64(b[records.at + record + 1]);
+        if prologue > end - start {
+            return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata has a prologue of {prologue} bytes, and the function has {end - start}");
+        }
         free = end;
     }
     wrong(0, "")
+}
+
+/// What is wrong with the unwind record at `at` in `b`, whatever its function is, or "".
+/// `.xdata` ends `left` bytes after `at`, and nothing is read from there on.
+///
+/// A header of 4 bytes has the version, which is 1, the length of the prologue, the number of
+/// steps, and the frame register. Then come the steps, 2 bytes each and from the last to the
+/// first: where the step ends in the prologue, and its kind. Their number is made even.
+fn fault(b: tensor[u8; _], at: i64, left: i64) -> str {
+    if left < 4 {
+        return f"has a header of 4 bytes, and .xdata ends after {left}";
+    }
+    if b[at] != 1 {
+        return f"starts with the byte {b[at]}, and it must be 1";
+    }
+    let steps = i64(b[at + 2]);
+    let size = 4 + 2 * buffer.up(steps, 2);
+    if size > left {
+        return f"has {size} bytes with its steps, and .xdata ends after {left}";
+    }
+    let mut before = i64(b[at + 1]);
+    let mut sets = false;
+    for k in 0..steps {
+        let place = i64(b[at + 4 + 2 * k]);
+        let kind = i64(b[at + 5 + 2 * k]) & 15;
+        // The kinds that take a single step: push a register, make the frame up to 128 bytes
+        // larger, and set the frame register.
+        if kind != 0 && kind != 2 && kind != 3 {
+            return f"has kind {kind} in step {k + 1}, and a step's kind must be 0, 2 or 3";
+        }
+        if k == 0 && place > before {
+            return f"has step 1 at {place}, and its prologue ends at {before}";
+        }
+        if place > before {
+            return f"has step {k + 1} at {place} and step {k} at {before}, and the steps must go from the last to the first";
+        }
+        before = place;
+        sets = sets || kind == 3;
+    }
+    // With a frame register, the step that sets it is what finds the caller.
+    let named = i64(b[at + 3]) & 15;
+    if named != 0 && !sets {
+        return f"names the frame register {named}, and no step of kind 3 sets it";
+    }
+    if sets && named == 0 {
+        return "has a step of kind 3, and names no frame register";
+    }
+    ""
 }
 
 fn wrong(line: i64, why: str) -> object.Problem {

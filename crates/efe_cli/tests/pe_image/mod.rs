@@ -357,7 +357,9 @@ impl Image<'_> {
     }
 
     /// Checks the unwind record at `rva` for a function of `length` bytes: 4 bytes, and 2
-    /// for each step of the prologue. An odd number of steps is followed by 2 more bytes.
+    /// for each step of the prologue, from the last to the first. An odd number of steps is
+    /// followed by 2 more bytes. A step has the place where it ends, and what it does: it
+    /// pushes a register (0), makes the frame larger (2) or sets the frame register (3).
     fn record(&self, s: &Section, rva: usize, length: usize) -> Result<(), String> {
         let at = rva.checked_sub(s.rva).filter(|at| at + 4 <= s.size);
         let at = at.ok_or_else(|| format!("the unwind record {rva:#x} isn't in .xdata"))?;
@@ -367,6 +369,19 @@ impl Image<'_> {
         let steps = usize::from(b[2]).next_multiple_of(2);
         if usize::from(b[1]) > length || 4 + 2 * steps > b.len() {
             return Err(format!("the unwind record {rva:#x} is too long"));
+        }
+        let steps = b[4..].chunks_exact(2).take(usize::from(b[2]));
+        let (ends, kinds): (Vec<u8>, Vec<u8>) = steps.map(|s| (s[0], s[1] & 0xF)).unzip();
+        if let Some(kind) = kinds.iter().find(|k| ![0, 2, 3].contains(*k)) {
+            return Err(format!("the unwind record {rva:#x} has a step {kind}"));
+        }
+        if ends.first() > Some(&b[1]) || ends.windows(2).any(|w| w[0] < w[1]) {
+            return Err(format!("the unwind record {rva:#x} has steps out of order"));
+        }
+        if kinds.contains(&3) != (b[3] & 0xF != 0) {
+            return Err(format!(
+                "the unwind record {rva:#x} has a frame register or its step without the other"
+            ));
         }
         Ok(())
     }
