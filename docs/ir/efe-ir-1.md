@@ -328,13 +328,9 @@ What each form means:
 - **What a printed type promises.** A value always fits the type printed for
   it: its kind, element type, rank and every size the type names. What
   nothing guarantees is printed as unknown (decision 269). Two exceptions:
-  - an empty list or map, or a variant without the value, such as `Option.None`,
-    carries its item type only if the line that made it writes that type in full:
-    with no `unknown`, type parameter, element-type variable, named size or rank
-    variable in it. Only a size may be `_`. Any other carries none, fits any item
-    type, and keeps carrying none in any typed place until an item enters. A
-    container emptied by a slice or `remove` keeps the type it carried (decision
-    305);
+  - an empty list or map may carry nothing for its items, and an enum for a type
+    parameter. The two follow different rules: see [carried types](#carried-types)
+    (decision 306);
   - a list, map or enum may leave open a size its type names, and so may a
     struct whose size only a container in it knows. An item read from it never
     does: see [items](#items) (decision 272).
@@ -703,15 +699,26 @@ checks below read them.
   its type arguments; a layer, without its sizes; a list or map with what it
   carries. Any part may be unknown, and a size that is unknown is *open*,
   written `_`.
-- **When a value is made.** `list.new`, `map.new` and `enum.new` whose
-  line's type is closed give the value that type. A closed type names no
-  variable, constant size, `..`, `unknown`, unknown element type or weak
-  number; an unknown size `_` may appear and is carried as unknown. Any
-  other `list.new` or `map.new` joins the types of its operands, starting
-  from unknown. Any other `enum.new` starts from the arguments of its line's
-  type that are closed, and finds the rest from its fields. Two fields may give
-  one parameter different sizes only where the line's type says something for
-  it other than `unknown`.
+- **When a list or map is made.** `list.new` and `map.new` whose line's type is
+  closed give the value that type. A closed type names no variable, constant
+  size, `..`, `unknown`, unknown element type or weak number; an unknown size `_`
+  may appear and is carried as unknown. Any other `list.new` or `map.new` joins
+  the types of its operands, starting from unknown.
+
+  An empty list or map carries its item type only if the line that made it writes
+  that type in full: with no `unknown`, type parameter, element-type variable,
+  named size or rank variable in it. Only a size may be `_`. One emptied by a slice
+  or `remove` keeps the type it carried. What carries nothing fits any type, and
+  keeps carrying nothing in any typed place until an item enters.
+- **When an enum is made.** A value of a generic enum carries something for each
+  type parameter by itself. What the line that made it writes for the parameter
+  counts first, if that is in full and no size in it is `_`. Otherwise it is what
+  the values of the fields that show the parameter carry. If no field shows it, as
+  in `Option.None` or for the second parameter of `Result.Ok`, it is nothing. What
+  carries nothing fits any type, and keeps carrying nothing in any typed place.
+
+  Two fields may give one parameter different sizes only where the line's type says
+  something for it other than `unknown`. The parameter then carries an open size.
 - **When it changes.** Adding or replacing an item joins the carried type
   with the item's. Where that gives weak numbers in the container a type, they
   are converted to it, and one that can't be is a runtime error. The item, key or
@@ -881,10 +888,13 @@ unknown item type.
 **A container may leave a size open.** The type a list, map or enum carries can
 have `_` where its printed type names a size, and so can a struct whose size only
 a container in it knows. `check`, `check.call` and the entry of a function let
-it pass, since the items may all fit and nobody has looked. An empty container
-and `@std.Option::None` can go further and carry nothing for their item type.
-These are the only two exceptions to the rule that a value fits its printed
-type.
+it pass, since the items may all fit and nobody has looked. An empty list or map can go
+further and carry nothing for its item type, and so can an enum for a type parameter
+that no field shows, or whose fields carry nothing. An empty list or map keeps a `_` that
+its line writes, but an enum doesn't take one: made as
+`@std.Option[tensor[f32; _]]`, `@std.Option::None` carries nothing. See [carried
+types](#carried-types). These are the only exceptions to the rule that a value fits its
+printed type.
 
 ### Reading an item
 
@@ -1085,9 +1095,8 @@ reaches them. So are two parts that `eq` doesn't compare: tensors of rank 1 or m
 `()` and layers.
 
 The keys of two maps are looked at before any value, and a key that only one of them has is a
-difference. The values then follow from the left map's last entry to its first. Keys are
-compared by value, which is never an error: two integers are the same key if they are equal,
-whatever their types, and keys of different kinds or declarations differ.
+difference. The values then follow from the left map's last entry to its first. Keys of
+different kinds or declarations differ, which is no error.
 
 **The order of a map.** A map keeps its entries in the order their keys were first added, which
 `keys`, `values` and `print` follow. Replacing a value keeps the key's place. Removing a key and

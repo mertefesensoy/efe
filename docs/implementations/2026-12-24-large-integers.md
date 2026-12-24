@@ -157,7 +157,7 @@ refused and is accepted now. With `x` of 1 or 2 numbers it always was accepted, 
 isn't a multiple of 2, so an open size was never checked fully.
 
 **Left as it is.** `u64([1, 9223372036854775808])` is a runtime error, because an array of
-untyped integers holds `i64`s. It is a TODO for the checker (decision 306).
+untyped integers holds `i64`s. It is a TODO for the checker (decision 307).
 
 ## 6. Verification
 

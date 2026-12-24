@@ -305,18 +305,26 @@ Three things the text can't show, or the reader doesn't check:
 ### The other freeze points
 
 Planning the backend and the runtime listed the meanings that the specification leaves open, F1
-to F15. The owner approved each. [PR 4f](2026-12-24-large-integers.md) fixed the seed where
-it was wrong (F2, F4 and F12 to F15). The text for F1 to F13 is here (decision 305), with a program
+to F17. The owner approved each. [PR 4f](2026-12-24-large-integers.md) fixed the seed where
+it was wrong (F2, F4 and F12 to F15). The text for F1 to F13 is here (decision 306), with a program
 for each sentence in `crates/efe_interp/tests/spec_text.rs`. That test also checks that the
-specification still has the sentence. Decision 306 adds one more: an `array` of `{integer}`
-items that don't all fit an `i64` is a runtime error.
+specification still has the sentence. F14 and F15 needed no new text, and have programs there
+too. F16, a key of another type in a map, waits for its fix in the seed. Decision 307 adds one
+more: an `array` of `{integer}` items that don't all fit an `i64` is a runtime error.
 
-F1 is the owner's later sentence, word for word. Of the others, these differ from the approved
-wording, because a program showed something else:
+F1 is the owner's last wording, two paragraphs, word for word (F17 of the lists). An empty list
+and an enum's type parameter follow different rules where a line leaves a size open:
+`Option.None` made as `Option[tensor[f32; _]]` carries nothing, and `[]` made as
+`list[tensor[f32; _]]` carries `tensor[f32; _]`. The seed differs from the two paragraphs in one
+case, which waits for the owner. It stops comparing types past 256 levels, so `[]` whose line
+writes a type 257 or more levels deep carries nothing, and `Option.None` from 256 levels. A type
+in a source file can't be that deep, but one that the checker infers can.
+
+Of the others, these differ from the approved wording, because a program showed something else:
 
 | Point | Approved | Now | The program |
 |---|---|---|---|
-| F5, keys | "Two parts of different … number types are a runtime error" | Keys are compared by value, which is never an error | `[1_u8: 5] == [1_i64: 5]` is `true` in untyped code |
+| F5, keys | "Two parts of different kinds, declarations or number types are a runtime error" | Two keys that differ so are no error: the maps are unequal. For number types this waits for F16. | `["a": 1] == [1: 1]` is `false` in untyped code |
 | F5, order | "The first difference decides" | For maps, also: all keys first, and then the values from the left map's last entry to its first | `["a": [1], "b": [1]]` against `["a": ["x"], "b": ["x", "y"]]` is `false`, not an error |
 | F5, parts | Silent | Tensors of rank 1 or more, ranges, `()` and layers are a runtime error | Two lists of `ones(2)` |
 | F8 | "Trying a range tries both of its bounds" | "each bound that it has" | `200..` has one |

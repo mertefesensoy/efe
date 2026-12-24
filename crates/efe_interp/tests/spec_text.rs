@@ -1,5 +1,5 @@
 //! A small program for each sentence of `docs/ir/efe-ir-1.md` that says what an
-//! operation means where its row doesn't (decisions 305 and 306). Each case names
+//! operation means where its row doesn't (decisions 306 and 307). Each case names
 //! its sentence, and the test checks that the specification still has it, so the
 //! text and the interpreter can't drift apart without a failure.
 
@@ -32,6 +32,7 @@ struct F { v: f64; }
 struct Box[type T] { v: T; }
 struct Pt[LEN] { v: tensor[f32; LEN]; }
 let THREE = 3;
+struct Fixed { v: tensor[f32; THREE]; }
 enum E { A, B(n: i64) }
 ";
 
@@ -85,10 +86,9 @@ fn empty_containers() {
              f64(ones(3))); }}"
         )
     };
-    let carries = "an empty list or map, or a variant without the value, such as `Option.None`, \
-        carries its item type only if the line that made it writes that type in full: with no \
-        `unknown`, type parameter, element-type variable, named size or rank variable in it. \
-        Only a size may be `_`.";
+    let carries = "An empty list or map carries its item type only if the line that made it writes \
+        that type in full: with no `unknown`, type parameter, element-type variable, named size \
+        or rank variable in it. Only a size may be `_`.";
     let full = [
         "list[i64]",
         "list[list[i64]]",
@@ -97,6 +97,8 @@ fn empty_containers() {
         "list[Box[i64]]",
         "list[Pt[3]]",
         "list[Pt[_]]",
+        // The named size is in the declaration, not in this type.
+        "list[Fixed]",
     ];
     for ty in full {
         let e = refused(ty);
@@ -112,13 +114,19 @@ fn empty_containers() {
                 "let m: map[str, i64] = [:]; strmap(hide(m));",
                 Stops(", but it is `map[str, i64]`"),
             ),
+            // A map's two types count as one.
             (
-                "let o: Option[i64] = Option.None; stropt(hide(o));",
-                Stops(", but it is `Option[i64]`"),
+                "let m: map[i64, tensor[f32; _]] = [:]; strmap(hide(m));",
+                Stops(", but it is `map[i64, tensor[f32; _]]`"),
+            ),
+            (
+                &generic("let m: map[i64, T] = [:]; strmap(hide(m));"),
+                Prints("ok [:]"),
             ),
         ],
     );
-    let none = "Any other carries none, fits any item type,";
+    let none = "What carries nothing fits any type, and keeps carrying nothing in any typed place \
+        until an item enters.";
     let open = [
         "list[T]",
         "list[list[T]]",
@@ -142,7 +150,6 @@ fn empty_containers() {
         &[
             ("strs(hide([]));", Prints("ok []")),
             ("strmap(hide([:]));", Prints("ok [:]")),
-            ("stropt(hide(Option.None));", Prints("ok Option.None")),
             (
                 &generic("let m: map[str, T] = [:]; strmap(hide(m));"),
                 Prints("ok [:]"),
@@ -151,14 +158,10 @@ fn empty_containers() {
                 &generic("let m: map[K, str] = [:]; strmap(hide(m));"),
                 Prints("ok [:]"),
             ),
-            (
-                &generic("let o: Option[T] = Option.None; stropt(hide(o));"),
-                Prints("ok Option.None"),
-            ),
         ],
     );
     says(
-        "and keeps carrying none in any typed place until an item enters.",
+        none,
         &[
             (
                 "let l: list[i64] = hide([]); strs(hide(l));",
@@ -167,10 +170,6 @@ fn empty_containers() {
             (
                 "let m: map[str, i64] = hide([:]); strmap(hide(m));",
                 Prints("ok [:]"),
-            ),
-            (
-                "let o: Option[i64] = hide(Option.None); stropt(hide(o));",
-                Prints("ok Option.None"),
             ),
             (
                 "fn mk() -> list[i64] { hide([]) }\nfn main() { strs(hide(mk())); }",
@@ -193,7 +192,7 @@ fn empty_containers() {
     );
     let i64s = || Stops(", but it is `list[i64]`");
     says(
-        "A container emptied by a slice or `remove` keeps the type it carried",
+        "One emptied by a slice or `remove` keeps the type it carried.",
         &[
             ("let l: list[i64] = [1, 2]; strs(hide(l[0..0]));", i64s()),
             ("let l: list[i64] = [1]; strs(hide(remove(l, 0)));", i64s()),
@@ -214,6 +213,186 @@ fn empty_containers() {
             (
                 "let l: list[i64] = hide([]); let k: list[i64] = l[0..0]; strs(hide(k));",
                 Prints("ok []"),
+            ),
+        ],
+    );
+}
+
+/// What a value of a generic enum carries, by each type parameter (F17 of the freeze list).
+/// An error shows what a value carries.
+#[test]
+fn enums() {
+    const TWO: &str = "\
+enum Two[type X, type Y] { None, One(x: X), Other(y: Y), Same(a: X, b: X), Many(l: list[X]) }
+fn two(x: Two[str, str]) { print(\"ok\"); }
+fn open(t: tensor[f32; _], u: tensor[f32; _]) {
+    let e: Two[tensor[f32; _], str] = Two.Same(a: t, b: u);
+    two(hide(e));
+}
+fn sizes(x: Option[tensor[i32; 2]]) { print(\"ok\"); }
+fn floats(x: Option[tensor[f32; 2]]) { print(\"ok\"); }
+fn lists(x: Option[list[str]]) { print(\"ok\"); }
+fn first(x: Result[i64, tensor[i32; 2]]) { print(\"ok\"); }
+fn second(x: Result[str, tensor[i32; 2]]) { print(\"ok\"); }
+";
+    let with = |body: &str| {
+        if body.contains("fn main") {
+            format!("{TWO}{body}")
+        } else {
+            format!("{TWO}fn main() {{ {body} }}")
+        }
+    };
+    let check = |sentence: &str, cases: &[(&str, Gives)]| {
+        for (body, gives) in cases {
+            let gives = match gives {
+                Prints(s) => Prints(s),
+                Stops(s) => Stops(s),
+            };
+            says(sentence, &[(&with(body), gives)]);
+        }
+    };
+    check(
+        "A value of a generic enum carries something for each type parameter by itself.",
+        &[
+            (
+                "fn g[type T](x: T) { let e: Two[i64, T] = Two.None; two(hide(e)); }\n\
+                 fn main() { g(\"a\"); }",
+                Stops("but it is `Two[i64, _]`"),
+            ),
+            (
+                "fn g[type T](x: T) { let e: Two[str, T] = Two.None; two(hide(e)); }\n\
+                 fn main() { g(1); }",
+                Prints("ok"),
+            ),
+            (
+                "let e: Two[i64, tensor[f32; _]] = Two.None; two(hide(e));",
+                Stops("but it is `Two[i64, _]`"),
+            ),
+        ],
+    );
+    check(
+        "What the line that made it writes for the parameter counts first, if that is in full and \
+         no size in it is `_`.",
+        &[
+            // The line writes `Option[list[i64]]`, and the field's list carries nothing.
+            (
+                "let l: list[i64] = hide([]); let a = Option.Some(v: l); lists(hide(a));",
+                Stops("but it is `Option[list[i64]]`"),
+            ),
+            (
+                "let a: Option[list[i64]] = Option.None; lists(hide(a));",
+                Stops("but it is `Option[list[i64]]`"),
+            ),
+            (
+                "let a: Option[tensor[f32; 3]] = Option.None; floats(hide(a));",
+                Stops("but it is `Option[tensor[f32; 3]]`"),
+            ),
+            (
+                "let a: Option[Fixed] = Option.None; lists(hide(a));",
+                Stops("but it is `Option[Fixed]`"),
+            ),
+            (
+                "let a: Option[tensor[f32; _]] = Option.Some(v: ones(3)); floats(hide(a));",
+                Stops("but it is `Option[tensor[f32; 3]]`"),
+            ),
+        ],
+    );
+    check(
+        "Otherwise it is what the values of the fields that show the parameter carry.",
+        &[
+            // The line writes no type here: the checker doesn't know the field's.
+            (
+                "let a: Option[list[i64]] = Option.Some(v: hide([])); lists(hide(a));",
+                Prints("ok"),
+            ),
+            (
+                "let a: Option[list[i64]] = Option.Some(v: hide([])); stropt(hide(a));",
+                Stops("but it is `Option[list[_]]`"),
+            ),
+            (
+                "let e: Two[i64, str] = Two.Many(l: hide([])); two(hide(e));",
+                Prints("ok"),
+            ),
+            (
+                "let e: Two[i64, str] = Two.Many(l: hide(push([], 1))); two(hide(e));",
+                Stops("but it is `Two[i64, str]`"),
+            ),
+            (
+                "fn g[type T](x: T) { let a = Option.Some(v: x); stropt(hide(a)); }\n\
+                 fn main() { g(1_i64); }",
+                Stops("but it is `Option[i64]`"),
+            ),
+        ],
+    );
+    check(
+        "If no field shows it, as in `Option.None` or for the second parameter of `Result.Ok`, it \
+         is nothing.",
+        &[
+            ("lists(hide(Option.None));", Prints("ok")),
+            (
+                "let a: Option[tensor[f32; _]] = Option.None; sizes(hide(a));",
+                Prints("ok"),
+            ),
+            (
+                "let a: Option[Pt[_]] = Option.None; sizes(hide(a));",
+                Prints("ok"),
+            ),
+            (
+                "let a: Option[tensor[f32; THREE]] = Option.None; sizes(hide(a));",
+                Prints("ok"),
+            ),
+            (
+                "fn g(x: tensor[ELEM; ..S], y: tensor[ELEM; ..S]) { let a: Option[tensor[ELEM; \
+                 ..S]] = Option.None; lists(hide(a)); }\nfn main() { g(ones(3), ones(3)); }",
+                Prints("ok"),
+            ),
+            (
+                "let r: Result[i64, tensor[f32; _]] = Result.Ok(v: 1); first(hide(r));",
+                Prints("ok"),
+            ),
+            (
+                "let r: Result[i64, tensor[f32; _]] = Result.Ok(v: 1); second(hide(r));",
+                Stops("but it is `Result[i64, _]`"),
+            ),
+            (
+                "let r: Result[i64, str] = Result.Ok(v: 1); first(hide(r));",
+                Stops("but it is `Result[i64, str]`"),
+            ),
+        ],
+    );
+    check(
+        "What carries nothing fits any type, and keeps carrying nothing in any typed place.",
+        &[
+            (
+                "let a: Option[i64] = hide(Option.None); lists(hide(a));",
+                Prints("ok"),
+            ),
+            (
+                "fn same(x: Option[i64]) -> Option[i64] { x }\n\
+                 fn main() { lists(hide(same(hide(Option.None)))); }",
+                Prints("ok"),
+            ),
+            (
+                "let l: list[Option[i64]] = [hide(Option.None)]; lists(hide(l[0]));",
+                Prints("ok"),
+            ),
+        ],
+    );
+    check(
+        "Two fields may give one parameter different sizes only where the line's type says \
+         something for it other than `unknown`. The parameter then carries an open size.",
+        &[
+            (
+                "open(ones(2), ones(3));",
+                Stops("but it is `Two[tensor[f32; _], str]`"),
+            ),
+            (
+                "open(ones(2), ones(2));",
+                Stops("but it is `Two[tensor[f32; 2], str]`"),
+            ),
+            (
+                "let e: Two[_, str] = Two.Same(a: hide(ones(2)), b: hide(ones(3)));",
+                Stops("from field `a` but"),
             ),
         ],
     );
@@ -424,13 +603,8 @@ fn comparing_maps() {
         ],
     );
     says(
-        "Keys are compared by value, which is never an error: two integers are the same key if \
-         they are equal, whatever their types, and keys of different kinds or declarations differ.",
+        "Keys of different kinds or declarations differ, which is no error.",
         &[
-            (
-                "print(eq(hide([1_u8: 5]), hide([1_i64: 5])), eq(hide([1_u8: 5]), hide([2_i64: 5])));",
-                Prints("true false"),
-            ),
             (
                 "print(eq(hide([\"a\": 1]), hide([1: 1])), eq(hide([true: 1]), hide([1: 1])));",
                 Prints("false false"),
@@ -612,6 +786,20 @@ fn limits() {
         "to no fewer than 1,000 calls and 5,000 blocks. One more is a runtime error at that op.",
         &[(&main, Prints("0")), (&main_past, Stops(past))],
     );
+    // A `get_or` that is read in place counts as the call that it is written as (F14).
+    let in_place = |n: usize| {
+        format!(
+            "fn f(n: i64) {{ if n > 0 {{ f(n - 1); }} else {{ let mut m: map[str, list[i64]] = [:]; \
+             m[\"a\"] = push(get_or(m, \"a\", []), 1); print(m); }} }}\nfn main() {{ f({n}); }}"
+        )
+    };
+    says(
+        "One more is a runtime error at that op.",
+        &[
+            (&in_place(998), Prints("[\"a\": [1]]")),
+            (&in_place(999), Stops(past)),
+        ],
+    );
     says(
         "`main` isn't counted as a call, and neither is a global's body.",
         &[(&global, Prints("0")), (&global_past, Stops(past))],
@@ -773,5 +961,29 @@ fn equal_numbers_and_nothing() {
             "print(sum([-0.0]), sum([-0.0, -0.0]));",
             Prints("-0.0 -0.0"),
         )],
+    );
+}
+
+/// `maximum` and `minimum` convert their operands as `add` does, and then compare (F15).
+#[test]
+fn operands_of_maximum() {
+    says(
+        "| `maximum %a, %b`, `minimum %a, %b` | | Elementwise, with operands as for `add`; NaN if \
+         either is |",
+        &[
+            (
+                "let s = 1.0004882812509095_f64; print(to_bits(maximum(f16([1.0]), s)), \
+                 to_bits(f16([0.0]) + s));",
+                Prints("[15360] [15360]"),
+            ),
+            (
+                "print(maximum(f32([-0.0]), 1e-59_f64), maximum(hide(u8([200])), hide(-1_i64)));",
+                Prints("[-0.0] [200]"),
+            ),
+            (
+                "print(maximum(hide(u8([200])), hide(300_i64)));",
+                Stops("`maximum` overflows `u8`"),
+            ),
+        ],
     );
 }

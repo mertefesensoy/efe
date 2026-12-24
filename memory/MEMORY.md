@@ -2126,9 +2126,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      directly (an annotated `let`, a return, an argument, a field), each known
      branch still fails to compile.
 270. **An empty list or map and `Option.None` fit any item type.** Corrected by
-     decision 305: a typed place doesn't give them one. They keep carrying none
-     until an item enters, and only one whose line has no closed type carries
-     none.
+     decision 306: a typed place doesn't give them one, and only one whose line
+     doesn't write the type in full carries none.
 271. **How the fourteen causes are fixed.** One commit per cause, a shared
      root first, each with its tests passing. After each, the soundness mode
      runs over the goldens and a short fuzz run, and the record says which
@@ -2314,14 +2313,16 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      compare** (F15): below `f64`, both become an `f32` first. The gradient sees
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
-305. **The meanings that the specification left open are part of `efe-ir 1`** (F1 to
+306. **The meanings that the specification left open are part of `efe-ir 1`** (F1 to
      F13 of the lists from the backend and runtime plans; F2 and F4 are decisions 297
      to 299, F12 and F13 301 and 302). Each sentence
      was run as a program and is kept as a test, `spec_text.rs`. Record:
      `2026-12-23-efe-ir-reader.md`, "The other freeze points".
-     - F1 corrects decision 270: an empty list, map or `Option.None` carries its item
-       type only if the line that made it writes that type in full. Any other keeps
-       carrying none until an item enters.
+     - F1 corrects decision 270: an empty list or map carries its item type only if
+       the line that made it writes that type in full, where a size may be `_`. An
+       enum carries something for each type parameter by itself: what its line writes,
+       if that is in full and has no `_`, or else what its fields show (F17). What
+       carries nothing keeps carrying nothing in any typed place.
      - F3: `array` of values that aren't tensors is a list.
      - F5: how structs, enums, lists and maps compare, and what is an error there.
      - F6: a map keeps the order in which its keys were first added.
@@ -2333,7 +2334,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        with the interpreter.
      - F11: `matmul` rounds each product before adding it, so nothing is fused. The
        order in which it adds is left to the interpreter.
-306. **An `array` of untyped integers that don't all fit an `i64` is a runtime
+307. **An `array` of untyped integers that don't all fit an `i64` is a runtime
      error** in `efe-ir 1`. The later fix belongs in the checker, which can give
      the array its type from `u64(…)`, so the meaning of the IR doesn't change.
 
@@ -2717,7 +2718,7 @@ constants as patterns, unreachable arms, and the example.
   writes through a helper (`out = emit(out, x)`) or a struct field
   (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land
   before the backend is written in Efe.
-- **TODO: an array of untyped integers that don't all fit an `i64`** (decision 306), as in
+- **TODO: an array of untyped integers that don't all fit an `i64`** (decision 307), as in
   `u64([1, 9223372036854775808])`, is a runtime error; `let t: tensor[u64; 2] = [1,
   9223372036854775808];` works. The later fix belongs in the checker, which can give
   the array its type from `u64(…)`, so that the meaning of the IR doesn't change.
