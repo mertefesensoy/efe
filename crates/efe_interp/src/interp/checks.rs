@@ -1406,7 +1406,7 @@ impl<'m> Interp<'m, '_> {
                     | (Part::Key, RtKind::Map(t, _))
                     | (Part::Value, RtKind::Map(_, t)) => Some(t),
                     (Part::Arg(k), RtKind::Struct(_, args, _) | RtKind::Enum(_, args)) => {
-                        args.get(*k)
+                        args.get(k)
                     }
                     _ => None,
                 };

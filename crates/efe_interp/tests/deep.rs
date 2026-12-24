@@ -335,6 +335,7 @@ fn deep(x) -> _ {{ let mut l: _ = x; for i in 0..{n} {{ l = push([], l); }} l }}
 fn same[type T](a: T, b: T) -> T {{ b }}
 fn back[type T](a: T, x) -> T {{ x }}
 fn two(a, b) -> i64 {{ let l = push(push([], a), b); len(l) + len(l[1]) }}
+fn key(k) -> _ {{ let mut m = u([:]); m[k] = 3; m }}
 "
     );
     let fine = [
@@ -345,6 +346,8 @@ fn two(a, b) -> i64 {{ let l = push(push([], a), b); len(l) + len(l[1]) }}
         "print(two(deep(ones(2)), deep(ones(3))), true);",
         "let a = deep(1_u8); let b = deep(1); print(len(same(a, b)) + len(back(a, b)) + 1, true);",
         "let t = Two(v: deep(1_u8), w: deep(1)); print(len(t.v) + len(t.w) + 1, t.v == t.w);",
+        "let m = key(deep(1_u8)); print(m[deep(1)], !has(m, deep(2)));",
+        "let m = key(deep(1)); print(m[deep(1_u8)], !has(m, deep(2_u8)));",
     ];
     let refused = "let a = deep(\"x\"); let b = deep(1_u8); print(two(a, b));";
     std::thread::scope(|scope| {

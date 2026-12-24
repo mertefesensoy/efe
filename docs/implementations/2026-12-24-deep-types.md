@@ -52,8 +52,10 @@ before one that can't be compared, and the reverse."
 | `crates/efe_interp/src/interp.rs` | The values of two maps compare from first to last. `each_size`, `names_type` and `names_size` use `parts`. |
 | `crates/efe_interp/src/interp/reads.rs` | `holds_container` looks through any number of structs, each once. `names_sizes` and `names_var` use `parts`. |
 | `crates/efe_interp/src/interp/sites.rs` | A typed `push` compares two shared nodes by address instead of two written types, and a typed lookup walks both types. `open_size` uses `parts`. |
+| `crates/efe_interp/src/misfits.rs` | The way to a number that not every type holds is a chain that the levels of a value share (`Route`), where each level kept a copy. |
 | `crates/efe_interp/src/work.rs` | A conversion's steps are counted, and a test holds its cost per level. |
 | `crates/efe_interp/tests/deep.rs` | New: depths, nested structs and million-level values. |
+| `crates/efe_interp/tests/allocations.rs` | A number deep in a value takes memory in proportion to the depth. |
 | `crates/efe_interp/tests/maps.rs` | The order in which two maps compare. |
 | `README.md`, `HANDOFF.md`, `memory/MEMORY.md`, `docs/self-hosting/pre-freeze.md` | The order of maps, decisions 308 and 310, two TODOs, and the next action. |
 
@@ -74,6 +76,10 @@ before one that can't be compared, and the reverse."
 5. **Maps.** `==` keeps the pairs still to compare on a stack. A map looks up all its keys, and then
    reverses the pairs it added, so the first is on top.
 
+6. **Numbers that not every type holds.** A check that looks at an untyped 300 later keeps the way to
+   it: a step for each level. Each level of the value kept a copy of that way. It now adds one step in
+   front and shares the rest. The ways compare and drop without recursion.
+
 Only `write`, which makes the text of an error, still stops at a depth: 16 levels, then `…`.
 
 ## 5. Mathematical Details
@@ -83,6 +89,9 @@ there. A type of *k* levels takes *k* steps to settle, so without a memory the t
 1 + 2 + … + *d* = *d*(*d* + 1)/2. Level *k*'s type is a part of level *k* + 1's, so with it each type
 is settled once and the total is proportional to *d*. `work.rs` counts the steps: 500 levels against
 2,000 give a ratio of 4.00 both for untyped numbers after typed ones and the other way round.
+
+The ways to a number add up the same: copies take 1 + 2 + … + *d* steps, and shared ones *d*. Four times
+the depth now allocates 3.8 to 4.0 times the bytes, against 11.9 with copies.
 
 ## 6. Design Decisions
 
@@ -101,6 +110,12 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
   keys are one (PR 4g). That compared them with `==`, which recurses, and had the limit of 256 too.
   `one_known_key` walks both types at once instead. Comparing nodes, as for `push`, wouldn't do: a
   key type that names a type parameter has none.
+- **Shared ways, though only a lookup needed them.** Until here a lookup by a typed key in a map with
+  an untyped 300 stopped comparing at 256 levels and said `false`. Comparing further reaches the check
+  of that number, whose copies took 1 GB at 8,000 levels and would have taken terabytes at a million.
+  The first version of this PR did that. Its tests used the number 1, which every type holds.
+- **A key that holds one value twice at each level** takes twice the time for each level to hash, 1 s at
+  24 levels. `main` does the same. This is a TODO.
 - **Reading a generic struct's type** also recurses, since a struct doesn't carry its type: it comes
   from its fields, each time. It compares nothing, and `main` does the same. 10,000 structs in each
   other take about 40 s, so depth costs time long before it costs stack. This is a TODO.
@@ -111,14 +126,17 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
 
 - **255, 256, 257, 258 and 2,000 levels**, for lists and for `Option`: 7 kinds of list and 5 of
   `Option` in 9 and 5 places. The places are a variable, a call, a return, a new struct, a field that
-  is written, `push` on typed and on untyped lists, an enum, and a lookup in a map with such keys. The kinds are the right type, a wrong
-  item type, a wrong depth, untyped numbers, and `[]` and `Option.None` whose line writes the right
-  type, a wrong one or none. Each case runs normally, with moves off and in the soundness mode, and
+  is written, `push` on typed and on untyped lists, an enum, and a lookup in a map with such keys. The
+  kinds are the right type, a wrong item type, a wrong depth, untyped numbers, and `[]` and
+  `Option.None` whose line writes the right type, a wrong one or none. Each case runs normally, with moves off and in the soundness mode, and
   all three must agree.
 - **70 structs in each other**, with a list whose size is wrong at the bottom.
 - **A million levels** (200,000 in debug builds): two values pushed together and compared with `==`,
-  typed after untyped and the reverse, empty beside full, two sizes, a call, a return, a struct, and a
-  wrong type at the bottom, which is refused.
+  typed after untyped and the reverse, empty beside full, two sizes, a call, a return, a struct, two
+  lookups in a map, and a wrong type at the bottom, which is refused.
+- **Memory:** a lookup, and a write after a move, with 300 at the bottom of lists, options, and structs
+  in lists. They run at 250 and 1,000 levels, so that a copy at each level shows without filling the
+  memory.
 - **Maps:** a pair that differs before one that can't be compared, and the reverse; the same inside a
   list, a struct and another map; with the right map in another order; and a missing key, which gives
   `false` before any value is compared.
@@ -163,6 +181,14 @@ compares the lowered modules passes, since it tests only the tests.
 
 The seventh row does more than before: `main` stopped giving the numbers' lists a type at 256 levels.
 In the eighth, `main` took the square of the depth.
+
+**With 300 at the bottom**, a million levels, one run each: a lookup in lists took 3.9 s and 1.4 GB, one
+in options 3.3 s and 0.8 GB, and a write after a move 4.7 s and 1.7 GB. All three stop with "300, and
+`u8` holds only 0 to 255". At 60,000 levels, ten operations on lists, options and maps each took under
+0.6 s and 150 MB.
+
+**Lookups with other keys**, a million levels, one run each: from 1.3 s to 3.5 s, and 4.7 s for two
+comparisons of maps.
 
 **Ordinary code**, in CPU cycles against `main`, 9 pairs of runs each: 1.01 (converting), 0.75
 (nested lists), 1.03 (structs), 1.00 (generic code) and 1.01 (`push`), with `main` against a copy of
