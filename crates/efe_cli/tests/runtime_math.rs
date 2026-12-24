@@ -1,0 +1,683 @@
+//! The math functions of the runtime, `runtime/math/`, written in Efe
+//! (docs/implementations/2026-12-24-runtime-math.md).
+//!
+//! Each function is one chain of scalar operations. Run one argument at a time, the
+//! interpreter needs about 0.15 ms in a debug build, so most tests run a *wide* form: the
+//! same source with each scalar type of a signature turned into a tensor. One test checks
+//! that both forms agree.
+//!
+//! **NaN.** The IR text lets an operation give any NaN. So where a result is compared with a
+//! reference, any NaN counts as any other (`same`). The functions themselves always
+//! return one pattern for each type, which `one_nan_for_each_type` checks bit by bit.
+//!
+//! All 2^32 arguments of `f32` run only by hand, in a release build:
+//!
+//! ```text
+//! EFE_MATH_ALL=exp EFE_MATH_LOG=exp.log \
+//!     cargo test --release -p efe_cli --test runtime_math every_f32 -- --nocapture
+//! ```
+//!
+//! - `EFE_MATH_ALL` names the functions, with commas between them, or `all`;
+//! - `EFE_MATH_LOG` is a file that gets a line for each finished part of 2^20 arguments. Parts
+//!   it already lists are skipped, so repeat the command until none is left;
+//! - `EFE_MATH_MINUTES` is when a run stops taking new parts, 5 unless it is set;
+//! - `EFE_MATH_THREADS` is the number of threads, 4 unless it is set.
+
+#[path = "runtime_math/exact.rs"]
+mod exact;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use efe_interp::Options;
+use efe_ir::{BinOp, Builtin, Module, OpKind, Region};
+
+/// The modules of `runtime/math`, each after the ones it imports.
+const FILES: &[&str] = &["tables", "parts", "exp"];
+
+/// A function, its results by integers alone, and what it gives for special arguments.
+struct Function {
+    name: &'static str,
+    exact: fn(u32) -> exact::Verdict,
+    /// Argument and result, as bits. By C's Annex F, and by hand: no script made them.
+    special: &'static [(u32, u32)],
+}
+
+const FUNCTIONS: &[Function] = &[Function {
+    name: "exp",
+    exact: exact::exp,
+    special: &[
+        (0x0000_0000, 0x3F80_0000), // 0: 1
+        (0x8000_0000, 0x3F80_0000), // -0: 1
+        (0x0000_0001, 0x3F80_0000), // the smallest subnormals: 1
+        (0x8000_0001, 0x3F80_0000),
+        (0x7F80_0000, 0x7F80_0000), // infinity: infinity
+        (0xFF80_0000, 0x0000_0000), // -infinity: 0
+        (0x7F7F_FFFF, 0x7F80_0000), // the largest: infinity
+        (0xFF7F_FFFF, 0x0000_0000), // the lowest: 0
+        (0x7FC0_0000, exact::NAN),
+        (0xFFC0_0000, exact::NAN),
+        (0x7F80_0001, exact::NAN),
+        (0xFFFF_FFFF, exact::NAN),
+    ],
+}];
+
+/// The narrow types: their unsigned type, and the bits of infinity and of the one NaN that
+/// the functions return.
+const NARROW: [(&str, &str, u32, u32); 4] = [
+    ("f16", "u16", 0x7C00, 0x7E00),
+    ("bf16", "u16", 0x7F80, 0x7FC0),
+    ("f8e4m3", "u8", 0x7E, 0x7F), // no infinity: 448
+    ("f8e5m2", "u8", 0x7C, 0x7E),
+];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(path: &str) -> String {
+    let path = root().join(path);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+        .replace("\r\n", "\n")
+}
+
+// ----- Compiling -----
+
+/// The source of a module with the scalar types of its signatures as tensors of rank 1.
+/// What the operations do to each element is what they do to a scalar.
+fn widen(source: &str) -> String {
+    let mut out = String::new();
+    for line in source.lines() {
+        let mut line = line.to_owned();
+        if line.starts_with("fn ") || line.starts_with("pub fn ") {
+            for t in ["f32", "f64", "u32", "u64", "bool"] {
+                for (from, to) in [
+                    (format!(": {t},"), format!(": tensor[{t}; _],")),
+                    (format!(": {t})"), format!(": tensor[{t}; _])")),
+                    (format!("-> {t} {{"), format!("-> tensor[{t}; _] {{")),
+                ] {
+                    line = line.replace(&from, &to);
+                }
+            }
+        }
+        out += &line;
+        out.push('\n');
+    }
+    out
+}
+
+/// The body of `parts.at`, and one that reads a table with a tensor of indices.
+const AT: &str = "\n    table[i]\n";
+const WIDE_AT: &str = "\n    sum(embed(reshape(table, len(table), 1), i), axis: -1)\n";
+
+fn compile(wide: bool, entry: &str) -> Module {
+    let mut sources = efe_resolve::Sources::default();
+    for name in FILES {
+        let mut text = read(&format!("runtime/math/{name}.efe"));
+        if wide && *name != "tables" {
+            text = widen(&text);
+        }
+        if wide && *name == "parts" {
+            assert_eq!(text.matches(AT).count(), 1, "`parts.at` changed");
+            text = text.replace(AT, WIDE_AT);
+        }
+        sources.push(
+            Some(format!("math.{name}")),
+            format!("math/{name}.efe"),
+            &text,
+        );
+    }
+    sources.push(None, "entry.efe".to_owned(), entry);
+    let parsed = sources.parse();
+    assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
+    let resolved = efe_resolve::resolve_sources(sources.text(), &parsed.file, &sources, None);
+    assert!(!resolved.has_errors(), "{:#?}", resolved.diagnostics);
+    let checked = efe_check::check_sources(sources.text(), &parsed.file, &resolved, &sources);
+    assert!(!checked.has_errors(), "{:#?}", checked.diagnostics);
+    let module =
+        efe_ir::lower_sources(&sources, &parsed.file, &resolved, &checked).expect("it lowers");
+    let broken = efe_ir::verify(&module);
+    assert!(broken.is_empty(), "{broken:#?}");
+    module
+}
+
+/// The imports of an entry, and the body of its `call`, which picks a function by name.
+fn dispatch() -> (String, String) {
+    let (mut imports, mut body) = (String::new(), String::new());
+    for f in FUNCTIONS {
+        let n = f.name;
+        let _ = writeln!(imports, "import math.{n} as {n}_module;");
+        let _ = writeln!(
+            body,
+            "    if name == \"{n}\" {{ return {n}_module.{n}32(x); }}"
+        );
+    }
+    (imports, body + "    x")
+}
+
+/// `<function> <bits>…` prints the bits of each result, one on a line.
+static SCALAR: LazyLock<Module> = LazyLock::new(|| {
+    let (imports, body) = dispatch();
+    let entry = format!(
+        "{imports}
+fn call(name: str, x: f32) -> f32 {{
+{body}
+}}
+fn main(args: list[str]) {{
+    for i in 1..len(args) {{
+        print(to_bits(call(args[0], f32_from_bits(parse_u32(args[i])))));
+    }}
+}}
+"
+    );
+    compile(false, &entry)
+});
+
+/// `<function> <type> list <bits>…` or `<function> <type> range <first> <count>` prints the
+/// results of these arguments of the type, or of `count` patterns from `first` on. Each is
+/// five characters: 7 bits each, the low ones first.
+static WIDE: LazyLock<Module> = LazyLock::new(|| {
+    let (imports, body) = dispatch();
+    let mut narrow = String::new();
+    for (t, u, ..) in NARROW {
+        let _ = writeln!(
+            narrow,
+            "    if t == \"{t}\" {{ return u32(to_bits({t}(call(name, f32({t}_from_bits({u}(bits))))))); }}"
+        );
+    }
+    let entry = format!(
+        "{imports}
+fn call(name: str, x: tensor[f32; _]) -> tensor[f32; _] {{
+{body}
+}}
+// A narrow type computes in `f32` and rounds the result once more.
+fn results(name: str, t: str, bits: tensor[u32; _]) -> tensor[u32; _] {{
+{narrow}    to_bits(call(name, f32_from_bits(bits)))
+}}
+fn show(bits: tensor[u32; _]) {{
+    let n = len(bits);
+    let groups = (expand(reshape(bits, n, 1), n, 5) >> [0_u32, 7, 14, 21, 28]) & 0x7F;
+    print(from_utf8(reshape(u8(groups), 5 * n)));
+}}
+fn main(args: list[str]) {{
+    if args[2] == \"list\" {{
+        let mut bits = u32(zeros(len(args) - 3));
+        for i in 3..len(args) {{ bits[i - 3] = parse_u32(args[i]); }}
+        show(results(args[0], args[1], bits));
+    }} else {{
+        let first = parse_u32(args[3]);
+        let count = parse_i64(args[4]);
+        // Small steps, which stay in the processor's cache.
+        let step = if count < {STEP} {{ count }} else {{ {STEP} }};
+        let mut offsets = u32(zeros(step));
+        for i in 0..step {{ offsets[i] = u32(i); }}
+        for i in 0..count / step {{
+            show(results(args[0], args[1], first + u32(i * step) + offsets));
+        }}
+    }}
+}}
+"
+    );
+    compile(true, &entry)
+});
+
+/// How many results of a range the wide program computes and prints at once.
+const STEP: usize = 4096;
+
+// ----- Running -----
+
+/// Runs `f` on a thread as large as `efe run`'s.
+fn on_a_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, f)
+            .expect("spawn a thread")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn run(program: &Module, args: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    efe_interp::run_with_args(program, args, &mut out, &Options::default())
+        .unwrap_or_else(|stop| panic!("the program stopped: {stop:?}"));
+    out
+}
+
+/// The results the wide program printed, `per_line` on each line but a shorter last one.
+fn decode(out: &[u8], per_line: usize) -> Vec<u32> {
+    // Any byte of a result may be `\n`, so the lines are found by their length.
+    out.chunks(5 * per_line + 1)
+        .flat_map(|line| {
+            let (end, results) = line.split_last().expect("a chunk isn't empty");
+            assert!(*end == b'\n' && results.len() % 5 == 0, "a line ends early");
+            results
+                .chunks_exact(5)
+                .map(|g| g.iter().rev().fold(0, |v, b| v << 7 | u32::from(*b)))
+        })
+        .collect()
+}
+
+fn wide_list(name: &str, t: &str, codes: &[u32]) -> Vec<u32> {
+    let mut args = [name, t, "list"].map(str::to_owned).to_vec();
+    args.extend(codes.iter().map(u32::to_string));
+    let got = decode(&on_a_large_stack(|| run(&WIDE, &args)), codes.len());
+    assert_eq!(got.len(), codes.len());
+    got
+}
+
+/// `count` is below [`STEP`] or a multiple of it. Call it on a large stack.
+fn wide_range(name: &str, t: &str, first: u32, count: usize) -> Vec<u32> {
+    let args = [name, t, "range", &first.to_string(), &count.to_string()].map(str::to_owned);
+    let got = decode(&run(&WIDE, &args), count.min(STEP));
+    assert_eq!(got.len(), count);
+    got
+}
+
+fn scalars(name: &str, codes: &[u32]) -> Vec<u32> {
+    let mut args = vec![name.to_owned()];
+    args.extend(codes.iter().map(u32::to_string));
+    let out = on_a_large_stack(|| run(&SCALAR, &args));
+    let out = String::from_utf8(out).expect("numbers");
+    out.lines().map(|l| l.parse().expect("a number")).collect()
+}
+
+// ----- Comparing -----
+
+/// Whether two `f32`s are the same bits, or both a NaN.
+fn same(a: u32, b: u32) -> bool {
+    a == b || (f32::from_bits(a).is_nan() && f32::from_bits(b).is_nan())
+}
+
+/// A result of a narrow type with every NaN as the one that the references hold.
+fn one_nan(t: &str, bits: u32) -> u32 {
+    let (_, u, infinity, nan) = NARROW
+        .into_iter()
+        .find(|n| n.0 == t)
+        .expect("a narrow type");
+    let size = if u == "u8" { 0x7F } else { 0x7FFF };
+    if bits & size > infinity { nan } else { bits }
+}
+
+/// FNV-1a, 64 bits.
+fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xCBF2_9CE4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3)
+    })
+}
+
+/// A finite `f32`'s place among all of them, in order.
+fn place(bits: u32) -> i64 {
+    let size = i64::from(bits & 0x7FFF_FFFF);
+    if bits >> 31 == 1 { -size } else { size }
+}
+
+// ----- The reference files -----
+
+/// The lines of each section of a reference file.
+fn sections(name: &str) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut section = None;
+    for line in read(&format!("runtime/math/reference/{name}.txt")).lines() {
+        if let Some(t) = line.strip_prefix('[') {
+            section = Some(t.trim_end_matches(']').to_owned());
+        } else if !line.is_empty() && !line.starts_with('#') {
+            let t = section.clone().expect("a line before the first section");
+            out.entry(t).or_default().push(line.to_owned());
+        }
+    }
+    out
+}
+
+fn hex(s: &str) -> u64 {
+    u64::from_str_radix(s, 16).unwrap_or_else(|_| panic!("`{s}` isn't hex"))
+}
+
+fn hex32(s: &str) -> u32 {
+    u32::try_from(hex(s)).expect("32 bits")
+}
+
+/// A line of `[f32]`: the argument, the nearest result, and the exact one less that, in
+/// steps between `f32`s.
+struct Point {
+    x: u32,
+    y: u32,
+    rest: f64,
+}
+
+fn points(name: &str) -> Vec<Point> {
+    sections(name)["f32"]
+        .iter()
+        .map(|line| {
+            let part: Vec<&str> = line.split(' ').collect();
+            Point {
+                x: hex32(part[0]),
+                y: hex32(part[1]),
+                rest: part[2].parse::<f64>().expect("a number") / 65536.0,
+            }
+        })
+        .collect()
+}
+
+// ----- Tests -----
+
+#[test]
+fn f32_results_are_the_nearest() {
+    for f in FUNCTIONS {
+        let points = points(f.name);
+        let codes: Vec<u32> = points.iter().map(|p| p.x).collect();
+        let mut worst = (0.0, 0);
+        for (p, got) in points.iter().zip(wide_list(f.name, "f32", &codes)) {
+            // How far the result is from the exact value, in steps between `f32`s.
+            #[allow(clippy::cast_precision_loss)]
+            let error = ((place(got) - place(p.y)) as f64 - p.rest).abs();
+            if error > worst.0 {
+                worst = (error, p.x);
+            }
+            assert!(
+                got == p.y,
+                "{}({:08x}) is {got:08x}, {error:.3} ulp from the exact value, not {:08x}",
+                f.name,
+                p.x,
+                p.y
+            );
+        }
+        println!(
+            "{}: {} points, the largest error is {:.4} ulp at {:08x}",
+            f.name,
+            points.len(),
+            worst.0,
+            worst.1
+        );
+        assert!(points.len() >= 900 && worst.0 > 0.49 && worst.0 <= 0.5);
+    }
+}
+
+#[test]
+fn special_values() {
+    for f in FUNCTIONS {
+        let codes: Vec<u32> = f.special.iter().map(|s| s.0).collect();
+        for got in [wide_list(f.name, "f32", &codes), scalars(f.name, &codes)] {
+            assert_eq!(got.len(), codes.len());
+            for ((x, want), got) in f.special.iter().zip(got) {
+                assert!(
+                    same(got, *want),
+                    "{}({x:08x}): {got:08x}, not {want:08x}",
+                    f.name
+                );
+            }
+        }
+    }
+}
+
+/// Bit by bit: x86 and ARM make different NaNs, and the later comparison of two platforms
+/// needs one.
+#[test]
+fn one_nan_for_each_type() {
+    for f in FUNCTIONS {
+        let mut codes = vec![0x7F80_0001, 0x7FBF_FFFF, 0x7FC0_0000, 0x7FFF_FFFF];
+        codes.extend(codes.clone().iter().map(|c| c | 1 << 31));
+        // Arguments outside the domain.
+        codes.extend(f.special.iter().filter(|s| s.1 == exact::NAN).map(|s| s.0));
+        for got in [wide_list(f.name, "f32", &codes), scalars(f.name, &codes)] {
+            assert_eq!(got, vec![exact::NAN; codes.len()], "{}", f.name);
+        }
+        for (t, u, infinity, nan) in NARROW {
+            let sign = if u == "u8" { 0x80 } else { 0x8000 };
+            let codes: Vec<u32> = (infinity + 1..sign).flat_map(|c| [c, c | sign]).collect();
+            let got = wide_list(f.name, t, &codes);
+            assert_eq!(got, vec![nan; codes.len()], "{} of {t}", f.name);
+        }
+    }
+}
+
+#[test]
+fn every_narrow_pattern() {
+    for f in FUNCTIONS {
+        let reference = sections(f.name);
+        for t in ["f8e4m3", "f8e5m2"] {
+            let got = on_a_large_stack(|| wide_range(f.name, t, 0, 256));
+            let want: Vec<u32> = reference[t]
+                .iter()
+                .flat_map(|l| l.split(' '))
+                .map(hex32)
+                .collect();
+            assert_eq!(want.len(), 256);
+            for (x, (got, want)) in got.iter().zip(&want).enumerate() {
+                let got = one_nan(t, *got);
+                assert!(
+                    got == *want,
+                    "{} of the {t} {x:02x} is {got:02x}, not {want:02x}",
+                    f.name
+                );
+            }
+        }
+        for t in ["f16", "bf16"] {
+            let got = on_a_large_stack(|| wide_range(f.name, t, 0, 1 << 16));
+            assert_eq!(reference[t].len(), 256);
+            for (n, (block, want)) in got.chunks(256).zip(&reference[t]).enumerate() {
+                let bytes = block.iter().flat_map(|v| {
+                    let v = u16::try_from(one_nan(t, *v)).expect("16 bits");
+                    v.to_le_bytes()
+                });
+                assert!(
+                    fnv1a(bytes) == hex(want),
+                    "{} of the {t} patterns {n:02x}00 to {n:02x}ff has a wrong result: {block:04x?}",
+                    f.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_scalar_form_gives_the_same() {
+    for f in FUNCTIONS {
+        let codes: Vec<u32> = points(f.name).iter().map(|p| p.x).collect();
+        assert_eq!(
+            scalars(f.name, &codes),
+            wide_list(f.name, "f32", &codes),
+            "{}",
+            f.name
+        );
+    }
+}
+
+/// Nothing in the functions may depend on the platform or hide a rounding: no other math
+/// function, no reduction, no branch.
+#[test]
+fn only_operations_that_round_alike_everywhere() {
+    fn walk(name: &str, region: &Region, seen: &mut usize) {
+        use BinOp as B;
+        for op in &region.ops {
+            *seen += 1;
+            let fine = match &op.kind {
+                OpKind::Const(_)
+                | OpKind::GlobalGet(_)
+                | OpKind::Unary(..)
+                | OpKind::Convert(_)
+                | OpKind::Adapt(_)
+                | OpKind::Array(_)
+                | OpKind::Call { .. }
+                | OpKind::Return(_) => true,
+                OpKind::Index { .. } => name == "math.parts.at",
+                OpKind::Binary(b, ..) => matches!(
+                    b,
+                    B::Add
+                        | B::Sub
+                        | B::Mul
+                        | B::Div
+                        | B::BitAnd
+                        | B::BitOr
+                        | B::BitXor
+                        | B::Shl
+                        | B::Shr
+                        | B::Eq
+                        | B::Ne
+                        | B::Lt
+                        | B::Gt
+                        | B::Le
+                        | B::Ge
+                ),
+                OpKind::Builtin { func, .. } => matches!(
+                    func,
+                    Builtin::ToBits
+                        | Builtin::FromBits
+                        | Builtin::WrappingAdd
+                        | Builtin::WrappingSub
+                        | Builtin::WrappingMul
+                        | Builtin::Sqrt
+                ),
+                _ => false,
+            };
+            assert!(fine, "`{name}` does something else: {:?}", op.kind);
+        }
+    }
+    let (mut functions, mut ops) = (0, 0);
+    for f in &SCALAR.functions {
+        if f.name.starts_with("math.") {
+            functions += 1;
+            walk(&f.name, &f.body, &mut ops);
+        }
+    }
+    println!("{functions} functions with {ops} operations");
+    assert!(functions > 4 && ops > 60);
+}
+
+/// The integers of `exact.rs` against the reference files, which Python made.
+#[test]
+fn the_integer_check_agrees_with_the_reference() {
+    for f in FUNCTIONS {
+        for p in points(f.name) {
+            assert_eq!((f.exact)(p.x).bits, Some(p.y), "{}({:08x})", f.name, p.x);
+        }
+        for (x, y) in f.special {
+            assert_eq!((f.exact)(*x).bits, Some(*y), "{}({x:08x})", f.name);
+        }
+    }
+}
+
+// ----- All arguments of `f32` -----
+
+/// 2^32 arguments are 4,096 parts of 2^20.
+const PARTS: usize = 4096;
+const PART: usize = 1 << 20;
+
+/// Compares `count` results from `first` on with the integers. Gives a hash of the results
+/// and the hard cases.
+fn compare(f: &Function, first: u32, count: usize) -> (u64, Vec<u32>) {
+    let got = wide_range(f.name, "f32", first, count);
+    let mut hard = Vec::new();
+    for (x, got) in (first..=u32::MAX).zip(&got) {
+        let want = (f.exact)(x);
+        let bits = want.bits.unwrap_or_else(|| {
+            panic!("{}({x:08x}) is too near to a middle for `exact.rs`", f.name)
+        });
+        assert!(
+            same(*got, bits),
+            "{}({x:08x}) is {got:08x}, not {bits:08x}",
+            f.name
+        );
+        if want.hard {
+            hard.push(x);
+        }
+    }
+    (fnv1a(got.iter().flat_map(|v| v.to_le_bytes())), hard)
+}
+
+/// The finished parts of a log: a line is `exp 0123 <hash> <hard cases>…`.
+type Done = BTreeMap<usize, (u64, Vec<u32>)>;
+
+fn finished(log: &str, name: &str) -> Done {
+    log.lines()
+        .map(|line| line.split(' ').collect::<Vec<&str>>())
+        .filter(|part| part[0] == name)
+        .map(|part| {
+            let hard = part[3..].iter().map(|s| hex32(s)).collect();
+            let number = part[1].parse().expect("a part's number");
+            (number, (hex(part[2]), hard))
+        })
+        .collect()
+}
+
+#[test]
+fn every_f32() {
+    let Ok(which) = std::env::var("EFE_MATH_ALL") else {
+        // A few short ranges, so that `cargo test` runs this code too.
+        for f in FUNCTIONS {
+            for first in [0, 0x3F7F_F000, 0x42B1_7000, 0xBF80_0000, 0xC2CF_F000] {
+                on_a_large_stack(|| compare(f, first, 2 * STEP));
+            }
+        }
+        return;
+    };
+    let number = |name: &str, default: u64| {
+        std::env::var(name).map_or(default, |n| n.parse().expect("a number"))
+    };
+    let threads = number("EFE_MATH_THREADS", 4);
+    let stop = Instant::now() + Duration::from_secs(60 * number("EFE_MATH_MINUTES", 5));
+    let path = std::env::var("EFE_MATH_LOG").expect("EFE_MATH_LOG names a file");
+    let log = std::fs::read_to_string(&path).unwrap_or_default();
+    let file = Mutex::new(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .expect("open the log"),
+    );
+    for f in FUNCTIONS {
+        if which != "all" && !which.split(',').any(|n| n == f.name) {
+            continue;
+        }
+        let done = Mutex::new(finished(&log, f.name));
+        let todo: Vec<usize> = {
+            let done = done.lock().unwrap();
+            (0..PARTS).filter(|p| !done.contains_key(p)).collect()
+        };
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while Instant::now() < stop {
+                let Some(p) = todo.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    break;
+                };
+                let first = u32::try_from(p * PART).expect("below 2^32");
+                let (hash, hard) = compare(f, first, PART);
+                let mut line = format!("{} {p:04} {hash:016x}", f.name);
+                for x in &hard {
+                    let _ = write!(line, " {x:08x}");
+                }
+                line.push('\n');
+                let mut file = file.lock().unwrap();
+                file.write_all(line.as_bytes()).expect("write the log");
+                done.lock().unwrap().insert(*p, (hash, hard));
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                std::thread::Builder::new()
+                    .stack_size(efe_interp::STACK_SIZE)
+                    .spawn_scoped(scope, work)
+                    .expect("spawn a thread");
+            }
+        });
+        let done = done.into_inner().unwrap();
+        println!("{}: {} of {PARTS} parts are right", f.name, done.len());
+        if done.len() == PARTS {
+            let hash = fnv1a(done.values().flat_map(|(h, _)| h.to_le_bytes()));
+            let hard: Vec<String> = done
+                .values()
+                .flat_map(|(_, h)| h)
+                .map(|x| format!("0x{x:08X}"))
+                .collect();
+            println!("the hash of their hashes is {hash:016x}");
+            println!("{} hard cases: {}", hard.len(), hard.join(", "));
+        }
+    }
+}

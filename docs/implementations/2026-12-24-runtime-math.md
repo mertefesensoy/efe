@@ -38,13 +38,19 @@ What the owner decided for this track:
 | `runtime/math/reference/check.py` | Checks `exact.py` against facts it doesn't use. |
 | `runtime/math/reference/make.py` | Writes the reference results. The same script always writes the same bytes. |
 | `runtime/math/reference/exp.txt`, `log.txt` | The reference results of `exp` and `log`. |
+| `runtime/math/make_tables.py` | Writes `tables.efe`. |
+| `runtime/math/tables.efe` | Constants and tables, as exact bits. |
+| `runtime/math/parts.efe` | What the functions share: masks, a table lookup, rounding once, the one NaN. |
+| `runtime/math/exp.efe` | `exp32`. |
+| `crates/efe_cli/tests/runtime_math.rs` | The tests, and the check over all 2^32 arguments. |
+| `crates/efe_cli/tests/runtime_math/exact.rs` | Correctly rounded `f32` results from integers alone. |
 
 ### The plan
 
 | # | Piece | State |
 |---|---|---|
 | 1 | The reference script with its proof of precision, and the reference results | done for `exp` and `log`; the other functions add their file with their code |
-| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | to do |
+| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | `exp` is written and passes; its check over 2^32 inputs hasn't run yet |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | to do |
 | 4 | `tanh` in `f32` | to do |
 | 5 | The five functions in `f64` | to do |
@@ -65,9 +71,13 @@ What the owner decided for this track:
 
 **Scalar code without branches.** Each function is a chain of operations on plain `f32`, `f64`
 and `u64` values, and a choice is a bit mask. The backend turns that into plain machine code,
-and the Rust port is a translation line by line. The test replaces the scalar types in the
-signatures with tensors, which runs the same operations on thousands of inputs at once, about
-50 times faster in the interpreter. That makes exhaustive tests affordable.
+and the Rust port is a translation line by line.
+
+**Two forms from one source.** The test runs the scalar form as it is, and a *wide* form for
+speed: in each line that starts a function it turns the scalar types into tensors of rank 1, and it
+replaces the one line that reads a table. The operations are the same, and the IR text defines
+them element by element. The interpreter runs the wide form about 50 times faster, which makes
+exhaustive tests affordable. `the_scalar_form_gives_the_same` compares the two.
 
 **`f32` goes through `f64`.** The result is computed as a sum of two `f64`s, far more precise
 than an `f32`, and rounded once. **Narrow types go through `f32`**, as the IR text says: the
@@ -75,6 +85,13 @@ argument is converted to `f32`, and the `f32` result is rounded again.
 
 **A reference that proves itself.** `exact.py` works with integers and returns two bounds that
 enclose the exact value. If both round to the same float, that float is correct.
+
+**All 2^32 arguments.** `exact.rs` does the same as `exact.py` for `f32`, in 128-bit integers and
+fast enough for every argument. `every_f32` compares the Efe function with it. So correct
+rounding in `f32` doesn't rest on an error analysis of the Efe code. It rests on `exact.rs`, whose
+bounds are in its comments, and which agrees with the reference files that Python made. The run
+is split into 4,096 parts of 2^20 arguments, logs each finished part with a hash of its
+results, stops after 5 minutes and goes on where it stopped.
 
 ## 4. Mathematical / Statistical Details
 
@@ -142,6 +159,27 @@ sign, seven squarings instead of eight, ties rounded up, a wrong quadrant.
 A narrow type's result is the correctly rounded `f32` result, rounded again to the type, as the IR
 text asks. A NaN is the fixed pattern of section 5.
 
+### 4.3 `exp` in `f32`
+
+`x = n ln2/32 + r` with the nearest whole `n`, so `|r| <= ln2/64 < 0.01084`, and
+`e^x = 2^(n/32) e^r`. All in `f64`:
+
+- `n` is up to 4,802 in size, 13 bits. The first part of `ln2/32` has 39, so `n` times it is exact,
+  and so is the first subtraction. The two parts together are off by less than 2^-94 after the
+  multiplication.
+- `2^(n/32)` is a table entry times a power of 2, which only changes the exponent. What the entry
+  lacks is in a second table.
+- `e^r - 1 - r` is summed up to `r^7/7!`. What is left out is below `2^-67`.
+- The largest rounding errors are in `r`, in `r + …` and in the product with the power, each up to
+  `2^-60` of the result.
+
+So the sum `high + low` is within about `2^-58` of the exact result, relative to it, while two `f32`s
+are at least `2^-24` apart. It is rounded once (`parts.round32`): first to an odd `f64`, whose last
+bit says that something was lost, then to an `f32`. Without that step an `f64` that happens to be
+the middle between two `f32`s would hide on which side the exact value lies.
+
+Arguments below -104 or above 89 are replaced by those two, whose results are 0 and infinity.
+
 ## 5. Design Decisions
 
 **math-1. References are written in Python's integers, with intervals.** Nothing may be
@@ -155,6 +193,26 @@ ARM make different ones, so without this the hashes would differ between platfor
 |---|---|---|---|---|---|
 | `7f` | `7e` | `7e00` | `7fc0` | `7fc00000` | `7ff8000000000000` |
 
+Two rules follow for the tests. Where a result is compared with a reference, any NaN counts as any
+other, and the hashes of the 16-bit types have the fixed pattern in place of every NaN. Where the
+functions are compared with themselves on another platform, or with the Rust port, the bits
+of the NaN count too. `one_nan_for_each_type` checks them.
+
+For a narrow type the last operation is a `convert` of the `f32` NaN, which the IR text also leaves
+free. The interpreter gives the pattern above. A backend has to as well.
+
+**math-3. Scalar source, tensors only in the test.** The plan was one source for any rank. The
+backend design holds a tensor that may be a scalar as two words, so such a function would not
+become plain scalar code. The source is scalar now, and the test widens it.
+
+**math-4. No branches,** although a branch could skip work, for instance for `exp` of a huge
+argument. Without them one run of the wide form takes the same path as every scalar call, so
+an exhaustive test covers all of the code, and the port stays line by line.
+
+**math-5. Integers for the check of all arguments,** not a second floating-point formula with
+more precision: its own rounding errors would need the analysis that the check is meant to
+replace.
+
 ## 6. Verification
 
 ```bash
@@ -162,8 +220,25 @@ python -I runtime/math/reference/check.py          # the arithmetic, about 9 s
 python -I runtime/math/reference/make.py --check   # the files are what the script writes, about 15 s
 ```
 
-Run with Python 3.12.10 on Windows 11. `cargo test` never runs Python, so a change to the script
-or the files needs these two by hand.
+Run with Python 3.12.10 on Windows 11. `cargo test` never runs Python, so a change to the scripts
+or the files needs these by hand, and `python -I runtime/math/make_tables.py --check`.
+
+```bash
+cargo test -p efe_cli --test runtime_math -- --nocapture    # about 2 s in a debug build
+```
+
+| Test | What it checks |
+|---|---|
+| `f32_results_are_the_nearest` | The error at each reference point is at most 0.5 ulp, and the result is the nearest `f32` |
+| `special_values` | Zeros, infinities, NaNs, the largest and smallest, from a table written by hand |
+| `one_nan_for_each_type` | The bits of the NaN, for each NaN of the 8- and 16-bit types and eight of `f32` |
+| `every_narrow_pattern` | All patterns of `f16`, `bf16`, `f8e4m3` and `f8e5m2` |
+| `the_scalar_form_gives_the_same` | Scalar and wide form at each reference point |
+| `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
+| `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
+| `every_f32` | Five short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
+
+Only Windows 11, x86-64, rustc 1.95.0 so far.
 
 ## 7. Related Docs
 

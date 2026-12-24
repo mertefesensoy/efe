@@ -1,0 +1,42 @@
+// What the math functions share.
+//
+// Every function here and in the files beside it is a chain of single operations on
+// scalars, without a branch. Each rounds the same way on every processor: `+ - * /`,
+// conversions, comparisons and operations on bits. A product and a sum are never fused.
+
+/// All 64 bits set where `c` holds, and none elsewhere.
+pub fn mask(c: bool) -> u64 {
+    wrapping_sub(0_u64, u64(c))
+}
+
+/// The same with 32 bits.
+pub fn mask32(c: bool) -> u32 {
+    wrapping_sub(0_u32, u32(c))
+}
+
+/// Entry `i` of a table.
+pub fn at(table: tensor[u64; _], i: u64) -> u64 {
+    table[i]
+}
+
+/// `high + low`, rounded once to an `f32`. `|low|` is at most `|high|`.
+///
+/// The sum is first rounded to an odd `f64`: where it isn't exact, the last bit is set.
+/// An `f64` has more than two bits beyond any `f32`, so no such value looks like an `f32`
+/// or like the middle between two, and the conversion rounds as the exact sum would.
+pub fn round32(high: f64, low: f64) -> f32 {
+    let sum = high + low;
+    let lost = (high - sum) + low;
+    let bits = to_bits(sum);
+    // An even sum that lost something moves one step towards what it lost.
+    let step = u64(lost != 0.0) & !bits & 1;
+    let inwards = step & u64((lost < 0.0) != (sum < 0.0));
+    f32(f64_from_bits(wrapping_sub(wrapping_add(bits, step), inwards << 1)))
+}
+
+/// `y`, or where `c` holds the one NaN that every `f32` function here returns. Processors
+/// make NaNs with different signs, and a fixed one keeps the results the same.
+pub fn nan32(c: bool, y: f32) -> f32 {
+    let m = mask32(c);
+    f32_from_bits((to_bits(y) & !m) | (0x7FC0_0000 & m))
+}

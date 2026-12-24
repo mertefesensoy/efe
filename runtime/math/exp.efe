@@ -1,0 +1,31 @@
+import math.parts;
+import math.tables;
+
+/// e to the power `x`, correctly rounded. A NaN gives the NaN 0x7FC00000.
+///
+/// With n the whole number nearest to 32 x / ln 2, x = n ln 2 / 32 + r and
+/// |r| < 0.0109, so e^x = 2^(n/32) e^r. The power of 2 comes from a table and the
+/// exponent field, and e^r from the first terms of its series.
+pub fn exp32(x: f32) -> f32 {
+    // Below -104 the result is 0 and above 89 infinity, as at those two. A NaN takes -104.
+    let above = parts.mask(x >= -104.0);
+    let below = parts.mask(x <= 89.0);
+    let inside = to_bits(f64(x)) & above & below;
+    let edge = (to_bits(-104.0_f64) & !above) | (to_bits(89.0_f64) & above & !below);
+    let d = f64_from_bits(inside | edge);
+    // Adding 1.5 * 2^52 rounds to a whole number, whose bits are the last ones of the sum.
+    let sum = d .* tables.EXP_SCALE + 6755399441055744.0;
+    let n = to_bits(sum);
+    let whole = sum - 6755399441055744.0;
+    let r = (d - whole .* tables.EXP_STEP_HI) - whole .* tables.EXP_STEP_LO;
+    let i = n & 31;
+    let power = f64_from_bits(wrapping_add(parts.at(tables.EXP_POWER, i), (n >> 5) << 52));
+    // e^r - 1 - r, up to r^7 / 7!
+    let s = r .* r;
+    let first = 0.5 + r .* tables.FACT3;
+    let second = tables.FACT4 + r .* tables.FACT5;
+    let third = tables.FACT6 + r .* tables.FACT7;
+    let tail = s .* (first + s .* (second + s .* third));
+    let low = power .* (r + (f64_from_bits(parts.at(tables.EXP_REST, i)) + tail));
+    parts.nan32(x != x, parts.round32(power, low))
+}
