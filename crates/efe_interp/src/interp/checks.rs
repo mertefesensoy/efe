@@ -1391,7 +1391,12 @@ impl<'m> Interp<'m, '_> {
     /// The error of converting to `target` a value that moved out and left
     /// `left`: that of the first number that doesn't fit.
     #[inline(never)]
-    fn left_fits(&self, left: &[Left], target: &Rc<RtTy>, spot: Spot<'m>) -> Result<(), Fail> {
+    pub(super) fn left_fits(
+        &self,
+        left: &[Left],
+        target: &Rc<RtTy>,
+        spot: Spot<'m>,
+    ) -> Result<(), Fail> {
         for l in left {
             let mut ty = Rc::clone(target);
             for part in l.route() {

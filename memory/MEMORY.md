@@ -2250,6 +2250,13 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      compare** (F15): below `f64`, both become an `f32` first. The gradient sees
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
+305. **A lookup in a map refuses every key that `m[k] = v` would** (F16): a key of
+     another type, one that can't be a key (a float inside counts also where the
+     rest of its type is unknown), and one whose type an untyped key in the map
+     doesn't fit, whether or not the map holds an equal number. The one
+     exception is an untyped integer that the map's type can't hold: the map
+     doesn't have it. It follows that maps with keys of two types aren't equal.
+     Record: `2026-12-24-map-keys.md`.
 308. **Types are compared at any depth, and no comparison of types recurses once
      per level.** The seed stopped at 256 levels, and at 64 structs in each other.
      The specification has no limit. Only the text of an error is cut off with `…`.
@@ -2257,8 +2264,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      same at each level. Record: `2026-12-24-deep-types.md`.
 310. **The values of two maps compare from first to last**, in the left map's
      order, each one completely before the next. Every key is looked up first, so
-     a missing key gives `false` before any value is compared. (305 to 307 and 309
-     are in other PRs.)
+     a missing key gives `false` before any value is compared. (306, 307 and 309
+     are in PR 5.)
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

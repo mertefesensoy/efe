@@ -1244,6 +1244,43 @@ pub(crate) fn names_param(ty: &Ty) -> bool {
     parts(ty).any(|t| matches!(t, Ty::Param(_)))
 }
 
+/// True if `a` and `b` are one key type that the checker knows all of, up to type
+/// parameters, which each call has one type for. So two values of these static types have
+/// one type when they run. The walk doesn't recurse (decision 308).
+pub(crate) fn one_known_key(a: &Ty, b: &Ty) -> bool {
+    // The parts come in one order, each before its arguments: where all agree so far, the
+    // next two are at the same place.
+    let mut others = parts(b);
+    parts(a).all(|a| {
+        others.next().is_some_and(|b| match (a, b) {
+            (Ty::Tensor(t), Ty::Tensor(u)) => {
+                matches!(t.dtype, Dt::Known(_))
+                    && t.shape.prefix.is_empty()
+                    && t.shape.rest.is_none()
+                    && t == u
+            }
+            (Ty::Str, Ty::Str) | (Ty::List { .. }, Ty::List { .. }) => true,
+            (Ty::Param(p), Ty::Param(q)) => p == q,
+            (Ty::Enum { def: d, args: x }, Ty::Enum { def: e, args: y }) => {
+                d == e && x.len() == y.len()
+            }
+            (
+                Ty::Struct {
+                    def: d,
+                    dims,
+                    args: x,
+                },
+                Ty::Struct {
+                    def: e,
+                    dims: others,
+                    args: y,
+                },
+            ) => d == e && dims.is_empty() && others.is_empty() && x.len() == y.len(),
+            _ => false,
+        })
+    })
+}
+
 /// The element type that holds both: unknown filled in, a weak number
 /// taking a known type it fits. A different known type, or a weak float
 /// beside an integer type, clashes.

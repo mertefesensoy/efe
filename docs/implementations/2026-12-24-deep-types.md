@@ -1,7 +1,7 @@
 # Compare types at any depth, and map values from first to last
 
 - **Date:** 2026-12-24
-- **Status:** implemented, on `codex/deep-types` from `main` a24b0b4.
+- **Status:** implemented, on `codex/deep-types`, with PR 4g (#44) merged in.
 - **Scope:** `efe_interp`, documentation. PR 4h of the [pre-freeze plan](../self-hosting/pre-freeze.md), before the freeze.
 
 ## 1. Problem / Motivation
@@ -51,7 +51,7 @@ before one that can't be compared, and the reverse."
 | `crates/efe_interp/src/interp/sound.rs` | The soundness mode compares with `Pairs`. |
 | `crates/efe_interp/src/interp.rs` | The values of two maps compare from first to last. `each_size`, `names_type` and `names_size` use `parts`. |
 | `crates/efe_interp/src/interp/reads.rs` | `holds_container` looks through any number of structs, each once. `names_sizes` and `names_var` use `parts`. |
-| `crates/efe_interp/src/interp/sites.rs` | A typed `push` compares two shared nodes by address instead of two written types. `open_size` uses `parts`. |
+| `crates/efe_interp/src/interp/sites.rs` | A typed `push` compares two shared nodes by address instead of two written types, and a typed lookup walks both types. `open_size` uses `parts`. |
 | `crates/efe_interp/src/work.rs` | A conversion's steps are counted, and a test holds its cost per level. |
 | `crates/efe_interp/tests/deep.rs` | New: depths, nested structs and million-level values. |
 | `crates/efe_interp/tests/maps.rs` | The order in which two maps compare. |
@@ -97,9 +97,10 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
   how deep those get. Its time grows with about the cube of the depth: a program with one type of
   1,000 levels takes about 1 s to check and one of 2,000 about 7 s, and lowering doubles that. `main`
   has the same checker. This is a TODO.
-- **#44 compares static types with `==`** to skip the check of a typed lookup. That recurses, so the
-  second of the two PRs to merge changes it to a comparison of nodes, as for a typed `push`, with a
-  test of a deep key.
+- **A typed lookup in a map** skips its check where the static types of the key and of the map's
+  keys are one (PR 4g). That compared them with `==`, which recurses, and had the limit of 256 too.
+  `one_known_key` walks both types at once instead. Comparing nodes, as for `push`, wouldn't do: a
+  key type that names a type parameter has none.
 - **Reading a generic struct's type** also recurses, since a struct doesn't carry its type: it comes
   from its fields, each time. It compares nothing, and `main` does the same. 10,000 structs in each
   other take about 40 s, so depth costs time long before it costs stack. This is a TODO.
@@ -109,8 +110,8 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
 `cargo test --release -p efe_interp --test deep --test maps` runs the owner's list:
 
 - **255, 256, 257, 258 and 2,000 levels**, for lists and for `Option`: 7 kinds of list and 5 of
-  `Option` in 8 and 5 places. The places are a variable, a call, a return, a new struct, a field that
-  is written, `push` on typed and on untyped lists, and an enum. The kinds are the right type, a wrong
+  `Option` in 9 and 5 places. The places are a variable, a call, a return, a new struct, a field that
+  is written, `push` on typed and on untyped lists, an enum, and a lookup in a map with such keys. The kinds are the right type, a wrong
   item type, a wrong depth, untyped numbers, and `[]` and `Option.None` whose line writes the right
   type, a wrong one or none. Each case runs normally, with moves off and in the soundness mode, and
   all three must agree.
@@ -125,7 +126,7 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
 **How the deep types get into the tests.** The checker takes seconds for a type of 2,000 levels, and
 CI runs the suite in debug. So the tests lower a small program with types of three lists and put more
 lists around their items in the lowered module. One test compares that with what the checker gives for
-types of 40 levels, for all 81 programs, line by line but for the positions, and verifies the module.
+types of 40 levels, for all 88 programs, line by line but for the positions, and verifies the module.
 It fails if the deepening leaves out enum arguments, return types or variables. Another test runs from
 the source at 257 levels. The whole file takes 6 s in debug, and 14 s beside the other tests. A first
 version wrote the types in the source, and took minutes there.

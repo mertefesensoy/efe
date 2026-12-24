@@ -195,6 +195,79 @@ mod tests {
         }
     }
 
+    /// Decision 305: a lookup refuses a key of another type, and where the checker has
+    /// compared the types already, finding or missing a key compares none.
+    #[test]
+    fn a_typed_lookup_compares_no_types() {
+        // `#` stands for the number that a key is made of.
+        for (ty, key) in [
+            ("i64", "0 + #"),
+            ("u8", "u8(#)"),
+            ("str", "str(#)"),
+            ("E", "E.B(n: #)"),
+            ("Option[i64]", "Option.Some(v: #)"),
+            ("list[i64]", "push([], #)"),
+            ("P", "P(a: #, b: true)"),
+            ("Box[list[i64]]", "Box(v: push([], #))"),
+        ] {
+            let of = |n: &str| key.replace('#', n);
+            let count = |rounds: usize| {
+                comparisons(
+                    &format!(
+                        "enum E {{ A, B(n: i64) }}
+                         struct P {{ a: i64; b: bool; }}
+                         struct Box[type T] {{ v: T; }}
+                         fn any[type K, type V](m: map[K, V], k: K) -> bool where K: key {{
+                             let mut found = false;
+                             for i in 0..{rounds} {{ found = has(m, k); }}
+                             found
+                         }}
+                         fn go(m0: map[{ty}, i64], k: {ty}, no: {ty}) {{
+                             let mut m = m0;
+                             let mut s = 0;
+                             for i in 0..{rounds} {{
+                                 if has(m, k) && !has(m, no) {{ s = s + m[k]; }}
+                                 match get(m, k) {{ Option.Some(v: v) => {{ s = s + v; }}, Option.None => {{}}, }}
+                                 m[k] = m[k] + 1;
+                                 m[k] = get_or(m, k, 0) - 1;
+                             }}
+                             if any(m, k) {{ print(s); }}
+                         }}
+                         fn main() {{
+                             let mut m: map[{ty}, i64] = [:];
+                             for i in 0..3 {{ m[{}] = 1; }}
+                             go(m, {}, {});
+                         }}",
+                        of("i"),
+                        of("2"),
+                        of("7"),
+                    ),
+                    2 * rounds,
+                )
+            };
+            let (few, many) = (count(10), count(40));
+            eprintln!("{ty}: {few} comparisons for 10 rounds, {many} for 40");
+            assert_eq!(few, many, "{ty}");
+        }
+    }
+
+    /// Untyped keys that a key with a type settles are found once, not at each lookup.
+    #[test]
+    fn a_lookup_among_untyped_keys_costs_the_same_at_any_length() {
+        linear("a map with untyped keys", 500, |n| {
+            format!(
+                "fn u(x) -> _ {{ x }}
+                 fn main() {{
+                     let mut m = u([:]);
+                     for i in 0..{n} {{ m[u(300)] = 1; m[u(len(m))] = 1; }}
+                     let mut s = 0;
+                     for i in 0..{n} {{ if has(m, u(1_u16)) {{ s = s + 1; }} }}
+                     print(s);
+                 }}"
+            )
+        });
+    }
+
     /// Decision 308: a value settles its type at every level where its numbers take
     /// one. The type of each level is a part of the one above, and is settled once.
     #[test]

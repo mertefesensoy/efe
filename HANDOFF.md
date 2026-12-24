@@ -16,8 +16,8 @@ It can already train models on the CPU.
 [pre-freeze plan](docs/self-hosting/pre-freeze.md), which compares types at any
 depth and the values of two maps from first to last
 ([record](docs/implementations/2026-12-24-deep-types.md)). Then PR 5 is
-updated. PRs 1 to 4f have merged (#31, #32, #33, #35 to #39, #41 and
-#43), so the `efe-ir 1`
+updated. PRs 1 to 4g have merged (#31, #32, #33, #35 to #39, #41, #43
+and #44), so the `efe-ir 1`
 format is specified in [`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md). PR 5's Efe
 reader declares `efe-ir 1` frozen with its byte-for-byte golden round trip.
 

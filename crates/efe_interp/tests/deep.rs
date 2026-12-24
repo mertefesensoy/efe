@@ -30,7 +30,7 @@ const LISTS: [(&str, bool); 7] = [
 ];
 
 /// Where a list meets it.
-const LIST_PLACES: [&str; 8] = [
+const LIST_PLACES: [&str; 9] = [
     "let mut v = a; v = x;",
     "let r = same(a, x);",
     "let r = back(a, x);",
@@ -39,6 +39,8 @@ const LIST_PLACES: [&str; 8] = [
     "let l = push(push([], a), x);",
     "let l = push(push([], u(a)), x);",
     "let e = Pair.Both(v: a, w: x);",
+    // A lookup by a key of the map's static type, and by one that comes in untyped.
+    "let m = [a: 1]; let h = has(m, a); let g = has(m, x);",
 ];
 
 /// The same for `Option`, whose `None` carries what its line writes too.
@@ -110,7 +112,11 @@ fn deepen(module: &Module, by: usize) -> Module {
                 let args = vec![std::mem::replace(t, Ty::Unit)];
                 *t = Ty::List { args };
             }
-        } else if let Ty::List { args } | Ty::Struct { args, .. } | Ty::Enum { args, .. } = t {
+        } else if let Ty::List { args }
+        | Ty::Struct { args, .. }
+        | Ty::Enum { args, .. }
+        | Ty::Map { args } = t
+        {
             args.iter_mut().for_each(|t| ty(t, by));
         }
     }
@@ -201,7 +207,13 @@ fn a_wrong_type_is_refused_at_any_depth() {
                 let result = fits(&deep, n);
                 assert_eq!(result.is_ok(), *fine, "{n} levels, {result:?}: {src}");
                 if let Err(e) = result {
-                    let refuses = ["but it is `", "can't put a `", "` from its ", " but `"];
+                    let refuses = [
+                        "but it is `",
+                        "can't put a `",
+                        "` from its ",
+                        " but `",
+                        "this map's keys are `",
+                    ];
                     assert!(refuses.iter().any(|r| e.contains(r)), "{e}");
                 }
             }

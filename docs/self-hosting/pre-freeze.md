@@ -16,6 +16,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4d · Moves change nothing | The interpreter keeps the type and sizes of a value that moved out, so a later check still sees them (decision 292) | A program gives the same result and the same errors with moves on and off, on structs and layers with sizes too, and loops of appends stay linear. |
 | 4e · Order of constants | A constant is computed after everything the functions it calls can read, and a constant of type `()` works (decisions 293 to 296) | Random programs with constants, functions, layers and modules in any order run or give a proper error, and the verifier checks the order. |
 | 4f · Large integers | Loops run over every integer of a range, an integer is rounded once to a float, a size past `i64` fits nothing, and the sign of a zero no longer depends on the platform (decisions 297 to 304) | Loops match a model for every pair of integer types at their limits, and conversions to every float type match exact arithmetic beside every midpoint. No golden changes, and typed loops keep their speed. |
+| 4g · Keys of another type | A lookup in a map refuses every key that a write refuses (decision 305) | Every pair of a map and a key of any kind gives the same with a lookup as with a write, but for the one exception. Typed lookups keep their speed. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -359,6 +360,13 @@ printed one, and sizes that weren't compared
 two operations give (F12 and F13 of that list), counts a `get_or` that is read in place as
 a call (F14), and converts the operands of `maximum` and `minimum` as `+` does (F15). The
 other points are text, in PR 5.
+
+## PR 4g · Keys of another type
+
+In untyped code a lookup compared the first number of a key and not its type, so `m[1.5]`
+gave the value of the key 1, and an empty tensor as a key stopped the interpreter (F16 of the
+same list). A lookup now refuses what a write refuses
+([record](../implementations/2026-12-24-map-keys.md)).
 
 ## PR 4h · Types at any depth, and the order of map values
 
