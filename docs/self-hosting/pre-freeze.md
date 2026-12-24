@@ -360,6 +360,14 @@ two operations give (F12 and F13 of that list), counts a `get_or` that is read i
 a call (F14), and converts the operands of `maximum` and `minimum` as `+` does (F15). The
 other points are text, in PR 5.
 
+## PR 4h · Types at any depth, and the order of map values
+
+The seed stopped comparing types past 256 levels, so a variable of a list of `i64` could
+hold a list of `str`. Past 65 nested structs it didn't compare the size that a list
+carries. It now compares types at any depth, without recursion. The values of two maps
+compare from first to last, as lists and structs do
+([record](../implementations/2026-12-24-deep-types.md)).
+
 ## PR 5 · Efe reader and freeze gate
 
 Read the candidate with G4's text API. Parse into structured declarations,

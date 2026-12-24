@@ -1,20 +1,27 @@
 # Compare types at any depth, and map values from first to last
 
 - **Date:** 2026-12-24
-- **Status:** planned, on `codex/deep-types` from `main` a24b0b4. No code is written yet.
+- **Status:** implemented, on `codex/deep-types` from `main` a24b0b4.
 - **Scope:** `efe_interp`, documentation. PR 4h of the [pre-freeze plan](../self-hosting/pre-freeze.md), before the freeze.
 
 ## 1. Problem / Motivation
 
-The interpreter stops comparing types past 256 levels, and the specification has no limit. `main`
-does the same. Measured with lists that are nested through `push([], …)`:
+The interpreter stopped comparing types past 256 levels, and the specification has no limit. Measured
+on `main` with lists that are nested through `push([], …)`:
 
-| Case | Result today |
+| Case | Result on `main` |
 |---|---|
 | A variable of a list of `i64` takes an untyped list of `str` | Refused at 256 levels, **accepted from 257** |
 | `[]` whose line writes the type | Carries nothing from 257 levels |
 | `Option.None` whose line writes the type | Carries nothing from 256 levels |
 | A call, and `push` | Still refuse a wrong type at 260 levels, and accept the right one |
+| A size that a list carries, inside structs that hold each other | Compared through 65 structs, **ignored from 66** |
+
+The last row had a limit of its own, of 64, in `holds_container`.
+
+The values of two maps compared from the last to the first, while lists and structs compare from
+first to last. It shows where one pair of values differs and another can't be compared: the order
+decides between `false` and an error.
 
 ## 2. The owner's answers of 2026-12-24, word for word
 
@@ -35,53 +42,130 @@ values are compared in the left map's order, each one completely before the next
 lists, structs and maps. Correct the sentence in #40, and test both orders: one pair that differs
 before one that can't be compared, and the reverse."
 
-## 3. Implementation Approach (plan)
+## 3. What Changed
 
-1. **`carried.rs`:** give `closed`, `target`, `bind_params`, `settle`, `join_at` and `static_flags` a
-   work list, as `holds` has. `write` is the text of an error and keeps its limit. `size_in` has no
-   limit but recurses, and is part of comparing sizes.
-2. **`checks.rs`:** the same for `fit`.
-3. **Without a limit, but recursive:** `compare` in `sound.rs`, and the walks over a written type:
-   `names_param`, `names_size`, `names_type`, `each_size`, `subst_params`, `names_sizes`, `names_var`
-   and `open_size`. The cache in `closed` is keyed by `Ty`, whose derived `Hash` and `Eq` recurse too.
-4. **`holds_container` in `reads.rs`** stops at 64 nested structs, which may skip a check in the same
-   way. Not tested yet.
-5. **Conversion:** `convert_one` settles the carried type again at each level. Today the limit hides
-   that. Without it, a deep value costs the square of its depth. Remember settled pairs by pointer
-   within one conversion.
-6. **Maps:** `records_equal` in `interp.rs` pushes the values in order onto a stack, so it compares
-   the last first. Reverse what each map pushes, after all its keys were found.
-
-## 4. Measurements to keep
-
-One run each at 1,000,000 levels, three at a time on a busy machine, `main`'s code in release:
-
-| Program | Time |
+| File | Change |
 |---|---|
-| `l = [l]`, then `push` and `==` | 3.8 s |
-| `push([], l)`, then `push` and `==` twice | 5.1 s |
-| Untyped numbers, then a `u8` list pushed after them | 4.3 s |
-| A `u8` list, then untyped numbers pushed after it | **More than 50 s, today** |
-| Empty lists beside full ones | 4.4 s |
-| Sizes that differ | 4.7 s |
-| A call that binds `T` twice | 4.1 s |
-| An untyped value at a typed parameter | 2.1 s |
-| Enums | 5.6 s |
-| Maps | 11.8 s |
-| Generic structs, 1,000 and 10,000 levels only | 1.5 s and **47 s, today** |
+| `crates/efe_interp/src/carried.rs` | Building, binding, joining and settling a type, and the walks over one, use work lists and have no depth limit. `Pairs` and `parts` are the shared walks. A closed type is found by its parts instead of by its written form. `Settled` remembers what one conversion has settled. |
+| `crates/efe_interp/src/interp/checks.rs` | `fit` uses `Pairs`, without a limit. One `Settled` for each conversion. |
+| `crates/efe_interp/src/interp/sound.rs` | The soundness mode compares with `Pairs`. |
+| `crates/efe_interp/src/interp.rs` | The values of two maps compare from first to last. `each_size`, `names_type` and `names_size` use `parts`. |
+| `crates/efe_interp/src/interp/reads.rs` | `holds_container` looks through any number of structs, each once. `names_sizes` and `names_var` use `parts`. |
+| `crates/efe_interp/src/interp/sites.rs` | A typed `push` compares two shared nodes by address instead of two written types. `open_size` uses `parts`. |
+| `crates/efe_interp/src/work.rs` | A conversion's steps are counted, and a test holds its cost per level. |
+| `crates/efe_interp/tests/deep.rs` | New: depths, nested structs and million-level values. |
+| `crates/efe_interp/tests/maps.rs` | The order in which two maps compare. |
+| `README.md`, `HANDOFF.md`, `memory/MEMORY.md`, `docs/self-hosting/pre-freeze.md` | The order of maps, decisions 308 and 310, two TODOs, and the next action. |
 
-The owner's figure of about 1 s is for a quiet machine. The two slow rows are older than this change.
+## 4. Implementation Approach
 
-**Reaching 2,000 levels from source.** A written type may be about 256 levels deep. One new list per
-line takes 20 s to compile at 2 × 256 levels. A function that returns 100 levels,
-`fn w[type T](x: T) -> list[…[T]…]`, called 20 times, takes 11 s to check and 25 s to run. Returning
-200 levels from an untyped builder should be faster, but wasn't tried.
+1. **Walks.** `Pairs` holds the pairs of a written type and a carried one that are still to compare,
+   in the order the recursion had. It hands out the first part of a type without storing it, so a
+   type that is only deep allocates nothing. `parts` does the same for one written type.
+2. **Building a type** needs its parts first, so `join`, `settle` and `target` keep a second list of
+   the parts that are done. Lists around a type are counted instead, since they are the usual case.
+3. **One node for each closed type.** The table was keyed by the written type, whose derived hash and
+   equality recurse. It is now keyed by the declaration, the sizes and the addresses of the parts'
+   nodes, which are themselves in the table. Two closed types are one node exactly when they are equal.
+4. **Conversion.** A value settles its carried type at each of its levels, and each is a part of the
+   one above. The limit of 256 hid that this costs the square of the depth. One conversion now
+   remembers what it has settled, by address, from the first type more than 64 levels deep. It keeps
+   those nodes, so an address can't be used again meanwhile.
+5. **Maps.** `==` keeps the pairs still to compare on a stack. A map looks up all its keys, and then
+   reverses the pairs it added, so the first is on top.
 
-## 5. Verification (to do)
+Only `write`, which makes the text of an error, still stops at a depth: 16 levels, then `…`.
 
-The owner's list above, with the soundness mode; both orders of maps; every row of the table again on
-a quiet machine, against `main`; full suites, fuzzers with new seeds, Clippy, docs and Rust 1.85. No
-golden may change.
+## 5. Mathematical Details
 
-Probes and their scripts are in `efe-integers-evidence/deep` (`mil.py`, `prof.py`) and
-`efe-integers-evidence/f` (`p22.py`, `p27.py` to `p29.py`), beside the repository.
+Let a value be *d* levels deep. Converting it visits each level once and settles the type found
+there. A type of *k* levels takes *k* steps to settle, so without a memory the total is
+1 + 2 + … + *d* = *d*(*d* + 1)/2. Level *k*'s type is a part of level *k* + 1's, so with it each type
+is settled once and the total is proportional to *d*. `work.rs` counts the steps: 500 levels against
+2,000 give a ratio of 4.00 both for untyped numbers after typed ones and the other way round.
+
+## 6. Design Decisions
+
+- **No larger limit, and none in the specification.** The owner chose a fix over a sentence, because
+  the places stopped at different depths and every backend would have had to copy that.
+- **Lists around a type are counted.** A first version kept a work list for them too, and converting
+  short untyped lists took about 17 % more CPU cycles than on `main`. Counting them removed that.
+- **The memory starts at 64 levels.** Below that, settling a type again is a few steps, so a
+  conversion of ordinary values keeps no table. The number itself wasn't tuned.
+- **What still recurses.** A written type's own copy, equality and drop, which Rust derives. The
+  interpreter compares no written types with them any more. The checker does, and compiling limits
+  how deep those get. Its time grows with about the cube of the depth: a program with one type of
+  1,000 levels takes about 1 s to check and one of 2,000 about 7 s, and lowering doubles that. `main`
+  has the same checker. This is a TODO.
+- **Reading a generic struct's type** also recurses, since a struct doesn't carry its type: it comes
+  from its fields, each time. It compares nothing, and `main` does the same. 10,000 structs in each
+  other take about 40 s, so depth costs time long before it costs stack. This is a TODO.
+
+## 7. Verification
+
+`cargo test --release -p efe_interp --test deep --test maps` runs the owner's list:
+
+- **255, 256, 257, 258 and 2,000 levels**, for lists and for `Option`: 7 kinds of list and 5 of
+  `Option` in 8 and 5 places. The places are a variable, a call, a return, a new struct, a field that
+  is written, `push` on typed and on untyped lists, and an enum. The kinds are the right type, a wrong
+  item type, a wrong depth, untyped numbers, and `[]` and `Option.None` whose line writes the right
+  type, a wrong one or none. Each case runs normally, with moves off and in the soundness mode, and
+  all three must agree.
+- **70 structs in each other**, with a list whose size is wrong at the bottom.
+- **A million levels** (200,000 in debug builds): two values pushed together and compared with `==`,
+  typed after untyped and the reverse, empty beside full, two sizes, a call, a return, a struct, and a
+  wrong type at the bottom, which is refused.
+- **Maps:** a pair that differs before one that can't be compared, and the reverse; the same inside a
+  list, a struct and another map; with the right map in another order; and a missing key, which gives
+  `false` before any value is compared.
+
+**How the deep types get into the tests.** The checker takes seconds for a type of 2,000 levels, and
+CI runs the suite in debug. So the tests lower a small program with types of three lists and put more
+lists around their items in the lowered module. One test compares that with what the checker gives for
+types of 40 levels, for all 81 programs, and verifies the module. Another runs from the source at 257
+levels. The whole file takes about 10 s in debug. A first version wrote the types in the source, and
+took minutes there.
+
+With `main`'s code the tests of depths, of nested structs and of the order of maps fail. The one that
+compares the lowered modules passes, since it tests only the tests.
+
+**Checks**, Windows 11, rustc 1.95.0:
+
+- 1,230 debug and 1,231 release tests pass, and no golden changed. In the parallel debug run,
+  `typed_inserts_cost_what_inserts_cost` failed once: it compares two times and allows 10 % and
+  30 ms, and measured 748 ms against 641. Alone, the whole target passes. Six runs in turns gave
+  ratios from 0.92 to 1.26 here and from 0.96 to 1.20 with `main`'s code, so the cause was the load.
+- New fuzzer seeds, with no finding: 6,000 programs of movefuzz (100501), 10,000 of boundaryfuzz
+  (100502), 3,000 routes (100503), 20,000 of soundness (100504 and 100505) and 1,000 of orderfuzz
+  (100506). The map tests also pass in the soundness mode.
+- Clippy, formatting and the docs are clean, and it builds on Rust 1.85. That version reports an
+  unused variable, on `main` too.
+
+**A million levels**, on a quiet machine, in turns, medians of 3 runs or 7:
+
+| Program | `main` | Here |
+|---|---:|---:|
+| Two lists built with `push`, pushed together, and `==` twice | 1.61 s | 1.59 s |
+| The same built with `[l]`, and `==` once | 1.04 s | 1.14 s |
+| A wrong type at the bottom, refused | 1.28 s | 1.28 s |
+| A call that binds `T` twice | 1.43 s | 1.30 s |
+| Empty at the bottom, then full | 1.27 s | 1.40 s |
+| Two sizes at the bottom | 1.27 s | 1.49 s |
+| Untyped numbers, then typed ones (one run) | 1.57 s | 2.83 s |
+| Typed numbers, then untyped ones (one run) | over 20 s | 3.25 s |
+
+The seventh row does more than before: `main` stopped giving the numbers' lists a type at 256 levels.
+In the eighth, `main` took the square of the depth.
+
+**Ordinary code**, in CPU cycles against `main`, 9 pairs of runs each: 1.01 (converting), 0.75
+(nested lists), 1.03 (structs), 1.00 (generic code) and 1.01 (`push`), with `main` against a copy of
+itself at 0.93 to 0.99. Comparing maps gave 1.13 there, and 0.97 and 1.04 in two more sets of 13
+pairs, with the copy at 0.99 and 1.03. So these show no slowdown, but couldn't show one below about
+5 %.
+
+**Not covered.** Linux and macOS outside CI.
+
+## 8. Related Docs
+
+- [Pre-freeze plan](../self-hosting/pre-freeze.md)
+- [Moves change nothing](2026-12-23-moves-change-nothing.md), where the soundness mode and the types of moved values come from

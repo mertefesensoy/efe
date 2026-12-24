@@ -1,25 +1,29 @@
 //! Types are compared at any depth, without recursion (decision 308).
 //!
-//! The values are lists in lists. A written type may be about 256 levels deep, so the deeper
-//! ones come from functions that each put 200 lists around what they are given.
+//! The checker takes seconds for a type of 2,000 levels, and a source file can't write one. So
+//! most tests here lower a small program with types of three lists, and then make those types
+//! as deep as they need ([`deepen`]). The interpreter gets what it would get from the checker,
+//! which `deepening_gives_what_the_checker_gives` compares.
 
 mod common;
 
 use common::{error, run};
+use efe_check::ty::Ty;
 use efe_interp::{Misfit, Options, Stop};
+use efe_ir::{Module, Region};
 
 const DEPTHS: [usize; 5] = [255, 256, 257, 258, 2000];
 
-/// What meets a type of `N` lists of `i64`, and whether it fits. `a` is a value of that type,
+/// What meets a type of `n` lists of `i64`, and whether it fits. `a` is a value of that type,
 /// `b` one of the same depth over `str`, and `u` hides a type.
 const LISTS: [(&str, bool); 7] = [
-    ("deep(1_i64, N)", true),
-    ("deep(\"s\", N)", false),
-    ("deep(1_i64, N - 1)", false),
+    ("deep(1_i64, n)", true),
+    ("deep(\"s\", n)", false),
+    ("deep(1_i64, n - 1)", false),
     // Untyped numbers take the type.
-    ("deep(1, N)", true),
+    ("deep(1, n)", true),
     // The innermost list carries nothing.
-    ("deep([], N - 1)", true),
+    ("deep([], n - 1)", true),
     // An empty list carries what its line writes.
     ("{ let mut e = a; e = []; u(e) }", true),
     ("{ let mut e = b; e = []; u(e) }", false),
@@ -60,57 +64,85 @@ const OPTION_PLACES: [&str; 5] = [
     "let l = push(push([], Option.Some(v: a)), x);",
 ];
 
-/// One program with every value and every place for types of `n` lists. Its arguments choose.
-fn all(n: usize) -> efe_ir::Module {
-    let list = |k: usize, of: &str| format!("{}{of}{}", "list[".repeat(k), "]".repeat(k));
-    let (times, rest) = ((n - 1) / 200, (n - 1) % 200 + 1);
-    let typed = |x: &str| format!("rest({}{x}{})", "more(".repeat(times), ")".repeat(times));
-    let arms = |of: &mut dyn Iterator<Item = &str>| -> String {
-        let arm = |(i, x): (usize, &str)| format!("        {i} => {x},\n");
-        of.enumerate().map(arm).collect()
-    };
-    let values = LISTS.iter().chain(&OPTIONS).map(|(x, _)| *x);
-    let places: Vec<String> = LIST_PLACES
-        .iter()
-        .chain(&OPTION_PLACES)
-        .map(|x| format!("{{ {x} print(\"ok\"); }}"))
-        .collect();
-    let src = format!(
+/// What every program starts with. `typed` gives a list of `lists` lists in each other.
+fn head(lists: usize) -> String {
+    let ty = format!("{}T{}", "list[".repeat(lists), "]".repeat(lists));
+    format!(
         "\
-let N = {n};
 struct Two[type T] {{ v: T; w: T; }}
 enum Pair[type T] {{ Both(v: T, w: T) }}
 fn u(x) -> _ {{ x }}
 fn deep(x, n) -> _ {{ let mut l: _ = x; for i in 0..n {{ l = push([], l); }} l }}
-fn more[type T](x: T) -> {} {{ deep(x, 200) }}
-fn rest[type T](x: T) -> {} {{ deep(x, {rest}) }}
+fn typed[type T](x: T, n) -> {ty} {{ deep(x, n) }}
 fn same[type T](a: T, b: T) -> T {{ b }}
 fn back[type T](a: T, x) -> T {{ x }}
-fn main(args: list[str]) {{
-    let a = {};
-    let b = {};
-    let x = match parse_i64(args[0]) {{
-{}        _ => u(0),
-    }};
-    match parse_i64(args[1]) {{
-{}        _ => {{}},
-    }}
-}}
-",
-        list(200, "T"),
-        list(rest, "T"),
-        typed("1_i64"),
-        typed("\"s\""),
-        arms(&mut values.into_iter()),
-        arms(&mut places.iter().map(String::as_str)),
-    );
-    efe_ir::lower_source(&src).expect("the program checks")
+"
+    )
 }
 
-/// Whether value `x` may be put in place `at`: the same with moves off, and with every value
-/// compared with its printed type.
-fn fits(program: &efe_ir::Module, x: usize, at: usize) -> Result<(), String> {
-    let args = [x, at].map(|n| n.to_string());
+/// The program that puts `value` in `place`, for types of `lists` lists. It takes their number.
+fn program(lists: usize, value: &str, place: &str) -> String {
+    format!(
+        "{}fn main(args: list[str]) {{
+    let n = parse_i64(args[0]);
+    let a = typed(1_i64, n);
+    let b = typed(\"s\", n);
+    let x = u({value});
+    {place}
+    print(\"ok\", len(b));
+}}
+",
+        head(lists)
+    )
+}
+
+/// Puts `by` more lists around the items of each type of three lists or more in each other.
+fn deepen(module: &Module, by: usize) -> Module {
+    fn ty(t: &mut Ty, by: usize) {
+        let mut lists = 0;
+        let mut inner = &*t;
+        while let Ty::List { args } = inner {
+            lists += 1;
+            inner = &args[0];
+        }
+        if lists >= 3 {
+            for _ in 0..by {
+                let args = vec![std::mem::replace(t, Ty::Unit)];
+                *t = Ty::List { args };
+            }
+        } else if let Ty::List { args } | Ty::Struct { args, .. } | Ty::Enum { args, .. } = t {
+            args.iter_mut().for_each(|t| ty(t, by));
+        }
+    }
+    /// The types of the ops in inner regions are out of reach here, so none may be deep.
+    fn none_inside(region: &Region) {
+        for op in &region.ops {
+            for inner in op.kind.regions() {
+                for op in &inner.ops {
+                    let mut same = op.ty.clone();
+                    ty(&mut same, 1);
+                    assert_eq!(same, op.ty, "a deep type in an inner region");
+                }
+                none_inside(inner);
+            }
+        }
+    }
+    let mut module = module.clone();
+    for f in &mut module.functions {
+        none_inside(&f.body);
+        f.params.iter_mut().for_each(|p| ty(&mut p.ty, by));
+        f.slots.iter_mut().for_each(|s| ty(&mut s.ty, by));
+        f.values.iter_mut().for_each(|t| ty(t, by));
+        f.body.ops.iter_mut().for_each(|op| ty(&mut op.ty, by));
+        ty(&mut f.ret, by);
+    }
+    module
+}
+
+/// Whether the value of a program may be put in its place, for types of `n` lists: the same
+/// with moves off, and with every value compared with its printed type.
+fn fits(module: &Module, n: usize) -> Result<(), String> {
+    let args = [n.to_string()];
     let one = |moves: bool, sound: bool| {
         let options = Options {
             moves,
@@ -118,21 +150,21 @@ fn fits(program: &efe_ir::Module, x: usize, at: usize) -> Result<(), String> {
         };
         let mut out = Vec::new();
         let result = if sound {
-            let (result, found, _) = efe_interp::run_sound(program, &args, &mut out, &options);
+            let (result, found, _) = efe_interp::run_sound(module, &args, &mut out, &options);
             // A list that carries nothing fits (decision 306): only its item type is unknown.
             let wrong: Vec<_> = found
                 .iter()
                 .filter(|m| m.misfit != Misfit::Empty)
                 .map(|m| (m.misfit, &m.place))
                 .collect();
-            assert!(wrong.is_empty(), "value {x}, place {at}: {wrong:?}");
+            assert!(wrong.is_empty(), "{wrong:?}");
             result
         } else {
-            efe_interp::run_with_args(program, &args, &mut out, &options)
+            efe_interp::run_with_args(module, &args, &mut out, &options)
         };
         match result {
             Ok(_) => {
-                assert_eq!(out, b"ok\n");
+                assert_eq!(out, b"ok 1\n");
                 Ok(())
             }
             Err(Stop::Error(e)) => Err(e.message),
@@ -140,36 +172,9 @@ fn fits(program: &efe_ir::Module, x: usize, at: usize) -> Result<(), String> {
         }
     };
     let result = one(true, false);
-    assert_eq!(result, one(false, false), "value {x}, place {at}");
-    assert_eq!(result, one(true, true), "value {x}, place {at}");
+    assert_eq!(result, one(false, false));
+    assert_eq!(result, one(true, true));
     result
-}
-
-/// Checks every value in every place for types of `n` lists.
-fn every_place(n: usize) {
-    let program = all(n);
-    let check = |x: usize, at: usize, fine: bool| {
-        let result = fits(&program, x, at);
-        assert_eq!(
-            result.is_ok(),
-            fine,
-            "{n} levels, value {x}, place {at}: {result:?}"
-        );
-        if let Err(e) = result {
-            let refuses = ["but it is `", "can't put a `", "` from its ", " but `"];
-            assert!(refuses.iter().any(|r| e.contains(r)), "{e}");
-        }
-    };
-    for (x, (_, fine)) in LISTS.iter().enumerate() {
-        for at in 0..LIST_PLACES.len() {
-            check(x, at, *fine);
-        }
-    }
-    for (x, (_, fine)) in OPTIONS.iter().enumerate() {
-        for at in 0..OPTION_PLACES.len() {
-            check(LISTS.len() + x, LIST_PLACES.len() + at, *fine);
-        }
-    }
 }
 
 /// `f`, on a thread as large as the one `efe run` uses.
@@ -184,11 +189,88 @@ fn on_a_large_stack(f: impl FnOnce() + Send) {
     });
 }
 
+/// Every value in every place, for each depth.
 #[test]
 fn a_wrong_type_is_refused_at_any_depth() {
+    let every = |values: &[(&str, bool)], place: &str| {
+        for (value, fine) in values {
+            let src = program(3, value, place);
+            let module = efe_ir::lower_source(&src).expect("the program checks");
+            for n in DEPTHS {
+                let deep = deepen(&module, n - 3);
+                let result = fits(&deep, n);
+                assert_eq!(result.is_ok(), *fine, "{n} levels, {result:?}: {src}");
+                if let Err(e) = result {
+                    let refuses = ["but it is `", "can't put a `", "` from its ", " but `"];
+                    assert!(refuses.iter().any(|r| e.contains(r)), "{e}");
+                }
+            }
+        }
+    };
+    let every = &every;
     std::thread::scope(|scope| {
-        for n in DEPTHS {
-            scope.spawn(move || on_a_large_stack(|| every_place(n)));
+        for places in LIST_PLACES.chunks(2) {
+            scope.spawn(move || {
+                on_a_large_stack(|| places.iter().for_each(|place| every(&LISTS, place)));
+            });
+        }
+        for places in OPTION_PLACES.chunks(3) {
+            scope.spawn(move || {
+                on_a_large_stack(|| places.iter().for_each(|place| every(&OPTIONS, place)));
+            });
+        }
+    });
+}
+
+/// A program with types of three lists, made deeper, is the one that the checker and the
+/// lowering give for a source with the deeper types, and it verifies.
+#[test]
+fn deepening_gives_what_the_checker_gives() {
+    // The text without positions, which differ with the length of the source.
+    let text = |module: &Module, src: &str| -> Vec<String> {
+        let text = efe_ir::print(module, src);
+        let line = |l: &str| l.split(" @").next().expect("a first part").to_owned();
+        text.lines().map(line).collect()
+    };
+    let cases = |values: &[(&str, bool)], places: &[&str]| {
+        for (value, _) in values {
+            for place in places {
+                let (short, long) = (program(3, value, place), program(40, value, place));
+                let lower = |src: &str| efe_ir::lower_source(src).expect("the program checks");
+                let deep = deepen(&lower(&short), 37);
+                assert!(efe_ir::verify(&deep).is_empty(), "{short}");
+                let (got, want) = (text(&deep, &short), text(&lower(&long), &long));
+                assert_eq!(got, want, "{short}");
+            }
+        }
+    };
+    cases(&LISTS, &LIST_PLACES);
+    cases(&OPTIONS, &OPTION_PLACES);
+}
+
+/// From the source, without [`deepen`]: a function's written type of 200 lists goes around
+/// one of 57.
+#[test]
+fn a_type_that_the_checker_makes_257_levels_deep() {
+    let lists = |n: usize| format!("{}T{}", "list[".repeat(n), "]".repeat(n));
+    let src = |item: &str, take: &str| {
+        format!(
+            "{}fn more[type T](x: T) -> {} {{ deep(x, 57) }}\n\
+             fn main() {{ let a = more(typed(1_i64, 200)); let x = deep({item}, 257);\n\
+             {take} print(\"ok\"); }}\n",
+            head(200),
+            lists(57)
+        )
+    };
+    on_a_large_stack(|| {
+        for take in ["let mut v = a; v = x;", "let r = same(a, x);"] {
+            assert_eq!(run(&src("1_i64", take)), "ok\n");
+            assert_eq!(run(&src("1", take)), "ok\n");
+            let e = error(&src("\"s\"", take));
+            assert!(
+                e.contains("but it is `list[") || e.contains("from its"),
+                "{e}"
+            );
         }
     });
 }

@@ -12,12 +12,12 @@ release zips for now (decision 232). **s390x is a TODO.** The Rust
 toolchain is the working seed and the reference for how programs behave.
 It can already train models on the CPU.
 
-**Next action** — Review and merge PR 4f of the
-[pre-freeze plan](docs/self-hosting/pre-freeze.md), which runs loops over every
-integer and rounds an integer once to a float
-([record](docs/implementations/2026-12-24-large-integers.md)). Then PR 5 is
-updated. PRs 1 to 4e have merged (#31, #32, #33, #35 to #39 and
-#41), so the `efe-ir 1`
+**Next action** — Review and merge PR 4h of the
+[pre-freeze plan](docs/self-hosting/pre-freeze.md), which compares types at any
+depth and the values of two maps from first to last
+([record](docs/implementations/2026-12-24-deep-types.md)). Then PR 5 is
+updated. PRs 1 to 4f have merged (#31, #32, #33, #35 to #39, #41 and
+#43), so the `efe-ir 1`
 format is specified in [`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md). PR 5's Efe
 reader declares `efe-ir 1` frozen with its byte-for-byte golden round trip.
 

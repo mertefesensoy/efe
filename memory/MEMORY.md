@@ -2250,6 +2250,15 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      compare** (F15): below `f64`, both become an `f32` first. The gradient sees
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
+308. **Types are compared at any depth, and no comparison of types recurses once
+     per level.** The seed stopped at 256 levels, and at 64 structs in each other.
+     The specification has no limit. Only the text of an error is cut off with `…`.
+     A conversion remembers the types it has settled, so a deep value costs the
+     same at each level. Record: `2026-12-24-deep-types.md`.
+310. **The values of two maps compare from first to last**, in the left map's
+     order, each one completely before the next. Every key is looked up first, so
+     a missing key gives `false` before any value is compared. (305 to 307 and 309
+     are in other PRs.)
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2577,6 +2586,12 @@ constants as patterns, unreachable arms, and the example.
   9;` is, because `constant_expr` accepts names of top-level constants and
   adaptive locals only. A typed local constant should fold through
   arithmetic too, so it can be a pattern.
+- **TODO: deep values and types that are slow**, found with decision 308. A generic
+  struct doesn't carry its type, so it is read from the fields each time, with a call
+  for each level: 10,000 in each other take about 40 s. The checker's time for a type
+  grows with about the cube of its depth: two lists that are 256 levels deep, built one
+  level a line, take about 20 s to compile, and so does one of 2,000 levels, built 200 at
+  a time.
 - **TODO: converting one of two swapped type parameters** takes twice as long for
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On

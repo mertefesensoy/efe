@@ -847,7 +847,9 @@ error: matmul inner dimensions don't match
     keys(m)`, which leaves room for a pair form once tuples exist (decision
     205).
   - **Comparing and formatting** (decision 202): `==` is true when both maps
-    hold the same keys with equal values, in any order; a map of tensors
+    hold the same keys with equal values, in any order. Every key is looked
+    up first, and then the values compare in the left map's order, each one
+    completely before the next (decision 310); a map of tensors
     doesn't compare. A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
