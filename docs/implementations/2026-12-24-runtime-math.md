@@ -92,7 +92,8 @@ fast enough for every argument. `every_f32` compares the Efe function with it. S
 rounding in `f32` doesn't rest on an error analysis of the Efe code. It rests on `exact.rs`, whose
 bounds are in its comments, and which agrees with the reference files that Python made. The run
 is split into 4,096 parts of 2^20 arguments, logs each finished part with a hash of its
-results, stops after a few minutes and goes on where it stopped.
+results, stops after a few minutes and goes on where it stopped. `EFE_MATH_ALL=tanh:920-1042` asks for some
+of the parts.
 
 ## 4. Mathematical / Statistical Details
 
@@ -330,18 +331,32 @@ only logged after all its results were compared.
 | `log` | 647d48c | 0 to 2726: every number from 0 up, infinity, the positive NaNs, and some below 0 | |
 | `sin`, `cos`, `tanh` | ce19a61 | none yet | |
 
-Since 647d48c only comments of `exp.efe` and `log.efe` have changed: the hashes of their code are equal.
-So `exp32` gives the nearest `f32` for every argument, and `log32` for every positive one.
+So the wide form of `exp32` gives the nearest `f32` for every argument, and that of `log32` for every
+positive one. For the scalar form that follows as far as both forms do the same, which is checked
+at the points named below. Two things have changed since 647d48c:
+
+- Only comments of `exp.efe` and `log.efe`. The hashes of their code are equal.
+- `exact.rs`: the part that `exp` shares with `tanh` is a function of its own now. The run used the
+  version before that. The new one agrees with every reference point, but hasn't checked all arguments
+  of `exp` and `log` again.
 
 The hash covers the bits of all results, the NaNs too. So the same run on Linux or macOS shows with
 one number whether the interpreter gives the same bits there.
 
 Measured on this laptop while other work ran on it: with 8 threads about 2.4 parts a second for `exp`
-and `log`, 422 s for a turn. With one thread a part takes 2.3 s for `exp`, 3.4 s for `log`, 5.5 s for
-`sin`, 5.0 s for `cos` and 4.2 s for `tanh`. So `sin`, `cos` and `tanh` need about 2.8 hours with 8
-threads (estimated). The numbers from 0 up come first and take half of that. They hold nearly
-all of the evidence: the three functions compute with the size of the argument only, and put the
-sign on at the end.
+and `log`. With one thread a part takes 2.3 s for `exp`, 3.4 s for `log`, 5.5 s for `sin`, 5.0 s for `cos`
+and 4.2 s for `tanh`. From that, the time with 8 threads for what is left (estimated):
+
+| Step | Parts | Arguments | Time |
+|---|---|---|---|
+| 1 | `log:2727-4095` | below 0, all NaN | 9 min |
+| 2 | `tanh:920-1042` | from 2^-12 to 10 | 2 min |
+| 3 | `sin:920-2039`, `cos:920-2039` | from 2^-12 to the largest | 33 min |
+| 4 | the rest of the three from 0 up | the result is x, 1, or a NaN | 40 min |
+| 5 | the three below 0 | the same sizes; the sign is put on at the end | 85 min |
+
+Steps 2 and 3 are where a result can be wrong by a rounding. They come first, `tanh` before the others
+because it has the least precision to spare.
 
 **The scalar form at other arguments.** The run over all arguments uses the wide form. The scalar
 form is compared at the reference points, the hard cases and the special values. Beyond those, a
@@ -360,6 +375,11 @@ only one of those in some thousands is near enough to a middle. The check of all
 such an error, so the code is tied to it. `the_code_is_the_one_that_was_checked` holds a hash of the
 code that passed: the module, `parts.efe` and the tables that the module names, without comments. When it
 changes, the test fails and asks for the check again.
+
+For the `f64` functions this means: a new function in `exp.efe` or a new helper in `parts.efe` would
+change the hashes of the `f32` functions as well, although their results stay the same. So the `f64`
+code gets files of its own, or the hash is narrowed to the functions that `exp32` and the others
+reach. The snapshot of 647d48c then has to give the same new hash.
 
 **Faults made on purpose.** Each was planted in a copy of the sources, one at a time, and `runtime_math`
 ran in a release build. Each of these makes at least one test fail, besides the one that compares the
