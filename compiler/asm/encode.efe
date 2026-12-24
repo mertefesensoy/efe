@@ -349,15 +349,23 @@ fn refuse(op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> object.Pr
     let bad = args[agreed];
     let mut why = f"expected {wanted(close, agreed)}, but found {found(bad.is)}";
     if is_unsized(bad.is) && len(addresses(close, agreed)) > 0 {
-        // The size that goes with the other arguments, if they leave only one.
+        // The other arguments may leave one size, or no address at all: there are never
+        // two of them.
         let mut rows: list[table.Row] = [];
         for row in close {
             if others_fit(row, args, agreed) {
                 rows = push(rows, row);
             }
         }
-        let sizes = addresses(if len(rows) > 0 { rows } else { close }, agreed);
-        why = f"an address needs its size here, as in {address(last(sizes))}";
+        if len(rows) == 0 {
+            rows = close;
+        }
+        let sizes = addresses(rows, agreed);
+        why = if len(sizes) > 0 {
+            f"an address needs its size here, as in {address(last(sizes))}"
+        } else {
+            f"expected {wanted(rows, agreed)}, but found {found(bad.is)}"
+        };
     } else if name == "mov" && agreed == 1 && is_number(bad.is) && found(args[0].is) == register(64) {
         why = why + ": `movabs` takes any 64 bits";
     }

@@ -427,6 +427,8 @@ mov dword ptr [rax], dword ptr [rbx]
     24: expected a 32-bit register or a number from -2147483648 to 4294967295, but found `dword ptr […]`
 mov qword ptr [rax], [rip + str.1]
     24: expected a 64-bit register or a number from -2147483648 to 2147483647, but found an address without a size
+mov [rax], [rbx]
+    7: an address needs its size here, as in `qword ptr […]`
 mov 5, rax
     7: expected a register of 8, 16, 32 or 64 bits or an address with its size, but found 5
 mov al, 256
@@ -585,6 +587,32 @@ fn bad_instructions() {
     }
     let got: Vec<String> = encode(&lines).into_iter().map(|e| e.error).collect();
     assert!(errors.len() > 60);
+    assert_eq!(got, errors);
+}
+
+/// Two addresses, the first one without a size. No form has both, so what is missing is a
+/// register. This once stopped the assembler.
+#[test]
+fn two_addresses() {
+    const SIZES: [(&str, &str); 4] = [
+        ("an 8-bit register", "byte"),
+        ("a 16-bit register", "word"),
+        ("a 32-bit register", "dword"),
+        ("a 64-bit register", "qword"),
+    ];
+    let (mut lines, mut errors) = (Vec::new(), Vec::new());
+    for name in ["mov", "add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"] {
+        for (register, size) in SIZES {
+            for first in ["[rdx]", "[rip + global.x]"] {
+                lines.push(format!("{name} {first}, {size} ptr [rdx]"));
+                errors.push(format!(
+                    "7:{}: expected {register}, but found an address without a size",
+                    4 + name.len()
+                ));
+            }
+        }
+    }
+    let got: Vec<String> = encode(&lines).into_iter().map(|e| e.error).collect();
     assert_eq!(got, errors);
 }
 
