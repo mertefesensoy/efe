@@ -1357,13 +1357,53 @@ can stop at the first.
   `minimum` as for `add` (F15). A weak scalar first takes the tensor's own type. **A comparison
   converts nothing** but a weak scalar, and is exact, in `f64`: `[0.1]` in `f32`, `== 0.1_f64`, is
   `[false]` (run; the IR text doesn't say it).
-- Constants are printed as bits. The backend gets them with `to_bits(parse_f32(digits))`, which
-  rounds once.
+- **Constants are printed as bits, rounded once by the parser of their own type:**
+  `to_bits(parse_bf16(digits))` for a `bf16`, `to_bits(parse_f64(digits))` for an `f64` and for a
+  weak `{float}`. A whole number with a float type, `const 1 : f32`, goes the same way. Efe has a
+  parser for each of the six float types, and `to_bits` takes them all. **No type may borrow the
+  parser of another:** the digits can lie so close to a halfway point that `f32` or `f64` lands on
+  it, and the second rounding goes the wrong way. The table below has the tests.
+- **A constant whose type is an element-type variable,** `const 0.1 : E`, has no type before the
+  function runs. So the backend prints one word for each type that the bound of `E` allows, each
+  from its own parser, and the code of `E` picks one. Where the type can't hold the constant, a mark
+  stands instead, and the op reports, for example,
+  ``the literal 70000.0 doesn't fit `f16`, whose largest finite value is 65504`` (run). This comes
+  with increment 8.
+- **A weak constant can round twice, on purpose.** `{float}` is the nearest `f64`, and `adapt`
+  rounds that to the type it meets. The IR text asks for it.
 - `exp`, `log`, `sin`, `cos`, `tanh` and float `pow` are the project's own functions, written in
   Efe. The interpreter will use the same ones, so their results are the same bits everywhere, with
   one fixed NaN pattern for each type.
 - **NaN:** any other op may give any NaN. Comparisons of native and interpreted results treat all
   NaNs as equal, unless both come from those functions.
+
+**Constants beside a halfway point.** The digits lie just above 1 + 1/2 step, or just below 1 + 3/2
+steps, of each type. The bits are what `to_bits` prints, and the next two columns are what another
+parser on the way would give:
+
+| Type | Digits | Bits | Through `f32` | Through `f64` | Increment |
+|---|---|---|---|---|---|
+| `f32` | `1.000000059604644775390625000001` | 1065353217 | right | 1065353216 | 2 |
+| `f32` | `1.000000178813934326171874999999` | 1065353217 | right | 1065353218 | 2 |
+| `f64` | `1.00000000000000011102230246251565404236316680908203125001` | 4607182418800017409 | 4607182418800017408 | right | 2 |
+| `f64` | `1.00000000000000033306690738754696212708950042724609374999` | 4607182418800017409 | 4607182418800017408 | right | 2 |
+| `f16` | `1.000488281250000000000000000001` | 15361 | 15360 | 15360 | 8 |
+| `f16` | `1.001464843749999999999999999999` | 15361 | 15362 | 15362 | 8 |
+| `bf16` | `1.003906250000000000000000000001` | 16257 | 16256 | 16256 | 8 |
+| `bf16` | `1.011718749999999999999999999999` | 16257 | 16258 | 16258 | 8 |
+| `f8e4m3` | `1.062500000000000000000000000001` | 57 | 56 | 56 | 8 |
+| `f8e4m3` | `1.187499999999999999999999999999` | 57 | 58 | 58 | 8 |
+| `f8e5m2` | `1.125000000000000000000000000001` | 61 | 60 | 60 | 8 |
+| `f8e5m2` | `1.374999999999999999999999999999` | 61 | 62 | 62 | 8 |
+
+Each is tested as a constant, in the increment above, and as the text given to `parse`, in increment
+3 (section 12). In the seed both give these bits (run, with 18 more: exact halfway points, the
+largest and the smallest numbers).
+
+The other way round, `print` looks for the shortest digits that read back as the same number. For a
+narrow type the seed reads each candidate through an `f64`. The runtime can use its own parser
+there: both find the same text for all 64,631 positive numbers of the four narrow types (worked
+out).
 
 **`round`, `floor` and `ceil` without SSE4.1.** `roundss` and `roundsd` don't exist in SSE2, so
 programs without tensors use this, in Efe:
@@ -1865,7 +1905,7 @@ stderr, exit status and files, byte for byte.
 |---|---|---|
 | 1 | **First executable.** `raw`, so the runtime is Efe from the start; `i64`, `u64`, `u8`, `bool`; printing them and constant text; errors with places and notes; the call limit; stack probes; unwind tables | Constants, recursion, each overflow, 1,000 and 1,001 calls, a large frame |
 | 2 | **Scalars and flow.** The other scalars but the narrow floats; ranges, `match`, globals, bits, conversions, weak numbers; the block limit | Generated scalar programs, and each error at the edges of each type |
-| 3 | **Memory and text.** The allocator, counts, moves, `str` | Appending 200,000 times takes twice as long as 100,000, not four times |
+| 3 | **Memory and text.** The allocator, counts, moves, `str`. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times |
 | 4 | **Records and lists.** Structs, enums, lists, generic functions, `==` and printing of all of them | `examples/enums.efe`. A list of 1,000,000 nodes, built, compared, printed and freed, at 32 bytes a node |
 | 5 | **Maps and files.** Also `main` with arguments and `Result`, and D11's tensor operations | **The IR reader, compiled natively, reprints every golden** |
 | 6 | **Self-compilation.** What the backend's own source still needs, listed from its IR | The compiler compiled by itself gives its own bytes again |
@@ -1928,6 +1968,8 @@ reads another syntax and may choose other encodings.
 | The kernel for `bf16` | In assembly against the rule of `round.rs`: every upper half of an `f32` with 8 lower halves, 524,288 numbers with 2,046 NaNs | None different. Without the shift of the mask, all NaNs were wrong |
 | The integer rules of section 10 | A model on 64-bit words against exact integers in Python: 8 ops for every pair of the nine types, `neg` and `abs`, at the edges, 243,040 results | None different. With the text of the first version, 11,819 were |
 | Integers to `f32`, `f64` and `bf16` | The steps of section 10 in Rust, 3,001,927 integers with those beside every halfway point | None different. Through the nearest `f64`, 84 of the `bf16` ones were |
+| Constants beside a halfway point, all six float types | 30 constants and `parse` of the same digits in the seed, against exact fractions in Python. What the way through `f32` or `f64` gives, also run | All right. Through another type, 18 of the 30 are wrong |
+| The shortest text of a narrow number | All 64,631 positive finite numbers, each candidate read once and through `f64`, in Python | The same text |
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
 | The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
 | Powers, mixed integer types, weak integers, and which error of a tensor comes first | In the seed, each example that section 10 marks as run | As in section 10 |

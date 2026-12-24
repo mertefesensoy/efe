@@ -104,6 +104,12 @@ other two were mistakes in the model itself, which the random programs found:
 - After a branch, everything that is read later is held, also a variable that only the branch has filled.
 - The condition of a `while` can drop a value itself, if the body always returns and nothing else reads it.
 
+**The outside review passed** (2026-12-24) with five changes. The first: each constant is read by the parser of
+its own type, not by `parse_f32`. The document has a table of constants beside a halfway point for all six
+types, run on the seed. Looking for other places that turn text into a float showed one that no parser
+settles at compile time: `const 0.1 : E`, whose type is known only when the function runs. It gets a
+word for each type that `E` may be.
+
 **F16 is open.** In untyped code the seed finds a key of another type in a map, and checks its type only after a
 miss. The document checks first, as the coordinator recommended to the owner, and marks the place. If the
 answer is different, one step of the lookup moves.
