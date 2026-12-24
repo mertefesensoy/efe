@@ -1410,7 +1410,7 @@ that stays weak until a use gives it a type:
 
 | Op | The result |
 |---|---|
-| `+` `-` `*` `/` `%` `**` `&` `\|` `^` with two weak sides | Code 17 if it fits `i64`, else code 18 if it fits `u64`, else an error. It names `u64` if the number is above 0, and `i64` if it is below |
+| `+` `-` `*` `/` `%` `**` `&` `\|` `^` with two weak sides | Code 17 if it fits `i64`, else code 18 if it fits `u64`, else an error. It names `u64` if the number is above 0, and `i64` if it is below. A product past 2^127 - 1 names `i64` with its range, though it is above 0 (run) |
 | `neg` `abs` `!` `<<` `>>` | The code of the operand, or of the left side, and an error if it doesn't fit that |
 
 | With `a` = 2^63 - 1, `b` = 2^63, `m` = -2^63 | Result (run) |
@@ -2262,7 +2262,7 @@ reads another syntax and may choose other encodings.
 | That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
 | The second net for counts | A script, on 25 ways to reach a count, seven ways to put bytes into `.text`, 13 harmless lines, the listings of this document and the files they come from | All 32 found, nothing harmless, and in the listings only the places of the list. The two ways that section 6 names are missed |
-| The third net for counts | A script, on a `push`, an allocator, a hash, a copy to a buffer, reads of layout tables and of a tensor's numbers, all in Efe on `raw`, and 14 functions with a mistake | The four accepted, with `raw.plain` in the allocator and the copy. All eleven refused |
+| The third net for counts | A script, on a `push`, an allocator, a hash, a copy to a buffer, reads of layout tables and of a tensor's numbers, all in Efe on `raw`, and 14 functions with a mistake | The right ones accepted, with `raw.plain` in the allocator and the copy to the buffer only. All 14 refused |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
