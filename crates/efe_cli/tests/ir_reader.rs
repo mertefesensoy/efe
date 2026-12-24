@@ -10,7 +10,9 @@
 //! - `EFE_IRFUZZ` sets how many mutated files each worker tries, and
 //!   `EFE_IRFUZZ_SEED` the seed;
 //! - `EFE_IR_FILES` names a folder of `.ir` files that must all come back, such as
-//!   one that the interpreter's fuzzers filled through `EFE_IR_DUMP`.
+//!   one that the interpreter's fuzzers filled through `EFE_IR_DUMP`. One named
+//!   `….early.ir` has a global before one it needs, by the Rust verifier, and must
+//!   get that error instead.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,6 +21,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use efe_interp::{Options, Stop};
 use efe_ir::Module;
+
+#[path = "../../efe_interp/tests/common/swapped.rs"]
+mod swapped;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -32,7 +37,7 @@ fn text(path: &Path) -> String {
 
 /// The reader's modules, each after the ones it imports.
 const MODULES: &[&str] = &[
-    "source", "token", "module", "words", "types", "parse", "check", "print",
+    "source", "token", "module", "words", "types", "parse", "order", "check", "print",
 ];
 
 /// The program `entry`, which can import the reader's modules.
@@ -212,7 +217,8 @@ fn every_golden_and_example_comes_back() {
     all_come_back("goldens", &inputs);
 }
 
-/// Fails with every input that doesn't come back exactly.
+/// Fails with every input that doesn't come back exactly, or that has a name with
+/// `.early` and gets no error for the order of its globals.
 fn all_come_back(tag: &str, inputs: &[(String, String)]) {
     let folder = Folder::new(tag);
     let next = AtomicUsize::new(0);
@@ -220,9 +226,16 @@ fn all_come_back(tag: &str, inputs: &[(String, String)]) {
     on_workers(WORKERS, |w| {
         let file = folder.0.join(format!("{w}.ir"));
         while let Some((name, ir)) = inputs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            if let Err(e) = read(&file, ir.as_bytes()) {
-                refused.lock().expect("no panic").push(format!("{name}{e}"));
-            }
+            let wrong = match (read(&file, ir.as_bytes()), name.contains(".early")) {
+                (Ok(()), false) => continue,
+                (Err(e), true) if e.contains(" can reach this") => continue,
+                (Ok(()), true) => ": accepted, with globals in the wrong order".to_owned(),
+                (Err(e), _) => e,
+            };
+            refused
+                .lock()
+                .expect("no panic")
+                .push(format!("{name}{wrong}"));
         }
     });
     let refused = refused.into_inner().expect("no panic");
@@ -243,7 +256,36 @@ fn the_named_files_come_back() {
         .collect();
     assert!(!inputs.is_empty());
     all_come_back("files", &inputs);
-    println!("{} files came back", inputs.len());
+    let early = inputs.iter().filter(|(n, _)| n.contains(".early")).count();
+    println!(
+        "{} files came back, {early} had globals in the wrong order",
+        inputs.len() - early
+    );
+}
+
+/// The reader and the Rust verifier agree on every order that two neighbouring globals
+/// can have, in programs that need each other in many ways (decision 295).
+#[test]
+fn the_reader_and_the_verifier_agree_on_the_order_of_globals() {
+    let dir = root().join("crates/efe_interp/tests/efe/constants");
+    let mut inputs = Vec::new();
+    let mut swaps = [0; 2];
+    for entry in std::fs::read_dir(dir).expect("read the programs") {
+        let path = entry.expect("an entry").path();
+        let src = text(&path);
+        let module = efe_ir::lower_source(&src).expect("the program checks");
+        let name = path.file_stem().expect("a name").to_string_lossy();
+        inputs.push((name.to_string(), efe_ir::print(&module, &src)));
+        for i in 1..module.globals.len() {
+            let m = swapped::neighbours_swapped(&module, i - 1);
+            let fine = efe_ir::verify(&m).is_empty();
+            swaps[usize::from(fine)] += 1;
+            let kind = if fine { "" } else { ".early" };
+            inputs.push((format!("{name} {i}{kind}"), efe_ir::print(&m, &src)));
+        }
+    }
+    assert!(swaps[0] >= 15 && swaps[1] >= 3, "{swaps:?}");
+    all_come_back("order", &inputs);
 }
 
 // ----- One file per rule (decision 279) -----

@@ -47,8 +47,6 @@ pub struct Parser {
     around: m.Loc;
     params: i64;
     names: map[str, i64];
-    /// The globals before this one, or all of them in a function.
-    globals: i64;
 
     // Its body.
     body: m.Body;
@@ -116,7 +114,6 @@ pub fn parse(src: str) -> Parsed {
         around: no_loc(),
         params: 0,
         names: [:],
-        globals: 0,
         body: no_body(),
         slots: [:],
         region_of: [],
@@ -185,14 +182,12 @@ pub fn parse(src: str) -> Parsed {
         for d in decls {
             if p.t.c.ok && d.word == "global" {
                 let shared = globals[g];
-                p.globals = g;
                 p = start_body(p, shared.label, shared.loc, [], [:]);
                 p = body(p, d);
                 globals[g].body = p.body;
                 g = g + 1;
             } else if p.t.c.ok && d.word == "fn" {
                 let sig = p.signatures[f];
-                p.globals = len(globals);
                 p = start_body(p, sig.label, sig.loc, sig.params, scope_of(p, sig.vars, sig.role));
                 p = body(p, d);
                 p.signatures[f].body = p.body;
@@ -1528,7 +1523,12 @@ fn op_line(p0: Parser) -> Parser {
     }
     p = eat(p, if regions { " {\n" } else { "\n" });
     p.body.ops = push(p.body.ops, m.Op(kind: p.kind, result: result, ty: ty, loc: l, at: at));
-    p.body.regions[p.region].ops = push(p.body.regions[p.region].ops, m.OpId(n: id));
+    // Taken out of its region first, so that the append is in place. An append to a
+    // field of a list's item copies the whole list, and so would one per op.
+    let mut ops = p.body.regions[p.region].ops;
+    p.body.regions[p.region].ops = [];
+    ops = push(ops, m.OpId(n: id));
+    p.body.regions[p.region].ops = ops;
     if regions && p.t.c.ok {
         let f = Frame(op: id, outer: p.region, depth: p.depth, regions: [], arms: []);
         match p.kind {
@@ -1582,8 +1582,6 @@ fn operation(p0: Parser, word: str, at: i64) -> Parser {
             if id < 0 {
                 let why = f"no global is called `@{p.t.c.text}`";
                 p = fail(p, from, why);
-            } else if id >= p.globals {
-                p = fail(p, from, "a global uses only the ones before it");
             }
             p.kind = m.Kind.GlobalGet(global: m.GlobalId(n: id));
         }

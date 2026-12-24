@@ -65,11 +65,17 @@ float-without-digits	69:19 (byte 2061): expected ` : `, but found `.`
 function-twice	46:1 (byte 1331): `@same` is declared twice
 function-unknown	102:15 (byte 2784): no function is called `@aria`
 function-unlisted	34:1 (byte 884): no layer's line names the function `@Lin::go`
+global-order-call	19:3 (byte 310): this reads `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 3:17..3:18
+global-order-get	4:3 (byte 40): this reads `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 1:9..1:10
+global-order-layout	9:3 (byte 208): a type here names `@Box`, which has the size `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 3:19..3:40
+global-order-method	22:3 (byte 426): this reads `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 1:59..1:60
+global-order-method-first	34:3 (byte 717): this reads `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 2:59..2:60
+global-order-method-repeat	32:3 (byte 633): this reads `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 2:59..2:60
+global-order-size	7:3 (byte 183): a type here has the size `@M`, but `@N` can reach this and is computed before `@M` /   the op comes from the entry file, 2:25..2:38
 global-twice	20:1 (byte 503): `@K` is declared twice
 global-unknown	111:21 (byte 3234): no global is called `@M`
 global-untyped-with-a-rank	20:32 (byte 534): only a global of type `{integer}` or `{float}` is untyped
 global-untyped-with-a-type	15:15 (byte 431): only a global of type `{integer}` or `{float}` is untyped
-global-uses-a-later-one	16:20 (byte 464): a global uses only the ones before it
 grad-in-a-global	3:1 (byte 10): a global's body has no `grad`
 grad-without-tape	46:1 (byte 1331): this function has a `grad`, but isn't marked `tape`
 header-missing	1:1 (byte 0): the header is missing: the first line is `efe-ir 1`

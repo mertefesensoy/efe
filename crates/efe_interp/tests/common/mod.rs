@@ -3,6 +3,7 @@
 #![allow(dead_code)] // each test crate uses a different subset
 
 pub mod shapes;
+pub mod swapped;
 
 use efe_interp::{Options, Stats, Stop};
 
@@ -59,14 +60,20 @@ pub fn not_internal<T>(result: &Result<T, Stop>, src: &str) {
 /// input of `EFE_IR_FILES` in `efe_cli`'s `ir_reader` test. A file is named after
 /// its text, so equal ones are written once.
 pub fn keep_ir(module: &efe_ir::Module, src: &str) {
+    keep_text(|| efe_ir::print(module, src), "");
+}
+
+/// Writes `text` to `EFE_IR_DUMP`, if it is set, under a name of its own that ends in
+/// `kind` and `.ir`.
+pub fn keep_text(text: impl FnOnce() -> String, kind: &str) {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let Some(dir) = std::env::var_os("EFE_IR_DUMP") else {
         return;
     };
-    let text = efe_ir::print(module, src);
+    let text = text();
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
-    let path = std::path::Path::new(&dir).join(format!("{:016x}.ir", h.finish()));
+    let path = std::path::Path::new(&dir).join(format!("{:016x}{kind}.ir", h.finish()));
     std::fs::write(path, text).expect("write to EFE_IR_DUMP");
 }
 

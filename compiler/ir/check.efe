@@ -1,10 +1,12 @@
 // The rules that the tables can break: which terminator ends which region,
 // which types meet, what a `match` covers, and `tape` (specification, sections 6
-// to 8). Names, scopes, numbers and counts of operands were checked on reading.
+// to 8), and the order of globals, in `order.efe`. Names, scopes, numbers and
+// counts of operands were checked on reading.
 
 import ir.token;
 import ir.types;
 import ir.module as m;
+import ir.order;
 
 /// The first broken rule: `why` is empty if there is none. `at` is a byte of the
 /// IR file, and `place` where the op is in the program, or "".
@@ -44,7 +46,16 @@ pub fn check(module: m.Module) -> Problem {
             return Problem(why: why, at: f.at, place: "");
         }
     }
-    Problem(why: "", at: 0, place: "")
+    let e = order.check(module);
+    if e.why == "" {
+        return fine();
+    }
+    let past = e.body - len(module.globals);
+    let b = if past < 0 { module.globals[e.body].body } else { module.funcs[past].body };
+    if e.op >= 0 {
+        return placed(broken(e.op, e.why), b, if past < 0 { module.globals[e.body].label } else { module.funcs[past].label });
+    }
+    Problem(why: e.why, at: if past < 0 { module.globals[e.body].at } else { module.funcs[past].at }, place: "")
 }
 
 fn has_grad(b: m.Body) -> bool {
