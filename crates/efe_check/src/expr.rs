@@ -24,6 +24,7 @@ use efe_parser::{Arg, BinaryOp, ElemType, Expr, ExprKind, Ident, IfExpr, Lit, Sp
 use efe_resolve::{DefId, DefKind, MemberRole, ResolveOutput, Role, closest};
 
 use crate::checker::{Checker, Member, bool_scalar, parse_int};
+use crate::const_order::Called;
 use crate::dim::{Atom, Dim, Poly};
 use crate::error::CheckErrorKind;
 use crate::infer::Kind;
@@ -1843,7 +1844,12 @@ impl<'a> Checker<'a, '_> {
     fn method_target(&mut self, base: Ty, name: Ident<'a>) -> Result<(DefId, bool), Ty> {
         let (layer, own) = match base {
             Ty::Layer { def, own } => (def, own),
-            Ty::Unknown | Ty::Error => return Err(base),
+            Ty::Unknown => {
+                self.method_calls
+                    .push((name.span, Called::Named(name.name)));
+                return Err(base);
+            }
+            Ty::Error => return Err(base),
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -1866,7 +1872,10 @@ impl<'a> Checker<'a, '_> {
                 })
         });
         match found {
-            Some(Ok(def)) => Ok((def, own)),
+            Some(Ok(def)) => {
+                self.method_calls.push((name.span, Called::Method(def)));
+                Ok((def, own))
+            }
             Some(Err(())) => {
                 self.error(
                     CheckErrorKind::NoField,

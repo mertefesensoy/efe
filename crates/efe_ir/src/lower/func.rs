@@ -1126,7 +1126,9 @@ pub(crate) fn lower_global<'a>(
         } else {
             v
         };
-        fb.emit(OpKind::Return(Some(v)), types::unit(), decl.value.span);
+        // As in a function that returns `()`: nothing to give back.
+        let given = (fb.ret != types::unit()).then_some(v);
+        fb.emit(OpKind::Return(given), types::unit(), decl.value.span);
     }
     fb.finish(
         format!("{}.init", cx.res.item_name(def)),

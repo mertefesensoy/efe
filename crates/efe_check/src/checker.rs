@@ -35,6 +35,7 @@ pub(crate) struct Checked {
     pub(crate) types: Vec<(Span, Ty)>,
     pub(crate) errors: Vec<CheckError>,
     pub(crate) untyped: Vec<DefId>,
+    pub(crate) constant_order: Vec<DefId>,
     pub(crate) adaptive: Vec<DefId>,
     pub(crate) weak: Vec<Span>,
     pub(crate) patterns: Vec<(Span, crate::patterns::PatternValue)>,
@@ -156,6 +157,8 @@ pub(crate) struct Checker<'a, 'r> {
     /// Every call of a function: caller, callee, the holes standing for the
     /// callee's type variables, and where (decision 176).
     pub(crate) calls: Vec<crate::generics::CallSite>,
+    /// What each method call may run, by the span of the method's name.
+    pub(crate) method_calls: Vec<(Span, crate::const_order::Called<'a>)>,
     /// `==` and `!=` on a record whose type arguments weren't all fixed
     /// yet: the record, the operator and its left side, checked once types
     /// settle.
@@ -270,6 +273,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             joined: HashMap::new(),
             made: HashSet::new(),
             settled: Vec::new(),
+            method_calls: Vec::new(),
             pattern_values: Vec::new(),
             layers: HashMap::new(),
             consts: HashMap::new(),
@@ -324,6 +328,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
 
+        let constant_order = self.order_constants(file);
         self.division_uses();
         // What is still open now, no context determined: a weak value. Found
         // before any default is given, since defaulting one value settles
@@ -427,6 +432,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             types,
             errors: self.errors,
             untyped,
+            constant_order,
             adaptive,
             weak,
             patterns,
@@ -1294,22 +1300,12 @@ impl<'a, 'r> Checker<'a, 'r> {
                 }
             }
         }
-        // Whatever never became ready is on a cycle, or waits on one. Its
-        // value is still typed (its uses of the cycle are already-reported
-        // errors), so every expression gets a type.
+        // Whatever never became ready is on a cycle, or waits on one:
+        // `order_constants` reports it. Its value is still typed, so every
+        // expression gets a type.
         let mut cyclic = Vec::new();
         for (i, &(def, decl)) in consts.iter().enumerate() {
             if waiting[i] > 0 {
-                self.error(
-                    CheckErrorKind::ConstCycle,
-                    decl.name.span,
-                    format!(
-                        "constant `{}` is defined in terms of itself",
-                        decl.name.name
-                    ),
-                    None,
-                    Some("a constant can only use constants that don't use it in turn".to_owned()),
-                );
                 self.consts.insert(
                     def,
                     ConstInfo {

@@ -460,11 +460,24 @@ fn constants_in_any_order_and_cycles() {
     clean(
         "let H = 4 * D;\nlet D = 512;\nfn f(x: tensor[f32; H], y: tensor[f32; 2048]) -> tensor[f32; 2048] { x + y }",
     );
-    let found = errors("let A = B;\nlet B = A;");
-    assert_eq!(found.len(), 2, "{found:?}");
-    assert!(found.iter().all(|e| e.0 == K::ConstCycle));
-    assert_eq!(found[0].1, "constant `A` is defined in terms of itself");
-    assert_eq!(one_error("let A = A;").0, K::ConstCycle);
+    // One error for a cycle, with its path; `C` only waits on it.
+    let cycle = |src| {
+        let e = one_error(src);
+        assert_eq!(e.0, K::ConstCycle);
+        e.1
+    };
+    assert_eq!(
+        cycle("let A = B;\nlet B = A;\nlet C = A + 1;"),
+        "constant `A` is defined in terms of itself: `A` → `B` → `A`"
+    );
+    assert_eq!(
+        cycle("let A = A;"),
+        "constant `A` is defined in terms of itself: `A` → `A`"
+    );
+    assert_eq!(
+        cycle("let N = f();\nfn f() -> i64 { M }\nlet M = g();\nfn g() -> i64 { N }\nfn main() {}"),
+        "constant `N` is defined in terms of itself: `N` → `f` → `M` → `g` → `N`"
+    );
 }
 
 #[test]
