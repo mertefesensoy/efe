@@ -1,0 +1,59 @@
+# A CI job that asks LLVM's assembler
+
+## Problem / Motivation
+
+The assembler that track C writes in Efe has to give the same bytes as `llvm-mc`. The contract for
+the assembly dialect, `assembly.md`, rests on expectations about which of several encodings LLVM
+picks. If one is wrong, the table, the goldens and the backend would all be built on it. LLVM's tools run only
+in CI (the owner's rule), so the check is a job there, and it comes before the encoder.
+
+The job is a probe on a branch of its own. It isn't meant to merge as it is: track C's own test
+replaces `cases.txt` and `check.py` once it exists.
+
+## What Changed
+
+| File | Change |
+|---|---|
+| `.github/workflows/llvm-mc.yml` | New: on each pull request, installs Ubuntu's `llvm-22`, checks that it is 22.1.2, and compares |
+| `.github/llvm-mc/cases.txt` | New: 134 cases, each with the bytes and relocations that the contract expects |
+| `.github/llvm-mc/check.py` | New: assembles each case alone and compares `.text` and its relocations |
+
+## Implementation Approach
+
+Each case is a file of its own with `.intel_syntax noprefix` and `.text` in front, so one wrong case
+can't move another. `check.py` reads the COFF object itself: the section's bytes, and for each relocation
+its offset, kind and symbol. It prints every case, right or wrong, and fails if one differs or if there are
+none.
+
+The expected bytes were worked out by hand from the processor manual's tables, not taken from LLVM.
+
+## Design Decisions
+
+- **llvm-mc-1. Pinned to `ubuntu-26.04` and 22.1.2.** That is the version of Ubuntu's package (read on its
+  package page) and of the LLVM inside rustc 1.95.0. The job fails when the version changes, so an update shows up as
+  that and not as changed bytes.
+- **llvm-mc-2. A workflow of its own,** so `ci.yml` still installs nothing but Rust, and a problem with the
+  package doesn't turn the tests red.
+- **llvm-mc-3. Python for the probe.** It is on the runner, and the file doesn't stay. A Rust test in
+  the workspace would have to be written twice, since track C brings its own.
+
+## Verification
+
+- **By hand, on Windows 11:** the same 134 cases through the LLVM 22.1.2 inside rustc 1.95.0
+  (`global_asm!`), all equal. Two needed a second run, because rustc had failed to load `core` while
+  memory was short. The script for this isn't in the repository.
+- **The comparison can fail:** a case with another valid encoding of `sub rcx, rdx` (`48 2B CA`) gives
+  `WRONG` and exit status 1, and so does a file without cases.
+- **Not checked:** the workflow itself hasn't run, `llvm-mc` as a program may read a text otherwise than
+  `global_asm!`, and the file name and path in Ubuntu's package are assumed.
+
+To run it where LLVM is installed:
+
+```text
+python3 .github/llvm-mc/check.py /usr/lib/llvm-22/bin/llvm-mc .github/llvm-mc/cases.txt
+```
+
+## Related Docs
+
+- `docs/self-hosting/compiler.md`, for the toolchain without dependencies
+- `docs/self-hosting/assembly.md`, once the contract is committed

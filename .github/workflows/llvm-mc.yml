@@ -1,0 +1,36 @@
+# What LLVM's assembler makes of the assembly dialect that the backend will write
+# (docs/self-hosting/assembly.md). LLVM is only a reference, and only here: nothing
+# in the toolchain uses it.
+name: llvm-mc
+
+on: pull_request
+
+permissions:
+  contents: read
+
+env:
+  # The LLVM inside rustc 1.95.0 too. Raise it on purpose, with the goldens.
+  LLVM_VERSION: 22.1.2
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bytes:
+    name: bytes of llvm-mc
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-22
+          apt-cache policy llvm-22
+      - name: The version is the pinned one
+        run: |
+          /usr/lib/llvm-22/bin/llvm-mc --version
+          /usr/lib/llvm-22/bin/llvm-mc --version | grep -qF "LLVM version $LLVM_VERSION"
+      - name: Compare
+        run: python3 .github/llvm-mc/check.py /usr/lib/llvm-22/bin/llvm-mc .github/llvm-mc/cases.txt

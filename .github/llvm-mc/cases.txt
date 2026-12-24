@@ -1,0 +1,156 @@
+# What llvm-mc is expected to make of the assembly dialect, one case per line:
+#   bytes of .text | relocations of .text | text
+# `\n` in the text is a line break. A relocation is `offset:kind:symbol`.
+# The bytes were worked out by hand from the processor manual's tables.
+
+# Two registers, both directions exist: the first operand goes into r/m.
+48 01 D8 | | add rax, rbx
+48 89 D8 | | mov rax, rbx
+48 29 D1 | | sub rcx, rdx
+21 D8 | | and eax, ebx
+4D 09 C8 | | or r8, r9
+31 C0 | | xor eax, eax
+48 39 F7 | | cmp rdi, rsi
+48 11 D8 | | adc rax, rbx
+48 19 D8 | | sbb rax, rbx
+48 85 D8 | | test rax, rbx
+88 D8 | | mov al, bl
+40 88 F7 | | mov dil, sil
+
+# Two registers, one direction: the destination goes into reg.
+48 0F AF C3 | | imul rax, rbx
+0F B6 C3 | | movzx eax, bl
+40 0F B6 C6 | | movzx eax, sil
+48 0F B6 C3 | | movzx rax, bl
+0F B7 C1 | | movzx eax, cx
+0F BE C3 | | movsx eax, bl
+48 0F BF C1 | | movsx rax, cx
+48 63 C1 | | movsxd rax, ecx
+48 0F 44 C3 | | cmove rax, rbx
+
+# SSE moves.
+0F 28 C1 | | movaps xmm0, xmm1
+0F 10 C1 | | movups xmm0, xmm1
+F3 0F 10 C1 | | movss xmm0, xmm1
+F2 0F 10 C1 | | movsd xmm0, xmm1
+F2 45 0F 10 C1 | | movsd xmm8, xmm9
+66 0F 6E C0 | | movd xmm0, eax
+66 0F 7E C0 | | movd eax, xmm0
+66 48 0F 6E C0 | | movq xmm0, rax
+66 48 0F 7E C0 | | movq rax, xmm0
+F2 0F 10 45 F8 | | movsd xmm0, qword ptr [rbp - 8]
+F2 0F 11 45 F8 | | movsd qword ptr [rbp - 8], xmm0
+
+# Immediates.
+04 01 | | add al, 1
+80 C3 01 | | add bl, 1
+48 83 C0 01 | | add rax, 1
+83 C0 FF | | add eax, 0xffffffff
+05 E8 03 00 00 | | add eax, 1000
+48 05 E8 03 00 00 | | add rax, 1000
+81 C3 E8 03 00 00 | | add ebx, 1000
+66 05 E8 03 | | add ax, 1000
+3C 7F | | cmp al, 127
+48 3D 80 00 00 00 | | cmp rax, 128
+48 83 F8 80 | | cmp rax, -128
+A8 01 | | test al, 1
+A9 01 00 00 00 | | test eax, 1
+48 A9 01 00 00 00 | | test rax, 1
+F6 C3 01 | | test bl, 1
+F7 C3 01 00 00 00 | | test ebx, 1
+B0 01 | | mov al, 1
+66 B8 01 00 | | mov ax, 1
+B8 01 00 00 00 | | mov eax, 1
+41 B8 0D 00 00 00 | | mov r8d, 13
+48 C7 C0 01 00 00 00 | | mov rax, 1
+48 C7 C0 FF FF FF FF | | mov rax, -1
+48 B8 01 00 00 00 00 00 00 00 | | movabs rax, 1
+48 B8 F0 DE BC 9A 78 56 34 12 | | movabs rax, 0x123456789abcdef0
+C6 00 01 | | mov byte ptr [rax], 1
+C7 00 01 00 00 00 | | mov dword ptr [rax], 1
+48 C7 00 01 00 00 00 | | mov qword ptr [rax], 1
+83 38 05 | | cmp dword ptr [rax], 5
+81 38 E8 03 00 00 | | cmp dword ptr [rax], 1000
+48 6B C3 0A | | imul rax, rbx, 10
+69 C3 E8 03 00 00 | | imul eax, ebx, 1000
+
+# Shifts.
+D0 E0 | | shl al, 1
+D1 E8 | | shr eax, 1
+48 D1 E0 | | shl rax, 1
+48 C1 E0 03 | | shl rax, 3
+48 D3 F8 | | sar rax, cl
+C1 C8 07 | | ror eax, 7
+48 C1 C0 2D | | rol rax, 45
+
+# Addresses.
+48 8B 03 | | mov rax, qword ptr [rbx]
+48 8B 45 00 | | mov rax, qword ptr [rbp]
+49 8B 45 00 | | mov rax, qword ptr [r13]
+48 8B 04 24 | | mov rax, qword ptr [rsp]
+49 8B 04 24 | | mov rax, qword ptr [r12]
+48 8B 43 7F | | mov rax, qword ptr [rbx + 127]
+48 8B 83 80 00 00 00 | | mov rax, qword ptr [rbx + 128]
+48 8B 43 80 | | mov rax, qword ptr [rbx - 128]
+48 8B 04 0B | | mov rax, qword ptr [rbx + rcx]
+48 8B 04 CB | | mov rax, qword ptr [rbx + rcx*8]
+48 8B 44 CD 00 | | mov rax, qword ptr [rbp + rcx*8]
+48 8B 04 29 | | mov rax, qword ptr [rcx + rbp]
+48 8B 44 0D 00 | | mov rax, qword ptr [rbp + rcx]
+48 8B 04 4D 00 00 00 00 | | mov rax, qword ptr [rcx*2]
+48 8B 04 CD 10 00 00 00 | | mov rax, qword ptr [rcx*8 + 16]
+48 8B 04 25 10 00 00 00 | | mov rax, qword ptr [16]
+48 8D 44 24 08 | | lea rax, [rsp + 8]
+48 8D 44 8B F0 | | lea rax, [rbx + rcx*4 - 16]
+
+# One operand, or none.
+50 | | push rax
+41 50 | | push r8
+5D | | pop rbp
+48 F7 D8 | | neg rax
+48 F7 D0 | | not rax
+48 F7 E1 | | mul rcx
+48 F7 F1 | | div rcx
+48 F7 F9 | | idiv rcx
+48 99 | | cqo
+99 | | cdq
+0F 91 C0 | | setno al
+0F 92 C0 | | setb al
+40 0F 97 C6 | | seta sil
+0F 9A C1 | | setp cl
+FF D0 | | call rax
+FF 10 | | call qword ptr [rax]
+FF E0 | | jmp rax
+C3 | | ret
+CC | | int3
+0F 0B | | ud2
+F3 A4 | | rep movsb
+F3 AA | | rep stosb
+0F A2 | | cpuid
+0F 01 D0 | | xgetbv
+
+# Floats.
+F2 0F 58 C1 | | addsd xmm0, xmm1
+F3 0F 51 C1 | | sqrtss xmm0, xmm1
+0F 2E C1 | | ucomiss xmm0, xmm1
+66 0F 2E C1 | | ucomisd xmm0, xmm1
+F2 0F 2A C0 | | cvtsi2sd xmm0, eax
+F2 48 0F 2A C0 | | cvtsi2sd xmm0, rax
+F3 0F 2C C0 | | cvttss2si eax, xmm0
+F2 48 0F 2C C0 | | cvttsd2si rax, xmm0
+F3 0F 5A C1 | | cvtss2sd xmm0, xmm1
+F2 0F 5A C1 | | cvtsd2ss xmm0, xmm1
+0F 57 C0 | | xorps xmm0, xmm0
+
+# Names, relocations and jumps.
+FF 15 00 00 00 00 | 2:REL32:__imp_WriteFile | call qword ptr [rip + __imp_WriteFile]
+48 8B 05 08 00 00 00 | 3:REL32:str.1 | mov rax, qword ptr [rip + str.1 + 8]\n.section .rdata,"dr"\nstr.1:\n.quad 1, 2
+83 3D FF FF FF FF 05 | 2:REL32:str.1 | cmp dword ptr [rip + str.1], 5\n.section .rdata,"dr"\nstr.1:\n.long 5
+E8 01 00 00 00 C3 C3 | | fn.a:\ncall fn.b\nret\nfn.b:\nret
+48 8D 05 01 00 00 00 C3 C3 | | fn.a:\nlea rax, [rip + fn.b]\nret\nfn.b:\nret
+EB 01 90 C3 | | fn.a:\njmp .L1\n.byte 0x90\n.L1:\nret
+74 FE C3 | | fn.a:\n.L1:\nje .L1\nret
+C3 CC CC CC C3 | | fn.a:\nret\n.p2align 2, 0xcc\nfn.b:\nret
+C3 | | fn.geo.shapes.Lin..forward:\nret\nfn.$3b1$_max:
+01 00 00 00 00 00 00 00 | 0:ADDR64:fn.a | .quad fn.a + 1\n.section .rdata,"dr"\nfn.a:\n.byte 1
+02 00 00 00 | 0:ADDR32NB:fn.a | .rva fn.a + 2\n.section .rdata,"dr"\nfn.a:\n.byte 1
