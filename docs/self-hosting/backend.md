@@ -216,7 +216,7 @@ Some things have no op that would show them, and are refused as well:
   uses: one that prints does so, and one that overflows ends the program (run). So a global is
   always reached. Accepted so far: only that globals come with increment 2.
 
-**Proposed, not accepted (the plan's question 6).** The texts of these refusals, and of the others:
+**Proposed, not accepted (departure 12).** The texts of these refusals, and of the others:
 
 | When | Text |
 |---|---|
@@ -723,8 +723,11 @@ pub fn push(xs: u64, c: u64, p: u64) -> u64 {
 
 A map's `index_set`, `insert` on lists, `field_set` and `+` on strings have the same shape: one test
 with `sole`, the short way, and a call for the rest. `insert` moves items up over themselves, so it
-uses `raw.copy_up`, which starts at the end. `rep movsb` runs upwards only, and the dialect has no
-`std`.
+uses `raw.copy_up`, which starts at the end.
+
+**`rep movsb` must run upwards,** so the direction flag has to stay clear. It is clear when Windows
+starts a program and after its calls of `WriteFile` and `VirtualAlloc` (run). The contract names
+neither `std` nor `popfq`, the two instructions that could set it, so both are errors.
 
 ### One place for every change of a count
 
@@ -774,12 +777,14 @@ changes.
    **Bytes in `.text` are an error,** because an instruction written with `.byte` has no operand to
    look at: `.byte 0x83, 0x38, 0x01` is `cmp dword ptr [rax], 1`. In `.text` the scan accepts
    labels, instructions and `.p2align`, and no other directive. The backend has no use for one,
-   since its tables stand in `.rdata`, `.pdata` and `.xdata`. The assembler may refuse them itself
-   later.
+   since its tables stand in `.rdata`, `.pdata` and `.xdata`. The assembler refuses them too (the
+   contract, section 2), so this holds even for a text that the scan never saw.
 
    Three things have no such operand and are errors as well: `lea rdx, [rax - 16]`, after which
    `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call of `rt.raw.copy`,
-   `copy_up` or `fill` from the program's code.
+   `copy_up` or `fill` from the program's code. Other instructions that reach memory without naming
+   an address are errors of the assembler, because the contract doesn't have them: the other string
+   instructions, `xlatb` and `maskmovdqu`.
 
    | Allowed | Why |
    |---|---|
@@ -1180,8 +1185,8 @@ its base case counts too. The cycles are paid for apart.
 - **Accepted so far:** the simple bound, or the call graph, without saying that the path goes on
   behind a cycle, and without `_start`. By its sentence on the call graph the need was too low in
   5,857 of the 60,000, always with a `main` on a cycle. A program may call `main`, directly or
-  through another function, up to 1,000 calls (run). A `main` with 9,000 variables that calls itself
-  needs 72 MB, and must be refused. Such a program is a test.
+  through another function, up to 1,000 calls (run). A `main` with 9,000 computed values that calls
+  itself needs 72 MB, and must be refused. Such a program is a test.
 
 A frame here is `N` + 16, with the pushed `rbp` and the return address. It is 1,001 and not 1,000,
 because the call that is refused has its whole frame on the stack already: the check stands behind
@@ -1374,7 +1379,7 @@ care:
 **A failed check inside the runtime itself** is an internal error with the runtime's own file and
 line, and then the program's place as usual. The cold block passes the number of its place to
 `rt.fail.internal` as an argument, and doesn't store it. So the frame keeps its 0. **Proposed, not
-accepted (the plan's question 6).** Its first line is
+accepted (departure 12).** Its first line is
 `runtime error: internal error in the native runtime, at runtime/output.efe:12`, and the status is
 3.
 
@@ -1613,10 +1618,12 @@ for those four. `neg`, `abs` and `!` have no such error, and can stop at the fir
   are off when a program starts, with rounding to nearest, and that a function that changes them
   must set them back (read; run: a program without C's runtime starts with `1f80`). So Windows
   guarantees it, and `_start` sets nothing. Nothing here can change it, and that rests on two
-  checks. The assembler refuses an instruction that isn't on its list, such as `ldmxcsr` (run by the
-  coordinator). And the scan of section 6 refuses bytes in `.text`, which could spell one. A test
-  keeps it so: 2^-149 as an `f32` stays 2^-149 when it is multiplied by 1.0 and is 2^-148 when it is
-  added to itself, and 2^-126 halved is 2^-127, in `ss` and in `ps` instructions.
+  checks. Every instruction that neither section 6 of the contract nor the table "AVX2 and F16C"
+  names is an error of the assembler, such as `ldmxcsr` (run by the coordinator), `vldmxcsr`,
+  `fxrstor` and `xrstor`. And bytes in `.text`, which could spell one, are errors as well, for the
+  assembler and for the scan of section 6. A test keeps it so: 2^-149 as an `f32` stays 2^-149 when
+  it is multiplied by 1.0 and is 2^-148 when it is added to itself, and 2^-126 halved is 2^-127, in
+  `ss` and in `ps` instructions.
 
 **Constants beside a halfway point.** The digits lie just above 1 + 1/2 step, or just below 1 + 3/2
 steps, of each type. The bits are what `to_bits` prints, and the next two columns are what another
@@ -2082,8 +2089,9 @@ other.
 
 ### Up to increment 7
 
-Section 6 of the [assembly contract](assembly.md), draft 6, lists every instruction in this document
-with the increment that needs it first. For AVX2 and F16C it refers to the table below. `adc`, `sbb`
+Section 6 of the [assembly contract](assembly.md), draft 8, lists every instruction in this document
+with the increment that needs it first. For AVX2 and F16C it refers to the table below. **What
+neither of them names, an instruction or a form of one, is an error of the assembler.** `adc`, `sbb`
 and `imul` with one operand are there for increment 2: results of two words, in `pow`, mixed signs
 and exact sums. `cpuid` and `xgetbv` come with increment 8.
 
@@ -2096,11 +2104,27 @@ and exact sums. `cpuid` and `xgetbv` come with increment 8.
   before the first item.
 - **An offset on an import slot.** Each slot is one word, used whole.
 - **Code or a local label outside `.text`,** and a jump to anything but a local label of the same
-  function.
+  function. A jump table could come later, in `.rdata`: `.long .L5 - fn.f` gives the right numbers
+  there without a relocation (run by the owner, Clang 22.1.8 on Linux). The contract would have to
+  allow the use of a local label there first.
+- **Data in `.text`.** Every directive that makes data is an error there, even if it makes no bytes.
+- **An instruction that the contract doesn't name.** Other sections rely on some of them being
+  missing:
+
+  | Missing | What relies on it |
+  |---|---|
+  | `std`, `popfq` | `rep movsb` and `rep stosb` run upwards (section 6) |
+  | `ldmxcsr`, `vldmxcsr`, `fxrstor`, `xrstor` | The least numbers are never replaced by 0, and rounding is to nearest (section 10) |
+  | Fused multiply-add | Every operation is rounded, as in the interpreter (section 10) |
+  | String instructions other than `rep movsb` and `rep stosb`, also `xlatb` and `maskmovdqu` | They reach memory without naming an address, so the scan for counts wouldn't see them (section 6) |
+  | `leave`, `enter` | They change `rsp` and `rbp` without naming them, and one unwind record fits all functions (section 7) |
 - **A block of zeros near 2^31 bytes.** `.bss` holds the runtime's variables, the output buffer and
   the globals. Everything large comes from Windows while the program runs.
 
 ### AVX2 and F16C, increment 8
+
+**This table is part of the contract:** its section 6 refers to it by this title, and a form that
+isn't in it can't be used. So it changes only together with the contract.
 
 `y` is a `ymm` register, `m` memory of the size shown in the example. K1 to K7 are the kernels that
 need a row:
@@ -2371,8 +2395,8 @@ with increment 3 as well.
   Before that no count changes. The second and the third net run in increment 1.
 - The prelude's text, for reports with a place in it, comes with increment 4. Each of its functions
   is a built-in, or takes lists, maps or tensors.
-- A table of section 9 without an entry gets one of zeros, because the contract asks for bytes
-  behind every label.
+- **Proposed, not accepted (departure 14).** A table of section 9 without an entry gets one of
+  zeros, because the contract asks for bytes behind every label.
 
 **Two known differences from the interpreter, until increment 5:**
 
@@ -2387,12 +2411,11 @@ nothing, and each finds its mutation; an op of a later increment stops the backe
 The programs hold every message above, 1,000 and 1,001 calls from `main`, a `main` that calls
 itself, and frames of 4,080, 4,096 and 65,968 bytes under calls, as section 8 asks.
 
-**Proposed, not accepted (an addition of the plan).** **One option of the backend is for tests
-only.** It gives a function, by its name, a larger frame than it needs, because one that really has
-8,200 homes takes minutes in a debug build. A function with 520 homes tests that the size is
-computed right, and one with 8,200 is run once by hand. If `_start`, `main` and the runtime need
-more than the 10,304 bytes that 65,968 leaves, the test takes the largest frame that the backend
-accepts.
+**Proposed, not accepted (departure 13).** **One option of the backend is for tests only.** It gives
+a function, by its name, a larger frame than it needs, because one that really has 8,200 homes takes
+minutes in a debug build. A function with 520 homes tests that the size is computed right, and one
+with 8,200 is run once by hand. If `_start`, `main` and the runtime need more than the 10,304 bytes
+that 65,968 leaves, the test takes the largest frame that the backend accepts.
 
 ### Every form of the IR, and its increment
 
@@ -2504,11 +2527,12 @@ plan's. The owner hasn't accepted them yet, and each place in the text says so:
 | **1** | The runtime's call graph has no cycle (sections 8, 9) | Calls of `rt.fail.internal` are left out of that check. A flag at +40 ends a second one, with a text of its own | Its report uses functions that have checks too, so the old rule can't be met | Low: one function |
 | **2** | A module is shown as `geo/shapes.efe` (section 9) | `mod\geo\shapes.efe`, as the seed shows it on Windows | Reports are compared byte for byte | Low: the driver |
 | **4, blocks** | Only calls more than 4 blocks deep in functions on a cycle are refused (section 12) | The smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000, by one walk over the whole call graph (sections 9, 12) | A program that the seed stops would run on | Low. It ends with increment 2, and then says where the counter is left out |
-| **4, stack** | `main`'s frame counts once, and the text leaves open what lies behind a recursion (section 8) | `F` + `P` + `D` + 2^20 by the same walk. `main`'s frame counts like any other if anything calls it | A `main` with 9,000 variables that calls itself would be accepted and crash | Low |
+| **4, stack** | `main`'s frame counts once, and the text leaves open what lies behind a recursion (section 8) | `F` + `P` + `D` + 2^20 by the same walk. `main`'s frame counts like any other if anything calls it | A `main` with 9,000 computed values that calls itself would be accepted and crash | Low |
 | **6** | An op that isn't covered stops the backend anywhere (section 3) | Only in functions that the program reaches, and only those are printed. Types without an op, and any global in increment 1, are refused too | The others never run. A global always does | Low |
 | **11** | Nothing | How the backend cuts `raw.s`, and which names and labels it may have (section 11) | Two files would use the same label, and nobody would print the unwind tables | Medium: every function in the file |
-| **Question 6** | One text, for an op that isn't covered (section 3) | The texts of the other refusals and of an internal error (sections 3, 9) | They were missing | Low |
-| **Option for tests** | Nothing | A larger frame for a function, by its name (section 12) | A real frame of that size takes minutes to compile | None |
+| **12** | One text, for an op that isn't covered (section 3) | The texts of the other refusals and of an internal error (sections 3, 9) | They were missing | Low |
+| **13** | Nothing | An option for tests: a larger frame for a function, by its name (section 12) | A real frame of that size takes minutes to compile | None |
+| **14** | Nothing | A table of section 9 without an entry gets one of zeros (section 12) | The contract asks for bytes behind every label | None |
 
 The plan's other departures change nothing that was decided. They stand in the text without a mark:
 
@@ -2520,6 +2544,8 @@ The plan's other departures change nothing that was decided. They stand in the t
 | **8** | Arguments for a `main` without a parameter are ignored until increment 5. **A known difference from the interpreter** | Sections 11, 12 |
 | **9** | The first net for counts comes with increment 3 | Section 12 |
 | **10** | The prelude's text comes with increment 4 | Section 12 |
+| **15** | A bare number in an example of increment 1, as in `print(n: 4)`, needs increment 2. An error of this document | Section 12 |
+| **16** | `and 1 more call`, without the `s`. An error of this document | Sections 9, 12 |
 
 ### Risks
 
