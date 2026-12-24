@@ -271,16 +271,24 @@ enum Closed {
 /// kept, since their addresses are the key.
 #[derive(Default)]
 pub(crate) struct Settled {
-    /// A type more than [`Settled::DEEP`] levels deep has been met.
-    deep: bool,
-    seen: HashMap<(usize, usize), [Rc<RtTy>; 3]>,
+    /// Kept from the first type that is more than [`Settled::DEEP`] levels deep.
+    seen: Option<Pointers>,
 }
+
+/// A type, its target and what the type settled as, by the addresses of the
+/// first two.
+type Pointers = HashMap<(usize, usize), [Rc<RtTy>; 3]>;
 
 impl Settled {
     const DEEP: usize = 64;
 
     fn key(ty: &Rc<RtTy>, target: &Rc<RtTy>) -> (usize, usize) {
         (Rc::as_ptr(ty) as usize, Rc::as_ptr(target) as usize)
+    }
+
+    fn get(&self, ty: &Rc<RtTy>, target: &Rc<RtTy>) -> Option<Rc<RtTy>> {
+        let [_, _, settled] = self.seen.as_ref()?.get(&Self::key(ty, target))?;
+        Some(Rc::clone(settled))
     }
 }
 
@@ -495,18 +503,43 @@ impl<'m> Types<'m> {
         self.written(ty, params, args).0
     }
 
-    /// The node of `ty` as [`Types::target`] has it, and whether it is closed:
-    /// built from its innermost types outwards, with a work list.
+    /// The node of `ty` as [`Types::target`] has it, and whether it is closed.
     fn written(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> (Rc<RtTy>, bool) {
-        if let Some(leaf) = self.written_leaf(ty, params, args) {
-            return leaf;
+        // Lists around a type need only be counted.
+        let (mut inner, mut lists) = (ty, 0);
+        while let Ty::List { args } = inner {
+            let [elem] = args.as_slice() else { break };
+            (inner, lists) = (elem, lists + 1);
         }
+        let mut node = self
+            .written_leaf(inner, params, args)
+            .unwrap_or_else(|| self.written_parts(inner, params, args));
+        for _ in 0..lists {
+            node = self.written_list(node);
+        }
+        node
+    }
+
+    fn written_list(&self, (elem, closed): (Rc<RtTy>, bool)) -> (Rc<RtTy>, bool) {
+        if !closed {
+            return (self.node(RtKind::List(elem)), false);
+        }
+        let key = Closed::List(Rc::as_ptr(&elem) as usize);
+        (self.intern(key, || self.shared(RtKind::List(elem))), true)
+    }
+
+    /// [`Types::written`] of a type with arguments, built from its innermost
+    /// types outwards, with a work list.
+    fn written_parts(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> (Rc<RtTy>, bool) {
         // A type, and whether its arguments are done.
         let mut work = vec![(ty, false)];
         let mut done: Vec<(Rc<RtTy>, bool)> = Vec::new();
         while let Some((ty, ready)) = work.pop() {
             let inner = type_args(ty);
-            if ready {
+            if ready && matches!(ty, Ty::List { .. }) {
+                let elem = done.pop().unwrap_or_else(|| (self.unknown(), false));
+                done.push(self.written_list(elem));
+            } else if ready {
                 let inner = done.split_off(done.len() - inner.len());
                 done.push(self.written_node(ty, inner));
             } else if let Some(leaf) = self.written_leaf(ty, params, args) {
@@ -573,13 +606,12 @@ impl<'m> Types<'m> {
         (self.intern(key, node), true)
     }
 
-    /// [`Types::written`] of a type whose arguments are done.
+    /// [`Types::written`] of a map, a struct or an enum whose arguments are done.
     fn written_node(&self, ty: &Ty, inner: Vec<(Rc<RtTy>, bool)>) -> (Rc<RtTy>, bool) {
         let mut closed = inner.iter().all(|(_, closed)| *closed);
         let at: Box<[usize]> = inner.iter().map(|(t, _)| Rc::as_ptr(t) as usize).collect();
         let args: Box<[Rc<RtTy>]> = inner.into_iter().map(|(t, _)| t).collect();
         let (key, kind) = match (ty, &*args) {
-            (Ty::List { .. }, [elem]) => (Closed::List(at[0]), RtKind::List(Rc::clone(elem))),
             (Ty::Map { .. }, [k, v]) => (
                 Closed::Map(at[0], at[1]),
                 RtKind::Map(Rc::clone(k), Rc::clone(v)),
@@ -780,8 +812,23 @@ impl<'m> Types<'m> {
         target: &Rc<RtTy>,
         settled: &mut Settled,
     ) -> Rc<RtTy> {
-        if let Some(leaf) = self.settle_leaf(ty, target) {
-            return leaf;
+        if let Some(t) = settled.get(ty, target) {
+            return t;
+        }
+        // Lists around a type need only be counted.
+        let (mut from, mut to, mut lists) = (ty, target, 0);
+        while lists < Settled::DEEP {
+            crate::work::compared();
+            if let Some(mut t) = self.settle_leaf(from, to) {
+                for _ in 0..lists {
+                    t = self.node(RtKind::List(t));
+                }
+                return t;
+            }
+            let (RtKind::List(a), RtKind::List(b)) = (&from.kind, &to.kind) else {
+                break;
+            };
+            (from, to, lists) = (a, b, lists + 1);
         }
         let mut work = vec![Step::Go(ty, target)];
         let mut done: Vec<Rc<RtTy>> = Vec::new();
@@ -793,13 +840,13 @@ impl<'m> Types<'m> {
                         done.push(leaf);
                         continue;
                     }
-                    if settled.deep {
-                        if let Some([_, _, t]) = settled.seen.get(&Settled::key(ty, target)) {
-                            done.push(Rc::clone(t));
-                            continue;
-                        }
+                    if let Some(t) = settled.get(ty, target) {
+                        done.push(t);
+                        continue;
                     }
-                    settled.deep |= work.len() > Settled::DEEP;
+                    if work.len() > Settled::DEEP {
+                        settled.seen.get_or_insert_default();
+                    }
                     let sizes = match &ty.kind {
                         RtKind::Struct(_, _, sizes) => sizes.clone(),
                         _ => Box::default(),
@@ -812,9 +859,9 @@ impl<'m> Types<'m> {
                         RtKind::Enum(d, args) => self.enum_node(d, args, false),
                         kind => self.node(kind),
                     };
-                    if settled.deep {
+                    if let Some(seen) = &mut settled.seen {
                         let nodes = [ty, target, &made].map(Rc::clone);
-                        settled.seen.insert(Settled::key(ty, target), nodes);
+                        seen.insert(Settled::key(ty, target), nodes);
                     }
                     done.push(made);
                 }
