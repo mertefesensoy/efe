@@ -93,7 +93,10 @@ pub fn words() -> map[str, inst.OpId] {
 // ----- Shapes -----
 
 // A shape is a number made of the mnemonic and, for each argument, its kind and size.
-// Twelve bits hold an argument, so up to four of them and the mnemonic fit in an `i64`.
+// Twelve bits hold an argument, so up to four of them and the mnemonic fit in an `i64`,
+// and no row has more. A line may have any number: the shift drops the first ones, and
+// where a row's shape has its mnemonic, the line's has an argument. That is `REG` or
+// more, so nothing matches as long as there are fewer mnemonics than that.
 
 let REG = 0x200;
 let MEM = 0x400;

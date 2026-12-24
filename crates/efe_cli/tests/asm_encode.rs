@@ -403,7 +403,8 @@ fn integer_instructions() {
         bless(&path);
     }
     let used = compare(&path);
-    let (rows, _) = table();
+    let (rows, names) = table();
+    assert!(names.len() < 0x200, "see the shapes in table.efe");
     let unused: Vec<i64> = (0..rows).filter(|r| !used.contains(r)).collect();
     assert!(unused.is_empty(), "no case for the rows {unused:?}");
 }
@@ -423,6 +424,12 @@ fn more_cases() {
 const BAD: &str = "\
 ret rax
     7: `ret` takes no operands, but has 1 operand
+ret rax, rax, rax, rax, rax
+    7: `ret` takes no operands, but has 5 operands
+mov rax, rbx, rcx, rdx, rsi, rdi
+    17: `mov` takes 2 operands, but has 6 operands
+imul rax, rbx, 3, 4, 5, 6, 7, 8
+    21: `imul` takes 2 or 3 operands, but has 8 operands
 cqo 1
     7: `cqo` takes no operands, but has 1 operand
 push

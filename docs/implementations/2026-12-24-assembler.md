@@ -184,7 +184,7 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
   version of the same library, but not `llvm-mc` itself: **they still need a run in CI.**
 - By hand, 30,000 random instructions from a generator that doesn't know the table (seeds 1 and 2)
   gave the bytes and relocations of the same LLVM, without a difference.
-- 80 bad instructions give the expected text and column: the number, kinds and sizes of the operands,
+- 83 bad instructions give the expected text and column: the number (up to 8), kinds and sizes of the operands,
   addresses with and without a size, and one step beyond the immediates' ranges and the counts.
 - **How far `name + n` may go is tested without LLVM**, which writes the low 32 bits where the field can't
   hold the number (the owner saw it with Clang 22.1.8). With 0, 1, 2 and 4 bytes after the field, the
