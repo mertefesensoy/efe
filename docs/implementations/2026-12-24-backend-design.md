@@ -63,7 +63,7 @@ here:
 of nothing is `0.0` (F12); the first of equal numbers wins (F13); the order of additions stays, is decided
 again in increment 8, and changes in the interpreter and native code in the same PR if it ever does;
 `--seed N` is an option of the compiler; a user's own module `raw` is ordinary; backend-design-6 is
-confirmed; and both contracts are at draft 6. The document has the reasons in section 14.
+confirmed; and both contracts were at draft 6 then. The document has the reasons in section 14.
 
 **The independent check** of the first version (commit 99a3f60) found five places with a wrong result,
 seven contradictions and nine gaps, A1 to C9. Each was run or worked out again before the text
@@ -138,11 +138,12 @@ have a function of their own, `raw.numbers`, so files that copy and free objects
 found which ops pass on the marks of a weak integer. The IR text didn't say it. The owner settled it as F18, with
 three cases that my list missed: `convert`, the options, and `index_set`.
 
-**The plan for increment 1** (`track/backend`, 6a4814f) lists eleven departures from the document. Six of them correct it, or
-say what comes later (3, 5, 7 to 10), and are in the text. Five change it (1, 2, 4, 6 and 11). With what the plan found
-missing, they stand in the text as "proposed, not accepted", and section 14 lists them, until the owner decides. The bounds
-for blocks and for the stack were compared with the exact maximum over all chains of calls, on 60,000 random call graphs:
-never too low. The old sentence on the stack was, where the program calls `main`.
+**The plan for increment 1** (`track/backend`) departs from the document in 16 points. The owner accepted all of them on
+2026-12-24, with three fixes to the text, and section 14 lists them. Two of the fixes close a gap: a path of the walk over
+the call graph may stop at any function, not only where nothing is called, and in `raw.s` the first statement after coming
+back to `.text` must be a label. The bounds for blocks and for the stack were compared with the exact maximum over all
+chains of calls, on 60,000 random call graphs: never too low. With the path stopping only where nothing is called, 4,873
+were.
 
 **F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
 key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
