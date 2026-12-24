@@ -162,3 +162,55 @@ E9 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 0F 84 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 C3 | | fn.a:\nje .L1\n.zero 128\n.L1:\nret
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 EB 80 C3 | | fn.a:\n.L1:\n.zero 126\njmp .L1\nret
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 E9 7C FF FF FF C3 | | fn.a:\n.L1:\n.zero 127\njmp .L1\nret
+
+# AVX2, F16C and two-word integers: every example line of backend.md, section 12, that has no
+# case above. The bytes come from the encoding columns of the processor manual.
+C5 FC 10 0C 81 | | vmovups ymm1, ymmword ptr [rcx + rax*4]
+C4 C1 7C 11 09 | | vmovups ymmword ptr [r9], ymm1
+C5 F8 11 09 | | vmovups xmmword ptr [rcx], xmm1
+C4 E2 7D 18 01 | | vbroadcastss ymm0, dword ptr [rcx]
+C4 E2 7D 19 01 | | vbroadcastsd ymm0, qword ptr [rcx]
+C4 E2 7D 18 2D 00 00 00 00 | 5:REL32:const.1 | vbroadcastss ymm5, dword ptr [rip + const.1]\n.section .rdata,"dr"\nconst.1:\n.quad 0
+C4 E2 7D 19 2D 00 00 00 00 | 5:REL32:const.2 | vbroadcastsd ymm5, qword ptr [rip + const.2]\n.section .rdata,"dr"\nconst.2:\n.quad 0
+C5 F4 58 CB | | vaddps ymm1, ymm1, ymm3
+C5 F5 58 CB | | vaddpd ymm1, ymm1, ymm3
+C5 F4 58 0C 82 | | vaddps ymm1, ymm1, ymmword ptr [rdx + rax*4]
+C5 F5 58 0C C2 | | vaddpd ymm1, ymm1, ymmword ptr [rdx + rax*8]
+C5 F4 5C CB | | vsubps ymm1, ymm1, ymm3
+C5 F5 5C CB | | vsubpd ymm1, ymm1, ymm3
+C5 F4 5C 0C 82 | | vsubps ymm1, ymm1, ymmword ptr [rdx + rax*4]
+C5 F5 5C 0C C2 | | vsubpd ymm1, ymm1, ymmword ptr [rdx + rax*8]
+C5 F4 59 C9 | | vmulps ymm1, ymm1, ymm1
+C5 F5 59 C9 | | vmulpd ymm1, ymm1, ymm1
+C5 FC 59 5A 20 | | vmulps ymm3, ymm0, ymmword ptr [rdx + 32]
+C5 FD 59 5A 20 | | vmulpd ymm3, ymm0, ymmword ptr [rdx + 32]
+C5 F4 5E CB | | vdivps ymm1, ymm1, ymm3
+C5 F5 5E CB | | vdivpd ymm1, ymm1, ymm3
+C5 F4 5E 0C 82 | | vdivps ymm1, ymm1, ymmword ptr [rdx + rax*4]
+C5 F5 5E 0C C2 | | vdivpd ymm1, ymm1, ymmword ptr [rdx + rax*8]
+C5 FC 51 C9 | | vsqrtps ymm1, ymm1
+C5 FD 51 C9 | | vsqrtpd ymm1, ymm1
+C4 E3 7D 08 C9 08 | | vroundps ymm1, ymm1, 8
+C4 E3 7D 09 C9 09 | | vroundpd ymm1, ymm1, 9
+C5 EC 5F C9 | | vmaxps ymm1, ymm2, ymm1
+C5 ED 5F C9 | | vmaxpd ymm1, ymm2, ymm1
+C5 EC 5D C9 | | vminps ymm1, ymm2, ymm1
+C5 ED 5D C9 | | vminpd ymm1, ymm2, ymm1
+C5 F4 C2 E2 03 | | vcmpps ymm4, ymm1, ymm2, 3
+C5 F5 C2 E2 01 | | vcmppd ymm4, ymm1, ymm2, 1
+C5 F4 54 CD | | vandps ymm1, ymm1, ymm5
+C5 DC 55 C9 | | vandnps ymm1, ymm4, ymm1
+C5 F4 56 CC | | vorps ymm1, ymm1, ymm4
+C5 F4 57 C9 | | vxorps ymm1, ymm1, ymm1
+C4 E2 7D 13 0C 41 | | vcvtph2ps ymm1, xmmword ptr [rcx + rax*2]
+C4 C3 7D 1D 0C 41 00 | | vcvtps2ph xmmword ptr [r9 + rax*2], ymm1, 0
+C4 E2 7D 33 0C 41 | | vpmovzxwd ymm1, xmmword ptr [rcx + rax*2]
+C5 F5 72 F1 10 | | vpslld ymm1, ymm1, 16
+C5 ED 72 D1 10 | | vpsrld ymm2, ymm1, 16
+C5 ED FE D1 | | vpaddd ymm2, ymm2, ymm1
+C4 E2 6D 2B D2 | | vpackusdw ymm2, ymm2, ymm2
+C4 E3 FD 00 D2 08 | | vpermq ymm2, ymm2, 8
+C5 F8 77 | | vzeroupper
+49 11 D2 | | adc r10, rdx
+49 83 D2 00 | | adc r10, 0
+48 F7 EA | | imul rdx

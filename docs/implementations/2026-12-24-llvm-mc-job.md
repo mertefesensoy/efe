@@ -15,7 +15,7 @@ replaces `cases.txt` and `check.py` once it exists.
 | File | Change |
 |---|---|
 | `.github/workflows/llvm-mc.yml` | New: on each pull request, installs Ubuntu's `llvm-22`, checks that it is 22.1.2, and compares |
-| `.github/llvm-mc/cases.txt` | New: 140 cases, each with the bytes and relocations that the contract expects |
+| `.github/llvm-mc/cases.txt` | New: 189 cases, each with the bytes and relocations that the contract expects |
 | `.github/llvm-mc/check.py` | New: assembles each case alone and compares `.text` and its relocations |
 
 ## Implementation Approach
@@ -40,15 +40,19 @@ The expected bytes were worked out by hand from the processor manual's tables, n
 ## Verification
 
 - **In CI:** draft PR 42, commit 4c9aff3, on `ubuntu-26.04` with `Ubuntu LLVM version 22.1.2` in the log:
-  140 cases, 0 wrong. The first run, commit 3f0e310, had 134 of them and took 13 seconds.
-- **By hand, on Windows 11:** all 140 cases through the LLVM 22.1.2 inside rustc 1.95.0
+  140 cases, 0 wrong. The first run, commit 3f0e310, had 134 of them and took 13 seconds. The other 49 came with
+  the next commit: every example line of the AVX2 and F16C table in `backend.md`, so each of its rows has a case.
+- **By hand, on Windows 11:** all 189 cases through the LLVM 22.1.2 inside rustc 1.95.0
   (`global_asm!`), all equal. Two needed a second run, because rustc had failed to load `core` while
   memory was short. The script for this isn't in the repository.
 - **The comparison can fail:** a case with another valid encoding of `sub rcx, rdx` (`48 2B CA`) gives
   `WRONG` and exit status 1, and so does a file without cases.
 - **The version check can fail:** its lines, run on `22.1.20`, `22.1.8` and a text without a version, refuse all
   three. In CI only the right version has been there.
-- **Not checked:** AVX2 and F16C, and forms of the dialect that have no case here.
+- **Where the bytes of the 49 come from:** a script that knows the manual's encoding columns (prefix, map, W, opcode) and
+  builds VEX, ModRM, SIB and displacement from them, without LLVM. It isn't in the repository.
+- **Not checked:** forms of the dialect that have no case here. `xmm8` and higher in a VEX instruction is one:
+  `backend.md` doesn't use them, and LLVM then exchanges operands to get a shorter prefix.
 
 To run it where LLVM is installed:
 
