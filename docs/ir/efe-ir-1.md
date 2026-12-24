@@ -318,7 +318,7 @@ with a larger one is a runtime error. When a size is compared with a dimension, 
 of three things:
 
 - **not known yet**, where it names a variable that nothing has bound. It says nothing,
-  like `_`;
+  like `_`, whatever the rest of it is: `@A * D` with `@A` 0 and `D` not bound isn't 0;
 - **a number**, computed in `i64` as the size is printed: from left to right, the products
   before the sums;
 - **too large**, where a constant that it names, or any step of that, is outside `i64`. No
@@ -562,7 +562,9 @@ the op's location.
 
 What a `for %i : T in %r` over a range does (decisions 297 and 298):
 
-- **`T` known.** `%i` is a `T` at each step. The bounds may have other integer types.
+- **`T` known.** `%i` is a `T` at each step. A type parameter counts as the type it stands
+  for in this call, or as `unknown` if nothing has bound it. The bounds may have other
+  integer types.
 - **`T` is `unknown`.** `%i` has the type of the bounds. Two bounds that have a type must
   have the same one, or it is a runtime error, also for an empty range. A weak bound takes
   the other's type, and `%i` is an `i64` if both are weak. A range value keeps the types of

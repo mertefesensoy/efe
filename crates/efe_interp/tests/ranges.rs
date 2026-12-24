@@ -502,3 +502,56 @@ fn a_dimension_is_at_most_the_largest_i64() {
         );
     }
 }
+
+/// A size that names a variable which nothing has bound says nothing, whatever the rest
+/// of it is. `D` stays open here, because only a list in `Box` could tell it.
+#[test]
+fn a_size_with_an_unbound_variable_says_nothing() {
+    let with = |rest: &str| {
+        format!(
+            "fn hide(x) -> _ {{ x }}
+struct Box[D] {{ l: list[tensor[f32; D]]; }}
+fn list_of() -> list[tensor[f32; _]] {{ [ones(4)] }}
+fn open() -> _ {{ Box(l: hide(list_of())) }}
+{rest}
+"
+        )
+    };
+    for a in ["zeros(0)", "ones(1)", "ones(2)"] {
+        let argument = with(&format!(
+            "fn f(x: tensor[f32; A], b: Box[D], y: tensor[f32; A * D]) {{ print(y); }}
+fn main() {{ f(hide({a}), hide(open()), hide(ones(3))); }}"
+        ));
+        let result = with(&format!(
+            "fn f(x: tensor[f32; A], b: Box[D]) -> tensor[f32; A * D] {{ hide(ones(3)) }}
+fn main() {{ print(f(hide({a}), hide(open()))); }}"
+        ));
+        let difference = with(&format!(
+            "fn f(x: tensor[f32; A], z: tensor[f32; C], b: Box[D]) {{
+    let y: tensor[f32; A * D - C * D] = hide(ones(3));
+    print(y);
+}}
+fn main() {{ f(hide({a}), hide({a}), hide(open())); }}"
+        ));
+        for src in [argument, result, difference] {
+            assert_eq!(run(&src), "[1.0, 1.0, 1.0]\n", "{src}");
+        }
+        // Another argument binds `D`, before or after `y` is compared.
+        for (params, args) in [
+            (
+                "y: tensor[f32; A * D], d: tensor[f32; D]",
+                "hide(ones(3)), hide(ones(4))",
+            ),
+            (
+                "d: tensor[f32; D], y: tensor[f32; A * D]",
+                "hide(ones(4)), hide(ones(3))",
+            ),
+        ] {
+            let bound = with(&format!(
+                "fn f(x: tensor[f32; A], {params}) {{ print(y); }}
+fn main() {{ f(hide({a}), {args}); }}"
+            ));
+            assert!(error(&bound).contains("A * D"), "{bound}");
+        }
+    }
+}
