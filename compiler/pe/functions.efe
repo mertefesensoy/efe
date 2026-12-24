@@ -1,0 +1,47 @@
+// The table of functions, `.pdata`. Windows uses it to find a function's caller: for a
+// debugger, a crash report, or a handler of its own that is further out. Each entry has
+// 12 bytes: where a function starts, where it ends, and where its unwind record is.
+//
+// Windows looks an address up by halving the table, so the entries have to be in the order
+// of the addresses. The backend writes them in that order. The writer checks it and
+// doesn't sort, because sorting would hide a mistake.
+
+import object;
+import pe.buffer;
+
+/// What is wrong with the finished table of `size` bytes at `at` in `b`, or no `why`. The
+/// unwind records are in the `records_size` bytes from the address `records` on, and
+/// `lines[k]` is the line that wrote the table's `k`th 4 bytes, or 0.
+pub fn check(b: tensor[u8; _], at: i64, size: i64, records: i64, records_size: i64, lines: list[i64]) -> object.Problem {
+    if size % 12 != 0 {
+        let mut last = 0;
+        for line in lines {
+            last = if line != 0 { line } else { last };
+        }
+        return wrong(last, f".pdata has {size} bytes, and each of its entries has 12");
+    }
+    let mut free = 0;
+    for i in 0..size / 12 {
+        let start = buffer.unsigned32(b, at + 12 * i);
+        let end = buffer.unsigned32(b, at + 12 * i + 4);
+        let record = buffer.unsigned32(b, at + 12 * i + 8) - records;
+        if start < free {
+            return wrong(lines[3 * i], f"entry {i + 1} of .pdata starts before the end of entry {i}");
+        }
+        if end <= start {
+            return wrong(lines[3 * i + 1], f"entry {i + 1} of .pdata ends where it starts, or before");
+        }
+        if record < 0 || record >= records_size {
+            return wrong(lines[3 * i + 2], f"entry {i + 1} of .pdata has no unwind record in .xdata");
+        }
+        if record % 4 != 0 {
+            return wrong(lines[3 * i + 2], f"the unwind record of entry {i + 1} of .pdata is at {record} in .xdata, and it must be at a multiple of 4");
+        }
+        free = end;
+    }
+    wrong(0, "")
+}
+
+fn wrong(line: i64, why: str) -> object.Problem {
+    object.Problem(line: line, col: 0, why: why)
+}
