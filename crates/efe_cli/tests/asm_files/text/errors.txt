@@ -1,0 +1,565 @@
+// Texts that the parser refuses, each with the place and the message of its error under
+// it, four blanks further in. <LF>, <CR>, <TAB>, <FF>, <NUL>, <DEL> and <BOM> stand for those
+// characters. A line end is added to each text, except to one that ends in <EOF>.
+
+// file
+<BOM>.text
+    1:1: expected a label, an instruction or a directive, but found a byte-order mark: the file is ASCII
+.text<CR>
+    1:6: expected the end of the line, but found a carriage return (CR): lines end in LF only
+<CR>
+    1:1: expected a label, an instruction or a directive, but found a carriage return (CR): lines end in LF only
+ret<CR>
+    1:4: expected an operand or the end of the line, but found a carriage return (CR): lines end in LF only
+# c<CR>
+    1:4: expected the rest of the comment, but found a carriage return (CR): lines end in LF only
+# é
+    1:3: expected the rest of the comment, but found the character U+00E9: the file is ASCII
+# <DEL>
+    1:3: expected the rest of the comment, but found the control character U+007F
+mov rax, é
+    1:10: expected a register, a number, an address or a label, but found the character U+00E9: the file is ASCII
+mov rax, α_max
+    1:10: expected a register, a number, an address or a label, but found the character U+03B1: the file is ASCII
+ré
+    1:2: expected the end of the word, but found the character U+00E9: the file is ASCII
+"é"
+    1:1: expected a label, an instruction or a directive, but found `"`
+ret 😀
+    1:5: expected a register, a number, an address or a label, but found the character U+1F600: the file is ASCII
+<TAB><FF>
+    1:2: expected a label, an instruction or a directive, but found the control character U+000C
+<NUL>
+    1:1: expected a label, an instruction or a directive, but found the control character U+0000
+.<NUL>t<NUL>e<NUL>
+    1:2: expected the end of the word, but found the control character U+0000
+
+// words
+foo
+    1:1: expected an instruction, but found `foo`
+foo rax
+    1:1: expected an instruction, but found `foo`
+movq2.x
+    1:8: expected `:`, but found the end of the line
+MOV rax, rbx
+    1:1: expected an instruction, but found `MOV`: words are lowercase
+Foo
+    1:1: expected an instruction, but found `Foo`: words are lowercase
+rep
+    1:4: expected an instruction that `rep` repeats, but found the end of the line
+rep mov
+    1:5: expected an instruction that `rep` repeats, but found `mov`
+REP movsb
+    1:1: expected an instruction, but found `REP`: words are lowercase
+rep movsb rax rbx
+    1:15: expected `,` or the end of the line, but found `rbx`
+1:
+    1:1: expected a label, but found `1`
+12ab
+    1:1: expected an instruction, but found `12ab`
+;
+    1:1: expected a label, an instruction or a directive, but found `;`
+:
+    1:1: expected a label, but found `:`
+, rax
+    1:1: expected a label, an instruction or a directive, but found `,`
+[rax]
+    1:1: expected a label, an instruction or a directive, but found `[`
+
+// labels
+a:
+    1:1: expected a label, but found `a`: a name has a `.` in it or `_` in front
+.Lx:
+    1:1: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.Lx`
+.L:
+    1:1: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L`
+.L01:
+    1:1: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L01`
+.L9223372036854775808:
+    1:1: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L9223372036854775808`
+.L99999999999999999999999:
+    1:1: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L99999999999999999999999`
+.L-1:
+    1:1: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L`
+.L5
+    1:4: expected `:`, but found the end of the line
+.L5 ret
+    1:5: expected `:`, but found `ret`
+a.b
+    1:4: expected `:`, but found the end of the line
+a.b ret
+    1:5: expected `:`, but found `ret`
+_start: ret
+    1:9: expected the end of the line, but found `ret`
+.text:
+    1:1: expected a label, but found `.text`
+9a.b:
+    1:1: expected a label, but found `9a.b`
+$a.b:
+    1:1: expected a label, but found `$a.b`
+rax:
+    1:1: expected a label, but found `rax`: a name has a `.` in it or `_` in front
+a.b::
+    1:5: expected the end of the line, but found `:`
+
+// directives
+.globl a.b
+    1:1: expected a directive, but found `.globl`
+.TEXT
+    1:1: expected a directive, but found `.TEXT`: words are lowercase
+.text 1
+    1:7: expected the end of the line, but found `1`
+.data ret
+    1:7: expected the end of the line, but found `ret`
+.intel_syntax
+    1:14: expected `noprefix`, but found the end of the line
+.intel_syntax prefix
+    1:15: expected `noprefix`, but found `prefix`
+.intel_syntax noprefix 1
+    1:24: expected the end of the line, but found `1`
+.section
+    1:9: expected `.rdata`, `.pdata` or `.xdata`, but found the end of the line
+.section .text
+    1:10: expected `.rdata`, `.pdata` or `.xdata`, but found `.text`
+.section rdata,"dr"
+    1:10: expected `.rdata`, `.pdata` or `.xdata`, but found `rdata`
+.section .rdata
+    1:16: expected `,`, but found the end of the line
+.section .rdata,
+    1:17: expected `"dr"`, but found the end of the line
+.section .rdata,"r"
+    1:18: expected `"dr"`, but found `r`
+.section .rdata,"dw"
+    1:19: expected `"dr"`, but found `w`
+.section .rdata,"dr
+    1:20: expected `"dr"`, but found the end of the line
+.section .rdata,"dr" 1
+    1:22: expected the end of the line, but found `1`
+.section .rdata,"dr",1
+    1:21: expected the end of the line, but found `,`
+.p2align
+    1:9: expected a number, but found the end of the line
+.p2align 13
+    1:10: expected a number from 0 to 12, but found `13`
+.p2align -1
+    1:10: expected a number from 0 to 12, but found `-1`
+.p2align 18446744073709551615
+    1:10: expected a number from 0 to 12, but found `18446744073709551615`
+.p2align 4,
+    1:12: expected the fill byte `0xcc`, but found the end of the line
+.p2align 4, 0x90
+    1:13: expected the fill byte `0xcc`, but found `0x90`
+.p2align 4, -52
+    1:13: expected the fill byte `0xcc`, but found `-52`
+.p2align 4, 18446744073709551616
+    1:13: expected the fill byte `0xcc`, but found `18446744073709551616`
+.p2align 4, foo
+    1:13: expected the fill byte `0xcc`, but found `foo`
+.p2align 4, 010
+    1:13: expected a decimal number without a leading zero, but found `010`
+.p2align 4, -
+    1:14: expected a digit after `-`, but found the end of the line
+.p2align 4,,15
+    1:12: expected the fill byte `0xcc`, but found `,`
+.p2align 4 0xcc
+    1:12: expected `,` or the end of the line, but found `0xcc`
+.p2align 4, 0xcc, 1
+    1:17: expected the end of the line, but found `,`
+.byte
+    1:6: expected a number, but found the end of the line
+.byte 1,
+    1:9: expected a number, but found the end of the line
+.byte ,1
+    1:7: expected a number, but found `,`
+.byte 1,,2
+    1:9: expected a number, but found `,`
+.byte 1 2
+    1:9: expected `,` or the end of the line, but found `2`
+.byte 256
+    1:7: expected a number from -128 to 255, but found `256`
+.byte -129
+    1:7: expected a number from -128 to 255, but found `-129`
+.byte a.b
+    1:7: expected a number, but found `a.b`
+.byte .L1
+    1:7: expected a number, but found `.L1`
+.byte 1, x
+    1:10: expected a number, but found `x`
+.quad
+    1:6: expected a number or a name, but found the end of the line
+.quad a
+    1:7: expected a number or a name, but found `a`: a name has a `.` in it or `_` in front
+.quad .L3
+    1:7: expected a number or a name, but found `.L3`: only a jump takes a local label
+.quad .text
+    1:7: expected a number or a name, but found `.text`
+.quad a.b, 1
+    1:10: expected `+`, `-` or the end of the line, but found `,`
+.quad 1, a.b
+    1:10: expected a number, but found `a.b`
+.quad a.b + -8
+    1:13: expected a number without a sign, but found `-`
+.quad a.b + c.d
+    1:13: expected a number, but found `c.d`
+.quad a.b 1
+    1:11: expected `+`, `-` or the end of the line, but found `1`
+.quad a.b + 1 + 1
+    1:15: expected the end of the line, but found `+`
+.quad a.b + 2147483648
+    1:13: expected a number from 0 to 2147483647, but found `2147483648`
+.quad a.b - 2147483649
+    1:13: expected a number from 0 to 2147483648, but found `2147483649`
+.rva
+    1:5: expected a name, but found the end of the line
+.rva 1
+    1:6: expected a name, but found `1`
+.rva .L1
+    1:6: expected a name, but found `.L1`: only a jump takes a local label
+.rva a.b,
+    1:9: expected `+`, `-` or the end of the line, but found `,`
+.zero
+    1:6: expected a number, but found the end of the line
+.zero -1
+    1:7: expected a number from 0 to 2147483647, but found `-1`
+.zero 2147483648
+    1:7: expected a number from 0 to 2147483647, but found `2147483648`
+.zero 1, 2
+    1:8: expected the end of the line, but found `,`
+
+// strings
+.ascii
+    1:7: expected `"`, but found the end of the line
+.ascii a
+    1:8: expected `"`, but found `a`
+.ascii "a
+    1:10: expected the string's closing `"`, but found the end of the line
+.ascii "a\
+    1:11: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found the end of the line
+.ascii "a<TAB>b"
+    1:10: expected an escape such as `\t` or `\303`, but found a tab
+.ascii "é"
+    1:9: expected an escape such as `\t` or `\303`, but found the character U+00E9: the file is ASCII
+.ascii "\é"
+    1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found the character U+00E9: the file is ASCII
+.ascii "\x41"
+    1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found `x41`
+.ascii "\0"
+    1:11: expected three octal digits after `\`, but found `"`
+.ascii "\01é"
+    1:12: expected three octal digits after `\`, but found the character U+00E9: the file is ASCII
+.ascii "\018"
+    1:12: expected three octal digits after `\`, but found `8`
+.ascii "\400"
+    1:9: expected an octal number up to `\377`, but found `\400`
+.ascii "\777"
+    1:9: expected an octal number up to `\377`, but found `\777`
+.ascii "\"
+    1:11: expected the string's closing `"`, but found the end of the line
+.ascii "a" "b"
+    1:12: expected the end of the line, but found `"`
+.ascii "a", "b"
+    1:11: expected the end of the line, but found `,`
+
+// numbers
+mov eax, 010
+    1:10: expected a decimal number without a leading zero, but found `010`
+mov eax, 00
+    1:10: expected a decimal number without a leading zero, but found `00`
+mov eax, -010
+    1:11: expected a decimal number without a leading zero, but found `010`
+mov eax, 0x
+    1:12: expected a hexadecimal digit after `0x`, but found the end of the line
+mov eax, 0xg
+    1:12: expected a hexadecimal digit after `0x`, but found `g`
+mov eax, 0X10
+    1:11: expected the end of the number, but found `X10`
+mov eax, 0b101
+    1:11: expected the end of the number, but found `b101`
+mov eax, 12ab
+    1:12: expected the end of the number, but found `ab`
+mov eax, 10h
+    1:12: expected the end of the number, but found `h`
+mov eax, 1.5
+    1:11: expected the end of the number, but found `.5`
+mov eax, 0x1fg
+    1:14: expected the end of the number, but found `g`
+mov eax, 1_000
+    1:11: expected the end of the number, but found `_000`
+mov eax, - 5
+    1:11: expected a digit after `-`, but found a space
+mov eax, -
+    1:11: expected a digit after `-`, but found the end of the line
+mov eax, --5
+    1:11: expected a digit after `-`, but found `-`
+mov eax, +5
+    1:10: expected a register, a number, an address or a label, but found `+`
+mov eax, 1é
+    1:11: expected `,` or the end of the line, but found the character U+00E9: the file is ASCII
+mov rax, 18446744073709551616
+    1:10: expected a number from -9223372036854775808 to 18446744073709551615, but found `18446744073709551616`
+mov rax, -9223372036854775809
+    1:10: expected a number from -9223372036854775808 to 18446744073709551615, but found `-9223372036854775809`
+mov rax, 0x10000000000000000
+    1:10: expected a number from -9223372036854775808 to 18446744073709551615, but found `0x10000000000000000`
+mov rax, 5 + 3
+    1:12: expected `,` or the end of the line, but found `+`
+
+// operands
+mov rax,
+    1:9: expected a register, a number, an address or a label, but found the end of the line
+mov ,rax
+    1:5: expected a register, a number, an address or a label, but found `,`
+mov rax,,rbx
+    1:9: expected a register, a number, an address or a label, but found `,`
+mov rax rbx
+    1:9: expected `,` or the end of the line, but found `rbx`
+mov rax, rbx,
+    1:14: expected a register, a number, an address or a label, but found the end of the line
+mov rax, rbx # c, d ; é
+    1:23: expected the rest of the comment, but found the character U+00E9: the file is ASCII
+mov rax, foo
+    1:10: expected a register, a number, an address or a label, but found `foo`
+mov ah, 1
+    1:5: expected a register, a number, an address or a label, but found `ah`
+mov RAX, 1
+    1:5: expected a register, a number, an address or a label, but found `RAX`: words are lowercase
+mov rax, (1)
+    1:10: expected a register, a number, an address or a label, but found `(`
+mov rax, offset a.b
+    1:10: expected a register, a number, an address or a label, but found `offset`
+mov rax, rip
+    1:10: expected a register, a number, an address or a label, but found `rip`
+mov xmm16, xmm0
+    1:5: expected a register, a number, an address or a label, but found `xmm16`
+mov r08, 1
+    1:5: expected a register, a number, an address or a label, but found `r08`
+jmp .Lx
+    1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.Lx`
+jmp .L
+    1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L`
+jmp .L03
+    1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L03`
+jmp .L9223372036854775808
+    1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L9223372036854775808`
+call a.b + 8
+    1:10: expected `,` or the end of the line, but found `+`
+call a.b.é
+    1:10: expected `,` or the end of the line, but found the character U+00E9: the file is ASCII
+
+// addresses
+mov rax, qword [rax]
+    1:16: expected `ptr`, but found `[`
+mov rax, qword
+    1:15: expected `ptr`, but found the end of the line
+mov rax, qword ptr
+    1:19: expected `[`, but found the end of the line
+mov rax, qword ptr rax
+    1:20: expected `[`, but found `rax`
+mov rax, QWORD PTR [rax]
+    1:10: expected a register, a number, an address or a label, but found `QWORD`: words are lowercase
+mov rax, qword PTR [rax]
+    1:16: expected `ptr`, but found `PTR`
+mov rax, tbyte ptr [rax]
+    1:10: expected a register, a number, an address or a label, but found `tbyte`
+mov rax, qword ptr fs:[0]
+    1:20: expected `[`, but found `fs`
+mov rax, []
+    1:11: expected a 64-bit register, `rip` or a number, but found `]`
+mov rax, [
+    1:11: expected a 64-bit register, `rip` or a number, but found the end of the line
+mov rax, [rax
+    1:14: expected `+`, `-` or `]`, but found the end of the line
+mov rax, [rax,
+    1:14: expected `+`, `-` or `]`, but found `,`
+mov rax, [eax]
+    1:11: expected a 64-bit register, `rip` or a number, but found `eax`
+mov rax, [RAX]
+    1:11: expected a 64-bit register, `rip` or a number, but found `RAX`: words are lowercase
+mov rax, [xmm0]
+    1:11: expected a 64-bit register, `rip` or a number, but found `xmm0`
+mov rax, [foo]
+    1:11: expected a 64-bit register, `rip` or a number, but found `foo`
+mov rax, [a.b]
+    1:11: expected a 64-bit register, `rip` or a number, but found `a.b`: a name stands behind `rip +`
+mov rax, [rax + a.b]
+    1:17: expected a 64-bit register or a number, but found `a.b`: a name stands behind `rip +`
+mov rax, [.L1]
+    1:11: expected a 64-bit register, `rip` or a number, but found `.L1`: only a jump takes a local label
+mov rax, [+16]
+    1:11: expected a 64-bit register, `rip` or a number, but found `+`
+mov rax, [2147483648]
+    1:11: expected a number from -2147483648 to 2147483647, but found `2147483648`
+mov rax, [-2147483649]
+    1:11: expected a number from -2147483648 to 2147483647, but found `-2147483649`
+mov rax, [8 + rax]
+    1:13: expected `]`, but found `+`
+mov rax, [8*rax]
+    1:12: expected `]`, but found `*`
+mov rax, [rax +]
+    1:16: expected a 64-bit register or a number, but found `]`
+mov rax, [rax + eax]
+    1:17: expected a 64-bit register or a number, but found `eax`
+mov rax, [rax + -8]
+    1:17: expected a number without a sign, but found `-`
+mov rax, [rax - -8]
+    1:17: expected a number without a sign, but found `-`
+mov rax, [rax - rbx]
+    1:17: expected a number, but found `rbx`
+mov rax, [rax + + 8]
+    1:17: expected a 64-bit register or a number, but found `+`
+mov rax, [rax + 8 + rbx]
+    1:19: expected `]`, but found `+`
+mov rax, [rax + 8 + 8]
+    1:19: expected `]`, but found `+`
+mov rax, [rax + rbx + rcx]
+    1:23: expected a number, but found `rcx`
+mov rax, [rax*2 + rbx]
+    1:19: expected a number, but found `rbx`
+mov rax, [rax + 2147483648]
+    1:17: expected a number from 0 to 2147483647, but found `2147483648`
+mov rax, [rax - 2147483649]
+    1:17: expected a number from 0 to 2147483648, but found `2147483649`
+mov rax, [rax + 18446744073709551615]
+    1:17: expected a number from 0 to 2147483647, but found `18446744073709551615`
+mov rax, [rax 8]
+    1:15: expected `+`, `-` or `]`, but found `8`
+mov rax, [rbx*1]
+    1:15: expected the scale 2, 4 or 8, but found `1`
+mov rax, [rbx*3]
+    1:15: expected the scale 2, 4 or 8, but found `3`
+mov rax, [rbx*16]
+    1:15: expected the scale 2, 4 or 8, but found `16`
+mov rax, [rbx*]
+    1:15: expected the scale 2, 4 or 8, but found `]`
+mov rax, [rbx*rcx]
+    1:15: expected the scale 2, 4 or 8, but found `rcx`
+mov rax, [rbx*-2]
+    1:15: expected the scale 2, 4 or 8, but found `-2`
+mov rax, [rbx*18446744073709551618]
+    1:15: expected the scale 2, 4 or 8, but found `18446744073709551618`
+mov rax, [rsp*2]
+    1:11: expected an index register, but found `rsp`: it can't be one
+mov rax, [rsp*3]
+    1:11: expected an index register, but found `rsp`: it can't be one
+mov rax, [rax + rsp]
+    1:17: expected an index register, but found `rsp`: it can't be one
+mov rax, [rax + rsp*2]
+    1:17: expected an index register, but found `rsp`: it can't be one
+mov rax, [rip]
+    1:14: expected `+`, but found `]`
+mov rax, [rip + 8]
+    1:17: expected a name, but found `8`
+mov rax, [rip + rax]
+    1:17: expected a name, but found `rax`: a name has a `.` in it or `_` in front
+mov rax, [rip + .L1]
+    1:17: expected a name, but found `.L1`: only a jump takes a local label
+mov rax, [rip - a.b]
+    1:15: expected `+`, but found `-`
+mov rax, [rip a.b]
+    1:15: expected `+`, but found `a.b`
+mov rax, [rip + a.b + 2147483648]
+    1:23: expected a number from 0 to 2147483647, but found `2147483648`
+mov rax, [rip + a.b - 2147483649]
+    1:23: expected a number from 0 to 2147483648, but found `2147483649`
+mov rax, [rip + a.b + c.d]
+    1:23: expected a number, but found `c.d`
+mov rax, [rip + a.b*2]
+    1:20: expected `+`, `-` or `]`, but found `*`
+mov rax, [rip + a.b
+    1:20: expected `+`, `-` or `]`, but found the end of the line
+mov rax, [rip*2]
+    1:14: expected `+`, but found `*`
+mov rax, [rax] + 8
+    1:16: expected `,` or the end of the line, but found `+`
+mov rax, [rax][rbx]
+    1:15: expected `,` or the end of the line, but found `[`
+aé:
+    1:2: expected the end of the word, but found the character U+00E9: the file is ASCII
+a.é:
+    1:3: expected `:`, but found the character U+00E9: the file is ASCII
+mov raxé, 1
+    1:8: expected `,` or the end of the line, but found the character U+00E9: the file is ASCII
+mov rax, [raxé]
+    1:14: expected `+`, `-` or `]`, but found the character U+00E9: the file is ASCII
+mov rax, [rax + .L1]
+    1:17: expected a 64-bit register or a number, but found `.L1`: only a jump takes a local label
+mov rax, [.Lx]
+    1:11: expected a 64-bit register, `rip` or a number, but found `.Lx`: only a jump takes a local label
+.quad aé
+    1:8: expected the end of the word, but found the character U+00E9: the file is ASCII
+.quad 8a
+    1:8: expected the end of the number, but found `a`
+Foo:
+    1:1: expected a label, but found `Foo`: a name has a `.` in it or `_` in front
+.L1é:
+    1:4: expected `:`, but found the character U+00E9: the file is ASCII
+ret ; ret
+    1:5: expected a register, a number, an address or a label, but found `;`
+mov rax, "a"
+    1:10: expected a register, a number, an address or a label, but found `"`
+rep é
+    1:5: expected an instruction that `rep` repeats, but found the character U+00E9: the file is ASCII
+.é
+    1:2: expected the end of the word, but found the character U+00E9: the file is ASCII
+.byte 1é
+    1:8: expected `,` or the end of the line, but found the character U+00E9: the file is ASCII
+é:
+    1:1: expected a label, an instruction or a directive, but found the character U+00E9: the file is ASCII
+
+// more than one line
+ret<LF><LF># c<LF>  foo
+    4:3: expected an instruction, but found `foo`
+foo<LF>bar
+    1:1: expected an instruction, but found `foo`
+ret<LF>ret<CR><LF>ret
+    2:4: expected an operand or the end of the line, but found a carriage return (CR): lines end in LF only
+.intel_syntax noprefix<LF>.text<LF>_start:<LF>  mov rax, [rbx*1]<LF>  foo
+    4:17: expected the scale 2, 4 or 8, but found `1`
+
+// the end of the file
+ret<EOF>
+    1:4: expected an operand or the end of the line, but found the end of the file
+ret <EOF>
+    1:5: expected an operand or the end of the line, but found the end of the file
+.text<LF>ret<EOF>
+    2:4: expected an operand or the end of the line, but found the end of the file
+# c<EOF>
+    1:4: expected the end of the line, but found the end of the file
+<TAB><EOF>
+    1:2: expected the end of the line, but found the end of the file
+.text<LF><LF> <EOF>
+    3:2: expected the end of the line, but found the end of the file
+mov<EOF>
+    1:4: expected an operand or the end of the line, but found the end of the file
+mov rax<EOF>
+    1:8: expected `,` or the end of the line, but found the end of the file
+mov rax,<EOF>
+    1:9: expected a register, a number, an address or a label, but found the end of the file
+mov rax, [rax<EOF>
+    1:14: expected `+`, `-` or `]`, but found the end of the file
+mov rax, 0x<EOF>
+    1:12: expected a hexadecimal digit after `0x`, but found the end of the file
+a.b<EOF>
+    1:4: expected `:`, but found the end of the file
+a.b:<EOF>
+    1:5: expected the end of the line, but found the end of the file
+.text<EOF>
+    1:6: expected the end of the line, but found the end of the file
+.byte 1<EOF>
+    1:8: expected `,` or the end of the line, but found the end of the file
+.ascii "a<EOF>
+    1:10: expected the string's closing `"`, but found the end of the file
+.ascii "\<EOF>
+    1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found the end of the file
+.ascii "\0<EOF>
+    1:11: expected three octal digits after `\`, but found the end of the file
+.ascii "a"<EOF>
+    1:11: expected the end of the line, but found the end of the file
+.section .rdata,"dr<EOF>
+    1:20: expected `"dr"`, but found the end of the file
+.quad a.b<EOF>
+    1:10: expected `+`, `-` or the end of the line, but found the end of the file
+rep<EOF>
+    1:4: expected an instruction that `rep` repeats, but found the end of the file
+foo<EOF>
+    1:1: expected an instruction, but found `foo`

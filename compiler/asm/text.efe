@@ -1,0 +1,406 @@
+// The lines of an assembly file: labels, directives and instructions, one statement
+// at a time. `inst.efe` says what a statement is and which errors are found here,
+// `operand.efe` reads what stands inside a line, and the dialect is in
+// `docs/self-hosting/assembly.md`.
+//
+//     let mut r = text.start(src, table.words());
+//     r = text.next(r);
+//     while r.problem.why == "" && r.got.is != inst.Statement.End { … r = text.next(r); }
+//
+// It is one pass over the text. Nothing is kept but the statement at hand.
+
+import object;
+import asm.inst;
+import asm.operand;
+
+/// Reading a file. `got` and `problem` are for the caller, the others aren't.
+pub struct Reader {
+    /// What `next` read last. It means nothing before the first `next`, nor after an
+    /// error.
+    got: inst.Line;
+    /// The first error. `why` is empty if there is none.
+    problem: object.Problem;
+    /// The place in the text. Between two statements it is where a line starts, or
+    /// the end of the file.
+    c: operand.Cursor;
+    /// The number of the place's line.
+    number: i64;
+    words: map[str, inst.OpId];
+}
+
+/// The reader at the start of `src`. `words` has every mnemonic.
+pub fn start(src: str, words: map[str, inst.OpId]) -> Reader {
+    Reader(
+        got: inst.Line(number: 1, col: 1, is: inst.Statement.End),
+        problem: object.Problem(line: 0, col: 0, why: ""),
+        c: operand.start(src),
+        number: 1,
+        words: words,
+    )
+}
+
+/// Reads the next statement into `got`, past empty lines and comments. At the end of
+/// the file that is `End`, however often it is called. After an error it does nothing.
+pub fn next(r0: Reader) -> Reader {
+    let mut r = r0;
+    if !r.c.ok {
+        return r;
+    }
+    let mut going = true;
+    while going {
+        let from = operand.blanks(r.c.src, r.c.pos);
+        match operand.byte(r.c.src, from) {
+            -1 => {
+                if from == r.c.line {
+                    r.got = inst.Line(number: r.number, col: 1, is: inst.Statement.End);
+                } else {
+                    r = end_line(r, END);
+                }
+                going = false;
+            }
+            10 | 35 => {
+                r = end_line(r, END);
+                going = r.c.ok;
+            }
+            _ => {
+                r.got = inst.Line(number: r.number, col: operand.col(r.c, from), is: inst.Statement.End);
+                r = statement(r, from);
+                going = false;
+            }
+        }
+    }
+    if !r.c.ok {
+        r.problem = object.Problem(line: r.number, col: operand.col(r.c, r.c.at), why: r.c.why);
+    }
+    r
+}
+
+let END = "expected the end of the line";
+/// The largest number of a `.zero`.
+let ZERO_MAX = 2147483647;
+
+/// Reads a comment, if there is one, and the end of the line, and goes to the next
+/// line. `want` is the error if something else is there. After an error the place
+/// stays in the line that has it.
+fn end_line(r0: Reader, want: str) -> Reader {
+    let mut r = r0;
+    let mut at = operand.blanks(r.c.src, r.c.pos);
+    let mut end = want;
+    if operand.byte(r.c.src, at) == 35 {
+        at = comment_end(r.c.src, at);
+        end = if at == len(r.c.src) { END } else { "expected the rest of the comment" };
+    }
+    if operand.byte(r.c.src, at) != 10 {
+        r.c = operand.wrong(r.c, at, end);
+    }
+    if r.c.ok {
+        r.c.pos = at + 1;
+        r.c.line = at + 1;
+        r.number = r.number + 1;
+    }
+    r
+}
+
+/// The first byte from `i` on that can't be in a comment. A carriage return can't:
+/// LLVM ends a comment there, and reads on.
+fn comment_end(src: str, i: i64) -> i64 {
+    for at in i..len(src) {
+        match src[at] {
+            32..127 | 9 => {}
+            _ => { return at; }
+        }
+    }
+    len(src)
+}
+
+/// Reads the statement that begins at `from`, and the end of its line.
+fn statement(r0: Reader, from: i64) -> Reader {
+    let mut r = r0;
+    let end = operand.word_end(r.c.src, from);
+    let after = operand.blanks(r.c.src, end);
+    let colon = operand.byte(r.c.src, after) == 58;
+    if operand.byte(r.c.src, from) == 46 {
+        if colon || operand.is_local(r.c.src, from) {
+            return label(r, from, end);
+        }
+        r.c.pos = end;
+        return directive(r, from, r.c.src[from..end]);
+    }
+    let word = r.c.src[from..end];
+    match get(r.words, word) {
+        Option.Some(v) => {
+            if !colon {
+                r.c.pos = end;
+                return instruction(r, v);
+            }
+        }
+        Option.None => {}
+    }
+    if colon || object.is_name(word) {
+        return label(r, from, end);
+    }
+    if word == "rep" {
+        let second = operand.word_end(r.c.src, after);
+        match get(r.words, "rep " + r.c.src[after..second]) {
+            Option.Some(v) => {
+                r.c.pos = second;
+                return instruction(r, v);
+            }
+            Option.None => {}
+        }
+        r.c = operand.unknown(r.c, after, "expected an instruction that `rep` repeats");
+        return r;
+    }
+    let want = if word == "" { "expected a label, an instruction or a directive" } else { "expected an instruction" };
+    r.c = operand.unknown(r.c, from, want);
+    r
+}
+
+/// Reads the label `src[from..end]` with its colon.
+fn label(r0: Reader, from: i64, end: i64) -> Reader {
+    let mut r = r0;
+    if operand.is_local(r.c.src, from) {
+        r.c = operand.local(r.c, from, end);
+        r.got.is = inst.Statement.Local(n: r.c.num);
+    } else {
+        r.c.pos = from;
+        r.c = operand.name(r.c, "expected a label");
+        r.got.is = inst.Statement.Label(name: r.c.name.text);
+    }
+    r.c = operand.eat(r.c, ":");
+    end_line(r, END)
+}
+
+/// Reads the operands of the instruction `op`.
+fn instruction(r0: Reader, op: inst.OpId) -> Reader {
+    let mut r = r0;
+    let mut args: list[inst.Arg] = [];
+    let mut want = "expected an operand or the end of the line";
+    let mut going = match operand.byte(r.c.src, operand.blanks(r.c.src, r.c.pos)) {
+        10 | 35 | 13 | -1 => false,
+        _ => true,
+    };
+    while going {
+        let from = operand.blanks(r.c.src, r.c.pos);
+        r.c = operand.operand(r.c);
+        args = push(args, inst.Arg(col: operand.col(r.c, from), is: r.c.got));
+        want = "expected `,` or the end of the line";
+        let comma = operand.blanks(r.c.src, r.c.pos);
+        going = r.c.ok && operand.byte(r.c.src, comma) == 44;
+        if going {
+            r.c.pos = comma + 1;
+        }
+    }
+    r.got.is = inst.Statement.Inst(op: op, args: args);
+    end_line(r, want)
+}
+
+// ----- Directives -----
+
+/// Reads what follows the directive `word`, which stands at `from`.
+fn directive(r0: Reader, from: i64, word: str) -> Reader {
+    let mut r = r0;
+    match word {
+        ".byte" => data(r, 1, -128, 255),
+        ".short" => data(r, 2, -32768, 65535),
+        ".long" => data(r, 4, -2147483648, 4294967295),
+        ".quad" => match operand.byte(r.c.src, operand.blanks(r.c.src, r.c.pos)) {
+            48..58 | 45 => data(r, 8, 0, 0),
+            _ => address(r, object.How.Addr64, "expected a number or a name"),
+        },
+        ".rva" => address(r, object.How.Rva32, "expected a name"),
+        ".ascii" => ascii(r),
+        ".zero" => {
+            r.c = operand.between(r.c, 0, ZERO_MAX, "expected a number");
+            r.got.is = inst.Statement.Zero(n: r.c.num);
+            end_line(r, END)
+        }
+        ".p2align" => align(r),
+        ".text" => section(r, object.Kind.Text),
+        ".data" => section(r, object.Kind.Data),
+        ".bss" => section(r, object.Kind.Bss),
+        ".section" => other_section(r),
+        ".intel_syntax" => {
+            r.c = operand.eat_word(r.c, "noprefix");
+            r.got.is = inst.Statement.Syntax;
+            end_line(r, END)
+        }
+        _ => {
+            r.c = operand.unknown(r.c, from, "expected a directive");
+            r
+        }
+    }
+}
+
+/// Reads numbers of `width` bytes, each from `lo` to `hi`. With 8 bytes, `number`'s
+/// own range is the right one.
+fn data(r0: Reader, width: i64, lo: i64, hi: i64) -> Reader {
+    let mut r = r0;
+    let mut values: list[i64] = [];
+    let mut going = true;
+    while going {
+        r.c = if width == 8 {
+            operand.any_number(r.c, "expected a number")
+        } else {
+            operand.between(r.c, lo, hi, "expected a number")
+        };
+        values = push(values, r.c.num);
+        let comma = operand.blanks(r.c.src, r.c.pos);
+        going = r.c.ok && operand.byte(r.c.src, comma) == 44;
+        if going {
+            r.c.pos = comma + 1;
+        }
+    }
+    r.got.is = inst.Statement.Data(width: width, values: values);
+    end_line(r, "expected `,` or the end of the line")
+}
+
+/// Reads one name, and what is added to its address.
+fn address(r0: Reader, how: object.How, want: str) -> Reader {
+    let mut r = r0;
+    r.c = operand.name(r.c, want);
+    let from = r.c.pos;
+    r.c = operand.addend(r.c, operand.ADDEND_MAX);
+    r.c.name.add = r.c.num;
+    r.got.is = inst.Statement.Address(how: how, to: r.c.name);
+    let bare = r.c.pos == from;
+    end_line(r, if bare { "expected `+`, `-` or the end of the line" } else { END })
+}
+
+/// Reads the exponent of `.p2align`, and the fill byte if one is written.
+fn align(r0: Reader) -> Reader {
+    let mut r = r0;
+    r.c = operand.between(r.c, 0, 12, "expected a number");
+    let log2 = r.c.num;
+    let comma = operand.blanks(r.c.src, r.c.pos);
+    let code = operand.byte(r.c.src, comma) == 44;
+    if r.c.ok && code {
+        r.c.pos = comma + 1;
+        let from = operand.blanks(r.c.src, r.c.pos);
+        r.c = operand.number(r.c, "expected the fill byte `0xcc`");
+        if r.c.ok && r.c.num != 0xcc {
+            let why = f"expected the fill byte `0xcc`, but found `{r.c.src[from..r.c.pos]}`";
+            r.c = operand.fail(r.c, from, why);
+        }
+    }
+    r.got.is = inst.Statement.Align(log2: log2, code: code);
+    end_line(r, if code { END } else { "expected `,` or the end of the line" })
+}
+
+fn section(r0: Reader, kind: object.Kind) -> Reader {
+    let mut r = r0;
+    r.got.is = inst.Statement.Section(kind: kind);
+    end_line(r, END)
+}
+
+/// Reads the name of a section that `.section` takes, and `,"dr"`.
+fn other_section(r0: Reader) -> Reader {
+    let mut r = r0;
+    let from = operand.blanks(r.c.src, r.c.pos);
+    let end = operand.word_end(r.c.src, from);
+    let kind = match r.c.src[from..end] {
+        ".rdata" => object.Kind.Rdata,
+        ".pdata" => object.Kind.Pdata,
+        ".xdata" => object.Kind.Xdata,
+        _ => {
+            r.c = operand.wrong(r.c, from, "expected `.rdata`, `.pdata` or `.xdata`");
+            return r;
+        }
+    };
+    r.c.pos = end;
+    r.c = operand.eat(r.c, ",");
+    r.c = operand.eat(r.c, "\"dr\"");
+    section(r, kind)
+}
+
+/// Reads a string, with its escapes replaced.
+fn ascii(r0: Reader) -> Reader {
+    let mut r = r0;
+    r.c = operand.eat(r.c, "\"");
+    let mut out: list[u8] = [];
+    let mut at = r.c.pos;
+    let mut going = r.c.ok;
+    while going {
+        let end = plain_end(r.c.src, at);
+        for i in at..end {
+            out = push(out, r.c.src[i]);
+        }
+        at = end;
+        match operand.byte(r.c.src, at) {
+            34 => { going = false; }
+            92 => {
+                let b = escaped(r.c.src, at);
+                if b < 0 {
+                    r.c = bad_escape(r.c, at);
+                    return r;
+                }
+                out = push(out, u8(b));
+                at = at + (if octal(r.c.src, at + 1) >= 0 { 4 } else { 2 });
+            }
+            10 | -1 => {
+                r.c = operand.wrong(r.c, at, "expected the string's closing `\"`");
+                return r;
+            }
+            _ => {
+                r.c = operand.wrong(r.c, at, "expected an escape such as `\\t` or `\\303`");
+                return r;
+            }
+        }
+    }
+    if r.c.ok {
+        r.c.pos = at + 1;
+    }
+    r.got.is = inst.Statement.Ascii(bytes: out);
+    end_line(r, END)
+}
+
+/// The first byte from `i` on that doesn't stand for itself in a string.
+fn plain_end(src: str, i: i64) -> i64 {
+    for at in i..len(src) {
+        match src[at] {
+            34 | 92 => { return at; }
+            32..127 => {}
+            _ => { return at; }
+        }
+    }
+    len(src)
+}
+
+/// The byte that the escape at `at` stands for, or -1 if it isn't one.
+fn escaped(src: str, at: i64) -> i64 {
+    match operand.byte(src, at + 1) {
+        34 => 34,
+        92 => 92,
+        110 => 10,
+        116 => 9,
+        114 => 13,
+        _ => {
+            let a = octal(src, at + 1);
+            let b = octal(src, at + 2);
+            let c = octal(src, at + 3);
+            if a < 0 || a > 3 || b < 0 || c < 0 { -1 } else { a * 64 + b * 8 + c }
+        }
+    }
+}
+
+/// The value of the octal digit at `at`, or -1 if there is none.
+fn octal(src: str, at: i64) -> i64 {
+    match operand.byte(src, at) {
+        48..56 => operand.byte(src, at) - 48,
+        _ => -1,
+    }
+}
+
+/// The error of the escape at `at`, for which `escaped` gives -1.
+fn bad_escape(c: operand.Cursor, at: i64) -> operand.Cursor {
+    if octal(c.src, at + 1) < 0 {
+        return operand.wrong(c, at + 1, "expected `\"`, `\\`, `n`, `t`, `r` or three octal digits after `\\`");
+    }
+    for i in at + 2..at + 4 {
+        if octal(c.src, i) < 0 {
+            return operand.wrong(c, i, "expected three octal digits after `\\`");
+        }
+    }
+    let why = f"expected an octal number up to `\\377`, but found `{c.src[at..at + 4]}`";
+    operand.fail(c, at, why)
+}
