@@ -18,8 +18,9 @@ let BASE = 0x140000000;
 let PAGE = 4096;
 /// Sections start at multiples of this in the file.
 let GRID = 512;
-/// The most bytes that a program can take in memory: 2 GiB.
-let LIMIT = 0x80000000;
+/// The most bytes that a program can take in memory. Microsoft's description says 2 GiB,
+/// but Windows 11 refuses one page more than this.
+let LIMIT = 0x77000000;
 
 /// The place of `PE\0\0`, after the DOS header and stub.
 let SIGNATURE = 0x80;

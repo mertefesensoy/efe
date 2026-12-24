@@ -461,10 +461,10 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
             back("18 00 00 80"),
             "`_start` is -2147483649 bytes away here, and the field holds -2147483648 to 2147483647 (line 9 of the assembly text)",
         ),
-        // One byte more than fits in 2 GiB beside the three pages before it.
+        // One byte more than fits beside the three pages before it.
         (
-            bss(0x7FFF_D001),
-            "the program needs 2147487744 bytes of memory, and a Windows program has at most 2147483648",
+            bss(0x76FF_D001),
+            "the program needs 1996492800 bytes of memory, and a Windows program has at most 1996488704",
         ),
         // Not written yet (pe-3).
         (
@@ -553,8 +553,10 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
             let file = folder.write(&text).expect("it fits");
             matches(&object(&text), &file).expect("a sound program");
         }
-        let file = folder.write(&bss(0x7FFF_D000)).expect("exactly 2 GiB");
-        assert_eq!(pe_image::check(&file).expect("sound").size, 1 << 31);
+        let file = folder
+            .write(&bss(0x76FF_D000))
+            .expect("the largest program");
+        assert_eq!(pe_image::check(&file).expect("sound").size, 0x7700_0000);
     });
 }
 

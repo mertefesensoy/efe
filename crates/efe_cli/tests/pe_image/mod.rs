@@ -162,8 +162,9 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
     ] {
         same(what, found, want)?;
     }
-    if size_in_memory > 0x8000_0000 {
-        return Err("it needs more than 2 GiB".to_owned());
+    // The largest program that Windows 11 takes (measured).
+    if size_in_memory > 0x7700_0000 {
+        return Err("it needs more memory than Windows gives a program".to_owned());
     }
     let code = &sections[0];
     if code.name != ".text" || entry < code.rva || entry >= code.rva + code.size {
