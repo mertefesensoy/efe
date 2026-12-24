@@ -56,7 +56,7 @@ What the owner decided for this track:
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
 | 4 | `tanh` in `f32` | the same |
 | 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
-| 6 | `**` in `f32` and `f64` | to do |
+| 6 | `**` in `f32` and `f64` (4.8) | planned |
 | 7 | What the narrow types still lack | to do |
 
 | File | What it will hold |
@@ -309,6 +309,52 @@ tables that a module names.
   they show the largest error. The sweeps print the arguments with the largest errors, and the
   worst go into the reference file, where Python confirms them. This finds the worst of the arguments
   tried, not of all.
+
+### 4.8 The plan for `**`
+
+**Target in `f32`.** The owner's: exact results exact, exact ties to even, at most 0.5000001 ulp for the rest.
+In `f64`: less than 1 ulp, as for the other functions.
+
+**Steps in `f32`,** all in `f64`: `x^y = e^(y ln |x|)`, and a sign.
+
+1. `ln |x| = high + low` by the steps of `log32`, before its rounding. Off by about `2^-59.5` of itself.
+2. `y ln |x|` as a sum of two. `y` has 24 bits and the first part of `high` 26, so their product is exact.
+3. `e^(p + q)` by the steps of `exp32`, with `q` added to the small terms. The exponent is at most 104 in size, so the
+   error from step 1 grows to about `2^-52` of the result, which is `2^-28` of a step.
+4. The result is rounded to 48 bits, and then to an `f32`.
+
+**Why 48 bits.** An `f32` or an exact middle between two has at most 25 bits. The computed value is off by `2^-52`
+of itself and so rounds to that number exactly, because 48 bits are `2^-48` apart at half a unit. The conversion
+then gives an exact result exactly and rounds a tie to even. No other step has to know which pairs are
+exact. The price is up to `2^-25` of a step for a result that isn't exact but very close to a middle. Together
+0.5 + 0.00000003 + 0.000000004, below 0.5000001.
+
+**Special cases** by C's Annex F, the same as `powf` gives on Windows today (308 of 484 pairs in the investigation, those where
+it decides):
+
+| Arguments | Result |
+|---|---|
+| `y` is 0, or `x` is 1 | 1, also if the other one is a NaN |
+| any other NaN | the NaN |
+| `x` below 0 and finite, `y` not a whole number | the NaN |
+| `x` below 0 or -0, `y` odd | the result for `\|x\|` with a minus |
+| `x` is -1, `y` infinite | 1 |
+| `x` is 0 or infinite, `y` infinite | the limit: 0 or infinity |
+
+Without branches: 0, an infinity and a NaN take a finite stand-in, so large that the exponent lands beyond the range
+for any `y` but 0.
+
+**Steps in `f64`.** `ln |x|` needs `2^-67` of itself, because the exponent can be 745. So `r^2/2` is computed as a sum
+of two as well. The rest follows `exp64`, with its care for results below the normal range. In a file of its own.
+
+**Checks.**
+
+- *References:* pairs of arguments, `x y result rest`, by `exact.py`. Whether `x^y` is an exact number is decided with whole
+  numbers: `y = n / 2^k`, so `x` has to be a `2^k`-th power. Otherwise no result is a tie, and more bits always settle it.
+- *Every exact tie in `f32`* with `x` from 1 to 2 or a whole number, found by search, with both signs and other powers of 2.
+- *Every pair of the 8-bit types*, one hash for each `x`.
+- *The special cases* as a table by hand, 22 values for each argument, in the scalar and the wide form.
+- *Sweeps* of random pairs against integers in Rust, as for `f64`.
 
 ## 5. Design Decisions
 
