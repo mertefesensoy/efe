@@ -220,7 +220,7 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   table of AVX2 and F16C forms.
 - The model of section 6 left nothing alive and dropped nothing twice: 450 functions of 50 IR files on every way
   through them, then 20 programs, the IR reader on five files, and 600 random programs against the seed's output
-  (these 600 only with the earlier version of the model).
+  (seeds 51 to 56, 1,200 runs with parts taken out and without, none wrong and no object left, with the seed of a24b0b4).
   With any one of the rules left out it reported a fault, and so it did for 76 planted mistakes with parts, keys, operands and types.
 - **The two nets, after the third check** (Python scripts in `_lead\probes\backend-design\own`: `net.py`, `scan.py`, and the planted cases in `net4`; the IR came from the
   release `efe.exe` of a24b0b4, on Windows 11). The scan finds 79 of 79 planted pieces of text, accepts 26 harmless ones, and has nothing against the 396 lines of listings.
@@ -247,7 +247,8 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
-- **Not run:** `gen.py 51 100`, `52 100` and `53 100`, the random programs for the new version of the model (`_lead\probes\backend-design`).
+- **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
+- **Not checked by anybody else yet:** B1, and the changes after the third check.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points. Nobody has checked these changes yet.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
 - With the seed of a24b0b4 only the checks for those six points have run (section 6). The other figures here come from 17c4f1f.
