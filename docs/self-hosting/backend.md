@@ -744,8 +744,13 @@ rules close this:
   value come from one and the same `local.get`. That puts a part back where it is already and
   replaces nothing, so the first rule still looks at where the struct goes.
 
-So `a` is shared in both cases, and the write drops the old part as always. A value in which
-something is replaced is no old value: it is what every write stores.
+So `a` is shared in both cases, and the write drops the old part as always.
+
+An old value in which only *another* part is replaced, such as `w` with a new `b`, would bring the 0
+back as well. The compiler makes none: it reads the variable anew for each write, after the index
+and the new value, also if one of them is an `if` that writes to the same variable (run, the IR of
+four such programs). The rules rely on that order. A pass that moves a `local.get` over a write
+would break them.
 
 **The seed of a24b0b4 gets the first rule wrong** (F19). The program above prints
 `P(a: <moved>, b: "two")` with status 0, and with `print(p.a)` it ends with an internal error (run).

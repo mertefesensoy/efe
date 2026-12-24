@@ -181,8 +181,12 @@ Then what belongs before increments 3 and 4:
   since each use of a variable gets its own `local.get`.
 - **A function that hands its parameter to `drop`, `sole` and the like** puts the demand on its callers, as with addresses. A function that returns `xs + 16`, and a variable that got it,
   still pass, and are on the list. Refusing them would refuse `let mut p` for `fresh` too.
-- **Copies of `rsp` and `rbp` are refused** outside of four places, instead of being listed as unseen. It costs nothing: in the whole text of a program with its runtime there are three, in `_start`, in
+- **What the two rules rely on:** an old value in which another part is replaced would bring the 0 back too, and my model faults on it (IR written by hand, `net4\f19\hand\other.ir`). The compiler
+  can't make one, since it reads the variable last before each write. I looked for one with four programs whose index or new value writes to the same variable (`o.efe` there). The document names the condition.
+- **Copies of `rsp` and `rbp` are refused** outside of four places, instead of being listed as unseen. It costs the programs nothing: in the whole text of a program with its runtime there are three, in `_start`, in
   `rt.report.finish` and in the stub for `WriteFile`. `lea` had to be in the rule too, since `lea rax, [rbp]` is the same copy.
+  One expected text of increment 1, `regions.s`, has `raw.frame()` in a function of its own. No scan reads it there today, and the document leaves such texts out. Increment 1 has no stack probes yet, so
+  the line for them was compared with the document's own listing only. Its version of the scan in Rust still accepts the copies (`planted.rs`) and has to follow.
 - Nothing stands between the two lines of a stack probe, not even a label, and an address starts with the object, not with a number.
 - The spelling that each rule accepts stands beside it. The order named `dec rcx` for `lea rcx, [rcx - 1]`. The contract has no `dec`, so the text says `sub rcx, 1` only.
 
@@ -295,7 +299,7 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   out, 35 of the 45 fault. The second shows in `b2` and `b3`, and once in 60 random programs. Of 90 planted mistakes 88 were noticed. The table of linear loops didn't change.
 - **The two nets, after the fifth check:** the scan finds 130 of 130 planted pieces and accepts 35 harmless ones, the listings here, and of increment 1 (track/backend at 3045607) `raw.s`, `calls.s`, `slice.s` and
   the whole text of `slice.efe` with its runtime, 4,395 lines, as the checker had compiled it. In `regions.s` it finds `mov rax, rbp`, since that test calls `raw.frame()` in a function of its own. The third net accepts 42 right
-  functions (not the `main` that calls them with bare numbers, so that they are in the IR) and the runtime of increment 1. Of 88 mistakes it finds 67, or 60 in a file that may call `plain`, `numbers`, `fresh` and `link`. Of the checker's 47 lines it is still 42.
+  functions (not the `main` that calls them with bare numbers, so that they are in the IR) and the runtime of increment 1. Of 88 mistakes it finds 67, or 60 in a file that may call `plain`, `numbers`, `fresh` and `link`. (`plant.py` prints 26 for the checker's group, not 25: `tag4(xs)` in it is right code.) Of the checker's 47 lines it is still 42.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
