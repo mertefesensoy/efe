@@ -725,17 +725,17 @@ fn compare(f: &Function, first: u32, count: usize) -> (u64, Vec<u32>) {
     (fnv1a(got.iter().flat_map(|v| v.to_le_bytes())), hard)
 }
 
-/// The finished parts of a log: a line is `exp 0123 <hash> <hard cases>…`.
-type Done = BTreeMap<usize, (u64, Vec<u32>)>;
+/// The finished parts of each function: the hash of the results and the hard cases.
+type Done = BTreeMap<(String, usize), (u64, Vec<u32>)>;
 
-fn finished(log: &str, name: &str) -> Done {
+/// Reads a log, where a line is `exp 0123 <hash> <hard cases>…`.
+fn finished(log: &str) -> Done {
     log.lines()
-        .map(|line| line.split(' ').collect::<Vec<&str>>())
-        .filter(|part| part[0] == name)
-        .map(|part| {
+        .map(|line| {
+            let part: Vec<&str> = line.split(' ').collect();
             let hard = part[3..].iter().map(|s| hex32(s)).collect();
             let number = part[1].parse().expect("a part's number");
-            (number, (hex(part[2]), hard))
+            ((part[0].to_owned(), number), (hex(part[2]), hard))
         })
         .collect()
 }
@@ -773,47 +773,57 @@ fn every_f32() {
             .open(&path)
             .expect("open the log"),
     );
-    for f in FUNCTIONS {
-        if which != "all" && !which.split(',').any(|n| n == f.name) {
-            continue;
+    let functions: Vec<&Function> = FUNCTIONS
+        .iter()
+        .filter(|f| which == "all" || which.split(',').any(|n| n == f.name))
+        .collect();
+    let done = finished(&log);
+    // First the numbers from 0 up of every function, then the ones below 0.
+    let todo: Vec<(&Function, usize)> = [0..PARTS / 2, PARTS / 2..PARTS]
+        .iter()
+        .flat_map(|half| functions.iter().map(move |f| (f, half.clone())))
+        .flat_map(|(f, half)| half.map(move |p| (*f, p)))
+        .filter(|(f, p)| !done.contains_key(&(f.name.to_owned(), *p)))
+        .collect();
+    let (done, next) = (Mutex::new(done), AtomicUsize::new(0));
+    let work = || {
+        while Instant::now() < stop {
+            let Some((f, p)) = todo.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                break;
+            };
+            let first = u32::try_from(p * PART).expect("below 2^32");
+            let (hash, hard) = compare(f, first, PART);
+            let mut line = format!("{} {p:04} {hash:016x}", f.name);
+            for x in &hard {
+                let _ = write!(line, " {x:08x}");
+            }
+            line.push('\n');
+            let mut file = file.lock().unwrap();
+            file.write_all(line.as_bytes()).expect("write the log");
+            let part = (f.name.to_owned(), *p);
+            done.lock().unwrap().insert(part, (hash, hard));
         }
-        let done = Mutex::new(finished(&log, f.name));
-        let todo: Vec<usize> = {
-            let done = done.lock().unwrap();
-            (0..PARTS).filter(|p| !done.contains_key(p)).collect()
-        };
-        let next = AtomicUsize::new(0);
-        let work = || {
-            while Instant::now() < stop {
-                let Some(p) = todo.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                    break;
-                };
-                let first = u32::try_from(p * PART).expect("below 2^32");
-                let (hash, hard) = compare(f, first, PART);
-                let mut line = format!("{} {p:04} {hash:016x}", f.name);
-                for x in &hard {
-                    let _ = write!(line, " {x:08x}");
-                }
-                line.push('\n');
-                let mut file = file.lock().unwrap();
-                file.write_all(line.as_bytes()).expect("write the log");
-                done.lock().unwrap().insert(*p, (hash, hard));
-            }
-        };
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                std::thread::Builder::new()
-                    .stack_size(efe_interp::STACK_SIZE)
-                    .spawn_scoped(scope, work)
-                    .expect("spawn a thread");
-            }
-        });
-        let done = done.into_inner().unwrap();
-        println!("{}: {} of {PARTS} parts are right", f.name, done.len());
-        if done.len() == PARTS {
-            let hash = fnv1a(done.values().flat_map(|(h, _)| h.to_le_bytes()));
-            let hard: Vec<String> = done
-                .values()
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            std::thread::Builder::new()
+                .stack_size(efe_interp::STACK_SIZE)
+                .spawn_scoped(scope, work)
+                .expect("spawn a thread");
+        }
+    });
+    let done = done.into_inner().unwrap();
+    for f in functions {
+        let parts: Vec<&(u64, Vec<u32>)> = done
+            .iter()
+            .filter(|((name, _), _)| name == f.name)
+            .map(|(_, part)| part)
+            .collect();
+        println!("{}: {} of {PARTS} parts are right", f.name, parts.len());
+        if parts.len() == PARTS {
+            let hash = fnv1a(parts.iter().flat_map(|(h, _)| h.to_le_bytes()));
+            let hard: Vec<String> = parts
+                .iter()
                 .flat_map(|(_, h)| h)
                 .map(|x| format!("0x{x:08X}"))
                 .collect();
