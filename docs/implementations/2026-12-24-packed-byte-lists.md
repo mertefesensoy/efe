@@ -23,6 +23,8 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 |------|--------|
 | `docs/implementations/2026-12-24-packed-byte-lists.md` | This record. |
 | `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. |
+| `crates/efe_interp/src/value/list.rs` | `Items::iter` gives the items however they are stored. Unit tests hold a packed list against the same numbers kept as values. |
+| `crates/efe_interp/src/value.rs` | `list_values_equal` compares lists stored in two ways through it, as `records_equal` does. |
 | `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
 | `crates/efe_interp/tests/bytelists.rs` | New: 99 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
 | `crates/efe_interp/tests/bytefuzz.rs` | New: random programs dense in byte lists, with moves on and off, and a digest to compare two builds. |
@@ -40,7 +42,7 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 |---|---|---|
 | 1 | The error text of `==` between a `list[i64]` and a list of tensors, in a commit of its own | done |
 | P1 | Tests that pin today's behaviour, passing on the unchanged interpreter | done |
-| P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | planned |
+| P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | done |
 | P3 | `u8` as the second packed type, and the memory limit | planned |
 | P4 | Fuzzers, planted faults, speed and memory figures | planned |
 
@@ -71,7 +73,8 @@ rebased tests.
 
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
 path in the first and the third of the three equalities, whose meanings differ. Map keys keep
-the arms they have, because of the open question in section 6:
+the arms they have, because of the open question in section 6. `Items::iter` lends an item that is
+kept as a value and makes one from a packed number, so the path has one loop for any two forms:
 
 | Equality | `list[u8]` against `list[i64]` |
 |---|---|
@@ -153,9 +156,18 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
   That run was on `c35d455`. After it only `bytelists.rs` and `bytefuzz.rs` changed, and those two
   tests, the formatter and clippy ran again.
 
+**P2**
+
+- Three unit tests in `value/list.rs` (debug) hold a packed list against the same numbers kept as
+  values: 4,000 random changes, after each of which the items, both internal equalities, the hash
+  and the printed text agree; what may be packed at all; and 45 other lists on either side of both
+  equalities. They run over a table of the packed types, with `i64` alone so far.
+- `bytefuzz`, `bytelists`, `lists`, `maps` and `carried` pass (debug), and the digest of the
+  fuzzer's 400 programs is the one that the code before P2 wrote.
+
 ### Open question
 
-**A float or a tensor finds an integer key, in untyped code.** Found while looking for places
+**A float or a tensor finds an integer key, in untyped code** (F16 on the freeze list). Found while looking for places
 where the storage shows, and older than this work. Each line was run on `17c4f1f`:
 
 ```

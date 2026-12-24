@@ -2929,7 +2929,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     if p.items.len() != q.items.len() {
                         return Ok(false);
                     }
-                    use crate::value::list::{Items, integer};
+                    use crate::value::list::Items;
                     match (&p.items, &q.items) {
                         (Items::Values(p), Items::Values(q)) => {
                             for (x, y) in p.iter().zip(q).rev() {
@@ -2941,16 +2941,10 @@ impl<'m, 'o> Interp<'m, 'o> {
                                 return Ok(false);
                             }
                         }
-                        (Items::I64(nums), Items::Values(vals)) => {
-                            for (&n, v) in nums.iter().zip(vals) {
-                                if !self.leaves_equal(&integer(n), v, field.as_ref(), &top)? {
-                                    return Ok(false);
-                                }
-                            }
-                        }
-                        (Items::Values(vals), Items::I64(nums)) => {
-                            for (v, &n) in vals.iter().zip(nums) {
-                                if !self.leaves_equal(v, &integer(n), field.as_ref(), &top)? {
+                        // Stored in two ways, so one side holds only numbers.
+                        (p, q) => {
+                            for (x, y) in p.iter().zip(q.iter()) {
+                                if !self.leaves_equal(&x, &y, field.as_ref(), &top)? {
                                     return Ok(false);
                                 }
                             }
