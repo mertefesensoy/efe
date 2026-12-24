@@ -949,7 +949,7 @@ the random generator. They are typed by rule:
 | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts. Where an integer or a `bool` is expected, the error's hint converts: "`zeros` makes floats; convert it: `i64(zeros(4))`" |
 | `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
-| `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
+| `maximum(a, b)`, `minimum(a, b)` | elementwise; the operands are broadcast and converted as for `+`, and then compared |
 | `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until Efe has lists |
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
@@ -1527,7 +1527,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **Built-ins.** `gelu` is the tanh approximation, `0.5 x (1 + tanh(√(2/π)
   (x + 0.044715 x³)))`. `softmax` and `cross_entropy` subtract the maximum
   before `exp`. `max`, `min`, `maximum` and `minimum` give NaN when a NaN
-  takes part. `round` ties to even. Indices must be in range, with no
+  takes part, and otherwise the first of equal numbers, as in `max([-0.0, 0.0])`,
+  which is `-0.0` (decision 302). `sum` and `norm` of nothing are `0.0`. `round` ties to even. Indices must be in range, with no
   negative indices and no clamping.
 
 ## Training on MNIST

@@ -1,14 +1,16 @@
-# Loops over every integer, one rounding to a float, and sizes past `i64`
+# Loops over every integer, one rounding to a float, sizes past `i64`, and zeros
 
 - **Date:** 2026-12-24
 - **Status:** implemented
-- **Scope:** `efe_interp` (ranges, conversions, sizes), `efe_check` (sizes, powers), the IR
-  specification
+- **Scope:** `efe_interp` (ranges, conversions, sizes, reductions), `efe_check` (sizes,
+  powers), the IR specification
 
 PR 4f of the [pre-freeze plan](../self-hosting/pre-freeze.md). Planning the backend and the
 runtime found two bugs in the Rust seed that give a wrong result without an error (F2 and
 F4 of that list). Both are fixed here, before `efe-ir 1` freezes, with what else checking
-the same kind of place found. Decisions 297 to 300.
+the same kind of place found. Decisions 297 to 300. After the owner's Linux review of
+`caa5901`, which found nothing blocking, F12 to F15 were added (decisions 301 to 304), and
+two sentences of the new text were settled.
 
 ## 1. Problem / Motivation
 
@@ -30,6 +32,22 @@ Each of these ran on `17c4f1f` without an error, except the power.
 A slice or a text index past `i64` was refused, but the message named another number than the
 program's.
 
+Two operations gave a zero of the wrong or of an uncertain sign (F12 and F13):
+
+| Program | Printed | Right |
+|---|---|---|
+| `sum(zeros(0))`, `norm(zeros(0))`, `sum(zeros(2, 0), axis: 1)` | `-0.0` | `0.0` |
+| `max([0.0, -0.0])` | `0.0` on Windows, `-0.0` on Linux (the owner's run) | `0.0`, the first |
+| `minimum(0.0, -0.0)` | `-0.0`, the second | `0.0`, the first |
+
+And two more that a backend, following the text, would do otherwise (F14 and F15):
+
+| Program | On `17c4f1f` | Right |
+|---|---|---|
+| `m[k] = push(get_or(m, k, []), v)` with 1,000 calls open | Runs, but with moves off it is an error | An error: a call above the limit |
+| `maximum(f16([1.0]), 1.0004882812509095_f64)` | The next `f16` above 1 | `1.0`, since the scalar is a tie once it is an `f32` |
+| `maximum(a, b)` of untyped 9223372036854775808 and 1 | An error: it overflows `i64` | 9223372036854775808, as `+` gives |
+
 ## 2. What Changed
 
 | File | Change |
@@ -42,6 +60,11 @@ program's.
 | `crates/efe_check/src/bits.rs`, `consts.rs`, `typed_consts.rs` | `int_pow`, one power for constants and for the run. |
 | `crates/efe_check/src/{text,expr}.rs` | Byte offsets of any integer type. |
 | `crates/efe_interp/tests/ranges.rs`, `int_to_float.rs` | New: loops, slices, powers and sizes; and conversions. |
+| `crates/efe_interp/src/builtins.rs` | `total` and `first_best`: a sum and an extreme that don't depend on the standard library. |
+| `crates/efe_interp/src/interp/maps.rs`, `tests/limits.rs` | The limits of a `get_or` that is read in place. |
+| `crates/efe_interp/src/tape.rs` | The gradient of `maximum` and `minimum` compares what they compared. |
+| `crates/efe_interp/tests/zeros.rs` | New: sums of nothing, the first of equal numbers, and the operands of `maximum`. |
+| `.github/workflows/ci.yml` | The release step runs `zeros.rs` too, on all three systems. |
 | `docs/ir/efe-ir-1.md` | "Loops" in section 9, and "The value of a size" in section 6. |
 | `README.md`, `HANDOFF.md`, `memory/MEMORY.md`, `docs/self-hosting/pre-freeze.md` | The rules, the decisions and the plan. |
 
@@ -58,7 +81,23 @@ once. The counter is an `i128`, so it can pass the largest `u64`.
 **Sizes.** All comparisons of a size go through `Interp::dim`, the deferred ones after a call's
 arguments, and the soundness mode's own check. All three ask `Interp::eval`, which gave
 `None` both for a size that isn't bound yet and for one that it couldn't compute, and `None`
-passed. These are two outcomes now.
+passed. These are two outcomes now. A size that names an unbound variable is always the
+first. The interpreter used to put in what it knew and cancel terms, so `A * D` with `A` 0 was
+0 and `A * D - C * D` with equal `A` and `C` too.
+
+**Zeros.** Rust's `sum` starts at `-0.0`, which is what a sum of nothing then gives. `total`
+starts from the first number, which gives the same bits as before for one number or more.
+Rust's `max` and `min` may return either of two equal numbers. `first_best` replaces the best
+number so far only by a better one, and stops at a NaN.
+
+**`get_or` in place.** `place_out_get_or` moves the value out of the map without calling the
+library's function. It now asks `call_limit` where the call would, and after the key was looked
+up `block_limit`, for the arm of the `match` in the body. That error names the `match` in the
+library and the call before it, so its text is the same with moves on and off.
+
+**`maximum` and `minimum`.** They read each number as an `f64`, compared and rounded the winner.
+Below `f64`, `compared_as` now rounds each to an `f32` first, as `+` does. The rule for the
+gradient uses the same function, because it splits a tie.
 
 ## 4. Mathematical / Statistical Details
 
@@ -100,6 +139,23 @@ The owner's answers:
      backend can use its overflow flag. A size has only `+`, `-` and `*`, so `N * N / N` can't
      be written as one; the tests use `A * A - A * B + 4`.
 
+301. **`sum` of nothing is `0.0`**, along an axis too, and so is `norm`. The sum of nothing but
+     `-0.0` stays `-0.0`, as IEEE addition gives.
+302. **The first of two equal numbers**, by an explicit comparison, so that a backend can do the
+     same and no platform decides. `argmax` and the gradients already took the first.
+
+303. **A `get_or` read in place counts as a call.** Leaving it out would make every backend copy
+     the interpreter's choice of moves. A program with exactly 1,000 calls open there stops now.
+304. **`maximum` and `minimum` convert as `+` does, and then compare.** Comparing in `f64` would
+     make vector code widen every number.
+
+**An unbound size says nothing.** The text and the interpreter differed, and the interpreter
+now follows the text. The other way would need every backend to collect terms at run time. The
+difference can be reached from a source program: with `fn f(x: tensor[f32; A], b: Box[D],
+y: tensor[f32; A * D])`, an empty `x` and a `Box` that leaves `D` open, a `y` of 3 numbers was
+refused and is accepted now. With `x` of 1 or 2 numbers it always was accepted, although 3
+isn't a multiple of 2, so an open size was never checked fully.
+
 **Left as it is.** `u64([1, 9223372036854775808])` is a runtime error, because an array of
 untyped integers takes the type of the first. It is a TODO for the checker.
 
@@ -123,6 +179,14 @@ Run on Windows 11 with rustc 1.95.0:
   with `_`. The value of 40,000 random sizes matches their printed text, computed step by step.
 - **The tests find the bugs.** All of them fail on `17c4f1f`, and the four on sizes fail on the
   commit before the one that fixes them.
+- **Zeros.** `max`, `min`, `maximum` and `minimum` match a model bit by bit on 178 rows of 2 to
+  40 numbers and their reverses, in `f32` and `f64`, alone, along both axes and between two
+  tensors, in debug and in release. The test fails with the code before it, with `>=` for `>`,
+  and with a choice that depends on the position. `sum` and `norm` of nothing are checked in
+  all six float types.
+- **`get_or` in place.** One below, at and one above both limits, for a key that is there and one
+  that isn't, with moves on and off: the output and the whole text of the error are equal. The
+  test fails without either check.
 - **Fuzzers with new seeds.** movefuzz 5,000 of each kind (98001), boundaryfuzz 10,000 and
   5,000 routes (98002, 98003), 20,000 expressions and 10,000 sizes (98004, 98005) and
   orderfuzz 4,000 (98006). The soundness mode found only the two accepted exceptions: 2,073
@@ -133,6 +197,13 @@ Run on Windows 11 with rustc 1.95.0:
   call any of it faster.
 - **Suites.** 1,216 tests in debug and 1,217 in release, fmt, Clippy, the docs, and a build
   with Rust 1.85. No golden changed.
+- **After F12 to F15.** 1,224 tests in release and 1,223 in debug. In the full debug run, beside
+  other builds, `typed_inserts_cost_what_inserts_cost` failed: it compares two times with a
+  margin of 10%. Alone it passed 5 of 5 times. movefuzz 2,000 of each kind (98101), boundaryfuzz
+  5,000 and 3,000 routes (98102, 98103), 10,000 expressions and 10,000 sizes (98104, 98105) and
+  orderfuzz 1,000 (98106) are clean, but for 1,106 empty containers and 28 open sizes. `max`,
+  `min`, `sum` and `norm` of a million numbers take 0.93 of the cycles they took on `17c4f1f`,
+  as the median of 11 pairs.
 
 **Not checked:** Linux and macOS, other than in CI.
 
