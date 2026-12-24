@@ -104,6 +104,10 @@ other two were mistakes in the model itself, which the random programs found:
 - After a branch, everything that is read later is held, also a variable that only the branch has filled.
 - The condition of a `while` can drop a value itself, if the body always returns and nothing else reads it.
 
+**F16 is open.** In untyped code the seed finds a key of another type in a map, and checks its type only after a
+miss. The document checks first, as the coordinator recommended to the owner, and marks the place. If the
+answer is different, one step of the lookup moves.
+
 **PR 43** (draft, not merged) changes loops, sizes, powers and conversions in the seed. The document follows it
 where it says so: a loop's bounds may have other types than its variable, the first and the last number
 are checked before the first step, a range keeps the types of its bounds, and a size past `i64` fits

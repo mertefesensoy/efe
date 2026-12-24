@@ -345,6 +345,40 @@ entries are closed up when a quarter of them is dead or the block is full. The t
 places of 4 bytes for each entry, each holding an entry's number plus 1. The hash is FNV-1a over the
 key's bytes, as the README defines. Order never depends on it.
 
+**Which keys a lookup accepts is open (F16).** This follows the recommendation that is with the
+owner: a key that can't join the map's key type is always an error, found or not, and a weak integer
+is compared by its value. The seed 17c4f1f checks the key only after a miss, so it finds 1.5 as the
+key 1. `index`, `get`, `has` and `remove` on a map do this, in this order:
+
+1. **Check the key,** only where the map, its key type or the key is `unknown` in the IR. Elsewhere
+   the compiler has refused a wrong key already, and nothing is printed. A type parameter is no
+   reason for a check, since the map and the key have the same one.
+   - A number, `bool` or `str` with the code that the map stores passes after one comparison of
+     codes. An object whose node is the map's key node passes after one of addresses.
+   - Otherwise the key's type is joined with the map's. If they don't join, that is the error
+     ``this map's keys are `i64`, not `i32` ``. If the joined type has a float inside, it is the
+     error for such keys. The joined type is thrown away: a lookup changes nothing.
+2. **Find it.** An empty map finds nothing and hashes nothing. Both the hash and the comparison take
+   an integer by its value, whatever its type: its 8 bytes and then 8 bytes of its sign. The 8 bytes
+   alone aren't enough, since a weak -1 and the key 2^64 - 1 of a `map[u64, _]` have the same ones.
+3. **After a miss,** `get` gives `None`, `has` gives `false`, and `index` and `remove` report the
+   missing key.
+
+Because the check comes first, the hash never sees a tensor, a range or a float. Native code gets it
+with untyped code, in increment 7.
+
+| Lookup through `unknown` | Here | The seed 17c4f1f (run) |
+|---|---|---|
+| `has` with 1 in `[1: 7]`, a `map[i64, i64]` | `true` | `true` |
+| `has` with `1.5` or `1_i32` in it | Error | `true` |
+| `has` with `2_i32` in it | Error | Error |
+| `has` with 300 in `[1: 7]`, a `map[u8, i64]` | `false` | `false` |
+| `has` with `Option.Some(v: 1.5)`, where the keys are `Option[i64]` and hold 1 | Error | `true` |
+| `has` with `1_i32` in a map with the weak key 1 | `true` | `true` |
+
+If the owner decides otherwise, step 1 comes after a miss, and the comparison ignores the types.
+Nothing else depends on it.
+
 **Tensors.** The address at +24 points into the object itself, and the owner is 0. Both are there so
 that a slice of whole rows can later share its parent's numbers without a new layout. Only runs
 without gaps can be shared (D6), so `transpose` always copies. The elements start at 40 + 8 × rank,
@@ -1900,6 +1934,7 @@ reads another syntax and may choose other encodings.
 | Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type | As in section 5 |
 | The size of a list that grows | Worked out by a script, for items of 1, 8 and 16 bytes and five first lengths | 12,582,912 bytes at most for a million `i64`, and 1.05 items copied for each |
 | `raw.text` and `raw.node` | Type-checked and lowered by the seed | As written |
+| Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | As in the table of section 5. F16 is open |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
@@ -1933,6 +1968,12 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 | **Which of two equal numbers wins?** | The first, in `max`, `min`, `argmax`, `maximum` and `minimum` (F13, section 10). The seed gets an explicit comparison | Rust's `f32::max` doesn't promise which zero it gives, and on Linux it gave the other one |
 | **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors. | Not now. Decided again in increment 8. If the order changes, the interpreter and native code change in the same PR | By then the cost can be measured |
 | **Is a user's own module `raw` refused?** | No, it is an ordinary module (section 3) | Refusing it later would break programs, and allowing it costs nothing |
+
+### Still open
+
+| Question | What this document does until then |
+|---|---|
+| **F16: is a key of the wrong type an error if the map holds an equal number?** Only untyped code can ask. | Yes, always, as recommended to the owner ([section 5](#5-layouts), "Maps") |
 
 ### Risks
 
