@@ -31,7 +31,7 @@ data structures are the backend's input.
 | `compiler/ir/print.efe` | The canonical text, from the tables alone. |
 | `crates/efe_cli/tests/ir_reader.rs` | The gate, the invalid files, the changed fields, the mutations and the command. |
 | `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
-| `crates/efe_cli/tests/ir_files/` | Two valid files, one invalid file per rule, and `errors.txt` with the error of each. |
+| `crates/efe_cli/tests/ir_files/` | Three valid files, one invalid file per rule, and `errors.txt` with the error of each. |
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. |
 | `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
 | `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
@@ -179,7 +179,20 @@ In single runs, 16 copies (793,920 bytes) took 5.1 s, against 1.4 s for four and
 line. Two to three times the probe was the guess before it existed: about 1 s for
 the largest golden in release, and 3 to 4 s in debug.
 
-TIMES
+**The finished reader**, on the same machine and otherwise quiet, whole process
+included:
+
+| Input | Bytes | Build | Time |
+|---|---|---|---|
+| `tiny_transformer.ir`, the largest golden | 49,620 | release | 0.58 s, median of 11 (0.55 to 0.62) |
+| The same | 49,620 | debug | 3.25 s, median of 5 (2.36 to 3.54) |
+| 2,000 lines in one body | 156,749 | release | 1.95 s, median of 3 |
+| 8,000 lines in one body | 648,749 | release | 9.7 s, median of 3 |
+| The reader's own IR | 908,042 | release | 6.7 s, one run |
+
+Four times the lines in one body take 5 times as long, which includes the
+quadratic append above. The tests take 26 s in debug, on 4 threads. CI's figures are
+in the pull request.
 
 The IR of a program is 3 to 4 times its source (`enums.efe`: 10,789 bytes to
 31,526). A reader of about 60 KB would give roughly 200 KB of IR, which the
@@ -220,6 +233,37 @@ them. All were closed by wording: the printed IR doesn't change.
 | A layer's line names each of its functions, and no other `::` functions exist | Section 4 |
 | A size combines like terms, has no coefficient 0, and writes 1 only on its own | Section 6 |
 | Integers have no leading zero and no `-0`; a float constant has a point or an exponent and may start with zeros | Sections 1 and 10 |
+
+### What an independent review found
+
+An agent that got only the specification, the reader and the prelude compared them,
+and tried about a hundred files. Each finding below was confirmed by running it.
+
+| Finding | Now |
+|---|---|
+| The reader refused a type parameter called `_T`, which `efe ir` prints | Fixed. No golden or fuzzer had such a name. `valid-names.ir` does. |
+| An element-type variable called `tr` got the number of the type `str`, and the reader reported its own bug | Fixed: keys have a separator that no name has |
+| The order of variables in brackets was missing, and an example suggested another one | Section 7, and the reader checks it |
+| `return` compares its value with the return type when it runs, and nothing said so | Section 9, "Calls" |
+| Strings in `add`, comparisons, `index` and `len`; operands of two types; broadcasting; ranges of `convert` and shifts; indices; the 21 built-ins that the prelude doesn't declare; `main` and exit statuses | Section 9, "What the operations compute" |
+| `never` was described in two ways that disagree | Section 6 |
+| Which rules a reader checks and which a backend only relies on | Section 11 |
+| An op with the type `()` that can't have it, `const 1` without a type, a pattern `..`, an untyped global with a rank, a variable named like a type, structs in the prelude | The specification says so, and the reader refuses them |
+
+### Two bugs in the Rust seed, not fixed here
+
+Both are older than this branch, and both came out of the review. The owner decides
+where they go.
+
+- **A constant that reads another through a call can be evaluated first.** With `let
+  N = f(); fn f() -> i64 { g() } fn g() -> i64 { M } let M = 3;`, `efe ir` prints `@N`
+  before `@M`, and `efe run` stops with "internal error in the interpreter: constant
+  `M` used before it is computed". `order_globals` in `crates/efe_ir/src/lower/mod.rs`
+  follows the names in a constant's own expression, not those in the functions it
+  calls. The specification's order, dependencies first, is what the program needs. A
+  fix changes the printed order of programs that fail today.
+- **A constant of type `()` is an internal error.** With `fn u() {} let G = u();`, the
+  file type-checks, and `efe ir` says that the IR breaks the verifier's rules.
 
 Three things the text can't show, or the reader doesn't check:
 
@@ -333,8 +377,39 @@ The owner's answers:
 
 ## 6. Verification
 
-The probes are throwaway programs outside the repo, and none of them is the start
-of the reader. Not measured: Linux, macOS, and a quiet machine.
+```sh
+cargo test -p efe_cli --test ir_reader
+efe ir examples/enums.efe -o enums.ir
+efe run compiler/ir_check.efe -- enums.ir > again.ir   # the same bytes
+```
+
+More mutations, and the programs of the fuzzers:
+
+```sh
+EFE_IRFUZZ=2500 EFE_IRFUZZ_SEED=7 cargo test --release -p efe_cli --test ir_reader a_mutated -- --nocapture
+mkdir dump
+EFE_IR_DUMP=$PWD/dump EFE_MOVEFUZZ=400 cargo test --release -p efe_interp --test movefuzz
+EFE_IR_FILES=$PWD/dump cargo test --release -p efe_cli --test ir_reader the_named
+```
+
+Run on Windows 11 with rustc 1.95.0:
+
+- **Goldens and examples.** All 41 goldens and the four other examples that compile
+  come back byte for byte. So does the reader's own IR, 908,042 bytes.
+- **Invalid files.** 255 files, each with the error that its rule should give. I read
+  every line of `errors.txt`.
+- **The gate isn't trivial.** 70 changes, one stored field each: every one shows in the
+  text, and no two give the same text. Each op's position in the file is right.
+- **Mutations.** 10,000 changed goldens of every size, seed 2704255230: 9,645 were
+  refused with a place and a reason, 355 were valid and came back. FINALMUT
+- **Fuzzers.** FINALFUZZ
+
+**Not checked.** Linux and macOS outside CI. The mutations change files at random, so
+they rarely reach the rules that compare types; the invalid files cover those. The
+fuzzers' programs come from the four generators that exist. The rules that section 11
+of the specification lists as not checked have no test here. The descriptions of
+operations were each tried once in the interpreter or taken from its code and the
+README, not tested by a second implementation.
 
 ## 7. Related Docs
 
