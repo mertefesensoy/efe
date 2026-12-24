@@ -155,15 +155,15 @@ compares the lowered modules passes, since it tests only the tests.
 
 **Checks**, Windows 11, rustc 1.95.0:
 
-- With PR 4g merged in, 1,237 debug and 1,238 release tests pass, and no golden changed.
+- With PR 4g merged in, 1,239 debug and 1,240 release tests pass, and no golden changed.
 - One older test, `typed_inserts_cost_what_inserts_cost`, failed twice while all checks ran at once.
   It compares two times and allows 10 % and 30 ms: 748 ms against 641 in debug, and 710 ms against 615
   in release. Alone it passes, three times of three in release. A million such inserts take the same
   CPU cycles as with PR 4g's code: ratios of 1.05 and 0.90 in two sets of 15 pairs, 1.03 and 1.01 for
   a copy of the same program, and 0.82 Gcycles for the fastest run of each. So it was the load.
-- New fuzzer seeds, with no finding: 6,000 programs of movefuzz (100701), 10,000 of boundaryfuzz
-  (100702), 3,000 routes (100703), 20,000 of soundness (100704 and 100705) and 1,000 of orderfuzz
-  (100706), and as many before the merge (100501 to 100506). The map tests also pass in the soundness mode.
+- New fuzzer seeds, with no finding: 6,000 programs of movefuzz (100801), 10,000 of boundaryfuzz
+  (100802), 3,000 routes (100803), 20,000 of soundness (100804 and 100805) and 1,000 of orderfuzz
+  (100806), and as many in each of two earlier rounds (100501 to 100506, 100701 to 100706). The map tests also pass in the soundness mode.
 - Clippy, formatting and the docs are clean, and it builds on Rust 1.85. That version reports an
   unused variable, on `main` too.
 
@@ -196,6 +196,9 @@ comparisons of maps.
 itself at 0.93 to 0.99. Comparing maps gave 1.13 there, and 0.97 and 1.04 in two more sets of 13
 pairs, with the copy at 0.99 and 1.03. So these show no slowdown, but couldn't show one below about
 5 %.
+
+Short values that keep the way to a 300, in lookups and moves, take the same cycles with shared ways as
+with copies: 0.98 in 11 pairs, and 1.02 for a copy of the same program.
 
 **Not covered.** Linux and macOS outside CI.
 
