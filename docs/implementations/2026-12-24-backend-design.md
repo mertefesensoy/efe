@@ -136,6 +136,14 @@ unknown word is an error, and program code calls nothing in `raw.s` but the proc
 native program now always says `failed to write the buffered data`, also in increments 1 to 4, where other errors are given by number. And a
 pipe that doesn't wait is named as a difference: 65,536 bytes at once can fail where the seed's single lines pass.
 
+**The rest of the third check** (points 5 and 6). `None` from a line `: Option[@M]`, where `struct M[N]` declares a size, carries
+nothing, unlike a list from `: list[@M]`. The table of section 5 says so now, and that `Some(m)` takes the size from `m`.
+For `shl` and `shr` only the left operand passes on its mark. The path of a module has two cases more: an entry such as `C:main.efe`, and one in a root.
+The random generator is written down, with its seeding and `randint`. The three constants of the `bf16` listing have their values.
+
+*A question for the owner:* the sentence for F17 says "in full and no size in it is `_`". A size that is left out, as in `Option[M]`, has
+to count as `_` there. The seed does it that way, and the IR prints `M[_]` and `M` alike. The sentence itself is unchanged.
+
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
 starts a program that way, and nothing can change it. The runtime's `math.exp` and a user's module of that name differ
@@ -220,6 +228,8 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   the checker's 25 it finds 21, or 20 in a file that may call `plain` and `numbers`. The earlier one found 12. These are models of the checks: the backend's own don't exist yet.
 - **Writing to pipes that don't wait,** again with the release `efe.exe` of a24b0b4: six programs on a full pipe, and 20,000 lines through three sizes of pipe
   with a reader, beside a C program that writes 65,536 or 4,096 bytes at once (`net4\out\full.py`, `nowait.py`). No native program was run on them.
+- **Points 5 and 6,** with the same `efe.exe`: eight small programs on `Option`, `list` and `M[N]`, four on weak shifts and `&`, 26 spellings of an entry's
+  path (25 agreed with the old rule, and `C:main.efe` is the new case), and 50 numbers of `randint` against a version in Python. An entry in a root was only read.
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 
@@ -238,10 +248,9 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Not run:** `gen.py 51 100`, `52 100` and `53 100`, the random programs for the new version of the model (`_lead\probes\backend-design`).
-- **Next:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), which reached the author of this text only
-  through this note. Points 1 to 4, the nets and writing to stdout, are closed. Open are `Option[@M]` and four small ones.
-- **Then,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
-- Nothing here has run with the seed of a24b0b4 yet.
+- **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points. Nobody has checked these changes yet.
+- **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
+- With the seed of a24b0b4 only the checks for those six points have run (section 6). The other figures here come from 17c4f1f.
 
 ## 7. Related Docs
 

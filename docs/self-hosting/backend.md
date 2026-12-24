@@ -271,7 +271,9 @@ other has its own hint (read).
 > `index` on a tensor, may become a float.
 
 So the mark is part of the code, and each of those ops puts the marks of its operands into the code
-of its result. Every other op prints a code without marks. The mark of a bit operation goes the same
+of its result. For `shl` and `shr` only the left operand counts: `(x << (x / 2)) * 1.5` is 84.0 for
+a weak `x` of 7, and `((x / 2) << x) * 1.5` is an error (run). Every other op prints a code without
+marks. The mark of a bit operation goes the same
 ways, and `!` and the shifts set it too.
 
 | With a weak `x` of 7 (run in untyped code) | |
@@ -501,9 +503,11 @@ For an enum, the fields can matter too:
 | `[1, 2][0..0]`, `remove`, `pop` | On the heap | The operand's, unchanged | 6 |
 | `enum.new @std.Option::None : @std.Option[i64]` | Static | `Option[i64]` | 1, the variant |
 | The same with `Option[T]`, and with `Option[tensor[f32; _]]`, unlike a list | Static | `Option` of a node of kind 1 | 1 |
+| The same with `Option[@M]` or `Option[list[@M]]`, where `struct M[N]` declares a size. The bare name leaves it open, as `M[_]` does, and the IR prints both alike. Unlike `list[@M]`, which is in the second row | Static | `Option` of a node of kind 1. `Option[@M[3]]` is written in full, so there the node is that type | 1 |
 | `enum.new @E3::X : @E3[i64, T]`, with `enum E3[type A, type B] { X, … }` | Static | `E3` of `i64` and a node of kind 1 | 0 |
 | `enum.new @std.Option::Some(t) : @std.Option[tensor[f32; 3]]` | On the heap | Static: the line says it | 0 |
 | The same with `Option[tensor[f32; _]]`, `Option[T]` or `Option[unknown]` | On the heap | Made from `t`: `Option[tensor[f32; 3]]` if it has 3 numbers | 0 |
+| `enum.new @std.Option::Some(m) : @std.Option[@M]` | On the heap | Made from `m`: `Option[M[3]]` if its size is 3 | 0 |
 | `get` that finds nothing | The static one if the line's type is the one the map carries, else on the heap | `Option` of what the map carries | 1 |
 
 - **An enum with fields** gets a static node if the line says every parameter. Otherwise the backend
@@ -1493,8 +1497,15 @@ each (run, 15 spellings):
 | `C:/x/mod/main.efe` | `C:/x/mod\geo\shapes.efe` |
 
 The folder is what stands before the last separator, without separators and single dots at its end,
-or `.` if nothing is left. The driver makes the same path on every system, because the program runs
-on Windows.
+or `.` if nothing is left. Two cases are different:
+
+- **A drive without a separator:** `C:main.efe` gives `C:geo\shapes.efe`. The folder is `C:`, and no
+  `\` follows it (run).
+- **A file in a root** keeps the root's separator as it was typed: `C:/main.efe` gives
+  `C:/geo\shapes.efe`, and `/main.efe` gives `/geo\shapes.efe`. This is read, not run, from what the
+  seed calls (`Path::parent` and `PathBuf::push`), since a test would need a file in the root.
+
+The driver makes the same path on every system, because the program runs on Windows.
 
 For the IR reader that is 2,748 places, 33 KB, and 1,633 lines, 26 KB with 81 KB of text (counted on
 its IR). The executable contains those source lines, which the owner accepted with D8.
@@ -1953,7 +1964,26 @@ rounded (read in `builtins.rs` and `rng.rs`):
 | `normal`, `uniform` | mean + std × z, and low + (high - low) × u, in `f64`. Unless the type is a typed `f64`, that is rounded to `f32`, and then to the type |
 | `sample` | The target is `unit` × the sum of the weights, one for each row, and **always with 53 bits,** also for logits in `f32`. The result is the first index whose running sum is above it. If rounding leaves none, it is the last index with a weight above 0 |
 
-The generator was written again from these lines, in Python: 14 draws of `normal` and `uniform` in
+**Where the random words come from** (read in `rng.rs`). All sums and products here are modulo 2^64,
+and `rotl` turns a word to the left:
+
+- **The generator** is xoshiro256\*\*, with four words s₀ to s₃. A word is
+  rotl(s₁ × 5, 7) × 9. Then t = s₁ << 17, and in this order s₂ ^= s₀, s₃ ^= s₁, s₁ ^= s₂, s₀ ^= s₃,
+  s₂ ^= t, s₃ = rotl(s₃, 45).
+- **The start** is four outputs of SplitMix64, s₀ first, whose state x begins as the seed, 0 without
+  `--seed`. One output: x += `0x9E3779B97F4A7C15`, z = x, z = (z ^ (z >> 30)) ×
+  `0xBF58476D1CE4E5B9`, z = (z ^ (z >> 27)) × `0x94D049BB133111EB`, and it gives z ^ (z >> 31).
+- **`randint(low, high, n)`** uses Lemire's method. s = high - low, and m = the next word × s, in
+  128 bits. While the low half of m is below (2^64 - s) mod s, the word is thrown away and the next
+  one taken. The number is low + the high half of m. If s is 2^64, which only the whole range of
+  `i64` has, it is low + the word itself.
+- **There is one generator for the whole program,** and each op takes its words in the order in which
+  the program runs.
+
+Written again from these lines in Python, 50 numbers of `randint` are the interpreter's, from two
+seeds and six ranges, with 14 words thrown away and the whole range of `i64` among them (run).
+
+The other draws were written again too, in Python: 14 draws of `normal` and `uniform` in
 mixed precision and 40 of `sample` are the seed's (run). With a kept number for each precision 11 of
 the 14 differ, and with 24 bits 5 of the 40.
 
@@ -2151,12 +2181,13 @@ What its callers do with an error:
 
 **A known difference: a pipe that doesn't wait,** made with `PIPE_NOWAIT`. Windows takes a request
 there as a whole or not at all. So one that is larger than the free space gives 0, unless a reader
-is waiting already. The seed writes line by line, and a native program up to 65,536 bytes at once. So a native program can stop with the
-error above where the seed doesn't. With a reader that emptied the pipe all the time, the seed wrote
-20,000 lines through pipes of 4,096, 65,536 and 262,144 bytes. A C program that wrote 65,536 bytes
-at a time stopped each time, after one, two and five writes (run). If nobody reads, the seed stops as
-well (run). It takes an unusual parent process to get there: Git Bash makes pipes that wait (run).
-Writing smaller pieces wouldn't cure it, since requests of 4,096 bytes failed too.
+is waiting already. The seed writes line by line, and a native program up to 65,536 bytes at once.
+So a native program can stop with the error above where the seed doesn't. With a reader that emptied
+the pipe all the time, the seed wrote 20,000 lines through pipes of 4,096, 65,536 and 262,144 bytes.
+A C program that wrote 65,536 bytes at a time stopped each time, after one, two and five writes
+(run). If nobody reads, the seed stops as well (run). It takes an unusual parent process to get
+there: Git Bash makes pipes that wait (run). Writing smaller pieces wouldn't cure it, since requests
+of 4,096 bytes failed too.
 
 `WriteConsoleW` counts in units of UTF-16, and `write_all` for a console goes on in the same way.
 `ReadFile` may give fewer bytes than asked too: reading goes on until it gives 0, which is the end
@@ -2344,9 +2375,11 @@ need a row:
   `vzeroupper`, in the same order.
 - `vcmpps` uses 1 (less, false for NaN) and 3 (either is NaN). `vroundps` uses 8 (nearest, ties to
   even), 9 (down) and 10 (up). `vcvtps2ph` uses 0 (nearest, ties to even).
-- **`bf16` rounds with integers,** as below. Nothing is added to a NaN, since that could carry into
-  its sign or make it an infinity. Its upper half stays, and 0x40 makes it quiet. So the fixed NaN
-  `7fc00000` becomes `7fc0`, as section 10 asks.
+- **`bf16` rounds with integers,** as below. Its three constants have 4 bytes each:
+  `rt.raw.lowest_bit` is 1, `rt.raw.below_half` is `0x7fff`, and `rt.raw.quiet_bit` is `0x40`.
+  Nothing is added to a NaN, since that could carry into its sign or make it an infinity. Its upper
+  half stays, and 0x40 makes it quiet. So the fixed NaN `7fc00000` becomes `7fc0`, as section 10
+  asks.
 - **A scalar beside a tensor** is converted once, before the loop, also in `maximum` and `minimum`
   (F15, decision 304).
 
