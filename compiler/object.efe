@@ -168,7 +168,7 @@ fn plain(s: str, capitals: bool) -> bool {
 
 /// True if `s` is a name in the assembly dialect: letters, digits, `_`, `.` and `$`, with a
 /// letter or `_` first, and with a `.` somewhere or `_` first. No register or word of the
-/// assembler looks like that.
+/// assembler looks like that. `__imp_` alone, an import slot without a function, isn't one.
 pub fn is_name(s: str) -> bool {
     let mut dot = false;
     for i in 0..len(s) {
@@ -180,7 +180,7 @@ pub fn is_name(s: str) -> bool {
         }
         dot = dot || c == 46;
     }
-    len(s) > 0 && (dot || s[0] == 95)
+    len(s) > 0 && (dot || s[0] == 95) && s != "__imp_"
 }
 
 /// `o` as text, for tests: `object.md` has the format. Two objects have the same
