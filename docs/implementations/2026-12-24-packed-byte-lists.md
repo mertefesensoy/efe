@@ -233,6 +233,17 @@ formatter and clippy ran again and are clean.
 The change for F16 will meet this work in `map.rs`. `key_hash` has an arm for bytes beside the one
 for `i64`, and `key_eq` compares bytes with another form through the rule for two numbers.
 
+### Where this stopped (2026-12-24, 19:19)
+
+The owner stopped all tracks because usage ran low. Written by the lead from the commits and logs.
+
+- **Done:** P1 to P3, rebased onto a24b0b4, with a full test run at c59a672. After it only tests and this record changed.
+- **P4 is open:** the long comparisons with the fuzzers and new seeds, soundness mode included, and speed and memory with the other tracks paused.
+- **The planted faults** (`_lead\probes\packed\faults.py`) stopped while the tenth was built. The first nine rows are in `faults.txt`: the run without
+  a fault passed, and each of the eight faults was noticed.
+- **The independent check** (from 35ab837 on) has no result yet. One of its scripts stopped with an error of its own.
+- **A second small rebase** comes when EFE's change for F16 is merged (draft PR 44).
+
 ## 7. Related Docs
 
 - Decisions 169, 199, 208 and 223 in [memory/MEMORY.md](../../memory/MEMORY.md)
