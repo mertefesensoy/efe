@@ -1326,7 +1326,7 @@ cold block. So when an error is reported, each open frame has the place of its r
 - A frame with place 0 is skipped. Runtime functions store 0 on entry and never anything else, so an
   error inside `rt.list.push` is reported at the `push`.
 - The first place that isn't 0 is the error's. The next ten are `called from` notes, and the rest
-  are counted: `and 990 more calls`.
+  are counted: `and 990 more calls`, or `and 1 more call`.
 
 An op that can't fail doesn't store a place, so a frame may hold an old one. That is harmless,
 because no report can start or pass there without a newer store.
@@ -2246,7 +2246,7 @@ and its names are free.
 | `rt.start.begin()` | Asks for the handle of stdout. `_start` calls it first |
 | `rt.start.finish(status: u64)` | Writes what is left in the buffer, and ends the program |
 | `rt.print.int(v: i64)`, `rt.print.uint(v: u64)`, `rt.print.bool(v: bool)` | One value. `uint` is also for `u8` |
-| `rt.print.text(s: u64)` | The bytes of a text, as they are, without quotes. Also for `()`, which a function without a result gives, and for the name of an argument: `print(n: 4)` prints `n: 4`, and `print(s: "")` prints `s: ` with the space |
+| `rt.print.text(s: u64)` | The bytes of a text, as they are, without quotes. Also for `()`, which a function without a result gives, and for the name of an argument: `print(n: 4_i64)` prints `n: 4`, and `print(s: "")` prints `s: ` with the space |
 | `rt.print.space()`, `rt.print.line()` | Between two values, and at the end |
 | `rt.fail.add_i64(a: i64, b: i64)`, `sub_i64`, `mul_i64` | An overflow. The function computes the exact result again for its message |
 | `rt.fail.add_u64(a: u64, b: u64)`, `sub_u64`, `mul_u64`, `neg_u64(a: u64)` | The same |
@@ -2311,6 +2311,10 @@ _start:
   int3
 ```
 
+**A bare number is refused in `print` and in a conversion** until increment 2, as in `print(4)` or
+`u8(300)`. It is an `{integer}` in the IR (run). `4_i64`, `let x: i64 = 300;` and an argument for an
+`i64` have a type, and are fine.
+
 **Every message of increment 1** (each run in the seed, with status 3). `V` is the exact result, and
 `L` and `H` are the limits of the type:
 
@@ -2319,7 +2323,7 @@ _start:
 | `+ - * /` or `-x` outside the type | `` `+` overflows `i64`: V is outside L to H `` | as below |
 | A product above 2^127 - 1, so only of two `u64` | `` `A * B` overflows `u64`, which holds L to H `` | `no integer type holds it …` |
 | A divisor of 0 | `integer division by zero: 5 / 0`, `integer remainder by zero: 5 % 0` | none |
-| `u8(300)`, `u64(-1)`, `i64(9223372036854775808_u64)` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | none |
+| `u8(x)` with an `i64` of 300, `u64(x)` with one of -1, `i64(x)` with a `u64` of 2^63 | `` can't convert 300 to `u8`, which holds 0 to 255 `` | none |
 | The smallest `i64` `% -1` | None: it is 0. `idiv` would trap (section 10) | |
 | A call too many | `too many nested calls: the limit is 1000` | `a recursion this deep usually never ends; check its base case` |
 
@@ -2343,11 +2347,12 @@ G = note: called from PATH:LINE:COLUMN
 G = note: and 990 more calls
 ```
 
-- The column counts characters, not bytes, from 1. The padding has one space for each character
-  before it, but a tab stays a tab.
+- The column counts characters, not bytes, from 1. A byte-order mark at the start of the file counts
+  as none. The padding has one space for each character before it, but a tab stays a tab.
 - There is one `^` for each character, at least one, and only up to the end of the first line if the
   expression goes on below. The backend counts them when it compiles (section 9).
-- Ten notes at most, then the line with the rest.
+- Ten notes at most, then the line with the rest. If only one is left, it is `and 1 more call`,
+  without the `s` (run).
 
 **Strings** in increment 1 are constants with count 0, so nothing counts them yet. Their +8, the
 address of the type node, is 0 until increment 3, since nothing reads it before. `==` on them comes
