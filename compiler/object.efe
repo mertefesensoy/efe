@@ -12,6 +12,8 @@
 // - A relocation's field lies inside its section's bytes, and no two overlap.
 //   `relocs` is ordered by section and then by offset.
 // - The bytes at a relocation hold its addend, as in COFF. See `Reloc`.
+// - Every symbol's name is one that the assembly dialect allows (`assembly.md`), and
+//   the slot of the import `F` is named `__imp_F`.
 //
 // `broken` checks all of them.
 //
@@ -61,7 +63,7 @@ pub struct Section {
 }
 
 pub struct Symbol {
-    /// As the assembly text spells it.
+    /// As the assembly text spells it: see `is_name`.
     name: str;
     place: Place;
     /// The line of the assembly text that defines it, or first uses an import.
@@ -164,6 +166,23 @@ fn plain(s: str, capitals: bool) -> bool {
     len(s) > 0
 }
 
+/// True if `s` is a name in the assembly dialect: letters, digits, `_`, `.` and `$`, with a
+/// letter or `_` first, and with a `.` somewhere or `_` first. No register or word of the
+/// assembler looks like that.
+pub fn is_name(s: str) -> bool {
+    let mut dot = false;
+    for i in 0..len(s) {
+        let c = s[i];
+        let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+        let other = (c >= 48 && c <= 57) || c == 46 || c == 36;
+        if !letter && (i == 0 || !other) {
+            return false;
+        }
+        dot = dot || c == 46;
+    }
+    len(s) > 0 && (dot || s[0] == 95)
+}
+
 /// `o` as text, for tests: `object.md` has the format. Two objects have the same
 /// text only if they are equal.
 pub fn text(o: Object) -> str {
@@ -230,6 +249,10 @@ pub fn broken(o: Object) -> str {
     let mut symbols: map[str, bool] = [:];
     let mut slots = 0;
     for s in o.symbols {
+        // The name isn't shown, since it may hold anything, a line break too.
+        if !is_name(s.name) {
+            return f"the symbol of line {s.line} has a name that the assembly dialect doesn't allow";
+        }
         if has(symbols, s.name) {
             return f"symbol {s.name} is there twice";
         }
@@ -246,6 +269,14 @@ pub fn broken(o: Object) -> str {
         };
         if !ok {
             return f"symbol {s.name} is outside its section, or its import is missing or out of order";
+        }
+        match s.place {
+            Place.Slot(import) => {
+                if s.name != "__imp_" + o.imports[import].name {
+                    return f"symbol {s.name} is the slot of the import {o.imports[import].name}, which is named __imp_{o.imports[import].name}";
+                }
+            }
+            Place.In(section, offset) => {}
         }
     }
     if slots != len(o.imports) {
