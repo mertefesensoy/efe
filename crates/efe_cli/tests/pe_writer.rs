@@ -17,8 +17,10 @@ use efe_ir::Module;
 /// The contract's shared example, which prints `Hello, Efe!` and exits with 42.
 const HELLO: &str = include_str!("pe_files/hello.obj.txt");
 /// Prints the lines of a table that it reaches through absolute addresses only. Its text
-/// is in `pointers.s`, like that of the next one in `dump.s`.
+/// is in `pointers.s`, like those of the next two in `frames.s` and `dump.s`.
 const POINTERS: &str = include_str!("pe_files/pointers.obj.txt");
+/// Lets Windows walk its stack by its unwind tables. It has every kind of section.
+const FRAMES: &str = include_str!("pe_files/frames.obj.txt");
 /// Writes its own memory. [`dumping`] adds sections to it.
 const DUMP: &str = include_str!("pe_files/dump.obj.txt");
 
@@ -33,6 +35,7 @@ const MODULES: &[&str] = &[
     "object",
     "pe/buffer",
     "pe/bases",
+    "pe/functions",
     "pe/imports",
     "pe/write",
     "pe/read",
@@ -229,13 +232,15 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
     // The sections: the object's, and an `.rdata` where only the imports need one.
     let own = |name: &str| o.sections.iter().find(|s| s.0 == name);
     let absolute = o.relocs.iter().filter(|r| r.2 == "addr64");
-    let expected = [".text", ".rdata", ".data", ".bss", ".reloc"]
-        .into_iter()
-        .filter(|n| match *n {
-            ".rdata" => own(n).is_some() || !wanted.is_empty(),
-            ".reloc" => absolute.clone().count() > 0,
-            _ => own(n).is_some(),
-        });
+    let expected = [
+        ".text", ".rdata", ".data", ".bss", ".pdata", ".xdata", ".reloc",
+    ]
+    .into_iter()
+    .filter(|n| match *n {
+        ".rdata" => own(n).is_some() || !wanted.is_empty(),
+        ".reloc" => absolute.clone().count() > 0,
+        _ => own(n).is_some(),
+    });
     let names = image.sections.iter().map(|s| s.name.as_str());
     ensure(names.eq(expected), "the sections differ")?;
     ensure(
@@ -365,19 +370,22 @@ fn listing(file: &[u8]) -> String {
     out + &format!("{} bytes\n", file.len())
 }
 
-/// The same bytes on every system. `EFE_BLESS=1` rewrites the listing: read the
-/// difference, and run the program on Windows, before it is committed.
+/// The same bytes on every system: the shared example, and a program with every kind of
+/// section. `EFE_BLESS=1` rewrites the listings: read the difference, and run the programs
+/// on Windows, before it is committed.
 #[test]
-fn the_shared_example_has_the_golden_bytes() {
+fn two_programs_have_the_golden_bytes() {
     on_large_stack(|| {
         let folder = Folder::new("golden");
-        let found = listing(&folder.write(HELLO).expect("it is written"));
-        let path = root().join("crates/efe_cli/tests/pe_files/hello.exe.txt");
-        if std::env::var_os("EFE_BLESS").is_some() {
-            std::fs::write(&path, &found).expect("write the listing");
+        for (name, text) in [("hello", HELLO), ("frames", FRAMES)] {
+            let found = listing(&folder.write(text).expect("it is written"));
+            let path = root().join(format!("crates/efe_cli/tests/pe_files/{name}.exe.txt"));
+            if std::env::var_os("EFE_BLESS").is_some() {
+                std::fs::write(&path, &found).expect("write the listing");
+            }
+            let golden = std::fs::read_to_string(&path).expect("read the listing");
+            assert_eq!(found, golden.replace("\r\n", "\n"), "{name}");
         }
-        let golden = std::fs::read_to_string(&path).expect("read the listing");
-        assert_eq!(found, golden.replace("\r\n", "\n"));
     });
 }
 
@@ -387,7 +395,7 @@ fn the_shared_example_has_the_golden_bytes() {
 fn a_change_of_any_byte_is_noticed() {
     on_large_stack(|| {
         let folder = Folder::new("bytes");
-        for text in [HELLO, POINTERS] {
+        for text in [HELLO, POINTERS, FRAMES] {
             let file = folder.write(text).expect("it is written");
             let o = object(text);
             matches(&o, &file).expect("the file itself passes");
@@ -506,21 +514,6 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
         (
             bss(0x7700_0001),
             ".bss has 1996488705 bytes, more than the 1996488704 that Windows 11 took for a whole program when it was measured (build 26300)",
-        ),
-        // Not written yet (pe-3).
-        (
-            changed(
-                "symbol _start",
-                "section .pdata align 4 size 1\n  00\nsymbol _start",
-            ),
-            ".pdata isn't supported yet",
-        ),
-        (
-            changed(
-                "symbol _start",
-                "section .xdata align 4 size 1\n  00\nsymbol _start",
-            ),
-            ".xdata isn't supported yet",
         ),
         // The rules of `object.broken`, as far as a text can break them.
         (
@@ -887,6 +880,119 @@ fn the_table_of_addresses_has_these_bytes() {
             [0x7000, 12, 0x0000_A003],
         ];
         assert_eq!(table(file), blocks.concat());
+    });
+}
+
+/// `HELLO` with a `.pdata`. The first two places of an entry are counted from `_start`,
+/// whose code has 63 bytes, and the third one from `unwind.0`, the first of two records of
+/// 8 bytes in `.xdata`. The lines of the fields are 40, 41 and so on.
+fn with_functions(entries: &[[i32; 3]]) -> String {
+    let fields = entries.iter().flatten();
+    let bytes: Vec<u8> = fields.flat_map(|n| n.to_le_bytes()).collect();
+    let record = "01 04 02 05 04 03 01 50";
+    let sections = format!(
+        "section .pdata align 4 size {}\n{}section .xdata align 4 size 16\n  {record} {record}\nsymbol _start",
+        bytes.len(),
+        rows(&bytes),
+    );
+    let text = changed("symbol _start", &sections);
+    let mut text = text.replacen("reloc", "symbol unwind.0 .xdata 0 line 30\nreloc", 1);
+    for k in 0..3 * entries.len() {
+        let symbol = if k % 3 == 2 { "unwind.0" } else { "_start" };
+        text += &format!("reloc .pdata {} rva32 {symbol} line {}\n", 4 * k, 40 + k);
+    }
+    text
+}
+
+/// Windows looks a function up by halving `.pdata`, and reads a record only at a multiple
+/// of 4. The writer refuses a table that breaks this, and changes nothing in it.
+#[test]
+fn unwind_tables_are_in_order_and_complete() {
+    let one = with_functions(&[[0, 63, 0]]);
+    let edit = |from: &str, to: &str| {
+        assert_eq!(one.matches(from).count(), 1, "{from:?}");
+        one.replace(from, to)
+    };
+    let bytes = "size 12\n  00 00 00 00 3f 00 00 00 00 00 00 00\n";
+    let last = "reloc .pdata 8 rva32 unwind.0 line 42\n";
+    let no_records = edit(last, "reloc .pdata 8 rva32 _start line 42\n");
+    let start = no_records.find("section .xdata").expect("it has records");
+    let end = no_records.find("symbol _start").expect("it has an entry");
+    let no_records = no_records.replacen(&no_records[start..end], "", 1);
+    let no_records = no_records.replace("symbol unwind.0 .xdata 0 line 30\n", "");
+
+    let fits = [
+        // Without a gap, and with a large one. Each entry has a record of its own, whose
+        // prologue has 4 bytes, so no function is shorter.
+        with_functions(&[[0, 16, 0], [16, 63, 8]]),
+        with_functions(&[[0, 4, 8], [59, 63, 0]]),
+    ];
+    let order = "entry 2 of .pdata starts before the end of entry 1";
+    let empty = "entry 1 of .pdata ends where it starts, or before";
+    let none = "entry 1 of .pdata has no unwind record in .xdata";
+    let place = |n: i32| {
+        let why = format!(
+            "the unwind record of entry 2 of .pdata is at {n} in .xdata, and it must be at a multiple of 4"
+        );
+        (with_functions(&[[0, 16, 0], [16, 63, n]]), why, 45)
+    };
+    let size = |n: usize| format!(".pdata has {n} bytes, and each of its entries has 12");
+    let refused = [
+        (
+            with_functions(&[[16, 63, 0], [0, 16, 0]]),
+            order.to_owned(),
+            43,
+        ),
+        (
+            with_functions(&[[0, 17, 0], [16, 63, 0]]),
+            order.to_owned(),
+            43,
+        ),
+        (with_functions(&[[0, 0, 0]]), empty.to_owned(), 41),
+        (with_functions(&[[16, 15, 0]]), empty.to_owned(), 41),
+        (with_functions(&[[0, 63, 16]]), none.to_owned(), 42),
+        (with_functions(&[[0, 63, -4]]), none.to_owned(), 42),
+        (no_records, none.to_owned(), 42),
+        place(1),
+        place(2),
+        place(3),
+        place(15),
+        // 4 bytes too many and 4 too few. The line is the last one with a place.
+        (
+            edit(
+                bytes,
+                "size 16\n  00 00 00 00 3f 00 00 00 00 00 00 00 00 00 00 00\n",
+            ),
+            size(16),
+            42,
+        ),
+        (
+            edit(bytes, "size 8\n  00 00 00 00 3f 00 00 00\n").replace(last, ""),
+            size(8),
+            41,
+        ),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("functions");
+        for text in &fits {
+            let file = folder
+                .write(text)
+                .unwrap_or_else(|e| panic!("{e} for:\n{text}"));
+            matches(&object(text), &file).expect("a sound program");
+        }
+        for (text, want, line) in &refused {
+            let error = folder.write(text).expect_err(want);
+            assert_eq!(
+                error,
+                format!(": {want} (line {line} of the assembly text)")
+            );
+        }
+        // Without a relocation there is no line.
+        let plain = "section .pdata align 4 size 1\n  00\nsymbol _start";
+        let error = folder
+            .write(&changed("symbol _start", plain))
+            .expect_err("too short");
+        assert_eq!(error, format!(": {}", size(1)));
     });
 }
 
@@ -1293,5 +1399,129 @@ fn windows_leaves_an_address_alone_that_the_table_does_not_name() {
             let want = if named { base } else { pe_image::PREFERRED };
             assert_eq!(eight(8 + field - 0x1000), want + field as u64);
         }
+    });
+}
+
+/// One walk of the stack by `frames.s`: where it started, and the addresses that Windows
+/// found, from the innermost frame out. An address outside the program is `None`.
+#[cfg(windows)]
+struct Walk {
+    fault: Option<usize>,
+    found: Vec<Option<usize>>,
+}
+
+/// The walks in the output of `frames.s`, whose entry is the program's 0x1000th byte.
+#[cfg(windows)]
+fn walks(output: &[u8], size: usize) -> Vec<Walk> {
+    let read = |walk: &[u8]| {
+        let words = walk.chunks(8);
+        let words: Vec<u64> = words
+            .map(|w| u64::from_le_bytes(w.try_into().expect("whole words")))
+            .collect();
+        let base = words[0] - 0x1000;
+        let place = |word: u64| {
+            let at = usize::try_from(word.checked_sub(base)?).ok()?;
+            (at < size).then_some(at)
+        };
+        let count = usize::try_from(words[2]).expect("a small number");
+        Walk {
+            fault: place(words[1]),
+            found: words[3..3 + count].iter().map(|&w| place(w)).collect(),
+        }
+    };
+    assert_eq!(output.len() % 520, 0, "each walk has 65 words");
+    output.chunks(520).map(read).collect()
+}
+
+/// Windows finds every caller by the tables: from the innermost of 26 frames, with frames of
+/// 32 to 8,192 bytes, and from the filter that it calls after a fault there.
+#[cfg(windows)]
+#[test]
+fn windows_walks_the_stack_by_the_unwind_tables() {
+    on_large_stack(|| {
+        let folder = Folder::new("frames");
+        let file = folder.write(FRAMES).expect("it is written");
+        let o = object(FRAMES);
+        matches(&o, &file).expect("a sound program");
+        let image = pe_image::check(&file).expect("a sound program");
+        let memory = image.load(pe_image::PREFERRED, |_| 0);
+        let (output, exit) = run_program(&folder, "frames", &file);
+        assert_eq!(exit, Some(7), "the filter ends the program");
+        let walks = walks(&output, image.size);
+        assert_eq!(walks.len(), 2);
+
+        // The function around an address, and its start.
+        let function = |at: usize| {
+            let all = image.functions.iter();
+            let f = all.filter(|f| f.contains(&at)).collect::<Vec<_>>();
+            assert_eq!(f.len(), 1, "{at:#x} is in no function");
+            let is_start = |p: &Place| matches!(p, Place::In(s, n) if s == ".text" && n + 0x1000 == f[0].start);
+            let mut names = o.symbols.iter().filter(|(_, p)| is_start(p));
+            (names.next().expect("it has a name").0.as_str(), f[0].start)
+        };
+        // Checks that `found` is in `names`, one after the other, and then outside.
+        // Each address but the first must follow a call of the function before it.
+        let check = |found: &[Option<usize>], names: &[&str]| {
+            let inside: Vec<usize> = found.iter().map_while(|&a| a).collect();
+            let functions: Vec<_> = inside.iter().map(|&a| function(a)).collect();
+            let found_names: Vec<&str> = functions.iter().map(|f| f.0).collect();
+            assert_eq!(found_names, names);
+            for (i, &at) in inside.iter().enumerate().skip(1) {
+                let distance = i32::from_le_bytes(memory[at - 4..at].try_into().expect("4"));
+                let to = i64::try_from(at).expect("small") + i64::from(distance);
+                assert_eq!(memory[at - 5], 0xE8, "a call is before {at:#x}");
+                assert_eq!(to, i64::try_from(functions[i - 1].1).expect("small"));
+            }
+            assert!(found.len() > inside.len(), "Windows itself called `_start`");
+            assert!(found[inside.len()..].iter().all(Option::is_none));
+        };
+        let mut callers = vec!["fn.last"];
+        callers.extend(["fn.deep"; 21]);
+        callers.extend(["fn.outer", "_start"]);
+
+        assert_eq!(walks[0].fault, None);
+        check(&walks[0].found, &[&["fn.trace"], &callers[..]].concat());
+
+        // From the filter through Windows to the fault, and on from there.
+        let found = &walks[1].found;
+        let fault = walks[1].fault.expect("the fault is in the program");
+        assert_eq!(memory[fault..fault + 3], [0x48, 0x8B, 0x00]);
+        assert_eq!(
+            [found[0], found[1]].map(|a| function(a.expect("inside")).0),
+            ["fn.trace", "fn.filter"]
+        );
+        let at = found
+            .iter()
+            .position(|&a| a == Some(fault))
+            .expect("it finds the fault");
+        assert!(at > 2 && found[2..at].iter().all(Option::is_none));
+        check(&found[at..], &callers);
+    });
+}
+
+/// The control for the test above: the same program without its tables. The walk goes
+/// astray, and Windows never gets to the filter.
+#[cfg(windows)]
+#[test]
+fn windows_loses_its_way_without_the_unwind_tables() {
+    let start = FRAMES.find("section .pdata").expect("it has tables");
+    let end = FRAMES.find("symbol _start").expect("it has an entry");
+    let text = FRAMES.replacen(&FRAMES[start..end], "", 1);
+    let table = |l: &&str| l.contains(".pdata") || l.contains(".xdata");
+    let text: String = text
+        .lines()
+        .filter(|l| !table(l))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    on_large_stack(|| {
+        let folder = Folder::new("no_tables");
+        let file = folder.write(&text).expect("it is written");
+        matches(&object(&text), &file).expect("a sound program");
+        let (output, exit) = run_program(&folder, "no tables", &file);
+        assert_eq!(exit, Some(-0x3FFF_FFFB), "the fault ends the program");
+        let walks = walks(&output, 0x8000);
+        assert_eq!(walks.len(), 1, "the filter didn't run");
+        let inside = walks[0].found.iter().flatten().count();
+        assert!(inside < 25, "{:x?}", walks[0].found);
     });
 }

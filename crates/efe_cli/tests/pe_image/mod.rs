@@ -7,6 +7,8 @@
 //! every byte of the file has one right value once the object is known.
 //! [`Image::load`] does what Windows does with a program.
 
+use std::ops::Range;
+
 /// One function of a DLL, and the slot where the program looks for its address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Import {
@@ -38,6 +40,8 @@ pub struct Image<'a> {
     pub tables: Option<usize>,
     /// The places in memory of the addresses that Windows corrects, in ascending order.
     pub addresses: Vec<usize>,
+    /// The functions that Windows can unwind, by their places in memory and in their order.
+    pub functions: Vec<Range<usize>>,
     pub entry: usize,
     /// Its size in memory.
     pub size: usize,
@@ -52,11 +56,13 @@ const HEADERS: usize = 0x188;
 pub const PREFERRED: u64 = 0x1_4000_0000;
 
 /// The names a section can have, in the order of the file, with their rights.
-const KINDS: [(&str, u32); 5] = [
+const KINDS: [(&str, u32); 7] = [
     (".text", 0x6000_0020),
     (".rdata", 0x4000_0040),
     (".data", 0xC000_0040),
     (".bss", 0xC000_0080),
+    (".pdata", 0x4000_0040),
+    (".xdata", 0x4000_0040),
     (".reloc", 0x4200_0040),
 ];
 
@@ -182,6 +188,7 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
         imports: Vec::new(),
         tables: None,
         addresses: Vec::new(),
+        functions: Vec::new(),
         entry,
         size: size_in_memory,
         stack_reserve: field(72, 8)?,
@@ -190,6 +197,7 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
     image.imports = image.directories()?;
     image.tables = image.imports.iter().map(|i| i.slot).min();
     image.addresses = image.corrections()?;
+    image.functions = image.functions()?;
     Ok(image)
 }
 
@@ -318,11 +326,56 @@ impl Image<'_> {
         Ok(out)
     }
 
+    /// Checks `.pdata`: for each function 12 bytes, which are its start, its end and the
+    /// place of its unwind record. Windows needs them in the order of the addresses.
+    fn functions(&self) -> Result<Vec<Range<usize>>, String> {
+        let Some(s) = self.section(".pdata") else {
+            return match self.directory(3)? {
+                (0, 0) => Ok(Vec::new()),
+                _ => Err("there is a table of functions without a .pdata".to_owned()),
+            };
+        };
+        if self.directory(3)? != (s.rva, s.size) || s.size % 12 != 0 {
+            return Err("directory 3 isn't .pdata, or an entry is cut off".to_owned());
+        }
+        let records = self.section(".xdata").ok_or("there is no .xdata")?;
+        let code = &self.sections[0];
+        let b = &self.file[s.at..s.at + s.size];
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for at in (0..b.len()).step_by(12) {
+            let (start, end) = (size(b, at)?, size(b, at + 4)?);
+            let free = out.last().map_or(code.rva, |r| r.end);
+            if start < free || end <= start || end > code.rva + code.size {
+                return Err(format!(
+                    "the function {start:#x} to {end:#x} is out of place"
+                ));
+            }
+            self.record(records, size(b, at + 8)?, end - start)?;
+            out.push(start..end);
+        }
+        Ok(out)
+    }
+
+    /// Checks the unwind record at `rva` for a function of `length` bytes: 4 bytes, and 2
+    /// for each step of the prologue. An odd number of steps is followed by 2 more bytes.
+    fn record(&self, s: &Section, rva: usize, length: usize) -> Result<(), String> {
+        let at = rva.checked_sub(s.rva).filter(|at| at + 4 <= s.size);
+        let at = at.ok_or_else(|| format!("the unwind record {rva:#x} isn't in .xdata"))?;
+        same("what is left of an unwind record's place", rva % 4, 0)?;
+        let b = &self.file[s.at + at..s.at + s.size];
+        same("an unwind record's version", b[0], 1)?;
+        let steps = usize::from(b[2]).next_multiple_of(2);
+        if usize::from(b[1]) > length || 4 + 2 * steps > b.len() {
+            return Err(format!("the unwind record {rva:#x} is too long"));
+        }
+        Ok(())
+    }
+
     /// Checks the other data directories and reads the import tables. The block of tables
     /// must fill the end of `.rdata` without a gap: slots, directory, lookup table,
     /// the functions' names and the DLLs' names.
     fn directories(&self) -> Result<Vec<Import>, String> {
-        for i in (0..16).filter(|i| ![1, 5, 12].contains(i)) {
+        for i in (0..16).filter(|i| ![1, 3, 5, 12].contains(i)) {
             if self.directory(i)? != (0, 0) {
                 return Err(format!("directory {i} isn't empty"));
             }
