@@ -6,7 +6,8 @@
 //! `EFE_BYTEFUZZ` sets the count (400 by default), `EFE_BYTEFUZZ_SEED` the seed.
 //! `EFE_BYTEFUZZ_DIGEST` names a file that gets a line for each program: its
 //! number, how it ended and a hash of all it printed. Two builds of the
-//! interpreter that agree write the same file.
+//! interpreter that agree write the same file. `EFE_BYTEFUZZ_COUNTS=1` prints how
+//! many programs ran each kind of statement and met each error.
 //!
 //! Lookups by floats or tensors are left out: whether they find an integer key
 //! is an open question of the packed byte lists' record.
@@ -485,7 +486,7 @@ fn random_byte_lists_run_the_same_with_moves_off() {
         "{count} programs (seed {seed}): {ok} same output, {} same error ({unplanned} before a risky statement), 0 different",
         count - ok
     );
-    if std::env::var_os("EFE_REACHED").is_some() {
+    if std::env::var_os("EFE_BYTEFUZZ_COUNTS").is_some() {
         eprintln!("{ran:#?}\n{errors:#?}");
     }
     assert!(ok * 10 > count * 6, "only {ok} of {count} ran to the end");

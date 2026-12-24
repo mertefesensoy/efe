@@ -24,7 +24,7 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | `docs/implementations/2026-12-24-packed-byte-lists.md` | This record. |
 | `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. |
 | `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
-| `crates/efe_interp/tests/bytelists.rs` | New: 91 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
+| `crates/efe_interp/tests/bytelists.rs` | New: 99 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
 | `crates/efe_interp/tests/bytefuzz.rs` | New: random programs dense in byte lists, with moves on and off, and a digest to compare two builds. |
 | `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. |
 | `crates/efe_interp/tests/footprint.rs` | Five ways to hold 1,000,000 bytes, without a limit until P3. |
@@ -61,12 +61,13 @@ No other error text changes, and no golden did.
 `17c4f1f`, and I read each one. Its mixed comparisons run for `u8`, `i32` and `i64`, and must
 differ only in the type's name.
 
-`bytefuzz.rs` finds what nobody thought of. It draws from 76 kinds of statement, each of which
+`bytefuzz.rs` finds what nobody thought of. It draws from 82 kinds of statement, each of which
 prints its name when it ends, so the test can require that every kind ran. A quarter of the
-programs get one of 40 statements that are mostly errors, in their second round. Moves on
+programs get one of 44 statements that are mostly errors, in their second round. Moves on
 against off can't see a fault that both share. For that, `EFE_BYTEFUZZ_DIGEST` writes a hash of
 each program's output and error, and the unpacked and the packed interpreter must write the same
-file.
+file. Both must come from the same base: after a rebase, the unpacked one is built again from the
+rebased tests.
 
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
 path in the first and the third of the three equalities, whose meanings differ. Map keys keep
@@ -120,10 +121,10 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
 **P1**, on the interpreter as piece 1 left it, still unpacked
 
 - `cargo test -p efe_interp --test bytelists` (debug): 7 passed.
-- `cargo test -p efe_interp --test bytefuzz` (debug, the default 400 programs and seed): 297 ran
-  to the end, 103 stopped at the same error with moves on and off, none before its risky
-  statement, and all 76 kinds of statement ran. Two runs wrote the same digest. With `EFE_SOUND`
-  the only findings are `Empty`, 22 of them. The long runs with new seeds belong to P4.
+- `cargo test -p efe_interp --test bytefuzz` (debug, the default 400 programs and seed): 310 ran
+  to the end, 90 stopped at the same error with moves on and off, none before its risky
+  statement, and all 82 kinds of statement ran. Two runs wrote the same digest. With `EFE_SOUND`
+  the only findings are `Empty`, 26 of them. The long runs with new seeds belong to P4.
 - `cargo test -p efe_interp --test allocations byte_lists` (debug): four times the steps allocate
   3.1 to 3.8 times the bytes with moves, and 15.2 to 15.8 times without. The bound is 4.5. If
   every copy were a sixteenth of its size, as with one byte per item, it would still be 11 times
@@ -139,12 +140,18 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
 | `bytes-tensor`, by `bytes_to_list` | 16,777,312 | 17,777,848 |
 | `bytes-untyped`, from untyped numbers | 16,000,096 | 83,109,236 |
 
-- Planted faults, both undone. A `push` that stores the wrong item, only when the list has one
+- Planted faults, all undone. A `push` that stores the wrong item, only when the list has one
   owner: `bytelists` fails in three tests, and `bytefuzz` at its first program. A `push` that
   always copies: `byte_lists_take_linear_time` fails with 15.8 times; `bytefuzz` rightly passes,
   since the output is the same.
+- The first version of both tests missed the one place where P3 adds behaviour: an untyped list
+  that gains its type while an item is out, as in `l[0] = u8(l[0])`. They used lists of the static
+  type `_`, which the move analysis doesn't follow. A panic planted there in `retype` passed both.
+  With eight more cases and six more kinds of statement, it fails both.
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are clean,
   and `cargo test --workspace` (debug) passes: 1,212 passed, none failed, 1 ignored (`footprint`).
+  That run was on `c35d455`. After it only `bytelists.rs` and `bytefuzz.rs` changed, and those two
+  tests, the formatter and clippy ran again.
 
 ### Open question
 
