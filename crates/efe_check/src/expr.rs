@@ -2289,7 +2289,7 @@ impl<'a> Checker<'a, '_> {
             IndexItem::At(v) => {
                 let at = v.as_ref().and_then(|p| self.fold(p));
                 if let (Some(text), Some(i)) = (&text, at) {
-                    if let Some(message) = crate::text::byte_error(text, i) {
+                    if let Some(message) = crate::text::byte_error(text, i.into()) {
                         self.error(CheckErrorKind::Index, span, message, None, None);
                         return Ty::Error;
                     }
@@ -2304,7 +2304,9 @@ impl<'a> Checker<'a, '_> {
                         None => Some(len),
                         Some(h) => h.as_ref().and_then(|p| self.fold(p)),
                     };
-                    if let Some((message, hint)) = crate::text::slice_error(text, lo, hi) {
+                    if let Some((message, hint)) =
+                        crate::text::slice_error(text, lo.map(i128::from), hi.map(i128::from))
+                    {
                         self.error(CheckErrorKind::Index, span, message, None, hint);
                         return Ty::Error;
                     }

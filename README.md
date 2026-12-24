@@ -869,7 +869,11 @@ error: matmul inner dimensions don't match
     is dropped and that's fine.
   - A `for` loop runs over an integer range. Its variable has the bounds'
     integer type: `i32` in `0..n` with `n: i32`, and `i64` when the bounds are
-    literals.
+    literals. In untyped code it takes the bounds' type when the program runs,
+    and two different types are an error there too (decision 297).
+  - A loop whose variable can't hold every integer of its range is a runtime
+    error before the first step (decision 298): `for i in 253_u8..n` with an
+    untyped `n` of 257. With 256 it runs three times, since the end is excluded.
 - **Constants** are checked in dependency order, so each can use the ones it
   depends on. They are computed before `main`, each after every constant it
   needs, also through the functions it calls, in any module (decision 293).

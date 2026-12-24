@@ -127,7 +127,7 @@ fn int_op(op: B, x: i128, y: i128) -> Option<ConstVal> {
         B::Mul => x.checked_mul(y)?,
         B::Div => x.checked_div(y)?,
         B::Rem => x.checked_rem(y)?,
-        B::Pow => x.checked_pow(u32::try_from(y).ok()?)?,
+        B::Pow => crate::bits::int_pow(x, y)?,
         B::BitAnd => x & y,
         B::BitOr => x | y,
         B::BitXor => x ^ y,

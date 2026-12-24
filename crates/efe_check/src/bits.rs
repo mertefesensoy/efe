@@ -85,6 +85,17 @@ pub fn caret_hint(lhs: &str, rhs: &str) -> String {
     format!("`^` is exclusive or; for a power, write `{lhs} ** {rhs}`")
 }
 
+/// `x ** y` for `y >= 0`, or `None` if no `i128` holds it.
+#[must_use]
+pub fn int_pow(x: i128, y: i128) -> Option<i128> {
+    match u32::try_from(y) {
+        Ok(y) => x.checked_pow(y),
+        // The powers of 0, 1 and -1 repeat, so any exponent is fine.
+        Err(_) if y > 0 && (-1..=1).contains(&x) => Some(if y % 2 == 0 { x * x } else { x }),
+        Err(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{shift_error, width};

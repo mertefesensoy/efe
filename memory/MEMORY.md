@@ -2283,6 +2283,23 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      Making a layer counts its members' initializers and what they call, and it
      doesn't matter where the layer is held. Record:
      `2026-12-24-constant-order.md`.
+297. **A loop variable of unknown type takes its bounds' type** when the program
+     runs, as the README and the IR's specification already said. Until now it was
+     always an `i64` there. Two typed bounds must have the same type, a literal
+     takes the other's, and two literals give `i64`. A range keeps its bounds'
+     types when it is passed around. A known type stays as it is, whatever the
+     bounds are, and the printed IR doesn't change.
+298. **A range that its loop variable can't hold is an error before the first
+     step.** Only the first and last integers must fit, the last being the end
+     minus one. An empty range is never an error for its size.
+299. **An integer becomes the nearest value of a float type, rounded once** with
+     ties to even (F4 of the list of what must settle before the freeze). `bf16`
+     went through `f64` and could be off by one step above 2^53.
+300. **A size past `i64` fits no dimension.** It was skipped as if it weren't
+     known, so any tensor was accepted. A size is computed in `i64` as it is
+     printed, and every step counts, as in ordinary arithmetic and in the checker.
+     Every dimension is between 0 and the largest `i64`, of an empty tensor too.
+     Record for 297 to 300: `2026-12-24-large-integers.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2664,6 +2681,10 @@ constants as patterns, unreachable arms, and the example.
   writes through a helper (`out = emit(out, x)`) or a struct field
   (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land
   before the backend is written in Efe.
+- **TODO: an array of untyped integers of which only some fit an `i64`**, as in
+  `u64([1, 9223372036854775808])`, is a runtime error; `let t: tensor[u64; 2] = [1,
+  9223372036854775808];` works. The later fix belongs in the checker, which can give
+  the array its type from `u64(…)`, so that the meaning of the IR doesn't change.
 - **IR-contract TODOs** (decision 94: `efe ir`'s text becomes the contract
   with a backend written in Efe), most urgent first:
   1. ~~print a `check` op's reason~~: done in G1a, with span ends and

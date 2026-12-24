@@ -205,7 +205,7 @@ fn binary(op: B, lhs: Integer, rhs: Integer, fixed: Option<Dtype>) -> Option<Fol
                 "`{a} ** {b}` raises an integer to a negative power"
             )));
         }
-        B::Pow => u32::try_from(b).ok().and_then(|exp| a.checked_pow(exp)),
+        B::Pow => crate::bits::int_pow(a, b),
         B::BitAnd => Some(a & b),
         B::BitOr => Some(a | b),
         B::BitXor => Some(a ^ b),

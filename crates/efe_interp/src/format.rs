@@ -93,7 +93,7 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
                 continue;
             }
             Value::Range(bounds) => {
-                let (a, b) = **bounds;
+                let (a, b) = (bounds.start, bounds.end);
                 out.push_str(&format!(
                     "{}..{}",
                     a.map(|x| x.to_string()).unwrap_or_default(),
