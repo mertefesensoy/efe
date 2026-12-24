@@ -1444,7 +1444,7 @@ fn walks(output: &[u8], size: usize) -> Vec<Walk> {
     output.chunks(520).map(read).collect()
 }
 
-/// Windows finds every caller by the tables: from the innermost of 26 frames, with frames of
+/// Windows finds every caller by the tables: from the innermost of 25 frames, with frames of
 /// 32 to 8,192 bytes, and from the filter that it calls after a fault there.
 #[cfg(windows)]
 #[test]

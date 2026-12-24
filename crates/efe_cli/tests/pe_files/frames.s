@@ -1,4 +1,4 @@
-# Lets Windows walk the stack with the unwind tables: once from the innermost of 26
+# Lets Windows walk the stack with the unwind tables: once from the innermost of 25
 # frames, and once more from the filter that Windows calls after a fault there. Each
 # time it writes 65 words of 8 bytes: the address of `_start`, that of the fault or 0,
 # how many addresses the walk found, and up to 62 of them. It exits with 7.
