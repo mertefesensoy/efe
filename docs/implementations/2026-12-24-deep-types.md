@@ -110,10 +110,11 @@ the depth now allocates 3.8 to 4.0 times the bytes, against 11.9 with copies.
   keys are one (PR 4g). That compared them with `==`, which recurses, and had the limit of 256 too.
   `one_known_key` walks both types at once instead. Comparing nodes, as for `push`, wouldn't do: a
   key type that names a type parameter has none.
-- **Shared ways, though only a lookup needed them.** Until here a lookup by a typed key in a map with
-  an untyped 300 stopped comparing at 256 levels and said `false`. Comparing further reaches the check
+- **Shared ways, because deep lookups now need them.** On `main` a lookup by a typed key in a map with
+  an untyped 300 stops comparing at 256 levels and says `false`. Comparing further reaches the check
   of that number, whose copies took 1 GB at 8,000 levels and would have taken terabytes at a million.
-  The first version of this PR did that. Its tests used the number 1, which every type holds.
+  The first version of this PR did that. Its tests used the number 1, which every type holds. Moving
+  an item out of an untyped list has the same cost on `main`: 258 MB at 4,000 levels, and 13 MB here.
 - **A key that holds one value twice at each level** takes twice the time for each level to hash, 1 s at
   24 levels. `main` does the same. This is a TODO.
 - **Reading a generic struct's type** also recurses, since a struct doesn't carry its type: it comes
