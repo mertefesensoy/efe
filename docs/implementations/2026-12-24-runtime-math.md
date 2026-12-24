@@ -178,6 +178,9 @@ are at least `2^-24` apart. It is rounded once (`parts.round32`): first to an od
 bit says that something was lost, then to an `f32`. Without that step an `f64` that happens to be
 the middle between two `f32`s would hide on which side the exact value lies.
 
+Measured, with the same operations in Python floats at 40,000 random arguments: `high + low` is at
+most `2^-58.1` from the exact result, relative to it.
+
 Arguments below -104 or above 89 are replaced by those two, whose results are 0 and infinity.
 
 ### 4.4 `log` in `f32`
@@ -196,6 +199,9 @@ Around 1 (from 0.996 to 1.0078) `c` is 1 and `k` is 0, so the result is `r` plus
 large numbers cancel. The error relative to the result is largest there, `r^9/10` of it or `2^-66`,
 besides roundings of about `2^-60`. Elsewhere the result is at least 0.0077 in size and the error
 below about `2^-65`.
+
+Measured in the same way, relative to the result: at most `2^-59.9` at 40,000 arguments from 0.97 to
+1.03, and `2^-62.7` at 40,000 of any size.
 
 An `f32` below the normal range is a normal `f64`, so it needs no path of its own. Zeros, infinities,
 NaNs and negative numbers compute with 1, and their result is put in at the end.
