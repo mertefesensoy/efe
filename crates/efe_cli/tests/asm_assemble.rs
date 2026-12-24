@@ -256,6 +256,164 @@ fn refused_files() {
     }
 }
 
+/// What drafts 6 and 7 of the contract refuse and earlier ones didn't, as far as it is
+/// found here and not by the parser alone: the rule, the text after `HEAD`, and the error.
+/// LLVM accepts most of these texts, so nothing else would notice a missing check.
+const REFUSALS: [(&str, &str, &str); 27] = [
+    (
+        "imul r, n",
+        "fn.a:\nimul rax, 5\n",
+        "4:11: expected a 64-bit register or `qword ptr […]`, but found 5",
+    ),
+    (
+        "imul m, n",
+        "fn.a:\nimul qword ptr [rcx], 5\n",
+        "4:6: expected a register of 16, 32 or 64 bits, but found `qword ptr […]`",
+    ),
+    (
+        "imul r, r, and no number",
+        "fn.a:\nimul rax, rbx,\n",
+        "4:15: expected a register, a number, an address or a label, but found the end of the line",
+    ),
+    (
+        "imul r, m, and no number",
+        "fn.a:\nimul rax, qword ptr [rcx],\n",
+        "4:27: expected a register, a number, an address or a label, but found the end of the line",
+    ),
+    (
+        "imul r, r, r",
+        "fn.a:\nimul rax, rbx, rcx\n",
+        "4:16: expected a number from -2147483648 to 2147483647, but found a 64-bit register",
+    ),
+    (
+        "imul r, r, n, n",
+        "fn.a:\nimul rax, rbx, 5, 6\n",
+        "4:19: `imul` takes 1 to 3 operands, but has 4 operands",
+    ),
+    (
+        "imul r, m, n, n",
+        "fn.a:\nimul rax, qword ptr [rcx], 5, 6\n",
+        "4:31: `imul` takes 1 to 3 operands, but has 4 operands",
+    ),
+    // An offset that no section holds is an error at once. `push eax` is one too, and
+    // would come first if the offset waited for the end of the file.
+    (
+        "+ 2^31, code",
+        "fn.a:\nlea rax, [rip + fn.a + 2147483648]\npush eax\n",
+        "4:24: expected a number from 0 to 2147483647, but found `2147483648`",
+    ),
+    (
+        "- 2^31 - 1, code",
+        "fn.a:\nlea rax, [rip + fn.a - 2147483649]\npush eax\n",
+        "4:24: expected a number from 0 to 2147483648, but found `2147483649`",
+    ),
+    (
+        "- 2^31 before a number",
+        "fn.a:\ncmp dword ptr [rip + fn.a - 2147483648], 5\npush eax\n",
+        "4:22: expected `fn.a` with a number from -2147483647 to 2147483647, but found -2147483648",
+    ),
+    (
+        "+ 2^31, .quad",
+        "fn.a:\n.quad fn.a + 2147483648\npush eax\n",
+        "4:14: expected a number from 0 to 2147483647, but found `2147483648`",
+    ),
+    (
+        "- 2^31 - 1, .quad",
+        "fn.a:\n.quad fn.a - 2147483649\npush eax\n",
+        "4:14: expected a number from 0 to 2147483648, but found `2147483649`",
+    ),
+    (
+        "+ 2^31, .rva",
+        "fn.a:\n.rva fn.a + 2147483648\npush eax\n",
+        "4:13: expected a number from 0 to 2147483647, but found `2147483648`",
+    ),
+    (
+        "- 2^31 - 1, .rva",
+        "fn.a:\n.rva fn.a - 2147483649\npush eax\n",
+        "4:13: expected a number from 0 to 2147483648, but found `2147483649`",
+    ),
+    // `str.1` is at 2 of 5 bytes.
+    (
+        "one byte past the section",
+        "fn.a:\nlea rax, [rip + str.1 + 4]\n.section .rdata,\"dr\"\nstr.0:\n.zero 2\nstr.1:\n.zero 3\n",
+        "4:17: expected `str.1` with a number from -2 to 3, inside its section, but found 4",
+    ),
+    (
+        "one byte before the section",
+        "fn.a:\nlea rax, [rip + str.1 - 3]\n.section .rdata,\"dr\"\nstr.0:\n.zero 2\nstr.1:\n.zero 3\n",
+        "4:17: expected `str.1` with a number from -2 to 3, inside its section, but found -3",
+    ),
+    (
+        "import slot + 1",
+        "fn.a:\nlea rax, [rip + __imp_F + 1]\n",
+        "4:17: an import slot takes no offset, but `__imp_F` has 1",
+    ),
+    (
+        "import slot - 1, .quad",
+        "fn.a:\n.quad __imp_F - 1\n",
+        "4:7: an import slot takes no offset, but `__imp_F` has -1",
+    ),
+    (
+        "import slot without a function",
+        "fn.a:\ncall qword ptr [rip + __imp_]\n",
+        "4:23: expected a name, but found `__imp_`: an import slot has the name of its function behind `__imp_`",
+    ),
+    (
+        "instruction in .data",
+        ".data\nglobal.x:\nret\n",
+        "5:1: instructions stand only in `.text`",
+    ),
+    (
+        "instruction in .rdata",
+        ".section .rdata,\"dr\"\nstr.0:\nmov eax, 1\n",
+        "5:1: instructions stand only in `.text`",
+    ),
+    (
+        "instruction in .bss",
+        ".bss\nglobal.x:\nret\n",
+        "5:1: instructions stand only in `.text`",
+    ),
+    (
+        "local label in .data",
+        ".data\nglobal.x:\n.byte 1\n.L1:\n.byte 2\n",
+        "6:1: local labels stand only in `.text`",
+    ),
+    (
+        "local label in .bss",
+        ".bss\nglobal.x:\n.zero 1\n.L1:\n.zero 1\n",
+        "6:1: local labels stand only in `.text`",
+    ),
+    (
+        "2^30 + 1 bytes in .bss",
+        ".bss\nglobal.x:\n.zero 1073741824\n.zero 1\n",
+        "6:1: `.bss` would have more than 1073741824 bytes",
+    ),
+    (
+        "2^30 + 1 bytes in .data",
+        ".data\nglobal.x:\n.byte 1\n.zero 1073741824\n",
+        "6:1: `.data` would have more than 1073741824 bytes",
+    ),
+    (
+        "2^30 + 1 bytes in .text",
+        "fn.a:\nret\n.zero 1073741824\n",
+        "5:1: `.text` would have more than 1073741824 bytes",
+    ),
+];
+
+/// Each refusal by itself. All that are wrong are named.
+#[test]
+fn refusals_of_drafts_6_and_7() {
+    let sources = REFUSALS.map(|r| format!("{HEAD}{}", r.1));
+    let mut wrong = String::new();
+    for ((rule, _, error), got) in REFUSALS.iter().zip(assemble(&sources)) {
+        if got != *error {
+            let first = got.lines().next().unwrap_or_default();
+            wrong.push_str(&format!("{rule}: {first}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// `source` with one to three lines taken out, doubled elsewhere, exchanged, or put in
 /// from `pool`.
 fn mutant(r: &mut Random, source: &str, pool: &[&str]) -> String {

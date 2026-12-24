@@ -39,7 +39,7 @@ generated input too, and bad input has to give an error with its line.
 ## 3. Implementation Approach
 
 The dialect and the object are two contracts, `assembly.md` and `object.md`, written by the
-lead and accepted by the owner. The code follows draft 6. This page doesn't repeat them.
+lead and accepted by the owner. The code follows draft 7. This page doesn't repeat them.
 
 ```text
 text --text.efe, operand.efe--> inst.Line --encode.efe--> bytes --jumps.efe--> object.Object
@@ -174,8 +174,8 @@ their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtract
 - **asm-13. A file with nothing but `.intel_syntax noprefix`** gives an object without sections. The writer
   refuses it, because it has no `_start`.
 
-**Proposed for draft 7 of the contract, and waiting for its outside review** (points 1 to 3)**:** `mov` with 8 and 16 bits in all its forms,
-`imul` with an immediate only with three operands, and asm-11. The code already does all three.
+**From draft 7 of the contract**, which the owner accepted on 2026-12-24, and which the code follows: `mov` with 8
+and 16 bits in all its forms, `imul` with an immediate only with three operands, and asm-11.
 
 ## 6. Verification
 
@@ -256,6 +256,13 @@ the parser, `assemble` and `object.text`, and `object.broken` finds nothing in a
   refused at the end.
 - 63 refused files, at least one for each rule that takes more than a line, with the exact place and text. The
   limit of 1 GiB is tested without making the bytes, and with exactly 1 GiB in `.bss`, which is accepted.
+- **Each refusal that drafts 6 and 7 added has a case of its own**, 27 in all, in `refusals_of_drafts_6_and_7`:
+  `imul` with a number missing, with one operand too many, and with a register as the third; offsets of 2^31 and
+  -2^31 - 1, and -2^31 before an immediate, each reported at its line although the next line has an error too;
+  offsets one byte outside the section on both sides; offsets on import slots; instructions and local labels
+  in other sections; and sections of 2^30 + 1 bytes. By hand, the LLVM inside `rustc` accepts 15 of the 25
+  that don't need a gigabyte. It reads `imul rax, rbx, rcx` as an APX instruction (`62 F4 FC 18 AF D9`), which
+  most processors can't run.
 - 400 files changed at random: none stops the interpreter. Files with a gigabyte of zeros are left out. In
   `.data` the contract allows them, but the interpreter ran out of memory at 8 GiB for one: a `list[u8]`
   takes at least 8 bytes for each until track A's change.
