@@ -15,7 +15,7 @@ replaces `cases.txt` and `check.py` once it exists.
 | File | Change |
 |---|---|
 | `.github/workflows/llvm-mc.yml` | New: on each pull request, installs Ubuntu's `llvm-22`, checks that it is 22.1.2, and compares |
-| `.github/llvm-mc/cases.txt` | New: 195 cases, each with the bytes and relocations that the contract expects |
+| `.github/llvm-mc/cases.txt` | New: 215 cases, each with the bytes and relocations that the contract expects |
 | `.github/llvm-mc/integers.txt` | New: 1,905 cases of the encoder's integer instructions, a copy of track C's test file at 209d6e3 |
 | `.github/llvm-mc/check.py` | New: assembles each case alone and compares `.text` and its relocations |
 
@@ -43,7 +43,8 @@ The expected bytes were worked out by hand from the processor manual's tables, n
 - **In CI:** draft PR 42, commit a89cc47, on `ubuntu-26.04` with `Ubuntu LLVM version 22.1.2` in the log:
   189 cases of `cases.txt` and 1,905 of `integers.txt`, 0 wrong. The first run, commit 3f0e310, had 134 and took
   13 seconds. 49 of the 189 are the example lines of the AVX2 and F16C table in `backend.md`, so each of its rows has
-  a case. The last six of `cases.txt`, spellings that the contract leaves open, came with the next commit.
+  a case. Six spellings came with commit bff94f1 (195 cases, 0 wrong),
+  and `imul` with an immediate and the small forms of `mov`, for draft 7 of the contract, with the next commit.
 - **By hand, on Windows 11:** the first 189 cases through the LLVM 22.1.2 inside rustc 1.95.0
   (`global_asm!`), all equal. Two needed a second run, because rustc had failed to load `core` while
   memory was short. The script for this isn't in the repository.

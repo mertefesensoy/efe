@@ -215,7 +215,7 @@ C5 F8 77 | | vzeroupper
 49 83 D2 00 | | adc r10, 0
 48 F7 EA | | imul rdx
 
-# Spellings that the contract leaves open, proposed for draft 7: a number alone in brackets with
+# Spellings that draft 7 of the contract settles: a number alone in brackets with
 # its sign, blanks between tokens, and numbers that count by their value.
 48 8B 04 25 F0 FF FF FF | | mov rax, qword ptr [-16]
 C3 | | fn.a :\nret
@@ -223,3 +223,25 @@ F3 A4 | | rep  movsb
 C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC C3 | | fn.a:\nret\n.p2align 4, 204\nfn.b:\nret
 48 8D 04 CB | | lea rax, [rbx + rcx*0x8]
 B8 00 00 00 00 | | mov eax, -0
+
+# `imul` with an immediate, which has three operands, and `mov` with 8 and 16 bits (draft 7).
+48 6B C3 05 | | imul rax, rbx, 5
+48 69 C3 E8 03 00 00 | | imul rax, rbx, 1000
+48 6B C3 7F | | imul rax, rbx, 127
+48 69 C3 80 00 00 00 | | imul rax, rbx, 128
+48 6B C3 80 | | imul rax, rbx, -128
+48 69 C3 7F FF FF FF | | imul rax, rbx, -129
+6B C3 FF | | imul eax, ebx, 0xffffffff
+66 6B C3 05 | | imul ax, bx, 5
+66 69 C3 E8 03 | | imul ax, bx, 1000
+48 6B 01 05 | | imul rax, qword ptr [rcx], 5
+69 01 E8 03 00 00 | | imul eax, dword ptr [rcx], 1000
+66 6B 01 05 | | imul ax, word ptr [rcx], 5
+66 89 D8 | | mov ax, bx
+45 88 D1 | | mov r9b, r10b
+8A 01 | | mov al, byte ptr [rcx]
+66 8B 01 | | mov ax, word ptr [rcx]
+40 B7 FF | | mov dil, -1
+66 41 B9 FF FF | | mov r9w, 65535
+66 C7 00 01 00 | | mov word ptr [rax], 1
+C6 45 00 FF | | mov byte ptr [rbp], 255
