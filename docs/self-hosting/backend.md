@@ -411,9 +411,9 @@ the IR text doesn't contain it. It needs nothing that the text doesn't print.
 ```
 
 This is `s.xs = push(s.xs, v)`. The path `$s.xs` isn't read again before it is written, so `%0` and
-`%1` compile as **one place read**: if the struct in `$s` has a count above 1, it is copied first.
-Then the list's address is taken out of its field, 0 is left there, and no count changes. The list
-has count 1 and grows in place. `field_set` finds a struct with count 1 and stores one word.
+`%1` compile as **one place read**: unless the struct in `$s` has a count of exactly 1, it is copied
+first. Then the list's address is taken out of its field, 0 is left there, and no count changes. The
+list has count 1 and grows in place. `field_set` finds a struct with count 1 and stores one word.
 
 | Source | Linear, because |
 |---|---|
@@ -711,9 +711,9 @@ fn.twice:
   mov rax, qword ptr [rbp + 24]        # and its payload
   test rdx, rdx                        # keep: add takes its left side, and
   jne .L8                              # %x is read again as the right side
-  cmp dword ptr [rax], 0
+  cmp dword ptr [rax], 0               # count
   jle .L8
-  add dword ptr [rax], 1
+  add dword ptr [rax], 1               # count
 .L8:
   mov qword ptr [rsp], rdx             # %0 = add %x, %x
   mov qword ptr [rsp + 8], rax
@@ -727,9 +727,9 @@ fn.twice:
   mov rax, qword ptr [rbp + 24]
   test rdx, rdx
   jne .L9
-  cmp dword ptr [rax], 0
+  cmp dword ptr [rax], 0               # count
   jle .L9
-  sub dword ptr [rax], 1
+  sub dword ptr [rax], 1               # count
   jne .L9
   mov qword ptr [rsp], rax
   call rt.free.object
@@ -955,9 +955,9 @@ fn.at:
   mov rax, qword ptr [rax + rcx*8 + 32]
   mov qword ptr [rbp - 16], rax
   mov rax, qword ptr [rbp + 16]        # %xs is dead: drop it
-  cmp dword ptr [rax], 0
+  cmp dword ptr [rax], 0               # count
   jle .L10
-  sub dword ptr [rax], 1
+  sub dword ptr [rax], 1               # count
   jne .L10
   mov qword ptr [rsp], rax
   call rt.free.object
@@ -1078,7 +1078,7 @@ If stdout is closed early, as by `| head`, the program ends quietly, as in the s
 ### Integers
 
 Arithmetic is done in 64 bits, then the result is compared with its type's range. So one set of
-instructions serves every width:
+instructions serves every width, where both sides have the same type:
 
 | Type | After `add`, `sub`, `imul` in 64 bits |
 |---|---|
@@ -1089,12 +1089,26 @@ instructions serves every width:
 | `u32` | `mov ecx, eax`, `cmp rcx, rax`, `jne` |
 | `i4` | `cmp` with -8 and with 7 |
 
+- **A `u64` beside a signed number** needs two words. It happens where a typed scalar stands beside
+  a tensor of another integer type, which isn't converted first, and between weak integers of codes
+  17 and 18. With 18446744073709551615 in a `tensor[u64; 1]`, adding `-1_i64` gives
+  18446744073709551614 and is no error (run), although the carry is set. Each side is widened by its
+  own sign, and `add` with `adc`, or `sub` with `sbb`, gives the exact result. A product multiplies
+  the sizes without their signs, with `mul`, and puts the sign back. Then the two words are compared
+  with the range. A comparison looks at the sign of the signed side first: `-1` is below every
+  `u64`. Narrower types can't meet this problem, since all their values fit `i64`. A checked program
+  needs it from increment 2 on, for weak integers.
 - **`neg`** is `neg` and `jo`, or an error for any unsigned value but 0.
 - **Division:** a divisor of 0 is an error. `idiv` traps when the smallest `i64` is divided by -1,
   so -1 goes another way: `neg` and `jo` for `/`, and 0 for `%`, which is what the seed gives (run).
 - **Shifts:** one unsigned `cmp` of the count with the width covers negative counts too. `shl` keeps
   the low bits.
-- **`pow`** multiplies by squaring, with the same check after each step.
+- **`pow`** computes in two words, a signed 128-bit number, and compares only the final result with
+  the type, because the message prints it: `10 ** 19` as `i64` says that 10000000000000000000 is
+  outside. It squares while bits of the exponent are left, and not once more after the last one. If
+  a step passes 128 bits, or the exponent is above 2^32 - 1, the error is the other form,
+  `` `10 ** 40` overflows `i64`, which holds … ``. So `1 ** 4294967296` is an error too, as in the
+  seed (all run).
 
 ### Floats
 
@@ -1427,14 +1441,16 @@ have none. So the compiler runs on every x86-64. A test looks for one without th
 
 ### Up to increment 7
 
-The table in section 6 of the [assembly contract](assembly.md), draft 5, covers increments 1 to 7.
-Every instruction in this document is in it, in a listed form. For increment 8, these rows are new
-or move up. The first two are for exact integer sums:
+The table in section 6 of the [assembly contract](assembly.md), draft 5, covers increments 1 to 7,
+but for the first three rows below. Every instruction in this document is in one of the two tables
+or in the one for AVX2. These rows are new or move up. The first three are for results of two words,
+in `pow`, mixed signs and exact sums:
 
 | Instructions | Forms | Bits | Needed in |
 |---|---|---|---|
-| `adc` | `r,r` `r,i` | 64 | 8, not "last" |
-| `imul` | `r`, one operand | 64 | 8, new |
+| `adc` | `r,r` `r,i` | 64 | 2, not "last" |
+| `sbb` | `r,r` | 64 | 2, not "last" |
+| `imul` | `r`, one operand | 64 | 2, new |
 | `cpuid` `xgetbv` | | | 8 |
 | The table below | | | 8 |
 
@@ -1473,6 +1489,8 @@ need a row:
 | `vmovups` | `m,x` | `vmovups xmmword ptr [rcx], xmm1` | K7 |
 | `vbroadcastss` | `y,m` | `vbroadcastss ymm0, dword ptr [rcx]` | K1 to K5, K7 |
 | `vbroadcastsd` | `y,m` | `vbroadcastsd ymm0, qword ptr [rcx]` | K1 to K5 |
+| `vbroadcastss` | `y,m`, a constant | `vbroadcastss ymm5, dword ptr [rip + const.1]` | K2, K7 |
+| `vbroadcastsd` | `y,m`, a constant | `vbroadcastsd ymm5, qword ptr [rip + const.2]` | K2, K5 |
 | `vaddps` `vaddpd` | `y,y,y` | `vaddps ymm1, ymm1, ymm3`<br>`vaddpd ymm1, ymm1, ymm3` | K1, K2, K5 |
 | the same | `y,y,m` | `vaddps ymm1, ymm1, ymmword ptr [rdx + rax*4]`<br>`vaddpd ymm1, ymm1, ymmword ptr [rdx + rax*8]` | K2, K5 |
 | `vsubps` `vsubpd` | `y,y,y` | `vsubps ymm1, ymm1, ymm3`<br>`vsubpd ymm1, ymm1, ymm3` | K2 |
@@ -1508,8 +1526,8 @@ need a row:
 - **No fused multiply-add,** and no instruction that contains one.
 - **Registers:** a VEX instruction here names only `ymm0` to `ymm7` and `xmm0` to `xmm7`. **So no
   row needs `xmm8` or higher,** and LLVM's exchange of the two sources in a commutative operation
-  can't happen. Addresses may use `r8` to `r11`, which needs the longer VEX prefix: the rows with
-  `r9` and `r10` show it.
+  can't happen. Addresses may use `r8` to `r11`, which needs the longer VEX prefix. The rows with
+  `r9` show it. Constants are read with `[rip + name]`, which the two broadcasts show.
 - **`vzeroupper` stands once in each kernel,** right before its epilogue. A kernel calls nothing. So
   the upper halves are zero whenever SSE code or Windows runs.
 - **Memory needs no alignment:** `vmovups` is the only load and store of whole registers, for `f64`
@@ -1588,9 +1606,10 @@ another syntax and may choose other encodings.
 | The vector forms for rounding, ties, NaN and `relu` | The same operations from Rust, against the seed's `round.rs` and rules, 16,524,288 values and 1,536 cases | None different |
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
 | The table of AVX2 and F16C forms | Each example line assembled with `ml64` and read back with `dumpbin` | All accepted |
+| Powers, and `u64` beside a negative number | In the seed | As in section 10 |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
-| Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind | |
+| Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
 
 **Assumed:** Microsoft's documented forms of epilogues, the names of Windows functions, 1 MiB being
 enough for Windows' own frames, 4 cycles for an addition, and that programs written this way are

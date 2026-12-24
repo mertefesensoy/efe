@@ -60,8 +60,8 @@ here:
 | backend-design-10 | Probes from 4,096 bytes of frame on, before `sub rsp` | Relying on the guard area being larger than one page, as it is on this machine |
 
 **What changed against the plan of the investigation:** the storage tag moved into the list; `push` takes a
-code, not a type node; map entries use whole words; `adc` and the one-operand `imul` are needed after
-all; the epilogue uses `lea rsp, [rbp]`; unwind tables are in; a test for stack probes needs a frame
+code, not a type node; map entries use whole words; `adc`, `sbb` and the one-operand `imul` are needed from increment 2
+on; the epilogue uses `lea rsp, [rbp]`; unwind tables are in; a test for stack probes needs a frame
 far above 4 KiB.
 
 ## 6. Verification
@@ -73,12 +73,15 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   status. So did a program that stops at the limit of 1,000 calls.
 - Frames up to 65,984 bytes ran with probes, and crashed without them above about 12 KiB.
 - A script checks the document: every instruction is in a listed form and none is fused, frames and
-  layouts add up, every form of `crates/efe_ir/tests/inventory.rs` has an increment, no name has an offset,
-  and all links work. It failed for a planted mistake of each kind.
+  layouts add up, every form of `crates/efe_ir/tests/inventory.rs` has an increment, and no name has an offset.
+  It failed for a planted mistake of each kind. It compares kinds of operands, not their sizes, and for some
+  instructions only the name.
+- Links and anchors were checked too, but three targets aren't on this branch yet: `assembly.md` and `object.md`
+  come with the assembler's and the writer's tracks, and `../ir/efe-ir-1.md` with the freeze.
 
 **Not covered:** `llvm-mc` and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS, another
-processor. Any figure for the speed of whole programs. The five increments that need gradual code,
-tensors or layers are designed on paper, but for the kernels and layouts named in section 13.
+processor. Any figure for the speed of whole programs. Increments 7 to 9 (gradual code,
+tensors, layers) are designed on paper, but for the kernels and layouts named in section 13.
 
 No Rust or Efe code in the repository changed, so the test suite wasn't run.
 
