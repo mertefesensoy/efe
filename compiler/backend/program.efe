@@ -1,9 +1,12 @@
 // A whole program as one assembly text (`backend.md`, section 3).
 
 import backend.body;
+import backend.calls;
+import backend.cut;
 import backend.data as data;
 import backend.facts;
 import backend.names;
+import backend.scalar;
 import ir.module as m;
 
 /// What a program is made of. Both modules are ones that `check.check` has accepted.
@@ -19,7 +22,8 @@ pub struct Input {
 
 /// The assembly text, or one line that says why there is none, as in
 /// `main.efe:12:5: the native backend can't compile `matmul` yet`. The same input gives
-/// the same text.
+/// the same text. It holds only functions that `_start` reaches: `_start` itself, the
+/// program's, the runtime's, and those of `raw.s`, each group in the order of its file.
 pub fn compile(i: Input) -> Result[str, str] {
     let main = match entry(i.program) {
         Option.Some(v) => v,
@@ -34,18 +38,189 @@ pub fn compile(i: Input) -> Result[str, str] {
         Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
         Option.None => {}
     }
+    let parts = cut.cut(i.raw);
+    if parts.error != "" {
+        return Result.Err(e: parts.error);
+    }
+    let types = facts.type_texts(i.runtime);
+    let wrong = calls.mismatch(i.runtime, types);
+    if wrong != "" {
+        return Result.Err(e: wrong);
+    }
 
-    let mut out = body.start(i.files);
-    for n in 0..len(i.program.funcs) {
+    let mut out = start(body.start(i.files));
+    out = functions(out, i.program, names.Role.Program, wanted);
+    if out.problem != "" {
+        return Result.Err(e: out.problem);
+    }
+    let used = needed(i.runtime, parts, keys(out.calls));
+    if used.missing != "" {
+        return Result.Err(e: used.missing);
+    }
+    match refused_runtime(i.runtime, types, used.wanted) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Runtime, r)); }
+        Option.None => {}
+    }
+    out = functions(out, i.runtime, names.Role.Runtime, used.wanted);
+    if out.problem != "" {
+        return Result.Err(e: out.problem);
+    }
+    for f in parts.functions {
+        if has(used.raw, f.name) {
+            out = body.add(out, f.name, f.text);
+        }
+    }
+    Result.Ok(
+        v: ".intel_syntax noprefix\n.text\n" + out.text + unwinding(out.functions)
+            + "\n.section .rdata,\"dr\"\n" + data.tables(out.data) + "\n" + parts.rest,
+    )
+}
+
+/// `_start` (section 12). It is the only function that isn't called.
+fn start(out0: body.Out) -> body.Out {
+    let mut out = out0;
+    out.calls["rt.start.begin"] = true;
+    out.calls["rt.start.finish"] = true;
+    body.add(
+        out, "_start",
+        "  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  mov dword ptr [rbp - 4], 0\n"
+            + "  mov qword ptr [rip + rt.raw.top], rbp\n  mov dword ptr [rip + rt.raw.calls], -1\n"
+            + "  call rt.start.begin\n  call fn.main\n  mov qword ptr [rsp], 0\n  call rt.start.finish\n  int3\n",
+    )
+}
+
+/// Adds the functions of `module` that are in `wanted`. If one can't be compiled,
+/// `problem` says why, with its place.
+fn functions(out0: body.Out, module: m.Module, role: names.Role, wanted: list[bool]) -> body.Out {
+    let mut out = out0;
+    for n in 0..len(module.funcs) {
         if wanted[n] {
-            let f = i.program.funcs[n];
-            out = body.function(out, i.program, names.Role.Program, f);
+            let f = module.funcs[n];
+            out = body.function(out, module, role, f);
             if out.problem != "" {
-                return Result.Err(e: shown(i.files, names.Role.Program, facts.Refusal(label: f.label, loc: f.loc, why: out.problem)));
+                out.problem = shown(out.data.given, role, facts.Refusal(label: f.label, loc: f.loc, why: out.problem));
+                return out;
             }
         }
     }
-    Result.Ok(v: ".intel_syntax noprefix\n.text\n" + out.text)
+    out
+}
+
+/// The unwind tables (section 7): an entry for each function, from its label to its end.
+/// All functions share one record, since all have the same prologue.
+fn unwinding(functions: list[str]) -> str {
+    let mut out = "\n.section .pdata,\"dr\"\n.p2align 2\npdata.0:\n";
+    for n in 0..len(functions) {
+        out = out + f"  .rva {functions[n]}\n  .rva end.{n}\n  .rva unwind.0\n";
+    }
+    out + "\n.section .xdata,\"dr\"\n.p2align 2\nunwind.0:\n  .byte 0x01, 0x04, 0x02, 0x05, 0x04, 0x03, 0x01, 0x50\n"
+}
+
+// ----- What a program needs of the runtime -----
+
+/// Which functions of the runtime are reached, by their number, and which of `raw.s`, by
+/// their name. `missing` says which function isn't there, or is "".
+struct Needed { wanted: list[bool]; raw: map[str, bool]; missing: str; }
+
+/// Follows the calls from the names in `first`. A function with a check calls
+/// `rt.fail.internal` too, which no op of the IR shows.
+fn needed(runtime: m.Module, parts: cut.Cut, first: list[str]) -> Needed {
+    let mut out = Needed(wanted: [], raw: [:], missing: "");
+    let mut numbers: map[str, i64] = [:];
+    for n in 0..len(runtime.funcs) {
+        out.wanted = push(out.wanted, false);
+        numbers[names.function(names.Role.Runtime, runtime.funcs[n].name)] = n;
+    }
+    let mut cuts: map[str, i64] = [:];
+    for n in 0..len(parts.functions) {
+        cuts[parts.functions[n].name] = n;
+    }
+    // Each of the stubs has to be there, also one that this program doesn't reach.
+    for name in calls.stubs() {
+        if !has(cuts, name) {
+            out.missing = f"runtime/raw.s: the function `{name}` is missing";
+            return out;
+        }
+    }
+    let mut waiting: list[str] = [];
+    for name in first {
+        if len(name) > 3 && name[..3] == "rt." {
+            waiting = push(waiting, name);
+        }
+    }
+    while len(waiting) > 0 {
+        let name = last(waiting);
+        waiting = pop(waiting);
+        match get(cuts, name) {
+            Option.Some(v: n) => {
+                if !has(out.raw, name) {
+                    out.raw[name] = true;
+                    for c in parts.functions[n].calls {
+                        waiting = push(waiting, c);
+                    }
+                }
+            }
+            Option.None => {
+                let n = get_or(numbers, name, -1);
+                if n < 0 {
+                    out.missing = f"the runtime's function `{name}` is missing";
+                    return out;
+                }
+                if !out.wanted[n] {
+                    out.wanted[n] = true;
+                    for c in runtime_calls(runtime, runtime.funcs[n].body) {
+                        waiting = push(waiting, c);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The names of the functions that the code of `b` calls, with those of `raw.s`.
+fn runtime_calls(runtime: m.Module, b: m.Body) -> list[str] {
+    let mut out: list[str] = [];
+    for op in b.ops {
+        if scalar.can_fail(runtime, b, op) {
+            out = push(out, calls.INTERNAL);
+        }
+        match op.kind {
+            m.Kind.Call(func, ..) => {
+                let name = runtime.funcs[func.n].name;
+                if !calls.is_raw(names.Role.Runtime, name) {
+                    out = push(out, names.function(names.Role.Runtime, name));
+                } else {
+                    match calls.replacement(name) {
+                        calls.Raw.Call(name: stub) => { out = push(out, stub); }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The first reason not to compile the runtime. Its calls aren't counted while a program
+/// runs, so there may be no cycle of them. That a failed check calls `rt.fail.internal` is
+/// no op, so this leaves it out: a flag ends that cycle (section 9).
+fn refused_runtime(runtime: m.Module, types: list[str], wanted: list[bool]) -> Option[facts.Refusal] {
+    let missing = facts.uncovered(runtime, types, names.Role.Runtime, wanted);
+    if len(missing) > 0 {
+        return Option.Some(v: missing[0]);
+    }
+    let nodes = facts.nodes(runtime);
+    for n in 0..len(nodes) {
+        if wanted[n] {
+            match facts.walk(nodes, n) {
+                facts.Verdict.Calls(func, op) => { return Option.Some(v: at(runtime, func, op, "a call in the runtime leads back to its own function")); }
+                _ => {}
+            }
+        }
+    }
+    Option.None
 }
 
 /// The number of the entry file's `main`.

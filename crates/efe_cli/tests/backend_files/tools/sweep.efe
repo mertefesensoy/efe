@@ -1,6 +1,6 @@
-// For the tests: for each IR file in the arguments `text`, or the error that `compile`
-// gives, and then how many things aren't covered in all of its functions, also in those
-// that `main` doesn't reach.
+// For the tests: the arguments are the runtime's IR and `raw.s`, and then IR files. For each
+// of them, `text`, or the error that `compile` gives, and then how many things aren't
+// covered in all of its functions, also in those that `main` doesn't reach.
 
 import backend.data as data;
 import backend.facts;
@@ -9,10 +9,11 @@ import backend.program;
 import ir.parse;
 
 fn main(args: list[str]) {
-    for ir in args {
+    let runtime = parse.parse(args[0]).module;
+    for ir in args[2..] {
         let module = parse.parse(ir).module;
         let files = [data.File(label: "", path: "main.efe", text: "")];
-        match program.compile(program.Input(program: module, runtime: module, raw: "", files: files)) {
+        match program.compile(program.Input(program: module, runtime: runtime, raw: args[1], files: files)) {
             Result.Ok(..) => { print("text"); }
             Result.Err(e) => { print("error:", e); }
         }

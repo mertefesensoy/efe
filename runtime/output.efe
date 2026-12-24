@@ -1,0 +1,164 @@
+// The buffer that everything goes through, and the way to Windows.
+//
+// The runtime's variables, by their offset in `raw.state()`:
+//
+//     +16   the handle of stdout, and 0 while an error is reported
+//     +24   the handle that the buffer goes to now
+//     +32   how many bytes the buffer holds
+//
+// This file owns the buffer, so it may use `raw.plain`.
+
+import raw;
+
+// ----- The buffer -----
+
+/// The buffer goes to stdout, which has this handle.
+pub fn to_stdout(handle: u64) {
+    raw.store64(raw.state() + 16, handle);
+    raw.store64(raw.state() + 24, handle);
+}
+
+/// Writes what stdout still has. From here on the buffer goes to stderr, for the report of
+/// an error. A second call changes nothing but writes what the buffer holds.
+pub fn to_stderr() {
+    flush();
+    raw.store64(raw.state() + 16, 0);
+    raw.store64(raw.state() + 24, raw.std_handle(-12));
+}
+
+/// Writes the buffer, and empties it. If stdout can't be written, that may end the program.
+pub fn flush() {
+    let n = raw.load64(raw.state() + 32);
+    raw.store64(raw.state() + 32, 0);
+    let got = write_all(raw.load64(raw.state() + 24), raw.buffer(), n);
+    // While an error is reported, nothing more can be said if stderr can't be written.
+    if got <= 0 && raw.load64(raw.state() + 16) != 0 {
+        no_stdout(got);
+    }
+}
+
+/// How many bytes the buffer holds. There is room for at least one more.
+fn used() -> u64 {
+    let n = raw.load64(raw.state() + 32);
+    if n < 65536 {
+        return n;
+    }
+    flush();
+    0
+}
+
+/// Adds the byte `b`.
+pub fn byte(b: u64) {
+    let n = used();
+    raw.store8(raw.plain(raw.buffer()) + n, b);
+    raw.store64(raw.state() + 32, n + 1);
+}
+
+/// Ends a line of `print`. **Whether stdout goes out at each line end is decided here and
+/// nowhere else.** So far it doesn't: it goes out when the buffer is full, before the report
+/// of an error, and at the end. With a call of `flush` after the byte it would, as in the
+/// interpreter. A report ends its lines with `byte(10)`, so it goes out as a whole.
+pub fn line() {
+    byte(10);
+}
+
+/// Adds the byte `b`, `n` times.
+pub fn repeat(b: u64, n: u64) {
+    let mut left = n;
+    while left > 0 {
+        byte(b);
+        left = left - 1;
+    }
+}
+
+/// Adds the `n` bytes at `at`.
+pub fn bytes(at: u64, n: u64) {
+    let mut done: u64 = 0;
+    while done < n {
+        let have = used();
+        let part = smaller(n - done, 65536 - have);
+        raw.copy(raw.plain(raw.buffer()) + have, at + done, part);
+        raw.store64(raw.state() + 32, have + part);
+        done = done + part;
+    }
+}
+
+/// Adds the text object `s`: its bytes start at +32, and +16 says how many there are.
+pub fn text(s: u64) {
+    bytes(s + 32, raw.load64(s + 16));
+}
+
+/// Adds `v` in decimal.
+pub fn number(v: u64) {
+    let mut unit = first_unit(v);
+    while unit > 0 {
+        byte(48 + v / unit % 10);
+        unit = unit / 10;
+    }
+}
+
+/// The power of ten that the first digit of `v` stands for.
+fn first_unit(v: u64) -> u64 {
+    let mut unit: u64 = 1;
+    while v / unit > 9 {
+        unit = unit * 10;
+    }
+    unit
+}
+
+fn smaller(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+// ----- Windows -----
+
+/// Writes the `n` bytes at `at`. **Everything that is written goes through here.** The
+/// result is 1 if all of them are, 0 if Windows took none and didn't say why, and
+/// otherwise -1 less its error code.
+pub fn write_all(handle: u64, at: u64, n: u64) -> i64 {
+    let mut done: u64 = 0;
+    while done < n {
+        // Windows takes the length in 32 bits, and may write fewer bytes than asked.
+        let wrote = raw.write_file(handle, raw.plain(at) + done, smaller(n - done, 1073741824));
+        if wrote <= 0 {
+            return wrote;
+        }
+        done = done + u64(wrote);
+    }
+    1
+}
+
+/// What becomes of a program whose stdout can't be written, for a result of `write_all`.
+fn no_stdout(why: i64) {
+    // 109 and 232: the reader has gone, as with `| head`. That is no error.
+    if why == -110 || why == -233 {
+        raw.exit(0);
+    }
+    // 6: the program has no stdout at all. What it prints counts as written.
+    if why == -7 {
+        return;
+    }
+    say(raw.text("error: cannot write to stdout: "));
+    if why == 0 {
+        say(raw.text("failed to write the buffered data"));
+    } else {
+        say(raw.text("Windows error "));
+        say_number(u64(-1 - why));
+    }
+    say(raw.text("\n"));
+    raw.exit(2);
+}
+
+/// Writes the text object `s` to stderr, past the buffer. So it works while the buffer
+/// can't be written, and none of its checks can fail.
+pub fn say(s: u64) {
+    write_all(raw.std_handle(-12), s + 32, raw.load64(s + 16));
+}
+
+fn say_number(v: u64) {
+    let mut unit = first_unit(v);
+    while unit > 0 {
+        write_all(raw.std_handle(-12), raw.text("0123456789") + 32 + v / unit % 10, 1);
+        unit = unit / 10;
+    }
+}

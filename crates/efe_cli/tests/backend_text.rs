@@ -3,9 +3,12 @@
 
 mod backend_common;
 
+use backend_common::planted::{FINE, MISSED, PLANTED, UNEXCUSED};
+use backend_common::scan::scan;
 use backend_common::{
-    Program, compile, compile_tool, file, golden, modules, on_stack, program, program_part, run,
-    text,
+    Program, assemble, compile, compile_tool, compile_with, file, functions, golden, modules,
+    on_stack, program, program_part, raw, real_runtime, repository, run, runtime, text,
+    unwind_entries,
 };
 
 fn tool(name: &str) -> efe_ir::Module {
@@ -41,7 +44,7 @@ fn the_text_of_calls() {
 /// place to `rt.fail.internal`. The assembler takes the text.
 #[test]
 fn the_text_of_regions() {
-    let raw = text(&backend_common::repository().join("runtime/raw.efe"));
+    let raw = text(&repository().join("runtime/raw.efe"));
     let fail = "pub fn internal(place: u64) { }\n";
     let entry = text(&file("regions.efe"));
     let ir = modules("main.efe", &entry, &[("raw", &raw), ("fail", fail)]).ir;
@@ -50,6 +53,349 @@ fn the_text_of_regions() {
     let got = backend_common::results(&tool("functions"), &[ir, rest]);
     golden("regions.s", got[0].strip_suffix('\n').expect("a line"));
     assert_eq!(got[1], "assembled: \n");
+}
+
+/// A whole text: the assembler takes it, and every function has an unwind entry that goes
+/// from its label to its own end. Nothing later can notice a missing entry. The names come
+/// from the lines of `.text`, and not from the backend.
+#[test]
+fn the_whole_text() {
+    let got = compile(&[program(&text(&file("slice.efe")))]).remove(0);
+    assert_eq!(assemble(&got, None), "");
+
+    let functions = functions(&got);
+    let want: Vec<[String; 3]> = functions
+        .iter()
+        .map(|(name, end)| [name.clone(), end.clone(), "unwind.0".to_owned()])
+        .collect();
+    assert_eq!(unwind_entries(&got), want);
+    assert!(functions.len() > 15, "{functions:?}");
+    // Each group in its place, and nothing that isn't reached.
+    let names: Vec<&str> = functions.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names[..4], ["_start", "fn.add", "fn.which", "fn.main"]);
+    let first_raw = names.iter().position(|n| n.starts_with("rt.raw."));
+    assert!(
+        names[first_raw.expect("a stub")..]
+            .iter()
+            .all(|n| n.starts_with("rt.raw."))
+    );
+
+    assert_eq!(scan(&got, &["plain"]), Vec::<String>::new());
+    for line in got
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("sub rsp, "))
+    {
+        let n: u32 = line.parse().expect("a number");
+        assert!(n % 16 == 0 && n <= 4080, "{n}");
+    }
+}
+
+/// A user's own module `raw` is a module like any other.
+#[test]
+fn a_program_may_have_a_module_raw() {
+    let main = "import raw;\nfn main() { print(raw.load64(5)); }";
+    let own = "pub fn load64(at: i64) -> i64 { at + 1 }";
+    let got = compile(&[modules("main.efe", main, &[("raw", own)])]).remove(0);
+    assert!(
+        program_part(&got).contains("  call fn.raw.load64\n"),
+        "{got}"
+    );
+    assert!(program_part(&got).contains("\nfn.raw.load64:\n"), "{got}");
+}
+
+// ----- Counts -----
+
+/// The scan finds every planted line, and none that is right.
+#[test]
+fn the_scan_finds_what_was_planted() {
+    let indented = |l: &str| {
+        if l.contains(':') {
+            l.to_owned()
+        } else {
+            format!("  {l}")
+        }
+    };
+    for line in PLANTED {
+        assert!(!scan(&indented(line), &[]).is_empty(), "not found: {line}");
+    }
+    for (label, line, marks) in UNEXCUSED {
+        let text = format!("{label}\n  {line}");
+        assert!(!scan(&text, marks).is_empty(), "excused: {text}");
+    }
+    // A stack probe.
+    let probe = "fn.f:\n  mov dword ptr [rcx], eax   # plain";
+    assert_eq!(scan(probe, &["plain"]), Vec::<String>::new());
+    for line in FINE {
+        assert_eq!(scan(&indented(line), &[]), Vec::<String>::new(), "{line}");
+    }
+    for line in MISSED {
+        assert_eq!(scan(line, &[]), Vec::<String>::new(), "{line}");
+    }
+}
+
+/// `raw.s` has no mark, and the scan finds nothing in all of it.
+#[test]
+fn raw_touches_no_count() {
+    assert_eq!(scan(&raw(), &[]), Vec::<String>::new());
+}
+
+/// A mark says that something else has checked the address. So only the file that replaces
+/// a call of `raw` may print `# plain`, and until increment 3 nothing prints `# count`.
+#[test]
+fn marks_stand_in_one_file() {
+    let mut seen = Vec::new();
+    for entry in std::fs::read_dir(repository().join("compiler/backend")).expect("a folder") {
+        let path = entry.expect("an entry").path();
+        for line in text(&path).lines() {
+            for after in line.split('#').skip(1) {
+                let after = after.trim_start();
+                if after.starts_with("plain") || after.starts_with("count") {
+                    seen.push((
+                        path.file_name().expect("a name").to_owned(),
+                        after[..5].to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    assert!(!seen.is_empty());
+    for (name, mark) in seen {
+        assert!(
+            name == "calls.efe" && mark == "plain",
+            "`# {mark}` in {name:?}"
+        );
+    }
+}
+
+// ----- The runtime -----
+
+/// `raw.s` is cut into functions only if it keeps to its rules.
+#[test]
+fn refuses_a_wrong_raw() {
+    const START: &str = "push rbp\n  mov rbp, rsp\n  ";
+    const END: &str = "lea rsp, [rbp]\n  pop rbp\n  ret\n";
+    // Each case stands after the first two lines, so its own first line is line 3.
+    let function = |name: &str, body: &str| format!("rt.raw.{name}:\n  {START}{body}{END}");
+    let cases = [
+        (
+            function("a", "") + &function("b", "sub rsp, 4080\n  "),
+            "rt.raw.a rt.raw.b ",
+        ),
+        // The second half of a function that leaves `.text` and comes back.
+        (
+            function("a", "") + ".data\nrt.raw.x:\n  .quad 0\n.text\n  ret\n",
+            "13: the first statement in `.text`, also after coming back to it, must be the label of a function",
+        ),
+        (
+            function("a", "") + ".data\nrt.raw.x:\n  .quad 0\n.text\n.L1:\n  ret\n",
+            "13: the first statement in `.text`, also after coming back to it, must be the label of a function",
+        ),
+        (
+            function("a", "") + ".data\nrt.raw.x:\n  .quad 0\n.text\n" + &function("b", ""),
+            "rt.raw.a rt.raw.b ",
+        ),
+        (
+            "  ret\n".to_owned(),
+            "3: the first statement in `.text`, also after coming back to it, must be the label of a function",
+        ),
+        (
+            "rt.raw.a:\n  mov rbp, rsp\n".to_owned(),
+            "4: a function must start with `push rbp` and `mov rbp, rsp`",
+        ),
+        (
+            function("a", "sub rsp, 4096\n  "),
+            "6: a frame must be a multiple of 16, from 16 to 4080",
+        ),
+        (
+            function("a", "sub rsp, 24\n  "),
+            "6: a frame must be a multiple of 16, from 16 to 4080",
+        ),
+        (
+            function("a", "mov eax, eax\n  sub rsp, 16\n  "),
+            "7: nothing but the prologue and the epilogue may change `rsp` or `rbp`",
+        ),
+        (
+            function("a", "mov rbp, rax\n  "),
+            "6: nothing but the prologue and the epilogue may change `rsp` or `rbp`",
+        ),
+        (
+            function("a", "mov rax, rbp\n  mov rcx, qword ptr [rbp + 16]\n  "),
+            "rt.raw.a ",
+        ),
+        (
+            function("a", "push rax\n  "),
+            "6: nothing but the prologue and the epilogue may use the stack this way",
+        ),
+        (
+            format!("rt.raw.a:\n  {START}sub rsp, 16\n  pop rbp\n  ret\n"),
+            "7: `lea rsp, [rbp]` must stand before `pop rbp`",
+        ),
+        (format!("rt.raw.a:\n  {START}pop rbp\n  ret\n"), "rt.raw.a "),
+        (
+            format!("rt.raw.a:\n  {START}ret\n"),
+            "6: `pop rbp` and `ret` must follow one another",
+        ),
+        (
+            format!("rt.raw.a:\n  {START}pop rbp\n  int3\n"),
+            "7: `pop rbp` and `ret` must follow one another",
+        ),
+        (
+            format!("rt.raw.a:\n  {START}mov eax, eax\n") + &function("b", ""),
+            "7: the function `rt.raw.a` must end with `ret`, `int3` or `jmp`",
+        ),
+        (
+            function("a", "") + &function("a", ""),
+            "9: the label `rt.raw.a` stands here for the second time",
+        ),
+        (
+            function("a", ".L1:\n  ") + &function("b", ".L1:\n  "),
+            "13: the label `.L1` stands here for the second time",
+        ),
+        (
+            function("a", ".L1000:\n  "),
+            "6: a local label must be `.L1` to `.L999`",
+        ),
+        (
+            function("a", ".L0:\n  "),
+            "6: a local label must be `.L1` to `.L999`",
+        ),
+        (
+            "rt.copy:\n".to_owned(),
+            "3: a name here must be `rt.raw.<name>`",
+        ),
+        (
+            function("a", "") + ".data\nconst.3:\n  .quad 0\n",
+            "10: a name here must be `rt.raw.<name>`",
+        ),
+        (
+            ".p2align 4, 0xcc\n".to_owned() + &function("a", ""),
+            "3: the first statement in `.text`, also after coming back to it, must be the label of a function",
+        ),
+        (
+            function("a", ".byte 0x90\n  "),
+            "6: only labels and instructions may stand in `.text`: the backend adds the padding, and data has its own sections",
+        ),
+        (
+            function("a", "") + ".section .pdata,\"dr\"\n",
+            "9: the backend writes the unwind tables itself",
+        ),
+        (
+            function("a", "call fn.main\n  "),
+            "6: a function here may call only Windows and functions of this file",
+        ),
+        (
+            function(
+                "a",
+                "call rt.raw.b\n  call qword ptr [rip + __imp_Sleep]   # wait\n  ",
+            ),
+            "rt.raw.a ",
+        ),
+        (
+            function("a", "mov eax, é\n  "),
+            "6: only ASCII may stand here",
+        ),
+    ];
+    let mut raws: Vec<String> = cases
+        .iter()
+        .map(|c| format!(".intel_syntax noprefix\n.text\n{}", c.0))
+        .collect();
+    raws.push(".text\n".to_owned());
+    raws.push(".intel_syntax noprefix\nrt.raw.a:\n".to_owned());
+    let mut want: Vec<&str> = cases.iter().map(|c| c.1).collect();
+    want.push("1: the first line must be `.intel_syntax noprefix`");
+    want.push("2: this stands outside of any section");
+    let got = on_stack(|| run(&tool("cut"), &raws));
+    assert_eq!(got.lines().count(), raws.len());
+    for ((raw, want), got) in raws.iter().zip(want).zip(got.lines()) {
+        assert_eq!(
+            got.strip_prefix("runtime/raw.s:").unwrap_or(got),
+            want,
+            "{raw}"
+        );
+    }
+}
+
+/// The error for a program that is fine, with `new` in place of `old` in one file of the
+/// runtime. `old` stands there once.
+fn with_runtime(file: &str, old: &str, new: &str) -> String {
+    let change = |path: &str, text: String| {
+        if path == file {
+            assert_eq!(text.matches(old).count(), 1, "{old}");
+            text.replace(old, new)
+        } else {
+            text
+        }
+    };
+    let program = program("fn main() { print(\"a\", f()); }\nfn f() -> i64 { 1 }");
+    let got = compile_with(&runtime(&change), &raw(), &[program]).remove(0);
+    got.lines().next().unwrap_or("").to_owned()
+}
+
+/// The backend looks at the runtime before it prints a call of it.
+#[test]
+fn refuses_another_runtime() {
+    let cases = [
+        // Nothing is wrong with this one, so the others say something.
+        (
+            "print.efe",
+            "output.byte(32);",
+            "output.byte(33);",
+            ".intel_syntax noprefix",
+        ),
+        (
+            "print.efe",
+            "pub fn text(s: u64) {",
+            "pub fn text(s: u64, more: u64) {",
+            "error: the runtime's function `print.text` should be `(u64) -> ()`, but it is `(u64, u64) -> ()`",
+        ),
+        (
+            "print.efe",
+            "pub fn space() {",
+            "pub fn blank() {",
+            "error: the runtime's function `print.space` should be `() -> ()`, but it is `missing`",
+        ),
+        (
+            "raw.efe",
+            "pub fn exit(status: u64) { }",
+            "pub fn exit(status: u64) { }\npub fn sleep(ms: u64) { }",
+            "error: the native backend doesn't know the runtime's function `raw.sleep`",
+        ),
+        (
+            "print.efe",
+            "output.byte(32);",
+            "output.byte(u64(abs(-32_i64)));",
+            "error: runtime/print.efe:25:21: the native backend can't compile `abs` yet",
+        ),
+        // A cycle of one function, and of two.
+        (
+            "print.efe",
+            "output.byte(32);",
+            "space();",
+            "error: runtime/print.efe:25:5: a call in the runtime leads back to its own function",
+        ),
+        (
+            "print.efe",
+            "output.byte(32);\n}\n\npub fn line() {",
+            "line();\n}\n\npub fn line() {\n    space();",
+            "error: runtime/print.efe:29:5: a call in the runtime leads back to its own function",
+        ),
+        (
+            "print.efe",
+            "pub fn space() {",
+            "let G = 1;\npub fn space() {",
+            "error: runtime/print.efe:24:1: the native backend can't compile a global yet",
+        ),
+    ];
+    for (file, old, new, want) in cases {
+        assert_eq!(with_runtime(file, old, new), want, "{new}");
+    }
+    // A stub that isn't there.
+    let less = raw().replace("rt.raw.exit:", "rt.raw.leave:");
+    let got = compile_with(real_runtime(), &less, &[program("fn main() { }")]).remove(0);
+    assert_eq!(
+        got,
+        "error: runtime/raw.s: the function `rt.raw.exit` is missing"
+    );
 }
 
 // ----- Refusals -----
@@ -394,8 +740,8 @@ fn shows_a_module_as_the_interpreter_does() {
 /// all their functions as well.
 #[test]
 fn goes_through_every_golden() {
-    let folder = backend_common::repository().join("crates/efe_ir/tests");
-    let mut args = Vec::new();
+    let folder = repository().join("crates/efe_ir/tests");
+    let mut args = vec![real_runtime().to_owned(), raw()];
     for part in ["programs", "modules", "snapshots"] {
         for entry in std::fs::read_dir(folder.join(part)).expect("a folder") {
             let path = entry.expect("an entry").path();
@@ -404,12 +750,12 @@ fn goes_through_every_golden() {
             }
         }
     }
-    let count = args.len();
+    let count = args.len() - 2;
     assert!(count > 40, "only {count} files");
     let got = backend_common::results(&tool("sweep"), &args);
     assert_eq!(got.len(), count);
     let (mut without_main, mut globals) = (0, 0);
-    for (ir, got) in args.iter().zip(&got) {
+    for (ir, got) in args[2..].iter().zip(&got) {
         let (result, list) = got.split_once('\n').expect("two lines");
         let first = ir.lines().find(|l| l.starts_with("global "));
         if !ir.contains("\nfn @main(") {

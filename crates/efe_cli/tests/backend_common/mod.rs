@@ -6,6 +6,9 @@
 
 #![allow(dead_code)] // Each test file uses a part of this.
 
+pub mod planted;
+pub mod scan;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -160,12 +163,36 @@ pub fn modules(path: &str, src: &str, others: &[(&str, &str)]) -> Program {
     }
 }
 
+/// The text of `runtime/raw.s`.
+pub fn raw() -> String {
+    text(&repository().join("runtime/raw.s"))
+}
+
+/// The runtime's IR. `change` gets the path and the text of each of its files, and gives
+/// the text to use.
+pub fn runtime(change: &dyn Fn(&str, String) -> String) -> String {
+    let read = |path: &str| change(path, text(&repository().join("runtime").join(path)));
+    let (module, sources) = lower(&read("runtime.efe"), &read);
+    efe_ir::print_sources(&module, &sources)
+}
+
+/// The runtime's IR as it is.
+pub fn real_runtime() -> &'static str {
+    static IR: OnceLock<String> = OnceLock::new();
+    IR.get_or_init(|| runtime(&|_, text| text))
+}
+
 /// For each program its assembly text, or `error: ` and the line that says why there is
 /// none.
 pub fn compile(programs: &[Program]) -> Vec<String> {
+    compile_with(real_runtime(), &raw(), programs)
+}
+
+/// The same with another runtime.
+pub fn compile_with(runtime: &str, raw: &str, programs: &[Program]) -> Vec<String> {
     static TOOL: OnceLock<Module> = OnceLock::new();
     let tool = TOOL.get_or_init(|| compile_tool(&text(&file("tools/compile.efe"))));
-    let mut args = vec![program("fn main() { }").ir, String::new()];
+    let mut args = vec![runtime.to_owned(), raw.to_owned()];
     for p in programs {
         args.extend([p.path.clone(), p.ir.clone(), p.files.len().to_string()]);
         for (label, text) in &p.files {
@@ -178,6 +205,70 @@ pub fn compile(programs: &[Program]) -> Vec<String> {
     got.into_iter()
         .map(|g| g.strip_suffix('\n').expect("a line").to_owned())
         .collect()
+}
+
+/// Assembles a text. Without a path, it says what is wrong with it, or nothing. With one,
+/// it also writes the program there.
+pub fn assemble(text_of: &str, exe: Option<&Path>) -> String {
+    static TOOL: OnceLock<Module> = OnceLock::new();
+    let tool = TOOL.get_or_init(|| compile_tool(&text(&file("tools/assemble.efe"))));
+    let exe = exe.map_or("", |e| e.to_str().expect("a path in UTF-8"));
+    let out = on_stack(|| run(tool, &[text_of.to_owned(), exe.to_owned()]));
+    out.trim_end().to_owned()
+}
+
+/// The functions of an assembly text, with the label of the end of each, as the lines of
+/// `.text` have them. A function is what stands from one label that isn't local to the
+/// next, so nothing may follow the label of an end but the next function.
+pub fn functions(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut open = None;
+    for st in statements(text, ".text") {
+        if st.starts_with(".p2align ") || st.starts_with(".L") {
+            continue;
+        }
+        match (st.strip_suffix(':'), open.take()) {
+            (Some(end), Some(name)) if end.starts_with("end.") => out.push((name, end.to_owned())),
+            (Some(name), None) if !name.starts_with("end.") => open = Some(name.to_owned()),
+            (None, Some(name)) => open = Some(name),
+            (_, open) => panic!("`{st}` stands in no function, or in {open:?} without an end"),
+        }
+    }
+    assert_eq!(open, None, "a function without an end");
+    out
+}
+
+/// The entries of `.pdata`: three names each.
+pub fn unwind_entries(text: &str) -> Vec<[String; 3]> {
+    let names: Vec<String> = statements(text, ".section .pdata,\"dr\"")
+        .iter()
+        .filter_map(|st| st.strip_prefix(".rva ").map(str::to_owned))
+        .collect();
+    assert!(names.len() % 3 == 0, "{names:?}");
+    names
+        .chunks(3)
+        .map(|e| [e[0].clone(), e[1].clone(), e[2].clone()])
+        .collect()
+}
+
+/// The statements of one section, with one space for each run of blanks.
+fn statements(text: &str, section: &str) -> Vec<String> {
+    let mut here = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let st = words(line.split('#').next().unwrap_or(""));
+        if [".text", ".data", ".bss", ".section"].contains(&st.split(' ').next().unwrap_or("")) {
+            here = st == section;
+        } else if here && !st.is_empty() {
+            out.push(st);
+        }
+    }
+    out
+}
+
+/// The words of a line, with one space between two.
+pub fn words(line: &str) -> String {
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The functions of the program in an assembly text, from the first `fn.` to the last.

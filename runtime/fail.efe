@@ -1,0 +1,16 @@
+// The errors that a program can stop with. No function here returns.
+
+import output;
+import raw;
+
+/// An overflow of `a + b`. **The report comes with the next step of the slice.**
+pub fn add_i64(a: i64, b: i64) {
+    internal(0);
+}
+
+/// A failed check in the runtime itself, at the runtime's place `place`. This only says that
+/// there was one, past the buffer, and none of the checks on this way can fail.
+pub fn internal(place: u64) {
+    output.say(raw.text("internal error in the native runtime, while reporting another\n"));
+    raw.exit(3);
+}

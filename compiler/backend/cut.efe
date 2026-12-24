@@ -1,0 +1,342 @@
+// Cuts `runtime/raw.s` into its functions, so that a program gets only those it reaches
+// (`backend.md`, section 11). The backend adds what surrounds a function: the padding, the
+// label of its end, and its unwind entry. That works only if the file keeps to the rules
+// at its top. So each rule is checked here, and the first line that breaks one is an error.
+
+pub struct Function {
+    /// Such as `rt.raw.copy`.
+    name: str;
+    /// Its instructions and local labels, without comments.
+    text: str;
+    /// The functions of this file that it calls.
+    calls: list[str];
+}
+
+pub struct Cut {
+    functions: list[Function];
+    /// All that stands outside `.text`, as it is in the file.
+    rest: str;
+    /// `runtime/raw.s:12: why`, or "".
+    error: str;
+}
+
+/// Where the reading is.
+struct State {
+    out: Cut;
+    /// How many statements there were.
+    seen: i64;
+    /// True in `.text`, and in a section with data.
+    code: bool;
+    data: bool;
+    /// The labels so far.
+    labels: map[str, bool];
+    /// The function at hand: its name, or "" where there is none, at the start of `.text` and
+    /// after coming back to it.
+    name: str;
+    text: str;
+    calls: list[str];
+    /// The number of its statements, whether it has a `sub rsp, N`, and its last statement.
+    count: i64;
+    frame: bool;
+    before: str;
+    why: str;
+}
+
+pub fn cut(raw: str) -> Cut {
+    let mut s = State(
+        out: Cut(functions: [], rest: "", error: ""), seen: 0, code: false, data: false, labels: [:],
+        name: "", text: "", calls: [], count: 0, frame: false, before: "", why: "",
+    );
+    let mut number = 0;
+    let mut from = 0;
+    for i in 0..len(raw) + 1 {
+        if i == len(raw) || raw[i] == 10 {
+            number = number + 1;
+            s = line(s, raw[from..i]);
+            if i == len(raw) && s.why == "" {
+                s = finish(s);
+            }
+            if s.why != "" {
+                s.out.error = f"runtime/raw.s:{number}: {s.why}";
+                return s.out;
+            }
+            from = i + 1;
+        }
+    }
+    s.out
+}
+
+fn line(s0: State, whole: str) -> State {
+    let mut s = s0;
+    let st = statement(whole);
+    if st != "" {
+        s.seen = s.seen + 1;
+        if !is_plain(st) {
+            s.why = "only ASCII may stand here";
+            return s;
+        }
+        if s.seen == 1 {
+            s.why = if st == ".intel_syntax noprefix" { "" } else { "the first line must be `.intel_syntax noprefix`" };
+            return s;
+        }
+        if st == ".text" {
+            s.code = true;
+            s.data = false;
+            return s;
+        }
+        if st == ".data" || st == ".bss" || starts(st, ".section") {
+            s = finish(s);
+            s.code = false;
+            s.data = true;
+            if contains(st, ".pdata") || contains(st, ".xdata") {
+                s.why = "the backend writes the unwind tables itself";
+            }
+        } else if s.code {
+            return in_code(s, st);
+        } else if !s.data {
+            s.why = "this stands outside of any section";
+        } else if is_label(st) {
+            s = label(s, st[..len(st) - 1]);
+        }
+    }
+    if s.data {
+        s.out.rest = s.out.rest + whole + "\n";
+    }
+    s
+}
+
+/// Remembers a label of a function or a variable.
+fn label(s0: State, name: str) -> State {
+    let mut s = s0;
+    if has(s.labels, name) {
+        s.why = f"the label `{name}` stands here for the second time";
+    } else if !starts(name, "rt.raw.") {
+        s.why = "a name here must be `rt.raw.<name>`";
+    }
+    s.labels[name] = true;
+    s
+}
+
+// ----- Functions -----
+
+fn in_code(s0: State, st: str) -> State {
+    let mut s = s0;
+    if is_label(st) && !starts(st, ".") {
+        s = finish(s);
+        s.name = st[..len(st) - 1];
+        return label(s, s.name);
+    }
+    if s.name == "" {
+        s.why = "the first statement in `.text`, also after coming back to it, must be the label of a function";
+        return s;
+    }
+    s.count = s.count + 1;
+    if s.count == 1 || s.count == 2 {
+        if st != (if s.count == 1 { "push rbp" } else { "mov rbp, rsp" }) {
+            s.why = "a function must start with `push rbp` and `mov rbp, rsp`";
+        }
+    } else if s.count == 3 && starts(st, "sub rsp, ") {
+        s.frame = true;
+        if !is_frame(st[9..]) {
+            s.why = "a frame must be a multiple of 16, from 16 to 4080";
+        }
+    } else if is_label(st) {
+        s = local(s, st[..len(st) - 1]);
+    } else if starts(st, ".") {
+        s.why = "only labels and instructions may stand in `.text`: the backend adds the padding, and data has its own sections";
+    } else {
+        s.why = misuse(s, st);
+        if starts(st, "call rt.raw.") {
+            s.calls = push(s.calls, st[5..]);
+        } else if starts(st, "call ") && !starts(st, "call qword ptr ") {
+            s.why = "a function here may call only Windows and functions of this file";
+        }
+    }
+    s.before = st;
+    s.text = s.text + (if is_label(st) { "" } else { "  " }) + st + "\n";
+    s
+}
+
+/// `.L1` to `.L999`, each once.
+fn local(s0: State, name: str) -> State {
+    let mut s = s0;
+    let mut right = len(name) >= 3 && len(name) <= 5 && name[..2] == ".L" && name[2] != 48;
+    for i in 2..len(name) {
+        right = right && is_digit(name[i]);
+    }
+    if !right {
+        s.why = "a local label must be `.L1` to `.L999`";
+    } else if has(s.labels, name) {
+        s.why = f"the label `{name}` stands here for the second time";
+    }
+    s.labels[name] = true;
+    s
+}
+
+/// Why the instruction may not stand here, or "". One unwind record serves every function.
+/// So `rsp` and `rbp` change only in the prologue and in the epilogue, which is
+/// `lea rsp, [rbp]`, `pop rbp` and `ret`. The first of the three may be missing if there is
+/// no frame.
+fn misuse(s: State, st: str) -> str {
+    if st == "pop rbp" {
+        return if s.before == "lea rsp, [rbp]" || !s.frame { "" } else { "`lea rsp, [rbp]` must stand before `pop rbp`" };
+    }
+    if (st == "ret") != (s.before == "pop rbp") {
+        return "`pop rbp` and `ret` must follow one another";
+    }
+    if st == "lea rsp, [rbp]" {
+        return "";
+    }
+    if starts(st, "push ") || starts(st, "pop ") {
+        return "nothing but the prologue and the epilogue may use the stack this way";
+    }
+    // `mov` may copy one of the two to another place.
+    let read = starts(st, "mov ") && (ends(st, ", rsp") || ends(st, ", rbp"));
+    if names_stack(if read { st[..len(st) - 5] } else { st }) {
+        return "nothing but the prologue and the epilogue may change `rsp` or `rbp`";
+    }
+    ""
+}
+
+/// True if an operand is `rsp` or `rbp`, or a part of one. An address may use them.
+fn names_stack(st: str) -> bool {
+    let mut from = 0;
+    let mut inside = false;
+    for i in 0..len(st) + 1 {
+        if i == len(st) || !is_word(st[i]) {
+            if !inside && from < i && is_stack(st[from..i]) {
+                return true;
+            }
+            from = i + 1;
+            if i < len(st) {
+                inside = if st[i] == 91 { true } else if st[i] == 93 { false } else { inside };
+            }
+        }
+    }
+    false
+}
+
+fn is_stack(word: str) -> bool {
+    match word {
+        "rsp" | "esp" | "sp" | "spl" | "rbp" | "ebp" | "bp" | "bpl" => true,
+        _ => false,
+    }
+}
+
+fn is_frame(digits: str) -> bool {
+    if len(digits) == 0 || len(digits) > 4 || digits[0] == 48 {
+        return false;
+    }
+    for i in 0..len(digits) {
+        if !is_digit(digits[i]) {
+            return false;
+        }
+    }
+    let n = parse_i64(digits);
+    n % 16 == 0 && n <= 4080
+}
+
+/// Ends the function at hand, if there is one.
+fn finish(s0: State) -> State {
+    let mut s = s0;
+    if s.name != "" {
+        if s.before != "ret" && s.before != "int3" && !starts(s.before, "jmp ") {
+            s.why = f"the function `{s.name}` must end with `ret`, `int3` or `jmp`";
+        }
+        s.out.functions = push(s.out.functions, Function(name: s.name, text: s.text, calls: s.calls));
+    }
+    s.name = "";
+    s.text = "";
+    s.calls = [];
+    s.count = 0;
+    s.frame = false;
+    s.before = "";
+    s
+}
+
+// ----- Texts -----
+
+/// The line without its comment, with one space for each run of blanks and none at the
+/// ends. Between quotes nothing changes.
+fn statement(line: str) -> str {
+    let mut out = "";
+    let mut from = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    for i in 0..len(line) {
+        let b = line[i];
+        if quoted {
+            quoted = b != 34 || escaped;
+            escaped = b == 92 && !escaped;
+        } else if b == 34 {
+            quoted = true;
+        } else if b == 32 || b == 9 || b == 35 {
+            out = out + line[from..i];
+            if b == 35 {
+                return trimmed(out);
+            }
+            from = i + 1;
+            if out != "" && !ends(out, " ") {
+                out = out + " ";
+            }
+        }
+    }
+    trimmed(out + line[from..])
+}
+
+/// `s` without a space at its end.
+fn trimmed(s: str) -> str {
+    if ends(s, " ") { s[..len(s) - 1] } else { s }
+}
+
+fn is_plain(s: str) -> bool {
+    for i in 0..len(s) {
+        if s[i] < 32 || s[i] > 126 {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_label(st: str) -> bool {
+    ends(st, ":")
+}
+
+fn starts(s: str, with: str) -> bool {
+    has_at(s, 0, with)
+}
+
+fn ends(s: str, with: str) -> bool {
+    has_at(s, len(s) - len(with), with)
+}
+
+fn contains(s: str, part: str) -> bool {
+    for i in 0..len(s) {
+        if has_at(s, i, part) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True if `part` stands in `s` at byte `at`. It compares bytes, because a slice can't start
+/// inside a character.
+fn has_at(s: str, at: i64, part: str) -> bool {
+    if at < 0 || at + len(part) > len(s) {
+        return false;
+    }
+    for i in 0..len(part) {
+        if s[at + i] != part[i] {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+fn is_word(b: u8) -> bool {
+    is_digit(b) || (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95 || b == 46
+}

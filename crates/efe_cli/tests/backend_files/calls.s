@@ -24,7 +24,7 @@ fn.geo.shapes.area:
   mov qword ptr [rsp + 8], rax
   call rt.fail.add_i64
   int3
-end.0:
+end.1:
 .p2align 4, 0xcc
 fn.nothing:
   push rbp
@@ -35,7 +35,7 @@ fn.nothing:
   lea rsp, [rbp]
   pop rbp
   ret
-end.1:
+end.2:
 .p2align 4, 0xcc
 fn.gr$f6$$df$e:
   push rbp
@@ -47,7 +47,7 @@ fn.gr$f6$$df$e:
   lea rsp, [rbp]
   pop rbp
   ret
-end.2:
+end.3:
 .p2align 4, 0xcc
 fn.main:
   push rbp
@@ -91,4 +91,4 @@ fn.main:
   lea rsp, [rbp]
   pop rbp
   ret
-end.3:
+end.4:

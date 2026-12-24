@@ -93,6 +93,18 @@ pub fn replacement(name: str) -> Raw {
     Raw.Code(lines: "")
 }
 
+/// The functions of `raw.s` that calls of `raw` go to.
+pub fn stubs() -> list[str] {
+    let mut out: list[str] = [];
+    for r in REPLACED {
+        match r.by {
+            Raw.Call(name) => { out = push(out, name); }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// How the runtime's IR differs from the two tables, or "". `types` is `facts.type_texts`.
 pub fn mismatch(runtime: m.Module, types: list[str]) -> str {
     let mut there: map[str, str] = [:];

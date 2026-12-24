@@ -33,8 +33,13 @@ inside one of them.
 | `compiler/backend/body.efe`, `scalar.efe` | One function: frame, ops, calls, `print`, `if`, cold blocks; `+` and `==` on `i64` (S1). |
 | `compiler/backend/body.efe`, `scalar.efe` | Loops, variables, conversions, `!`, numbers of `u64`, and the runtime's own way to fail. Only the runtime's role has them (S2). |
 | `compiler/backend/calls.efe`, `runtime/raw.efe` | The table of runtime functions, and what replaces a call of `raw` (S2). |
-| `compiler/backend/program.efe` | `compile`, so far with the program's functions only (S1). |
-| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend in one process, and 14 tests for every system (S1). |
+| `compiler/backend/program.efe` | `compile`: the program's functions (S1), then `_start`, what the program needs of the runtime, the unwind tables and the sections (S3). |
+| `compiler/backend/cut.efe` | Cuts `raw.s` into functions, and checks its rules line by line (S3). |
+| `runtime/raw.s` | `copy`, three stubs for Windows, the runtime's variables and the buffer (S3). |
+| `runtime/runtime.efe`, `start.efe`, `output.efe`, `print.efe`, `fail.efe` | Start and end, the buffer, printing, the last words of an internal error (S3). |
+| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S3). |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). |
+| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command (S3). |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, two goldens, and small tools in Efe for the tests (S1). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -509,6 +514,14 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 - **backend-13. `facts.type_texts` gets the text of every type from the reader's printer,** by printing one function with a parameter of each type. The
   printer keeps its own function private, and that file isn't ours to change. *Better:* make `type_texts` in `compiler/ir/print.efe` public.
 
+- **backend-14. `cut.efe` is a file of its own,** and strict: it wants the prologue and the epilogue spelled in one way, takes only calls of Windows and of `raw.s`
+  itself, and stops at the first line that breaks a rule. A `call rt.…` of a function in Efe, which the plan allowed, is refused: no stub needs it, and the check for a cycle in the
+  runtime doesn't see such a call.
+- **backend-15. Whether stdout goes out at each line end is decided in one function,** `line` in `output.efe`. So far it goes out when the buffer is full, before a
+  report, and at the end. The owner may still choose lines, as in the interpreter, and that would be one more line there.
+- **backend-16. While an error is reported, the handle of stdout in the runtime's variables is 0.** That tells `flush` that nothing more can be said if
+  stderr can't be written. A comparison of both handles wouldn't do, since a parent process can give one handle for both.
+
 ### Where the plan departs from the design
 
 **The complete list, compared with `backend.md` at e8f7a4b,** the text that the outside review and its five changes stand on. **The owner accepted
@@ -629,6 +642,15 @@ functions of the runtime that it calls don't exist yet.
 **S2.** A third golden, `regions.s`, has every kind of op that only the runtime's role has: a loop with two conditions, variables, an `if` with a value, `return`
 inside a region, conversions, `raw`, and the cold blocks of a failed check. It was read line by line, and the assembler takes it together with its tables.
 **Not checked in S2:** nothing has run yet. `!=`, `<=` and `>=` have no line in the golden.
+
+**S3.** The first programs run: constant texts, and output that fills the buffer to its last byte, goes on, and has a text larger than the whole buffer. Stdout, stderr
+and status are those of `efe run`. On every system, the whole text of `slice.efe` goes through `assemble`, and the entries in `.pdata` are compared with the functions
+that the lines of `.text` have, each from its label to its own end. The scan for counts finds nothing in that text and in `raw.s`, and finds all 85 planted lines.
+It has the two rules of the design's fourth check already: `__imp_…` only inside `rt.raw.…`, and `# plain` in the program's code only on the line of a stack probe. **It reads the text
+as the backend printed it,** before any test puts a function of its own in. 26 wrong versions of `raw.s` and eight of the runtime are refused, each with its message, and five right ones are not. The model of the third net
+(`net.py`), started by hand on the runtime's IR, refuses nothing. The Windows tests take 5.3 to 5.7 s (five runs, debug build, 8 GB of memory free). With 3.6 GB free
+and other tracks building, they took up to 126 s, and one of eight runs ended without a result. Its output wasn't kept, so the cause isn't known. **Not checked in S3:** a check that
+fails, and what happens when stdout can't be written.
 
 ## 7. Related Docs
 

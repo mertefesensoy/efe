@@ -119,9 +119,14 @@ pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out
     if frame >= 4096 {
         out.problem = "the native backend can't compile a frame of 4096 bytes or more yet";
     }
-    out.text = out.text + f".p2align 4, 0xcc\n{name}:\n"
-        + "  push rbp\n  mov rbp, rsp\n" + f"  sub rsp, {frame}\n" + "  mov dword ptr [rbp - 4], 0\n"
-        + s.code + s.cold + f"end.{len(out.functions)}:\n";
+    let code = "  push rbp\n  mov rbp, rsp\n" + f"  sub rsp, {frame}\n" + "  mov dword ptr [rbp - 4], 0\n" + s.code + s.cold;
+    add(out, name, code)
+}
+
+/// Adds a function with its padding and the label of its end, for the unwind tables.
+pub fn add(out0: Out, name: str, code: str) -> Out {
+    let mut out = out0;
+    out.text = out.text + f".p2align 4, 0xcc\n{name}:\n" + code + f"end.{len(out.functions)}:\n";
     out.functions = push(out.functions, name);
     out
 }

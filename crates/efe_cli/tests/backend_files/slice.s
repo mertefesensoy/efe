@@ -22,7 +22,7 @@ fn.add:
   mov qword ptr [rsp + 8], rax
   call rt.fail.add_i64
   int3
-end.0:
+end.1:
 .p2align 4, 0xcc
 fn.which:
   push rbp
@@ -35,7 +35,7 @@ fn.which:
   lea rsp, [rbp]
   pop rbp
   ret
-end.1:
+end.2:
 .p2align 4, 0xcc
 fn.main:
   push rbp
@@ -109,4 +109,4 @@ fn.main:
   lea rsp, [rbp]
   pop rbp
   ret
-end.2:
+end.3:
