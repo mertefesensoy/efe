@@ -1,4 +1,4 @@
-// For a golden: what only the runtime's role has so far. `fail` stands in for the real one.
+// For a golden: what no program may have so far, and `!`, which not even the runtime uses. `fail` stands in for the real one.
 
 import fail;
 import raw;

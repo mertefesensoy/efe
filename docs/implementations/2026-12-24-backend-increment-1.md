@@ -42,10 +42,10 @@ inside one of them.
 | `runtime/report.efe` | The report of an error: frames, places, the source line, carets, help and notes (S4). |
 | `runtime/wide.efe` | Exact sums of two words, and their decimal digits, in plain Efe (S4). |
 | `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
-| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S3). |
+| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the 26 tests for every system (S1 to S5). |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). |
 | `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5). |
-| `crates/efe_cli/tests/backend_files/` | The slice's program, two goldens, and small tools in Efe for the tests (S1). |
+| `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
 
@@ -597,7 +597,10 @@ native line written down. After a write that gives 0 there is no number, and the
 ignores them, so it has to be changed when increment 5 comes.
 
 **A third one stays for good:** on a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the line above where the interpreter goes on, because
-it writes up to 65,536 bytes at once (section 11). It takes an unusual parent process, and no test compares it.
+it writes up to 65,536 bytes at once (section 11), and the other way round, because the interpreter writes earlier. It takes an unusual parent process, and no test compares it.
+
+**Until increment 3, a console may show letters outside ASCII wrongly** (section 11). The program writes UTF-8 through `WriteFile`, and `WriteConsoleW` comes later. In a pipe or a file the bytes are right. Nothing was tried on
+a console.
 
 **A fourth one was found in S5, and the owner hasn't seen it yet:** if stderr can't be written, `efe run` ends with status 101 after an error, because `eprint!` panics (run, with a handle that may only be
 read). The native program ends with 3, as section 11 says. The test pins 3 for it, and compares only stdout.
@@ -652,6 +655,7 @@ functions of the runtime that it calls don't exist yet.
 
 **S2.** A third golden, `regions.s`, has every kind of op that only the runtime's role has: a loop with two conditions, variables, an `if` with a value, `return`
 inside a region, conversions, `raw`, and the cold blocks of a failed check. It was read line by line, and the assembler takes it together with its tables.
+Since S4 the runtime's list has no `!` and no `unreachable`, because the runtime uses neither. `body.efe` keeps the code for both. The golden shows that of `!`, and nothing tests that of `unreachable`, which no module can reach yet.
 **Not checked in S2:** nothing has run yet. `!=`, `<=` and `>=` have no line in the golden.
 
 **S3.** The first programs run: constant texts, and output that fills the buffer to its last byte, goes on, and has a text larger than the whole buffer. Stdout, stderr
@@ -674,7 +678,7 @@ runtime (tried by hand, one at a time). **Not checked in S4:** an error of stdou
 **S5.** Stdout and stderr that can't be written, a reader that goes away, one file for both, short writes, no stdout at all, the driver through the `efe` command, the same text twice in one process, and
 constants on both sides of 32 bits.
 
-**51 faults were planted,** one at a time in the committed sources, with both test files after each (`_lead\probes\backend\s5\plant.py`, results in `plant.log` and `plant2.log`). They are all of the plan's list for the
+**51 faults were planted,** one at a time in the committed sources, with both test files after each (`_lead\probes\backend\s5\plant.py`, results in `plant.log` and `plant2.log` to `plant4.log`). They are all of the plan's list for the
 slice, the one for blocks, and 26 more. **Five weren't noticed at first,** and each has a test now:
 
 | Fault | Why nothing noticed | Now |
@@ -687,9 +691,13 @@ slice, the one for blocks, and 26 more. **Five weren't noticed at first,** and e
 
 Two were planted wrongly the first time, so that the backend refused its own runtime or didn't compile. Both were repeated. The path for blocks that stops only where nothing is called was noticed by one case at
 first. The random graphs find it too since their deepest blocks can be deeper than the calls. Without its flag, a second internal error ran for over 5 minutes, and the script ended it.
+Nothing was planted for "the same text twice": Efe has no variable that outlives a call, so I know no fault that it would notice.
 
-**42 random programs** with 24 functions and 40 cases each gave the interpreter's stdout, stderr and status in all 1,680 cases, 488 of them with an overflow (`rand.py`, by hand, in release, with a copy of 109c2a8;
-seeds 1 to 6 and 100 to 135). They have `+`, `==`, `if`, `return`, calls with up to 6 arguments, labels, and names outside ASCII. They aren't in Cargo.
+**36 random programs** with 24 functions and 40 cases each gave the interpreter's stdout, stderr and status in all 1,440 cases, 485 of them with an overflow (`rand.py 100 36`, by hand, in release, with a copy of
+109c2a8, whose backend and runtime are those of the slice's end). They have `+`, `==`, `if`, `return`, calls with up to 6 arguments, labels, and names outside ASCII. They aren't in Cargo.
+
+**The whole suite:** `cargo test --workspace` at e5d1538, a debug build on Windows: 1,262 passed, none failed, 1 ignored, which isn't one of the backend's. In it, `backend_text` took 26 s and `backend_run` 18 s. After
+that commit only this record and the first comment of `regions.efe` changed. **The slice has 14 `.exe` files and not one,** as the plan said, because each fault in the runtime needs a file of its own.
 
 **How large it became,** in lines of files, with comments: 2,047 in `compiler/backend/` and the driver, 558 in `runtime/*.efe`, 93 in `raw.s`, and about 2,500 for tests. The text of `slice.efe` has 4,395 lines of assembly, 3,623 of them
 from the runtime. The plan estimated 4,700 for all of increment 1, with a throwaway runtime of 63 functions and 1,273 lines of IR. The slice's runtime has 49 and 19 of `raw`, and 1,155 lines. So increment 1 will become
