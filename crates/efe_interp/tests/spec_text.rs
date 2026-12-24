@@ -605,6 +605,7 @@ fn integers_from_div() {
     let other = "What any other operation gives, such as `abs`, `sum`, `maximum`, `matmul`, \
         `array`, or `index` on a tensor, may become a float.";
     for (e, want) in [
+        ("8 << half(7)", "96.0"),
         ("hide(8) << half(7)", "96.0"),
         ("hide(8) >> half(3)", "6.0"),
         ("abs(half(7))", "4.5"),

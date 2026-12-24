@@ -212,8 +212,9 @@ included:
 Four times the lines in one body took 5 times as long, which included the quadratic
 append above. Those rows are from before it was fixed. A body of 80,010 lines (3.7 MB)
 took 161 s before and 54 s after, one run each beside other builds, and the largest
-golden 0.99 and 0.93 s, medians of 7. The tests take 26 s in debug, on 4 threads. CI's figures are
-in the pull request.
+golden 0.99 and 0.93 s, medians of 7. The tests take 26 s in debug, on 4 threads. In CI, at
+`c49e80b`, they take 34.8 s on Windows, 44.2 s on Ubuntu and 51.9 s on macOS, below the owner's
+limit of about 60.
 
 The IR of a program is 3 to 4 times its source (`enums.efe`: 10,789 bytes to
 31,526). A reader of about 60 KB would give roughly 200 KB of IR, which the
@@ -315,10 +316,15 @@ more: an `array` of `{integer}` items that don't all fit an `i64` is a runtime e
 F1 is the owner's last wording, two paragraphs, word for word (F17 of the lists). An empty list
 and an enum's type parameter follow different rules where a line leaves a size open:
 `Option.None` made as `Option[tensor[f32; _]]` carries nothing, and `[]` made as
-`list[tensor[f32; _]]` carries `tensor[f32; _]`. The seed differs from the two paragraphs in one
-case, which waits for the owner. It stops comparing types past 256 levels, so `[]` whose line
-writes a type 257 or more levels deep carries nothing, and `Option.None` from 256 levels. A type
-in a source file can't be that deep, but one that the checker infers can.
+`list[tensor[f32; _]]` carries `tensor[f32; _]`.
+
+**The seed differs from the specification for types more than 256 levels deep**, which waits for
+the owner. It stops comparing a type there. `Option.None` whose line writes a type of 256 levels
+or more carries nothing, and so does `[]` from 257 levels. From 257 levels, a variable of a list
+of `i64` takes a list of `str` that comes in untyped, so it holds a value that doesn't fit its
+printed type. A call and `push` still refuse it at 260 levels. `main` does the same. A type in a
+source file can't be that deep, but one that the checker infers can: 257 lines that each put the
+last list in a new one. Two such lists take about 20 seconds to compile.
 
 F18 is also the owner's wording, word for word. The seed agreed in each of 230 programs: every
 operation the text names, on both sides, the implicit conversions, items of containers, folded
