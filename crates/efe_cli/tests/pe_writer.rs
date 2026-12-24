@@ -2134,10 +2134,23 @@ fn fuzz_generated_objects_are_sound_programs() {
     });
 }
 
-/// `text` with a number, a word or a line changed.
+/// `text` with a number, a word or a line changed: every other time one that belongs to
+/// `.pdata`, if there is one, because that table has the most rules.
 fn with_a_change(r: &mut R, text: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let i = 1 + r.n(lines.len() - 1);
+    let mut in_table = false;
+    let mut table = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        in_table = line.starts_with("section .pdata") || in_table && line.starts_with("  ");
+        if in_table || line.starts_with("reloc .pdata") {
+            table.push(i);
+        }
+    }
+    let i = if table.is_empty() || r.rarely(2) {
+        1 + r.n(lines.len() - 1)
+    } else {
+        r.one_of(&table)
+    };
     // Numbers that a size could have, at the ends of 32 bits, and too large for the reader.
     // None makes a program that is large and still allowed: loading it here takes its size.
     const NUMBERS: [&str; 16] = [
