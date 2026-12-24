@@ -9,6 +9,7 @@
 // An address here is an RVA: the distance from the program's start in memory.
 
 import object;
+import pe.bases;
 import pe.buffer;
 import pe.imports as tables;
 
@@ -19,7 +20,7 @@ let PAGE = 4096;
 /// Sections start at multiples of this in the file.
 let GRID = 512;
 /// The most bytes that a program can take in memory. Microsoft's description says 2 GiB,
-/// but Windows 11 refuses one page more than this.
+/// but Windows 11 refuses one page more than this (measured on build 26300 only).
 let LIMIT = 0x77000000;
 
 /// The place of `PE\0\0`, after the DOS header and stub.
@@ -30,10 +31,16 @@ let OPTIONAL = 0x98;
 let DIRECTORIES = 0x108;
 let SECTIONS = 0x188;
 
+/// What a section holds, as its header says it. The rest of `rights` is what the program
+/// may do with it.
+let CODE = 0x20;
+let ZEROS = 0x80;
+
 /// A section of the program.
 struct Part {
-    kind: object.Kind;
-    /// Its index in `Object.sections`, or -1 for an `.rdata` that only has imports.
+    name: str;
+    rights: i64;
+    /// Its index in `Object.sections`, or -1 if the writer made it.
     from: i64;
     rva: i64;
     /// Its bytes in memory, without the padding to a page.
@@ -48,9 +55,13 @@ struct Layout {
     parts: list[Part];
     /// For each section of the object, its number in `parts`.
     part_of: list[i64];
-    /// The addresses of the import tables and of the first byte after the program.
-    /// The first is 0 without imports.
+    /// The address of the import tables, or 0 without imports.
     imports: i64;
+    /// The fields that hold absolute addresses, and the table that names them. The table
+    /// is the last section, and there is none without such a field.
+    places: list[i64];
+    blocks: list[bases.Block];
+    /// The address of the first byte after the program.
     end: i64;
     headers: i64;
     /// The size of the file.
@@ -78,8 +89,11 @@ pub fn write(o: object.Object, t: object.Target) -> Result[tensor[u8; _], object
         if p.from >= 0 {
             b = buffer.put_all(b, p.at, o.sections[p.from].data);
         }
-        if p.kind == object.Kind.Rdata && l.imports != 0 {
+        if p.name == ".rdata" && l.imports != 0 {
             b = tables.fill(b, p.at + l.imports - p.rva, l.imports, table, o.imports);
+        }
+        if p.name == ".reloc" {
+            b = bases.fill(b, p.at, l.blocks, l.places);
         }
     }
     relocate(b, o, l, table)
@@ -104,11 +118,6 @@ fn refused(o: object.Object, t: object.Target) -> object.Problem {
             return general(f"{object.section_name(s.kind)} isn't supported yet");
         }
     }
-    for r in o.relocs {
-        if r.how == object.How.Addr64 {
-            return object.Problem(line: r.line, col: 0, why: f"an 8-byte address (of `{o.symbols[r.symbol.n].name}`) isn't supported yet");
-        }
-    }
     general("")
 }
 
@@ -121,42 +130,75 @@ fn layout(o: object.Object, table: tables.Table) -> Layout {
         let s = o.sections[i];
         // The import tables need an `.rdata`, whose place is before the kinds that follow it.
         if importing && !has_rdata && object.rank(s.kind) > object.rank(object.Kind.Rdata) {
-            parts = push(parts, empty(object.Kind.Rdata, -1, 0));
+            parts = push(parts, part(object.Kind.Rdata, -1, 0));
             has_rdata = true;
         }
         has_rdata = has_rdata || s.kind == object.Kind.Rdata;
         part_of = push(part_of, len(parts));
-        parts = push(parts, empty(s.kind, i, s.size));
+        parts = push(parts, part(s.kind, i, s.size));
     }
     if importing && !has_rdata {
-        parts = push(parts, empty(object.Kind.Rdata, -1, 0));
+        parts = push(parts, part(object.Kind.Rdata, -1, 0));
     }
 
-    let first = buffer.up(SECTIONS + 40 * len(parts), GRID);
-    let mut at = first;
-    let mut rva = PAGE;
     let mut imports = 0;
+    let mut rva = PAGE;
     let mut placed: list[Part] = [];
     for p0 in parts {
         let mut p = p0;
         p.rva = rva;
-        if importing && p.kind == object.Kind.Rdata {
+        if importing && p.name == ".rdata" {
             imports = rva + buffer.up(p.size, 16);
             p.size = imports - rva + table.size;
-        }
-        if p.kind != object.Kind.Bss {
-            p.at = at;
-            p.raw = buffer.up(p.size, GRID);
-            at = at + p.raw;
         }
         rva = rva + buffer.up(p.size, PAGE);
         placed = push(placed, p);
     }
-    Layout(parts: placed, part_of: part_of, imports: imports, end: rva, headers: first, file: at)
+
+    // Every address is known now, and nothing comes after the table of those to correct.
+    let mut places: list[i64] = [];
+    for r in o.relocs {
+        if r.how == object.How.Addr64 {
+            places = push(places, placed[part_of[r.section.n]].rva + r.offset);
+        }
+    }
+    let blocks = bases.plan(places);
+    if len(blocks) > 0 {
+        // Data; read, and Windows may drop it once the program is loaded.
+        let p = Part(name: ".reloc", rights: 0x42000040, from: -1, rva: rva, size: bases.size(blocks), at: 0, raw: 0);
+        rva = rva + buffer.up(p.size, PAGE);
+        placed = push(placed, p);
+    }
+
+    let headers = buffer.up(SECTIONS + 40 * len(placed), GRID);
+    let mut at = headers;
+    for i in 0..len(placed) {
+        if (placed[i].rights & ZEROS) == 0 {
+            let raw = buffer.up(placed[i].size, GRID);
+            placed[i].at = at;
+            placed[i].raw = raw;
+            at = at + raw;
+        }
+    }
+    Layout(
+        parts: placed, part_of: part_of, imports: imports, places: places, blocks: blocks,
+        end: rva, headers: headers, file: at,
+    )
 }
 
-fn empty(kind: object.Kind, from: i64, size: i64) -> Part {
-    Part(kind: kind, from: from, rva: 0, size: size, at: 0, raw: 0)
+/// A section of the object's kinds, without a place yet.
+fn part(kind: object.Kind, from: i64, size: i64) -> Part {
+    let rights = match kind {
+        // Code; run and read.
+        object.Kind.Text => 0x60000020,
+        // Data; read.
+        object.Kind.Rdata | object.Kind.Pdata | object.Kind.Xdata => 0x40000040,
+        // Data; read and write.
+        object.Kind.Data => 0xC0000040,
+        // Zeros; read and write.
+        object.Kind.Bss => 0xC0000080,
+    };
+    Part(name: object.section_name(kind), rights: rights, from: from, rva: 0, size: size, at: 0, raw: 0)
 }
 
 /// Where the program starts, or why it can't.
@@ -199,10 +241,12 @@ fn headers(b0: tensor[u8; _], t: object.Target, l: Layout, start: i64, table: ta
     let mut data = 0;
     let mut unset = 0;
     for p in l.parts {
-        match p.kind {
-            object.Kind.Text => { code = code + p.raw; }
-            object.Kind.Bss => { unset = unset + buffer.up(p.size, GRID); }
-            _ => { data = data + p.raw; }
+        if (p.rights & CODE) != 0 {
+            code = code + p.raw;
+        } else if (p.rights & ZEROS) != 0 {
+            unset = unset + buffer.up(p.size, GRID);
+        } else {
+            data = data + p.raw;
         }
     }
     // The optional header. What isn't named here is 0: the versions of the linker and of
@@ -240,12 +284,15 @@ fn headers(b0: tensor[u8; _], t: object.Target, l: Layout, start: i64, table: ta
     }
     let mut at = SECTIONS;
     for p in l.parts {
-        b = buffer.put_text(b, at, object.section_name(p.kind));
+        if p.name == ".reloc" {
+            b = directory(b, 5, p.rva, p.size);
+        }
+        b = buffer.put_text(b, at, p.name);
         b = buffer.put(b, at + 8, 4, p.size);
         b = buffer.put(b, at + 12, 4, p.rva);
         b = buffer.put(b, at + 16, 4, p.raw);
         b = buffer.put(b, at + 20, 4, p.at);
-        b = buffer.put(b, at + 36, 4, rights(p.kind));
+        b = buffer.put(b, at + 36, 4, p.rights);
         at = at + 40;
     }
     b
@@ -254,20 +301,6 @@ fn headers(b0: tensor[u8; _], t: object.Target, l: Layout, start: i64, table: ta
 fn directory(b: tensor[u8; _], number: i64, rva: i64, size: i64) -> tensor[u8; _] {
     let at = DIRECTORIES + 8 * number;
     buffer.put(buffer.put(b, at, 4, rva), at + 4, 4, size)
-}
-
-/// What a section holds, and what the program may do with it.
-fn rights(k: object.Kind) -> i64 {
-    match k {
-        // Code; run and read.
-        object.Kind.Text => 0x60000020,
-        // Data; read.
-        object.Kind.Rdata | object.Kind.Pdata | object.Kind.Xdata => 0x40000040,
-        // Data; read and write.
-        object.Kind.Data => 0xC0000040,
-        // Zeros; read and write.
-        object.Kind.Bss => 0xC0000080,
-    }
 }
 
 /// The DOS header and a DOS program that prints one line. Windows reads only `MZ` and
@@ -299,18 +332,28 @@ fn relocate(b0: tensor[u8; _], o: object.Object, l: Layout, table: tables.Table)
         };
         let p = l.parts[l.part_of[r.section.n]];
         let at = p.at + r.offset;
-        // The field holds the addend. What it leads to is counted from the byte after
-        // it, or from the program's start, before which there is nothing.
-        let there = s + buffer.signed32(b, at);
-        let near = r.how == object.How.Rel32;
-        let v = if near { there - (p.rva + r.offset + 4) } else { there };
-        let low = if near { -0x80000000 } else { 0 };
-        let high = if near { 0x7FFFFFFF } else { 0xFFFFFFFF };
-        if v < low || v > high {
-            let from = if near { "away" } else { "from the program's start" };
-            return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` is {v} bytes {from} here, and the field holds {low} to {high}"));
+        // The field holds the addend.
+        if r.how == object.How.Addr64 {
+            let a = buffer.signed64(b, at);
+            // Not `BASE + s + a`, which could be too large for an `i64`.
+            if a < -(BASE + s) || a > 0x7FFFFFFFFFFFFFFF - (BASE + s) {
+                return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` with the addend {a} isn't an address, which is from 0 to 9223372036854775807"));
+            }
+            b = buffer.put(b, at, 8, BASE + s + a);
+        } else {
+            // What it leads to is counted from the byte after it, or from the program's
+            // start, before which there is nothing.
+            let there = s + buffer.signed32(b, at);
+            let near = r.how == object.How.Rel32;
+            let v = if near { there - (p.rva + r.offset + 4) } else { there };
+            let low = if near { -0x80000000 } else { 0 };
+            let high = if near { 0x7FFFFFFF } else { 0xFFFFFFFF };
+            if v < low || v > high {
+                let from = if near { "away" } else { "from the program's start" };
+                return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` is {v} bytes {from} here, and the field holds {low} to {high}"));
+            }
+            b = buffer.put(b, at, 4, v);
         }
-        b = buffer.put(b, at, 4, v);
     }
     Result.Ok(v: b)
 }
