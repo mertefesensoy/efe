@@ -2314,9 +2314,9 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
 306. **The meanings that the specification left open are part of `efe-ir 1`** (F1 to
-     F13 of the lists from the backend and runtime plans; F2 and F4 are decisions 297
-     to 299, F12 and F13 301 and 302). Each sentence
-     was run as a program and is kept as a test, `spec_text.rs`. Record:
+     F13, F17 and F18 of the lists from the backend and runtime plans; F2 and F4 are
+     decisions 297 to 299, F12 and F13 301 and 302). Each sentence was run as a
+     program and is kept as a test, `spec_text.rs`. Record:
      `2026-12-23-efe-ir-reader.md`, "The other freeze points".
      - F1 corrects decision 270: an empty list or map carries its item type only if
        the line that made it writes that type in full, where a size may be `_`. An
@@ -2334,6 +2334,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        with the interpreter.
      - F11: `matmul` rounds each product before adding it, so nothing is fused. The
        order in which it adds is left to the interpreter.
+     - F18: only `convert` makes a float from a weak integer that `div` gives. The
+       operators but `@`, the unary ones, `round`, `floor`, `ceil`, `reshape` and
+       `index_set` pass that on, and shifts only from the left. Any other result may
+       become a float.
 307. **An `array` of untyped integers that don't all fit an `i64` is a runtime
      error** in `efe-ir 1`. The later fix belongs in the checker, which can give
      the array its type from `u64(…)`, so the meaning of the IR doesn't change.

@@ -388,8 +388,9 @@ it replaces too, so `l[0] = 1_u8` is an error if `l[0]` holds 300.
 ### The other freeze points
 
 The plans for the backend and the runtime listed the points that the specification
-left open or that the seed did differently (F1 to F17). PRs 4f and 4g changed the seed. PR 5 adds
-the text for F1 to F13, each sentence with a program that is kept as a test (decision 306).
+left open or that the seed did differently (F1 to F18). PRs 4f and 4g change the
+seed. PR 5 adds the text for F1 to F13, F17 and F18, each sentence with programs
+that are kept as tests (decision 306). The text for F16 follows PR 4g.
 
 The [record](../implementations/2026-12-23-efe-ir-reader.md) lists each rule with its
 test. The [compiler guide](compiler.md) has the field audit checklist and

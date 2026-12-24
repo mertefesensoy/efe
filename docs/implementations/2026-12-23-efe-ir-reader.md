@@ -305,8 +305,8 @@ Three things the text can't show, or the reader doesn't check:
 ### The other freeze points
 
 Planning the backend and the runtime listed the meanings that the specification leaves open, F1
-to F17. The owner approved each. [PR 4f](2026-12-24-large-integers.md) fixed the seed where
-it was wrong (F2, F4 and F12 to F15). The text for F1 to F13 is here (decision 306), with a program
+to F18. The owner approved each. [PR 4f](2026-12-24-large-integers.md) fixed the seed where
+it was wrong (F2, F4 and F12 to F15). The text for F1 to F13, F17 and F18 is here (decision 306), with programs
 for each sentence in `crates/efe_interp/tests/spec_text.rs`. That test also checks that the
 specification still has the sentence. F14 and F15 needed no new text, and have programs there
 too. F16, a key of another type in a map, waits for its fix in the seed. Decision 307 adds one
@@ -319,6 +319,11 @@ and an enum's type parameter follow different rules where a line leaves a size o
 case, which waits for the owner. It stops comparing types past 256 levels, so `[]` whose line
 writes a type 257 or more levels deep carries nothing, and `Option.None` from 256 levels. A type
 in a source file can't be that deep, but one that the checker infers can.
+
+F18 is also the owner's wording, word for word. The seed agreed in each of 230 programs: every
+operation the text names, on both sides, the implicit conversions, items of containers, folded
+constants, and tensors that share their numbers. One of the owner's examples needs its tensor to
+come in untyped: `let mut t = [1, 2];` makes `t` an `i64` tensor, so `t * 1.5` doesn't compile.
 
 Of the others, these differ from the approved wording, because a program showed something else:
 

@@ -19,6 +19,7 @@ use Gives::{Prints, Stops};
 /// Functions the programs use: `hide` makes a value's type unknown to the checker.
 const HELPERS: &str = "\
 fn hide(x) -> _ { x }
+fn half(x) -> _ { x / 2 }
 fn eq(a, b) -> _ { a == b }
 fn ne(a, b) -> _ { a != b }
 fn both(a, b) -> _ { [a, b] }
@@ -474,6 +475,154 @@ fn integers_to_floats() {
             ),
         ],
     );
+}
+
+/// Where a weak integer that `div` gave may become a float (F18 of the freeze list), with a
+/// program for each operation that the sentences name.
+#[test]
+fn integers_from_div() {
+    const NO: &str = "an integer computed with `/` can't become";
+    let times = |e: &str| format!("print(({e}) * 1.5);");
+    let stays = |sentence: &str, exprs: &[&str]| {
+        for e in exprs {
+            says(sentence, &[(&times(e), Stops(NO))]);
+        }
+    };
+    says(
+        "Only `convert` makes a float from a weak integer that `div` gives.",
+        &[
+            ("print(f32(half(7)));", Prints("3.0")),
+            ("print(f64(half([7, 8])));", Prints("[3.0, 4.0]")),
+            ("print(f16(half(7)) * 1.5);", Prints("4.5")),
+        ],
+    );
+    let elsewhere = "Anywhere else, one that would have to become a float is a runtime error.";
+    stays(elsewhere, &["half(7)", "half([7, 8])", "hide(7 / 2)"]);
+    for program in [
+        "print(half(7) < 1.5);",
+        "print(half(7) == 3.0_f32);",
+        "print(maximum(half(7), 1.5));",
+        "print(half([7, 8]) @ hide([1.5, 2.5]));",
+        "print([hide(1.5), half(7)]);",
+        "let x: f32 = half(7);",
+        "print(F(v: half(7)));",
+        "let mut t = hide([1.5, 2.5]); t[0] = half(7);",
+        "let l: list[f32] = hide(push([], half(7)));",
+        "print(push(hide(push([], 1.5_f32)), half(7)));",
+        "print(eq(push([], half(7)), push([], hide(3.0))));",
+    ] {
+        says(elsewhere, &[(program, Stops(NO))]);
+    }
+    let options = "But the options `mean`, `std`, `low`, `high` and `temperature` take a number \
+        of any type by its value.";
+    for (option, same) in [
+        ("normal(3, mean: #)", "3"),
+        ("normal(3, std: #)", "3"),
+        ("uniform(3, low: #)", "0"),
+        ("uniform(3, high: #)", "3"),
+        ("sample([0.1, 5.0, 0.2], temperature: #)", "3"),
+    ] {
+        let src = |n: &str| {
+            let call = option.replace('#', n);
+            format!("{HELPERS}fn main() {{ print({call}); }}\n")
+        };
+        let want = run(&src(same));
+        let from_div = if same == "0" { "half(1)" } else { "half(7)" };
+        for n in [
+            from_div,
+            &format!("hide({same}_u8)"),
+            &format!("hide({same}.0_f16)"),
+        ] {
+            assert_eq!(run(&src(n)), want, "{option} with {n}");
+        }
+        says(options, &[]);
+    }
+    stays(
+        "The same holds for a weak integer that `add`, `sub`, `mul`, `div`, `rem`, `pow`, \
+         `bitand`, `bitor` or `bitxor` computes with such a one on either side, `shl` or `shr` \
+         with one on the left, or `neg`, `not`, `round`, `floor`, `ceil` or `reshape` from one.",
+        &[
+            "half(7) + 0",
+            "hide(0) + half(7)",
+            "half(7) - 0",
+            "hide(9) - half(7)",
+            "half(7) * 1",
+            "hide(2) * half(7)",
+            "half(7) / 1",
+            "hide(9) / half(7)",
+            "half(7) % 5",
+            "hide(7) % half(9)",
+            "half(7) ** 2",
+            "hide(2) ** half(7)",
+            "half(7) & 3",
+            "hide(3) & half(7)",
+            "half(7) | 1",
+            "hide(1) | half(7)",
+            "half(7) ^ 1",
+            "hide(1) ^ half(7)",
+            "half(7) << 1",
+            "half(7) >> 1",
+            "-half(7)",
+            "!half(7)",
+            "round(half(7))",
+            "floor(half(7))",
+            "ceil(half(7))",
+            "reshape(half([7, 8]), 2, 1)",
+        ],
+    );
+    says(
+        "It also holds for a tensor that was one before an `index_set`, whatever is written into \
+         it.",
+        &[
+            (
+                "let mut t = half([7, 8]); t[0] = 1; print(t * 1.5);",
+                Stops(NO),
+            ),
+            (
+                "let mut t = half([7, 8]); t[0..2] = [1, 2]; print(t * 1.5);",
+                Stops(NO),
+            ),
+            // Written without `hide`, `t` would be an `i64` tensor, and the line an error.
+            (
+                "let mut t = hide([1, 2]); t[0] = half(7); print(t * 1.5);",
+                Prints("[4.5, 3.0]"),
+            ),
+        ],
+    );
+    let on = "One that is only handed on, as by a variable, a call or an item of a list, stays \
+        what it is.";
+    for program in [
+        "let mut a = hide(1); a = half(7); print(a * 1.5);",
+        "print(hide(half(7)) * 1.5);",
+        "print(push([], half(7))[0] * 1.5);",
+        "print(last(push([], half(7))) * 1.5);",
+        "print(hide([\"a\": half(7)])[\"a\"] * 1.5);",
+        "print(hide(Box(v: half(7))).v * 1.5);",
+        "let H = half(7);\nfn main() { print(H * 1.5); }",
+    ] {
+        says(on, &[(program, Stops(NO))]);
+    }
+    let other = "What any other operation gives, such as `abs`, `sum`, `maximum`, `matmul`, \
+        `array`, or `index` on a tensor, may become a float.";
+    for (e, want) in [
+        ("hide(8) << half(7)", "96.0"),
+        ("hide(8) >> half(3)", "6.0"),
+        ("abs(half(7))", "4.5"),
+        ("sum(half([7, 8]))", "10.5"),
+        ("sum(half(7))", "4.5"),
+        ("max(half([7, 8]))", "6.0"),
+        ("min(half([7, 8]))", "4.5"),
+        ("maximum(half(7), 1)", "4.5"),
+        ("minimum(half(7), 9)", "4.5"),
+        ("half([7, 8]) @ hide([1, 2])", "16.5"),
+        ("[half(7), half(9)]", "[4.5, 6.0]"),
+        ("half([7, 8])[0]", "4.5"),
+        ("half([7, 8])[0..1]", "[4.5]"),
+        ("expand(half(7), 2)", "[4.5, 4.5]"),
+        ("transpose(half([[7, 8]]))", "[[4.5], [6.0]]"),
+    ] {
+        says(other, &[(&times(e), Prints(want))]);
+    }
 }
 
 #[test]

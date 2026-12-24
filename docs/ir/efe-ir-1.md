@@ -1043,8 +1043,7 @@ Other spellings in context:
 on both sides, except:
 
 - a weak number takes the other side's type before the op: an integer any number
-  type, a float a float type. One that the type can't hold is a runtime error.
-  A weak integer computed with `div` never becomes a float;
+  type, a float a float type. One that the type can't hold is a runtime error;
 - two weak numbers give a weak one, a `{float}` if either is. They compute as `i64`
   (or `u64` for a result above it) and as `f64`;
 - a typed scalar can stand beside a tensor with a rank where both are integers or
@@ -1055,6 +1054,17 @@ on both sides, except:
 
 Any other pair is a runtime error. Integers and floats never mix, and `bool` meets
 only `bool`.
+
+Only `convert` makes a float from a weak integer that `div` gives. Anywhere else, one
+that would have to become a float is a runtime error. But the options `mean`, `std`,
+`low`, `high` and `temperature` take a number of any type by its value. The same holds
+for a weak integer that `add`, `sub`, `mul`, `div`, `rem`, `pow`, `bitand`, `bitor` or
+`bitxor` computes with such a one on either side, `shl` or `shr` with one on the left,
+or `neg`, `not`, `round`, `floor`, `ceil` or `reshape` from one. It also holds for a
+tensor that was one before an `index_set`, whatever is written into it. One that is
+only handed on, as by a variable, a call or an item of a list, stays what it is. What
+any other operation gives, such as `abs`, `sum`, `maximum`, `matmul`, `array`, or
+`index` on a tensor, may become a float.
 
 **Broadcasting.** The shapes are equal, one side is a scalar, or the shape of lower
 rank is the end of the other's. A size of 1 isn't stretched: `expand` does that.
