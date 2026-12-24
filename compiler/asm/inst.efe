@@ -22,17 +22,22 @@
 // - **The parser: what a line shows by itself, without knowing what a mnemonic
 //   takes.** The bytes of the file (ASCII, LF, a last line that ends), numbers and
 //   their spelling, unknown words, the form of names, labels, addresses and
-//   directives, and text after the statement. It also holds to their ranges the
-//   numbers whose range the line itself gives: a directive's, a displacement, an
-//   addend and a scale.
+//   directives, commas and operands that are missing (`mov rax,`), and text after the
+//   statement. It also holds to their ranges the numbers whose range the line itself
+//   gives: a directive's, a displacement, an addend and a scale. What the types below
+//   can't hold is an error of the parser too: a number outside -2^63 to 2^64 - 1, a
+//   label `.L<n>` above 2^63 - 1, and a fill byte that isn't `0xcc`.
 // - **The encoder: what one instruction needs.** The number and the kinds of its
-//   operands, their sizes, an address without a size or with one too many, and the
-//   range of an immediate or a shift count.
+//   operands, their sizes, an address without a size or with one too many, the range
+//   of an immediate or a shift count, and an addend that no longer fits once the bytes
+//   of the immediate are taken off, as in `cmp dword ptr [rip + str.1 - 2147483648], 5`.
 // - **`assemble`: what takes more than one line.** `.intel_syntax noprefix` first
-//   and only there, a section before anything else, the fill byte of `.p2align` and
-//   what follows it, names and local labels defined twice or never, jumps out of a
-//   function, `call` of a name outside `.text`, code before the first label, bytes in
-//   `.bss`, and labels in a section without bytes.
+//   and only there, a section before anything else, whether `.p2align` has its fill byte
+//   where `.text` wants one and nowhere else, and what follows it, names and local
+//   labels defined twice or never, jumps out of a function, `call` of a name outside
+//   `.text`, anything but `.p2align` in `.text` before its first label that isn't local
+//   (so `.byte 1` and `.L1:` too), bytes in `.bss`, labels in a section without
+//   bytes, and an address in the same section whose distance doesn't fit in 32 bits.
 //
 // So nothing is checked twice, and each side can rely on what the comments below
 // promise. A line's error is reported before the next line is read. What only the
@@ -40,13 +45,13 @@
 //
 // # Linear time
 //
-// The interpreter changes a list in place only while one variable or one direct
-// field of a struct holds it. So there is no list of tokens or of lines, only the
-// statement at hand. The parser grows `args`, `values` and `bytes` in a local
-// variable and puts them into the statement when they are complete. The encoder
-// grows its bytes in a direct field of its state. A list of arguments is also the
-// quicker shape: with four fixed fields, building and reading an instruction took
-// twice the time.
+// The interpreter changes a list in place while a variable, a direct field of a struct
+// in a variable (`st.bytes = push(st.bytes, b)`) or an item of a list of lists
+// (`xs[0] = push(xs[0], b)`) holds it. Through an index and then a field, as in
+// `xs[0].data = push(xs[0].data, b)`, it copies. So there is no list of tokens or of
+// lines, only the statement at hand. The parser grows `args`, `values` and `bytes` in a
+// local variable and puts them into the statement when they are complete. The encoder
+// grows its bytes in a direct field of its state.
 
 import object;
 
@@ -72,7 +77,7 @@ pub enum Statement {
     Syntax,
     /// A label with a name, one that `object.is_name` accepts.
     Label(name: str),
-    /// The label `.L<n>`, `n` without a sign or a leading zero.
+    /// The label `.L<n>`, `n` from 0 to 2^63 - 1, without a sign or a leading zero.
     Local(n: i64),
     /// An instruction, with its operands in the order of the text.
     Inst(op: OpId, args: list[Arg]),
@@ -116,8 +121,9 @@ pub enum Operand {
     Local(n: i64),
 }
 
-/// `[base + index*scale + disp]`, with at least one of the three. The registers have
-/// 64 bits.
+/// `[base + index*scale + disp]`. The registers have 64 bits. `[0]` has the value that
+/// an address without any part would have, and the parser refuses `[]`. An index with
+/// the scale 1 and no base isn't in the dialect: `[rbx]` has a base.
 pub struct Place {
     /// The register's number, or `NONE`.
     base: i64;

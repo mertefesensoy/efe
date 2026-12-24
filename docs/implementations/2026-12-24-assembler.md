@@ -70,8 +70,9 @@ be a register or an address is one row with two entries in the map.
 
 **What waits.** The encoder knows no addresses. For a name it writes what is added to the distance,
 less the bytes of the immediate after the field, because the processor counts from the
-instruction's end, and notes the place in `fixups`. A jump is written short, with a zero byte, and
-noted in `jumps`. `assemble.efe` and `jumps.efe` finish both.
+instruction's end. It notes the place in `fixups`, with the addend as the text has it and the number of
+bytes after the field, each by itself. A jump is written short, with a zero byte, and noted in
+`jumps`. `assemble.efe` and `jumps.efe` finish both.
 
 **Errors.** Where no row fits, the rows that agree with the line for the longest say which argument
 is wrong and what could stand there. So a message can't disagree with the table, and a new row
@@ -111,9 +112,11 @@ their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtract
 
 - **asm-1. A statement at a time.** `text.next` reads one statement, and `assemble` deals with it
   before the next. A list of tokens or of lines would hold the whole file in memory once more.
-- **asm-2. An instruction has a list of arguments.** With four fixed fields instead, building
-  and reading 80,000 instructions took 9.1 to 20.3 s, and with a list 2.6 to 8.4 s (three runs
-  each, release, Windows 11, on a busy machine: the ratio counts, not the times).
+- **asm-2. An instruction has a list of arguments**, not four fixed fields. So there is no operand
+  that means "none", and the number of operands is the list's length. Speed didn't decide it: over
+  four alternating pairs (80,000 instructions built and read, processor time, release, Windows 11, on a
+  busy machine) the list took 3.2 s on average and the fields 3.8 s, with single runs from 1.7 to 5.0 s. An
+  earlier version of this page claimed a factor of two, which an independent check couldn't reproduce.
 - **asm-3. Each error has one owner.** The parser reports what a line shows by itself, the encoder
   what one instruction needs, and `assemble` what takes more than one line. The head of
   `inst.efe` has the list.
@@ -132,22 +135,39 @@ their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtract
   in the test too. The other direction is a test: each row of the table is used by some case.
 - **asm-9. Cases in the format of the CI job** (`.github/llvm-mc/cases.txt`): bytes, relocations, text. So
   that job's script can read `integers.txt` as it is, once it is allowed to.
+- **asm-10. A fixup keeps the addend as the text has it**, and the number of bytes after the field beside
+  it. The field needs only their difference. But a limit on `name + n` is about the text's number, and
+  the owner is considering one (below).
+
+**Waiting for the owner.** Draft 5 of the contracts leaves these open, and the code or the comments of
+`inst.efe` had to take a side. Each can be undone in one place:
+
+| Text | Now |
+|---|---|
+| `.quad name + n` with an `n` that doesn't fit in 32 bits | An error of the parser |
+| `.zero n` with `n` above 2^31 - 1 | An error of the parser |
+| `.L<n>` with `n` above 2^63 - 1 | An error of the parser |
+| A last line without LF (asm-7) | An error of the parser |
+
+Not built, and to be decided before `assemble.efe` meets them: `__imp_` with nothing after it, instructions
+and local labels outside `.text`, and whether `name + n` has to stay inside the name's section.
 
 ## 6. Verification
 
 Before the code, throwaway probes (release, Windows 11, on a busy machine):
 
-- a small assembler for 19 mnemonics was linear, with 160 to 200 µs a line for 10,182 and 40,022 lines;
+- a small assembler for 19 mnemonics was linear: 167 to 314 µs a line for 10,182 lines, and 152 to 302 for 40,022;
 - `dumpbin` read 54,715 generated instructions back as they were written. That shows that the
   bytes mean the text, not that LLVM chooses the same ones.
 
 **Increment 1** (Windows 11, rustc 1.95.0):
 
-- A throwaway program built the 20 statements of the shared example `hello.s` by hand in the types
+- A throwaway program built the 19 statements of the shared example `hello.s` and `End` by hand in the types
   of `inst.efe`. Written back as text, they were the file, byte for byte, and all 19 operands and the
   4 names in them stood at the columns given (release `efe.exe` of 17c4f1f). This covers the
-  statements and operands that the example has. `Local`, `Data`, `Address`, `Zero`, `Code` and
-  addresses with an index have only been type-checked.
+  statements and operands that the example has. `Local`, `Data`, `Address`, `Zero`, `Code`, `big`,
+  registers of 8, 16, 128 and 256 bits, an `add` other than 0, and addresses with an index or without a
+  base were only type-checked then.
 - `cargo test -p efe_cli --test asm_encode` passes in a debug build, and fails when a file in
   `compiler/asm/` has a type error (tried with one).
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
@@ -164,10 +184,16 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
   version of the same library, but not `llvm-mc` itself: **they still need a run in CI.**
 - By hand, 30,000 random instructions from a generator that doesn't know the table (seeds 1 and 2)
   gave the bytes and relocations of the same LLVM, without a difference.
-- 81 bad instructions give the expected text and column: the number, kinds and sizes of the operands,
+- 80 bad instructions give the expected text and column: the number, kinds and sizes of the operands,
   addresses with and without a size, and one step beyond the immediates' ranges and the counts.
-- The encoder was broken on purpose in 16 places, one at a time. The tests failed for 15. The last, `>`
+- **How far `name + n` may go is tested without LLVM**, which writes the low 32 bits where the field can't
+  hold the number (the owner saw it with Clang 22.1.8). With 0, 1, 2 and 4 bytes after the field, the
+  numbers around both limits, -2^31 plus those bytes and 2^31 - 1, give the bytes worked out in the test, or
+  the exact error and its line. The distance inside one section comes with `assemble.efe`, and needs the same.
+- The encoder was broken on purpose in 21 places, one at a time. The tests failed for 20. The last, `>`
   for `>=` where a number gets its sign, changes nothing: `2^(b-1)` is no byte with either sign.
+- The test helper took modules that import each other, which `efe` refuses. An independent check
+  suspected it, and two temporary modules showed it. Now the helper fails with the cycle's names.
 - Time grows with the input: 10,000, 40,000 and 160,000 instructions in one piece of code took 1.8, 7.5 and
   26.6 s, 165 to 190 µs each (one run each, release `efe.exe` of 17c4f1f, on a busy machine).
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
