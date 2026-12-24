@@ -170,11 +170,13 @@ text asks. A NaN is the fixed pattern of section 5.
 - `2^(n/32)` is a table entry times a power of 2, which only changes the exponent. What the entry
   lacks is in a second table.
 - `e^r - 1 - r` is summed up to `r^7/7!`. What is left out is below `2^-67`.
-- The largest rounding errors are in `r`, in `r + …` and in the product with the power, each up to
-  `2^-60` of the result.
+- The largest rounding errors are in `r` and in `r + …`, up to `2^-60` each, and in the product with
+  the power, up to `2^-59.5`. The code also leaves out the product of what the table entry lacks
+  with `e^r - 1`, up to `2^-59.8`.
 
-So the sum `high + low` is within about `2^-58` of the exact result, relative to it, while two `f32`s
-are at least `2^-24` apart. It is rounded once (`parts.round32`): first to an odd `f64`, whose last
+These add up to `2^-57.8`, relative to the result, while two `f32`s are at least `2^-24` apart. So
+`high + low` is good enough unless the exact result is within about `2^-33` of a step of the
+middle between two `f32`s. Only a check of every argument can rule that out (4.1). It is rounded once (`parts.round32`): first to an odd `f64`, whose last
 bit says that something was lost, then to an `f32`. Without that step an `f64` that happens to be
 the middle between two `f32`s would hide on which side the exact value lies.
 
@@ -197,8 +199,8 @@ a table of 64 numbers near `1/z` and `r = z c - 1`. All in `f64`:
 
 Around 1 (from 0.996 to 1.0078) `c` is 1 and `k` is 0, so the result is `r` plus the series and no
 large numbers cancel. The error relative to the result is largest there, `r^9/10` of it or `2^-66`,
-besides roundings of about `2^-60`. Elsewhere the result is at least 0.0077 in size and the error
-below about `2^-65`.
+besides roundings of about `2^-60`. Elsewhere the result is at least 0.0039 in size and the error
+below about `2^-66`, so below about `2^-58` of it.
 
 Measured in the same way, relative to the result: at most `2^-59.9` at 40,000 arguments from 0.97 to
 1.03, and `2^-62.7` at 40,000 of any size.
@@ -265,6 +267,36 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 2 s in a deb
 | `every_f32` | Five short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
 Only Windows 11, x86-64, rustc 1.95.0 so far.
+
+**All 2^32 arguments.** 0 of 4,096 parts have run for `exp`, and 0 of 4,096 for `log`: the run waits
+for its turn on the machine. Until it has finished, "the nearest `f32`" is checked at the points
+above only.
+
+**The scalar form at other arguments.** The run over all arguments uses the wide form. The scalar
+form is compared at the reference points and the special values. Beyond those, a throwaway
+script ran it at 100,000 random arguments for each function and compared the results with
+`exact.py`: none was wrong (efe.exe built in release from 17c4f1f).
+
+**Faults made on purpose.** Each was made in the source, and `runtime_math` ran in a debug build.
+
+| Fault | Tests that failed |
+|---|---|
+| `exp`: a wrong entry of `EXP_POWER` | 2 |
+| `exp`: infinity from 88.5 on, not 89 | 2 |
+| `exp`: the NaN isn't fixed | 3 |
+| `log`: negative arguments don't give a NaN | 4 |
+| `log`: +infinity for 0 | 3 |
+| `exp`: `1/5!` in place of `1/6!` | none |
+| `exp`: no `EXP_STEP_LO` | none |
+| `log`: an entry of `LOG_LO` is 0 | none |
+| `log`: without what `base + r` loses | none |
+| `log`: the series ends at `r^7/7` | none |
+| both: no rounding to an odd `f64` | none |
+
+So `cargo test` doesn't guard the last bits yet: these faults change the value by so little that no
+reference point is near enough to a middle. `make_tables.py --check` does find the zero in `LOG_LO`.
+The run over all arguments lists the ones nearest to a middle. They go into the reference
+files, and then the six get another try.
 
 ## 7. Related Docs
 

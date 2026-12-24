@@ -1,7 +1,9 @@
 import math.parts;
 import math.tables;
 
-/// e to the power `x`, correctly rounded. A NaN gives the NaN 0x7FC00000.
+/// e to the power `x`, computed to within 2^-57 of itself and rounded once to an `f32`. The
+/// record says for which arguments that is known to be the nearest one. A NaN gives the
+/// NaN 0x7FC00000.
 ///
 /// With n the whole number nearest to 32 x / ln 2, x = n ln 2 / 32 + r and
 /// |r| < 0.0109, so e^x = 2^(n/32) e^r. The power of 2 comes from a table and the

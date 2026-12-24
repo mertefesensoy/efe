@@ -1,8 +1,9 @@
 import math.parts;
 import math.tables;
 
-/// The natural logarithm of `x`, correctly rounded. 0 and -0 give -infinity, a number below 0
-/// and a NaN the NaN 0x7FC00000.
+/// The natural logarithm of `x`, computed to within 2^-57 of itself and rounded once to an
+/// `f32`. The record says for which arguments that is known to be the nearest one. 0 and -0
+/// give -infinity, a number below 0 and a NaN the NaN 0x7FC00000.
 ///
 /// x = 2^k z with z from 0.691 to 1.383, and c from a table is near 1/z, so z c = 1 + r with
 /// |r| <= 1/128. Then ln x = k ln 2 - ln c + ln(1 + r): the first two from tables, the last
