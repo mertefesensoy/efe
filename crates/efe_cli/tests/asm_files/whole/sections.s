@@ -36,7 +36,19 @@ fn.main:
   cmp dword ptr [rip + str.0 + 4], 1000
   jne .L0
   call qword ptr [rip + __imp_WriteFile]
-  .zero 120
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
+  movabs rax, 0x1122334455667788
 .L0:
   lea rdx, [rip + global.table + 32]
   jmp .L0
@@ -45,6 +57,14 @@ end.1:
 .section .rdata,"dr"
 str.0:
   .ascii "eight by"
+str.1:
+  .byte 1, 255, -1
+  .short -2
+  .long 0xffffffff
+  .quad -1, 18446744073709551615
+  .ascii "a\\\"\303\t"
+  .zero 0
+  .zero 3
 .section .pdata,"dr"
 .p2align 2
 pdata.0:

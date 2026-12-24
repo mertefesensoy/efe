@@ -48,6 +48,28 @@ fn assemble<S: AsRef<str>>(sources: &[S]) -> Vec<String> {
 /// What stands before each text of `functions.txt`, and before each piece of code here.
 const HEAD: &str = ".intel_syntax noprefix\n.text\n";
 
+/// `n` bytes of code, in as few lines as these have.
+fn code_of(n: usize) -> String {
+    const CODE: [(usize, &str); 10] = [
+        (10, "movabs rax, 0\n"),
+        (9, "cmp qword ptr [rsp + 1000], 5\n"),
+        (8, "mov rax, qword ptr [rsp + 1000]\n"),
+        (7, "mov rax, 1\n"),
+        (6, "add rax, 1000\n"),
+        (5, "mov eax, 1\n"),
+        (4, "add rax, 1\n"),
+        (3, "mov rax, rbx\n"),
+        (2, "xor eax, eax\n"),
+        (1, "int3\n"),
+    ];
+    let (mut out, mut left) = (String::new(), n);
+    for (size, line) in CODE {
+        out.push_str(&line.repeat(left / size));
+        left %= size;
+    }
+    out
+}
+
 /// `.text` of an object: its bytes as in a file of cases, and its relocations there.
 fn code(object: &str) -> (String, String) {
     assert!(object.starts_with("object 1\n"), "{object}");
@@ -144,34 +166,40 @@ fn every_jump_waits_for_the_next() {
     let mut source = format!("{HEAD}fn.a:\n");
     for i in 0..N {
         // 100 bytes for each jump, and 127 from its end to its label.
-        source.push_str(&format!("jne .L{i}\n.zero 27\n"));
+        source.push_str(&format!("jne .L{i}\n{}", code_of(27)));
         if i > 0 {
             source.push_str(&format!(".L{}:\n", i - 1));
         }
-        source.push_str(".zero 71\n");
+        source.push_str(&code_of(71));
     }
-    source.push_str(&format!(".zero 30\n.L{}:\n", N - 1));
-    let (bytes, relocs) = code(&assemble(&[source])[0]);
+    source.push_str(&format!("{}.L{}:\n", code_of(30), N - 1));
+    let alone = |n| format!("{HEAD}fn.a:\n{}", code_of(n));
+    let got: Vec<(Vec<u8>, String)> = assemble(&[source, alone(27), alone(71), alone(30)])
+        .iter()
+        .map(|object| {
+            let (bytes, relocs) = code(object);
+            let byte = |b| u8::from_str_radix(b, 16).expect("a byte");
+            (bytes.split(' ').map(byte).collect(), relocs)
+        })
+        .collect();
     // All are long, so there are 104 bytes for each, and 131 to each label.
     let mut expected = Vec::new();
     for i in 0..N {
         expected.extend([0x0F, 0x85, if i < N - 1 { 131 } else { 128 }, 0, 0, 0]);
-        expected.resize(104 * (i + 1), 0_u8);
+        expected.extend(&got[1].0);
+        expected.extend(&got[2].0);
     }
-    expected.resize(104 * N + 30, 0);
-    let bytes: Vec<u8> = bytes
-        .split(' ')
-        .map(|b| u8::from_str_radix(b, 16).expect("a byte"))
-        .collect();
-    assert!(bytes == expected && relocs.is_empty());
+    expected.extend(&got[3].0);
+    assert_eq!(expected.len(), 104 * N + 30);
+    assert!(got[0].0 == expected && got[0].1.is_empty());
 }
 
 /// `name + n` stays inside the name's section or points at its end. LLVM accepts all of
 /// these texts, so it is no reference here.
 #[test]
 fn offsets_stay_inside_the_section() {
-    // `fn.b` is at 1 of 21 bytes or more, `str.1` at 5 of 13, `global.b` at 8 of 24.
-    const REST: &str = "fn.b:\n.zero 20\n.section .rdata,\"dr\"\nstr.0:\n.zero 5\nstr.1:\n\
+    // `fn.b` is at 8 of 28 bytes, `str.1` at 5 of 13, `global.b` at 8 of 24.
+    const REST: &str = "fn.b:\nmovabs rax, 0\nmovabs rax, 0\n.section .rdata,\"dr\"\nstr.0:\n.zero 5\nstr.1:\n\
                         .zero 8\n.bss\nglobal.a:\n.zero 8\nglobal.b:\n.zero 16\n.data\nglobal.c:\n";
     let mut sources = Vec::new();
     let mut expected = Vec::new();
@@ -188,14 +216,14 @@ fn offsets_stay_inside_the_section() {
             // Seven bytes of code each, and an address of eight or four bytes.
             for (code, data, at) in [
                 (
-                    format!("lea rax, [rip + {to}]"),
+                    format!("lea rax, [rip + {to}]\n"),
                     ".quad 0".to_owned(),
                     "4:17",
                 ),
-                (".zero 7".to_owned(), format!(".quad {to}"), "20:7"),
-                (".zero 7".to_owned(), format!(".rva {to}"), "20:6"),
+                (code_of(7), format!(".quad {to}"), "21:7"),
+                (code_of(7), format!(".rva {to}"), "21:6"),
             ] {
-                sources.push(format!("{HEAD}fn.a:\n{code}\nret\n{REST}{data}\n"));
+                sources.push(format!("{HEAD}fn.a:\n{code}ret\n{REST}{data}\n"));
                 expected.push(if n < first || n > last {
                     error(at)
                 } else {
@@ -314,23 +342,23 @@ const REFUSALS: [(&str, &str, &str); 27] = [
     ),
     (
         "+ 2^31, .quad",
-        "fn.a:\n.quad fn.a + 2147483648\npush eax\n",
-        "4:14: expected a number from 0 to 2147483647, but found `2147483648`",
+        ".data\nglobal.x:\n.quad global.x + 2147483648\npush eax\n",
+        "5:18: expected a number from 0 to 2147483647, but found `2147483648`",
     ),
     (
         "- 2^31 - 1, .quad",
-        "fn.a:\n.quad fn.a - 2147483649\npush eax\n",
-        "4:14: expected a number from 0 to 2147483648, but found `2147483649`",
+        ".data\nglobal.x:\n.quad global.x - 2147483649\npush eax\n",
+        "5:18: expected a number from 0 to 2147483648, but found `2147483649`",
     ),
     (
         "+ 2^31, .rva",
-        "fn.a:\n.rva fn.a + 2147483648\npush eax\n",
-        "4:13: expected a number from 0 to 2147483647, but found `2147483648`",
+        ".data\nglobal.x:\n.rva global.x + 2147483648\npush eax\n",
+        "5:17: expected a number from 0 to 2147483647, but found `2147483648`",
     ),
     (
         "- 2^31 - 1, .rva",
-        "fn.a:\n.rva fn.a - 2147483649\npush eax\n",
-        "4:13: expected a number from 0 to 2147483648, but found `2147483649`",
+        ".data\nglobal.x:\n.rva global.x - 2147483649\npush eax\n",
+        "5:17: expected a number from 0 to 2147483648, but found `2147483649`",
     ),
     // `str.1` is at 2 of 5 bytes.
     (
@@ -350,8 +378,8 @@ const REFUSALS: [(&str, &str, &str); 27] = [
     ),
     (
         "import slot - 1, .quad",
-        "fn.a:\n.quad __imp_F - 1\n",
-        "4:7: an import slot takes no offset, but `__imp_F` has -1",
+        ".data\nglobal.x:\n.quad __imp_F - 1\n",
+        "5:7: an import slot takes no offset, but `__imp_F` has -1",
     ),
     (
         "import slot without a function",
