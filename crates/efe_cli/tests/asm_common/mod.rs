@@ -25,14 +25,28 @@ pub fn text(path: &Path) -> String {
         .replace("\r\n", "\n")
 }
 
-/// Adds the modules that `src` imports, each after the ones it imports itself.
-fn add_imports(sources: &mut Sources, seen: &mut HashSet<String>, src: &str) {
+/// Adds the modules that `src` imports, each after the ones it imports itself. `open`
+/// has the modules from the entry down to `src`. Importing one of them is a cycle,
+/// which `efe` refuses too, before it calls the parts used here.
+fn add_imports(
+    sources: &mut Sources,
+    seen: &mut HashSet<String>,
+    open: &mut Vec<String>,
+    src: &str,
+) {
     for import in &efe_parser::parse(src).file.imports {
         let name = import.module_name();
+        assert!(
+            !open.contains(&name),
+            "import cycle: {} -> {name}",
+            open.join(" -> ")
+        );
         if seen.insert(name.clone()) {
             let path = format!("{}.efe", name.replace('.', "/"));
             let module = text(&compiler().join(&path));
-            add_imports(sources, seen, &module);
+            open.push(name.clone());
+            add_imports(sources, seen, open, &module);
+            open.pop();
             sources.push(Some(name), path, &module);
         }
     }
@@ -41,7 +55,7 @@ fn add_imports(sources: &mut Sources, seen: &mut HashSet<String>, src: &str) {
 /// The program `entry`, as if it stood in `compiler/`. Any diagnostic fails the test.
 pub fn compile(entry: &str) -> Module {
     let mut sources = Sources::default();
-    add_imports(&mut sources, &mut HashSet::new(), entry);
+    add_imports(&mut sources, &mut HashSet::new(), &mut Vec::new(), entry);
     sources.push(None, "entry.efe".to_owned(), entry);
     let parsed = sources.parse();
     assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
