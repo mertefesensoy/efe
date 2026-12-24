@@ -139,7 +139,7 @@ instead:
 | Functions | Become |
 |---|---|
 | `load8` to `load64`, `store8` to `store64`, `state()` | One `mov`, or one `lea` for the address of the runtime's variables |
-| `plain_load8` to `plain_store64` | The same `mov`, for memory without a header (section 6, the third net) |
+| `plain(at)` | Nothing: it gives back `at`, and marks memory without a header (section 6, the third net) |
 | `text("…")`, `node("str")` | One `lea`: the address of a constant string, or of a static type node (section 11) |
 | `keep`, `drop`, `drop_later`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
 | `link`, `linked` | The chain of dead objects, also in `count.efe` |
@@ -410,15 +410,18 @@ is. A static object has count 0, so the first `push` always copies it into a lis
    |---|---|
    | The container of `push`, `pop`, `insert`, `remove`, `index_set`, `field_set`; the left side of `add` and `concat` | Everything else: `len`, `index`, `eq`, `print`, `get`, `has`, `keys`, the right side of `add`, the list of a `for`, the value of a `match`, and `check.call`, which only looks at the arguments |
    | Whatever enters an object: the operands of `struct.new`, `enum.new`, `list.new`, `map.new`, `layer.new` and `array`; the new item, key, value or field of `push`, `insert`, `index_set`, `field_set` | |
-   | The arguments of `call` and `call.method`, and the operand of `local.set`, `yield` and `return` | |
+   | The arguments of `call` and `call.method`, the operand of `local.set`, `yield` and `return`, and the variable of `local.get` | |
 
 4. **A last use moves.** If an op takes a value and no path ahead reads it, the address goes into
    the op: the home is empty, and no count changes. Otherwise the op gets a count of its own. An op
    that names a value in several taken places adds one count for each, less one if the last of them
    can move: it can't if the op also borrows the value, or if a path ahead reads it. So `f(x, x)`
-   adds one count, not none.
-5. **An op that borrows and gives back the same object adds a count.** `check`, `adapt`, `convert`
-   to the same type, `reshape`, and `round`, `floor` or `ceil` of whole numbers can do that.
+   adds one count, not none. A variable follows the same rule: its last `local.get` moves the object
+   out of it, and any other adds a count.
+5. **What an op gives back has a count of its own.** If it is an object that exists already, the op
+   adds one: `field`, `index`, `last` and `get` for the part they read, `global.get`, and `check`,
+   `adapt`, `convert` to the same type, `reshape`, and `round`, `floor` or `ceil` of whole numbers
+   when they give back their operand.
 6. **A value is dropped as soon as no path ahead reads it** (P3). The next part says where.
 
 A runtime error ends the process, so nothing is ever unwound or cleaned up.
@@ -637,12 +640,14 @@ changes.
 3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
    a load and a comparison of registers, and a `raw.copy` of a whole object also copies its count.
    Neither of the first two nets sees that. So the address given to `load`, `store`, `copy`,
-   `copy_up` and `fill` must be a sum in which constants of at least 4 are added, such as `xs + 16`
-   or `xs + 32 + n * step`, or start from `raw.state()`. Anything else is an error of the backend. A
-   function that uses a parameter as an address, such as `store(at, step, p)`, puts the same demand
-   on its callers, and one that generated code calls may have no such parameter. Memory without a
-   header, which is a map's blocks, chunks and buffers, is reached by `raw.plain_load32(at)` and so
-   on. Only `map.efe`, `memory.efe` and `output.efe` may call those.
+   `copy_up` and `fill` must be a sum that starts with the object and adds a constant of at least 4,
+   such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of the backend. A function
+   that starts an address with a parameter and adds no such constant, as `store(at, step, p)` and a
+   hash over `at + i` do, puts the same demand on its callers. One that generated code calls may
+   have no such parameter. Memory without a header is marked: `raw.load64(raw.plain(head))` or
+   `raw.copy(raw.plain(buffer) + used, s + 16, n)`. `plain` prints nothing and lifts the demand from
+   that one address, as `raw.state()` does. Only the runtime files that own such memory may call it:
+   those for free blocks, the blocks of maps, output, Windows' texts, and the chain of frames.
 
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
 one fail, one that prints `add dword ptr [rax], 1` itself the second, and `raw.load32(xs) == 1` the
@@ -1878,9 +1883,9 @@ reads another syntax and may choose other encodings.
 | The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
 | **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 436 functions of 47 IR files: the goldens, the IR reader and own programs, with 600 `return`s | Nothing left, dropped twice, or read when empty |
 | The same model with real counts on a heap, against `efe run` | 13 programs; the IR reader itself, on four IR files; 600 random programs that share, change, branch, loop and return early. Each with parts taken out of their places and without | The same output, and no object alive at exit |
-| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, the order in `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
+| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
-| The third net for counts | A script, on a `push` in Efe and nine functions with a mistake | `push` accepted, all nine refused |
+| The third net for counts | A script, on a `push`, an allocator, a hash and a copy to a buffer, all in Efe on `raw`, and eleven functions with a mistake | The four accepted, with `raw.plain` in the allocator and the copy. All eleven refused |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
@@ -1900,9 +1905,13 @@ reads another syntax and may choose other encodings.
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
 
 **What the model of section 6 leaves out.** It takes parts out of their places only where the read,
-the call and the write stand in one straight piece of code, which is less than `moves.rs` does.
-Tensors, layers and `grad` were checked on their steps only, not run. It knows no carried types and
-no limits, and it stops where the seed reports a runtime error.
+the call and the write stand in one straight piece of code, which is less than `moves.rs` does. It
+knows no carried types, no limits and few conversions, and it stops where the seed reports a runtime
+error. **Most goldens were checked on their steps only,** because they have no `main` or use
+tensors, layers, `grad` or conversions that the model doesn't run. Two programs that it did run are
+left out of the 13, since their output differs for reasons without a count in them: `int_floats.efe`
+needs whole-number constants rounded to `f32`, and a probe for F14 stops at the limit of 1,000
+calls.
 
 **Assumed:** Microsoft's documented forms of epilogues, the names of Windows functions, 1 MiB being
 enough for Windows' own frames, 4 cycles for an addition, and that programs written this way are

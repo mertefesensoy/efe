@@ -82,7 +82,7 @@ changed. This is what became of them. F1, F14 and F15 are the owner's answers to
 | B4 `None` of a type made at run time | Right. It is an object on the heap. |
 | B5 size of a long list | Right. The rule changed, not only the figure: a full block moves to the next power of two. |
 | B6 the place of an internal error | Right. The cold block passes it and stores nothing. |
-| B7 the second net for counts | Right. A third net checks the addresses in the runtime's IR. Tried on a `push` in Efe and nine planted mistakes. |
+| B7 the second net for counts | Right. A third net checks the addresses in the runtime's IR. Its first form refused the runtime's own allocator and hash, so memory without a header is marked with `raw.plain`. Tried on four pieces of runtime code and eleven planted mistakes. |
 | C1 values that nothing reads | Right. One rule for every step from one point to the next replaces the list of cases. |
 | C2 other rules of ownership | Right in all five. The rule and the table of operands cover the first four. For the fifth, a part of a shared struct gets a count, and nothing is copied until the write. |
 | C3 constant data | Right. `raw.text` and `raw.node`, with a constant as argument. |
@@ -138,7 +138,8 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   The seed itself doesn't have them yet.
 
 **Not covered:** parts taken out of their places across branches, which `moves.rs` also finds: the model does it in
-straight code only. Tensors, layers and `grad` in the model were checked, not run. The listings in `llvm-mc`, and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS,
+straight code only. Tensors, layers and `grad` in the model: their steps were checked, but they weren't run, and
+neither were most goldens. The listings in `llvm-mc`, and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS,
 another processor. Any figure for the speed of whole programs. Increments 7 to 9 (gradual code,
 tensors, layers) are designed on paper, but for the kernels and layouts named in section 13.
 
