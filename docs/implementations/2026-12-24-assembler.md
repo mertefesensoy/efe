@@ -1,7 +1,7 @@
 # An x86-64 assembler in Efe
 
 - **Date:** 2026-12-24
-- **Status:** in progress: increments 1, 3 and 4 are done, 2 is the parser's
+- **Status:** in progress: increments 1 to 4 and 6 are done, 2 in [its own record](2026-12-24-assembler-parser.md)
 - **Scope:** `compiler/asm/`, `compiler/object.efe`, `compiler/asm_check.efe`, tests in `efe_cli`
 
 The assembler of the independent toolchain (decision 232): from the backend's assembly text
@@ -31,7 +31,8 @@ generated input too, and bad input has to give an error with its line.
 | `crates/efe_cli/tests/asm_files/integers.txt` | New: 1,905 instructions with their bytes and relocations. |
 | `compiler/asm/jumps.efe` | New: which jumps of a function are long, and its code with them. |
 | `compiler/asm/assemble.efe` | New: a whole file to an `object.Object`: sections, labels, names, padding, relocations, imports. |
-| `crates/efe_cli/tests/asm_assemble.rs` | New: whole objects, functions, the worst chain of jumps, offsets, refused files, changed files. |
+| `compiler/asm_check.efe` | New: the driver, from an assembly file to the object's text form. |
+| `crates/efe_cli/tests/asm_assemble.rs` | New: whole objects, functions, the worst chain of jumps, offsets, refused files, changed files, and the driver. |
 | `crates/efe_cli/tests/asm_files/functions.txt` | New: 98 texts with the bytes and relocations of their `.text`. |
 | `crates/efe_cli/tests/asm_files/whole/` | New: the shared example's object, a file with every section and its object, and the refused files with their errors. |
 
@@ -56,14 +57,15 @@ text --text.efe, operand.efe--> inst.Line --encode.efe--> bytes --jumps.efe--> o
 | `compiler/asm/inst.efe` | One statement: what the parser produces and the encoder reads | fixed first |
 | `compiler/asm/text.efe` | Lines, words, numbers, names, labels, directives | parser |
 | `compiler/asm/operand.efe` | Registers, addresses, immediates | parser |
-| `compiler/asm_check.efe` | The driver: a file in, `object.text` or an error out | parser |
+| `compiler/asm_check.efe` | The driver: a file in, `object.text` or an error out | encoder |
 | `compiler/asm/table.efe` | The instructions: one row per form | encoder |
 | `compiler/asm/encode.efe` | REX, ModRM, SIB, displacement, immediate | encoder |
 | `compiler/asm/jumps.efe` | The sizes of a function's jumps | encoder |
 | `compiler/asm/assemble.efe` | Sections, labels, symbols, relocations, imports | encoder |
 | `crates/efe_cli/tests/asm_common/mod.rs` | Compiles and runs an Efe program that imports the modules | encoder |
-| `crates/efe_cli/tests/asm_text.rs` | Tests of the parser and the driver | parser |
-| `crates/efe_cli/tests/asm_encode.rs` | Tests of the encoder and of whole files, and later the comparison with LLVM | encoder |
+| `crates/efe_cli/tests/asm_text.rs` | Tests of the parser | parser |
+| `crates/efe_cli/tests/asm_encode.rs` | Tests of the table and the encoder | encoder |
+| `crates/efe_cli/tests/asm_assemble.rs` | Tests of whole files and of the driver | encoder |
 
 **The table is data and the encoder is code.** One row per form: mnemonic, kinds of operands,
 sizes, prefix, opcode, `/r` or `/digit`, kind of immediate. The first row that fits wins, so
@@ -109,7 +111,7 @@ needs no text: `expected a number from 0 to 63 or `cl`, but found 64`.
 | 3 | The table and the encoder, integers | encoder | Every form against rules checked by code; by hand against LLVM and `dumpbin` |
 | 4 | Labels, jumps, sections, data, relocations, imports | encoder | The shared example gives exactly the shared object; jumps at distances -129 to 128; the worst chain |
 | 5 | Floats (SSE2) | encoder | As 3 |
-| 6 | The driver, and whole files | parser | The shared example from the command line |
+| 6 | The driver, and whole files | encoder | The shared example from the command line |
 | 7 | Comparison with `llvm-mc` in CI, on generated input too, and goldens | encoder | After the outside review of the contracts |
 | 8 | AVX2 and F16C for programs with tensors | encoder | As 3 and 7, when `backend.md` has their list |
 
@@ -259,6 +261,10 @@ the parser, `assemble` and `object.text`, and `object.broken` finds nothing in a
   texts, all five objects, 38 random files of 60 functions (46,526 lines and 12,203 jumps), chains of
   150 and 400 jumps, and 29 of 150 randomly changed files, all that were accepted. No difference. So
   LLVM accepted each file that `assemble` accepted. `functions.txt` still needs its run in CI.
+- The driver, through the `efe` command: the shared example and the three programs of the writer from file to
+  file; one error each from the parser, the encoder, the end of a function and the end of the file; a
+  character outside ASCII, a byte that isn't UTF-8, a missing file, and a missing argument. After an error the
+  old object is still there.
 - Processor time of `assemble` on text like a backend's (release `efe.exe` of 17c4f1f, on a busy machine): 10,023
   lines 5.4 to 5.6 s, 20,023 lines 12.9 s, 40,023 lines 18.3 s, so 460 to 640 µs a line. **The parser takes
   about 420 of them**, encoding about 60 and `assemble` about 60. 800 jumps in a chain take 6.0 s.

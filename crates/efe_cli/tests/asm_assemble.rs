@@ -6,9 +6,11 @@
 
 mod asm_common;
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 
-use asm_common::{Random, bless, cases, compile, golden, on_stack, run, setting, text};
+use asm_common::{Random, bless, cases, compile, compiler, golden, on_stack, run, setting, text};
 use efe_ir::Module;
 
 /// Prints, for each argument, the object of that file as `object.text` writes it, or
@@ -91,6 +93,15 @@ fn whole_objects() {
     assert_eq!(assemble(&[".intel_syntax noprefix\n"]), ["object 1"]);
 }
 
+/// `object` with every import in `kernel32.dll`. A text can't say which DLL a function is
+/// in, so it is always that one. The object of `pointers.s` names two others, so that
+/// the writer is tested with several.
+fn only_kernel32(object: &str) -> String {
+    object
+        .replace(" ws2_32.dll ", " kernel32.dll ")
+        .replace(" ntdll.dll ", " kernel32.dll ")
+}
+
 /// The programs that the executable writer is tested with: their objects were made by
 /// hand from the same texts. `asm_files/pe/` has copies of them.
 #[test]
@@ -98,11 +109,7 @@ fn objects_of_the_writer() {
     let names = ["pointers", "dump", "frames"];
     let got = assemble(&names.map(|n| text(&golden(&format!("pe/{n}.s")))));
     for (name, got) in names.iter().zip(got) {
-        // A text can't say which DLL a function is in: it is always `kernel32.dll`.
-        // This object names two others, so that the writer is tested with several.
-        let object = text(&golden(&format!("pe/{name}.obj.txt")))
-            .replace(" ws2_32.dll ", " kernel32.dll ")
-            .replace(" ntdll.dll ", " kernel32.dll ");
+        let object = only_kernel32(&text(&golden(&format!("pe/{name}.obj.txt"))));
         assert_eq!(got, object.trim_end(), "{name}");
     }
 }
@@ -320,4 +327,93 @@ fn changed_files() {
         accepted > count / 20 && accepted < count / 2,
         "{accepted} of {count}"
     );
+}
+
+// ----- The driver, `compiler/asm_check.efe` -----
+
+/// A folder of its own for one test.
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("make a folder");
+    folder
+}
+
+/// Runs `asm_check.efe` with `efe` in `folder`: the exit status and what it says.
+fn check(folder: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let driver = compiler().canonicalize().expect("the folder compiler/");
+    let done = Command::new(env!("CARGO_BIN_EXE_efe"))
+        .current_dir(folder)
+        .arg("run")
+        .arg(driver.join("asm_check.efe"))
+        .arg("--")
+        .args(args)
+        .output()
+        .expect("run efe");
+    assert!(done.stdout.is_empty(), "{done:?}");
+    let error = String::from_utf8(done.stderr).expect("it is text");
+    (done.status.code(), error.replace("\r\n", "\n"))
+}
+
+/// From a file to a file: the shared example and the writer's three programs.
+#[test]
+fn from_file_to_file() {
+    let folder = folder("asm_check_good");
+    let programs = [
+        ("text/hello.s", "whole/hello.obj.txt"),
+        ("pe/dump.s", "pe/dump.obj.txt"),
+        ("pe/frames.s", "pe/frames.obj.txt"),
+        ("pe/pointers.s", "pe/pointers.obj.txt"),
+    ];
+    for (source, object) in programs {
+        std::fs::write(folder.join("app.s"), text(&golden(source))).expect("write the text");
+        let done = check(&folder, &["app.s", "app.obj.txt"]);
+        assert_eq!(done, (Some(0), String::new()), "{source}");
+        let expected = only_kernel32(&text(&golden(object)));
+        assert_eq!(text(&folder.join("app.obj.txt")), expected, "{source}");
+    }
+}
+
+/// One error from each stage, and files that aren't there or aren't text: one line that
+/// says where, exit status 4, and the object that was there stays.
+#[test]
+fn errors_of_the_driver() {
+    let folder = folder("asm_check_bad");
+    let head = b".intel_syntax noprefix\n.text\n_start:\n";
+    let cases: [(&[u8], &str); 6] = [
+        // The parser, the encoder, the end of a function, and the end of the file.
+        (
+            b"  mov rax, [rbx\n",
+            "4:16: expected `+`, `-` or `]`, but found the end of the line",
+        ),
+        (
+            b"  ret\n  push eax\n",
+            "5:8: expected a 64-bit register, but found a 32-bit register",
+        ),
+        (b"  jmp .L1\n", "4:7: `.L1` isn't in this function"),
+        (b"  call fn.f\n  ret\n", "4:8: `fn.f` isn't defined"),
+        // Text, but not ASCII, and no text at all.
+        (
+            b"  ret # \xC3\xA9\n",
+            "4:9: expected the rest of the comment, but found the character U+00E9: the file is ASCII",
+        ),
+        (
+            b"  ret\n  \xFF\n",
+            "5:3: expected ASCII text, but found the byte 0xff",
+        ),
+    ];
+    std::fs::write(folder.join("old.txt"), "old").expect("write the object");
+    for (source, error) in cases {
+        std::fs::write(folder.join("app.s"), [head, source].concat()).expect("write the text");
+        let done = check(&folder, &["app.s", "old.txt"]);
+        assert_eq!(done, (Some(4), format!("app.s:{error}\n")));
+    }
+    let (status, error) = check(&folder, &["missing.s", "old.txt"]);
+    assert!(
+        status == Some(4) && error.starts_with("missing.s: "),
+        "{error}"
+    );
+    let (status, error) = check(&folder, &["app.s"]);
+    assert!(status == Some(4) && error.starts_with("usage: "), "{error}");
+    assert_eq!(text(&folder.join("old.txt")), "old");
 }
