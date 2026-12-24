@@ -1,0 +1,1655 @@
+# The native backend for x86-64 Windows
+
+[Compiler plan](compiler.md) · [Runtime](runtime.md) · [IR specification](../ir/efe-ir-1.md) ·
+[Record](../implementations/2026-12-24-backend-design.md)
+
+**Status:** design, 2026-12-24, for an outside review. No backend code exists, and none is written
+before that review. The seed described here is `main` at 17c4f1f. The IR is `efe-ir 1` as it will be
+frozen, with the eleven clarifications the owner accepted on 2026-12-24 (F1 to F11).
+
+Each figure or claim about behaviour is marked where it matters:
+
+- **measured** or **run**: on Windows 11 (build 26300), one machine, with the release build of the
+  seed or with a throwaway probe. [Section 13](#13-what-was-checked) lists them with their limits.
+- **read**: in the seed's source or in the specification.
+- **assumed**: from general knowledge or a vendor's documentation, not checked here.
+
+Contents: [1 Efe](#1-efe-in-one-page) · [2 Decisions](#2-decisions) ·
+[3 Pipeline and `raw`](#3-from-source-to-executable) · [4 Values](#4-values) ·
+[5 Layouts](#5-layouts) · [6 Ownership](#6-ownership) · [7 Calls](#7-calls-and-frames) ·
+[8 Stack](#8-the-stack) · [9 Errors and limits](#9-errors-and-limits) · [10 Numbers](#10-numbers) ·
+[11 Runtime](#11-the-runtime) · [12 Instructions and increments](#12-instructions-and-increments) ·
+[13 Checks](#13-what-was-checked) ·
+[14 Open questions, risks, review](#14-open-questions-risks-and-where-to-look)
+
+## 1. Efe in one page
+
+Efe is a language for numeric and machine-learning programs. Today a program runs in an interpreter
+written in Rust, called **the seed**. The goal is a compiler written in Efe that compiles itself.
+This document designs the part that turns the compiler's intermediate text into machine code.
+
+What a backend author has to know:
+
+- **Values, no references.** `let b = a;` makes `b` a value of its own. A later `b[0] = 1` never
+  shows in `a`. There are no pointers, no global variables that change, no closures, no exceptions,
+  no threads and no destructors. The interpreter shares memory behind the scenes and copies before
+  the first write (copy on write).
+- **Types:** 16 number types (`bool`, `i4` to `i64`, `u8` to `u64`, `f16`, `bf16`, `f32`, `f64`,
+  `f8e4m3`, `f8e5m2`), `str` (UTF-8 bytes), `list[T]`, `map[K, V]` in insertion order, structs,
+  enums with fields, tensors (`tensor[f32; 2, 3]`), layers (structs of parameters), and `range`. A
+  scalar is a tensor of rank 0.
+- **Checked arithmetic.** Integer overflow, division by zero and a bad index stop the program with a
+  message and the source line. `wrapping_add` and its like wrap.
+- **Gradual types.** A parameter without a type has type `unknown`, and its operations are checked
+  as the program runs. Typed code gives the same results, and pays nothing for it.
+- **Weak numbers.** `5` in untyped code has no type of its own yet. It takes the type of the number
+  it meets.
+- **Carried types.** A list, a map and a generic enum know at run time what they hold. A typed
+  boundary compares that type and never walks the items.
+- **Limits.** At most 1,000 calls and 5,000 blocks may be open at once (section 9).
+
+The backend's input is **`efe-ir 1`**, a text format. Values are `%n`, variables are slots `$x`,
+control flow is nested regions (no jumps, no phi nodes), and each op ends with its source place,
+`@line:column..line:column`:
+
+```text
+fn @at(%xs: list[i64], %i: i64) -> i64 @29:1..31:2 {
+  %0 = index %xs[%i] : i64 @30:5..30:10
+  return %0 @30:5..30:10
+}
+```
+
+| Term | Meaning here |
+|---|---|
+| Word | 8 bytes |
+| Object | A block on the heap, or a constant in the program, that starts with the 16-byte header of section 4 |
+| Place | A position in the Efe source that an error can name |
+| Home | The stack slot of one IR value or variable |
+| Payload, code | The two words of a value whose type isn't known until run time |
+| Move | Handing a value on without changing its count, because nothing reads it again |
+
+## 2. Decisions
+
+The owner decided the first group on 2026-12-24. The second group follows from it and is proposed
+here, so a reviewer should feel free to attack it.
+
+| # | Decided by the owner | Why | Cost of changing it later |
+|---|---|---|---|
+| D1 | The runtime reaches memory and Windows through a module `raw` of ordinary functions whose bodies the backend replaces. Only the runtime's own files can use it. | The IR needs no new op, and most of the runtime can be Efe | Low: it is between two of our own programs |
+| D2 | Reference counts with moves, not atomic. **Every change of a count is behind one place in the backend.** | The language's in-place writes need to know that nobody else holds a value. A plain pair costs 0.8 ns, an atomic one 12 ns (measured, indicative). Threads may change this later. | Very high, but for the one place |
+| D3 | An `unknown` value is two words: a code and a payload | Untyped arithmetic needs no allocation, and `i64`, `u64` and `f64` each use all 64 bits, so a tag has no room inside | High |
+| D4 | Exactly 1,000 calls and 5,000 blocks, with the interpreter's errors at the same op | A program behaves the same in both, and the stack has a known bound | Low to loosen |
+| D5 | SSE2 for every program. AVX2 and F16C only for programs with tensors, checked at startup: `this program needs a processor with AVX2`. **Never a fused multiply-add.** | A fused operation rounds once where the interpreter rounds twice | Low to raise |
+| D6 | Tensors lie row after row, without gaps | Every kernel has one simple loop | High |
+| D7 | One body for a generic function, with two-word values | Small code, and untyped callers need it anyway | Low |
+| D8 | The interpreter's exact error text, with the source line | Programs can be compared byte for byte, errors included | Low |
+| D9 | Unwind tables: 12 bytes for each function and one shared record | Debuggers and crash reports can walk the stack | Low |
+| D10 | Inside Efe, arguments are on the stack and results in `rax` and `rdx`. Microsoft's convention only at Windows. | The whole program is compiled at once, so nobody else has to know | Low: the call emitter and the stubs |
+| D11 | A few operations on `u8` and `bool` tensors of rank 1 come before self-compilation | The compiler's own source uses them | None |
+
+| # | Proposed here | Section |
+|---|---|---|
+| P1 | What a container stores follows the type it *carries*, never the static type of the code that reads it | 4 |
+| P2 | Every container op takes an item as a code and a payload, so typed, generic and untyped code call the same function | 6 |
+| P3 | A value is dropped as soon as nothing on the path ahead reads it, with no flags at run time | 6 |
+| P4 | A dead object holds the link to the next one in its own header, so freeing never recurses | 6 |
+| P5 | The place that is running is a number in the frame, not a table of return addresses | 9 |
+| P6 | A program is "with tensors" (D5) if its assembly contains an AVX2 or F16C instruction. The operations of D11 are SSE2. | 11 |
+| P7 | The backend refuses a program whose frames could need more than the 64 MiB of stack | 8 |
+
+## 3. From source to executable
+
+```text
+main.efe ──seed──> main.ir ──┐
+                             ├─ backend ──> app.s ──assembler──> object ──PE writer──> app.exe
+runtime/*.efe ─seed─> runtime.ir ┘
+```
+
+The backend, the assembler and the writer are Efe programs. The [assembly dialect](assembly.md) and
+the [object structure](object.md) are contracts of their own. All of a program, with the runtime
+parts it reaches, is one assembly text. The backend also gets the source files and the prelude's
+text, for error messages.
+
+### Two IR files, one text
+
+Names, types and layouts belong to one IR file. So the backend reads each file into its own `Module`
+and marks it with its **role**, *program* or *runtime*. The role decides the names:
+
+| In the file | Program | Runtime |
+|---|---|---|
+| `@main`, `@geo.area` | `fn.main`, `fn.geo.area` | |
+| `@list.push` | `fn.list.push` | `rt.list.push` |
+| `@std.get_or` (prelude) | `fn.std.get_or` | `rt.std.get_or` |
+| `@raw.load64` | `fn.raw.load64`, a function like any other | no function: replaced where it is called |
+
+Generated code calls a fixed list of runtime functions by name (`rt.list.push`, `rt.fail.add_i64`).
+The two files never share a type, only words, codes and the layouts of sections 4 and 5.
+
+### `raw`, and why a user program can't reach it
+
+`runtime/raw.efe` declares the functions, with bodies that do nothing, so the runtime type-checks
+and lowers with today's seed (run). Where runtime code calls one, the backend prints instructions
+instead:
+
+| Functions | Become |
+|---|---|
+| `load8` to `load64`, `store8` to `store64`, `state()` | One `mov`, or one `lea` for the address of the runtime's variables |
+| `keep`, `drop`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
+| `link`, `linked` | The chain of dead objects, also in `count.efe` |
+| `copy`, `copy_up`, `fill` | A call of `rt.raw.copy` and so on, in `runtime/raw.s` |
+| `write_file`, `virtual_alloc` and so on, one for each Windows function | A call of its stub in `runtime/raw.s` |
+
+**What tells the two apart is the role of the module, never the name `raw`.** The backend looks up a
+replacement only while it compiles the module it was given as the runtime. Nothing in the program's
+IR can give it that role.
+
+| A user program | Result today (run) |
+|---|---|
+| `import raw;` without a file `raw.efe` | Compile error: ``cannot find module `raw`: expected exact on-disk name `raw.efe` in …`` |
+| `raw.load64(8)` without an import | Compile error: `` `raw` is not defined`` |
+| Its own `raw.efe` with `load64`, imported | An ordinary module. `load64` returns what the user wrote, in the interpreter and natively. |
+
+A user can't spell a name that starts with `rt.` either: the prefix comes from the backend, and an
+Efe identifier has no dot. Whoever passes the backend another runtime file has built another
+toolchain, which isn't a program reaching `raw`.
+
+**Tests:**
+
+1. The two compile errors above, as text.
+2. A program whose own `raw.load64(at)` returns `at + 7` prints 15 for 8, natively and in the
+   interpreter, and its assembly has `fn.raw.load64` with an ordinary body.
+3. An IR file with a call of `@raw.load64` and no such function is refused by the IR reader.
+4. The mutation: with the role check removed, test 2 must fail.
+
+**Should a user module called `raw` be refused outright?** I recommend no. It gains nothing in
+safety, takes an ordinary word away from users, and needs a rule in the seed's resolver.
+
+### How the backend works
+
+1. **Facts:** for each function, the held values at every op (section 6), the depth of blocks, and
+   the call graph. For the program, which runtime functions it reaches.
+2. **Code:** one function at a time, op by op. Each value has a home on the stack. An op loads its
+   operands into registers, computes, and stores its result. No register holds a value from one op
+   to the next.
+3. **Data:** constants, type nodes, layouts, places and source lines, each once, numbered in the
+   order of first use. So the same input gives the same bytes.
+
+This is slow code, and simple to check. A register allocator comes after the compiler compiles
+itself. The naive text then stays as the reference.
+
+An op or a type that isn't covered yet stops the backend at its place:
+
+```text
+main.efe:12:5: the native backend can't compile `matmul` yet
+```
+
+## 4. Values
+
+### Words, by static type
+
+Homes, arguments and results are made of words. The static type, which is the one printed in the IR,
+says how many:
+
+| Static type | Words | Contents |
+|---|---|---|
+| A scalar of a known type | 1 | The number, sign- or zero-extended to 64 bits. `bool` is 0 or 1. A float is its bits, zero-extended. |
+| `str`, list, map, struct, enum, layer, `range`, tensor of rank 1 or more | 1 | The address of an object |
+| `()` | 0 | |
+| `unknown`, a type parameter, a weak number, a scalar of unknown element type, a tensor that may be a scalar | 2 | The code, then the payload |
+
+The code is at the lower address, and in `rdx` where a function returns two words. The payload is
+exactly the word that a typed value would have. So a typed value becomes `unknown` by adding a
+constant, and an `unknown` one whose code was checked becomes typed by dropping it.
+
+### Codes
+
+| Code | Payload |
+|---|---|
+| 0 | The address of an object, which says itself what it is |
+| 1 to 16 | A number of type `bool` `i4` `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `f16` `bf16` `f32` `f64` `f8e4m3` `f8e5m2`, in this order. So `i64` is 6 and `u8` is 7. |
+| 17, 18 | A weak integer that fits `i64`, and one above that, as a `u64` |
+| 19 | A weak float, as an `f64` |
+| 20 | `()`, with payload 0 |
+
+A weak number may add 32, "made by `/`", or 64, "made by a bit operation". The language needs both:
+a weak integer from a division never becomes a float, and an error about the other has its own hint
+(read).
+
+### The header
+
+Every object starts with 16 bytes:
+
+| Offset | Size | What |
+|---|---|---|
+| +0 | 4 | The count, a signed number: how many homes, fields and items hold this object. **0 or less is never changed.** |
+| +4 | 4 | The tag: an enum's variant, a tensor's rank, or what a list or map stores |
+| +8 | 8 | The address of the header's type node |
+
+A count of 0 is a constant: it can lie in `.rdata`, where a stray write would fault. A count that
+grew past 2^31 - 1 becomes negative and the object is never freed, which leaks instead of freeing
+too early. Negative counts are kept free for objects that threads share, later.
+
+### Type nodes
+
+A **type node** describes a type at run time. It is an object too, with a static node for each type
+that the program's text names, and counted ones made while the program runs.
+
+| Offset | Size | What |
+|---|---|---|
+| +0 | 16 | Header. The tag is the kind: 0 a type node, 1 nothing known, 2 a number or tensor, 3 `str`, 4 `()`, 5 `range`, 6 list, 7 map, 8 struct, 9 enum, 10 layer. 11 and up are variables, for the patterns below. |
+| +16 | 4 | Flags, as the seed has them: has a float inside, has something `==` can't compare, has an unknown part, a weak number, a map, an open size and so on |
+| +20 | 4 | How many arguments follow. For kind 2, the rank, or 0xffffffff if it isn't known. |
+| +24 | 8 | Kind 2: the element code. Kinds 8 to 10: the address of the declaration's layout table. |
+| +32 | 8 each | List: the item's node. Map: key and value. Struct and enum: sizes, then type arguments. Kind 2: the sizes, with -1 for one that is open. |
+
+Two types are compared by address first, then part by part with a list of pending pairs on the heap,
+never by recursion.
+
+**What the header's node says depends on the kind.** Only containers have to carry their type; the
+others show it:
+
+| Object | Its header's node | The rest of its carried type |
+|---|---|---|
+| List, map, generic enum | The whole carried type | |
+| `str`, `range` | The one static node | |
+| Tensor | Element type only, rank not known | Its rank is the tag, and its sizes are in the object |
+| Struct, layer, plain enum | Its declaration, without arguments | Worked out from its fields when a check asks, as the specification says |
+
+A **pattern** is a node whose sizes and arguments may be variables of a function or declaration,
+such as `tensor[f32; N]`. `check` and the entry of a function match a value against one. Patterns
+come with gradual code (increment 7) and sized types (increment 8).
+
+### What a container stores
+
+**P1: a container stores its items by the type it carries.** The tag of a list says how:
+
+| Tag | An item takes |
+|---|---|
+| 0 | 8 bytes, the address of an object |
+| 1 to 16 | The type's own size: 1 byte for `bool` and `i4`, 2 for `f16`, 8 for `i64` |
+| 17 | 16 bytes, code and payload: weak numbers |
+| 20 | Nothing: `()` |
+| 255 | Nothing yet: it is empty and carries no item type |
+
+A static type `list[unknown]` or `list[T]` says nothing about storage. So a `list[i64]` passes
+through untyped or generic code and back without being converted. Typed code that reads a
+`list[i64]` uses a fixed step of 8, **after** its bounds check: the only `list[i64]` that could
+store something else is an empty one, and there the check fails first. A list of weak numbers never
+gets that far: it is converted where it meets a typed place (run: at an annotation, an argument, a
+return, a field, and as an item of another list).
+
+A map's tag has the key's storage in bits 0 to 7 and the value's in bits 8 to 15. In a map a key or
+value takes a whole word, or two if it is a weak number.
+
+## 5. Layouts
+
+Offsets are in bytes. Sizes are rounded up to 16, which is also the alignment of every heap object.
+Fields come in declared order, each aligned to its size.
+
+| Object | Layout | Size |
+|---|---|---|
+| `str` | header, +16 length, +24 capacity, +32 the bytes | 32 + capacity; `"hello"` is 48 |
+| List | header, +16 length, +24 capacity, +32 the items | 32 + capacity × step |
+| Struct | header, +16 the fields | below |
+| Enum | header with the variant in the tag, +16 the variant's fields | below |
+| Layer | as a struct; each member is a tensor or a layer, 8 bytes | 16 + 8 × members |
+| `range` | header, +16 start, +24 end, +32 flags: has a start, has an end, and whether each is a `u64` above `i64` | 48 |
+| Tensor | header with the rank in the tag, +16 number of elements, +24 address of the first element, +32 owner, +40 the sizes, 8 each, then the elements | below |
+| Map | header, +16 live entries, +24 used entries, +32 capacity, +40 address of the entries, +48 address of the table, +56 table size less one | 64, and two blocks |
+
+A field takes the storage of its **declared** type: a known scalar its own size, an object 8 bytes,
+anything of two words 16.
+
+| Example | Bytes | Size |
+|---|---|---|
+| `List.Cons(head: i64, tail: List)` | 0 header, 16 `head`, 24 `tail` | **32** |
+| `List.Nil`, `Option.None` | One static object for each variant and carried type | 0 for each value |
+| `Option.Some(v: T)` | 0 header, 16 code, 24 payload | 32 |
+| `struct P { x: f32; y: f32; on: bool; }` | 0 header, 16 `x`, 20 `y`, 24 `on` | 32 |
+| `struct Loc` of four `i64` | 0 header, 16, 24, 32, 40 | 48 |
+| `list[u8]` of `n` | | 32 + n, rounded |
+| `list[i64]` grown to 1,000,000 by `push` | Capacity 1,048,576 | 8,388,640 |
+| `tensor[f32; 2, 3]` | 0 header, 16 six, 24 address, 32 owner, 40 two, 48 three, 56 to 80 the numbers | 80 |
+| One entry of `map[str, i64]` | 0 hash, 4 live, 8 key, 16 value | 24 |
+
+The project's limits are 64 bytes for a cons cell, and 16 MB for a `list[i64]` of a million items
+built with `push` (decision 169). While that list grows for the last time, the old and the new block
+are there together: 12.6 MB.
+
+**Layout tables.** Copying, freeing, comparing, printing and looking a field up by name all read one
+static table per struct, layer and variant: +0 the number of fields (4 bytes), +4 the object's size
+(4), +8 its name, then for each field 24 bytes: +0 offset (4), +4 storage tag (4), +8 name, +16
+declared type, as a node or pattern. An enum's table is +0 the number of variants (8), then the
+address of each variant's table. Names are static strings.
+
+**Strings and slices copy.** `s[2..9]` and `xs[2..9]` are new objects, as in the seed.
+
+**Maps.** Entries stay in the order their keys were first added. A removed one is marked, and the
+entries are closed up when a quarter of them is dead or the block is full. The table has 2 to 4
+places of 4 bytes for each entry, each holding an entry's number plus 1. The hash is FNV-1a over the
+key's bytes, as the README defines. Order never depends on it.
+
+**Tensors.** The address at +24 points into the object itself, and the owner is 0. Both are there so
+that a slice of whole rows can later share its parent's numbers without a new layout. Only runs
+without gaps can be shared (D6), so `transpose` always copies. The elements start at 40 + 8 × rank,
+which isn't a multiple of 32. So vector code uses unaligned loads and stores only.
+
+### Empty containers
+
+F1 in the owner's words: an empty list or map made by a line whose item type is unknown carries no
+item type, and neither does a variant without the value. It keeps carrying none until an item
+enters. Any other empty container carries its item type.
+
+| Made by | Object | Node | Tag |
+|---|---|---|---|
+| `list.new : list[i64]` | Static, one for each type | `list[i64]` | 6 |
+| `list.new : unknown`, `: list[unknown]` or `: list[_]` | Static | `list` of a node of kind 1 | 255 |
+| `[1, 2][0..0]`, `remove`, `pop` | On the heap | The operand's, unchanged | 6 |
+| `enum.new @std.Option::None : @std.Option[i64]` | Static | `Option[i64]` | 1, the variant |
+| `enum.new @std.Option::None : unknown` or `: @std.Option` | Static | `Option` of a node of kind 1 | 1 |
+
+A typed place that receives an empty container changes nothing in it. So a variable of static type
+`list[i64]` can hold a list with tag 255, and `push` must not trust the static type. That is why an
+item enters with its code (P2): the first item fixes the tag and the node, from what the item itself
+is. A static object has count 0, so the first `push` always copies it into a list on the heap.
+
+## 6. Ownership
+
+### Rules
+
+1. Each home, field and item that has an object's address holds one count of it.
+2. **An argument belongs to the function that is called.** It drops the argument or passes it on. A
+   result belongs to the caller.
+3. An op of the runtime *takes* or *borrows* each operand, by a fixed table:
+
+   | Taken | Borrowed |
+   |---|---|
+   | The container of `push`, `pop`, `insert`, `remove`, `index_set`, `field_set`; the left side of `add` and `concat`; every item, key, value or field that enters something | Everything else: `len`, `index`, `eq`, `print`, `get`, `has`, the right side of `add` |
+
+4. A value's **last use moves it**: the home is empty afterwards, and no count changes. Any other
+   use that takes adds one count first.
+5. **A value is dropped as soon as no path ahead reads it** (P3): right after the op that read it
+   last, or on entering the region where it is no longer needed.
+
+A runtime error ends the process, so nothing is ever unwound or cleaned up.
+
+### Who holds what, at every op
+
+The backend works out the **held set** of each op: the values and variables that a path from here
+still reads. One backward pass over the regions finds it. A loop is passed over until nothing
+changes, because the next pass of the loop also reads. The rules follow from it:
+
+- After an op, everything that was held before it and isn't now is moved into the op, if the op
+  takes it, or dropped.
+- An `if` or `match` may need a value in one region only. The others drop it at their start. So both
+  sides leave a branch with the same held set, and **no flag at run time says whether a home is
+  full**.
+- `return` from inside loops and matches needs no list of its own: what only the other paths read
+  was dropped where this path left them. This prints the same drops several times, which costs code
+  size, never correctness.
+- A `for` over a list holds the list for the whole loop, so a `push` to the variable meanwhile makes
+  a copy, as the language says.
+
+A home whose value moved out or was dropped keeps its old bits. The held set says that nobody reads
+them. A **field or item** that moved out holds 0, because its object is still there and may be freed
+before it is refilled: the walk that frees an object skips an address of 0.
+
+### In-place updates
+
+A write is in place if the count is exactly 1, and otherwise copies the object, not what is inside
+it. So a loop is linear exactly if the value arrives with a count of 1. The seed's analysis
+(`moves.rs`, read) also follows paths such as `st.xs` and `xs[i]`, and the backend repeats it, since
+the IR text doesn't contain it. It needs nothing that the text doesn't print.
+
+```text
+  %0 = local.get $s : @St @5:17..5:18
+  %1 = field %0.xs : list[i64] @5:17..5:21
+  %2 = push %1, %v : list[i64] @5:12..5:25
+  %3 = local.get $s : @St @5:5..5:6
+  %4 = field_set %3.xs, %2 : @St @5:5..5:9
+  local.set $s, %4 @5:5..5:26
+```
+
+This is `s.xs = push(s.xs, v)`. The path `$s.xs` isn't read again before it is written, so `%0` and
+`%1` compile as **one place read**: if the struct in `$s` has a count above 1, it is copied first.
+Then the list's address is taken out of its field, 0 is left there, and no count changes. The list
+has count 1 and grows in place. `field_set` finds a struct with count 1 and stores one word.
+
+| Source | Linear, because |
+|---|---|
+| `xs = push(xs, v)`, `s = s + t` | The variable's last read moves |
+| `st.xs = push(st.xs, v)`, `st.a.out = st.a.out + t` | The field moves out of the variable's struct |
+| `xs[i] = push(xs[i], v)`, `m[k] = push(get_or(m, k, []), v)` | The item moves out, if the index is the same at both ends |
+| `st.w[i] = v` | As for a field, then one store |
+| `x = step(x)`, `St(out: st.out + "x", n: st.n)` | Arguments and fields of a value read once move |
+| `a[i].xs = push(a[i].xs, v)` | **Not linear, in the seed neither:** a path ends at its first index |
+
+Moves change cost, never a result (decision 292). So native code must be linear wherever the seed
+is, and needn't copy where the seed copies. Until gradual code (increment 7), a read whose struct
+may still be checked before it is refilled shares instead of moving. It then copies, and stays
+correct.
+
+### `push` in place, in full
+
+```asm
+fn.squares:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 96
+  mov dword ptr [rbp - 4], 0
+  lea rax, [rip + empty.0]             # %0 = list.new : list[i64]
+  mov qword ptr [rbp - 16], rax        # local.set $xs, %0
+  mov qword ptr [rbp - 24], 0          # %2 = range 0..%n: what comes next,
+  mov rax, qword ptr [rbp + 16]        # and the end
+  mov qword ptr [rbp - 32], rax
+.L5:
+  mov rax, qword ptr [rbp - 24]        # for %3 in %2
+  cmp rax, qword ptr [rbp - 32]
+  jge .L6
+  mov qword ptr [rbp - 40], rax
+  add rax, 1                           # can't overflow: it was below the end
+  mov qword ptr [rbp - 24], rax
+  mov rax, qword ptr [rbp - 16]        # %4 = local.get $xs, its last read: a move,
+  mov qword ptr [rbp - 48], rax        # so no count changes and $xs holds nothing
+  mov rax, qword ptr [rbp - 40]        # %5 = mul %3, %3
+  imul rax, qword ptr [rbp - 40]
+  jo .L7
+  mov qword ptr [rbp - 56], rax
+  mov rax, qword ptr [rbp - 48]        # %6 = push %4, %5, which takes %4
+  mov qword ptr [rsp], rax
+  mov qword ptr [rsp + 8], 6           # the item's code: 6 is i64
+  mov rax, qword ptr [rbp - 56]
+  mov qword ptr [rsp + 16], rax
+  mov dword ptr [rbp - 4], 3           # place 3 is ex.efe:16:14
+  call rt.list.push
+  mov qword ptr [rbp - 64], rax
+  mov rax, qword ptr [rbp - 64]        # local.set $xs, %6: nothing to drop
+  mov qword ptr [rbp - 16], rax
+  jmp .L5
+.L6:
+  mov rax, qword ptr [rbp - 16]        # %7 = local.get $xs, a move
+  mov qword ptr [rbp - 72], rax
+  mov rax, qword ptr [rbp - 72]        # return %7
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.L7:
+  mov dword ptr [rbp - 4], 4           # place 4 is ex.efe:16:23
+  mov rax, qword ptr [rbp - 40]
+  mov qword ptr [rsp], rax
+  mov qword ptr [rsp + 8], rax
+  call rt.fail.mul_i64
+  int3
+```
+
+- `empty.0` is static, with count 0. So the first `push` copies it into a new list, and `$xs` never
+  needs a special case.
+- Each later one finds count 1 and room for the item, and stores 8 bytes. A full list doubles, and
+  the block's spare bytes count as capacity.
+- The range has no object. One that only a `for` or a slice in the same function uses is two or
+  three words in the frame.
+
+`rt.list.push` in the runtime, as Efe on `raw`:
+
+```efe
+/// `xs` with the item of code `c` and payload `p` at its end. Takes both.
+pub fn push(xs: u64, c: u64, p: u64) -> u64 {
+    let n = raw.load64(xs + 16);
+    let tag = u64(raw.load32(xs + 4));
+    // A number of the type the list stores already, room for it, and nobody else holds the list.
+    if tag == c && c >= 1 && c <= 16 && n < raw.load64(xs + 24) && raw.sole(xs) {
+        let step = width(c);
+        store(xs + 32 + n * step, step, p);
+        raw.store64(xs + 16, n + 1);
+        return xs;
+    }
+    // Copy or grow the list, join the carried types, convert weak numbers.
+    push_slow(xs, n, tag, c, p)
+}
+```
+
+A map's `index_set`, `insert` on lists, `field_set` and `+` on strings have the same shape: one test
+with `sole`, the short way, and a call for the rest. `insert` moves items up over themselves, so it
+uses `raw.copy_up`, which starts at the end. `rep movsb` runs upwards only, and the dialect has no
+`std`.
+
+### One place for every change of a count
+
+The place is one source file, **`compiler/backend/count.efe`**. Nothing else in the backend prints
+an instruction that reads or writes offset 0 of an object. It has six functions:
+
+| Function | Prints | Meaning |
+|---|---|---|
+| `fresh` | `mov dword ptr [rax], 1`, with the tag and the node | A new object |
+| `keep` | `cmp dword ptr [rax], 0`, `jle` past the next, `add dword ptr [rax], 1` | One more holder |
+| `drop` | The same test, `sub dword ptr [rax], 1`, and at 0 a call of `rt.free.object` | One holder less, and the object is freed at 0 |
+| `sole` | `cmp dword ptr [rax], 1` | May this be written in place? |
+| `link`, `linked` | One 8-byte store and one load | The chain of dead objects, which reuses these bytes |
+
+- **Generated code** calls them while it is printed.
+- **The runtime's Efe code** writes `raw.keep(at)`, `raw.drop(at)`, `raw.sole(at)` and so on, which
+  the backend replaces by printing the same functions.
+- **The runtime's assembly**, `runtime/raw.s`, never touches a count. `copy` is only ever given the
+  bytes after a header.
+
+`sole` belongs here although it only reads, because threads change its meaning too. When they come,
+`keep` and `drop` get a second way for negative counts, with `lock`, and this file is all that
+changes.
+
+**How a test finds a change made anywhere else.** Two nets, because each has holes:
+
+1. **Another encoding.** A switch of the backend, for tests only, stores a count of `n` as
+   `4 n + 1`, so `fresh` writes 5, `keep` adds 4 and `sole` compares with 5. Constants get -3.
+   Before each change, the low two bits of the old value must be 01, and it can't be 1, which would
+   be a count of 0. Otherwise the program stops with an internal error. At exit the globals are
+   dropped, and then no object may be alive. The whole test suite runs this way too and must print
+   the same. Code elsewhere that writes 1, adds 1 or subtracts 1 leaves a value that can't be, or an
+   object that is never freed.
+2. **A scan of the text.** `count.efe` ends each of its lines with `# count`. In the assembly of
+   every test, and in `raw.s`, an `add`, `sub` or `cmp` on `dword ptr [register]` without that mark
+   is an error, and so is the mark in any other source file. This catches a stray `cmp` with 1,
+   which the first net can't see, because it only makes a write copy.
+
+Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
+one fail, and one that prints `add dword ptr [rax], 1` itself the second.
+
+### Freeing, without recursion
+
+An object whose count reaches 0 isn't walked at once. It goes on a chain of dead objects, and its
+own first 8 bytes hold the link (P4):
+
+```text
+bits 63..20   the next dead object's address, divided by 16
+bits 19..0    this object's own tag, which the walk still needs
+```
+
+`rt.free.object` puts the object on the chain, and if it isn't already running, it works until the
+chain is empty: take one, drop each address inside it as its node or layout says, drop its node,
+give the block back. No memory is needed for this, and the stack stays flat. Heap addresses are
+multiples of 16 below 2^47, so 44 bits are enough. An enum of more than 2^20 variants is refused by
+the backend.
+
+A probe with this encoding freed a list of 1,000,000 nodes of 32 bytes, with every tag intact and
+never more than one object on the chain (run, in C).
+
+**Cycles can't arise.** A value is built from values that exist already, and a write in place needs
+a count of 1. A value inside itself would have 2. So counts alone free everything.
+
+## 7. Calls and frames
+
+### Inside Efe
+
+```text
+[rbp + 16 + 8k]     word k of the arguments, in the caller's frame
+[rbp + 8]           return address
+[rbp]               the caller's rbp
+[rbp - 4]           the place that is running, 4 bytes; 0 means none
+[rbp - 8]           not used
+[rbp - 16] …        homes, one or two words each
+[rsp + 8k] …        words of arguments for the calls this function makes
+```
+
+- **Arguments** are words, one after another, in the order of the parameters, two for a two-word
+  type.
+- **Results:** one word in `rax`; two with the payload in `rax` and the code in `rdx`; none for
+  `()`.
+- **Registers:** a call keeps only `rsp` and `rbp`. Nothing else is saved, because no value lives in
+  a register between two ops.
+- **Frame:** `N` = 8 for the place, plus the homes, plus the largest call's arguments, rounded up to
+  16. So `rsp` is a multiple of 16 at every call. Homes of regions that don't run together may share
+  bytes.
+
+A loop, with every value in its home. This is what the first version prints. (Local labels are
+numbered through a whole program. The examples in this document come from several, so some numbers
+repeat.)
+
+```asm
+fn.total:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 112
+  mov dword ptr [rbp - 4], 0           # no place yet
+  mov qword ptr [rbp - 16], 0          # $sum = 0
+  mov qword ptr [rbp - 24], 0          # $i = 0
+.L1:                                   # the condition region
+  mov rax, qword ptr [rbp - 24]        # %2 = local.get $i
+  mov qword ptr [rbp - 32], rax
+  mov rax, qword ptr [rbp - 32]        # %3 = lt %2, %n
+  cmp rax, qword ptr [rbp + 16]
+  setl al
+  movzx eax, al
+  mov qword ptr [rbp - 40], rax
+  mov rax, qword ptr [rbp - 40]        # condition %3
+  test rax, rax
+  je .L2
+  mov rax, qword ptr [rbp - 16]        # %4 = local.get $sum
+  mov qword ptr [rbp - 48], rax
+  mov rax, qword ptr [rbp - 24]        # %5 = local.get $i
+  mov qword ptr [rbp - 56], rax
+  mov rax, qword ptr [rbp - 48]        # %6 = add %4, %5
+  add rax, qword ptr [rbp - 56]
+  jo .L3
+  mov qword ptr [rbp - 64], rax
+  mov rax, qword ptr [rbp - 64]        # local.set $sum, %6
+  mov qword ptr [rbp - 16], rax
+  mov rax, qword ptr [rbp - 24]        # %7 = local.get $i
+  mov qword ptr [rbp - 72], rax
+  mov rax, qword ptr [rbp - 72]        # %9 = add %7, 1
+  add rax, 1
+  jo .L4
+  mov qword ptr [rbp - 80], rax
+  mov rax, qword ptr [rbp - 80]        # local.set $i, %9
+  mov qword ptr [rbp - 24], rax
+  jmp .L1                              # yield
+.L2:
+  mov rax, qword ptr [rbp - 16]        # %10 = local.get $sum
+  mov qword ptr [rbp - 88], rax
+  mov rax, qword ptr [rbp - 88]        # return %10
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.L3:                                   # %6 overflowed
+  mov dword ptr [rbp - 4], 1           # place 1 is ex.efe:7:15
+  mov rax, qword ptr [rbp - 48]
+  mov qword ptr [rsp], rax
+  mov rax, qword ptr [rbp - 56]
+  mov qword ptr [rsp + 8], rax
+  call rt.fail.add_i64
+  int3
+.L4:                                   # %9 overflowed
+  mov dword ptr [rbp - 4], 2           # place 2 is ex.efe:8:13
+  mov rax, qword ptr [rbp - 72]
+  mov qword ptr [rsp], rax
+  mov qword ptr [rsp + 8], 1
+  call rt.fail.add_i64
+  int3
+```
+
+### A call with `unknown`
+
+`count` has a typed `%n` and passes it to a parameter without a type. `twice` uses `%x` for both
+sides of one `add`:
+
+```text
+fn @twice(%x: unknown) -> unknown @21:1..23:2 {
+  %0 = add %x, %x : unknown @22:5..22:10
+  return %0 @22:5..22:10
+}
+fn @count(%n: i64) -> unknown @25:1..27:2 {
+  %0 = call @twice(%n) : unknown @26:5..26:13
+  return %0 @26:5..26:13
+}
+```
+
+```asm
+fn.count:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  mov dword ptr [rbp - 4], 0
+  mov qword ptr [rsp], 6               # %n becomes unknown: 6 is i64,
+  mov rax, qword ptr [rbp + 16]        # and the payload is the number
+  mov qword ptr [rsp + 8], rax
+  mov dword ptr [rbp - 4], 6           # place 6 is ex.efe:26:5
+  call fn.twice                        # %0 = call @twice(%n)
+  mov qword ptr [rbp - 24], rdx
+  mov qword ptr [rbp - 16], rax
+  mov rdx, qword ptr [rbp - 24]        # return %0
+  mov rax, qword ptr [rbp - 16]
+  lea rsp, [rbp]
+  pop rbp
+  ret
+```
+
+```asm
+fn.twice:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 64
+  mov dword ptr [rbp - 4], 0
+  mov rdx, qword ptr [rbp + 16]        # %x: its code,
+  mov rax, qword ptr [rbp + 24]        # and its payload
+  test rdx, rdx                        # keep: add takes its left side, and
+  jne .L8                              # %x is read again as the right side
+  cmp dword ptr [rax], 0
+  jle .L8
+  add dword ptr [rax], 1
+.L8:
+  mov qword ptr [rsp], rdx             # %0 = add %x, %x
+  mov qword ptr [rsp + 8], rax
+  mov qword ptr [rsp + 16], rdx
+  mov qword ptr [rsp + 24], rax
+  mov dword ptr [rbp - 4], 5           # place 5 is ex.efe:22:5
+  call rt.dyn.add
+  mov qword ptr [rbp - 24], rdx
+  mov qword ptr [rbp - 16], rax
+  mov rdx, qword ptr [rbp + 16]        # %x is dead: drop it
+  mov rax, qword ptr [rbp + 24]
+  test rdx, rdx
+  jne .L9
+  cmp dword ptr [rax], 0
+  jle .L9
+  sub dword ptr [rax], 1
+  jne .L9
+  mov qword ptr [rsp], rax
+  call rt.free.object
+.L9:
+  mov rdx, qword ptr [rbp - 24]        # return %0
+  mov rax, qword ptr [rbp - 16]
+  lea rsp, [rbp]
+  pop rbp
+  ret
+```
+
+- For an `i64` the two `test`s skip everything about counts.
+- For `"ab"`, `keep` raises the count of a heap string from 1 to 2. So `rt.dyn.add`, which takes its
+  left side, sees that it isn't alone and makes a new string. If it appended in place, the right
+  side would change while it is read. In the run the string was a constant with count 0, which
+  copies for the same reason.
+
+`rt.dyn.add` compares the two codes and calls the typed operation, or reports the interpreter's
+error.
+
+### Generic functions
+
+One body serves every type (D7). A parameter of type `T` has two words, and `list[T]` one:
+
+```text
+fn @look(%m: map[str, i64], %k: str) -> i64 @9:1..11:2 {
+  %0 = const 0 : i64 @10:18..10:19
+  %1 = call @std.get_or(%m, %k, %0) : i64 @10:5..10:20
+```
+
+`get_or[type K, type V](m: map[K, V], k: K, d: V) -> V` has 1 + 2 + 2 = 5 words of arguments. The
+caller passes the map, then code 0 and the string's address, then code 6 and 0. The result comes
+back as code 6 in `rdx` and the number in `rax`, and the caller, whose line says `i64`, uses only
+`rax`. Inside, reading the map's value makes a code and a payload from the map's tag.
+
+What a body can't know from the text it finds in its arguments:
+
+- **Sizes** such as `N` in `tensor[f32; N]`: one hidden home each, -1 until something binds it.
+- **Type and rank variables,** where a `check` or an item needs them: one hidden home with the
+  address of a node, 0 until bound.
+- **Matching the arguments** happens at the function's entry, only for parameters whose types name
+  such a variable or a size. An error there has the caller's place.
+
+Code for one closed type can be added later as an optimization. The IR has generic bodies only, so
+the backend would copy them itself.
+
+### At Windows' boundary
+
+Only the stubs in `runtime/raw.s` call Windows. A stub has the same prologue, loads its first four
+words into `rcx`, `rdx`, `r8` and `r9`, puts any others at `[rsp + 32]` and up, leaves the 32 bytes
+below them for the callee, and calls through the import slot:
+
+```asm
+rt.raw.write_file:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 64
+  mov dword ptr [rbp - 4], 0
+  mov rcx, qword ptr [rbp + 16]        # the file's handle
+  mov rdx, qword ptr [rbp + 24]        # the address of the bytes
+  mov r8, qword ptr [rbp + 32]         # how many, below 2^32
+  lea r9, [rbp - 16]                   # where Windows puts how many it wrote
+  mov qword ptr [rsp + 32], 0          # the fifth argument
+  call qword ptr [rip + __imp_WriteFile]
+  mov eax, eax                         # a BOOL has 32 bits
+  lea rsp, [rbp]
+  pop rbp
+  ret
+```
+
+**Windows never calls Efe code,** except `_start`, which never returns. There are no callbacks, no
+window procedures and no exception handlers. That is why nothing saves `rbx`, `rsi`, `rdi`, `r12` to
+`r15` or `xmm6` to `xmm15`, which Microsoft's convention asks of a function that Windows calls. A
+callback would need a stub that saves them.
+
+### Unwind tables
+
+Each function has one entry of 12 bytes in `.pdata` and shares one record of 8 bytes in `.xdata`:
+
+```asm
+.section .pdata,"dr"
+.p2align 2
+pdata.0:
+  .rva fn.total
+  .rva end.0
+  .rva unwind.0
+
+.section .xdata,"dr"
+.p2align 2
+unwind.0:
+  .byte 0x01, 0x04, 0x02, 0x05, 0x04, 0x03, 0x01, 0x50
+```
+
+| Bytes | Meaning |
+|---|---|
+| `01` | Version 1, no flags |
+| `04` | The prologue is 4 bytes: `55` and `48 89 E5` |
+| `02` | Two codes follow |
+| `05` | The frame register is `rbp`, at offset 0 |
+| `04 03` | After 4 bytes: `rbp` was set |
+| `01 50` | After 1 byte: `rbp` was pushed |
+
+- **One record serves every frame size,** because the prologue ends with `mov rbp, rsp`. The
+  `sub rsp, N` after it, and the stack probes of section 8, belong to the body for Windows, which
+  finds the caller from `rbp`.
+- The epilogue is `lea rsp, [rbp]`, `pop rbp`, `ret`, one of the two forms that Microsoft documents
+  (assumed). At any instruction in it, `rbp` or the recognized epilogue gives the right caller.
+- Every function in the text has this prologue, `_start` and the stubs too. One that needs another
+  gets a record of its own.
+- The entries are in address order because they are printed with their functions. `end.<n>` is the
+  label after a function's last instruction, before the padding.
+
+`dumpbin /unwindinfo` reads the record as above (run). From a function 1,000 calls deep, Windows'
+own `RtlCaptureStackBackTrace` returned 62 frames, the most it was asked for (run).
+
+## 8. The stack
+
+### How much
+
+The limits make the stack's need a number that the backend knows:
+
+```text
+main's frame + 1,000 × the largest other frame + the deepest path in the runtime + 1 MiB for Windows
+```
+
+A frame here is `N` + 16, with the pushed `rbp` and the return address. The runtime's functions
+aren't counted by the limit, so its call graph must have no cycle, which the backend checks, and its
+deepest path is a sum.
+
+- The executable reserves 64 MiB and commits 4 KiB. If the need is larger, the backend refuses the
+  program and names the function (P7). With 1,000 calls that allows a frame of 65,968 bytes, about
+  8,200 homes.
+- If the simple sum is too large, the backend uses the call graph. A function that isn't on a cycle
+  is open at most once at a time, so its frame counts once, and only the largest frame on a cycle
+  counts 1,000 times.
+- The IR reader's largest frame is 646 words, 5,184 bytes with the rest. 1,001 of them are 5.2 MB
+  (measured on its IR).
+
+The seed has one more error, `out of stack: the active calls and blocks need more than …`, for its
+own stack. Native programs never print it. The refusal at compile time takes its place.
+
+### Stack probes
+
+Windows commits the stack as it is used. Below the committed part is a guard area, and touching it
+commits more. An access that jumps **over** the guard area is an access violation, exit status
+`0xc0000005`, without a message. So no code may touch a page unless the one above it was touched.
+
+**When a function needs probes.** On entry, the lowest address touched so far is the return address,
+at the old `rsp`. Then:
+
+| Bytes below the return address | What |
+|---|---|
+| 8 | `push rbp`, touched at once: `[rbp]` |
+| `N` | Homes and the arguments of the calls this function makes |
+| 8 | The return address of the first call, at `rsp - 8` |
+
+The next access after `[rbp]` can be the last of these, `N` + 8 bytes lower. The arguments *of* this
+function are in the caller's frame, and its `N` counts them. Two accesses at most 4,096 bytes apart
+never skip a page. So a function is safe without probes if `N` + 8 ≤ 4,096, and since `N` is a
+multiple of 16:
+
+> **A function with `N` ≥ 4,096 has probes. One with `N` ≤ 4,080 needs none.**
+
+**Where, and what.** In the prologue, after `mov rbp, rsp` and before `sub rsp, N`: one store for
+each whole page, from the top down.
+
+```asm
+fn.wide:
+  push rbp
+  mov rbp, rsp
+  mov dword ptr [rbp - 4096], eax
+  mov dword ptr [rbp - 8192], eax
+  sub rsp, 10016
+```
+
+The value stored doesn't matter. After the last store, at most 4,080 + 8 bytes are left. Above 8
+pages it is a loop, which may use `rax` and `rcx`, since arguments are on the stack:
+
+```asm
+  mov rcx, rbp
+  lea rax, [rbp - 65536]
+.L1:
+  sub rcx, 4096
+  mov dword ptr [rcx], eax
+  cmp rcx, rax
+  jne .L1
+  sub rsp, 65968
+```
+
+- **The unwind record stays the same,** since the prologue it describes has already ended.
+- The stores come **before** `sub rsp`, as in Microsoft's own `__chkstk`. Anything that used the
+  thread's stack in between would start at `rsp`, right below touched memory.
+- **The runtime's Efe code** is compiled the same way. **Its assembly** has no frame above 4,080
+  bytes: large buffers are in `.bss`, and a test reads every `sub rsp` in `raw.s`.
+- **Calls into Windows** follow the same rule: the stub's `N` holds the 32 bytes and the other
+  arguments, and the return address is touched by the call. Windows' own functions probe their
+  frames themselves. They need the stack to be reserved, which the 1 MiB is for (assumed to be
+  enough).
+
+**What a test must look like.** The guard area is documented as one page, but on this machine it was
+three, 12,288 bytes (run, `VirtualQuery`). So without probes, 901 calls with frames of up to 12,400
+bytes passed, and with 12,416 crashed. **A test with a frame of 5,000 bytes proves nothing.** The
+test uses the largest frame, 65,968 bytes, at 900 calls, and must crash when the probes are taken
+out. With probes, frames of 4,096, 10,016, 36,864 and 65,984 bytes all passed.
+
+## 9. Errors and limits
+
+### A check that fails
+
+An op that can fail tests, and jumps to a cold block at the end of its function. The block stores
+the place, passes the values for the message, and calls a function that never returns:
+
+```asm
+fn.at:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 32
+  mov dword ptr [rbp - 4], 0
+  mov rax, qword ptr [rbp + 16]        # %0 = index %xs[%i]
+  mov rcx, qword ptr [rbp + 24]
+  cmp rcx, qword ptr [rax + 16]        # without sign, so -1 is out of range too
+  jae .L11
+  mov rax, qword ptr [rax + rcx*8 + 32]
+  mov qword ptr [rbp - 16], rax
+  mov rax, qword ptr [rbp + 16]        # %xs is dead: drop it
+  cmp dword ptr [rax], 0
+  jle .L10
+  sub dword ptr [rax], 1
+  jne .L10
+  mov qword ptr [rsp], rax
+  call rt.free.object
+.L10:
+  mov rax, qword ptr [rbp - 16]        # return %0
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.L11:
+  mov dword ptr [rbp - 4], 7           # place 7 is ex.efe:30:5
+  mov qword ptr [rsp], rcx
+  mov rax, qword ptr [rax + 16]
+  mov qword ptr [rsp + 8], rax
+  call rt.fail.list_index
+  int3
+```
+
+For `at([10, 20], 2)` this printed what the interpreter prints, byte for byte, with exit status 3
+(run):
+
+```text
+runtime error: index 2 is out of range for a list of length 2
+  --> ex.efe:30:5
+   |
+30 |     xs[i]
+   |     ^^^^^
+   = note: called from ex.efe:47:11
+```
+
+### Places
+
+**Every op that calls anything stores its place first,** and one that fails inline stores it in the
+cold block. So when an error is reported, each open frame has the place of its running op in
+`[rbp - 4]` (P5). The report follows the chain of `rbp` up to `_start`:
+
+- A frame with place 0 is skipped. Runtime functions store 0 on entry and nothing else, so an error
+  inside `rt.list.push` is reported at the `push`.
+- The first place that isn't 0 is the error's. The next ten are `called from` notes, and the rest
+  are counted: `and 990 more calls`.
+
+An op that can't fail doesn't store a place, so a frame may hold an old one. That is harmless,
+because no report can start or pass there without a newer store.
+
+| Table, in `.rdata` | One entry |
+|---|---|
+| `places.0`, 12 bytes for each place, numbered from 1 | +0 the line's number in the next table, +4 column, +8 how many carets |
+| `lines.0`, 16 bytes for each source line that an error can name | +0 offset in the text, +4 length in bytes, +8 line number, +12 file |
+| `files.0`, 8 bytes each | The address of the path, as the user typed it, as `geo/shapes.efe`, or `std/prelude.efe` |
+| `text.0` | The source lines, one after another |
+
+For the IR reader that is 2,748 places, 33 KB, and 1,633 lines, 26 KB with 81 KB of text (counted on
+its IR). The executable contains those source lines, which the owner accepted with D8.
+
+### The text
+
+The seed builds messages in 232 places (counted), and the runtime repeats them. Two things need
+care:
+
+- **Exact values.** `9223372036854775807 * 3` as `i64` prints
+  `` `*` overflows `i64`: 27670116110564327421 is outside … ``. So the first increment already needs
+  the full product of two words, and the decimal text of 128 bits. Both are plain Efe on 32-bit
+  parts, and run in the interpreter's tests too. A product past `i128` has another message,
+  `` `18446744073709551615 * 18446744073709551615` overflows `u64`, which holds … `` (run).
+- **Windows' own errors** for files come from Rust's library in the seed, such as `(os error 2)`.
+  The native text uses `FormatMessageW` and is compared for the usual cases.
+
+A failed check inside the runtime itself is an internal error with the runtime's own file and line.
+
+### Limits
+
+**Calls.** A function adds 1 to a counter on entry, and takes it off before it returns. `main`,
+called by `_start`, isn't counted, so the counter starts at -1 for it. The check comes before
+anything else, as in the seed: before the arguments are matched.
+
+```asm
+fn.down:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 64
+  mov dword ptr [rbp - 4], 0
+  add dword ptr [rip + rt.raw.calls], 1
+  cmp dword ptr [rip + rt.raw.calls], 1000
+  jg .L1
+```
+
+The callee's place is still 0, so the report skips its frame and names the call. With `down(999)`
+and `down(1000)` the output, the error, its ten notes and `and 990 more calls` were those of the
+interpreter, byte for byte (run).
+
+**Blocks.** A block is a region of an `if`, a `match` arm, a loop's condition or body, or the right
+side of `and_then` or `or_else`. How deep a block is *inside its function* is known when compiling.
+So the counter `rt.raw.blocks` holds only the blocks of the functions further out:
+
+- A call that is `d` blocks deep adds `d` before and takes it off after. For `d` = 0 nothing is
+  printed.
+- Entering a block at depth `d` compares the counter with 5,000 - `d`, and stops if it is larger.
+
+**When none of it is printed.** Without a cycle in the call graph, the deepest chain is known. If it
+is below 1,000, calls aren't counted. If no call is more than 4 blocks deep and no function nests
+more than 1,000, then 1,000 calls open at most 4 × 1,000 + 1,000 = 5,000 blocks, and blocks aren't
+counted either.
+
+Counting and storing the place cost 1.5 to 1.8 ns a call (measured, indicative).
+
+### Exit status
+
+| Status | When |
+|---|---|
+| 0 | `main` returned, also with `Result.Ok` |
+| 2 | The program can't start: no AVX2, or arguments for a `main` without a parameter (``error: `main` takes no program arguments``) |
+| 3 | A runtime error |
+| 4 | `main` returned `Result.Err`. Its value is on stderr. |
+
+If stdout is closed early, as by `| head`, the program ends quietly, as in the seed.
+
+## 10. Numbers
+
+### Integers
+
+Arithmetic is done in 64 bits, then the result is compared with its type's range. So one set of
+instructions serves every width:
+
+| Type | After `add`, `sub`, `imul` in 64 bits |
+|---|---|
+| `i64` | `jo` |
+| `u64` | `add` and `sub`: `jb`. Product: `mul`, then `jo` |
+| `i8` `i16` `i32` | `movsx` or `movsxd` from the narrow part, `cmp`, `jne` |
+| `u8` `u16` | `cmp` with the largest value without sign, `ja` |
+| `u32` | `mov ecx, eax`, `cmp rcx, rax`, `jne` |
+| `i4` | `cmp` with -8 and with 7 |
+
+- **`neg`** is `neg` and `jo`, or an error for any unsigned value but 0.
+- **Division:** a divisor of 0 is an error. `idiv` traps when the smallest `i64` is divided by -1,
+  so -1 goes another way: `neg` and `jo` for `/`, and 0 for `%`, which is what the seed gives (run).
+- **Shifts:** one unsigned `cmp` of the count with the width covers negative counts too. `shl` keeps
+  the low bits.
+- **`pow`** multiplies by squaring, with the same check after each step.
+
+### Floats
+
+- They compute in SSE registers, `f32` in `ss` instructions and `f64` in `sd`. The narrow types
+  widen to `f32`, compute, and round once. The IR rounds every operation, so `a * b + c` stays a
+  multiplication and an addition (D5).
+- **No bit is lost by moving.** Homes, fields and items move floats as integers or with `movss` and
+  `movsd`, which keep every NaN pattern. `convert` to the type a value has already prints nothing.
+- `lt` and `le` compare with the operands swapped (`ucomisd` and `seta`, `setae`), so a NaN gives
+  `false`. `eq` needs `setnp` as well.
+- `neg` and `abs` change the sign bit in an integer register.
+- A float becomes an integer after a range check in `f64`, with `cvttsd2si`. A `u64` of 2^63 or more
+  has its own way.
+- Constants are printed as bits. The backend gets them with `to_bits(parse_f32(digits))`, which
+  rounds once.
+- `exp`, `log`, `sin`, `cos`, `tanh` and float `pow` are the project's own functions, written in
+  Efe. The interpreter will use the same ones, so their results are the same bits everywhere, with
+  one fixed NaN pattern for each type.
+- **NaN:** any other op may give any NaN. Comparisons of native and interpreted results treat all
+  NaNs as equal, unless both come from those functions.
+
+**`round`, `floor` and `ceil` without SSE4.1.** `roundss` and `roundsd` don't exist in SSE2, so
+programs without tensors use this, in Efe:
+
+```efe
+fn near(x: f64) -> f64 {
+    let bits = to_bits(x);
+    let sign = bits & 0x8000000000000000;
+    let a = f64_from_bits(bits ^ sign);
+    if !(a < 4503599627370496.0) { return x; }
+    f64_from_bits(to_bits(a + 4503599627370496.0 - 4503599627370496.0) | sign)
+}
+```
+
+- Below 2^52, adding 2^52 leaves no bits after the point, and the processor's own rounding, to
+  nearest with ties to even, decides. Subtracting it again is exact. From 2^52 on, every number is
+  whole already, and a NaN fails the comparison and is returned.
+- `floor` is `near`, less 1 if that is above `x`. `ceil` is `near`, plus 1 if that is below. Both
+  take the sign of `x` at the end, so `ceil(-0.5)` is `-0.0`. For `f32` the constant is 2^23, in
+  `f32` arithmetic.
+- Run: for `f32`, all 4,278,190,082 numbers gave the bits of Rust's functions, in a Rust copy. For
+  `f64`, the Efe code gave those of the interpreter's built-ins on 60,000 random and 14 special
+  values.
+
+### Exact integer sums
+
+`sum` and `@` on integers add in 128 bits in the seed, and only the final result has to fit the
+type. `sum([9223372036854775807, 1, -5])` is 9223372036854775803. So native code can't stop when a
+partial sum leaves 64 bits.
+
+**One word is enough** if no partial sum can leave `i64`: with terms of size at most `M`, for up to
+(2^63 - 1) / `M` terms.
+
+| Type | `sum`: terms allowed | `@`: products allowed in one element | Accumulator |
+|---|---|---|---|
+| `i4` `i8` `u8` | over 10^16 | over 10^14 | One word. No tensor has that many. |
+| `i16` | 281,474,976,710,655 | 8,589,934,591 | One word for `sum`. For `@`, compared with `k` once before the loop. |
+| `u16` | 140,739,635,871,744 | 2,147,549,185 | The same |
+| `i32` | 4,294,967,295 | 1 | `sum`: one word up to that count, else two. `@`: two |
+| `u32` | 2,147,483,648 | 0 | The same |
+| `i64` `u64` | | | Two words |
+
+**Two words** are a low and a high register, with the carry between them:
+
+| Term | Its two words | Added with |
+|---|---|---|
+| `i64` in `sum`, `i32` product | `rax`, then `cqo` for `rdx` | `add low, rax`, `adc high, rdx` |
+| `u64` in `sum`, `u32` product | The word, and 0 | `add low, rax`, `adc high, 0` |
+| `i64` product | `imul rdx`, one operand: `rdx:rax` is exact | `add low, rax`, `adc high, rdx`, `jo` |
+| `u64` product | `mul rdx`: `rdx:rax` is exact, without sign | `test rdx, rdx` and `js` first, then as above |
+
+One element of an `i64` matrix product:
+
+```asm
+rt.raw.dot_i64:
+  push rbp
+  mov rbp, rsp
+  mov rcx, qword ptr [rbp + 16]        # the row of the left side, 8 bytes a step
+  mov rsi, qword ptr [rbp + 24]        # the column of the right side
+  mov rdi, qword ptr [rbp + 32]        # bytes from one row of it to the next
+  mov r8, qword ptr [rbp + 40]         # how many products
+  xor r9, r9                           # the sum, low word
+  xor r10, r10                         # and high word
+.L1:
+  test r8, r8
+  je .L2
+  mov rax, qword ptr [rcx]
+  mov rdx, qword ptr [rsi]
+  imul rdx                             # rdx:rax, the exact product
+  add r9, rax
+  adc r10, rdx
+  jo .L3                               # past i128: the interpreter stops here too
+  add rcx, 8
+  add rsi, rdi
+  sub r8, 1
+  jmp .L1
+.L2:
+  mov rax, r9                          # it fits i64 if the high word is
+  sar rax, 63                          # nothing but copies of the low word's sign
+  cmp rax, r10
+  jne .L3
+  mov rax, r9
+  xor rdx, rdx
+  pop rbp
+  ret
+.L3:
+  mov edx, 1
+  pop rbp
+  ret
+```
+
+- **At the end,** the sum fits `i64` if the high word only repeats the low word's sign. It fits
+  `u64` if the high word is 0. The narrower types compare the low word with their range too.
+- **Where the seed itself stops.** Its 128-bit number is signed, so `@` can pass 2^127 - 1. For
+  `i64` that takes two products of -2^63 × -2^63, and for `u64` a single product can do it. The seed
+  stops at that step, even if later terms would come back, and so does `jo` here (and `js` for
+  `u64`). `i32` and `u32` products can't get there, and neither can any `sum`, which would need 2^64
+  terms.
+- **The error is at the `sum` or `matmul` op,** with the place of the whole expression. Its number
+  is the exact value of the first element, in row order, that doesn't fit. If any element passed 128
+  bits, that is reported before all others, and the message says
+  170141183460469231731687303715884105727, 2^127 - 1. So a kernel computes all elements, remembers
+  the first that doesn't fit, and stops at once only for the second case.
+
+Run: this loop, assembled, gave the exact answer or the right stop for 3,003 rows of up to 6
+products, 2,262 of which must stop. It returns 1 in `rdx` for both kinds of stop. The real one also
+returns the two words and which kind it was, for the message.
+
+`mean`, `norm` and `softmax` refuse integers. `max`, `min` and `argmax` need no accumulator.
+
+### The order of additions
+
+F11 leaves the order in which `@` and the reductions add to the interpreter. **This section is that
+order.** Floats aren't associative, so any other order changes bits: in a test, eight partial sums
+instead of one changed 3,213 of 4,000 sums of 100 numbers.
+
+**Which numbers.** With `axis`, a tensor splits into *outer* × *n* × *inner*: the sizes before the
+axis multiplied, the axis, the sizes after it. Each result (o, i) reduces the `n` elements x₀ … xₙ₋₁
+that lie `inner` apart. Without `axis`, outer and inner are 1 and `n` is all elements, row after
+row.
+
+**In which type.** `f64` in `f64`. Every other float type in `f32`: each element is widened first,
+which is exact, and the result is rounded once to the element type.
+
+| Op | Rule |
+|---|---|
+| `sum` | s = **-0.0**. For k = 0 … n-1: s = s + xₖ |
+| `mean` | The same s, then s / n, with `n` first converted to the type of s |
+| `norm` | s = **-0.0**. For k = 0 … n-1: p = xₖ × xₖ, rounded; s = s + p. Then √s |
+| `softmax` | m = the largest xₖ, passing over NaN, from -∞. s = -0.0, then s = s + exp(xₖ - m) in order. yₖ = exp(xₖ - m) / s |
+| `cross_entropy` | For each row p, in order: m and s as above, l = (m + log(s)) - x at the target. Then total = total + l, from +0.0, or from -0.0 for `f64` logits. Then total / rows, as `f32` |
+| `matmul`, `unembed` | Each element (i, j): s = **+0.0**. For k = 0, 1, …: p = a(i, k) × b(k, j), rounded; s = s + p |
+| `max`, `min` | In order. The first of equal ones wins, which shows only for `0.0` and `-0.0`. A NaN anywhere gives NaN |
+| `argmax` | The index of the first NaN, or else of the first of the largest |
+| `sample` | In `f64`: weights exp((xₖ - m) / t), their sum from -0.0 in order, then running sums from +0.0 |
+| `norm` of a layer | No op of its own: the IR has a `sum` of squares for each parameter, `add`s in declared order, and one `sqrt` |
+
+- **The start matters** only when there is nothing to add, or only `-0.0`. `sum(zeros(0))` prints
+  `-0.0` today, and so does `norm(zeros(0))`. `mean` of nothing is NaN. `@` over zero products gives
+  `0.0` (all run). [Section 14](#14-open-questions-risks-and-where-to-look) has a question about it.
+- The seed's code walks `@` row by row, and for each row over k and then j. Seen from one element,
+  that is the rule above. Any loop order that keeps k rising for each element gives the same bits.
+- Integers are exact, so their order is free, apart from the stop at 128 bits in `@`.
+
+**What vector code may do.** It must compute each result with its own additions, in order. So lanes
+may run over *different results*, never over the terms of one:
+
+| Case | Eight at once? |
+|---|---|
+| `@` with several columns | **Yes:** the lanes are the columns j, one number a(i, k) is spread over all of them |
+| `@` with a vector on the right | Only with eight rows at once, which reads numbers that aren't side by side |
+| A reduction along an axis that isn't the last | **Yes:** the lanes are the `inner` results |
+| A reduction along the last axis | Only over eight rows at once, as above |
+| **A reduction without `axis`, or of rank 1** | **No.** Each addition waits for the one before |
+| The additions in `softmax` and `cross_entropy` along the last axis | As for the last axis. Their `exp`s are independent, so those can use lanes |
+
+Run: `matmul` with eight columns at once gave the plain loop's bits in all 183,671 elements of 4,000
+random products, and `sum` along the first axis in all 8,000. A fused multiply-add changed 42,081 of
+the 183,671.
+
+**What the "no" costs.** An addition takes about 4 cycles to finish (assumed), so a serial sum does
+one number in 4 cycles, where 8 lanes with several sums could do 16 numbers in one. That is up to 64
+times slower for a large `sum(x)` that is in the cache. In training, most of the work is `@` on
+matrices, which keeps its lanes. Changing the order later changes results in the last bits, in the
+interpreter and here at once, and needs no new IR version.
+
+One row of a matrix product, sixteen columns at once:
+
+```asm
+rt.raw.matmul_f32_16:
+  push rbp
+  mov rbp, rsp
+  mov rcx, qword ptr [rbp + 16]        # the left side's row, k numbers
+  mov rdx, qword ptr [rbp + 24]        # the right side, at column j
+  mov r8, qword ptr [rbp + 32]         # k
+  mov r10, qword ptr [rbp + 40]        # bytes from one row of it to the next
+  mov r9, qword ptr [rbp + 48]         # where the 16 sums go
+  vxorps ymm1, ymm1, ymm1              # every element starts at +0.0
+  vxorps ymm2, ymm2, ymm2
+.L4:
+  test r8, r8
+  je .L5
+  vbroadcastss ymm0, dword ptr [rcx]   # one number of the left side
+  vmulps ymm3, ymm0, ymmword ptr [rdx] # 8 products, each rounded
+  vaddps ymm1, ymm1, ymm3              # then added, in the order of k
+  vmulps ymm3, ymm0, ymmword ptr [rdx + 32]
+  vaddps ymm2, ymm2, ymm3
+  add rcx, 4
+  add rdx, r10
+  sub r8, 1
+  jmp .L4
+.L5:
+  vmovups ymmword ptr [r9], ymm1
+  vmovups ymmword ptr [r9 + 32], ymm2
+  vzeroupper
+  pop rbp
+  ret
+```
+
+The multiplication and the addition stay two instructions, and `ymm1` receives the products for
+rising k. Run against the plain loop: 32,000 elements, none different.
+
+**`max` and `min` in lanes.** `vmaxps d, new, best` gives its last operand when both are zeros or
+one is NaN. So it keeps the first of equal ones, and a second register collects NaNs with `vcmpps`
+and predicate 3. `maximum(a, b)` is `vmaxps d, b, a`, which gives `a` for equal ones, and
+`minimum(a, b)` is `vminps d, a, b`, which gives `b`, as the seed does (run on every pair of 8
+special values).
+
+## 11. The runtime
+
+### What is written in what
+
+| Part | In | Tested |
+|---|---|---|
+| Decimal text of integers up to 128 bits and of floats, `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
+| Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
+| `_start`, `copy`, `copy_up`, `fill`, the processor check, one stub for each Windows function, the kernels of increment 8 | Assembly text, `runtime/raw.s` | Natively |
+| Loads, stores and count changes | Printed in place | Natively |
+
+- **Efe on `raw` uses numbers only:** no `str`, list, struct or tensor, because those would call the
+  runtime again. The backend checks it from the types.
+- **It is compiled in a mode of its own:** no call or block counts, place 0, and a failed check is
+  an internal error. Its call graph has no cycle (section 8). Walking a value uses a work list on
+  the heap.
+- Only the runtime functions that a program reaches are printed.
+
+### Memory
+
+| Size of a block | From |
+|---|---|
+| Up to 512 bytes | One free list for each multiple of 16 |
+| Up to 1 MiB | One free list for each of four steps between two powers of two: 640, 768, 896, 1,024, 1,280 and so on |
+| More | `VirtualAlloc`, and back with `VirtualFree` |
+
+- Empty lists are filled from chunks of 4 MiB. A small block has no header of its own, so a cons
+  cell costs 32 bytes and nothing more. Its size follows from the object when it is freed.
+- **Known weakness:** a freed small block serves its own size only. A program that fills the memory
+  with 32-byte objects, frees them, and then needs 48-byte ones doesn't get them back.
+- A free list took 7 ns for a pair of allocate and free, against 34 to 72 ns for `HeapAlloc`
+  (measured, indicative).
+- When Windows gives no memory, the op stops with the seed's message for a tensor that is too large,
+  at its place.
+
+### Startup and exit
+
+`_start` does, in this order:
+
+1. The common prologue. It stores its own `rbp` as the end of the chain, for reports.
+2. If the text contains an AVX2 or F16C instruction, the processor check.
+3. The runtime's variables, and the program's arguments, split from `GetCommandLineW` by the rules
+   of Microsoft's C runtime. `CommandLineToArgvW` would need `shell32.dll`.
+4. The globals, in the order the IR prints them. Errors there have places too.
+5. `fn.main`, then the exit status of section 9. It writes what is left in the output buffer and
+   calls `ExitProcess`.
+
+Output collects in a buffer in `.bss` and goes out when it is full, before an error report, and at
+exit. To a console it goes out after each line, through `WriteConsoleW`, since a console may not
+expect UTF-8. A file is written to a temporary name and then renamed, as in the seed.
+
+**The processor check** (P6). Every register is free here:
+
+```asm
+rt.raw.has_avx2:
+  push rbp
+  mov rbp, rsp
+  mov eax, 0
+  xor ecx, ecx
+  cpuid
+  cmp rax, 7                           # is there a leaf 7?
+  jb .L1
+  mov eax, 1
+  xor ecx, ecx
+  cpuid
+  and rcx, 939524096                   # bits 27 to 29: OSXSAVE, AVX, F16C
+  cmp rcx, 939524096
+  jne .L1
+  xor ecx, ecx
+  xgetbv
+  and rax, 6                           # Windows saves the xmm and ymm registers
+  cmp rax, 6
+  jne .L1
+  mov eax, 7
+  xor ecx, ecx
+  cpuid
+  and rbx, 32                          # bit 5: AVX2
+  je .L1
+  mov eax, 1
+  pop rbp
+  ret
+.L1:
+  xor eax, eax
+  pop rbp
+  ret
+```
+
+Without AVX2, the program prints `this program needs a processor with AVX2` on stderr and exits with
+2.
+
+**When it is printed.** The owner's rule is "programs with tensors". Read literally, it would
+include the compiler itself, which uses `u8` tensors of rank 1 to read files. So P6 makes it exact:
+the check is there if and only if the text contains such an instruction, and the operations of D11
+have none. So the compiler runs on every x86-64. A test looks for one without the other.
+
+**Windows functions,** all from `kernel32.dll` (names assumed): `ExitProcess`, `GetStdHandle`,
+`WriteFile`, `WriteConsoleW`, `GetConsoleMode`, `GetCommandLineW`, `VirtualAlloc`, `VirtualFree`,
+`CreateFileW`, `ReadFile`, `GetFileSizeEx`, `GetFileAttributesW`, `CloseHandle`, `MoveFileExW`,
+`DeleteFileW`, `GetLastError`, `FormatMessageW`, `GetCurrentProcessId`.
+
+## 12. Instructions and increments
+
+### Up to increment 7
+
+The table in section 6 of the [assembly contract](assembly.md), draft 5, covers increments 1 to 7.
+Every instruction in this document is in it, in a listed form. For increment 8, these rows are new
+or move up. The first two are for exact integer sums:
+
+| Instructions | Forms | Bits | Needed in |
+|---|---|---|---|
+| `adc` | `r,r` `r,i` | 64 | 8, not "last" |
+| `imul` | `r`, one operand | 64 | 8, new |
+| `cpuid` `xgetbv` | | | 8 |
+| The table below | | | 8 |
+
+### What the text never contains
+
+- **An address outside a name's section.** Where a name has an offset, `name + n` lies inside the
+  same constant or variable, or at its end. A table is addressed from its first entry, so place `p`
+  is entry `p - 1`, computed in a register, never `places.0 - 12`. An object's address is that of
+  its header, so nothing lies before it. A loop that runs downwards compares a count, not an address
+  before the first item.
+- **An offset on an import slot.** Each slot is one word, used whole.
+- **Code or a local label outside `.text`,** and a jump to anything but a local label of the same
+  function.
+- **A block of zeros near 2^31 bytes.** `.bss` holds the runtime's variables, the output buffer and
+  the globals. Everything large comes from Windows while the program runs.
+
+### AVX2 and F16C, increment 8
+
+`y` is a `ymm` register, `m` memory of the size shown in the example. K1 to K7 are the kernels that
+need a row:
+
+| | Kernel |
+|---|---|
+| K1 | `matmul`, `unembed` in `f32` and `f64`; the narrow types after widening |
+| K2 | `add` `sub` `mul` `div` `sqrt` `neg` `abs` `relu`, with a scalar on either side |
+| K3 | `round` `floor` `ceil` |
+| K4 | `maximum` `minimum`, and `max` `min` along an axis that isn't the last |
+| K5 | `sum` `mean` `norm` along an axis that isn't the last |
+| K6 | Loading and storing `f16` |
+| K7 | Loading and storing `bf16` |
+
+| Instructions | Forms | Example | Needed by |
+|---|---|---|---|
+| `vmovups` | `y,m` | `vmovups ymm1, ymmword ptr [rcx + rax*4]` | K1 to K5 |
+| `vmovups` | `m,y` | `vmovups ymmword ptr [r9], ymm1` | K1 to K5 |
+| `vmovups` | `m,x` | `vmovups xmmword ptr [rcx], xmm1` | K7 |
+| `vbroadcastss` | `y,m` | `vbroadcastss ymm0, dword ptr [rcx]` | K1 to K5, K7 |
+| `vbroadcastsd` | `y,m` | `vbroadcastsd ymm0, qword ptr [rcx]` | K1 to K5 |
+| `vaddps` `vaddpd` | `y,y,y` | `vaddps ymm1, ymm1, ymm3`<br>`vaddpd ymm1, ymm1, ymm3` | K1, K2, K5 |
+| the same | `y,y,m` | `vaddps ymm1, ymm1, ymmword ptr [rdx + rax*4]`<br>`vaddpd ymm1, ymm1, ymmword ptr [rdx + rax*8]` | K2, K5 |
+| `vsubps` `vsubpd` | `y,y,y` | `vsubps ymm1, ymm1, ymm3`<br>`vsubpd ymm1, ymm1, ymm3` | K2 |
+| the same | `y,y,m` | `vsubps ymm1, ymm1, ymmword ptr [rdx + rax*4]`<br>`vsubpd ymm1, ymm1, ymmword ptr [rdx + rax*8]` | K2 |
+| `vmulps` `vmulpd` | `y,y,y` | `vmulps ymm1, ymm1, ymm1`<br>`vmulpd ymm1, ymm1, ymm1` | K2, K5 |
+| the same | `y,y,m` | `vmulps ymm3, ymm0, ymmword ptr [rdx + 32]`<br>`vmulpd ymm3, ymm0, ymmword ptr [rdx + 32]` | K1, K2 |
+| `vdivps` `vdivpd` | `y,y,y` | `vdivps ymm1, ymm1, ymm3`<br>`vdivpd ymm1, ymm1, ymm3` | K2, K5 |
+| the same | `y,y,m` | `vdivps ymm1, ymm1, ymmword ptr [rdx + rax*4]`<br>`vdivpd ymm1, ymm1, ymmword ptr [rdx + rax*8]` | K2 |
+| `vsqrtps` `vsqrtpd` | `y,y` | `vsqrtps ymm1, ymm1`<br>`vsqrtpd ymm1, ymm1` | K2, K5 |
+| `vroundps` `vroundpd` | `y,y,i` | `vroundps ymm1, ymm1, 8`<br>`vroundpd ymm1, ymm1, 9` | K3 |
+| `vmaxps` `vmaxpd` | `y,y,y` | `vmaxps ymm1, ymm2, ymm1`<br>`vmaxpd ymm1, ymm2, ymm1` | K4 |
+| `vminps` `vminpd` | `y,y,y` | `vminps ymm1, ymm2, ymm1`<br>`vminpd ymm1, ymm2, ymm1` | K4 |
+| `vcmpps` `vcmppd` | `y,y,y,i` | `vcmpps ymm4, ymm1, ymm2, 3`<br>`vcmppd ymm4, ymm1, ymm2, 1` | K2, K4, K7 |
+| `vandps` | `y,y,y` | `vandps ymm1, ymm1, ymm5` | K2, K7 |
+| `vandnps` | `y,y,y` | `vandnps ymm1, ymm4, ymm1` | K2 |
+| `vorps` | `y,y,y` | `vorps ymm1, ymm1, ymm4` | K4, K7 |
+| `vxorps` | `y,y,y` | `vxorps ymm1, ymm1, ymm1` | K1, K2 |
+| `vcvtph2ps` | `y,m` | `vcvtph2ps ymm1, xmmword ptr [rcx + rax*2]` | K6 |
+| `vcvtps2ph` | `m,y,i` | `vcvtps2ph xmmword ptr [r9 + rax*2], ymm1, 0` | K6 |
+| `vpmovzxwd` | `y,m` | `vpmovzxwd ymm1, xmmword ptr [rcx + rax*2]` | K7 |
+| `vpslld` | `y,y,i` | `vpslld ymm1, ymm1, 16` | K7 |
+| `vpsrld` | `y,y,i` | `vpsrld ymm2, ymm1, 16` | K7 |
+| `vpaddd` | `y,y,y` | `vpaddd ymm2, ymm2, ymm1` | K7 |
+| `vpackusdw` | `y,y,y` | `vpackusdw ymm2, ymm2, ymm2` | K7 |
+| `vpermq` | `y,y,i` | `vpermq ymm2, ymm2, 8` | K7 |
+| `vzeroupper` |  | `vzeroupper` | K1 to K7 |
+| `cpuid` |  | `cpuid` | The processor check |
+| `xgetbv` |  | `xgetbv` | The processor check |
+| `adc` | `r,r` | `adc r10, rdx` | Integer `sum` and `@` |
+| `adc` | `r,i` | `adc r10, 0` | Integer `sum` and `@` |
+| `imul` | `r` | `imul rdx` | Integer `@` |
+
+- **No fused multiply-add,** and no instruction that contains one.
+- **Registers:** a VEX instruction here names only `ymm0` to `ymm7` and `xmm0` to `xmm7`. **So no
+  row needs `xmm8` or higher,** and LLVM's exchange of the two sources in a commutative operation
+  can't happen. Addresses may use `r8` to `r11`, which needs the longer VEX prefix: the rows with
+  `r9` and `r10` show it.
+- **`vzeroupper` stands once in each kernel,** right before its epilogue. A kernel calls nothing. So
+  the upper halves are zero whenever SSE code or Windows runs.
+- **Memory needs no alignment:** `vmovups` is the only load and store of whole registers, for `f64`
+  and integers too, since it moves bits.
+- The last columns, fewer than 8, are computed one at a time with `mulss` and `addss` after
+  `vzeroupper`, in the same order.
+- `vcmpps` uses 1 (less, false for NaN) and 3 (either is NaN). `vroundps` uses 8 (nearest, ties to
+  even), 9 (down) and 10 (up). `vcvtps2ph` uses 0 (nearest, ties to even).
+- `bf16` rounds with integers: add 0x7FFF and the lowest bit that stays, shift down by 16, and set
+  all bits where the number was NaN.
+
+Integer tensors, `f8e4m3`, `f8e5m2`, conversions between `f32` and `f64`, and comparisons that give
+`bool` tensors are scalar loops at first.
+
+### The increments
+
+Each increment is a set of ops, and every program in its tests must give the interpreter's stdout,
+stderr, exit status and files, byte for byte.
+
+| # | Adds | Compared on |
+|---|---|---|
+| 1 | **First executable.** `raw`, so the runtime is Efe from the start; `i64`, `u64`, `u8`, `bool`; printing them and constant text; errors with places and notes; the call limit; stack probes; unwind tables | Constants, recursion, each overflow, 1,000 and 1,001 calls, a large frame |
+| 2 | **Scalars and flow.** The other scalars but the narrow floats; ranges, `match`, globals, bits, conversions, weak numbers; the block limit | Generated scalar programs, and each error at the edges of each type |
+| 3 | **Memory and text.** The allocator, counts, moves, `str` | Appending 200,000 times takes twice as long as 100,000, not four times |
+| 4 | **Records and lists.** Structs, enums, lists, generic functions, `==` and printing of all of them | `examples/enums.efe`. A list of 1,000,000 nodes, built, compared, printed and freed, at 32 bytes a node |
+| 5 | **Maps and files.** Also `main` with arguments and `Result`, and D11's tensor operations | **The IR reader, compiled natively, reprints every golden** |
+| 6 | **Self-compilation.** What the backend's own source still needs, listed from its IR | The compiler compiled by itself gives its own bytes again |
+| 7 | **Gradual code.** `unknown`, checks, methods by name | The untyped twins that the seed's fuzzer generates, without tensors and layers |
+| 8 | **Tensors.** All shapes and types, the kernels, the narrow floats, sizes as variables | `examples/hello.efe`, and the rules of section 10 with special values |
+| 9 | **Layers and random numbers** | The forward passes of both examples |
+
+- `grad`, and functions marked `tape`, stop at their place until the compiler derives gradients at
+  compile time, which is a later project.
+- By their own ops and those they call, 134 of the IR reader's 201 bodies are covered after
+  increment 4, and all after 5 (counted on its IR). It has no `check` and no `unknown`. That is why
+  gradual code can come after self-compilation.
+
+### Every form of the IR, and its increment
+
+| Increment | Ops | Built-ins | Constants, patterns, functions, types |
+|---|---|---|---|
+| 1 | `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` `and` `or` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
+| 2 | `global.get` `convert` `adapt` `range` `for` `match` `pow` `bitand` `bitor` `bitxor` `shl` `shr` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul` | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers; `{integer}` `{float}`, `range` |
+| 3 | `index` of `str`, `convert` to `str` | `len` `format` `parse` | String patterns |
+| 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
+| 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
+| 6 | Nothing new is known | | |
+| 7 | `check` `check.call` `call.method` `field %u.?f` `field_set %u.?f` `and_then` `or_else` | | `unknown`, unknown element types; reasons `annotation` `scalar_logic` `dropped_tail` `dropped_return` `field` `return` `item`; bounds `float` `int` `number` |
+| 8 | `dim` `matmul` | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
+| 9 | `layer.new` `dim.unbound` | `normal` `uniform` `randint` `sample` `parameters` | Options `mean` `std` `low` `high` `temperature`; methods, member initializers; members `param` and `buffer`; layer and `own` types |
+| Later | `grad` | | |
+
+`argmax`, `len`, `eq` and `convert` on the small tensors of D11 come in 5, and on all others in 8.
+
+## 13. What was checked
+
+Everything ran on one machine: Windows 11 build 26300, x86-64 with AVX2, other work running beside
+it. "The seed" is the release build of 17c4f1f. **Not run anywhere:** Linux, macOS, another
+processor, a debug build of the seed.
+
+**The assembly in this document.** A script copied it from the files that were run, changed its
+syntax to Microsoft's (`ml64` 14.44), and linked it with a throwaway runtime in C. This shows what
+the code does. It doesn't show that Efe's assembler or `llvm-mc` accept it, since `ml64` reads
+another syntax and may choose other encodings.
+
+| Checked | How | Result |
+|---|---|---|
+| `total`, `squares`, `twice`, `count`, `at` as one program | Run against `efe run` | stdout, stderr and exit status equal, and no object left alive |
+| The call limit | `down(999)` and `down(1000)`, by hand, against `efe run` | Equal, with the notes |
+| The unwind record | `dumpbin /unwindinfo`; a stack walk from 1,000 calls deep | As in section 7; 62 frames of the 62 asked for |
+| Stack probes | Frames of 4,080 to 65,984 bytes, up to 901 calls, with and without probes | As in section 8 |
+| The stub for `WriteFile`, the processor check | Run | Text printed; AVX2 found |
+| The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
+| The two-word accumulator | 3,003 rows against Python's integers | All right |
+| The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
+| The vector forms for rounding, ties, NaN and `relu` | The same operations from Rust, against the seed's `round.rs` and rules, 16,524,288 values and 1,536 cases | None different |
+| `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
+| The table of AVX2 and F16C forms | Each example line assembled with `ml64` and read back with `dumpbin` | All accepted |
+| Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
+| Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
+| Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind | |
+
+**Assumed:** Microsoft's documented forms of epilogues, the names of Windows functions, 1 MiB being
+enough for Windows' own frames, 4 cycles for an addition, and that programs written this way are
+fast enough before there is a register allocator. **The costs in nanoseconds** come from a small
+Rust program on a busy machine and are good for comparing, not for planning.
+
+**Where native programs differ from `efe run` on purpose:** the stack error of section 8 becomes a
+refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, below.
+
+## 14. Open questions, risks and where to look
+
+### Questions for the owner
+
+None of them holds up the review. The document describes the recommended answer, or today's
+behaviour.
+
+| # | Question | Options | Recommendation | Changing later |
+|---|---|---|---|---|
+| Q1 | **How does a native program get its random seed?** `efe run --seed N` sets it, and the default is 0. | a. An option `--seed N` of the backend, stored in the program. b. An argument that every program accepts. c. An environment variable. | **a.** The program's own arguments stay its own, and runs can be repeated. | Cheap |
+| Q2 | **Should the sum of nothing be `0.0`?** `sum(zeros(0))` and `norm(zeros(0))` print `-0.0`, because Rust's own `sum` starts there. | a. Start from the first term, and give `0.0` for none. b. Leave it. | **a.** Only empty sums change. It is a small change in the seed, and rule and native code follow. | Cheap now. Later it changes results. |
+| Q3 | **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors (section 10). | a. Keep the order. b. A fixed number of lanes in the interpreter and here, such as 16, with their sums added in order. | **a now,** and decide with increment 8, when it can be measured. | Changes last bits, no IR version |
+| Q4 | **Should a user's own module `raw` be refused?** | a. No, it is ordinary. b. Yes, by the seed. | **a** (section 3) | b later breaks programs |
+
+One point for the seed, not a question: `max`, `min` and `softmax` use Rust's `f32::max`, which
+doesn't promise which of `0.0` and `-0.0` it returns. In a small test, the optimized and the plain
+build gave different signs. The specification says that the first of ties wins. The seed's release
+build does that here, but by luck. An explicit comparison would make it certain.
+
+### Risks
+
+| Risk | What limits it |
+|---|---|
+| **A wrong held set** frees an object that is still used, or never frees one. It is the most likely serious bug. | The test build of section 6: no object may be alive at exit, on every program. Freed blocks are overwritten in that build. |
+| **The port of `moves.rs`** misses a case, and a loop becomes quadratic without any wrong result. | Each row of the table in section 6 is timed at two sizes. The count of copies is compared with the seed's own. |
+| **The runtime is the largest part,** and its `raw` code can't run in the interpreter. | As much as possible is Efe on plain values. The rest has the test build, and the comparisons of each increment. |
+| **232 error messages** drift from the seed's. | Each message gets a program that provokes it, run in both. A new `Fail::new` in the seed without one fails a count in the tests. |
+| **Code size and speed.** Every value goes through memory, and an early `return` repeats drops. | Accepted until self-compilation. Then a register allocator, with this text as its reference. |
+| **Self-compilation on the interpreter** may take long: reading and reprinting a 909 KB IR file took it 14 s. | It is needed once for each change of the backend. Increment 5 shows the real cost early. |
+| **Memory that is freed serves one size only** (section 11). | Measured with increment 6. Blocks can be merged later without touching anything else. |
+| **Threads** need counts that are atomic for shared objects, state for each thread, and another scheme for the dead chain. | `count.efe` is the one place for the first. The runtime's variables are reached through `raw.state()`. |
+
+### Where a reviewer should look hardest
+
+1. **Section 6, the held set and its drops:** `if` regions, `return` inside loops, and a field moved
+   out before its struct is freed. Is there a path where an object's last holder is forgotten, or
+   dropped twice?
+2. **Section 4, P1 and the empty list:** typed code trusts its step only after the bounds check. Is
+   there an op on a `list[i64]` that reads storage without one, when the list carries nothing or
+   something else?
+3. **Section 6, the tests for counts:** can a change of a count outside `count.efe` pass both nets?
+4. **Section 7, one unwind record for every frame:** is it right that everything after
+   `mov rbp, rsp` belongs to the body, with the probes before `sub rsp`?
+5. **Section 8, the threshold:** `N` + 8 ≤ 4,096, and whether the runtime's deepest path plus 1 MiB
+   is a safe rest.
+6. **Section 9, the block limit:** the claim that 4 blocks a call and 1,000 inside a function can't
+   pass 5,000, so that nothing need be counted.
+7. **Section 10, the order of additions:** is any reduction missing, and does a lane anywhere touch
+   two terms of one result?
+8. **Section 10, exact sums:** the bounds for one word, and the two places where the seed stops at
+   128 bits.
+9. **D10:** arguments on the stack are simple and slower than registers. Is there a reason to regret
+   it that a whole-program compiler can't fix later?
