@@ -15,10 +15,11 @@ It can already train models on the CPU.
 **Next action** — Finish PR 5 of the
 [pre-freeze plan](docs/self-hosting/pre-freeze.md), the Efe reader in `compiler/`:
 it reads the printed IR, checks it and prints it again, byte for byte, on every
-golden. What is left is PR 4f ([mertefesensoy/efe#43](https://github.com/mertefesensoy/efe/pull/43)),
-which this branch already contains, the owner's Linux review, and then a last commit that
-declares `efe-ir 1` frozen and pins it (decision 282). PRs 1 to 4e have merged (#31,
-#32, #33, #35 to #39 and #41), so the format is specified in
+golden. What is left is PR 4h ([mertefesensoy/efe#45](https://github.com/mertefesensoy/efe/pull/45)),
+which compares types at any depth and the values of two maps from first to last, the
+sentence here that follows from it, the owner's Linux review, and then a last commit that
+declares `efe-ir 1` frozen and pins it (decision 282). PRs 1 to 4g have merged (#31,
+#32, #33, #35 to #39, #41, #43 and #44), so the format is specified in
 [`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md), and every value fits the type the IR
 prints for it, but for the two exceptions listed there.
 

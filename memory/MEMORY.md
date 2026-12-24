@@ -2313,9 +2313,17 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      compare** (F15): below `f64`, both become an `f32` first. The gradient sees
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
+305. **A lookup in a map refuses every key that `m[k] = v` would** (F16): a key of
+     another type, one that can't be a key (a float inside counts also where the
+     rest of its type is unknown), and one whose type an untyped key in the map
+     doesn't fit, whether or not the map holds an equal number. The one
+     exception is an untyped integer that the map's type can't hold: the map
+     doesn't have it. It follows that maps with keys of two types aren't equal.
+     Record: `2026-12-24-map-keys.md`. The specification says so in the owner's
+     words, in PR 5.
 306. **The meanings that the specification left open are part of `efe-ir 1`** (F1 to
-     F13, F17 and F18 of the lists from the backend and runtime plans; F2 and F4 are
-     decisions 297 to 299, F12 and F13 301 and 302). Each sentence was run as a
+     F13, F16 to F18 of the lists from the backend and runtime plans; F2 and F4 are
+     decisions 297 to 299, F12 and F13 301 and 302, F16 305). Each sentence was run as a
      program and is kept as a test, `spec_text.rs`. Record:
      `2026-12-23-efe-ir-reader.md`, "The other freeze points".
      - F1 corrects decision 270: an empty list or map carries its item type only if

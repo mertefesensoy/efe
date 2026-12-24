@@ -836,7 +836,8 @@ error: matmul inner dimensions don't match
     or read it with `get` or `get_or`), `get(m, k)` an `Option[V]`,
     `has(m, k)` a `bool`, `get_or(m, k, d)` the value or `d`, and `len(m)`
     the number of entries. A key of another type is an error ("this map's
-    keys are `str`, not `{integer}`"); a map takes one key, never a slice.
+    keys are `str`, not `{integer}`"), whether or not the map holds an equal
+    number; a map takes one key, never a slice.
   - **Changing a map:** `m[k] = v` inserts or replaces; a replaced key keeps
     its place (decision 163). `m = remove(m, k)` deletes, written in place
     when the map is held once; removing a missing key is a runtime error
@@ -847,8 +848,8 @@ error: matmul inner dimensions don't match
     keys(m)`, which leaves room for a pair form once tuples exist (decision
     205).
   - **Comparing and formatting** (decision 202): `==` is true when both maps
-    hold the same keys with equal values, in any order; a map of tensors
-    doesn't compare. A map prints in insertion order as its literal reads,
+    hold the same keys with equal values, in any order; keys of two types
+    aren't the same, and a map of tensors doesn't compare. A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
   - **An index into a value of unknown type** is checked when the program
@@ -1353,12 +1354,16 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     a typed boundary, naming the entry ("the value of entry 1 is 300, and
     `u8` holds only 0 to 255"), and a weak map keeps its converted copy for
     a loop of typed calls.
-  - **Lookups** that miss check the key, as typed code refuses it while
-    compiling (decision 196): a key of another kind than the map's ("this
-    map's keys are `str`, not `{integer}`"), a key with a float inside, or a
-    range ("a map is read by a key, not sliced") is an error; a key of the
-    map's kind that isn't there gives `false`, `Option.None` or the
-    default. A lookup that finds its key checks nothing.
+  - **Lookups** refuse every key that `m[k] = v` would, as typed code does
+    while compiling (decisions 196 and 305): a key of another type than the
+    map's ("this map's keys are `str`, not `{integer}`"), one that no map can
+    have, such as a tensor or a key with a float inside, or a range ("a map is
+    read by a key, not sliced") is an error. So is a key whose type an untyped
+    key in the map doesn't fit. A key of the map's type that isn't there gives
+    `false`, `Option.None` or the default, and so does an untyped integer that
+    the map's type can't hold. Typed code checks nothing when it runs: where
+    the key has the static type of the map's keys, the checker has compared
+    them.
   - **Moves:** `m[k] = v` writes in place when the map is held once, and
     `m[k] = push(get_or(m, k, []), v)` moves the value at `k` out, pushes,
     and puts it back (decision 201), as `xs[i] = push(xs[i], v)` does

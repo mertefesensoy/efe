@@ -1701,7 +1701,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     vals.push(self.get(fr, *v, at)?);
                 }
                 if matches!(vals.first(), Some(Value::Map(_))) {
-                    return self.map_builtin(*b, vals, at);
+                    return self.map_builtin(*b, (fr.func, op.result), vals, at);
                 }
                 if let (Builtin::Last, Some(Value::List(l))) = (*b, vals.first()) {
                     let Some(v) = l.items.get(l.items.len().wrapping_sub(1)) else {
@@ -2616,7 +2616,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         // A map's value moves out the same way (Stage G3c).
         if let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) {
             let mut map = std::mem::take(map);
-            let out = self.map_place_out(&mut map, &key_value, None, checked, at);
+            let out = self.map_place_out(
+                (fr.func, op.result),
+                &mut map,
+                &key_value,
+                None,
+                checked,
+                at,
+            );
             let from = Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val));
             let flags = map.val.flags;
             if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {

@@ -1048,6 +1048,23 @@ pub(crate) fn names_param(ty: &Ty) -> bool {
     }
 }
 
+/// True if the checker knows all of the key type `ty`, up to type parameters, which each
+/// call has one type for. So two values of this static type have one type when they run.
+pub(crate) fn known_key(ty: &Ty, depth: usize) -> bool {
+    match ty {
+        _ if depth > MAX_DEPTH => false,
+        Ty::Tensor(t) => {
+            matches!(t.dtype, Dt::Known(_)) && t.shape.prefix.is_empty() && t.shape.rest.is_none()
+        }
+        Ty::Str | Ty::Param(_) => true,
+        Ty::Struct { dims, args, .. } => {
+            dims.is_empty() && args.iter().all(|a| known_key(a, depth + 1))
+        }
+        Ty::Enum { args, .. } | Ty::List { args } => args.iter().all(|a| known_key(a, depth + 1)),
+        _ => false,
+    }
+}
+
 /// The element type that holds both: unknown filled in, a weak number
 /// taking a known type it fits. A different known type, or a weak float
 /// beside an integer type, clashes.

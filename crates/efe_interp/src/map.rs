@@ -32,7 +32,7 @@ use efe_parser::ElemType;
 
 use crate::carried::RtTy;
 use crate::misfits::{Cache, Was};
-use crate::value::{Value, list::Items};
+use crate::value::{Tensor, Value, list::Items};
 
 /// FNV-1a's offset basis and prime, 64 bits.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -295,6 +295,8 @@ pub fn hash(key: &Value) -> u64 {
     let mut work: Vec<&Value> = vec![key];
     while let Some(v) = work.pop() {
         match v {
+            // Never a key, but a lookup in untyped code can ask for one.
+            Value::Tensor(t) if t.len() == 0 => feed(&[9]),
             Value::Tensor(t) if t.dtype() == ElemType::Bool => {
                 feed(&[2, u8::from(t.i128_at(0) != 0)]);
             }
@@ -335,15 +337,28 @@ pub fn hash(key: &Value) -> u64 {
     h
 }
 
-/// Two keys equal: by value, whatever their element types' weak marks.
+/// Two numbers in a key equal: scalars of one type and one value. An integer without a type
+/// yet equals the same integer of any type. A float is never in a key (decision 163).
+fn number_eq(p: &Tensor, q: &Tensor) -> bool {
+    let typed = p.dtype() == q.dtype()
+        || ((p.weak || q.weak) && p.dtype() != ElemType::Bool && q.dtype() != ElemType::Bool);
+    typed
+        && !p.is_float()
+        && !q.is_float()
+        && p.shape().is_empty()
+        && q.shape().is_empty()
+        && p.i128_at(0) == q.i128_at(0)
+}
+
+/// Two keys equal: by type and value, whatever their element types' weak marks (decision
+/// 305). Two empty lists are equal, and two variants without a value, whatever they carry.
 #[must_use]
 pub fn key_eq(a: &Value, b: &Value) -> bool {
     let mut work: Vec<(&Value, &Value)> = vec![(a, b)];
     while let Some((x, y)) = work.pop() {
         match (x, y) {
             (Value::Tensor(p), Value::Tensor(q)) => {
-                let bools = (p.dtype() == ElemType::Bool, q.dtype() == ElemType::Bool);
-                if bools.0 != bools.1 || p.i128_at(0) != q.i128_at(0) {
+                if !number_eq(p, q) {
                     return false;
                 }
             }
@@ -378,7 +393,7 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
                     (Items::I64(nums), Items::Values(vals))
                     | (Items::Values(vals), Items::I64(nums)) => {
                         if !nums.iter().zip(vals).all(|(&n, v)| {
-                            v.tensor().and_then(|t| t.as_int()) == Some(i128::from(n))
+                            v.tensor().is_some_and(|t| number_eq(t, &Tensor::i64(n)))
                         }) {
                             return false;
                         }
@@ -394,7 +409,7 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Agg, EnumVal, ListVal, Tensor};
+    use crate::value::{Agg, EnumVal, ListVal};
     use efe_resolve::DefId;
 
     fn int(n: i64) -> Value {
