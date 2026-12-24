@@ -271,6 +271,15 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
         "the entry differs",
     )?;
 
+    // Each 4 bytes of the table of functions are one address.
+    let fields = o.relocs.iter().filter(|r| r.0 == ".pdata");
+    let fields = fields.map(|r| (r.1, r.2.as_str()));
+    let size = own(".pdata").map_or(0, |s| s.2);
+    ensure(
+        fields.eq((0..size).step_by(4).map(|at| (at, "rva32"))),
+        "a field of .pdata has no relocation of its own",
+    )?;
+
     let place = |r: &(String, usize, String, String)| image.section(&r.0).map(|s| s.rva + r.1);
     let corrected: Option<Vec<usize>> = absolute.map(place).collect();
     ensure(
@@ -887,25 +896,32 @@ fn the_table_of_addresses_has_these_bytes() {
     });
 }
 
-/// `HELLO` with a `.pdata`. The first two places of an entry are counted from `_start`,
-/// whose code has 63 bytes, and the third one from `unwind.0`, the first of two records of
-/// 8 bytes in `.xdata`. The lines of the fields are 40, 41 and so on.
-fn with_functions(entries: &[[i32; 3]]) -> String {
-    let fields = entries.iter().flatten();
-    let bytes: Vec<u8> = fields.flat_map(|n| n.to_le_bytes()).collect();
+/// `HELLO` with these bytes as its `.pdata`, two unwind records of 8 bytes in `.xdata`, the
+/// first of them named `unwind.0`, and the relocations of `.pdata`: each one's place, kind
+/// and symbol. Their lines are 40, 41 and so on.
+fn with_table(bytes: &[u8], relocs: &[(usize, &str, &str)]) -> String {
     let record = "01 04 02 05 04 03 01 50";
     let sections = format!(
         "section .pdata align 4 size {}\n{}section .xdata align 4 size 16\n  {record} {record}\nsymbol _start",
         bytes.len(),
-        rows(&bytes),
+        rows(bytes),
     );
     let text = changed("symbol _start", &sections);
     let mut text = text.replacen("reloc", "symbol unwind.0 .xdata 0 line 30\nreloc", 1);
-    for k in 0..3 * entries.len() {
-        let symbol = if k % 3 == 2 { "unwind.0" } else { "_start" };
-        text += &format!("reloc .pdata {} rva32 {symbol} line {}\n", 4 * k, 40 + k);
+    for (k, (at, how, symbol)) in relocs.iter().enumerate() {
+        text += &format!("reloc .pdata {at} {how} {symbol} line {}\n", 40 + k);
     }
     text
+}
+
+/// [`with_table`] with a relocation for every field. The first two places of an entry are
+/// counted from `_start`, whose code has 63 bytes, and the third one from `unwind.0`.
+fn with_functions(entries: &[[i32; 3]]) -> String {
+    let fields = entries.iter().flatten();
+    let bytes: Vec<u8> = fields.flat_map(|n| n.to_le_bytes()).collect();
+    let symbol = |k: usize| if k % 3 == 2 { "unwind.0" } else { "_start" };
+    let relocs = (0..3 * entries.len()).map(|k| (4 * k, "rva32", symbol(k)));
+    with_table(&bytes, &relocs.collect::<Vec<_>>())
 }
 
 /// Windows looks a function up by halving `.pdata`, and reads a record only at a multiple
@@ -964,12 +980,6 @@ fn unwind_tables_are_in_order_and_complete() {
             order.to_owned(),
             43,
         ),
-        // Places from 2^31 on count as large ones, not as negative ones.
-        (
-            with_functions(&[[i32::MAX - 9, i32::MAX, 0], [0, 63, 0]]),
-            order.to_owned(),
-            43,
-        ),
         (with_functions(&[[0, 0, 0]]), empty.to_owned(), 41),
         (with_functions(&[[16, 15, 0]]), empty.to_owned(), 41),
         (with_functions(&[[0, 63, 16]]), none.to_owned(), 42),
@@ -1018,6 +1028,210 @@ fn unwind_tables_are_in_order_and_complete() {
             .write(&changed("symbol _start", plain))
             .expect_err("too short");
         assert_eq!(error, format!(": {}", size(1)));
+    });
+}
+
+/// Every function is in `.text` and has a byte at least. Each case breaks this in one way.
+#[test]
+fn an_entry_that_leads_out_of_the_code_is_refused() {
+    let start = "entry 1 of .pdata starts outside .text";
+    let end = "entry 1 of .pdata ends outside .text";
+    let empty = "entry 1 of .pdata ends where it starts, or before";
+    // The first two fields: what each one leads to, and how far from there. `_start` is
+    // where `.text` starts, and its 63 bytes are all that `.text` has.
+    let cases = [
+        (("_start", 0), ("_start", 63), None),
+        (("_start", 62), ("_start", 63), None),
+        // One byte before `.text`, at its end, and in three other sections.
+        (("_start", -1), ("_start", 63), Some((start, 40))),
+        (("_start", 63), ("_start", 64), Some((start, 40))),
+        (("str.0", 0), ("str.0", 1), Some((start, 40))),
+        (
+            ("__imp_WriteFile", 0),
+            ("__imp_WriteFile", 8),
+            Some((start, 40)),
+        ),
+        (("unwind.0", 0), ("unwind.0", 1), Some((start, 40))),
+        (("_start", 0), ("_start", 64), Some((end, 41))),
+        (("_start", 0), ("str.0", 0), Some((end, 41))),
+        (("_start", 0), ("__imp_WriteFile", 0), Some((end, 41))),
+        // From 2^31 on a place is a large number, not a negative one.
+        (("_start", 0), ("_start", i32::MAX), Some((end, 41))),
+        (("_start", i32::MAX), ("_start", 63), Some((start, 40))),
+        (("_start", 0), ("_start", 0), Some((empty, 41))),
+        (("_start", 2), ("_start", 1), Some((empty, 41))),
+        (("_start", 0), ("_start", -1), Some((empty, 41))),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("outside");
+        for (first, second, want) in cases {
+            let bytes = [first.1, second.1, 0].map(i32::to_le_bytes).concat();
+            let relocs = [
+                (0, "rva32", first.0),
+                (4, "rva32", second.0),
+                (8, "rva32", "unwind.0"),
+            ];
+            let text = with_table(&bytes, &relocs);
+            // A record without a prologue, so that a function can have a single byte.
+            let text = text.replace("01 04 02 05 04 03 01 50", "01 00 00 00 00 00 00 00");
+            match (folder.write(&text), want) {
+                (Ok(file), None) => matches(&object(&text), &file).expect("a sound program"),
+                (Err(error), Some((why, line))) => {
+                    assert_eq!(error, format!(": {why} (line {line} of the assembly text)"))
+                }
+                (written, _) => panic!("{first:?} {second:?}: {:?}", written.map(|b| b.len())),
+            }
+        }
+    });
+}
+
+/// The bytes and relocations of a `.pdata`, why it is refused, and the line that is named.
+type Unrelocated<'a> = (
+    Vec<u8>,
+    Vec<(usize, &'a str, &'a str)>,
+    String,
+    Option<usize>,
+);
+
+/// Each field needs an `Rva32` of its own. In every case here the finished program would
+/// have the right numbers in its table all the same, so nothing else can notice it.
+#[test]
+fn a_field_of_an_entry_without_its_relocation_is_refused() {
+    // `.text` is at 0x1000, `.pdata` at 0x3000, and `.xdata` at 0x4000.
+    let (good, code, record) = ("rva32", "_start", "unwind.0");
+    let table = |fields: &[i32]| fields.iter().flat_map(|n| n.to_le_bytes()).collect();
+    // Two fields as one address, or one across parts of two: what is in them before.
+    let with = |fields: &[i32], at: usize, addend: &[u8]| {
+        let mut bytes: Vec<u8> = table(fields);
+        bytes[at..at + addend.len()].copy_from_slice(addend);
+        bytes
+    };
+    let absolute = |low: i64, high: i64| ((high << 32) + low - 0x1_4000_1000).to_le_bytes();
+    let one = |k: usize, what: &str| {
+        format!("entry {k} of .pdata has no Rva32 relocation for its {what}")
+    };
+    let cases: [Unrelocated; 15] = [
+        // One is missing: the line is that of the entry's first one.
+        (
+            table(&[0x1000, 63, 0]),
+            vec![(4, good, code), (8, good, record)],
+            one(1, "start"),
+            Some(40),
+        ),
+        (
+            table(&[0, 0x103F, 0]),
+            vec![(0, good, code), (8, good, record)],
+            one(1, "end"),
+            Some(40),
+        ),
+        (
+            table(&[0, 63, 0x4000]),
+            vec![(0, good, code), (4, good, code)],
+            one(1, "unwind record"),
+            Some(40),
+        ),
+        // Only the last one is left, and only the first one.
+        (
+            table(&[0x1000, 0x103F, 0]),
+            vec![(8, good, record)],
+            one(1, "start"),
+            Some(40),
+        ),
+        (
+            table(&[0, 0x103F, 0x4000]),
+            vec![(0, good, code)],
+            one(1, "end"),
+            Some(40),
+        ),
+        // The entry has none, and its number has to do. No other entry's line is given.
+        (
+            table(&[0x1000, 0x103F, 0x4000]),
+            vec![],
+            one(1, "start"),
+            None,
+        ),
+        (
+            table(&[0, 16, 0, 0x1010, 0x103F, 0x4000]),
+            vec![(0, good, code), (4, good, code), (8, good, record)],
+            one(2, "start"),
+            None,
+        ),
+        (
+            table(&[0x1000, 0x1010, 0x4000, 16, 63, 0]),
+            vec![(12, good, code), (16, good, code), (20, good, record)],
+            one(1, "start"),
+            None,
+        ),
+        // The second entry's own first one, which isn't the table's.
+        (
+            table(&[0, 16, 0, 16, 63, 0x4000]),
+            vec![
+                (0, good, code),
+                (4, good, code),
+                (8, good, record),
+                (12, good, code),
+                (16, good, code),
+            ],
+            one(2, "unwind record"),
+            Some(43),
+        ),
+        // Another kind: the line is its own.
+        (
+            table(&[0x3004, 63, 0]),
+            vec![(0, "rel32", code), (4, good, code), (8, good, record)],
+            one(1, "start"),
+            Some(40),
+        ),
+        (
+            table(&[0, 0x3008 + 63, 0]),
+            vec![(0, good, code), (4, "rel32", code), (8, good, record)],
+            one(1, "end"),
+            Some(41),
+        ),
+        (
+            with(&[0, 0, 0], 0, &absolute(0x1000, 0x103F)),
+            vec![(0, "addr64", code), (8, good, record)],
+            one(1, "start"),
+            Some(40),
+        ),
+        (
+            with(&[0, 0, 0], 4, &absolute(0x103F, 0x4000)),
+            vec![(0, good, code), (4, "addr64", code)],
+            one(1, "end"),
+            Some(41),
+        ),
+        // The right kind, over a part of its field and of the next one, which can be in
+        // the next entry.
+        (
+            with(&[0, 0x103F, 0x4000], 5, &(0x10_i32 - 0x1000).to_le_bytes()),
+            vec![(0, good, code), (5, good, code)],
+            one(1, "end"),
+            Some(41),
+        ),
+        (
+            with(
+                &[0, 16, 0x4000, 0x1010, 63, 0],
+                10,
+                &(0x1010_0000_i32 - 0x1000).to_le_bytes(),
+            ),
+            vec![
+                (0, good, code),
+                (4, good, code),
+                (10, good, code),
+                (16, good, code),
+                (20, good, record),
+            ],
+            one(1, "unwind record"),
+            Some(42),
+        ),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("fields");
+        for (bytes, relocs, why, line) in &cases {
+            let error = folder.write(&with_table(bytes, relocs)).expect_err(why);
+            let at = line.map(|n| format!(" (line {n} of the assembly text)"));
+            assert_eq!(error, format!(": {why}{}", at.unwrap_or_default()));
+        }
     });
 }
 
@@ -1997,7 +2211,7 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
     let (count, seed, mut r) = fuzzing();
     on_large_stack(|| {
         let folder = Folder::new("changes");
-        let (mut sound, mut functions, mut by_reader, mut by_writer) = (0, 0, 0, 0);
+        let (mut sound, mut records, mut by_reader, mut by_writer) = (0, 0, 0, 0);
         for i in 0..2 * count {
             let mut text = generated(&mut r, i % SHAPES);
             for _ in 0..1 + r.n(3) {
@@ -2007,11 +2221,10 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
             match folder.write(&text) {
                 Ok(file) => match matches(&object(&text), &file) {
                     Ok(()) => sound += 1,
-                    // The writer checks neither that a function is in `.text` nor what is in
-                    // an unwind record.
-                    Err(e) if e.ends_with(" is out of place") || e.contains("unwind record") => {
+                    // The writer doesn't look into an unwind record.
+                    Err(e) if e.contains("unwind record") => {
                         assert!(text.contains("section .pdata"), "{name}: {e}\n{text}");
-                        functions += 1;
+                        records += 1;
                     }
                     Err(e) => panic!("{name}: {e}\n{text}"),
                 },
@@ -2025,7 +2238,7 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
             }
         }
         println!(
-            "seed {seed}: {sound} sound programs, {functions} with functions that only the \
+            "seed {seed}: {sound} sound programs, {records} with an unwind record that only the \
              checker refuses, {by_reader} refused by the reader, {by_writer} by the writer"
         );
         if count >= OBJECTS {

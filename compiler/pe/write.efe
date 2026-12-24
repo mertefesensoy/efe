@@ -373,28 +373,26 @@ fn relocate(b0: tensor[u8; _], o: object.Object, l: Layout, table: tables.Table)
 /// What is wrong with `.pdata` in the finished program `b`, or no `why`.
 fn unwinding(b: tensor[u8; _], o: object.Object, l: Layout) -> object.Problem {
     let mut table = -1;
-    let mut records = 0;
-    let mut records_size = 0;
+    let mut code = functions.Area(rva: 0, size: 0);
+    let mut records = code;
     for i in 0..len(o.sections) {
-        if o.sections[i].kind == object.Kind.Pdata {
-            table = i;
-        } else if o.sections[i].kind == object.Kind.Xdata {
-            records = l.parts[l.part_of[i]].rva;
-            records_size = o.sections[i].size;
+        let area = functions.Area(rva: l.parts[l.part_of[i]].rva, size: o.sections[i].size);
+        match o.sections[i].kind {
+            object.Kind.Text => { code = area; }
+            object.Kind.Pdata => { table = i; }
+            object.Kind.Xdata => { records = area; }
+            _ => {}
         }
     }
     if table < 0 {
         return general("");
     }
-    let p = l.parts[l.part_of[table]];
-    let mut lines: list[i64] = [];
-    for i in 0..buffer.up(p.size, 4) / 4 {
-        lines = push(lines, 0);
-    }
+    let mut relocs: list[object.Reloc] = [];
     for r in o.relocs {
         if r.section.n == table {
-            lines[r.offset / 4] = r.line;
+            relocs = push(relocs, r);
         }
     }
-    functions.check(b, p.at, p.size, records, records_size, lines)
+    let p = l.parts[l.part_of[table]];
+    functions.check(b, p.at, p.size, code, records, relocs)
 }

@@ -4,38 +4,60 @@
 //
 // Windows looks an address up by halving the table, so the entries have to be in the order
 // of the addresses. The backend writes them in that order. The writer checks it and
-// doesn't sort, because sorting would hide a mistake.
+// doesn't sort, because sorting would hide a mistake. Windows itself reports nothing: with
+// a wrong table, a handler doesn't run on the day when it is needed.
 
 import object;
 import pe.buffer;
 
+/// Where a section is in memory.
+pub struct Area { rva: i64; size: i64; }
+
 /// What is wrong with the finished table of `size` bytes at `at` in `b`, or no `why`. The
-/// unwind records are in the `records_size` bytes from the address `records` on, and
-/// `lines[k]` is the line that wrote the table's `k`th 4 bytes, or 0.
-pub fn check(b: tensor[u8; _], at: i64, size: i64, records: i64, records_size: i64, lines: list[i64]) -> object.Problem {
+/// functions have to be in `code`, and their unwind records in `records`. `relocs` are the
+/// table's own relocations, which are in the order of their places and don't overlap.
+pub fn check(b: tensor[u8; _], at: i64, size: i64, code: Area, records: Area, relocs: list[object.Reloc]) -> object.Problem {
     if size % 12 != 0 {
-        let mut last = 0;
-        for line in lines {
-            last = if line != 0 { line } else { last };
-        }
+        let last = if len(relocs) > 0 { relocs[len(relocs) - 1].line } else { 0 };
         return wrong(last, f".pdata has {size} bytes, and each of its entries has 12");
     }
+    let mut next = 0;
     let mut free = 0;
     for i in 0..size / 12 {
+        // Each field is an address, so each needs the relocation that makes it one. All
+        // those before `next` were right, so the next one starts in this field or later.
+        let first = if next < len(relocs) && relocs[next].offset < 12 * i + 12 { relocs[next].line } else { 0 };
+        let mut lines = [0, 0, 0];
+        for k in 0..3 {
+            let field = 12 * i + 4 * k;
+            let here = next < len(relocs) && relocs[next].offset < field + 4;
+            if !here || relocs[next].offset != field || relocs[next].how != object.How.Rva32 {
+                let what = match k { 0 => "start", 1 => "end", _ => "unwind record" };
+                return wrong(if here { relocs[next].line } else { first }, f"entry {i + 1} of .pdata has no Rva32 relocation for its {what}");
+            }
+            lines[k] = relocs[next].line;
+            next = next + 1;
+        }
         let start = buffer.unsigned32(b, at + 12 * i);
         let end = buffer.unsigned32(b, at + 12 * i + 4);
-        let record = buffer.unsigned32(b, at + 12 * i + 8) - records;
+        let record = buffer.unsigned32(b, at + 12 * i + 8) - records.rva;
+        if start < code.rva || start >= code.rva + code.size {
+            return wrong(lines[0], f"entry {i + 1} of .pdata starts outside .text");
+        }
         if start < free {
-            return wrong(lines[3 * i], f"entry {i + 1} of .pdata starts before the end of entry {i}");
+            return wrong(lines[0], f"entry {i + 1} of .pdata starts before the end of entry {i}");
         }
         if end <= start {
-            return wrong(lines[3 * i + 1], f"entry {i + 1} of .pdata ends where it starts, or before");
+            return wrong(lines[1], f"entry {i + 1} of .pdata ends where it starts, or before");
         }
-        if record < 0 || record >= records_size {
-            return wrong(lines[3 * i + 2], f"entry {i + 1} of .pdata has no unwind record in .xdata");
+        if end > code.rva + code.size {
+            return wrong(lines[1], f"entry {i + 1} of .pdata ends outside .text");
+        }
+        if record < 0 || record >= records.size {
+            return wrong(lines[2], f"entry {i + 1} of .pdata has no unwind record in .xdata");
         }
         if record % 4 != 0 {
-            return wrong(lines[3 * i + 2], f"the unwind record of entry {i + 1} of .pdata is at {record} in .xdata, and it must be at a multiple of 4");
+            return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata is at {record} in .xdata, and it must be at a multiple of 4");
         }
         free = end;
     }
