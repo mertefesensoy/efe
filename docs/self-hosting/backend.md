@@ -672,26 +672,48 @@ changes.
    dropped, and then no object may be alive. The whole test suite runs this way too and must print
    the same. Code elsewhere that writes 1, adds 1 or subtracts 1 leaves a value that can't be, or an
    object that is never freed.
-2. **A scan of the text.** `count.efe` ends each of its lines with `# count`. In the assembly of
-   every test, and in `raw.s`, an `add`, `sub` or `cmp` on `dword ptr [register]` without that mark
-   is an error, and so is the mark in any other source file. This catches a stray
-   `cmp dword ptr [rax], 1`, which the first net can't see, because it only makes a write copy. It
-   sees single instructions only.
+2. **A scan of the text,** of every test and of `raw.s`. A load or a store that could reach the
+   first 4 bytes of an object is an error, whatever the instruction, unless the place is on the list
+   below. So a count that is loaded into a register is found too, as in `mov eax, dword ptr [rax]`
+   and then `cmp eax, 1`. An operand is harmless if
+
+   - it adds a constant of at least 4 to its registers: `[rax + 16]`, `[rax + rcx*8 + 32]`. So
+     `[rax]`, `[rax + 0]`, `[rax + 2]`, `[rax - 8]`, `[rax + rcx*8]` and `[rcx*8]` are errors;
+   - or it starts from `rsp` or `rbp`;
+   - or it is `[rip + name]` and the name isn't an object's. The word of the label says that: `str`,
+     `empty`, `none` and `node` are objects, while `const`, `places`, `lines`, `files`, `text`,
+     `rt.raw.…` and `global.…` aren't.
+
+   Three things have no such operand and are errors as well: `lea rdx, [rax - 16]`, after which
+   `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call of `rt.raw.copy`,
+   `copy_up` or `fill` from the program's code.
+
+   | Allowed | Why |
+   |---|---|
+   | Lines that end with `# count`, printed by `count.efe` | They are the counts |
+   | Lines that end with `# plain`, printed for the runtime's `raw.load…` and `raw.store…`, and by the loop of stack probes | The third net has checked the address; a probe writes below the stack |
+   | In `raw.s`: `copy`, `copy_up`, `fill` and the kernels, by name | They get addresses of bytes and elements, which the third net checks where Efe passes them on |
+
+   A mark that comes from another place is an error too. **The scan doesn't see two things:** an
+   address moved by arithmetic, as in `sub rax, 8` and then `[rax + 8]`, and an index that cancels
+   the constant, as -4 does in `[rax + rcx*8 + 32]`. The second can't pass a bounds check. For a
+   write, the first net still finds both. A read that way passes all three.
 3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
    a load and a comparison of registers, and a `raw.copy` of a whole object also copies its count.
-   Neither of the first two nets sees that. So the address given to `load`, `store`, `copy`,
-   `copy_up` and `fill` must be a sum that starts with the object and adds a constant of at least 4,
-   such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of the backend. A function
-   that starts an address with a parameter and adds no such constant, as `store(at, step, p)` and a
-   hash over `at + i` do, puts the same demand on its callers. One that generated code calls may
-   have no such parameter. Memory without a header is marked: `raw.load64(raw.plain(head))` or
-   `raw.copy(raw.plain(buffer) + used, s + 16, n)`. `plain` prints nothing and lifts the demand from
-   that one address, as `raw.state()` does. Only the runtime files that own such memory may call it:
-   those for free blocks, the blocks of maps, output, Windows' texts, and the chain of frames.
+   The first two nets don't see that, since the loads of `raw` are marked. So the address given to
+   `load`, `store`, `copy`, `copy_up` and `fill` must be a sum that starts with the object and adds
+   a constant of at least 4, such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of
+   the backend. A function that starts an address with a parameter and adds no such constant, as
+   `store(at, step, p)` and a hash over `at + i` do, puts the same demand on its callers. One that
+   generated code calls may have no such parameter. Memory without a header is marked:
+   `raw.load64(raw.plain(head))` or `raw.copy(raw.plain(buffer) + used, s + 32, n)`. `plain` prints
+   nothing and lifts the demand from that one address, as `raw.state()` does. Only the runtime files
+   that own such memory may call it: those for free blocks, the blocks of maps, output, Windows'
+   texts, and the chain of frames.
 
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
-one fail, one that prints `add dword ptr [rax], 1` itself the second, and `raw.load32(xs) == 1` the
-third.
+one fail, a `mov eax, dword ptr [rax]` with a `cmp eax, 1`, printed by a function other than
+`count.efe`'s, the second, and `raw.load32(xs) == 1` the third.
 
 ### Freeing, without recursion
 
@@ -974,6 +996,13 @@ rt.raw.write_file:
   jmp .L2
 ```
 
+**The number of bytes comes back,** because Windows can report success and have written fewer. A
+failure comes back as -1 less Windows' error code, so one word says everything, and nothing has to
+ask for the error later. `rt.raw.write_console` and `rt.raw.read_file` answer in the same way. Run:
+13 bytes of text gave 13; a closed pipe -233, for error 232; a handle that isn't one -7, for error
+6. **A full pipe that doesn't wait gave 0, with success.** A part of the bytes wasn't seen on this
+machine, also not with pipes of 4,096 and 65,536 bytes and requests of 1,000 to 150,000.
+
 **Windows never calls Efe code,** except `_start`, which never returns. There are no callbacks, no
 window procedures and no exception handlers. That is why nothing saves `rbx`, `rsi`, `rdi`, `r12` to
 `r15` or `xmm6` to `xmm15`, which Microsoft's convention asks of a function that Windows calls. A
@@ -1088,7 +1117,7 @@ pages it is a loop, which may use `rax` and `rcx`, since arguments are on the st
   lea rax, [rbp - 65536]
 .L1:
   sub rcx, 4096
-  mov dword ptr [rcx], eax
+  mov dword ptr [rcx], eax             # plain
   cmp rcx, rax
   jne .L1
   sub rsp, 65968
@@ -1259,11 +1288,12 @@ Counting and storing the place cost 1.5 to 1.8 ns a call (measured, indicative).
 | Status | When |
 |---|---|
 | 0 | `main` returned, also with `Result.Ok` |
-| 2 | The program can't start: no AVX2, or arguments for a `main` without a parameter (``error: `main` takes no program arguments``) |
+| 2 | stdout can't be written (section 11). Or the program can't start: no AVX2, or arguments for a `main` without a parameter (``error: `main` takes no program arguments``) |
 | 3 | A runtime error |
 | 4 | `main` returned `Result.Err`. Its value is on stderr. |
 
-If stdout is closed early, as by `| head`, the program ends quietly, as in the seed.
+If stdout is closed early, as by `| head`, the program ends quietly with status 0, as in the seed
+(run).
 
 ## 10. Numbers
 
@@ -1718,6 +1748,35 @@ instead, as one more argument of the call:
 - When Windows gives no memory, the op stops with the seed's message for a tensor that is too large,
   at its place.
 
+### Writing to the last byte
+
+Only one function of the runtime calls `raw.write_file`: `write_all(handle, at, n)` in `output.efe`,
+for stdout, stderr and files. It asks for at most 1 GiB at once, since Windows takes the length in
+32 bits, and goes on until everything is written:
+
+| `write_file` gives | `write_all` |
+|---|---|
+| `n` | Is done |
+| Fewer, but not 0 | Goes on with the rest |
+| **0, though there was something to write** | Stops with the error `failed to write whole buffer`, as Rust's library does in the seed. It doesn't try again, or the loop might never end |
+| Less than 0 | Stops with Windows' error |
+
+What its callers do with an error:
+
+- **stdout, reader gone** (109 or 232): the program ends at once, quietly, with status 0, as in the
+  seed.
+- **stdout, no handle at all** (6): counts as written. The seed with a closed stdout gives status 0
+  too (run).
+- **stdout, anything else:** ``error: cannot write to stdout: …`` on stderr, and status 2, as in the
+  seed (read).
+- **stderr:** nothing more can be said. The status stays.
+- **A file:** the temporary file is deleted, the old one stays as it was, and the program gets
+  `Result.Err` with `FileIoError.Write`.
+
+`WriteConsoleW` counts in units of UTF-16, and `write_all` for a console goes on in the same way.
+`ReadFile` may give fewer bytes than asked too: reading goes on until it gives 0, which is the end
+of the file.
+
 ### Startup and exit
 
 `_start` does, in this order:
@@ -1967,12 +2026,14 @@ reads another syntax and may choose other encodings.
 | The call limit | `down(999)` and `down(1000)`, by hand, against `efe run` | Equal, with the notes |
 | The unwind record | `dumpbin /unwindinfo`; a stack walk from 1,000 calls deep | As in section 7; 62 frames of the 62 asked for |
 | Stack probes | Frames of 4,080 to 65,984 bytes, up to 901 calls, with and without probes | As in section 8 |
-| The stub for `WriteFile`, the processor check | Run | Text printed; AVX2 found |
+| The stub for `WriteFile` | Run with stdout, a pipe that doesn't wait, a full one, a closed one, a wrong handle, and 0 bytes | 13, 3,000, 0, -233, -7 and 0 |
+| The processor check | Run | AVX2 found |
 | The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
 | **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 436 functions of 47 IR files: the goldens, the IR reader and own programs, with 600 `return`s | Nothing left, dropped twice, or read when empty |
 | The same model with real counts on a heap, against `efe run` | 13 programs; the IR reader itself, on four IR files; 600 random programs that share, change, branch, loop and return early. Each with parts taken out of their places and without | The same output, and no object alive at exit |
 | That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
+| The second net for counts | A script, on 25 ways to reach a count, ten harmless lines, the listings of this document and the files they come from | All 25 found, nothing harmless, and in the listings only the places of the list. The two ways that section 6 names are missed |
 | The third net for counts | A script, on a `push`, an allocator, a hash and a copy to a buffer, all in Efe on `raw`, and eleven functions with a mistake | The four accepted, with `raw.plain` in the allocator and the copy. All eleven refused |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
@@ -2048,8 +2109,8 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 2. **Section 4, P1 and the empty list:** typed code trusts its step only after the bounds check. Is
    there an op on a `list[i64]` that reads storage without one, when the list carries nothing or
    something else?
-3. **Section 6, the tests for counts:** can a read or a change of a count outside `count.efe` pass
-   all three nets?
+3. **Section 6, the tests for counts:** can a count be read or changed outside `count.efe` without
+   any of the three nets seeing it, other than in the two ways that section 6 names?
 4. **Section 7, one unwind record for every frame:** is it right that everything after
    `mov rbp, rsp` belongs to the body, with the probes before `sub rsp`?
 5. **Section 8, the threshold:** `N` + 8 ≤ 4,096, and whether the runtime's deepest path plus 1 MiB
