@@ -429,7 +429,7 @@ ret rax, rax, rax, rax, rax
 mov rax, rbx, rcx, rdx, rsi, rdi
     17: `mov` takes 2 operands, but has 6 operands
 imul rax, rbx, 3, 4, 5, 6, 7, 8
-    21: `imul` takes 2 or 3 operands, but has 8 operands
+    21: `imul` takes 1 to 3 operands, but has 8 operands
 cqo 1
     7: `cqo` takes no operands, but has 1 operand
 push
@@ -482,8 +482,10 @@ add al, 256
     11: expected an 8-bit register, `byte ptr […]` or a number from -128 to 255, but found 256
 add rax, fn.f
     12: expected a 64-bit register, `qword ptr […]` or a number from -2147483648 to 2147483647, but found the name `fn.f`
-imul rax
-    3: `imul` takes 2 or 3 operands, but has 1 operand
+imul
+    3: `imul` takes 1 to 3 operands, but has no operands
+imul 5
+    8: expected a register of 8, 16, 32 or 64 bits or an address with its size, but found 5
 imul al, bl
     8: expected a register of 16, 32 or 64 bits, but found an 8-bit register
 imul al, bl, 3

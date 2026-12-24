@@ -902,6 +902,22 @@ F7 7B 08 | | idiv dword ptr [rbx + 8]
 48 F7 7B 08 | | idiv qword ptr [rbx + 8]
 
 # `imul`.
+F6 E8 | | imul al
+40 F6 ED | | imul bpl
+41 F6 EE | | imul r14b
+F6 6B 08 | | imul byte ptr [rbx + 8]
+66 F7 E8 | | imul ax
+66 F7 ED | | imul bp
+66 41 F7 EE | | imul r14w
+66 F7 6B 08 | | imul word ptr [rbx + 8]
+F7 E8 | | imul eax
+F7 ED | | imul ebp
+41 F7 EE | | imul r14d
+F7 6B 08 | | imul dword ptr [rbx + 8]
+48 F7 E8 | | imul rax
+48 F7 ED | | imul rbp
+49 F7 EE | | imul r14
+48 F7 6B 08 | | imul qword ptr [rbx + 8]
 66 0F AF C3 | | imul ax, bx
 66 44 0F AF DC | | imul r11w, sp
 66 0F AF 53 08 | | imul dx, word ptr [rbx + 8]
@@ -1920,3 +1936,6 @@ C1 C8 07 | | ror eax, 7
 FF 10 | | call qword ptr [rax]
 FF E0 | | jmp rax
 FF 15 00 00 00 00 | 2:REL32:__imp_WriteFile | call qword ptr [rip + __imp_WriteFile]
+49 11 D2 | | adc r10, rdx
+49 83 D2 00 | | adc r10, 0
+48 F7 EA | | imul rdx

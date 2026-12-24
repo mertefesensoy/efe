@@ -24,15 +24,15 @@ generated input too, and bad input has to give an error with its line.
 | `compiler/object.efe` | New: the object, byte for byte the contract's. |
 | `compiler/asm/inst.efe` | New: one statement, between the parser and the encoder, and who reports which error. |
 | `crates/efe_cli/tests/asm_common/mod.rs` | New: compiles an Efe program that imports modules from `compiler/`, and runs it in the test's process. |
-| `compiler/asm/table.efe` | New: the integer instructions, 87 mnemonics in 374 rows. |
+| `compiler/asm/table.efe` | New: the integer instructions, 87 mnemonics in 378 rows. |
 | `compiler/asm/encode.efe` | New: one instruction to its bytes, and the errors where no row fits. |
 | `crates/efe_cli/tests/asm_encode.rs` | New: every file in `compiler/asm/` compiles; the integer instructions, their errors, and what is noted for names and jumps. |
-| `crates/efe_cli/tests/asm_files/integers.txt` | New: 1,886 instructions with their bytes and relocations. |
+| `crates/efe_cli/tests/asm_files/integers.txt` | New: 1,905 instructions with their bytes and relocations. |
 
 ## 3. Implementation Approach
 
 The dialect and the object are two contracts, `assembly.md` and `object.md`, written by the
-lead and accepted by the owner as drafts. This page doesn't repeat them.
+lead and accepted by the owner. The code follows draft 6. This page doesn't repeat them.
 
 ```text
 text --text.efe, operand.efe--> inst.Line --encode.efe--> bytes --jumps.efe--> object.Object
@@ -136,21 +136,16 @@ their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtract
 - **asm-9. Cases in the format of the CI job** (`.github/llvm-mc/cases.txt`): bytes, relocations, text. So
   that job's script can read `integers.txt` as it is, once it is allowed to.
 - **asm-10. A fixup keeps the addend as the text has it**, and the number of bytes after the field beside
-  it. The field needs only their difference. But a limit on `name + n` is about the text's number, and
-  the owner is considering one (below).
+  it. The field needs only their difference. But draft 6 limits the text's number: `name + n` stays inside
+  the name's section or points at its end.
+- **asm-11. An addend that doesn't fit in 32 bits is refused at its line**, by the parser, and by the encoder
+  where the immediate's bytes are taken off. Draft 6 has `assemble` report offsets after the last line, when
+  it knows the sizes. A section has at most 2^30 bytes, so these are wrong whatever the sizes are, and
+  refusing them early keeps every later sum small. Only which of several errors comes first can differ.
 
-**Waiting for the owner.** Draft 5 of the contracts leaves these open, and the code or the comments of
-`inst.efe` had to take a side. Each can be undone in one place:
-
-| Text | Now |
-|---|---|
-| `.quad name + n` with an `n` that doesn't fit in 32 bits | An error of the parser |
-| `.zero n` with `n` above 2^31 - 1 | An error of the parser |
-| `.L<n>` with `n` above 2^63 - 1 | An error of the parser |
-| A last line without LF (asm-7) | An error of the parser |
-
-Not built, and to be decided before `assemble.efe` meets them: `__imp_` with nothing after it, instructions
-and local labels outside `.text`, and whether `name + n` has to stay inside the name's section.
+**Left for `assemble.efe`, from draft 6:** offsets that leave the section, offsets on an import slot,
+sections of more than 2^30 bytes, and instructions and local labels outside `.text`. LLVM accepts these
+texts, so each needs a test of its own.
 
 ## 6. Verification
 
@@ -174,22 +169,22 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
 
 **Increment 3, integers** (Windows 11, rustc 1.95.0, debug build unless it says otherwise):
 
-- `integers.txt` has 1,886 cases: every form of the contract's section 6 for integers with every size, all 16
+- `integers.txt` has 1,905 cases: every form of the contract's section 6 for integers with every size, all 16
   registers on both sides, every base and every index with the kinds of displacement, the edges of the
-  immediates, and names. All 374 rows are used. Each case is encoded alone, and then all in one piece
+  immediates, and names. All 378 rows are used. Each case is encoded alone, and then all in one piece
   of code, where the bytes have to be the same and the offsets shifted.
-- **What the bytes rest on.** 102 cases are in the CI job's `cases.txt`, so `llvm-mc` 22.1.2 on Linux
-  confirmed them. The other 1,784 rest on the LLVM 22.1.2 inside `rustc` 1.95.0 on Windows, run by
+- **What the bytes rest on.** 105 cases are in the CI job's `cases.txt`, so `llvm-mc` 22.1.2 on Linux
+  confirmed them. The other 1,800 rest on the LLVM 22.1.2 inside `rustc` 1.95.0 on Windows, run by
   hand for the target `x86_64-pc-windows-msvc`: no difference in bytes or relocations. That is the same
   version of the same library, but not `llvm-mc` itself: **they still need a run in CI.**
-- By hand, 30,000 random instructions from a generator that doesn't know the table (seeds 1 and 2)
+- By hand, 45,000 random instructions from a generator that doesn't know the table (seeds 1 to 3)
   gave the bytes and relocations of the same LLVM, without a difference.
-- 83 bad instructions give the expected text and column: the number (up to 8), kinds and sizes of the operands,
+- 84 bad instructions give the expected text and column: the number (up to 8), kinds and sizes of the operands,
   addresses with and without a size, and one step beyond the immediates' ranges and the counts.
 - **How far `name + n` may go is tested without LLVM**, which writes the low 32 bits where the field can't
   hold the number (the owner saw it with Clang 22.1.8). With 0, 1, 2 and 4 bytes after the field, the
   numbers around both limits, -2^31 plus those bytes and 2^31 - 1, give the bytes worked out in the test, or
-  the exact error and its line. The distance inside one section comes with `assemble.efe`, and needs the same.
+  the exact error and its line.
 - The encoder was broken on purpose in 21 places, one at a time. The tests failed for 20. The last, `>`
   for `>=` where a number gets its sign, changes nothing: `2^(b-1)` is no byte with either sign.
 - The test helper took modules that import each other, which `efe` refuses. An independent check
@@ -197,6 +192,9 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
 - Time grows with the input: 10,000, 40,000 and 160,000 instructions in one piece of code took 1.8, 7.5 and
   26.6 s, 165 to 190 µs each (one run each, release `efe.exe` of 17c4f1f, on a busy machine).
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
+- `cargo test --workspace` passed at commit 2300f7c (debug, Windows): 97 groups, 1,208 tests, none
+  failed, 1 ignored. After it came only the one-operand `imul`, `object.efe` of draft 6, comments and test
+  lines, and of the tests only `asm_encode` was run again.
 - Not checked here: whether a name exists and where, the sizes of jumps, and `call` to an import, which are
   `assemble.efe`'s and `jumps.efe`'s; vector registers; and that the encoder gets what the parser
   really makes, because these tests build the operands with a small reader of their own.

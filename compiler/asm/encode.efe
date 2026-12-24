@@ -343,7 +343,7 @@ fn refuse(c: Code, line: inst.Line, op: inst.OpId, args: list[inst.Arg]) -> Code
         }
     }
     if agreed < 0 {
-        let takes = if fewest == most { operands(most) } else { f"{fewest} or {operands(most)}" };
+        let takes = if fewest == most { operands(most) } else { f"{fewest} to {operands(most)}" };
         let col = if len(args) > most { args[most].col } else { line.col };
         return fail(c, line.number, col, f"`{name}` takes {takes}, but has {operands(len(args))}");
     }

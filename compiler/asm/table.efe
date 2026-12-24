@@ -238,6 +238,7 @@ fn arithmetic(t0: Table, bits: i64) -> Table {
     t = sized(t, "not", bits, 0xF6, Slots.M, 2, [any]);
     t = sized(t, "neg", bits, 0xF6, Slots.M, 3, [any]);
     t = sized(t, "mul", bits, 0xF6, Slots.M, 4, [any]);
+    t = sized(t, "imul", bits, 0xF6, Slots.M, 5, [any]);
     t = sized(t, "div", bits, 0xF6, Slots.M, 6, [any]);
     t = sized(t, "idiv", bits, 0xF6, Slots.M, 7, [any]);
     if bits > 8 {
