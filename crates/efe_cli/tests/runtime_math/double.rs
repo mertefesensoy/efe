@@ -24,6 +24,8 @@ struct Function {
     exact: fn(u64) -> Exact,
     /// The largest error it may have, in steps between `f64`s. The record derives it.
     bound: f64,
+    /// Ranges that the short sweep covers closely, besides one over all patterns.
+    ranges: &'static [(f64, f64)],
     /// Argument and result, as bits. By C's Annex F, and by hand: no script made them.
     special: &'static [(u64, u64)],
 }
@@ -48,6 +50,8 @@ const FUNCTIONS: &[Function] = &[
         module: "exp64",
         exact: exact64::exp,
         bound: 0.55,
+        // The last range has results below the normal ones.
+        ranges: &[(0.001, 709.7), (-0.001, -708.3), (-708.3, -745.2)],
         special: &[
             (0, ONE),
             (SIGN, ONE),
@@ -64,6 +68,8 @@ const FUNCTIONS: &[Function] = &[
         module: "log64",
         exact: exact64::log,
         bound: 0.55,
+        // The last range is below the normal numbers.
+        ranges: &[(0.5, 2.0), (5e-324, 2.2e-308)],
         special: &[
             (0, SIGN | INFINITY),
             (SIGN, SIGN | INFINITY),
@@ -80,6 +86,7 @@ const FUNCTIONS: &[Function] = &[
         module: "sincos64",
         exact: exact64::sin,
         bound: 0.55,
+        ranges: &[(0.001, 1000.0)],
         special: &[
             (0, 0),
             (SIGN, SIGN),
@@ -94,6 +101,7 @@ const FUNCTIONS: &[Function] = &[
         module: "sincos64",
         exact: exact64::cos,
         bound: 0.55,
+        ranges: &[(0.001, 1000.0)],
         special: &[
             (0, ONE),
             (SIGN, ONE),
@@ -108,6 +116,7 @@ const FUNCTIONS: &[Function] = &[
         module: "tanh64",
         exact: exact64::tanh,
         bound: 0.7,
+        ranges: &[(0.001, 20.0)],
         special: &[
             (0, 0),
             (SIGN, SIGN),
@@ -357,21 +366,23 @@ fn keep_worst(errors: &mut Vec<(f64, u64)>) {
 #[test]
 fn a_sweep_over_f64() {
     let Ok(items) = std::env::var("EFE_MATH_SWEEP") else {
-        // Every size and sign, and then the sizes with results of every size.
+        // Every size and sign, and then each range.
         for f in FUNCTIONS {
-            let (low, high): (f64, f64) = match f.name {
-                "exp" => (2.0_f64.powi(-10), 745.0),
-                "log" => (0.5, 2.0),
-                "tanh" => (2.0_f64.powi(-10), 20.0),
-                _ => (2.0_f64.powi(-10), 1000.0),
-            };
-            let (low, high) = (low.to_bits(), high.to_bits());
             let n = 4 * STEP;
-            let all = on_a_large_stack(|| sweep(f, 12345, u64::MAX / n as u64, n));
-            let near = on_a_large_stack(|| sweep(f, low, (high - low) / n as u64, n));
+            let mut sweeps = vec![(12345, u64::MAX / n as u64)];
+            sweeps.extend(f.ranges.iter().map(|(first, last)| {
+                let (first, last) = (first.to_bits(), last.to_bits());
+                (first, (last - first) / n as u64)
+            }));
+            let errors: Vec<String> = sweeps
+                .iter()
+                .map(|(first, stride)| on_a_large_stack(|| sweep(f, *first, *stride, n)))
+                .map(|swept| format!("{:.4}", swept.worst[0].0))
+                .collect();
             println!(
-                "{}: the largest errors are {:.4} and {:.4} ulp",
-                f.name, all.worst[0].0, near.worst[0].0
+                "{}: the largest errors are {} ulp",
+                f.name,
+                errors.join(", ")
             );
         }
         return;

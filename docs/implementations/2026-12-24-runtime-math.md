@@ -294,7 +294,7 @@ tables that a module names.
 
 1. *Reference points*, 900 to 1,028 for each function in an `[f64]` section, by the same script as for `f32`.
 2. *Sweeps.* `exact64.rs` encloses the exact result in integers, much closer than a step. `cargo test`
-   compares 32,768 arguments of each function with it, and a run by hand in a release build many
+   compares 32,768 arguments or more of each function with it, and a run by hand in a release build many
    millions. An argument is `first + i * stride` as a pattern, so a sweep covers all sizes evenly or any
    range closely.
 3. *The error before the last rounding*, as above.
@@ -374,7 +374,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `f64_results_are_within_their_bound` | The error at each `f64` reference point: at most 0.55 ulp, and 0.7 for `tanh` |
 | `special_values_of_f64`, `the_scalar_form_of_f64_gives_the_same` | As for `f32`, NaNs bit by bit |
 | `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
-| `a_sweep_over_f64` | 32,768 arguments of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
+| `a_sweep_over_f64` | 32,768 arguments or more of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
 | `the_code_is_the_one_that_was_checked` | The code of `exp` is what passed for all 2^32 arguments. The other functions join when they have passed |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
