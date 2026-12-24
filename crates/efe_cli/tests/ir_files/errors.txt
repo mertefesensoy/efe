@@ -14,7 +14,8 @@ bound-order	41:123 (byte 1243): `E` isn't in the brackets, or its bound is out o
 bound-twice	3:32 (byte 41): `T` isn't in the brackets, or its bound is out of their order
 bound-unknown	4:34 (byte 89): expected `eq`, `key`, `float`, `int` or `number`, but found `o`
 bound-unknown-variable	4:31 (byte 86): `U` isn't in the brackets, or its bound is out of their order
-brackets-order	41:18 (byte 1138): type parameters come last
+brackets-element-type-after-a-size	41:13 (byte 1133): element-type variables come first and type parameters last
+brackets-order	41:27 (byte 1147): element-type variables come first and type parameters last
 brackets-rank-in-struct	4:14 (byte 69): a variable of this kind can't be declared by `struct`
 brackets-size-in-enum	3:18 (byte 27): a variable of this kind can't be declared by `enum`
 brackets-type-in-layer	8:15 (byte 303): a variable of this kind can't be declared by `layer`
@@ -65,6 +66,7 @@ function-unknown	102:15 (byte 2784): no function is called `@aria`
 function-unlisted	34:1 (byte 884): no layer's line names the function `@Lin::go`
 global-twice	20:1 (byte 503): `@K` is declared twice
 global-unknown	111:21 (byte 3234): no global is called `@M`
+global-untyped-with-a-rank	20:32 (byte 534): only a global of type `{integer}` or `{float}` is untyped
 global-untyped-with-a-type	15:15 (byte 431): only a global of type `{integer}` or `{float}` is untyped
 global-uses-a-later-one	16:20 (byte 464): a global uses only the ones before it
 grad-in-a-global	3:1 (byte 10): a global's body has no `grad`
@@ -121,6 +123,7 @@ match-pattern-negative	73:3 (byte 2124): a bound of the pattern -1..10 isn't a v
 match-pattern-outside-the-type	73:3 (byte 2124): the pattern 256 isn't a value of the type /   the op comes from the entry file, 31:5..35:6
 match-pattern-unknown	74:13 (byte 2159): expected a pattern, but found `x`
 match-range-empty	73:3 (byte 2124): the pattern 12..12 is empty /   the op comes from the entry file, 31:5..35:6
+match-range-without-bounds	74:5 (byte 2151): a range has a start, an end or both
 match-string-without-any	4:3 (byte 39): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
 match-u64-missing-the-largest	4:3 (byte 39): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
 match-unknown-integer-without-any	4:3 (byte 43): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
@@ -135,6 +138,7 @@ member-twice	11:1 (byte 379): the member `b` is declared twice
 method-twice	13:1 (byte 414): the function `go` is listed twice
 module-name-unfinished	3:1 (byte 10): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found `f`
 name-invisible-character	52:32 (byte 1543): expected `: `, but found the character U+200B
+name-is-only-an-underscore	3:7 (byte 16): a variable of this kind can't be called `_`, which has a meaning of its own in a type
 name-missing-a-method-call	115:24 (byte 3390): expected a method's name, but found `(`
 name-missing-after-a-dot	25:1 (byte 609): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found `f`
 name-missing-after-colons	12:11 (byte 405): no function is called `@Lin::go`
@@ -149,9 +153,11 @@ name-missing-method	12:6 (byte 400): expected a function's name, but found a spa
 name-missing-parameter	46:11 (byte 1341): expected a parameter's name, but found `:`
 name-missing-unknown-field	106:20 (byte 2998): expected a field's name, but found a space
 name-missing-value	56:18 (byte 1669): expected a value, but found a space
-name-missing-variable	41:15 (byte 1135): expected a variable's name, but found `,`
+name-missing-variable	41:24 (byte 1144): expected a variable's name, but found `,`
 name-missing-variant	6:53 (byte 191): expected a variant's name, but found `}`
 name-missing-variant-pattern	68:13 (byte 2034): expected a variant's name, but found a space
+name-of-a-type-as-a-type-parameter	3:18 (byte 27): a variable of this kind can't be called `str`, which has a meaning of its own in a type
+name-of-a-type-as-an-element-type	3:7 (byte 16): a variable of this kind can't be called `u8`, which has a meaning of its own in a type
 name-starts-with-digit	5:1 (byte 120): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found `s`
 op-operands-too-few	37:17 (byte 1059): expected `, `, but found a space
 op-operands-too-many	37:21 (byte 1063): expected ` : `, but found `,`
@@ -161,6 +167,8 @@ operand-after-a-label	82:18 (byte 2295): an operand without a label comes before
 option-twice	109:3 (byte 3132): the option `axis` is given twice
 option-unknown	109:3 (byte 3132): no built-in has an option `axes`
 parameter-twice	41:59 (byte 1179): the parameter `a` is declared twice
+prelude-has-no-modules	3:1 (byte 10): the prelude has only enums and functions, called `@std.` and one name
+prelude-has-no-struct	5:1 (byte 120): the prelude has only enums and functions, called `@std.` and one name
 reason-unknown	98:21 (byte 2655): a check has no reason `scalar`
 region-empty	75:5 (byte 2171): this region doesn't end in a terminator
 region-of-an-op-without-one	37:52 (byte 1094): expected the end of the line, but found a space
@@ -223,6 +231,7 @@ type-size-times-zero	41:74 (byte 1194): a size has no term that is 0, and zero i
 type-size-too-large	41:74 (byte 1194): this number doesn't fit in an `i64`
 type-size-unknown-name	41:54 (byte 1174): no size here is called `M`
 type-unclosed	25:34 (byte 642): expected `]`, but found `)`
+type-unit-of-an-op-without-one	108:3 (byte 3081): `add` never has the type `()`
 type-unknown-word	11:13 (byte 391): no type and no variable here is called `i65`
 type-variable-of-another-function	47:17 (byte 1413): no type and no variable here is called `E`
 unit-value-unused	113:3 (byte 3309): nothing reads this value of type `()`, so its number and type are left out
@@ -233,6 +242,7 @@ value-loop-variable-outside	93:15 (byte 2541): `%10` can't be used here: it belo
 value-missing	110:3 (byte 3177): `dim` always defines a value: `%n = ` and a type are missing
 value-number	58:3 (byte 1723): values are numbered in order, and this one is `%2`
 value-number-leading-zero	58:4 (byte 1724): a number has no leading zero
+value-of-a-constant-missing	116:3 (byte 3429): only `const ()` can leave its number and type out
 value-of-a-loop	88:3 (byte 2418): `for` never defines a value
 value-of-a-terminator	38:3 (byte 1097): `return` never defines a value
 value-of-none	56:3 (byte 1654): `local.set` never defines a value

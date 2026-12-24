@@ -38,7 +38,7 @@ fn @Lin::go[B](%self: own @Lin, %x: tensor[f32; B, I]) -> tensor[f32; B, O] @4:1
   return %1 @5:5..5:20
 }
 
-fn @same[N, ..S, dtype E, type T](%a: tensor[E; ..S, N], %b: tensor[f32; 2 * @K * N + N - 3], %t: T) -> bool where E: float, : eq @10:1..12:2 {
+fn @same[dtype E, N, ..S, type T](%a: tensor[E; ..S, N], %b: tensor[f32; 2 * @K * N + N - 3], %t: T) -> bool where E: float, : eq @10:1..12:2 {
   %0 = eq %t, %t : bool @11:5..11:11
   return %0 @11:5..11:11
 }

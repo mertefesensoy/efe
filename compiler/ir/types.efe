@@ -193,11 +193,11 @@ fn head(r0: Reader) -> Reader {
             r.c = source.eat(r.c, "()");
             r.ty = m.TypeId(n: m.UNIT);
         }
-        123 | 95 => { r = elem(r); r = scalar(r, from); }
+        123 => { r = elem(r); r = scalar(r, from); }
         _ => {
             r.c = token.ident(r.c, "a type");
             if r.c.ok {
-                r = bare_word(r, from);
+                r = if r.c.text == "_" { scalar(r, from) } else { bare_word(r, from) };
             }
         }
     }
@@ -212,10 +212,19 @@ fn scalar(r0: Reader, from: i64) -> Reader {
     }
     let text = r.c.text;
     let e = elem_named(r, text);
-    // `s` keeps an element-type variable apart from a type parameter of the
-    // same name in another function.
-    r = intern(r, "s" + text, m.Type.Tensor(elem: e, ranked: true, dims: []));
+    // `s:` keeps an element-type variable apart from a type parameter of the
+    // same name in another function, and from every word.
+    r = intern(r, "s:" + text, m.Type.Tensor(elem: e, ranked: true, dims: []));
     r
+}
+
+/// True if `text` has a meaning of its own in a type, so that no element-type
+/// variable or type parameter is called that.
+pub fn is_word(text: str) -> bool {
+    match text {
+        "str" | "range" | "never" | "unknown" | "own" | "list" | "map" | "tensor" => true,
+        _ => words.elem(text) != Option.None,
+    }
 }
 
 /// The type that the word just read stands for (decision 256).
@@ -238,7 +247,7 @@ fn bare_word(r0: Reader, from: i64) -> Reader {
             r.named = true;
             match kind {
                 m.VarKind.Elem => scalar(r, from),
-                m.VarKind.Type => intern(r, "p" + text, m.Type.Param(name: text)),
+                m.VarKind.Type => intern(r, "p:" + text, m.Type.Param(name: text)),
                 _ => fail(r, from, f"`{text}` is a size here, not a type"),
             }
         }

@@ -272,6 +272,12 @@ fn scan(src: str) -> list[Decl] {
     out
 }
 
+/// True if the prelude can have this declaration: it has enums and functions, and
+/// no module of its own.
+fn in_prelude(d: Decl) -> bool {
+    (d.word == "enum" || d.word == "fn") && m.module_part(d.name) == "std"
+}
+
 /// Where a declaration's kind comes in a file.
 fn group(d: Decl) -> i64 {
     match d.word {
@@ -290,6 +296,9 @@ fn heads(p0: Parser, decls: list[Decl]) -> Parser {
     let resume = p.t.c.pos;
     for d in decls {
         let twice = f"`@{d.name}` is declared twice";
+        if m.is_prelude(d.name) && !in_prelude(d) {
+            p = fail(p, d.at, "the prelude has only enums and functions, called `@std.` and one name");
+        }
         match d.word {
             "global" => {
                 if has(p.t.globals, d.name) { p = fail(p, d.at, twice); }
@@ -322,7 +331,16 @@ fn heads(p0: Parser, decls: list[Decl]) -> Parser {
 
 // ----- Declarations (section 7) -----
 
-/// Reads `[B, ..S, dtype E, type T]`, or nothing, into `vars`.
+/// Where a variable's kind comes in brackets.
+fn place(kind: m.VarKind) -> i64 {
+    match kind {
+        m.VarKind.Elem => 0,
+        m.VarKind.Size | m.VarKind.Rank => 1,
+        m.VarKind.Type => 2,
+    }
+}
+
+/// Reads `[dtype E, B, ..S, type T]`, or nothing, into `vars`.
 fn brackets(p0: Parser, owner: str) -> Parser {
     let mut p = p0;
     p.vars = [];
@@ -359,9 +377,12 @@ fn brackets(p0: Parser, owner: str) -> Parser {
         if has(seen, name) {
             p = fail(p, at, f"`{name}` is declared twice");
         }
-        if kind != m.VarKind.Type && len(p.vars) > 0 {
-            if p.vars[len(p.vars) - 1].kind == m.VarKind.Type {
-                p = fail(p, at, "type parameters come last");
+        if name == "_" || (kind == m.VarKind.Elem || kind == m.VarKind.Type) && types.is_word(name) {
+            p = fail(p, at, f"a variable of this kind can't be called `{name}`, which has a meaning of its own in a type");
+        }
+        if len(p.vars) > 0 {
+            if place(kind) < place(p.vars[len(p.vars) - 1].kind) {
+                p = fail(p, at, "element-type variables come first and type parameters last");
             }
         }
         seen[name] = true;
@@ -627,7 +648,7 @@ fn global_header(p0: Parser, d: Decl, index: i64) -> Parser {
         let at = p.t.c.pos;
         p.t.c.pos = at + 8;
         let weak = match p.t.types[ty.n] {
-            m.Type.Tensor(elem, ..) => elem == m.Elem.WeakInt || elem == m.Elem.WeakFloat,
+            m.Type.Tensor(elem, ranked, dims) => ranked && len(dims) == 0 && (elem == m.Elem.WeakInt || elem == m.Elem.WeakFloat),
             _ => false,
         };
         if !weak {
@@ -1066,6 +1087,9 @@ fn arm(p0: Parser, f0: Frame, value: m.ValueId) -> Parser {
                         p = integer(p);
                         end = p.t.c.text;
                     }
+                    if start == "" && end == "" {
+                        p = fail(p, from, "a range has a start, an end or both");
+                    }
                     patterns = push(patterns, m.Pattern.Range(start: start, end: end));
                 } else {
                     patterns = push(patterns, m.Pattern.Int(digits: start));
@@ -1484,7 +1508,12 @@ fn op_line(p0: Parser) -> Parser {
         }
         if ty.n == m.UNIT {
             p.units = push(p.units, id);
+            if line == Line.Value || line == Line.ValueRegion {
+                p = fail(p, at, f"`{word}` never has the type `()`");
+            }
         }
+    } else if word == "const" && p.kind != m.Kind.Const(value: m.Const.Unit) {
+        p = fail(p, at, "only `const ()` can leave its number and type out");
     }
     p = eat(p, " ");
     let there = p.t.c.pos;
