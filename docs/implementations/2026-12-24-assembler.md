@@ -286,7 +286,9 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 
 - **Done:** draft 8. Data in `.text` is refused, the input that stopped the assembler gives an error, and the contract's list of forms is a test.
 - **Not confirmed:** the author searched about 51,000 lines for another input that stops the assembler and found none, but the run that
-  should show that the search finds the old error hadn't started. No full test run since the commits for draft 8 is recorded here.
+  should show that the search finds the old error hadn't started.
+- **Full test run after draft 8** (added later that day): `cargo test --workspace` at 0885a82, debug, Windows, rustc 1.95.0: 100 groups, 1,233 passed,
+  none failed, 1 ignored (`footprint`, which is run by hand).
 - **Next:** the 28 SSE instructions (60 forms), then the table of AVX2 and F16C in `backend.md`.
 - **The independent check of the parser** (b64b80f) isn't finished. Its findings so far are in `_lead\probes\asm-check\txt\findings.out`: advice that
   misleads for names in capitals, and three breaks in strings that no test notices.
