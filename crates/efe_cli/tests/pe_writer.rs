@@ -4,6 +4,10 @@
 //! Every system checks the bytes: `pe_image` reads the program without any help from
 //! the writer, and [`matches`] compares what it finds with the object. Only Windows
 //! runs the programs, from Cargo's own folder for tests, `target/tmp`.
+//!
+//! Two tests make their own objects. `EFE_PEFUZZ` sets how many (24 by default, and twice
+//! as many changed texts), `EFE_PEFUZZ_SEED` the seed: `$env:EFE_PEFUZZ = "2000";
+//! cargo test --release -p efe_cli --test pe_writer fuzz -- --nocapture`.
 
 mod pe_image;
 
@@ -1362,33 +1366,37 @@ fn windows_corrects_the_addresses_that_a_program_uses() {
     });
 }
 
-/// Windows loads each program at an address of its own choice, and the program sends back
-/// its memory from there. Every byte must be the one that [`pe_image::Image::load`] expects
-/// for that address. Only what Windows writes into the import slots isn't known here.
+/// Runs a program that sends back the address of `_start` and its memory from there to its
+/// end. Every byte must be the one that [`pe_image::Image::load`] expects for the address
+/// that Windows chose. Only what Windows writes into the import slots isn't known here.
+#[cfg(windows)]
+fn loads_as_expected(folder: &Folder, name: &str, file: &[u8]) {
+    let image = pe_image::check(file).expect("a sound program");
+    let (output, exit) = run_program(folder, name, file);
+    assert_eq!(exit, Some(42), "{name}");
+    assert_eq!(output.len(), 8 + image.size - image.entry, "{name}");
+    let eight = |at: usize| u64::from_le_bytes(output[at..at + 8].try_into().expect("8 bytes"));
+    let base = eight(0) - image.entry as u64;
+    // Only then does the comparison show that Windows corrected anything.
+    assert_ne!(base, pe_image::PREFERRED, "{name}: Windows didn't move it");
+    let slot = |i: &pe_image::Import| eight(8 + i.slot - image.entry);
+    for i in &image.imports {
+        let inside = (base..base + image.size as u64).contains(&slot(i));
+        assert!(slot(i) != 0 && !inside, "{name}: {i:?} is {:#x}", slot(i));
+    }
+    let want = image.load(base, slot);
+    let differs = (image.entry..image.size).find(|&at| output[8 + at - image.entry] != want[at]);
+    assert_eq!(differs, None, "{name}, loaded at {base:#x}");
+}
+
+/// Windows loads each program at an address of its own choice, with every byte as expected.
 #[cfg(windows)]
 #[test]
 fn windows_loads_every_byte_as_expected_and_somewhere_else() {
     on_large_stack(|| {
         let folder = Folder::new("dump");
         for (name, file) in programs_with_addresses() {
-            let image = pe_image::check(file).expect("a sound program");
-            let (output, exit) = run_program(&folder, name, file);
-            assert_eq!(exit, Some(42), "{name}");
-            // The program starts with its first section, whose place is 0x1000.
-            assert_eq!(output.len(), 8 + image.size - 0x1000, "{name}");
-            let eight =
-                |at: usize| u64::from_le_bytes(output[at..at + 8].try_into().expect("8 bytes"));
-            let base = eight(0) - 0x1000;
-            // Only then does the comparison show that Windows corrected anything.
-            assert_ne!(base, pe_image::PREFERRED, "{name}: Windows didn't move it");
-            let slot = |i: &pe_image::Import| eight(8 + i.slot - 0x1000);
-            for i in &image.imports {
-                let inside = (base..base + image.size as u64).contains(&slot(i));
-                assert!(slot(i) != 0 && !inside, "{name}: {i:?} is {:#x}", slot(i));
-            }
-            let want = image.load(base, slot);
-            let differs = (0x1000..image.size).find(|&at| output[8 + at - 0x1000] != want[at]);
-            assert_eq!(differs, None, "{name}, loaded at {base:#x}");
+            loads_as_expected(&folder, name, file);
         }
     });
 }
@@ -1544,5 +1552,484 @@ fn windows_loses_its_way_without_the_unwind_tables() {
         assert_eq!(walks.len(), 1, "the filter didn't run");
         let inside = walks[0].found.iter().flatten().count();
         assert!(inside < 25, "{:x?}", walks[0].found);
+    });
+}
+
+// ----- Generated objects -----
+
+/// The generator of numbers in the project's other fuzzers.
+struct R(u64);
+
+impl R {
+    /// A number from 0 to `k` less 1.
+    fn n(&mut self, k: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % k as u64).expect("less than a usize")
+    }
+
+    fn one_of<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.n(items.len())]
+    }
+
+    /// True once in `k` times.
+    fn rarely(&mut self, k: usize) -> bool {
+        self.n(k) == 0
+    }
+
+    fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            items.swap(i, self.n(i + 1));
+        }
+    }
+}
+
+/// Three rounds of the [`SHAPES`]. From this number on, no case may be missing.
+const OBJECTS: usize = 24;
+
+/// How many objects to make, the seed, and the generator.
+fn fuzzing() -> (usize, u64, R) {
+    let env = |name: &str| std::env::var(name).ok();
+    let count = env("EFE_PEFUZZ").map_or(OBJECTS, |v| v.parse().expect("a number of objects"));
+    let seed = env("EFE_PEFUZZ_SEED").map_or(0x9E37_79B9_7F4A_7C15, |v| v.parse().expect("a seed"));
+    (count, seed, R(seed))
+}
+
+/// Functions that every Windows has, whose names have even and odd lengths.
+const FUNCTIONS: [(&str, &str); 12] = [
+    ("kernel32.dll", "GetTickCount"),
+    ("kernel32.dll", "Sleep"),
+    ("kernel32.dll", "lstrlenA"),
+    ("ntdll.dll", "RtlComputeCrc32"),
+    ("ntdll.dll", "RtlNtStatusToDosError"),
+    ("ws2_32.dll", "htons"),
+    ("ws2_32.dll", "ntohs"),
+    ("advapi32.dll", "RegCloseKey"),
+    ("msvcrt.dll", "strlen"),
+    ("msvcrt.dll", "abs"),
+    ("version.dll", "VerQueryValueW"),
+    ("bcrypt.dll", "BCryptGenRandom"),
+];
+
+/// A field to complete: its place in its section, its kind, and the symbol it leads to.
+type Field = (usize, &'static str, String);
+
+/// An object being made. The sections have their name, alignment, size and bytes.
+struct Making {
+    sections: Vec<(&'static str, usize, usize, Vec<u8>)>,
+    /// The name and the rest of the line, up to its number.
+    symbols: Vec<(String, String)>,
+    /// Those of each section, in the order of `sections`.
+    fields: Vec<Vec<Field>>,
+}
+
+impl Making {
+    fn section(&mut self, name: &'static str, align: usize, bytes: Vec<u8>) {
+        self.sections.push((name, align, bytes.len(), bytes));
+        self.fields.push(Vec::new());
+    }
+
+    /// Up to three symbols in the last section, often at its start or its end.
+    fn name_places(&mut self, r: &mut R) {
+        let (section, _, size, _) = self.sections.last().expect("there is one");
+        for _ in 0..r.n(4) {
+            let at = match r.n(4) {
+                0 => 0,
+                1 => *size,
+                _ => r.n(size + 1),
+            };
+            let name = format!("x.{}", self.symbols.len());
+            self.symbols.push((name, format!("{section} {at}")));
+        }
+    }
+
+    /// Puts fields into bytes `from..to` of section `k`: a few at random places, or as many
+    /// addresses as fit. Where there is room, one lies across the end of a page.
+    fn add_fields(&mut self, r: &mut R, shape: usize, k: usize, from: usize, to: usize) {
+        let mut taken: Vec<(usize, usize)> = Vec::new();
+        let mut wanted: Vec<(usize, &'static str)> = Vec::new();
+        let kinds: &[&'static str] = match shape {
+            NO_ADDRESS => &["rel32", "rva32"],
+            _ => &["addr64", "rel32", "rva32"],
+        };
+        if shape == FULL {
+            let first = from + r.n(8);
+            wanted.extend((first..to).step_by(8).map(|at| (at, "addr64")));
+        } else {
+            for page in (4096..to + 1).step_by(4096) {
+                let how = if shape == ACROSS {
+                    "addr64"
+                } else {
+                    r.one_of(kinds)
+                };
+                wanted.push((page - 1 - r.n(7), how));
+            }
+            for _ in 0..r.n(12) {
+                wanted.push((from + r.n(to - from + 1), r.one_of(kinds)));
+            }
+        }
+        for (at, how) in wanted {
+            let end = at + if how == "addr64" { 8 } else { 4 };
+            if at < from || end > to || taken.iter().any(|t| at < t.1 && t.0 < end) {
+                continue;
+            }
+            taken.push((at, end));
+            let symbol = self.symbols[r.n(self.symbols.len())].0.clone();
+            // The largest steps back lead to the program's start, and not before it.
+            let small = i64::try_from(r.n(5000)).expect("small");
+            let addend = match (how, r.n(4)) {
+                (_, 0) => 0,
+                ("addr64", 1) => r.one_of(&[1 << 32, 1 << 62, -0x1_4000_1000]),
+                ("rva32", 1) => r.one_of(&[0x7FFF_FFFF, 1 << 20, -4096]),
+                ("rel32", 1) => r.one_of(&[1 << 30, -(1 << 30)]),
+                ("rva32", _) => small,
+                _ => small - 2500,
+            };
+            self.sections[k].3[at..end].copy_from_slice(&addend.to_le_bytes()[..end - at]);
+            self.fields[k].push((at, how, symbol));
+        }
+    }
+
+    fn text(mut self, r: &mut R) -> String {
+        let mut out = "object 1\n".to_owned();
+        for (name, align, size, bytes) in &self.sections {
+            out += &format!("section {name} align {align} size {size}\n{}", rows(bytes));
+        }
+        r.shuffle(&mut self.symbols);
+        for (name, rest) in &self.symbols {
+            let word = if name.starts_with("__imp_") {
+                "import"
+            } else {
+                "symbol"
+            };
+            out += &format!("{word} {name} {rest} line {}\n", 1 + r.n(99_999));
+        }
+        for (section, mut fields) in self.sections.iter().zip(self.fields) {
+            fields.sort();
+            for (at, how, symbol) in fields {
+                let line = 1 + r.n(99_999);
+                out += &format!("reloc {} {at} {how} {symbol} line {line}\n", section.0);
+            }
+        }
+        out
+    }
+}
+
+/// A number of bytes, now and then next to a sector's or a page's.
+fn some_size(r: &mut R) -> usize {
+    match r.n(10) {
+        0 => r.one_of(&[1, 511, 512, 513]),
+        1 => r.one_of(&[4095, 4096, 4097, 4100]),
+        _ => 1 + r.n(200),
+    }
+}
+
+fn some_bytes(r: &mut R, size: usize) -> Vec<u8> {
+    (1..=251).cycle().skip(r.n(251)).take(size).collect()
+}
+
+/// What is rare by chance has a turn of its own: object `i` has the shape `i % SHAPES`.
+/// The other shapes force nothing.
+const SHAPES: usize = 8;
+/// `.data` is larger than a page and full of addresses.
+const FULL: usize = 0;
+/// An address of `.data` starts in one page and ends in the next.
+const ACROSS: usize = 1;
+const NO_ADDRESS: usize = 2;
+const RECORDS_WITHOUT_FUNCTIONS: usize = 3;
+const TWO_PAGES_OF_CODE: usize = 4;
+
+/// The text of a random object around the code of [`DUMP`], which the writer has to accept.
+fn generated(r: &mut R, shape: usize) -> String {
+    let dump = object(DUMP);
+    let code = &dump.sections[0].3;
+    let mut m = Making {
+        sections: Vec::new(),
+        symbols: Vec::new(),
+        fields: Vec::new(),
+    };
+    let align = |r: &mut R| 1 << r.n(13);
+
+    let before = r.one_of(&[0, 0, 1, 16, 100]);
+    let after = match shape {
+        TWO_PAGES_OF_CODE => 4096 + r.n(100),
+        _ if r.rarely(3) => 0,
+        _ => some_size(r),
+    };
+    let mut text = some_bytes(r, before);
+    text.extend(code);
+    text.extend(some_bytes(r, after));
+    m.section(".text", align(r), text);
+    m.symbols
+        .push(("_start".to_owned(), format!(".text {before}")));
+    m.name_places(r);
+    if !r.rarely(3) {
+        let (size, align) = (some_size(r), align(r));
+        m.section(".rdata", align, some_bytes(r, size));
+        m.name_places(r);
+    }
+    let paged = shape == FULL || shape == ACROSS;
+    if paged || !r.rarely(3) {
+        let size = if paged { 4104 + r.n(20) } else { some_size(r) };
+        let align = align(r);
+        m.section(".data", align, some_bytes(r, size));
+        m.name_places(r);
+    }
+    let last_with_fields = m.sections.len();
+    if r.rarely(2) {
+        let other = 1 + r.n(20_000);
+        let size = r.one_of(&[1, 4096, 4097, 70_000, other]);
+        m.sections.push((".bss", align(r), size, Vec::new()));
+        m.fields.push(Vec::new());
+        m.name_places(r);
+    }
+
+    // The imports, each with its symbol. `text` brings them all into a random order.
+    let own = dump.symbols.iter().filter_map(|(_, p)| match p {
+        Place::Import(dll, name) => Some((dll.as_str(), name.as_str())),
+        Place::In(..) => None,
+    });
+    let mut imports: Vec<(&str, &str)> = own.collect();
+    let mut more = FUNCTIONS;
+    r.shuffle(&mut more);
+    imports.extend(&more[..r.n(6)]);
+    for (dll, name) in imports {
+        m.symbols
+            .push((format!("__imp_{name}"), format!("{dll} {name}")));
+    }
+
+    // Unwind records: one for a function without a prologue, then others for the frame of
+    // `push rbp; mov rbp, rsp`, whose prologue has 4 bytes.
+    let tables = shape == RECORDS_WITHOUT_FUNCTIONS || !r.rarely(4);
+    let mut functions = Vec::new();
+    if tables && shape != RECORDS_WITHOUT_FUNCTIONS {
+        let size = m.sections[0].2;
+        let mut cuts: Vec<usize> = (0..2 + r.n(8)).map(|_| r.n(size + 1)).collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        for pair in cuts.windows(2) {
+            if !r.rarely(4) {
+                functions.push((pair[0], pair[1]));
+            }
+        }
+    }
+    if tables {
+        let long = [1, 4, 2, 5, 4, 3, 1, 0x50];
+        let mut records = vec![1, 0, 0, 0];
+        let count = 1 + r.n(3);
+        (0..count).for_each(|_| records.extend(long));
+        if !functions.is_empty() {
+            let mut bytes = Vec::new();
+            let mut fields: Vec<Field> = Vec::new();
+            for &(start, end) in &functions {
+                let record = match end - start {
+                    0..4 => 0,
+                    _ => 4 + 8 * r.n(count),
+                };
+                let from_start = |at: usize| {
+                    let at = i32::try_from(at).expect("small");
+                    at - i32::try_from(before).expect("small")
+                };
+                let record = i32::try_from(record).expect("small");
+                let places = [
+                    (from_start(start), "_start"),
+                    (from_start(end), "_start"),
+                    (record, "unwind.0"),
+                ];
+                for (addend, symbol) in places {
+                    fields.push((bytes.len(), "rva32", symbol.to_owned()));
+                    bytes.extend(addend.to_le_bytes());
+                }
+            }
+            m.section(".pdata", 4, bytes);
+            *m.fields.last_mut().expect("just added") = fields;
+        }
+        m.section(".xdata", 4, records);
+        m.symbols
+            .push(("unwind.0".to_owned(), ".xdata 0".to_owned()));
+    }
+
+    // `DUMP`'s own fields, and others around its code and in the other sections.
+    for (_, at, _, symbol) in &dump.relocs {
+        m.fields[0].push((before + at, "rel32", symbol.clone()));
+    }
+    let size = m.sections[0].2;
+    m.add_fields(r, shape, 0, 0, before);
+    m.add_fields(r, shape, 0, before + code.len(), size);
+    for k in 1..last_with_fields {
+        let size = m.sections[k].2;
+        m.add_fields(r, shape, k, 0, size);
+    }
+    m.text(r)
+}
+
+/// Random objects: the writer takes each one, the checker finds every byte as the object
+/// says, and Windows loads the program like the checker's own loader does.
+#[test]
+fn fuzz_generated_objects_are_sound_programs() {
+    let (count, seed, mut r) = fuzzing();
+    on_large_stack(|| {
+        let folder = Folder::new("fuzz");
+        let mut seen: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for i in 0..count {
+            let text = generated(&mut r, i % SHAPES);
+            let name = format!("object {i} of seed {seed}");
+            let mut file = folder
+                .write(&text)
+                .unwrap_or_else(|e| panic!("{name}: {e}\n{text}"));
+            matches(&object(&text), &file).unwrap_or_else(|e| panic!("{name}: {e}\n{text}"));
+
+            let image = pe_image::check(&file).expect("a sound program");
+            let has = |name: &str| image.section(name).is_some();
+            let crosses = |at: &usize| at % 4096 > 4088;
+            let dlls = image.imports.windows(2).filter(|w| w[0].dll != w[1].dll);
+            for (what, is) in [
+                ("no .rdata of its own", !text.contains("section .rdata")),
+                (".data", has(".data")),
+                (".bss", has(".bss")),
+                (".pdata", has(".pdata")),
+                (".xdata without .pdata", has(".xdata") && !has(".pdata")),
+                ("no .reloc", !has(".reloc")),
+                (
+                    "an address across pages",
+                    image.addresses.iter().any(crosses),
+                ),
+                ("more than 100 addresses", image.addresses.len() > 100),
+                ("three DLLs or more", dlls.count() >= 2),
+                ("an entry after other bytes", image.entry > 0x1000),
+                ("more than one page of code", image.sections[0].size > 4096),
+            ] {
+                *seen.entry(what).or_default() += usize::from(is);
+            }
+
+            // The number of bytes to send, in `mov r8d, 0`, 76 bytes after `_start`.
+            let at = image.sections[0].at + image.entry - 0x1000 + 76;
+            let size = u32::try_from(image.size - image.entry).expect("small");
+            assert_eq!(file[at - 2..at + 4], [0x41, 0xB8, 0, 0, 0, 0]);
+            file[at..at + 4].copy_from_slice(&size.to_le_bytes());
+            #[cfg(windows)]
+            loads_as_expected(&folder, &name, &file);
+        }
+        println!("{count} objects of seed {seed}: {seen:?}");
+        if count >= OBJECTS {
+            assert!(seen.values().all(|&n| n > 0), "a case is missing: {seen:?}");
+        }
+    });
+}
+
+/// `text` with a number, a word or a line changed.
+fn with_a_change(r: &mut R, text: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let i = 1 + r.n(lines.len() - 1);
+    // Numbers that a size could have, at the ends of 32 bits, and too large for the reader.
+    // None makes a program that is large and still allowed: loading it here takes its size.
+    const NUMBERS: [&str; 16] = [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "8",
+        "12",
+        "511",
+        "4096",
+        "4097",
+        "65536",
+        "2147483647",
+        "2147483648",
+        "4294967296",
+        "999999999999999999",
+        "9223372036854775808",
+    ];
+    let mut words: Vec<String> = lines[i].split(' ').map(str::to_owned).collect();
+    let numbers: Vec<usize> = (0..words.len())
+        .filter(|&k| k > 1 && words[k].parse::<usize>().is_ok())
+        .collect();
+    match r.n(8) {
+        0 => {
+            lines.remove(i);
+        }
+        1 => {
+            let line = lines[i].clone();
+            lines.insert(1 + r.n(lines.len()), line);
+        }
+        2 => {
+            let line = lines.remove(i);
+            lines.insert(1 + r.n(lines.len()), line);
+        }
+        k if k < 5 || numbers.is_empty() && !lines[i].starts_with("  ") => {
+            let other = &lines[1 + r.n(lines.len() - 1)];
+            let others: Vec<&str> = other.split(' ').collect();
+            let word = r.one_of(&others).to_owned();
+            let k = r.n(words.len());
+            words[k] = word;
+            lines[i] = words.join(" ");
+        }
+        _ if lines[i].starts_with("  ") => {
+            // Four bytes at the ends of a field's range.
+            let from = 2 + r.n(words.len() - 2);
+            let field = r.one_of(&["ff ff ff 7f", "00 00 00 80", "ff ff ff ff", "00 f0 ff 7f"]);
+            for (word, byte) in words[from..].iter_mut().zip(field.split(' ')) {
+                byte.clone_into(word);
+            }
+            lines[i] = words.join(" ");
+        }
+        k => {
+            let at = r.one_of(&numbers);
+            let old: usize = words[at].parse().expect("just tried");
+            words[at] = match k {
+                5 => r.one_of(&NUMBERS).to_owned(),
+                6 => (old + 1 + r.n(9)).to_string(),
+                _ => old.saturating_sub(1 + r.n(9)).to_string(),
+            };
+            lines[i] = words.join(" ");
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+/// Random changes to random texts: an error with a message, or a sound program. The
+/// interpreter stopping would fail the test, and so would a file after an error. Nothing
+/// that comes out here is run.
+#[test]
+fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
+    let (count, seed, mut r) = fuzzing();
+    on_large_stack(|| {
+        let folder = Folder::new("changes");
+        let (mut sound, mut functions, mut by_reader, mut by_writer) = (0, 0, 0, 0);
+        for i in 0..2 * count {
+            let mut text = generated(&mut r, i % SHAPES);
+            for _ in 0..1 + r.n(3) {
+                text = with_a_change(&mut r, &text);
+            }
+            let name = format!("text {i} of seed {seed}");
+            match folder.write(&text) {
+                Ok(file) => match matches(&object(&text), &file) {
+                    Ok(()) => sound += 1,
+                    // The writer checks neither that a function is in `.text` nor what is in
+                    // an unwind record.
+                    Err(e) if e.ends_with(" is out of place") || e.contains("unwind record") => {
+                        assert!(text.contains("section .pdata"), "{name}: {e}\n{text}");
+                        functions += 1;
+                    }
+                    Err(e) => panic!("{name}: {e}\n{text}"),
+                },
+                Err(e) if e.starts_with(": ") => by_writer += 1,
+                Err(e) => {
+                    let place = e.split(": ").next().expect("there is a first part");
+                    let numbers = place.split(':').skip(1).map(str::parse::<usize>);
+                    assert_eq!(numbers.flatten().count(), 2, "{name}: {e}\n{text}");
+                    by_reader += 1;
+                }
+            }
+        }
+        println!(
+            "seed {seed}: {sound} sound programs, {functions} with functions that only the \
+             checker refuses, {by_reader} refused by the reader, {by_writer} by the writer"
+        );
+        if count >= OBJECTS {
+            assert!(sound.min(by_reader).min(by_writer) > 0, "a case is missing");
+        }
     });
 }
