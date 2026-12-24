@@ -652,6 +652,25 @@ and the write that follows copies what is shared. The next pass of the loop find
 same holds for a field of a value that isn't in a variable, such as the parameter in
 `St(out: st.out + "x", n: st.n)`: nothing reads `st.out` again, but the caller may still hold `st`.
 
+**A write further inside has a second read of its own.** This is `st.a.out = st.a.out + t`:
+
+```text
+  %9 = local.get $st : @St @7:20..7:22
+  %10 = field %9.a : @In @7:20..7:24
+  %11 = field %10.out : str @7:20..7:28        the first read: the text
+  %13 = add %11, %12 : str @7:20..7:34
+  %14 = local.get $st : @St @7:9..7:11
+  %15 = field %14.a : @In @7:9..7:13           the second read: the struct around it
+  %16 = field_set %15.out, %13 : @In @7:9..7:17
+  %17 = field_set %14.a, %16 : @St @7:9..7:13
+  local.set $st, %17 @7:9..7:35
+```
+
+`%15` is a field of a value that nothing reads again, so it moves out as well, and `$st` has a 0 in
+place of `a` until `%17`. **If the first read moves, the second has to move too.** If it shared, `a`
+would have a count of 2 at `%16`, which would copy it on each pass, with the 0 of `out` in it. The
+result would stay right, but the loop wouldn't stay linear (run in the model).
+
 | Source | Linear, because |
 |---|---|
 | `xs = push(xs, v)`, `s = s + t` | The variable's last read moves |
@@ -660,23 +679,45 @@ same holds for a field of a value that isn't in a variable, such as the paramete
 | `st.w[i] = v` | As for a field, then one store |
 | `x = step(x)`, `St(out: st.out + "x", n: st.n)` | Arguments and fields of a value read once move |
 | `s = match s { S.A(xs: xs) => S.A(xs: push(xs, v)), … }` | The binding gets its count, then the enum is dropped on the way into the arm and freed, so the list is back at 1 |
+| `let a = p.a; let w = p; p.a = push(a, v)`, if of `w` only `w.b` is used | The part is out while the struct is shared. `field_set` copies the struct with a 0 in it, and the list isn't copied |
 | `a[i].xs = push(a[i].xs, v)` | **Not linear, in the seed neither:** a path ends at its first index |
 
 Moves change cost, never a result (decision 292), and never where a limit stops the program (F14,
 section 9). So native code must be linear wherever the seed is, and needn't copy where the seed
-copies. Until gradual code (increment 7), a read whose struct may still be checked before it is
-refilled shares instead of moving. It then copies, and stays correct.
+copies. Until gradual code (increment 7), a read shares instead of moving if its struct, list or map
+may still be checked whole before the part is back. A write to a `list[unknown]`, for example, may
+convert the other items (read). Such code copies, and stays correct.
 
 ### A part that moved out
 
 From the read that takes a part to the write that puts one back, the object has a 0 in its place.
-**Exactly two things may meet that 0, and both test for it:**
+**Exactly three things may meet that 0, and each tests for it:**
 
 1. **The write that replaces the part,** `field_set` or `index_set`. It stores the new part, and
    then drops the old one unless that is 0.
 2. **The walk that frees the object,** if the object dies first: after
    `St(out: st.out + "x", n: st.n)`, at a `return` before the write, or if the whole variable is
    set.
+3. **The copy that a write makes** because somebody else holds the struct, list, map or layer. It
+   takes the 0 over as it is, and counts nothing.
+
+The third comes up if somebody reads the whole object while the part is out, but uses only other
+parts of it:
+
+```text
+let a = p.a;          // p has a count of 1, and nothing reads p.a again before the write: 0 is left
+let w = p;            // a second holder. Of w only w.b is used
+p.a = a + "x";        // the struct is shared now, so field_set copies it, and the 0 with it
+print(p, w.b);
+```
+
+The new object then gets the new part. The old one keeps its 0, and **nobody reads that:** when the
+part was taken, the variable was the only holder. So everybody who holds the object later has it
+from a read of that variable, and the analysis follows what each such read is used for. If one of
+them led to `p.a`, or to a place that isn't followed, as a call, another object or another variable,
+the part would have been shared, not taken. The seed takes it here too. A loop of these lines with a
+`push`, 20,000, 40,000 and 80,000 times, took it 0.06, 0.10 and 0.14 s. With `w.a` in place of `w.b`
+the first two took 0.33 and 0.69 s (run).
 
 **The program has to test, because the backend can't know the answer.** Whether the part moved
 depends on a count, and after a branch also on the way. In `st.out = if c { st.out + p } else { q }`
@@ -711,16 +752,13 @@ It ran in a loop, with a struct that was held once and with one that became shar
 lines of the test, the program ended with an access violation, because `drop` reads a count at
 address 0.
 
-- **`drop` and `drop_later` don't test.** Everywhere else an address of 0 is a mistake, which should
-  stop the program. The test looks at a register, not at memory. So it stands before them, in the
-  code of the write, and in the runtime as `if old != 0 { raw.drop(old); }`.
-- **The copy of a shared object never meets a 0.** A part moves only out of objects with a count of
-  1, and nothing reads the whole object before the write, or the part wouldn't have moved. Another
-  part may be read meanwhile, as in `xs[0] = push(xs[0], at(xs[1], 0))`. That read may give the
-  outer list a second count for a moment, but takes it back before the write.
+- **`keep`, `drop` and `drop_later` don't test.** Everywhere else an address of 0 is a mistake, which
+  should stop the program. The test looks at a register, not at memory. So it stands before them, in
+  the code of the write, and in the runtime as `if old != 0 { raw.drop(old); }`, and for a copy as
+  `if part != 0 { raw.keep(part); }`.
 - **A part of two words** (section 4) keeps its code when it moves out, and only its payload becomes
-  0. So a write and the walk look at the code first. If it is an object's, a payload of 0 means that
-  the object moved out. With the code of a number, it is the number 0.
+  0. So the write, the walk and the copy look at the code first. If it is an object's, a payload of
+  0 means that the object moved out. With the code of a number, it is the number 0.
 - **A part without a count,** such as a number, never moves out. It is read, and stays where it is.
 
 ### `push` in place, in full
@@ -1601,6 +1639,10 @@ If either is, the code jumps to a cold block that makes the **ordinary call** of
 That call reaches its own check and reports the error, with the same text, place and notes. So
 nothing about the error is written twice. The seed counts both too, in the same order (decision 303,
 read).
+
+**The read takes the default, as the call would.** If the key exists, it drops the default, and
+otherwise the default is what it gives. `[]` is static, but in `m[k] = push(get_or(m, k, one(v)), v)`
+every pass would leave a list behind (run in the model).
 
 **When none of it is printed.** Without a cycle in the call graph, the deepest chain is known. (A
 `get_or` that moves is a call in this graph too.) If it is below 1,000, calls aren't counted.
@@ -2652,9 +2694,9 @@ in the IR (run by the coordinator).
 ## 13. What was checked
 
 Everything ran on one machine: Windows 11 build 26300, x86-64 with AVX2, other work running beside
-it. "The seed" is the release build of 17c4f1f, but of a24b0b4 in the rows for the third net and in
-the one for pipes, paths and `randint`. **Not run anywhere:** Linux, macOS, another processor, a
-debug build of the seed.
+it. "The seed" is the release build of 17c4f1f, but of a24b0b4 in the rows for the model of section
+6, for the third net, and for pipes, paths and `randint`. **Not run anywhere:** Linux, macOS,
+another processor, a debug build of the seed.
 
 **The assembly in this document.** A script copied it from the files that were run, changed its
 syntax to Microsoft's (`ml64` 14.44), and linked it with a throwaway runtime in C. This shows what
@@ -2671,12 +2713,12 @@ reads another syntax and may choose other encodings.
 | The processor check | Run | AVX2 found |
 | The direction flag | Read when a program without C's runtime starts, after `WriteFile` and after `VirtualAlloc`; and once set by hand, to see that the probe notices | Clear, all three times |
 | The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
-| **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 450 functions of 50 IR files: the goldens, the IR reader and own programs, with 615 `return`s | Nothing left, dropped twice, or read when empty |
-| The same model with real counts on a heap, against `efe run` | 20 programs; the IR reader itself, on five IR files; 600 random programs that share, change, branch, loop and return early, with map keys made at run time (seeds 51 to 56, 1,200 runs, here with the seed of a24b0b4). Each with parts taken out of their places and without | The same output, and no object alive at exit. Nothing but a write that replaces a part, and the walk, ever met the 0 of a part that moved out. The reader's writes met it 26,011 times on one file of 31 KB |
-| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
+| **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 718 functions of 72 IR files: the goldens, the IR reader and own programs, with 1,039 `return`s | Nothing left, dropped twice, or read when empty |
+| The same model with real counts on a heap, against `efe run` | 24 programs; the IR reader itself, on six IR files; 1,100 random programs that share, change, branch, loop and return early, with map keys made at run time. In 500 of them the whole object is also read while a part is out (seeds 51 to 56 and 71 to 75, 2,200 runs, with the seed of a24b0b4). Each with parts taken out of their places and without | The same output, and no object alive at exit. Nothing but the three things of section 6 ever met the 0 of a part that moved out. The copy met it 502 times, all in the 500 programs. The reader's writes met it 26,011 times on one file of 31 KB |
+| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand. And 87 planted mistakes: a wrong test for 0, a copy that keeps the 0, a key without its count, one operand in the wrong column, a type taken as one without a count | A fault for each rule and for 85 of the mistakes. In the other two the value has no count: a `bool` in an untyped variable, and a constant text |
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
-| The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
+| The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
 | The second net for counts | A script, on 89 ways to reach a count, to change `rsp`, `rbp` or what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 33 harmless pieces; the 396 lines of listings here, 2,303 lines of the files they come from, and the 299 lines of the first two expected texts and of `raw.s` in increment 1 | All 99 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of Windows and of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
 | The third net for counts | A script, on 33 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, and the places of a report. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
@@ -2710,12 +2752,14 @@ knows no parts of two words, so the rule for their 0 is only worked out. It know
 no limits and few conversions, and it stops where the seed reports a runtime error. **An earlier
 version of the model** passed over a 0 wherever it met one, and its map keys were plain Python
 values without a count. So it couldn't show that a write has to expect a 0, and has to drop a key
-that the map has already. The second independent check found both, and this version counts keys as
-it counts values. **Most goldens were checked on their steps only,** because they have no `main` or
-use tensors, layers, `grad` or conversions that the model doesn't run. Two programs that it did run
-are left out of the 20, since their output differs for reasons without a count in them:
-`int_floats.efe` needs whole-number constants rounded to `f32`, and a probe for F14 stops at the
-limit of 1,000 calls.
+that the map has already. The second independent check found both. **The next version** shared a part
+if the whole object was read before the write, so it never showed that a copy can meet the 0. The
+fourth check found that with a model of its own, which also takes parts out before branches. This
+version takes the part there, and also if other parts are written in between. **Most goldens were
+checked on their steps only,** because they have no `main` or use tensors, layers, `grad` or
+conversions that the model doesn't run. Two programs that it did run are left out of the 24, since
+their output differs for reasons without a count in them: `int_floats.efe` needs whole-number
+constants rounded to `f32`, and a probe for F14 stops at the limit of 1,000 calls.
 
 **Assumed:** Microsoft's documented forms of epilogues, the names of Windows functions, 1 MiB being
 enough for Windows' own frames, 4 cycles for an addition, and that programs written this way are
@@ -2794,8 +2838,8 @@ wait, a native program can stop where the seed goes on. Unlike those two, it sta
 
 1. **Section 6, the table of taken operands and the rule for each step.** The model found no way
    that forgets an object or drops it twice, but it follows this table. Is an op in the wrong
-   column? And is there a part that is taken out of its place, and then read or shared before it is
-   refilled, in code that isn't one straight piece?
+   column? And is there a part that is taken out of its place, and then read before it is refilled,
+   in code that isn't one straight piece?
 2. **Section 4, P1 and the empty list:** typed code trusts its step only after the bounds check. Is
    there an op on a `list[i64]` that reads storage without one, when the list carries nothing or
    something else?

@@ -154,6 +154,17 @@ to count as `_` there. The seed does it that way, and the IR prints `M[_]` and `
   object as its frame. Two simple rules close it, one for `rbp` and one for `rsp`.
 - **Open, for the owner:** whether each line goes out at once, as in the seed (finding 3). The text says nothing about it yet.
 
+Then what belongs before increments 3 and 4:
+
+- **A third thing meets the 0 of a part that moved out:** the copy that a write makes of a shared object. The text said that it never does. It does if the whole
+  is read while the part is out, but only other parts of it are used, and the seed takes the part there. The copy now takes the 0 over. My model had hidden
+  this once more, since it shared the part in that case. It takes it now, and the fault "the copy keeps the 0" is among the planted ones.
+- **The nested write** `st.a.out = st.a.out + t` has a second read, of `a`. The document shows its IR, and says that the second read has to move if the first
+  does. The reverse isn't so: for `st.a.n = st.a.n + 1` the first read never moves, because a number has no count, and the second still has to, or `a` is copied on each pass
+  (run in the model: 5 copies in 5 passes).
+- **The default of a `get_or` that moves** is dropped if the key exists. Nobody owned it before.
+- In gradual code, a list and a map may be checked whole before the part is back, like a struct.
+
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
 starts a program that way, and nothing can change it. The runtime's `math.exp` and a user's module of that name differ
@@ -251,6 +262,10 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - **The two nets, after the fourth check,** with the same scripts and the `efe.exe` of a24b0b4: the scan finds 99 of 99 planted pieces and accepts 33 harmless ones, and of the
   checker's 47 lines still 42. The third net accepts 33 right functions, and the runtime of increment 1 as it stood on 2026-12-25. Of 57 mistakes it finds 48, or 45 in a file that may call `plain`
   and `numbers`. Neither has anything against the listings here, or against `slice.s`, `calls.s` and `raw.s` of that day.
+- **The model of section 6, after the fourth check** (`own.py`, `run.py`, `places.py`, `plant.py` and `gen44.py`), with that `efe.exe`: 718 functions of 72 IR files on every way through them,
+  24 programs, the IR reader on six files, and 1,100 random programs, 2,200 runs, none wrong and no object left. In the 500 new ones the copy took over a 0 502 times. In the 600 older
+  ones it never did, so they couldn't have found this. Of 87 planted mistakes 85 were noticed, and the other two change nothing, since the value has no count. An analysis that takes too much
+  failed in 11 of 80 runs. The checker's own model, which also takes parts before branches and with early returns, was right with the new rule in 460 programs.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
@@ -272,10 +287,11 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
-- **Not checked by anybody else yet:** B1, and the changes after the third check.
-- **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points. Nobody has checked these changes yet.
+- **Not checked by anybody else yet:** the changes after the fourth check (`_lead\reviews\backend-7a4ab81.md`), which looked at B1 and at the changes after the third.
+- **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
+  those of the fourth but one: whether each line goes out at once waits for the owner.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
-- With the seed of a24b0b4 only the checks for those six points have run (section 6). The other figures here come from 17c4f1f.
+- With the seed of a24b0b4 only the checks for the third and the fourth check, F17 and the model have run (section 6). The other figures here come from 17c4f1f.
 
 ## 7. Related Docs
 
