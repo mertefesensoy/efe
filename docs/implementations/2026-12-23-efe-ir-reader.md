@@ -474,6 +474,13 @@ Run on Windows 11 with rustc 1.95.0:
   (`global.get`, sizes, layouts, calls, methods by name, or going on when a method makes
   another layer) makes the reader accept that route's file. Counting every layer instead
   of those that can exist makes it refuse `valid-method-only-in-main`.
+- **Again on the final reader**, at `0e500e2`: the files above, and the IR of 5,386 new
+  programs (seeds 99101 to 99106), 17,203 files in all, come back exactly. Of the pairs of
+  swapped globals, both refuse the same 812. The reader's own IR is now 958,392 bytes. Of 10,000
+  changed goldens (seed 99110), 9,599 were refused with a place and a reason, and 401 came back.
+  1,244 debug and 1,245 release tests pass.
+- **The specification's sentences.** `spec_text.rs` finds each of them in the text and runs its
+  programs.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
   other programs come back exactly, and 5,200 edited files give no internal error. It
   asked for the append above.
