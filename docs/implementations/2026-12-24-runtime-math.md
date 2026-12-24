@@ -555,7 +555,8 @@ So a passing test shows the bound for the arguments that it tries, not that ever
 They break the promise of 0.5000001 ulp, but only for pairs that lie that close to a middle. Only a long sweep can
 meet one. The 20th fault showed that a term did nothing: the first sum of `ln |x|` loses no bits. The term is gone.
 
-*For `pow64`* 20 faults, all noticed.
+*For `pow64`* 20 faults, of which 19 are noticed. With the last, a result is 0 from `e^-745` on instead of `e^-746`. The exact
+result there is at most 0.569 of the smallest `f64`, so the error is within the 0.58 that the test allows.
 
 ## 7. Related Docs
 
