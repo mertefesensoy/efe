@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use asm_common::{compile, on_stack, run, text};
+use efe_interp::{Options, run_with_args};
 use efe_ir::Module;
 
 fn file(name: &str) -> PathBuf {
@@ -676,5 +677,194 @@ fn numbers_end_where_they_should() {
             "{src:?}: {got:?}"
         );
         agrees(src, &got);
+    }
+}
+
+/// Random numbers from a seed: xorshift64*.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        let high = self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32;
+        usize::try_from(high).expect("32 bits") % n
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}
+
+/// One to three good lines, changed in one place or in two.
+fn mutant(r: &mut Random, good: &[&str]) -> String {
+    const CHARS: &str = "\t\n\r\0\u{7f}\u{feff} é😀#\"\\,:;.$_+-*[]()0189abcdefglnrstx@LRX";
+    const PIECES: [&str; 40] = [
+        "0x",
+        "0X",
+        "-",
+        " - ",
+        " + ",
+        "*2",
+        "*1",
+        "*3",
+        ", ",
+        ",",
+        ":",
+        "[",
+        "]",
+        " ptr ",
+        "qword ",
+        "qword ptr [",
+        "rip + ",
+        "rax",
+        "rsp",
+        "eax",
+        "xmm1",
+        ".L",
+        ".L1",
+        ".L01",
+        "a.b",
+        "_x",
+        "foo",
+        "rep ",
+        "010",
+        "2147483648",
+        "9223372036854775808",
+        "18446744073709551615",
+        "18446744073709551616",
+        "0xcc",
+        "\\",
+        "\\303",
+        "\\400",
+        "\"",
+        "\n",
+        ".quad ",
+    ];
+    let mut lines = String::new();
+    for _ in 0..=r.below(3) {
+        lines.push_str(r.pick(good));
+        lines.push('\n');
+    }
+    let mut out: Vec<char> = lines.chars().collect();
+    let chars: Vec<char> = CHARS.chars().collect();
+    for _ in 0..=r.below(3) / 2 {
+        let at = r.below(out.len().max(1));
+        let end = (at + 1 + r.below(6)).min(out.len());
+        if out.is_empty() {
+            break;
+        }
+        match r.below(8) {
+            0 => out[at] = r.pick(&chars),
+            1 => drop(out.remove(at)),
+            2 => out.insert(at, out[at]),
+            3 => out.insert(at, r.pick(&chars)),
+            4 => drop(out.drain(at..end)),
+            5 => drop(out.splice(at..at, r.pick(&PIECES).chars())),
+            6 => {
+                // The rest of the line goes, or, now and then, the rest of the file.
+                let line = out[at..].iter().position(|c| *c == '\n');
+                let stop = line.filter(|_| r.below(4) > 0);
+                out.drain(at..stop.map_or(out.len(), |n| at + n));
+            }
+            _ => {
+                let part = out[at..end].to_vec();
+                let to = r.below(out.len());
+                out.splice(to..to, part);
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |v| v.parse().expect("a number"))
+}
+
+/// Changed text never stops the interpreter. What the parser accepts is what the
+/// reference accepts, with the same meaning, and both refuse the same line.
+/// `EFE_ASMTEXT_MUTANTS` and `EFE_ASMTEXT_SEED` give other texts.
+#[test]
+fn changed_text_is_read_or_refused() {
+    let count = setting("EFE_ASMTEXT_MUTANTS", 6000);
+    let seed = setting("EFE_ASMTEXT_SEED", 20_261_224);
+    let forms = text(&file("forms.s"));
+    let errors = errors();
+    // The refused texts too: a change may mend one, or break it in another way.
+    let good: Vec<&str> = forms
+        .lines()
+        .filter(|l| !l.is_empty())
+        .chain(errors.iter().map(|(src, _)| src.trim_end_matches('\n')))
+        .collect();
+    let accepted: usize = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|k| {
+                let good = &good;
+                scope.spawn(move || {
+                    let mut r = Random((seed + k).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                    let mut accepted = 0;
+                    for _ in 0..count.div_ceil(4 * 50) {
+                        // Good lines come three times as often as refused ones.
+                        let sources: Vec<String> = (0..50)
+                            .map(|_| {
+                                let only = if r.below(4) > 0 { 140 } else { good.len() };
+                                mutant(&mut r, &good[..only])
+                            })
+                            .collect();
+                        for (src, got) in sources.iter().zip(parse(&sources)) {
+                            agrees(src, &got);
+                            accepted += usize::from(!got[got.len() - 1].starts_with('!'));
+                        }
+                    }
+                    accepted
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .sum()
+    });
+    let count = usize::try_from(count).expect("it fits");
+    println!("{accepted} of {count} changed texts were accepted");
+    assert!(
+        accepted > count / 20 && accepted < count / 2,
+        "{accepted} of {count}"
+    );
+}
+
+/// Building a statement, going to the next one and staying in a long line change
+/// their lists in place: four times the text makes no more copies.
+#[test]
+fn nothing_is_copied_twice() {
+    let copies = |src: &str| {
+        let args = ["quiet".to_owned(), src.to_owned()];
+        on_stack(|| {
+            let mut out = Vec::new();
+            let end = run_with_args(writer(), &args, &mut out, &Options::default());
+            let out = String::from_utf8(out).expect("UTF-8");
+            assert!(
+                out.lines().last().is_some_and(|l| l.starts_with('$')),
+                "{out}"
+            );
+            end.expect("it runs").stats.copies
+        })
+    };
+    let forms = text(&file("forms.s"));
+    let shapes: [(&str, &str, &str); 9] = [
+        ("", &forms, ""),
+        ("", "\n", ""),
+        ("", " # a comment\n", ""),
+        ("# ", "long ", "\n"),
+        (".byte 1", ", -128", "\n"),
+        (".ascii \"", "abc\\n\\303", "\"\n"),
+        ("ret rax", ", qword ptr [rax + rbx*2 + 8]", "\n"),
+        ("a.", "b", ":\n"),
+        ("mov rax, 0x", "0", "1\n"),
+    ];
+    for (before, unit, after) in shapes {
+        let of = |n: usize| copies(&format!("{before}{}{after}", unit.repeat(n)));
+        assert_eq!(of(20), of(5), "{unit:?}");
     }
 }
