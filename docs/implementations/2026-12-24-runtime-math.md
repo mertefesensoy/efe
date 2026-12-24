@@ -565,8 +565,8 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **All arguments in `f32`:** `exp` is through, all 4,096 parts. Of `log`, 3,946 are right, 0 to 3945. Parts 3946 to 4095 are left, then `tanh`, `sin` and `cos`
   (steps 2 to 5 above). The log is `_lead\probes\math\all-647d48c.log`, and the run goes on from there.
 - **`f64` and the powers** are written for `f32` and `f64`, with the tests named above. The long sweep over `f64` at ae1288f had only started.
-- **`cargo test --workspace` hasn't passed on this branch yet.** An earlier run failed at a timing test in `efe_interp/tests/maps.rs`, on a busy
-  machine. The repeat found no free slot five times and was stopped while it built.
+- **`cargo test --workspace` passes** (added later that day) at 740ea5d, debug, Windows, rustc 1.95.0: 97 groups, 1,225 passed, none failed, 1 ignored
+  (`footprint`, which is run by hand). An earlier run had failed at a timing test in `efe_interp/tests/maps.rs`, on a busy machine. It passed now.
 - **Open:** the hard cases for `sin`, `cos` and `tanh`, and the run on Linux and macOS in CI.
 - **The independent check** of `exp` and `log` (ed835cf) is a draft (`_lead\probes\math-check\draft.md`). So far: two arguments near 1 where a
   distance in the reference file is off by one unit, and a section `[f64]` that a header names and that isn't there.
