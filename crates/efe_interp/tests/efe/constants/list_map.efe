@@ -1,0 +1,6 @@
+let N = f(ones(3));
+struct S { x: tensor[f32; M]; }
+fn f(u) -> i64 { let l = [S(x: u)]; let m = ["a": l]; let mut n = 0; for s in m["a"] { n = n + len(s.x); } n }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

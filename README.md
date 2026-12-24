@@ -871,7 +871,14 @@ error: matmul inner dimensions don't match
     integer type: `i32` in `0..n` with `n: i32`, and `i64` when the bounds are
     literals.
 - **Constants** are checked in dependency order, so each can use the ones it
-  depends on. A cycle (`let A = B; let B = A;`) is an error.
+  depends on. They are computed before `main`, each after every constant it
+  needs, also through the functions it calls, in any module (decision 293).
+  - A cycle is an error that shows the path, also through a branch that never
+    runs: with `let N = f(); fn f() -> i64 { M } let M = g(); fn g() -> i64 { N }`,
+    ``constant `N` is defined in terms of itself: `N` → `f` → `M` → `g` → `N` ``.
+  - A method called on a value of unknown type counts as every method of that
+    name whose layer some constant's code makes (decision 296). Annotate the
+    value with its layer to count only that one.
 
 More examples, as `efe check` prints them:
 
@@ -1090,8 +1097,8 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `local.set $x, index_set(local.get $x, [i, j], v)`, and `s.f = v` uses
   `field_set` the same way. The value is evaluated first, then the indices,
   as in Rust.
-- **Constants** are evaluated once, before `main`, in dependency order with
-  ties in source order. An untyped constant (`let WARMUP = 1_000;`) is weak
+- **Constants** are evaluated once, before `main`, each after all that its
+  code can read, with ties in source order. An untyped constant (`let WARMUP = 1_000;`) is weak
   (`global @WARMUP: {integer} untyped`), computed as a local constant is,
   and each use converts it to the type the checker gave that use.
 
@@ -1138,7 +1145,8 @@ known). Functions, globals, slots, layouts and field indices exist, and calls
 and constructions have one value per parameter, field or member; a
 `map.new`'s keys and values come in pairs (Stage G3c). No type is
 the already-reported `{error}`. Spans lie in the source and in their function.
-A function is marked `tape` exactly when it holds a `grad`.
+A function is marked `tape` exactly when it holds a `grad`. No function that a
+global's body can reach reads that global or a later one (decision 295).
 
 ## Running programs
 

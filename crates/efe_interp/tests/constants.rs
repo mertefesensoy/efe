@@ -174,3 +174,31 @@ fn a_constant_of_type_unit_works_as_a_local_does() {
     assert_eq!(top, local);
     assert_eq!(top, "u\nu\nu\n() () () ()\n");
 }
+
+/// Each program's `N` needs `M`, declared later and computed by a function, in a way
+/// of its own: through a payload's size, a generic call, a layer's gradient, and so on.
+/// The helper verifies the module too, so the checker's order meets the verifier's rule.
+#[test]
+fn a_constant_waits_however_it_needs_another() {
+    let programs = [
+        (include_str!("efe/constants/compound.efe"), "3 3\n"),
+        (include_str!("efe/constants/dims_struct.efe"), "3 3\n"),
+        (include_str!("efe/constants/enum_payload.efe"), "3 3\n"),
+        (include_str!("efe/constants/fstring.efe"), "3 h3 3\n"),
+        (include_str!("efe/constants/generic_wrap.efe"), "3 3\n"),
+        (include_str!("efe/constants/global_struct.efe"), "3 3\n"),
+        (include_str!("efe/constants/grad.efe"), "3 3\n"),
+        (
+            include_str!("efe/constants/layer_arith_untaken.efe"),
+            "4 3\n",
+        ),
+        (include_str!("efe/constants/layer_size.efe"), "3 3\n"),
+        (include_str!("efe/constants/list_map.efe"), "3 3\n"),
+        (include_str!("efe/constants/nested_layers.efe"), "3 3\n"),
+        (include_str!("efe/constants/pattern.efe"), "1 3\n"),
+        (include_str!("efe/constants/size_expr.efe"), "7 3\n"),
+    ];
+    for (src, out) in programs {
+        assert_eq!(run(src), out, "{src}");
+    }
+}

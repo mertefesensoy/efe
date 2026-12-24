@@ -1075,7 +1075,11 @@ fn constants_functions_and_modules_in_any_order() {
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         for f in &failed {
             let what = f.split_once(": ").map_or("", |x| x.1);
-            *kinds.entry(what.chars().take(48).collect()).or_default() += 1;
+            // Alike but for the names and places.
+            let plain = what
+                .chars()
+                .filter(|c| !c.is_ascii_digit() && !"`, ".contains(*c));
+            *kinds.entry(plain.take(24).collect()).or_default() += 1;
         }
         for (what, n) in kinds {
             println!("  {n} x {what}");
