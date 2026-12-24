@@ -1,7 +1,7 @@
 # An x86-64 assembler in Efe
 
 - **Date:** 2026-12-24
-- **Status:** in progress: increments 1 and 3 are done, 2 is the parser's
+- **Status:** in progress: increments 1, 3 and 4 are done, 2 is the parser's
 - **Scope:** `compiler/asm/`, `compiler/object.efe`, `compiler/asm_check.efe`, tests in `efe_cli`
 
 The assembler of the independent toolchain (decision 232): from the backend's assembly text
@@ -21,6 +21,7 @@ generated input too, and bad input has to give an error with its line.
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-assembler.md` | This record, with the plan. |
+| `crates/efe_cli/tests/asm_files/pe/` | New: three programs with their objects, copies of `pe_files/` on `track/pe` at a011c1b. |
 | `compiler/object.efe` | New: the object, byte for byte the contract's. |
 | `compiler/asm/inst.efe` | New: one statement, between the parser and the encoder, and who reports which error. |
 | `crates/efe_cli/tests/asm_common/mod.rs` | New: compiles an Efe program that imports modules from `compiler/`, and runs it in the test's process. |
@@ -28,6 +29,11 @@ generated input too, and bad input has to give an error with its line.
 | `compiler/asm/encode.efe` | New: one instruction to its bytes, and the errors where no row fits. |
 | `crates/efe_cli/tests/asm_encode.rs` | New: every file in `compiler/asm/` compiles; the integer instructions, their errors, and what is noted for names and jumps. |
 | `crates/efe_cli/tests/asm_files/integers.txt` | New: 1,905 instructions with their bytes and relocations. |
+| `compiler/asm/jumps.efe` | New: which jumps of a function are long, and its code with them. |
+| `compiler/asm/assemble.efe` | New: a whole file to an `object.Object`: sections, labels, names, padding, relocations, imports. |
+| `crates/efe_cli/tests/asm_assemble.rs` | New: whole objects, functions, the worst chain of jumps, offsets, refused files, changed files. |
+| `crates/efe_cli/tests/asm_files/functions.txt` | New: 98 texts with the bytes and relocations of their `.text`. |
+| `crates/efe_cli/tests/asm_files/whole/` | New: the shared example's object, a file with every section and its object, and the refused files with their errors. |
 
 ## 3. Implementation Approach
 
@@ -73,6 +79,22 @@ less the bytes of the immediate after the field, because the processor counts fr
 instruction's end. It notes the place in `fixups`, with the addend as the text has it and the number of
 bytes after the field, each by itself. A jump is written short, with a zero byte, and noted in
 `jumps`. `assemble.efe` and `jumps.efe` finish both.
+
+**A whole file goes through once.** The code of the function at hand is kept by itself, with short jumps.
+At the next label with a name, at `.p2align` or at the end of the file, `jumps.efe` finds the sizes, and
+the code goes to `.text` with `concat`, which appends in place. The fields of names that stand after a
+long jump move with it. Names wait for the end of the file. Then a field whose name is in `.text` too
+gets its distance, and every other one becomes a relocation.
+
+**Errors that only the end shows** (undefined names, offsets that leave their section, `call` of
+something that isn't code, labels in an empty section) are collected, and the one with the smallest line
+is reported. A jump without its label is reported at the end of its function.
+
+**What a call costs.** The interpreter checks a struct field by field when a function takes it and when it
+returns it: 1.6 µs for a list, 5 for `encode.Code` with 4 fields, 12 for the assembler's `State` with 15 and for
+the parser's `Cursor`, 17.5 for its `Reader` (release, processor time, Windows 11, on a busy machine). So
+the encoder's inner functions take the bytes and numbers, and `assemble` deals with instructions in its
+own loop. That took `assemble` without the parser from about 300 to 120 µs a line.
 
 **Errors.** Where no row fits, the rows that agree with the line for the longest say which argument
 is wrong and what could stand there. So a message can't disagree with the table, and a new row
@@ -143,9 +165,15 @@ their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtract
   it knows the sizes. A section has at most 2^30 bytes, so these are wrong whatever the sizes are, and
   refusing them early keeps every later sum small. Only which of several errors comes first can differ.
 
-**Left for `assemble.efe`, from draft 6:** offsets that leave the section, offsets on an import slot,
-sections of more than 2^30 bytes, and instructions and local labels outside `.text`. LLVM accepts these
-texts, so each needs a test of its own.
+- **asm-12. The sizes of jumps by passes in the order of the text.** Each pass looks at every jump once, so the
+  worst chain of `n` jumps takes `n * (n + 1)` looks. A function would need thousands of jumps that each wait
+  for the next one before that matters. A queue of the jumps that a change can reach would avoid it, and
+  can replace `jumps.growth` without touching anything else.
+- **asm-13. A file with nothing but `.intel_syntax noprefix`** gives an object without sections. The writer
+  refuses it, because it has no `_start`.
+
+**Proposed for draft 7 of the contract, and not accepted yet:** `mov` with 8 and 16 bits in all its forms,
+`imul` with an immediate only with three operands, and asm-11. The code already does all three.
 
 ## 6. Verification
 
@@ -202,9 +230,40 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
   failed, 1 ignored. After it came only the one-operand `imul` with the changed error for a wrong number of
   operands ("1 to 3"), `object.efe` of draft 6, comments and test lines, and of the tests only `asm_encode`
   was run again.
-- Not checked here: whether a name exists and where, the sizes of jumps, and `call` to an import, which are
-  `assemble.efe`'s and `jumps.efe`'s; vector registers; and that the encoder gets what the parser
-  really makes, because these tests build the operands with a small reader of their own.
+- Not checked here: vector registers, and that the encoder gets what the parser really makes, because
+  these tests build the operands with a small reader of their own. The next ones go through the parser.
+
+**Increment 4, whole files** (Windows 11, rustc 1.95.0, debug build unless it says otherwise). These tests go through
+the parser, `assemble` and `object.text`, and `object.broken` finds nothing in any object:
+
+- The shared example gives exactly the shared object. A second file has every section in another order
+  than the object's, comes back to `.text`, and uses names before they are defined.
+- Three programs of the executable writer's tests give the objects that its author made by hand from the
+  same texts (`dumpbin` had read those back). One of them, `pointers`, names `ws2_32.dll` and `ntdll.dll` for two
+  imports, to test the writer with several DLLs. A text can't say that: every import is in
+  `kernel32.dll`. So the test puts that name in their place, and everything else is equal.
+- `functions.txt` has 98 texts. 12 come from the CI job's `cases.txt`, among them its six jumps at the limits,
+  127 and 128 bytes forward, 128 and 129 backward. The others are pairs of jumps where one byte decides
+  about both, all 16 conditions short and long, what moves behind a long jump, and 70 random texts.
+- 150 jumps that each wait for the next one, the most passes possible, against bytes worked out in the test.
+- **Offsets, without LLVM**, which accepts them all: `lea`, `.quad` and `.rva` with names in `.text`, `.rdata` and
+  `.bss`, on both sides of each end of the section. The five texts that wrap back into 32 bits are among
+  the refused files: the parser refuses four of them and the encoder one. Two more that pass both are
+  refused at the end.
+- 63 refused files, at least one for each rule that takes more than a line, with the exact place and text. The
+  limit of 1 GiB is tested without making the bytes, and with exactly 1 GiB in `.bss`, which is accepted.
+- 400 files changed at random: none stops the interpreter. Files with a gigabyte of zeros are left out. In
+  `.data` the contract allows them, but the interpreter ran out of memory at 8 GiB for one: a `list[u8]`
+  takes at least 8 bytes for each until track A's change.
+- **By hand, against the LLVM inside `rustc`** (sections, symbols and relocations of the whole object): the 98
+  texts, all five objects, 38 random files of 60 functions (46,526 lines and 12,203 jumps), chains of
+  150 and 400 jumps, and 29 of 150 randomly changed files, all that were accepted. No difference. So
+  LLVM accepted each file that `assemble` accepted. `functions.txt` still needs its run in CI.
+- Processor time of `assemble` on text like a backend's (release `efe.exe` of 17c4f1f, on a busy machine): 10,023
+  lines 5.4 to 5.6 s, 20,023 lines 12.9 s, 40,023 lines 18.3 s, so 460 to 640 µs a line. **The parser takes
+  about 420 of them**, encoding about 60 and `assemble` about 60. 800 jumps in a chain take 6.0 s.
+- Not checked: a `.text` that passes 1 GiB because its jumps grow, where the line reported is the one that
+  ends the function; and running the code.
 
 ## 7. Related Docs
 

@@ -1,0 +1,544 @@
+// A whole file: sections, labels, the sizes of jumps, addresses and imports. What it
+// makes is `object.Object`, and `docs/self-hosting/object.md` says what that means.
+//
+// Everything goes through once, in the order of the text. The code of a function is
+// kept by itself with short jumps until the function ends, and then goes to `.text` with
+// the right ones. The addresses of names wait for the end of the file, because a name may
+// come later than its use. The head of `inst.efe` lists the errors found here.
+
+import object;
+import asm.encode;
+import asm.inst;
+import asm.jumps;
+import asm.table;
+import asm.text;
+
+/// The most bytes that a section holds: 1 GiB. So every distance and every addend that
+/// stays inside a section fits in 32 bits.
+let MOST = 1073741824;
+
+/// The sections in the order of the object. `State` has lists with one item for each.
+let KINDS = [
+    object.Kind.Text, object.Kind.Rdata, object.Kind.Data,
+    object.Kind.Bss, object.Kind.Pdata, object.Kind.Xdata,
+];
+let TEXT = 0;
+let BSS = 3;
+/// In place of a section's number: before `.intel_syntax`, and before the first section.
+let NOTHING = -2;
+let NO_SECTION = -1;
+
+/// The object of the assembly text `src`, or the first error in it.
+pub fn assemble(src: str) -> Result[object.Object, object.Problem] {
+    let mut r = text.next(text.start(src, table.words()));
+    let mut st = start();
+    while r.problem.why == "" {
+        let line = r.got;
+        let mut ended = false;
+        match line.is {
+            // Most lines are instructions. They are dealt with here, because a call checks
+            // `State` field by field, which takes as long as a good part of the encoding.
+            inst.Statement.Inst(op, args) => {
+                if st.here == TEXT && st.function > 0 && !st.aligned {
+                    st.code = encode.instruction(st.code, op, args, line.number, line.col);
+                    if len(st.code.fixups) > 0 || st.code.problem.why != "" {
+                        st = after_instruction(st);
+                    }
+                    if len(st.text) + len(st.code.bytes) > MOST {
+                        st = too_large(st, line);
+                    }
+                } else {
+                    st = statement(st, line);
+                }
+            }
+            inst.Statement.End => {
+                st = statement(st, line);
+                ended = true;
+            }
+            _ => { st = statement(st, line); }
+        }
+        if st.problem.why != "" {
+            return Result.Err(e: st.problem);
+        }
+        if ended {
+            return finish(st);
+        }
+        r = text.next(r);
+    }
+    Result.Err(e: r.problem)
+}
+
+/// The file so far. `problem` is the first error: `why` is "" if there is none, and
+/// nothing else means anything if there is one.
+struct State {
+    problem: object.Problem;
+    /// The number of the section at hand in `KINDS`, or `NOTHING` or `NO_SECTION`.
+    here: i64;
+    /// `.text` up to the function at hand.
+    text: list[u8];
+    /// The function at hand, with short jumps. The offsets in it start at 0.
+    code: encode.Code;
+    /// The number of the function at hand, from 1, or 0 before the first one.
+    function: i64;
+    /// How many of `text_uses` stand before the function at hand.
+    settled: i64;
+    /// The bytes of the other sections. Those of `.text` and `.bss` stay empty.
+    data: list[list[u8]];
+    /// The size of `.bss`.
+    bss: i64;
+    aligns: list[i64];
+    /// True after `.p2align`: the next statement has to be a label with a name.
+    aligned: bool;
+    symbols: list[Symbol];
+    /// Each name's number in `symbols`.
+    ids: map[str, i64];
+    /// The local labels of the whole file by their number.
+    locals: map[i64, Local];
+    /// The fields that wait for an address: those in `.text`, and those of each section.
+    text_uses: list[Use];
+    uses: list[list[Use]];
+}
+
+/// A name, from where the text first has it.
+struct Symbol {
+    name: str;
+    /// The number of its section in `KINDS`, or `NO_SECTION` while it is only used.
+    section: i64;
+    offset: i64;
+    /// Where it is defined, or first used while it isn't.
+    line: i64;
+    col: i64;
+}
+
+struct Local {
+    line: i64;
+    function: i64;
+    to: jumps.Target;
+}
+
+/// A field that waits for the address of a name.
+struct Use {
+    /// The field's offset in its section. In the function at hand every jump counts as
+    /// short.
+    at: i64;
+    how: object.How;
+    /// The name's number in `State.symbols`.
+    to: i64;
+    add: i64;
+    /// How many bytes of the instruction follow the field.
+    after: i64;
+    /// True for `call name`.
+    call: bool;
+    line: i64;
+    col: i64;
+}
+
+fn start() -> State {
+    State(
+        problem: object.Problem(line: 0, col: 0, why: ""),
+        here: NOTHING, text: [], code: encode.start(), function: 0, settled: 0,
+        data: [[], [], [], [], [], []], bss: 0, aligns: [1, 1, 1, 1, 1, 1], aligned: false,
+        symbols: [], ids: [:], locals: [:], text_uses: [], uses: [[], [], [], [], [], []],
+    )
+}
+
+fn fail(st0: State, line: i64, col: i64, why: str) -> State {
+    let mut st = st0;
+    if st.problem.why == "" {
+        st.problem = object.Problem(line: line, col: col, why: why);
+    }
+    st
+}
+
+// ----- One statement -----
+
+/// `st` with the statement of `line` after the ones before. An instruction only comes
+/// here if it stands where none can.
+fn statement(st0: State, line: inst.Line) -> State {
+    let mut st = st0;
+    let why = misplaced(st.here, st.aligned, st.here != TEXT || st.function > 0, line.is);
+    if why != "" {
+        return fail(st, line.number, line.col, why);
+    }
+    st.aligned = false;
+    match line.is {
+        inst.Statement.Inst(..) => {}
+        inst.Statement.Local(n) => {
+            match get(st.locals, n) {
+                Option.Some(v) => { return fail(st, line.number, line.col, twice(f".L{n}", v.line)); }
+                Option.None => {}
+            }
+            let to = jumps.Target(at: len(st.code.bytes), after: len(st.code.jumps));
+            st.locals[n] = Local(line: line.number, function: st.function, to: to);
+        }
+        inst.Statement.Label(name) => {
+            if st.here == TEXT {
+                st = end_function(st, line);
+                st.function = st.function + 1;
+            }
+            st = define(st, name, line);
+        }
+        inst.Statement.Data(width, values) => {
+            let mut bytes: list[u8] = [];
+            for v in values {
+                bytes = encode.little(bytes, v, width);
+            }
+            st = add(st, bytes, line);
+        }
+        inst.Statement.Address(how, to) => {
+            st = wait(st, how, to, size(st), 0, false, line.number);
+            st = add(st, encode.little([], to.add, object.width(how)), line);
+        }
+        inst.Statement.Ascii(bytes) => { st = add(st, bytes, line); }
+        inst.Statement.Zero(n) => { st = zero(st, n, line); }
+        inst.Statement.Align(log2, code) => { st = align(st, log2, code, line); }
+        inst.Statement.Section(kind) => { st.here = object.rank(kind); }
+        inst.Statement.Syntax => { st.here = NO_SECTION; }
+        inst.Statement.End => { st = end_function(st, line); }
+    }
+    st
+}
+
+/// Why `s` can't stand at this place in the file, or "". `here` and `aligned` are those of
+/// `State`, and `open` is false in `.text` before its first function.
+fn misplaced(here: i64, aligned: bool, open: bool, s: inst.Statement) -> str {
+    if here < 0 {
+        let first = here == NOTHING;
+        return match s {
+            inst.Statement.Syntax => if first { "" } else { ONCE },
+            inst.Statement.Section(..) => if first { FIRST } else { "" },
+            inst.Statement.End => if first { FIRST } else { "" },
+            _ => if first { FIRST } else { "expected a section before anything else, such as `.text`" },
+        };
+    }
+    if aligned {
+        return match s {
+            inst.Statement.Label(..) => "",
+            _ => "expected a label with a name after `.p2align`",
+        };
+    }
+    match s {
+        inst.Statement.Inst(..) => if here != TEXT {
+            "instructions stand only in `.text`"
+        } else if open { "" } else { UNNAMED },
+        inst.Statement.Local(..) => if here != TEXT {
+            "local labels stand only in `.text`"
+        } else if open { "" } else { UNNAMED },
+        inst.Statement.Data(..) | inst.Statement.Address(..) | inst.Statement.Ascii(..) => if here == BSS {
+            "`.bss` has no bytes in the file, so it takes only `.zero`"
+        } else if open { "" } else { UNNAMED },
+        inst.Statement.Zero(..) => if open { "" } else { UNNAMED },
+        inst.Statement.Syntax => ONCE,
+        _ => "",
+    }
+}
+
+let FIRST = "the first statement has to be `.intel_syntax noprefix`";
+let ONCE = "`.intel_syntax noprefix` stands only at the start of the file";
+let UNNAMED = "expected a label with a name first: code and data in `.text` belong to one";
+
+fn twice(name: str, line: i64) -> str {
+    f"`{name}` is there twice: the first one is in line {line}"
+}
+
+/// Takes over what the encoder left for the names of an instruction, or its error.
+fn after_instruction(st0: State) -> State {
+    let mut st = st0;
+    if st.code.problem.why != "" {
+        st.problem = st.code.problem;
+        return st;
+    }
+    let waiting = st.code.fixups;
+    st.code.fixups = [];
+    for f in waiting {
+        let to = inst.Name(text: f.name, add: f.add, col: f.col);
+        st = wait(st, object.How.Rel32, to, len(st.text) + f.at, f.after, f.call, f.line);
+    }
+    st
+}
+
+/// The size of the section at hand, with short jumps in the function at hand.
+fn size(st: State) -> i64 {
+    match st.here {
+        TEXT => len(st.text) + len(st.code.bytes),
+        BSS => st.bss,
+        _ => len(st.data[st.here]),
+    }
+}
+
+/// `st`, or an error if the section at hand is too large.
+fn within(st: State, line: inst.Line) -> State {
+    if size(st) > MOST { too_large(st, line) } else { st }
+}
+
+fn too_large(st: State, line: inst.Line) -> State {
+    fail(st, line.number, line.col, f"`{section(st.here)}` would have more than {MOST} bytes")
+}
+
+/// The name of the section number `k`.
+fn section(k: i64) -> str {
+    object.section_name(KINDS[k])
+}
+
+/// Adds bytes to the section at hand, which isn't `.bss`.
+fn add(st0: State, bytes: list[u8], line: inst.Line) -> State {
+    let mut st = st0;
+    let k = st.here;
+    if k == TEXT {
+        st.code.bytes = concat(st.code.bytes, bytes);
+    } else {
+        st.data[k] = concat(st.data[k], bytes);
+    }
+    within(st, line)
+}
+
+fn zero(st0: State, n: i64, line: inst.Line) -> State {
+    let mut st = st0;
+    // Before any byte is made: they could be more than the memory holds.
+    if size(st) + n > MOST {
+        return too_large(st, line);
+    }
+    if st.here == BSS {
+        st.bss = st.bss + n;
+        return st;
+    }
+    // Each round doubles them.
+    let mut some: list[u8] = [0];
+    while len(some) < n {
+        some = concat(some, some);
+    }
+    add(st, some[..n], line)
+}
+
+fn align(st0: State, log2: i64, code: bool, line: inst.Line) -> State {
+    let mut st = st0;
+    let k = st.here;
+    if code != (k == TEXT) {
+        let why = if code { "only `.text` takes a fill byte" } else { f"`.text` needs its fill byte: `.p2align {log2}, 0xcc`" };
+        return fail(st, line.number, line.col, why);
+    }
+    let to = 1 << log2;
+    st.aligns[k] = max([st.aligns[k], to]);
+    if k == TEXT {
+        // The function ends here, since a label has to follow.
+        st = end_function(st, line);
+        for i in 0..(0 - len(st.text)) & (to - 1) {
+            st.text = push(st.text, 0xCC);
+        }
+        st = within(st, line);
+    } else {
+        st = zero(st, (0 - size(st)) & (to - 1), line);
+    }
+    st.aligned = true;
+    st
+}
+
+// ----- Names -----
+
+/// Notes that four or eight bytes at `at` wait for the address of `to`.
+fn wait(st0: State, how: object.How, to: inst.Name, at: i64, after: i64, call: bool, line: i64) -> State {
+    let mut st = st0;
+    let id = match get(st.ids, to.text) {
+        Option.Some(v) => v,
+        Option.None => {
+            let n = len(st.symbols);
+            st.ids[to.text] = n;
+            st.symbols = push(st.symbols, Symbol(name: to.text, section: NO_SECTION, offset: 0, line: line, col: to.col));
+            n
+        }
+    };
+    let use = Use(at: at, how: how, to: id, add: to.add, after: after, call: call, line: line, col: to.col);
+    let k = st.here;
+    if k == TEXT {
+        st.text_uses = push(st.text_uses, use);
+    } else {
+        st.uses[k] = push(st.uses[k], use);
+    }
+    st
+}
+
+/// Puts a name at the end of the section at hand.
+fn define(st0: State, name: str, line: inst.Line) -> State {
+    let mut st = st0;
+    let new = Symbol(name: name, section: st.here, offset: size(st), line: line.number, col: line.col);
+    match get(st.ids, name) {
+        Option.Some(v) => {
+            let old = st.symbols[v];
+            if old.section != NO_SECTION {
+                return fail(st, line.number, line.col, twice(name, old.line));
+            }
+            st.symbols[v] = new;
+        }
+        Option.None => {
+            st.ids[name] = len(st.symbols);
+            st.symbols = push(st.symbols, new);
+        }
+    }
+    st
+}
+
+/// Moves the function at hand to `.text`, with the sizes of its jumps. `line` is the
+/// statement that ends it.
+fn end_function(st0: State, line: inst.Line) -> State {
+    let mut st = st0;
+    let code = st.code;
+    st.code = encode.start();
+    if len(code.jumps) == 0 {
+        st.text = concat(st.text, code.bytes);
+        st.settled = len(st.text_uses);
+        return st;
+    }
+    let mut targets: list[jumps.Target] = [];
+    for j in code.jumps {
+        match get(st.locals, j.to) {
+            Option.Some(v) => {
+                if v.function != st.function {
+                    return fail(st, j.line, j.col, f"`.L{j.to}` is in another function, in line {v.line}");
+                }
+                targets = push(targets, v.to);
+            }
+            Option.None => { return fail(st, j.line, j.col, f"`.L{j.to}` isn't in this function"); }
+        }
+    }
+    let extra = jumps.growth(code.jumps, targets);
+    if last(extra) > 0 {
+        // The fields after a long jump move too.
+        let base = len(st.text);
+        let mut before = 0;
+        for i in st.settled..len(st.text_uses) {
+            let at = st.text_uses[i].at;
+            while before < len(code.jumps) && base + code.jumps[before].at < at {
+                before = before + 1;
+            }
+            st.text_uses[i].at = at + extra[before];
+        }
+    }
+    st.settled = len(st.text_uses);
+    st.text = jumps.write(st.text, code.bytes, code.jumps, targets, extra);
+    // Only the growth of jumps can go past the limit here, and then `line` is the
+    // first one that is sure to be past it.
+    if len(st.text) > MOST {
+        return fail(st, line.number, line.col, f"`.text` would have more than {MOST} bytes");
+    }
+    st
+}
+
+// ----- The end of the file -----
+
+/// The object, after the statement `End`.
+fn finish(st: State) -> Result[object.Object, object.Problem] {
+    let mut sections: list[object.Section] = [];
+    let mut sizes: list[i64] = [];
+    // The number of each section in the object.
+    let mut ids: list[object.SectionId] = [];
+    let mut k = 0;
+    for kind in KINDS {
+        let data = if k == TEXT { st.text } else { st.data[k] };
+        let bytes = if k == BSS { st.bss } else { len(data) };
+        sizes = push(sizes, bytes);
+        ids = push(ids, object.SectionId(n: len(sections)));
+        if bytes > 0 {
+            sections = push(sections, object.Section(kind: kind, align: st.aligns[k], data: data, size: bytes));
+        }
+        k = k + 1;
+    }
+    let first = first_problem(st, sizes);
+    if first.why != "" {
+        return Result.Err(e: first);
+    }
+    let mut symbols: list[object.Symbol] = [];
+    let mut imports: list[object.Import] = [];
+    for s in st.symbols {
+        let at = if s.section == NO_SECTION {
+            imports = push(imports, object.Import(dll: "kernel32.dll", name: s.name[len(SLOT)..]));
+            object.Place.Slot(import: len(imports) - 1)
+        } else {
+            object.Place.In(section: ids[s.section], offset: s.offset)
+        };
+        symbols = push(symbols, object.Symbol(name: s.name, place: at, line: s.line));
+    }
+    let mut relocs: list[object.Reloc] = [];
+    let mut text = st.text;
+    for u in st.text_uses {
+        let s = st.symbols[u.to];
+        if s.section == TEXT && u.how == object.How.Rel32 {
+            // Both ends are in `.text`, so the distance is known.
+            let mut at = u.at;
+            for b in encode.little([], s.offset + u.add - (u.at + 4 + u.after), 4) {
+                text[at] = b;
+                at = at + 1;
+            }
+        } else {
+            relocs = push(relocs, reloc(u, ids[TEXT]));
+        }
+    }
+    if len(text) > 0 {
+        sections[0].data = text;
+    }
+    for k in TEXT + 1..len(KINDS) {
+        for u in st.uses[k] {
+            relocs = push(relocs, reloc(u, ids[k]));
+        }
+    }
+    Result.Ok(v: object.Object(sections: sections, symbols: symbols, relocs: relocs, imports: imports))
+}
+
+fn reloc(u: Use, section: object.SectionId) -> object.Reloc {
+    object.Reloc(section: section, offset: u.at, symbol: object.SymbolId(n: u.to), how: u.how, line: u.line)
+}
+
+/// The first line's problem among those that only the end of the file shows.
+fn first_problem(st: State, sizes: list[i64]) -> object.Problem {
+    let mut first = object.Problem(line: 0, col: 0, why: "");
+    for s in st.symbols {
+        if s.section != NO_SECTION && sizes[s.section] == 0 {
+            let why = f"`{s.name}` needs bytes in its section, and `{section(s.section)}` has none";
+            first = earlier(first, object.Problem(line: s.line, col: s.col, why: why));
+        }
+    }
+    for u in st.text_uses {
+        first = check_use(first, st, sizes, u);
+    }
+    for some in st.uses {
+        for u in some {
+            first = check_use(first, st, sizes, u);
+        }
+    }
+    first
+}
+
+/// The one of the two that comes first in the file. No line has two of these.
+fn earlier(a: object.Problem, b: object.Problem) -> object.Problem {
+    if a.why == "" || b.line < a.line { b } else { a }
+}
+
+/// `first`, or what is wrong with `u` if that comes earlier.
+fn check_use(first: object.Problem, st: State, sizes: list[i64], u: Use) -> object.Problem {
+    let s = st.symbols[u.to];
+    let why = if s.section == NO_SECTION {
+        if !is_slot(s.name) {
+            f"`{s.name}` isn't defined"
+        } else if u.call {
+            f"`{s.name}` is an import slot and not code: write `call qword ptr [rip + {s.name}]`"
+        } else if u.add != 0 {
+            f"an import slot takes no offset, but `{s.name}` has {u.add}"
+        } else {
+            return first;
+        }
+    } else if u.call && s.section != TEXT {
+        f"`call` needs a name in `.text`, and `{s.name}` is in `{section(s.section)}`"
+    } else if s.offset + u.add < 0 || s.offset + u.add > sizes[s.section] {
+        let end = sizes[s.section] - s.offset;
+        f"expected `{s.name}` with a number from {0 - s.offset} to {end}, inside its section, but found {u.add}"
+    } else {
+        return first;
+    };
+    earlier(first, object.Problem(line: u.line, col: u.col, why: why))
+}
+
+/// An undefined name that starts so is the import slot of the function after it.
+let SLOT = "__imp_";
+
+fn is_slot(name: str) -> bool {
+    len(name) > len(SLOT) && name[..len(SLOT)] == SLOT
+}

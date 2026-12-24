@@ -1,0 +1,50 @@
+object 1
+section .text align 16 size 170
+  55 e8 0a 00 00 00 89 c1 ff 15 00 00 00 00 cc cc
+  48 8b 05 00 00 00 00 81 3d 00 00 00 00 e8 03 00
+  00 75 7e ff 15 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 48 8d 15 20 00 00 00 eb f7
+section .rdata align 1 size 8
+  65 69 67 68 74 20 62 79
+section .data align 1 size 32
+  00 00 00 00 00 00 00 00 6c 00 00 00 00 00 00 00
+  f9 ff ff ff ff ff ff ff 00 00 00 00 00 00 00 00
+section .bss align 16 size 112
+section .pdata align 4 size 24
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00
+section .xdata align 4 size 8
+  01 04 02 05 04 03 01 50
+symbol unwind.0 .xdata 0 line 5
+symbol global.buffer .bss 0 line 10
+symbol global.count .bss 104 line 13
+symbol _start .text 0 line 18
+symbol fn.main .text 16 line 34
+import __imp_ExitProcess kernel32.dll ExitProcess line 22
+symbol end.0 .text 15 line 24
+symbol global.table .data 0 line 27
+import __imp_WriteFile kernel32.dll WriteFile line 31
+symbol str.0 .rdata 0 line 46
+symbol end.1 .text 170 line 43
+symbol pdata.0 .pdata 0 line 50
+reloc .text 10 rel32 __imp_ExitProcess line 22
+reloc .text 19 rel32 global.count line 35
+reloc .text 25 rel32 str.0 line 36
+reloc .text 37 rel32 __imp_WriteFile line 38
+reloc .text 164 rel32 global.table line 41
+reloc .data 0 addr64 fn.main line 28
+reloc .data 8 addr64 global.buffer line 29
+reloc .data 24 addr64 __imp_WriteFile line 31
+reloc .pdata 0 rva32 _start line 51
+reloc .pdata 4 rva32 end.0 line 52
+reloc .pdata 8 rva32 unwind.0 line 53
+reloc .pdata 12 rva32 fn.main line 54
+reloc .pdata 16 rva32 end.1 line 55
+reloc .pdata 20 rva32 unwind.0 line 56
