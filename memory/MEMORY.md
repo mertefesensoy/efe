@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-18, Stage G2a implemented, uncommitted)
+## State (2026-12-23, through G4 and pre-freeze PR 4d; PR 5 in progress)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2156,14 +2156,20 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      does. The inventory test fails if an op that reads an item is missing
      from that list. The soundness mode accepts only the exceptions the
      specification lists.
+274. **Two effects of the freeze rules on typed programs are intended.** The
+     value of a whole number in a `let mut`, a list or a map is no size, so
+     decision 269 covers `let mut n = 2; let t: tensor[f32; 3] = ones(n);`:
+     it compiles, and fails when it runs. And `fn total(h: Held[N], …)`,
+     looping over `h.l`, stops at an item of another size than the first,
+     since each item is printed `tensor[f32; N]`. A function for items of any
+     size takes `list[tensor[f32; _]]`.
 284. **Float bits and wrapping arithmetic join `efe-ir 1`, in a PR of their
      own before the freeze.** The runtime will be written in Efe, and `rng.rs`
      and `map.rs` need wrapping 64-bit multiplication. The operations that
      compile-time autodiff may need (summing down to another tensor's shape,
      adding at repeated indices, choosing by a mask) wait for the autodiff
      stage: no design says yet which ones the pass uses, and a guess frozen now
-     would stay. They then bring `efe-ir 2`. (Decisions 274 to 283 are on PR 5's
-     branch, which is rebased after this PR.)
+     would stay. They then bring `efe-ir 2`.
 285. **Names.** `to_bits(x)`, and one function per type to go back, such as
      `f32_from_bits(b)`, because 16 bits can be an `f16` or a `bf16`. The IR has
      one `from_bits`, which takes its type from the line as `parse` does.
@@ -2531,6 +2537,10 @@ constants as patterns, unreachable arms, and the example.
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
   `main` too; found by movefuzz in PR 4d.
+- **Optional TODO: `codegen-units = 1` for release builds.** With the default,
+  code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
+  PR 4d. With one unit the difference was 2% or less, with about 1% more
+  instructions. It would make timing comparisons steadier. Not changed now.
 - **TODO: sort coverage intervals once** (from G2b's choice 19): coverage
   re-sorts and re-merges the intervals for every alternative, quadratic in
   an arm's alternatives; 20,000 integer arms take 4.8 s to check on Linux
