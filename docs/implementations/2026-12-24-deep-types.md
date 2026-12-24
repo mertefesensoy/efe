@@ -97,6 +97,9 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
   how deep those get. Its time grows with about the cube of the depth: a program with one type of
   1,000 levels takes about 1 s to check and one of 2,000 about 7 s, and lowering doubles that. `main`
   has the same checker. This is a TODO.
+- **#44 compares static types with `==`** to skip the check of a typed lookup. That recurses, so the
+  second of the two PRs to merge changes it to a comparison of nodes, as for a typed `push`, with a
+  test of a deep key.
 - **Reading a generic struct's type** also recurses, since a struct doesn't carry its type: it comes
   from its fields, each time. It compares nothing, and `main` does the same. 10,000 structs in each
   other take about 40 s, so depth costs time long before it costs stack. This is a TODO.
@@ -122,9 +125,10 @@ is settled once and the total is proportional to *d*. `work.rs` counts the steps
 **How the deep types get into the tests.** The checker takes seconds for a type of 2,000 levels, and
 CI runs the suite in debug. So the tests lower a small program with types of three lists and put more
 lists around their items in the lowered module. One test compares that with what the checker gives for
-types of 40 levels, for all 81 programs, and verifies the module. Another runs from the source at 257
-levels. The whole file takes about 10 s in debug. A first version wrote the types in the source, and
-took minutes there.
+types of 40 levels, for all 81 programs, line by line but for the positions, and verifies the module.
+It fails if the deepening leaves out enum arguments, return types or variables. Another test runs from
+the source at 257 levels. The whole file takes 6 s in debug, and 14 s beside the other tests. A first
+version wrote the types in the source, and took minutes there.
 
 With `main`'s code the tests of depths, of nested structs and of the order of maps fail. The one that
 compares the lowered modules passes, since it tests only the tests.
@@ -141,7 +145,7 @@ compares the lowered modules passes, since it tests only the tests.
 - Clippy, formatting and the docs are clean, and it builds on Rust 1.85. That version reports an
   unused variable, on `main` too.
 
-**A million levels**, on a quiet machine, in turns, medians of 3 runs or 7:
+**A million levels**, on a quiet machine, in turns, medians of 3 to 7 runs:
 
 | Program | `main` | Here |
 |---|---:|---:|
@@ -151,7 +155,7 @@ compares the lowered modules passes, since it tests only the tests.
 | A call that binds `T` twice | 1.43 s | 1.30 s |
 | Empty at the bottom, then full | 1.27 s | 1.40 s |
 | Two sizes at the bottom | 1.27 s | 1.49 s |
-| Untyped numbers, then typed ones (one run) | 1.57 s | 2.83 s |
+| Untyped numbers, then typed ones | 1.26 s | 2.37 s |
 | Typed numbers, then untyped ones (one run) | over 20 s | 3.25 s |
 
 The seventh row does more than before: `main` stopped giving the numbers' lists a type at 256 levels.

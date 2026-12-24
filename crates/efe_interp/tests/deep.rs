@@ -226,11 +226,14 @@ fn a_wrong_type_is_refused_at_any_depth() {
 /// lowering give for a source with the deeper types, and it verifies.
 #[test]
 fn deepening_gives_what_the_checker_gives() {
-    // The text without positions, which differ with the length of the source.
+    // The text without the position that ends a line, as in ` @1:5..1:9`, which differs with
+    // the length of the source. A name starts with `@` too, but not with a digit after it.
     let text = |module: &Module, src: &str| -> Vec<String> {
-        let text = efe_ir::print(module, src);
-        let line = |l: &str| l.split(" @").next().expect("a first part").to_owned();
-        text.lines().map(line).collect()
+        let line = |l: &str| match l.rsplit_once(" @") {
+            Some((l, at)) if at.starts_with(|c: char| c.is_ascii_digit()) => l.to_owned(),
+            _ => l.to_owned(),
+        };
+        efe_ir::print(module, src).lines().map(line).collect()
     };
     let cases = |values: &[(&str, bool)], places: &[&str]| {
         for (value, _) in values {
@@ -241,6 +244,10 @@ fn deepening_gives_what_the_checker_gives() {
                 assert!(efe_ir::verify(&deep).is_empty(), "{short}");
                 let (got, want) = (text(&deep, &short), text(&lower(&long), &long));
                 assert_eq!(got, want, "{short}");
+                assert!(
+                    want.iter().any(|l| l.contains(&"list[".repeat(40))),
+                    "{long}"
+                );
             }
         }
     };
