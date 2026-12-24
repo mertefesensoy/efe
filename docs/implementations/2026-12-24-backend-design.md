@@ -59,6 +59,12 @@ here:
 | backend-design-9 | The prologue ends with `mov rbp, rsp`, so one unwind record serves every frame | One record for each frame size |
 | backend-design-10 | Probes from 4,096 bytes of frame on, before `sub rsp` | Relying on the guard area being larger than one page, as it is on this machine |
 
+**The owner's answers after the first version** (2026-12-24): a sum starts from its first term, and the sum
+of nothing is `0.0` (F12); the first of equal numbers wins (F13); the order of additions stays, is decided
+again in increment 8, and changes in the interpreter and native code in the same PR if it ever does;
+`--seed N` is an option of the compiler; a user's own module `raw` is ordinary; backend-design-6 is
+confirmed; and both contracts are at draft 6. The document has the reasons in section 14.
+
 **What changed against the plan of the investigation:** the storage tag moved into the list; `push` takes a
 code, not a type node; map entries use whole words; `adc`, `sbb` and the one-operand `imul` are needed from increment 2
 on; the epilogue uses `lea rsp, [rbp]`; unwind tables are in; a test for stack probes needs a frame
@@ -79,8 +85,13 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - Links and anchors were checked too, but three targets aren't on this branch yet: `assembly.md` and `object.md`
   come with the assembler's and the writer's tracks, and `../ir/efe-ir-1.md` with the freeze.
 
-**Not covered:** `llvm-mc` and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS, another
-processor. Any figure for the speed of whole programs. Increments 7 to 9 (gradual code,
+- `llvm-mc` 22.1.2 in CI (draft PR 42, commit 989dd7d) gave the expected bytes for all 51 example lines of the
+  table of AVX2 and F16C forms.
+- The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
+  The seed itself doesn't have them yet.
+
+**Not covered:** the listings in `llvm-mc`, and Efe's own assembler, since `ml64` reads another syntax. Linux, macOS,
+another processor. Any figure for the speed of whole programs. Increments 7 to 9 (gradual code,
 tensors, layers) are designed on paper, but for the kernels and layouts named in section 13.
 
 No Rust or Efe code in the repository changed, so the test suite wasn't run.

@@ -5,7 +5,9 @@
 
 **Status:** design, 2026-12-24, for an outside review. No backend code exists, and none is written
 before that review. The seed described here is `main` at 17c4f1f. The IR is `efe-ir 1` as it will be
-frozen, with the eleven clarifications the owner accepted on 2026-12-24 (F1 to F11).
+frozen, with the thirteen clarifications the owner accepted on 2026-12-24 (F1 to F13). F12 and F13
+also change the seed: the sum of nothing, and which of two equal zeros `max`, `min` and `minimum`
+give. This document describes the seed after that change.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -20,7 +22,7 @@ Contents: [1 Efe](#1-efe-in-one-page) · [2 Decisions](#2-decisions) ·
 [8 Stack](#8-the-stack) · [9 Errors and limits](#9-errors-and-limits) · [10 Numbers](#10-numbers) ·
 [11 Runtime](#11-the-runtime) · [12 Instructions and increments](#12-instructions-and-increments) ·
 [13 Checks](#13-what-was-checked) ·
-[14 Open questions, risks, review](#14-open-questions-risks-and-where-to-look)
+[14 Decided questions, risks, review](#14-decided-questions-risks-and-where-to-look)
 
 ## 1. Efe in one page
 
@@ -94,7 +96,7 @@ here, so a reviewer should feel free to attack it.
 | P3 | A value is dropped as soon as nothing on the path ahead reads it, with no flags at run time | 6 |
 | P4 | A dead object holds the link to the next one in its own header, so freeing never recurses | 6 |
 | P5 | The place that is running is a number in the frame, not a table of return addresses | 9 |
-| P6 | A program is "with tensors" (D5) if its assembly contains an AVX2 or F16C instruction. The operations of D11 are SSE2. | 11 |
+| P6 | A program is "with tensors" (D5) if its assembly contains an AVX2 or F16C instruction. The operations of D11 are SSE2. **Confirmed by the owner.** | 11 |
 | P7 | The backend refuses a program whose frames could need more than the 64 MiB of stack | 8 |
 
 ## 3. From source to executable
@@ -161,8 +163,9 @@ toolchain, which isn't a program reaching `raw`.
 3. An IR file with a call of `@raw.load64` and no such function is refused by the IR reader.
 4. The mutation: with the role check removed, test 2 must fail.
 
-**Should a user module called `raw` be refused outright?** I recommend no. It gains nothing in
-safety, takes an ordinary word away from users, and needs a rule in the seed's resolver.
+**A user's own module `raw` is allowed,** and it is an ordinary module (the owner's decision).
+Refusing it would gain nothing in safety, take an ordinary word away from users, and need a rule in
+the seed's resolver.
 
 ### How the backend works
 
@@ -1242,8 +1245,9 @@ returns the two words and which kind it was, for the message.
 ### The order of additions
 
 F11 leaves the order in which `@` and the reductions add to the interpreter. **This section is that
-order.** Floats aren't associative, so any other order changes bits: in a test, eight partial sums
-instead of one changed 3,213 of 4,000 sums of 100 numbers.
+order,** and the owner decides about it again in increment 8. **If it ever changes, the interpreter
+and native code change in the same PR.** Floats aren't associative, so any other order changes bits:
+in a test, eight partial sums instead of one changed 3,213 of 4,000 sums of 100 numbers.
 
 **Which numbers.** With `axis`, a tensor splits into *outer* × *n* × *inner*: the sizes before the
 axis multiplied, the axis, the sizes after it. Each result (o, i) reduces the `n` elements x₀ … xₙ₋₁
@@ -1255,20 +1259,26 @@ which is exact, and the result is rounded once to the element type.
 
 | Op | Rule |
 |---|---|
-| `sum` | s = **-0.0**. For k = 0 … n-1: s = s + xₖ |
-| `mean` | The same s, then s / n, with `n` first converted to the type of s |
-| `norm` | s = **-0.0**. For k = 0 … n-1: p = xₖ × xₖ, rounded; s = s + p. Then √s |
-| `softmax` | m = the largest xₖ, passing over NaN, from -∞. s = -0.0, then s = s + exp(xₖ - m) in order. yₖ = exp(xₖ - m) / s |
-| `cross_entropy` | For each row p, in order: m and s as above, l = (m + log(s)) - x at the target. Then total = total + l, from +0.0, or from -0.0 for `f64` logits. Then total / rows, as `f32` |
+| `sum` | s = **x₀**. For k = 1 … n-1: s = s + xₖ. With n = 0, s = 0.0 |
+| `mean` | The same s, then s / n, with `n` first converted to the type of s. With n = 0 that is 0.0 / 0, so NaN |
+| `norm` | pₖ = xₖ × xₖ, rounded. s = **p₀**. For k = 1 … n-1: s = s + pₖ. Then √s. With n = 0, s = 0.0 |
+| `softmax` | m = the largest xₖ, passing over NaN, from -∞. s = exp(x₀ - m), then s = s + exp(xₖ - m) in order, from k = 1. yₖ = exp(xₖ - m) / s. With n = 0 there are no results |
+| `cross_entropy` | For each row p, in order: m and s as above, l = (m + log(s)) - x at the target. The total starts from the first l, and the others are added in order. Then total / rows, as `f32`. No rows or no classes is an error |
 | `matmul`, `unembed` | Each element (i, j): s = **+0.0**. For k = 0, 1, …: p = a(i, k) × b(k, j), rounded; s = s + p |
-| `max`, `min` | In order. The first of equal ones wins, which shows only for `0.0` and `-0.0`. A NaN anywhere gives NaN |
+| `max`, `min` | In order. A number replaces the one kept only if it is larger, or smaller for `min`. So the first of equal ones wins, which shows only for `0.0` and `-0.0`. A NaN anywhere gives NaN |
 | `argmax` | The index of the first NaN, or else of the first of the largest |
-| `sample` | In `f64`: weights exp((xₖ - m) / t), their sum from -0.0 in order, then running sums from +0.0 |
+| `sample` | In `f64`: weights exp((xₖ - m) / t), their sum in order, from the first one on, then running sums from +0.0 |
 | `norm` of a layer | No op of its own: the IR has a `sum` of squares for each parameter, `add`s in declared order, and one `sqrt` |
 
-- **The start matters** only when there is nothing to add, or only `-0.0`. `sum(zeros(0))` prints
-  `-0.0` today, and so does `norm(zeros(0))`. `mean` of nothing is NaN. `@` over zero products gives
-  `0.0` (all run). [Section 14](#14-open-questions-risks-and-where-to-look) has a question about it.
+- **Where a sum starts** (F12). `sum`, `mean` and `norm` start from their first term. Nothing gives
+  `0.0`, or NaN for `mean`, for an empty tensor and along an empty `axis`. The seed at 17c4f1f
+  starts at `-0.0`, and **only an empty input shows the difference:** `-0.0 + x` is `x` for every x,
+  so `sum([-0.0])` stays `-0.0`. In `softmax`, `cross_entropy` and `sample` nothing shows it: none
+  of their terms is ever `-0.0`, `softmax` of nothing has no results, and the other two refuse an
+  empty input. `@` and `unembed` start at `+0.0` as before, also over zero products. An integer sum
+  of nothing is 0.
+- Which zero is the largest number, m, never shows in these three either. It is only subtracted
+  before `exp`, or added to log(s).
 - The seed's code walks `@` row by row, and for each row over k and then j. Seen from one element,
   that is the rule above. Any loop order that keeps k rising for each element gives the same bits.
 - Integers are exact, so their order is free, apart from the stop at 128 bits in `@`.
@@ -1292,8 +1302,8 @@ the 183,671.
 **What the "no" costs.** An addition takes about 4 cycles to finish (assumed), so a serial sum does
 one number in 4 cycles, where 8 lanes with several sums could do 16 numbers in one. That is up to 64
 times slower for a large `sum(x)` that is in the cache. In training, most of the work is `@` on
-matrices, which keeps its lanes. Changing the order later changes results in the last bits, in the
-interpreter and here at once, and needs no new IR version.
+matrices, which keeps its lanes. Changing the order later changes results in the last bits and needs
+no new IR version. The owner's condition is above: both sides change in the same PR.
 
 One row of a matrix product, sixteen columns at once:
 
@@ -1331,11 +1341,24 @@ rt.raw.matmul_f32_16:
 The multiplication and the addition stay two instructions, and `ymm1` receives the products for
 rising k. Run against the plain loop: 32,000 elements, none different.
 
-**`max` and `min` in lanes.** `vmaxps d, new, best` gives its last operand when both are zeros or
-one is NaN. So it keeps the first of equal ones, and a second register collects NaNs with `vcmpps`
-and predicate 3. `maximum(a, b)` is `vmaxps d, b, a`, which gives `a` for equal ones, and
-`minimum(a, b)` is `vminps d, a, b`, which gives `b`, as the seed does (run on every pair of 8
-special values).
+**`max`, `min`, `maximum` and `minimum`** (F13). The first of equal numbers wins: for
+`maximum(a, b)` and `minimum(a, b)` that is `a`. `vmaxps` and `vminps` give their *last* operand
+when both are zeros or one is NaN, so the number to keep stands last:
+
+| | In lanes | One at a time |
+|---|---|---|
+| `maximum(a, b)` | `vmaxps d, b, a` | `b` if `ucomiss b, a` says above, else `a` |
+| `minimum(a, b)` | `vminps d, b, a` | `b` if `ucomiss a, b` says above, else `a` |
+| `max` along an axis | `vmaxps d, new, best` | As `maximum(best, new)` |
+| `min` along an axis | `vminps d, new, best` | As `minimum(best, new)` |
+
+**A NaN wins.** In lanes, `vcmpps` with predicate 3 finds it, and `vorps` sets every bit of that
+lane. A reduction collects these masks in a second register. One at a time, `ucomiss` with the
+operands exchanged says "above or equal" if `a` stays. If neither says so, one of the two is NaN,
+and `addss a, b` gives a NaN. `f64` has the same forms with `pd` and `sd`.
+
+Run with `0.0`, `-0.0`, NaN and five other values: every pair in every lane, and every row of one to
+four numbers, in both types and both ways.
 
 ## 11. The runtime
 
@@ -1427,10 +1450,11 @@ rt.raw.has_avx2:
 Without AVX2, the program prints `this program needs a processor with AVX2` on stderr and exits with
 2.
 
-**When it is printed.** The owner's rule is "programs with tensors". Read literally, it would
-include the compiler itself, which uses `u8` tensors of rank 1 to read files. So P6 makes it exact:
-the check is there if and only if the text contains such an instruction, and the operations of D11
-have none. So the compiler runs on every x86-64. A test looks for one without the other.
+**When it is printed.** The check is there if and only if the text contains an AVX2 or F16C
+instruction. The owner confirmed this reading of "programs with tensors". Read literally, that would
+include the compiler itself, which uses `u8` tensors of rank 1 to read files, but the operations of
+D11 have no such instruction. So the compiler runs on every x86-64. A test looks for one without the
+other.
 
 **Windows functions,** all from `kernel32.dll` (names assumed): `ExitProcess`, `GetStdHandle`,
 `WriteFile`, `WriteConsoleW`, `GetConsoleMode`, `GetCommandLineW`, `VirtualAlloc`, `VirtualFree`,
@@ -1441,18 +1465,10 @@ have none. So the compiler runs on every x86-64. A test looks for one without th
 
 ### Up to increment 7
 
-The table in section 6 of the [assembly contract](assembly.md), draft 5, covers increments 1 to 7,
-but for the first three rows below. Every instruction in this document is in one of the two tables
-or in the one for AVX2. These rows are new or move up. The first three are for results of two words,
-in `pow`, mixed signs and exact sums:
-
-| Instructions | Forms | Bits | Needed in |
-|---|---|---|---|
-| `adc` | `r,r` `r,i` | 64 | 2, not "last" |
-| `sbb` | `r,r` | 64 | 2, not "last" |
-| `imul` | `r`, one operand | 64 | 2, new |
-| `cpuid` `xgetbv` | | | 8 |
-| The table below | | | 8 |
+Section 6 of the [assembly contract](assembly.md), draft 6, lists every instruction in this document
+with the increment that needs it first. For AVX2 and F16C it refers to the table below. `adc`, `sbb`
+and `imul` with one operand are there for increment 2: results of two words, in `pow`, mixed signs
+and exact sums. `cpuid` and `xgetbv` come with increment 8.
 
 ### What the text never contains
 
@@ -1478,7 +1494,7 @@ need a row:
 | K2 | `add` `sub` `mul` `div` `sqrt` `neg` `abs` `relu`, with a scalar on either side |
 | K3 | `round` `floor` `ceil` |
 | K4 | `maximum` `minimum`, and `max` `min` along an axis that isn't the last |
-| K5 | `sum` `mean` `norm` along an axis that isn't the last |
+| K5 | `sum` `mean` `norm` along an axis that isn't the last. It loads the first row, or its squares, and adds the others. An axis of size 0 never gets here: its results are filled with 0.0 or NaN |
 | K6 | Loading and storing `f16` |
 | K7 | Loading and storing `bf16` |
 
@@ -1490,7 +1506,7 @@ need a row:
 | `vbroadcastss` | `y,m` | `vbroadcastss ymm0, dword ptr [rcx]` | K1 to K5, K7 |
 | `vbroadcastsd` | `y,m` | `vbroadcastsd ymm0, qword ptr [rcx]` | K1 to K5 |
 | `vbroadcastss` | `y,m`, a constant | `vbroadcastss ymm5, dword ptr [rip + const.1]` | K2, K7 |
-| `vbroadcastsd` | `y,m`, a constant | `vbroadcastsd ymm5, qword ptr [rip + const.2]` | K2, K5 |
+| `vbroadcastsd` | `y,m`, a constant | `vbroadcastsd ymm5, qword ptr [rip + const.2]` | K2 |
 | `vaddps` `vaddpd` | `y,y,y` | `vaddps ymm1, ymm1, ymm3`<br>`vaddpd ymm1, ymm1, ymm3` | K1, K2, K5 |
 | the same | `y,y,m` | `vaddps ymm1, ymm1, ymmword ptr [rdx + rax*4]`<br>`vaddpd ymm1, ymm1, ymmword ptr [rdx + rax*8]` | K2, K5 |
 | `vsubps` `vsubpd` | `y,y,y` | `vsubps ymm1, ymm1, ymm3`<br>`vsubpd ymm1, ymm1, ymm3` | K2 |
@@ -1590,8 +1606,8 @@ processor, a debug build of the seed.
 
 **The assembly in this document.** A script copied it from the files that were run, changed its
 syntax to Microsoft's (`ml64` 14.44), and linked it with a throwaway runtime in C. This shows what
-the code does. It doesn't show that Efe's assembler or `llvm-mc` accept it, since `ml64` reads
-another syntax and may choose other encodings.
+the code does. It doesn't show that Efe's assembler or `llvm-mc` accept the listings, since `ml64`
+reads another syntax and may choose other encodings.
 
 | Checked | How | Result |
 |---|---|---|
@@ -1603,9 +1619,11 @@ another syntax and may choose other encodings.
 | The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
-| The vector forms for rounding, ties, NaN and `relu` | The same operations from Rust, against the seed's `round.rs` and rules, 16,524,288 values and 1,536 cases | None different |
+| The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
+| `max`, `min`, `maximum`, `minimum` as in section 10, `f32` and `f64` | In assembly against the rules in C: 64 pairs of special values, and 4,680 rows of one to four, in lanes; the pairs one at a time too | None different. With the operands of `minimum` exchanged, 128 were |
+| Where a sum starts | Rust, `f32` and `f64`, 16,104 rows of one to four special values: from the first term, from `-0.0` and from `+0.0`, for `sum` and the terms of `norm`, `softmax` and `cross_entropy` | From `-0.0`, none different. From `+0.0`, only sums of nothing but `-0.0` |
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
-| The table of AVX2 and F16C forms | Each example line assembled with `ml64` and read back with `dumpbin` | All accepted |
+| The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
 | Powers, and `u64` beside a negative number | In the seed | As in section 10 |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
@@ -1617,26 +1635,20 @@ fast enough before there is a register allocator. **The costs in nanoseconds** c
 Rust program on a busy machine and are good for comparing, not for planning.
 
 **Where native programs differ from `efe run` on purpose:** the stack error of section 8 becomes a
-refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, below.
+refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, which is an
+option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)).
 
-## 14. Open questions, risks and where to look
+## 14. Decided questions, risks and where to look
 
-### Questions for the owner
+### Questions the owner has decided
 
-None of them holds up the review. The document describes the recommended answer, or today's
-behaviour.
-
-| # | Question | Options | Recommendation | Changing later |
-|---|---|---|---|---|
-| Q1 | **How does a native program get its random seed?** `efe run --seed N` sets it, and the default is 0. | a. An option `--seed N` of the backend, stored in the program. b. An argument that every program accepts. c. An environment variable. | **a.** The program's own arguments stay its own, and runs can be repeated. | Cheap |
-| Q2 | **Should the sum of nothing be `0.0`?** `sum(zeros(0))` and `norm(zeros(0))` print `-0.0`, because Rust's own `sum` starts there. | a. Start from the first term, and give `0.0` for none. b. Leave it. | **a.** Only empty sums change. It is a small change in the seed, and rule and native code follow. | Cheap now. Later it changes results. |
-| Q3 | **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors (section 10). | a. Keep the order. b. A fixed number of lanes in the interpreter and here, such as 16, with their sums added in order. | **a now,** and decide with increment 8, when it can be measured. | Changes last bits, no IR version |
-| Q4 | **Should a user's own module `raw` be refused?** | a. No, it is ordinary. b. Yes, by the seed. | **a** (section 3) | b later breaks programs |
-
-One point for the seed, not a question: `max`, `min` and `softmax` use Rust's `f32::max`, which
-doesn't promise which of `0.0` and `-0.0` it returns. In a small test, the optimized and the plain
-build gave different signs. The specification says that the first of ties wins. The seed's release
-build does that here, but by luck. An explicit comparison would make it certain.
+| Question | Decision | Reason |
+|---|---|---|
+| **How does a native program get its random seed?** `efe run --seed N` sets it, and the default is 0. | An option `--seed N` of the compiler, stored in the program. The default is 0. | The program's own arguments stay its own, and runs can be repeated |
+| **What is the sum of nothing?** | `0.0`, and a sum starts from its first term (F12, section 10) | `-0.0` came from Rust's own `sum`. Only empty sums change |
+| **Which of two equal numbers wins?** | The first, in `max`, `min`, `argmax`, `maximum` and `minimum` (F13, section 10). The seed gets an explicit comparison | Rust's `f32::max` doesn't promise which zero it gives, and on Linux it gave the other one |
+| **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors. | Not now. Decided again in increment 8. If the order changes, the interpreter and native code change in the same PR | By then the cost can be measured |
+| **Is a user's own module `raw` refused?** | No, it is an ordinary module (section 3) | Refusing it later would break programs, and allowing it costs nothing |
 
 ### Risks
 
