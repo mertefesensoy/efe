@@ -2831,6 +2831,19 @@ The following are deliberately left out of v1:
   187). The CLI's unit tests also run a program into the stack
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
+- **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
+  `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
+  - every IR golden and example comes back exactly;
+  - `tests/ir_files` has one file per rule that breaks only that rule, and
+    `errors.txt` the error of each (`EFE_BLESS=1` rewrites it; read the diff);
+  - `ir_changes.efe` changes one stored field at a time before printing, and
+    each change must show, so nothing is copied from the input;
+  - goldens with random changes to their bytes and lines give a proper error or
+    come back exactly (`EFE_IRFUZZ=2500` for 10,000 of them over every golden,
+    `EFE_IRFUZZ_SEED` for another seed);
+  - `EFE_IR_FILES=<folder>` reads every `.ir` file there. With
+    `EFE_IR_DUMP=<folder>`, the interpreter's tests and fuzzers write the IR of
+    each program they run into one.
 - **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):
   a 2→8→2 MLP written in Efe trains with SGD, under the debug
   `efe` binary, on 64 linearly separable 2-D points the test writes as IDX
@@ -3027,6 +3040,13 @@ crates/efe_cli/            the `efe` command
   tests/cli.rs             runs the built binary
   tests/training.rs        the CI training test: an MLP on generated IDX data
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
+  tests/ir_reader.rs       runs the IR reader below on goldens, invalid files and mutations
+compiler/ir_check.efe      reads, checks and reprints one IR file: `efe run compiler/ir_check.efe -- app.ir`
+compiler/ir/               the IR reader's modules, written in Efe:
+  source.efe, token.efe    bytes, positions and errors; names, numbers and strings
+  module.efe, words.efe    the tables a backend works on, documented as an interface; each word of the format
+  types.efe, parse.efe     types and sizes; declarations and bodies
+  check.efe, print.efe     the rules that need the whole body; the canonical text
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)

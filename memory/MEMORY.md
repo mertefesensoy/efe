@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-23, through G4 and pre-freeze PR 4d; PR 5 in progress)
+## State (2026-12-24, through G4, pre-freeze PR 4d and the IR reader of PR 5)
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -285,6 +285,10 @@ What exists (describe content here, not branch status, which goes stale):
     Shakespeare full runs 216.1/222.7 s and 223.2/261.4 s (the last with
     the least free memory), outputs byte-identical; quick mode CPU medians
     27.14/27.30 s, G1e 0.09 s less on average over 8 pairs: no difference.
+- **The IR reader in Efe** (record `2026-12-23-efe-ir-reader.md`), in `compiler/`:
+  `efe run compiler/ir_check.efe -- app.ir` reads, checks and reprints a file.
+  `ir/module.efe` documents the tables as the backend's interface. The first
+  error stops it with exit status 4, line, column and byte.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
@@ -2330,6 +2334,11 @@ constants as patterns, unreachable arms, and the example.
   through `efe_lexer::escape`. A new `CheckReason` needs a name and must
   appear in some golden (`constructs.rs` checks both); a new op that holds
   text must print it through `escape`.
+- **A new rule of the IR** needs its sentence in `docs/ir/`, its check in
+  `verify.rs` and in `compiler/ir/`, and an invalid file in
+  `crates/efe_cli/tests/ir_files/` (`EFE_BLESS=1 cargo test -p efe_cli --test
+  ir_reader` writes `errors.txt`; read the diff). A new module of the reader goes
+  in `MODULES` in `ir_reader.rs`, after what it imports.
 - **`f"…"` strings** are split in one place, `efe_lexer::fstr_parts`, used
   by the lexer's checks (through the same rules in `scan_hole`) and the
   parser; the lexer tests' invariant checker asserts the parts tile every
@@ -2590,6 +2599,10 @@ constants as patterns, unreachable arms, and the example.
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
   `main` too; found by movefuzz in PR 4d.
+- **TODO: appending to a list inside a list's item copies it.** A move path ends at
+  an index (decision 190), so `rs[k].ops = push(rs[k].ops, x)` takes 0.40 s for
+  20,000 appends and 5.0 s for 80,000, where `rows[k] = push(rows[k], x)` takes
+  0.034 and 0.059 s. The IR reader appends an op to its region that way.
 - **Optional TODO: `codegen-units = 1` for release builds.** With the default,
   code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
   PR 4d. With one unit the difference was 2% or less, with about 1% more

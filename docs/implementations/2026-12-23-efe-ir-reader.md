@@ -1,8 +1,8 @@
 # The Efe reader and the freeze of `efe-ir 1`
 
 - **Date:** 2026-12-23
-- **Status:** in progress. The specification's gaps are closed; the reader isn't
-  written yet
+- **Status:** the reader is written and tested. The freeze is its own last
+  commit, after the owner's Linux review (decision 282)
 - **Scope:** a reader in Efe, its tests in Rust, `docs/ir/efe-ir-1.md`
 
 This is PR 5 of [the pre-freeze plan](../self-hosting/pre-freeze.md), the last
@@ -10,7 +10,7 @@ one before `efe-ir 1` freezes.
 
 ## 1. Problem / Motivation
 
-`efe ir` prints a format that nothing reads yet. Rust tests check that the
+`efe ir` prints a format that nothing read before. Rust tests check that the
 specification names every form (decision 236), but only a reader written from it
 shows that it is enough. The backend in Efe starts from the same reader, so its
 data structures are the backend's input.
@@ -20,6 +20,21 @@ data structures are the backend's input.
 | File | Change |
 |------|--------|
 | `docs/ir/efe-ir-1.md` | States the rules a reader needs that were missing, and corrects the grammar of blank lines, numbers and floats. |
+| `compiler/ir_check.efe` | The entry: reads, checks and reprints one IR file, and compares the text. |
+| `compiler/ir/source.efe` | The bytes of a file, a position in them, and errors with line, column and byte. |
+| `compiler/ir/token.efe` | Names, numbers of any length and strings, each in its canonical form only. |
+| `compiler/ir/module.efe` | The tables, documented as the interface that a backend works on. |
+| `compiler/ir/words.efe` | Each word of the format and its variant, both ways. |
+| `compiler/ir/types.efe` | Types and sizes, each distinct one stored once, and which types fit. |
+| `compiler/ir/parse.efe` | Declarations, then bodies, with explicit stacks for regions. |
+| `compiler/ir/check.efe` | The rules that need a whole body: ends of regions, fitting types, `match`, `tape`. |
+| `compiler/ir/print.efe` | The canonical text, from the tables alone. |
+| `crates/efe_cli/tests/ir_reader.rs` | The gate, the invalid files, the changed fields, the mutations and the command. |
+| `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
+| `crates/efe_cli/tests/ir_files/` | Two valid files, one invalid file per rule, and `errors.txt` with the error of each. |
+| `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. |
+| `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
+| `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
 
 ## 3. Implementation Approach
 
@@ -38,6 +53,81 @@ Each is a commit, once fmt, Clippy and its tests pass.
 6. The checks, with one invalid file per rule.
 7. The freeze and its guard, after the Linux review (decision 282).
 
+### How the reader works
+
+1. **Names.** A first pass finds each declaration's line and name, because a
+   layout may name a later one.
+2. **Headers.** Brackets, fields, variants, members, parameters and types.
+3. **Bodies.** Each op's operands are looked up as they are read, and its value's
+   number is recomputed and compared. Regions are a stack of frames, not calls.
+4. **Checks** that need the finished body.
+5. **Printing** from the tables. The entry program compares the result with the
+   file, so a mistake in the reader is an error, never wrong output. No test may
+   see that error.
+
+The first error is carried in the reader's state, and every later step leaves it
+alone. An error names the file, line, column and byte, and for a rule about an op
+also the op's place in the Efe source.
+
+### Each rule of the Rust verifier
+
+Section numbers are the specification's. Each test file is in
+`crates/efe_cli/tests/ir_files/`, breaks only its rule, and has its error in
+`errors.txt`.
+
+| The Rust verifier's rule | Specification | Reader | Test files |
+|---|---|---|---|
+| A function or op lies in its source, and starts before it ends | 5: the first position isn't after the second | `parse.location` | `location-backwards`. The source's length isn't in the text. |
+| An op lies inside its function | 5: an op's location lies inside its function's | `parse.op_line` | `location-before-function`, `location-after-function` |
+| A type names only variables its function, layout or layer declares, or a constant | 6: "A variable is found in one of these places" | `types.efe`, as the type is read | `type-variable-of-another-function`, `type-size-unknown-name`, `type-rank-unknown`, `type-size-global-unknown` |
+| A `where` bounds variables of the brackets, in order, once, with a bound of their kind | 7: "Bounds" | `parse.bounds` | `bound-order`, `bound-twice`, `bound-unknown-variable`, `bound-kind`, `bound-kind-of-type` |
+| A value is in the type table, defined once, with one type | 4: values are numbered in the order the text defines them | `parse.new_value` recomputes the number | `value-number`. The text prints a value's type once, so two types can't be written. |
+| Every value of the table is defined | 4: the same | the same | `value-number`: a gap changes the next number. |
+| A value is used only where it is visible | 4: "Where a value can be used" | `parse.value` | `value-undefined`, `value-in-its-own-op`, `value-in-its-own-region`, `value-out-of-its-region`, `value-loop-variable-outside`, `value-binding-in-another-arm` |
+| `tape` marks exactly the functions with a `grad` | 7: "`tape`" | `check.check` | `tape-without-grad`, `grad-without-tape`, `grad-in-a-global` |
+| A region isn't empty and ends in a terminator | 8: "Ends" | `parse.after_region` | `region-empty`, `region-without-terminator`, `body-without-terminator` |
+| No terminator before a region's end | 8: "has none before its end" | `parse.ends` | `terminator-in-the-middle`, `terminator-in-the-middle-of-a-region` |
+| No op has the error type | 6: the type grammar | `types.efe`: no such type can be written | `type-unknown-word` |
+| Which regions `yield` ends, and when with a value | 8: the table of ends | `check.ends` | `end-yield-in-a-body`, `end-yield-in-a-condition`, `end-loop-yields-a-value`, `end-logic-yields-nothing`, `end-branch-yields-nothing`, `end-unit-branch-yields-a-value` |
+| A `yield`'s value fits its op | 6: "Which types fit" | `check.ends` | `yield-type` |
+| `return` has a value where the function returns one | 8: the table of ends | `check.operation` | `end-return-without-value`, `end-return-with-value` |
+| A `return`'s value fits | 6: "Which types fit" | `check.operation` | `fits-element`, `error-in-a-module` |
+| `condition` only in a `while`'s condition | 8: the table of ends | `check.ends` | `end-condition-outside-while` |
+| A condition fits `bool` | 6: "Which types fit" | `check.truth` | `condition-of-if`, `condition-of-while`, `condition-rank` |
+| A slot exists | 4: only the slots its body declares | `parse.slot` | `slot-undeclared` |
+| A `local.set`'s value fits the slot | 6: "Which types fit" | `check.operation` | `slot-type`, `fits-rank`, `fits-layout`, `fits-list-and-map`, `fits-text-and-unit`, `fits-nothing-is-never` |
+| `map.new` has pairs | 9: `map.new %k: %v` | `parse.operation` | `map-key-without-value` |
+| A global exists | 4: names stand for one thing | `parse.operation` | `global-unknown`, `global-uses-a-later-one` |
+| A called function exists | the same | `parse.call` | `function-unknown` |
+| `call` and `check.call` have one argument per parameter | 9: "exactly that many" | `parse.expects` | `call-arguments`, `check-call-arguments` |
+| A `call`'s arguments fit | 6: "Which types fit" | `check.operation` | `call-argument-type` |
+| `struct.new` and `layer.new` make one of those, with every field | 9: "exactly that many" | `parse.construct`, `parse.expects` | `struct-new-of-an-enum`, `struct-fields`, `layer-new-of-a-struct`, `layer-members` |
+| `enum.new` has a real variant, all its fields and the enum's type | 9: `enum.new` | `parse.construct`, `check.made` | `enum-new-of-a-struct`, `enum-variant-unknown`, `enum-fields`, `enum-new-type` |
+| A field's index is in range | 9: `field` | `parse.member` looks the name up | `field-unknown`, `field-of-no-struct` |
+| A `match` has an arm, and an arm a pattern | 8: "Kinds", and the grammar | `parse.after_region`, `parse.arm` | `match-without-arms`, `match-arm-without-a-pattern` |
+| Only an arm of one variant binds | 8: the grammar of `Pattern` | `parse.arm` | `match-binds-in-alternatives` |
+| Patterns are of the value's kind, and of one | 8: "Kinds" | `check.arms_of` | `match-kind-of-the-value`, `match-kinds`, `match-unknown-two-kinds`, `match-on-a-float` |
+| A pattern names an enum and its variant | 8: "Variant patterns" | `parse.variant` | `match-enum-unknown`, `match-variant-unknown` |
+| A bind names a field, in order, once, with its type | 8: "Variant patterns"; 6 | `parse.arm`, `check.binds_fit` | `match-bind-unknown-field`, `match-bind-order`, `match-bind-twice`, `match-bind-type` |
+| An integer or a bound is one the type holds | 8: "Ranges" | `check.point`, `check.arms_of` | `match-pattern-outside-the-type`, `match-bound-outside-the-type`, `match-pattern-negative`, `match-i64-bound-too-large`, `match-unknown-pattern-too-large`, `match-unknown-pattern-too-small` |
+| No range is empty | 8: "Ranges" | `check.arms_of` | `match-range-empty` |
+| Every value is covered | 8: "Every value is covered" | `check.covers` | `match-variant-missing`, `match-integer-missing`, `match-bool-missing`, `match-string-without-any`, `match-i64-missing-one`, `match-u64-missing-the-largest`, `match-open-integer-without-any`, `match-unknown-integer-without-any` |
+| A global's initializer exists | 3: a global's body is part of it | none needed | The text has the body inside the global, so it can't be missing. |
+
+The other files there break the grammar, the canonical form of names, numbers,
+strings, sizes and types, the order of declarations, or the names that must
+differ. A script went through the reader's error messages: each has a file, but
+those about encodings and the command, which have tests of their own.
+
+**Rules the reader checks and the Rust verifier doesn't.** All are in the
+specification, and the Rust printer keeps them by construction:
+
+- the order of declarations, and that names differ;
+- a global uses only the globals before it, and has no `grad`;
+- `struct.new` and `layer.new` have the type of their declaration;
+- each option of a built-in is given at most once;
+- which ops may have no value, and that nothing reads a value that isn't written.
+
 ### What Efe offers a reader
 
 Nothing is missing that would need a language change first. Each row was tried.
@@ -50,6 +140,13 @@ Nothing is missing that would need a language change first. Each row was tried.
 | Naming UTF-16 | `read_text` says only that byte 0 isn't UTF-8. A second look with `read_bytes` tells UTF-16 from other bad input. |
 | `\u{h}` to a character | Built from its UTF-8 bytes with `from_utf8`. |
 | Integers past `i64` | `parse_i64` stops the program when a number doesn't fit, so the reader compares digits before it converts. |
+
+**Too slow today, not worked around.** Appending to a list in a field of a list's
+item copies the list each time, because a move path ends at an index (decision
+190). `rs[k].ops = push(rs[k].ops, x)` takes 0.40 s for 20,000 appends and 5.0 s
+for 80,000. `rows[k] = push(rows[k], x)` takes 0.034 and 0.059 s. The reader
+appends each op to its region that way, so one very long region takes quadratic
+time.
 
 ### Depth
 
@@ -79,8 +176,10 @@ a number, and prints the text again. It doesn't parse types or check rules.
 
 In single runs, 16 copies (793,920 bytes) took 5.1 s, against 1.4 s for four and
 0.5 s for one, so the time grows in proportion. The full reader does more per
-line. Two to three times the probe is a guess until it exists: about 1 s for the
-largest golden in release, and 3 to 4 s in debug.
+line. Two to three times the probe was the guess before it existed: about 1 s for
+the largest golden in release, and 3 to 4 s in debug.
+
+TIMES
 
 The IR of a program is 3 to 4 times its source (`enums.efe`: 10,789 bytes to
 31,526). A reader of about 60 KB would give roughly 200 KB of IR, which the
@@ -115,6 +214,7 @@ them. All were closed by wording: the printed IR doesn't change.
 | Numbers outside constants and patterns fit in an `i64` | Section 1 |
 | `-> ()` is never written | Section 7 |
 | An op written with the type `()` has a value that some op reads, and which ops never define one | Section 8 |
+| Which ops can have the type `()` at all, so may leave their value out | Section 8 |
 | What a struct, an enum and a layer declare in brackets | Section 7 |
 | A location's label is the module part of its function's name | Section 5 |
 | A layer's line names each of its functions, and no other `::` functions exist | Section 4 |

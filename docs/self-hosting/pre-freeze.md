@@ -32,7 +32,8 @@ the plan (decision 232). There is no release-workflow PR for now.
 
 PRs 1 to 4d have merged into `main`, each after its Linux, Windows, macOS
 and Rust 1.85 CI jobs passed. #32, #33 and #35 to #39 also passed the owner's
-Linux review. PR 5 is in progress, the only one left before the freeze.
+Linux review. PR 5 is the only one left. Its reader is written and passes the
+gate below; its last commit, the freeze, waits for the owner's review.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -351,11 +352,12 @@ the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
 
-PR 4d found one rule that the specification doesn't state, for PR 5's fixes to
-it: a write that gives a list or map of untyped numbers a type converts the item
+PR 4d found one rule that the specification didn't state, and PR 5 added it: a
+write that gives a list or map of untyped numbers a type converts the item
 it replaces too, so `l[0] = 1_u8` is an error if `l[0]` holds 300.
 
-The [compiler guide](compiler.md) has the field audit checklist and
+The [record](../implementations/2026-12-23-efe-ir-reader.md) lists each rule with its
+test. The [compiler guide](compiler.md) has the field audit checklist and
 existing fixtures to start from. The [G4 record](../implementations/2026-12-20-g4-modules-and-file-io.md)
 and the [G2b match record](../implementations/2026-12-18-g2b-patterns.md)
 hold the earlier evidence for the follow-ups.
