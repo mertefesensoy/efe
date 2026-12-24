@@ -15,7 +15,7 @@ replaces `cases.txt` and `check.py` once it exists.
 | File | Change |
 |---|---|
 | `.github/workflows/llvm-mc.yml` | New: on each pull request, installs Ubuntu's `llvm-22`, checks that it is 22.1.2, and compares |
-| `.github/llvm-mc/cases.txt` | New: 134 cases, each with the bytes and relocations that the contract expects |
+| `.github/llvm-mc/cases.txt` | New: 140 cases, each with the bytes and relocations that the contract expects |
 | `.github/llvm-mc/check.py` | New: assembles each case alone and compares `.text` and its relocations |
 
 ## Implementation Approach
@@ -39,13 +39,17 @@ The expected bytes were worked out by hand from the processor manual's tables, n
 
 ## Verification
 
-- **By hand, on Windows 11:** the same 134 cases through the LLVM 22.1.2 inside rustc 1.95.0
+- **In CI:** draft PR 42, commit 3f0e310, on `ubuntu-26.04` with `Ubuntu LLVM version 22.1.2` in the log:
+  134 cases, 0 wrong, in 13 seconds. The six jumps at the limits of one byte came later and haven't run
+  there yet.
+- **By hand, on Windows 11:** all 140 cases through the LLVM 22.1.2 inside rustc 1.95.0
   (`global_asm!`), all equal. Two needed a second run, because rustc had failed to load `core` while
   memory was short. The script for this isn't in the repository.
 - **The comparison can fail:** a case with another valid encoding of `sub rcx, rdx` (`48 2B CA`) gives
   `WRONG` and exit status 1, and so does a file without cases.
-- **Not checked:** the workflow itself hasn't run, `llvm-mc` as a program may read a text otherwise than
-  `global_asm!`, and the file name and path in Ubuntu's package are assumed.
+- **The version check can fail:** its lines, run on `22.1.20`, `22.1.8` and a text without a version, refuse all
+  three. In CI only the right version has been there.
+- **Not checked:** AVX2 and F16C, and forms of the dialect that have no case here.
 
 To run it where LLVM is installed:
 
