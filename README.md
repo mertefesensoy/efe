@@ -591,7 +591,7 @@ error: matmul inner dimensions don't match
   to put the tensor on the left (`m && c`) or to expand the scalar. A tensor
   on the left is elementwise, both sides evaluated. A right side whose rank
   isn't known is checked when the program runs.
-- **`@`** follows NumPy. The inner sizes (the left's last, and the right's
+- **`@`** follows NumPy, except that a batch size of 1 isn't stretched. The inner sizes (the left's last, and the right's
   second to last) must be equal, and the leading dimensions combine as for an
   elementwise operator: `[B, T, D] @ [D, V]` is `[B, T, V]`. A rank-1 operand
   is a vector. When the right side looks transposed (its last size is the one

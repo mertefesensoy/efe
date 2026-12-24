@@ -328,9 +328,12 @@ What each form means:
 - **What a printed type promises.** A value always fits the type printed for
   it: its kind, element type, rank and every size the type names. What
   nothing guarantees is printed as unknown (decision 269). Two exceptions:
-  - an empty list or map, and an enum's variant without the value, such as
-    `Option.None`, fit any item type. They carry none, and take the item type
-    of the first typed place they reach (decision 270);
+  - an empty list or map made by a line whose type isn't [closed](#carried-types)
+    carries no item type, and so does a variant without the value, such as
+    `Option.None`. It fits any item type, and keeps carrying none in any typed
+    place until an item enters. Any other empty container carries its item type:
+    one made by a line whose type is closed, and one emptied by a slice or
+    `remove`. A slice of a list that carries none carries none (decision 301);
   - a list, map or enum may leave open a size its type names, and so may a
     struct whose size only a container in it knows. An item read from it never
     does: see [items](#items) (decision 272).
@@ -587,7 +590,9 @@ Alt     = "@", Name, "::", Ident | Integer | Integer, "..", [ Integer ] | "..", 
         | "true" | "false" | String | "_" ;
 ```
 
-- **Selection.** The first arm whose pattern matches runs.
+- **Selection.** The first arm whose pattern matches runs. Arms are tried in order,
+  and the alternatives of an arm from left to right. Nothing after the first one that
+  matches is tried.
 - **Kinds.** A `match` has at least one arm. Its patterns other than `_` are of one
   kind: variants of one enum, integers, `bool`s or strings. It is the kind of the
   value's type, where that is known: an enum, an integer scalar, a `bool` or a
@@ -603,7 +608,9 @@ Alt     = "@", Name, "::", Ident | Integer | Integer, "..", [ Integer ] | "..", 
 - **Ranges** include their start and exclude their end. A missing bound
   is the matched type's own limit. No range is empty, and an integer or a bound
   is one that the value's type holds, or if that isn't known, one from the smallest
-  `i64` to the largest `u64`.
+  `i64` to the largest `u64`. Where the value's type isn't known, trying a number that
+  its type at run time can't hold is a runtime error. Trying a range tries each bound
+  that it has. A weak number can be compared with any of them.
 - **Values of other types.** A value of a type the arms don't cover can
   reach a `match` only in gradual code, and it is a runtime error.
 
@@ -635,7 +642,7 @@ has the details that don't fit in a row.
 | `bitand bitor bitxor shl shr` | | On two integers of one type. `shl` discards bits pushed out, and `shr` is arithmetic on signed integers; the shift count may have any integer type. |
 | `convert %a` | the line's element type, or `str` | Converts element by element, keeping the shape, as `f32(x)` does. With type `str`, the text that `print` shows for the value, as `str(x)` gives. |
 | `adapt %a` | the line's type | Gives an adaptive local's weak value the line's type, as `global.get` does for an untyped global. A value the type can't hold is a runtime error. |
-| `array %a, …` | | Stacks equal-shaped items along a new first dimension. |
+| `array %a, …` | | Stacks equal-shaped items along a new first dimension. Where an operand isn't a tensor, which only gradual code can do, the result is a list of them, as `list.new` makes it. If every item is an `{integer}` and the line's type names no other element type, a value outside `i64` is a runtime error. |
 | `list.new %a, …` | `list[T]` | A list of the items in order. With no operands it is `[]`. |
 | `map.new %k: %v, …` | `map[K, V]` | A map of the pairs in order. With no operands it is `[:]`. |
 | `range %a..%b` | `range` | Either bound may be absent. The end is exclusive. |
@@ -872,7 +879,7 @@ unknown item type.
 have `_` where its printed type names a size, and so can a struct whose size only
 a container in it knows. `check`, `check.call` and the entry of a function let
 it pass, since the items may all fit and nobody has looked. An empty container
-and `@std.Option::None` go further: they carry nothing for their item type.
+and `@std.Option::None` can go further and carry nothing for their item type.
 These are the only two exceptions to the rule that a value fits its printed
 type.
 
@@ -1039,10 +1046,22 @@ only `bool`.
 **Broadcasting.** The shapes are equal, one side is a scalar, or the shape of lower
 rank is the end of the other's. A size of 1 isn't stretched: `expand` does that.
 
+**`matmul`** of `[…, n, k]` and `[…, k, m]` gives `[…, n, m]`. A left side of rank 1 is a
+row and a right side of rank 1 a column, and the result doesn't have that dimension. The
+dimensions before the last two are combined as in broadcasting, so a batch dimension of
+size 1 isn't stretched. A scalar on either side is a runtime error.
+
 **Floats** compute in `f32`, or in `f64` where the result is `f64`: each operand is
 converted to that first, and each result is rounded once to
 the element type, to nearest with ties to even. `matmul` and the reductions
-accumulate in that wider type and round once.
+accumulate in that wider type and round once. Each product is rounded to that type before
+it is added, so no multiplication and addition are fused into one.
+
+**Special values.** For zeros, infinities, NaN and arguments outside the domain, `exp`,
+`log`, `sqrt`, `sin`, `cos`, `tanh` and `pow` of floats give what Annex F of the C standard
+says, in the `f32` or `f64` they compute in. The result is then rounded to the element type
+like any other. So `pow(1, y)` and `pow(x, 0)` are 1 even when the other operand is a quiet
+NaN, and `log(0)` is -infinity, which becomes -448 in `f8e4m3`.
 
 **Integers** compute exactly, and a result outside the type is a runtime error, that of
 `neg` too. So is a negative power. `shl` and `shr` need a count from 0 to the width
@@ -1052,12 +1071,34 @@ less one.
 integer is a byte, a `u8`, and with a range the text between two byte offsets, which
 must not be inside a character. `len` is the number of bytes.
 
+**Comparing values with parts.** `eq` and `ne` of two structs, enums, lists or maps give one
+`bool`. Structs are equal if their fields are, enums if they are the same variant with equal
+fields, lists if they have the same length and equal items, and maps if they have the same
+keys with equal values, in any order. Parts that are numbers compare as scalars do: a NaN
+equals nothing, and `0.0` equals `-0.0`. The first difference decides, and what comes after it
+isn't looked at. Lists and maps of different lengths differ before any item is looked at. Two
+parts of different kinds, declarations or number types are a runtime error, if the comparison
+reaches them. So are two parts that `eq` doesn't compare: tensors of rank 1 or more, ranges,
+`()` and layers.
+
+The keys of two maps are looked at before any value, and a key that only one of them has is a
+difference. The values then follow from the left map's last entry to its first. Keys are
+compared by value, which is never an error: two integers are the same key if they are equal,
+whatever their types, and keys of different kinds or declarations differ.
+
+**The order of a map.** A map keeps its entries in the order their keys were first added, which
+`keys`, `values` and `print` follow. Replacing a value keeps the key's place. Removing a key and
+adding it again puts it at the end. In `map.new`, a key that comes twice keeps its first place
+and its last value.
+
 **Indices** count from 0 and must be in range, as must both ends of a slice, with the
 start not after the end. None counts from the end. An `axis` and the number of a `dim`
 do: -1 is the last.
 
 **`convert`** between floats rounds to nearest with ties to even. What is too large
-becomes infinity, or in `f8e4m3`, which has none, 448 with its sign. A float becomes an
+becomes infinity, or in `f8e4m3`, which has none, 448 with its sign. An integer becomes the
+nearest value of a float type, rounded once, with ties to even. One that is too large becomes
+infinity, or 448 in `f8e4m3`, with its sign. A float becomes an
 integer by dropping its fraction. NaN, or a value outside the integer type, is a
 runtime error, and so is an integer that a narrower type can't hold. `true` is 1, and
 every number but 0 is `true`.
@@ -1096,13 +1137,19 @@ seeded through SplitMix64.
 **Gradients.** `max` and `min` give the gradient to the first of ties, `maximum` and
 `minimum` split it, and `relu` and `abs` have slope 0 at 0.
 
+**Limits.** An implementation may limit how many calls and blocks are open at once, to no
+fewer than 1,000 calls and 5,000 blocks. One more is a runtime error at that op. A block is a
+region of an `if`, a `match` arm, a loop's condition or body, or the right side of `and_then` or
+`or_else`. `main` isn't counted as a call, and neither is a global's body. The Rust
+interpreter's limits are exactly these.
+
 **The program.** It runs `main` after the globals. `main` has no parameter, or one of type
 `list[str]`, the program's arguments, and returns `()` or a `@std.Result`. The exit
 status is 0, also for a `Result.Ok` whatever it holds, 4 for a `Result.Err`, whose value
 is printed on stderr, and 3 after a runtime error.
 
 **Left to the reference interpreter.** This document doesn't fix the last bits of the
-math functions, the order in which a reduction adds, the algorithm that turns the
+math functions, the order in which a reduction or `matmul` adds, the algorithm that turns the
 stream into draws, how `print` lays out a value, or the text of an error. The Rust
 interpreter defines them.
 
