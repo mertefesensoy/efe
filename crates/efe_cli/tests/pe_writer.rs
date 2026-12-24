@@ -16,6 +16,11 @@ use efe_ir::Module;
 
 /// The contract's shared example, which prints `Hello, Efe!` and exits with 42.
 const HELLO: &str = include_str!("pe_files/hello.obj.txt");
+/// Prints the lines of a table that it reaches through absolute addresses only. Its text
+/// is in `pointers.s`, like that of the next one in `dump.s`.
+const POINTERS: &str = include_str!("pe_files/pointers.obj.txt");
+/// Writes its own memory. [`dumping`] adds sections to it.
+const DUMP: &str = include_str!("pe_files/dump.obj.txt");
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -24,7 +29,14 @@ fn root() -> PathBuf {
 // ----- Running the writer -----
 
 /// The writer's modules, each after the ones it imports.
-const MODULES: &[&str] = &["object", "pe/buffer", "pe/imports", "pe/write", "pe/read"];
+const MODULES: &[&str] = &[
+    "object",
+    "pe/buffer",
+    "pe/bases",
+    "pe/imports",
+    "pe/write",
+    "pe/read",
+];
 
 fn source(name: &str) -> String {
     let path = root().join(format!("compiler/{name}.efe"));
@@ -188,6 +200,10 @@ fn object(text: &str) -> Object {
     o
 }
 
+/// An address that Windows could load a program at. Both halves differ from the
+/// preferred one's.
+const ELSEWHERE: u64 = 0x7FF6_1234_0000;
+
 /// Checks `file` in every byte: that it is a sound program, that it holds `o` and
 /// nothing else, and that every relocated field leads where the object says.
 fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
@@ -212,9 +228,14 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
 
     // The sections: the object's, and an `.rdata` where only the imports need one.
     let own = |name: &str| o.sections.iter().find(|s| s.0 == name);
-    let expected = [".text", ".rdata", ".data", ".bss"]
+    let absolute = o.relocs.iter().filter(|r| r.2 == "addr64");
+    let expected = [".text", ".rdata", ".data", ".bss", ".reloc"]
         .into_iter()
-        .filter(|n| own(n).is_some() || (*n == ".rdata" && !wanted.is_empty()));
+        .filter(|n| match *n {
+            ".rdata" => own(n).is_some() || !wanted.is_empty(),
+            ".reloc" => absolute.clone().count() > 0,
+            _ => own(n).is_some(),
+        });
     let names = image.sections.iter().map(|s| s.name.as_str());
     ensure(names.eq(expected), "the sections differ")?;
     ensure(
@@ -241,13 +262,28 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
         "the entry differs",
     )?;
 
-    let memory = image.load(|i| 0x7FFE_0000_0000 + i.slot as u64);
+    let place = |r: &(String, usize, String, String)| image.section(&r.0).map(|s| s.rva + r.1);
+    let corrected: Option<Vec<usize>> = absolute.map(place).collect();
+    ensure(
+        corrected.as_ref() == Some(&image.addresses),
+        "other fields are corrected than the object's addresses",
+    )?;
+
+    let memory = image.load(ELSEWHERE, |i| 0x7FFE_0000_0000 + i.slot as u64);
     for (name, align, size, bytes) in &o.sections {
         let s = image.section(name).expect("just compared");
         ensure(s.rva % align == 0, "a section isn't aligned")?;
         let mut want = bytes.clone();
         want.resize(*size, 0);
         for (_, offset, how, symbol) in o.relocs.iter().filter(|r| r.0 == *name) {
+            if how == "addr64" {
+                let field = &mut want[*offset..offset + 8];
+                let addend = i64::from_le_bytes((&*field).try_into().expect("8 bytes"));
+                let there = address(symbol) + addend;
+                let value = ELSEWHERE.wrapping_add_signed(there);
+                field.copy_from_slice(&value.to_le_bytes());
+                continue;
+            }
             let field = &mut want[*offset..offset + 4];
             let addend = i32::from_le_bytes((&*field).try_into().expect("4 bytes"));
             let there = address(symbol) + i64::from(addend);
@@ -257,7 +293,7 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
                     i32::try_from(there - next).map(i32::to_le_bytes)
                 }
                 "rva32" => u32::try_from(there).map(u32::to_le_bytes),
-                _ => panic!("no other relocation is accepted yet"),
+                _ => panic!("{how} is no relocation"),
             };
             field.copy_from_slice(&value.map_err(|e| e.to_string())?);
         }
@@ -351,23 +387,25 @@ fn the_shared_example_has_the_golden_bytes() {
 fn a_change_of_any_byte_is_noticed() {
     on_large_stack(|| {
         let folder = Folder::new("bytes");
-        let file = folder.write(HELLO).expect("it is written");
-        let o = object(HELLO);
-        matches(&o, &file).expect("the file itself passes");
-        for i in 0..file.len() {
-            for flip in [0x01, 0x20, 0x80, 0xFF] {
-                let mut other = file.clone();
-                other[i] ^= flip;
-                let seen = matches(&o, &other).is_err();
-                assert!(seen, "byte {i:#x} can be {:#04x}", other[i]);
+        for text in [HELLO, POINTERS] {
+            let file = folder.write(text).expect("it is written");
+            let o = object(text);
+            matches(&o, &file).expect("the file itself passes");
+            for i in 0..file.len() {
+                for flip in [0x01, 0x20, 0x80, 0xFF] {
+                    let mut other = file.clone();
+                    other[i] ^= flip;
+                    let seen = matches(&o, &other).is_err();
+                    assert!(seen, "byte {i:#x} can be {:#04x}", other[i]);
+                }
             }
+            for cut in [0, 1, 511, 512, 1024, file.len() - 512, file.len() - 1] {
+                assert!(matches(&o, &file[..cut]).is_err(), "cut to {cut} bytes");
+            }
+            let mut longer = file.clone();
+            longer.resize(file.len() + 512, 0);
+            assert!(matches(&o, &longer).is_err(), "a longer file");
         }
-        for cut in [0, 1, 511, 512, 1024, 1535] {
-            assert!(matches(&o, &file[..cut]).is_err(), "cut to {cut} bytes");
-        }
-        let mut longer = file.clone();
-        longer.resize(file.len() + 512, 0);
-        assert!(matches(&o, &longer).is_err(), "a longer file");
     });
 }
 
@@ -462,10 +500,6 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
         ),
         // Not written yet (pe-3).
         (
-            changed("21 rel32", "21 addr64"),
-            "an 8-byte address (of `str.0`) isn't supported yet (line 9 of the assembly text)",
-        ),
-        (
             changed(
                 "symbol _start",
                 "section .pdata align 4 size 1\n  00\nsymbol _start",
@@ -506,6 +540,10 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
         (
             changed("kernel32.dll WriteFile", "kernel32.dll GetStdHandle"),
             "internal error: a broken object: kernel32.dll!GetStdHandle is imported twice",
+        ),
+        (
+            HELLO.replace("str.0", "__imp_"),
+            "internal error: a broken object: the symbol of line 19 has a name that the assembly dialect doesn't allow",
         ),
         (
             HELLO.replace("str.0", "rax"),
@@ -561,11 +599,12 @@ fn with_field(padding: usize, code: &str, at: usize, symbol: &str) -> String {
     )
 }
 
-/// `HELLO` with 4 bytes of `.data` that hold the place of `str.0`, which is 0x2000 bytes
-/// from the program's start, plus `field`.
-fn with_place(field: &str) -> String {
-    let data = format!("section .data align 4 size 4\n  {field}\nsymbol _start");
-    changed("symbol _start", &data) + "reloc .data 0 rva32 str.0 line 20\n"
+/// `HELLO` with a `.data` that holds the place of `str.0`, plus `field`. That place is
+/// 0x2000 bytes from the program's start.
+fn with_place(how: &str, field: &str) -> String {
+    let size = field.split(' ').count();
+    let data = format!("section .data align 4 size {size}\n  {field}\nsymbol _start");
+    changed("symbol _start", &data) + &format!("reloc .data 0 {how} str.0 line 20\n")
 }
 
 /// The writer works a field's value out in 64 bits and refuses one that doesn't fit.
@@ -579,11 +618,19 @@ fn a_field_takes_its_limits_and_nothing_beyond() {
     let fits = [
         up("18 f0 ff 7f"),
         down("19 00 00 80"),
-        with_place("00 e0 ff ff"),
-        with_place("00 00 00 00"),
+        with_place("rva32", "00 e0 ff ff"),
+        with_place("rva32", "00 00 00 00"),
+        // The preferred address is 0x140000000, so `str.0` is at 0x140002000.
+        with_place("addr64", "ff df ff bf fe ff ff 7f"),
+        with_place("addr64", "00 e0 ff bf fe ff ff ff"),
     ];
     let near = "bytes away here, and the field holds -2147483648 to 2147483647";
     let start = "bytes from the program's start here, and the field holds 0 to 4294967295";
+    let far = |addend: i64| {
+        format!(
+            "`str.0` with the addend {addend} isn't an address, which is from 0 to 9223372036854775807"
+        )
+    };
     let refused = [
         (
             up("19 f0 ff 7f"),
@@ -596,13 +643,33 @@ fn a_field_takes_its_limits_and_nothing_beyond() {
             9,
         ),
         (
-            with_place("ff df ff ff"),
+            with_place("rva32", "ff df ff ff"),
             format!("`str.0` is -1 {start}"),
             20,
         ),
         (
-            with_place("00 00 00 80"),
+            with_place("rva32", "00 00 00 80"),
             format!("`str.0` is -2147475456 {start}"),
+            20,
+        ),
+        (
+            with_place("addr64", "00 e0 ff bf fe ff ff 7f"),
+            far(i64::MAX - 0x1_4000_1FFF),
+            20,
+        ),
+        (
+            with_place("addr64", "ff df ff bf fe ff ff ff"),
+            far(-0x1_4000_2001),
+            20,
+        ),
+        (
+            with_place("addr64", "ff ff ff ff ff ff ff 7f"),
+            far(i64::MAX),
+            20,
+        ),
+        (
+            with_place("addr64", "00 00 00 00 00 00 00 80"),
+            far(i64::MIN),
             20,
         ),
         // `mov dword ptr [rip + str.1 - 2147483648], 5`, with the field that LLVM writes.
@@ -641,9 +708,9 @@ fn a_field_takes_its_limits_and_nothing_beyond() {
         // itself, since `_start` is in `.text` too, and has to check it then.
         with_field(0, "c7 05 fc ff ff 7f 05 00 00 00", 2, "_start"),
         // `.rva str.0 - 2147483649`
-        with_place("ff ff ff 7f"),
+        with_place("rva32", "ff ff ff 7f"),
         // `.rva str.0 + 4294967295`
-        with_place("ff ff ff ff"),
+        with_place("rva32", "ff ff ff ff"),
     ];
     on_large_stack(|| {
         let folder = Folder::new("limits");
@@ -664,7 +731,7 @@ fn a_field_takes_its_limits_and_nothing_beyond() {
         // The largest place there is, the end of the largest program, plus the largest
         // addend. It fits, so nothing reaches the upper limit of `rva32`. Loading this
         // program here would take its 1.9 GB, so only the field is read.
-        let text = with_place("ff ff ff 7f")
+        let text = with_place("rva32", "ff ff ff 7f")
             .replace(
                 "symbol _start",
                 "section .bss align 1 size 1996472320\nsymbol _start",
@@ -675,6 +742,139 @@ fn a_field_takes_its_limits_and_nothing_beyond() {
         assert_eq!(image.size, 0x7700_0000);
         let at = image.section(".data").expect("it is there").at;
         assert_eq!(file[at..at + 4], 0xF6FF_FFFF_u32.to_le_bytes());
+    });
+}
+
+/// The bytes of a section as the text form has them.
+fn rows(bytes: &[u8]) -> String {
+    let row = |r: &[u8]| r.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>();
+    let rows = bytes
+        .chunks(16)
+        .map(|r| format!("  {}\n", row(r).join(" ")));
+    rows.collect()
+}
+
+/// A section of `size` bytes, no two neighbours equal, with an address in each of
+/// `fields`: its place, the symbol it leads to, and the addend. The second text has its
+/// relocations.
+fn addresses(name: &str, size: usize, fields: &[(usize, &str, i64)]) -> (String, String) {
+    let mut bytes: Vec<u8> = (1..=251).cycle().take(size).collect();
+    let mut relocs = String::new();
+    for (at, symbol, addend) in fields {
+        bytes[*at..at + 8].copy_from_slice(&addend.to_le_bytes());
+        relocs += &format!("reloc {name} {at} addr64 {symbol} line 40\n");
+    }
+    let head = format!("section {name} align 16 size {size}\n");
+    (head + &rows(&bytes), relocs)
+}
+
+/// [`DUMP`] with more sections, symbols and relocations. It writes `pages` pages, which
+/// are all that it has after its headers.
+fn dumping(pages: u32, sections: &str, symbols: &str, relocs: &str) -> String {
+    let [a, b, c, d] = (pages * 4096).to_le_bytes();
+    let mov = format!("41 b8 {a:02x} {b:02x} {c:02x} {d:02x}");
+    assert_eq!(DUMP.matches("41 b8 00 00 00 00").count(), 1);
+    let text = DUMP.replace("41 b8 00 00 00 00", &mov);
+    let text = text.replacen("symbol", &format!("{sections}symbol"), 1);
+    text.replacen("reloc", &format!("{symbols}reloc"), 1) + relocs
+}
+
+/// A name, and the program that the writer made.
+type Program = (&'static str, Vec<u8>);
+
+/// Programs with addresses at places that matter to `.reloc`, whose blocks are for one
+/// page each. `.text` has the program's second page, and `.rdata` starts at the third.
+fn programs_with_addresses() -> &'static [Program] {
+    static PROGRAMS: OnceLock<Vec<Program>> = OnceLock::new();
+    PROGRAMS.get_or_init(|| {
+        let (rdata, in_rdata) = addresses(
+            ".rdata",
+            0x3020,
+            &[
+                // The first and the last place that is in one page only, and the first of
+                // the next page.
+                (0, "_start", 0),
+                (4088, "str.end", 0),
+                (4096, "global.first", -3),
+                // From one page into the next, where no address starts.
+                (8189, "global.last", 1),
+                // An odd number of them, after a page without.
+                (0x3010, "__imp_WriteFile", 0),
+            ],
+        );
+        let (data, in_data) = addresses(
+            ".data",
+            4110,
+            &[
+                (1, "global.first", 5),
+                // Into a page with an address of its own.
+                (4091, "_start", 1 << 32),
+                (4099, "_start", -0x1_4000_1000),
+            ],
+        );
+        let bss = "section .bss align 16 size 70000\n";
+        let symbols = "symbol str.end .rdata 12320 line 41\nsymbol global.first .data 0 line 42\n\
+                       symbol global.last .bss 69999 line 43\n";
+        // 1 page of code, 4 of `.rdata`, 2 of `.data`, 18 of `.bss` and 1 of `.reloc`.
+        let edges = dumping(26, &(rdata + &data + bss), symbols, &(in_rdata + &in_data));
+
+        let (one, in_one) = addresses(".data", 8, &[(0, "global.one", 0)]);
+        let one = dumping(4, &one, "symbol global.one .data 0 line 42\n", &in_one);
+
+        // The first page has as many as it can, and the last one reaches into the second.
+        let fields: Vec<_> = (0..600_u16)
+            .map(|k| (3 + 8 * usize::from(k), "global.all", i64::from(k)))
+            .collect();
+        let (full, in_full) = addresses(".data", 3 + 8 * 600, &fields);
+        let full = dumping(5, &full, "symbol global.all .data 0 line 42\n", &in_full);
+
+        let folder = Folder::new("addresses");
+        let write = |(name, text): (&'static str, String)| {
+            let file = folder.write(&text);
+            let file = file.unwrap_or_else(|e| panic!("{name}: {e}"));
+            matches(&object(&text), &file).unwrap_or_else(|e| panic!("{name}: {e}"));
+            (name, file)
+        };
+        let texts = [
+            ("no address at all", dumping(2, "", "", "")),
+            ("one address", one),
+            ("addresses at the edges of pages", edges),
+            ("a full page", full),
+        ];
+        texts.into_iter().map(write).collect()
+    })
+}
+
+/// The bytes of `.reloc`, worked out by hand.
+#[test]
+fn the_table_of_addresses_has_these_bytes() {
+    let table = |file: &[u8]| -> Vec<u32> {
+        let image = pe_image::check(file).expect("a sound program");
+        let s = image.section(".reloc").expect("it has addresses");
+        let words = file[s.at..s.at + s.size].chunks(4);
+        words
+            .map(|w| u32::from_le_bytes(w.try_into().expect("whole words")))
+            .collect()
+    };
+    on_large_stack(|| {
+        let folder = Folder::new("table");
+        // Blocks of a page, a size, and two places in each word, the first one in its lower
+        // half. `.rdata` is at 0x2000 and `.data` at 0x3000.
+        let file = folder.write(POINTERS).expect("it is written");
+        let page_2 = vec![0x2000, 12, 0xA018_A010];
+        let page_3 = vec![0x3000, 20, 0xA008_A000, 0xA020_A010, 0x0000_A030];
+        assert_eq!(table(&file), [page_2, page_3].concat());
+        // Here `.data` is at 0x6000, after four pages of `.rdata`.
+        let (name, file) = &programs_with_addresses()[2];
+        assert_eq!(*name, "addresses at the edges of pages");
+        let blocks = [
+            [0x2000, 12, 0xAFF8_A000],
+            [0x3000, 12, 0xAFFD_A000],
+            [0x5000, 12, 0x0000_A010],
+            [0x6000, 12, 0xAFFB_A001],
+            [0x7000, 12, 0x0000_A003],
+        ];
+        assert_eq!(table(file), blocks.concat());
     });
 }
 
@@ -954,9 +1154,23 @@ fn the_command_writes_the_same_bytes_anywhere_and_nothing_on_an_error() {
     assert_eq!(std::fs::read(&one).expect("still there"), bytes);
 }
 
-/// Windows runs what the writer made: the text, and exit codes of the program's own
-/// choice, 0xC0000005 among them. The files must still be there and unchanged afterwards. If one isn't, a
-/// virus scanner may have taken it, and that is to be reported, not worked around.
+/// Runs a program on Windows, and returns its output and its exit code. The file must
+/// still be there and unchanged afterwards. If it isn't, a virus scanner may have taken
+/// it, and that is to be reported, not worked around.
+#[cfg(windows)]
+fn run_program(folder: &Folder, name: &str, file: &[u8]) -> (Vec<u8>, Option<i32>) {
+    let path = folder.0.join(format!("{}.exe", name.replace(' ', "_")));
+    std::fs::write(&path, file).expect("write the program");
+    let out = Command::new(&path).output();
+    let out = out.unwrap_or_else(|e| panic!("{} doesn't start: {e}", path.display()));
+    assert_eq!(out.stderr, b"", "{name}");
+    let after = std::fs::read(&path);
+    let after = after.unwrap_or_else(|e| panic!("{} is gone: {e}", path.display()));
+    assert_eq!(after, file, "{} was changed", path.display());
+    (out.stdout, out.status.code())
+}
+
+/// The text, and exit codes of the program's own choice, 0xC0000005 among them.
 #[cfg(windows)]
 #[test]
 fn windows_runs_the_program_and_gets_its_exit_code() {
@@ -967,16 +1181,92 @@ fn windows_runs_the_program_and_gets_its_exit_code() {
             let mov = format!("b9 {a:02x} {b:02x} {c:02x} {d:02x} ff");
             let text = changed("b9 2a 00 00 00 ff", &mov);
             let file = folder.write(&text).expect("it is written");
-            let path = folder.0.join(format!("hello_{code}.exe"));
-            std::fs::write(&path, &file).expect("write the program");
-            let out = Command::new(&path).output();
-            let out = out.unwrap_or_else(|e| panic!("{} doesn't start: {e}", path.display()));
-            assert_eq!(out.stdout, b"Hello, Efe!\r\n");
-            assert_eq!(out.stderr, b"");
-            assert_eq!(out.status.code(), Some(code));
-            let after = std::fs::read(&path);
-            let after = after.unwrap_or_else(|e| panic!("{} is gone: {e}", path.display()));
-            assert_eq!(after, file, "{} was changed", path.display());
+            let (output, exit) = run_program(&folder, &format!("hello {code}"), &file);
+            assert_eq!(output, b"Hello, Efe!\r\n");
+            assert_eq!(exit, Some(code));
+        }
+    });
+}
+
+/// A program that is right only if its addresses, its variables, its zeros and its
+/// functions from three DLLs are.
+#[cfg(windows)]
+#[test]
+fn windows_corrects_the_addresses_that_a_program_uses() {
+    let crc = |bytes: &[u8]| {
+        let bit = |c: u32| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg());
+        let byte = |c: u32, b: &u8| (0..8).fold(c ^ u32::from(*b), |c, _| bit(c));
+        !bytes.iter().fold(!0, byte)
+    };
+    assert_eq!(crc(b"123456789"), 0xCBF4_3926, "the known example");
+    on_large_stack(|| {
+        let folder = Folder::new("pointers");
+        let file = folder.write(POINTERS).expect("it is written");
+        matches(&object(POINTERS), &file).expect("a sound program");
+        let (output, exit) = run_program(&folder, "pointers", &file);
+        assert_eq!(output, b"one\ntwo\nthree\n");
+        let want = crc(&output) ^ u32::from(14_u16.swap_bytes());
+        assert_eq!(exit, Some(i32::from_le_bytes(want.to_le_bytes())));
+    });
+}
+
+/// Windows loads each program at an address of its own choice, and the program sends back
+/// its memory from there. Every byte must be the one that [`pe_image::Image::load`] expects
+/// for that address. Only what Windows writes into the import slots isn't known here.
+#[cfg(windows)]
+#[test]
+fn windows_loads_every_byte_as_expected_and_somewhere_else() {
+    on_large_stack(|| {
+        let folder = Folder::new("dump");
+        for (name, file) in programs_with_addresses() {
+            let image = pe_image::check(file).expect("a sound program");
+            let (output, exit) = run_program(&folder, name, file);
+            assert_eq!(exit, Some(42), "{name}");
+            // The program starts with its first section, whose place is 0x1000.
+            assert_eq!(output.len(), 8 + image.size - 0x1000, "{name}");
+            let eight =
+                |at: usize| u64::from_le_bytes(output[at..at + 8].try_into().expect("8 bytes"));
+            let base = eight(0) - 0x1000;
+            // Only then does the comparison show that Windows corrected anything.
+            assert_ne!(base, pe_image::PREFERRED, "{name}: Windows didn't move it");
+            let slot = |i: &pe_image::Import| eight(8 + i.slot - 0x1000);
+            for i in &image.imports {
+                let inside = (base..base + image.size as u64).contains(&slot(i));
+                assert!(slot(i) != 0 && !inside, "{name}: {i:?} is {:#x}", slot(i));
+            }
+            let want = image.load(base, slot);
+            let differs = (0x1000..image.size).find(|&at| output[8 + at - 0x1000] != want[at]);
+            assert_eq!(differs, None, "{name}, loaded at {base:#x}");
+        }
+    });
+}
+
+/// The control for the test above: Windows corrects an address because `.reloc` names it.
+/// Without its entry, the same address stays as the file has it.
+#[cfg(windows)]
+#[test]
+fn windows_leaves_an_address_alone_that_the_table_does_not_name() {
+    on_large_stack(|| {
+        let folder = Folder::new("unnamed");
+        let (name, file) = &programs_with_addresses()[1];
+        assert_eq!(*name, "one address");
+        let image = pe_image::check(file).expect("a sound program");
+        // The entry is the word after the block's page and size. A 0 there is a filler.
+        let entry = image.section(".reloc").expect("it has an address").at + 8;
+        let field = image.addresses[0];
+        for named in [true, false] {
+            let mut file = file.clone();
+            if !named {
+                file[entry..entry + 2].fill(0);
+            }
+            let (output, exit) = run_program(&folder, &format!("named {named}"), &file);
+            assert_eq!(exit, Some(42));
+            let eight =
+                |at: usize| u64::from_le_bytes(output[at..at + 8].try_into().expect("8 bytes"));
+            let base = eight(0) - 0x1000;
+            assert_ne!(base, pe_image::PREFERRED, "Windows didn't move it");
+            let want = if named { base } else { pe_image::PREFERRED };
+            assert_eq!(eight(8 + field - 0x1000), want + field as u64);
         }
     });
 }

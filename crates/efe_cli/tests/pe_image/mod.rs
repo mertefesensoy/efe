@@ -35,6 +35,8 @@ pub struct Image<'a> {
     /// Where the import tables start in memory: after the object's own `.rdata`, which
     /// this checker can't tell from the zeros between the two.
     pub tables: Option<usize>,
+    /// The places in memory of the addresses that Windows corrects, in ascending order.
+    pub addresses: Vec<usize>,
     pub entry: usize,
     /// Its size in memory.
     pub size: usize,
@@ -45,13 +47,16 @@ pub struct Image<'a> {
 const PAGE: usize = 4096;
 const SECTOR: usize = 512;
 const HEADERS: usize = 0x188;
+/// Where the program asks to be loaded.
+pub const PREFERRED: u64 = 0x1_4000_0000;
 
 /// The names a section can have, in the order of the file, with their rights.
-const KINDS: [(&str, u32); 4] = [
+const KINDS: [(&str, u32); 5] = [
     (".text", 0x6000_0020),
     (".rdata", 0x4000_0040),
     (".data", 0xC000_0040),
     (".bss", 0xC000_0080),
+    (".reloc", 0x4200_0040),
 ];
 
 /// The first 128 bytes: the DOS header and the program that DOS would run.
@@ -143,7 +148,7 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
         ),
         ("the size of zeros", field(12, 4)?, sum(&|n| n == ".bss")),
         ("the base of code", field(20, 4)?, 0x1000),
-        ("the preferred address", field(24, 8)?, 0x1_4000_0000),
+        ("the preferred address", field(24, 8)?, PREFERRED),
         ("the alignment in memory", field(32, 4)?, 0x1000),
         ("the alignment in the file", field(36, 4)?, 0x200),
         ("the system's version", field(40, 4)?, 6),
@@ -175,6 +180,7 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
         sections,
         imports: Vec::new(),
         tables: None,
+        addresses: Vec::new(),
         entry,
         size: size_in_memory,
         stack_reserve: field(72, 8)?,
@@ -182,6 +188,7 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
     };
     image.imports = image.directories()?;
     image.tables = image.imports.iter().map(|i| i.slot).min();
+    image.addresses = image.corrections()?;
     Ok(image)
 }
 
@@ -257,21 +264,70 @@ impl Image<'_> {
         Ok((&self.file[s.at..s.at + s.size], s.rva))
     }
 
-    /// Checks the data directories and reads the import tables. The block of tables
+    /// The address and size in the data directory number `i`.
+    fn directory(&self, i: usize) -> Result<(usize, usize), String> {
+        let at = 0x98 + 112 + 8 * i;
+        Ok((size(self.file, at)?, size(self.file, at + 4)?))
+    }
+
+    /// Checks `.reloc`, a list of blocks, each for one page of memory: the page, the
+    /// block's size, and 2 bytes per field, which are the kind and the place in the page.
+    /// A field of the kind 10 is an address of 8 bytes. One of the kind 0 is a filler,
+    /// and only the last of a block may be one, where the number of fields is odd.
+    fn corrections(&self) -> Result<Vec<usize>, String> {
+        let Some(s) = self.section(".reloc") else {
+            return match self.directory(5)? {
+                (0, 0) => Ok(Vec::new()),
+                _ => Err("there are corrections without a .reloc".to_owned()),
+            };
+        };
+        if self.directory(5)? != (s.rva, s.size) {
+            return Err("directory 5 isn't .reloc".to_owned());
+        }
+        let b = &self.file[s.at..s.at + s.size];
+        let (mut at, mut next_page) = (0, 0);
+        let mut out: Vec<usize> = Vec::new();
+        while at < b.len() {
+            let (page, block) = (size(b, at)?, size(b, at + 4)?);
+            if page % PAGE != 0 || page < next_page {
+                return Err(format!("the page {page:#x} is wrong or out of order"));
+            }
+            if block < 12 || block % 4 != 0 || at + block > b.len() {
+                return Err(format!("the block of page {page:#x} has {block} bytes"));
+            }
+            for i in (8..block).step_by(2) {
+                let field = usize::try_from(number(b, at + i, 2)?).expect("16 bits fit");
+                if field == 0 && i + 2 == block {
+                    continue;
+                }
+                let place = page + field % PAGE;
+                same("the kind of a correction", field / PAGE, 10)?;
+                if out.last().is_some_and(|last| place < last + 8) {
+                    return Err(format!("the correction at {place:#x} is out of order"));
+                }
+                let mut others = self.sections.iter().filter(|s| s.name != ".reloc");
+                if !others.any(|s| s.raw > 0 && s.rva <= place && place + 8 <= s.rva + s.size) {
+                    return Err(format!("the correction at {place:#x} is outside"));
+                }
+                out.push(place);
+            }
+            at += block;
+            next_page = page + PAGE;
+        }
+        Ok(out)
+    }
+
+    /// Checks the other data directories and reads the import tables. The block of tables
     /// must fill the end of `.rdata` without a gap: slots, directory, lookup table,
     /// the functions' names and the DLLs' names.
     fn directories(&self) -> Result<Vec<Import>, String> {
-        let entry = |i: usize| -> Result<(usize, usize), String> {
-            let at = 0x98 + 112 + 8 * i;
-            Ok((size(self.file, at)?, size(self.file, at + 4)?))
-        };
-        for i in (0..16).filter(|i| ![1, 12].contains(i)) {
-            if entry(i)? != (0, 0) {
+        for i in (0..16).filter(|i| ![1, 5, 12].contains(i)) {
+            if self.directory(i)? != (0, 0) {
                 return Err(format!("directory {i} isn't empty"));
             }
         }
-        let (directory, directory_size) = entry(1)?;
-        let (slots, slots_size) = entry(12)?;
+        let (directory, directory_size) = self.directory(1)?;
+        let (slots, slots_size) = self.directory(12)?;
         if directory == 0 {
             return match (directory_size, slots, slots_size) {
                 (0, 0, 0) => Ok(Vec::new()),
@@ -362,13 +418,19 @@ impl Image<'_> {
         functions.iter().map(read).collect()
     }
 
-    /// The program's memory once Windows has loaded it: every section at its place,
-    /// zeros between them, and in each slot the address that `address` gives.
-    pub fn load(&self, address: impl Fn(&Import) -> u64) -> Vec<u8> {
+    /// The program's memory once Windows has loaded it at `base`: every section at its
+    /// place, zeros between them, the addresses corrected, and in each slot the address
+    /// that `address` gives. The headers are left out, as zeros.
+    pub fn load(&self, base: u64, address: impl Fn(&Import) -> u64) -> Vec<u8> {
         let mut memory = vec![0; self.size];
         for s in &self.sections {
             let raw = &self.file[s.at..s.at + s.raw];
             memory[s.rva..s.rva + s.raw].copy_from_slice(raw);
+        }
+        for &at in &self.addresses {
+            let v = number(&memory, at, 8).expect("checked");
+            let v = v.wrapping_sub(PREFERRED).wrapping_add(base);
+            memory[at..at + 8].copy_from_slice(&v.to_le_bytes());
         }
         for i in &self.imports {
             memory[i.slot..i.slot + 8].copy_from_slice(&address(i).to_le_bytes());

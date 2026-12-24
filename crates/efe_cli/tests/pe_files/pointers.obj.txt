@@ -1,0 +1,56 @@
+object 1
+section .text align 16 size 161
+  48 83 ec 38 b9 f5 ff ff ff ff 15 00 00 00 00 48
+  89 05 00 00 00 00 48 8b 35 00 00 00 00 48 8b 0e
+  48 85 c9 74 10 48 8b 56 08 ff 15 00 00 00 00 48
+  83 c6 10 eb e8 0f b6 0d 00 00 00 00 ff 15 00 00
+  00 00 0f b7 d8 31 c9 48 8b 15 08 00 00 00 41 b8
+  0e 00 00 00 ff 15 00 00 00 00 89 c1 31 d9 ff 15
+  00 00 00 00 cc cc cc cc cc cc cc cc cc cc cc cc
+  48 83 ec 38 48 01 15 00 00 00 00 49 89 d0 48 89
+  ca 48 8b 0d 00 00 00 00 4c 8d 4c 24 28 48 c7 44
+  24 20 00 00 00 00 ff 15 00 00 00 00 48 83 c4 38
+  c3
+section .rdata align 8 size 32
+  6f 6e 65 0a 74 77 6f 0a 74 68 72 65 65 0a 00 00
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+section .data align 8 size 72
+  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00
+  04 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00
+  08 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00
+  00 00 00 00 00 00 00 00
+section .bss align 8 size 16
+symbol _start .text 0 line 8
+import __imp_GetStdHandle kernel32.dll GetStdHandle line 11
+symbol global.out .bss 0 line 62
+symbol global.lines .data 0 line 54
+symbol global.print .data 8 line 56
+symbol global.count .bss 8 line 64
+import __imp_htons ws2_32.dll htons line 24
+symbol type.0 .rdata 16 line 50
+import __imp_RtlComputeCrc32 ntdll.dll RtlComputeCrc32 line 29
+import __imp_ExitProcess kernel32.dll ExitProcess line 32
+symbol fn.print .text 112 line 35
+import __imp_WriteFile kernel32.dll WriteFile line 43
+symbol str.0 .rdata 0 line 47
+symbol table.0 .data 16 line 58
+reloc .text 11 rel32 __imp_GetStdHandle line 11
+reloc .text 18 rel32 global.out line 12
+reloc .text 25 rel32 global.lines line 13
+reloc .text 43 rel32 global.print line 19
+reloc .text 56 rel32 global.count line 23
+reloc .text 62 rel32 __imp_htons line 24
+reloc .text 74 rel32 type.0 line 27
+reloc .text 86 rel32 __imp_RtlComputeCrc32 line 29
+reloc .text 96 rel32 __imp_ExitProcess line 32
+reloc .text 119 rel32 global.count line 37
+reloc .text 132 rel32 global.out line 40
+reloc .text 152 rel32 __imp_WriteFile line 43
+reloc .rdata 16 addr64 type.0 line 51
+reloc .rdata 24 addr64 str.0 line 51
+reloc .data 0 addr64 table.0 line 55
+reloc .data 8 addr64 fn.print line 57
+reloc .data 16 addr64 str.0 line 59
+reloc .data 32 addr64 str.0 line 59
+reloc .data 48 addr64 str.0 line 59
