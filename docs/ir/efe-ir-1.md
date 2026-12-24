@@ -478,7 +478,9 @@ Unit      = OpText, SP, Location, [ SP, "{" ] ;
   value. Then it omits `%n =` and the type, as `print`, `local.set`, `for`,
   `while`, the terminators and an unused unit `if` do. So an op written with the
   type `()` has a value that some op reads. `local.set`, `check.call`, `for`, `while`
-  and the terminators never define a value.
+  and the terminators never define a value. Only `const`, `global.get`, `local.get`,
+  `index`, `field`, `call`, `call.method`, `check`, `print`, `print_text`, `last`, `if`
+  and `match` can have the type `()`, so every other op always defines one.
 - **Regions.** An op with regions ends its line with `{`. Its regions
   follow, one level deeper, separated and closed as below, and the last
   closing `}` is at the op's own depth.
