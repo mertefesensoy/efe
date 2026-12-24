@@ -4,42 +4,125 @@
 //
 // Windows looks an address up by halving the table, so the entries have to be in the order
 // of the addresses. The backend writes them in that order. The writer checks it and
-// doesn't sort, because sorting would hide a mistake.
+// doesn't sort, because sorting would hide a mistake. Windows itself reports nothing: with
+// a wrong table, a handler doesn't run on the day when it is needed.
 
 import object;
 import pe.buffer;
 
+/// Where a section is in memory, and `at` which place in the file.
+pub struct Area { rva: i64; at: i64; size: i64; }
+
 /// What is wrong with the finished table of `size` bytes at `at` in `b`, or no `why`. The
-/// unwind records are in the `records_size` bytes from the address `records` on, and
-/// `lines[k]` is the line that wrote the table's `k`th 4 bytes, or 0.
-pub fn check(b: tensor[u8; _], at: i64, size: i64, records: i64, records_size: i64, lines: list[i64]) -> object.Problem {
+/// functions have to be in `code`, and their unwind records in `records`. `relocs` are the
+/// table's own relocations, which are in the order of their places and don't overlap.
+pub fn check(b: tensor[u8; _], at: i64, size: i64, code: Area, records: Area, relocs: list[object.Reloc]) -> object.Problem {
     if size % 12 != 0 {
-        let mut last = 0;
-        for line in lines {
-            last = if line != 0 { line } else { last };
-        }
+        let last = if len(relocs) > 0 { relocs[len(relocs) - 1].line } else { 0 };
         return wrong(last, f".pdata has {size} bytes, and each of its entries has 12");
     }
+    let mut next = 0;
     let mut free = 0;
+    // The last record without a fault. Most programs have one record for all functions.
+    let mut sound = -1;
     for i in 0..size / 12 {
+        // Each field is an address, so each needs the relocation that makes it one. All
+        // those before `next` were right, so the next one starts in this field or later.
+        let first = if next < len(relocs) && relocs[next].offset < 12 * i + 12 { relocs[next].line } else { 0 };
+        let mut lines = [0, 0, 0];
+        for k in 0..3 {
+            let field = 12 * i + 4 * k;
+            let here = next < len(relocs) && relocs[next].offset < field + 4;
+            if !here || relocs[next].offset != field || relocs[next].how != object.How.Rva32 {
+                let what = match k { 0 => "start", 1 => "end", _ => "unwind record" };
+                return wrong(if here { relocs[next].line } else { first }, f"entry {i + 1} of .pdata has no Rva32 relocation for its {what}");
+            }
+            lines[k] = relocs[next].line;
+            next = next + 1;
+        }
         let start = buffer.unsigned32(b, at + 12 * i);
         let end = buffer.unsigned32(b, at + 12 * i + 4);
-        let record = buffer.unsigned32(b, at + 12 * i + 8) - records;
+        let record = buffer.unsigned32(b, at + 12 * i + 8) - records.rva;
+        if start < code.rva || start >= code.rva + code.size {
+            return wrong(lines[0], f"entry {i + 1} of .pdata starts outside .text");
+        }
         if start < free {
-            return wrong(lines[3 * i], f"entry {i + 1} of .pdata starts before the end of entry {i}");
+            return wrong(lines[0], f"entry {i + 1} of .pdata starts before the end of entry {i}");
         }
         if end <= start {
-            return wrong(lines[3 * i + 1], f"entry {i + 1} of .pdata ends where it starts, or before");
+            return wrong(lines[1], f"entry {i + 1} of .pdata ends where it starts, or before");
         }
-        if record < 0 || record >= records_size {
-            return wrong(lines[3 * i + 2], f"entry {i + 1} of .pdata has no unwind record in .xdata");
+        if end > code.rva + code.size {
+            return wrong(lines[1], f"entry {i + 1} of .pdata ends outside .text");
+        }
+        if record < 0 || record >= records.size {
+            return wrong(lines[2], f"entry {i + 1} of .pdata has no unwind record in .xdata");
         }
         if record % 4 != 0 {
-            return wrong(lines[3 * i + 2], f"the unwind record of entry {i + 1} of .pdata is at {record} in .xdata, and it must be at a multiple of 4");
+            return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata is at {record} in .xdata, and it must be at a multiple of 4");
+        }
+        if record != sound {
+            let why = fault(b, records.at + record, records.size - record);
+            if why != "" {
+                return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata {why}");
+            }
+            sound = record;
+        }
+        let prologue = i64(b[records.at + record + 1]);
+        if prologue > end - start {
+            return wrong(lines[2], f"the unwind record of entry {i + 1} of .pdata has a prologue of {prologue} bytes, and the function has {end - start}");
         }
         free = end;
     }
     wrong(0, "")
+}
+
+/// What is wrong with the unwind record at `at` in `b`, whatever its function is, or "".
+/// `.xdata` ends `left` bytes after `at`, and nothing is read from there on.
+///
+/// A header of 4 bytes has the version, which is 1, the length of the prologue, the number of
+/// steps, and the frame register. Then come the steps, 2 bytes each and from the last to the
+/// first: where the step ends in the prologue, and its kind. Their number is made even.
+fn fault(b: tensor[u8; _], at: i64, left: i64) -> str {
+    if left < 4 {
+        return f"has a header of 4 bytes, and .xdata ends after {left}";
+    }
+    if b[at] != 1 {
+        return f"starts with the byte {b[at]}, and it must be 1";
+    }
+    let steps = i64(b[at + 2]);
+    let size = 4 + 2 * buffer.up(steps, 2);
+    if size > left {
+        return f"has {size} bytes with its steps, and .xdata ends after {left}";
+    }
+    let mut before = i64(b[at + 1]);
+    let mut sets = false;
+    for k in 0..steps {
+        let place = i64(b[at + 4 + 2 * k]);
+        let kind = i64(b[at + 5 + 2 * k]) & 15;
+        // The kinds that take a single step: push a register, make the frame up to 128 bytes
+        // larger, and set the frame register.
+        if kind != 0 && kind != 2 && kind != 3 {
+            return f"has kind {kind} in step {k + 1}, and a step's kind must be 0, 2 or 3";
+        }
+        if k == 0 && place > before {
+            return f"has step 1 at {place}, and its prologue ends at {before}";
+        }
+        if place > before {
+            return f"has step {k + 1} at {place} and step {k} at {before}, and the steps must go from the last to the first";
+        }
+        before = place;
+        sets = sets || kind == 3;
+    }
+    // With a frame register, the step that sets it is what finds the caller.
+    let named = i64(b[at + 3]) & 15;
+    if named != 0 && !sets {
+        return f"names the frame register {named}, and no step of kind 3 sets it";
+    }
+    if sets && named == 0 {
+        return "has a step of kind 3, and names no frame register";
+    }
+    ""
 }
 
 fn wrong(line: i64, why: str) -> object.Problem {

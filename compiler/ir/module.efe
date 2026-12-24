@@ -20,8 +20,13 @@
 // # What a backend may rely on, once `check.check` has accepted the module
 //
 // - **Order.** `layouts`, `globals` and `funcs` are in the text's order, and so
-//   are fields, variants, members and parameters. A global's body uses only
-//   globals before it.
+//   are fields, variants, members and parameters.
+// - **Globals.** Neither a global's body nor any function that it can reach reads
+//   that global or a later one, by `global.get` or as a size in a type or in a
+//   layout that a type names. So they can be computed in order, before `main`,
+//   without checking whether one is there. A method found by name counts for the
+//   layers that can exist by then. Functions that only `main` reaches may read
+//   every global.
 // - **Types.** Each distinct type is in the table once, so two types are equal
 //   exactly when their numbers are, inside one function or layout. A type's
 //   parts have lower numbers than the type. `UNIT` and `UNKNOWN` are 0 and 1.
