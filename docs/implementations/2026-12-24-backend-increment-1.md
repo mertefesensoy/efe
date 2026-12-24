@@ -1,12 +1,12 @@
 # The native backend, increment 1: the first executable
 
 - **Date:** 2026-12-24
-- **Status:** planned. No backend code exists yet
+- **Status:** planned, and all 16 departures from the design accepted by the owner. No backend code exists yet
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b. Since 02fb03f it has this plan's changes as proposals, and at fe5c867 it agrees with this version. "Section 7" and the like mean its sections. This page says what
+planned against here at commit e8f7a4b. Since 02fb03f it has this plan's changes too. "Section 7" and the like mean its sections. This page says what
 is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
 Decisions are called `backend-1`, `backend-2` and so on.
@@ -114,6 +114,9 @@ The last two refusals exist only while increment 1 is being built. At its end, n
 | S4 | `rt.print.int`, `rt.fail.add_i64`, the report | Both cases of `slice.efe` equal the interpreter's stdout, stderr and status |
 | S5 | The harness as described below, and the planted faults | The slice's tests pass, and every fault is noticed |
 
+**After S5 the work stops.** A second agent checks the slice, and the owner has it reviewed in a draft PR. G1 and everything after it
+wait for that.
+
 ### What the slice fixes for everybody after it
 
 **The function everything goes through.** It is pure: no file access, no clock, no randomness.
@@ -201,7 +204,9 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 **`raw.s`** holds functions and variables, and the backend cuts it into functions:
 
 - **A function is what the contract calls one:** all from its label `rt.raw.<name>:` to the next label that isn't local, or to where the
-  file leaves `.text`.
+  file leaves `.text`. **After coming back to `.text`, the first statement must be a label that isn't local.** Anything else is an error with
+  its line, because the contract would let the old function go on there. A test has a file for each case: an instruction, a local label, and a new
+  function.
 - It has the common prologue, then at most one `sub rsp, N`, with `N` a multiple of 16 up to 4,080. The backend checks that and
   takes `N` for the stack's need.
 - The backend adds the padding, the label `end.<n>` and the entry in `.pdata`, as for its own functions. The file has none of them.
@@ -335,6 +340,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | **A helper that is called from 5 blocks deep** in `f`, whose own recursive call is 1 deep | Runs: `f(990)` | Accept it: the bound is 1,005 |
 | The mirror with five such functions, so a bound of exactly 5,000. One of them 201 deep, so 5,001 | Run; runs | Accept it; refuse it |
 | 25 functions without a cycle, with 5,000 blocks and with 5,001 | Runs; stops | Accept it; refuse it |
+| **The deepest block behind the last call:** 24 functions with their calls 200 deep, then a last one that calls `small()` at depth 0 and has 200 nested blocks without a call, and the same with 201 | Runs; stops at 5,000 blocks | Accept it; refuse it |
 | Large frames before a recursion, inside it, and behind its base case, each just below and above 64 MiB | It has no such limit | Accept it; refuse it |
 | **A wide `main` that calls itself,** with a frame of 65,888 bytes, and with 66,000 | Stops at 1,000 calls | Accept it, and the program ends with the seed's report and status 3; refuse it |
 | **A wide `main` that calls `again`, which calls `main`,** with the same two frames | Stops at 1,000 calls | The same |
@@ -366,10 +372,11 @@ of the increment also `cargo test --workspace`, through `heavy.sh`.
   functions not seen;
 - in places: no place stored in the cold block; places numbered from 0; a place other than 0 in a runtime frame; carets
   counted in bytes;
+- in the cutting of `raw.s`: an instruction after coming back to `.text` is taken without a word;
 - in the runtime: status 0 after an error; no flush before the report; a tab in the padding as a space; the help line after
   the notes; the buffer's last byte lost.
 
-In G2 also: the walk ends at the recursion; a call that leaves a cycle weighs nothing; a call that leaves a cycle counts for `c`; the simple bound
+In G2 also: the walk ends at the recursion; the path stops only where nothing is called; a call that leaves a cycle weighs nothing; a call that leaves a cycle counts for `c`; the simple bound
 for the stack leaves out `main`; `F` leaves it out; 1,000 in place of 1,001.
 
 ### What stops the backend in increment 1
@@ -411,13 +418,15 @@ values and 1,500 random ones (release 17c4f1f).
 
 **One walk over the call graph, for blocks and stack.** The graph has the functions that `main` reaches. Functions that can call each other,
 or themselves, are on one cycle, and two cycles that share a function are one. **In the walk each whole cycle is one node.** The walk looks for
-the heaviest path **from `main` to any end of this graph:** before, through and behind the cycles.
+the heaviest path from `main`: before, through and behind the cycles. **The path may stop at any function it reaches, also one that calls others, and
+that last function adds its deepest block.**
 
 *Blocks.* An open call keeps the blocks around it open. A call **stays on a cycle** if caller and callee are on the same one.
 
 - `c` is the depth of the deepest call that stays on its cycle, or 0 without one.
 - `B` is the heaviest path. **Every call on it that doesn't stay on a cycle weighs its depth:** the calls of functions outside of cycles, before and
-  behind a recursion, and those that leave a cycle. The last node adds its deepest block.
+  behind a recursion, and those that leave a cycle. The last function adds its deepest block. If the path stops at a cycle, that is the deepest block of
+  any function on it.
 - `m` is the depth of the deepest call anywhere, and `b` the deepest block anywhere.
 - **The program is accepted if the smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000.** Otherwise it could need the counter, and is
   refused until increment 2.
@@ -431,7 +440,8 @@ so whatever section 9 accepts is accepted here. Without a cycle, the first is th
 - `F` is the frames of `_start` and `main`, once, for the call from `_start`.
 - `P` is the smaller of two bounds:
   - 1,001 times the largest frame of any function **that is called, `main` included if anything calls it;**
-  - 1,001 times the largest frame on a cycle, plus the heaviest path, where a function outside of cycles weighs its frame, and `main` nothing.
+  - 1,001 times the largest frame on a cycle, plus the heaviest path, where a function outside of cycles weighs its frame, and `main` nothing. No
+    block is added here.
 - `D` is the runtime: its deepest path without calls of `rt.fail.internal`, plus twice the deepest path that starts with it. See departure 1.
 - It is 1,001 because the call that is refused has its frame already.
 
@@ -446,6 +456,7 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 | This plan at 6a4814f, with "the largest *other* frame" | 0 | 11,048 |
 | The new `c`, but a call that leaves a cycle weighs nothing | 865 | 0 |
 | The path only up to the recursion | 2,305 | 2,370 |
+| The path stops only where nothing is called | 4,127 | 0 |
 
 - Without a cycle, both were exact in all 35,194 graphs.
 - The new `c` lowers the needless refusals for blocks from 3,890 to 2,850, of 48,068 graphs that fit.
@@ -480,8 +491,8 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 
 ### Where the plan departs from the design
 
-**The complete list, compared with `backend.md` at e8f7a4b,** the text that the outside review and its five changes stand on. The owner hasn't
-accepted it yet. Nothing here changes the language or a calling convention. The numbers 1 to 11 are those of earlier versions.
+**The complete list, compared with `backend.md` at e8f7a4b,** the text that the outside review and its five changes stand on. **The owner accepted
+all 16 on 2026-12-24,** without a further outside review. Nothing here changes the language or a calling convention. The numbers 1 to 11 are those of earlier versions.
 
 **Changes of the design**
 
@@ -492,7 +503,7 @@ accepted it yet. Nothing here changes the language or a calling convention. The 
 | 4, blocks | Without a counter, no call may be more than 4 blocks deep (section 9), or none in a function on a cycle (section 12) | The walk of section 4 above: accepted if the smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000 | By section 12, `f(990)` with its call 4 deep, followed by six functions with calls 200 deep, runs on where the interpreter stops | Which programs are refused until increment 2. A few of them would have run. None runs on in silence |
 | 4, stack | The largest frame of `main`, plus 1,001 times the largest *other* frame, or a sum by the call graph (section 8) | The same walk, with `_start`, with `main` among the functions that are called if anything calls it, and with the path behind a cycle | A `main` with 9,000 computed values that calls itself needs 72 MB. By the design's words it is accepted with about 1.2 MB, and then crashes. The checker saw that with such a frame, written by hand | Such a program is refused when it is compiled, and doesn't crash without a message |
 | 6 | An op or a type that isn't covered stops the backend at its place, wherever it stands (section 3) | Only in functions that `main` reaches, and only those are printed: first `_start`, then the program, the runtime and `raw.s`. Two things that no op shows are refused too: **any global,** and a type in the signature or a variable of a reached function, which includes type parameters and sizes of its own | The other functions never run. A global always runs before `main`, also an unused one, so skipping it would give a wrong program | A program compiles although a function that it never calls isn't covered. One with a global is refused until increment 2 |
-| 11 | Nothing on how `raw.s` joins the text | The backend cuts it into functions, as under "`raw.s`" in section 3 above: names `rt.raw.<name>`, labels `.L1` to `.L999` there and from `.L1000` on in generated code, padding and unwind entries added, unreached functions left out. A function ends at the next label that isn't local. It has the common prologue and at most one `sub rsp, N`, up to 4,080, and the backend checks that | Both files would use the same labels, and nobody would print the unwind entries | Nothing |
+| 11 | Nothing on how `raw.s` joins the text | The backend cuts it into functions, as under "`raw.s`" in section 3 above: names `rt.raw.<name>`, labels `.L1` to `.L999` there and from `.L1000` on in generated code, padding and unwind entries added, unreached functions left out. A function ends at the next label that isn't local, or where the file leaves `.text`. It has the common prologue and at most one `sub rsp, N`, up to 4,080, and the backend checks that | Both files would use the same labels, and nobody would print the unwind entries | Nothing |
 | 12 | One text, for an op that isn't covered (section 3), and none for an internal error | The texts right below this table | They were missing | These texts |
 | 13 | Nothing on the backend's options for tests | One option that gives a function, by name, a larger frame than it needs. So the tests with 65,968 bytes, and with a wide `main`, have enlarged frames. Real ones run once by hand | A real frame of that size takes minutes in a debug build | Nothing. The driver doesn't offer it |
 | 14 | Nothing on a table of places, lines or files without an entry | It gets one entry of zeros | The contract asks for bytes behind every label | Nothing |
@@ -546,8 +557,7 @@ ignores them, so it has to be changed when increment 5 comes.
 
 ### Questions about the design
 
-Track E has answered all eight in `backend.md` at 02fb03f, as proposals. They stay here because that text names them by number. **What is still needed is the
-owner's word on the list above.**
+All eight are settled with the list above. Track E had answered them in `backend.md` at 02fb03f. They stay here because that text names them by number.
 
 1. **The cycle through `rt.fail.internal`:** departure 1. In the throwaway runtime, 16 of the 20 functions that it reaches have a check of their own (counted).
    *The other choice:* write it in assembly, without file and line.
@@ -574,7 +584,9 @@ of two functions that call each other, places with tabs, a byte-order mark, a lo
 blocks and for a wide `main`. They agree with the design at e8f7a4b, but for departures 2, 4, 15 and 16.
 
 **To be repeated with a24b0b4.** That build wasn't there yet (`_lead\bin43\` is empty). `python repeat.py <efe.exe> <out.txt>` does all 102 runs and writes
-one text. It takes over a minute, so it goes through `heavy.sh`. Two runs with 17c4f1f gave the same bytes. The one for 17c4f1f is `repeat-17c4f1f.txt`, so the two can be compared line by line. This comes before the slice.
+one text. It takes over a minute, so it goes through `heavy.sh`. Two runs with 17c4f1f gave the same bytes. **No code is written before the coordinator
+has run it with a24b0b4 and found no difference.** If a run differs, the owner decides first. The
+output for 17c4f1f is `repeat-17c4f1f.txt`, so the two can be compared line by line.
 
 **Not checked:** the design's listings, which its author ran; Linux and macOS; any timing on a quiet machine. The estimate of 4,700
 lines counts the lines that the design's listings take for each op. The throwaway runtime was type-checked and lowered, and only its
@@ -593,5 +605,5 @@ cargo test -p efe_cli --test backend_run
 - `docs/self-hosting/backend.md` on `track/backend-design`, and its record, `2026-12-24-backend-design.md`
 - The records of the assembler and the executable writer, `2026-12-24-assembler.md` on `track/asm` and
   `2026-12-24-pe-writer.md` on `track/pe`
-- The contracts `assembly.md` and `object.md`, draft 7. The copies of the assembler and the writer on this branch are older
+- The contracts `assembly.md`, draft 8, and `object.md`, draft 7. The copies of the assembler and the writer on this branch are older
 - `efe-ir 1`: `docs/ir/efe-ir-1.md` in PR 40
