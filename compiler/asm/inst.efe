@@ -1,0 +1,138 @@
+// One statement of an assembly file: what the parser (`text.efe`, `operand.efe`)
+// produces and the encoder (`table.efe`, `encode.efe`, `jumps.efe`) reads. The
+// dialect itself is in `docs/self-hosting/assembly.md`.
+//
+// # Who calls whom
+//
+//     // table.efe: every mnemonic, with its number in the table
+//     pub fn words() -> map[str, inst.OpId]
+//     // text.efe
+//     pub fn start(src: str, words: map[str, inst.OpId]) -> Reader
+//     pub fn next(r: Reader) -> Reader
+//     // assemble.efe
+//     pub fn assemble(src: str) -> Result[object.Object, object.Problem]
+//
+// `assemble` calls `next` until `r.got.is` is `End`, and deals with each statement
+// before it asks for the next one. `Reader` has the fields `got: inst.Line` and
+// `problem: object.Problem`; the others are the parser's own. After an error
+// `problem.why` isn't empty, and `got` means nothing.
+//
+// # Who reports which error
+//
+// - **The parser: what a line shows by itself, without knowing what a mnemonic
+//   takes.** The bytes of the file (ASCII, LF, a last line that ends), numbers and
+//   their spelling, unknown words, the form of names, labels, addresses and
+//   directives, and text after the statement. It also holds to their ranges the
+//   numbers whose range the line itself gives: a directive's, a displacement, an
+//   addend and a scale.
+// - **The encoder: what one instruction needs.** The number and the kinds of its
+//   operands, their sizes, an address without a size or with one too many, and the
+//   range of an immediate or a shift count.
+// - **`assemble`: what takes more than one line.** `.intel_syntax noprefix` first
+//   and only there, a section before anything else, the fill byte of `.p2align` and
+//   what follows it, names and local labels defined twice or never, jumps out of a
+//   function, `call` of a name outside `.text`, code before the first label, bytes in
+//   `.bss`, and labels in a section without bytes.
+//
+// So nothing is checked twice, and each side can rely on what the comments below
+// promise. A line's error is reported before the next line is read. What only the
+// end of a function or of the file can show comes after that.
+//
+// # Linear time
+//
+// The interpreter changes a list in place only while one variable or one direct
+// field of a struct holds it. So there is no list of tokens or of lines, only the
+// statement at hand. The parser grows `args`, `values` and `bytes` in a local
+// variable and puts them into the statement when they are complete. The encoder
+// grows its bytes in a direct field of its state. A list of arguments is also the
+// quicker shape: with four fixed fields, building and reading an instruction took
+// twice the time.
+
+import object;
+
+/// A mnemonic: its number in `table.efe`. The parser gets the words from there, so
+/// that they are listed once. `rep` and the word after it are one mnemonic, written
+/// with one space, as in `rep movsb`.
+pub struct OpId { n: i64; }
+
+/// One statement. `number` and `col` count from 1. A column is a byte of the line,
+/// since the file is ASCII, and a tab is one column.
+pub struct Line {
+    number: i64;
+    /// The first character of the statement.
+    col: i64;
+    is: Statement;
+}
+
+/// Empty lines and comments aren't statements: `next` goes past them.
+pub enum Statement {
+    /// The end of the file. `number` is the line after the last one.
+    End,
+    /// `.intel_syntax noprefix`.
+    Syntax,
+    /// A label with a name: letters, digits, `_`, `.` and `$`, the first a letter or
+    /// `_`, and it has a `.` or starts with `_`.
+    Label(name: str),
+    /// The label `.L<n>`, `n` without a sign or a leading zero.
+    Local(n: i64),
+    /// An instruction, with its operands in the order of the text.
+    Inst(op: OpId, args: list[Arg]),
+    /// `.text` and the others.
+    Section(kind: object.Kind),
+    /// `.p2align`: `log2` is from 0 to 12, and `code` says that the fill byte
+    /// `0xcc` is written, as `.text` wants it and no other section.
+    Align(log2: i64, code: bool),
+    /// `.byte`, `.short`, `.long` and `.quad` with numbers: at least one, each in the
+    /// range of `width` bytes, 1, 2, 4 or 8. The low `width` bytes of a value are
+    /// what is written, so 2^64 - 1 in a `.quad` is -1 here.
+    Data(width: i64, values: list[i64]),
+    /// `.quad` (`Addr64`) or `.rva` (`Rva32`) with one name.
+    Address(how: object.How, to: Name),
+    /// `.ascii`, with the escapes replaced. It may be empty.
+    Ascii(bytes: list[u8]),
+    /// `.zero`: `n` is from 0 to 2^31 - 1.
+    Zero(n: i64),
+}
+
+/// An operand and the column of its first character: the size's where it has one.
+pub struct Arg { col: i64; is: Operand; }
+
+/// A register, or a size in front of an address, is told by its `bits`: 8, 16, 32
+/// and 64 are the general registers and `byte` to `qword`, 128 is `xmm` and
+/// `xmmword`, 256 is `ymm` and `ymmword`.
+pub enum Operand {
+    /// `n` is the processor's number, 0 to 15: `rax rcx rdx rbx rsp rbp rsi rdi r8`…
+    /// With 8 bits, 4 to 7 are `spl bpl sil dil`.
+    Reg(bits: i64, n: i64),
+    /// A number from -2^63 to 2^64 - 1. If `big`, it is above 2^63 - 1, and `v` is the
+    /// number less 2^64, so `v` always has the number's 64 bits.
+    Imm(v: i64, big: bool),
+    /// `<size> ptr […]` without a name. `bits` is 0 where no size is written.
+    Mem(bits: i64, at: Place),
+    /// `<size> ptr [rip + name + n]`, `bits` as in `Mem`.
+    Rip(bits: i64, to: Name),
+    /// A name alone, the target of a `call`. `add` is 0.
+    Code(to: Name),
+    /// `.L<n>`, the target of a jump.
+    Local(n: i64),
+}
+
+/// `[base + index*scale + disp]`, with at least one of the three. The registers have
+/// 64 bits.
+pub struct Place {
+    /// The register's number, or `NONE`.
+    base: i64;
+    /// The register's number, never 4 (`rsp`), or `NONE`.
+    index: i64;
+    /// 1, 2, 4 or 8, and 1 without an index.
+    scale: i64;
+    /// It fits in 32 bits with its sign, and is 0 where none is written.
+    disp: i64;
+}
+
+pub let NONE = -1;
+
+/// A name in an operand or a directive, what is added to its address, and the column
+/// of the name. `add` fits in 32 bits with its sign. The name is formed as a
+/// label's. Whether it is defined, `assemble` finds out.
+pub struct Name { text: str; add: i64; col: i64; }

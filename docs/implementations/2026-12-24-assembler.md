@@ -1,7 +1,7 @@
 # An x86-64 assembler in Efe
 
 - **Date:** 2026-12-24
-- **Status:** planned
+- **Status:** in progress: increment 1 is done
 - **Scope:** `compiler/asm/`, `compiler/object.efe`, `compiler/asm_check.efe`, tests in `efe_cli`
 
 The assembler of the independent toolchain (decision 232): from the backend's assembly text
@@ -21,6 +21,10 @@ generated input too, and bad input has to give an error with its line.
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-assembler.md` | This record, with the plan. |
+| `compiler/object.efe` | New: the object, byte for byte the contract's. |
+| `compiler/asm/inst.efe` | New: one statement, between the parser and the encoder, and who reports which error. |
+| `crates/efe_cli/tests/asm_common/mod.rs` | New: compiles an Efe program that imports modules from `compiler/`, and runs it in the test's process. |
+| `crates/efe_cli/tests/asm_encode.rs` | New: every file in `compiler/asm/` compiles. |
 
 ## 3. Implementation Approach
 
@@ -109,7 +113,16 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
 - `dumpbin` read 54,715 generated instructions back as they were written. That shows that the
   bytes mean the text, not that LLVM chooses the same ones.
 
-Nothing of the assembler itself is verified yet.
+**Increment 1** (Windows 11, rustc 1.95.0):
+
+- A throwaway program built the 20 statements of the shared example `hello.s` by hand in the types
+  of `inst.efe`. Written back as text, they were the file, byte for byte, and all 19 operands and the
+  4 names in them stood at the columns given (release `efe.exe` of 17c4f1f). This covers the
+  statements and operands that the example has. `Local`, `Data`, `Address`, `Zero`, `Code` and
+  addresses with an index have only been type-checked.
+- `cargo test -p efe_cli --test asm_encode` passes in a debug build, and fails when a file in
+  `compiler/asm/` has a type error (tried with one).
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
 
 ## 7. Related Docs
 
