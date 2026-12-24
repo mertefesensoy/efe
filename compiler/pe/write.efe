@@ -105,9 +105,8 @@ fn refused(o: object.Object, t: object.Target) -> object.Problem {
         }
     }
     for r in o.relocs {
-        if r.how != object.How.Rel32 {
-            let what = if r.how == object.How.Addr64 { "an 8-byte address" } else { "an address relative to the program's start" };
-            return object.Problem(line: r.line, col: 0, why: f"{what} (of `{o.symbols[r.symbol.n].name}`) isn't supported yet");
+        if r.how == object.How.Addr64 {
+            return object.Problem(line: r.line, col: 0, why: f"an 8-byte address (of `{o.symbols[r.symbol.n].name}`) isn't supported yet");
         }
     }
     general("")
@@ -288,7 +287,8 @@ fn dos(b0: tensor[u8; _]) -> tensor[u8; _] {
 
 // ----- Relocations -----
 
-/// `b0` with every relocated field completed.
+/// `b0` with every relocated field completed, or the first one that its value doesn't
+/// fit. Everything is worked out in 64 bits, where nothing here can wrap.
 fn relocate(b0: tensor[u8; _], o: object.Object, l: Layout, table: tables.Table) -> Result[tensor[u8; _], object.Problem] {
     let mut b = b0;
     for r in o.relocs {
@@ -299,9 +299,16 @@ fn relocate(b0: tensor[u8; _], o: object.Object, l: Layout, table: tables.Table)
         };
         let p = l.parts[l.part_of[r.section.n]];
         let at = p.at + r.offset;
-        let v = s + buffer.signed32(b, at) - (p.rva + r.offset + 4);
-        if v < -0x80000000 || v > 0x7FFFFFFF {
-            return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` is {v} bytes away here, and the field holds -2147483648 to 2147483647"));
+        // The field holds the addend. What it leads to is counted from the byte after
+        // it, or from the program's start, before which there is nothing.
+        let there = s + buffer.signed32(b, at);
+        let near = r.how == object.How.Rel32;
+        let v = if near { there - (p.rva + r.offset + 4) } else { there };
+        let low = if near { -0x80000000 } else { 0 };
+        let high = if near { 0x7FFFFFFF } else { 0xFFFFFFFF };
+        if v < low || v > high {
+            let from = if near { "away" } else { "from the program's start" };
+            return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` is {v} bytes {from} here, and the field holds {low} to {high}"));
         }
         b = buffer.put(b, at, 4, v);
     }

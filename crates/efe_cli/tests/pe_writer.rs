@@ -222,7 +222,7 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
         "the stack differs",
     )?;
 
-    let address = |symbol: &str| -> u64 {
+    let address = |symbol: &str| -> i64 {
         let place = o.symbols.iter().find(|(n, _)| n == symbol);
         let at = match &place.expect("the symbol is there").1 {
             Place::In(section, offset) => {
@@ -234,9 +234,12 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
                 import.expect("just compared").slot
             }
         };
-        at as u64
+        i64::try_from(at).expect("inside the program")
     };
-    ensure(image.entry as u64 == address("_start"), "the entry differs")?;
+    ensure(
+        i64::try_from(image.entry) == Ok(address("_start")),
+        "the entry differs",
+    )?;
 
     let memory = image.load(|i| 0x7FFE_0000_0000 + i.slot as u64);
     for (name, align, size, bytes) in &o.sections {
@@ -245,14 +248,18 @@ fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
         let mut want = bytes.clone();
         want.resize(*size, 0);
         for (_, offset, how, symbol) in o.relocs.iter().filter(|r| r.0 == *name) {
-            assert_eq!(how, "rel32", "no other relocation is accepted yet");
             let field = &mut want[*offset..offset + 4];
             let addend = i32::from_le_bytes((&*field).try_into().expect("4 bytes"));
-            let signed = |n: u64| i64::try_from(n).expect("an address in the program");
-            let next = signed((s.rva + offset + 4) as u64);
-            let distance = signed(address(symbol)) + i64::from(addend) - next;
-            let distance = i32::try_from(distance).map_err(|e| e.to_string())?;
-            field.copy_from_slice(&distance.to_le_bytes());
+            let there = address(symbol) + i64::from(addend);
+            let value = match how.as_str() {
+                "rel32" => {
+                    let next = i64::try_from(s.rva + offset + 4).expect("inside the program");
+                    i32::try_from(there - next).map(i32::to_le_bytes)
+                }
+                "rva32" => u32::try_from(there).map(u32::to_le_bytes),
+                _ => panic!("no other relocation is accepted yet"),
+            };
+            field.copy_from_slice(&value.map_err(|e| e.to_string())?);
         }
         // In `.rdata` the import tables follow, at the next multiple of 16.
         let end = match image.tables {
@@ -434,10 +441,6 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
             &format!("section .bss align 16 size {size}\nsymbol _start"),
         )
     };
-    // The `lea`'s addend. Its symbol is 0xFE7 bytes after the end of the field.
-    let addend = |bytes: &str| changed("48 8d 15 00 00 00 00", &format!("48 8d 15 {bytes}"));
-    // The same, from the start of the code, 0x19 bytes before the end of the field.
-    let back = |bytes: &str| addend(bytes).replace("rel32 str.0", "rel32 _start");
     let cases: Vec<(String, &str)> = vec![
         // The entry.
         (
@@ -452,15 +455,6 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
             changed("_start .text 0", "_start .text 63"),
             "the entry `_start` is at the end of .text, where no code is (line 4 of the assembly text)",
         ),
-        // A field that is too small, one byte beyond each end.
-        (
-            addend("19 f0 ff 7f"),
-            "`str.0` is 2147483648 bytes away here, and the field holds -2147483648 to 2147483647 (line 9 of the assembly text)",
-        ),
-        (
-            back("18 00 00 80"),
-            "`_start` is -2147483649 bytes away here, and the field holds -2147483648 to 2147483647 (line 9 of the assembly text)",
-        ),
         // One byte more than fits beside the three pages before it.
         (
             bss(0x76FF_D001),
@@ -470,10 +464,6 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
         (
             changed("21 rel32", "21 addr64"),
             "an 8-byte address (of `str.0`) isn't supported yet (line 9 of the assembly text)",
-        ),
-        (
-            changed("21 rel32", "21 rva32"),
-            "an address relative to the program's start (of `str.0`) isn't supported yet (line 9 of the assembly text)",
         ),
         (
             changed(
@@ -548,15 +538,143 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
             let error = folder.write(text).expect_err(want);
             assert_eq!(error, format!(": {want}"));
         }
-        // The last values that fit.
-        for text in [addend("18 f0 ff 7f"), back("19 00 00 80")] {
-            let file = folder.write(&text).expect("it fits");
-            matches(&object(&text), &file).expect("a sound program");
-        }
         let file = folder
             .write(&bss(0x76FF_D000))
             .expect("the largest program");
         assert_eq!(pe_image::check(&file).expect("sound").size, 0x7700_0000);
+    });
+}
+
+/// A program whose code is `padding` bytes and then `code`, in which the field `at` bytes
+/// into it leads to `symbol`. `str.1` is the first byte after the code's last page.
+fn with_field(padding: usize, code: &str, at: usize, symbol: &str) -> String {
+    let mut bytes = vec!["cc"; padding];
+    bytes.extend(code.split(' '));
+    let rows = bytes.chunks(16).map(|r| format!("  {}\n", r.join(" ")));
+    format!(
+        "object 1\nsection .text align 16 size {}\n{}section .rdata align 1 size 1\n  00\n\
+         symbol _start .text 0 line 3\nsymbol str.1 .rdata 0 line 6\n\
+         reloc .text {} rel32 {symbol} line 4\n",
+        bytes.len(),
+        rows.collect::<String>(),
+        padding + at,
+    )
+}
+
+/// `HELLO` with 4 bytes of `.data` that hold the place of `str.0`, which is 0x2000 bytes
+/// from the program's start, plus `field`.
+fn with_place(field: &str) -> String {
+    let data = format!("section .data align 4 size 4\n  {field}\nsymbol _start");
+    changed("symbol _start", &data) + "reloc .data 0 rva32 str.0 line 20\n"
+}
+
+/// The writer works a field's value out in 64 bits and refuses one that doesn't fit.
+/// Comparing with LLVM can't show this, because its assembler lets the addend wrap.
+#[test]
+fn a_field_takes_its_limits_and_nothing_beyond() {
+    // `HELLO`'s `lea`: `str.0` is 0xFE7 bytes after the end of the field, and the start of
+    // the code is 0x19 bytes before it.
+    let up = |field: &str| changed("48 8d 15 00 00 00 00", &format!("48 8d 15 {field}"));
+    let down = |field: &str| up(field).replace("rel32 str.0", "rel32 _start");
+    let fits = [
+        up("18 f0 ff 7f"),
+        down("19 00 00 80"),
+        with_place("00 e0 ff ff"),
+        with_place("00 00 00 00"),
+    ];
+    let near = "bytes away here, and the field holds -2147483648 to 2147483647";
+    let start = "bytes from the program's start here, and the field holds 0 to 4294967295";
+    let refused = [
+        (
+            up("19 f0 ff 7f"),
+            format!("`str.0` is 2147483648 {near}"),
+            9,
+        ),
+        (
+            down("18 00 00 80"),
+            format!("`_start` is -2147483649 {near}"),
+            9,
+        ),
+        (
+            with_place("ff df ff ff"),
+            format!("`str.0` is -1 {start}"),
+            20,
+        ),
+        (
+            with_place("00 00 00 80"),
+            format!("`str.0` is -2147475456 {start}"),
+            20,
+        ),
+        // `mov dword ptr [rip + str.1 - 2147483648], 5`, with the field that LLVM writes.
+        (
+            with_field(0, "c7 05 fc ff ff 7f 05 00 00 00", 2, "str.1"),
+            format!("`str.1` is 2147487734 {near}"),
+            4,
+        ),
+        // The same where the code ends its page, so that `str.1` is as close as it can be.
+        // It is after the instruction, so the wrapped value is always too large, here by
+        // one byte: with 4, 2 and 1 bytes between the field and the instruction's end.
+        (
+            with_field(4086, "c7 05 fc ff ff 7f 05 00 00 00", 2, "str.1"),
+            format!("`str.1` is 2147483648 {near}"),
+            4,
+        ),
+        (
+            with_field(4087, "66 c7 05 fe ff ff 7f 05 00", 3, "str.1"),
+            format!("`str.1` is 2147483648 {near}"),
+            4,
+        ),
+        (
+            with_field(4089, "80 3d ff ff ff 7f 05", 2, "str.1"),
+            format!("`str.1` is 2147483648 {near}"),
+            4,
+        ),
+    ];
+    // What the writer can't notice: the addend wrapped before it got here, and what it
+    // leads to is in the field's range again. Only the assembler can refuse these texts.
+    let unnoticed = [
+        // `lea rax, [rip + str.1 + 2147483648]`
+        with_field(0, "48 8d 05 00 00 00 80", 3, "str.1"),
+        // `lea rax, [rip + str.1 + 4294967296]`
+        with_field(0, "48 8d 05 00 00 00 00", 3, "str.1"),
+        // `mov dword ptr [rip + _start - 2147483648], 5`. The assembler completes this field
+        // itself, since `_start` is in `.text` too, and has to check it then.
+        with_field(0, "c7 05 fc ff ff 7f 05 00 00 00", 2, "_start"),
+        // `.rva str.0 - 2147483649`
+        with_place("ff ff ff 7f"),
+        // `.rva str.0 + 4294967295`
+        with_place("ff ff ff ff"),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("limits");
+        for text in fits.iter().chain(&unnoticed) {
+            let file = folder
+                .write(text)
+                .unwrap_or_else(|e| panic!("{e} for:\n{text}"));
+            matches(&object(text), &file).expect("a sound program");
+        }
+        for (text, want, line) in &refused {
+            let error = folder.write(text).expect_err(want);
+            assert_eq!(
+                error,
+                format!(": {want} (line {line} of the assembly text)")
+            );
+        }
+
+        // The largest place there is, the end of the largest program, plus the largest
+        // addend. It fits, so nothing reaches the upper limit of `rva32`. Loading this
+        // program here would take its 1.9 GB, so only the field is read.
+        let text = with_place("ff ff ff 7f")
+            .replace(
+                "symbol _start",
+                "section .bss align 1 size 1996472320\nsymbol _start",
+            )
+            .replace("symbol str.0 .rdata 0", "symbol str.0 .bss 1996472320");
+        let file = folder.write(&text).expect("it fits");
+        let image = pe_image::check(&file).expect("sound");
+        assert_eq!(image.size, 0x7700_0000);
+        let at = image.section(".data").expect("it is there").at;
+        assert_eq!(file[at..at + 4], 0xF6FF_FFFF_u32.to_le_bytes());
     });
 }
 
