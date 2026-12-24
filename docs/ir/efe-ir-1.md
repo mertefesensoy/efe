@@ -1078,7 +1078,8 @@ size 1 isn't stretched. A scalar on either side is a runtime error.
 converted to that first, and each result is rounded once to
 the element type, to nearest with ties to even. `matmul` and the reductions
 accumulate in that wider type and round once. Each product is rounded to that type before
-it is added, so no multiplication and addition are fused into one.
+it is added, so no multiplication and addition are fused into one. `matmul` and `unembed`
+add their products to `0.0`, so a result whose products are all `-0.0` is `0.0`.
 
 **Special values.** For zeros, infinities, NaN and arguments outside the domain, `exp`,
 `log`, `sqrt`, `sin`, `cos`, `tanh` and `pow` of floats give what Annex F of the C standard

@@ -2334,6 +2334,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        with the interpreter.
      - F11: `matmul` rounds each product before adding it, so nothing is fused. The
        order in which it adds is left to the interpreter.
+     - Decision 309: `matmul` and `unembed` add their products to `0.0`, so a result
+       whose products are all `-0.0` is `0.0`, where `sum` of them is `-0.0`.
      - F18: only `convert` makes a float from a weak integer that `div` gives. The
        operators but `@`, the unary ones, `round`, `floor`, `ceil`, `reshape` and
        `index_set` pass that on, and shifts only from the left. Any other result may

@@ -862,6 +862,53 @@ fn shapes_of_matmul() {
     );
 }
 
+/// Every float type, shape and side of the zeros (decision 309).
+#[test]
+fn products_are_added_to_zero() {
+    let sentence = "`matmul` and `unembed` add their products to `0.0`, so a result whose \
+        products are all `-0.0` is `0.0`.";
+    for t in ["f64", "f32", "f16", "bf16", "f8e4m3", "f8e5m2"] {
+        // The products are -0.0, and `sum` of them starts from the first.
+        let sum = format!("print(sum({t}(-zeros(3)) .* {t}(ones(3))));");
+        says(sentence, &[(&sum, Prints("-0.0"))]);
+        for n in [1, 3, 8, 17, 64] {
+            let zeros = |shape: &str| format!("{t}(-zeros({shape}{n}))");
+            let ones = |shape: &str| format!("{t}(ones({shape}{n}))");
+            for (expr, gives) in [
+                (format!("{} @ {}", zeros(""), ones("")), "0.0"),
+                (format!("{} @ {}", ones(""), zeros("")), "0.0"),
+                (format!("{} @ {}", zeros("2, "), ones("")), "[0.0, 0.0]"),
+                (format!("{} @ {t}(ones({n}, 2))", zeros("")), "[0.0, 0.0]"),
+                (
+                    format!("{} @ {t}(ones({n}, 1))", zeros("2, 1, ")),
+                    "[[[0.0]], [[0.0]]]",
+                ),
+                (
+                    format!("unembed({}, {})", zeros(""), ones("2, ")),
+                    "[0.0, 0.0]",
+                ),
+                (
+                    format!("unembed({}, {})", ones(""), zeros("2, ")),
+                    "[0.0, 0.0]",
+                ),
+            ] {
+                says(sentence, &[(&format!("print({expr});"), Prints(gives))]);
+            }
+        }
+        says(
+            sentence,
+            &[(
+                &format!("print({t}(ones(0)) @ {t}(ones(0)));"),
+                Prints("0.0"),
+            )],
+        );
+    }
+    says(
+        sentence,
+        &[("print(mm(hide([-0.0]), hide([1.0])));", Prints("0.0"))],
+    );
+}
+
 #[test]
 fn products_are_rounded_before_they_are_added() {
     // Fused, these would be the error of `x * x`: 2^-46 and 2^-104.

@@ -326,6 +326,10 @@ printed type. A call and `push` still refuse it at 260 levels. `main` does the s
 source file can't be that deep, but one that the checker infers can: 257 lines that each put the
 last list in a new one. Two such lists take about 20 seconds to compile.
 
+The sentence on what `matmul` and `unembed` add their products to is the owner's too (decision
+309). It held in 567 checks of the sign of a zero: every float type, lengths from 0 to 64, every
+shape, and the zeros on either side.
+
 F18 is also the owner's wording, word for word. The seed agreed in each of 230 programs: every
 operation the text names, on both sides, the implicit conversions, items of containers, folded
 constants, and tensors that share their numbers. One of the owner's examples needs its tensor to
