@@ -718,10 +718,39 @@ print(p, w.b);
 The new object then gets the new part. The old one keeps its 0, and **nobody reads that:** when the
 part was taken, the variable was the only holder. So everybody who holds the object later has it
 from a read of that variable, and the analysis follows what each such read is used for. If one of
-them led to `p.a`, or to a place that isn't followed, as a call, another object or another variable,
-the part would have been shared, not taken. The seed takes it here too. A loop of these lines with a
+them leads to `p.a`, or to a place that isn't followed, the part is shared, not taken. Such places
+are a call, another object, another place in this one, another variable, **and the variable itself,
+if an old value goes back into it.** The seed takes the part here too. A loop of these lines with a
 `push`, 20,000, 40,000 and 80,000 times, took it 0.06, 0.10 and 0.14 s. With `w.a` in place of `w.b`
 the first two took 0.33 and 0.69 s (run).
+
+**An old value that goes back would bring its 0 with it:**
+
+```text
+let a = p.a;
+let saved = p;
+p.a = a + "x";        // a copy, as above. If a had been taken, `saved` would keep the 0
+p = saved;            // and here p would get it
+print(p);
+```
+
+`p = saved` makes nothing of the value, so an analysis that looks for uses of a part finds none. Two
+rules close this:
+
+- **Whole:** `p = w`, where `w` is what an earlier read of `p` gave and nothing in it is replaced,
+  counts as a read of all of `p`.
+- **Part:** `q.p = w`, where `w` is what an earlier read of `q.p` gave, counts as a read of all of
+  `q.p`. The same holds for an item, as in `xs[0] = w`. The one exception is that the struct and the
+  value come from one and the same `local.get`. That puts a part back where it is already and
+  replaces nothing, so the first rule still looks at where the struct goes.
+
+So `a` is shared in both cases, and the write drops the old part as always. A value in which
+something is replaced is no old value: it is what every write stores.
+
+**The seed of a24b0b4 gets the first rule wrong** (F19). The program above prints
+`P(a: <moved>, b: "two")` with status 0, and with `print(p.a)` it ends with an internal error (run).
+It keeps the second rule. So until the seed is corrected, a program with `x = w` that prints
+`<moved>` there, or ends with that error, is no measure for the backend.
 
 **The program has to test, because the backend can't know the answer.** Whether the part moved
 depends on a count, and after a branch also on the way. In `st.out = if c { st.out + p } else { q }`
@@ -2746,9 +2775,9 @@ reads another syntax and may choose other encodings.
 | The processor check | Run | AVX2 found |
 | The direction flag | Read when a program without C's runtime starts, after `WriteFile` and after `VirtualAlloc`; and once set by hand, to see that the probe notices | Clear, all three times |
 | The chain of dead objects | C, 1,000,000 nodes | All freed, all tags right |
-| **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 718 functions of 72 IR files: the goldens, the IR reader and own programs, with 1,039 `return`s | Nothing left, dropped twice, or read when empty |
-| The same model with real counts on a heap, against `efe run` | 24 programs; the IR reader itself, on six IR files; 1,100 random programs that share, change, branch, loop and return early, with map keys made at run time. In 500 of them the whole object is also read while a part is out (seeds 51 to 56 and 71 to 75, 2,200 runs, with the seed of a24b0b4). Each with parts taken out of their places and without | The same output, and no object alive at exit. Nothing but the three things of section 6 ever met the 0 of a part that moved out. The copy met it 502 times, all in the 500 programs. The reader's writes met it 26,011 times on one file of 31 KB |
-| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand. And 87 planted mistakes: a wrong test for 0, a copy that keeps the 0, a key without its count, one operand in the wrong column, a type taken as one without a count | A fault for each rule and for 85 of the mistakes. In the other two the value has no count: a `bool` in an untyped variable, and a constant text |
+| **The rules of section 6**, as a model in Python that chooses the steps, and a checker that sees only the steps | Every way through the 780 functions of 79 IR files: the goldens, the IR reader and own programs, with 1,101 `return`s | Nothing left, dropped twice, or read when empty |
+| The same model with real counts on a heap, against `efe run` | 31 programs; the IR reader itself, on six IR files; 1,600 random programs that share, change, branch, loop and return early, with map keys made at run time. In 1,000 of them the whole object is also read while a part is out, and in 500 of these an old value goes back into its variable, whole or in part, also in loops and behind an `if` (seeds 51 to 56, 71 to 75 and 82 to 86, 3,200 runs, with the seed of a24b0b4). Each with parts taken out of their places and without. Also the 45 programs of the fifth check that the seed gets wrong | The same output, and no object alive at exit. Where the seed is wrong (four of the 31, 103 of the random ones and the 45), the output with parts taken out is the same as without. Nothing but the three things of section 6 ever met the 0 of a part that moved out. The copy met it 1,093 times, all in the 1,000 programs. The reader's writes met it 26,011 times on one file of 31 KB |
+| That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand. And 90 planted mistakes: a wrong test for 0, a copy that keeps the 0, an old value that goes back whole or in part and counts as no read, a key without its count, one operand in the wrong column, a type taken as one without a count | A fault for each rule and for 88 of the mistakes. In the other two the value has no count: a `bool` in an untyped variable, and a constant text |
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
@@ -2787,12 +2816,14 @@ version of the model** passed over a 0 wherever it met one, and its map keys wer
 values without a count. So it couldn't show that a write has to expect a 0, and has to drop a key
 that the map has already. The second independent check found both. **The next version** shared a part
 if the whole object was read before the write, so it never showed that a copy can meet the 0. The
-fourth check found that with a model of its own, which also takes parts out before branches. This
-version takes the part there, and also if other parts are written in between. **Most goldens were
-checked on their steps only,** because they have no `main` or use tensors, layers, `grad` or
-conversions that the model doesn't run. Two programs that it did run are left out of the 24, since
-their output differs for reasons without a count in them: `int_floats.efe` needs whole-number
-constants rounded to `f32`, and a probe for F14 stops at the limit of 1,000 calls.
+fourth check found that with a model of its own, which also takes parts out before branches. **The
+one after that** took `p = w` for no use of `w`, as the seed does, so it brought the 0 back. The
+fifth check found it. This version takes the part if other parts are read or written in between, and
+shares it if an old value goes back. **Most goldens were checked on their steps only,** because they
+have no `main` or use tensors, layers, `grad` or conversions that the model doesn't run. Two
+programs that it did run are left out of the 31, since their output differs for reasons without a
+count in them: `int_floats.efe` needs whole-number constants rounded to `f32`, and a probe for F14
+stops at the limit of 1,000 calls.
 
 **Assumed:** Microsoft's documented forms of epilogues, the names of Windows functions, 1 MiB being
 enough for Windows' own frames, 4 cycles for an addition, and that programs written this way are
