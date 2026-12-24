@@ -935,16 +935,30 @@ changes.
 
    **`rsp` and `rbp` are harmless only as long as no other address gets into them.** So they change
    in these ways and no other: `push rbp`, `mov rbp, rsp`, `sub rsp, N` with a number,
-   `lea rsp, [rbp]`, and `pop rbp` right before `ret`. Section 11 asks the same of `raw.s`. A `mov`
-   may copy one of them to another place. Any other instruction with one of them outside of an
-   address is an error, such as `mov rbp, rax`, and so is any other `push` or `pop`.
+   `lea rsp, [rbp]`, and `pop rbp` right before `ret`. Section 11 asks the same of `raw.s`. Any other
+   instruction with one of them outside of an address is an error, such as `mov rbp, rax`, and so is
+   any other `push` or `pop`.
+
+   **Another place gets an address in the frame only by one of these lines:**
+
+   | Line | Where |
+   |---|---|
+   | `mov qword ptr [rip + rt.raw.top], rbp` | In `_start` |
+   | `mov rcx, rbp` right after `mov rbp, rsp`, and `lea rax, [rbp - N]` right after that | The loop of stack probes ([section 8](#8-the-stack)) |
+   | `mov rax, rbp` | In a function `rt.report.…`, printed for `raw.frame()`. So only that file may call it |
+   | `lea r9, [rbp - 16]`, or another register and number | In `raw.s`, where a stub tells Windows where to put a result |
+
+   Any other copy is an error, with `mov` as with `lea`. The scan doesn't follow registers: after
+   `mov rax, rbp`, a store to `[rax + 8]` would look harmless and overwrite the return address.
+   The expected text of a test that compiles `raw.frame()` in a function of its own isn't a program,
+   and the scan leaves it out.
 
    **No operand touches the saved `rbp` or the return address,** the 16 bytes from `[rbp]` on. If a
    home were stored there, `pop rbp` would put an object's address into `rbp`, and the caller would
    look for its homes inside that object. So an operand that starts from `rbp` ends at or below it,
    or starts at `[rbp + 16]` or above. One that starts from `rsp` lies within the `N` bytes of the
-   function's own `sub rsp, N`. (`lea` touches nothing. A report reads the chain of frames through
-   `raw.frame()` and another register.)
+   function's own `sub rsp, N`. (`lea` touches nothing. A report reads the chain of frames from
+   `rax`, with the mark `# plain`.)
 
    **Bytes in `.text` are an error,** because an instruction written with `.byte` has no operand to
    look at: `.byte 0x83, 0x38, 0x01` is `cmp dword ptr [rax], 1`. In `.text` the scan accepts
@@ -953,12 +967,13 @@ changes.
    contract, section 2), so this holds even for a text that the scan never saw.
 
    Three things have no such operand and are errors as well: `lea rdx, [rax - 16]`, after which
-   `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call from the program's code
-   of any function in `raw.s` but `rt.raw.has_avx2`, the only one there that program code needs.
-   `copy`, `copy_up`, `fill`, the kernels and the stubs for Windows are given addresses, so only the
-   runtime calls them, where the third net looks. Other instructions that reach memory without naming
-   an address are errors of the assembler, because the contract doesn't have them: the other string
-   instructions, `xlatb` and `maskmovdqu`.
+   `[rdx + 16]` would look harmless (a number is counted down with `sub rcx, 1`, since
+   `lea rcx, [rcx - 1]` looks the same as an address); `rep movsb` and `rep stosb`; and a call from
+   the program's code of any function in `raw.s` but `rt.raw.has_avx2`, the only one there that
+   program code needs. `copy`, `copy_up`, `fill`, the kernels and the stubs for Windows are given
+   addresses, so only the runtime calls them, where the third net looks. Other instructions that
+   reach memory without naming an address are errors of the assembler, because the contract doesn't
+   have them: the other string instructions, `xlatb` and `maskmovdqu`.
 
    **`rt.free.object` is named only by `call rt.free.object` with the mark `# count`,** since `drop`
    prints that call and nobody else needs it. Printed elsewhere, it would free an object that others
@@ -968,7 +983,7 @@ changes.
    |---|---|
    | Lines that end with `# count`, printed by `count.efe` | They are the counts, and the call of `rt.free.object` when one reaches 0 |
    | In functions of the runtime: lines that end with `# plain`, printed for `raw.load…` and `raw.store…` | The third net has checked the address |
-   | In the program's functions and `_start`: `# plain` on `mov dword ptr [rcx], eax` right after `sub rcx, 4096`, and nowhere else | The loop of stack probes ([section 8](#8-the-stack)), which writes below the stack |
+   | In the program's functions and `_start`: `# plain` on `mov dword ptr [rcx], eax` right after `sub rcx, 4096`, and nowhere else. Nothing stands between the two lines, not even a label: a jump to it could bring any address in `rcx` | The loop of stack probes ([section 8](#8-the-stack)), which writes below the stack |
    | In `raw.s`: `copy`, `copy_up`, `fill` and the kernels, each by its full name | They get addresses of bytes and elements, which the third net checks where Efe passes them on |
 
    A mark or a name on this list excuses a missing constant, and a name also `rep movsb` and
@@ -991,7 +1006,9 @@ changes.
    - a read that is wider than the constant it names, so that it reaches the next one;
    - a write past the end of an object, as `mov dword ptr [rax + 32], 1` on one of 32 bytes, or 16
      bytes stored at `[rax + 24]`. It reaches the header of the object behind it;
-   - what a call through a register reaches.
+   - what a call through a register reaches;
+   - where `rcx` comes from in the two lines of a stack probe, if they were printed outside of a
+     prologue.
 
    If one of these changes a count, the first net still finds it. A read that way passes all three.
 3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
@@ -1010,11 +1027,15 @@ changes.
    all, such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of the backend:
 
    - The start is a parameter, a variable, or what `raw.load64` or a function gave. It can't be a
-     product, a conversion, an `if` or a `wrapping_sub`.
+     product, a conversion, an `if` or a `wrapping_sub`, and no number either: it is `xs + 32`, not
+     `32 + xs`. A variable is a `let mut`. A `let` is only a name for its expression, in the IR too.
    - Neither the start nor the chain of additions is a `-`: `(xs - 16) + 16` and `xs + 32 - 8` are
      errors. A term that is added may be one, or have one inside, as in `s + 32 + (n - 1)` and
      `xs + 32 + (n - 1) * 8`. A `u64` is never below 0 and `+` is checked, so what is added can't
      move the start back.
+   - So a loop over the items writes `xs + 32 + i * 8` with a counter `i`, and the last byte of a
+     text is at `s + 32 + (n - 1)`. An address that a loop moves on, `at = at + 8`, needs its
+     constant at each use.
    - A function that starts an address with a parameter and adds no such constant, as
      `store(at, step, p)` and a hash over `at + i` do, puts the same demand on its callers. One that
      generated code calls may have no such parameter.
@@ -1041,9 +1062,23 @@ changes.
    **Where the object itself is wanted,** by `keep`, `drop`, `drop_later`, `sole`, `fresh`, `link`,
    `linked` and `numbers`, the argument is a parameter, a variable, or what a function,
    `raw.load64`, `raw.linked`, `raw.node` or `raw.text` gave. A sum, a number, an `if` or a narrower
-   load is an error: `raw.sole(xs + 16)` would look at the wrong word. Four of them also have their
-   files. `fresh` stands only in the one that gives out blocks, in a function that makes a new
-   object, and `link`, `linked` and `drop_later` only in the one with `rt.free.object`.
+   load is an error: `raw.sole(xs + 16)` would look at the wrong word. **A function that gives its
+   parameter to one of them puts the same demand on its callers.** With
+   `fn release(p: u64) { raw.drop(p); }`, `release(xs + 16)` is an error, also through a second
+   function. One that generated code calls may have such a parameter, since it is given the object.
+
+   So a block that comes from one of two places, or from the middle of a chunk, goes to `fresh`
+   through a function's result or a `let mut`:
+
+   ```text
+   let mut p = free;     // `let p = if free != 0 { free } else { grow(n) };` is refused as an `if`
+   if free == 0 { p = grow(n); }
+   raw.fresh(p, tag, node);
+   ```
+
+   Four of them also have their files. `fresh` stands only in the one that gives out blocks, in a
+   function that makes a new object, and `link`, `linked` and `drop_later` only in the one with
+   `rt.free.object`.
 
    **What this net doesn't see:**
 
@@ -1055,6 +1090,9 @@ changes.
      is in use;
    - a number in place of an object, if it comes from an 8-byte load or a variable, as in
      `raw.keep(raw.load64(xs + 16))`, which is a length;
+   - an address inside an object in place of the object, if a function or a variable gives it:
+     `raw.sole(inner(xs))`, where `inner` returns `xs + 16`, or `let mut y = xs; y = y + 16;` and
+     then `raw.sole(y)`. It is the price of the spelling with `let mut`;
    - bytes past the end of an object: `raw.copy(to + 32, s + 32, n + 8)`, a field that the object
      doesn't have, or an item at the capacity of a list. They are the next object's header;
    - an object that isn't the start of the sum. `raw.plain(n) + xs` looks like the right
@@ -1505,6 +1543,7 @@ The value stored doesn't matter. After the last store, at most 4,080 + 8 bytes a
 pages it is a loop, which may use `rax` and `rcx`, since arguments are on the stack:
 
 ```asm
+  mov rbp, rsp
   mov rcx, rbp
   lea rax, [rbp - 65536]
 .L1:
@@ -2781,10 +2820,10 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
-| The second net for counts | A script, on 95 ways to reach a count, to free an object, to change `rsp`, `rbp` or what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 36 harmless pieces; the 396 lines of listings here, 2,303 lines of the files they come from, and the 299 lines of the first two expected texts and of `raw.s` in increment 1 | All 105 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of Windows and of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The second net for counts | A script, on 120 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 35 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 130 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
-| The third net for counts | A script, on 36 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, the places of a report, a new object, and a copy and a walk with a part that is 0. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
-| The same with a mistake | The 14 earlier ones, 25 of the checker's and 38 more, each in a file that may call `plain`, `numbers`, `fresh` and `link`, and in one that may not | In the file that may: 14, 19 and 20 found. In the other: 14, 20 and 26. What passes is on the third net's list in section 6 |
+| The third net for counts | A script, on 42 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, the places of a report, a new object, also in a block from a free list or a chunk, a helper that calls `drop`, and a copy and a walk with a part that is 0. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
+| The same with a mistake | The 14 earlier ones, 25 of the checker's and 49 more, each in a file that may call `plain`, `numbers`, `fresh` and `link`, and in one that may not | In the file that may: 14, 19 and 27 found. In the other: 14, 20 and 33. What passes is on the third net's list in section 6 |
 | Pipes that don't wait, the path of a module, and `randint` | Six programs on a full pipe and 20,000 lines through three pipes with a reader, 300 lines with a reader that comes late, beside a program in C; 26 spellings of the entry's path; 50 numbers against a version in Python | As in sections 11, 9 and 10. An entry in a root was only read, and no native program was run on a pipe |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
