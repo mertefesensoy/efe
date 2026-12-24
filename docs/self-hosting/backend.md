@@ -744,7 +744,7 @@ This is `%4 = field_set %3.xs, %2` of the example above:
   sub dword ptr [rcx], 1               # count
   jne .L4
   mov qword ptr [rsp], rcx
-  call rt.free.object
+  call rt.free.object                  # count
 .L4:
 ```
 
@@ -897,7 +897,8 @@ changes.
      `rt.raw.…`, because the stubs there are all that calls Windows, and `ReadFile` can write over a
      count. **A word on neither list is an error,** so a new kind of label has to be put on one of
      them first. With an offset, as in `[rip + const.3 + 32]`, the operand could reach the object
-     that comes next.
+     that comes next. So the second word of a global, such as `let N = 10;` of type `{integer}`,
+     takes two instructions: `lea rax, [rip + global.N]`, and then `[rax + 8]`.
 
    **`rsp` and `rbp` are harmless only as long as no other address gets into them.** So they change
    in these ways and no other: `push rbp`, `mov rbp, rsp`, `sub rsp, N` with a number,
@@ -926,9 +927,13 @@ changes.
    an address are errors of the assembler, because the contract doesn't have them: the other string
    instructions, `xlatb` and `maskmovdqu`.
 
+   **`rt.free.object` is named only by `call rt.free.object` with the mark `# count`,** since `drop`
+   prints that call and nobody else needs it. Printed elsewhere, it would free an object that others
+   still hold, and no operand would show that.
+
    | Allowed | Why |
    |---|---|
-   | Lines that end with `# count`, printed by `count.efe` | They are the counts |
+   | Lines that end with `# count`, printed by `count.efe` | They are the counts, and the call of `rt.free.object` when one reaches 0 |
    | In functions of the runtime: lines that end with `# plain`, printed for `raw.load…` and `raw.store…` | The third net has checked the address |
    | In the program's functions and `_start`: `# plain` on `mov dword ptr [rcx], eax` right after `sub rcx, 4096`, and nowhere else | The loop of stack probes ([section 8](#8-the-stack)), which writes below the stack |
    | In `raw.s`: `copy`, `copy_up`, `fill` and the kernels, each by its full name | They get addresses of bytes and elements, which the third net checks where Efe passes them on |
@@ -951,6 +956,8 @@ changes.
    - an index that cancels the constant, as -4 does in `[rax + rcx*8 + 32]`. It can't pass a bounds
      check;
    - a read that is wider than the constant it names, so that it reaches the next one;
+   - a write past the end of an object, as `mov dword ptr [rax + 32], 1` on one of 32 bytes, or 16
+     bytes stored at `[rax + 24]`. It reaches the header of the object behind it;
    - what a call through a register reaches.
 
    If one of these changes a count, the first net still finds it. A read that way passes all three.
@@ -962,9 +969,9 @@ changes.
    **Which parameters are addresses** stands in the check, with one row for each function of `raw`:
    the first of `load…`, `store…` and `fill`, both of `copy` and `copy_up`, every one that a kernel
    reads from or writes to, the bytes of `write_file`, `read_file` and `write_console`, and the texts
-   and blocks given to other functions of Windows. `keep`, `drop`, `sole` and the others in
-   `count.efe` take the object itself, and so do `plain` and `numbers`. The rest take no address. **A
-   function without a row is an error,** so a new one can't be forgotten.
+   and blocks given to other functions of Windows. `plain` takes any address, the functions of
+   `count.efe` and `numbers` take the object itself, and the rest take none. **A function without a
+   row is an error,** so a new one can't be forgotten.
 
    **What an address must be:** a sum that starts with the object and adds constants of at least 4 in
    all, such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of the backend:
@@ -998,13 +1005,25 @@ changes.
    doesn't count. Only the files for tensors may call `numbers`: in a struct, +24 can be a field, and
    then `raw.load32(raw.numbers(xs))` is the count of the object in it.
 
+   **Where the object itself is wanted,** by `keep`, `drop`, `drop_later`, `sole`, `fresh`, `link`,
+   `linked` and `numbers`, the argument is a parameter, a variable, or what a function,
+   `raw.load64`, `raw.linked`, `raw.node` or `raw.text` gave. A sum, a number, an `if` or a narrower
+   load is an error: `raw.sole(xs + 16)` would look at the wrong word. Four of them also have their
+   files. `fresh` stands only in the one that gives out blocks, in a function that makes a new
+   object, and `link`, `linked` and `drop_later` only in the one with `rt.free.object`.
+
    **What this net doesn't see:**
 
    - an address that was moved back before it got here, with a `+ 16` after it: in a variable, as
      `let mut y = xs - 16`; as the result of a function, or as an argument; or stored and loaded
      again;
    - in the files that may call them, `plain` and `numbers` with the wrong thing: `raw.plain(xs)`, or
-     `raw.numbers(xs)` for a struct;
+     `raw.numbers(xs)` for a struct. The same for `fresh`, `link` and the others on an object that
+     is in use;
+   - a number in place of an object, if it comes from an 8-byte load or a variable, as in
+     `raw.keep(raw.load64(xs + 16))`, which is a length;
+   - bytes past the end of an object: `raw.copy(to + 32, s + 32, n + 8)`, a field that the object
+     doesn't have, or an item at the capacity of a list. They are the next object's header;
    - an object that isn't the start of the sum. `raw.plain(n) + xs` looks like the right
      `raw.plain(buffer) + used`. In `raw.state() + (xs - raw.state())` and `n + (xs - 16) + 16` the
      `-` is in a term that is added.
@@ -1018,6 +1037,12 @@ changes.
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
 one fail, a `mov eax, dword ptr [rax]` with a `cmp eax, 1`, printed by a function other than
 `count.efe`'s, the second, and `raw.load32(xs) == 1` the third.
+
+**A write past the end of an object needs tests of its own,** since the first net helps only if it
+hits a count that is used later. Each function of the runtime that fills an object is tested at the
+limit of every size of block it can get, with another object right behind it. The contents fill the
+block to its last byte, and then have one byte or item more, which must lead to a larger block. The
+other object's 16 bytes of header must be the same afterwards.
 
 ### Freeing, without recursion
 
@@ -1199,7 +1224,7 @@ fn.twice:
   sub dword ptr [rax], 1               # count
   jne .L9
   mov qword ptr [rsp], rax
-  call rt.free.object
+  call rt.free.object                  # count
 .L9:
   mov rdx, qword ptr [rbp - 24]        # return %0
   mov rax, qword ptr [rbp - 16]
@@ -1498,7 +1523,7 @@ fn.at:
   sub dword ptr [rax], 1               # count
   jne .L10
   mov qword ptr [rsp], rax
-  call rt.free.object
+  call rt.free.object                  # count
 .L10:
   mov rax, qword ptr [rbp - 16]        # return %0
   lea rsp, [rbp]
@@ -2719,10 +2744,10 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
-| The second net for counts | A script, on 89 ways to reach a count, to change `rsp`, `rbp` or what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 33 harmless pieces; the 396 lines of listings here, 2,303 lines of the files they come from, and the 299 lines of the first two expected texts and of `raw.s` in increment 1 | All 99 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of Windows and of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The second net for counts | A script, on 95 ways to reach a count, to free an object, to change `rsp`, `rbp` or what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 36 harmless pieces; the 396 lines of listings here, 2,303 lines of the files they come from, and the 299 lines of the first two expected texts and of `raw.s` in increment 1 | All 105 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of Windows and of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
-| The third net for counts | A script, on 33 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, and the places of a report. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
-| The same with a mistake | The 14 earlier ones, 25 of the checker's and 18 more, each in a file that may call `plain` and `numbers` and in one that may not | In the file that may: 14, 19 and 12 found. In the other: 14, 20 and 14. What passes is on the third net's list in section 6 |
+| The third net for counts | A script, on 36 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, the places of a report, a new object, and a copy and a walk with a part that is 0. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
+| The same with a mistake | The 14 earlier ones, 25 of the checker's and 38 more, each in a file that may call `plain`, `numbers`, `fresh` and `link`, and in one that may not | In the file that may: 14, 19 and 20 found. In the other: 14, 20 and 26. What passes is on the third net's list in section 6 |
 | Pipes that don't wait, the path of a module, and `randint` | Six programs on a full pipe and 20,000 lines through three pipes with a reader, beside a program in C; 26 spellings of the entry's path; 50 numbers against a version in Python | As in sections 11, 9 and 10. An entry in a root was only read, and no native program was run on a pipe |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |

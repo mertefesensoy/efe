@@ -163,6 +163,10 @@ Then what belongs before increments 3 and 4:
   does. The reverse isn't so: for `st.a.n = st.a.n + 1` the first read never moves, because a number has no count, and the second still has to, or `a` is copied on each pass
   (run in the model: 5 copies in 5 passes).
 - **The default of a `get_or` that moves** is dropped if the key exists. Nobody owned it before.
+- **Functions that take the object itself,** such as `keep` and `sole`, get no sum and no number, and `fresh`, `link`, `linked` and `drop_later` have their files. The call of
+  `rt.free.object` needs the mark `# count`. I chose the mark because it is one word in `count.efe`, and without it a wrong call has no operand that a net could look at.
+- **A write past the end of an object** is on both lists of what the nets don't see, and gets tests at the limit of each size.
+- The second word of a global takes a `lea` first. The scan refuses the shorter form.
 - In gradual code, a list and a map may be checked whole before the part is back, like a struct.
 
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
@@ -259,9 +263,9 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - **Names without brackets (F17),** again with that `efe.exe`: 28 types as the argument of a list, an `Option` and a map, each
   made empty, its type hidden, and handed to a place with `str` and to one of its own type. All 168 programs do what the three
   paragraphs say, and the error names the type that they give (`_lead\probes\lead\left\f17\gen.py`).
-- **The two nets, after the fourth check,** with the same scripts and the `efe.exe` of a24b0b4: the scan finds 99 of 99 planted pieces and accepts 33 harmless ones, and of the
-  checker's 47 lines still 42. The third net accepts 33 right functions, and the runtime of increment 1 as it stood on 2026-12-25. Of 57 mistakes it finds 48, or 45 in a file that may call `plain`
-  and `numbers`. Neither has anything against the listings here, or against `slice.s`, `calls.s` and `raw.s` of that day.
+- **The two nets, after the fourth check,** with the same scripts and the `efe.exe` of a24b0b4: the scan finds 105 of 105 planted pieces and accepts 36 harmless ones, and of the
+  checker's 47 lines still 42. The third net accepts 36 right functions, and the runtime of increment 1 as it stood on 2026-12-25. Of 77 mistakes it finds 60, or 53 in a file that may call `plain`,
+  `numbers`, `fresh` and `link`. The rest are named in the document. Neither has anything against the listings here, or against `slice.s`, `calls.s` and `raw.s` of that day.
 - **The model of section 6, after the fourth check** (`own.py`, `run.py`, `places.py`, `plant.py` and `gen44.py`), with that `efe.exe`: 718 functions of 72 IR files on every way through them,
   24 programs, the IR reader on six files, and 1,100 random programs, 2,200 runs, none wrong and no object left. In the 500 new ones the copy took over a 0 502 times. In the 600 older
   ones it never did, so they couldn't have found this. Of 87 planted mistakes 85 were noticed, and the other two change nothing, since the value has no count. An analysis that takes too much
