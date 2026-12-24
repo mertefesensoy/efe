@@ -20,7 +20,7 @@ import exact
 from exact import BF16, F16, F32, F64, F8E4M3, F8E5M2
 
 NARROW = (F16, BF16, F8E4M3, F8E5M2)
-TYPES = (F32, *NARROW)
+TYPES = (F32, F64, *NARROW)
 
 
 class Random:
@@ -154,7 +154,16 @@ def angle_points(t, r):
     yield "subnormal arguments", [1 + r.next() % ((1 << t.m) - 1) for _ in range(30)]
     yield "the smallest and largest", [*range(1, 6), *range(t.largest - 19, t.largest + 1)]
     # For each power of 2, the argument that is nearest to a multiple of pi/2, or nearly.
-    yield "nearest to a zero or a peak", [nearest_multiple(e, pi / 2, t) for e in range(-t.m, t.bias - t.m + 1)]
+    worst = [nearest_multiple(e, pi / 2, t) for e in range(-t.m, t.bias - t.m + 1)]
+    if len(worst) > 200:
+        # f64 has 1024 powers: the 100 worst of all, and every 10th of the others.
+        def left(code):
+            turns = t.value(code) / (pi / 2)
+            return abs(turns - round(turns))
+
+        worst.sort(key=left)
+        worst = worst[:100] + worst[100::10]
+    yield "nearest to a zero or a peak", worst
     # Where the reduction changes from one point of the turn to the next.
     steps = [r.next() % 2000 for _ in range(60)]
     yield "between table entries", [c for i in steps for c in around(pattern((2 * i + 1) * pi / 64, t), 1)]
@@ -226,6 +235,13 @@ HARD = {
     "tanh": (),
 }
 
+# Arguments of f64 with the largest errors that the sweeps of the test have found.
+LARGEST_ERRORS = {"exp": (), "log": (), "sin": (), "cos": (), "tanh": ()}
+HARD_GROUPS = {
+    "f32": lambda name: ("nearest to a middle", HARD[name]),
+    "f64": lambda name: ("the largest errors found", LARGEST_ERRORS[name]),
+}
+
 FUNCTIONS = {
     "exp": (exp, exact.exp, exp_points),
     "log": (log, exact.log, log_points),
@@ -287,7 +303,7 @@ def section(job):
             )
         out.extend(row + "\n" for row in rows)
         return "".join(out)
-    groups = [*points(t, Random(20261224)), ("nearest to a middle", HARD[name] if t is F32 else ())]
+    groups = [*points(t, Random(20261224)), HARD_GROUPS[t.name](name)]
     for group, codes in groups:
         if codes:
             out.append(f"# {group}\n")

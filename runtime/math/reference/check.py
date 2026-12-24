@@ -12,7 +12,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 
 import exact
-from make import Random
+from make import Random, nearest_multiple
 
 F64 = exact.F64
 # 100 decimals of pi and ln 2, from OEIS A000796 and A002162.
@@ -134,6 +134,32 @@ def rounding(n):
     return holds(f"rounding to each of the six types picks the nearest value, ties to even, at {6 * n} points", bad == 0)
 
 
+def distances(n):
+    """The second result of `nearest`, computed again from bounds with 2,400 bits, which is
+    enough for an f64 of any size and a result next to 0."""
+    r, bad = Random(4), 0
+    for i in range(n):
+        f = (exact.exp, exact.log, exact.sin, exact.cos, exact.tanh)[i % 5]
+        t = (exact.F32, F64)[i // 5 % 2]
+        near_zero = number(r, -40, -10)
+        x = {
+            exact.exp: number(r, -30, 5),
+            exact.log: 1 + near_zero if i % 3 else abs(number(r, -100, 100)),
+            exact.sin: t.value(nearest_multiple(i % 100, HALF_PI, t)) if i % 3 else number(r, -30, 100),
+            exact.cos: t.value(nearest_multiple(i % 100, HALF_PI, t)) if i % 3 else number(r, -30, 100),
+            exact.tanh: number(r, -30, 4),
+        }[f]
+        y, rest = exact.nearest(f, x, t)
+        (lo, _), e = f(x, 2400)
+        value = Fraction(lo) * Fraction(2) ** e
+        step = Fraction(2) ** t.spacing(lo, e)
+        bad += abs((value - t.value(y)) / step * 65536 - rest) > 1 or abs(rest) > 32768
+    return holds(f"the distance to the exact result is right to 1/65536 of a step at {n} points", bad == 0)
+
+
+HALF_PI = Fraction(exact.pi(2000)[0], 2**2001)
+
+
 if __name__ == "__main__":
-    ok = [constants(), against_decimal(2000), identities(1000), nested(1000), rounding(3000)]
+    ok = [constants(), against_decimal(2000), identities(1000), nested(1000), rounding(3000), distances(1000)]
     sys.exit(0 if all(ok) else 1)

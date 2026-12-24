@@ -273,7 +273,7 @@ F8E5M2 = Type("f8e5m2", 5, 2)
 
 def nearest(f, x, to):
     """f(x) correctly rounded: (pattern, rest), where rest is (exact - rounded) in
-    1/65536 of the distance between floats there, itself rounded.
+    1/65536 of the distance between floats there, itself rounded and off by at most 1.
 
     f(x) must not be a number that has a finite binary form. For exp, sin, cos and tanh of
     a fraction other than 0, and log of one other than 1, that holds by Lindemann's
@@ -290,6 +290,8 @@ def nearest(f, x, to):
                 if a & (to.sign - 1) == to.inf:
                     return a, None
                 e = to.spacing(lo, scale)
-                off = (Fraction(lo) * Fraction(2) ** scale - to.value(a)) / Fraction(2) ** e
-                return a, round(off * 65536)
+                # The bounds can be close enough to round, but not to say how much is left.
+                if Fraction(hi - lo) * Fraction(2) ** (scale - e) < Fraction(1, 2**20):
+                    off = (Fraction(lo) * Fraction(2) ** scale - to.value(a)) / Fraction(2) ** e
+                    return a, round(off * 65536)
         P *= 2
