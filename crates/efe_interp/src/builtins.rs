@@ -660,11 +660,24 @@ fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail
     Ok(t)
 }
 
+/// The sum of `n` numbers, from the first to the last, and `0.0` if there are none
+/// (decision 301). It starts from the first number, so a sum of nothing but `-0.0` is
+/// `-0.0`. The standard library's `sum` of nothing is `-0.0`.
+fn total<T>(n: usize, get: impl Fn(usize) -> T) -> T
+where
+    T: Copy + Default + std::ops::Add<Output = T>,
+{
+    if n == 0 {
+        return T::default();
+    }
+    (1..n).fold(get(0), |sum, k| sum + get(k))
+}
+
 fn fold(func: Builtin, n: usize, get: impl Fn(usize) -> f64) -> f64 {
     match func {
-        Builtin::Sum => (0..n).map(&get).sum(),
-        Builtin::Mean => (0..n).map(&get).sum::<f64>() / n as f64,
-        Builtin::Norm => (0..n).map(|k| get(k) * get(k)).sum::<f64>().sqrt(),
+        Builtin::Sum => total(n, get),
+        Builtin::Mean => total(n, get) / n as f64,
+        Builtin::Norm => total(n, |k| get(k) * get(k)).sqrt(),
         Builtin::Max => (0..n).map(&get).fold(f64::NEG_INFINITY, |a, b| {
             if a.is_nan() || b.is_nan() {
                 f64::NAN
@@ -684,9 +697,9 @@ fn fold(func: Builtin, n: usize, get: impl Fn(usize) -> f64) -> f64 {
 
 fn fold32(func: Builtin, n: usize, get: impl Fn(usize) -> f32) -> f32 {
     match func {
-        Builtin::Sum => (0..n).map(&get).sum(),
-        Builtin::Mean => (0..n).map(&get).sum::<f32>() / n as f32,
-        Builtin::Norm => (0..n).map(|k| get(k) * get(k)).sum::<f32>().sqrt(),
+        Builtin::Sum => total(n, get),
+        Builtin::Mean => total(n, get) / n as f32,
+        Builtin::Norm => total(n, |k| get(k) * get(k)).sqrt(),
         Builtin::Max => (0..n).map(&get).fold(f32::NEG_INFINITY, |a, b| {
             if a.is_nan() || b.is_nan() {
                 f32::NAN
