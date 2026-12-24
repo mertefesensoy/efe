@@ -15,6 +15,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4c · Float bits and wrapping | `to_bits`, `from_bits` and wrapping `+`, `-` and `*`, which the runtime in Efe needs (decision 284) | Every bit pattern survives, wrapping matches Rust, and the random generator and the map's hash written in Efe match the Rust ones. |
 | 4d · Moves change nothing | The interpreter keeps the type and sizes of a value that moved out, so a later check still sees them (decision 292) | A program gives the same result and the same errors with moves on and off, on structs and layers with sizes too, and loops of appends stay linear. |
 | 4e · Order of constants | A constant is computed after everything the functions it calls can read, and a constant of type `()` works (decisions 293 to 296) | Random programs with constants, functions, layers and modules in any order run or give a proper error, and the verifier checks the order. |
+| 4f · Large integers | Loops run over every integer of a range, an integer is rounded once to a float, a size past `i64` fits nothing, and the sign of a zero no longer depends on the platform (decisions 297 to 304) | Loops match a model for every pair of integer types at their limits, and conversions to every float type match exact arithmetic beside every midpoint. No golden changes, and typed loops keep their speed. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -33,7 +34,8 @@ the plan (decision 232). There is no release-workflow PR for now.
 
 PRs 1 to 4d have merged into `main`, each after its Linux, Windows, macOS
 and Rust 1.85 CI jobs passed. #32, #33 and #35 to #39 also passed the owner's
-Linux review. PRs 4e and 5 are left before the freeze.
+Linux review. PR 4e merged as #41 after its review too. PRs 4f and 5 are left
+before the freeze.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -344,6 +346,19 @@ printed in, so it has to be settled before the freeze
 ([record](../implementations/2026-12-24-constant-order.md)). The specification now
 says which globals a body may read (decision 295). **PR 5 has to add that rule to
 the Efe reader, with invalid files**, once this PR has merged.
+
+## PR 4f · Large integers
+
+Before the freeze, the work on the backend and the runtime listed the meanings that
+the specification leaves open. Two of them were bugs in the seed that gave a wrong
+result without an error: a loop over `u64` values above the largest `i64` ran too few
+times or not at all, and an integer could become the wrong `bf16`. This PR fixes both,
+and what checking the same kind of place found: loop variables of another type than the
+printed one, and sizes that weren't compared
+([record](../implementations/2026-12-24-large-integers.md)). It also settles which zero
+two operations give (F12 and F13 of that list), counts a `get_or` that is read in place as
+a call (F14), and converts the operands of `maximum` and `minimum` as `+` does (F15). The
+other points are text, in PR 5.
 
 ## PR 5 · Efe reader and freeze gate
 

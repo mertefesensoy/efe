@@ -39,7 +39,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::rc::Rc;
 
-use efe_check::dim::{Atom, Dim, Poly};
+use efe_check::dim::{Atom, Dim, Poly, SizeValue};
 use efe_check::ty::{Dt, Names, Rest, Ty, write_ty};
 use efe_ir::{
     ArmPattern, BinOp, Builtin, CheckReason, Const, FuncId, Function, Logic, MatchArm, MemberRole,
@@ -59,7 +59,7 @@ use crate::ops;
 use crate::rng::Rng;
 use crate::tape::{self, Op as Diff, Tape};
 use crate::value::{
-    Agg, Data, EnumVal, Fields, ListVal, Tensor, Value, Was, adopt, convert, is_float,
+    Agg, Data, EnumVal, Fields, ListVal, RangeVal, Tensor, Value, Was, adopt, convert, is_float,
     tensor_type_text, type_text,
 };
 use crate::{Options, Stats};
@@ -483,19 +483,27 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     // ----- Calls -----
 
+    /// The error of one more call at `at`, if as many as may be open are.
+    fn call_limit(&self, at: Span) -> R<()> {
+        if self.calls.len() < self.max_calls {
+            return Ok(());
+        }
+        Err(self.fail(
+            Fail::new(format!(
+                "too many nested calls: the limit is {}",
+                self.max_calls
+            ))
+            .hint("a recursion this deep usually never ends; check its base case"),
+            at,
+        ))
+    }
+
     /// Calls `func` with `args`. `site` is the call's source, for the
     /// `called from` notes; `None` for `main` and constants.
     fn invoke(&mut self, func: FuncId, args: Vec<Value>, at: Span, site: Option<Span>) -> R<Value> {
         self.stack_check(at)?;
-        if site.is_some() && self.calls.len() >= self.max_calls {
-            return Err(self.fail(
-                Fail::new(format!(
-                    "too many nested calls: the limit is {}",
-                    self.max_calls
-                ))
-                .hint("a recursion this deep usually never ends; check its base case"),
-                at,
-            ));
+        if site.is_some() {
+            self.call_limit(at)?;
         }
         let f = self.m.function(func);
         let mut fr = Frame {
@@ -715,13 +723,19 @@ impl<'m, 'o> Interp<'m, 'o> {
         r: &'m Region,
         at: Span,
     ) -> R<Flow> {
-        if self.blocks >= self.max_blocks {
-            return Err(self.too_many_blocks(at));
-        }
+        self.block_limit(at)?;
         self.blocks += 1;
         let flow = self.region(func, f, fr, r);
         self.blocks -= 1;
         flow
+    }
+
+    /// The error of one more block of the op at `at`, if as many as may be open are.
+    fn block_limit(&self, at: Span) -> R<()> {
+        if self.blocks < self.max_blocks {
+            return Ok(());
+        }
+        Err(self.too_many_blocks(at))
     }
 
     #[cold]
@@ -942,8 +956,10 @@ impl<'m, 'o> Interp<'m, 'o> {
         let (lo, hi, dtype) = self.loop_bounds(f, fr, *range, *var, op.span)?;
         let mut i = lo;
         while i < hi {
-            let iv = loop_value(i, dtype);
-            fr.values[var.0 as usize] = Some(iv);
+            let Ok(step) = Tensor::integer(dtype, i) else {
+                return Err(self.internal("a loop's variable can't hold its value", op.span));
+            };
+            fr.values[var.0 as usize] = Some(Value::Tensor(step));
             if self.sound.is_some() {
                 self.sound_value(f, fr, *var, "the variable of `for`", op.span);
             }
@@ -971,18 +987,46 @@ impl<'m, 'o> Interp<'m, 'o> {
         let Value::Range(bounds) = r else {
             return Err(self.fail(Fail::new("a `for` loop runs over a range"), at));
         };
-        let (lo, hi) = *bounds;
-        let Some(hi) = hi else {
+        let lo = bounds.start.unwrap_or(0);
+        let Some(hi) = bounds.end else {
             return Err(self.fail(Fail::new("a `for` loop needs a range with an end"), at));
         };
-        let dtype = match f.values.get(var.0 as usize) {
-            Some(Ty::Tensor(t)) => match t.dtype {
-                Dt::Known(ElemType::Num(d)) if !is_float(d) => d,
+        let known = f.values.get(var.0 as usize);
+        let dtype = match known.and_then(|ty| Self::dtype_of(ty, &fr.env)) {
+            Some(ElemType::Num(d)) if !is_float(d) => d,
+            // Its type isn't known, so it has its bounds' (decision 297).
+            _ => match bounds.types {
+                [Some(a), Some(b)] if a != b => {
+                    return Err(self.fail(
+                        Fail::new(format!(
+                            "the bounds of this range have different types: `{}` and `{}`",
+                            a.as_str(),
+                            b.as_str()
+                        )),
+                        at,
+                    ));
+                }
+                [Some(d), _] | [_, Some(d)] => d,
                 _ => Dtype::I64,
             },
-            _ => Dtype::I64,
         };
-        Ok((i128::from(lo.unwrap_or(0)), i128::from(hi), dtype))
+        // Checked once, before the first step (decision 298).
+        let (least, most) = crate::value::int_range(dtype);
+        if lo < hi && (lo < least || hi - 1 > most) {
+            let (what, bad) = if lo < least || lo > most {
+                ("starts at", lo)
+            } else {
+                ("goes to", hi - 1)
+            };
+            return Err(self.fail(
+                Fail::new(format!(
+                    "this range {what} {bad}, which the loop's variable can't hold: it is of type `{}`, which holds {least} to {most}",
+                    dtype.as_str()
+                )),
+                at,
+            ));
+        }
+        Ok((lo, hi, dtype))
     }
 
     fn while_op(&mut self, func: FuncId, f: &'m Function, fr: &mut Frame, op: &'m Op) -> R<Flow> {
@@ -1474,22 +1518,20 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Ok(v)
             }
             OpKind::Range { start, end } => {
-                let bound = |s: &Self, fr: &mut Frame, v: &Option<ValueId>| -> R<Option<i64>> {
-                    match v {
-                        Some(v) => {
-                            let t = s.tensor(fr, *v, at, "a range's bound")?;
-                            let n = t.as_int().ok_or_else(|| {
-                                s.fail(Fail::new("a range's bounds must be integers"), at)
-                            })?;
-                            Ok(Some(i64::try_from(n).unwrap_or(i64::MAX)))
-                        }
-                        None => Ok(None),
-                    }
-                };
-                Ok(Value::Range(Rc::new((
-                    bound(self, fr, start)?,
-                    bound(self, fr, end)?,
-                ))))
+                let mut r = RangeVal::default();
+                for (k, v) in [start, end].into_iter().enumerate() {
+                    let Some(v) = v else { continue };
+                    let t = self.tensor(fr, *v, at, "a range's bound")?;
+                    let n = t.as_int().ok_or_else(|| {
+                        self.fail(Fail::new("a range's bounds must be integers"), at)
+                    })?;
+                    *(if k == 0 { &mut r.start } else { &mut r.end }) = Some(n);
+                    r.types[k] = match t.dtype() {
+                        ElemType::Num(d) if !t.weak => Some(d),
+                        _ => None,
+                    };
+                }
+                Ok(Value::Range(Rc::new(r)))
             }
             OpKind::Index { base, indices }
                 if fr.moves.has(op.result, PLACE_OUT) && indices.len() == 1 =>
@@ -1952,7 +1994,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             return Err(self.fail(Fail::new("a list takes one index or one range"), at));
         };
         let n = list.items.len();
-        let bound = |v: Option<i64>, default: usize| -> Option<usize> {
+        let bound = |v: Option<i128>, default: usize| -> Option<usize> {
             match v {
                 None => Some(default),
                 Some(x) => usize::try_from(x).ok().filter(|&x| x <= n),
@@ -1960,7 +2002,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         };
         match self.get(fr, *i, at)? {
             Value::Range(bounds) => {
-                let (lo, hi) = *bounds;
+                let (lo, hi) = (bounds.start, bounds.end);
                 let (Some(a), Some(b)) = (bound(lo, 0), bound(hi, n)) else {
                     return Err(self.fail(
                         Fail::new(format!(
@@ -2130,9 +2172,8 @@ impl<'m, 'o> Interp<'m, 'o> {
         };
         match self.get(fr, *i, at)? {
             Value::Range(bounds) => {
-                let (lo, hi) = *bounds;
-                let len = i64::try_from(s.len()).unwrap_or(i64::MAX);
-                let (lo, hi) = (lo.unwrap_or(0), hi.unwrap_or(len));
+                let lo = bounds.start.unwrap_or(0);
+                let hi = bounds.end.unwrap_or(s.len() as i128);
                 if let Some((message, hint)) = efe_check::text::slice_error(&s, Some(lo), Some(hi))
                 {
                     let mut f = Fail::new(message);
@@ -2153,7 +2194,6 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let Some(n) = t.as_int() else {
                     return Err(self.fail(Fail::new("an index must be an integer"), at));
                 };
-                let n = i64::try_from(n).unwrap_or(i64::MAX);
                 if let Some(message) = efe_check::text::byte_error(&s, n) {
                     return Err(self.fail(Fail::new(message), at));
                 }
@@ -3272,9 +3312,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
         }
         match self.eval(p, env) {
-            Some(n) if n != got => Err(Fail::new("")),
-            Some(_) => Ok(()),
-            None => {
+            SizeValue::Is(n) if n == got => Ok(()),
+            SizeValue::Is(_) | SizeValue::TooLarge => Err(Fail::new("")),
+            SizeValue::Unknown => {
                 deferred.push((p.clone(), got));
                 Ok(())
             }
@@ -3284,19 +3324,18 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// The deferred sizes, now that every argument bound what it could.
     fn deferred(&self, deferred: Vec<(Poly, i64)>, env: &Env, what: &str) -> Result<(), Fail> {
         for (p, got) in deferred {
-            if let Some(n) = self.eval(&p, env) {
-                if n != got {
-                    let mut text = String::new();
-                    p.write(&mut text, &|a| match a {
-                        Atom::Name(d) => self.m.def_name(d).to_owned(),
-                        Atom::Fresh(_) => "_".to_owned(),
-                    });
-                    return Err(Fail::new(format!(
-                        "the sizes of {what} don't agree: `{text}` should be {n}{}, but it is {got}",
-                        bindings(&p, env, self.m)
-                    )));
-                }
-            }
+            let n = match self.eval(&p, env) {
+                SizeValue::Unknown => continue,
+                SizeValue::Is(n) if n == got => continue,
+                SizeValue::Is(n) => n.to_string(),
+                SizeValue::TooLarge => "past the largest size".to_owned(),
+            };
+            let mut text = String::new();
+            p.write(&mut text, &|a| self.atom_name(a));
+            return Err(Fail::new(format!(
+                "the sizes of {what} don't agree: `{text}` should be {n}{}, but it is {got}",
+                bindings(&p, env, self.m)
+            )));
         }
         Ok(())
     }
@@ -3308,27 +3347,33 @@ impl<'m, 'o> Interp<'m, 'o> {
             .map_or(DefKind::BuiltinType, |x| x.kind)
     }
 
-    /// A size's value: constants and the sizes `env` binds substituted.
-    fn eval(&self, p: &Poly, env: &Env) -> Option<i64> {
-        let q = p
-            .substitute(&mut |atom| match atom {
+    /// What a size comes to, from the constants and the sizes that `env` binds. With one
+    /// that nothing has bound it is unknown, whatever the rest of it is.
+    fn eval(&self, p: &Poly, env: &Env) -> SizeValue {
+        p.value(
+            &mut |atom| match atom {
                 Atom::Name(d) => match self.kind(d) {
-                    DefKind::DimVar { .. } => env.dims.get(&d).map(|n| Poly::constant(*n)),
-                    DefKind::Const => self.global_int(d).map(Poly::constant),
+                    DefKind::DimVar { .. } => env.dims.get(&d).map(|n| i128::from(*n)),
+                    DefKind::Const => self.global_int(d),
                     _ => None,
                 },
                 Atom::Fresh(_) => None,
-            })
-            .ok()?;
-        q.as_constant()
+            },
+            &|atom| self.atom_name(atom),
+        )
     }
 
-    fn global_int(&self, d: DefId) -> Option<i64> {
+    fn atom_name(&self, atom: Atom) -> String {
+        match atom {
+            Atom::Name(d) => self.m.def_name(d).to_owned(),
+            Atom::Fresh(_) => "_".to_owned(),
+        }
+    }
+
+    fn global_int(&self, d: DefId) -> Option<i128> {
         let g = self.m.global_of(d)?;
         let v = self.globals.get(g.0 as usize)?.as_ref()?;
-        v.tensor()
-            .and_then(Tensor::as_int)
-            .and_then(|n| i64::try_from(n).ok())
+        v.tensor().and_then(Tensor::as_int)
     }
 
     /// The message for a value of type `shown` that doesn't fit `ty`.
@@ -3485,13 +3530,6 @@ fn output_error(e: std::io::Error) -> Stop {
     } else {
         Stop::Output(e)
     }
-}
-
-/// A loop variable's value, of its integer type.
-fn loop_value(i: i128, d: Dtype) -> Value {
-    Value::Tensor(
-        Tensor::integer(d, i).unwrap_or_else(|_| Tensor::i64(i64::try_from(i).unwrap_or(0))),
-    )
 }
 
 /// True for `{float}`, a float no context typed.

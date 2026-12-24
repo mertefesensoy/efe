@@ -393,7 +393,8 @@ impl Interp<'_, '_> {
     /// d)` (decision 201): the value at `k` moves out of the map in the
     /// path's slot, or `d` when `k` is missing, and the assignment after it
     /// refills the key, so `m[k] = push(get_or(m, k, []), v)` changes the
-    /// value in place.
+    /// value in place. It meets the limits that the call would, in the same order:
+    /// one more call, and then a block for an arm of the `match` in its body.
     #[inline(never)]
     pub(super) fn place_out_get_or(
         &mut self,
@@ -407,6 +408,7 @@ impl Interp<'_, '_> {
         };
         let key = self.get(fr, *key, at)?;
         let default = self.get(fr, *default, at)?;
+        self.call_limit(at)?;
         // The map read so far: dropped first, so the slot's is unshared.
         drop(self.take(fr, *base, at)?);
         let moves = Rc::clone(&fr.moves);
@@ -431,12 +433,27 @@ impl Interp<'_, '_> {
         }
         // A call's result, as if it had been called: the default too.
         let v = out?;
+        if let efe_ir::OpKind::Call { func, .. } = &op.kind {
+            self.calls.push(at);
+            let open = self.block_limit(self.match_of(*func).unwrap_or(at));
+            self.calls.pop();
+            open?;
+        }
         if !self.claims(fr, op.result) {
             return Ok(v);
         }
         self.match_item(fr, op.result, v, at, |this| {
             this.result_of("get_or", from.as_ref())
         })
+    }
+
+    /// Where the first `match` of `func`'s body is.
+    fn match_of(&self, func: efe_ir::FuncId) -> Option<Span> {
+        let ops = &self.m.function(func).body.ops;
+        let found = ops
+            .iter()
+            .find(|o| matches!(o.kind, efe_ir::OpKind::Match { .. }));
+        found.map(|o| o.span)
     }
 
     /// True if `v` holds a map now.

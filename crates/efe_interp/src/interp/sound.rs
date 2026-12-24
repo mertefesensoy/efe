@@ -350,11 +350,13 @@ impl<'m> Interp<'m, '_> {
         let Dim::Known(p) = want else {
             return;
         };
-        let Some(n) = self.eval(p, env) else {
-            return;
+        let want = match self.eval(p, env) {
+            SizeValue::Unknown => return,
+            SizeValue::Is(n) => Some(n),
+            SizeValue::TooLarge => None,
         };
         match got {
-            Some(g) if to_i64(g) != n => found.push(Misfit::Size),
+            Some(g) if Some(to_i64(g)) != want => found.push(Misfit::Size),
             Some(_) => {}
             None => found.push(Misfit::Open),
         }

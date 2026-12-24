@@ -869,7 +869,11 @@ error: matmul inner dimensions don't match
     is dropped and that's fine.
   - A `for` loop runs over an integer range. Its variable has the bounds'
     integer type: `i32` in `0..n` with `n: i32`, and `i64` when the bounds are
-    literals.
+    literals. In untyped code it takes the bounds' type when the program runs,
+    and two different types are an error there too (decision 297).
+  - A loop whose variable can't hold every integer of its range is a runtime
+    error before the first step (decision 298): `for i in 253_u8..n` with an
+    untyped `n` of 257. With 256 it runs three times, since the end is excluded.
 - **Constants** are checked in dependency order, so each can use the ones it
   depends on. They are computed before `main`, each after every constant it
   needs, also through the functions it calls, in any module (decision 293).
@@ -945,7 +949,7 @@ the random generator. They are typed by rule:
 | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts. Where an integer or a `bool` is expected, the error's hint converts: "`zeros` makes floats; convert it: `i64(zeros(4))`" |
 | `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
-| `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
+| `maximum(a, b)`, `minimum(a, b)` | elementwise; the operands are broadcast and converted as for `+`, and then compared |
 | `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until Efe has lists |
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
@@ -1523,7 +1527,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **Built-ins.** `gelu` is the tanh approximation, `0.5 x (1 + tanh(√(2/π)
   (x + 0.044715 x³)))`. `softmax` and `cross_entropy` subtract the maximum
   before `exp`. `max`, `min`, `maximum` and `minimum` give NaN when a NaN
-  takes part. `round` ties to even. Indices must be in range, with no
+  takes part, and otherwise the first of equal numbers, as in `max([-0.0, 0.0])`,
+  which is `-0.0` (decision 302). `sum` and `norm` of nothing are `0.0`. `round` ties to even. Indices must be in range, with no
   negative indices and no clamping.
 
 ## Training on MNIST

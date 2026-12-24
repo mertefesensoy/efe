@@ -204,7 +204,7 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
 
 /// Integers computed from weak values alone, stored as weak integer
 /// literals are: `i64`, or `u64` when a value is above `i64`'s range.
-fn weak_ints(v: &[i128]) -> Result<Data, i128> {
+pub(crate) fn weak_ints(v: &[i128]) -> Result<Data, i128> {
     Data::from_i128(Dtype::I64, v).or_else(|_| Data::from_i128(Dtype::U64, v))
 }
 
@@ -307,7 +307,7 @@ fn int_op(op: BinOp, x: i128, y: i128, d: Dtype) -> Result<i128, Fail> {
                 ))
                 .hint("convert to a float first, as in `f32(x) ** -1.0`"));
             }
-            u32::try_from(y).ok().and_then(|e| x.checked_pow(e))
+            efe_check::bits::int_pow(x, y)
         }
         _ => None,
     };
