@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use efe_interp::{Options, Stop};
 use efe_ir::Module;
@@ -124,6 +125,43 @@ pub fn run(program: &Module, args: &[&str]) -> Result<String, String> {
         Err(Stop::Error(e)) => panic!("the program stopped: {}\nwith {args:?}", e.message),
         Err(other) => panic!("the program stopped: {other:?}"),
     }
+}
+
+// ----- The assembler -----
+
+/// Prints, for each argument, the object of that file as `object.text` writes it, or
+/// the error, and then a line `--`.
+pub const ASSEMBLE: &str = r#"
+import asm.assemble;
+import object;
+
+fn main(args: list[str]) {
+    for src in args {
+        match assemble.assemble(src) {
+            Result.Ok(v) => {
+                let broken = object.broken(v);
+                print(if broken == "" { object.text(v) } else { "broken: " + broken });
+            }
+            Result.Err(e) => { print(f"{e.line}:{e.col}: {e.why}"); }
+        }
+        print("--");
+    }
+}
+"#;
+
+/// The object of each file, or its error. No file stops the interpreter.
+pub fn assemble<S: AsRef<str>>(sources: &[S]) -> Vec<String> {
+    static ASSEMBLER: OnceLock<Module> = OnceLock::new();
+    assemble_with(ASSEMBLER.get_or_init(|| compile(ASSEMBLE)), sources)
+}
+
+pub fn assemble_with<S: AsRef<str>>(program: &Module, sources: &[S]) -> Vec<String> {
+    let args: Vec<&str> = sources.iter().map(AsRef::as_ref).collect();
+    let out = on_stack(|| run(program, &args)).expect("it prints");
+    let mut got: Vec<String> = out.split("--\n").map(|o| o.trim_end().to_owned()).collect();
+    assert_eq!(got.pop().as_deref(), Some(""));
+    assert_eq!(got.len(), sources.len());
+    got
 }
 
 // ----- Files of expected results -----
