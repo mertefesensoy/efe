@@ -58,6 +58,7 @@ here:
 | backend-design-8 | All count sequences come from one file, and the tests run with a second encoding of the count | A scan of the text alone, which misses stores through `raw` |
 | backend-design-9 | The prologue ends with `mov rbp, rsp`, so one unwind record serves every frame | One record for each frame size |
 | backend-design-10 | Probes from 4,096 bytes of frame on, before `sub rsp` | Relying on the guard area being larger than one page, as it is on this machine |
+| backend-design-11 | A write tests whether the part it replaces is 0, and `drop` doesn't | `drop` tests always: two more instructions at every drop, and an address that is 0 by mistake would pass without a word. Or the backend proves that a part is there: it can't, since that depends on counts and branches |
 
 **The owner's answers after the first version** (2026-12-24): a sum starts from its first term, and the sum
 of nothing is `0.0` (F12); the first of equal numbers wins (F13); the order of additions stays, is decided
@@ -126,6 +127,20 @@ runtime may use only what its own increment compiles; a sample with exact produc
 doesn't count blocks, so it refuses a program that would need it. The stack is sized for 1,001 frames, since the call
 that is refused has its own there already.
 
+**A write over a part that moved out** (B1 of the second check). `s.xs = push(s.xs, v)` takes the list out of its field and
+leaves 0 there. The text said that the walk of a dead object skips such a 0, but not that `field_set` and `index_set` meet it
+too, nor that they drop the part they replace. Followed to the letter, the section's own first example leaks or crashes. Now
+one table says what an op drops of what it took, replaced or took out, and one part of the section says what may meet a 0.
+A key that a map has already is in that table too. The listing ran natively, and without its test for 0 it crashed.
+The model had hidden this, since its `drop` passed over a 0 everywhere. Now exactly the two places of the text may meet
+one, anything else is a fault, and the keys of maps have counts. 76 planted mistakes were noticed, each by the run with real
+counts and none by the checker of the steps, which takes the table of operands and the types with a count from the backend.
+
+**Draft 8 of the assembly contract** makes the table "AVX2 and F16C" part of the contract, and every instruction that isn't
+named an error. So the document lists the missing instructions that it relies on. Besides `std`, `ldmxcsr` and fused
+multiply-add these are `popfq`, `vldmxcsr`, `fxrstor`, `xrstor`, `leave`, `enter`, `xlatb`, `maskmovdqu`, and the string instructions other than
+`rep movsb` and `rep stosb`. Every line of its listings was compared with the contract's forms, with sizes.
+
 **F17 is settled:** an enum value carries something for each type parameter by itself, first from its line, if that is
 in full without a `_`, and otherwise from its fields. The document treated `enum.new` like `list.new`, which would
 have refused programs that the seed accepts, and the reverse. The second independent check found it, and also that a
@@ -176,9 +191,10 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 
 - `llvm-mc` 22.1.2 in CI (draft PR 42, commit 989dd7d) gave the expected bytes for all 51 example lines of the
   table of AVX2 and F16C forms.
-- The model of section 6 left nothing alive and dropped nothing twice: 436 functions of 47 IR files on every way
-  through them, then 13 programs, the IR reader on four files, and 600 random programs against the seed's output.
-  With any one of the rules left out it reported a fault.
+- The model of section 6 left nothing alive and dropped nothing twice: 450 functions of 50 IR files on every way
+  through them, then 20 programs, the IR reader on five files, and 600 random programs against the seed's output
+  (these 600 only with the earlier version of the model).
+  With any one of the rules left out it reported a fault, and so it did for 76 planted mistakes with parts, keys, operands and types.
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 
@@ -189,6 +205,18 @@ another processor. Any figure for the speed of whole programs. Increments 7 to 9
 tensors, layers) are designed on paper, but for the kernels and layouts named in section 13.
 
 No Rust or Efe code in the repository changed, so the test suite wasn't run.
+
+### Where this stopped (2026-12-24, 19:19)
+
+The owner stopped all tracks because usage ran low. Written by the lead from the commits and logs.
+
+- **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
+  over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
+- **Not run:** `gen.py 51 100`, `52 100` and `53 100`, the random programs for the new version of the model (`_lead\probes\backend-design`).
+- **Next:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), which reached the author of this text only
+  through this note: holes in the third net and in the scan, two statements on writing to stdout, `Option[@M]`, and four small ones.
+- **Then,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
+- Nothing here has run with the seed of a24b0b4 yet.
 
 ## 7. Related Docs
 
