@@ -180,7 +180,7 @@ pub fn exp(bits: u64) -> Exact {
 
 /// ln x, as `log` in `exact.rs`: k ln 2 + ln m, where m = a / b is from 0.707 to 1.415.
 ///
-/// The size of ln m is low by under 6 units. k ln 2 can be too large for 128 bits, so where k
+/// The size of ln m is low by under 6 units, and next to 1 by under 6 units of a larger scale. k ln 2 can be too large for 128 bits, so where k
 /// isn't 0 the unit is 2^-116, and each of the two is low by 1 more, and by up to |k| for `LN2`.
 pub fn log(bits: u64) -> Exact {
     if bits & !SIGN == 0 {
@@ -203,17 +203,22 @@ pub fn log(bits: u64) -> Exact {
     if a == b && k == 0 {
         return Exact::Is(0);
     }
-    let (up, down) = (a.abs_diff(b) << 74, a + b);
-    let z = ((up / down) << 46) + ((up % down) << 46) / down;
-    let size = 2 * mul(z, series(&ODDS, mul(z, z)));
+    // The difference keeps its first bit at the top, so that a tiny logarithm is as precise.
+    let (difference, down) = (a.abs_diff(b), a + b);
+    let zeros = (difference | 1).leading_zeros(); // it is 0 for a power of 2
+    let up = difference << zeros;
+    let long = ((up / down) << 46) + ((up % down) << 46) / down;
+    let z = long >> (zeros - 74);
+    let long = 2 * mul(long, series(&ODDS, mul(z, z)));
     if k == 0 {
         return Exact::Near {
             negative: a < b,
-            low: size,
+            low: long,
             above: 6,
-            e: 0,
+            e: 74 - zeros as i32,
         };
     }
+    let size = long >> (zeros - 74);
     let turns = u128::from(k.unsigned_abs());
     let whole = turns * (LN2 >> 4);
     let low = if (k > 0) == (a >= b) {
@@ -403,28 +408,29 @@ pub fn tanh(bits: u64) -> Exact {
     with_sign(exact, bits)
 }
 
-/// The size of x^y for two finite `f32`s that aren't 0.
+/// The size of x^y for two finite numbers that aren't 0, for `f32` too.
 ///
-/// ln |x| is cut to 100 bits, so that its product with the 24 bits of y fits. With the bounds of
-/// `log` it is then off by at most 2^-92 of itself. So y ln |x|, which is at most 700, is off by less
-/// than 2^-82, and the result by less than 2^-82 of itself, 2^39 units.
-pub fn pow(x: f32, y: f32) -> Exact {
+/// ln |x| is low by at most 2^-98 of itself: 1,079 units of 2^108 or more. Its product with the 53 bits of
+/// y is cut to a multiple of 2^64 units, which it has 2^40 of or more. So y ln |x|, which is
+/// at most 750, is off by less than 2^-88 or 2^-30 units of 2^-120. The result is then off by less than
+/// 2^-86 of itself, 2^35 units.
+pub fn pow(x: f64, y: f64) -> Exact {
     let Exact::Near {
         negative, low, e, ..
-    } = log(f64::from(x.abs()).to_bits())
+    } = log(x.abs().to_bits())
     else {
         return Exact::Is(1.0_f64.to_bits()); // ln 1 = 0
     };
-    let drop = 28_u32.saturating_sub(low.leading_zeros());
-    let (m, last) = parts(f64::from(y.abs()).to_bits());
-    let zeros = m.trailing_zeros();
-    let (m, last) = ((m >> zeros) * (low >> drop), last + zeros as i32);
-    let last = last + e - 120 + drop as i32;
+    let (m, last) = parts(y.abs().to_bits());
+    let zeros = m.leading_zeros() - 75;
+    let (m, last) = (m << zeros, last - zeros as i32);
+    let m = m * (low >> 64) + ((m * (low & u128::from(u64::MAX))) >> 64);
+    let last = last + e - 120 + 64;
     #[allow(clippy::cast_precision_loss)]
-    let size = m as f64 * 2.0_f64.powi(last.max(-1000));
+    let size = m as f64 * 2.0_f64.powi(last.clamp(-1000, 900));
     let negative = negative != (y < 0.0);
-    // As good as infinity and 0: an f32 ends at e^89 and at e^-104.
-    if size > 700.0 {
+    // e^710 > 2^1024 and e^-746 < 2^-1075, half of the smallest f64.
+    if size > if negative { 746.0 } else { 710.0 } {
         return Exact::Is(if negative { 0 } else { INFINITY });
     }
     let (v, e) = power(m, last, negative);

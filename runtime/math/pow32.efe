@@ -59,12 +59,15 @@ pub fn pow32(x: f32, y: f32) -> f32 {
     let u = (d - whole .* tables.EXP_STEP_HI) - whole .* tables.EXP_STEP_LO;
     let j = n & 31;
     let power = f64_from_bits(wrapping_add(parts.at(tables.EXP_POWER, j), (n >> 5) << 52));
-    let v = u .* u;
-    let one = 0.5 + u .* tables.FACT3;
-    let two = tables.FACT4 + u .* tables.FACT5;
-    let three = tables.FACT6 + u .* tables.FACT7;
+    // e^(u + q) - 1 - (u + q), up to the 7th power
+    let q0 = f64_from_bits(to_bits(q) & inside);
+    let g = u + q0;
+    let v = g .* g;
+    let one = 0.5 + g .* tables.FACT3;
+    let two = tables.FACT4 + g .* tables.FACT5;
+    let three = tables.FACT6 + g .* tables.FACT7;
     let more = v .* (one + v .* (two + v .* three));
-    let small = f64_from_bits(parts.at(tables.EXP_REST, j)) + f64_from_bits(to_bits(q) & inside);
+    let small = f64_from_bits(parts.at(tables.EXP_REST, j)) + q0;
     let size = power + power .* (u + (small + more));
     // To 48 bits first. An exact result and a middle have at most 25, so they come out exactly.
     let rounded = f32(f64_from_bits(wrapping_add(to_bits(size), 16) & 0xFFFF_FFFF_FFFF_FFE0));

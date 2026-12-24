@@ -32,6 +32,8 @@ mod exact;
 mod exact64;
 #[path = "runtime_math/power.rs"]
 mod power;
+#[path = "runtime_math/power64.rs"]
+mod power64;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -47,7 +49,7 @@ use efe_ir::{BinOp, Builtin, Module, OpKind, Region};
 /// The modules of `runtime/math`, each after the ones it imports.
 const FILES: &[&str] = &[
     "tables", "parts", "exp", "log", "sincos", "tanh", "parts64", "exp64", "log64", "sincos64",
-    "tanh64", "pow32",
+    "tanh64", "pow32", "pow64",
 ];
 
 /// A function, its results by integers alone, and what it gives for special arguments.

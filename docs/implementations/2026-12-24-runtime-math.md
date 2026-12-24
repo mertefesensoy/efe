@@ -43,11 +43,11 @@ What the owner decided for this track:
 | `runtime/math/tables.efe` | Constants and tables, as exact bits. |
 | `runtime/math/parts.efe` | What the functions share: masks, a table lookup, rounding once, the one NaN. |
 | `runtime/math/exp.efe`, `log.efe`, `sincos.efe`, `tanh.efe` | `exp32`, `log32`, `sin32`, `cos32` and `tanh32`. |
-| `runtime/math/pow32.efe` | `pow32`. |
+| `runtime/math/pow32.efe`, `pow64.efe` | `pow32` and `pow64`. |
 | `runtime/math/exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe`, `parts64.efe` | The same for `f64`, and what they share. |
 | `crates/efe_cli/tests/runtime_math.rs` | The tests, and the check over all 2^32 arguments. |
 | `crates/efe_cli/tests/runtime_math/exact.rs`, `exact64.rs` | Correctly rounded `f32` results, and bounds around `f64` results, from integers alone. |
-| `crates/efe_cli/tests/runtime_math/double.rs`, `power.rs` | The tests of the `f64` functions, and of powers. |
+| `crates/efe_cli/tests/runtime_math/double.rs`, `power.rs`, `power64.rs` | The tests of the `f64` functions, and of powers. |
 
 ### The plan
 
@@ -58,7 +58,7 @@ What the owner decided for this track:
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
 | 4 | `tanh` in `f32` | the same |
 | 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
-| 6 | `**` in `f32` and `f64` (4.8) | `f32` written and passes; `f64` planned |
+| 6 | `**` in `f32` and `f64` (4.8) | written and pass; the long sweeps haven't run yet |
 | 7 | What the narrow types still lack | to do |
 
 | File | What it will hold |
@@ -323,7 +323,7 @@ In `f64`: less than 1 ulp, as for the other functions.
 2. `y ln |x|` as a sum of two. `y` has 24 bits and the first part of `high` 26, so their product is exact.
 3. `e^(p + q)` by the steps of `exp32`, with `q` added to the small terms. The exponent is at most 104 in size, so the
    error from step 1 grows to about `2^-52` of the result, which is `2^-28` of a step. Measured: at most
-   `2^-29.1` of a step at 30,000 pairs with exponents from 60 to 88 in size, by the same operations in Python.
+   `2^-30.1` of a step at 30,000 pairs with exponents from 60 to 88 in size, by the same operations in Python.
 4. The result is rounded to 48 bits, and then to an `f32`.
 
 **Why 48 bits.** An `f32` or an exact middle between two has at most 25 bits. The computed value is off by `2^-52`
@@ -347,8 +347,22 @@ it decides):
 Without branches: 0, an infinity and a NaN take a finite stand-in, so large that the exponent lands beyond the range
 for any `y` but 0.
 
-**Steps in `f64`.** `ln |x|` needs `2^-67` of itself, because the exponent can be 745. So `r^2/2` is computed as a sum
-of two as well. The rest follows `exp64`, with its care for results below the normal range. In a file of its own.
+**Steps in `f64`.** In a file of its own, `pow64.efe`. The exponent can be 745, so `ln |x|` has to be known to about
+`2^-66` of itself. So `r^2/2` is a sum of two as well: the square of the first 26 bits of `r` is exact. The last step
+follows `exp64`, with its care for results below the normal range.
+
+| Source of the error in `f64` | Before the last rounding, by hand |
+|---|---|
+| `r^3/3` and what follows, `2^-15.6` of `ln \|x\|` with about four roundings, and the sum of the small terms | `2^-66` of `ln \|x\|`, so 0.08 of a step with an exponent of 709 |
+| The last step, as in `exp64` | 0.036 |
+| Together | 0.12, so 0.62 ulp |
+
+Measured by the same operations in Python with exact fractions, 24,000 pairs with exponents from 500 to 709 in
+size: 0.069 before the last rounding, at `x` = 1.0076. The tests stop at 0.58 ulp.
+
+**A term that is easy to forget.** In `e^(p+q)`, `p = whole ln2/32 + u`, and the series has to run over `u + q`, not over `u`
+with `q` added at the end: that leaves out `q u`. In `f64` it is up to `2^-50.5` of the result, and the first version was
+wrong by up to 5 ulp. In `f32` it is `2^-53.5`, which the bound allows, but `pow32` does the same.
 
 **Checks.**
 
@@ -359,7 +373,8 @@ of two as well. The rest follows `exp64`, with its care for results below the no
 - *Every pair of the 8-bit types*, one hash for each `x`. That is less data than all results in full, and still
   every pair is compared.
 - *The special cases* by a function written by hand, 30 values for each argument, in the scalar and the wide form.
-- *Sweeps* over five rectangles of patterns against integers in Rust, 16,384 pairs each, and by hand any number.
+- *Sweeps* over rectangles of patterns against integers in Rust: five in `f32` with 16,384 pairs each and seven in `f64`
+  with 8,192. By hand any number.
 
 ## 5. Design Decisions
 
@@ -426,7 +441,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `f64_results_are_within_their_bound` | The error at each `f64` reference point: at most 0.55 ulp, and 0.65 for `tanh` |
 | `special_values_of_f64`, `the_scalar_form_of_f64_gives_the_same` | As for `f32`, NaNs bit by bit |
 | `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
-| `power::*` | The checks of 4.8 |
+| `power::*`, `power64::*` | The checks of 4.8 |
 | `a_sweep_over_f64` | 32,768 arguments or more of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
 | `the_code_is_the_one_that_was_checked` | The code of `exp` is what passed for all 2^32 arguments. The other functions join when they have passed |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
@@ -539,6 +554,8 @@ So a passing test shows the bound for the arguments that it tries, not that ever
 
 They break the promise of 0.5000001 ulp, but only for pairs that lie that close to a middle. Only a long sweep can
 meet one. The 20th fault showed that a term did nothing: the first sum of `ln |x|` loses no bits. The term is gone.
+
+*For `pow64`* 20 faults, all noticed.
 
 ## 7. Related Docs
 

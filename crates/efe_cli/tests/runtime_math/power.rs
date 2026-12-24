@@ -135,6 +135,11 @@ fn lines(t: &str) -> Vec<((u32, u32), u32, Option<f64>)> {
         .collect()
 }
 
+fn exact_power(x: u32, y: u32) -> exact64::Exact {
+    let [x, y] = [x, y].map(|v| f64::from(f32::from_bits(v)));
+    exact64::pow(x, y)
+}
+
 fn place(bits: u32) -> f64 {
     let size = f64::from(bits & 0x7FFF_FFFF);
     if bits >> 31 == 0 { size } else { -size }
@@ -151,7 +156,7 @@ fn powers_at_the_reference_pairs() {
         let rest = rest.expect("a distance");
         // The integers of Rust agree with Python's.
         let size = want & 0x7FFF_FFFF;
-        let bound = error32(size, exact64::pow(f32::from_bits(p.0), f32::from_bits(p.1)));
+        let bound = error32(size, exact_power(p.0, p.1));
         assert!(
             (bound - rest.abs()).abs() < 1e-4,
             "{}: {bound}",
@@ -207,30 +212,43 @@ fn powers_of_every_pair_of_8_bits() {
     }
 }
 
-/// The results that need no arithmetic, by C's Annex F and by hand.
-fn by_annex_f(x: f32, y: f32) -> Option<u32> {
-    let (one, infinity) = (1.0_f32.to_bits(), f32::INFINITY.to_bits());
+/// The results that need no arithmetic, by C's Annex F and by hand. For `f32` too.
+pub fn by_annex_f(x: f64, y: f64) -> Option<f64> {
     if y == 0.0 || x == 1.0 {
-        return Some(one);
+        return Some(1.0);
     }
     if x.is_nan() || y.is_nan() {
-        return Some(NAN);
+        return Some(f64::NAN);
     }
     if y.is_infinite() {
         return Some(match x.abs() {
-            1.0 => one,
-            size if (size < 1.0) == (y < 0.0) => infinity,
-            _ => 0,
+            1.0 => 1.0,
+            size if (size < 1.0) == (y < 0.0) => f64::INFINITY,
+            _ => 0.0,
         });
     }
-    // Every f32 is a multiple of 2^-149, and one from 2^24 on is even.
-    let whole = y.abs() >= 16_777_216.0 || f64::from(y) == f64::from(y as i32);
-    let odd = whole && y.abs() < 16_777_216.0 && y as i32 % 2 != 0;
+    let (whole, odd) = (is_whole(y), is_odd(y));
     if x == 0.0 || x.is_infinite() {
-        let sign = if odd { x.to_bits() & 1 << 31 } else { 0 };
-        return Some(sign | if (x == 0.0) == (y < 0.0) { infinity } else { 0 });
+        let size = if (x == 0.0) == (y < 0.0) {
+            f64::INFINITY
+        } else {
+            0.0
+        };
+        let negative = odd && x.is_sign_negative();
+        return Some(if negative { -size } else { size });
     }
-    (x < 0.0 && !whole).then_some(NAN)
+    (x < 0.0 && !whole).then_some(f64::NAN)
+}
+
+/// Every float from 2^53 on is whole and even.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn is_whole(y: f64) -> bool {
+    y.abs() >= 9_007_199_254_740_992.0 || y as i64 as f64 == y
+}
+
+#[allow(clippy::cast_possible_truncation)]
+pub fn is_odd(y: f64) -> bool {
+    y.abs() < 9_007_199_254_740_992.0 && is_whole(y) && y as i64 % 2 != 0
 }
 
 #[test]
@@ -263,14 +281,20 @@ fn special_powers() {
         assert_eq!(got.len(), pairs.len());
         for ((x, y), got) in pairs.iter().zip(got) {
             let (a, b) = (f32::from_bits(*x), f32::from_bits(*y));
-            if let Some(want) = by_annex_f(a, b) {
+            if let Some(want) = by_annex_f(f64::from(a), f64::from(b)) {
+                #[allow(clippy::cast_possible_truncation)]
+                let want = if want.is_nan() {
+                    NAN
+                } else {
+                    (want as f32).to_bits()
+                };
                 special += 1;
                 assert!(got == want, "{} is {got:08x}, not {want:08x}", pair(*x, *y));
             } else {
                 // x isn't below 0 here unless y is whole.
-                let odd = b.abs() < 16_777_216.0 && b as i32 % 2 != 0;
+                let odd = is_odd(f64::from(b));
                 assert_eq!(got >> 31 == 1, a < 0.0 && odd, "{}", pair(*x, *y));
-                let error = error32(got & 0x7FFF_FFFF, exact64::pow(a, b));
+                let error = error32(got & 0x7FFF_FFFF, exact64::pow(f64::from(a), f64::from(b)));
                 assert!(error <= BOUND, "{}: {error}", pair(*x, *y));
             }
         }
@@ -398,7 +422,7 @@ fn sweep(rectangle: (u32, u32, u32, u32), first: u32, count: usize) -> (f64, (u3
         if a == 0.0 {
             continue;
         }
-        let error = error32(low32(got), exact64::pow(a, b));
+        let error = error32(low32(got), exact64::pow(f64::from(a), f64::from(b)));
         assert!(error <= BOUND, "{}: {error}", pair(p.0, p.1));
         off += usize::from(error > 0.5);
         if error > worst.0 {

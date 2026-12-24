@@ -16,14 +16,14 @@ from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 
 import exact
-from exact import BF16, F16, F32, F8E4M3, F8E5M2
+from exact import BF16, F16, F32, F64, F8E4M3, F8E5M2
 from make import Random, fnv1a, narrow, pattern
 
 HEADER = """\
 # Reference results of `x ** y`, written by make_power.py. Do not edit.
 #
 # Every number is a float's bits in hex.
-# [f32]: a line is x, y, the float nearest to the exact result, ties to even, and
+# [f32], [f64]: a line is x, y, the float nearest to the exact result, ties to even, and
 #   exact result - that float, in 1/65536 of the distance between floats there.
 # [f16], [bf16]: a line is x, y and the result.
 # [f8e4m3], [f8e5m2]: line x has the hash of the results for all 256 y: FNV-1a, 64 bits, over the
@@ -82,7 +82,8 @@ def pairs(t, r):
             x, y = Fraction(b * Fraction(2) ** a) ** 2**k, Fraction(m, 2**k)
             if b ** (2**k) >= 2 ** (t.m + 1) or b**m >= 2 ** (t.m + 2):
                 continue
-            if tiny <= a * 2**k and x < 2**large and a * m >= tiny - t.m - 1 and Fraction(b) ** m * Fraction(2) ** (a * m) < 2**large:
+            result = Fraction(b) ** m * Fraction(2) ** (a * m)
+            if tiny <= a * 2**k and x < 2**large and a * m >= tiny - t.m - 1 and result < 2**large:
                 n -= 1
                 yield pattern(x, t), pattern(y, t)
 
@@ -104,11 +105,11 @@ def pairs(t, r):
 
 
 def section(job):
-    """Some lines of the file: the points of f32, or rows of a narrow type."""
+    """Some lines of the file: the points of f32 or f64, or rows of a narrow type."""
     name, first, last = job
-    t = next(t for t in (F32, F16, BF16, F8E4M3, F8E5M2) if t.name == name)
-    out = []
-    if t is F32:
+    t = next(t for t in (F32, F64, F16, BF16, F8E4M3, F8E5M2) if t.name == name)
+    out, n = [], t.width // 4
+    if t in (F32, F64):
         for group, codes in pairs(t, Random(20261224)):
             out.append(f"# {group}\n")
             for x, y in codes:
@@ -116,7 +117,7 @@ def section(job):
                     assert x & (t.sign - 1) not in (0, t.inf) and y & (t.sign - 1) < t.inf
                     result, rest = power(x, y, t)
                     if rest is not None:
-                        out.append(f"{x:08x} {y:08x} {result:08x} {rest}\n")
+                        out.append(f"{x:0{n}x} {y:0{n}x} {result:0{n}x} {rest}\n")
         return "".join(out)
 
     def wide(code):
@@ -140,7 +141,7 @@ def section(job):
 
 
 def main(args):
-    jobs = [("f32", 0, 0), ("f16", 0, 400), ("bf16", 400, 800)]
+    jobs = [("f32", 0, 0), ("f64", 0, 0), ("f16", 0, 400), ("bf16", 400, 800)]
     jobs += [(t.name, i, i + 16) for t in (F8E4M3, F8E5M2) for i in range(0, 256, 16)]
     new, before = HEADER, None
     with ProcessPoolExecutor(6) as pool:

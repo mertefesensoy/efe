@@ -1,0 +1,107 @@
+import math.parts;
+import math.parts64;
+import math.tables;
+
+/// `x` to the power `y`, less than 0.62 ulp from the exact value. An exact result is exact.
+///
+/// Anything to the power 0 and 1 to any power are 1, also with a NaN. A negative number to a power
+/// that isn't whole and any other NaN give the NaN 0x7FF8000000000000.
+///
+/// As in pow32.efe: x^y = e^(y ln |x|), and minus that for a negative `x` and an odd `y`. The
+/// exponent can be 745, so ln |x| has to be known to about 2^-66 of itself.
+pub fn pow64(x: f64, y: f64) -> f64 {
+    let b = to_bits(x) & 0x7FFF_FFFF_FFFF_FFFF;
+    let e = to_bits(y) & 0x7FFF_FFFF_FFFF_FFFF;
+    // |x| = 2^k z and z c = 1 + r + r_rest, by the steps of log64.efe. Zeros, infinities and
+    // NaNs compute with 1.
+    let usual = parts.mask(wrapping_sub(b, 1) < 0x7FEF_FFFF_FFFF_FFFF);
+    let a = (b & usual) | (0x3FF0_0000_0000_0000 & !usual);
+    let tiny = parts.mask(a < 0x0010_0000_0000_0000);
+    let w = (to_bits(f64_from_bits(a) .* 18014398509481984.0) & tiny) | (a & !tiny);
+    let t = wrapping_sub(w, 0x3FE6_2000_0000_0000);
+    let i = (t >> 46) & 63;
+    let k = f64(i64_from_bits(t) >> 52) - f64_from_bits(to_bits(54.0_f64) & tiny);
+    let z = wrapping_sub(w, t & 0xFFF0_0000_0000_0000);
+    let c = f64_from_bits(parts.at(tables.LOG_INVERSE, i));
+    let z0 = f64_from_bits(z & 0xFFFF_FFFF_FFE0_0000);
+    let r0 = z0 .* c - 1.0;
+    let r1 = (f64_from_bits(z) - z0) .* c;
+    let r = r0 + r1;
+    let r_rest = (r0 - r) + r1;
+    // r^2 / 2 = half + half_rest, where `half` is exact
+    let head = parts64.head(r);
+    let half = 0.5 .* head .* head;
+    let half_rest = 0.5 .* (r - head) .* (r + head) + r .* r_rest;
+    // ln(1 + r) - r + r^2 / 2, up to r^9 / 9
+    let s = r .* r;
+    let first = tables.PART3 - r .* 0.25;
+    let second = tables.PART5 - r .* tables.PART6;
+    let third = tables.PART7 - r .* 0.125;
+    let tail = (s .* r) .* (first + s .* (second + s .* (third + s .* tables.PART9)));
+    // ln |x| = high + low. Both sums are exact with what they lost: each second term is the
+    // smaller one, unless the first is 0.
+    let base = k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i));
+    let sum = base + r;
+    let sum_lost = (base - sum) + r;
+    let near = sum - half;
+    let near_lost = (sum - near) - half;
+    let rest = k .* tables.LN2_LO + f64_from_bits(parts.at(tables.LOG_LO, i));
+    let low = (sum_lost + near_lost) + (rest + ((r_rest - half_rest) + tail));
+    // 2^64 stands for infinity in the logarithms of 0 and infinity. A y of 2^64 or more counts as
+    // 2^64, and so does any but 0 at those two: the result is then 0, 1 or infinite anyway.
+    let zero = parts.mask(b == 0);
+    let infinite = parts.mask(b == 0x7FF0_0000_0000_0000);
+    let ends = (0xC3F0_0000_0000_0000 & zero) | (0x43F0_0000_0000_0000 & infinite);
+    let high = f64_from_bits(to_bits(near) | ends);
+    let large = parts.mask(e >= 0x43F0_0000_0000_0000) | ((zero | infinite) & parts.mask(e != 0));
+    let m = f64_from_bits((e & !large) | (0x43F0_0000_0000_0000 & large) | (to_bits(y) ^ e));
+    // y ln |x| = p + q. The first product is exact: 26 bits times 26.
+    let m0 = parts64.head(m);
+    let high0 = parts64.head(high);
+    let p0 = m0 .* high0;
+    let p1 = (m0 .* (high - high0) + (m - m0) .* high) + m .* low;
+    let p = p0 + p1;
+    let q = (p0 - p) + p1;
+    // e^(p + q) by the steps of exp64.efe. Below -746 the result is 0 and above 710 infinity.
+    let above = parts.mask(p >= -746.0);
+    let below = parts.mask(p <= 710.0);
+    let inside = above & below;
+    let edge = (to_bits(-746.0_f64) & !above) | (to_bits(710.0_f64) & !below);
+    let d = f64_from_bits((to_bits(p) & inside) | edge);
+    let scaled = d .* tables.EXP_SCALE + 6755399441055744.0;
+    let n = to_bits(scaled);
+    let whole = scaled - 6755399441055744.0;
+    let u = (d - whole .* tables.EXP64_STEP_HI) - whole .* tables.EXP64_STEP_LO;
+    let j = n & 31;
+    let twos = i64_from_bits(wrapping_sub(n, 0x4338_0000_0000_0000)) >> 5;
+    let power = f64_from_bits(parts.at(tables.EXP_POWER, j));
+    // e^(u + q) - 1 - (u + q), up to the 7th power
+    let q0 = f64_from_bits(to_bits(q) & inside);
+    let g = u + q0;
+    let v = g .* g;
+    let one = 0.5 + g .* tables.FACT3;
+    let two = tables.FACT4 + g .* tables.FACT5;
+    let three = tables.FACT6 + g .* tables.FACT7;
+    let more = v .* (one + v .* (two + v .* three));
+    let small = f64_from_bits(parts.at(tables.EXP_REST, j)) + q0;
+    let change = power .* (u + (small + more));
+    let size = power + change;
+    let lost = (power - size) + change;
+    // A result below the normal range is rounded once, to a multiple of its last bit.
+    let least = f64_from_bits((to_bits(1 - twos) & parts.mask(twos <= 0)) << 52);
+    let raised = least + size;
+    let coarse = (raised + (((least - raised) + size) + lost)) - least;
+    let final = parts64.pick(parts.mask(size < least), coarse, size);
+    let part = twos >> 1;
+    let up = f64_from_bits(to_bits(part + 1023) << 52);
+    let on = f64_from_bits(to_bits((twos - part) + 1023) << 52);
+    let result = (final .* up) .* on;
+    // Is y whole, and odd? From 2^53 on every f64 is even.
+    let few = f64_from_bits(e & parts.mask(e < 0x4340_0000_0000_0000));
+    let count = u64(few);
+    let fraction = parts.mask(f64(count) != few);
+    let minus = to_bits(x) & (((count & 1) & !fraction) << 63);
+    let below0 = parts.mask(x < 0.0) & parts.mask(b < 0x7FF0_0000_0000_0000);
+    let unknown = (parts.mask(x != x) & parts.mask(e != 0)) | (parts.mask(y != y) & parts.mask(to_bits(x) != 0x3FF0_0000_0000_0000));
+    parts64.nan64((unknown | (below0 & fraction)) != 0, f64_from_bits(to_bits(result) | minus))
+}
