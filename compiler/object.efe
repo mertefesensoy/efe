@@ -1,0 +1,276 @@
+// What the assembler hands to the executable writer: the sections, symbols,
+// relocations and imports of one program. `object.md` explains the choices.
+//
+// # Rules that hold in every `Object`
+//
+// - It is closed: a relocation's symbol is defined here or is an import. The
+//   assembler reports any other name as an error, because it knows the line.
+// - Each kind of section is there at most once, in the order of `Kind`, and none is
+//   empty: Windows refuses a program with an empty section.
+// - No two symbols have the same name, and no two imports the same DLL and name.
+//   Each import has one symbol, and both are in the same order.
+// - A relocation's field lies inside its section's bytes, and no two overlap.
+//   `relocs` is ordered by section and then by offset.
+// - The bytes at a relocation hold its addend, as in COFF. See `Reloc`.
+//
+// `broken` checks all of them.
+//
+// # Building one
+//
+// `o.sections[k].data = push(o.sections[k].data, b)` copies the bytes on every
+// push, because a move path ends at an index. Grow the bytes in a local variable
+// or in a direct field of a struct, and make the `Section`s at the end.
+
+/// An index into `Object.sections`, from 0.
+pub struct SectionId { n: i64; }
+/// An index into `Object.symbols`, from 0.
+pub struct SymbolId { n: i64; }
+
+pub struct Object {
+    sections: list[Section];
+    symbols: list[Symbol];
+    relocs: list[Reloc];
+    imports: list[Import];
+}
+
+/// What a section is for. It decides the name and the access rights.
+pub enum Kind {
+    /// `.text`: code. Read and execute.
+    Text,
+    /// `.rdata`: constants. Read only.
+    Rdata,
+    /// `.data`: variables with a first value. Read and write.
+    Data,
+    /// `.bss`: variables that start as zeros. Read and write, no bytes in the file.
+    Bss,
+    /// `.pdata`: one entry of 12 bytes for each function with unwind information.
+    /// Read only. The entries are in the order of their addresses.
+    Pdata,
+    /// `.xdata`: the unwind information itself. Read only.
+    Xdata,
+}
+
+pub struct Section {
+    kind: Kind;
+    /// A power of two from 1 to 4096. The section starts at a multiple of it.
+    align: i64;
+    /// The bytes, without padding at the end. Empty for `.bss`.
+    data: list[u8];
+    /// `len(data)`, and for `.bss` the number of zero bytes.
+    size: i64;
+}
+
+pub struct Symbol {
+    /// As the assembly text spells it.
+    name: str;
+    place: Place;
+    /// The line of the assembly text that defines it, or first uses an import.
+    line: i64;
+}
+
+pub enum Place {
+    /// `offset` bytes into the section. It may be the section's end, which is how
+    /// the end of the last function is named.
+    In(section: SectionId, offset: i64),
+    /// The 8-byte slot where Windows puts the function's address when it loads
+    /// the program. `imports[import]` says which function.
+    Slot(import: i64),
+}
+
+/// A function of a DLL. Both names are visible ASCII without spaces, and the DLL's
+/// is in lower case with its `.dll`, so that one DLL has one spelling.
+pub struct Import { dll: str; name: str; }
+
+/// A field that the writer completes once it has given every section an address.
+///
+/// `S` is the symbol's address, `P` the field's own, `A` the addend that the
+/// section's bytes hold in the field, little-endian and signed, and `BASE` the
+/// address the program is loaded at.
+pub struct Reloc {
+    section: SectionId;
+    offset: i64;
+    symbol: SymbolId;
+    how: How;
+    /// The line of the assembly text it comes from, for the writer's errors.
+    line: i64;
+}
+
+pub enum How {
+    /// 4 bytes: `S + A - (P + 4)`. COFF's `IMAGE_REL_AMD64_REL32`.
+    /// An instruction with an immediate after the field has that many bytes
+    /// taken off in `A`.
+    Rel32,
+    /// 8 bytes: `S + A`. COFF's `IMAGE_REL_AMD64_ADDR64`. The writer adds an entry
+    /// to `.reloc`, since `BASE` isn't known until the program is loaded.
+    Addr64,
+    /// 4 bytes: `S + A - BASE`. COFF's `IMAGE_REL_AMD64_ADDR32NB`.
+    Rva32,
+}
+
+/// Why the assembler or the writer stopped. `line` and `col` count from 1, and are
+/// 0 where the error has no place in the assembly text.
+pub struct Problem { line: i64; col: i64; why: str; }
+
+/// What the writer needs besides the object. Both sizes are multiples of 4096, and
+/// `stack_commit` isn't above `stack_reserve`.
+pub struct Target {
+    /// The name of the symbol where the program starts, inside `.text`.
+    entry: str;
+    stack_reserve: i64;
+    stack_commit: i64;
+}
+
+// ----- What the rules above say, as functions -----
+
+/// The section's name in the assembly text and in the executable.
+pub fn section_name(k: Kind) -> str {
+    match k {
+        Kind.Text => ".text",
+        Kind.Rdata => ".rdata",
+        Kind.Data => ".data",
+        Kind.Bss => ".bss",
+        Kind.Pdata => ".pdata",
+        Kind.Xdata => ".xdata",
+    }
+}
+
+/// The section's place in the order of `Kind`.
+pub fn rank(k: Kind) -> i64 {
+    match k {
+        Kind.Text => 0,
+        Kind.Rdata => 1,
+        Kind.Data => 2,
+        Kind.Bss => 3,
+        Kind.Pdata => 4,
+        Kind.Xdata => 5,
+    }
+}
+
+/// The number of bytes of a relocation's field.
+pub fn width(h: How) -> i64 {
+    match h {
+        How.Rel32 | How.Rva32 => 4,
+        How.Addr64 => 8,
+    }
+}
+
+/// True if `s` is visible ASCII, and without capitals unless `capitals`.
+fn plain(s: str, capitals: bool) -> bool {
+    for i in 0..len(s) {
+        if s[i] < 33 || s[i] > 126 || (!capitals && s[i] >= 65 && s[i] <= 90) {
+            return false;
+        }
+    }
+    len(s) > 0
+}
+
+/// `o` as text, for tests: `object.md` has the format. Two objects have the same
+/// text only if they are equal.
+pub fn text(o: Object) -> str {
+    let mut out = "object 1\n";
+    for s in o.sections {
+        out = out + f"section {section_name(s.kind)} align {s.align} size {s.size}\n";
+        let mut i = 0;
+        for b in s.data {
+            out = out + (if i % 16 == 0 { "  " } else { " " }) + f"{b:02x}";
+            i = i + 1;
+            if i % 16 == 0 || i == len(s.data) {
+                out = out + "\n";
+            }
+        }
+    }
+    for s in o.symbols {
+        out = out + match s.place {
+            Place.In(section, offset) => f"symbol {s.name} {section_name(o.sections[section.n].kind)} {offset} line {s.line}\n",
+            Place.Slot(import) => f"import {s.name} {o.imports[import].dll} {o.imports[import].name} line {s.line}\n",
+        };
+    }
+    for r in o.relocs {
+        let how = match r.how {
+            How.Rel32 => "rel32",
+            How.Addr64 => "addr64",
+            How.Rva32 => "rva32",
+        };
+        out = out + f"reloc {section_name(o.sections[r.section.n].kind)} {r.offset} {how} {o.symbols[r.symbol.n].name} line {r.line}\n";
+    }
+    out
+}
+
+/// The first rule that `o` breaks, or "". It takes time linear in `o`'s tables.
+pub fn broken(o: Object) -> str {
+    let mut last_rank = -1;
+    for s in o.sections {
+        let name = section_name(s.kind);
+        if rank(s.kind) <= last_rank {
+            return f"section {name} is there twice or out of order";
+        }
+        last_rank = rank(s.kind);
+        if s.align < 1 || s.align > 4096 || (s.align & (s.align - 1)) != 0 {
+            return f"section {name} has the alignment {s.align}";
+        }
+        if s.size == 0 {
+            return f"section {name} is empty";
+        }
+        let wanted = if s.kind == Kind.Bss { 0 } else { s.size };
+        if s.size < 0 || len(s.data) != wanted {
+            return f"section {name} has {len(s.data)} bytes and the size {s.size}";
+        }
+    }
+    let mut names: map[str, bool] = [:];
+    for i in o.imports {
+        let key = f"{i.dll}!{i.name}";
+        if !plain(i.name, true) || !plain(i.dll, false) || len(i.dll) < 5 || i.dll[len(i.dll) - 4..] != ".dll" {
+            return f"{key} isn't the name of an import";
+        }
+        if has(names, key) {
+            return f"{key} is imported twice";
+        }
+        names[key] = true;
+    }
+    let mut symbols: map[str, bool] = [:];
+    let mut slots = 0;
+    for s in o.symbols {
+        if has(symbols, s.name) {
+            return f"symbol {s.name} is there twice";
+        }
+        symbols[s.name] = true;
+        let ok = match s.place {
+            Place.In(section, offset) => {
+                section.n >= 0 && section.n < len(o.sections) && offset >= 0
+                    && offset <= o.sections[section.n].size
+            }
+            Place.Slot(import) => {
+                slots = slots + 1;
+                import == slots - 1 && import < len(o.imports)
+            }
+        };
+        if !ok {
+            return f"symbol {s.name} is outside its section, or its import is missing or out of order";
+        }
+    }
+    if slots != len(o.imports) {
+        return "an import has no symbol";
+    }
+    let mut section = 0;
+    let mut free = 0;
+    for r in o.relocs {
+        if r.section.n < section || r.section.n >= len(o.sections) {
+            return f"the relocation of line {r.line} is out of order";
+        }
+        if r.section.n > section {
+            section = r.section.n;
+            free = 0;
+        }
+        if r.offset < free {
+            return f"the relocation of line {r.line} is out of order or overlaps the one before";
+        }
+        free = r.offset + width(r.how);
+        if free > len(o.sections[section].data) {
+            return f"the relocation of line {r.line} is outside its section's bytes";
+        }
+        if r.symbol.n < 0 || r.symbol.n >= len(o.symbols) {
+            return f"the relocation of line {r.line} has no symbol";
+        }
+    }
+    ""
+}
