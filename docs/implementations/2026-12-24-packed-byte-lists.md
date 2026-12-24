@@ -74,7 +74,7 @@ rebased tests.
 
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
 path in the first and the third of the three equalities, whose meanings differ. Map keys keep
-the arms they have, because of the open question in section 6. `Items::iter` lends an item that is
+the arms they have, because of F16 (section 6). `Items::iter` lends an item that is
 kept as a value and makes one from a packed number, so the path has one loop for any two forms:
 
 | Equality | `list[u8]` against `list[i64]` |
@@ -201,54 +201,29 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
   2.05 times where 1.1 is allowed. It compares two timings of a loop that uses no list. Five more
   runs of the same binary gave 0.82 to 1.36, so I take it for noise.
 
-### Open question
+### A key of another type (F16, settled)
 
-**A float or a tensor finds an integer key, in untyped code** (F16 on the freeze list). Found while looking for places
-where the storage shows, and older than this work. Each line was run on `17c4f1f`:
+Found while looking for places where the storage shows, and older than this work. In untyped code
+a map with the integer key 1 also finds 1.5 and `ones(2)`, and a lookup by `zeros(0)` makes the
+interpreter panic, because `key_hash` and `key_eq` (`map.rs`) read a tensor's first element as an
+integer and look at neither its type nor its shape. The owner decided that a lookup takes only the
+keys that `index_set` could store. EFE makes that change in the seed, not this track.
 
-```
-fn u(x) -> _ { x }
-fn main() {
-    let m: map[u8, i64] = [1: 7];
-    print(has(u(m), u(1.5)));       // true
-    print(get(u(m), u(ones(2))));   // Option.Some(v: 7)
-    print(u(m)[u(1.5_f32)]);        // 7
-    print(has(u(m), u(zeros(0))));  // the interpreter panics, exit code 101
-}
-```
+Until then, a packed `list[u8]` key finds what an unpacked one did, right or wrong, and
+`list[i64]` keys keep the error they have had since G3d. No test here pins a result for a key of
+another type; a unit test only asks that packing doesn't change it.
 
-`key_hash` and `key_eq` (`map.rs`) read a tensor's first element as an integer and look at
-neither its type nor its shape, and an empty tensor has no first element.
+### Rebase onto PR 43
 
-- The wrong answers are the same for keys of type `i32` and `i64`, and for `list[u8]` and
-  `list[i32]` looked up by a list of floats or tensors.
-- The panic comes for `list[u8]` and `list[i64]` keys too, and with a list of empty tensors.
-- Typed code refuses such a key while compiling. At run time only `list[i64]` keys, being packed,
-  give an error to a list of floats: "this map's keys are `list[i64]`, not `list[f32]`".
+Rebased from `17c4f1f` to `a24b0b4` (PR 43, with F12 to F15). The head before it was `cddb07f`.
+There were no conflicts, and `git range-diff` shows every commit unchanged. The commit ids in this
+record are from before the rebase, but for those that say otherwise.
 
-- **a. Refuse such a key for every integer key type**, with that error. Recommended, as a change
-  of its own: a wrong answer and a panic become an error that already exists, and decision 163
-  allows no float inside a key.
-- **b. Leave it.**
+PR 43 changes what loops over integers do and how an integer becomes a float. No result pinned here
+changed: `bytelists` passes as it was, and the digest of `bytefuzz` is the same before and after.
 
-Until it is answered, packing changes nothing here: a packed `list[u8]` key must find what an
-unpacked one does, and `list[i64]` keeps its error. No test pins either result. Changing it later
-costs a test of the key's type and shape in `key_hash` and `key_eq`.
-
-### Where this meets other open work
-
-Read, not merged or tried. EFE's draft PR 43 (`codex/large-integers`, caa5901) changes seven files
-of this crate, and the approved F13, F14 and F15 will change `builtins.rs` and `interp/maps.rs`.
-
-| Place | PR 43 | This work |
-|---|---|---|
-| `interp.rs`, `for_op` | The loop over a range | Nothing: the loop over a list, just above, reads through `Items::get` |
-| `interp.rs`, `list_index` | The type of a range's bounds | Nothing: `Items::slice` and `Items::get` stay |
-| `interp.rs`, `list_index_set`, `records_equal` | Nothing | P3 and P2 |
-| `value.rs`, `Value::Range`, `convert` | Both | Nothing |
-| `value.rs`, `list_values_equal` | Nothing | P2, about 75 lines above the new `RangeVal` |
-| `format.rs`, the text of a value | The arm for ranges | The arm for lists, 20 lines below |
-| `interp/maps.rs`, `builtins.rs` | F14 in `place_out_get_or`; F13 and F15 in `extremum` | Nothing |
+The change for F16 will meet this work in `map.rs`. `key_hash` has an arm for bytes beside the one
+for `i64`, and `key_eq` compares bytes with another form through the rule for two numbers.
 
 ## 7. Related Docs
 

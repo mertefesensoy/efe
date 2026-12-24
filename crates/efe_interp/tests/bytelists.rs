@@ -405,8 +405,8 @@ fn lists_are_read_and_changed() {
     ]);
 }
 
-/// Not here: a lookup by floats or tensors, which finds integer keys today (the
-/// record's open question).
+/// Not here: a lookup by floats or tensors, which finds integer keys until the
+/// change for F16 (see the record).
 #[test]
 fn lists_are_keys_by_their_numbers() {
     check(&[
