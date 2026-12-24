@@ -227,7 +227,7 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 - It has the common prologue, then at most one `sub rsp, N`, with `N` a multiple of 16 up to 4,080. The backend checks that and
   takes `N` for the stack's need.
 - The backend adds the padding, the label `end.<n>` and the entry in `.pdata`, as for its own functions. The file has none of them.
-- One that isn't reached isn't printed. A `call rt.…` inside one reaches that function too.
+- One that isn't reached isn't printed. One of them may call another, and that reaches it too. It may call no function in Efe (backend-14).
 - Functions, variables and constants are all called `rt.raw.<name>`, since a `const.3` could meet one of the backend's.
 - Its local labels are `.L1` to `.L999`, each once in the file. The backend's own start at `.L1000`.
 - What stands outside `.text` is copied whole. `.text` holds no data, here and in generated code.
@@ -516,7 +516,6 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 - **backend-12. `compile` gives the text or one line of error text,** not a struct with a place. Nobody needs the place by itself.
 - **backend-13. `facts.type_texts` gets the text of every type from the reader's printer,** by printing one function with a parameter of each type. The
   printer keeps its own function private, and that file isn't ours to change. *Better:* make `type_texts` in `compiler/ir/print.efe` public.
-
 - **backend-14. `cut.efe` is a file of its own,** and strict: it wants the prologue and the epilogue spelled in one way, takes only calls of Windows and of `raw.s`
   itself, and stops at the first line that breaks a rule. A `call rt.…` of a function in Efe, which the plan allowed, is refused: no stub needs it, and the check for a cycle in the
   runtime doesn't see such a call.
@@ -524,7 +523,6 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   report, and at the end. The owner may still choose lines, as in the interpreter, and that would be one more line there.
 - **backend-16. While an error is reported, the handle of stdout in the runtime's variables is 0.** That tells `flush` that nothing more can be said if
   stderr can't be written. A comparison of both handles wouldn't do, since a parent process can give one handle for both.
-
 - **backend-17. An exact result has a sign and 128 bits,** as two words and nine digits at a time (`wide.efe`). A sum of two `i64`s needs 65 bits: -2^63 - 2^63 is -2^64.
   G1 will need the full width for products, and the test compares it with Rust's `u128` already.
 - **backend-18. One `.exe` serves all cases of a program.** After the scan and the check of the unwind entries, the test replaces `fn.which` with a body that reads the case's number from the

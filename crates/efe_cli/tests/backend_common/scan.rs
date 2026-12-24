@@ -19,8 +19,7 @@ const BYTES: [&str; 3] = ["rt.raw.copy", "rt.raw.copy_up", "rt.raw.fill"];
 /// The one place in the program's code that may have the mark `plain`, with the line before
 /// it: the loop of stack probes.
 const PROBE: (&str, &str) = ("sub rcx, 4096", "mov dword ptr [rcx], eax");
-/// Frees an object. Only `drop` prints a call of it, with the mark `count`.
-const FREE: &str = "rt.free.object";
+
 /// What code of the program may call in `raw.s`.
 const NO_ADDRESS: [&str; 1] = ["rt.raw.has_avx2"];
 const STACK: [&str; 8] = ["rsp", "esp", "sp", "spl", "rbp", "ebp", "bp", "bpl"];
@@ -87,12 +86,7 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
                 bad("`plain` in the program's code, on a line that is no stack probe");
                 continue;
             }
-            if st.contains(FREE) {
-                if mark != Some("count") || st.strip_prefix("call ") != Some(FREE) {
-                    bad("an object is freed, and not by `drop`");
-                }
-                continue;
-            }
+
             let next = bare[n + 1..].iter().find(|b| !b.is_empty());
             let (why, excuse) = suspect(st, next.map_or("", |b| b), function, frame);
             let excused = match excuse {

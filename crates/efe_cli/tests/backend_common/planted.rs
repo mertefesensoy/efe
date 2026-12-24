@@ -87,7 +87,7 @@ pub const PLANTED: [&str; 79] = [
 
 /// Lines that a mark or the name of a function doesn't excuse: the label before them, the
 /// line, and the marks that the text may have.
-pub const UNEXCUSED: [(&str, &str, &[&str]); 28] = [
+pub const UNEXCUSED: [(&str, &str, &[&str]); 22] = [
     ("rt.raw.copy_count:", "add dword ptr [rcx], 1", &[]),
     ("rt.raw.copy:", "mov rbp, rax", &[]),
     ("rt.raw.dot_i64:", "mov eax, dword ptr [rip + str.3]", &[]),
@@ -143,20 +143,10 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 28] = [
         "mov eax, dword ptr [rcx + 8]   # plain",
         &["plain"],
     ),
-    ("fn.f:", "call rt.free.object", &["count"]),
-    (
-        "rt.list.push:",
-        "call rt.free.object   # plain",
-        &["count", "plain"],
-    ),
-    ("fn.f:", "lea rax, [rip + rt.free.object]", &["count"]),
-    ("fn.f:", "jmp rt.free.object   # count", &["count"]),
-    ("rt.raw.copy:", "call rt.free.object   # count", &["count"]),
-    ("fn.f:", "call rt.free.objects   # count", &["count"]),
 ];
 
 /// Lines that are right.
-pub const FINE: [&str; 32] = [
+pub const FINE: [&str; 31] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -187,19 +177,16 @@ pub const FINE: [&str; 32] = [
     "mov rax, qword ptr [rbp + 16]",
     "lea rax, [rbp]",
     "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 24], rax\n  mov qword ptr [rbp - 8], rax",
-    "rt.free.object:\n  push rbp",
     "mov byte ptr [rbp - 1], al",
 ];
 
 /// The same, with the marks that they need.
-pub const MARKED: [&str; 7] = [
+pub const MARKED: [&str; 5] = [
     "fn.f:\n.L1:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
     "_start:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
     "rt.heap.alloc:\n  mov rax, qword ptr [rax]   # plain",
     "fn.f:\n  cmp dword ptr [rax], 1   # count",
     "rt.list.push:\n  cmp dword ptr [rax], 1   # count",
-    "fn.f:\n  call rt.free.object   # count",
-    "rt.list.push:\n  call rt.free.object   # count",
 ];
 
 /// What the scan can't see (section 6). If it finds one of these one day, the design says too little.

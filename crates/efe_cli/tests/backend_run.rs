@@ -198,10 +198,16 @@ fn slice() {
     let stopped = cases.agree(1);
     assert_eq!(stopped.status.code(), Some(3));
     assert_eq!(stopped.stdout, b"sum: 5\n");
+
+    // Until increment 5, arguments that `main` doesn't take are ignored. `efe run` refuses them.
+    let native = output(cases.native(0).args(["one", "two"]));
+    assert_eq!(show(&native), "status Some(0)\nsum: 5\n");
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
-/// and a carriage return ends one of its lines. The module's error stands in line 1003.
+/// and a carriage return ends one of its lines. A tab follows a character of two bytes,
+/// because the blanks under a line would else be right even if they were counted in bytes.
+/// The module's error stands in line 1003.
 #[test]
 fn reports() {
     let source = |which: &str| {
@@ -209,7 +215,7 @@ fn reports() {
             "\u{FEFF}fn sum(a: i64, b: i64) -> i64 {{ a + b }}\n\
              // This line ends with a carriage return.\r\
              fn twice(größe: i64) -> i64 {{\n\
-             \t \tlet é = \"é\"; größe + größe\n\
+             \t \tlet é = \"é\";\tgröße + größe\n\
              }}\n\
              import geo.shapes;\n\
              {which}\
@@ -301,6 +307,40 @@ fn reports_an_internal_error_at_the_end() {
 }
 
 // ----- Printing -----
+
+/// Constants on both sides of what an instruction can hold, as an argument, as an operand of
+/// `+`, and in a comparison.
+#[test]
+fn prints_numbers() {
+    let numbers = [
+        "0",
+        "-1",
+        "2147483647",
+        "2147483648",
+        "4294967295",
+        "4294967296",
+        "9223372036854775807",
+        "-2147483648",
+        "-2147483649",
+        "-4294967296",
+        "-4294967297",
+        "-9223372036854775808",
+    ];
+    let mut src = String::from("fn same(n: i64) -> i64 { n }\n");
+    for (i, n) in numbers.iter().enumerate() {
+        src += &format!(
+            "fn f{i}(n: i64) {{\n    print(\"{n}\", n, {n}_i64, same({n}), zero: same(0) + {n});\n    \
+             if n == {n} {{ print(\"equal\"); }} else {{ print(\"not equal\"); }}\n}}\n"
+        );
+    }
+    src += "fn main() {\n";
+    for (i, n) in numbers.iter().enumerate() {
+        src += &format!("    f{i}({n});\n    f{i}(1);\n");
+    }
+    src += "}\n";
+    let got = agrees("numbers", &program(&src));
+    assert_eq!(got.status.code(), Some(0));
+}
 
 /// Constant texts, and an end with status 0.
 #[test]
@@ -427,14 +467,31 @@ fn stops_if_nothing_is_written() {
     );
 }
 
-/// A program without a stdout: Windows gives it no handle. What it prints is lost, and that
-/// is no error.
+/// A program without a stdout: Windows gives it no handle, or one that it doesn't accept
+/// itself, which is error 6. What it prints is lost, and that is no error.
 #[test]
 fn runs_without_stdout() {
-    let none = (
+    for (test, line) in [("handle-0", "  mov eax, 0"), ("handle-1", "  mov rax, -1")] {
+        let old = "  call qword ptr [rip + __imp_GetStdHandle]";
+        let none = ("raw.s", old, &*format!("{old}\n{line}"));
+        assert_eq!(with_fault(test, &[none]), "status Some(0)\n", "{test}");
+    }
+}
+
+/// Windows has two numbers for a reader that is gone. The pipe of `streams` gives 232, and
+/// this one 109. The bytes are there all the same, because here only the answer is wrong.
+#[test]
+fn ends_quietly_without_a_reader() {
+    let failed = (
         "raw.s",
-        "  call qword ptr [rip + __imp_GetStdHandle]",
-        "  call qword ptr [rip + __imp_GetStdHandle]\n  mov eax, 0",
+        "  test eax, eax ",
+        "  mov eax, 0\n  test eax, eax ",
     );
-    assert_eq!(with_fault("no-stdout", &[none]), "status Some(0)\n");
+    let why = (
+        "raw.s",
+        "  call qword ptr [rip + __imp_GetLastError]",
+        "  mov eax, 109",
+    );
+    let got = with_fault("error-109", &[failed, why]);
+    assert_eq!(got, "status Some(0)\na b\n");
 }

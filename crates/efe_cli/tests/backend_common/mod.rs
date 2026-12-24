@@ -280,9 +280,10 @@ fn statements(text: &str, section: &str) -> Vec<String> {
 }
 
 /// Checks what every text of the backend must keep to, and what nothing later can notice:
-/// each function has an unwind entry from its label to its own end, no access could touch a
-/// count, and every frame is a multiple of 16 below a page. The names come from the lines
-/// of `.text`, and not from the backend.
+/// each function has an unwind entry from its label to its own end, and starts with the
+/// prologue that this entry describes. No access could touch a count, and every frame is a
+/// multiple of 16 below a page. The names come from the lines of `.text`, and not from the
+/// backend.
 #[track_caller]
 pub fn well_formed(text: &str) {
     let want: Vec<[String; 3]> = functions(text)
@@ -290,6 +291,12 @@ pub fn well_formed(text: &str) {
         .map(|(name, end)| [name.clone(), end.clone(), "unwind.0".to_owned()])
         .collect();
     assert_eq!(unwind_entries(text), want);
+    let code = statements(text, ".text");
+    for (name, _) in functions(text) {
+        let label = format!("{name}:");
+        let at = code.iter().position(|st| *st == label).expect("its label");
+        assert_eq!(code[at + 1..at + 3], ["push rbp", "mov rbp, rsp"], "{name}");
+    }
     assert_eq!(scan::scan(text, &["plain"]), Vec::<String>::new());
     for line in text
         .lines()

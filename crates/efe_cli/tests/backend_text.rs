@@ -3,6 +3,8 @@
 
 mod backend_common;
 
+use std::path::Path;
+
 use backend_common::planted::{FINE, MARKED, MISSED, PLANTED, UNEXCUSED};
 use backend_common::scan::scan;
 use backend_common::{
@@ -64,6 +66,23 @@ fn the_whole_text() {
     well_formed(&got);
     let functions = functions(&got);
     assert!(functions.len() > 15, "{functions:?}");
+    // A run can't show all of `_start`: the chain of frames would end without the first `mov`
+    // too, as long as Windows starts a program with 0 in `rbp`.
+    let start = "_start:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 16
+  mov dword ptr [rbp - 4], 0
+  mov qword ptr [rip + rt.raw.top], rbp
+  mov dword ptr [rip + rt.raw.calls], -1
+  call rt.start.begin
+  call fn.main
+  mov qword ptr [rsp], 0
+  call rt.start.finish
+  int3
+end.0:
+";
+    assert!(got.contains(start), "{got}");
     // Each group in its place, and nothing that isn't reached.
     let names: Vec<&str> = functions.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(names[..4], ["_start", "fn.add", "fn.which", "fn.main"]);
@@ -83,6 +102,49 @@ fn the_same_text_twice() {
     let got = compile(&[slice.clone(), other, slice]);
     assert_eq!(got[0], got[2]);
     assert_ne!(got[0], got[1]);
+}
+
+/// The driver, as a user starts it: it reads the files, and writes the same text or says
+/// why there is none.
+#[test]
+fn the_driver() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("backend-driver");
+    std::fs::create_dir_all(folder.join("geo")).expect("make a folder");
+    let main = "import geo.shapes;\nfn main() { print(shapes.grow(1)); }\n";
+    let shapes = "pub fn grow(n: i64) -> i64 { n + 1 }\n";
+    let good = modules("main.efe", main, &[("geo.shapes", shapes)]);
+    let bad = program("fn main() { print(true); }\n");
+    let write = |name: &str, text: &str| {
+        std::fs::write(folder.join(name), text).expect("write a file");
+    };
+    write("runtime.ir", real_runtime());
+    write("geo/shapes.efe", shapes);
+    let driver = repository().join("compiler/backend_check.efe");
+    let raw = repository().join("runtime/raw.s");
+    let run = |program: &Program| {
+        write("main.efe", &program.files[0].1);
+        write("main.ir", &program.ir);
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_efe"))
+            .current_dir(&folder)
+            .arg("run")
+            .arg(&driver)
+            .args(["--", "main.efe", "main.ir", "runtime.ir"])
+            .arg(&raw)
+            .arg("app.s")
+            .output()
+            .expect("run efe");
+        (
+            out.status.code(),
+            String::from_utf8(out.stderr).expect("UTF-8"),
+        )
+    };
+    assert_eq!(run(&good), (Some(0), String::new()));
+    let want = compile(std::slice::from_ref(&good)).remove(0);
+    assert_eq!(text(&folder.join("app.s")), want);
+
+    let why = "main.efe:1:19: the native backend can't compile `const` on `bool` yet\n";
+    assert_eq!(run(&bad), (Some(4), why.to_owned()));
+    assert_eq!(text(&folder.join("app.s")), want, "the old text stays");
 }
 
 /// A user's own module `raw` is a module like any other.
@@ -732,7 +794,10 @@ fn walks_random_graphs() {
                     })
                     .filter(|c| c.0 < n)
                     .collect();
-                (below(2500), calls)
+                // Some blocks are deeper than every call, so that a chain ends before its last
+                // function.
+                let more = if below(3) == 0 { below(3000) } else { 0 };
+                (below(2500) + more, calls)
             })
             .collect();
         want.push(match most(&graph, 0, &mut Vec::new()) {
