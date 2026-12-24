@@ -1,13 +1,13 @@
 # The native backend, increment 1: the first executable
 
 - **Date:** 2026-12-24
-- **Status:** planned, and all 16 departures from the design accepted by the owner. No backend code exists yet
+- **Status:** the plan and all 16 departures from the design are accepted by the owner. The slice, S1 to S5, is being built
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b. Since 02fb03f it has this plan's changes too. "Section 7" and the like mean its sections. This page says what
-is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
+planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. "Section 7" and the like mean its sections. This page
+says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
 Decisions are called `backend-1`, `backend-2` and so on.
 
@@ -224,7 +224,8 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 - refusals, each with its exact message;
 - the scan for counts on every text;
 - one whole text through `assemble`: no error, nothing from `object.broken`, and one entry in `.pdata` for each
-  function;
+  function, from its label to its own `end.<n>`. **Only this test can notice** a function without an entry, or an entry that ends too early: the
+  writer refuses broken records, but can't know which functions there are;
 - `wide.efe` in the interpreter, against Rust's `u128`;
 - every IR golden of `crates/efe_ir/tests` through `compile`. It must give a text or a refusal, and never stop the interpreter. Only 22
   of the 41 have a `main`, and 10 have a global (counted), so `compile` alone would look at few ops. Therefore the test also asks
@@ -232,7 +233,7 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 
 **On Windows** (`backend_run.rs`): the program's stdout, stderr and status against those of the `efe` command that
 Cargo built (`CARGO_BIN_EXE_efe run`). Nothing expected is written down by hand, **with three exceptions,** where the interpreter has
-another text or none: the two [known differences](#known-differences-from-the-interpreter), and an internal error of the runtime.
+another text or none: the first two [known differences](#known-differences-from-the-interpreter), and an internal error of the runtime.
 
 **One program, many cases.** An error ends a process, so 60 errors would need 60 programs, which is slow twice:
 
@@ -551,9 +552,12 @@ The plan doesn't touch what a division leaves behind in weak integers (F18), nor
 
 ### Known differences from the interpreter
 
-Departures 7 and 8, until increment 5. For 7, `efe run` ends its line with Windows' text, for example for a handle that may only be read. The test has the
-native line written down. For 8, `efe run` stops with ``error: `main` takes no program arguments`` (run). A test pins that a native program
+**Departures 7 and 8, until increment 5.** For 7, `efe run` ends its line with Windows' text, for example for a handle that may only be read. The test has the
+native line written down. After a write that gives 0 there is no number, and the line is always `error: cannot write to stdout: failed to write the buffered data`. For 8, `efe run` stops with ``error: `main` takes no program arguments`` (run). A test pins that a native program
 ignores them, so it has to be changed when increment 5 comes.
+
+**A third one stays for good:** on a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the line above where the interpreter goes on, because
+it writes up to 65,536 bytes at once (section 11). It takes an unusual parent process, and no test compares it.
 
 ### Questions about the design
 
@@ -575,7 +579,7 @@ There is no other question for the owner.
 
 ## 6. Verification
 
-Nothing is built, so only the plan's own figures could be checked. The probes are throwaway files in
+**The plan's own figures,** checked before anything was built. The probes are throwaway files in
 `_lead\probes\backend\`: `cpu.py` (time), `gen_asm.py` (text to assemble), `rt\` (the throwaway runtime), `lines.py` (the estimate
 of lines), `many.py` and `again.py` (starts), `which.s` (cases), `hole.py` and `mirror\` (blocks), `wide\` (a wide `main`, bare numbers, 11 callers), `walk.py` (the bounds), `repeat.py` (all runs of the seed).
 
@@ -583,16 +587,14 @@ of lines), `many.py` and `again.py` (starts), `which.s` (cases), `hole.py` and `
 of two functions that call each other, places with tabs, a byte-order mark, a lone CR and letters outside ASCII, the paths, globals, and the programs for
 blocks and for a wide `main`. They agree with the design at e8f7a4b, but for departures 2, 4, 15 and 16.
 
-**To be repeated with a24b0b4.** That build wasn't there yet (`_lead\bin43\` is empty). `python repeat.py <efe.exe> <out.txt>` does all 102 runs and writes
-one text. It takes over a minute, so it goes through `heavy.sh`. Two runs with 17c4f1f gave the same bytes. **No code is written before the coordinator
-has run it with a24b0b4 and found no difference.** If a run differs, the owner decides first. The
-output for 17c4f1f is `repeat-17c4f1f.txt`, so the two can be compared line by line.
+**Repeated with a24b0b4** by the coordinator before the first line of code: all 102 runs of `python repeat.py <efe.exe> <out.txt>` gave the same text as with
+17c4f1f (`repeat-a24b0b4.txt`, `repeat-17c4f1f.txt`).
 
 **Not checked:** the design's listings, which its author ran; Linux and macOS; any timing on a quiet machine. The estimate of 4,700
 lines counts the lines that the design's listings take for each op. The throwaway runtime was type-checked and lowered, and only its
 arithmetic was run. It follows an earlier list of functions, not section 12's.
 
-When the slice is there:
+**The slice:**
 
 ```powershell
 cargo test -p efe_cli --test backend_text
@@ -605,5 +607,6 @@ cargo test -p efe_cli --test backend_run
 - `docs/self-hosting/backend.md` on `track/backend-design`, and its record, `2026-12-24-backend-design.md`
 - The records of the assembler and the executable writer, `2026-12-24-assembler.md` on `track/asm` and
   `2026-12-24-pe-writer.md` on `track/pe`
-- The contracts `assembly.md`, draft 8, and `object.md`, draft 7. The copies of the assembler and the writer on this branch are older
+- The contracts `assembly.md` and `object.md`, both draft 8. The copies on this branch follow them: the reader of PR 40 at 03d715c, the assembler at 89eb7db and
+  the writer at 40559af
 - `efe-ir 1`: `docs/ir/efe-ir-1.md` in PR 40
