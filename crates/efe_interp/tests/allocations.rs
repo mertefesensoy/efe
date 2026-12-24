@@ -583,6 +583,10 @@ fn a_byte_list_stores_a_byte_per_item() {
         ),
         ("a tensor", "let xs = bytes_to_list(list_to_bytes(b));"),
         (
+            "numbers read from a tensor",
+            "let t = list_to_bytes(b); let mut xs = b; xs[3] = t[5]; xs[4] = sum(t[6..7]); xs = push(pop(xs), minimum(t[7], 9_u8));",
+        ),
+        (
             "text",
             "let xs = bytes_to_list(bytes(from_utf8(expand(65_u8, n))));",
         ),

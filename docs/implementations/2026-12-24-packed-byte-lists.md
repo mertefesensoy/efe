@@ -29,7 +29,7 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
 | `crates/efe_interp/tests/bytelists.rs` | New: 101 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
 | `crates/efe_interp/tests/bytefuzz.rs` | New: random programs dense in byte lists, with moves on and off, and a digest to compare two builds. |
-| `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. 34 ways to come by one: a byte per item. |
+| `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. 35 ways to come by one: a byte per item. |
 | `crates/efe_interp/tests/footprint.rs` | Six ways to hold 1,000,000 bytes, each in 2,000,000 live bytes at most. |
 
 ## 3. Implementation Approach
@@ -179,8 +179,8 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
 - **The same behaviour.** `bytelists` passes unchanged, and `bytefuzz` writes the digest that the
   unpacked interpreter wrote for its 400 programs (debug). The long comparison belongs to P4.
 - **One byte per item.** `a_byte_list_stores_a_byte_per_item` (debug, so CI runs it) slices a list
-  of 1,000 items 40 times, made in 34 ways, among them every way to gain the type. Each takes 1.16
-  bytes per item, the slice's header included.
+  of 1,000 items 40 times, made in 35 ways, among them every way to gain the type. Each takes 1.16
+  to 1.21 bytes per item, the slice's header included.
 - **Live bytes for 1,000,000 items**, by `footprint.rs` (debug; the counts don't depend on the
   build or on what else runs):
 
