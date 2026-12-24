@@ -1,0 +1,492 @@
+// One instruction to its bytes: finds the row of `table.efe` that fits the arguments,
+// and writes prefix, REX, opcode, ModRM, SIB, displacement and immediate. Where no row
+// fits, the error is made from the rows, so it can't disagree with them.
+//
+// A name's address and a jump's distance aren't known yet. The encoder writes the field
+// without them and notes its place in `fixups` or `jumps`, for `assemble.efe` and
+// `jumps.efe`.
+
+import object;
+import asm.inst;
+import asm.table;
+
+/// The code of a section so far. It is passed in and returned, and its lists grow in
+/// place (see "Linear time" in `inst.efe`).
+pub struct Code {
+    bytes: list[u8];
+    fixups: list[Fixup];
+    jumps: list[Jump];
+    /// The error: `why` is "" if there is none. After one, the rest means nothing.
+    problem: object.Problem;
+}
+
+/// A field of four bytes that waits for a name's address. The processor counts from the
+/// instruction's end, so the distance is the name's address and `add`, less
+/// `at + 4 + after`. The field holds `add - after`, which is what `Rel32` wants there.
+pub struct Fixup {
+    /// The field's offset in `Code.bytes`.
+    at: i64;
+    name: str;
+    /// What the text adds to the name's address.
+    add: i64;
+    /// How many bytes of the instruction follow the field: those of its immediate.
+    after: i64;
+    /// True for the target of a `call`, which has to be in `.text`.
+    call: bool;
+    line: i64;
+    /// The column of the name.
+    col: i64;
+}
+
+/// A jump to a local label. It is written short, as its opcode and a zero byte.
+pub struct Jump {
+    /// The offset of the opcode in `Code.bytes`.
+    at: i64;
+    /// `0xEB` for `jmp`, `0x70` to `0x7F` for the conditions.
+    op: i64;
+    /// The number of the label.
+    to: i64;
+    line: i64;
+    /// The column of the label's name.
+    col: i64;
+}
+
+pub fn start() -> Code {
+    Code(bytes: [], fixups: [], jumps: [], problem: object.Problem(line: 0, col: 0, why: ""))
+}
+
+/// `c` with an instruction at its end, or with an error. `op` and `args` are those of its
+/// `inst.Statement.Inst`, and `line` and `col` say where it stands.
+pub fn instruction(c0: Code, op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> Code {
+    let mut c = c0;
+    let n = find(op, args);
+    if n < 0 {
+        c.problem = refuse(op, args, line, col);
+        return c;
+    }
+    let row = table.TABLE.rows[n];
+    let wide = if row.wide { 0x48 } else { 0 };
+    // The argument in `r/m`, if there is one.
+    let mut rm = -1;
+    match row.slots {
+        table.Slots.Zo => { c.bytes = opcode(c.bytes, row.prefix, wide, row.op); }
+        table.Slots.O => {
+            let r = args[0].is;
+            c.bytes = opcode(c.bytes, row.prefix, wide | extend(r, 1), row.op + (number(r) & 7));
+        }
+        table.Slots.M => {
+            rm = 0;
+            c.bytes = modrm(c.bytes, row.prefix, wide, row.op, row.digit, args[0].is);
+        }
+        table.Slots.Mr => {
+            rm = 0;
+            let r = args[1].is;
+            c.bytes = modrm(c.bytes, row.prefix, wide | extend(r, 4), row.op, number(r) & 7, args[0].is);
+        }
+        table.Slots.Rm => {
+            rm = 1;
+            let r = args[0].is;
+            c.bytes = modrm(c.bytes, row.prefix, wide | extend(r, 4), row.op, number(r) & 7, args[1].is);
+        }
+        table.Slots.D => { return distance(c, row.op, args[0], line); }
+    }
+    if rm >= 0 {
+        match args[rm].is {
+            inst.Operand.Rip(to, ..) => { c = field(c, to, row.tail, false, line); }
+            _ => {}
+        }
+    }
+    if row.tail > 0 {
+        match last(args).is {
+            inst.Operand.Imm(v, ..) => { c.bytes = little(c.bytes, v, row.tail); }
+            _ => {}
+        }
+    }
+    c
+}
+
+/// The number in `TABLE.rows` of the first row that fits, or -1.
+pub fn find(op: inst.OpId, args: list[inst.Arg]) -> i64 {
+    let t = table.TABLE;
+    match get(t.shapes, table.shape(op, args)) {
+        Option.Some(v) => {
+            for n in v {
+                let row = t.rows[n];
+                if !row.picky || first_misfit(row, args) == len(args) {
+                    return n;
+                }
+            }
+            -1
+        }
+        Option.None => -1,
+    }
+}
+
+// ----- What fits -----
+
+/// The number of the first argument that isn't what `row` wants, or how many there are.
+/// There are as many arguments as the row has.
+fn first_misfit(row: table.Row, args: list[inst.Arg]) -> i64 {
+    let mut i = 0;
+    for a in args {
+        if !takes(row.args[i], a.is) {
+            return i;
+        }
+        i = i + 1;
+    }
+    i
+}
+
+fn takes(want: table.Want, got: inst.Operand) -> bool {
+    match got {
+        inst.Operand.Reg(bits, n) => match want {
+            table.Want.Reg(bits: b) => b == bits,
+            table.Want.Only(bits: b, n: k) => b == bits && k == n,
+            table.Want.Either(reg, ..) => reg == bits,
+            _ => false,
+        },
+        inst.Operand.Mem(bits, ..) => takes_address(want, bits),
+        inst.Operand.Rip(bits, ..) => takes_address(want, bits),
+        inst.Operand.Imm(v, big) => match want {
+            table.Want.One => v == 1,
+            table.Want.Count(bits) => !big && v >= 0 && v < bits,
+            table.Want.Small(bits) => holds(bits, v, big) && is_byte(signed(bits, v)),
+            table.Want.Full(bits) => holds(bits, v, big),
+            table.Want.Wide => true,
+            _ => false,
+        },
+        inst.Operand.Code(..) => match want { table.Want.Code => true, _ => false },
+        inst.Operand.Local(..) => match want { table.Want.Local => true, _ => false },
+    }
+}
+
+fn takes_address(want: table.Want, bits: i64) -> bool {
+    match want {
+        table.Want.Mem(bits: b) => b == bits,
+        table.Want.Either(mem, ..) => mem == bits,
+        _ => false,
+    }
+}
+
+/// The smallest number that an operand of `bits` holds. For 64 bits these are the
+/// bounds of four bytes with a sign.
+fn lowest(bits: i64) -> i64 {
+    match bits { 8 => -128, 16 => -32768, _ => -2147483648 }
+}
+
+fn highest(bits: i64) -> i64 {
+    match bits { 8 => 255, 16 => 65535, 32 => 4294967295, _ => 2147483647 }
+}
+
+fn holds(bits: i64, v: i64, big: bool) -> bool {
+    !big && v >= lowest(bits) && v <= highest(bits)
+}
+
+/// The number with a sign that has the low `bits` of `v`, a number that they hold.
+fn signed(bits: i64, v: i64) -> i64 {
+    if bits < 64 && v >= 1 << (bits - 1) { v - (1 << bits) } else { v }
+}
+
+fn is_byte(v: i64) -> bool {
+    v >= -128 && v <= 127
+}
+
+// ----- Writing -----
+
+// A call checks a struct it is given field by field, so what every instruction goes
+// through takes the bytes alone and not `Code`.
+
+/// `out` and the bytes before ModRM. `rex` is the REX prefix, or 0 where none is needed.
+fn opcode(out0: list[u8], prefix: i64, rex: i64, op: i64) -> list[u8] {
+    let mut out = out0;
+    if prefix != 0 {
+        out = push(out, u8(prefix));
+    }
+    if rex != 0 {
+        out = push(out, u8(rex));
+    }
+    if op > 0xFFFF {
+        out = push(out, u8(op >> 16));
+    }
+    if op > 0xFF {
+        out = push(out, u8((op >> 8) & 255));
+    }
+    push(out, u8(op & 255))
+}
+
+/// The processor's number of a register.
+fn number(o: inst.Operand) -> i64 {
+    match o { inst.Operand.Reg(n, ..) => n, _ => 0 }
+}
+
+/// What the register `o` adds to REX: `bit`, one of R (4), X (2) and B (1), for `r8` to
+/// `r15`, and a REX without bits for `spl`, `bpl`, `sil` and `dil`, which would
+/// otherwise be `ah`, `ch`, `dh` and `bh`.
+fn extend(o: inst.Operand, bit: i64) -> i64 {
+    match o {
+        inst.Operand.Reg(bits, n) => {
+            if n > 7 { 0x40 | bit } else if bits == 8 && n > 3 { 0x40 } else { 0 }
+        }
+        _ => 0,
+    }
+}
+
+/// `out` and everything up to the displacement, with `rm` in `r/m` and `reg` in the three
+/// bits beside it. Where `rm` has a name, the four bytes of the field are missing.
+fn modrm(out0: list[u8], prefix: i64, rex: i64, op: i64, reg: i64, rm: inst.Operand) -> list[u8] {
+    match rm {
+        inst.Operand.Reg(n, ..) => push(opcode(out0, prefix, rex | extend(rm, 1), op), u8(0xC0 | (reg << 3) | (n & 7))),
+        inst.Operand.Mem(at, ..) => {
+            let x = if at.index > 7 { 0x42 } else { 0 };
+            let b = if at.base > 7 { 0x41 } else { 0 };
+            place(opcode(out0, prefix, rex | x | b, op), reg, at)
+        }
+        _ => push(opcode(out0, prefix, rex, op), u8((reg << 3) | 5)),
+    }
+}
+
+/// ModRM, SIB and displacement of an address without a name.
+fn place(out0: list[u8], reg: i64, at: inst.Place) -> list[u8] {
+    let mut out = out0;
+    let low = at.base & 7;
+    // `mod`: no displacement, one byte or four. With `rbp` and `r13` the first means
+    // something else, so they take a zero byte. Without a base there are four bytes, and
+    // `mod` 0 with 5 as the base in SIB says so.
+    let bare = at.base == inst.NONE;
+    let mode = if bare || (at.disp == 0 && low != 5) { 0 } else if is_byte(at.disp) { 1 } else { 2 };
+    if bare || low == 4 || at.index != inst.NONE {
+        let scale = match at.scale { 8 => 3, 4 => 2, 2 => 1, _ => 0 };
+        let index = if at.index == inst.NONE { 4 } else { at.index & 7 };
+        out = push(out, u8((mode << 6) | (reg << 3) | 4));
+        out = push(out, u8((scale << 6) | (index << 3) | (if bare { 5 } else { low })));
+    } else {
+        out = push(out, u8((mode << 6) | (reg << 3) | low));
+    }
+    if mode == 1 {
+        push(out, u8(at.disp & 255))
+    } else if mode == 2 || bare {
+        little(out, at.disp, 4)
+    } else {
+        out
+    }
+}
+
+/// `call name` and jumps.
+fn distance(c0: Code, op: i64, arg: inst.Arg, line: i64) -> Code {
+    let mut c = c0;
+    let at = len(c.bytes);
+    c.bytes = push(c.bytes, u8(op));
+    match arg.is {
+        inst.Operand.Code(to) => { c = field(c, to, 0, true, line); }
+        inst.Operand.Local(n) => {
+            c.bytes = push(c.bytes, 0);
+            c.jumps = push(c.jumps, Jump(at: at, op: op, to: n, line: line, col: arg.col));
+        }
+        _ => {}
+    }
+    c
+}
+
+/// `c0` and four bytes that wait for the address of `to`, with `after` more to come.
+fn field(c0: Code, to: inst.Name, after: i64, call: bool, line: i64) -> Code {
+    let mut c = c0;
+    // LLVM reports this one inside a section only. For a name in another section it
+    // writes the low 32 bits.
+    let first = lowest(32) + after;
+    if to.add < first || to.add > highest(64) {
+        let why = f"expected `{to.text}` with a number from {first} to {highest(64)}, but found {to.add}";
+        c.problem = object.Problem(line: line, col: to.col, why: why);
+        return c;
+    }
+    c.fixups = push(c.fixups, Fixup(at: len(c.bytes), name: to.text, add: to.add, after: after, call: call, line: line, col: to.col));
+    c.bytes = little(c.bytes, to.add - after, 4);
+    c
+}
+
+/// `out` and the low `n` bytes of `v`, the lowest first.
+pub fn little(out0: list[u8], v: i64, n: i64) -> list[u8] {
+    let mut out = out0;
+    let mut rest = v;
+    for i in 0..n {
+        out = push(out, u8(rest & 255));
+        rest = rest >> 8;
+    }
+    out
+}
+
+// ----- Errors -----
+
+/// Says why no form of the mnemonic fits. The rows that agree with the line for the
+/// longest tell which argument is wrong and what could stand there.
+fn refuse(op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> object.Problem {
+    let t = table.TABLE;
+    let name = t.names[op.n];
+    let mut close: list[table.Row] = [];
+    let mut agreed = -1;
+    let mut fewest = len(t.rows[t.forms[op.n][0]].args);
+    let mut most = fewest;
+    for n in t.forms[op.n] {
+        let row = t.rows[n];
+        let count = len(row.args);
+        fewest = min([fewest, count]);
+        most = max([most, count]);
+        if count == len(args) {
+            let agrees = first_misfit(row, args);
+            if agrees > agreed {
+                agreed = agrees;
+                close = [];
+            }
+            if agrees == agreed {
+                close = push(close, row);
+            }
+        }
+    }
+    if agreed < 0 {
+        let takes = if fewest == most { operands(most) } else { f"{fewest} to {operands(most)}" };
+        let at = if len(args) > most { args[most].col } else { col };
+        return object.Problem(line: line, col: at, why: f"`{name}` takes {takes}, but has {operands(len(args))}");
+    }
+    let bad = args[agreed];
+    let mut why = f"expected {wanted(close, agreed)}, but found {found(bad.is)}";
+    if is_unsized(bad.is) && len(addresses(close, agreed)) > 0 {
+        // The size that goes with the other arguments, if they leave only one.
+        let mut rows: list[table.Row] = [];
+        for row in close {
+            if others_fit(row, args, agreed) {
+                rows = push(rows, row);
+            }
+        }
+        let sizes = addresses(if len(rows) > 0 { rows } else { close }, agreed);
+        why = f"an address needs its size here, as in {address(last(sizes))}";
+    } else if name == "mov" && agreed == 1 && is_number(bad.is) && found(args[0].is) == register(64) {
+        why = why + ": `movabs` takes any 64 bits";
+    }
+    object.Problem(line: line, col: bad.col, why: why)
+}
+
+/// True if `row` takes every argument but the one at `i`.
+fn others_fit(row: table.Row, args: list[inst.Arg], i: i64) -> bool {
+    for k in 0..len(args) {
+        if k != i && !takes(row.args[k], args[k].is) {
+            return false;
+        }
+    }
+    true
+}
+
+fn operands(n: i64) -> str {
+    match n { 0 => "no operands", 1 => "1 operand", _ => f"{n} operands" }
+}
+
+fn is_unsized(o: inst.Operand) -> bool {
+    match o {
+        inst.Operand.Mem(bits, ..) => bits == 0,
+        inst.Operand.Rip(bits, ..) => bits == 0,
+        _ => false,
+    }
+}
+
+fn is_number(o: inst.Operand) -> bool {
+    match o { inst.Operand.Imm(..) => true, _ => false }
+}
+
+/// The sizes of an address as the argument `i` of `rows`.
+fn addresses(rows: list[table.Row], i: i64) -> list[i64] {
+    let mut sizes: list[i64] = [];
+    for row in rows {
+        match row.args[i] {
+            table.Want.Mem(bits) => { sizes = with(sizes, bits); }
+            table.Want.Either(mem, ..) => { sizes = with(sizes, mem); }
+            _ => {}
+        }
+    }
+    sizes
+}
+
+/// What the argument `i` can be in one of `rows`, for an error.
+fn wanted(rows: list[table.Row], i: i64) -> str {
+    let mut registers: list[i64] = [];
+    let mut rest: list[str] = [];
+    for row in rows {
+        match row.args[i] {
+            table.Want.Reg(bits) => { registers = with(registers, bits); }
+            table.Want.Only(bits, n) => {
+                if n == 0 { registers = with(registers, bits); } else { rest = with(rest, "`cl`"); }
+            }
+            table.Want.Either(reg, ..) => { registers = with(registers, reg); }
+            table.Want.Mem(..) => {}
+            // `Full` or `Count` stands beside these with all the numbers.
+            table.Want.One | table.Want.Small(..) => {}
+            table.Want.Count(bits) => { rest = with(rest, f"a number from 0 to {bits - 1}"); }
+            table.Want.Full(bits) => { rest = with(rest, f"a number from {lowest(bits)} to {highest(bits)}"); }
+            table.Want.Wide => { rest = with(rest, "a number"); }
+            table.Want.Code => { rest = with(rest, "the name of a function"); }
+            table.Want.Local => { rest = with(rest, "a local label"); }
+        }
+    }
+    let mut all: list[str] = [];
+    if len(registers) == 1 {
+        all = push(all, register(registers[0]));
+    } else if len(registers) > 1 {
+        let mut each: list[str] = [];
+        for bits in registers {
+            each = push(each, f"{bits}");
+        }
+        all = push(all, f"a register of {either(each)} bits");
+    }
+    let sizes = addresses(rows, i);
+    if len(sizes) == 1 {
+        all = push(all, address(sizes[0]));
+    } else if len(sizes) > 1 {
+        all = push(all, "an address with its size");
+    }
+    either(concat(all, rest))
+}
+
+/// `xs` with `x`, once.
+fn with[type T](xs: list[T], x: T) -> list[T] where T: eq {
+    if contains(xs, x) { xs } else { push(xs, x) }
+}
+
+/// `a, b or c`.
+fn either(xs: list[str]) -> str {
+    let mut out = "";
+    let mut left = len(xs);
+    for x in xs {
+        left = left - 1;
+        out = out + x + (match left { 0 => "", 1 => " or ", _ => ", " });
+    }
+    out
+}
+
+fn found(o: inst.Operand) -> str {
+    match o {
+        inst.Operand.Reg(bits, ..) => register(bits),
+        inst.Operand.Imm(v, big) => if big { f"{to_bits(v)}" } else { f"{v}" },
+        inst.Operand.Mem(bits, ..) => address(bits),
+        inst.Operand.Rip(bits, ..) => address(bits),
+        inst.Operand.Code(to) => f"the name `{to.text}`",
+        inst.Operand.Local(n) => f"the local label `.L{n}`",
+    }
+}
+
+fn register(bits: i64) -> str {
+    match bits {
+        8 => "an 8-bit register",
+        128 => "an `xmm` register",
+        256 => "a `ymm` register",
+        _ => f"a {bits}-bit register",
+    }
+}
+
+fn address(bits: i64) -> str {
+    match bits {
+        0 => "an address without a size",
+        8 => "`byte ptr […]`",
+        16 => "`word ptr […]`",
+        32 => "`dword ptr […]`",
+        64 => "`qword ptr […]`",
+        128 => "`xmmword ptr […]`",
+        _ => "`ymmword ptr […]`",
+    }
+}

@@ -1,0 +1,400 @@
+// The executable writer: an `Object` and a `Target` to the bytes of a Windows program
+// for x86-64 (PE32+). The record, `docs/implementations/2026-12-24-pe-writer.md`, has
+// the file's layout and the reasons.
+//
+// `write` works out every size and address first, then makes one buffer of the final
+// size, fills it, and completes the relocated fields in it. Equal inputs give equal
+// bytes: no time, path, chance or map order gets in.
+//
+// An address here is an RVA: the distance from the program's start in memory.
+
+import object;
+import pe.bases;
+import pe.buffer;
+import pe.functions;
+import pe.imports as tables;
+
+/// The address that the program asks for. Windows usually picks another one.
+let BASE = 0x140000000;
+/// Sections start at multiples of this in memory.
+let PAGE = 4096;
+/// Sections start at multiples of this in the file.
+let GRID = 512;
+/// The most bytes that a program can take in memory. Microsoft's description says 2 GiB,
+/// but Windows 11 refuses one page more than this (measured on build 26300 only).
+let LIMIT = 0x77000000;
+
+/// The place of `PE\0\0`, after the DOS header and stub.
+let SIGNATURE = 0x80;
+/// The places of the optional header, of its data directories and of the first
+/// section header.
+let OPTIONAL = 0x98;
+let DIRECTORIES = 0x108;
+let SECTIONS = 0x188;
+
+/// What a section holds, as its header says it. The rest of `rights` is what the program
+/// may do with it.
+let CODE = 0x20;
+let ZEROS = 0x80;
+
+/// A section of the program.
+struct Part {
+    name: str;
+    rights: i64;
+    /// Its index in `Object.sections`, or -1 if the writer made it.
+    from: i64;
+    rva: i64;
+    /// Its bytes in memory, without the padding to a page.
+    size: i64;
+    /// Its place in the file, and its bytes there. Both are 0 for `.bss`.
+    at: i64;
+    raw: i64;
+}
+
+/// Where everything goes.
+struct Layout {
+    parts: list[Part];
+    /// For each section of the object, its number in `parts`.
+    part_of: list[i64];
+    /// The address of the import tables, or 0 without imports.
+    imports: i64;
+    /// The fields that hold absolute addresses, and the table that names them. The table
+    /// is the last section, and there is none without such a field.
+    places: list[i64];
+    blocks: list[bases.Block];
+    /// The address of the first byte after the program.
+    end: i64;
+    headers: i64;
+    /// The size of the file.
+    file: i64;
+}
+
+/// The program's bytes, or why there is none. `Problem.line` is a line of the
+/// assembly text, or 0.
+pub fn write(o: object.Object, t: object.Target) -> Result[tensor[u8; _], object.Problem] {
+    let why = refused(o, t);
+    if why.why != "" {
+        return Result.Err(e: why);
+    }
+    let table = tables.plan(o.imports);
+    let l = layout(o, table);
+    if l.end > LIMIT {
+        return Result.Err(e: general(f"the program needs {l.end} bytes of memory, more than the {LIMIT} that Windows 11 took when it was measured (build 26300)"));
+    }
+    let start = entry(o, t.entry, l);
+    if start.why != "" {
+        return Result.Err(e: object.Problem(line: start.line, col: 0, why: start.why));
+    }
+    let mut b = headers(u8(zeros(l.file)), t, l, start.rva, table);
+    for p in l.parts {
+        if p.from >= 0 {
+            b = buffer.put_all(b, p.at, o.sections[p.from].data);
+        }
+        if p.name == ".rdata" && l.imports != 0 {
+            b = tables.fill(b, p.at + l.imports - p.rva, l.imports, table, o.imports);
+        }
+        if p.name == ".reloc" {
+            b = bases.fill(b, p.at, l.blocks, l.places);
+        }
+    }
+    let written = relocate(b, o, l, table);
+    match written {
+        Result.Ok(v: done) => {
+            let why = unwinding(done, o, l);
+            if why.why == "" { written } else { Result.Err(e: why) }
+        }
+        Result.Err(..) => written,
+    }
+}
+
+fn general(why: str) -> object.Problem {
+    object.Problem(line: 0, col: 0, why: why)
+}
+
+/// Why `o` and `t` can't be written whatever the addresses are, or no `why`.
+fn refused(o: object.Object, t: object.Target) -> object.Problem {
+    let rule = object.broken(o);
+    if rule != "" {
+        return general(f"internal error: a broken object: {rule}");
+    }
+    let whole = t.stack_reserve % PAGE == 0 && t.stack_commit % PAGE == 0;
+    if !whole || t.stack_commit < 0 || t.stack_commit > t.stack_reserve {
+        return general(f"internal error: a stack of {t.stack_reserve} bytes with {t.stack_commit} committed");
+    }
+    // Before anything is added to a size: a sum with a very large one could leave an `i64`.
+    for s in o.sections {
+        if s.size > LIMIT {
+            return general(f"{object.section_name(s.kind)} has {s.size} bytes, more than the {LIMIT} that Windows 11 took for a whole program when it was measured (build 26300)");
+        }
+    }
+    general("")
+}
+
+fn layout(o: object.Object, table: tables.Table) -> Layout {
+    let importing = len(o.imports) > 0;
+    let mut parts: list[Part] = [];
+    let mut part_of: list[i64] = [];
+    let mut has_rdata = false;
+    for i in 0..len(o.sections) {
+        let s = o.sections[i];
+        // The import tables need an `.rdata`, whose place is before the kinds that follow it.
+        if importing && !has_rdata && object.rank(s.kind) > object.rank(object.Kind.Rdata) {
+            parts = push(parts, part(object.Kind.Rdata, -1, 0));
+            has_rdata = true;
+        }
+        has_rdata = has_rdata || s.kind == object.Kind.Rdata;
+        part_of = push(part_of, len(parts));
+        parts = push(parts, part(s.kind, i, s.size));
+    }
+    if importing && !has_rdata {
+        parts = push(parts, part(object.Kind.Rdata, -1, 0));
+    }
+
+    let mut imports = 0;
+    let mut rva = PAGE;
+    let mut placed: list[Part] = [];
+    for p0 in parts {
+        let mut p = p0;
+        p.rva = rva;
+        if importing && p.name == ".rdata" {
+            imports = rva + buffer.up(p.size, 16);
+            p.size = imports - rva + table.size;
+        }
+        rva = rva + buffer.up(p.size, PAGE);
+        placed = push(placed, p);
+    }
+
+    // Every address is known now, and nothing comes after the table of those to correct.
+    let mut places: list[i64] = [];
+    for r in o.relocs {
+        if r.how == object.How.Addr64 {
+            places = push(places, placed[part_of[r.section.n]].rva + r.offset);
+        }
+    }
+    let blocks = bases.plan(places);
+    if len(blocks) > 0 {
+        // Data; read, and Windows may drop it once the program is loaded.
+        let p = Part(name: ".reloc", rights: 0x42000040, from: -1, rva: rva, size: bases.size(blocks), at: 0, raw: 0);
+        rva = rva + buffer.up(p.size, PAGE);
+        placed = push(placed, p);
+    }
+
+    let headers = buffer.up(SECTIONS + 40 * len(placed), GRID);
+    let mut at = headers;
+    for i in 0..len(placed) {
+        if (placed[i].rights & ZEROS) == 0 {
+            let raw = buffer.up(placed[i].size, GRID);
+            placed[i].at = at;
+            placed[i].raw = raw;
+            at = at + raw;
+        }
+    }
+    Layout(
+        parts: placed, part_of: part_of, imports: imports, places: places, blocks: blocks,
+        end: rva, headers: headers, file: at,
+    )
+}
+
+/// A section of the object's kinds, without a place yet.
+fn part(kind: object.Kind, from: i64, size: i64) -> Part {
+    let rights = match kind {
+        // Code; run and read.
+        object.Kind.Text => 0x60000020,
+        // Data; read.
+        object.Kind.Rdata | object.Kind.Pdata | object.Kind.Xdata => 0x40000040,
+        // Data; read and write.
+        object.Kind.Data => 0xC0000040,
+        // Zeros; read and write.
+        object.Kind.Bss => 0xC0000080,
+    };
+    Part(name: object.section_name(kind), rights: rights, from: from, rva: 0, size: size, at: 0, raw: 0)
+}
+
+/// Where the program starts, or why it can't.
+struct Start { rva: i64; line: i64; why: str; }
+
+fn entry(o: object.Object, name: str, l: Layout) -> Start {
+    for s in o.symbols {
+        if s.name == name {
+            return match s.place {
+                object.Place.Slot(..) => Start(rva: 0, line: s.line, why: f"the entry `{name}` is an import, and it must be in .text"),
+                object.Place.In(section, offset) => {
+                    let to = o.sections[section.n];
+                    if to.kind != object.Kind.Text {
+                        Start(rva: 0, line: s.line, why: f"the entry `{name}` is in {object.section_name(to.kind)}, and it must be in .text")
+                    } else if offset == to.size {
+                        Start(rva: 0, line: s.line, why: f"the entry `{name}` is at the end of .text, where no code is")
+                    } else {
+                        Start(rva: l.parts[l.part_of[section.n]].rva + offset, line: 0, why: "")
+                    }
+                }
+            };
+        }
+    }
+    Start(rva: 0, line: 0, why: f"the entry `{name}` isn't defined")
+}
+
+// ----- Headers -----
+
+fn headers(b0: tensor[u8; _], t: object.Target, l: Layout, start: i64, table: tables.Table) -> tensor[u8; _] {
+    let mut b = dos(b0);
+    b = buffer.put_text(b, SIGNATURE, "PE");
+    // The COFF header. The time of building is 0, which means that there is none.
+    b = buffer.put(b, SIGNATURE + 4, 2, 0x8664);
+    b = buffer.put(b, SIGNATURE + 6, 2, len(l.parts));
+    b = buffer.put(b, SIGNATURE + 20, 2, SECTIONS - OPTIONAL);
+    // A program (2) that can use addresses above 2 GiB (0x20).
+    b = buffer.put(b, SIGNATURE + 22, 2, 0x22);
+
+    let mut code = 0;
+    let mut data = 0;
+    let mut unset = 0;
+    for p in l.parts {
+        if (p.rights & CODE) != 0 {
+            code = code + p.raw;
+        } else if (p.rights & ZEROS) != 0 {
+            unset = unset + buffer.up(p.size, GRID);
+        } else {
+            data = data + p.raw;
+        }
+    }
+    // The optional header. What isn't named here is 0: the versions of the linker and of
+    // the program, the checksum, which Windows checks for drivers only, and two reserved
+    // fields.
+    b = buffer.put(b, OPTIONAL, 2, 0x20B);
+    b = buffer.put(b, OPTIONAL + 4, 4, code);
+    b = buffer.put(b, OPTIONAL + 8, 4, data);
+    b = buffer.put(b, OPTIONAL + 12, 4, unset);
+    b = buffer.put(b, OPTIONAL + 16, 4, start);
+    b = buffer.put(b, OPTIONAL + 20, 4, PAGE);
+    b = buffer.put(b, OPTIONAL + 24, 8, BASE);
+    b = buffer.put(b, OPTIONAL + 32, 4, PAGE);
+    b = buffer.put(b, OPTIONAL + 36, 4, GRID);
+    // The oldest Windows (6.0), once as the system and once as the subsystem.
+    b = buffer.put(b, OPTIONAL + 40, 2, 6);
+    b = buffer.put(b, OPTIONAL + 48, 2, 6);
+    b = buffer.put(b, OPTIONAL + 56, 4, l.end);
+    b = buffer.put(b, OPTIONAL + 60, 4, l.headers);
+    // A console program.
+    b = buffer.put(b, OPTIONAL + 68, 2, 3);
+    // It can be loaded anywhere (0x20 and 0x40), runs no data as code (0x100) and
+    // knows terminal servers (0x8000).
+    b = buffer.put(b, OPTIONAL + 70, 2, 0x8160);
+    b = buffer.put(b, OPTIONAL + 72, 8, t.stack_reserve);
+    b = buffer.put(b, OPTIONAL + 80, 8, t.stack_commit);
+    // The heap that Windows makes for itself: 1 MiB, with one page committed.
+    b = buffer.put(b, OPTIONAL + 88, 8, 0x100000);
+    b = buffer.put(b, OPTIONAL + 96, 8, PAGE);
+    b = buffer.put(b, OPTIONAL + 108, 4, 16);
+
+    if l.imports != 0 {
+        b = directory(b, 1, l.imports + table.directory, table.directory_size);
+        b = directory(b, 12, l.imports, table.slots);
+    }
+    let mut at = SECTIONS;
+    for p in l.parts {
+        if p.name == ".pdata" {
+            b = directory(b, 3, p.rva, p.size);
+        }
+        if p.name == ".reloc" {
+            b = directory(b, 5, p.rva, p.size);
+        }
+        b = buffer.put_text(b, at, p.name);
+        b = buffer.put(b, at + 8, 4, p.size);
+        b = buffer.put(b, at + 12, 4, p.rva);
+        b = buffer.put(b, at + 16, 4, p.raw);
+        b = buffer.put(b, at + 20, 4, p.at);
+        b = buffer.put(b, at + 36, 4, p.rights);
+        at = at + 40;
+    }
+    b
+}
+
+fn directory(b: tensor[u8; _], number: i64, rva: i64, size: i64) -> tensor[u8; _] {
+    let at = DIRECTORIES + 8 * number;
+    buffer.put(buffer.put(b, at, 4, rva), at + 4, 4, size)
+}
+
+/// The DOS header and a DOS program that prints one line. Windows reads only `MZ` and
+/// the place of `PE\0\0`, but other tools expect the rest.
+fn dos(b0: tensor[u8; _]) -> tensor[u8; _] {
+    let mut b = buffer.put_text(b0, 0, "MZ");
+    // The DOS program's size, header and registers, as linkers have always written them.
+    let words = [0x90, 3, 0, 4, 0, 0xFFFF, 0, 0xB8, 0, 0, 0, 0x40, 0];
+    for i in 0..13 {
+        b = buffer.put(b, 2 + 2 * i, 2, i64(words[i]));
+    }
+    b = buffer.put(b, 60, 4, SIGNATURE);
+    // push cs; pop ds; mov dx, 14; mov ah, 9; int 0x21; mov ax, 0x4C01; int 0x21
+    b = buffer.put_all(b, 64, [0x0E, 0x1F, 0xBA, 0x0E, 0, 0xB4, 9, 0xCD, 0x21, 0xB8, 1, 0x4C, 0xCD, 0x21]);
+    buffer.put_text(b, 78, "This program cannot be run in DOS mode.\r\r\n$")
+}
+
+// ----- Relocations -----
+
+/// `b0` with every relocated field completed, or the first one that its value doesn't
+/// fit. Everything is worked out in 64 bits, where nothing here can wrap.
+fn relocate(b0: tensor[u8; _], o: object.Object, l: Layout, table: tables.Table) -> Result[tensor[u8; _], object.Problem] {
+    let mut b = b0;
+    for r in o.relocs {
+        let to = o.symbols[r.symbol.n];
+        let s = match to.place {
+            object.Place.In(section, offset) => l.parts[l.part_of[section.n]].rva + offset,
+            object.Place.Slot(import) => l.imports + table.slot_of[import],
+        };
+        let p = l.parts[l.part_of[r.section.n]];
+        let at = p.at + r.offset;
+        // The field holds the addend.
+        if r.how == object.How.Addr64 {
+            let a = buffer.signed64(b, at);
+            // Not `BASE + s + a`, which could be too large for an `i64`.
+            if a < -(BASE + s) || a > 0x7FFFFFFFFFFFFFFF - (BASE + s) {
+                return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` with the addend {a} isn't an address, which is from 0 to 9223372036854775807"));
+            }
+            b = buffer.put(b, at, 8, BASE + s + a);
+        } else {
+            // What it leads to is counted from the byte after it, or from the program's
+            // start, before which there is nothing.
+            let there = s + buffer.signed32(b, at);
+            let near = r.how == object.How.Rel32;
+            let v = if near { there - (p.rva + r.offset + 4) } else { there };
+            let low = if near { -0x80000000 } else { 0 };
+            let high = if near { 0x7FFFFFFF } else { 0xFFFFFFFF };
+            if v < low || v > high {
+                let from = if near { "away" } else { "from the program's start" };
+                return Result.Err(e: object.Problem(line: r.line, col: 0, why: f"`{to.name}` is {v} bytes {from} here, and the field holds {low} to {high}"));
+            }
+            b = buffer.put(b, at, 4, v);
+        }
+    }
+    Result.Ok(v: b)
+}
+
+/// What is wrong with `.pdata` in the finished program `b`, or no `why`.
+fn unwinding(b: tensor[u8; _], o: object.Object, l: Layout) -> object.Problem {
+    let mut table = -1;
+    let mut records = 0;
+    let mut records_size = 0;
+    for i in 0..len(o.sections) {
+        if o.sections[i].kind == object.Kind.Pdata {
+            table = i;
+        } else if o.sections[i].kind == object.Kind.Xdata {
+            records = l.parts[l.part_of[i]].rva;
+            records_size = o.sections[i].size;
+        }
+    }
+    if table < 0 {
+        return general("");
+    }
+    let p = l.parts[l.part_of[table]];
+    let mut lines: list[i64] = [];
+    for i in 0..buffer.up(p.size, 4) / 4 {
+        lines = push(lines, 0);
+    }
+    for r in o.relocs {
+        if r.section.n == table {
+            lines[r.offset / 4] = r.line;
+        }
+    }
+    functions.check(b, p.at, p.size, records, records_size, lines)
+}

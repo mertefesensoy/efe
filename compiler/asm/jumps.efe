@@ -1,0 +1,94 @@
+// The sizes of a function's jumps. A jump is short if its label is near enough: two
+// bytes, one of them the distance. Otherwise it is long, with four bytes of distance.
+// How far a label is depends on the sizes of the jumps in between.
+//
+// Every jump starts short, and one that can't reach its label becomes long, until all
+// reach theirs. A function has no padding inside, so a longer jump never brings another
+// one closer to its label. So a jump that is too short once is too short in every
+// solution, and the result is the smallest one, in whatever order the jumps are looked
+// at. LLVM does the same, so its bytes are these.
+
+import asm.encode;
+
+/// Where a jump's label is.
+pub struct Target {
+    /// The offset in the function's code while every jump in it is short.
+    at: i64;
+    /// How many of the function's jumps stand before the label.
+    after: i64;
+}
+
+/// How many bytes the first `i` of `jumps` add to the short code, for each `i` from 0 to
+/// all of them. Jump `i` is long if the item after its own is larger. `targets[i]` is the
+/// label of `jumps[i]`.
+///
+/// Every pass over the jumps but the last makes one of them long, so there are at most
+/// one more than there are jumps, and nearly always two or three.
+pub fn growth(jumps: list[encode.Jump], targets: list[Target]) -> list[i64] {
+    let mut far: list[bool] = [];
+    let mut extra: list[i64] = [0];
+    for j in jumps {
+        far = push(far, false);
+        extra = push(extra, 0);
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        // The bytes that the jumps before the one at hand add in this pass. For a label
+        // further on `extra` has those of the pass before. They are never too many.
+        let mut sum = 0;
+        let mut i = 0;
+        for j in jumps {
+            extra[i] = sum;
+            if !far[i] {
+                let t = targets[i];
+                let distance = t.at + extra[t.after] - (j.at + 2 + sum);
+                if distance < -128 || distance > 127 {
+                    far[i] = true;
+                    changed = true;
+                }
+            }
+            if far[i] {
+                sum = sum + longer(j.op);
+            }
+            i = i + 1;
+        }
+        extra[i] = sum;
+    }
+    extra
+}
+
+/// How many bytes a long jump has more than a short one: `E9` and four for `jmp`, `0F 8x`
+/// and four for a condition.
+fn longer(op: i64) -> i64 {
+    if op == 0xEB { 3 } else { 4 }
+}
+
+/// `out` and the code `short` after it, with each jump in the size that `extra` gives
+/// and its distance.
+pub fn write(out0: list[u8], short: list[u8], jumps: list[encode.Jump], targets: list[Target], extra: list[i64]) -> list[u8] {
+    let mut out = out0;
+    let mut from = 0;
+    let mut i = 0;
+    for j in jumps {
+        out = concat(out, short[from..j.at]);
+        from = j.at + 2;
+        // From the end of the jump.
+        let t = targets[i];
+        let distance = t.at + extra[t.after] - (from + extra[i + 1]);
+        if extra[i + 1] == extra[i] {
+            out = push(out, u8(j.op));
+            out = push(out, u8(distance & 255));
+        } else {
+            if j.op == 0xEB {
+                out = push(out, 0xE9);
+            } else {
+                out = push(out, 0x0F);
+                out = push(out, u8(j.op + 0x10));
+            }
+            out = encode.little(out, distance, 4);
+        }
+        i = i + 1;
+    }
+    concat(out, short[from..])
+}

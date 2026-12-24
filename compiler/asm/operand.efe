@@ -1,0 +1,650 @@
+// What stands inside a line of an assembly file: the place in the text and its
+// first error, then words, numbers and names, and the operands of an instruction.
+// `text.efe` reads the lines, and the dialect is in `docs/self-hosting/assembly.md`.
+//
+// Every function that reads takes a `Cursor` and returns the next one. It goes past
+// the blanks before what it reads, never past those behind it. The first error is
+// kept, and a later one changes nothing, so a caller looks at `ok` only where it
+// loops or uses what was read.
+//
+// Two invariants keep every text from stopping the program: `pos` is always at the
+// start of a character, and `byte` answers outside the text too. A slice is only
+// taken of characters that were seen to be ASCII.
+//
+// Loops over bytes are written `for … { … return at; }`. In the interpreter that is
+// about four times as fast as a `while` with a counter of its own.
+
+import object;
+import asm.inst;
+
+// ----- Limits -----
+
+/// What is added to a register or to a name has 32 bits with its sign. No section is
+/// large enough for more, and `assemble` compares a name's with the sizes.
+let OFFSET_MIN = -2147483648;
+let OFFSET_MAX = 2147483647;
+/// The largest number of a local label.
+let LOCAL_MAX = 9223372036854775807;
+
+// ----- The place in the text -----
+
+/// Where reading is, and what was read last.
+pub struct Cursor {
+    src: str;
+    /// The byte offset of the next character.
+    pos: i64;
+    /// The byte offset of the first character of `pos`'s line.
+    line: i64;
+    /// False from the first error on.
+    ok: bool;
+    /// The byte offset and the text of the first error. It is in `pos`'s line.
+    at: i64;
+    why: str;
+    /// What `number` read last: `num` and `big` are `v` and `big` of `inst.Operand.Imm`.
+    /// If `fits` is false, the number isn't from -2^63 to 2^64 - 1, and `num` is 0.
+    num: i64;
+    big: bool;
+    fits: bool;
+    /// What `name` and `addend` read last.
+    name: inst.Name;
+    /// What `operand` read last.
+    got: inst.Operand;
+}
+
+pub fn start(src: str) -> Cursor {
+    Cursor(
+        src: src,
+        pos: 0,
+        line: 0,
+        ok: true,
+        at: 0,
+        why: "",
+        num: 0,
+        big: false,
+        fits: true,
+        name: inst.Name(text: "", add: 0, col: 0),
+        got: inst.Operand.Imm(v: 0, big: false),
+    )
+}
+
+/// The column of the byte `at`, which is in `c`'s line.
+pub fn col(c: Cursor, at: i64) -> i64 {
+    at - c.line + 1
+}
+
+/// The byte at `i`, or -1 outside the text.
+pub fn byte(src: str, i: i64) -> i64 {
+    if i >= 0 && i < len(src) { i64(src[i]) } else { -1 }
+}
+
+/// The offset of the first byte from `i` on that is neither a space nor a tab.
+pub fn blanks(src: str, i: i64) -> i64 {
+    for at in i..len(src) {
+        match src[at] {
+            32 | 9 => {}
+            _ => { return at; }
+        }
+    }
+    len(src)
+}
+
+/// The end of the word at `i`, which is `i` where there is none. A word is letters,
+/// digits, `_`, `.` and `$`: what LLVM reads as one.
+pub fn word_end(src: str, i: i64) -> i64 {
+    for at in i..len(src) {
+        match src[at] {
+            97..123 | 48..58 | 46 | 95 | 65..91 | 36 => {}
+            _ => { return at; }
+        }
+    }
+    len(src)
+}
+
+// ----- Errors -----
+
+/// `c` with the error `why` at byte `at`, unless it has one.
+pub fn fail(c0: Cursor, at: i64, why: str) -> Cursor {
+    let mut c = c0;
+    if c.ok {
+        c.ok = false;
+        c.at = at;
+        c.why = why;
+    }
+    c
+}
+
+/// The error `want`, with what is there instead.
+pub fn wrong(c: Cursor, at: i64, want: str) -> Cursor {
+    let why = f"{want}, but found {found(c.src, at)}";
+    fail(c, at, why)
+}
+
+/// `wrong` for a word that has no meaning here, with a remark on it.
+pub fn unknown(c: Cursor, at: i64, want: str) -> Cursor {
+    let end = word_end(c.src, at);
+    if end > at && is_foreign(byte(c.src, end)) {
+        return wrong(c, end, "expected the end of the word");
+    }
+    let why = f"{want}, but found {found(c.src, at)}{remark(c.src, at, end)}";
+    fail(c, at, why)
+}
+
+/// True for a byte that no line has, not even where a carriage return ends it.
+fn is_foreign(b: i64) -> bool {
+    match b {
+        0..9 | 11..13 | 14..32 | 127.. => true,
+        _ => false,
+    }
+}
+
+/// What else to say about the unknown word `src[at..end]`.
+fn remark(src: str, at: i64, end: i64) -> str {
+    if is_local(src, at) {
+        return ": only a jump takes a local label";
+    }
+    if src[at..end] == "__imp_" {
+        return ": an import slot has the name of its function behind `__imp_`";
+    }
+    for i in at..end {
+        if src[i] >= 65 && src[i] <= 90 {
+            return ": words are lowercase";
+        }
+    }
+    ""
+}
+
+/// What stands at `at`, for an error.
+fn found(src: str, at: i64) -> str {
+    let end = word_end(src, at);
+    if end > at {
+        return f"`{src[at..end]}`";
+    }
+    match byte(src, at) {
+        -1 => "the end of the file",
+        10 => "the end of the line",
+        32 => "a space",
+        9 => "a tab",
+        35 => "a comment",
+        13 => "a carriage return (CR): lines end in LF only",
+        33..127 => f"`{src[at..at + 1]}`",
+        _ => {
+            let code = code_point(src, at);
+            if code == 0xFEFF {
+                "a byte-order mark: the file is ASCII"
+            } else if code < 0x80 {
+                f"the control character U+{code:04X}"
+            } else {
+                f"the character U+{code:04X}: the file is ASCII"
+            }
+        }
+    }
+}
+
+/// The code point of the character at `at`, which is inside the text.
+fn code_point(src: str, at: i64) -> i64 {
+    let b = byte(src, at);
+    if b < 0x80 {
+        return b;
+    }
+    let mut code = if b >= 0xF0 { b & 7 } else if b >= 0xE0 { b & 15 } else { b & 31 };
+    for i in at + 1..len(src) {
+        let next = byte(src, i);
+        if (next & 0xC0) != 0x80 {
+            return code;
+        }
+        code = (code << 6) | (next & 63);
+    }
+    code
+}
+
+/// The error that `src[from..to]` is a number outside the range `range`.
+fn outside(c: Cursor, from: i64, to: i64, range: str) -> Cursor {
+    let why = f"expected a number from {range}, but found `{c.src[from..to]}`";
+    fail(c, from, why)
+}
+
+// ----- Fixed text -----
+
+/// Reads exactly `text`: ASCII, and not empty.
+pub fn eat(c0: Cursor, text: str) -> Cursor {
+    let mut c = c0;
+    let from = blanks(c.src, c.pos);
+    for i in 0..len(text) {
+        if byte(c.src, from + i) != i64(text[i]) {
+            // Where the text differs is where the reader's eye should go.
+            return wrong(c, from + i, f"expected `{text}`");
+        }
+    }
+    if c.ok {
+        c.pos = from + len(text);
+    }
+    c
+}
+
+/// Reads the word `word`.
+pub fn eat_word(c0: Cursor, word: str) -> Cursor {
+    let mut c = c0;
+    let from = blanks(c.src, c.pos);
+    let end = word_end(c.src, from);
+    if c.src[from..end] != word {
+        return wrong(c, from, f"expected `{word}`");
+    }
+    c.pos = end;
+    c
+}
+
+// ----- Numbers -----
+
+/// Reads a number into `num`, `big` and `fits`: `[ "-" ]` and decimal digits without
+/// a leading zero, or `0x` and hexadecimal digits. `want` is the error if none is there.
+pub fn number(c0: Cursor, want: str) -> Cursor {
+    let from = blanks(c0.src, c0.pos);
+    if byte(c0.src, from) == 45 {
+        unsigned(c0, from + 1, true, "expected a digit after `-`")
+    } else {
+        unsigned(c0, from, false, want)
+    }
+}
+
+/// Reads the number at `first`, which has no sign of its own, as `number` does. If
+/// `minus`, a sign in front of it makes it negative.
+fn unsigned(c0: Cursor, first: i64, minus: bool, want: str) -> Cursor {
+    let mut c = c0;
+    if byte(c.src, first) == 48 && byte(c.src, first + 1) == 120 {
+        return hexadecimal(c, first + 2, minus);
+    }
+    let end = digits_end(c.src, first);
+    if end == first {
+        return wrong(c, first, want);
+    }
+    if end > first + 1 && c.src[first] == 48 {
+        return wrong(c, first, "expected a decimal number without a leading zero");
+    }
+    let digits = c.src[first..end];
+    c = finish(c, end);
+    if len(digits) < 19 {
+        let v = parse_i64(digits);
+        c.num = if minus { -v } else { v };
+        c.big = false;
+        c.fits = true;
+        c
+    } else if len(digits) == 19 || (len(digits) == 20 && digits <= "18446744073709551615") {
+        value(c, parse_u64(digits), minus)
+    } else {
+        too_large(c)
+    }
+}
+
+/// Reads the digits of a hexadecimal number, from `first` on.
+fn hexadecimal(c0: Cursor, first: i64, minus: bool) -> Cursor {
+    let mut c = c0;
+    let end = hex_end(c.src, first);
+    if end == first {
+        return wrong(c, first, "expected a hexadecimal digit after `0x`");
+    }
+    // Leading zeros don't count: 16 digits are 64 bits.
+    let mut digits = 0;
+    let mut v = 0_u64;
+    for at in first..end {
+        let b = c.src[at];
+        if digits > 0 || b != 48 {
+            digits = digits + 1;
+        }
+        // `<<` drops the bits it pushes out.
+        v = (v << 4) | u64(if b < 58 { b - 48 } else { (b | 32) - 87 });
+    }
+    c = finish(c, end);
+    if digits > 16 { too_large(c) } else { value(c, v, minus) }
+}
+
+/// Goes to `end`, where a number has to end.
+fn finish(c0: Cursor, end: i64) -> Cursor {
+    let mut c = c0;
+    if word_end(c.src, end) > end {
+        return wrong(c, end, "expected the end of the number");
+    }
+    c.pos = end;
+    c
+}
+
+/// Keeps the number `m`, or `-m` if `minus`.
+fn value(c0: Cursor, m: u64, minus: bool) -> Cursor {
+    let mut c = c0;
+    if minus && m > 0x8000_0000_0000_0000 {
+        return too_large(c);
+    }
+    c.num = i64_from_bits(if minus { wrapping_sub(0, m) } else { m });
+    c.big = !minus && c.num < 0;
+    c.fits = true;
+    c
+}
+
+fn too_large(c0: Cursor) -> Cursor {
+    let mut c = c0;
+    c.num = 0;
+    c.big = false;
+    c.fits = false;
+    c
+}
+
+fn digits_end(src: str, i: i64) -> i64 {
+    for at in i..len(src) {
+        match src[at] {
+            48..58 => {}
+            _ => { return at; }
+        }
+    }
+    len(src)
+}
+
+fn hex_end(src: str, i: i64) -> i64 {
+    for at in i..len(src) {
+        match src[at] {
+            48..58 | 97..103 | 65..71 => {}
+            _ => { return at; }
+        }
+    }
+    len(src)
+}
+
+/// Reads a number that has to fit in 64 bits, with or without a sign.
+pub fn any_number(c0: Cursor, want: str) -> Cursor {
+    let from = blanks(c0.src, c0.pos);
+    let mut c = number(c0, want);
+    if c.ok && !c.fits {
+        let end = c.pos;
+        return outside(c, from, end, "-9223372036854775808 to 18446744073709551615");
+    }
+    c
+}
+
+/// Reads a number from `lo` to `hi`.
+pub fn between(c0: Cursor, lo: i64, hi: i64, want: str) -> Cursor {
+    let from = blanks(c0.src, c0.pos);
+    let mut c = number(c0, want);
+    if c.ok && (!c.fits || c.big || c.num < lo || c.num > hi) {
+        let end = c.pos;
+        return outside(c, from, end, f"{lo} to {hi}");
+    }
+    c
+}
+
+// ----- Names -----
+
+/// Reads a name into `name`, with nothing added to it.
+pub fn name(c0: Cursor, want: str) -> Cursor {
+    let mut c = c0;
+    let from = blanks(c.src, c.pos);
+    let end = word_end(c.src, from);
+    let word = c.src[from..end];
+    if !object.is_name(word) {
+        let letter = match byte(c.src, from) {
+            97..123 | 65..91 => true,
+            _ => false,
+        };
+        if letter && !is_foreign(byte(c.src, end)) {
+            return fail(c, from, f"{want}, but found `{word}`: a name has a `.` in it or `_` in front");
+        }
+        return unknown(c, from, want);
+    }
+    c.name = inst.Name(text: word, add: 0, col: col(c, from));
+    c.pos = end;
+    c
+}
+
+/// Reads `+ n` or `- n`, if one is there, into `num`: 0 if none is. `n` has no sign of
+/// its own.
+pub fn addend(c0: Cursor) -> Cursor {
+    let mut c = c0;
+    let sign = blanks(c.src, c.pos);
+    let minus = byte(c.src, sign) == 45;
+    if !minus && byte(c.src, sign) != 43 {
+        c.num = 0;
+        return c;
+    }
+    let from = blanks(c.src, sign + 1);
+    if byte(c.src, from) == 45 {
+        return wrong(c, from, "expected a number without a sign");
+    }
+    // The sign belongs to the value from the start, so nothing is negated here: a number
+    // that is refused may be -2^63, which has no opposite.
+    c = unsigned(c, from, minus, "expected a number");
+    if c.ok && (!c.fits || c.big || c.num < OFFSET_MIN || c.num > OFFSET_MAX) {
+        let end = c.pos;
+        let last = if minus { -OFFSET_MIN } else { OFFSET_MAX };
+        return outside(c, from, end, f"0 to {last}");
+    }
+    c
+}
+
+/// Reads the word `src[from..end]`, which begins with `.L`, as a local label, and its
+/// number into `num`.
+pub fn local(c0: Cursor, from: i64, end: i64) -> Cursor {
+    let mut c = c0;
+    let digits = c.src[from + 2..end];
+    // 19 digits always fit in a `u64`, so `parse_u64` can't stop the program.
+    let fine = digits_end(c.src, from + 2) == end && digits != "" && (digits[0] != 48 || digits == "0")
+        && len(digits) < 20 && parse_u64(digits) <= LOCAL_MAX;
+    if !fine {
+        return wrong(c, from, f"expected a local label, `.L` and a number from 0 to {LOCAL_MAX} without a leading zero");
+    }
+    c.num = parse_i64(digits);
+    c.pos = end;
+    c
+}
+
+/// True if the word at `at` begins with `.L`, as only a local label does.
+pub fn is_local(src: str, at: i64) -> bool {
+    byte(src, at) == 46 && byte(src, at + 1) == 76
+}
+
+// ----- Operands -----
+
+let REGISTERS: map[str, inst.Operand] = registers();
+
+/// Every register by its name.
+fn registers() -> map[str, inst.Operand] {
+    let mut out: map[str, inst.Operand] = [:];
+    let words = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"];
+    let bytes = ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil"];
+    for n in 0..8 {
+        out["r" + words[n]] = inst.Operand.Reg(bits: 64, n: n);
+        out["e" + words[n]] = inst.Operand.Reg(bits: 32, n: n);
+        out[words[n]] = inst.Operand.Reg(bits: 16, n: n);
+        out[bytes[n]] = inst.Operand.Reg(bits: 8, n: n);
+    }
+    for n in 8..16 {
+        out[f"r{n}"] = inst.Operand.Reg(bits: 64, n: n);
+        out[f"r{n}d"] = inst.Operand.Reg(bits: 32, n: n);
+        out[f"r{n}w"] = inst.Operand.Reg(bits: 16, n: n);
+        out[f"r{n}b"] = inst.Operand.Reg(bits: 8, n: n);
+    }
+    for n in 0..16 {
+        out[f"xmm{n}"] = inst.Operand.Reg(bits: 128, n: n);
+        out[f"ymm{n}"] = inst.Operand.Reg(bits: 256, n: n);
+    }
+    out
+}
+
+/// The bits of the size `word` in front of an address, or 0 if it isn't one.
+fn size(word: str) -> i64 {
+    match word {
+        "qword" => 64,
+        "dword" => 32,
+        "byte" => 8,
+        "word" => 16,
+        "xmmword" => 128,
+        "ymmword" => 256,
+        _ => 0,
+    }
+}
+
+/// Reads one operand into `got`.
+pub fn operand(c0: Cursor) -> Cursor {
+    let mut c = c0;
+    let from = blanks(c.src, c.pos);
+    match byte(c.src, from) {
+        48..58 | 45 => {
+            c = any_number(c, "expected a number");
+            c.got = inst.Operand.Imm(v: c.num, big: c.big);
+            return c;
+        }
+        91 => {
+            c.pos = from + 1;
+            return address(c, 0);
+        }
+        _ => {}
+    }
+    let end = word_end(c.src, from);
+    let word = c.src[from..end];
+    match get(REGISTERS, word) {
+        Option.Some(v) => {
+            c.got = v;
+            c.pos = end;
+            return c;
+        }
+        Option.None => {}
+    }
+    let bits = size(word);
+    if bits > 0 {
+        c.pos = end;
+        c = eat_word(c, "ptr");
+        c = eat(c, "[");
+        return if c.ok { address(c, bits) } else { c };
+    }
+    if is_local(c.src, from) {
+        c = local(c, from, end);
+        c.got = inst.Operand.Local(n: c.num);
+        return c;
+    }
+    if !object.is_name(word) {
+        return unknown(c, from, "expected a register, a number, an address or a label");
+    }
+    c.got = inst.Operand.Code(to: inst.Name(text: word, add: 0, col: col(c, from)));
+    c.pos = end;
+    c
+}
+
+/// Reads an address from behind its `[` to its `]` into `got`.
+fn address(c0: Cursor, bits: i64) -> Cursor {
+    let mut c = c0;
+    let from = blanks(c.src, c.pos);
+    let mut at = inst.Place(base: inst.NONE, index: inst.NONE, scale: 1, disp: 0);
+    match byte(c.src, from) {
+        48..58 | 45 => {
+            // A displacement alone has its sign like any other number.
+            c = between(c, OFFSET_MIN, OFFSET_MAX, "expected a number");
+            at.disp = c.num;
+            c = eat(c, "]");
+            c.got = inst.Operand.Mem(bits: bits, at: at);
+            return c;
+        }
+        _ => {}
+    }
+    let end = word_end(c.src, from);
+    if c.src[from..end] == "rip" {
+        c.pos = end;
+        return relative(c, bits);
+    }
+    c = register(c, "expected a 64-bit register, `rip` or a number");
+    let first = c.num;
+    if byte(c.src, blanks(c.src, c.pos)) == 42 {
+        c = index(c, from);
+        at.index = first;
+        at.scale = c.num;
+    } else {
+        at.base = first;
+        let sign = blanks(c.src, c.pos);
+        let second = blanks(c.src, sign + 1);
+        if c.ok && byte(c.src, sign) == 43 && !starts_number(c.src, second) {
+            c.pos = second;
+            c = register(c, "expected a 64-bit register or a number");
+            at.index = c.num;
+            c = index(c, second);
+            at.scale = c.num;
+        }
+    }
+    c = last_part(c);
+    at.disp = c.num;
+    c.got = inst.Operand.Mem(bits: bits, at: at);
+    c
+}
+
+/// True for a digit, and for a sign, which `addend` then refuses.
+fn starts_number(src: str, at: i64) -> bool {
+    match byte(src, at) {
+        48..58 | 45 => true,
+        _ => false,
+    }
+}
+
+/// Reads a register of an address, and its number into `num`.
+fn register(c0: Cursor, want: str) -> Cursor {
+    let mut c = c0;
+    let from = blanks(c.src, c.pos);
+    let end = word_end(c.src, from);
+    let word = c.src[from..end];
+    match get(REGISTERS, word) {
+        Option.Some(v) => match v {
+            inst.Operand.Reg(bits, n) => {
+                if bits == 64 {
+                    c.num = n;
+                    c.pos = end;
+                    return c;
+                }
+            }
+            _ => {}
+        },
+        Option.None => {}
+    }
+    if object.is_name(word) {
+        return fail(c, from, f"{want}, but found `{word}`: a name stands behind `rip +`");
+    }
+    unknown(c, from, want)
+}
+
+/// Reads `*scale`, if it is there, behind the index register at `from`, and leaves
+/// the scale in `num`: 1 if none is written.
+fn index(c0: Cursor, from: i64) -> Cursor {
+    let mut c = c0;
+    if c.ok && c.num == 4 {
+        return fail(c, from, "expected an index register, but found `rsp`: it can't be one");
+    }
+    let star = blanks(c.src, c.pos);
+    c.num = 1;
+    if !c.ok || byte(c.src, star) != 42 {
+        return c;
+    }
+    let want = "expected the scale 2, 4 or 8";
+    let digits = blanks(c.src, star + 1);
+    c.pos = digits;
+    c = number(c, want);
+    if c.ok && (!c.fits || c.big || (c.num != 2 && c.num != 4 && c.num != 8)) {
+        let end = c.pos;
+        let why = f"{want}, but found `{c.src[digits..end]}`";
+        return fail(c, digits, why);
+    }
+    c
+}
+
+/// Reads the rest of `[rip + name + n]` from behind `rip` into `got`.
+fn relative(c0: Cursor, bits: i64) -> Cursor {
+    let mut c = eat(c0, "+");
+    c = name(c, "expected a name");
+    c = last_part(c);
+    c.name.add = c.num;
+    c.got = inst.Operand.Rip(bits: bits, to: c.name);
+    c
+}
+
+/// Reads the end of an address: `+ n` or `- n` into `num`, as `addend` does, and `]`.
+fn last_part(c0: Cursor) -> Cursor {
+    let from = c0.pos;
+    let mut c = addend(c0);
+    let at = blanks(c.src, c.pos);
+    if byte(c.src, at) != 93 {
+        return wrong(c, at, if c.pos == from { "expected `+`, `-` or `]`" } else { "expected `]`" });
+    }
+    c.pos = at + 1;
+    c
+}
