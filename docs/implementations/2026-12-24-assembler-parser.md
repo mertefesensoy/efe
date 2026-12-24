@@ -139,6 +139,15 @@ made at least one test fail. For each test, one that it noticed:
 | `changed_text_is_read_or_refused` | `\400` was accepted; `next` read on after an error |
 | `nothing_is_copied_twice` | a second variable held the list of numbers, operands or bytes, which only this test noticed |
 
+**The whole workspace.** On the final code, all on Windows:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | nothing to change |
+| `cargo clippy --workspace --all-targets -- -D warnings` | no warning |
+| `cargo test --workspace` | 1,210 tests passed, none failed, 1 is ignored (`footprint`, which was so before) |
+| `EFE_ASMTEXT_MUTANTS=150000 EFE_ASMTEXT_SEED=77 cargo test -p efe_cli --test asm_text changed_text -- --nocapture` | passed: 24,402 of 150,000 changed texts were accepted, and the two readers agree on all of them |
+
 Two faults were found by the tests while writing, and both would have stopped the interpreter:
 negating a refused 2^63, and a slice that ended before it began, in the message on a fill byte.
 
