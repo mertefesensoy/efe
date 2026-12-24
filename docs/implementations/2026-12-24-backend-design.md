@@ -115,6 +115,9 @@ an offset of at least 4 is an error outside a short list of places. Tried with 2
 on to the last byte: the stub for `WriteFile` gives the number of bytes or the error. On a full pipe that doesn't
 wait, Windows reported success with 0 bytes, so that is an error, not another try.
 
+**Section 12 says what increment 1 needs:** the runtime's functions, its variables, `_start`, and every message. The
+runtime may use only what its own increment compiles; a sample with exact products and quotients of 128 bits does.
+
 **F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
 key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
 

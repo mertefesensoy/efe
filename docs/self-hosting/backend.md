@@ -138,13 +138,14 @@ instead:
 
 | Functions | Become |
 |---|---|
-| `load8` to `load64`, `store8` to `store64`, `state()` | One `mov`, or one `lea` for the address of the runtime's variables |
+| `load8` to `load64`, `store8` to `store64` | One `mov`. Every load gives a `u64`, with zeros above, and every store takes one and stores its low bytes |
+| `state()`, `buffer()`, `places()`, `lines()`, `files()`, `source()`, `frame()` | One `lea` or `mov`: the runtime's variables, the output buffer, the tables of section 9, and the `rbp` of the function that asks |
 | `plain(at)` | Nothing: it gives back `at`, and marks memory without a header (section 6, the third net) |
 | `text("…")`, `node("str")` | One `lea`: the address of a constant string, or of a static type node (section 11) |
 | `keep`, `drop`, `drop_later`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
 | `link`, `linked` | The chain of dead objects, also in `count.efe` |
 | `copy`, `copy_up`, `fill` | A call of `rt.raw.copy` and so on, in `runtime/raw.s` |
-| `write_file`, `virtual_alloc` and so on, one for each Windows function | A call of its stub in `runtime/raw.s` |
+| `write_file`, `virtual_alloc` and so on, one for each Windows function | A call of its stub in `runtime/raw.s` (section 7) |
 
 **What tells the two apart is the role of the module, never the name `raw`.** The backend looks up a
 replacement only while it compiles the module it was given as the runtime. Nothing in the program's
@@ -621,7 +622,7 @@ fn.squares:
 /// `xs` with the item of code `c` and payload `p` at its end. Takes both.
 pub fn push(xs: u64, c: u64, p: u64) -> u64 {
     let n = raw.load64(xs + 16);
-    let tag = u64(raw.load32(xs + 4));
+    let tag = raw.load32(xs + 4);
     // A number of the type the list stores already, room for it, and nobody else holds the list.
     if tag == c && c >= 1 && c <= 16 && n < raw.load64(xs + 24) && raw.sole(xs) {
         let step = width(c);
@@ -681,8 +682,8 @@ changes.
      `[rax]`, `[rax + 0]`, `[rax + 2]`, `[rax - 8]`, `[rax + rcx*8]` and `[rcx*8]` are errors;
    - or it starts from `rsp` or `rbp`;
    - or it is `[rip + name]` and the name isn't an object's. The word of the label says that: `str`,
-     `empty`, `none` and `node` are objects, while `const`, `places`, `lines`, `files`, `text`,
-     `rt.raw.…` and `global.…` aren't.
+     `empty`, `none` and `type` (a type node) are objects, while `const`, `places`, `lines`,
+     `files`, `text`, `rt.raw.…` and `global.…` aren't.
 
    Three things have no such operand and are errors as well: `lea rdx, [rax - 16]`, after which
    `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call of `rt.raw.copy`,
@@ -1273,8 +1274,8 @@ and `get_or` is never called. It still counts as one call and one block, the arm
 
 If either is, the code jumps to a cold block that makes the **ordinary call** of `fn.std.get_or`.
 That call reaches its own check and reports the error, with the same text, place and notes. So
-nothing about the error is written twice. The seed of 17c4f1f counts neither here, until EFE changes
-it.
+nothing about the error is written twice. The seed counts both too, in the same order (decision
+303).
 
 **When none of it is printed.** Without a cycle in the call graph, the deepest chain is known. (A
 `get_or` that moves is a call in this graph too.) If it is below 1,000, calls aren't counted. If no
@@ -1701,7 +1702,8 @@ four numbers, in both types and both ways.
 |---|---|---|
 | Decimal text of integers up to 128 bits and of floats, `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
 | Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
-| `_start`, `copy`, `copy_up`, `fill`, the processor check, one stub for each Windows function, the kernels of increment 8 | Assembly text, `runtime/raw.s` | Natively |
+| `copy`, `copy_up`, `fill`, the processor check, one stub for each Windows function, the kernels of increment 8 | Assembly text, `runtime/raw.s` | Natively |
+| `_start`, since it calls the program's initializers | Printed by the backend | Natively |
 | Loads, stores and count changes | Printed in place | Natively |
 
 - **Efe on `raw` uses numbers only:** no `str`, list, struct or tensor, because those would call the
@@ -1792,7 +1794,9 @@ of the file.
 
 Output collects in a buffer in `.bss` and goes out when it is full, before an error report, and at
 exit. To a console it goes out after each line, through `WriteConsoleW`, since a console may not
-expect UTF-8. A file is written to a temporary name and then renamed, as in the seed.
+expect UTF-8. (That comes with increment 3. Until then everything goes through `WriteFile`, and only
+a console may show other letters than ASCII wrongly.) A file is written to a temporary name and then
+renamed, as in the seed.
 
 **The processor check** (P6). Every register is free here:
 
@@ -1904,7 +1908,7 @@ need a row:
 | `vminps` `vminpd` | `y,y,y` | `vminps ymm1, ymm2, ymm1`<br>`vminpd ymm1, ymm2, ymm1` | K4 |
 | `vcmpps` `vcmppd` | `y,y,y,i` | `vcmpps ymm4, ymm1, ymm2, 3`<br>`vcmppd ymm4, ymm1, ymm2, 1` | K2, K4, K7 |
 | `vandps` | `y,y,y` | `vandps ymm1, ymm1, ymm5` | K2, K7 |
-| `vandnps` | `y,y,y` | `vandnps ymm1, ymm4, ymm1` | K2 |
+| `vandnps` | `y,y,y` | `vandnps ymm1, ymm4, ymm1` | K2, K7 |
 | `vorps` | `y,y,y` | `vorps ymm1, ymm1, ymm4` | K4, K7 |
 | `vxorps` | `y,y,y` | `vxorps ymm1, ymm1, ymm1` | K1, K2 |
 | `vcvtph2ps` | `y,m` | `vcvtph2ps ymm1, xmmword ptr [rcx + rax*2]` | K6 |
@@ -1976,9 +1980,9 @@ stderr, exit status and files, byte for byte.
 
 | # | Adds | Compared on |
 |---|---|---|
-| 1 | **First executable.** `raw`, so the runtime is Efe from the start; `i64`, `u64`, `u8`, `bool`; printing them and constant text; errors with places and notes; the call limit; stack probes; unwind tables | Constants, recursion, each overflow, 1,000 and 1,001 calls, a large frame |
+| 1 | **First executable.** `raw`, so the runtime is Efe from the start; `i64`, `u64`, `u8`, `bool`, and conversions between the first three; printing them and constant text; errors with places and notes; the call limit; stack probes; unwind tables | Constants, recursion, each overflow, 1,000 and 1,001 calls, a large frame |
 | 2 | **Scalars and flow.** The other scalars but the narrow floats; ranges, `match`, globals, bits, conversions, weak numbers; the block limit | Generated scalar programs, and each error at the edges of each type |
-| 3 | **Memory and text.** The allocator, counts, moves, `str`. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times |
+| 3 | **Memory and text.** The allocator, counts, moves, `str`, also on a console. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times |
 | 4 | **Records and lists.** Structs, enums, lists, generic functions, `==` and printing of all of them | `examples/enums.efe`. A list of 1,000,000 nodes, built, compared, printed and freed, at 32 bytes a node |
 | 5 | **Maps and files.** Also `main` with arguments and `Result`, and D11's tensor operations | **The IR reader, compiled natively, reprints every golden** |
 | 6 | **Self-compilation.** What the backend's own source still needs, listed from its IR | The compiler compiled by itself gives its own bytes again |
@@ -1986,17 +1990,142 @@ stderr, exit status and files, byte for byte.
 | 8 | **Tensors.** All shapes and types, the kernels, the narrow floats, sizes as variables | `examples/hello.efe`, and the rules of section 10 with special values |
 | 9 | **Layers and random numbers** | The forward passes of both examples |
 
+- **Before increment 3,** whatever the second independent check finds in section 6 is corrected (the
+  owner's decision).
+- **Before increment 4, the model of section 6 is extended** to parts that are taken out before a
+  branch and put back after it, such as `s.xs = push(s.xs, if c { 1 } else { 2 })`, also with a
+  `return` inside (the owner's decision). Until a pattern has gone through the model, the backend
+  doesn't take the part: it shares it, which copies and stays correct.
 - `grad`, and functions marked `tape`, stop at their place until the compiler derives gradients at
   compile time, which is a later project.
 - By their own ops and those they call, 134 of the IR reader's 201 bodies are covered after
   increment 4, and all after 5 (counted on its IR). It has no `check` and no `unknown`. That is why
   gradual code can come after self-compilation.
 
+### What increment 1 needs
+
+**The runtime may use only what its increment compiles,** since the same backend compiles it. So in
+increment 1 it has `if`, `while`, `let mut`, calls, `+ - * / %`, comparisons and conversions between
+`i64` and `u64`, and no `for`, `match`, shifts, `&`, `wrapping_mul` or globals. That is enough: the
+upper half of a product comes from parts of 32 bits, made with `/` and `%`, and the decimal text of
+two words from a long division by 10^19 (run in the seed, against Python).
+
+**What generated code calls.** Arguments are words, as everywhere (section 7). A `u8` is passed as a
+`u64`. An address is a `u64`, and "text" means the address of a constant `str`. Everything else in
+the runtime is internal, and its names are free.
+
+| Function | What |
+|---|---|
+| `rt.start.begin()` | Asks for the handle of stdout. `_start` calls it first |
+| `rt.start.finish(status: u64)` | Writes what is left in the buffer, and ends the program |
+| `rt.print.int(v: i64)`, `rt.print.uint(v: u64)`, `rt.print.bool(v: bool)` | One value. `uint` is also for `u8` |
+| `rt.print.text(s: u64)` | The bytes of a text. Also for `()` and for the name of an argument: `print(n: 4)` prints `n: 4` |
+| `rt.print.space()`, `rt.print.line()` | Between two values, and at the end |
+| `rt.fail.add_i64(a: i64, b: i64)`, `sub_i64`, `mul_i64` | An overflow. The function computes the exact result again for its message |
+| `rt.fail.add_u64(a: u64, b: u64)`, `sub_u64`, `mul_u64`, `neg_u64(a: u64)` | The same |
+| `rt.fail.edge_i64(op: u64)` | `-x` or `x / -1` of the smallest `i64`. `op` is the text `-` or `/` |
+| `rt.fail.small(op: u64, v: i64, code: u64)` | An overflow of a type below 64 bits, whose exact result `v` is known. `code` is the type's (section 4) |
+| `rt.fail.zero_i64(op: u64, a: i64)`, `zero_u64(op: u64, a: u64)` | `a / 0` or `a % 0`, as `op` says |
+| `rt.fail.convert_i64(v: i64, code: u64)`, `convert_u64(v: u64, code: u64)` | A conversion to the type `code` that doesn't fit |
+| `rt.fail.calls()` | The limit of 1,000 calls |
+| `rt.fail.internal(place: u64)` | A failed check in the runtime itself (section 9) |
+
+No `rt.fail` function returns. The cold block ends with `int3` after the call, which is never
+reached.
+
+**What the runtime calls in `raw`:** `load8`, `load32`, `load64`, `store8`, `store32`, `store64`,
+`text`, `plain`, `state`, `buffer`, `frame`, `places`, `lines`, `files`, `source`, and
+
+| Function | What |
+|---|---|
+| `raw.copy(to: u64, from: u64, n: u64)` | `n` bytes, upwards |
+| `raw.std_handle(which: i64) -> u64` | `GetStdHandle`: -11 is stdout, -12 stderr |
+| `raw.write_file(handle: u64, at: u64, n: u64) -> i64` | Section 7 |
+| `raw.exit(status: u64)` | `ExitProcess`. It doesn't return |
+
+**The runtime's variables** are one block, `rt.raw.state`, in `.data`:
+
+| Offset | Size | What |
+|---|---|---|
+| +0 | 8 | `rt.raw.top`: the `rbp` of `_start`, where the chain of frames ends |
+| +8 | 4 | `rt.raw.calls`: the open calls, -1 before `main` |
+| +12 | 4 | `rt.raw.blocks`, from increment 2 on |
+| +16 | 8 | The handle of stdout |
+| +24 | 8 | The handle that the buffer goes to now: stdout, or stderr while an error is reported |
+| +32 | 8 | How many bytes the buffer holds |
+
+The buffer is `rt.raw.buffer`, 65,536 bytes in `.bss`. An error report first writes out what stdout
+still has, then collects its own text in the same buffer, and writes that to stderr.
+
+**`_start`** of a program without globals. It is a function like the others, with the common
+prologue and an entry in `.pdata`:
+
+```asm
+_start:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 16
+  mov dword ptr [rbp - 4], 0
+  mov qword ptr [rip + rt.raw.top], rbp
+  mov dword ptr [rip + rt.raw.calls], -1
+  call rt.start.begin
+  call fn.main
+  mov qword ptr [rsp], 0
+  call rt.start.finish
+  int3
+```
+
+**Every message of increment 1** (each run in the seed, with status 3). `V` is the exact result, and
+`L` and `H` are the limits of the type:
+
+| When | Message, after `runtime error: ` | Hint |
+|---|---|---|
+| `+ - * /` or `-x` outside the type | `` `+` overflows `i64`: V is outside L to H `` | as below |
+| A product above 2^127 - 1, so only of two `u64` | `` `A * B` overflows `u64`, which holds L to H `` | as below |
+| A divisor of 0 | `integer division by zero: 5 / 0`, `integer remainder by zero: 5 % 0` | none |
+| `u8(300)`, `u64(-1)`, `i64(9223372036854775808_u64)` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | none |
+| A call too many | `too many nested calls: the limit is 1000` | `a recursion this deep usually never ends; check its base case` |
+
+| Hint of an overflow | When |
+|---|---|
+| `` convert first to a type that holds it, as in `u64(x)` `` | An `i64` overflows and `u64` holds V, or the other way round, with `i64(x)` |
+| `` convert to a wider type first, as in `i64(x)` `` | The type has less than 64 bits |
+| `` no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable `` | Neither of the two |
+
+**The shape of a report,** as `render` in `crates/efe_lexer/src/render.rs` makes it. `G` is as many
+spaces as the line's number has digits:
+
+```text
+runtime error: MESSAGE
+G--> PATH:LINE:COLUMN
+G |
+LINE | the source line, as it is
+G | PADDING^^^
+G = help: HINT
+G = note: called from PATH:LINE:COLUMN
+G = note: and 990 more calls
+```
+
+- The column counts characters, not bytes, from 1. The padding has one space for each character
+  before it, but a tab stays a tab.
+- There is one `^` for each character, at least one, and only up to the end of the first line if the
+  expression goes on below. The backend counts them when it compiles (section 9).
+- Ten notes at most, then the line with the rest.
+
+**Strings** in increment 1 are constants with count 0, so nothing counts them yet. `==` on them
+comes with increment 3.
+
+**Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
+byte; the same input gives the same assembly text; the three nets of section 6 find nothing, and
+each finds its mutation; an op of a later increment stops the backend with its place. The programs
+hold every message above, 1,000 and 1,001 calls from `main`, and frames of 4,080, 4,096 and 65,968
+bytes under calls, as section 8 asks.
+
 ### Every form of the IR, and its increment
 
 | Increment | Ops | Built-ins | Constants, patterns, functions, types |
 |---|---|---|---|
-| 1 | `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` `and` `or` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
+| 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` `and` `or` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
 | 2 | `global.get` `convert` `adapt` `range` `for` `match` `pow` `bitand` `bitor` `bitxor` `shl` `shr` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul` | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers; `{integer}` `{float}`, `range` |
 | 3 | `index` of `str`, `convert` to `str` | `len` `format` `parse` | String patterns |
 | 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
