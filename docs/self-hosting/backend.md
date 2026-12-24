@@ -154,6 +154,10 @@ IR can give it that role.
 | `raw.load64(8)` without an import | Compile error: `` `raw` is not defined`` |
 | Its own `raw.efe` with `load64`, imported | An ordinary module. `load64` returns what the user wrote, in the interpreter and natively. |
 
+**The same keeps every other name apart.** The runtime has a module `math/exp.efe`, and a user may
+have one as well. Both files then say `@math.exp.exp`, and the text has `rt.math.exp.exp` and
+`fn.math.exp.exp`.
+
 A user can't spell a name that starts with `rt.` either: the prefix comes from the backend, and an
 Efe identifier has no dot. Whoever passes the backend another runtime file has built another
 toolchain, which isn't a program reaching `raw`.
@@ -165,6 +169,9 @@ toolchain, which isn't a program reaching `raw`.
    interpreter, and its assembly has `fn.raw.load64` with an ordinary body.
 3. An IR file with a call of `@raw.load64` and no such function is refused by the IR reader.
 4. The mutation: with the role check removed, test 2 must fail.
+5. From increment 3 on: a program with its own `math/exp.efe`, whose `exp` adds 1 to an integer,
+   prints 2 for `exp.exp(1)` and `1.0` for the built-in `exp(0.0)`, as the interpreter does (run in
+   the seed).
 
 **A user's own module `raw` is allowed,** and it is an ordinary module (the owner's decision).
 Refusing it would gain nothing in safety, take an ordinary word away from users, and need a rule in
@@ -1417,8 +1424,26 @@ can stop at the first.
 - `exp`, `log`, `sin`, `cos`, `tanh` and float `pow` are the project's own functions, written in
   Efe. The interpreter will use the same ones, so their results are the same bits everywhere, with
   one fixed NaN pattern for each type.
-- **NaN:** any other op may give any NaN. Comparisons of native and interpreted results treat all
-  NaNs as equal, unless both come from those functions.
+- **NaN:** those functions return one fixed pattern for each type, and **`convert` keeps it fixed,**
+  so `f16(exp(x))` has the same bits everywhere too (run: in the seed, and with `vcvtps2ph`,
+  `cvtsd2ss` and the listing for `bf16` in section 12):
+
+  | `f64` | `f32` | `f16` | `bf16` | `f8e4m3` | `f8e5m2` |
+  |---|---|---|---|---|---|
+  | `7ff8000000000000` | `7fc00000` | `7e00` | `7fc0` | `7f` | `7e` |
+
+  For that, a conversion to a narrow type gives a quiet NaN and keeps the sign, as `round.rs` does.
+  Any other op may give any NaN: the processor's own from `0.0 / 0.0` has the sign bit set.
+  Comparisons of native and interpreted results treat all NaNs as equal, unless both come from those
+  functions.
+- **The least numbers are never replaced by 0.** The control register MXCSR has two bits that would
+  do it, "flush to zero" and "denormals are zeros". Microsoft's calling convention says that both
+  are off when a program starts, with rounding to nearest, and that a function that changes them
+  must set them back (read; run: a program without C's runtime starts with `1f80`). So Windows
+  guarantees it, and `_start` sets nothing. The dialect has no `ldmxcsr`, so neither the program nor
+  `raw.s` can change it. A test keeps it so: 2^-149 as an `f32` stays 2^-149 when it is multiplied
+  by 1.0 and is 2^-148 when it is added to itself, and 2^-126 halved is 2^-127, in `ss` and in `ps`
+  instructions.
 
 **Constants beside a halfway point.** The digits lie just above 1 + 1/2 step, or just below 1 + 3/2
 steps, of each type. The bits are what `to_bits` prints, and the next two columns are what another
@@ -1937,9 +1962,9 @@ need a row:
   `vzeroupper`, in the same order.
 - `vcmpps` uses 1 (less, false for NaN) and 3 (either is NaN). `vroundps` uses 8 (nearest, ties to
   even), 9 (down) and 10 (up). `vcvtps2ph` uses 0 (nearest, ties to even).
-- **`bf16` rounds with integers,** as below. The mask of the NaNs has to be shifted down by 16 as
-  well. `vpackusdw` reads its input as signed, so a lane with all 32 bits set is -1 to it, and
-  becomes 0.
+- **`bf16` rounds with integers,** as below. Nothing is added to a NaN, since that could carry into
+  its sign or make it an infinity. Its upper half stays, and 0x40 makes it quiet. So the fixed NaN
+  `7fc00000` becomes `7fc0`, as section 10 asks.
 - **A scalar beside a tensor** is converted once, before the loop, also in `maximum` and `minimum`
   (F15, decision 304).
 
@@ -1951,15 +1976,17 @@ rt.raw.bf16_8:
   mov rdx, qword ptr [rbp + 24]        # where 8 of bf16 go
   vbroadcastss ymm5, dword ptr [rip + const.3]
   vbroadcastss ymm6, dword ptr [rip + const.4]
+  vbroadcastss ymm7, dword ptr [rip + const.5]
   vmovups ymm1, ymmword ptr [rcx]
   vcmpps ymm4, ymm1, ymm1, 3           # all bits where it is a NaN
   vpsrld ymm2, ymm1, 16
   vandps ymm2, ymm2, ymm5              # the lowest bit that stays
-  vpaddd ymm2, ymm2, ymm1
   vpaddd ymm2, ymm2, ymm6              # and 0x7fff: to nearest, ties to even
-  vpsrld ymm2, ymm2, 16
-  vpsrld ymm4, ymm4, 16                # 0xffff, since vpackusdw reads its input
-  vorps ymm2, ymm2, ymm4               # as signed and would make -1 a 0
+  vandnps ymm2, ymm4, ymm2             # but nothing is added to a NaN
+  vpaddd ymm2, ymm2, ymm1
+  vpsrld ymm2, ymm2, 16                # the upper half
+  vandps ymm4, ymm4, ymm7
+  vorps ymm2, ymm2, ymm4               # 0x40 makes a NaN quiet
   vpackusdw ymm2, ymm2, ymm2
   vpermq ymm2, ymm2, 8
   vmovups xmmword ptr [rdx], xmm2
@@ -2167,7 +2194,8 @@ reads another syntax and may choose other encodings.
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
 | `max`, `min`, `maximum`, `minimum` as in section 10, `f32` and `f64` | In assembly against the rules in C: 64 pairs of special values, and 4,680 rows of one to four, in lanes; the pairs one at a time too | None different. With the operands of `minimum` exchanged, 128 were |
 | Where a sum starts | Rust, `f32` and `f64`, 16,104 rows of one to four special values: from the first term, from `-0.0` and from `+0.0`, for `sum` and the terms of `norm`, `softmax` and `cross_entropy` | From `-0.0`, none different. From `+0.0`, only sums of nothing but `-0.0` |
-| The kernel for `bf16` | In assembly against the rule of `round.rs`: every upper half of an `f32` with 8 lower halves, 524,288 numbers with 2,046 NaNs | None different. Without the shift of the mask, all NaNs were wrong |
+| The kernel for `bf16` | In assembly against the rule of `round.rs`: every upper half of an `f32` with 8 lower halves, 524,288 numbers with 2,046 NaNs, now bit for bit also for NaNs | None different. With something added to a NaN, 896 were wrong, and without 0x40, 1,022 |
+| The fixed NaN and the least numbers | `convert` in the seed from `f32` and `f64` to each narrow type; `vcvtps2ph` and `cvtsd2ss` on this processor; MXCSR at the start of a program without C's runtime | As the table of section 10; `1f80` |
 | The integer rules of section 10 | A model on 64-bit words against exact integers in Python: 8 ops for every pair of the nine types, `neg` and `abs`, at the edges, 243,040 results | None different. With the text of the first version, 11,819 were |
 | Integers to `f32`, `f64` and `bf16` | The steps of section 10 in Rust, 3,001,927 integers with those beside every halfway point | None different. Through the nearest `f64`, 84 of the `bf16` ones were |
 | Constants beside a halfway point, all six float types | 30 constants and `parse` of the same digits in the seed, against exact fractions in Python. What the way through `f32` or `f64` gives, also run | All right. Through another type, 18 of the 30 are wrong |

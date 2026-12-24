@@ -115,6 +115,11 @@ an offset of at least 4 is an error outside a short list of places. Tried with 2
 on to the last byte: the stub for `WriteFile` gives the number of bytes or the error. On a full pipe that doesn't
 wait, Windows reported success with 0 bytes, so that is an error, not another try.
 
+**Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
+make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
+starts a program that way, and nothing can change it. The runtime's `math.exp` and a user's module of that name differ
+by `rt.` and `fn.`.
+
 **Section 12 says what increment 1 needs:** the runtime's functions, its variables, `_start`, and every message. The
 runtime may use only what its own increment compiles; a sample with exact products and quotients of 128 bits does.
 
