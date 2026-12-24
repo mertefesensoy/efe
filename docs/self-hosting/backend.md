@@ -1080,38 +1080,81 @@ If stdout is closed early, as by `| head`, the program ends quietly, as in the s
 
 ### Integers
 
-Arithmetic is done in 64 bits, then the result is compared with its type's range. So one set of
-instructions serves every width, where both sides have the same type:
+Every op computes the exact result first, and then compares it with the type of the result. Which
+types stand on the two sides decides how the exact result is found:
 
-| Type | After `add`, `sub`, `imul` in 64 bits |
+| The two sides | The exact result |
 |---|---|
-| `i64` | `jo` |
-| `u64` | `add` and `sub`: `jb`. Product: `mul`, then `jo` |
+| Both of at most 32 bits, also two different types | One word always holds it. A product of two `u32` is read without sign. |
+| Both `i64`, or two weak integers of code 17 | One word, unless `jo` |
+| Both `u64` | One word, unless `jb` after `add` and `sub`, or `jo` after `mul` |
+| **Any other pair with a 64-bit type in it,** or a weak integer of code 18 | Two words, as below |
+
+The last row isn't rare. A typed scalar beside a tensor of another integer type isn't converted
+first, so `[2]` in `i8` times `9223372036854775807_i64` is 18446744073709551614, an error (run). In
+one word it would be -2, which fits `i8`.
+
+**Then the range.** For one word:
+
+| Type | Does the word fit? |
+|---|---|
+| `i64` `u64` | Yes |
 | `i8` `i16` `i32` | `movsx` or `movsxd` from the narrow part, `cmp`, `jne` |
 | `u8` `u16` | `cmp` with the largest value without sign, `ja` |
 | `u32` | `mov ecx, eax`, `cmp rcx, rax`, `jne` |
 | `i4` | `cmp` with -8 and with 7 |
 
-- **A `u64` beside a signed number** needs two words. It happens where a typed scalar stands beside
-  a tensor of another integer type, which isn't converted first, and between weak integers of codes
-  17 and 18. With 18446744073709551615 in a `tensor[u64; 1]`, adding `-1_i64` gives
-  18446744073709551614 and is no error (run), although the carry is set. Each side is widened by its
-  own sign, and `add` with `adc`, or `sub` with `sbb`, gives the exact result. A product multiplies
-  the sizes without their signs, with `mul`, and puts the sign back. Then the two words are compared
-  with the range. A comparison looks at the sign of the signed side first: `-1` is below every
-  `u64`. Narrower types can't meet this problem, since all their values fit `i64`. A checked program
-  needs it from increment 2 on, for weak integers.
-- **`neg`** is `neg` and `jo`, or an error for any unsigned value but 0.
+- **`neg`, `abs` and `/` need this check too.** `-a` with `a` = -128 in `i8` is 128, which 64 bits
+  hold and `i8` doesn't. The same goes for `abs(a)` and `a / -1_i8` (run). For `i64`, `neg` sets the
+  overflow flag. `abs` is `neg` for a negative number and nothing for the others. `neg` of an
+  unsigned value is an error for any but 0.
+- **Two words** are a number with 128 bits. Each side is widened by its own sign. `add` with `adc`,
+  or `sub` with `sbb`, gives the exact result. A product multiplies the sizes without their signs,
+  with `mul`, and puts the sign back. `/` and `%` divide the sizes without their signs, with `div`:
+  a quotient is negative if the signs differ, and a remainder has the sign of the left side. So
+  `[18446744073709551615]` in `u64`, `% -10_i64`, is `[5]` (run). `&`, `|` and `^` work on each
+  word. Then the two words are compared with the range.
+- **`&`, `|` and `^` stay in range** only if both sides have the same type. `[-1]` in `i8`,
+  `& 255_u64`, is an error with the number 255 (run).
+- **A comparison** of a signed and an unsigned side looks at the sign first: `-1` is below every
+  `u64`.
 - **Division:** a divisor of 0 is an error. `idiv` traps when the smallest `i64` is divided by -1,
   so -1 goes another way: `neg` and `jo` for `/`, and 0 for `%`, which is what the seed gives (run).
+- **`!`** is `not` for a signed type, and `xor` with the largest value for an unsigned one.
 - **Shifts:** one unsigned `cmp` of the count with the width covers negative counts too. `shl` keeps
-  the low bits.
+  the low bits. The result has the type of the left side.
 - **`pow`** computes in two words, a signed 128-bit number, and compares only the final result with
   the type, because the message prints it: `10 ** 19` as `i64` says that 10000000000000000000 is
   outside. It squares while bits of the exponent are left, and not once more after the last one. If
-  a step passes 128 bits, or the exponent is above 2^32 - 1, the error is the other form,
-  `` `10 ** 40` overflows `i64`, which holds … ``. So `1 ** 4294967296` is an error too, as in the
-  seed (all run).
+  a step passes 128 bits, the error is the other form,
+  `` `10 ** 40` overflows `i64`, which holds … `` (run). An exponent above 2^32 - 1 is that error
+  too, but for the numbers 0, 1 and -1, whose powers repeat (PR 43, not merged). The seed at 17c4f1f
+  still stops at `1 ** 4294967296`.
+
+**Weak integers** have a range of their own, from increment 2 on, since `let a = 10;` makes a number
+that stays weak until a use gives it a type:
+
+| Op | The result |
+|---|---|
+| `+` `-` `*` `/` `%` `**` `&` `\|` `^` with two weak sides | Code 17 if it fits `i64`, else code 18 if it fits `u64`, else an error. It names `u64` if the number is above 0, and `i64` if it is below |
+| `neg` `abs` `!` `<<` `>>` | The code of the operand, or of the left side, and an error if it doesn't fit that |
+
+| With `a` = 2^63 - 1, `b` = 2^63, `m` = -2^63 | Result (run) |
+|---|---|
+| `a + 1`, `a * 2 + 1`, `0 - m`, `m / -1`, `10 ** 19` | Fine, with code 18 |
+| `0 - b`, `b - b`, `b & 5` | Fine, with code 17 |
+| `a * 2 + 2` | An error that names `u64` |
+| `-1 ^ b` | An error that names `i64`: -9223372036854775809 |
+| `-m`, `abs(m)` | An error that names `i64`, though `0 - m` is fine |
+| `-b` | An error that names `u64` |
+| `1 << 63`, `b << 1`, `!1` | -2^63, 0, -2 |
+
+**On tensors, in two rounds.** An elementwise op computes the exact result of *every* element first.
+A division by zero, a negative power, or a power past 128 bits stops at that element. Only then is
+the first result that doesn't fit an error. So `[-128, 1] / [-1, 0]` in `i8` reports `1 / 0`, and
+not the 128 before it (run). A loop therefore remembers the first element that doesn't fit, goes on
+to the end, and stops at once only for the other three. `neg`, `abs` and `!` have no such error, and
+can stop at the first.
 
 ### Floats
 
@@ -1125,6 +1168,20 @@ instructions serves every width, where both sides have the same type:
 - `neg` and `abs` change the sign bit in an integer register.
 - A float becomes an integer after a range check in `f64`, with `cvttsd2si`. A `u64` of 2^63 or more
   has its own way.
+- **Every conversion to a float rounds once** (F4):
+
+  | From | To | How |
+  |---|---|---|
+  | `f64` | `f16` `bf16` `f8e4m3` `f8e5m2` | From its bits, with integers, as the seed's `round.rs` does. **Never through `f32`:** `f16(1.0004882812509095_f64)` has the bits 15361, and 15360 through `f32` (run) |
+  | `f32` | the same | The same way, since it is an `f64` too. For whole tensors, K6 and K7 of section 12 |
+  | An integer | `f32` `f64` | `cvtsi2ss` or `cvtsi2sd` from the 64-bit register. A `u64` of 2^63 or more is halved first, with the last bit set if a 1 was cut off, then converted and doubled |
+  | An integer | `f16` `bf16` `f8e4m3` `f8e5m2` | It is cut to its 53 leading bits, with the last one set if anything but zeros was cut off. That is an `f64`, which is then rounded as above. The nearest `f64` would be wrong: it can land exactly halfway (PR 43, not merged) |
+
+- **A scalar of another float type** beside a tensor is converted before an arithmetic op, to the
+  type the op computes in: `f32`, or `f64` for an `f64` tensor. That holds for `maximum` and
+  `minimum` as for `add` (F15). A weak scalar first takes the tensor's own type. **A comparison
+  converts nothing** but a weak scalar, and is exact, in `f64`: `[0.1]` in `f32`, `== 0.1_f64`, is
+  `[false]` (run; the IR text doesn't say it).
 - Constants are printed as bits. The backend gets them with `to_bits(parse_f32(digits))`, which
   rounds once.
 - `exp`, `log`, `sin`, `cos`, `tanh` and float `pow` are the project's own functions, written in
@@ -1283,6 +1340,22 @@ which is exact, and the result is rounded once to the element type.
   that is the rule above. Any loop order that keeps k rising for each element gives the same bits.
 - Integers are exact, so their order is free, apart from the stop at 128 bits in `@`.
 
+**The order inside an element.** These ops give the seed's bits only with the seed's own steps, each
+rounded (read in `builtins.rs` and `rng.rs`):
+
+| Op | Steps |
+|---|---|
+| `gelu` | q = ((k × x) × x) × x, then (0.5 × x) × (1 + tanh(c × (x + q))), with k = 0.044715 |
+| its c | √(2 / π), each step in the element's own type. In `f32` that is `0x3f4c4229`, one below the `f32` nearest to √(2/π). In `f64` it is `0x3fe9884533d43651`. |
+| `sigmoid` | 1 / (1 + exp(-x)) |
+| One draw of `normal`'s z | u = `unit`, v = `unit`. r = √(-2 × log(1 - u)), w = (2 × π) × v. It gives r × cos(w), and keeps r × sin(w) for the next draw of the same precision. All in `f64` |
+| `unit` | The top 53 bits of the next random word × 2^-53 for a typed `f64`, else the top 24 × 2^-24 |
+| `normal`, `uniform` | mean + std × z, and low + (high - low) × u, in `f64`. Unless the type is a typed `f64`, that is rounded to `f32`, and then to the type |
+| `sample` | The target is `unit` × the sum of the weights. The result is the first index whose running sum is above it. If rounding leaves none, it is the last index with a weight above 0 |
+
+Grouping the powers of `gelu` as k × (x × x × x) changes x + q for 6,638 of 80,001 values of x
+between -4 and 4 (run, in C).
+
 **What vector code may do.** It must compute each result with its own additions, in order. So lanes
 may run over *different results*, never over the terms of one:
 
@@ -1341,9 +1414,10 @@ rt.raw.matmul_f32_16:
 The multiplication and the addition stay two instructions, and `ymm1` receives the products for
 rising k. Run against the plain loop: 32,000 elements, none different.
 
-**`max`, `min`, `maximum` and `minimum`** (F13). The first of equal numbers wins: for
-`maximum(a, b)` and `minimum(a, b)` that is `a`. `vmaxps` and `vminps` give their *last* operand
-when both are zeros or one is NaN, so the number to keep stands last:
+**`max`, `min`, `maximum` and `minimum`** (F13, F15). `maximum` and `minimum` convert their operands
+as `add` does. Then the first of equal numbers wins: for `maximum(a, b)` and `minimum(a, b)` that is
+`a`. `vmaxps` and `vminps` give their *last* operand when both are zeros or one is NaN, so the
+number to keep stands last:
 
 | | In lanes | One at a time |
 |---|---|---|
@@ -1552,8 +1626,36 @@ need a row:
   `vzeroupper`, in the same order.
 - `vcmpps` uses 1 (less, false for NaN) and 3 (either is NaN). `vroundps` uses 8 (nearest, ties to
   even), 9 (down) and 10 (up). `vcvtps2ph` uses 0 (nearest, ties to even).
-- `bf16` rounds with integers: add 0x7FFF and the lowest bit that stays, shift down by 16, and set
-  all bits where the number was NaN.
+- **`bf16` rounds with integers,** as below. The mask of the NaNs has to be shifted down by 16 as
+  well. `vpackusdw` reads its input as signed, so a lane with all 32 bits set is -1 to it, and
+  becomes 0.
+- **A scalar beside a tensor** is converted once, before the loop, also in `maximum` and `minimum`
+  (F15). The seed at 17c4f1f still compares those two in `f64`, until EFE changes it.
+
+```asm
+rt.raw.bf16_8:
+  push rbp
+  mov rbp, rsp
+  mov rcx, qword ptr [rbp + 16]        # 8 numbers of f32
+  mov rdx, qword ptr [rbp + 24]        # where 8 of bf16 go
+  vbroadcastss ymm5, dword ptr [rip + const.3]
+  vbroadcastss ymm6, dword ptr [rip + const.4]
+  vmovups ymm1, ymmword ptr [rcx]
+  vcmpps ymm4, ymm1, ymm1, 3           # all bits where it is a NaN
+  vpsrld ymm2, ymm1, 16
+  vandps ymm2, ymm2, ymm5              # the lowest bit that stays
+  vpaddd ymm2, ymm2, ymm1
+  vpaddd ymm2, ymm2, ymm6              # and 0x7fff: to nearest, ties to even
+  vpsrld ymm2, ymm2, 16
+  vpsrld ymm4, ymm4, 16                # 0xffff, since vpackusdw reads its input
+  vorps ymm2, ymm2, ymm4               # as signed and would make -1 a 0
+  vpackusdw ymm2, ymm2, ymm2
+  vpermq ymm2, ymm2, 8
+  vmovups xmmword ptr [rdx], xmm2
+  vzeroupper
+  pop rbp
+  ret
+```
 
 Integer tensors, `f8e4m3`, `f8e5m2`, conversions between `f32` and `f64`, and comparisons that give
 `bool` tensors are scalar loops at first.
@@ -1622,9 +1724,12 @@ reads another syntax and may choose other encodings.
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
 | `max`, `min`, `maximum`, `minimum` as in section 10, `f32` and `f64` | In assembly against the rules in C: 64 pairs of special values, and 4,680 rows of one to four, in lanes; the pairs one at a time too | None different. With the operands of `minimum` exchanged, 128 were |
 | Where a sum starts | Rust, `f32` and `f64`, 16,104 rows of one to four special values: from the first term, from `-0.0` and from `+0.0`, for `sum` and the terms of `norm`, `softmax` and `cross_entropy` | From `-0.0`, none different. From `+0.0`, only sums of nothing but `-0.0` |
+| The kernel for `bf16` | In assembly against the rule of `round.rs`: every upper half of an `f32` with 8 lower halves, 524,288 numbers with 2,046 NaNs | None different. Without the shift of the mask, all NaNs were wrong |
+| The integer rules of section 10 | A model on 64-bit words against exact integers in Python: 8 ops for every pair of the nine types, `neg` and `abs`, at the edges, 243,040 results | None different. With the text of the first version, 11,819 were |
+| Integers to `f32`, `f64` and `bf16` | The steps of section 10 in Rust, 3,001,927 integers with those beside every halfway point | None different. Through the nearest `f64`, 84 of the `bf16` ones were |
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
 | The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
-| Powers, and `u64` beside a negative number | In the seed | As in section 10 |
+| Powers, mixed integer types, weak integers, and which error of a tensor comes first | In the seed, each example that section 10 marks as run | As in section 10 |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
