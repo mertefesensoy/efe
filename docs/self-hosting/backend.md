@@ -1062,20 +1062,21 @@ own `RtlCaptureStackBackTrace` returned 62 frames, the most it was asked for (ru
 The limits make the stack's need a number that the backend knows:
 
 ```text
-the largest frame of main and the initializers + 1,000 × the largest other frame
+the largest frame of main and the initializers + 1,001 × the largest other frame
     + the deepest path in the runtime + 1 MiB for Windows
 ```
 
-A frame here is `N` + 16, with the pushed `rbp` and the return address. The runtime's functions
-aren't counted by the limit, so its call graph must have no cycle, which the backend checks, and its
-deepest path is a sum.
+A frame here is `N` + 16, with the pushed `rbp` and the return address. It is 1,001 and not 1,000,
+because the call that is refused has its whole frame on the stack already: the check stands behind
+`sub rsp` and the probes. The runtime's functions aren't counted by the limit, so its call graph
+must have no cycle, which the backend checks, and its deepest path is a sum.
 
 - The executable reserves 64 MiB and commits 4 KiB. If the need is larger, the backend refuses the
-  program and names the function (P7). With 1,000 calls that allows a frame of 65,968 bytes, about
-  8,200 homes.
+  program and names the function (P7). That allows a frame of 65,968 bytes, about 8,200 homes, and
+  leaves 10,304 bytes for `main` and the runtime.
 - If the simple sum is too large, the backend uses the call graph. A function that isn't on a cycle
   is open at most once at a time, so its frame counts once, and only the largest frame on a cycle
-  counts 1,000 times.
+  counts 1,001 times.
 - The IR reader's largest frame is 646 words, 5,184 bytes with the rest. 1,001 of them are 5.2 MB
   (measured on its IR).
 
