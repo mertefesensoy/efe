@@ -39,9 +39,8 @@ The expected bytes were worked out by hand from the processor manual's tables, n
 
 ## Verification
 
-- **In CI:** draft PR 42, commit 3f0e310, on `ubuntu-26.04` with `Ubuntu LLVM version 22.1.2` in the log:
-  134 cases, 0 wrong, in 13 seconds. The six jumps at the limits of one byte came later and haven't run
-  there yet.
+- **In CI:** draft PR 42, commit 4c9aff3, on `ubuntu-26.04` with `Ubuntu LLVM version 22.1.2` in the log:
+  140 cases, 0 wrong. The first run, commit 3f0e310, had 134 of them and took 13 seconds.
 - **By hand, on Windows 11:** all 140 cases through the LLVM 22.1.2 inside rustc 1.95.0
   (`global_asm!`), all equal. Two needed a second run, because rustc had failed to load `core` while
   memory was short. The script for this isn't in the repository.
