@@ -194,7 +194,19 @@ def tanh_points(t, r):
 
 # Arguments of f32 whose exact results lie nearest to the middle between two floats. The
 # run over all 2^32 inputs finds them (see the record).
-HARD = {"exp": (), "log": (), "sin": (), "cos": (), "tanh": ()}
+HARD = {
+    "exp": (
+        0x337FFFFF, 0x33800000, 0x343FFFFF, 0x34DFFFFD, 0x356FFFF9, 0x35F7FFF1, 0x367BFFE1, 0x36FDFFC1,
+        0x377EFF81, 0x383A3EF1, 0x38AD9E29, 0x38E69CC1, 0x39C6BE5B, 0x39E5BB1D, 0x3A7BCD08, 0x3C971AAA,
+        0x3CAFFE2E, 0x3D1A274E, 0x3FE67199, 0x4001B249, 0x40315B33, 0x4034D02B, 0x41CBF87B, 0x4288942B,
+        0xB3000000, 0xBAE0E25C, 0xBBB70EE8, 0xBBF0EDF1, 0xBC2A461A, 0xBCB8F40F, 0xC0781533, 0xC13D6631,
+        0xC16912CD, 0xC2B2E798,
+    ),
+    "log": (),
+    "sin": (),
+    "cos": (),
+    "tanh": (),
+}
 
 FUNCTIONS = {
     "exp": (exp, exact.exp, exp_points),

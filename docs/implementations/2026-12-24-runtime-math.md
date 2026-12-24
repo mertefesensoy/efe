@@ -147,12 +147,14 @@ sign, seven squarings instead of eight, ties rounded up, a wrong quadrant.
 
 ### 4.2 The reference files
 
-`exp.txt` and `log.txt` hold, as bits in hex:
+One file for each function holds, as bits in hex:
 
-- `f32`: 957 and 900 points, each with the nearest `f32` and the rest up to the exact value in 1/65536 of
+- `f32`: 900 to 963 points, each with the nearest `f32` and the rest up to the exact value in 1/65536 of
   the distance between floats there, so a test measures an error instead of just seeing one. They are
   chosen by kind: any argument, near overflow, subnormal arguments and results, around the
-  smallest normal result, near 1, and where a table changes from one entry to the next.
+  smallest normal result, near 1, and where a table changes from one entry to the next. For `sin` and
+  `cos` also the 20 largest `f32`s and, for each power of 2 from `2^-23` to `2^104` times a whole number
+  of 24 bits, one that lies close to a multiple of `pi/2`.
 - `f8e4m3` and `f8e5m2`: the results of all 256 patterns.
 - `f16` and `bf16`: one hash per 256 patterns, over all 65,536 of them. FNV-1a with 64 bits, over
   each result's low byte and then its high byte.
@@ -234,7 +236,7 @@ needed: about `2^30` arguments of either function have a result that isn't trivi
 of `2^-53` would make one or two of them wrong. Below 1/32 the angle is its own `r`, exactly.
 
 Measured as for `exp`: at most `2^-59.8` from the exact result at 5,000 arguments each of any size, up
-to 100, and from 1/64 to 1/8, and `2^-64.3` at 105 arguments chosen close to multiples of `pi/2`, one
+to 100, and from 1/64 to 1/8, and `2^-64.3` at 128 arguments chosen close to multiples of `pi/2`, one
 for each power of 2.
 
 ### 4.6 `tanh` in `f32`
@@ -306,6 +308,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `one_nan_for_each_type` | The bits of the NaN, for each NaN of the 8- and 16-bit types and eight of `f32` |
 | `every_narrow_pattern` | All patterns of `f16`, `bf16`, `f8e4m3` and `f8e5m2` |
 | `the_scalar_form_gives_the_same` | Scalar and wide form at each reference point |
+| `a_sum_is_rounded_once` | `parts.round32` on sums on, beside and one `f64` away from the middle between two `f32`s |
 | `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
 | `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |

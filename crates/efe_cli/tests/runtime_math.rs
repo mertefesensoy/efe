@@ -517,6 +517,60 @@ fn one_nan_for_each_type() {
     }
 }
 
+/// `parts.round32` on sums that are the middle between two `f32`s, or a tiny step beside it.
+/// Rounded to an `f64` first, such a sum is the middle itself, and the step is lost.
+#[test]
+fn a_sum_is_rounded_once() {
+    let entry = "import math.parts as parts;
+fn main(args: list[str]) {
+    for i in 0..len(args) / 2 {
+        let high = f64_from_bits(parse_u64(args[2 * i]));
+        let low = f64_from_bits(parse_u64(args[2 * i + 1]));
+        print(to_bits(parts.round32(high, low)));
+    }
+}
+";
+    let two = |e: i32| 2.0_f64.powi(e);
+    // A middle; the `f32`s below and above it, as bits; and whether the lower one is even.
+    let middles = [
+        (1.0 + two(-24), 0x3F80_0000, 0x3F80_0001, true),
+        (1.0 + 3.0 * two(-24), 0x3F80_0001, 0x3F80_0002, false),
+        (2.0 - two(-24), 0x3FFF_FFFF, 0x4000_0000, false),
+        (two(-150), 0x0000_0000, 0x0000_0001, true),
+        (3.0 * two(-150), 0x0000_0001, 0x0000_0002, false),
+        (two(-126) - two(-150), 0x007F_FFFF, 0x0080_0000, false),
+        (two(128) - two(103), 0x7F7F_FFFF, 0x7F80_0000, false),
+    ];
+    let mut cases = vec![(0.0, 0.0, 0), (1.0, two(-90), 0x3F80_0000)];
+    for (middle, below, above, even) in middles {
+        for (sign, s) in [(1.0, 0), (-1.0, 1 << 31)] {
+            let (m, step) = (sign * middle, sign * middle * two(-70));
+            cases.push((m, 0.0, s | if even { below } else { above }));
+            cases.push((m, step, s | above));
+            cases.push((m, -step, s | below));
+            // One `f64` beside the middle, and a quarter of a step back towards it.
+            let beside = |bits: u64| sign * f64::from_bits(bits);
+            let (down, up) = (beside(middle.to_bits() - 1), beside(middle.to_bits() + 1));
+            cases.push((down, m * two(-56), s | below));
+            cases.push((up, -m * two(-56), s | above));
+        }
+    }
+    let args: Vec<String> = cases
+        .iter()
+        .flat_map(|(high, low, _)| [high, low].map(|v| v.to_bits().to_string()))
+        .collect();
+    let program = compile(false, entry);
+    let out = String::from_utf8(on_a_large_stack(|| run(&program, &args))).expect("numbers");
+    let got: Vec<u32> = out.lines().map(|l| l.parse().expect("a number")).collect();
+    assert_eq!(got.len(), cases.len());
+    for ((high, low, want), got) in cases.iter().zip(got) {
+        assert!(
+            got == *want,
+            "{high:e} + {low:e}: {got:08x}, not {want:08x}"
+        );
+    }
+}
+
 #[test]
 fn every_narrow_pattern() {
     for f in FUNCTIONS {
