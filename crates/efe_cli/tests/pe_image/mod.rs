@@ -1,6 +1,7 @@
 //! A checker and a loader for Windows programs (PE32+, x86-64), written from
-//! Microsoft's description of the format. They share nothing with the writer in
-//! `compiler/pe/`, neither code nor constants (decision pe-4 of its record).
+//! Microsoft's description of the format, without the writer in `compiler/pe/`: neither
+//! uses the other's code or constants (decision pe-4 of its record). One number does have
+//! the same source in both: the largest size of a program, which was measured once.
 //!
 //! [`check`] knows what the writer promises, which is more than Windows asks for:
 //! every byte of the file has one right value once the object is known.
@@ -167,7 +168,7 @@ pub fn check(file: &[u8]) -> Result<Image<'_>, String> {
     ] {
         same(what, found, want)?;
     }
-    // The largest program that Windows 11 takes (measured).
+    // The largest program that Windows 11 takes (measured on build 26300).
     if size_in_memory > 0x7700_0000 {
         return Err("it needs more memory than Windows gives a program".to_owned());
     }

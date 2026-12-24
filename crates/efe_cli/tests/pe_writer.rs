@@ -496,7 +496,16 @@ fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
         // One byte more than fits beside the three pages before it.
         (
             bss(0x76FF_D001),
-            "the program needs 1996492800 bytes of memory, and a Windows program has at most 1996488704",
+            "the program needs 1996492800 bytes of memory, more than the 1996488704 that Windows 11 took when it was measured (build 26300)",
+        ),
+        // The same for one section, before anything is added to its size.
+        (
+            bss(0x7700_0000),
+            "the program needs 1996500992 bytes of memory, more than the 1996488704 that Windows 11 took when it was measured (build 26300)",
+        ),
+        (
+            bss(0x7700_0001),
+            ".bss has 1996488705 bytes, more than the 1996488704 that Windows 11 took for a whole program when it was measured (build 26300)",
         ),
         // Not written yet (pe-3).
         (
@@ -702,6 +711,9 @@ fn a_field_takes_its_limits_and_nothing_beyond() {
     let unnoticed = [
         // `lea rax, [rip + str.1 + 2147483648]`
         with_field(0, "48 8d 05 00 00 00 80", 3, "str.1"),
+        // `lea rdx, [rip + str.0 - 2147487720]`, the largest such offset below -2^31. The
+        // same field is the largest one that fits, `up("18 f0 ff 7f")`.
+        up("18 f0 ff 7f"),
         // `lea rax, [rip + str.1 + 4294967296]`
         with_field(0, "48 8d 05 00 00 00 00", 3, "str.1"),
         // `mov dword ptr [rip + _start - 2147483648], 5`. The assembler completes this field
@@ -878,7 +890,8 @@ fn the_table_of_addresses_has_these_bytes() {
     });
 }
 
-/// What a text can't say: a `Target`, and symbols whose numbers are wrong.
+/// What a text can't say: a `Target`, wrong numbers of symbols, and numbers near the ends
+/// of an `i64`.
 #[test]
 fn a_wrong_target_or_number_is_an_internal_error() {
     let entry = r#"
@@ -916,6 +929,15 @@ fn show(o: object.Object) {
     let mut c = o;
     c.relocs[0].symbol = object.SymbolId(n: 5);
     try(c, fine);
+    // Sizes to which nothing can be added, and a field at such a place.
+    for size in [9223372036854775807, 9223372036854763000] {
+        let mut d = o;
+        d.sections = push(d.sections, object.Section(kind: object.Kind.Bss, align: 16, data: [], size: size));
+        try(d, fine);
+    }
+    let mut e = o;
+    e.relocs[3].offset = 9223372036854775807;
+    try(e, fine);
 }
 
 fn try(o: object.Object, t: object.Target) {
@@ -942,6 +964,9 @@ fn try(o: object.Object, t: object.Target) {
             outside,
             "0 0 internal error: a broken object: an import has no symbol",
             "0 0 internal error: a broken object: the relocation of line 7 has no symbol",
+            "0 0 .bss has 9223372036854775807 bytes, more than the 1996488704 that Windows 11 took for a whole program when it was measured (build 26300)",
+            "0 0 .bss has 9223372036854763000 bytes, more than the 1996488704 that Windows 11 took for a whole program when it was measured (build 26300)",
+            "0 0 internal error: a broken object: the relocation of line 15 is outside its section's bytes",
         ];
         assert_eq!(printed.lines().collect::<Vec<_>>(), want);
     });

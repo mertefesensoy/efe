@@ -78,7 +78,7 @@ pub fn write(o: object.Object, t: object.Target) -> Result[tensor[u8; _], object
     let table = tables.plan(o.imports);
     let l = layout(o, table);
     if l.end > LIMIT {
-        return Result.Err(e: general(f"the program needs {l.end} bytes of memory, and a Windows program has at most {LIMIT}"));
+        return Result.Err(e: general(f"the program needs {l.end} bytes of memory, more than the {LIMIT} that Windows 11 took when it was measured (build 26300)"));
     }
     let start = entry(o, t.entry, l);
     if start.why != "" {
@@ -112,6 +112,12 @@ fn refused(o: object.Object, t: object.Target) -> object.Problem {
     let whole = t.stack_reserve % PAGE == 0 && t.stack_commit % PAGE == 0;
     if !whole || t.stack_commit < 0 || t.stack_commit > t.stack_reserve {
         return general(f"internal error: a stack of {t.stack_reserve} bytes with {t.stack_commit} committed");
+    }
+    // Before anything is added to a size: a sum with a very large one could leave an `i64`.
+    for s in o.sections {
+        if s.size > LIMIT {
+            return general(f"{object.section_name(s.kind)} has {s.size} bytes, more than the {LIMIT} that Windows 11 took for a whole program when it was measured (build 26300)");
+        }
     }
     for s in o.sections {
         if s.kind == object.Kind.Pdata || s.kind == object.Kind.Xdata {
