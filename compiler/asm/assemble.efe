@@ -224,10 +224,14 @@ fn misplaced(here: i64, aligned: bool, open: bool, s: inst.Statement) -> str {
         inst.Statement.Local(..) => if here != TEXT {
             "local labels stand only in `.text`"
         } else if open { "" } else { UNNAMED },
-        inst.Statement.Data(..) | inst.Statement.Address(..) | inst.Statement.Ascii(..) => if here == BSS {
-            "`.bss` has no bytes in the file, so it takes only `.zero`"
-        } else if open { "" } else { UNNAMED },
-        inst.Statement.Zero(..) => if open { "" } else { UNNAMED },
+        // Also without a byte, as in `.zero 0`. Bytes here could be an instruction that
+        // the dialect doesn't have.
+        inst.Statement.Data(..) | inst.Statement.Address(..) | inst.Statement.Ascii(..) => match here {
+            TEXT => DATA,
+            BSS => "`.bss` has no bytes in the file, so it takes only `.zero`",
+            _ => "",
+        },
+        inst.Statement.Zero(..) => if here == TEXT { DATA } else { "" },
         inst.Statement.Syntax => ONCE,
         _ => "",
     }
@@ -235,7 +239,8 @@ fn misplaced(here: i64, aligned: bool, open: bool, s: inst.Statement) -> str {
 
 let FIRST = "the first statement has to be `.intel_syntax noprefix`";
 let ONCE = "`.intel_syntax noprefix` stands only at the start of the file";
-let UNNAMED = "expected a label with a name first: code and data in `.text` belong to one";
+let UNNAMED = "expected a label with a name first: code in `.text` belongs to one";
+let DATA = "`.text` holds only labels, instructions and `.p2align`: data stands in another section";
 
 fn twice(name: str, line: i64) -> str {
     f"`{name}` is there twice: the first one is in line {line}"
@@ -280,15 +285,11 @@ fn section(k: i64) -> str {
     object.section_name(KINDS[k])
 }
 
-/// Adds bytes to the section at hand, which isn't `.bss`.
+/// Adds bytes to the section at hand, which isn't `.text` or `.bss`.
 fn add(st0: State, bytes: list[u8], line: inst.Line) -> State {
     let mut st = st0;
     let k = st.here;
-    if k == TEXT {
-        st.code.bytes = concat(st.code.bytes, bytes);
-    } else {
-        st.data[k] = concat(st.data[k], bytes);
-    }
+    st.data[k] = concat(st.data[k], bytes);
     within(st, line)
 }
 
@@ -461,8 +462,9 @@ fn finish(st: State) -> Result[object.Object, object.Problem] {
     let mut text = st.text;
     for u in st.text_uses {
         let s = st.symbols[u.to];
-        if s.section == TEXT && u.how == object.How.Rel32 {
-            // Both ends are in `.text`, so the distance is known.
+        if s.section == TEXT {
+            // Both ends are in `.text`, so the distance is known: nothing but instructions
+            // stands there, and their fields are all `Rel32`.
             let mut at = u.at;
             for b in encode.little([], s.offset + u.add - (u.at + 4 + u.after), 4) {
                 text[at] = b;

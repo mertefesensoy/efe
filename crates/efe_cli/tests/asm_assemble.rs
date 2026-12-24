@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use asm_common::{Random, bless, cases, compile, compiler, golden, on_stack, run, setting, text};
+use asm_common::{
+    Random, bless, cases, compile, compile_changed, compiler, golden, on_stack, run, setting, text,
+};
 use efe_ir::Module;
 
 /// Prints, for each argument, the object of that file as `object.text` writes it, or
@@ -36,7 +38,10 @@ fn main(args: list[str]) {
 /// The object of each file, or its error. No file stops the interpreter.
 fn assemble<S: AsRef<str>>(sources: &[S]) -> Vec<String> {
     static ASSEMBLER: OnceLock<Module> = OnceLock::new();
-    let program = ASSEMBLER.get_or_init(|| compile(ASSEMBLE));
+    assemble_with(ASSEMBLER.get_or_init(|| compile(ASSEMBLE)), sources)
+}
+
+fn assemble_with<S: AsRef<str>>(program: &Module, sources: &[S]) -> Vec<String> {
     let args: Vec<&str> = sources.iter().map(AsRef::as_ref).collect();
     let out = on_stack(|| run(program, &args)).expect("it prints");
     let mut got: Vec<String> = out.split("--\n").map(|o| o.trim_end().to_owned()).collect();
@@ -287,7 +292,7 @@ fn refused_files() {
 /// What drafts 6 and 7 of the contract refuse and earlier ones didn't, as far as it is
 /// found here and not by the parser alone: the rule, the text after `HEAD`, and the error.
 /// LLVM accepts most of these texts, so nothing else would notice a missing check.
-const REFUSALS: [(&str, &str, &str); 27] = [
+const REFUSALS: [(&str, &str, &str); 26] = [
     (
         "imul r, n",
         "fn.a:\nimul rax, 5\n",
@@ -421,11 +426,6 @@ const REFUSALS: [(&str, &str, &str); 27] = [
         ".data\nglobal.x:\n.byte 1\n.zero 1073741824\n",
         "6:1: `.data` would have more than 1073741824 bytes",
     ),
-    (
-        "2^30 + 1 bytes in .text",
-        "fn.a:\nret\n.zero 1073741824\n",
-        "5:1: `.text` would have more than 1073741824 bytes",
-    ),
 ];
 
 /// Each refusal by itself. All that are wrong are named.
@@ -440,6 +440,72 @@ fn refusals_of_drafts_6_and_7() {
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Every directive that makes data, in a function and before the first one, also where it
+/// makes no bytes. LLVM accepts them all in a function. The next line has another error, so
+/// each is reported at once.
+#[test]
+fn no_data_in_text() {
+    const DATA: [&str; 11] = [
+        ".byte 1",
+        ".byte 0x0f, 0xae, 0x14, 0x24", // `ldmxcsr dword ptr [rsp]`
+        ".short 1",
+        ".long 1",
+        ".quad 1",
+        ".quad fn.a",
+        ".rva fn.a",
+        ".ascii \"a\"",
+        ".zero 1",
+        ".zero 0",
+        ".ascii \"\"",
+    ];
+    let (mut sources, mut expected) = (Vec::new(), Vec::new());
+    for data in DATA {
+        for (before, place) in [("fn.a:\nret\n", "5:3"), ("", "3:3")] {
+            sources.push(format!("{HEAD}{before}  {data}\npush eax\n"));
+            expected.push(format!(
+                "{place}: `.text` holds only labels, instructions and `.p2align`: data stands \
+                 in another section"
+            ));
+        }
+    }
+    assert_eq!(assemble(&sources), expected);
+}
+
+/// The most bytes in `.text`. A gigabyte of instructions is too much for a test, so the
+/// limit is 140 bytes here. What can pass it is an instruction, padding, and a jump that
+/// becomes long, which is found at the end of its function.
+#[test]
+fn largest_text() {
+    let program = compile_changed(
+        ASSEMBLE,
+        "asm/assemble.efe",
+        "let MOST = 1073741824;",
+        "let MOST = 140;",
+    );
+    let jump = |n| format!("jmp .L1\n{}.L1:\n{}", code_of(128), code_of(n));
+    let files = [
+        (code_of(139) + "ret\n", ""),
+        (code_of(140) + "  ret\n", "18:3"),
+        (code_of(135) + ".p2align 2, 0xcc\nfn.b:\nret\n", ""),
+        (code_of(135) + ".p2align 4, 0xcc\nfn.b:\n", "18:1"),
+        // 140 and 141 bytes, 3 of them because the jump is long.
+        (jump(7) + "fn.b:\n", ""),
+        (jump(8) + "fn.b:\n", "20:1"),
+    ];
+    let sources: Vec<String> = files
+        .iter()
+        .map(|f| format!("{HEAD}fn.a:\n{}", f.0))
+        .collect();
+    for ((source, place), got) in files.iter().zip(assemble_with(&program, &sources)) {
+        if place.is_empty() {
+            assert!(got.starts_with("object 1\n"), "{got}\n{source}");
+        } else {
+            let error = format!("{place}: `.text` would have more than 140 bytes");
+            assert_eq!(got, error, "{source}");
+        }
+    }
 }
 
 /// `source` with one to three lines taken out, doubled elsewhere, exchanged, or put in

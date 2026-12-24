@@ -25,14 +25,15 @@ pub fn text(path: &Path) -> String {
         .replace("\r\n", "\n")
 }
 
-/// Adds the modules that `src` imports, each after the ones it imports itself. `open`
-/// has the modules from the entry down to `src`. Importing one of them is a cycle,
+/// Adds the modules that `src` imports, each after the ones it imports itself. `read`
+/// gives the text of a file in `compiler/`. `open` has the modules from the entry down to `src`. Importing one of them is a cycle,
 /// which `efe` refuses too, before it calls the parts used here.
 fn add_imports(
     sources: &mut Sources,
     seen: &mut HashSet<String>,
     open: &mut Vec<String>,
     src: &str,
+    read: &dyn Fn(&str) -> String,
 ) {
     for import in &efe_parser::parse(src).file.imports {
         let name = import.module_name();
@@ -43,9 +44,9 @@ fn add_imports(
         );
         if seen.insert(name.clone()) {
             let path = format!("{}.efe", name.replace('.', "/"));
-            let module = text(&compiler().join(&path));
+            let module = read(&path);
             open.push(name.clone());
-            add_imports(sources, seen, open, &module);
+            add_imports(sources, seen, open, &module, read);
             open.pop();
             sources.push(Some(name), path, &module);
         }
@@ -54,8 +55,33 @@ fn add_imports(
 
 /// The program `entry`, as if it stood in `compiler/`. Any diagnostic fails the test.
 pub fn compile(entry: &str) -> Module {
+    compile_from(entry, &|path| text(&compiler().join(path)))
+}
+
+/// `compile` with `to` in place of `from` in the file `path` of `compiler/`. With it a
+/// test reaches a limit that is too far away for one.
+pub fn compile_changed(entry: &str, path: &str, from: &str, to: &str) -> Module {
+    let before = text(&compiler().join(path));
+    assert_eq!(before.matches(from).count(), 1, "`{from}` in {path}");
+    compile_from(entry, &|p| {
+        let module = text(&compiler().join(p));
+        if p == path {
+            module.replace(from, to)
+        } else {
+            module
+        }
+    })
+}
+
+fn compile_from(entry: &str, read: &dyn Fn(&str) -> String) -> Module {
     let mut sources = Sources::default();
-    add_imports(&mut sources, &mut HashSet::new(), &mut Vec::new(), entry);
+    add_imports(
+        &mut sources,
+        &mut HashSet::new(),
+        &mut Vec::new(),
+        entry,
+        read,
+    );
     sources.push(None, "entry.efe".to_owned(), entry);
     let parsed = sources.parse();
     assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);

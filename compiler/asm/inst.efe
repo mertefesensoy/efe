@@ -36,8 +36,8 @@
 //   where `.text` wants one and nowhere else, and what follows it, names and local
 //   labels defined twice or never, jumps out of a function, `call` of a name outside
 //   `.text`, anything but `.p2align` in `.text` before its first label that isn't local
-//   (so `.byte 1` and `.L1:` too), instructions and local labels in another section,
-//   bytes in `.bss`, labels in a section without bytes, a section of more than 2^30
+//   (so `.L1:` too), directives that make data in `.text`, also `.zero 0`, instructions
+//   and local labels in another section, bytes in `.bss`, labels in a section without bytes, a section of more than 2^30
 //   bytes, a `name + n` that is neither inside the name's section nor at its end, and
 //   an import slot with an offset.
 //
