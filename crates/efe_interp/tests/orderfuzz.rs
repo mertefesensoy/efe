@@ -13,7 +13,10 @@
 //! declarations must do the same.
 //!
 //! `EFE_ORDERFUZZ` sets the count (400 by default), `EFE_ORDERFUZZ_SEED` the seed.
-//! `EFE_ORDERFUZZ_SHOW` prints the first programs.
+//! `EFE_ORDERFUZZ_SHOW` prints the first programs, and `EFE_SOUND` runs them in the
+//! soundness mode too.
+
+mod common;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -330,13 +333,13 @@ fn generate(r: &mut R) -> Program {
             });
         }
     }
-    for c in 0..count {
+    for (c, &kind) in kinds.iter().enumerate() {
         let at = At {
             module: g.const_modules[c],
             has_n: false,
             below: c,
         };
-        let value = match (kinds[c], holds.remove(&c)) {
+        let value = match (kind, holds.remove(&c)) {
             (_, Some((made, _, form))) => Value::Layer(made, form),
             (0, _) => Value::Unit(g.expr(at, 2)),
             (1 | 2, _) => Value::Unit(E::Lit(0)),
@@ -1011,6 +1014,7 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
         }
         want => want.ok(),
     };
+    common::sound(&module, sources.text(), &Options::default());
     let mut out = Vec::new();
     let got = efe_interp::run(&module, &mut out, &Options::default());
     seen.several_modules += usize::from(p.modules > 1);

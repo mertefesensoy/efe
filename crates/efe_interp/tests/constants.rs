@@ -202,3 +202,89 @@ fn a_constant_waits_however_it_needs_another() {
         assert_eq!(run(src), out, "{src}");
     }
 }
+
+/// What `L.size`'s receivers come from: joins, reassigned variables, loops, generics,
+/// patterns. Each runs, and is a cycle when `L.size` leads back. The helper verifies the
+/// module, so the checker and lowering agree on which method a call may run.
+#[test]
+fn every_receiver_leads_to_its_method() {
+    let decls = "layer L { param w: tensor[f32; 1]; fn size(self) -> i64 { M } fn next(self) -> L { self } }\nlayer A { param w: tensor[f32; 1]; fn size(self) -> i64 { 9 } }\nfn hide(x) -> _ { x }\nfn mk() -> L { L(w: [1.0]) }\n";
+    let programs = [
+        (
+            "fn f(u) -> i64 { let l: L = u; l.size() }\nlet N = f(mk());",
+            "3\n",
+        ),
+        ("let N = hide(mk()).next().size();", "3\n"),
+        ("let N = mk().next().size();", "3\n"),
+        (
+            "let H = if true { mk() } else { hide(1) };\nlet N = H.size();",
+            "3\n",
+        ),
+        (
+            "fn f() -> i64 { let mut xs = []; xs = push(xs, mk()); xs[0].size() }\nlet N = f();",
+            "3\n",
+        ),
+        (
+            "fn id[type T](x: T) -> T { x }\nlet N = id(mk()).size();",
+            "3\n",
+        ),
+        (
+            "fn id[type T](x: T) -> T { x }\nlet N = id(hide(mk())).size();",
+            "3\n",
+        ),
+        (
+            "fn f(c: bool, u) -> i64 { let l = if c { mk() } else { u }; l.size() }\nlet N = f(true, 1);",
+            "3\n",
+        ),
+        (
+            "fn f(c: bool, u) -> i64 { (if c { u } else { mk() }).size() }\nlet N = f(false, 1);",
+            "3\n",
+        ),
+        (
+            "fn f() -> i64 { let mut n = 0; for l in [mk(), mk()] { n = n + l.size(); } n }\nlet N = f();",
+            "6\n",
+        ),
+        (
+            "fn f(u) -> i64 { let mut n = 0; for l in [mk(), u] { n = n + l.size(); } n }\nlet N = f(hide(mk()));",
+            "6\n",
+        ),
+        (
+            "fn f(u) -> i64 { let mut n = 0; for l in hide([mk()]) { n = n + l.size(); } n }\nlet N = f(1);",
+            "3\n",
+        ),
+        (
+            "fn f(c: i64, u) -> i64 { let l = match c { 0 => mk(), _ => u }; l.size() }\nlet N = f(0, 1);",
+            "3\n",
+        ),
+        (
+            "fn f(u) -> i64 { let mut l = mk(); l = u; l.size() }\nlet N = f(hide(mk()));",
+            "3\n",
+        ),
+        (
+            "fn f(u) -> i64 { let mut l = u; l = mk(); l.size() }\nlet N = f(1);",
+            "3\n",
+        ),
+        (
+            "let N = match Option.Some(v: mk()) { Option.Some(v) => v.size(), Option.None => 0 };",
+            "3\n",
+        ),
+        (
+            "fn g(u) -> i64 { match u { Option.Some(v) => v.size(), Option.None => 0 } }\nlet N = g(Option.Some(v: mk()));",
+            "3\n",
+        ),
+        ("fn sz(u) -> i64 { u.size() }\nlet N = mk() |> sz;", "3\n"),
+    ];
+    for (program, out) in programs {
+        let whole = |m: &str| {
+            format!(
+                "{program}\n{decls}fn three() -> i64 {{ {m} }}\nlet M = three();\nfn main() {{ print(N); }}\n"
+            )
+        };
+        assert_eq!(run(&whole("3")), out, "{program}");
+        let (path, _) = cycle(&whole("N"));
+        assert!(
+            path.ends_with("`L.size` → `M` → `three` → `N`"),
+            "{program}: {path}"
+        );
+    }
+}

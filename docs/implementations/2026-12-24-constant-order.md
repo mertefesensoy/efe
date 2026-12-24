@@ -97,7 +97,9 @@ it needs, and one exists exactly when no constant needs itself.
   reached reads only globals before `i`, so it needs no second look for a later one.
 - **Why the verifier accepts what the checker accepts.** Each edge the verifier follows
   comes from one the checker has: an op's type names a size or a layout only if the
-  source names it, in that function or in one it reaches.
+  source names it, in that function or in one it reaches. Or the type comes from a
+  constant that the function reads. Then that constant needs the size, so it comes
+  after it, and whatever reads the constant comes later still.
 
 ## 5. Design Decisions
 
@@ -140,21 +142,30 @@ On Windows 11, rustc 1.95.0:
 - **The verifier, by the same model.** Swapping two neighbouring globals must be an error
   exactly when one needs the other. It was, in all 82,906 swaps that must fail and
   250,128 that must not.
-- **With the fixes taken out**, on `main`, 375 of 400 programs fail. Each of four smaller
-  breakages is found in 400 programs too: not repeating the search for layers (12
-  fail), ignoring arithmetic on layers (7), and leaving sizes in layouts (15) or methods
-  by name (21) out of the verifier.
+- **With the order fix taken out** (constants placed without following functions), 279 of
+  400 programs fail: 208 with a cycle that isn't reported, and 71 whose globals the
+  verifier finds out of order. On `main`, 375 fail. That count mixes causes: 208 missed
+  cycles, 95 constants of type `()`, 1 stop at a constant not computed yet, 19 cycle
+  errors without a path, and 52 orders that `main`'s verifier has no rule for.
+- **Four smaller breakages** are each found in 400 programs too: not repeating the search
+  for layers (12 fail), ignoring arithmetic on layers (7), and leaving sizes in layouts
+  (15) or methods by name (21) out of the verifier.
+- **The soundness mode** finds nothing in the tests of `constants.rs` or in 15,000 programs of
+  the fuzzer (seeds 98001 to 98003).
 - **Holding and making layers.** Twelve ways to make or hold one (a list, map, struct,
   enum, another constant, an initializer, a method found by name, arithmetic, and so on)
   are an error when a constant does it, and run when only `main` does.
 - **Shapes the fuzzer doesn't write**, such as enum payloads, generic calls, gradients and
-  sizes with arithmetic, are 13 programs in `tests/efe/constants/`.
+  sizes with arithmetic, are 13 programs in `tests/efe/constants/`. Eighteen kinds of
+  receiver, such as an `if` that joins a layer with an untyped value or a loop
+  variable, each lead to the right method.
 - **PR 5's reader**, unchanged, reprints the IR of those programs and of ones with `()`
   constants exactly.
 - **Cost.** `efe ir` on the reader's source (4,800 lines) takes 122 ms, against 112 on
   `main`, with the same IR. The worst shape above takes 966 ms at 8,000 constants,
   against 507. Medians of 11 runs.
-- **Suites.** SUITES
+- **Suites.** 1,202 tests pass in debug and 1,203 in release, with fmt, Clippy and the docs
+  clean and a build with Rust 1.85.
 
 **Not checked:** Linux and macOS, other than in CI. The fuzzer doesn't write generics, enums
 or `grad`, which only the 13 programs cover.

@@ -390,7 +390,7 @@ error: matmul inner dimensions don't match
 | Item | What it is |
 |------|------------|
 | `check(src, &file, &resolved) -> CheckOutput` | Checks a parsed and resolved file. Never panics; treats `Error` nodes and unresolved names as already reported. |
-| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start), `untyped_constants` (the constants each use of which adapts to its context), `weak` (the values no context typed, whose type the table gives as its default). `type_at(span)`, `is_weak(span)`, `has_errors()`. |
+| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start), `untyped_constants` (the constants each use of which adapts to its context), `weak` (the values no context typed, whose type the table gives as its default), `constant_order` (the top-level constants in the order they are computed). `type_at(span)`, `is_weak(span)`, `has_errors()`. |
 | `CheckError` | `kind` (`CheckErrorKind`), `message`, `span`, `line`, `col`, `label` (the note after the carets), `hint`. Implements `Display` and `std::error::Error`. |
 | `render_check_error(src, &err)` | The lexer's caret format, with the label after the carets. |
 | `type_text(&ty, &resolved)` | A type as you would write it: `tensor[bf16; B, _, 4 * D]`, `f32`, `Batch[B, T]`. |
@@ -2687,6 +2687,12 @@ The following are deliberately left out of v1:
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Decisions 293 to 296: in `constants.rs`, constants that wait for each
+    other through functions, sizes, methods and layers, each way of making a
+    layer that a method found by name counts for, and `()`; in
+    `orderfuzz.rs`, 400 random programs whose constants, functions, layers
+    and modules come in two random orders, against a model of their own
+    (`EFE_ORDERFUZZ=20000` for more, `EFE_ORDERFUZZ_SEED` for another seed);
   - Stage G3b2, decision 197 and the review's fixes, in `carried.rs`: weak
     numbers converting at a change and at a boundary, with the item named;
     an untyped loop of 100,000 calls on a weak list in linear time; a weak
