@@ -345,19 +345,26 @@ entries are closed up when a quarter of them is dead or the block is full. The t
 places of 4 bytes for each entry, each holding an entry's number plus 1. The hash is FNV-1a over the
 key's bytes, as the README defines. Order never depends on it.
 
-**Which keys a lookup accepts is open (F16).** This follows the recommendation that is with the
-owner: a key that can't join the map's key type is always an error, found or not, and a weak integer
-is compared by its value. The seed 17c4f1f checks the key only after a miss, so it finds 1.5 as the
-key 1. `index`, `get`, `has` and `remove` on a map do this, in this order:
+**Which keys a lookup takes** (F16, the owner's decision). `index`, `get`, `has` and `remove` take
+the keys that `index_set` could store in the map. Any other is a runtime error, whether or not the
+map holds an equal number, and in an empty map too. Only a weak integer that the map's key type
+can't hold isn't such an error: the map doesn't hold that key. In this order:
 
 1. **Check the key,** only where the map, its key type or the key is `unknown` in the IR. Elsewhere
    the compiler has refused a wrong key already, and nothing is printed. A type parameter is no
-   reason for a check, since the map and the key have the same one.
+   reason for a check, since the map and the key have the same one. **`index_set` calls the same
+   function,** so the two can't drift apart:
    - A number, `bool` or `str` with the code that the map stores passes after one comparison of
      codes. An object whose node is the map's key node passes after one of addresses.
-   - Otherwise the key's type is joined with the map's. If they don't join, that is the error
-     ``this map's keys are `i64`, not `i32` ``. If the joined type has a float inside, it is the
-     error for such keys. The joined type is thrown away: a lookup changes nothing.
+   - Otherwise the key's type is joined with the map's key type. If they don't join, that is the
+     error ``this map's keys are `i64`, not `i32` ``.
+   - The joined type must be one that a key can have, also in a map that carries no key type yet. A
+     float, a tensor, a map, a range, a layer and `()` are not, and neither is a list, a struct or
+     an enum with one of them inside. So a tensor in an empty map is an error, and so is 1.5 beside
+     a weak integer key.
+   - A lookup throws the joined type away and changes nothing. `index_set` keeps it.
+   - A weak integer that the key type can't hold is the function's third answer. `index_set` reports
+     it, and a lookup goes on as after a miss.
 2. **Find it.** An empty map finds nothing and hashes nothing. Both the hash and the comparison take
    an integer by its value, whatever its type: its 8 bytes and then 8 bytes of its sign. The 8 bytes
    alone aren't enough, since a weak -1 and the key 2^64 - 1 of a `map[u64, _]` have the same ones.
@@ -365,7 +372,8 @@ key 1. `index`, `get`, `has` and `remove` on a map do this, in this order:
    missing key.
 
 Because the check comes first, the hash never sees a tensor, a range or a float. Native code gets it
-with untyped code, in increment 7.
+with untyped code, in increment 7. The seed checks the key only after a miss, so it finds 1.5 as the
+key 1, until EFE changes it:
 
 | Lookup through `unknown` | Here | The seed 17c4f1f (run) |
 |---|---|---|
@@ -375,9 +383,7 @@ with untyped code, in increment 7.
 | `has` with 300 in `[1: 7]`, a `map[u8, i64]` | `false` | `false` |
 | `has` with `Option.Some(v: 1.5)`, where the keys are `Option[i64]` and hold 1 | Error | `true` |
 | `has` with `1_i32` in a map with the weak key 1 | `true` | `true` |
-
-If the owner decides otherwise, step 1 comes after a miss, and the comparison ignores the types.
-Nothing else depends on it.
+| `has` with a tensor or a map in an empty map without a key type | Error | `false` |
 
 **Tensors.** The address at +24 points into the object itself, and the owner is 0. Both are there so
 that a slice of whole rows can later share its parent's numbers without a new layout. Only runs
@@ -954,10 +960,18 @@ rt.raw.write_file:
   lea r9, [rbp - 16]                   # where Windows puts how many it wrote
   mov qword ptr [rsp + 32], 0          # the fifth argument
   call qword ptr [rip + __imp_WriteFile]
-  mov eax, eax                         # a BOOL has 32 bits
+  test eax, eax                        # a BOOL has 32 bits
+  je .L1
+  mov eax, dword ptr [rbp - 16]        # how many bytes were written, also if fewer than asked
+.L2:
   lea rsp, [rbp]
   pop rbp
   ret
+.L1:
+  call qword ptr [rip + __imp_GetLastError]
+  mov eax, eax
+  not rax                              # -1 less the error code
+  jmp .L2
 ```
 
 **Windows never calls Efe code,** except `_start`, which never returns. There are no callbacks, no
@@ -1356,7 +1370,7 @@ can stop at the first.
   type the op computes in: `f32`, or `f64` for an `f64` tensor. That holds for `maximum` and
   `minimum` as for `add` (F15). A weak scalar first takes the tensor's own type. **A comparison
   converts nothing** but a weak scalar, and is exact, in `f64`: `[0.1]` in `f32`, `== 0.1_f64`, is
-  `[false]` (run; the IR text doesn't say it).
+  `[false]` (run).
 - **Constants are printed as bits, rounded once by the parser of their own type:**
   `to_bits(parse_bf16(digits))` for a `bf16`, `to_bits(parse_f64(digits))` for an `f64` and for a
   weak `{float}`. A whole number with a float type, `const 1 : f32`, goes the same way. Efe has a
@@ -1976,7 +1990,7 @@ reads another syntax and may choose other encodings.
 | Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type | As in section 5 |
 | The size of a list that grows | Worked out by a script, for items of 1, 8 and 16 bytes and five first lengths | 12,582,912 bytes at most for a million `i64`, and 1.05 items copied for each |
 | `raw.text` and `raw.node` | Type-checked and lowered by the seed | As written |
-| Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | As in the table of section 5. F16 is open |
+| Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | As in the table of section 5. For F16 the coordinator also ran 198 pairs of map and key |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
@@ -2009,13 +2023,8 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 | **What is the sum of nothing?** | `0.0`, and a sum starts from its first term (F12, section 10) | `-0.0` came from Rust's own `sum`. Only empty sums change |
 | **Which of two equal numbers wins?** | The first, in `max`, `min`, `argmax`, `maximum` and `minimum` (F13, section 10). The seed gets an explicit comparison | Rust's `f32::max` doesn't promise which zero it gives, and on Linux it gave the other one |
 | **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors. | Not now. Decided again in increment 8. If the order changes, the interpreter and native code change in the same PR | By then the cost can be measured |
+| **Is a key of another type in a map an error if the map holds an equal number?** Only untyped code can ask | Yes, always. A lookup takes the keys that `index_set` could store (F16, section 5) | Otherwise it depends on what the map holds whether a program stops |
 | **Is a user's own module `raw` refused?** | No, it is an ordinary module (section 3) | Refusing it later would break programs, and allowing it costs nothing |
-
-### Still open
-
-| Question | What this document does until then |
-|---|---|
-| **F16: is a key of the wrong type an error if the map holds an equal number?** Only untyped code can ask. | Yes, always, as recommended to the owner ([section 5](#5-layouts), "Maps") |
 
 ### Risks
 

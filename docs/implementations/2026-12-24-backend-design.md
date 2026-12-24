@@ -110,9 +110,8 @@ types, run on the seed. Looking for other places that turn text into a float sho
 settles at compile time: `const 0.1 : E`, whose type is known only when the function runs. It gets a
 word for each type that `E` may be.
 
-**F16 is open.** In untyped code the seed finds a key of another type in a map, and checks its type only after a
-miss. The document checks first, as the coordinator recommended to the owner, and marks the place. If the
-answer is different, one step of the lookup moves.
+**F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
+key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
 
 **PR 43** (draft, not merged) changes loops, sizes, powers and conversions in the seed. The document follows it
 where it says so: a loop's bounds may have other types than its variable, the first and the last number
