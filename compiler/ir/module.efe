@@ -1,0 +1,339 @@
+// A module of `efe-ir 1` as numbered tables. The reader fills them, the checks
+// and the printer read them, and so will the backend.
+//
+// # What the numbers mean
+//
+// A number is an index into one table, counted from 0. Each kind has a struct
+// of its own, so the checker keeps them apart:
+//
+// | Number | Table |
+// |---|---|
+// | `TypeId` | `Module.types` |
+// | `LayoutId` | `Module.layouts` |
+// | `GlobalId` | `Module.globals` |
+// | `FuncId` | `Module.funcs` |
+// | `ValueId` | `Body.values` of the function or global it is in |
+// | `SlotId` | `Body.slots` of the same |
+// | `OpId` | `Body.ops` of the same |
+// | `RegionId` | `Body.regions` of the same |
+//
+// # What a backend may rely on, once `check.check` has accepted the module
+//
+// - **Order.** `layouts`, `globals` and `funcs` are in the text's order, and so
+//   are fields, variants, members and parameters. A global's body uses only
+//   globals before it.
+// - **Types.** Each distinct type is in the table once, so two types are equal
+//   exactly when their numbers are, inside one function or layout. A type's
+//   parts have lower numbers than the type. `UNIT` and `UNKNOWN` are 0 and 1.
+//   A variable is kept by name: it is the one in the brackets of the function or
+//   layout where the type is used, or of the layer for its methods. So the `N`s of
+//   two functions share an entry and have nothing to do with each other.
+// - **Values.** The parameters come first, in order, and then the values that the
+//   body defines, in the text's order: `%7` is number 7 plus the number of
+//   parameters. An operand is always a value that is defined and in scope there.
+// - **Ops.** In the text's order, so an op comes before the ones in its regions.
+// - **Regions.** Region 0 is the body. A region has a higher number than the
+//   one around it, and an op's regions are numbered in the text's order. Each
+//   lists its own ops, not those of the regions inside, ends in a terminator and
+//   has no other. Each region belongs to one op, except region 0.
+// - **Places.** Every op has its source location, whose file is the `label` of its
+//   function or global, and the byte offset of its line's first character in the
+//   IR file. An error of the program names the first, one of the IR the second.
+//
+// Everything else that section 11 of the specification derives is a function of
+// these. Names and the digits of constants are kept as they are written.
+
+pub struct TypeId { n: i64; }
+pub struct LayoutId { n: i64; }
+pub struct GlobalId { n: i64; }
+pub struct FuncId { n: i64; }
+pub struct ValueId { n: i64; }
+pub struct SlotId { n: i64; }
+pub struct OpId { n: i64; }
+pub struct RegionId { n: i64; }
+
+/// The type `()`, `types[0]`.
+pub let UNIT = 0;
+/// The type `unknown`, `types[1]`.
+pub let UNKNOWN = 1;
+
+pub struct Module {
+    types: list[Type];
+    layouts: list[Layout];
+    globals: list[Global];
+    funcs: list[Func];
+}
+
+// ----- Types (section 6) -----
+
+pub enum Type {
+    /// A tensor, or with no dimensions a scalar. Without `ranked` nothing is
+    /// known of its shape, and `dims` is empty.
+    Tensor(elem: Elem, ranked: bool, dims: list[Dim]),
+    List(item: TypeId),
+    Map(key: TypeId, value: TypeId),
+    /// A struct, enum or layer. `sizes` and `args` are complete: one for each
+    /// size and type parameter that the layout declares, unknown ones included.
+    /// A layer's type has no sizes, and `own` is the view from its methods.
+    Named(layout: LayoutId, own: bool, sizes: list[Dim], args: list[TypeId]),
+    /// A type parameter.
+    Param(name: str),
+    Unit,
+    Str,
+    Range,
+    Never,
+    Unknown,
+}
+
+pub enum Elem {
+    Bool, I4, I8, I16, I32, I64, U8, U16, U32, U64,
+    F16, Bf16, F32, F64, F8e4m3, F8e5m2,
+    /// `{integer}` and `{float}`.
+    WeakInt, WeakFloat,
+    /// `_`.
+    Unknown,
+    /// An element-type variable.
+    Var(name: str),
+}
+
+pub enum Dim {
+    Size(size: Size),
+    /// `_`.
+    Unknown,
+    /// `..S`, or `..` with an empty name.
+    Rest(name: str),
+}
+
+/// A sum of terms in the canonical order, no two with the same atoms. The size
+/// 0 has none.
+pub struct Size { terms: list[Term]; }
+
+/// `times`, which isn't 0, times each atom. The atoms are in order, and one
+/// that is squared is there twice.
+pub struct Term { times: i64; atoms: list[Atom]; }
+
+pub enum Atom {
+    Var(name: str),
+    /// A constant, by its value.
+    Global(global: GlobalId),
+}
+
+// ----- Declarations (section 7) -----
+
+/// A size, rank, element-type or type variable in brackets.
+pub struct Var { name: str; kind: VarKind; bound: Bound; }
+pub enum VarKind { Size, Rank, Elem, Type }
+pub enum Bound { None, Eq, Key, Float, Int, Number }
+
+pub struct Layout {
+    name: str;
+    vars: list[Var];
+    shape: Shape;
+    /// The byte offset of its line in the IR file.
+    at: i64;
+}
+
+pub enum Shape {
+    Enum(variants: list[Variant]),
+    Struct(fields: list[Field]),
+    Layer(members: list[Member], methods: list[Method]),
+}
+
+pub struct Variant { name: str; fields: list[Field]; }
+pub struct Field { name: str; ty: TypeId; }
+/// `trained` is `param`, and otherwise it is a `buffer`.
+pub struct Member { name: str; ty: TypeId; trained: bool; init: Option[FuncId]; }
+pub struct Method { name: str; func: FuncId; }
+
+pub struct Global {
+    name: str;
+    ty: TypeId;
+    untyped: bool;
+    /// The module that its locations are in: "" for the entry file.
+    label: str;
+    loc: Loc;
+    body: Body;
+    at: i64;
+}
+
+pub struct Func {
+    name: str;
+    role: Role;
+    vars: list[Var];
+    params: list[Param];
+    ret: TypeId;
+    tape: bool;
+    label: str;
+    loc: Loc;
+    body: Body;
+    at: i64;
+}
+
+pub enum Role {
+    Item,
+    /// `methods[index]` of a layer.
+    Method(owner: LayoutId, index: i64),
+    /// The initializer of `members[index]` of a layer.
+    Init(owner: LayoutId, index: i64),
+}
+
+/// `size_of` is the layer's size that an initializer's parameter carries, or "".
+pub struct Param { name: str; ty: TypeId; size_of: str; }
+
+/// Lines and columns from 1, and the end exclusive (section 5).
+pub struct Loc { line: i64; col: i64; end_line: i64; end_col: i64; }
+
+// ----- Bodies (section 8) -----
+
+pub struct Body {
+    /// The type of each value.
+    values: list[TypeId];
+    slots: list[Slot];
+    ops: list[Op];
+    regions: list[Region];
+}
+
+pub struct Slot { name: str; ty: TypeId; }
+pub struct Region { ops: list[OpId]; }
+
+pub struct Op {
+    kind: Kind;
+    /// The value it defines. Without one, `ty` is `UNIT`.
+    result: Option[ValueId];
+    ty: TypeId;
+    loc: Loc;
+    at: i64;
+}
+
+/// One variant for each operation of section 9.
+pub enum Kind {
+    Const(value: Const),
+    GlobalGet(global: GlobalId),
+    Dim(base: ValueId, dim: i64),
+    DimUnbound(size: str, owner: LayoutId),
+    Neg(a: ValueId),
+    Not(a: ValueId),
+    Binary(op: BinOp, a: ValueId, b: ValueId),
+    Convert(a: ValueId),
+    Adapt(a: ValueId),
+    Array(items: list[ValueId]),
+    ListNew(items: list[ValueId]),
+    MapNew(entries: list[Entry]),
+    Range(start: Option[ValueId], end: Option[ValueId]),
+    Index(base: ValueId, at: list[ValueId]),
+    IndexSet(base: ValueId, at: list[ValueId], value: ValueId),
+    /// A field of a struct or a member of a layer, by its position.
+    Field(base: ValueId, index: i64),
+    FieldByName(base: ValueId, name: str),
+    FieldSet(base: ValueId, index: i64, value: ValueId),
+    FieldSetByName(base: ValueId, name: str, value: ValueId),
+    StructNew(layout: LayoutId, fields: list[ValueId]),
+    LayerNew(layout: LayoutId, members: list[ValueId]),
+    EnumNew(layout: LayoutId, variant: i64, fields: list[ValueId]),
+    Call(func: FuncId, args: list[ValueId]),
+    CallMethod(base: ValueId, name: str, args: list[Arg]),
+    /// Each option at most once, in the text's order.
+    Builtin(name: Builtin, args: list[ValueId], options: list[Setting]),
+    Print(args: list[Arg]),
+    Grad(loss: ValueId, wrt: ValueId),
+    Check(value: ValueId, reason: Reason),
+    CheckCall(func: FuncId, args: list[ValueId]),
+    LocalGet(slot: SlotId),
+    LocalSet(slot: SlotId, value: ValueId),
+    If(cond: ValueId, then: RegionId, other: RegionId),
+    Match(value: ValueId, arms: list[Arm]),
+    /// `item` is the loop's variable.
+    For(item: ValueId, items: ValueId, body: RegionId),
+    /// `cond` ends in `Condition`.
+    While(cond: RegionId, body: RegionId),
+    AndThen(left: ValueId, right: RegionId),
+    OrElse(left: ValueId, right: RegionId),
+    Yield(value: Option[ValueId]),
+    Return(value: Option[ValueId]),
+    Condition(value: ValueId),
+    Unreachable,
+}
+
+pub struct Entry { key: ValueId; value: ValueId; }
+/// An argument: `label` is "" for a positional one, and those come first.
+pub struct Arg { label: str; value: ValueId; }
+pub struct Setting { option: Setter; value: ValueId; }
+
+/// A constant (section 10). A number keeps its digits; a string is its text,
+/// without quotes or escapes.
+pub enum Const {
+    Int(digits: str),
+    Float(digits: str),
+    Bool(value: bool),
+    Str(text: str),
+    Unit,
+}
+
+/// `binds` has values only where `patterns` is one variant.
+pub struct Arm { patterns: list[Pattern]; binds: list[Bind]; body: RegionId; }
+
+pub enum Pattern {
+    Variant(layout: LayoutId, variant: i64),
+    Int(digits: str),
+    /// From `start` up to but not including `end`; "" for a bound left out.
+    Range(start: str, end: str),
+    Bool(value: bool),
+    Str(text: str),
+    /// `_`.
+    Any,
+}
+
+/// Field number `field` of the arm's variant, as `value`.
+pub struct Bind { field: i64; value: ValueId; }
+
+pub enum BinOp {
+    Add, Sub, Mul, Div, Rem, Pow, MatMul,
+    Eq, Ne, Lt, Gt, Le, Ge,
+    And, Or, BitAnd, BitOr, BitXor, Shl, Shr,
+}
+
+/// Why a `check` is there.
+pub enum Reason {
+    Annotation, ScalarLogic, Loaded, LoadedBytes, DroppedTail, DroppedReturn,
+    Field, Return, Item,
+}
+
+/// An option of a built-in.
+pub enum Setter { Axis, Mean, Std, Low, High, Temperature }
+
+pub enum Builtin {
+    Abs, Exp, Log, Sqrt, Round, Floor, Ceil, Sin, Cos, Tanh, Relu, Gelu, Sigmoid,
+    Softmax, Sum, Mean, Max, Min, Norm, Argmax,
+    ZerosLike, OnesLike, Finite, Len, Transpose, Reshape, Zeros, Ones, Expand,
+    Maximum, Minimum,
+    CrossEntropy, Embed, Unembed, Parameters,
+    Normal, Uniform, Randint, Sample,
+    LoadIdx, LoadBytes, ReadText, ReadBytes, WriteText, WriteBytes, PrintText,
+    Bytes, FromUtf8, FromUtf8Lossy,
+    Push, Pop, Insert, Remove, Last, Concat, Chars, Get, Has, Keys, Values,
+    Parse, Format,
+    ToBits, FromBits, WrappingAdd, WrappingSub, WrappingMul,
+}
+
+// ----- What follows from the tables (section 11) -----
+
+/// The module part of an item's or a member's name: "" for the entry file's.
+pub fn module_part(name: str) -> str {
+    let mut end = 0;
+    let mut i = 0;
+    let mut going = true;
+    while going && i < len(name) {
+        if name[i] == 46 {
+            end = i;
+        } else if name[i] == 58 {
+            going = false;
+        }
+        i = i + 1;
+    }
+    name[..end]
+}
+
+/// True for an item of the prelude.
+pub fn is_prelude(name: str) -> bool {
+    len(name) > 4 && name[0] == 115 && name[1] == 116 && name[2] == 100 && name[3] == 46
+}
