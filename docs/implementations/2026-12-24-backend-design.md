@@ -111,7 +111,8 @@ settles at compile time: `const 0.1 : E`, whose type is known only when the func
 word for each type that `E` may be.
 
 **The scan for counts** looks at every load and store now, not only at `add`, `sub` and `cmp`. An operand without
-an offset of at least 4 is an error outside a short list of places. Tried with 25 spellings. **Writing** goes
+an offset of at least 4 is an error outside a short list of places, and so are bytes in `.text`. Tried with 32
+spellings. **Writing** goes
 on to the last byte: the stub for `WriteFile` gives the number of bytes or the error. On a full pipe that doesn't
 wait, Windows reported success with 0 bytes, so that is an error, not another try.
 

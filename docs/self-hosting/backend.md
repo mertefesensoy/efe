@@ -706,6 +706,12 @@ changes.
      `empty`, `none` and `type` (a type node) are objects, while `const`, `places`, `lines`,
      `files`, `text`, `rt.raw.…` and `global.…` aren't.
 
+   **Bytes in `.text` are an error,** because an instruction written with `.byte` has no operand to
+   look at: `.byte 0x83, 0x38, 0x01` is `cmp dword ptr [rax], 1`. In `.text` the scan accepts
+   labels, instructions and `.p2align`, and no other directive. The backend has no use for one,
+   since its tables stand in `.rdata`, `.pdata` and `.xdata`. The assembler may refuse them itself
+   later.
+
    Three things have no such operand and are errors as well: `lea rdx, [rax - 16]`, after which
    `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call of `rt.raw.copy`,
    `copy_up` or `fill` from the program's code.
@@ -1459,10 +1465,11 @@ can stop at the first.
   do it, "flush to zero" and "denormals are zeros". Microsoft's calling convention says that both
   are off when a program starts, with rounding to nearest, and that a function that changes them
   must set them back (read; run: a program without C's runtime starts with `1f80`). So Windows
-  guarantees it, and `_start` sets nothing. The dialect has no `ldmxcsr`, so neither the program nor
-  `raw.s` can change it. A test keeps it so: 2^-149 as an `f32` stays 2^-149 when it is multiplied
-  by 1.0 and is 2^-148 when it is added to itself, and 2^-126 halved is 2^-127, in `ss` and in `ps`
-  instructions.
+  guarantees it, and `_start` sets nothing. Nothing here can change it, and that rests on two
+  checks. The assembler refuses an instruction that isn't on its list, such as `ldmxcsr` (run by the
+  coordinator). And the scan of section 6 refuses bytes in `.text`, which could spell one. A test
+  keeps it so: 2^-149 as an `f32` stays 2^-149 when it is multiplied by 1.0 and is 2^-148 when it is
+  added to itself, and 2^-126 halved is 2^-127, in `ss` and in `ps` instructions.
 
 **Constants beside a halfway point.** The digits lie just above 1 + 1/2 step, or just below 1 + 3/2
 steps, of each type. The bits are what `to_bits` prints, and the next two columns are what another
@@ -2217,7 +2224,7 @@ reads another syntax and may choose other encodings.
 | The same model with real counts on a heap, against `efe run` | 13 programs; the IR reader itself, on four IR files; 600 random programs that share, change, branch, loop and return early. Each with parts taken out of their places and without | The same output, and no object alive at exit |
 | That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
-| The second net for counts | A script, on 25 ways to reach a count, ten harmless lines, the listings of this document and the files they come from | All 25 found, nothing harmless, and in the listings only the places of the list. The two ways that section 6 names are missed |
+| The second net for counts | A script, on 25 ways to reach a count, seven ways to put bytes into `.text`, 13 harmless lines, the listings of this document and the files they come from | All 32 found, nothing harmless, and in the listings only the places of the list. The two ways that section 6 names are missed |
 | The third net for counts | A script, on a `push`, an allocator, a hash and a copy to a buffer, all in Efe on `raw`, and eleven functions with a mistake | The four accepted, with `raw.plain` in the allocator and the copy. All eleven refused |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
