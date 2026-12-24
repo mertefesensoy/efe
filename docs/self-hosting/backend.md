@@ -291,7 +291,7 @@ come with gradual code (increment 7) and sized types (increment 8).
 | 0 | 8 bytes, the address of an object |
 | 1 to 16 | The type's own size: 1 byte for `bool` and `i4`, 2 for `f16`, 8 for `i64` |
 | 17 | 16 bytes, code and payload: weak numbers |
-| 20 | Nothing: `()` |
+| 20 | Nothing: `()`. Only untyped and generic code can make such a list. Its step is 0, so its capacity isn't computed from the block but is 2^63 - 1, and `push` only counts. `concat` checks the sum of the two lengths, since doubling 63 times would pass that, and reports it as memory that ran out |
 | 255 | Nothing yet: it is empty and carries no item type |
 
 A static type `list[unknown]` or `list[T]` says nothing about storage. So a `list[i64]` passes
@@ -517,8 +517,9 @@ value again after the region, because a tensor there is combined with what the r
 
 **One rule covers every way from one point to the next:**
 
-> First, what this step defines gets its count. Then everything that was held before or was just
-> defined, and isn't in the held set of the point it leads to, is dropped.
+> First, what this step defines gets its count. Then everything that is **still held,** and isn't in
+> the held set of the point it leads to, is dropped. Still held is what was held before and hasn't
+> moved into this step's op, and what was just defined.
 
 | Step | Defines | So it drops, for example |
 |---|---|---|
@@ -1090,8 +1091,10 @@ unwind.0:
 - **One record serves every frame size,** because the prologue ends with `mov rbp, rsp`. The
   `sub rsp, N` after it, and the stack probes of section 8, belong to the body for Windows, which
   finds the caller from `rbp`.
-- The epilogue is `lea rsp, [rbp]`, `pop rbp`, `ret`, one of the two forms that Microsoft documents
-  (assumed). At any instruction in it, `rbp` or the recognized epilogue gives the right caller.
+- The epilogue is `lea rsp, [rbp]`, `pop rbp`, `ret`, one of the two forms that Microsoft documents.
+  Windows found the right caller from every instruction of three functions, in the probes and in the
+  epilogue too, 471 single steps (run by the independent checker). At any instruction in it, `rbp`
+  or the recognized epilogue gives the right caller.
 - Every function in the text has this prologue, `_start` and the stubs too. One that needs another
   gets a record of its own.
 - The entries are in address order because they are printed with their functions. `end.<n>` is the
@@ -1865,9 +1868,14 @@ of the file.
 2. If the text contains an AVX2 or F16C instruction, the processor check.
 3. The runtime's variables, and the program's arguments, split from `GetCommandLineW` by the rules
    of Microsoft's C runtime. `CommandLineToArgvW` would need `shell32.dll`.
-4. The globals, in the order the IR prints them: one call of each initializer (section 9). Errors
+4. **The check of the arguments, before any global is computed.** One that isn't valid UTF-16 stops
+   the program with `error: program arguments must be UTF-8` (read), and any argument for a `main`
+   without a parameter with ``error: `main` takes no program arguments``. Both have status 2. So an
+   initializer that prints or fails doesn't run (run). This comes with increment 5, and until then
+   arguments are ignored.
+5. The globals, in the order the IR prints them: one call of each initializer (section 9). Errors
    there have places too.
-5. `fn.main`, then the exit status of section 9. It writes what is left in the output buffer and
+6. `fn.main`, then the exit status of section 9. It writes what is left in the output buffer and
    calls `ExitProcess`.
 
 Output collects in a buffer in `.bss` and goes out when it is full, before an error report, and at
@@ -2332,8 +2340,8 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
    something else?
 3. **Section 6, the tests for counts:** can a count be read or changed outside `count.efe` without
    any of the three nets seeing it, other than in the two ways that section 6 names?
-4. **Section 7, one unwind record for every frame:** is it right that everything after
-   `mov rbp, rsp` belongs to the body, with the probes before `sub rsp`?
+4. **Section 7, one unwind record for every frame.** This was tried at every instruction of three
+   functions and held. Is there a shape of function that they don't have?
 5. **Section 8, the threshold:** `N` + 8 ≤ 4,096, and whether the runtime's deepest path plus 1 MiB
    is a safe rest.
 6. **Section 9, the block limit:** the claim that 4 blocks a call and 1,000 inside a function can't
