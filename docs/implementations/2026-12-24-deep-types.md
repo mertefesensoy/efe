@@ -136,13 +136,15 @@ compares the lowered modules passes, since it tests only the tests.
 
 **Checks**, Windows 11, rustc 1.95.0:
 
-- 1,230 debug and 1,231 release tests pass, and no golden changed. In the parallel debug run,
-  `typed_inserts_cost_what_inserts_cost` failed once: it compares two times and allows 10 % and
-  30 ms, and measured 748 ms against 641. Alone, the whole target passes. Six runs in turns gave
-  ratios from 0.92 to 1.26 here and from 0.96 to 1.20 with `main`'s code, so the cause was the load.
-- New fuzzer seeds, with no finding: 6,000 programs of movefuzz (100501), 10,000 of boundaryfuzz
-  (100502), 3,000 routes (100503), 20,000 of soundness (100504 and 100505) and 1,000 of orderfuzz
-  (100506). The map tests also pass in the soundness mode.
+- With PR 4g merged in, 1,237 debug and 1,238 release tests pass, and no golden changed.
+- One older test, `typed_inserts_cost_what_inserts_cost`, failed twice while all checks ran at once.
+  It compares two times and allows 10 % and 30 ms: 748 ms against 641 in debug, and 710 ms against 615
+  in release. Alone it passes, three times of three in release. A million such inserts take the same
+  CPU cycles as with PR 4g's code: ratios of 1.05 and 0.90 in two sets of 15 pairs, 1.03 and 1.01 for
+  a copy of the same program, and 0.82 Gcycles for the fastest run of each. So it was the load.
+- New fuzzer seeds, with no finding: 6,000 programs of movefuzz (100701), 10,000 of boundaryfuzz
+  (100702), 3,000 routes (100703), 20,000 of soundness (100704 and 100705) and 1,000 of orderfuzz
+  (100706), and as many before the merge (100501 to 100506). The map tests also pass in the soundness mode.
 - Clippy, formatting and the docs are clean, and it builds on Rust 1.85. That version reports an
   unused variable, on `main` too.
 
