@@ -2422,7 +2422,39 @@ fn with_a_change(r: &mut R, text: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Random changes to random texts: an error with a message, or a sound program. The
+/// `text` with one byte of its unwind records changed, or with up to 8 bytes cut off after
+/// them. The changes above almost never get this far: a text needs the right number of bytes.
+fn with_a_record_changed(r: &mut R, text: &str) -> String {
+    let section = |b: &[u8]| format!("section .xdata align 4 size {}\n{}", b.len(), rows(b));
+    let sections = object(text).sections;
+    let Some((.., old)) = sections.into_iter().find(|s| s.0 == ".xdata") else {
+        return text.to_owned();
+    };
+    let mut new = old.clone();
+    if r.rarely(4) {
+        new.truncate(old.len() - 1 - r.n(8));
+    } else {
+        let at = r.n(old.len());
+        new[at] = r.one_of(&[0, 1, 2, 3, 4, 5, 8, 9, 0x10, 0x53, 0xFF]);
+    }
+    assert_eq!(text.matches(&section(&old)).count(), 1, "{text}");
+    text.replacen(&section(&old), &section(&new), 1)
+}
+
+/// A part of each message about a broken unwind record.
+const RECORD_FAULTS: [&str; 9] = [
+    "has a header of 4 bytes",
+    "starts with the byte",
+    "bytes with its steps",
+    "a step's kind must be",
+    "and its prologue ends at",
+    "from the last to the first",
+    "names the frame register",
+    "names no frame register",
+    "has a prologue of",
+];
+
+/// Random changes to random texts, every fourth time to the unwind records only: an error with a message, or a sound program. The
 /// interpreter stopping would fail the test, and so would a file after an error. Nothing
 /// that comes out here is run.
 #[test]
@@ -2430,24 +2462,30 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
     let (count, seed, mut r) = fuzzing();
     on_large_stack(|| {
         let folder = Folder::new("changes");
-        let (mut sound, mut records, mut by_reader, mut by_writer) = (0, 0, 0, 0);
+        let (mut sound, mut by_reader, mut by_writer) = (0, 0, 0);
+        let mut by_record: std::collections::BTreeMap<&str, usize> =
+            RECORD_FAULTS.iter().map(|&f| (f, 0)).collect();
         for i in 0..2 * count {
             let mut text = generated(&mut r, i % SHAPES);
-            for _ in 0..1 + r.n(3) {
-                text = with_a_change(&mut r, &text);
+            if r.rarely(4) {
+                text = with_a_record_changed(&mut r, &text);
+            } else {
+                for _ in 0..1 + r.n(3) {
+                    text = with_a_change(&mut r, &text);
+                }
             }
             let name = format!("text {i} of seed {seed}");
             match folder.write(&text) {
                 Ok(file) => match matches(&object(&text), &file) {
                     Ok(()) => sound += 1,
-                    // The writer doesn't look into an unwind record.
-                    Err(e) if e.contains("unwind record") => {
-                        assert!(text.contains("section .pdata"), "{name}: {e}\n{text}");
-                        records += 1;
-                    }
                     Err(e) => panic!("{name}: {e}\n{text}"),
                 },
-                Err(e) if e.starts_with(": ") => by_writer += 1,
+                Err(e) if e.starts_with(": ") => {
+                    by_writer += 1;
+                    if let Some(f) = RECORD_FAULTS.iter().find(|&&f| e.contains(f)) {
+                        *by_record.entry(f).or_default() += 1;
+                    }
+                }
                 Err(e) => {
                     let place = e.split(": ").next().expect("there is a first part");
                     let numbers = place.split(':').skip(1).map(str::parse::<usize>);
@@ -2457,11 +2495,16 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
             }
         }
         println!(
-            "seed {seed}: {sound} sound programs, {records} with an unwind record that only the \
-             checker refuses, {by_reader} refused by the reader, {by_writer} by the writer"
+            "seed {seed}: {sound} sound programs, {by_reader} refused by the reader, \
+             {by_writer} by the writer, of these for a broken unwind record: {by_record:?}"
         );
         if count >= OBJECTS {
             assert!(sound.min(by_reader).min(by_writer) > 0, "a case is missing");
+        }
+        // Too few texts may have no broken record by chance.
+        if count >= 4 * OBJECTS {
+            let broken: usize = by_record.values().sum();
+            assert!(broken > 0 && broken < by_writer, "a case is missing");
         }
     });
 }
