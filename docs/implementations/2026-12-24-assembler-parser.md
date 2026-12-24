@@ -100,8 +100,8 @@ alone holds them, so a push takes constant time on average.
   the middle of a statement gets the error of that statement.
 - **asm-text-7. The limits of draft 6.** `.zero` takes 0 to 1073741824, and `.L<n>` 0 to 2^63 - 1. What is
   added to a name has 32 bits with its sign, since no section holds more. Whether it stays inside the
-  name's section is known after the last line, so `assemble` checks that. `__imp_` alone isn't a name. Instructions and local labels outside
-  `.text`, and an offset on an import slot, are `assemble`'s errors.
+  name's section is known after the last line, so `assemble` checks that. `__imp_` alone isn't a name.
+  Instructions and local labels outside `.text`, and an offset on an import slot, are `assemble`'s errors.
 - **asm-text-8. Loops over bytes are `for` with a `return`.** 40,000 scans of a word of 26 letters took 0.7
   to 0.9 s that way, and 2.5 to 2.7 s with a `while` and a counter (two runs each, start-up of 0.3 s
   included, release).
@@ -148,11 +148,10 @@ negating a refused 2^63, and a slice that ended before it began, in the message 
 - The whole of `forms.s` was respelled eight times at random (blanks, comments, empty lines, hexadecimal, the
   fill byte). LLVM gave the same object for each as for what the parser wrote back, byte for byte.
 - Single instructions and data lines of `forms.s`, without labels, jumps and the directives at the start of a line,
-  were respelled in the same way, and characters in them changed: 13,381 texts from six seeds. The parser
-  accepted 4,468. LLVM refused 129 of those, all for what an instruction needs, such as `mov sp, bpl`,
-  which is the encoder's to report. For the other 4,339 it gave the same object for the text as spelled
-  and as written back. The last two seeds ran on the final code, the others before offsets got their 32-bit
-  limit back.
+  were respelled in the same way, and characters in them changed: 12,418 texts from six seeds. The parser
+  accepted 4,150. LLVM refused 118 of those. All 118 were read, and each has operands that its instruction doesn't
+  take, such as `mov sp, bpl` or `mov` alone, which is the encoder's to report. For the other 4,032 LLVM gave the
+  same object for the text as spelled and as written back.
 
 **Time** (release `efe.exe` of 17c4f1f, the least of 3 runs, counted as cycles and CPU time of the process
 because other jobs were running, so the figures are indicative):
@@ -168,7 +167,8 @@ There is no trend in either column, so the time is linear. The difference betwee
 turn five times on 10,000 lines, the code of 1f01edc took 13.8 to 15.9 billion cycles, the final code 12.8 to
 15.5, and the plan's probe, which leaves out most of the checks, 6.2 to 8.1. So the parser needs about
 twice as long as that probe. A single line with four times as many numbers, operands, characters of
-a string, of a name or of a comment took 3.4 to 4.6 times the cycles.
+a string, of a name or of a comment took 3.4 to 4.6 times the cycles, and four times as many empty lines
+4.2 times. What doesn't depend on the machine's load is `nothing_is_copied_twice`.
 
 **Not checked:** the driver, and with it files that aren't UTF-8 (UTF-16 with a byte-order mark, for
 example), because text reaches the parser as a `str`; memory use; the time on a quiet machine; Linux and
