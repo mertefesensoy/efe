@@ -429,7 +429,8 @@ The backend works out the **held set** of each point of a function: the paramete
 and variables that a path from there still reads. One backward pass over the regions finds it. A
 loop is passed over until nothing changes, because the next pass of the loop also reads. A `for`
 reads its list on every pass, up to the last. So the loop holds the list, and a `push` to the
-variable meanwhile makes a copy, as the language says.
+variable meanwhile makes a copy, as the language says. An `and_then` or `or_else` reads its left
+value again after the region, because a tensor there is combined with what the region yields.
 
 **One rule covers every way from one point to the next:**
 
