@@ -260,7 +260,7 @@ fn address(r0: Reader, how: object.How, want: str) -> Reader {
     let mut r = r0;
     r.c = operand.name(r.c, want);
     let from = r.c.pos;
-    r.c = operand.addend(r.c, operand.ADDEND_MIN, operand.ADDEND_MAX);
+    r.c = operand.addend(r.c);
     r.c.name.add = r.c.num;
     r.got.is = inst.Statement.Address(how: how, to: r.c.name);
     let bare = r.c.pos == from;

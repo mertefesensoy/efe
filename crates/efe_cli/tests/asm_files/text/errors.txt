@@ -221,10 +221,14 @@ call qword ptr [__imp_]
     1:11: expected `+`, `-` or the end of the line, but found `1`
 .quad a.b + 1 + 1
     1:15: expected the end of the line, but found `+`
-.quad a.b + 9223372036854775808
-    1:13: expected a number from 0 to 9223372036854775807, but found `9223372036854775808`
-.quad a.b - 9223372036854775809
-    1:13: expected a number from 0 to 9223372036854775808, but found `9223372036854775809`
+.quad a.b + 2147483648
+    1:13: expected a number from 0 to 2147483647, but found `2147483648`
+.quad a.b - 2147483649
+    1:13: expected a number from 0 to 2147483648, but found `2147483649`
+.rva a.b + 2147483648
+    1:12: expected a number from 0 to 2147483647, but found `2147483648`
+.rva a.b - 9223372036854775808
+    1:12: expected a number from 0 to 2147483648, but found `9223372036854775808`
 .rva
     1:5: expected a name, but found the end of the line
 .rva 1
@@ -473,10 +477,10 @@ mov rax, [rip - a.b]
     1:15: expected `+`, but found `-`
 mov rax, [rip a.b]
     1:15: expected `+`, but found `a.b`
-mov rax, [rip + a.b + 9223372036854775808]
-    1:23: expected a number from 0 to 9223372036854775807, but found `9223372036854775808`
-mov rax, [rip + a.b - 9223372036854775809]
-    1:23: expected a number from 0 to 9223372036854775808, but found `9223372036854775809`
+mov rax, [rip + a.b + 2147483648]
+    1:23: expected a number from 0 to 2147483647, but found `2147483648`
+mov rax, [rip + a.b - 2147483649]
+    1:23: expected a number from 0 to 2147483648, but found `2147483649`
 mov rax, [rip + a.b + c.d]
     1:23: expected a number, but found `c.d`
 mov rax, [rip + a.b*2]

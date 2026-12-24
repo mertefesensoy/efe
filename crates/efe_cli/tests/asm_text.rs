@@ -192,13 +192,11 @@ mod reference {
         }
     }
 
-    /// Nothing, `+ n` or `- n`, as it is written back. It has `bits` bits with its sign.
-    fn addend(t: &[Tok], bits: u32) -> Option<String> {
+    /// Nothing, `+ n` or `- n`, as it is written back. It has 32 bits with its sign.
+    fn addend(t: &[Tok]) -> Option<String> {
         match t {
             [] => Some(String::new()),
-            [P(_, sign @ ('+' | '-')), N(_, n)]
-                if *n < (1 << (bits - 1)) + i128::from(*sign == '-') =>
-            {
+            [P(_, sign @ ('+' | '-')), N(_, n)] if *n < (1 << 31) + i128::from(*sign == '-') => {
                 Some(if *n == 0 {
                     String::new()
                 } else {
@@ -216,11 +214,9 @@ mod reference {
         let reg = |r: &str| LONG.contains(&r);
         let index = |r: &str| reg(r) && r != "rsp";
         let scale = |s: &i128| [2, 4, 8].contains(s);
-        let mut bits = 32;
         let (start, rest) = match t {
             [W(_, "rip"), P(_, '+'), W(at, name), rest @ ..] if is_name(name) => {
                 columns.push_str(&format!("@{at}"));
-                bits = 64;
                 (format!("rip + {name}"), rest)
             }
             [W(_, b), P(_, '+'), W(_, i), P(_, '*'), N(_, s), rest @ ..]
@@ -237,7 +233,7 @@ mod reference {
             [W(_, b), rest @ ..] if reg(b) => ((*b).to_owned(), rest),
             _ => return None,
         };
-        Some(start + &addend(rest, bits)?)
+        Some(start + &addend(rest)?)
     }
 
     /// One operand without the commas around it.
@@ -298,7 +294,7 @@ mod reference {
             [W(_, ".ascii"), S(s)] => format!(".ascii {}", string(s)?),
             [W(_, w @ (".quad" | ".rva")), W(at, name), rest @ ..] if is_name(name) => {
                 columns = format!("@{at}");
-                format!("{w} {name}{}", addend(rest, 64)?)
+                format!("{w} {name}{}", addend(rest)?)
             }
             [
                 W(_, w @ (".byte" | ".short" | ".long" | ".quad")),
@@ -621,7 +617,7 @@ fn errors() -> Vec<(String, String)> {
 #[test]
 fn errors_have_their_place_and_message() {
     let cases = errors();
-    assert!(cases.len() >= 268, "{}", cases.len());
+    assert!(cases.len() >= 280, "{}", cases.len());
     let sources: Vec<&String> = cases.iter().map(|(src, _)| src).collect();
     let mut wrong = Vec::new();
     for ((src, want), got) in cases.iter().zip(parse(&sources)) {
@@ -640,7 +636,7 @@ fn errors_have_their_place_and_message() {
 fn numbers_end_where_they_should() {
     // What stands before the number, the smallest and the largest one, what stands
     // behind it, and the column of the number.
-    let places: [(&str, i128, i128, &str); 13] = [
+    let places: [(&str, i128, i128, &str); 14] = [
         ("mov rax, ", -(1 << 63), (1 << 64) - 1, ""),
         (".byte ", -128, 255, ""),
         (".short ", -32768, 65535, ""),
@@ -652,8 +648,9 @@ fn numbers_end_where_they_should() {
         ("lea rax, [", -(1 << 31), (1 << 31) - 1, "]"),
         ("lea rax, [rbx + rcx*2 + ", 0, (1 << 31) - 1, "]"),
         ("lea rax, [rbx - ", 0, 1 << 31, "]"),
-        ("lea rax, [rip + a.b - ", 0, 1 << 63, "]"),
-        (".quad a.b + ", 0, (1 << 63) - 1, ""),
+        ("lea rax, [rip + a.b - ", 0, 1 << 31, "]"),
+        (".quad a.b + ", 0, (1 << 31) - 1, ""),
+        (".rva a.b - ", 0, 1 << 31, ""),
     ];
     let decimal = |n: i128| n.to_string();
     let hexadecimal = |n: i128| {
