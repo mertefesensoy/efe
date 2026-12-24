@@ -344,8 +344,7 @@ another through a function was computed too early, and `let G = u();` broke the
 verifier when `u` returns `()`. The first changes the order that globals are
 printed in, so it has to be settled before the freeze
 ([record](../implementations/2026-12-24-constant-order.md)). The specification now
-says which globals a body may read (decision 295). **PR 5 has to add that rule to
-the Efe reader, with invalid files**, once this PR has merged.
+says which globals a body may read (decision 295), and PR 5's reader checks it too.
 
 ## PR 5 · Efe reader and freeze gate
 
@@ -364,8 +363,8 @@ the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
 
-PR 5's review found two bugs in the seed, in its record. One prints globals in an
-order that the specification forbids, so it has to be settled before the freeze.
+PR 5's review found two bugs in the seed, which PR 4e fixed. The reader checks PR
+4e's rule on the order of globals too.
 
 PR 4d found one rule that the specification didn't state, and PR 5 added it: a
 write that gives a list or map of untyped numbers a type converts the item

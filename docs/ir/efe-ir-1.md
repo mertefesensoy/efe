@@ -1248,10 +1248,7 @@ writes, and a backend relies on it, but a reader need not check it:
   that `unreachable` follows it;
 - where `own` is used, and the parameters that `size_of` marks;
 - an uppercase first letter of an element-type variable;
-- that a constant a type names as a size is an integer, and comes before a global
-  that needs it; and that a global read through a call comes before the global that
-  makes the call. The Rust seed has a known bug here: it doesn't look into the
-  functions that a global calls.
+- that a constant a type names as a size is an integer.
 
 **Derived.**
 These follow from the text by fixed rules, without scope reasoning:

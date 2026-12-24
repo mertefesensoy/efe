@@ -2619,15 +2619,11 @@ constants as patterns, unreachable arms, and the example.
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
   `main` too; found by movefuzz in PR 4d.
-- **TODO: appending to a list inside a list's item copies it.** A move path ends at
-  an index (decision 190), so `rs[k].ops = push(rs[k].ops, x)` takes 0.40 s for
-  20,000 appends and 5.0 s for 80,000, where `rows[k] = push(rows[k], x)` takes
-  0.034 and 0.059 s. The IR reader appends an op to its region that way.
-- **Two seed bugs to settle before the freeze** (found in PR 5's review). A constant
-  that reads another one through a call can be evaluated before it: `let N = f(); fn
-  f() -> i64 { M } let M = 3;` stops with an internal error, because `order_globals`
-  doesn't look into called functions. `fn u() {} let G = u();` breaks a rule of the
-  IR verifier in `efe ir`. The first changes the printed order, so the owner decides.
+- **TODO after the freeze: appending to a list inside a list's item copies it.** A move
+  path ends at an index (decision 190), so `rs[k].ops = push(rs[k].ops, x)` is
+  quadratic. 80,000 appends take 0.8 s on Linux with `i64` items and 29 s with one-field
+  structs. Taking the list out first (`let mut o = rs[k].ops; rs[k].ops = []; o = push(o,
+  x); rs[k].ops = o;`) is linear, and the IR reader does that in `parse.efe`.
 - **Optional TODO: `codegen-units = 1` for release builds.** With the default,
   code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
   PR 4d. With one unit the difference was 2% or less, with about 1% more

@@ -28,11 +28,13 @@ data structures are the backend's input.
 | `compiler/ir/types.efe` | Types and sizes, each distinct one stored once, and which types fit. |
 | `compiler/ir/parse.efe` | Declarations, then bodies, with explicit stacks for regions. |
 | `compiler/ir/check.efe` | The rules that need a whole body: ends of regions, fitting types, `match`, `tape`. |
+| `compiler/ir/order.efe` | The order of globals (decision 295), over the whole module. |
 | `compiler/ir/print.efe` | The canonical text, from the tables alone. |
 | `crates/efe_cli/tests/ir_reader.rs` | The gate, the invalid files, the changed fields, the mutations and the command. |
 | `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
-| `crates/efe_cli/tests/ir_files/` | Five valid files, one invalid file per rule, and `errors.txt` with the error of each. |
-| `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. |
+| `crates/efe_cli/tests/ir_files/` | Six valid files, one invalid file per rule, and `errors.txt` with the error of each. |
+| `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. `orderfuzz.rs` writes its programs with neighbouring globals swapped too. |
+| `crates/efe_interp/tests/common/swapped.rs`, `tests/efe/constants/` | Swaps two globals of a module, and a program for each way that a global can need another. |
 | `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
 | `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
 
@@ -97,7 +99,8 @@ Section numbers are the specification's. Each test file is in
 | A slot exists | 4: only the slots its body declares | `parse.slot` | `slot-undeclared` |
 | A `local.set`'s value fits the slot | 6: "Which types fit" | `check.operation` | `slot-type`, `fits-rank`, `fits-layout`, `fits-list-and-map`, `fits-text-and-unit`, `fits-nothing-is-never` |
 | `map.new` has pairs | 9: `map.new %k: %v` | `parse.operation` | `map-key-without-value` |
-| A global exists | 4: names stand for one thing | `parse.operation` | `global-unknown`, `global-uses-a-later-one` |
+| A global exists | 4: names stand for one thing | `parse.operation` | `global-unknown` |
+| No function that a global's body can reach reads that global or a later one | 7: "Globals" | `order.check` | `global-order-get`, `global-order-size`, `global-order-layout`, `global-order-call`, `global-order-method`, `global-order-method-repeat`; `valid-method-only-in-main` must be accepted |
 | A called function exists | the same | `parse.call` | `function-unknown` |
 | `call` and `check.call` have one argument per parameter | 9: "exactly that many" | `parse.expects` | `call-arguments`, `check-call-arguments` |
 | A `call`'s arguments fit | 6: "Which types fit" | `check.operation` | `call-argument-type` |
@@ -123,7 +126,7 @@ those about encodings and the command, which have tests of their own.
 specification, and the Rust printer keeps them by construction:
 
 - the order of declarations, and that names differ;
-- a global uses only the globals before it, and has no `grad`;
+- a global has no `grad`;
 - `struct.new` and `layer.new` have the type of their declaration;
 - each option of a built-in and each label is given at most once;
 - the order of the kinds in brackets, no variable called `_`, and no type variable
@@ -146,12 +149,22 @@ Nothing is missing that would need a language change first. Each row was tried.
 | `\u{h}` to a character | Built from its UTF-8 bytes with `from_utf8`. |
 | Integers past `i64` | `parse_i64` stops the program when a number doesn't fit, so the reader compares digits before it converts. |
 
-**Too slow today, not worked around.** Appending to a list in a field of a list's
-item copies the list each time, because a move path ends at an index (decision
-190). `rs[k].ops = push(rs[k].ops, x)` takes 0.40 s for 20,000 appends and 5.0 s
-for 80,000. `rows[k] = push(rows[k], x)` takes 0.034 and 0.059 s. The reader
-appends each op to its region that way, so one very long region takes quadratic
-time.
+**Too slow today.** Appending to a list in a field of a list's item copies the list
+each time, because a move path ends at an index (decision 190). What a copy costs
+depends on the items. The first figures here, 0.40 s for 20,000 appends and 5.0 s for
+80,000, were for `i64` items. The reader appends `OpId`s, and a list of structs costs far
+more to copy:
+
+| 80,000 appends of `rs[k].ops = push(rs[k].ops, x)` | Linux, the owner's review | Windows, beside other builds |
+|---|---|---|
+| `x` is an `i64` | 0.8 s | 7.5 s |
+| `x` is an `OpId` | 29 s | 64 s |
+| `OpId`, with the list taken out first | | 0.21 s |
+
+So the reader takes the region's list out, appends, and puts it back, which is linear
+(0.05 s for 20,000). The owner found this in the Linux review: a function of 80,000 ops
+went from 73 s to 26 s there. The slow append itself is a TODO for after the freeze.
+`rows[k] = push(rows[k], x)` was always linear, at 0.034 and 0.059 s.
 
 ### Depth
 
@@ -195,8 +208,10 @@ included:
 | 8,000 lines in one body | 648,749 | release | 9.7 s, median of 3 |
 | The reader's own IR | 908,042 | release | 6.7 s, one run |
 
-Four times the lines in one body take 5 times as long, which includes the
-quadratic append above. The tests take 26 s in debug, on 4 threads. CI's figures are
+Four times the lines in one body took 5 times as long, which included the quadratic
+append above. Those rows are from before it was fixed. A body of 80,010 lines (3.7 MB)
+took 161 s before and 54 s after, one run each beside other builds, and the largest
+golden 0.99 and 0.93 s, medians of 7. The tests take 26 s in debug, on 4 threads. CI's figures are
 in the pull request.
 
 The IR of a program is 3 to 4 times its source (`enums.efe`: 10,789 bytes to
@@ -257,22 +272,24 @@ and tried about a hundred files. Each finding below was confirmed by running it.
 | A global of type `{integer}` without `untyped` | Left as it is: the reader accepts it, and `untyped` alone says that a use converts it |
 | An op with the type `()` that can't have it, `const 1` without a type, a pattern `..`, an untyped global with a rank, a variable named like a type, structs in the prelude | The specification says so, and the reader refuses them |
 
-### Two bugs in the Rust seed, not fixed here
+### Two bugs in the Rust seed
 
-Both are older than this branch, and both came out of the review. The owner decides
-where they go.
+Both came out of the review and were older than this branch. A constant that read
+another through a call could be computed first, and a constant of type `()` was an
+internal error. [PR 4e](2026-12-24-constant-order.md) fixed both on `main` first, since
+the first changes the printed order (decisions 293 to 296).
 
-- **A constant that reads another through a call can be evaluated first.** This one
-  should be settled before the freeze, since the specification promises an order that
-  the seed breaks, and a fix changes printed IR. With `let
-  N = f(); fn f() -> i64 { g() } fn g() -> i64 { M } let M = 3;`, `efe ir` prints `@N`
-  before `@M`, and `efe run` stops with "internal error in the interpreter: constant
-  `M` used before it is computed". `order_globals` in `crates/efe_ir/src/lower/mod.rs`
-  follows the names in a constant's own expression, not those in the functions it
-  calls. The specification's order, dependencies first, is what the program needs. A
-  fix changes the printed order of programs that fail today.
-- **A constant of type `()` is an internal error.** With `fn u() {} let G = u();`, the
-  file type-checks, and `efe ir` says that the IR breaks the verifier's rules.
+### The order of globals
+
+The specification now says that no function a global's body can reach reads that global
+or a later one (decision 295), and `order.efe` checks it as the Rust verifier does. The
+bodies, layouts, types and method names are one graph. It is searched twice: to find the
+layers that can exist before `main`, whose methods a call by name can run, and then from
+each global in order. What an earlier global reached isn't searched again, so the time is
+linear.
+
+The parser used to refuse a `global.get` of a later global in a global's own body. That
+is now one case of this rule, with the same check and message as the others.
 
 Three things the text can't show, or the reader doesn't check:
 
@@ -405,7 +422,7 @@ Run on Windows 11 with rustc 1.95.0:
 
 - **Goldens and examples.** All 41 goldens and the four other examples that compile
   come back byte for byte. So does the reader's own IR, 908,042 bytes.
-- **Invalid files.** 257 files, each with the error that its rule should give. I read
+- **Invalid files.** 262 files, each with the error that its rule should give. I read
   every line of `errors.txt`.
 - **The gate isn't trivial.** 70 changes, one stored field each: every one shows in the
   text, and no two give the same text. Each op's position in the file is right.
@@ -415,8 +432,17 @@ Run on Windows 11 with rustc 1.95.0:
 - **Fuzzers.** The IR of 9,186 different programs from movefuzz, boundaryfuzz with its
   routes, the soundness test's expressions and sizes, and the interpreter's other
   tests: 6,121 with the default seeds and 3,065 with 95001 to 95005. All come back.
-- **Suites.** 1,198 tests in debug and 1,199 in release, fmt, Clippy and the docs, and a
-  build with Rust 1.85.
+- **The order of globals, against the Rust verifier.** Every program of `orderfuzz` with
+  each two neighbouring globals swapped, 3,268 files (600 programs, seed 99001): both
+  refuse the same 637, and the 2,631 others come back exactly. The normal tests do the
+  same with the programs in `tests/efe/constants/`.
+- **Each route has a file that needs it.** Taking one route at a time out of `order.efe`
+  (`global.get`, sizes, layouts, calls, methods by name, or going on when a method makes
+  another layer) makes the reader accept that route's file. Counting every layer instead
+  of those that can exist makes it refuse `valid-method-only-in-main`.
+- **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
+  other programs come back exactly, and 5,200 edited files give no internal error. It
+  asked for the append above.
 
 **Not checked.** Linux and macOS outside CI. The mutations change files at random, so
 they rarely reach the rules that compare types; the invalid files cover those. The
