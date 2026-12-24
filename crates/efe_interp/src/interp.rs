@@ -483,19 +483,27 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     // ----- Calls -----
 
+    /// The error of one more call at `at`, if as many as may be open are.
+    fn call_limit(&self, at: Span) -> R<()> {
+        if self.calls.len() < self.max_calls {
+            return Ok(());
+        }
+        Err(self.fail(
+            Fail::new(format!(
+                "too many nested calls: the limit is {}",
+                self.max_calls
+            ))
+            .hint("a recursion this deep usually never ends; check its base case"),
+            at,
+        ))
+    }
+
     /// Calls `func` with `args`. `site` is the call's source, for the
     /// `called from` notes; `None` for `main` and constants.
     fn invoke(&mut self, func: FuncId, args: Vec<Value>, at: Span, site: Option<Span>) -> R<Value> {
         self.stack_check(at)?;
-        if site.is_some() && self.calls.len() >= self.max_calls {
-            return Err(self.fail(
-                Fail::new(format!(
-                    "too many nested calls: the limit is {}",
-                    self.max_calls
-                ))
-                .hint("a recursion this deep usually never ends; check its base case"),
-                at,
-            ));
+        if site.is_some() {
+            self.call_limit(at)?;
         }
         let f = self.m.function(func);
         let mut fr = Frame {
@@ -715,13 +723,19 @@ impl<'m, 'o> Interp<'m, 'o> {
         r: &'m Region,
         at: Span,
     ) -> R<Flow> {
-        if self.blocks >= self.max_blocks {
-            return Err(self.too_many_blocks(at));
-        }
+        self.block_limit(at)?;
         self.blocks += 1;
         let flow = self.region(func, f, fr, r);
         self.blocks -= 1;
         flow
+    }
+
+    /// The error of one more block of the op at `at`, if as many as may be open are.
+    fn block_limit(&self, at: Span) -> R<()> {
+        if self.blocks < self.max_blocks {
+            return Ok(());
+        }
+        Err(self.too_many_blocks(at))
     }
 
     #[cold]
@@ -3333,9 +3347,10 @@ impl<'m, 'o> Interp<'m, 'o> {
             .map_or(DefKind::BuiltinType, |x| x.kind)
     }
 
-    /// A size's value: constants and the sizes `env` binds substituted.
+    /// What a size comes to, from the constants and the sizes that `env` binds. With one
+    /// that nothing has bound it is unknown, whatever the rest of it is.
     fn eval(&self, p: &Poly, env: &Env) -> SizeValue {
-        let value = p.value(
+        p.value(
             &mut |atom| match atom {
                 Atom::Name(d) => match self.kind(d) {
                     DefKind::DimVar { .. } => env.dims.get(&d).map(|n| i128::from(*n)),
@@ -3345,25 +3360,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 Atom::Fresh(_) => None,
             },
             &|atom| self.atom_name(atom),
-        );
-        if value != SizeValue::Unknown {
-            return value;
-        }
-        // One isn't known, but it can still drop out, as in `A * B` with `A` 0.
-        let q = p.substitute(&mut |atom| match atom {
-            Atom::Name(d) => match self.kind(d) {
-                DefKind::DimVar { .. } => env.dims.get(&d).map(|n| Poly::constant(*n)),
-                DefKind::Const => self
-                    .global_int(d)
-                    .and_then(|n| i64::try_from(n).ok())
-                    .map(Poly::constant),
-                _ => None,
-            },
-            Atom::Fresh(_) => None,
-        });
-        q.ok()
-            .and_then(|q| q.as_constant())
-            .map_or(SizeValue::Unknown, SizeValue::Is)
+        )
     }
 
     fn atom_name(&self, atom: Atom) -> String {

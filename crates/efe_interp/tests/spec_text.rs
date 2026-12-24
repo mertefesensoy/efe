@@ -30,7 +30,7 @@ struct P { x: i64; }
 struct Q { x: i64; }
 struct F { v: f64; }
 struct Box[type T] { v: T; }
-struct Pt[D] { v: tensor[f32; D]; }
+struct Pt[LEN] { v: tensor[f32; LEN]; }
 let THREE = 3;
 enum E { A, B(n: i64) }
 ";
@@ -74,12 +74,15 @@ fn refused(ty: &str) -> String {
 fn empty_containers() {
     // Makes an empty list of type `ty`, and passes it where the items are `str`.
     let make = |ty: &str| format!("let l: {ty} = []; strs(hide(l));");
-    // The same in a function that is generic over `T`, `K`, `N`, `..S` and `E`.
+    // The same in a function that is generic over `T`, `K`, `N`, `..S` and the element type
+    // `ELEM`. Each is used twice, because a variable that is used once is an error.
     let generic = |body: &str| {
         format!(
-            "fn g[type T, type K](a: T, k: K, n: tensor[f32; N], s: tensor[f32; ..S], \
-             e: tensor[E; 3]) where K: key {{ {body} }}\n\
-             fn main() {{ g(5_i64, 6_i64, ones(4), ones(2, 2), f64(ones(3))); }}"
+            "fn g[type T, type K](a: T, k: K, n: tensor[f32; N, N], s: tensor[f32; ..S], \
+             r: tensor[f32; ..S], e: tensor[ELEM; 3], f: tensor[ELEM; 3]) where K: key \
+             {{ {body} }}\n\
+             fn main() {{ g(5_i64, 6_i64, ones(4, 4), ones(2), ones(2), f64(ones(3)), \
+             f64(ones(3))); }}"
         )
     };
     let carries = "an empty list or map, or a variant without the value, such as `Option.None`, \
@@ -125,7 +128,7 @@ fn empty_containers() {
         "list[Pt[N]]",
         "list[Pt[THREE]]",
         "list[tensor[f32; ..S]]",
-        "list[tensor[E; 3]]",
+        "list[tensor[ELEM; 3]]",
         "list[tensor[_; 3]]",
         "list[tensor[_]]",
         "list[list[_]]",

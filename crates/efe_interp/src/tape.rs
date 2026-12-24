@@ -33,6 +33,7 @@ use efe_parser::{Dtype, ElemType};
 use crate::builtins;
 use crate::error::Fail;
 use crate::index;
+use crate::ops;
 use crate::value::{Agg, Data, Tensor, Value, with_tensor_elements};
 
 /// A tracked tensor's place: the tape's generation and the node.
@@ -692,11 +693,15 @@ impl Tape {
                 }
             }
             Rule::Extremum(max, a, b) => {
+                let (dt, weak) = ops::common_dtype("maximum", a, b)?;
+                let (a, b) = (ops::settle(a, dt, weak)?, ops::settle(b, dt, weak)?);
                 let (x, y) = (a.values_f64(), b.values_f64());
                 let (la, lb) = (x.len().max(1), y.len().max(1));
+                // As they were compared (decision 304).
+                let of = builtins::compared_as(dt);
                 // C18: the larger (smaller) side takes it; ties split it.
                 let share = |i: usize| -> (f64, f64) {
-                    let (xa, yb) = (x[i % la], y[i % lb]);
+                    let (xa, yb) = (of(x[i % la]), of(y[i % lb]));
                     if xa.is_nan() {
                         (1.0, 0.0)
                     } else if yb.is_nan() {

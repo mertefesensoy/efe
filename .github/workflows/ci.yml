@@ -44,9 +44,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       # The depth limits are counts, so a program stops at the same point in
-      # every build: the same edge tests, in release.
-      - name: Depth limits in a release build
-        run: cargo test --release -p efe_interp --test limits
+      # every build: the same edge tests, in release. The sign of a zero must
+      # not depend on the build or the platform either.
+      - name: Depth limits and zeros in a release build
+        run: cargo test --release -p efe_interp --test limits --test zeros
       - name: cargo doc
         run: cargo doc --workspace --no-deps
         env:
