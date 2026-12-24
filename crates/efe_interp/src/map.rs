@@ -327,6 +327,12 @@ pub fn hash(key: &Value) -> u64 {
                             feed(&i128::from(n).to_le_bytes());
                         }
                     }
+                    Items::U8(v) => {
+                        for &n in v {
+                            feed(&[1]);
+                            feed(&i128::from(n).to_le_bytes());
+                        }
+                    }
                 }
             }
             _ => feed(&[9]),
@@ -380,6 +386,17 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
                         if !nums.iter().zip(vals).all(|(&n, v)| {
                             v.tensor().and_then(|t| t.as_int()) == Some(i128::from(n))
                         }) {
+                            return false;
+                        }
+                    }
+                    (Items::U8(p), Items::U8(q)) => {
+                        if p != q {
+                            return false;
+                        }
+                    }
+                    // Bytes against another form: as two numbers compare above.
+                    (p, q) => {
+                        if !p.iter().zip(q.iter()).all(|(x, y)| key_eq(&x, &y)) {
                             return false;
                         }
                     }

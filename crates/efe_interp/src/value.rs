@@ -882,6 +882,7 @@ fn list_values_equal<'a>(
             true
         }
         (Items::I64(p), Items::I64(q)) => p == q,
+        (Items::U8(p), Items::U8(q)) => p == q,
         // Stored in two ways, so one side holds only numbers.
         (p, q) => p.iter().zip(q.iter()).all(|(x, y)| x == y),
     }

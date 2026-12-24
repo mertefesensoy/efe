@@ -2085,6 +2085,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             self.retype(l, e).map_err(|e| self.fail(e, at))?;
         }
         l.set(k, v);
+        // It may have moved out before, as in `xs[0] = u8(xs[0])`, and a list that
+        // gains its type with an item out can't pack until the item is back.
+        l.items.pack(&l.elem);
         Ok(Value::List(list))
     }
 
@@ -2937,6 +2940,11 @@ impl<'m, 'o> Interp<'m, 'o> {
                             }
                         }
                         (Items::I64(p), Items::I64(q)) => {
+                            if p != q {
+                                return Ok(false);
+                            }
+                        }
+                        (Items::U8(p), Items::U8(q)) => {
                             if p != q {
                                 return Ok(false);
                             }

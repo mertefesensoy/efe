@@ -138,7 +138,7 @@ const CASES: &[Case] = &[
         build: "let mut xs: list[u8] = [];
                 for i in 0..n { xs = push(xs, u8(i % 256)); }",
         check: "len(xs) == n && last(xs) == u8((n - 1) % 256)",
-        limit: None,
+        limit: Some(2_000_000),
     },
     Case {
         name: "bytes-slice",
@@ -148,7 +148,7 @@ const CASES: &[Case] = &[
                 for i in 0..n { all = push(all, u8(i % 256)); }
                 let xs = all[1..];",
         check: "len(xs) == n && last(xs) == u8((n - 1) % 256)",
-        limit: None,
+        limit: Some(2_000_000),
     },
     Case {
         name: "bytes-concat",
@@ -158,7 +158,7 @@ const CASES: &[Case] = &[
                 for i in 0..n { all = push(all, u8(i % 256)); }
                 let xs = concat(all[..n / 2], all[n / 2..]);",
         check: "len(xs) == n && last(xs) == u8((n - 1) % 256)",
-        limit: None,
+        limit: Some(2_000_000),
     },
     Case {
         name: "bytes-tensor",
@@ -166,7 +166,7 @@ const CASES: &[Case] = &[
         ty: "list[u8]",
         build: "let xs = bytes_to_list(expand(7_u8, n));",
         check: "len(xs) == n && last(xs) == 7",
-        limit: None,
+        limit: Some(2_000_000),
     },
     Case {
         name: "bytes-untyped",
@@ -176,7 +176,17 @@ const CASES: &[Case] = &[
                 for i in 0..n { all = push(all, 7); }
                 let xs: list[u8] = all;",
         check: "len(xs) == n && last(xs) == 7",
-        limit: None,
+        limit: Some(2_000_000),
+    },
+    Case {
+        name: "bytes-gained",
+        decl: "fn u(x) -> _ { x }",
+        ty: "list[_]",
+        build: "let mut xs: list[_] = [];
+                for i in 0..n { xs = push(xs, u(7)); }
+                xs[0] = u8(xs[0]);",
+        check: "len(xs) == n && last(xs) == 7",
+        limit: Some(2_000_000),
     },
 ];
 

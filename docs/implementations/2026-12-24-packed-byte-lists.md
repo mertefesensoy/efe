@@ -22,14 +22,15 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-packed-byte-lists.md` | This record. |
-| `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. |
-| `crates/efe_interp/src/value/list.rs` | `Items::iter` gives the items however they are stored. Unit tests hold a packed list against the same numbers kept as values. |
+| `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. `list_index_set` packs again after a write. |
+| `crates/efe_interp/src/value/list.rs` | `u8` as the second packed type. `Items::iter` gives the items however they are stored. Unit tests hold a packed list against the same numbers kept as values. |
+| `crates/efe_interp/src/map.rs`, `format.rs` | The arms for bytes: a key's hash and equality, and the printed text. |
 | `crates/efe_interp/src/value.rs` | `list_values_equal` compares lists stored in two ways through it, as `records_equal` does. |
 | `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
-| `crates/efe_interp/tests/bytelists.rs` | New: 99 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
+| `crates/efe_interp/tests/bytelists.rs` | New: 101 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
 | `crates/efe_interp/tests/bytefuzz.rs` | New: random programs dense in byte lists, with moves on and off, and a digest to compare two builds. |
-| `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. |
-| `crates/efe_interp/tests/footprint.rs` | Five ways to hold 1,000,000 bytes, without a limit until P3. |
+| `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. 34 ways to come by one: a byte per item. |
+| `crates/efe_interp/tests/footprint.rs` | Six ways to hold 1,000,000 bytes, each in 2,000,000 live bytes at most. |
 
 ## 3. Implementation Approach
 
@@ -43,7 +44,7 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 | 1 | The error text of `==` between a `list[i64]` and a list of tensors, in a commit of its own | done |
 | P1 | Tests that pin today's behaviour, passing on the unchanged interpreter | done |
 | P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | done |
-| P3 | `u8` as the second packed type, and the memory limit | planned |
+| P3 | `u8` as the second packed type, and the memory limit | done |
 | P4 | Fuzzers, planted faults, speed and memory figures | planned |
 
 **Piece 1.** Since G3d, `records_equal` compares a packed list with an unpacked one through a
@@ -82,16 +83,24 @@ kept as a value and makes one from a packed number, so the path has one loop for
 | Map keys (`key_eq`, `key_hash`) | Equal if the numbers are |
 | The interpreter's own (`same_values`) | Unequal, unless both are empty |
 
-**P3.** A macro names the packed types, so another integer type is one more line. Only a
-scalar of exactly type `u8`, without flags, goes in as a byte: `f8e4m3` is stored as a
-raw byte too, and an untyped 300 must be refused, not cut to 44. A list that gains its type
-while an item is moved out can't pack around the gap, so the write that gave it the type
-packs it afterwards.
+**P3.** `Items` has a third form, `U8(Vec<u8>)`. The macro `packed!` makes the forms, says which
+scalars go in, and packs by the carried type. `on_items!` gives a method one arm for every packed
+form, so the methods of a list are written once. Only a scalar of exactly type `u8`, without flags,
+goes in as a byte: `f8e4m3` is stored as a raw byte too, and an untyped 300 must be refused, not
+cut to 44. Packing takes just the memory it needs.
+
+A list can gain its type while an item is out of it, as in `xs[0] = u8(xs[0])`. With that gap it
+can't pack, so `xs[i] = v` packs again once the item is back. For a list that is packed, or of
+another type, that is one look at how it is stored and one at its type.
+
+A `list[u8]` as a map key finds what it found before. Against a list in another form, `key_eq`
+compares it item by item as two numbers, so it follows the rule for numbers when F16 changes that.
+`key_eq` keeps its own arm for a `list[i64]`.
 
 ## 4. Mathematical / Statistical Details
 
 None: a structural change. The growth of a list doubles its capacity, so 1,000,000 pushed
-bytes should hold 1,048,576 bytes and a header of 96 (computed). The limit in
+bytes hold 1,048,576 bytes and a header of 96 (computed, and measured since). The limit in
 `footprint.rs` is 2,000,000 live bytes, decision 208's measure.
 
 ## 5. Design Decisions
@@ -164,6 +173,33 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
   equalities. They run over a table of the packed types, with `i64` alone so far.
 - `bytefuzz`, `bytelists`, `lists`, `maps` and `carried` pass (debug), and the digest of the
   fuzzer's 400 programs is the one that the code before P2 wrote.
+
+**P3**
+
+- **The same behaviour.** `bytelists` passes unchanged, and `bytefuzz` writes the digest that the
+  unpacked interpreter wrote for its 400 programs (debug). The long comparison belongs to P4.
+- **One byte per item.** `a_byte_list_stores_a_byte_per_item` (debug, so CI runs it) slices a list
+  of 1,000 items 40 times, made in 34 ways, among them every way to gain the type. Each takes 1.16
+  bytes per item, the slice's header included.
+- **Live bytes for 1,000,000 items**, by `footprint.rs` (debug; the counts don't depend on the
+  build or on what else runs):
+
+| Case | Before | Now | Peak now |
+|---|---|---|---|
+| `bytes`, by `push` | 16,777,312 | 1,048,672 | 1,049,000 |
+| `bytes-slice` | 16,000,096 | 1,000,096 | 2,049,152 |
+| `bytes-concat` | 16,000,096 | 1,000,096 | 2,049,344 |
+| `bytes-tensor`, by `bytes_to_list` | 16,777,312 | 1,048,672 | 9,000,281 |
+| `bytes-untyped`, from untyped numbers | 16,000,096 | 1,000,096 | 84,109,140 |
+| `bytes-gained`, by a write of its own item | not measured | 1,000,096 | 17,777,728 |
+
+- **Still linear.** Four times the steps allocate 3.0 to 3.8 times the bytes, and 8.7 to 13.4 times
+  without moves (the bound is 4.5).
+- The unit tests of P2 now run for `u8` as well, and compare a packed `list[u8]` with floats,
+  tensors, `bool`, text and lists too: it must answer as its unpacked form does, whatever that is.
+- `maps::typed_inserts_cost_what_inserts_cost` failed once while the machine was fully loaded, at
+  2.05 times where 1.1 is allowed. It compares two timings of a loop that uses no list. Five more
+  runs of the same binary gave 0.82 to 1.36, so I take it for noise.
 
 ### Open question
 

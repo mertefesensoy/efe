@@ -297,6 +297,14 @@ fn a_list_of_untyped_numbers_gains_the_type() {
             "let mut g: list[list[_]] = two(two(1, 300), two(3, 4)); g[1][0] = u8(g[1][0]); print(g);",
             "error: item 1 is 300, and `u8` holds only 0 to 255\n  at `g[1]`\n",
         ),
+        (
+            "let mut l: list[_] = two(1, 2); let y = u(l[1]); l[0] = 7_u8; l[1] = y; print(l[0], !l[1], len(l));",
+            "7 253 2\n",
+        ),
+        (
+            "let mut l: list[_] = two(1, 300); let y = u(l[1]); l[0] = 7_u8; l[1] = y; print(l[0], !l[1], len(l));",
+            "error: item 1 is 300, and `u8` holds only 0 to 255\n  at `l[0]`\n",
+        ),
     ]);
 }
 

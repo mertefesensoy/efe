@@ -1,5 +1,6 @@
-//! A settled list of i64s holds raw integers. Any value with additional
-//! state, including a weak integer, uses the general representation.
+//! A settled list of `i64`s or `u8`s holds raw integers (decisions 169 and
+//! 223). Any value with additional state, including a weak integer, uses the
+//! general representation.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -7,13 +8,71 @@ use std::rc::Rc;
 
 use efe_parser::{Dtype, ElemType};
 
+use super::tensor::Flags;
 use super::{Tensor, Value, Was};
 use crate::carried::{RtDt, RtKind, RtTy};
 
-#[derive(Debug, Clone)]
-pub(crate) enum Items {
-    Values(Vec<Value>),
-    I64(Vec<i64>),
+/// An integer type whose lists are packed.
+trait Packed: Copy {
+    /// The number `value` is, if it is a settled scalar of exactly this type:
+    /// one with nothing that the number alone would lose.
+    fn of(value: &Value) -> Option<Self>;
+
+    fn value(self) -> Value;
+}
+
+/// The packed types, by the name of their scalars' [`Tensor`] variant.
+macro_rules! packed {
+    ($($name:ident($ty:ty)),+) => {
+        #[derive(Debug, Clone)]
+        pub(crate) enum Items {
+            Values(Vec<Value>),
+            $($name(Vec<$ty>),)+
+        }
+
+        $(impl Packed for $ty {
+            fn of(value: &Value) -> Option<Self> {
+                match value {
+                    Value::Tensor(Tensor::$name(n, flags)) if *flags == Flags::default() => {
+                        Some(*n)
+                    }
+                    _ => None,
+                }
+            }
+
+            fn value(self) -> Value {
+                Value::Tensor(Tensor::$name(self, Flags::default()))
+            }
+        }
+
+        impl From<Vec<$ty>> for Items {
+            fn from(numbers: Vec<$ty>) -> Self {
+                Self::$name(numbers)
+            }
+        })+
+
+        /// `values` packed as numbers of type `d`, if that loses nothing.
+        fn pack_as(d: Dtype, values: &[Value]) -> Option<Items> {
+            match d {
+                $(Dtype::$name => numbers::<$ty>(values).map(Items::$name),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+packed!(I64(i64), U8(u8));
+
+/// `match` on [`Items`] with one arm for the packed types, each of which has a
+/// `Vec` of its numbers.
+macro_rules! on_items {
+    ($items:expr, $values:ident => $kept:expr, $numbers:ident => $raw:expr $(,)?) => {
+        match $items {
+            Items::Values($values) => $kept,
+            Items::I64($numbers) => $raw,
+            Items::U8($numbers) => $raw,
+        }
+    };
 }
 
 impl Default for Items {
@@ -22,73 +81,59 @@ impl Default for Items {
     }
 }
 
-fn plain_i64(value: &Value) -> Option<i64> {
-    match value {
-        Value::Tensor(Tensor::I64(n, flags)) if *flags == Default::default() => Some(*n),
-        _ => None,
+/// Every value's number, in just the memory they take.
+fn numbers<T: Packed>(values: &[Value]) -> Option<Vec<T>> {
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        out.push(T::of(value)?);
     }
-}
-
-fn integer(n: i64) -> Value {
-    Value::Tensor(Tensor::i64(n))
+    Some(out)
 }
 
 impl Items {
+    /// Packs the items of a list that carries `ty`, if they aren't packed and can be.
     pub(crate) fn pack(&mut self, ty: &RtTy) {
-        if !matches!(&ty.kind, RtKind::Tensor {
-            dt: RtDt::Known(ElemType::Num(Dtype::I64)), dims: Some(dims),
-        } if dims.is_empty())
-        {
+        let Self::Values(values) = self else {
             return;
-        }
-        if let Self::Values(values) = self {
-            if let Some(ints) = values.iter().map(plain_i64).collect::<Option<Vec<_>>>() {
-                *self = Self::I64(ints);
+        };
+        if let RtKind::Tensor {
+            dt: RtDt::Known(ElemType::Num(d)),
+            dims: Some(dims),
+        } = &ty.kind
+        {
+            if let Some(packed) = dims.is_empty().then(|| pack_as(*d, values)).flatten() {
+                *self = packed;
             }
         }
     }
 
     pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Values(v) => v.len(),
-            Self::I64(v) => v.len(),
-        }
+        on_items!(self, v => v.len(), v => v.len())
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
-        match self {
-            Self::Values(v) => v.get(index).cloned(),
-            Self::I64(v) => v.get(index).copied().map(integer),
-        }
+        on_items!(self, v => v.get(index).cloned(), v => v.get(index).map(|n| n.value()))
     }
 
     /// The items in order: borrowed where they are kept as values, else made
     /// from their numbers.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Cow<'_, Value>> {
-        (0..self.len()).map(|i| match self {
-            Self::Values(v) => Cow::Borrowed(&v[i]),
-            Self::I64(v) => Cow::Owned(integer(v[i])),
-        })
+        (0..self.len())
+            .map(|i| on_items!(self, v => Cow::Borrowed(&v[i]), v => Cow::Owned(v[i].value())))
     }
 
     /// Item `index` where items are kept as values.
     pub(crate) fn value(&self, index: usize) -> Option<&Value> {
-        match self {
-            Self::Values(v) => v.get(index),
-            Self::I64(_) => None,
-        }
+        on_items!(self, v => v.get(index), _v => None)
     }
 
     pub(crate) fn slice(&self, range: Range<usize>) -> Self {
-        match self {
-            Self::Values(v) => Self::Values(v[range].to_vec()),
-            Self::I64(v) => Self::I64(v[range].to_vec()),
-        }
+        on_items!(self, v => Self::Values(v[range].to_vec()), v => v[range].to_vec().into())
     }
 
     pub(crate) fn values_mut(&mut self) -> &mut Vec<Value> {
-        if let Self::I64(v) = self {
-            *self = Self::Values(v.iter().copied().map(integer).collect());
+        if !matches!(self, Self::Values(_)) {
+            *self = Self::Values(std::mem::take(self).into_values());
         }
         let Self::Values(v) = self else {
             unreachable!()
@@ -97,74 +142,62 @@ impl Items {
     }
 
     pub(crate) fn into_values(self) -> Vec<Value> {
-        match self {
-            Self::Values(v) => v,
-            Self::I64(v) => v.into_iter().map(integer).collect(),
-        }
+        on_items!(self, v => v, v => v.into_iter().map(Packed::value).collect())
     }
 
     pub(crate) fn push(&mut self, value: Value) {
-        if let (Self::I64(v), Some(n)) = (&mut *self, plain_i64(&value)) {
-            v.push(n);
-        } else {
-            self.values_mut().push(value);
-        }
+        on_items!(self, v => return v.push(value), v => {
+            if let Some(n) = Packed::of(&value) {
+                return v.push(n);
+            }
+        });
+        self.values_mut().push(value);
     }
 
     pub(crate) fn pop(&mut self) {
-        match self {
-            Self::Values(v) => {
-                v.pop();
-            }
-            Self::I64(v) => {
-                v.pop();
-            }
-        }
+        on_items!(self, v => { v.pop(); }, v => { v.pop(); });
     }
 
     pub(crate) fn insert(&mut self, index: usize, value: Value) {
-        if let (Self::I64(v), Some(n)) = (&mut *self, plain_i64(&value)) {
-            v.insert(index, n);
-        } else {
-            self.values_mut().insert(index, value);
-        }
+        on_items!(self, v => return v.insert(index, value), v => {
+            if let Some(n) = Packed::of(&value) {
+                return v.insert(index, n);
+            }
+        });
+        self.values_mut().insert(index, value);
     }
 
     pub(crate) fn remove(&mut self, index: usize) {
-        match self {
-            Self::Values(v) => {
-                v.remove(index);
-            }
-            Self::I64(v) => {
-                v.remove(index);
-            }
-        }
+        on_items!(self, v => { v.remove(index); }, v => { v.remove(index); });
     }
 
     pub(crate) fn set(&mut self, index: usize, value: Value) {
-        if let (Self::I64(v), Some(n)) = (&mut *self, plain_i64(&value)) {
-            v[index] = n;
-        } else {
-            self.values_mut()[index] = value;
-        }
+        on_items!(self, v => { v[index] = value; return; }, v => {
+            if let Some(n) = Packed::of(&value) {
+                v[index] = n;
+                return;
+            }
+        });
+        self.values_mut()[index] = value;
     }
 
     pub(crate) fn take(&mut self, index: usize, was: Was) -> Value {
-        match self {
-            Self::I64(v) => integer(v[index]),
-            Self::Values(v) => std::mem::replace(&mut v[index], Value::Moved(was)),
-        }
+        on_items!(
+            self,
+            v => std::mem::replace(&mut v[index], Value::Moved(was)),
+            v => v[index].value(),
+        )
     }
 
     pub(crate) fn append(&mut self, other: Self) {
         match (&mut *self, other) {
             (Self::I64(a), Self::I64(mut b)) => a.append(&mut b),
-            (a, Self::Values(b)) => {
-                for value in b {
-                    a.push(value);
+            (Self::U8(a), Self::U8(mut b)) => a.append(&mut b),
+            (_, other) => {
+                for value in other.into_values() {
+                    self.push(value);
                 }
             }
-            (Self::Values(a), Self::I64(b)) => a.extend(b.into_iter().map(integer)),
         }
     }
 }
@@ -184,7 +217,7 @@ mod tests {
     use crate::map::{hash, key_eq};
 
     /// The types whose lists are packed.
-    const PACKED: [Dtype; 1] = [Dtype::I64];
+    const PACKED: [Dtype; 2] = [Dtype::I64, Dtype::U8];
 
     fn scalar(d: Dtype) -> Rc<RtTy> {
         Rc::new(RtTy {
@@ -380,6 +413,28 @@ mod tests {
             }
             // By type too, or by number: nine lists hold these numbers.
             assert_eq!(equal, [2, 9], "{d:?}");
+            // Bytes also give the answer of values for items of another kind,
+            // whatever it is (F16). `list[i64]` has given its own since G3d.
+            if d == Dtype::I64 {
+                continue;
+            }
+            let ones =
+                || Value::Tensor(Tensor::new(vec![2], super::super::Data::F32(vec![1.0; 2])));
+            let float = |x| Value::Tensor(Tensor::scalar(super::super::Data::F32(vec![x])));
+            for items in [
+                vec![float(1.0), float(100.0), float(7.0)],
+                vec![float(1.5), float(100.0), float(8.0)],
+                vec![ones(), ones(), ones()],
+                vec![Value::Tensor(Tensor::bool(true)); 3],
+                vec![Value::Str(Rc::new("1".to_owned())); 3],
+                vec![list(d, &a); 3],
+            ] {
+                let o = Value::List(Rc::new(ListVal::new(items, Rc::new(RtTy::default()))));
+                for eq in [same_values, key_eq] {
+                    assert_eq!(eq(&x, &o), eq(&y, &o), "{o:?}");
+                    assert_eq!(eq(&o, &x), eq(&o, &y), "{o:?}");
+                }
+            }
         }
     }
 }
