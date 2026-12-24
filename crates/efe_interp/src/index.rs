@@ -78,9 +78,8 @@ pub(crate) fn select(
 fn pick(d: usize, size: usize, item: &Value) -> Result<Pick, Fail> {
     match item {
         Value::Range(bounds) => {
-            let (lo, hi) = **bounds;
-            let lo = lo.unwrap_or(0);
-            let hi = hi.unwrap_or(i64::try_from(size).unwrap_or(i64::MAX));
+            let lo = bounds.start.unwrap_or(0);
+            let hi = bounds.end.unwrap_or(size as i128);
             let ok = lo >= 0 && lo <= hi && usize::try_from(hi).is_ok_and(|h| h <= size);
             if !ok {
                 return Err(Fail::new(format!(

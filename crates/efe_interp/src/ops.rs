@@ -307,7 +307,7 @@ fn int_op(op: BinOp, x: i128, y: i128, d: Dtype) -> Result<i128, Fail> {
                 ))
                 .hint("convert to a float first, as in `f32(x) ** -1.0`"));
             }
-            u32::try_from(y).ok().and_then(|e| x.checked_pow(e))
+            efe_check::bits::int_pow(x, y)
         }
         _ => None,
     };

@@ -953,6 +953,16 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
     true
 }
 
+/// A range's bounds: exact, for a `u64` past the largest `i64` too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RangeVal {
+    pub start: Option<i128>,
+    pub end: Option<i128>,
+    /// The integer types of the bounds, of which a loop variable of unknown type
+    /// takes one (decision 297). `None` for a bound that is missing or weak.
+    pub types: [Option<Dtype>; 2],
+}
+
 /// A runtime value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -973,7 +983,7 @@ pub enum Value {
     /// A map (Stage G3c).
     Map(Rc<crate::map::MapVal>),
     /// A range: `a..b`, either end missing.
-    Range(Rc<(Option<i64>, Option<i64>)>),
+    Range(Rc<RangeVal>),
     /// `()`.
     Unit,
     /// A part whose value moved out (C10, decision 122): nothing reads it
@@ -1047,7 +1057,9 @@ pub fn shape_text(shape: &[usize]) -> String {
 ///   ±inf (`f8e4m3` saturates at ±448), decision 69.
 /// - Float to integer: toward zero; NaN or a value out of the target's range
 ///   is an error (decision 68).
-/// - Integer to integer: out of range is an error. Integer to float rounds.
+/// - Integer to integer: out of range is an error.
+/// - Integer to float: rounded once to nearest, ties to even; overflow as between
+///   floats.
 /// - To `bool`: nonzero is true. From `bool`: 0 or 1.
 pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
     let from = t.dtype();
@@ -1075,7 +1087,9 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                 });
                 match d {
                     Dtype::F32 => Data::F32(v.iter().map(|x| *x as f32).collect()),
-                    _ => Data::from_f64(d, v.iter().map(|x| *x as f64).collect()),
+                    Dtype::F64 => Data::F64(v.iter().map(|x| *x as f64).collect()),
+                    // These are rounded from an `f64`, which must not round first.
+                    _ => Data::from_f64(d, v.iter().map(|x| round::int_to_odd(*x)).collect()),
                 }
             }
         }
