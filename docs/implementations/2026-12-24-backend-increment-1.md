@@ -6,9 +6,9 @@
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b. "Section 7" and the like mean its sections. This page says what
+planned against here at commit e8f7a4b. Since 02fb03f it has this plan's changes as proposals, and at fe5c867 it agrees with this version. "Section 7" and the like mean its sections. This page says what
 is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
-design. **Every place where it departs from the design is listed in [section 5](#5-design-decisions).**
+design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
 Decisions are called `backend-1`, `backend-2` and so on.
 
 ## 1. Problem / Motivation
@@ -104,9 +104,11 @@ slice:
   run on.
 - **A frame of 4,096 bytes or more, until there are stack probes (G3),** also in the runtime.
 
+The last two refusals exist only while increment 1 is being built. At its end, neither is left.
+
 | Step | What | It is done when |
 |---|---|---|
-| S1 | `names`, `data`, `body` for `fn.add`, and every refusal | The golden text of `add`, one refused op of each kind, and the four refusals above. For globals: one that prints, one that overflows, one that nothing uses, and one in a module. All on every system |
+| S1 | `names`, `data`, `body` for `fn.add`, and every refusal | The golden text of `add`, one refused op of each kind, `print(4)`, and the four refusals above. For globals: one that prints, one that overflows, one that nothing uses, and one in a module. All on every system |
 | S2 | Regions, variables, calls, cold blocks, what replaces `raw` | The golden text of a function with `if` and `while`. The whole text goes through `assemble` |
 | S3 | `raw.s`, `_start`, unwind tables, `rt.start`, `rt.print.text` | A program prints constant text and ends with 0 |
 | S4 | `rt.print.int`, `rt.fail.add_i64`, the report | Both cases of `slice.efe` equal the interpreter's stdout, stderr and status |
@@ -198,13 +200,16 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 
 **`raw.s`** holds functions and variables, and the backend cuts it into functions:
 
-- A function goes from its label to the next empty line. It has the common prologue. The backend adds the
-  padding, the label `end.<n>` and the entry in `.pdata`, as for its own functions.
+- **A function is what the contract calls one:** all from its label `rt.raw.<name>:` to the next label that isn't local, or to where the
+  file leaves `.text`.
+- It has the common prologue, then at most one `sub rsp, N`, with `N` a multiple of 16 up to 4,080. The backend checks that and
+  takes `N` for the stack's need.
+- The backend adds the padding, the label `end.<n>` and the entry in `.pdata`, as for its own functions. The file has none of them.
 - One that isn't reached isn't printed. A `call rt.…` inside one reaches that function too.
-- Its frame is the number in its one `sub rsp`, at most 4,080. The backend reads it there, for the stack's need.
-- `.text` holds only labels, instructions and `.p2align`, here and in generated code, and no data.
+- Functions, variables and constants are all called `rt.raw.<name>`, since a `const.3` could meet one of the backend's.
 - Its local labels are `.L1` to `.L999`, each once in the file. The backend's own start at `.L1000`.
-- What stands outside `.text` is copied whole.
+- What stands outside `.text` is copied whole. `.text` holds no data, here and in generated code.
+- A mistake in the file stops the backend with the file's line. The scan for counts reads all of it, not only what is printed.
 
 ### Tests
 
@@ -247,7 +252,8 @@ runs them side by side. Each then reads the runtime's IR again, which costs proc
 minutes in a debug build. Therefore `Options` can give a function, by name, a larger frame than it needs. One
 program then has frames of 4,080, 4,096 and 65,968 bytes. This shows that the probes are right for such a frame. It
 doesn't show that the size itself is computed right. A function that really has 520 homes tests that, and once,
-by hand in a release build, one with 8,200.
+by hand in a release build, one with 8,200. If `_start`, `main` and the runtime need more than what 65,968 bytes leave, the
+test takes the largest frame that the backend accepts.
 
 ### How long it takes
 
@@ -311,9 +317,9 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | G1 | `i64`, `u64`, `u8`: `+ - * / %`, `neg`, `not`, comparisons, conversions among the three. `bool`: `==`, `!=`, `!` | `values`: each op for each type at 0, 1, the edges and beside them. Goldens: one function for each op and type |
 | R1 | `uint`, `bool`, `()`, labels, an empty `print`, text with quotes, tabs, NUL and letters outside ASCII | `values` |
 | R2 | Every message of section 12's table, with its hint | `stops`: each op and type on both sides of each limit. For products also both sides of 2^127, and the largest one |
-| R3 | The report: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 notes. An internal error, from a runtime with a fault put in for the test, also inside `rt.fail.internal` itself | `stops`, `modules`, `calls` |
+| R3 | The report: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 callers. With 11 the last line is `= note: and 1 more call`, without the `s`, and with 12 `and 2 more calls` (run). An internal error, from a runtime with a fault put in for the test, and a second one while the first is reported | `stops`, `modules`, `calls` |
 | R4 | Writing: more than the buffer holds, a closed pipe, no stdout, one that can't be written, a report after output that is still in the buffer | `values` and `stops`, with the handles that the test gives them |
-| G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, a `main` that is called again. "Blocks and stack" below |
+| G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, `main` calling itself, directly and through another function. "Blocks and stack" below |
 | G3 | Stack probes, up to eight pages and as a loop | Text for `N` of 4,080, 4,096, 32,768 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
 | G5 | Unwind tables under load, and generated programs | A stack walk with `RtlCaptureStackBackTrace` from 60 calls deep names the right functions. Random programs, as cases of one `.exe`, against the interpreter, and more of them by hand in release through `heavy.sh` |
@@ -326,17 +332,26 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | A call 5 deep without a cycle, and one 5 deep in `main` to a recursion with its call 4 deep | Run, the second up to 1,000 calls | Accept both |
 | Six functions with their calls 200 deep, and **then** a recursion `f(990)` with its call 4 deep | Stops at 5,000 blocks | Refuse it |
 | **The mirror:** `f(990)` with its call 4 deep, whose base case calls six functions with calls 200 deep | Stops at 5,000 blocks | Refuse it. With `f(900)`, which the seed runs, as well: the backend doesn't know `n` |
+| **A helper that is called from 5 blocks deep** in `f`, whose own recursive call is 1 deep | Runs: `f(990)` | Accept it: the bound is 1,005 |
 | The mirror with five such functions, so a bound of exactly 5,000. One of them 201 deep, so 5,001 | Run; runs | Accept it; refuse it |
 | 25 functions without a cycle, with 5,000 blocks and with 5,001 | Runs; stops | Accept it; refuse it |
 | Large frames before a recursion, inside it, and behind its base case, each just below and above 64 MiB | It has no such limit | Accept it; refuse it |
+| **A wide `main` that calls itself,** with a frame of 65,888 bytes, and with 66,000 | Stops at 1,000 calls | Accept it, and the program ends with the seed's report and status 3; refuse it |
+| **A wide `main` that calls `again`, which calls `main`,** with the same two frames | Stops at 1,000 calls | The same |
+
+**How `main` gets its frame.** In Cargo by the option for tests, since both sizes take minutes in a debug build. Once by hand, in release, as real programs: a
+`main` with 8,200 values, which is accepted, and one with 9,000, which is refused, each calling itself directly and through `again`. All four stop at 1,000
+calls in the seed (run, `wide\`). **Their values have to be computed,** as in `let v1 = v0 + 1;`. A `let v1 = 1_i64;` is only a `const` in the IR, which has no
+home, so 9,000 of them give a small frame, and accepting that program is right. 65,888 leaves 24,448 bytes for the runtime, and 66,000 is
+too much with any runtime. The exact edge, 2^26 bytes and 16 more, is tested with numbers.
 
 The programs with 1,000 and more `if`s have thousands of lines of IR, up to minutes in a debug build. So the walk takes a small description
 of the call graph: for each function its frame, its deepest block, and the depth and target of each call. The tests in Cargo give it these
 numbers directly, and small real programs check that the numbers are read off the IR correctly. The large programs run once by hand, in
 release.
 
-**For G3, to be checked first:** a frame of 65,968 bytes leaves 10,304 bytes for `main` and the runtime. Without shared homes, and with
-the path of `rt.fail.internal` added (question 1), the runtime has to stay below that, or the backend refuses its own test.
+**For G3, to be checked first:** a frame of 65,968 bytes leaves 10,304 bytes for `_start`, `main` and the runtime. Homes aren't shared, and the path of
+`rt.fail.internal` counts twice, so the runtime may need more. Then the test takes the largest frame that is accepted.
 
 The design's tests for `raw` in section 3 are in `modules` and in `backend_text.rs`. At the end of each piece: `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`, the backend's tests, the planted faults, and this record. At the end
@@ -354,8 +369,8 @@ of the increment also `cargo test --workspace`, through `heavy.sh`.
 - in the runtime: status 0 after an error; no flush before the report; a tab in the padding as a space; the help line after
   the notes; the buffer's last byte lost.
 
-In G2 also: the walk ends at the recursion; a cycle weighs something in the walk; `main` on a cycle isn't counted once more; 1,000 in place
-of 1,001 for the stack.
+In G2 also: the walk ends at the recursion; a call that leaves a cycle weighs nothing; a call that leaves a cycle counts for `c`; the simple bound
+for the stack leaves out `main`; `F` leaves it out; 1,000 in place of 1,001.
 
 ### What stops the backend in increment 1
 
@@ -365,6 +380,8 @@ type. Some things that look simple belong to a later increment:
 - **A variable without a type of its own holds a weak number.** `let k = 10; print(k);` is an `{integer}`, and
   `let a = 3; f(a)` has an `adapt`. Both are increment 2. So test programs and the runtime write `let k = 10_i64;` or an
   annotation. `let mut i = 0; while i < n` with an `i64` `n` is an `i64`, and fine (all three seen in the IR).
+- **So is a bare number in `print` or in a conversion:** `print(4)`, `print(n: 4)`, `u8(300)` and `u64(-1)` are refused (seen in the IR). Tests write
+  `print(4_i64)`, and `let x: i64 = 300; u8(x)`, which gives the same message (run). One test checks that `print(4)` is refused.
 - **`&&` and `||` on `bool`s are `if`s in the IR.** The ops `and` and `or` arise only where the left side is a tensor (read
   in `lower/expr.rs`).
 - `bool(n)` and `i64(b)` for a `bool` `b` are increment 2.
@@ -393,33 +410,49 @@ A probe in Efe with these formulas, using only ops of increment 1, gave Python's
 values and 1,500 random ones (release 17c4f1f).
 
 **One walk over the call graph, for blocks and stack.** The graph has the functions that `main` reaches. Functions that can call each other,
-or themselves, form a cycle. **In the walk each whole cycle is one node of weight 0.** The walk looks for the heaviest path **from `main` to any
-end of this graph, before, through and behind the cycles.** So a deep function that a recursion calls in its base case counts like one that
-leads to the recursion. The cycles themselves are paid for apart, as if every open call were their most expensive one.
+or themselves, are on one cycle, and two cycles that share a function are one. **In the walk each whole cycle is one node.** The walk looks for
+the heaviest path **from `main` to any end of this graph:** before, through and behind the cycles.
 
-*Blocks.* An open call keeps the blocks around it open.
+*Blocks.* An open call keeps the blocks around it open. A call **stays on a cycle** if caller and callee are on the same one.
 
-- `B` is the heaviest path. A function outside of cycles weighs as much as its call on the path is deep. The path's last node adds its
-  deepest block, also if it is a cycle.
-- `c` is the depth of the deepest call in a function on a cycle, or 0 without a cycle. `m` is the depth of the deepest call anywhere, and `b`
-  the deepest block anywhere.
-- At most 1,000 calls are open besides `main`. So at most `1,000 · c + B` blocks are, and also at most `1,000 · m + b`. **If the smaller of the
-  two is at most 5,000, the program is accepted.** Otherwise it could need the counter, and is refused until increment 2.
-- The second bound with `m` = 4 and `b` = 1,000 is section 9's rule. So whatever section 9 accepts is accepted here. Without a cycle, the first is
-  the exact number.
+- `c` is the depth of the deepest call that stays on its cycle, or 0 without one.
+- `B` is the heaviest path. **Every call on it that doesn't stay on a cycle weighs its depth:** the calls of functions outside of cycles, before and
+  behind a recursion, and those that leave a cycle. The last node adds its deepest block.
+- `m` is the depth of the deepest call anywhere, and `b` the deepest block anywhere.
+- **The program is accepted if the smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000.** Otherwise it could need the counter, and is
+  refused until increment 2.
 
-*Stack.* The need is `F + P + D + 2^20` bytes, at most 2^26.
+Why that is enough: at most 1,000 calls are open besides `main`. A call that doesn't stay on a cycle is open at most once, and all the open ones of
+that kind lie on one path, so `B` has them. Each of the others is at most `c` deep. The second bound with `m` = 4 and `b` = 1,000 is section 9's rule,
+so whatever section 9 accepts is accepted here. Without a cycle, the first is the exact number.
 
-- `F` is the frames of `_start` and `main`, once, also if `main` is on a cycle. `D` is the deepest path in the runtime. It is a sum only if the
-  runtime's calls have no cycle: see question 1.
-- `P` is the smaller of two bounds, as section 8 says. The simple one is 1,001 times the largest other frame, `N` + 16. The other is 1,001 times
-  the largest frame on a cycle, plus the heaviest path of the walk, where a function outside of cycles weighs its frame.
+*Stack.* The need is `F + P + D + 2^20` bytes, at most 2^26. A frame is `N` + 16 here.
+
+- `F` is the frames of `_start` and `main`, once, for the call from `_start`.
+- `P` is the smaller of two bounds:
+  - 1,001 times the largest frame of any function **that is called, `main` included if anything calls it;**
+  - 1,001 times the largest frame on a cycle, plus the heaviest path, where a function outside of cycles weighs its frame, and `main` nothing.
+- `D` is the runtime: its deepest path without calls of `rt.fail.internal`, plus twice the deepest path that starts with it. See departure 1.
 - It is 1,001 because the call that is refused has its frame already.
 
-Both are upper bounds. They can refuse a program that would just fit, but never accept one that wouldn't. **Checked with a model** in Python (`walk.py`):
-60,000 random call graphs of up to 6 functions, with a limit of 7 to 30 calls, against the maximum over all chains of calls. No bound was too low, and
-for the 35,333 without a cycle both were exact. With the path only up to the recursion, 2,838 were too low. The model shows that the
-definitions are right, not that the backend follows them.
+Both are upper bounds. They can refuse a program that would just fit, but never accept one that wouldn't.
+
+**Checked with a model** in Python (`walk.py`), now written from these words: 60,000 random call graphs of up to 6 functions, with a limit of 7 to 30
+calls, against the maximum over all chains of calls. `main` was on a cycle in 19,538.
+
+| Words | Blocks too low | Stack too low |
+|---|---|---|
+| **These** | **0** | **0** |
+| This plan at 6a4814f, with "the largest *other* frame" | 0 | 11,048 |
+| The new `c`, but a call that leaves a cycle weighs nothing | 865 | 0 |
+| The path only up to the recursion | 2,305 | 2,370 |
+
+- Without a cycle, both were exact in all 35,194 graphs.
+- The new `c` lowers the needless refusals for blocks from 3,890 to 2,850, of 48,068 graphs that fit.
+- **The model of 6a4814f didn't show the second row.** It counted a `main` that is called, but the text didn't, so it checked something else than
+  what was written. The owner and the checker found that.
+- The coordinator's model (527,000 graphs) and the checker's agree. All of them show that the definitions are right, not that the backend
+  follows them.
 
 ## 5. Design Decisions
 
@@ -447,111 +480,101 @@ definitions are right, not that the backend follows them.
 
 ### Where the plan departs from the design
 
-Compared with `backend.md` at e8f7a4b, and not accepted yet. **None changes the language or a calling convention.** The numbers stay as they were
-first reported, and 11 is new in the list.
+**The complete list, compared with `backend.md` at e8f7a4b,** the text that the outside review and its five changes stand on. The owner hasn't
+accepted it yet. Nothing here changes the language or a calling convention. The numbers 1 to 11 are those of earlier versions.
 
-**Changes of the design:**
+**Changes of the design**
 
-| | The design says | The plan does | Why | Can be seen in |
+| | The design says | The plan does | Why | What a user can see |
 |---|---|---|---|---|
-| 1 | The runtime's call graph has no cycle, and the backend checks it (sections 6, 8, 11) | The check leaves out calls of `rt.fail.internal`. The stack's need adds its deepest path once more, and `rt.raw.state` gets a flag at +40 | The text can't be followed: question 1 | Which programs need too much stack |
-| 2 | A module's path is shown as `geo/shapes.efe` (section 9) | `mod\geo\shapes.efe`, as the seed does | Byte for byte: question 2 | Every report from a module |
-| 4 | With a cycle, a call more than 4 blocks deep is refused if it is *in a function on a cycle* (section 12) | Every call on a path counts, before and behind the cycle, with the sum in section 4 above | Otherwise a program runs on where the seed stops: question 5 | Which programs are refused |
-| 6 | An op that isn't covered stops the backend at its place (section 3) | Not if it is in a function that `main` never reaches. A global always stops it | backend-4. Such a function never runs | Which programs are refused |
-| 11 | Nothing on how `raw.s` joins the generated text (sections 7 and 11) | The backend cuts it into functions, adds padding, `end.<n>` and `.pdata`, and leaves out what isn't reached. `raw.s` has `.L1` to `.L999`, the backend `.L1000` and up | backend-5, question 3 | The form of `runtime/raw.s` |
+| 1 | The runtime's call graph has no cycle, and the backend checks it (sections 6, 8, 11) | The check leaves out calls of `rt.fail.internal`. A flag at +40 of `rt.raw.state` marks that one is being reported. A second one writes one constant text to stderr and ends with status 3. The stack's need counts the path of `rt.fail.internal` twice | It prints with functions that have checks too, so no runtime could meet the rule | Only a fault in the runtime itself: a report, and always an end with status 3 |
+| 2 | A module is shown as `geo/shapes.efe` (section 9) | `mod\geo\shapes.efe`: the entry's folder as typed, then `\` between the parts, on every system | Reports are compared byte for byte, and the interpreter prints that on Windows | The path in every report from a module, now as in the interpreter |
+| 4, blocks | Without a counter, no call may be more than 4 blocks deep (section 9), or none in a function on a cycle (section 12) | The walk of section 4 above: accepted if the smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000 | By section 12, `f(990)` with its call 4 deep, followed by six functions with calls 200 deep, runs on where the interpreter stops | Which programs are refused until increment 2. A few of them would have run. None runs on in silence |
+| 4, stack | The largest frame of `main`, plus 1,001 times the largest *other* frame, or a sum by the call graph (section 8) | The same walk, with `_start`, with `main` among the functions that are called if anything calls it, and with the path behind a cycle | A `main` with 9,000 computed values that calls itself needs 72 MB. By the design's words it is accepted with about 1.2 MB, and then crashes. The checker saw that with such a frame, written by hand | Such a program is refused when it is compiled, and doesn't crash without a message |
+| 6 | An op or a type that isn't covered stops the backend at its place, wherever it stands (section 3) | Only in functions that `main` reaches, and only those are printed: first `_start`, then the program, the runtime and `raw.s`. Two things that no op shows are refused too: **any global,** and a type in the signature or a variable of a reached function, which includes type parameters and sizes of its own | The other functions never run. A global always runs before `main`, also an unused one, so skipping it would give a wrong program | A program compiles although a function that it never calls isn't covered. One with a global is refused until increment 2 |
+| 11 | Nothing on how `raw.s` joins the text | The backend cuts it into functions, as under "`raw.s`" in section 3 above: names `rt.raw.<name>`, labels `.L1` to `.L999` there and from `.L1000` on in generated code, padding and unwind entries added, unreached functions left out. A function ends at the next label that isn't local. It has the common prologue and at most one `sub rsp, N`, up to 4,080, and the backend checks that | Both files would use the same labels, and nobody would print the unwind entries | Nothing |
+| 12 | One text, for an op that isn't covered (section 3), and none for an internal error | The texts right below this table | They were missing | These texts |
+| 13 | Nothing on the backend's options for tests | One option that gives a function, by name, a larger frame than it needs. So the tests with 65,968 bytes, and with a wide `main`, have enlarged frames. Real ones run once by hand | A real frame of that size takes minutes in a debug build | Nothing. The driver doesn't offer it |
+| 14 | Nothing on a table of places, lines or files without an entry | It gets one entry of zeros | The contract asks for bytes behind every label | Nothing |
 
-**Postponed, with a visible difference** until increment 5:
+`c`, `B`, `m` and `b` of departure 4, and `F`, `P` and `D`, are defined under "One walk over the call graph" in [section 4](#4-mathematical--statistical-details).
+Those definitions belong to this list.
 
-| | The design says | The plan does | Why | Can be seen in |
+**The texts of departure 12:**
+
+- ``main.efe:3:5: the native backend can't compile `eq` on `str` yet``. For `print(4)` it is `const` on `{integer}`;
+- ``main.efe:1:1: the native backend can't compile `list[str]` yet``, at the function's place, for its signature or a variable;
+- `main.efe:2:1: the native backend can't compile a global yet`, at the global's place;
+- ``main.efe: this program has no `fn main()` ``;
+- `main.efe:3:5: this program could open more than 5000 blocks, and the native backend can't count them yet`;
+- ``main.efe:3:1: this program could need 70 MiB of stack, and a native program has 64 MiB: a call of `f` takes 72000 bytes``;
+- `runtime error: internal error in the native runtime, at runtime/output.efe:12`, then the program's place and notes as usual, status 3;
+- `internal error in the native runtime, while reporting another`, status 3;
+- only while increment 1 is being built: `… can't compile a call that could reach the limit of 1000 calls yet`, and
+  `… can't compile a frame of 4096 bytes or more yet`.
+
+**Postponed, with a visible difference** until increment 5
+
+| | The design says | The plan does | Why | What a user can see |
 |---|---|---|---|---|
-| 7 | `error: cannot write to stdout: …` as in the seed (section 11) | Windows' error number in place of its text | Question 7 | stderr, after a failed write |
-| 8 | Arguments for a `main` without a parameter: status 2 (section 9) | They are ignored | Question 8. The design has said so itself since ef51169 | The status and stderr |
+| 7 | `error: cannot write to stdout: …` as in the interpreter (section 11) | Windows' error number in place of its text | The text needs `FormatMessageW` and UTF-16 | `error: cannot write to stdout: Windows error 5`. The status is 2 in both |
+| 8 | Arguments for a `main` without a parameter: status 2 (section 9) | They are ignored | The command line comes with increment 5 | The program runs, where the interpreter stops with status 2 |
 
-**Postponed, without a visible difference:**
+**Postponed, without a visible difference**
 
-| | The design says | The plan does | Why |
-|---|---|---|---|
-| 3 | +8 of every object is the address of its type node (section 4) | 0 in constant texts until increment 3 | Question 4 |
-| 9 | Done means that all three nets find nothing (section 12) | The second and the third. The first comes with increment 3 | It changes how counts are stored, and there are none to change |
-| 10 | The backend gets the prelude's text (section 3) | From increment 4 on | Each function of the prelude is a built-in, or takes lists, maps or tensors |
+| | The design says | The plan does | Why | What a user can see |
+|---|---|---|---|---|
+| 3 | +8 of every object is the address of its type node (section 4) | 0 in constant texts until increment 3 | Nothing reads it before, and the numbers of a node's flags aren't settled | Nothing |
+| 9 | Done means that all three nets for counts find nothing (section 12) | The second and the third. The first comes with increment 3 | It changes how counts are stored, and there are none to change | Nothing |
+| 10 | The backend gets the prelude's text (section 3) | From increment 4 on | Each function of the prelude is a built-in, or takes lists, maps or tensors | Nothing |
 
-**An error in the document:**
+**Errors in the document**
 
-| | The design says | The plan does | Why |
-|---|---|---|---|
-| 5 | `and` and `or` are in increment 1 (section 12) | They are refused, like all tensors | They arise only for tensors |
+| | The design says | The plan does | Why | What a user can see |
+|---|---|---|---|---|
+| 5 | `and` and `or` are in increment 1 (section 12) | They are refused | They arise only between tensors. For `bool`s the IR has an `if` | Nothing: tensors are refused until increment 8 anyway |
+| 15 | Examples of increment 1 are `print(n: 4)`, `u8(300)` and `u64(-1)` (section 12) | They are refused until increment 2, as the design's own table of forms says | A bare number is an `{integer}`, which comes with increment 2 | `print(4)` is refused, and `print(4_i64)` isn't |
+| 16 | After ten notes: `and N more calls` (section 12) | `and 1 more call` for exactly 11 callers | The interpreter prints it that way (run) | The same line as in the interpreter |
+
+The plan doesn't touch what a division leaves behind in weak integers (F18), nor what a write over a part that moved out does, which is still open.
 
 ### Known differences from the interpreter
 
-Until increment 5, a native program differs from `efe run` in two ways:
-
-1. **stdout can't be written** (departure 7), for example to a handle that may only be read. `efe run` ends its line with Windows' text, and a native
-   program with the number: `error: cannot write to stdout: Windows error 5`. Both give status 2. The test has this line written down.
-2. **Arguments for a `main` without a parameter** (departure 8). `efe run` stops with ``error: `main` takes no program arguments`` and status 2 (run). A
-   native program ignores them. A test pins that too, so that it must be changed when increment 5 comes.
-
-**What section 12 lacks,** and the plan proposes:
-
-- the texts of an internal error and of refusals that aren't about one op (question 6);
-- the flag at +40 of `rt.raw.state` (question 1);
-- what a table without an entry looks like: one entry of zeros;
-- the order of the functions in the text, and that numbers go by first use from the program's part on;
-- a program without `main`: a refusal;
-- refusals of what is no op: a global, and a type in a signature or a variable;
-- an option for tests: a larger frame for a function. So the test with 65,968 bytes under calls has a frame that was enlarged, not one
-  with 8,200 homes.
-
-The plan touches none of the points that are still being corrected in the design: `sample`, `normal`, the types that enums
-carry, and a write over a part that moved out.
+Departures 7 and 8, until increment 5. For 7, `efe run` ends its line with Windows' text, for example for a handle that may only be read. The test has the
+native line written down. For 8, `efe run` stops with ``error: `main` takes no program arguments`` (run). A test pins that a native program
+ignores them, so it has to be changed when increment 5 comes.
 
 ### Questions about the design
 
-For its author, through the lead. **Questions 1 to 4 have to be answered before the slice,** the others before their piece.
+Track E has answered all eight in `backend.md` at 02fb03f, as proposals. They stay here because that text names them by number. **What is still needed is the
+owner's word on the list above.**
 
-1. **The runtime's calls have a cycle.** A failed check in any runtime function calls `rt.fail.internal`. That prints with
-   functions that have checks of their own: 16 of the 20 it reaches in the throwaway runtime (counted). Without those calls that
-   runtime has no cycle.
-   **Recommended:** departure 1. `rt.fail.internal` sets the flag first, and if it is set already, the process ends with 3 at
-   once. *Or:* write it in assembly, without file and line.
-2. **The path of a module.** **Recommended:** the entry's folder as typed, then `\` between the parts, on every system. *Or:* `/`
-   everywhere, and a comparison that forgives the difference, which would hide real ones.
-3. **How `raw.s` joins the text.** `.L1` in `rt.raw.write_file` would meet a `.L1` of the backend's, and each may be used once in a file.
-   And nobody prints the stubs' `end.<n>` and `.pdata` entries. **Recommended:** departure 11, with the rules under "`raw.s`" above. *Or:* the
-   file is copied whole, with its own labels and unwind entries written by hand.
-4. **The type node of a constant text.** A node has flags whose numbers the design doesn't give, and nothing reads either before
-   increment 3. **Recommended:** `.quad 0` until then. *Or:* the numbers of the flags now.
-5. **Blocks: section 12 is narrower than section 9** (G2). Section 9 leaves the counter out if *no* call is more than 4 blocks deep.
-   Section 12 looks only at calls in functions on a cycle, and says that it is the same rule. Two programs pass section 12 and stop in the seed with
-   `too deeply nested: more than 5000 blocks`, after fewer than 1,000 calls (run): six functions with calls 200 deep before a recursion whose own call is
-   4 deep, and the same six behind its base case. **Recommended:** the bound in section 4 above, with each cycle as one node of
-   weight 0. *Or:* section 9's words, which also refuse a `main` that calls a small recursion from 5 blocks deep.
-   Section 8's sentence on the call graph has the same two readings, and should say it for the stack too.
-6. **Texts that are missing** (S1, S4, G1, G2). **Recommended:**
-   - ``main.efe:3:5: the native backend can't compile `eq` on `str` yet``;
-   - `main.efe:2:1: the native backend can't compile a global yet`, at the global's place;
-   - ``main.efe:1:1: the native backend can't compile `list[str]` yet``, at the function's place, for its signature or a variable;
-   - `main.efe:3:5: the native backend can't compile a call that could reach the limit of 1000 calls yet`, in the slice only;
-   - `main.efe:3:5: this program could open more than 5000 blocks, and the native backend can't count them yet`;
-   - ``main.efe:3:1: this program could need 70 MiB of stack, and a native program has 64 MiB: a call of `f` takes 72000 bytes``;
-   - `runtime error: internal error in the native runtime, at runtime/output.efe:12`, then the program's place and notes as usual, status 3.
-7. **Windows' text for an error of stdout** needs `FormatMessageW` and UTF-16 (R4). **Recommended:** the number until increment 5, as in
-   `error: cannot write to stdout: Windows error 5`. What prints it can't go through the buffer's flush, or there is another cycle.
-8. **Arguments of a program without a parameter for them** (R4). **Recommended:** increment 5.
+1. **The cycle through `rt.fail.internal`:** departure 1. In the throwaway runtime, 16 of the 20 functions that it reaches have a check of their own (counted).
+   *The other choice:* write it in assembly, without file and line.
+2. **The path of a module:** departure 2. *The other choice:* `/` everywhere, and a comparison that forgives the difference, which would hide real
+   ones.
+3. **How `raw.s` joins the text:** departure 11. *The other choice:* it is copied whole, with labels and unwind entries written by hand.
+4. **The type node of a constant text:** departure 3. *The other choice:* settle the numbers of the flags now.
+5. **Blocks and stack:** departure 4. *The other choice for blocks:* section 9's words alone. They are safe too, but refuse a `main` that calls a small
+   recursion from 5 blocks deep.
+6. **The missing texts:** departure 12, with the texts below that table.
+7. **Windows' text for an error of stdout:** departure 7. The line goes to stderr past the buffer. Through it, a failed flush would call itself.
+8. **Arguments for a `main` without a parameter:** departure 8.
 
-There is no question for the owner.
+There is no other question for the owner.
 
 ## 6. Verification
 
 Nothing is built, so only the plan's own figures could be checked. The probes are throwaway files in
 `_lead\probes\backend\`: `cpu.py` (time), `gen_asm.py` (text to assemble), `rt\` (the throwaway runtime), `lines.py` (the estimate
-of lines), `many.py` and `again.py` (starts), `which.s` (cases), `hole.py` and `mirror\` (blocks), `walk.py` (the bounds), `repeat.py` (all runs of the seed).
+of lines), `many.py` and `again.py` (starts), `which.s` (cases), `hole.py` and `mirror\` (blocks), `wide\` (a wide `main`, bare numbers, 11 callers), `walk.py` (the bounds), `repeat.py` (all runs of the seed).
 
 **Run in the seed,** always release 17c4f1f: the messages of 27 overflows, divisions by zero and conversions that don't fit, the reports of `down(1000)` and
 of two functions that call each other, places with tabs, a byte-order mark, a lone CR and letters outside ASCII, the paths, globals, and the programs for
-blocks. They agree with the design, but for the paths and question 5.
+blocks and for a wide `main`. They agree with the design at e8f7a4b, but for departures 2, 4, 15 and 16.
 
-**To be repeated with a24b0b4.** That build wasn't there yet (`_lead\bin43\` is empty). `python repeat.py <efe.exe> <out.txt>` does all 83 runs and writes
-one text. The one for 17c4f1f is `repeat-17c4f1f.txt`, so the two can be compared line by line. This comes before the slice.
+**To be repeated with a24b0b4.** That build wasn't there yet (`_lead\bin43\` is empty). `python repeat.py <efe.exe> <out.txt>` does all 102 runs and writes
+one text. It takes over a minute, so it goes through `heavy.sh`. Two runs with 17c4f1f gave the same bytes. The one for 17c4f1f is `repeat-17c4f1f.txt`, so the two can be compared line by line. This comes before the slice.
 
 **Not checked:** the design's listings, which its author ran; Linux and macOS; any timing on a quiet machine. The estimate of 4,700
 lines counts the lines that the design's listings take for each op. The throwaway runtime was type-checked and lowered, and only its
