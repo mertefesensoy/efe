@@ -109,6 +109,16 @@ them. All were closed by wording: the printed IR doesn't change.
 | A function is marked `tape` exactly when it has a `grad`, and a global has none | Section 7 |
 | Which terminators end which region, and when a `yield` has a value | Section 8 |
 | A `match` has patterns of one kind and covers every value; no range is empty | Section 8 |
+| A write that gives untyped numbers in a list or map a type converts the one it replaces too (found in PR 4d; tried on a list's item, a map's value and a map's key) | Section 9, "Carried types" |
+| `never` fits any type, but no other type fits `never` | Section 6, "Which types fit" |
+| Integer patterns on a value of unknown type go from the smallest `i64` to the largest `u64` | Section 8 |
+| Numbers outside constants and patterns fit in an `i64` | Section 1 |
+| `-> ()` is never written | Section 7 |
+| An op written with the type `()` has a value that some op reads, and which ops never define one | Section 8 |
+| What a struct, an enum and a layer declare in brackets | Section 7 |
+| A location's label is the module part of its function's name | Section 5 |
+| A layer's line names each of its functions, and no other `::` functions exist | Section 4 |
+| A size combines like terms, has no coefficient 0, and writes 1 only on its own | Section 6 |
 | Integers have no leading zero and no `-0`; a float constant has a point or an exponent and may start with zeros | Sections 1 and 10 |
 
 Three things the text can't show, or the reader doesn't check:

@@ -28,6 +28,10 @@ Grammars use ISO EBNF:
 - `Nat` is one or more ASCII digits, with no leading zero unless it is `0`;
 - `Digits` is one or more ASCII digits.
 
+Every number outside a constant and a pattern (a line, a column, a value's
+number, a slot's suffix, a dimension, a coefficient with its sign) fits in an
+`i64`.
+
 The grammar describes the canonical text only, and section 2 makes that
 the only accepted input.
 
@@ -106,12 +110,15 @@ fn @same[type T](%a: T, %b: T) -> bool where T: eq @14:1..16:2 {
 | Word | the fixed lowercase words of the grammar | `fn`, `const`, `own`, `where`, `type` |
 
 **Names.** An item's name is one or more identifiers joined by `.`: the
-parts of its module's path, if it isn't the entry file's, then the item.
-`::` comes before a member of an item (decision 250):
+parts of its module's path, if it isn't the entry file's, then the item. The
+prelude's module is `std`. `::` comes before a member of an item (decision 250):
 
 - `@Lin::forward` is method `forward` of layer `Lin`;
 - `@Lin::init::b` is the initializer of its member `b`;
 - `@Shape::Circle` is variant `Circle` of enum `Shape`.
+
+A layer's line names each of its functions this way, and every function with a
+`::` is one that its layer's line names.
 
 So a layer `Lin` with a method `forward` and a module `Lin` with a function
 `forward` have different names, `@Lin::forward` and `@Lin.forward`:
@@ -187,6 +194,8 @@ Pos      = Nat, ":", Nat ;   (* line, column *)
 - The first position is the first character of the source range, and the
   second is the position just after its last character, so the end is
   exclusive.
+- The label of a function's or global's location is its module's path, the part of
+  its name before the last `.` that isn't after a `::`. Without one it has no label.
 - An LF ends a line, a CR followed by LF ends a line once, and a lone CR
   ends a line.
 - A byte-order mark at the start of a file is not counted.
@@ -329,6 +338,8 @@ integer coefficients, written in a canonical order:
   the letters);
 - a term is a number, or a coefficient other than 1 and its variables and
   constants, also in code-point order;
+- no two terms have the same variables and constants, no coefficient is 0, and
+  1 is written only on its own;
 - terms are joined by `SP + SP` or `SP - SP`, and a leading negative term
   starts with `-`;
 - `0` is the zero polynomial.
@@ -341,7 +352,8 @@ each name resolved.
 A value of type `A` fits a place of type `B` when, as far as the text tells,
 nothing rules it out:
 
-- `unknown`, `never` and a type parameter, on either side, fit anything;
+- `unknown` and a type parameter, on either side, fit anything;
+- `never` fits any type, but nothing else fits a place of type `never`;
 - a tensor or scalar fits another if their element types are equal and so are
   their ranks, each compared only where both sides know it. A variable, `_`, a
   weak type and `..` count as not known;
@@ -382,6 +394,8 @@ Member  = Name, "::", Ident, [ "::", Ident ] ;
 ```
 
 - **An empty struct or enum** is `{`, two spaces and `}`.
+- **Brackets.** A struct declares sizes, then type parameters (`type T`), an enum
+  type parameters only, and a layer sizes only.
 - **Bounds.** `T: eq` says `==` compares `T`'s values, and `T: key` that they
   can be a map's keys. On a function's element-type variable, `E: float`
   says `E` is a float type, `E: int` an integer type, and `E: number` either,
@@ -439,7 +453,7 @@ Body     = "{", NL, { "  local", SP, Slot, ":", SP, Type, NL }, Region(1), "}", 
   parameters (`type T`).
 - **`size_of O`** marks an initializer's parameter that carries the
   layer's size `O` (decision 240).
-- **No `->`** means the function returns `()`.
+- **No `->`** means the function returns `()`, which is never written `-> ()`.
 - **`tape`** marks exactly the functions whose body contains a `grad`: a call
   records a tape. A global's body has none.
 
@@ -462,7 +476,9 @@ Unit      = OpText, SP, Location, [ SP, "{" ] ;
 - **Lines.** Every op is one line. It defines a value and ends with
   `: type` and its location, unless its type is `()` and nothing reads its
   value. Then it omits `%n =` and the type, as `print`, `local.set`, `for`,
-  `while`, the terminators and an unused unit `if` do.
+  `while`, the terminators and an unused unit `if` do. So an op written with the
+  type `()` has a value that some op reads. `local.set`, `check.call`, `for`, `while`
+  and the terminators never define a value.
 - **Regions.** An op with regions ends its line with `{`. Its regions
   follow, one level deeper, separated and closed as below, and the last
   closing `}` is at the op's own depth.
@@ -529,7 +545,8 @@ Alt     = "@", Name, "::", Ident | Integer | [ Integer ], "..", [ Integer ]
   each as a new value with its type (decision 243).
 - **Ranges** include their start and exclude their end. A missing bound
   is the matched type's own limit. No range is empty, and an integer or a bound
-  is one that the value's type holds.
+  is one that the value's type holds, or if that isn't known, one from the smallest
+  `i64` to the largest `u64`.
 - **Values of other types.** A value of a type the arms don't cover can
   reach a `match` only in gradual code, and it is a runtime error.
 
@@ -611,7 +628,10 @@ checks below read them.
   one parameter different sizes only where the line's type says something for
   it other than `unknown`.
 - **When it changes.** Adding or replacing an item joins the carried type
-  with the item's.
+  with the item's. Where that gives weak numbers in the container a type, they
+  are converted to it, and one that can't be is a runtime error. The item, key or
+  value that a write replaces is converted with the others first, so with 300 in
+  `l[0]`, writing the `u8` 1 to `l[0]` is an error too.
 - **Joining.** An unknown part takes the other's. Two sizes that differ, or of
   which one is open, become open. A weak integer takes any number type, a weak float any
   float type, and a weak integer with a weak float is a weak float. Any
