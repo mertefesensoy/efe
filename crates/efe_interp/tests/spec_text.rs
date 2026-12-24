@@ -862,6 +862,67 @@ fn shapes_of_matmul() {
     );
 }
 
+/// What a name without brackets counts as, where a line makes an empty container or a
+/// variant without a value. The IR prints such a name as it was written, `list[@M]`.
+#[test]
+fn names_without_brackets() {
+    let declared = "struct M[N] { v: tensor[f32; N]; }\n\
+        struct B[type T] { v: T; }\n\
+        struct Both[N, type T] { v: tensor[f32; N]; w: T; }\n\
+        layer L { param w: tensor[f32; D]; \
+        fn forward(self, x: tensor[f32; D]) -> tensor[f32; D] { x .* self.w } }\n\
+        fn sized(x: list[M[3]]) { print(\"ok\", x); }\n\
+        fn layers(x: list[L]) { print(\"ok []\"); }\n";
+    let check = |sentence: &str, ty: &str, to: &str, fine: bool| {
+        let empty = match ty.split('[').next() {
+            Some("Option") => "Option.None",
+            Some("map") => "[:]",
+            _ => "[]",
+        };
+        let program =
+            format!("{declared}fn main() {{ let a: {ty} = {empty}; let b = hide(a); {to}(b); }}");
+        let printed = format!("ok {empty}");
+        // The error says what the container carries.
+        let carried = refused(&ty.replace("M]", "M[_]]"));
+        let gives = if fine {
+            Prints(&printed)
+        } else {
+            Stops(&carried)
+        };
+        says(sentence, &[(&program, gives)]);
+    };
+    let bare = "In both rules, the name of a struct or an enum without brackets counts as if its \
+        sizes were written as `_` and its type arguments as `unknown`.";
+    for (ty, to, fine) in [
+        // A size that is `_` is in full for a list or a map, and not for an enum.
+        ("Option[M]", "stropt", true),
+        ("Option[M[_]]", "stropt", true),
+        ("Option[M[3]]", "stropt", false),
+        ("list[M]", "strs", false),
+        ("list[M]", "sized", true),
+        ("list[M[_]]", "strs", false),
+        ("map[str, M]", "strmap", false),
+        // `unknown` is in full for neither.
+        ("list[B]", "strs", true),
+        ("list[Option]", "strs", true),
+        ("list[Both]", "strs", true),
+        ("map[str, B]", "strmap", true),
+        ("Option[B]", "stropt", true),
+        ("Option[Option]", "stropt", true),
+    ] {
+        check(bare, ty, to, fine);
+    }
+    let layer = "The name of a layer is always in full, although it never shows its sizes.";
+    for (ty, to, fine) in [
+        ("Option[L]", "stropt", false),
+        ("list[L]", "strs", false),
+        ("list[L]", "layers", true),
+        ("map[str, L]", "strmap", false),
+    ] {
+        check(layer, ty, to, fine);
+    }
+}
+
 /// Every float type, shape and side of the zeros (decision 309).
 #[test]
 fn products_are_added_to_zero() {

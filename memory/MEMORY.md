@@ -2322,7 +2322,9 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        the line that made it writes that type in full, where a size may be `_`. An
        enum carries something for each type parameter by itself: what its line writes,
        if that is in full and has no `_`, or else what its fields show (F17). What
-       carries nothing keeps carrying nothing in any typed place.
+       carries nothing keeps carrying nothing in any typed place. In both rules a
+       struct's or an enum's name without brackets has the sizes `_` and `unknown`
+       type arguments, and a layer's name is always in full.
      - F3: `array` of values that aren't tensors is a list.
      - F5: how structs, enums, lists and maps compare, and what is an error there.
      - F6: a map keeps the order in which its keys were first added.

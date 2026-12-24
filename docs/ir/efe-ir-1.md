@@ -719,6 +719,10 @@ checks below read them.
 
   Two fields may give one parameter different sizes only where the line's type says
   something for it other than `unknown`. The parameter then carries an open size.
+
+  In both rules, the name of a struct or an enum without brackets counts as if its
+  sizes were written as `_` and its type arguments as `unknown`. The name of a layer is
+  always in full, although it never shows its sizes.
 - **When it changes.** Adding or replacing an item joins the carried type
   with the item's. Where that gives weak numbers in the container a type, they
   are converted to it, and one that can't be is a runtime error. The item, key or

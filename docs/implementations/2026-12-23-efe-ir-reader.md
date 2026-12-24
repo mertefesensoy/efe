@@ -318,8 +318,13 @@ and an enum's type parameter follow different rules where a line leaves a size o
 `Option.None` made as `Option[tensor[f32; _]]` carries nothing, and `[]` made as
 `list[tensor[f32; _]]` carries `tensor[f32; _]`.
 
-**The seed differs from the specification for types more than 256 levels deep**, which waits for
-the owner. It stops comparing a type there. `Option.None` whose line writes a type of 256 levels
+A third paragraph, the owner's too, says what a name without brackets counts as in both rules. A
+line may print `list[@M]` for a struct `M[N]`, and the text didn't say whether that writes the type
+in full. The seed agreed in each of 20 programs: structs with a size, a type parameter and both, a
+generic enum and a layer, in lists, maps and options.
+
+**The seed differs from the specification for types more than 256 levels deep.** The owner chose
+to fix the seed (decision 308), in PR 4h, and the text stays as it is. The seed stops comparing a type there. `Option.None` whose line writes a type of 256 levels
 or more carries nothing, and so does `[]` from 257 levels. From 257 levels, a variable of a list
 of `i64` takes a list of `str` that comes in untyped, so it holds a value that doesn't fit its
 printed type. A call and `push` still refuse it at 260 levels. `main` does the same. A type in a
