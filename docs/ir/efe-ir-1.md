@@ -333,7 +333,7 @@ What each form means:
     `Option.None`. It fits any item type, and keeps carrying none in any typed
     place until an item enters. Any other empty container carries its item type:
     one made by a line whose type is closed, and one emptied by a slice or
-    `remove`. A slice of a list that carries none carries none (decision 301);
+    `remove`. A slice of a list that carries none carries none (decision 303);
   - a list, map or enum may leave open a size its type names, and so may a
     struct whose size only a container in it knows. An item read from it never
     does: see [items](#items) (decision 272).

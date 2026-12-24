@@ -101,7 +101,7 @@ The owner's answers:
      be written as one; the tests use `A * A - A * B + 4`.
 
 **Left as it is.** `u64([1, 9223372036854775808])` is a runtime error, because an array of
-untyped integers holds `i64`s. It is a TODO for the checker (decision 302).
+untyped integers holds `i64`s. It is a TODO for the checker (decision 304).
 
 ## 6. Verification
 

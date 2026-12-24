@@ -2126,7 +2126,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      directly (an annotated `let`, a return, an argument, a field), each known
      branch still fails to compile.
 270. **An empty list or map and `Option.None` fit any item type.** Corrected by
-     decision 301: a typed place doesn't give them one. They keep carrying none
+     decision 303: a typed place doesn't give them one. They keep carrying none
      until an item enters, and only one whose line has no closed type carries
      none.
 271. **How the fourteen causes are fixed.** One commit per cause, a shared
@@ -2301,7 +2301,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      printed, and every step counts, as in ordinary arithmetic and in the checker.
      Every dimension is between 0 and the largest `i64`, of an empty tensor too.
      Record for 297 to 300: `2026-12-24-large-integers.md`.
-301. **Eleven meanings are part of `efe-ir 1`** (F1 to F11 of the list from the
+303. **Eleven meanings are part of `efe-ir 1`** (F1 to F11 of the list from the
      backend and runtime plans; F2 and F4 are decisions 297 to 299). Each sentence
      was run as a program and is kept as a test, `spec_text.rs`. Record:
      `2026-12-23-efe-ir-reader.md`, "The other freeze points".
@@ -2318,7 +2318,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
        with the interpreter.
      - F11: `matmul` rounds each product before adding it, so nothing is fused. The
        order in which it adds is left to the interpreter.
-302. **An `array` of untyped integers that don't all fit an `i64` is a runtime
+304. **An `array` of untyped integers that don't all fit an `i64` is a runtime
      error** in `efe-ir 1`. The later fix belongs in the checker, which can give
      the array its type from `u64(…)`, so the meaning of the IR doesn't change.
 
@@ -2702,7 +2702,7 @@ constants as patterns, unreachable arms, and the example.
   writes through a helper (`out = emit(out, x)`) or a struct field
   (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land
   before the backend is written in Efe.
-- **TODO: an array of untyped integers that don't all fit an `i64`** (decision 302), as in
+- **TODO: an array of untyped integers that don't all fit an `i64`** (decision 304), as in
   `u64([1, 9223372036854775808])`, is a runtime error; `let t: tensor[u64; 2] = [1,
   9223372036854775808];` works. The later fix belongs in the checker, which can give
   the array its type from `u64(…)`, so that the meaning of the IR doesn't change.

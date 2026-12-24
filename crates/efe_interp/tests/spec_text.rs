@@ -1,5 +1,5 @@
 //! A small program for each sentence of `docs/ir/efe-ir-1.md` that says what an
-//! operation means where its row doesn't (decisions 301 and 302). Each case names
+//! operation means where its row doesn't (decisions 301 to 304). Each case names
 //! its sentence, and the test checks that the specification still has it, so the
 //! text and the interpreter can't drift apart without a failure.
 
