@@ -2129,7 +2129,7 @@ for stdout, stderr and files. It asks for at most 1 GiB at once, since Windows t
 |---|---|
 | `n` | Is done |
 | Fewer, but not 0 | Goes on with the rest |
-| **0, though there was something to write** | Stops with the error `failed to write whole buffer`, as Rust's library does in the seed. It doesn't try again, or the loop might never end |
+| **0, though there was something to write** | Stops with an error that has no number from Windows. It doesn't try again, or the loop might never end |
 | Less than 0 | Stops with Windows' error |
 
 What its callers do with an error:
@@ -2139,10 +2139,24 @@ What its callers do with an error:
 - **stdout, no handle at all** (6): counts as written. The seed with a closed stdout gives status 0
   too (run).
 - **stdout, anything else:** ``error: cannot write to stdout: …`` on stderr, and status 2, as in the
-  seed (read).
+  seed (run for a full pipe). What follows is Windows' text for its error, or before increment 5 its
+  number (section 12). After a 0 there is no number, and from increment 1 on the text is always
+  `failed to write the buffered data`. That is what the seed says in the usual case: for
+  `print("x")`, `print("x", 1)` and a line of 300 bytes. It says `failed to write whole buffer` for
+  `print()`, for a line of 3,000 bytes, and for a text with a line end inside (all run). The native
+  program doesn't follow it there, since the difference comes from how Rust's library buffers lines.
 - **stderr:** nothing more can be said. The status stays.
 - **A file:** the temporary file is deleted, the old one stays as it was, and the program gets
   `Result.Err` with `FileIoError.Write`.
+
+**A known difference: a pipe that doesn't wait,** made with `PIPE_NOWAIT`. Windows takes a request
+there as a whole or not at all. So one that is larger than the free space gives 0, unless a reader
+is waiting already. The seed writes line by line, and a native program up to 65,536 bytes at once. So a native program can stop with the
+error above where the seed doesn't. With a reader that emptied the pipe all the time, the seed wrote
+20,000 lines through pipes of 4,096, 65,536 and 262,144 bytes. A C program that wrote 65,536 bytes
+at a time stopped each time, after one, two and five writes (run). If nobody reads, the seed stops as
+well (run). It takes an unusual parent process to get there: Git Bash makes pipes that wait (run).
+Writing smaller pieces wouldn't cure it, since requests of 4,096 bytes failed too.
 
 `WriteConsoleW` counts in units of UTF-16, and `write_all` for a console goes on in the same way.
 `ReadFile` may give fewer bytes than asked too: reading goes on until it gives 0, which is the end
@@ -2538,8 +2552,10 @@ with increment 3 as well.
 
 1. Arguments for a `main` without a parameter are ignored, instead of status 2 (section 11).
 2. An error of stdout is given by its number, `error: cannot write to stdout: Windows error 5`,
-   since the text needs `FormatMessageW` and UTF-16. The status is 2 in both. The line goes to
-   stderr with `write_all` directly. Through the buffer, a failed flush would call itself.
+   since the text needs `FormatMessageW` and UTF-16. Only a write that gives 0 has no number. There
+   the line is `error: cannot write to stdout: failed to write the buffered data`, now and later
+   (section 11). The status is 2 in both. The line goes to stderr with `write_all` directly.
+   Through the buffer, a failed flush would call itself.
 
 **Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
 byte; the same input gives the same assembly text; the second and the third net of section 6 find
@@ -2645,7 +2661,9 @@ Rust program on a busy machine and are good for comparing, not for planning.
 
 **Where native programs differ from `efe run` on purpose:** the stack error of section 8 becomes a
 refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, which is an
-option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)).
+option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)). **One more
+comes with the buffer of 65,536 bytes:** on a pipe that doesn't wait, a native program can stop where
+the seed doesn't ([section 11](#11-the-runtime)).
 
 ## 14. Decided questions, risks and where to look
 

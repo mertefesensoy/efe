@@ -132,6 +132,10 @@ unknown word is an error, and program code calls nothing in `raw.s` but the proc
 - **What still passes** is listed in section 6 for each net. The text no longer says "anything else is an error" of
   something that the net can't see.
 
+**Two statements on writing to stdout didn't match the seed** (points 3 and 4). For a full pipe the document gave the text of the rarer case. The
+native program now always says `failed to write the buffered data`, also in increments 1 to 4, where other errors are given by number. And a
+pipe that doesn't wait is named as a difference: 65,536 bytes at once can fail where the seed's single lines pass.
+
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
 starts a program that way, and nothing can change it. The runtime's `math.exp` and a user's module of that name differ
@@ -214,6 +218,8 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   release `efe.exe` of a24b0b4, on Windows 11). The scan finds 79 of 79 planted pieces of text, accepts 26 harmless ones, and has nothing against the 396 lines of listings.
   Of the checker's 47 lines it finds 42, where the earlier one found 26. The third net accepts 25 right functions. It finds the 14 earlier mistakes, and of
   the checker's 25 it finds 21, or 20 in a file that may call `plain` and `numbers`. The earlier one found 12. These are models of the checks: the backend's own don't exist yet.
+- **Writing to pipes that don't wait,** again with the release `efe.exe` of a24b0b4: six programs on a full pipe, and 20,000 lines through three sizes of pipe
+  with a reader, beside a C program that writes 65,536 or 4,096 bytes at once (`net4\out\full.py`, `nowait.py`). No native program was run on them.
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 
@@ -233,7 +239,7 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Not run:** `gen.py 51 100`, `52 100` and `53 100`, the random programs for the new version of the model (`_lead\probes\backend-design`).
 - **Next:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), which reached the author of this text only
-  through this note. Points 1 and 2, the holes in the third net and in the scan, are closed. Open are two statements on writing to stdout, `Option[@M]`, and four small ones.
+  through this note. Points 1 to 4, the nets and writing to stdout, are closed. Open are `Option[@M]` and four small ones.
 - **Then,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
 - Nothing here has run with the seed of a24b0b4 yet.
 
