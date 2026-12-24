@@ -177,12 +177,15 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
 **P3**
 
 - **The same behaviour.** `bytelists` passes unchanged, and `bytefuzz` writes the digest that the
-  unpacked interpreter wrote for its 400 programs (debug). The long comparison belongs to P4.
+  unpacked interpreter wrote for its 400 programs (debug). With `EFE_SOUND` the findings are the
+  same 26 of kind `Empty`. In release, both built from the rebased tree, 20,000 programs with the
+  new seed 2072123325 give one digest too: 15,044 ran to the end and 4,956 stopped at the same
+  error, with moves on and off. The long comparison belongs to P4.
 - **One byte per item.** `a_byte_list_stores_a_byte_per_item` (debug, so CI runs it) slices a list
-  of 1,000 items 40 times, made in 35 ways, among them every way to gain the type. Each takes 1.16
+  of 1,000 items 40 times, made in 35 ways, among them the ways I know for a list to gain its type. Each takes 1.16
   to 1.21 bytes per item, the slice's header included.
-- **Live bytes for 1,000,000 items**, by `footprint.rs` (debug; the counts don't depend on the
-  build or on what else runs):
+- **Live bytes for 1,000,000 items**, by `footprint.rs` (debug; release gives the same live
+  bytes and passes the limit):
 
 | Case | Before | Now | Peak now |
 |---|---|---|---|
@@ -221,6 +224,11 @@ record are from before the rebase, but for those that say otherwise.
 
 PR 43 changes what loops over integers do and how an integer becomes a float. No result pinned here
 changed: `bytelists` passes as it was, and the digest of `bytefuzz` is the same before and after.
+
+On the rebased P3 (`c59a672`), `cargo test --workspace` (debug) passes: 1,237 passed, none failed,
+1 ignored (`footprint`, which passes in release). It is also the first full run with P2. After it,
+two comments and one more way to make a list in `allocations.rs` changed. Those tests, the
+formatter and clippy ran again and are clean.
 
 The change for F16 will meet this work in `map.rs`. `key_hash` has an arm for bytes beside the one
 for `i64`, and `key_eq` compares bytes with another form through the rule for two numbers.
