@@ -731,7 +731,7 @@ changes.
    `raw.load64(raw.plain(head))` or `raw.copy(raw.plain(buffer) + used, s + 32, n)`. `plain` prints
    nothing and lifts the demand from that one address, as `raw.state()` does. Only the runtime files
    that own such memory may call it: those for free blocks, the blocks of maps, output, Windows'
-   texts, and the chain of frames.
+   texts, the chain of frames, and the tables of places, lines and files.
 
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
 one fail, a `mov eax, dword ptr [rax]` with a `cmp eax, 1`, printed by a function other than
@@ -1298,8 +1298,8 @@ and `get_or` is never called. It still counts as one call and one block, the arm
 
 If either is, the code jumps to a cold block that makes the **ordinary call** of `fn.std.get_or`.
 That call reaches its own check and reports the error, with the same text, place and notes. So
-nothing about the error is written twice. The seed counts both too, in the same order (decision
-303).
+nothing about the error is written twice. The seed counts both too, in the same order (decision 303,
+read).
 
 **When none of it is printed.** Without a cycle in the call graph, the deepest chain is known. (A
 `get_or` that moves is a call in this graph too.) If it is below 1,000, calls aren't counted. If no
@@ -1451,9 +1451,10 @@ can stop at the first.
   | `7ff8000000000000` | `7fc00000` | `7e00` | `7fc0` | `7f` | `7e` |
 
   For that, a conversion to a narrow type gives a quiet NaN and keeps the sign, as `round.rs` does.
-  Any other op may give any NaN: the processor's own from `0.0 / 0.0` has the sign bit set.
-  Comparisons of native and interpreted results treat all NaNs as equal, unless both come from those
-  functions.
+  (`vcvtps2ph` also keeps other bits of a NaN that isn't the fixed one: `7fffffff` becomes `7fff`,
+  and `7e00` in the seed.) Any other op may give any NaN: the processor's own from `0.0 / 0.0` has
+  the sign bit set. Comparisons of native and interpreted results treat all NaNs as equal, unless
+  both come from those functions.
 - **The least numbers are never replaced by 0.** The control register MXCSR has two bits that would
   do it, "flush to zero" and "denormals are zeros". Microsoft's calling convention says that both
   are off when a program starts, with rounding to nearest, and that a function that changes them
@@ -2054,15 +2055,17 @@ upper half of a product comes from parts of 32 bits, made with `/` and `%`, and 
 two words from a long division by 10^19 (run in the seed, against Python).
 
 **What generated code calls.** Arguments are words, as everywhere (section 7). A `u8` is passed as a
-`u64`. An address is a `u64`, and "text" means the address of a constant `str`. Everything else in
-the runtime is internal, and its names are free.
+`u64`. An address is a `u64`, and "text" means the address of a constant `str` with its header. Its
+label is `str.<number>`, for `raw.text` too. (`text.0` is something else: the table with the source
+lines, which the scan of section 6 takes for no object.) Everything else in the runtime is internal,
+and its names are free.
 
 | Function | What |
 |---|---|
 | `rt.start.begin()` | Asks for the handle of stdout. `_start` calls it first |
 | `rt.start.finish(status: u64)` | Writes what is left in the buffer, and ends the program |
 | `rt.print.int(v: i64)`, `rt.print.uint(v: u64)`, `rt.print.bool(v: bool)` | One value. `uint` is also for `u8` |
-| `rt.print.text(s: u64)` | The bytes of a text. Also for `()` and for the name of an argument: `print(n: 4)` prints `n: 4` |
+| `rt.print.text(s: u64)` | The bytes of a text, as they are, without quotes. Also for `()`, which a function without a result gives, and for the name of an argument: `print(n: 4)` prints `n: 4`, and `print(s: "")` prints `s: ` with the space |
 | `rt.print.space()`, `rt.print.line()` | Between two values, and at the end |
 | `rt.fail.add_i64(a: i64, b: i64)`, `sub_i64`, `mul_i64` | An overflow. The function computes the exact result again for its message |
 | `rt.fail.add_u64(a: u64, b: u64)`, `sub_u64`, `mul_u64`, `neg_u64(a: u64)` | The same |
@@ -2072,6 +2075,14 @@ the runtime is internal, and its names are free.
 | `rt.fail.convert_i64(v: i64, code: u64)`, `convert_u64(v: u64, code: u64)` | A conversion to the type `code` that doesn't fit |
 | `rt.fail.calls()` | The limit of 1,000 calls |
 | `rt.fail.internal(place: u64)` | A failed check in the runtime itself (section 9) |
+
+**Blocks aren't counted yet, so a program that needs it is refused.** With 6 nested `if`s around the
+call, a recursion stops at 5,000 blocks after fewer than 900 calls (run in the seed). Increment 1
+must not run on silently. So the backend stops at a call that is more than 4 blocks deep in a
+function on a cycle of the call graph, and at a block more than 1,000 deep, with their places.
+Without a cycle it knows the deepest chain, and refuses only one with more than 5,000 blocks. That
+is the rule of section 9 for leaving the counter out. The runtime's own calls aren't counted, there
+or here.
 
 No `rt.fail` function returns. The cold block ends with `int3` after the call, which is never
 reached.
@@ -2124,9 +2135,10 @@ _start:
 | When | Message, after `runtime error: ` | Hint |
 |---|---|---|
 | `+ - * /` or `-x` outside the type | `` `+` overflows `i64`: V is outside L to H `` | as below |
-| A product above 2^127 - 1, so only of two `u64` | `` `A * B` overflows `u64`, which holds L to H `` | as below |
+| A product above 2^127 - 1, so only of two `u64` | `` `A * B` overflows `u64`, which holds L to H `` | `no integer type holds it …` |
 | A divisor of 0 | `integer division by zero: 5 / 0`, `integer remainder by zero: 5 % 0` | none |
 | `u8(300)`, `u64(-1)`, `i64(9223372036854775808_u64)` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | none |
+| The smallest `i64` `% -1` | None: it is 0. `idiv` would trap (section 10) | |
 | A call too many | `too many nested calls: the limit is 1000` | `a recursion this deep usually never ends; check its base case` |
 
 | Hint of an overflow | When |

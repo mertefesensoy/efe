@@ -121,7 +121,9 @@ starts a program that way, and nothing can change it. The runtime's `math.exp` a
 by `rt.` and `fn.`.
 
 **Section 12 says what increment 1 needs:** the runtime's functions, its variables, `_start`, and every message. The
-runtime may use only what its own increment compiles; a sample with exact products and quotients of 128 bits does.
+runtime may use only what its own increment compiles; a sample with exact products and quotients of 128 bits does. Increment 1
+doesn't count blocks, so it refuses a program that would need it. The stack is sized for 1,001 frames, since the call
+that is refused has its own there already.
 
 **F17 is settled:** an enum value carries something for each type parameter by itself, first from its line, if that is
 in full without a `_`, and otherwise from its fields. The document treated `enum.new` like `list.new`, which would
@@ -133,7 +135,7 @@ key's type with the map's, which accepts a tensor in an empty map. Now both ops 
 
 **PR 43** is merged (a24b0b4, decisions 297 to 304). It changes loops, sizes, powers and conversions in the seed, and
 it has F12 to F15. The document's rules were compared with the merged text. One was missing: a loop variable
-whose type is a type parameter. The others agree: a loop's bounds may have other types than its variable, the first and the last number
+whose type is a type parameter. This was read, not run: no build of a24b0b4 got a slot. The others agree: a loop's bounds may have other types than its variable, the first and the last number
 are checked before the first step, a range keeps the types of its bounds, and a size past `i64` fits
 nothing.
 
