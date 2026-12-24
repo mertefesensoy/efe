@@ -30,6 +30,8 @@ mod double;
 mod exact;
 #[path = "runtime_math/exact64.rs"]
 mod exact64;
+#[path = "runtime_math/power.rs"]
+mod power;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -45,7 +47,7 @@ use efe_ir::{BinOp, Builtin, Module, OpKind, Region};
 /// The modules of `runtime/math`, each after the ones it imports.
 const FILES: &[&str] = &[
     "tables", "parts", "exp", "log", "sincos", "tanh", "parts64", "exp64", "log64", "sincos64",
-    "tanh64",
+    "tanh64", "pow32",
 ];
 
 /// A function, its results by integers alone, and what it gives for special arguments.
@@ -345,6 +347,22 @@ fn on_a_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
             .expect("spawn a thread")
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// The results of `work` for 0 to n - 1, in any order, from `EFE_MATH_THREADS` large threads.
+fn in_parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::env::var("EFE_MATH_THREADS").map_or(4, |n| n.parse().expect("a number"));
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let next = || Some(next.fetch_add(1, Ordering::Relaxed)).filter(|i| *i < n);
+        std::iter::from_fn(next).map(&work).collect::<Vec<T>>()
+    };
+    std::thread::scope(|scope| {
+        let start = |_| scope.spawn(|| on_a_large_stack(some));
+        let threads: Vec<_> = (0..threads).map(start).collect();
+        let all = threads.into_iter().map(|t| t.join().expect("no failure"));
+        all.flatten().collect()
     })
 }
 
@@ -750,17 +768,16 @@ fn only_operations_that_round_alike_everywhere() {
             assert!(fine, "`{name}` does something else: {:?}", op.kind);
         }
     }
-    for program in [&SCALAR, &double::SCALAR] {
-        let (mut functions, mut ops) = (0, 0);
-        for f in &program.functions {
-            if f.name.starts_with("math.") {
-                functions += 1;
-                walk(&f.name, &f.body, &mut ops);
-            }
+    // Every program has all modules.
+    let (mut functions, mut ops) = (0, 0);
+    for f in &SCALAR.functions {
+        if f.name.starts_with("math.") {
+            functions += 1;
+            walk(&f.name, &f.body, &mut ops);
         }
-        println!("{functions} functions with {ops} operations");
-        assert!(functions > 10 && ops > 200);
     }
+    println!("{functions} functions with {ops} operations");
+    assert!(functions > 50 && ops > 1500);
 }
 
 /// The integers of `exact.rs` against the reference files, which Python made.

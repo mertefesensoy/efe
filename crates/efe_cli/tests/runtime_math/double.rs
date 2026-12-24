@@ -11,12 +11,11 @@
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use efe_ir::Module;
 
 use super::exact64::{self, Exact, INFINITY, NAN, error};
-use super::{STEP, compile, decode, hex, imports, on_a_large_stack, run, sections};
+use super::{STEP, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections};
 
 struct Function {
     name: &'static str,
@@ -387,8 +386,7 @@ fn a_sweep_over_f64() {
         }
         return;
     };
-    let threads = std::env::var("EFE_MATH_THREADS").map_or(4, |n| n.parse().expect("a number"));
-    for item in items.split(',') {
+    for item in items.split(',').filter(|i| !i.starts_with("pow")) {
         let part: Vec<&str> = item.split(':').collect();
         let f = FUNCTIONS.iter().find(|f| f.name == part[0]);
         let f = f.unwrap_or_else(|| panic!("no function `{}`", part[0]));
@@ -398,36 +396,11 @@ fn a_sweep_over_f64() {
         let block = 1 << 20;
         // Below 0 the patterns grow with the size too.
         let stride = ((last - first) / (blocks as u64 * block)).max(1);
-        let next = AtomicUsize::new(0);
-        let work = || {
-            let (mut worst, mut off) = (Vec::new(), 0);
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= blocks {
-                    return (worst, off);
-                }
-                let start = first + i as u64 * block * stride;
-                let part = sweep(f, start, stride, 1 << 20);
-                worst.extend(part.worst);
-                keep_worst(&mut worst);
-                off += part.off;
-            }
-        };
-        let (mut worst, mut off) = (Vec::new(), 0);
-        std::thread::scope(|scope| {
-            let spawn = |_| {
-                std::thread::Builder::new()
-                    .stack_size(efe_interp::STACK_SIZE)
-                    .spawn_scoped(scope, work)
-                    .expect("spawn a thread")
-            };
-            let threads: Vec<_> = (0..threads).map(spawn).collect();
-            for thread in threads {
-                let (w, o) = thread.join().expect("a result within the bound");
-                worst.extend(w);
-                off += o;
-            }
+        let swept = in_parallel(blocks, |i| {
+            sweep(f, first + i as u64 * block * stride, stride, 1 << 20)
         });
+        let off: usize = swept.iter().map(|s| s.off).sum();
+        let mut worst: Vec<(f64, u64)> = swept.into_iter().flat_map(|s| s.worst).collect();
         keep_worst(&mut worst);
         println!(
             "{item}: {} arguments, {off} not the nearest, the largest errors:",

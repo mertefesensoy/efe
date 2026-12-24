@@ -1,0 +1,81 @@
+import math.parts;
+import math.parts64;
+import math.tables;
+
+/// `x` to the power `y`, computed to within 2^-51 of itself and rounded to an `f32`: an exact
+/// result is exact, the middle between two `f32`s goes to the even one, and any other result is
+/// at most 0.5000001 ulp from the exact value.
+///
+/// Anything to the power 0 and 1 to any power are 1, also with a NaN. A negative number to a power
+/// that isn't whole and any other NaN give the NaN 0x7FC00000.
+///
+/// x^y = e^(y ln |x|), and minus that for a negative `x` and an odd `y`.
+pub fn pow32(x: f32, y: f32) -> f32 {
+    let b = to_bits(x) & 0x7FFF_FFFF;
+    let e = to_bits(y) & 0x7FFF_FFFF;
+    // ln |x| = high + low, by the steps of log.efe. Zeros, infinities and NaNs compute with 1.
+    let usual = parts.mask(wrapping_sub(b, 1) < 0x7F7F_FFFF);
+    let w = (to_bits(f64(f32_from_bits(b))) & usual) | (to_bits(1.0_f64) & !usual);
+    let t = wrapping_sub(w, 0x3FE6_2000_0000_0000);
+    let i = (t >> 46) & 63;
+    let k = f64(i64_from_bits(t) >> 52);
+    let z = f64_from_bits(wrapping_sub(w, t & 0xFFF0_0000_0000_0000));
+    let r = z .* f64_from_bits(parts.at(tables.LOG_INVERSE, i)) - 1.0;
+    let s = r .* r;
+    let first = r .* tables.PART3 - 0.5;
+    let second = r .* tables.PART5 - 0.25;
+    let third = r .* tables.PART7 - tables.PART6;
+    let fourth = r .* tables.PART9 - 0.125;
+    let tail = s .* (first + s .* (second + s .* (third + s .* fourth)));
+    let base = k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i));
+    let sum = base + r;
+    let lost = (base - sum) + r;
+    let low = lost + ((k .* tables.LN2_LO + f64_from_bits(parts.at(tables.LOG_LO, i))) + tail);
+    // 2^200 stands for infinity in the logarithms of 0 and infinity, and in y. It makes p large
+    // enough for any other factor but 0. A NaN in y becomes 0.
+    let zero = parts.mask(b == 0);
+    let infinite = parts.mask(b == 0x7F80_0000);
+    let ends = (0xCC70_0000_0000_0000 & zero) | (0x4C70_0000_0000_0000 & infinite);
+    let high = f64_from_bits(to_bits(sum) | ends);
+    let finite = parts.mask(e < 0x7F80_0000);
+    let endless = parts.mask(e == 0x7F80_0000);
+    let large = 0x4C70_0000_0000_0000 & endless;
+    let sign = to_bits(f64(y)) & 0x8000_0000_0000_0000 & endless;
+    let m = f64_from_bits((to_bits(f64(y)) & finite) | large | sign);
+    // y ln |x| = p + q. The first product is exact: 24 bits times 26.
+    let high0 = parts64.head(high);
+    let p0 = m .* high0;
+    let p1 = m .* ((high - high0) + low);
+    let p = p0 + p1;
+    let q = (p0 - p) + p1;
+    // e^(p + q) by the steps of exp.efe. Below -104 the result is 0 and above 89 infinity.
+    let above = parts.mask(p >= -104.0);
+    let below = parts.mask(p <= 89.0);
+    let inside = above & below;
+    let edge = (to_bits(-104.0_f64) & !above) | (to_bits(89.0_f64) & !below);
+    let d = f64_from_bits((to_bits(p) & inside) | edge);
+    let near = d .* tables.EXP_SCALE + 6755399441055744.0;
+    let n = to_bits(near);
+    let whole = near - 6755399441055744.0;
+    let u = (d - whole .* tables.EXP_STEP_HI) - whole .* tables.EXP_STEP_LO;
+    let j = n & 31;
+    let power = f64_from_bits(wrapping_add(parts.at(tables.EXP_POWER, j), (n >> 5) << 52));
+    let v = u .* u;
+    let one = 0.5 + u .* tables.FACT3;
+    let two = tables.FACT4 + u .* tables.FACT5;
+    let three = tables.FACT6 + u .* tables.FACT7;
+    let more = v .* (one + v .* (two + v .* three));
+    let small = f64_from_bits(parts.at(tables.EXP_REST, j)) + f64_from_bits(to_bits(q) & inside);
+    let size = power + power .* (u + (small + more));
+    // To 48 bits first. An exact result and a middle have at most 25, so they come out exactly.
+    let rounded = f32(f64_from_bits(wrapping_add(to_bits(size), 16) & 0xFFFF_FFFF_FFFF_FFE0));
+    // Is y whole, and odd? From 2^24 on every f32 is even.
+    let few = f32_from_bits(e & parts.mask32(e < 0x4B80_0000));
+    let count = f64(few) + 6755399441055744.0;
+    let fraction = parts.mask32(count - 6755399441055744.0 != f64(few));
+    let odd = u32(to_bits(count) & 1) & !fraction;
+    let minus = to_bits(x) & (odd << 31);
+    let below0 = parts.mask32(x < 0.0) & parts.mask32(b < 0x7F80_0000);
+    let unknown = (parts.mask32(x != x) & parts.mask32(e != 0)) | (parts.mask32(y != y) & parts.mask32(to_bits(x) != 0x3F80_0000));
+    parts.nan32((unknown | (below0 & fraction)) != 0, f32_from_bits(to_bits(rounded) | minus))
+}

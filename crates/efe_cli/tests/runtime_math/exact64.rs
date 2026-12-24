@@ -24,9 +24,36 @@ pub enum Exact {
     },
 }
 
+/// What a type's floats look like: the bits of a mantissa, the exponents of the smallest number
+/// and of the first power of 2 that is too large.
+struct Format {
+    digits: i32,
+    smallest: i32,
+    end: i32,
+}
+
 /// How far `got` is from the exact result, in steps between `f64`s there. At most: the width of
 /// the bounds is added.
 pub fn error(got: u64, exact: Exact) -> f64 {
+    let format = Format {
+        digits: 53,
+        smallest: -1074,
+        end: 1024,
+    };
+    error_in(&format, got, exact)
+}
+
+/// The same for an `f32` and in steps between `f32`s. `Exact::Is` holds an `f64` here too.
+pub fn error32(got: u32, exact: Exact) -> f64 {
+    let format = Format {
+        digits: 24,
+        smallest: -149,
+        end: 128,
+    };
+    error_in(&format, f64::from(f32::from_bits(got)).to_bits(), exact)
+}
+
+fn error_in(format: &Format, got: u64, exact: Exact) -> f64 {
     let (negative, low, above, e) = match exact {
         Exact::Is(bits) => {
             let same =
@@ -47,13 +74,15 @@ pub fn error(got: u64, exact: Exact) -> f64 {
     // The exponents of a unit, of the exact result's last bit, and of `got`'s.
     let unit = e - 120;
     let top = 128 - low.leading_zeros() as i32 + unit;
-    if top > 1024 {
-        // 2^1024 or more
+    if top > format.end {
         return if size == INFINITY { 0.0 } else { f64::INFINITY };
     }
-    let step = (top - 53).max(-1074) - unit;
-    // Infinity stands for 2^1024.
-    let (m, last) = parts(size);
+    let step = (top - format.digits).max(format.smallest) - unit;
+    let (m, last) = if size == INFINITY {
+        (1, format.end) // it stands for the first power of 2 beyond the range
+    } else {
+        parts(size)
+    };
     let shift = last - unit;
     let value = match shift {
         _ if m == 0 => 0,
@@ -67,7 +96,7 @@ pub fn error(got: u64, exact: Exact) -> f64 {
     off / 2.0_f64.powi(step)
 }
 
-/// The size of a finite `f64` as (mantissa, exponent): `m * 2^e`. Infinity counts as 2^1024.
+/// The size of a finite `f64` as (mantissa, exponent): `m * 2^e`.
 fn parts(bits: u64) -> (u128, i32) {
     let (e, m) = ((bits >> 52 & 0x7FF) as i32, bits & 0xF_FFFF_FFFF_FFFF);
     if e == 0 {
@@ -372,4 +401,37 @@ pub fn tanh(bits: u64) -> Exact {
         }
     };
     with_sign(exact, bits)
+}
+
+/// The size of x^y for two finite `f32`s that aren't 0.
+///
+/// ln |x| is cut to 100 bits, so that its product with the 24 bits of y fits. With the bounds of
+/// `log` it is then off by at most 2^-92 of itself. So y ln |x|, which is at most 700, is off by less
+/// than 2^-82, and the result by less than 2^-82 of itself, 2^39 units.
+pub fn pow(x: f32, y: f32) -> Exact {
+    let Exact::Near {
+        negative, low, e, ..
+    } = log(f64::from(x.abs()).to_bits())
+    else {
+        return Exact::Is(1.0_f64.to_bits()); // ln 1 = 0
+    };
+    let drop = 28_u32.saturating_sub(low.leading_zeros());
+    let (m, last) = parts(f64::from(y.abs()).to_bits());
+    let zeros = m.trailing_zeros();
+    let (m, last) = ((m >> zeros) * (low >> drop), last + zeros as i32);
+    let last = last + e - 120 + drop as i32;
+    #[allow(clippy::cast_precision_loss)]
+    let size = m as f64 * 2.0_f64.powi(last.max(-1000));
+    let negative = negative != (y < 0.0);
+    // As good as infinity and 0: an f32 ends at e^89 and at e^-104.
+    if size > 700.0 {
+        return Exact::Is(if negative { 0 } else { INFINITY });
+    }
+    let (v, e) = power(m, last, negative);
+    Exact::Near {
+        negative: false,
+        low: v - (1 << 40),
+        above: 1 << 41,
+        e,
+    }
 }
