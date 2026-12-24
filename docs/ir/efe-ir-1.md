@@ -312,6 +312,23 @@ integer coefficients, written in a canonical order:
 Examples: `4 * @D`, `@T + 1`. A reader may keep a size as its text, with
 each name resolved.
 
+**The value of a size** (decision 300). Every dimension of a tensor is between 0 and
+9223372036854775807, the largest `i64`, also when the tensor is empty. Making a tensor
+with a larger one is a runtime error. When a size is compared with a dimension, it is one
+of three things:
+
+- **not known yet**, where it names a variable that nothing has bound. It says nothing,
+  like `_`;
+- **a number**, computed in `i64` as the size is printed: from left to right, the products
+  before the sums;
+- **too large**, where a constant that it names, or any step of that, is outside `i64`. No
+  dimension has such a size, so the comparison fails like one with another number.
+
+The steps count and not only the result. With `@A` and `@B` both 2^40,
+`@A * @A - @A * @B + 4` is too large, although the result would be 4. Terms that
+cancel while the program is compiled are never printed, so nothing is left of them:
+`N * N - N * N + 4` is printed as `4`.
+
 ## 7. Declarations
 
 ### Layouts
@@ -533,13 +550,30 @@ the op's location.
 | `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. A slot has one type, printed with it, and a `check %v, annotation` comes before a `local.set` of a value whose own type leaves something of that open (decision 261). |
 | `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). The line's type is what every region guarantees, here and in `match`: a part one of them leaves open is unknown (decision 262). |
 | `match %v {…}` | the line's type, or none | Section 8. A binding is an [item](#reading-an-item) of the enum. |
-| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244). An item of a list is compared with it: see [reading an item](#reading-an-item). |
+| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244), and [loops](#loops) say what holds where the bounds have another type. An item of a list is compared with it: see [reading an item](#reading-an-item). |
 | `while {…} do {…}` | none | Runs the condition region; while its `condition` holds, runs the body. |
 | `and_then %l {…}`, `or_else %l {…}` | the line's type | `&&` and `||` where `%l`'s rank is unknown statically. A scalar `%l` short-circuits, and the right-hand region must then yield a scalar `bool`. A tensor `%l` runs the region and combines elementwise. |
 | `yield [%v]` | | Ends an `if`, `match` arm or short-circuit region with its value, or a loop body with none. |
 | `return [%v]` | | Leaves the function, from any depth. |
 | `condition %c` | | Ends a `while` condition region. |
 | `unreachable` | | Ends a region whose end can't be reached. |
+
+### Loops
+
+What a `for %i : T in %r` over a range does (decisions 297 and 298):
+
+- **`T` known.** `%i` is a `T` at each step. The bounds may have other integer types.
+- **`T` is `unknown`.** `%i` has the type of the bounds. Two bounds that have a type must
+  have the same one, or it is a runtime error, also for an empty range. A weak bound takes
+  the other's type, and `%i` is an `i64` if both are weak. A range value keeps the types of
+  its bounds, wherever it is held, so passing it through untyped code gives the same loop.
+- **The integers** go from the start, 0 if there is none, up to and including the end minus
+  one. If that is at least one integer, the first and the last must fit `%i`'s type.
+  Otherwise it is a runtime error before the first step. An empty range is never an error
+  because of its size, even if its bounds don't fit.
+
+So with `T` = `u8`, `253..256` runs three times, and `253..257` not at all. The last step can
+be the largest value of `T`, so a counter of type `T` must not be increased after it.
 
 ### Carried types
 
