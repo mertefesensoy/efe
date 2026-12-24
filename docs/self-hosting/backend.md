@@ -490,13 +490,17 @@ The owner's words for the specification (F1 and F17):
 > as in `Option.None` or for the second parameter of `Result.Ok`, it is nothing. What carries
 > nothing fits any type, and keeps carrying nothing in any typed place.
 
+> In both rules, the name of a struct or an enum without brackets counts as if its sizes were
+> written as `_` and its type arguments as unknown. The name of a layer is always in full, although
+> it never shows its sizes.
+
 So what an empty container carries is decided when compiling, from the type that the line prints.
 For an enum, the fields can matter too:
 
 | Made by | Object | Node | Tag |
 |---|---|---|---|
 | `list.new : list[i64]` | Static, one for each type | `list[i64]` | 6 |
-| `list.new : list[tensor[f32; _]]`, `: list[list[i64]]`, `: list[@S]`, `: list[@S[3]]` | Static | The whole type | 0 |
+| `list.new : list[tensor[f32; _]]`, `: list[list[i64]]`, `: list[@S]`, `: list[@S[3]]`, and `: list[@L]` for a layer `L` | Static | The whole type | 0 |
 | `list.new : list[T]`, `: list[tensor[E; 3]]`, `: list[tensor[f32; N]]`, `: list[@S[N]]`, `: list[tensor[f32; ..S]]`, `: list[list[T]]` | Static | `list` of a node of kind 1 | 255 |
 | `list.new : list[@Box]`, where `Box` declares a type parameter, as in `struct Box[type T]` | Static | The same: the bare name leaves the parameter unknown. A `struct M[N]`, with sizes only, is in the second row | 255 |
 | `list.new : unknown`, `: list[unknown]`, `: list[_]`, `: list[tensor[_; 3]]` | Static | The same | 255 |
@@ -504,6 +508,7 @@ For an enum, the fields can matter too:
 | `enum.new @std.Option::None : @std.Option[i64]` | Static | `Option[i64]` | 1, the variant |
 | The same with `Option[T]`, and with `Option[tensor[f32; _]]`, unlike a list | Static | `Option` of a node of kind 1 | 1 |
 | The same with `Option[@M]` or `Option[list[@M]]`, where `struct M[N]` declares a size. The bare name leaves it open, as `M[_]` does, and the IR prints both alike. Unlike `list[@M]`, which is in the second row | Static | `Option` of a node of kind 1. `Option[@M[3]]` is written in full, so there the node is that type | 1 |
+| The same with `Option[@L]` for a layer `L`, whatever sizes its parameters have. A layer's name is always in full | Static | `Option[L]` | 1 |
 | `enum.new @E3::X : @E3[i64, T]`, with `enum E3[type A, type B] { X, … }` | Static | `E3` of `i64` and a node of kind 1 | 0 |
 | `enum.new @std.Option::Some(t) : @std.Option[tensor[f32; 3]]` | On the heap | Static: the line says it | 0 |
 | The same with `Option[tensor[f32; _]]`, `Option[T]` or `Option[unknown]` | On the heap | Made from `t`: `Option[tensor[f32; 3]]` if it has 3 numbers | 0 |
@@ -2581,7 +2586,8 @@ with increment 3 as well.
 - A table of section 9 without an entry gets one of zeros, because the contract asks for bytes
   behind every label.
 
-**Two known differences from the interpreter, until increment 5:**
+**Three known differences from the interpreter.** The first two end with increment 5, and the third
+stays for good:
 
 1. Arguments for a `main` without a parameter are ignored, instead of status 2 (section 11).
 2. An error of stdout is given by its number, `error: cannot write to stdout: Windows error 5`,
@@ -2589,6 +2595,10 @@ with increment 3 as well.
    the line is `error: cannot write to stdout: failed to write the buffered data`, now and later
    (section 11). The status is 2 in both. The line goes to stderr with `write_all` directly.
    Through the buffer, a failed flush would call itself.
+3. On a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the error of point 2
+   where the seed goes on, because it writes larger pieces (section 11). No increment changes that.
+   Smaller pieces fail there too, and waiting until there is room would hang where the seed stops,
+   if nobody reads. It takes an unusual parent process, and no test compares it.
 
 **Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
 byte; the same input gives the same assembly text; the second and the third net of section 6 find
@@ -2668,7 +2678,7 @@ reads another syntax and may choose other encodings.
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
 | The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
 | Powers, mixed integer types, weak integers, and which error of a tensor comes first | In the seed, each example that section 10 marks as run | As in section 10 |
-| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type. For enums and bare names, the second check ran about 50 and the coordinator 27 more | As in section 5 |
+| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type. For enums and bare names, the second check ran about 50 and the coordinator 27 more. For the names of structs, enums and layers, with and without brackets, another 168, with the seed of a24b0b4 | As in section 5 |
 | The size of a list that grows | Worked out by a script, for items of 1, 8 and 16 bytes and five first lengths | 12,582,912 bytes at most for a million `i64`, and 1.05 items copied for each |
 | `raw.text` and `raw.node` | Type-checked and lowered by the seed | As written |
 | Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | As in the table of section 5. For F16 the coordinator also ran 198 pairs of map and key |
@@ -2744,6 +2754,10 @@ The other eight say what comes later, or correct an error:
 | **10** | The prelude's text comes with increment 4 | Section 12 |
 | **15** | A bare number in an example of increment 1, as in `print(n: 4)`, needs increment 2. An error of this document | Section 12 |
 | **16** | `and 1 more call`, without the `s`. An error of this document | Sections 9, 12 |
+
+**One more known difference belongs beside 7 and 8,** found after the plan: on a pipe that doesn't
+wait, a native program can stop where the seed goes on. Unlike those two, it stays for good
+(sections 11 and 12).
 
 ### Risks
 

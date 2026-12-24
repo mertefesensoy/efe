@@ -171,7 +171,12 @@ multiply-add these are `popfq`, `vldmxcsr`, `fxrstor`, `xrstor`, `leave`, `enter
 **F17 is settled:** an enum value carries something for each type parameter by itself, first from its line, if that is
 in full without a `_`, and otherwise from its fields. The document treated `enum.new` like `list.new`, which would
 have refused programs that the seed accepts, and the reverse. The second independent check found it, and also that a
-bare name such as `list[@Box]` carries nothing where `Box` has a type parameter.
+bare name such as `list[@Box]` carries nothing where `Box` has a type parameter. The owner settled the bare names on
+2026-12-25 with a third sentence, which also covers layers: a layer's name is always in full. It changed no rule here, but
+the tables had no row for a layer.
+
+**The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a
+native program would hang where the seed stops, if nobody reads, which is worse than a clear error.
 
 **Smaller findings of the second check:** the draws of `sample` and `normal`; a product past 2^127 that stops at once;
 the order of the errors of `@`; arguments for a `main` without a parameter; lists of `()`; and the wording of the one
@@ -230,6 +235,9 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   with a reader, beside a C program that writes 65,536 or 4,096 bytes at once (`net4\out\full.py`, `nowait.py`). No native program was run on them.
 - **Points 5 and 6,** with the same `efe.exe`: eight small programs on `Option`, `list` and `M[N]`, four on weak shifts and `&`, 26 spellings of an entry's
   path (25 agreed with the old rule, and `C:main.efe` is the new case), and 50 numbers of `randint` against a version in Python. An entry in a root was only read.
+- **Names without brackets (F17),** again with that `efe.exe`: 28 types as the argument of a list, an `Option` and a map, each
+  made empty, its type hidden, and handed to a place with `str` and to one of its own type. All 168 programs do what the three
+  paragraphs say, and the error names the type that they give (`_lead\probes\lead\left\f17\gen.py`).
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 
