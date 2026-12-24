@@ -418,6 +418,10 @@ mov eax, qword ptr [rax]
 mov eax, [rax]
     12: an address needs its size here, as in `dword ptr […]`
 mov [rax], eax
+    7: an address needs its size here, as in `dword ptr […]`
+add [rax], bl
+    7: an address needs its size here, as in `byte ptr […]`
+mov [rax], 5
     7: an address needs its size here, as in `qword ptr […]`
 mov dword ptr [rax], dword ptr [rbx]
     24: expected a 32-bit register or a number from -2147483648 to 4294967295, but found `dword ptr […]`
@@ -435,6 +439,10 @@ mov ax, -32769
     11: expected a 16-bit register, `word ptr […]` or a number from -32768 to 65535, but found -32769
 mov eax, 4294967296
     12: expected a 32-bit register, `dword ptr […]` or a number from -2147483648 to 4294967295, but found 4294967296
+mov eax, 18446744073709551615
+    12: expected a 32-bit register, `dword ptr […]` or a number from -2147483648 to 4294967295, but found 18446744073709551615
+add bl, 18446744073709551615
+    11: expected an 8-bit register, `byte ptr […]` or a number from -128 to 255, but found 18446744073709551615
 mov eax, -2147483649
     12: expected a 32-bit register, `dword ptr […]` or a number from -2147483648 to 4294967295, but found -2147483649
 mov rax, 2147483648
@@ -467,6 +475,10 @@ test rax, qword ptr [rbx]
     13: expected a 64-bit register or a number from -2147483648 to 2147483647, but found `qword ptr […]`
 shl rax, 64
     12: expected a number from 0 to 63 or `cl`, but found 64
+shl ax, 16
+    11: expected a number from 0 to 15 or `cl`, but found 16
+shl eax, 32
+    12: expected a number from 0 to 31 or `cl`, but found 32
 shl al, 8
     11: expected a number from 0 to 7 or `cl`, but found 8
 shl rax, -1
@@ -610,8 +622,8 @@ fn names_and_jumps() {
 }
 
 /// How far `name + n` may go, for each number of bytes after the field. LLVM is no
-/// reference here: where the field can't hold the number, it writes the low 32 bits
-/// without a word. So the expected bytes are worked out here.
+/// reference here: for a name in another section, where the field can't hold the number,
+/// it writes the low 32 bits without a word. So the expected bytes are worked out here.
 #[test]
 fn far_from_a_name() {
     const FORMS: [(&str, &str, &str, i64); 5] = [

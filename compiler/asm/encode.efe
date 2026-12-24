@@ -290,7 +290,8 @@ fn distance(c0: Code, op: i64, arg: inst.Arg, line: i64) -> Code {
 /// `c0` and four bytes that wait for the address of `to`, with `after` more to come.
 fn field(c0: Code, to: inst.Name, after: i64, call: bool, line: i64) -> Code {
     let mut c = c0;
-    // LLVM doesn't report this one: it writes the low 32 bits.
+    // LLVM reports this one inside a section only. For a name in another section it
+    // writes the low 32 bits.
     let first = lowest(32) + after;
     if to.add < first || to.add > highest(64) {
         let why = f"expected `{to.text}` with a number from {first} to {highest(64)}, but found {to.add}";
@@ -347,13 +348,30 @@ fn refuse(op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> object.Pr
     }
     let bad = args[agreed];
     let mut why = f"expected {wanted(close, agreed)}, but found {found(bad.is)}";
-    let sizes = addresses(close, agreed);
-    if is_unsized(bad.is) && len(sizes) > 0 {
+    if is_unsized(bad.is) && len(addresses(close, agreed)) > 0 {
+        // The size that goes with the other arguments, if they leave only one.
+        let mut rows: list[table.Row] = [];
+        for row in close {
+            if others_fit(row, args, agreed) {
+                rows = push(rows, row);
+            }
+        }
+        let sizes = addresses(if len(rows) > 0 { rows } else { close }, agreed);
         why = f"an address needs its size here, as in {address(last(sizes))}";
     } else if name == "mov" && agreed == 1 && is_number(bad.is) && found(args[0].is) == register(64) {
         why = why + ": `movabs` takes any 64 bits";
     }
     object.Problem(line: line, col: bad.col, why: why)
+}
+
+/// True if `row` takes every argument but the one at `i`.
+fn others_fit(row: table.Row, args: list[inst.Arg], i: i64) -> bool {
+    for k in 0..len(args) {
+        if k != i && !takes(row.args[k], args[k].is) {
+            return false;
+        }
+    }
+    true
 }
 
 fn operands(n: i64) -> str {

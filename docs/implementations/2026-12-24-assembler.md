@@ -173,28 +173,35 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
   registers on both sides, every base and every index with the kinds of displacement, the edges of the
   immediates, and names. All 378 rows are used. Each case is encoded alone, and then all in one piece
   of code, where the bytes have to be the same and the offsets shifted.
-- **What the bytes rest on.** 105 cases are in the CI job's `cases.txt`, so `llvm-mc` 22.1.2 on Linux
-  confirmed them. The other 1,800 rest on the LLVM 22.1.2 inside `rustc` 1.95.0 on Windows, run by
-  hand for the target `x86_64-pc-windows-msvc`: no difference in bytes or relocations. That is the same
-  version of the same library, but not `llvm-mc` itself: **they still need a run in CI.**
+- **What the bytes rest on: `llvm-mc` itself.** Version 22.1.2 on `ubuntu-26.04` gives the same bytes and
+  relocations for all 1,905 cases (draft PR 42, commit a89cc47, with the file of 209d6e3). Before that they
+  had been compared by hand with the LLVM 22.1.2 inside `rustc` 1.95.0 on Windows. Eight cases are
+  another spelling of one that is there, such as `0xffffffff` for 4294967295.
 - By hand, 45,000 random instructions from a generator that doesn't know the table (seeds 1 to 3)
   gave the bytes and relocations of the same LLVM, without a difference.
-- 84 bad instructions give the expected text and column: the number (up to 8), kinds and sizes of the operands,
+- 90 bad instructions give the expected text and column: the number (up to 8), kinds and sizes of the operands,
   addresses with and without a size, and one step beyond the immediates' ranges and the counts.
-- **How far `name + n` may go is tested without LLVM**, which writes the low 32 bits where the field can't
-  hold the number (the owner saw it with Clang 22.1.8). With 0, 1, 2 and 4 bytes after the field, the
+- **How far `name + n` may go is tested without LLVM.** Inside one section LLVM refuses a number that the
+  field can't hold, but for a name in another section it writes the low 32 bits (the owner saw it with
+  Clang 22.1.8). With 0, 1, 2 and 4 bytes after the field, the
   numbers around both limits, -2^31 plus those bytes and 2^31 - 1, give the bytes worked out in the test, or
   the exact error and its line.
 - The encoder was broken on purpose in 21 places, one at a time. The tests failed for 20. The last, `>`
-  for `>=` where a number gets its sign, changes nothing: `2^(b-1)` is no byte with either sign.
+  for `>=` where a number gets its sign, changes nothing while only rows of 16 bits and more ask for a
+  byte with a sign: there `2^(b-1)` is none with either sign. With 8 bits, 128 is the byte -128, so a row
+  of 8 bits would need a test of its own.
+- An independent check of 209d6e3 compared about 300,000 more instructions with the LLVM inside `rustc` and
+  with `dumpbin`, and found no wrong byte. It found two checks without a test (counts above 15 and 31, and
+  numbers above 2^63 - 1 for operands below 64 bits) and a hint with the wrong size. They have tests now.
 - The test helper took modules that import each other, which `efe` refuses. An independent check
   suspected it, and two temporary modules showed it. Now the helper fails with the cycle's names.
 - Time grows with the input: 10,000, 40,000 and 160,000 instructions in one piece of code took 1.8, 7.5 and
   26.6 s, 165 to 190 µs each (one run each, release `efe.exe` of 17c4f1f, on a busy machine).
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
 - `cargo test --workspace` passed at commit 2300f7c (debug, Windows): 97 groups, 1,208 tests, none
-  failed, 1 ignored. After it came only the one-operand `imul`, `object.efe` of draft 6, comments and test
-  lines, and of the tests only `asm_encode` was run again.
+  failed, 1 ignored. After it came only the one-operand `imul` with the changed error for a wrong number of
+  operands ("1 to 3"), `object.efe` of draft 6, comments and test lines, and of the tests only `asm_encode`
+  was run again.
 - Not checked here: whether a name exists and where, the sizes of jumps, and `call` to an import, which are
   `assemble.efe`'s and `jumps.efe`'s; vector registers; and that the encoder gets what the parser
   really makes, because these tests build the operands with a small reader of their own.
