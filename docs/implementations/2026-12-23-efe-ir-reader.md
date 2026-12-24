@@ -32,7 +32,7 @@ data structures are the backend's input.
 | `compiler/ir/print.efe` | The canonical text, from the tables alone. |
 | `crates/efe_cli/tests/ir_reader.rs` | The gate, the invalid files, the changed fields, the mutations and the command. |
 | `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
-| `crates/efe_cli/tests/ir_files/` | Six valid files, one invalid file per rule, and `errors.txt` with the error of each. |
+| `crates/efe_cli/tests/ir_files/` | Seven valid files, one invalid file per rule, and `errors.txt` with the error of each. |
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. `orderfuzz.rs` writes its programs with neighbouring globals swapped too. |
 | `crates/efe_interp/tests/common/swapped.rs`, `tests/efe/constants/` | Swaps two globals of a module, and a program for each way that a global can need another. |
 | `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
@@ -100,7 +100,7 @@ Section numbers are the specification's. Each test file is in
 | A `local.set`'s value fits the slot | 6: "Which types fit" | `check.operation` | `slot-type`, `fits-rank`, `fits-layout`, `fits-list-and-map`, `fits-text-and-unit`, `fits-nothing-is-never` |
 | `map.new` has pairs | 9: `map.new %k: %v` | `parse.operation` | `map-key-without-value` |
 | A global exists | 4: names stand for one thing | `parse.operation` | `global-unknown` |
-| No function that a global's body can reach reads that global or a later one | 7: "Globals" | `order.check` | `global-order-get`, `global-order-size`, `global-order-layout`, `global-order-call`, `global-order-method`, `global-order-method-repeat`; `valid-method-only-in-main` must be accepted |
+| No function that a global's body can reach reads that global or a later one | 7: "Globals" | `order.check` | `global-order-get`, `global-order-size`, `global-order-layout`, `global-order-call`, `global-order-method-first`, `global-order-method`, `global-order-method-repeat`; `valid-method-only-in-main` must be accepted |
 | A called function exists | the same | `parse.call` | `function-unknown` |
 | `call` and `check.call` have one argument per parameter | 9: "exactly that many" | `parse.expects` | `call-arguments`, `check-call-arguments` |
 | A `call`'s arguments fit | 6: "Which types fit" | `check.operation` | `call-argument-type` |
@@ -288,6 +288,10 @@ layers that can exist before `main`, whose methods a call by name can run, and t
 each global in order. What an earlier global reached isn't searched again, so the time is
 linear.
 
+Testing the two against each other found one difference. The reader also counted the type of
+a pattern's binding, which neither the specification nor the Rust verifier does, and refused a
+file that the verifier accepts. `valid-pattern-binding` keeps that from coming back.
+
 The parser used to refuse a `global.get` of a later global in a global's own body. That
 is now one case of this rule, with the same check and message as the others.
 
@@ -296,6 +300,27 @@ Three things the text can't show, or the reader doesn't check:
 - the verifier compares locations with the source's length, which isn't in the text;
 - whether a float constant is finite in its type. The seed's checker makes sure;
 - how many operands a built-in takes. The Rust verifier doesn't check it either.
+
+### The other freeze points
+
+Planning the backend and the runtime listed the meanings that the specification leaves open, F1
+to F15. The owner approved each. [PR 4f](2026-12-24-large-integers.md) fixed the seed where
+it was wrong (F2, F4 and F12 to F15). The text for F1 to F13 is here (decision 305), with a program
+for each sentence in `crates/efe_interp/tests/spec_text.rs`. That test also checks that the
+specification still has the sentence. Decision 306 adds one more: an `array` of `{integer}`
+items that don't all fit an `i64` is a runtime error.
+
+F1 is the owner's later sentence, word for word. Of the others, these differ from the approved
+wording, because a program showed something else:
+
+| Point | Approved | Now | The program |
+|---|---|---|---|
+| F5, keys | "Two parts of different … number types are a runtime error" | Keys are compared by value, which is never an error | `[1_u8: 5] == [1_i64: 5]` is `true` in untyped code |
+| F5, order | "The first difference decides" | For maps, also: all keys first, and then the values from the left map's last entry to its first | `["a": [1], "b": [1]]` against `["a": ["x"], "b": ["x", "y"]]` is `false`, not an error |
+| F5, parts | Silent | Tensors of rank 1 or more, ranges, `()` and layers are a runtime error | Two lists of `ones(2)` |
+| F8 | "Trying a range tries both of its bounds" | "each bound that it has" | `200..` has one |
+| F9 | "`main` isn't counted as a call" | "and neither is a global's body" | `let G = down(999);` runs, and 1,000 doesn't |
+| F13 | "`max` and `min` of nothing are runtime errors" | `argmax` too | `argmax(zeros(0))` |
 
 ### Numbers as one-field structs
 
@@ -422,7 +447,7 @@ Run on Windows 11 with rustc 1.95.0:
 
 - **Goldens and examples.** All 41 goldens and the four other examples that compile
   come back byte for byte. So does the reader's own IR, 908,042 bytes.
-- **Invalid files.** 262 files, each with the error that its rule should give. I read
+- **Invalid files.** 263 files, each with the error that its rule should give. I read
   every line of `errors.txt`.
 - **The gate isn't trivial.** 70 changes, one stored field each: every one shows in the
   text, and no two give the same text. Each op's position in the file is right.

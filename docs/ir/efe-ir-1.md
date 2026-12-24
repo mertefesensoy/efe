@@ -328,12 +328,13 @@ What each form means:
 - **What a printed type promises.** A value always fits the type printed for
   it: its kind, element type, rank and every size the type names. What
   nothing guarantees is printed as unknown (decision 269). Two exceptions:
-  - an empty list or map made by a line whose type isn't [closed](#carried-types)
-    carries no item type, and so does a variant without the value, such as
-    `Option.None`. It fits any item type, and keeps carrying none in any typed
-    place until an item enters. Any other empty container carries its item type:
-    one made by a line whose type is closed, and one emptied by a slice or
-    `remove`. A slice of a list that carries none carries none (decision 303);
+  - an empty list or map, or a variant without the value, such as `Option.None`,
+    carries its item type only if the line that made it writes that type in full:
+    with no `unknown`, type parameter, element-type variable, named size or rank
+    variable in it. Only a size may be `_`. Any other carries none, fits any item
+    type, and keeps carrying none in any typed place until an item enters. A
+    container emptied by a slice or `remove` keeps the type it carried (decision
+    305);
   - a list, map or enum may leave open a size its type names, and so may a
     struct whose size only a container in it knows. An item read from it never
     does: see [items](#items) (decision 272).
@@ -1127,8 +1128,13 @@ own. A size, an index, a count and an axis are integer scalars.
 | `parse %s` | | The value that the string `%s` writes, of the line's type; other text is a runtime error |
 | `format %v, %spec` | | The text of `%v` by the spec: `[[fill] align] ["0"] [width] ["." precision] [type]`, with an `align` of `<`, `>` or `^` and a `type` of `x`, `X`, `b` or `o` |
 
-`round` takes ties to even. `max`, `min` and `argmax` take the first of ties, and a NaN
-wins. `max` and `min` of nothing are runtime errors. `gelu` is `0.5 x (1 + tanh(√(2/π)
+`round` takes ties to even. `max`, `min` and `argmax`, with and without `axis`, take the
+first of equal numbers, and `maximum` and `minimum` their first operand. So
+`max([0.0, -0.0])` and `minimum(0.0, -0.0)` are 0.0. A NaN wins over every number.
+`max`, `min` and `argmax` of nothing are runtime errors. `sum` of nothing is 0, or 0.0 for
+floats, `norm` of nothing is 0.0, and `mean` of nothing is NaN, for an empty tensor and along
+an empty `axis`. A `sum` of something starts from its first element, so `sum([-0.0])` is
+-0.0. `gelu` is `0.5 x (1 + tanh(√(2/π)
 (x + 0.044715 x³)))`.
 
 **Random numbers.** Every draw comes from one stream, in program order: xoshiro256**

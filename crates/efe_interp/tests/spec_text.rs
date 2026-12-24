@@ -1,5 +1,5 @@
 //! A small program for each sentence of `docs/ir/efe-ir-1.md` that says what an
-//! operation means where its row doesn't (decisions 301 to 304). Each case names
+//! operation means where its row doesn't (decisions 305 and 306). Each case names
 //! its sentence, and the test checks that the specification still has it, so the
 //! text and the interpreter can't drift apart without a failure.
 
@@ -8,11 +8,11 @@ mod common;
 use common::{error, run};
 
 /// What a program must do.
-enum Gives {
+enum Gives<'a> {
     /// It prints these lines.
-    Prints(&'static str),
+    Prints(&'a str),
     /// It stops with a runtime error that contains this.
-    Stops(&'static str),
+    Stops(&'a str),
 }
 use Gives::{Prints, Stops};
 
@@ -29,6 +29,9 @@ fn stropt(x: Option[str]) { print(\"ok\", x); }
 struct P { x: i64; }
 struct Q { x: i64; }
 struct F { v: f64; }
+struct Box[type T] { v: T; }
+struct Pt[D] { v: tensor[f32; D]; }
+let THREE = 3;
 enum E { A, B(n: i64) }
 ";
 
@@ -59,43 +62,100 @@ fn says(sentence: &str, cases: &[(&str, Gives)]) {
     }
 }
 
-const OTHER_ITEMS: Gives = Stops("should be `list[str]`, but it is `list[i64]`");
-const OTHER_PAIRS: Gives = Stops("should be `map[str, str]`, but it is `map[str, i64]`");
-const OTHER_OPTION: Gives = Stops("should be `Option[str]`, but it is `Option[i64]`");
+/// What a list, a map or an option passed to a parameter with other items gives, where it
+/// carries `ty`.
+fn refused(ty: &str) -> String {
+    format!(", but it is `{ty}`")
+}
 
+/// The sentences on empty containers, with a case for each kind of item type that a line
+/// can write (F1 of the freeze list).
 #[test]
 fn empty_containers() {
+    // Makes an empty list of type `ty`, and passes it where the items are `str`.
+    let make = |ty: &str| format!("let l: {ty} = []; strs(hide(l));");
+    // The same in a function that is generic over `T`, `K`, `N`, `..S` and `E`.
+    let generic = |body: &str| {
+        format!(
+            "fn g[type T, type K](a: T, k: K, n: tensor[f32; N], s: tensor[f32; ..S], \
+             e: tensor[E; 3]) where K: key {{ {body} }}\n\
+             fn main() {{ g(5_i64, 6_i64, ones(4), ones(2, 2), f64(ones(3))); }}"
+        )
+    };
+    let carries = "an empty list or map, or a variant without the value, such as `Option.None`, \
+        carries its item type only if the line that made it writes that type in full: with no \
+        `unknown`, type parameter, element-type variable, named size or rank variable in it. \
+        Only a size may be `_`.";
+    let full = [
+        "list[i64]",
+        "list[list[i64]]",
+        "list[tensor[f32; 3]]",
+        "list[tensor[f32; _]]",
+        "list[Box[i64]]",
+        "list[Pt[3]]",
+        "list[Pt[_]]",
+    ];
+    for ty in full {
+        let e = refused(ty);
+        says(
+            carries,
+            &[(&make(ty), Stops(&e)), (&generic(&make(ty)), Stops(&e))],
+        );
+    }
     says(
-        "an empty list or map made by a line whose type isn't [closed](#carried-types) carries \
-         no item type, and so does a variant without the value, such as `Option.None`.",
+        carries,
+        &[
+            (
+                "let m: map[str, i64] = [:]; strmap(hide(m));",
+                Stops(", but it is `map[str, i64]`"),
+            ),
+            (
+                "let o: Option[i64] = Option.None; stropt(hide(o));",
+                Stops(", but it is `Option[i64]`"),
+            ),
+        ],
+    );
+    let none = "Any other carries none, fits any item type,";
+    let open = [
+        "list[T]",
+        "list[list[T]]",
+        "list[Box[T]]",
+        "list[tensor[f32; N]]",
+        "list[tensor[f32; THREE]]",
+        "list[Pt[N]]",
+        "list[Pt[THREE]]",
+        "list[tensor[f32; ..S]]",
+        "list[tensor[E; 3]]",
+        "list[tensor[_; 3]]",
+        "list[tensor[_]]",
+        "list[list[_]]",
+        "list[_]",
+    ];
+    for ty in open {
+        says(none, &[(&generic(&make(ty)), Prints("ok []"))]);
+    }
+    says(
+        none,
         &[
             ("strs(hide([]));", Prints("ok []")),
             ("strmap(hide([:]));", Prints("ok [:]")),
             ("stropt(hide(Option.None));", Prints("ok Option.None")),
-            // A line that names a variable isn't closed either.
             (
-                "fn g[type T](x: T) { let l: list[T] = []; strs(hide(l)); }\nfn main() { g(5); }",
-                Prints("ok []"),
-            ),
-            (
-                "fn g(x: tensor[f32; N]) { let l: list[tensor[f32; N]] = []; strs(hide(l)); }\n\
-                 fn main() { g(ones(4)); }",
-                Prints("ok []"),
-            ),
-            (
-                "fn g[type T](x: T) { let m: map[str, T] = [:]; strmap(hide(m)); }\n\
-                 fn main() { g(5); }",
+                &generic("let m: map[str, T] = [:]; strmap(hide(m));"),
                 Prints("ok [:]"),
             ),
             (
-                "fn g[type T](x: T) { let o: Option[T] = Option.None; stropt(hide(o)); }\n\
-                 fn main() { g(5); }",
+                &generic("let m: map[K, str] = [:]; strmap(hide(m));"),
+                Prints("ok [:]"),
+            ),
+            (
+                &generic("let o: Option[T] = Option.None; stropt(hide(o));"),
                 Prints("ok Option.None"),
             ),
         ],
     );
     says(
-        "It fits any item type, and keeps carrying none in any typed place until an item enters.",
+        "and keeps carrying none in any typed place until an item enters.",
         &[
             (
                 "let l: list[i64] = hide([]); strs(hide(l));",
@@ -114,42 +174,39 @@ fn empty_containers() {
                 Prints("ok []"),
             ),
             (
+                "fn e[type T](x: T) -> list[T] { let l: list[T] = []; l }\n\
+                 fn main() { strs(hide(e(1_i64))); }",
+                Prints("ok []"),
+            ),
+            (
                 "struct S { l: list[i64]; }\nfn main() { let s = S(l: hide([])); strs(hide(s.l)); }",
                 Prints("ok []"),
             ),
             (
                 "let l: list[i64] = hide([]); let k = push(l, 1); strs(hide(pop(k)));",
-                OTHER_ITEMS,
+                Stops(", but it is `list[i64]`"),
             ),
         ],
     );
+    let i64s = || Stops(", but it is `list[i64]`");
     says(
-        "Any other empty container carries its item type: one made by a line whose type is \
-         closed, and one emptied by a slice or `remove`.",
+        "A container emptied by a slice or `remove` keeps the type it carried",
         &[
-            ("let l: list[i64] = []; strs(hide(l));", OTHER_ITEMS),
+            ("let l: list[i64] = [1, 2]; strs(hide(l[0..0]));", i64s()),
+            ("let l: list[i64] = [1]; strs(hide(remove(l, 0)));", i64s()),
             (
-                "let l: list[i64] = [1, 2]; strs(hide(l[0..0]));",
-                OTHER_ITEMS,
+                &generic("let l: list[i64] = [1]; strs(hide(l[0..0]));"),
+                i64s(),
             ),
             (
-                "let l: list[i64] = [1]; strs(hide(remove(l, 0)));",
-                OTHER_ITEMS,
+                &generic("let l: list[T] = [a]; strs(hide(l[0..0]));"),
+                i64s(),
             ),
-            ("let m: map[str, i64] = [:]; strmap(hide(m));", OTHER_PAIRS),
             (
                 "let m: map[str, i64] = [\"a\": 1]; strmap(hide(remove(m, \"a\")));",
-                OTHER_PAIRS,
+                Stops(", but it is `map[str, i64]`"),
             ),
-            (
-                "let o: Option[i64] = Option.None; stropt(hide(o));",
-                OTHER_OPTION,
-            ),
-        ],
-    );
-    says(
-        "A slice of a list that carries none carries none",
-        &[
+            // One that carried none still carries none.
             ("let e = hide([]); strs(hide(e[0..0]));", Prints("ok []")),
             (
                 "let l: list[i64] = hide([]); let k: list[i64] = l[0..0]; strs(hide(k));",
@@ -640,6 +697,78 @@ NaN NaN NaN -27.0";
             "let n = f8e4m3(0.0 / 0.0); print(f64(f8e4m3(1.0) ** n), f64(n ** f8e4m3(0.0)), \
              f64(log(f8e4m3(0.0))));",
             Prints("1.0 1.0 -448.0"),
+        )],
+    );
+}
+
+#[test]
+fn equal_numbers_and_nothing() {
+    says(
+        "`max`, `min` and `argmax`, with and without `axis`, take the first of equal numbers, and \
+         `maximum` and `minimum` their first operand. So `max([0.0, -0.0])` and `minimum(0.0, \
+         -0.0)` are 0.0.",
+        &[
+            (
+                "print(max([0.0, -0.0]), max([-0.0, 0.0]), min([0.0, -0.0]), min([-0.0, 0.0]));",
+                Prints("0.0 -0.0 0.0 -0.0"),
+            ),
+            (
+                "let t = [[0.0, -0.0], [-0.0, 0.0]]; print(max(t, axis: 0), max(t, axis: 1), \
+                 min(t, axis: 0), min(t, axis: 1));",
+                Prints("[0.0, -0.0] [0.0, -0.0] [0.0, -0.0] [0.0, -0.0]"),
+            ),
+            (
+                "print(argmax([1.0, 2.0, 2.0]), argmax([[0.0, -0.0], [-0.0, 0.0]], axis: 0));",
+                Prints("1 [0, 0]"),
+            ),
+            (
+                "print(maximum(0.0, -0.0), maximum(-0.0, 0.0), minimum(0.0, -0.0), \
+                 minimum(-0.0, 0.0));",
+                Prints("0.0 -0.0 0.0 -0.0"),
+            ),
+        ],
+    );
+    says(
+        "A NaN wins over every number.",
+        &[(
+            "let n = 0.0 / 0.0; let i = 1.0 / 0.0; print(max([i, n]), min([n, -i]), \
+             maximum(i, n), minimum(n, 1.0), argmax([i, n, i]));",
+            Prints("NaN NaN NaN NaN 1"),
+        )],
+    );
+    says(
+        "`max`, `min` and `argmax` of nothing are runtime errors.",
+        &[
+            ("print(max(zeros(0)));", Stops("`max` of an empty tensor")),
+            (
+                "print(min(zeros(2, 0), axis: 1));",
+                Stops("`min` of an empty tensor"),
+            ),
+            (
+                "print(argmax(zeros(0)));",
+                Stops("`argmax` of an empty tensor"),
+            ),
+        ],
+    );
+    says(
+        "`sum` of nothing is 0, or 0.0 for floats, `norm` of nothing is 0.0, and `mean` of \
+         nothing is NaN, for an empty tensor and along an empty `axis`.",
+        &[
+            (
+                "print(sum(i64(zeros(0))), sum(zeros(0)), norm(zeros(0)), mean(zeros(0)));",
+                Prints("0 0.0 0.0 NaN"),
+            ),
+            (
+                "let t = zeros(2, 0); print(sum(t, axis: 1), norm(t, axis: 1), mean(t, axis: 1));",
+                Prints("[0.0, 0.0] [0.0, 0.0] [NaN, NaN]"),
+            ),
+        ],
+    );
+    says(
+        "A `sum` of something starts from its first element, so `sum([-0.0])` is -0.0.",
+        &[(
+            "print(sum([-0.0]), sum([-0.0, -0.0]));",
+            Prints("-0.0 -0.0"),
         )],
     );
 }
