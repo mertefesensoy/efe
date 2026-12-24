@@ -272,7 +272,7 @@ addition rounds it. What differs, because an `f64` argument has 53 bits and not 
 | `exp` | A whole number up to 34,441 needs a first part of `ln2/32` with at most 37 bits. The power of 2 is multiplied in last, as two factors, so that a result next to the largest doesn't overflow on the way. A result below the normal range is first rounded to a multiple of its last bit, by adding and subtracting a power of 2: otherwise it would be rounded twice. |
 | `log` | `z c` doesn't fit. `z` is split into 32 bits and the rest, both products are exact, and `r` has two parts. An argument below the normal range is multiplied by `2^54` first. |
 | `sin`, `cos` | 192 bits of `1/(2 pi)` instead of 128, from a table of 1,216. The fraction of the turn is added up from four pieces of 32 bits without loss, because the nearest `f64` to a multiple of `pi/2` leaves only about `2^-62` of it. |
-| `tanh` | The series serves arguments up to 1/4 and goes to `s^23`. At 1/16, where it ends for `f32`, the other formula would be off by up to 0.6 of a step before the last rounding. |
+| `tanh` | The series serves arguments up to 1/4 and goes to `s^23`. At 1/16, where it ends for `f32`, the other formula could be off by 0.6 of a step before the last rounding by the bound by hand, and by 0.2 measured (28,000 arguments). |
 
 **Error.** The last rounding adds up to half a step to these:
 
@@ -284,7 +284,7 @@ addition rounds it. What differs, because an `f64` argument has 53 bits and not 
 | `tanh` | 0.15 | 0.069 | from 1/4 on, the second part, `2^-5.6` of the result with about eight roundings |
 
 "Measured" is the largest of 8,000 arguments for each of two to four ranges, computed by the same
-operations in Python with exact fractions. So the bounds in the tests are 0.55 ulp, and 0.7 for `tanh`.
+operations in Python with exact fractions. So the bounds in the tests are 0.55 ulp, and 0.65 for `tanh`.
 
 **Files.** `exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe` and `parts64.efe`. The `f32` files stay as they
 are, so the hashes of their code stay valid. New tables go into `tables.efe`: a hash covers only the
@@ -303,7 +303,8 @@ tables that a module names.
 
 - *An angle near a multiple of `pi/2`*, where the reduction cancels nearly everything. For each exponent the
   worst ones are multiples of a denominator in the continued fraction of `2^e / (pi/2)`, so the
-  script finds them exactly, as for `f32`. The 100 worst of all exponents are among the points.
+  script finds them exactly, as for `f32`. The 100 worst of all exponents are among the points, and 40
+  arguments near a multiple of `pi/2` where a carry between two words of the product decides.
 - *A result near the middle between two floats.* These aren't needed for a bound below 1 ulp, but
   they show the largest error. The sweeps print the arguments with the largest errors, and the
   worst go into the reference file, where Python confirms them. This finds the worst of the arguments
@@ -371,7 +372,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `a_sum_is_rounded_once` | `parts.round32` on sums on, beside and one `f64` away from the middle between two `f32`s |
 | `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
 | `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
-| `f64_results_are_within_their_bound` | The error at each `f64` reference point: at most 0.55 ulp, and 0.7 for `tanh` |
+| `f64_results_are_within_their_bound` | The error at each `f64` reference point: at most 0.55 ulp, and 0.65 for `tanh` |
 | `special_values_of_f64`, `the_scalar_form_of_f64_gives_the_same` | As for `f32`, NaNs bit by bit |
 | `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
 | `a_sweep_over_f64` | 32,768 arguments or more of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
@@ -462,6 +463,19 @@ change no `f32`, and the code is a little more precise than it has to be.
 For `sin`, `cos` and `tanh` the hard cases are still to come. Until then a fault of that size there isn't
 known to be harmless: the last bit of the fourth word of `TURN`, or the series of `tanh` used up to
 1/4, make no test fail.
+
+*The same for `f64`,* 38 faults in `exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe`, `parts64.efe` and
+`tables.efe`, each in a copy that `EFE_MATH_ROOT` names. 32 are noticed. The first round missed four of
+those, so the tests got the ranges in `a_sweep_over_f64` and the 40 arguments where a carry decides. These six pass:
+
+| Fault | Why |
+|---|---|
+| `exp`: `k <= -1` instead of `k <= 0`; `TURN64`: last bit of the last word | No effect: for k = 0 no `y` is that small, and no argument reaches that bit |
+| `exp` without `r^7 / 7!`; `tanh` without the term `s^23` | A loss of accuracy that stays within the bound |
+| `tanh`: the series up to 0.3 instead of 1/4 | The same |
+| `tanh`: the series up to 1/16 only | Up to 0.7 ulp, but so rarely above 0.65 that a short sweep doesn't meet it |
+
+So a passing test shows the bound for the arguments that it tries, not that every constant is right.
 
 ## 7. Related Docs
 

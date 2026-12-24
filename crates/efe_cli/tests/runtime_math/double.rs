@@ -69,7 +69,7 @@ const FUNCTIONS: &[Function] = &[
         exact: exact64::log,
         bound: 0.55,
         // The last range is below the normal numbers.
-        ranges: &[(0.5, 2.0), (5e-324, 2.2e-308)],
+        ranges: &[(0.5, 2.0), (0.98, 0.999), (1.001, 1.02), (5e-324, 2.2e-308)],
         special: &[
             (0, SIGN | INFINITY),
             (SIGN, SIGN | INFINITY),
@@ -115,8 +115,8 @@ const FUNCTIONS: &[Function] = &[
         name: "tanh",
         module: "tanh64",
         exact: exact64::tanh,
-        bound: 0.7,
-        ranges: &[(0.001, 20.0)],
+        bound: 0.65,
+        ranges: &[(0.001, 20.0), (0.05, 0.4)],
         special: &[
             (0, 0),
             (SIGN, SIGN),

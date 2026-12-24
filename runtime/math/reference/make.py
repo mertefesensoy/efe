@@ -164,9 +164,30 @@ def angle_points(t, r):
         worst.sort(key=left)
         worst = worst[:100] + worst[100::10]
     yield "nearest to a zero or a peak", worst
+    if t is F64:
+        yield "a carry decides", list(carries(r, pi, 40))
     # Where the reduction changes from one point of the turn to the next.
     steps = [r.next() % 2000 for _ in range(60)]
     yield "between table entries", [c for i in steps for c in around(pattern((2 * i + 1) * pi / 64, t), 1)]
+
+
+def carries(r, pi, n):
+    """f64 arguments next to a multiple of pi/2 for which sincos64.efe has to carry from the
+    second word of its product to the first. Only 1 in some thousands does."""
+    turn = int(Fraction(2) ** 1500 / pi / 2)  # 1 / (2 pi) in units of 2^-1500
+    while n:
+        k = 1 + r.next() % 2**30
+        code = pattern(k * pi / 2, F64)
+        m, e = code & (1 << 52) - 1 | 1 << 52, (code >> 52) - 1075
+        # The code's w0, w1 and w2: 192 bits of 1 / (2 pi) after those that give whole turns.
+        w0, w1, w2 = (turn >> 1500 - e - 64 * i & 2**64 - 1 for i in (1, 2, 3))
+        if m * w1 % 2**64 + (m * w2 >> 64) >= 2**64:
+            # What the code computes is the fraction of x / (2 pi), to a few units of 2^-128.
+            words = (m * w0 << 64) + m * w1 + (m * w2 >> 64)
+            off = (words - (m * turn >> 1500 - e - 128)) % 2**128
+            assert min(off, 2**128 - off) <= 2
+            n -= 1
+            yield code
 
 
 def nearest_multiple(e, step, t):
