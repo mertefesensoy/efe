@@ -67,7 +67,7 @@ def exp_tables():
         power.append(near)
         v = F64.value(near)
         rest.append(bits([(x - v) / v for x in r]) if i else 0)
-    yield "\n// ----- exp -----\n"
+    yield "\n// ----- exp -----\n\n"
     yield line("/// 32 / ln 2.", "EXP_SCALE", bits([n / LN2[1], n / LN2[0]]))
     yield line("/// ln 2 / 32 in two parts. The first has at most 40 bits, so a whole number up to 2^13\n/// times it is exact.", "EXP_STEP_HI", high)
     yield line("/// The second part: the rest, to the nearest `f64`.", "EXP_STEP_LO", low)
@@ -85,12 +85,41 @@ def root(x, n):
         r = s
 
 
-def factorials():
-    yield "\n// ----- Coefficients: 1/3! to 1/7! -----\n\n"
+def log_tables():
+    n, start = 64, 0x3FE6200000000000
+    inverse, high, low = [], [], []
+    for i in range(n):
+        # Entry i serves the numbers whose bits are from start + i 2^46 up to the next start.
+        a, b = (F64.value(start + (j << 46)) for j in (i, i + 1))
+        c = Fraction(1) if a < 1 < b else Fraction(round(Fraction(2**12) * 2 / (a + b)), 2**12)
+        h, l = split([-x for x in fractions(exact.log(c, P)[0])], 42) if c != 1 else (0, 0)
+        inverse.append(bits([c, c]))
+        high.append(h)
+        low.append(l)
+        # What log32 relies on: r = z c - 1 is small, and k ln 2 - ln c is 0 or not below it.
+        r = max(abs(a * c - 1), abs(b * c - 1))
+        assert r <= Fraction(1, 128)
+        for k in range(-151, 129):
+            assert abs(k * LN2_HIGH + F64.value(h)) >= r or (k == 0 and c == 1)
+    yield "\n// ----- log -----\n\n"
+    yield line("/// ln 2 in two parts. The first is a multiple of 2^-42, as `LOG_HI` is, so sums of `LOG_HI`\n/// and a whole number up to 2^10 times it are exact.", "LN2_HI", bits([LN2_HIGH] * 2))
+    yield line("/// The second part: the rest, to the nearest `f64`.", "LN2_LO", split(LN2, 42)[1])
+    yield table("/// `f64` bits of c, near 1/z for the z that use entry i, with 13 bits. Around 1 it is 1.", "LOG_INVERSE", inverse)
+    yield table("/// `f64` bits of -ln c in two parts.", "LOG_HI", high)
+    yield table("/// The second part.", "LOG_LO", low)
+
+
+LN2_HIGH = Fraction(round(LN2[0] * 2**42), 2**42)
+
+
+def coefficients():
+    yield "\n// ----- Coefficients: 1/3! to 1/7!, and 1/3, 1/5, 1/6, 1/7 and 1/9 -----\n\n"
     f = 2
     for i in range(3, 8):
         f *= i
         yield f"pub let FACT{i}: f64 = f64_from_bits(0x{bits([Fraction(1, f)] * 2):016X});\n"
+    for i in (3, 5, 6, 7, 9):
+        yield f"pub let PART{i}: f64 = f64_from_bits(0x{bits([Fraction(1, i)] * 2):016X});\n"
 
 
 HEADER = """\
@@ -100,7 +129,7 @@ HEADER = """\
 
 
 def main(args):
-    new = "".join([HEADER, *factorials(), *exp_tables()]).encode()
+    new = "".join([HEADER, *coefficients(), *exp_tables(), *log_tables()]).encode()
     path = f"{HERE}/tables.efe"
     if args == ["--check"]:
         with open(path, "rb") as file:

@@ -41,7 +41,7 @@ What the owner decided for this track:
 | `runtime/math/make_tables.py` | Writes `tables.efe`. |
 | `runtime/math/tables.efe` | Constants and tables, as exact bits. |
 | `runtime/math/parts.efe` | What the functions share: masks, a table lookup, rounding once, the one NaN. |
-| `runtime/math/exp.efe` | `exp32`. |
+| `runtime/math/exp.efe`, `log.efe` | `exp32` and `log32`. |
 | `crates/efe_cli/tests/runtime_math.rs` | The tests, and the check over all 2^32 arguments. |
 | `crates/efe_cli/tests/runtime_math/exact.rs` | Correctly rounded `f32` results from integers alone. |
 
@@ -50,7 +50,7 @@ What the owner decided for this track:
 | # | Piece | State |
 |---|---|---|
 | 1 | The reference script with its proof of precision, and the reference results | done for `exp` and `log`; the other functions add their file with their code |
-| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | `exp` is written and passes; its check over 2^32 inputs hasn't run yet |
+| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | both are written and pass; the check over 2^32 inputs hasn't finished yet |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | to do |
 | 4 | `tanh` in `f32` | to do |
 | 5 | The five functions in `f64` | to do |
@@ -179,6 +179,26 @@ bit says that something was lost, then to an `f32`. Without that step an `f64` t
 the middle between two `f32`s would hide on which side the exact value lies.
 
 Arguments below -104 or above 89 are replaced by those two, whose results are 0 and infinity.
+
+### 4.4 `log` in `f32`
+
+`x = 2^k z` with `z` from 0.691 to 1.383, and `ln x = k ln 2 - ln c + ln(1 + r)`, where `c` comes from
+a table of 64 numbers near `1/z` and `r = z c - 1`. All in `f64`:
+
+- `z` has 24 bits and `c` 13, so `z c` and `r` are exact, and `|r| <= 1/128`.
+- `ln 2` and `-ln c` are each split into a multiple of `2^-42` and a rest. The sum of the first parts,
+  `base`, is below 128 and so exact.
+- `base + r` is rounded, and what it loses is found exactly, because `base` is 0 or not
+  below `|r|` in size. `make_tables.py` checks that for every entry and every `k`.
+- `ln(1 + r) - r` is summed up to `r^9/9`. What is left out is below `2^-73`.
+
+Around 1 (from 0.996 to 1.0078) `c` is 1 and `k` is 0, so the result is `r` plus the series and no
+large numbers cancel. The error relative to the result is largest there, `r^9/10` of it or `2^-66`,
+besides roundings of about `2^-60`. Elsewhere the result is at least 0.0077 in size and the error
+below about `2^-65`.
+
+An `f32` below the normal range is a normal `f64`, so it needs no path of its own. Zeros, infinities,
+NaNs and negative numbers compute with 1, and their result is put in at the end.
 
 ## 5. Design Decisions
 

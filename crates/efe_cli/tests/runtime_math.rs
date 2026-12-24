@@ -38,7 +38,7 @@ use efe_interp::Options;
 use efe_ir::{BinOp, Builtin, Module, OpKind, Region};
 
 /// The modules of `runtime/math`, each after the ones it imports.
-const FILES: &[&str] = &["tables", "parts", "exp"];
+const FILES: &[&str] = &["tables", "parts", "exp", "log"];
 
 /// A function, its results by integers alone, and what it gives for special arguments.
 struct Function {
@@ -48,24 +48,44 @@ struct Function {
     special: &'static [(u32, u32)],
 }
 
-const FUNCTIONS: &[Function] = &[Function {
-    name: "exp",
-    exact: exact::exp,
-    special: &[
-        (0x0000_0000, 0x3F80_0000), // 0: 1
-        (0x8000_0000, 0x3F80_0000), // -0: 1
-        (0x0000_0001, 0x3F80_0000), // the smallest subnormals: 1
-        (0x8000_0001, 0x3F80_0000),
-        (0x7F80_0000, 0x7F80_0000), // infinity: infinity
-        (0xFF80_0000, 0x0000_0000), // -infinity: 0
-        (0x7F7F_FFFF, 0x7F80_0000), // the largest: infinity
-        (0xFF7F_FFFF, 0x0000_0000), // the lowest: 0
-        (0x7FC0_0000, exact::NAN),
-        (0xFFC0_0000, exact::NAN),
-        (0x7F80_0001, exact::NAN),
-        (0xFFFF_FFFF, exact::NAN),
-    ],
-}];
+const FUNCTIONS: &[Function] = &[
+    Function {
+        name: "exp",
+        exact: exact::exp,
+        special: &[
+            (0x0000_0000, 0x3F80_0000), // 0: 1
+            (0x8000_0000, 0x3F80_0000), // -0: 1
+            (0x0000_0001, 0x3F80_0000), // the smallest subnormals: 1
+            (0x8000_0001, 0x3F80_0000),
+            (0x7F80_0000, 0x7F80_0000), // infinity: infinity
+            (0xFF80_0000, 0x0000_0000), // -infinity: 0
+            (0x7F7F_FFFF, 0x7F80_0000), // the largest: infinity
+            (0xFF7F_FFFF, 0x0000_0000), // the lowest: 0
+            (0x7FC0_0000, exact::NAN),
+            (0xFFC0_0000, exact::NAN),
+            (0x7F80_0001, exact::NAN),
+            (0xFFFF_FFFF, exact::NAN),
+        ],
+    },
+    Function {
+        name: "log",
+        exact: exact::log,
+        special: &[
+            (0x0000_0000, 0xFF80_0000), // 0: -infinity
+            (0x8000_0000, 0xFF80_0000), // -0: -infinity
+            (0x3F80_0000, 0x0000_0000), // 1: 0, not -0
+            (0x7F80_0000, 0x7F80_0000), // infinity: infinity
+            (0xFF80_0000, exact::NAN),  // -infinity
+            (0xBF80_0000, exact::NAN),  // -1
+            (0x8000_0001, exact::NAN),  // the largest number below 0
+            (0xFF7F_FFFF, exact::NAN),  // the lowest
+            (0x7FC0_0000, exact::NAN),
+            (0xFFC0_0000, exact::NAN),
+            (0x7F80_0001, exact::NAN),
+            (0xFFFF_FFFF, exact::NAN),
+        ],
+    },
+];
 
 /// The narrow types: their unsigned type, and the bits of infinity and of the one NaN that
 /// the functions return.

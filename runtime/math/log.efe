@@ -1,0 +1,39 @@
+import math.parts;
+import math.tables;
+
+/// The natural logarithm of `x`, correctly rounded. 0 and -0 give -infinity, a number below 0
+/// and a NaN the NaN 0x7FC00000.
+///
+/// x = 2^k z with z from 0.691 to 1.383, and c from a table is near 1/z, so z c = 1 + r with
+/// |r| <= 1/128. Then ln x = k ln 2 - ln c + ln(1 + r): the first two from tables, the last
+/// one from its series. Around 1, k and ln c are 0, and nothing cancels.
+pub fn log32(x: f32) -> f32 {
+    let b = to_bits(x);
+    // Zeros, infinities, NaNs and numbers below 0 compute with 1 and get their result last.
+    let usual = parts.mask(wrapping_sub(b, 1) < 0x7F7F_FFFF);
+    // Every `f32` is a normal `f64`, so a subnormal needs nothing special.
+    let w = (to_bits(f64(x)) & usual) | (to_bits(1.0_f64) & !usual);
+    let t = wrapping_sub(w, 0x3FE6_2000_0000_0000);
+    let i = (t >> 46) & 63;
+    let k = f64(i64_from_bits(t) >> 52);
+    let z = f64_from_bits(wrapping_sub(w, t & 0xFFF0_0000_0000_0000));
+    // z has 24 bits and c 13, so both operations are exact.
+    let r = z .* f64_from_bits(parts.at(tables.LOG_INVERSE, i)) - 1.0;
+    // ln(1 + r) - r, up to r^9 / 9
+    let s = r .* r;
+    let first = r .* tables.PART3 - 0.5;
+    let second = r .* tables.PART5 - 0.25;
+    let third = r .* tables.PART7 - tables.PART6;
+    let fourth = r .* tables.PART9 - 0.125;
+    let tail = s .* (first + s .* (second + s .* (third + s .* fourth)));
+    // `base` is exact, and it is 0 or larger than r. So `lost` is all that `high` lacks.
+    let base = k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i));
+    let high = base + r;
+    let lost = (base - high) + r;
+    let rest = k .* tables.LN2_LO + f64_from_bits(parts.at(tables.LOG_LO, i));
+    let y = parts.round32(high, lost + (rest + tail));
+    let zero = parts.mask32(x == 0.0);
+    let infinite = parts.mask32(b == 0x7F80_0000);
+    let ends = (to_bits(y) & !(zero | infinite)) | (0xFF80_0000 & zero) | (0x7F80_0000 & infinite);
+    parts.nan32(!(x >= 0.0), f32_from_bits(ends))
+}

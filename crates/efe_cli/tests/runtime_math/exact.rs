@@ -104,6 +104,17 @@ const FACTORIALS: [u128; 18] = {
     t
 };
 
+/// 1, 1/3, 1/5 and so on, rounded down.
+const ODDS: [u128; 25] = {
+    let mut t = [ONE; 25];
+    let mut n = 1;
+    while n < 25 {
+        t[n] = ONE / (2 * n as u128 + 1);
+        n += 1;
+    }
+    t
+};
+
 /// `c[0] + c[1] x + c[2] x^2 + …`, for `x` below 1.
 fn series(c: &[u128], x: u128) -> u128 {
     c.iter().rev().fold(0, |sum, c| c + mul(sum, x))
@@ -155,4 +166,59 @@ pub fn exp(bits: u32) -> Verdict {
         v = mul(v, v);
     }
     between(v, 1 << 11, k)
+}
+
+/// ln x = k ln 2 + ln m, with x = 2^k m and m from 0.707 to 1.415. With z = |m - 1| / (m + 1),
+/// which is at most 0.172, ln m is 2 (z + z^3/3 + z^5/5 + …), or minus that for m < 1.
+///
+/// How far below the exact value each step can be, in units: z up to 1 and z^2 up to 2. The
+/// series in z^2 < 0.03 loses 1 for its first coefficient, 1 for its first product, under
+/// 0.2 for the others and for the 2 in z^2, and far under 1 for what follows its 25 terms:
+/// under 3, and its value is below 1.02. So z times it loses under 0.172 * 3 + 1.02 + 1 < 3, and
+/// twice that is under 6. `LN2` adds up to |k| <= 150.
+pub fn log(bits: u32) -> Verdict {
+    const SIGN: u32 = 1 << 31;
+    if bits & !SIGN == 0 {
+        return sure(SIGN | INFINITY);
+    }
+    if bits > INFINITY {
+        return sure(NAN);
+    }
+    if bits == INFINITY {
+        return sure(INFINITY);
+    }
+    // x = a / b * 2^k, with b a power of 2 and a / b = m
+    let (m, e) = parts(bits);
+    let shift = m.leading_zeros() - 8;
+    let a = m << shift;
+    let (b, k) = if a < 11_863_283 {
+        (1 << 23, e - shift as i32 + 23)
+    } else {
+        (1 << 24, e - shift as i32 + 24)
+    };
+    if a == b && k == 0 {
+        return sure(0);
+    }
+    // z, rounded down, in two steps because 24 + 120 bits don't fit.
+    let (up, down) = (u128::from(a.abs_diff(b)) << 100, u128::from(a + b));
+    let z = ((up / down) << 20) + ((up % down) << 20) / down;
+    let size = 2 * mul(z, series(&ODDS, mul(z, z)));
+    let turns = u128::from(k.unsigned_abs());
+    let whole = turns * LN2;
+    // The sign, and a lower bound of the size. The upper bound is `turns + 6` more.
+    let positive = k > 0 || (k == 0 && a > b);
+    let low = if k == 0 {
+        size
+    } else if (k > 0) == (a >= b) {
+        whole + size
+    } else {
+        // Opposite signs, and `whole` is the larger one. `size` may lack 6, so the difference
+        // may be 6 too high.
+        whole - size - 6
+    };
+    let v = between(low, turns + 6, 0);
+    Verdict {
+        bits: v.bits.map(|b| if positive { b } else { b | SIGN }),
+        hard: v.hard,
+    }
 }
