@@ -117,14 +117,6 @@ fn forms(rows: &str) -> BTreeSet<String> {
     all
 }
 
-/// Accepted, but in no row of the contract. The owner decides whether it gets these or the
-/// assembler loses them.
-const NOT_NAMED: &str = "\
-rol, ror | m,i m,cl | 8 16 32 64
-jno, jns | .L |
-setno, setns | r8 m8 |
-";
-
 /// Instructions that the contract names and the table doesn't have yet.
 const NOT_BUILT: [&str; 28] = [
     "movd",
@@ -162,16 +154,16 @@ fn mnemonic(form: &str) -> &str {
 }
 
 /// The contract's list and the table, in both directions, over all kinds, sizes and
-/// numbers of operands. Each difference is in one of the two lists above, and
-/// each of those is still one.
+/// numbers of operands. The only difference is what `NOT_BUILT` has, and all of that is
+/// still one.
 #[test]
 fn the_forms_of_the_contract() {
     let named = forms(&text(&golden("forms.txt")));
     let out = on_stack(|| run(&compile(FORMS), &[])).expect("it prints");
     let taken: BTreeSet<String> = out.lines().map(str::to_owned).collect();
     assert_eq!(taken.len(), out.lines().count(), "a form is there twice");
-    let extra: BTreeSet<String> = taken.difference(&named).cloned().collect();
-    assert_eq!(extra, forms(NOT_NAMED), "accepted, but not named");
+    let extra: Vec<&String> = taken.difference(&named).collect();
+    assert!(extra.is_empty(), "accepted, but not named: {extra:?}");
     let missing: Vec<&String> = named.difference(&taken).collect();
     let later: Vec<&String> = named
         .iter()
@@ -218,7 +210,7 @@ fn a_line_of_each_form() {
     }
     let got = &assemble(&[&source])[0];
     assert!(got.starts_with("object 1\n"), "{got}\n{source}");
-    assert!(count > 490, "{count}");
+    assert!(count > 510, "{count}");
 }
 
 /// Instructions and forms that the contract doesn't name, and LLVM accepts. `std` matters

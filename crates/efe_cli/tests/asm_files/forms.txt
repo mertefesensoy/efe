@@ -30,6 +30,8 @@ jo, jb, jae, je, jne, jbe, ja, js, jl, jge, jle, jg | .L |
 seto, setb, setae, sete, setne, setbe, seta, sets, setl, setge, setle, setg | r8 |
 jp, jnp | .L |
 setp, setnp | r8 |
+jno, jns | .L |
+setno, setns | r8 |
 call | name m64 |
 call | r64 |
 ret, int3 | - |
@@ -52,11 +54,11 @@ add, sub, and, or, xor, cmp, adc, sbb | r,r r,m m,r r,i m,i | 8 16 32 64
 test | r,r m,r r,i m,i | 8 16 32 64
 neg, not, mul, imul, div, idiv | r m | 8 16 32 64
 imul | r,r r,m r,r,i r,m,i | 16 32 64
-shl, shr, sar | r,i r,cl m,i m,cl | 8 16 32 64
-rol, ror | r,i r,cl | 8 16 32 64
+shl, shr, sar, rol, ror | r,i r,cl m,i m,cl | 8 16 32 64
 cmovo, cmovno, cmovb, cmovae, cmove, cmovne, cmovbe, cmova | r,r r,m | 16 32 64
 cmovs, cmovns, cmovp, cmovnp, cmovl, cmovge, cmovle, cmovg | r,r r,m | 16 32 64
-seto, setb, setae, sete, setne, setbe, seta, sets, setp, setnp, setl, setge, setle, setg | m8 |
+seto, setno, setb, setae, sete, setne, setbe, seta | m8 |
+sets, setns, setp, setnp, setl, setge, setle, setg | m8 |
 jmp | r64 m64 |
 ud2, cdq | - |
 movaps, movups | x,x x,m128 m128,x |
