@@ -22,6 +22,8 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-packed-byte-lists.md` | This record. |
+| `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. |
+| `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
 
 ## 3. Implementation Approach
 
@@ -32,7 +34,7 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 
 | Piece | What | State |
 |---|---|---|
-| 1 | The error text of `==` between a `list[i64]` and a list of tensors, in a commit of its own | planned |
+| 1 | The error text of `==` between a `list[i64]` and a list of tensors, in a commit of its own | done |
 | P1 | Tests that pin today's behaviour, passing on the unchanged interpreter | planned |
 | P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | planned |
 | P3 | `u8` as the second packed type, and the memory limit | planned |
@@ -41,7 +43,15 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 **Piece 1.** Since G3d, `records_equal` compares a packed list with an unpacked one through a
 nested call for each item. The nested call forgets which value the program compared and
 which field the list is in, so the error names the item's type instead. The comparison of
-two values that hold no others moves to a function of its own, which is given both.
+two values that hold no others moves to `leaves_equal`, which is given both.
+
+| `==` with a list of `tensor[f32; 2]` | Before | Now, as for every other item type |
+|---|---|---|
+| `list[i64]` on the left | `` `==` doesn't apply to `i64`: the field of `` `` is a tensor `` | `` … to `list`: … `` |
+| `list[i64]` on the right | `` … to `tensor[f32; 2]`: … `` | `` … to `list`: … `` |
+| In a field `l` of `P` | `` … to `i64`: the field of `` `` is a tensor `` | `` … to `P`: its field `l` is a tensor `` |
+
+No other error text changes, and no golden did.
 
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
 path, for each of the three equalities, whose meanings differ:
@@ -75,19 +85,49 @@ bytes should hold 1,048,576 bytes and a header of 96 (computed). The limit in
 
 ## 6. Verification
 
-To be written with each piece.
+All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
+
+**Piece 1**
+
+- `cargo test -p efe_interp --test lists` (debug): 12 passed. On the code before the change,
+  `an_error_of_equality_names_what_was_compared` fails at its first `list[i64]` case with the
+  old text.
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are
+  clean, and `cargo test --workspace` (debug) passes: 1,203 passed, none failed, 1 ignored (`footprint`, which is a release test).
+- Neighbours: 538 programs, each with `list[i64]` and again with `list[i32]`, compared with 20
+  other values, used as keys, changed, indexed and passed to built-ins, by a script outside the
+  repository. Before, 24 pairs differed by this error. After, the only differences left are the
+  map lookups by floats below, and texts that name `i64` for another reason (an index's type,
+  a map's values). It is a list of forms and not a proof that no other text differs.
 
 ### Open question
 
-**A float finds an integer key, in untyped code.** Found while looking for places where
-the storage shows. On `main`, with `fn u(x) -> _ { x }` and `let a: map[i64, str] = [1: "one"];`,
-`has(u(a), u(1.5))` is `true` and `get(u(a), u(1.9))` gives `"one"`: `key_eq` and `key_hash`
-(`map.rs`) cut the float to an integer. Typed code refuses such a key while compiling, and
-a key that isn't found gives the error "this map's keys are `i64`, not `f32`".
+**A float or a tensor finds an integer key, in untyped code.** Found while looking for places
+where the storage shows, and older than this work. Each line was run on `17c4f1f`:
 
-Lists as keys do the same, except `list[i64]`, whose packed form gives the error. So packing
-`u8` the same way would turn a wrong answer into the right error, which is still a change.
-Until this is answered, no test here pins either result.
+```
+fn u(x) -> _ { x }
+fn main() {
+    let m: map[u8, i64] = [1: 7];
+    print(has(u(m), u(1.5)));       // true
+    print(get(u(m), u(ones(2))));   // Option.Some(v: 7)
+    print(u(m)[u(1.5_f32)]);        // 7
+}
+```
+
+`key_eq` and `key_hash` (`map.rs`) read a number as an integer and look at neither its type nor
+its shape. The same holds for maps keyed by `i32` and `i64`, and by `list[u8]` and `list[i32]`
+with a list of floats or tensors. Typed code refuses such a key while compiling, and only
+`list[i64]`, being packed, gives the error at run time: "this map's keys are `list[i64]`, not
+`list[f32]`".
+
+- **a. Refuse such a key for every integer key type**, with that error. Recommended, as a change
+  of its own: a wrong answer becomes an error that already exists.
+- **b. Leave it.**
+
+Until it is answered, packing changes nothing here: a packed `list[u8]` key must find what an
+unpacked one does, and `list[i64]` keeps its error. No test pins either result. Changing it later
+costs one comparison in `key_eq`.
 
 ## 7. Related Docs
 
