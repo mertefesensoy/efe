@@ -30,7 +30,12 @@ jobs:
           apt-cache policy llvm-22
       - name: The version is the pinned one
         run: |
-          /usr/lib/llvm-22/bin/llvm-mc --version
-          /usr/lib/llvm-22/bin/llvm-mc --version | grep -qF "LLVM version $LLVM_VERSION"
+          text=$(/usr/lib/llvm-22/bin/llvm-mc --version)
+          echo "$text"
+          found=$(sed -n 's/.*LLVM version \([0-9.]*\).*/\1/p' <<< "$text")
+          if [ "$found" != "$LLVM_VERSION" ]; then
+            echo "::error::llvm-mc is '$found', and the pinned version is $LLVM_VERSION"
+            exit 1
+          fi
       - name: Compare
         run: python3 .github/llvm-mc/check.py /usr/lib/llvm-22/bin/llvm-mc .github/llvm-mc/cases.txt
