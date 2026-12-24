@@ -668,10 +668,12 @@ same holds for a field of a value that isn't in a variable, such as the paramete
   local.set $st, %17 @7:9..7:35
 ```
 
-`%15` is a field of a value that nothing reads again, so it moves out as well, and `$st` has a 0 in
-place of `a` until `%17`. **If the first read moves, the second has to move too.** If it shared, `a`
-would have a count of 2 at `%16`, which would copy it on each pass, with the 0 of `out` in it. The
-result would stay right, but the loop wouldn't stay linear (run in the model).
+`%15` is a field of a value that nothing reads again, so it may move out as well, and `$st` then has
+a 0 in place of `a` until `%17`. **The analysis has to mark both reads.** If it marked only the
+first, `a` would have a count of 2 at `%16`, which would copy it on each pass, with the 0 of `out` in
+it. The result would stay right, but the loop wouldn't stay linear (run in the model). Whether a
+marked read takes its part is still decided by the counts at run time, for each read by itself. With
+`let w = st;` between the two, the first moves and the second shares (run in the model).
 
 | Source | Linear, because |
 |---|---|

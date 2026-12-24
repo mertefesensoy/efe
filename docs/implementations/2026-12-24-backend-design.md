@@ -159,9 +159,9 @@ Then what belongs before increments 3 and 4:
 - **A third thing meets the 0 of a part that moved out:** the copy that a write makes of a shared object. The text said that it never does. It does if the whole
   is read while the part is out, but only other parts of it are used, and the seed takes the part there. The copy now takes the 0 over. My model had hidden
   this once more, since it shared the part in that case. It takes it now, and the fault "the copy keeps the 0" is among the planted ones.
-- **The nested write** `st.a.out = st.a.out + t` has a second read, of `a`. The document shows its IR, and says that the second read has to move if the first
-  does. The reverse isn't so: for `st.a.n = st.a.n + 1` the first read never moves, because a number has no count, and the second still has to, or `a` is copied on each pass
-  (run in the model: 5 copies in 5 passes).
+- **The nested write** `st.a.out = st.a.out + t` has a second read, of `a`. The document shows its IR, and says that the analysis has to mark both. The lead's
+  decision was that they move together or not at all. At run time neither direction holds: for `st.a.n = st.a.n + 1` only the second moves, because a number has no count, and
+  with `let w = st;` between the reads only the first does (both run in the model, `num.efe` and `between.efe`).
 - **The default of a `get_or` that moves** is dropped if the key exists. Nobody owned it before.
 - **Functions that take the object itself,** such as `keep` and `sole`, get no sum and no number, and `fresh`, `link`, `linked` and `drop_later` have their files. The call of
   `rt.free.object` needs the mark `# count`. I chose the mark because it is one word in `count.efe`, and without it a wrong call has no operand that a net could look at.
@@ -271,7 +271,7 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - **The model of section 6, after the fourth check** (`own.py`, `run.py`, `places.py`, `plant.py` and `gen44.py`), with that `efe.exe`: 718 functions of 72 IR files on every way through them,
   24 programs, the IR reader on six files, and 1,100 random programs, 2,200 runs, none wrong and no object left. In the 500 new ones the copy took over a 0 502 times. In the 600 older
   ones it never did, so they couldn't have found this. Of 87 planted mistakes 85 were noticed, and the other two change nothing, since the value has no count. An analysis that takes too much
-  failed in 11 of 80 runs. The checker's own model, which also takes parts before branches and with early returns, was right with the new rule in 460 programs.
+  failed in 11 of 80 runs. The checker's own model, which also takes parts before branches and with early returns, was right with the new rule in 460 programs, as the review reports.
 - **The small points of the fourth check,** with that `efe.exe` (`net4\p10\rank.py` and `late.py`): 36 empty containers of `tensor[f32]`, `tensor[f32; _]`, `tensor[f32; 3]` and a struct with a tensor,
   of which 4 aren't Efe, because a tensor or such a struct can't be a key; and a pipe of 4,096 bytes whose reader comes late, three runs each for the seed and a C program.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
