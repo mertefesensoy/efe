@@ -109,13 +109,63 @@ def log_tables():
     yield table("/// The second part.", "LOG_LO", low)
 
 
+def turn_tables():
+    # The bits of 1 / (2 pi) after the point, below 64 zeros.
+    words = [0]
+    ends = [Fraction(2) ** 400 / v / 2 for v in reversed(exact.pi(400))]
+    for i in range(1, 5):
+        a, b = ((x * 2 ** (64 * i)).__floor__() % 2**64 for x in ends)
+        assert a == b
+        words.append(a)
+    # An angle in units of 2^-64 of a turn, times this, is in radians.
+    tau = [Fraction(v, 2**400) * 2 / 2**64 for v in exact.pi(400)]
+    high, low = split(tau, 64 + 23)
+    assert F64.value(high).numerator.bit_length() <= 26
+    sines = [split(sine(i, 32), 26) for i in range(64)]
+    for i in range(64):
+        # What sincos.efe relies on: a sine is 0 or not below any cos a r.
+        assert i % 32 == 0 or abs(F64.value(sines[i][0])) > Fraction(1, 16)
+    yield "\n// ----- sin and cos -----\n\n"
+    yield table("/// The bits of 1 / (2 pi) after the point, 64 in each entry, with 64 zeros before them.", "TURN", words)
+    yield line("/// 2 pi / 2^64, and the same in two parts, of which the first has at most 26 bits.", "TAU", bits(tau))
+    yield line("/// The first part.", "TAU_HI", high)
+    yield line("/// The second part.", "TAU_LO", low)
+    yield line("/// 2^-32.", "UNIT32", bits([Fraction(1, 2**32)] * 2))
+    yield table("/// `f64` bits of the sine of i/64 of a turn, to a multiple of 2^-26.", "SIN_HI", [h for h, _ in sines])
+    yield table("/// `f64` bits of what `SIN_HI` lacks.", "SIN_LO", [l for _, l in sines])
+
+
+def tanh_tables():
+    # tanh s = s - s^3/3 + 2 s^5/15 - ..., from t' = 1 - t^2: (n + 1) t[n + 1] = -sum t[i] t[n - i].
+    t = [Fraction(0), Fraction(1)]
+    for n in range(1, 13):
+        t.append(-sum(t[i] * t[n - i] for i in range(n + 1)) / (n + 1))
+    assert t[3] == Fraction(-1, 3) and t[5] == Fraction(2, 15)
+    yield "\n// ----- tanh -----\n\n"
+    yield "/// The sizes of the coefficients of s^5, s^7 and so on. The signs alternate, + for s^5.\n"
+    for n in range(5, 14, 2):
+        yield f"pub let TANH{n}: f64 = f64_from_bits(0x{bits([abs(t[n])] * 2):016X});\n"
+
+
+def sine(i, n):
+    """sin(i pi / n), as two ends."""
+    if i % n == 0:
+        return [Fraction(0)] * 2
+    if 2 * i % n == 0:
+        return [Fraction(1 if i < n else -1)] * 2
+    # The angle is off by less than a unit of 2^-P, and so is its sine.
+    x = Fraction(exact.pi(P + 20)[0] * i, n * 2 ** (P + 20))
+    (a, b), e = exact.sin(x, P)
+    return fractions((a - 1, b + 1), e)
+
+
 LN2_HIGH = Fraction(round(LN2[0] * 2**42), 2**42)
 
 
 def coefficients():
-    yield "\n// ----- Coefficients: 1/3! to 1/7!, and 1/3, 1/5, 1/6, 1/7 and 1/9 -----\n\n"
+    yield "\n// ----- Coefficients: 1/3! to 1/9!, and 1/3, 1/5, 1/6, 1/7 and 1/9 -----\n\n"
     f = 2
-    for i in range(3, 8):
+    for i in range(3, 10):
         f *= i
         yield f"pub let FACT{i}: f64 = f64_from_bits(0x{bits([Fraction(1, f)] * 2):016X});\n"
     for i in (3, 5, 6, 7, 9):
@@ -129,7 +179,7 @@ HEADER = """\
 
 
 def main(args):
-    new = "".join([HEADER, *coefficients(), *exp_tables(), *log_tables()]).encode()
+    new = "".join([HEADER, *coefficients(), *exp_tables(), *log_tables(), *turn_tables(), *tanh_tables()]).encode()
     path = f"{HERE}/tables.efe"
     if args == ["--check"]:
         with open(path, "rb") as file:

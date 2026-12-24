@@ -1,0 +1,82 @@
+import math.parts;
+import math.tables;
+
+/// The first 26 bits of a number, so that the product of two such numbers is exact.
+fn head(x: f64) -> f64 {
+    f64_from_bits(to_bits(x) & 0xFFFF_FFFF_F800_0000)
+}
+
+/// The sine of `size` plus `quarter` 64ths of a turn, for a finite `size` from 0 on, computed
+/// to within 2^-57 of itself and rounded once to an `f32`. `quarter` is 0, or 16 for a cosine.
+///
+/// The angle is a, one of 64 points of the turn, plus r with |r| <= pi/64, and
+/// sin(a + r) = sin a + cos a r + sin a (cos r - 1) + cos a (sin r - r). Sines of the 64
+/// points come from a table, and the last two from their series.
+fn turned(size: f32, quarter: u64) -> f32 {
+    let b = u64(to_bits(size));
+    // An angle below 1/32 is its own r. The rest divide by the whole turn first.
+    let small = parts.mask(size < 0.03125);
+    let e = ((b >> 23) & !small) | (122 & small);
+    let m = (b & 0x7F_FFFF) | 0x80_0000;
+    // size / (2 pi) = m 2^(e - 150) / (2 pi), and its whole part doesn't matter. So of the bits
+    // of 1 / (2 pi) only 128 from the one with the weight 2^(149 - e) on count.
+    let from = e - 86;
+    let j = from >> 6;
+    let k = from & 63;
+    let t0 = parts.at(tables.TURN, j);
+    let t1 = parts.at(tables.TURN, j + 1);
+    let t2 = parts.at(tables.TURN, j + 2);
+    let w0 = (t0 << k) | ((t1 >> 1) >> (63 - k));
+    let w1 = (t1 << k) | ((t2 >> 1) >> (63 - k));
+    // The first 96 bits of the fraction of m times that: `turn`, and 32 bits in `more`.
+    let last = m .* (w1 & 0xFFFF_FFFF);
+    let middle = m .* (w1 >> 32) + (last >> 32);
+    let turn = wrapping_add(wrapping_mul(m, w0), middle >> 32);
+    let more = middle & 0xFFFF_FFFF;
+    // The nearest point, and what is left of the turn: v + v_rest, in units of 2^-64.
+    let near = wrapping_add(turn, 0x0200_0000_0000_0000) >> 58;
+    let left = i64_from_bits(wrapping_sub(turn, near << 58));
+    let v0 = f64(left >> 32) .* 4294967296.0;
+    let v1 = f64(left & 0xFFFF_FFFF);
+    let v = v0 + v1;
+    let v_rest = ((v0 - v) + v1) + f64(more) .* tables.UNIT32;
+    // Times 2 pi: `first` is exact, and `second` below 2^-24 of it.
+    let v_head = head(v);
+    let first = v_head .* tables.TAU_HI;
+    let second = v_head .* tables.TAU_LO + ((v - v_head) + v_rest) .* tables.TAU;
+    let whole = head(first + second);
+    // r = r0 + r1
+    let r0 = f64_from_bits((to_bits(whole) & !small) | (to_bits(f64(size)) & small));
+    let r1 = f64_from_bits(to_bits((first - whole) + second) & !small);
+    let r = r0 + r1;
+    let i = (near & !small) + quarter;
+    let sin0 = f64_from_bits(parts.at(tables.SIN_HI, i & 63));
+    let sin1 = f64_from_bits(parts.at(tables.SIN_LO, i & 63));
+    let cos0 = f64_from_bits(parts.at(tables.SIN_HI, (i + 16) & 63));
+    let cos1 = f64_from_bits(parts.at(tables.SIN_LO, (i + 16) & 63));
+    // cos r - 1 up to r^8 / 8!, and sin r - r up to r^9 / 9!
+    let z = r .* r;
+    let bend = z .* (z .* (tables.FACT4 + z .* (z .* tables.FACT8 - tables.FACT6)) - 0.5);
+    let fall = (r .* z) .* (z .* (tables.FACT5 + z .* (z .* tables.FACT9 - tables.FACT7)) - tables.FACT3);
+    // `step` is exact, and `sin0` is 0 or larger. So `lost` is all that `high` lacks of the sum.
+    let step = cos0 .* r0;
+    let high = sin0 + step;
+    let lost = (sin0 - high) + step;
+    let curve = (sin0 + sin1) .* bend + (cos0 + cos1) .* fall;
+    parts.round32(high, lost + ((cos0 .* r1 + cos1 .* r) + (sin1 + curve)))
+}
+
+/// The sine of `x`, an angle in radians of any size. The record says for which arguments it is
+/// known to be the nearest `f32`. An infinity and a NaN give the NaN 0x7FC00000, and -0 gives -0.
+pub fn sin32(x: f32) -> f32 {
+    let b = to_bits(x);
+    let size = b & 0x7FFF_FFFF;
+    let y = to_bits(turned(f32_from_bits(size), 0)) ^ (b & 0x8000_0000);
+    parts.nan32(size >= 0x7F80_0000, f32_from_bits(y))
+}
+
+/// The cosine of `x`, as `sin32`.
+pub fn cos32(x: f32) -> f32 {
+    let size = to_bits(x) & 0x7FFF_FFFF;
+    parts.nan32(size >= 0x7F80_0000, turned(f32_from_bits(size), 16))
+}

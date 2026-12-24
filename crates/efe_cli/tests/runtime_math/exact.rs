@@ -15,6 +15,7 @@ const LN2: u128 = 0xB1_7217_F7D1_CF79_ABC9_E3B3_9803_F2F6;
 /// The one NaN that the functions return, as bits.
 pub const NAN: u32 = 0x7FC0_0000;
 const INFINITY: u32 = 0x7F80_0000;
+const SIGN: u32 = 1 << 31;
 
 /// What the integers say about one argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,16 @@ pub struct Verdict {
     /// The exact result is within 2^-25 of a step of the middle between two `f32`s, which
     /// happens for about one argument in 2^24: a hard case.
     pub hard: bool,
+}
+
+impl Verdict {
+    /// The same on the negative of the exact result, if `negative`.
+    fn signed(self, negative: bool) -> Self {
+        Verdict {
+            bits: self.bits.map(|b| b ^ if negative { SIGN } else { 0 }),
+            ..self
+        }
+    }
 }
 
 const fn sure(bits: u32) -> Verdict {
@@ -93,10 +104,10 @@ fn parts(bits: u32) -> (u32, i32) {
 }
 
 /// 1, 1/1!, 1/2! and so on, rounded down.
-const FACTORIALS: [u128; 18] = {
-    let mut t = [ONE; 18];
+const FACTORIALS: [u128; 32] = {
+    let mut t = [ONE; 32];
     let (mut n, mut f) = (1, 1_u128);
-    while n < 18 {
+    while n < 32 {
         f *= n as u128;
         t[n] = ONE / f;
         n += 1;
@@ -120,7 +131,8 @@ fn series(c: &[u128], x: u128) -> u128 {
     c.iter().rev().fold(0, |sum, c| c + mul(sum, x))
 }
 
-/// e^x.
+/// e^x for x = `size` units, or for minus that, as (v, k): the result is from v to v + 2^11
+/// units, times 2^k. `size` is up to 104 times `ONE`.
 ///
 /// For x >= 0 it is 2^k e^r with r = x - k ln 2, and for x < 0 it is 2^-k e^r with
 /// r = k ln 2 - |x|, where r is from 0 to ln 2. Then e^r = (e^s)^64 with s = r / 64.
@@ -131,6 +143,23 @@ fn series(c: &[u128], x: u128) -> u128 {
 /// last coefficient and product are multiplied by s again, so with the 4 it is under 8.
 /// A squaring doubles that, times the value, and loses 1 more: six of them turn 8 into
 /// less than 64 e^r (8 + 1) <= 1152.
+fn power(size: u128, negative: bool) -> Option<(u128, i32)> {
+    let whole = size / LN2;
+    let k = i32::try_from(whole).expect("at most 150");
+    let (r, k) = if negative {
+        ((whole + 1) * LN2 - size, -k - 1)
+    } else {
+        // `LN2` is low, so this r is up to k units high: take them off.
+        ((size - whole * LN2).checked_sub(whole)?, k)
+    };
+    let mut v = series(&FACTORIALS[..18], r >> 6);
+    for _ in 0..6 {
+        v = mul(v, v);
+    }
+    Some((v, k))
+}
+
+/// e^x.
 pub fn exp(bits: u32) -> Verdict {
     let x = f32::from_bits(bits);
     if x.is_nan() {
@@ -149,22 +178,9 @@ pub fn exp(bits: u32) -> Verdict {
     if e + 24 <= -26 {
         return sure(1.0_f32.to_bits());
     }
-    let size = u128::from(m) << (120 + e);
-    let whole = size / LN2;
-    let k = i32::try_from(whole).expect("at most 150");
-    let (r, k) = if x < 0.0 {
-        ((whole + 1) * LN2 - size, -k - 1)
-    } else {
-        // `LN2` is low, so this r is up to k units high: take them off.
-        let Some(r) = (size - whole * LN2).checked_sub(whole) else {
-            return UNDECIDED;
-        };
-        (r, k)
+    let Some((v, k)) = power(u128::from(m) << (120 + e), x < 0.0) else {
+        return UNDECIDED;
     };
-    let mut v = series(&FACTORIALS, r >> 6);
-    for _ in 0..6 {
-        v = mul(v, v);
-    }
     between(v, 1 << 11, k)
 }
 
@@ -177,7 +193,6 @@ pub fn exp(bits: u32) -> Verdict {
 /// under 3, and its value is below 1.02. So z times it loses under 0.172 * 3 + 1.02 + 1 < 3, and
 /// twice that is under 6. `LN2` adds up to |k| <= 150.
 pub fn log(bits: u32) -> Verdict {
-    const SIGN: u32 = 1 << 31;
     if bits & !SIGN == 0 {
         return sure(SIGN | INFINITY);
     }
@@ -216,9 +231,127 @@ pub fn log(bits: u32) -> Verdict {
         // may be 6 too high.
         whole - size - 6
     };
-    let v = between(low, turns + 6, 0);
-    Verdict {
-        bits: v.bits.map(|b| if positive { b } else { b | SIGN }),
-        hard: v.hard,
+    between(low, turns + 6, 0).signed(!positive)
+}
+
+/// pi / 2, rounded down.
+const HALF_PI: u128 = 0x0192_1FB5_4442_D184_6989_8CC5_1701_B839;
+
+/// The bits of 1 / (2 pi) after the point, 64 in each word, below 64 zeros.
+const TURN: [u64; 6] = [
+    0,
+    0x28BE_60DB_9391_054A,
+    0x7F09_D5F4_7D4D_3770,
+    0x36D8_A566_4F10_E410,
+    0x7F94_58EA_F7AE_F158,
+    0x6DC9_1B8E_9093_74B8,
+];
+
+/// The sine of |x| for `quarter` 0, and its cosine for 1. |x| is from 2^-12 on and finite.
+///
+/// |x| / (2 pi) = m 2^e / (2 pi). Of the 192 bits of 1 / (2 pi) that matter, m times them
+/// gives the fraction of the turn, too low by less than m 2^-192. Its first two bits are the
+/// quarter, and F, the next ones, is what is left of it, too low by up to 1 unit.
+///
+/// If F is above a half, 1 - F replaces it, and sine and cosine change places. So the angle
+/// t = F pi/2 is at most pi/4. In units it may be low by 2 * 1.58 for F and by 2 for the
+/// product, so by under 6, and z = t^2 < 0.617 by under 6 * 1.58 + 1 < 11.
+///
+/// Both series are c0 - z (c1 - z (c2 - …)). A step is off by up to 1 for the coefficient and
+/// 1 for the product, either way, and passes 0.617 of the error on: under 2 / 0.383 < 6. The
+/// error of z counts at most half: under 6. The terms from z^16 on are below 1 unit. So the
+/// cosine is off by under 13 units, and the sine, t times such a series, by under 13 + 6 + 1.
+fn wave(bits: u32, quarter: u64) -> Verdict {
+    let (m, e) = parts(bits & !SIGN);
+    let from = usize::try_from(e + 64).expect("not below 2^-12");
+    let (j, k) = (from / 64, from % 64);
+    let word = |i: usize| {
+        let two = u128::from(TURN[i]) << 64 | u128::from(TURN[i + 1]);
+        two << k >> 64
+    };
+    // m times three words, without what is 2^192 or more
+    let m = u128::from(m);
+    let low = m * word(j + 2);
+    let middle = m * word(j + 1) + (low >> 64);
+    let high = (m * word(j) + (middle >> 64)) as u64;
+    let quarter = (high >> 62) + quarter;
+    let turn = u128::from(high) << 64 | (middle & u128::from(u64::MAX));
+    let f = turn << 2 >> 8;
+    let mirrored = f > ONE / 2;
+    let t = mul(if mirrored { ONE - f - 2 } else { f }, HALF_PI);
+    let z = mul(t, t);
+    let odd = usize::from((quarter & 1 == 1) == mirrored);
+    let sum = (0..16)
+        .rev()
+        .fold(0, |sum, n| FACTORIALS[2 * n + odd] - mul(z, sum));
+    let v = if odd == 1 { mul(t, sum) } else { sum };
+    let Some(low) = v.checked_sub(32) else {
+        return UNDECIDED;
+    };
+    between(low, 64, 0).signed(quarter & 2 == 2)
+}
+
+/// sin x.
+pub fn sin(bits: u32) -> Verdict {
+    let size = bits & !SIGN;
+    if size >= INFINITY {
+        return sure(NAN);
     }
+    // Below 2^-12 it is x: x^2 / 6 is under 2^-26, and the middles next to x are at least
+    // 2^-25 of it away.
+    if size < 0x3980_0000 {
+        return sure(bits);
+    }
+    wave(size, 0).signed(bits & SIGN != 0)
+}
+
+/// cos x.
+pub fn cos(bits: u32) -> Verdict {
+    let size = bits & !SIGN;
+    if size >= INFINITY {
+        return sure(NAN);
+    }
+    // Below 2^-12 it is 1: x^2 / 2 is under 2^-25, where the middle below 1 is.
+    if size < 0x3980_0000 {
+        return sure(1.0_f32.to_bits());
+    }
+    wave(size, 1)
+}
+
+/// tanh x = (E - 1) / (E + 1), with E = e^(2 |x|).
+///
+/// E is from v to v + 2^11 units, times 2^k. The quotient grows with E, and its slope is
+/// 2 / (E + 1)^2 <= 1/2, so v gives a lower bound that is too low by up to 2^10 + 1 units.
+/// Both sides are divided by 2^k, and 2^-k has a finite form in units.
+pub fn tanh(bits: u32) -> Verdict {
+    let size = bits & !SIGN;
+    let negative = bits & SIGN != 0;
+    if size > INFINITY {
+        return sure(NAN);
+    }
+    // Below 2^-12 it is x: x^2 / 3 is under 2^-25.
+    if size < 0x3980_0000 {
+        return sure(bits);
+    }
+    // From 10 on it is 1: 1 - tanh 10 < 2 e^-20 < 2^-25.
+    if size >= 10.0_f32.to_bits() {
+        return sure(1.0_f32.to_bits()).signed(negative);
+    }
+    let (m, e) = parts(size);
+    let Some((v, k)) = power(u128::from(m) << (121 + e), false) else {
+        return UNDECIDED;
+    };
+    let one = ONE >> k;
+    // (v - one) / (v + one), bit by bit
+    let (mut rest, below) = (v - one, v + one);
+    let mut q = 0;
+    for _ in 0..120 {
+        rest <<= 1;
+        q <<= 1;
+        if rest >= below {
+            rest -= below;
+            q |= 1;
+        }
+    }
+    between(q, 1 << 11, 0).signed(negative)
 }

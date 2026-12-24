@@ -13,12 +13,14 @@ sys.dont_write_bytecode = True
 HERE = __file__.replace("\\", "/").rsplit("/", 1)[0]
 sys.path.insert(0, HERE)
 
+from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 
 import exact
 from exact import BF16, F16, F32, F64, F8E4M3, F8E5M2
 
 NARROW = (F16, BF16, F8E4M3, F8E5M2)
+TYPES = (F32, *NARROW)
 
 
 class Random:
@@ -79,6 +81,34 @@ def log(code, of, to):
     return exact.nearest(exact.log, x, to)[0]
 
 
+def sin(code, of, to):
+    x = of.value(code)
+    if isinstance(x, str):
+        return to.nan
+    if x == 0:
+        return to.sign if code & of.sign else 0
+    return exact.nearest(exact.sin, x, to)[0]
+
+
+def cos(code, of, to):
+    x = of.value(code)
+    if isinstance(x, str):
+        return to.nan
+    if x == 0:
+        return pattern(Fraction(1), to)
+    return exact.nearest(exact.cos, x, to)[0]
+
+
+def tanh(code, of, to):
+    x = of.value(code)
+    one = pattern(Fraction(1), to)
+    if isinstance(x, str):
+        return {"nan": to.nan, "inf": one, "-inf": one | to.sign}[x]
+    if x == 0:
+        return to.sign if code & of.sign else 0
+    return exact.nearest(exact.tanh, x, to)[0]
+
+
 # ----- Points for the wide types -----
 
 
@@ -116,13 +146,62 @@ def log_points(t, r):
     yield "between table entries", [one - step * (2 * i + 1) + j for i in range(45) for j in (-1, 0)]
 
 
+def angle_points(t, r):
+    pi = Fraction(exact.pi(2000)[0], 2**2000)
+    yield "any argument", [r.next() % (t.largest + 1) | (t.sign * (r.next() & 1)) for _ in range(300)]
+    yield "up to a few turns", [pattern(r.between(-20, 20), t) for _ in range(200)]
+    yield "small", [pattern(r.scaled(-t.m, -4), t) for _ in range(100)]
+    yield "subnormal arguments", [1 + r.next() % ((1 << t.m) - 1) for _ in range(30)]
+    yield "the smallest and largest", [*range(1, 6), *range(t.largest - 19, t.largest + 1)]
+    # For each power of 2, the argument that is nearest to a multiple of pi/2, or nearly.
+    yield "nearest to a zero or a peak", [nearest_multiple(e, pi / 2, t) for e in range(-t.m, t.bias - t.m + 1)]
+    # Where the reduction changes from one point of the turn to the next.
+    steps = [r.next() % 2000 for _ in range(60)]
+    yield "between table entries", [c for i in steps for c in around(pattern((2 * i + 1) * pi / 64, t), 1)]
+
+
+def nearest_multiple(e, step, t):
+    """The float m 2^e, with all bits of m in use, nearest to a multiple of `step` among the
+    multiples of the denominators of continued fractions of 2^e / step."""
+    x = Fraction(2) ** e / step
+    limit, best = 2 << t.m, None
+    (q0, q1), rest = (0, 1), x - x.__floor__()
+    while rest != 0:
+        for m in range(-(-limit // 2 // q1) * q1, min(limit, limit // 2 + 2 * q1), q1):
+            off = abs(m * x - round(m * x))
+            if best is None or off < best[0]:
+                best = off, m
+        rest = 1 / rest
+        q0, q1 = q1, rest.__floor__() * q1 + q0
+        rest -= rest.__floor__()
+        if q1 >= limit:
+            break
+    return pattern(best[1] * Fraction(2) ** e, t)
+
+
+def tanh_points(t, r):
+    ln2 = Fraction(exact.ln2(200)[0], 2**200)
+    end = (t.m + 2) * ln2 / 2  # 1 - tanh x is about 2 e^(-2 x)
+    yield "any result but 1", [pattern(r.between(-end, end), t) for _ in range(300)]
+    yield "any size", [pattern(r.scaled(-t.m, 1), t) for _ in range(300)]
+    yield "around the first 1", list(around(pattern(end, t), 25))
+    yield "around 1/16", list(around(pattern(Fraction(1, 16), t), 25))
+    yield "large arguments", [t.largest, *(pattern(r.scaled(4, t.bias), t) for _ in range(20))]
+    yield "subnormal arguments", [1 + r.next() % ((1 << t.m) - 1) for _ in range(30)]
+    steps = [r.next() % 800 for _ in range(60)]
+    yield "between table entries", [c for i in steps for c in around(pattern((2 * i + 1) * ln2 / 128, t), 1)]
+
+
 # Arguments of f32 whose exact results lie nearest to the middle between two floats. The
 # run over all 2^32 inputs finds them (see the record).
-HARD = {"exp": (), "log": ()}
+HARD = {"exp": (), "log": (), "sin": (), "cos": (), "tanh": ()}
 
 FUNCTIONS = {
     "exp": (exp, exact.exp, exp_points),
     "log": (log, exact.log, log_points),
+    "sin": (sin, exact.sin, angle_points),
+    "cos": (cos, exact.cos, angle_points),
+    "tanh": (tanh, exact.tanh, tanh_points),
 }
 
 
@@ -160,24 +239,12 @@ HEADER = """\
 """
 
 
-def text(name):
+def section(job):
+    """The section of one type in the file of one function."""
+    name, t = job[0], next(t for t in TYPES if t.name == job[1])
     f, exactly, points = FUNCTIONS[name]
-    out = [HEADER.format(name=name)]
-    for t in (F32,):
-        out.append(f"\n[{t.name}]\n")
-        groups = [*points(t, Random(20261224)), ("nearest to a middle", HARD[name] if t is F32 else ())]
-        for group, codes in groups:
-            if codes:
-                out.append(f"# {group}\n")
-            for code in codes:
-                x = t.value(code)
-                if x == 0:
-                    continue
-                result, rest = exact.nearest(exactly, x, t)
-                if rest is not None:
-                    out.append(f"{code:0{t.width // 4}x} {result:0{t.width // 4}x} {rest}\n")
-    for t in NARROW:
-        out.append(f"\n[{t.name}]\n")
+    out = [f"\n[{t.name}]\n"]
+    if t in NARROW:
         # A result that is a NaN goes in as the type's one fixed NaN (`Type.nan`). Whoever
         # compares with it has to turn every NaN into that one first.
         results = [narrow(f(code, t, F32), t) for code in range(1 << t.width)]
@@ -189,13 +256,29 @@ def text(name):
                 for i in range(0, 1 << 16, 256)
             )
         out.extend(row + "\n" for row in rows)
+        return "".join(out)
+    groups = [*points(t, Random(20261224)), ("nearest to a middle", HARD[name] if t is F32 else ())]
+    for group, codes in groups:
+        if codes:
+            out.append(f"# {group}\n")
+        for code in codes:
+            x = t.value(code)
+            if x == 0:
+                continue
+            result, rest = exact.nearest(exactly, x, t)
+            if rest is not None:
+                out.append(f"{code:0{t.width // 4}x} {result:0{t.width // 4}x} {rest}\n")
     return "".join(out)
 
 
 def main(args):
     changed = 0
+    jobs = [(name, t.name) for name in FUNCTIONS for t in TYPES]
+    with ProcessPoolExecutor(6) as pool:
+        sections = dict(zip(jobs, pool.map(section, jobs)))
     for name in FUNCTIONS:
-        path, new = f"{HERE}/{name}.txt", text(name).encode()
+        parts = (sections[name, t.name] for t in TYPES)
+        path, new = f"{HERE}/{name}.txt", (HEADER.format(name=name) + "".join(parts)).encode()
         if args == ["--check"]:
             with open(path, "rb") as file:
                 same = file.read() == new

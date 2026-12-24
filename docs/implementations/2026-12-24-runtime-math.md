@@ -1,7 +1,7 @@
 # Math functions for the runtime, in Efe
 
 - **Date:** 2026-12-24
-- **Status:** planned
+- **Status:** in progress: the five functions in `f32` are written, the check of every argument runs
 - **Scope:** `runtime/math/`, `crates/efe_cli/tests/runtime_math.rs`
 
 Decisions here are named `math-1`, `math-2` and so on. They get project numbers after
@@ -37,11 +37,11 @@ What the owner decided for this track:
 | `runtime/math/reference/exact.py` | The five functions to any precision with proven bounds, and rounding to each float type. |
 | `runtime/math/reference/check.py` | Checks `exact.py` against facts it doesn't use. |
 | `runtime/math/reference/make.py` | Writes the reference results. The same script always writes the same bytes. |
-| `runtime/math/reference/exp.txt`, `log.txt` | The reference results of `exp` and `log`. |
+| `runtime/math/reference/exp.txt`, `log.txt`, `sin.txt`, `cos.txt`, `tanh.txt` | The reference results. |
 | `runtime/math/make_tables.py` | Writes `tables.efe`. |
 | `runtime/math/tables.efe` | Constants and tables, as exact bits. |
 | `runtime/math/parts.efe` | What the functions share: masks, a table lookup, rounding once, the one NaN. |
-| `runtime/math/exp.efe`, `log.efe` | `exp32` and `log32`. |
+| `runtime/math/exp.efe`, `log.efe`, `sincos.efe`, `tanh.efe` | `exp32`, `log32`, `sin32`, `cos32` and `tanh32`. |
 | `crates/efe_cli/tests/runtime_math.rs` | The tests, and the check over all 2^32 arguments. |
 | `crates/efe_cli/tests/runtime_math/exact.rs` | Correctly rounded `f32` results from integers alone. |
 
@@ -49,10 +49,10 @@ What the owner decided for this track:
 
 | # | Piece | State |
 |---|---|---|
-| 1 | The reference script with its proof of precision, and the reference results | done for `exp` and `log`; the other functions add their file with their code |
+| 1 | The reference script with its proof of precision, and the reference results | done for the five functions in `f32` and the narrow types |
 | 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | both are written and pass; the check over 2^32 inputs hasn't finished yet |
-| 3 | `sin` and `cos` in `f32`, for arguments of any size | to do |
-| 4 | `tanh` in `f32` | to do |
+| 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
+| 4 | `tanh` in `f32` | the same |
 | 5 | The five functions in `f64` | to do |
 | 6 | `**` in `f32` and `f64` | to do |
 | 7 | What the narrow types still lack | to do |
@@ -75,7 +75,8 @@ and the Rust port is a translation line by line.
 
 **Two forms from one source.** The test runs the scalar form as it is, and a *wide* form for
 speed: in each line that starts a function it turns the scalar types into tensors of rank 1, and it
-replaces the one line that reads a table. The operations are the same, and the IR text defines
+replaces the one line that reads a table. A parameter named `quarter` stays a scalar, because
+it is the same for every element: it tells a sine from a cosine. The operations are the same, and the IR text defines
 them element by element. The interpreter runs the wide form about 50 times faster, which makes
 exhaustive tests affordable. `the_scalar_form_gives_the_same` compares the two.
 
@@ -91,7 +92,7 @@ fast enough for every argument. `every_f32` compares the Efe function with it. S
 rounding in `f32` doesn't rest on an error analysis of the Efe code. It rests on `exact.rs`, whose
 bounds are in its comments, and which agrees with the reference files that Python made. The run
 is split into 4,096 parts of 2^20 arguments, logs each finished part with a hash of its
-results, stops after 5 minutes and goes on where it stopped.
+results, stops after a few minutes and goes on where it stopped.
 
 ## 4. Mathematical / Statistical Details
 
@@ -208,6 +209,49 @@ Measured in the same way, relative to the result: at most `2^-59.9` at 40,000 ar
 An `f32` below the normal range is a normal `f64`, so it needs no path of its own. Zeros, infinities,
 NaNs and negative numbers compute with 1, and their result is put in at the end.
 
+### 4.5 `sin` and `cos` in `f32`
+
+**The angle, in turns** (Payne and Hanek's method). `|x| = m 2^e` with `m` of 24 bits, and only the
+fraction of `m 2^e / (2 pi)` matters. A bit of `1/(2 pi)` that gives whole turns after the
+multiplication can be left out, so 128 bits from the right place are enough. Their product
+with `m` is computed in 32-bit halves, and its first 96 bits are used. They are off by less than
+`2^-96` of a turn. The `f32` nearest to a multiple of `pi/2` leaves about `2^-31` of a turn, so
+the error is at most about `2^-64` of any result. One path serves every size of argument.
+
+**64 points.** The angle is the nearest of 64 points of the turn, `a`, plus `r` with `|r| <= pi/64`:
+
+`sin(a + r) = sin a + cos a r + sin a (cos r - 1) + cos a (sin r - r)`.
+
+- `r` is the fraction times `2 pi`, as `r0 + r1`, where `r0` has 26 bits.
+- The table has each sine as a multiple of `2^-26` and a rest, and a cosine is a sine 16 points
+  further. So `cos a r0` is exact, and so is what `sin a + cos a r0` loses, because `sin a` is
+  0 or larger than `cos a r0`.
+- `cos r - 1` is summed up to `r^8/8!`, and `sin r - r` up to `r^9/9!`. What is left out is below
+  `2^-65` and `2^-69 r`.
+
+What remains to be rounded is small, so the sum `high + low` is much better than one `f64`. That is
+needed: about `2^30` arguments of either function have a result that isn't trivial, and an error
+of `2^-53` would make one or two of them wrong. Below 1/32 the angle is its own `r`, exactly.
+
+Measured as for `exp`: at most `2^-59.8` from the exact result at 5,000 arguments each of any size, up
+to 100, and from 1/64 to 1/8, and `2^-64.3` at 105 arguments chosen close to multiples of `pi/2`, one
+for each power of 2.
+
+### 4.6 `tanh` in `f32`
+
+With `s = |x|`:
+
+- Below 1/16, `s - s^3/3 + 2 s^5/15 - …` up to `s^13`. What is left out is below `2^-65 s`.
+- From there on, `e^(2s) = p + g` by the steps of `exp32`, where `p` is a table entry times a power
+  of 2, and `tanh s = (p - 1)/(p + 1) + 2 g / ((p + 1)(p + g + 1))`. The first quotient is cut to 26
+  bits, so what it leaves over can be computed exactly and joins the second part.
+- From 10 on, the result is 1.
+
+The second part is at most `2^-3.5` of the result, and its rounding errors add up to about `2^-50` of
+itself, so the sum is within `2^-53` of the exact result. Measured: at most `2^-54.8` at 18,000
+arguments. That is less precise than the others. But only about `2^27` arguments have a result that
+isn't trivial, and most of them are far better.
+
 ## 5. Design Decisions
 
 **math-1. References are written in Python's integers, with intervals.** Nothing may be
@@ -245,14 +289,14 @@ replace.
 
 ```bash
 python -I runtime/math/reference/check.py          # the arithmetic, about 9 s
-python -I runtime/math/reference/make.py --check   # the files are what the script writes, about 15 s
+python -I runtime/math/reference/make.py --check   # the files are what the script writes, about 30 s
 ```
 
 Run with Python 3.12.10 on Windows 11. `cargo test` never runs Python, so a change to the scripts
 or the files needs these by hand, and `python -I runtime/math/make_tables.py --check`.
 
 ```bash
-cargo test -p efe_cli --test runtime_math -- --nocapture    # about 2 s in a debug build
+cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a debug build
 ```
 
 | Test | What it checks |
@@ -264,13 +308,13 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 2 s in a deb
 | `the_scalar_form_gives_the_same` | Scalar and wide form at each reference point |
 | `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
 | `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
-| `every_f32` | Five short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
+| `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
 Only Windows 11, x86-64, rustc 1.95.0 so far.
 
-**All 2^32 arguments.** 0 of 4,096 parts have run for `exp`, and 0 of 4,096 for `log`: the run waits
-for its turn on the machine. Until it has finished, "the nearest `f32`" is checked at the points
-above only.
+**All 2^32 arguments.** The run isn't finished. The code of commit 647d48c has passed parts 0 to 2213 of
+4,096 for `exp`, which are the arguments from 0 to 8a5fffff, and none yet for `log`. Until it has
+finished, "the nearest `f32`" is checked at the points above only.
 
 **The scalar form at other arguments.** The run over all arguments uses the wide form. The scalar
 form is compared at the reference points and the special values. Beyond those, a throwaway

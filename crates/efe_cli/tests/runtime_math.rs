@@ -38,11 +38,12 @@ use efe_interp::Options;
 use efe_ir::{BinOp, Builtin, Module, OpKind, Region};
 
 /// The modules of `runtime/math`, each after the ones it imports.
-const FILES: &[&str] = &["tables", "parts", "exp", "log"];
+const FILES: &[&str] = &["tables", "parts", "exp", "log", "sincos", "tanh"];
 
 /// A function, its results by integers alone, and what it gives for special arguments.
 struct Function {
     name: &'static str,
+    module: &'static str,
     exact: fn(u32) -> exact::Verdict,
     /// Argument and result, as bits. By C's Annex F, and by hand: no script made them.
     special: &'static [(u32, u32)],
@@ -51,6 +52,7 @@ struct Function {
 const FUNCTIONS: &[Function] = &[
     Function {
         name: "exp",
+        module: "exp",
         exact: exact::exp,
         special: &[
             (0x0000_0000, 0x3F80_0000), // 0: 1
@@ -69,6 +71,7 @@ const FUNCTIONS: &[Function] = &[
     },
     Function {
         name: "log",
+        module: "log",
         exact: exact::log,
         special: &[
             (0x0000_0000, 0xFF80_0000), // 0: -infinity
@@ -79,6 +82,59 @@ const FUNCTIONS: &[Function] = &[
             (0xBF80_0000, exact::NAN),  // -1
             (0x8000_0001, exact::NAN),  // the largest number below 0
             (0xFF7F_FFFF, exact::NAN),  // the lowest
+            (0x7FC0_0000, exact::NAN),
+            (0xFFC0_0000, exact::NAN),
+            (0x7F80_0001, exact::NAN),
+            (0xFFFF_FFFF, exact::NAN),
+        ],
+    },
+    Function {
+        name: "sin",
+        module: "sincos",
+        exact: exact::sin,
+        special: &[
+            (0x0000_0000, 0x0000_0000), // 0: 0
+            (0x8000_0000, 0x8000_0000), // -0: -0
+            (0x0000_0001, 0x0000_0001), // the smallest subnormals: themselves
+            (0x8000_0001, 0x8000_0001),
+            (0x7F80_0000, exact::NAN), // the infinities
+            (0xFF80_0000, exact::NAN),
+            (0x7FC0_0000, exact::NAN),
+            (0xFFC0_0000, exact::NAN),
+            (0x7F80_0001, exact::NAN),
+            (0xFFFF_FFFF, exact::NAN),
+        ],
+    },
+    Function {
+        name: "cos",
+        module: "sincos",
+        exact: exact::cos,
+        special: &[
+            (0x0000_0000, 0x3F80_0000), // 0: 1
+            (0x8000_0000, 0x3F80_0000), // -0: 1
+            (0x0000_0001, 0x3F80_0000), // the smallest subnormals: 1
+            (0x8000_0001, 0x3F80_0000),
+            (0x7F80_0000, exact::NAN), // the infinities
+            (0xFF80_0000, exact::NAN),
+            (0x7FC0_0000, exact::NAN),
+            (0xFFC0_0000, exact::NAN),
+            (0x7F80_0001, exact::NAN),
+            (0xFFFF_FFFF, exact::NAN),
+        ],
+    },
+    Function {
+        name: "tanh",
+        module: "tanh",
+        exact: exact::tanh,
+        special: &[
+            (0x0000_0000, 0x0000_0000), // 0: 0
+            (0x8000_0000, 0x8000_0000), // -0: -0
+            (0x0000_0001, 0x0000_0001), // the smallest subnormals: themselves
+            (0x8000_0001, 0x8000_0001),
+            (0x7F80_0000, 0x3F80_0000), // infinity: 1
+            (0xFF80_0000, 0xBF80_0000), // -infinity: -1
+            (0x7F7F_FFFF, 0x3F80_0000), // the largest: 1
+            (0xFF7F_FFFF, 0xBF80_0000), // the lowest: -1
             (0x7FC0_0000, exact::NAN),
             (0xFFC0_0000, exact::NAN),
             (0x7F80_0001, exact::NAN),
@@ -126,7 +182,8 @@ fn widen(source: &str) -> String {
                 }
             }
         }
-        out += &line;
+        // Every element has the same `quarter`: it says which function is meant.
+        out += &line.replace("quarter: tensor[u64; _]", "quarter: u64");
         out.push('\n');
     }
     out
@@ -170,12 +227,14 @@ fn compile(wide: bool, entry: &str) -> Module {
 /// The imports of an entry, and the body of its `call`, which picks a function by name.
 fn dispatch() -> (String, String) {
     let (mut imports, mut body) = (String::new(), String::new());
+    for name in &FILES[2..] {
+        let _ = writeln!(imports, "import math.{name} as {name}_module;");
+    }
     for f in FUNCTIONS {
-        let n = f.name;
-        let _ = writeln!(imports, "import math.{n} as {n}_module;");
+        let (n, module) = (f.name, f.module);
         let _ = writeln!(
             body,
-            "    if name == \"{n}\" {{ return {n}_module.{n}32(x); }}"
+            "    if name == \"{n}\" {{ return {module}_module.{n}32(x); }}"
         );
     }
     (imports, body + "    x")
@@ -632,7 +691,15 @@ fn every_f32() {
     let Ok(which) = std::env::var("EFE_MATH_ALL") else {
         // A few short ranges, so that `cargo test` runs this code too.
         for f in FUNCTIONS {
-            for first in [0, 0x3F7F_F000, 0x42B1_7000, 0xBF80_0000, 0xC2CF_F000] {
+            for first in [
+                0,
+                0x3D7F_F000,
+                0x3F7F_F000,
+                0x42B1_7000,
+                0x5000_0000,
+                0xBF80_0000,
+                0xC2CF_F000,
+            ] {
                 on_a_large_stack(|| compare(f, first, 2 * STEP));
             }
         }
