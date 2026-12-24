@@ -5,9 +5,9 @@
 
 **Status:** 2026-12-24. An outside review passed, and its five changes are in. Backend code starts
 with increment 1 ([section 12](#12-instructions-and-increments)). The IR is `efe-ir 1` as it will be
-frozen, with the sixteen clarifications that the owner accepted (F1 to F16). `main` at a24b0b4 has
-F12 to F15 and the rules for loops, sizes and powers (decisions 297 to 304). **F1 and F16 are still
-to come in the seed,** and the places that they change say so.
+frozen, with the seventeen clarifications that the owner accepted (F1 to F17). `main` at a24b0b4 has
+F12 to F15 and the rules for loops, sizes and powers (decisions 297 to 304). **F16 is still to come
+in the seed,** and the place that it changes says so. F1 and F17 change only the IR text.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -316,7 +316,7 @@ anything of two words 16.
 | Example | Bytes | Size |
 |---|---|---|
 | `List.Cons(head: i64, tail: List)` | 0 header, 16 `head`, 24 `tail` | **32** |
-| `List.Nil`, `Option.None` | One static object for each variant and each type that the program writes in full | 0 for each value |
+| `List.Nil`, `Option.None` | One static object for each variant and each node that the table of "Empty containers" gives it | 0 for each value |
 | `Option.None` of a type made at run time | 0 header, with a counted node | 16 |
 | `Option.Some(v: T)` | 0 header, 16 code, 24 payload | 32 |
 | `struct P { x: f32; y: f32; on: bool; }` | 0 header, 16 `x`, 20 `y`, 24 `on` | 32 |
@@ -412,25 +412,42 @@ code hold for the whole tensor, as in the seed. So they are the element code in 
 
 ### Empty containers
 
-F1 in the owner's words: "An empty list or map, or a variant without the value, such as
-`Option.None`, carries its item type only if the line that made it writes that type in full: with no
-unknown, type parameter, element-type variable, named size or rank variable in it. Only a size may
-be `_`. Any other carries none, fits any item type, and keeps carrying none in any typed place until
-an item enters. A container emptied by a slice or `remove` keeps the type it carried."
+The owner's words for the specification (F1 and F17):
 
-So the backend decides it when compiling, from the type that the line prints:
+> An empty list or map carries its item type only if the line that made it writes that type in full:
+> with no unknown, type parameter, element-type variable, named size or rank variable in it. Only a
+> size may be `_`. One emptied by a slice or `remove` keeps the type it carried.
+
+> A value of a generic enum carries something for each type parameter by itself. What the line that
+> made it writes for the parameter counts first, if that is in full and no size in it is `_`.
+> Otherwise it is what the values of the fields that show the parameter carry. If no field shows it,
+> as in `Option.None` or for the second parameter of `Result.Ok`, it is nothing. What carries
+> nothing fits any type, and keeps carrying nothing in any typed place.
+
+So what an empty container carries is decided when compiling, from the type that the line prints.
+For an enum, the fields can matter too:
 
 | Made by | Object | Node | Tag |
 |---|---|---|---|
 | `list.new : list[i64]` | Static, one for each type | `list[i64]` | 6 |
 | `list.new : list[tensor[f32; _]]`, `: list[list[i64]]`, `: list[@S]`, `: list[@S[3]]` | Static | The whole type | 0 |
 | `list.new : list[T]`, `: list[tensor[E; 3]]`, `: list[tensor[f32; N]]`, `: list[@S[N]]`, `: list[tensor[f32; ..S]]`, `: list[list[T]]` | Static | `list` of a node of kind 1 | 255 |
+| `list.new : list[@Box]`, where `Box` declares a type parameter, as in `struct Box[type T]` | Static | The same: the bare name leaves the parameter unknown. A `struct M[N]`, with sizes only, is in the second row | 255 |
 | `list.new : unknown`, `: list[unknown]`, `: list[_]`, `: list[tensor[_; 3]]` | Static | The same | 255 |
 | `[1, 2][0..0]`, `remove`, `pop` | On the heap | The operand's, unchanged | 6 |
 | `enum.new @std.Option::None : @std.Option[i64]` | Static | `Option[i64]` | 1, the variant |
-| `enum.new @std.Option::None` with any type that isn't written in full | Static | `Option` of a node of kind 1 | 1 |
+| The same with `Option[T]`, and with `Option[tensor[f32; _]]`, unlike a list | Static | `Option` of a node of kind 1 | 1 |
+| `enum.new @E3::X : @E3[i64, T]`, with `enum E3[type A, type B] { X, … }` | Static | `E3` of `i64` and a node of kind 1 | 0 |
+| `enum.new @std.Option::Some(t) : @std.Option[tensor[f32; 3]]` | On the heap | Static: the line says it | 0 |
+| The same with `Option[tensor[f32; _]]`, `Option[T]` or `Option[unknown]` | On the heap | Made from `t`: `Option[tensor[f32; 3]]` if it has 3 numbers | 0 |
 | `get` that finds nothing | The static one if the line's type is the one the map carries, else on the heap | `Option` of what the map carries | 1 |
 
+- **An enum with fields** gets a static node if the line says every parameter. Otherwise the backend
+  passes the runtime a node with kind 1 for each parameter that the line leaves open. The runtime
+  looks only at those. It takes them from the nodes of the fields' values, wherever the declared
+  type of a field shows the parameter. If two fields show different sizes, that size is -1. A field
+  whose value carries nothing says nothing: `P2.One(l: [])` as `P2[T]`, with a list of the parameter
+  in `l`, carries nothing.
 - A named size doesn't count as written in full, even if it is a constant such as `let N = 3;`.
 - A named size *inside a struct's own declaration* does no harm: with
   `struct S { a: tensor[f32; M]; }`, `list[S]` is written in full.
@@ -2204,7 +2221,7 @@ reads another syntax and may choose other encodings.
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
 | The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
 | Powers, mixed integer types, weak integers, and which error of a tensor comes first | In the seed, each example that section 10 marks as run | As in section 10 |
-| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type | As in section 5 |
+| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type. For enums and bare names, the second check ran about 50 and the coordinator 27 more | As in section 5 |
 | The size of a list that grows | Worked out by a script, for items of 1, 8 and 16 bytes and five first lengths | 12,582,912 bytes at most for a million `i64`, and 1.05 items copied for each |
 | `raw.text` and `raw.node` | Type-checked and lowered by the seed | As written |
 | Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | As in the table of section 5. For F16 the coordinator also ran 198 pairs of map and key |

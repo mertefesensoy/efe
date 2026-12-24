@@ -123,6 +123,11 @@ by `rt.` and `fn.`.
 **Section 12 says what increment 1 needs:** the runtime's functions, its variables, `_start`, and every message. The
 runtime may use only what its own increment compiles; a sample with exact products and quotients of 128 bits does.
 
+**F17 is settled:** an enum value carries something for each type parameter by itself, first from its line, if that is
+in full without a `_`, and otherwise from its fields. The document treated `enum.new` like `list.new`, which would
+have refused programs that the seed accepts, and the reverse. The second independent check found it, and also that a
+bare name such as `list[@Box]` carries nothing where `Box` has a type parameter.
+
 **F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
 key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
 
