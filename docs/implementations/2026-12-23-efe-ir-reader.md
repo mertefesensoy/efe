@@ -506,6 +506,8 @@ Run on Windows 11 with rustc 1.95.0:
   1,244 debug and 1,245 release tests pass.
 - **The specification's sentences.** `spec_text.rs` finds each of them in the text and runs its
   programs.
+- **With #44 merged in** (F16), at `62fa590`: 1,257 debug and 1,258 release tests pass, and 40,000
+  generated programs with new seeds (100601 to 100606) give no finding.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
   other programs come back exactly, and 5,200 edited files give no internal error. It
   asked for the append above.
