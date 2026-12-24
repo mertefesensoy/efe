@@ -444,6 +444,25 @@ starts. An
 `untyped` global holds a weak value, so its type is `{integer}` or `{float}`, and each
 `global.get` converts it to the use's type.
 
+**No function that a global's body can reach reads that global or a later one**
+(decision 295). So a backend can compute the globals in the printed order,
+before `main`, without checking whether one it reads is there yet.
+
+- **Reads.** A function reads a global with `global.get`, or by naming it as a
+  size (`@N`) in a type in its text: a parameter's, its result's, a slot's or
+  an op's. A type that names a struct, enum or layer also reads the globals its
+  layout names, and those of the layouts that one names. A global's own type
+  counts as its body's.
+- **Reaches.** A body reaches the function of each `call` in it, and what that
+  one reaches, in every region, whether or not it runs. The initializers of a
+  layer's members are such calls, before its `layer.new`.
+- **Methods found by name.** `call.method %b.m` reaches the method `m` of every
+  layer that has one and that exists by then: some function that some global's
+  body can reach has a `layer.new` of it. Where the value is held, as in a list
+  or another global, makes no difference. A method reached this way can have a
+  `layer.new` of another layer, whose methods then count too, so this is
+  repeated until nothing new is found.
+
 ```efe-ir
 global @A: {integer} untyped @3:1..3:15 {
   %0 = global.get @B : {integer} @3:9..3:10

@@ -1,0 +1,7 @@
+let N = f(ones(3));
+struct S { x: tensor[f32; M]; }
+fn id[type T](x: T) -> T { x }
+fn f(u) -> i64 { let s = id(S(x: u)); let o = Option.Some(v: id(s)); match o { Option.Some(v) => len(v.x), Option.None => 0 } }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

@@ -1,0 +1,5 @@
+let N = f(ones(7));
+fn f(u) -> i64 { let x: tensor[f32; 2 * M + 1] = u; len(x) }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

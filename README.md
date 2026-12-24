@@ -390,7 +390,7 @@ error: matmul inner dimensions don't match
 | Item | What it is |
 |------|------------|
 | `check(src, &file, &resolved) -> CheckOutput` | Checks a parsed and resolved file. Never panics; treats `Error` nodes and unresolved names as already reported. |
-| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start), `untyped_constants` (the constants each use of which adapts to its context), `weak` (the values no context typed, whose type the table gives as its default). `type_at(span)`, `is_weak(span)`, `has_errors()`. |
+| `CheckOutput` | `types` (every expression's type, sorted by span, each span once), `diagnostics` (sorted by span start), `untyped_constants` (the constants each use of which adapts to its context), `weak` (the values no context typed, whose type the table gives as its default), `constant_order` (the top-level constants in the order they are computed). `type_at(span)`, `is_weak(span)`, `has_errors()`. |
 | `CheckError` | `kind` (`CheckErrorKind`), `message`, `span`, `line`, `col`, `label` (the note after the carets), `hint`. Implements `Display` and `std::error::Error`. |
 | `render_check_error(src, &err)` | The lexer's caret format, with the label after the carets. |
 | `type_text(&ty, &resolved)` | A type as you would write it: `tensor[bf16; B, _, 4 * D]`, `f32`, `Batch[B, T]`. |
@@ -871,7 +871,14 @@ error: matmul inner dimensions don't match
     integer type: `i32` in `0..n` with `n: i32`, and `i64` when the bounds are
     literals.
 - **Constants** are checked in dependency order, so each can use the ones it
-  depends on. A cycle (`let A = B; let B = A;`) is an error.
+  depends on. They are computed before `main`, each after every constant it
+  needs, also through the functions it calls, in any module (decision 293).
+  - A cycle is an error that shows the path, also through a branch that never
+    runs: with `let N = f(); fn f() -> i64 { M } let M = g(); fn g() -> i64 { N }`,
+    ``constant `N` is defined in terms of itself: `N` → `f` → `M` → `g` → `N` ``.
+  - A method called on a value of unknown type counts as every method of that
+    name whose layer some constant's code makes (decision 296). Annotate the
+    value with its layer to count only that one.
 
 More examples, as `efe check` prints them:
 
@@ -1090,8 +1097,8 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `local.set $x, index_set(local.get $x, [i, j], v)`, and `s.f = v` uses
   `field_set` the same way. The value is evaluated first, then the indices,
   as in Rust.
-- **Constants** are evaluated once, before `main`, in dependency order with
-  ties in source order. An untyped constant (`let WARMUP = 1_000;`) is weak
+- **Constants** are evaluated once, before `main`, each after all that its
+  code can read, with ties in source order. An untyped constant (`let WARMUP = 1_000;`) is weak
   (`global @WARMUP: {integer} untyped`), computed as a local constant is,
   and each use converts it to the type the checker gave that use.
 
@@ -1138,7 +1145,8 @@ known). Functions, globals, slots, layouts and field indices exist, and calls
 and constructions have one value per parameter, field or member; a
 `map.new`'s keys and values come in pairs (Stage G3c). No type is
 the already-reported `{error}`. Spans lie in the source and in their function.
-A function is marked `tape` exactly when it holds a `grad`.
+A function is marked `tape` exactly when it holds a `grad`. No function that a
+global's body can reach reads that global or a later one (decision 295).
 
 ## Running programs
 
@@ -2679,6 +2687,12 @@ The following are deliberately left out of v1:
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
     a 4,000-line function;
+  - Decisions 293 to 296: in `constants.rs`, constants that wait for each
+    other through functions, sizes, methods and layers, each way of making a
+    layer that a method found by name counts for, and `()`; in
+    `orderfuzz.rs`, 400 random programs whose constants, functions, layers
+    and modules come in two random orders, against a model of their own
+    (`EFE_ORDERFUZZ=20000` for more, `EFE_ORDERFUZZ_SEED` for another seed);
   - Stage G3b2, decision 197 and the review's fixes, in `carried.rs`: weak
     numbers converting at a change and at a boundary, with the item named;
     an untyped loop of 100,000 calls on a weak list in linear time; a weak

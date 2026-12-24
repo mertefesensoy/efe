@@ -16,8 +16,8 @@ It can already train models on the CPU.
 [pre-freeze plan](docs/self-hosting/pre-freeze.md), the Efe reader in `compiler/`:
 it reads the printed IR, checks it and prints it again, byte for byte, on every
 golden. What is left is the owner's Linux review, then a last commit that
-declares `efe-ir 1` frozen and pins it (decision 282). PRs 1 to 4d have merged (#31, #32, #33 and #35
-to #39), so the format is specified in
+declares `efe-ir 1` frozen and pins it (decision 282). PRs 1 to 4e have merged (#31,
+#32, #33, #35 to #39 and #41), so the format is specified in
 [`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md), and every value fits the type the IR
 prints for it, but for the two exceptions listed there.
 

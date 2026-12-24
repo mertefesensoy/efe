@@ -96,6 +96,45 @@ fn two_files_check_lower_and_run_with_public_types() {
     assert!(stderr(&p.command(&["run", "no_main.efe"], 1)).contains("has no `fn main()`"));
 }
 
+/// A module's constant can wait for the importing file's: an imported function
+/// calls a method by name, and the layer comes from the file that imports it
+/// (decisions 293 and 296).
+#[test]
+fn constants_wait_for_each_other_across_modules() {
+    let p = Project::new("constant_order");
+    p.file(
+        "util.efe",
+        "pub let BASE = start();\nfn start() -> i64 { LATE * 2 }\npub let LATE = 5;\npub fn ask(u) -> i64 { u.size() }\npub layer One { param w: tensor[f32; 1]; fn size(self) -> i64 { 1 } }\npub let ASKED = ask(One(w: [1.0]));\n",
+    );
+    let app = |last: &str| {
+        format!(
+            "import util;\nlet N = f();\nfn f() -> i64 {{ util.BASE + M }}\nlayer L {{ param w: tensor[f32; 1]; fn size(self) -> i64 {{ {last} }} }}\nlet M = util.ask(L(w: [1.0]));\nlet K = 7;\nfn main() {{ print(N, M, util.ASKED); }}\n"
+        )
+    };
+    p.file("app.efe", &app("K"));
+    let out = p.command(&["run", "app.efe"], 0);
+    assert_eq!(out.stdout, b"17 7 1\n");
+    let ir = String::from_utf8(p.command(&["ir", "app.efe"], 0).stdout).unwrap();
+    let order: Vec<&str> = ir
+        .lines()
+        .filter_map(|l| l.strip_prefix("global @")?.split_once(':').map(|x| x.0))
+        .collect();
+    assert_eq!(
+        order,
+        ["util.LATE", "util.BASE", "K", "util.ASKED", "M", "N"]
+    );
+
+    p.file("app.efe", &app("util.ASKED"));
+    let err = stderr(&p.command(&["check", "app.efe"], 1));
+    assert!(
+        err.contains(
+            "constant `util.ASKED` is defined in terms of itself: `util.ASKED` → `util.ask` → `L.size` → `util.ASKED`"
+        ),
+        "{err}"
+    );
+    assert!(err.contains("util.efe:6:9"), "{err}");
+}
+
 #[test]
 fn imported_typed_initializers_fold_to_their_runtime_values_in_patterns() {
     let p = Project::new("patterns");

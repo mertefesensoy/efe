@@ -1,0 +1,8 @@
+layer In { param w: tensor[f32; 3]; fn size(self) -> i64 { M } }
+layer Out { param a: In = In(w: ones(3)); fn go(self) -> _ { self.a } }
+fn ask(u) -> i64 { u.size() }
+fn deep(o: Out) -> _ { (o + o).a }
+let N = ask(deep(Out()));
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

@@ -63,6 +63,7 @@ mod bit_calls;
 pub mod bits;
 mod builtins;
 mod checker;
+mod const_order;
 mod consts;
 pub mod decimal;
 pub mod dim;
@@ -105,6 +106,10 @@ pub struct CheckOutput {
     /// to its context, so the type table gives each use its own type.
     /// Sorted.
     pub untyped_constants: Vec<DefId>,
+    /// Every top-level constant, in the order they are computed: each after the
+    /// constants it needs, those that the functions it calls read included, and
+    /// otherwise in source order.
+    pub constant_order: Vec<DefId>,
     /// The locals that adapt to each use like an untyped constant (decision
     /// 128): an immutable `let` without an annotation whose value is a
     /// constant expression (number literals, arithmetic and bit operators,
@@ -197,6 +202,7 @@ fn check_file<'a>(file: &File<'a>, checker: checker::Checker<'a, '_>) -> CheckOu
         types: out.types,
         diagnostics: out.errors,
         untyped_constants: out.untyped,
+        constant_order: out.constant_order,
         adaptive_locals: out.adaptive,
         weak: out.weak,
         patterns: out.patterns,

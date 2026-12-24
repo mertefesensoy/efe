@@ -152,7 +152,11 @@ impl<'a> Checker<'a, '_> {
                 return self.compare_records(op, &a, &b, lhs, rhs);
             }
             (a, b) if matches!(a, Ty::Layer { .. }) || matches!(b, Ty::Layer { .. }) => {
-                return self.layer_arithmetic(op, &a, &b, span, lhs, rhs);
+                let ty = self.layer_arithmetic(op, &a, &b, span, lhs, rhs);
+                if let Ty::Layer { def, .. } = ty {
+                    self.layers_made.push((span, def));
+                }
+                return ty;
             }
             (a, b) if matches!(a, Ty::Str) || matches!(b, Ty::Str) => {
                 return self.text_op(op, &a, &b, lhs, rhs);
