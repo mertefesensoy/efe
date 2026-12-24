@@ -89,7 +89,7 @@ fn code(c: encode.Code) -> str {
     out = out + "|";
     for f in c.fixups {
         let kind = if f.call { "call" } else { "rip" };
-        out = out + f" {f.at}:{kind}:{f.name}:{f.add}:{f.line}:{f.col}";
+        out = out + f" {f.at}:{kind}:{f.name}:{f.add}:{f.after}:{f.line}:{f.col}";
     }
     for j in c.jumps {
         out = out + f" {j.at}:{j.op}:L{j.to}:{j.line}:{j.col}";
@@ -567,8 +567,6 @@ mov xmm0, rax
     7: expected a register of 8, 16, 32 or 64 bits or an address with its size, but found an `xmm` register
 mov xmmword ptr [rax], xmm1
     7: expected a register of 8, 16, 32 or 64 bits or an address with its size, but found `xmmword ptr […]`
-cmp dword ptr [rip + global.x - 2147483648], 5
-    24: expected `global.x` with a number from -2147483647 to 2147483647, but found -2147483648
 push [rax]
     8: expected a 64-bit register, but found an address without a size
 movabs rax, [rbx]
@@ -602,26 +600,28 @@ fn bad_instructions() {
     assert_eq!(got, errors);
 }
 
-/// What is noted for a name or a jump: `offset:kind:name:addend:line:column` and
-/// `offset:opcode:label:line:column`. A name's addend is less the bytes of the immediate
-/// after the field.
+/// What is noted for a name or a jump: `offset:kind:name:addend:after:line:column`,
+/// where `after` counts the bytes after the field, and `offset:opcode:label:line:column`.
 #[test]
 fn names_and_jumps() {
     let expected = [
-        ("call fn.f", "1:call:fn.f:0:7:8"),
+        ("call fn.f", "1:call:fn.f:0:0:7:8"),
         (
             "mov rax, qword ptr [rip + str.1 - 8]",
-            "3:rip:str.1:-8:7:29",
+            "3:rip:str.1:-8:0:7:29",
         ),
         (
             "cmp dword ptr [rip + global.x + 4], 5",
-            "2:rip:global.x:3:7:24",
+            "2:rip:global.x:4:1:7:24",
         ),
         (
             "imul rax, qword ptr [rip + rt.x], 1000",
-            "3:rip:rt.x:-4:7:30",
+            "3:rip:rt.x:0:4:7:30",
         ),
-        ("mov word ptr [rip + global.x], 7", "3:rip:global.x:-2:7:23"),
+        (
+            "mov word ptr [rip + global.x], 7",
+            "3:rip:global.x:0:2:7:23",
+        ),
         ("jmp .L3", "0:235:L3:7:7"),
         ("jne .L12", "0:117:L12:7:7"),
         ("mov rax, qword ptr [rbx + 8]", ""),
@@ -631,4 +631,44 @@ fn names_and_jumps() {
     for ((line, later), got) in expected.iter().zip(&got) {
         assert_eq!((&*got.later, &*got.error), (*later, "0:0:"), "{line}");
     }
+}
+
+/// How far `name + n` may go, for each number of bytes after the field. LLVM is no
+/// reference here: where the field can't hold the number, it writes the low 32 bits
+/// without a word. So the expected bytes are worked out here.
+#[test]
+fn far_from_a_name() {
+    const FORMS: [(&str, &str, &str, i64); 5] = [
+        ("mov rax, qword ptr [", "]", "48 8B 05", 0),
+        ("lea rax, [", "]", "48 8D 05", 0),
+        ("cmp dword ptr [", "], 5", "83 3D", 1),
+        ("mov word ptr [", "], 5", "66 C7 05", 2),
+        ("mov dword ptr [", "], 5", "C7 05", 4),
+    ];
+    let (mut lines, mut expected) = (Vec::new(), Vec::new());
+    for (start, end, code, after) in FORMS {
+        let first = -(1_i64 << 31) + after;
+        let last = (1_i64 << 31) - 1;
+        for n in [first - 1, first, first + 1, last - 1, last, last + 1] {
+            let sign = if n < 0 { '-' } else { '+' };
+            lines.push(format!("{start}rip + str.1 {sign} {}{end}", n.abs()));
+            expected.push(if n < first || n > last {
+                let column = 3 + start.len() + "rip + ".len();
+                format!("7:{column}: expected `str.1` with a number from {first} to {last}, but found {n}")
+            } else {
+                let mut bytes = code.to_owned();
+                let field = i32::try_from(n - after).expect("four bytes");
+                let immediate = &5_u32.to_le_bytes()[..usize::try_from(after).expect("a count")];
+                for b in field.to_le_bytes().iter().chain(immediate) {
+                    bytes.push_str(&format!(" {b:02X}"));
+                }
+                bytes
+            });
+        }
+    }
+    let got: Vec<String> = encode(&lines)
+        .into_iter()
+        .map(|e| if e.error == "0:0:" { e.bytes } else { e.error })
+        .collect();
+    assert_eq!(got, expected);
 }

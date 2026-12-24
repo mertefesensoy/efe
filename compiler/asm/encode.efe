@@ -20,15 +20,17 @@ pub struct Code {
     problem: object.Problem;
 }
 
-/// A field of four bytes that waits for a name's address. It holds what is added to the
-/// distance from the field's end to the name, as in the relocation `Rel32`.
+/// A field of four bytes that waits for a name's address. The processor counts from the
+/// instruction's end, so the distance is the name's address and `add`, less
+/// `at + 4 + after`. The field holds `add - after`, which is what `Rel32` wants there.
 pub struct Fixup {
     /// The field's offset in `Code.bytes`.
     at: i64;
     name: str;
-    /// The value in the field: the addend, less the bytes between the field's end and
-    /// the instruction's, because the processor counts from there.
+    /// What the text adds to the name's address.
     add: i64;
+    /// How many bytes of the instruction follow the field: those of its immediate.
+    after: i64;
     /// True for the target of a `call`, which has to be in `.text`.
     call: bool;
     line: i64;
@@ -231,11 +233,12 @@ fn modrm(c0: Code, row: table.Row, rex: i64, reg: i64, rm: inst.Arg, line: inst.
         inst.Operand.Rip(to, ..) => {
             c = opcode(c, row.prefix, rex, row.op);
             c.bytes = push(c.bytes, u8((reg << 3) | 5));
-            let add = to.add - row.tail;
-            if add < lowest(32) {
-                return fail(c, line.number, to.col, f"expected `{to.text}` with a number from {lowest(32) + row.tail} to {highest(64)}, but found {to.add}");
+            // LLVM doesn't report this one: it writes the low 32 bits.
+            let first = lowest(32) + row.tail;
+            if to.add < first || to.add > highest(64) {
+                return fail(c, line.number, to.col, f"expected `{to.text}` with a number from {first} to {highest(64)}, but found {to.add}");
             }
-            c = field(c, to, add, false, line.number);
+            c = field(c, to, row.tail, false, line.number);
         }
         _ => {}
     }
@@ -284,11 +287,11 @@ fn distance(c0: Code, op: i64, arg: inst.Arg, line: inst.Line) -> Code {
     c
 }
 
-/// Four bytes that wait for the address of `to`.
-fn field(c0: Code, to: inst.Name, add: i64, call: bool, line: i64) -> Code {
+/// Four bytes that wait for the address of `to`, with `after` more to come.
+fn field(c0: Code, to: inst.Name, after: i64, call: bool, line: i64) -> Code {
     let mut c = c0;
-    c.fixups = push(c.fixups, Fixup(at: len(c.bytes), name: to.text, add: add, call: call, line: line, col: to.col));
-    c.bytes = little(c.bytes, add, 4);
+    c.fixups = push(c.fixups, Fixup(at: len(c.bytes), name: to.text, add: to.add, after: after, call: call, line: line, col: to.col));
+    c.bytes = little(c.bytes, to.add - after, 4);
     c
 }
 
