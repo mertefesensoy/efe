@@ -104,6 +104,23 @@ fn the_same_text_twice() {
     assert_ne!(got[0], got[1]);
 }
 
+/// An error marks at least one character, even if its place is empty. `efe ir` gives no op
+/// such a place so far, so the IR is changed here.
+#[test]
+fn marks_at_least_one_character() {
+    let mut p =
+        program("fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\nfn main() { add(1, 2); }\n");
+    let places = |p: &Program| {
+        let got = compile(std::slice::from_ref(p)).remove(0);
+        let at = got.find("places.0:\n").expect("the table") + 10;
+        got[at..].lines().next().expect("an entry").to_owned()
+    };
+    assert_eq!(places(&p), "  .long 0, 5, 5");
+    assert!(p.ir.contains("@2:5..2:10"), "{}", p.ir);
+    p.ir = p.ir.replace("@2:5..2:10", "@2:5..2:5");
+    assert_eq!(places(&p), "  .long 0, 5, 1");
+}
+
 /// The driver, as a user starts it: it reads the files, and writes the same text or says
 /// why there is none.
 #[test]

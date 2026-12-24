@@ -1,12 +1,14 @@
 # The native backend, increment 1: the first executable
 
 - **Date:** 2026-12-24
-- **Status:** the plan and all 16 departures from the design are accepted by the owner. The slice, S1 to S5, is being built
+- **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and waits for its check and the
+  owner's review. Nothing after it is started
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. "Section 7" and the like mean its sections. This page
+planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed at the end of the slice is 394db8e.** From there
+the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
 says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
 Decisions are called `backend-1`, `backend-2` and so on.
@@ -42,7 +44,7 @@ inside one of them.
 | `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S3). |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). |
-| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command (S3). |
+| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5). |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, two goldens, and small tools in Efe for the tests (S1). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -666,8 +668,34 @@ with a carriage return, tabs and a character of two bytes before the carets, a g
 10, 11 and 12 calls on the way to the error. `wide.efe` is compared with `u128` on 625 pairs of words and with `unsigned_abs` on 106 numbers, on every system. Three faults put into the
 runtime show an internal error with a place of the program, one while another is reported, and one after `main` has ended.
 The scan has the rules that `backend.md` got with 14f51a4 too: nothing touches the 16 bytes from `[rbp]` on, or lies outside of the frame from `rsp`; the probe's mark needs `sub rcx, 4096` before it; no
-mark in `raw.s`; `rt.free.object` only with its mark. It finds all 114 planted lines, and none of 39 right ones. The runtime's list of ops lost seven that it doesn't use. Dropping any other one stops the
+mark in `raw.s`. It finds all 106 planted lines, and none of 36 right ones. The runtime's list of ops lost seven that it doesn't use. Dropping any other one stops the
 runtime (tried by hand, one at a time). **Not checked in S4:** an error of stdout, and reports with a line of 100 or more.
+
+**S5.** Stdout and stderr that can't be written, a reader that goes away, one file for both, short writes, no stdout at all, the driver through the `efe` command, the same text twice in one process, and
+constants on both sides of 32 bits.
+
+**51 faults were planted,** one at a time in the committed sources, with both test files after each (`_lead\probes\backend\s5\plant.py`, results in `plant.log` and `plant2.log`). They are all of the plan's list for the
+slice, the one for blocks, and 26 more. **Five weren't noticed at first,** and each has a test now:
+
+| Fault | Why nothing noticed | Now |
+|---|---|---|
+| The blanks under a line counted in bytes | They are as many either way. Only a tab after a character of two bytes shows it | `reports` has such a line |
+| Error 109 of Windows taken for an error | A pipe whose reader is gone gives 232 here | `ends_quietly_without_a_reader` |
+| Error 6 taken for an error | With the handle 0, `flush` never asks: 0 also means that an error is being reported | `runs_without_stdout` has the handle -1 too |
+| `_start` doesn't store the end of the chain of frames | Windows starts a program with 0 in `rbp`, so the chain ends all the same | `the_whole_text` has the text of `_start` |
+| No caret for an empty place | `efe ir` gives no op an empty place | `marks_at_least_one_character` |
+
+Two were planted wrongly the first time, so that the backend refused its own runtime or didn't compile. Both were repeated. The path for blocks that stops only where nothing is called was noticed by one case at
+first. The random graphs find it too since their deepest blocks can be deeper than the calls. Without its flag, a second internal error ran for over 5 minutes, and the script ended it.
+
+**42 random programs** with 24 functions and 40 cases each gave the interpreter's stdout, stderr and status in all 1,680 cases, 488 of them with an overflow (`rand.py`, by hand, in release, with a copy of 109c2a8;
+seeds 1 to 6 and 100 to 135). They have `+`, `==`, `if`, `return`, calls with up to 6 arguments, labels, and names outside ASCII. They aren't in Cargo.
+
+**How large it became,** in lines of files, with comments: 2,047 in `compiler/backend/` and the driver, 558 in `runtime/*.efe`, 93 in `raw.s`, and about 2,500 for tests. The text of `slice.efe` has 4,395 lines of assembly, 3,623 of them
+from the runtime. The plan estimated 4,700 for all of increment 1, with a throwaway runtime of 63 functions and 1,273 lines of IR. The slice's runtime has 49 and 19 of `raw`, and 1,155 lines. So increment 1 will become
+larger than estimated.
+
+**Not checked in the slice:** any run on another machine, Linux and macOS (only CI will show them), a console as stdout (the tests have pipes and files), a pipe that doesn't wait, and any timing on a quiet machine.
 
 ## 7. Related Docs
 
