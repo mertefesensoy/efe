@@ -558,6 +558,19 @@ meet one. The 20th fault showed that a term did nothing: the first sum of `ln |x
 *For `pow64`* 20 faults, of which 19 are noticed. With the last, a result is 0 from `e^-745` on instead of `e^-746`. The exact
 result there is at most 0.569 of the smallest `f64`, so the error is within the 0.58 that the test allows.
 
+### Where this stopped (2026-12-24, 19:19)
+
+The owner stopped all tracks because usage ran low. Written by the lead from the commits and logs.
+
+- **All arguments in `f32`:** `exp` is through, all 4,096 parts. Of `log`, 3,946 are right, 0 to 3945. Parts 3946 to 4095 are left, then `tanh`, `sin` and `cos`
+  (steps 2 to 5 above). The log is `_lead\probes\math\all-647d48c.log`, and the run goes on from there.
+- **`f64` and the powers** are written for `f32` and `f64`, with the tests named above. The long sweep over `f64` at ae1288f had only started.
+- **`cargo test --workspace` hasn't passed on this branch yet.** An earlier run failed at a timing test in `efe_interp/tests/maps.rs`, on a busy
+  machine. The repeat found no free slot five times and was stopped while it built.
+- **Open:** the hard cases for `sin`, `cos` and `tanh`, and the run on Linux and macOS in CI.
+- **The independent check** of `exp` and `log` (ed835cf) is a draft (`_lead\probes\math-check\draft.md`). So far: two arguments near 1 where a
+  distance in the reference file is off by one unit, and a section `[f64]` that a header names and that isn't there.
+
 ## 7. Related Docs
 
 - [Compiler and runtime plan](../self-hosting/compiler.md)
