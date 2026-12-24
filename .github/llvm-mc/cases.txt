@@ -214,3 +214,12 @@ C5 F8 77 | | vzeroupper
 49 11 D2 | | adc r10, rdx
 49 83 D2 00 | | adc r10, 0
 48 F7 EA | | imul rdx
+
+# Spellings that the contract leaves open, proposed for draft 7: a number alone in brackets with
+# its sign, blanks between tokens, and numbers that count by their value.
+48 8B 04 25 F0 FF FF FF | | mov rax, qword ptr [-16]
+C3 | | fn.a :\nret
+F3 A4 | | rep  movsb
+C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC C3 | | fn.a:\nret\n.p2align 4, 204\nfn.b:\nret
+48 8D 04 CB | | lea rax, [rbx + rcx*0x8]
+B8 00 00 00 00 | | mov eax, -0
