@@ -3,14 +3,11 @@
 [Compiler plan](compiler.md) · [Runtime](runtime.md) · [IR specification](../ir/efe-ir-1.md) ·
 [Record](../implementations/2026-12-24-backend-design.md)
 
-**Status:** design, 2026-12-24, for an outside review. No backend code exists, and none is written
-before that review. The seed described here is `main` at 17c4f1f. The IR is `efe-ir 1` as it will be
-frozen, with the fifteen clarifications the owner accepted on 2026-12-24 (F1 to F15). F12 and F13
-also change the seed: the sum of nothing, and which of two equal zeros `max`, `min` and `minimum`
-give. So do F14 and F15: the limits of a `get_or` that moves, and the operands of `maximum` and
-`minimum`. This document describes the seed after these changes, and says where the seed of 17c4f1f
-still differs. It also follows PR 43, a draft that isn't merged, on loops, sizes and powers, and
-marks each place.
+**Status:** 2026-12-24. An outside review passed, and its five changes are in. Backend code starts
+with increment 1 ([section 12](#12-instructions-and-increments)). The IR is `efe-ir 1` as it will be
+frozen, with the sixteen clarifications that the owner accepted (F1 to F16). `main` at a24b0b4 has
+F12 to F15 and the rules for loops, sizes and powers (decisions 297 to 304). **F1 and F16 are still
+to come in the seed,** and the places that they change say so.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -302,7 +299,7 @@ Fields come in declared order, each aligned to its size.
 | Struct | header, +16 the fields | below |
 | Enum | header with the variant in the tag, +16 the variant's fields | below |
 | Layer | exactly as a struct: `param` and `buffer` members in declared order, each by its declared type, which can be a scalar, a string or a list too | below |
-| `range` | header, +16 start, +24 end, +32 the code of the start, +36 the code of the end, 4 bytes each, and 0 for a bound that is missing. A range keeps the types of its bounds (PR 43, not merged) | 48 |
+| `range` | header, +16 start, +24 end, +32 the code of the start, +36 the code of the end, 4 bytes each, and 0 for a bound that is missing. A range keeps the types of its bounds (decision 297) | 48 |
 | Tensor | header with the rank in the tag, +16 number of elements, +24 address of the first element, +32 owner, +40 the sizes, 8 each, then the elements | below |
 | Map | header, +16 live entries, +24 used entries, +32 capacity, +40 address of the entries, +48 address of the table, +56 table size less one | 64, and two blocks |
 
@@ -916,8 +913,7 @@ error.
 
 ### Loops over a range
 
-These are the rules of PR 43, which isn't merged. The seed at 17c4f1f runs too few steps above the
-largest `i64`.
+These are decisions 297 and 298.
 
 - **Both bounds have the variable's type:** nothing is checked. The loop compares the next number
   with the end, `jge` for signed types and `jae` for unsigned ones, as in `fn.squares`. Adding 1
@@ -929,6 +925,9 @@ largest `i64`.
 - **A variable of unknown type** takes the type of the bounds. Two typed bounds of different types
   are an error, also for an empty range. A weak bound takes the other's type, and two weak ones give
   `i64`. Then the check above follows.
+- **A variable whose type is a type parameter** is one of the last two kinds, and only the running
+  call knows which: it has the type that the parameter stands for in this call, or counts as unknown
+  if nothing has bound it. The hidden home of the parameter says that (see below).
 
 After such a check the loop runs up to and *including* the last number, and compares for equality
 before it adds 1. `253..256` with a `u8` variable runs three times, and there is no `u8` after 255.
@@ -952,11 +951,11 @@ What a body can't know from the text it finds in its arguments:
 
 - **Sizes** such as `N` in `tensor[f32; N]`: one hidden home each, -1 until something binds it. No
   dimension is negative or above 2^63 - 1, and making a tensor with a larger one is an error, also
-  an empty tensor (PR 43, not merged).
+  an empty tensor (decision 300).
 - **A size with arithmetic,** such as `4 * D + 1`, is computed in `i64` in its printed order,
   products before sums, with `jo` after every step. If a name in it isn't bound yet, it says
   nothing. If a step overflows, or a constant in it is past `i64`, no dimension has that size, and
-  the comparison fails (PR 43, not merged).
+  the comparison fails (decision 300). Every step counts, not only the result.
 - **Type and rank variables,** where a `check` or an item needs them: one hidden home with the
   address of a node, 0 until bound.
 - **Matching the arguments** happens at the function's entry, only for parameters whose types name
@@ -1348,8 +1347,7 @@ one word it would be -2, which fits `i8`.
   outside. It squares while bits of the exponent are left, and not once more after the last one. If
   a step passes 128 bits, the error is the other form,
   `` `10 ** 40` overflows `i64`, which holds … `` (run). An exponent above 2^32 - 1 is that error
-  too, but for the numbers 0, 1 and -1, whose powers repeat (PR 43, not merged). The seed at 17c4f1f
-  still stops at `1 ** 4294967296`.
+  too, but for the numbers 0, 1 and -1, whose powers repeat.
 
 **Weak integers** have a range of their own, from increment 2 on, since `let a = 10;` makes a number
 that stays weak until a use gives it a type:
@@ -1395,7 +1393,7 @@ can stop at the first.
   | `f64` | `f16` `bf16` `f8e4m3` `f8e5m2` | From its bits, with integers, as the seed's `round.rs` does. **Never through `f32`:** `f16(1.0004882812509095_f64)` has the bits 15361, and 15360 through `f32` (run) |
   | `f32` | the same | The same way, since it is an `f64` too. For whole tensors, K6 and K7 of section 12 |
   | An integer | `f32` `f64` | `cvtsi2ss` or `cvtsi2sd` from the 64-bit register. A `u64` of 2^63 or more is halved first, with the last bit set if a 1 was cut off, then converted and doubled |
-  | An integer | `f16` `bf16` `f8e4m3` `f8e5m2` | It is cut to its 53 leading bits, with the last one set if anything but zeros was cut off. That is an `f64`, which is then rounded as above. The nearest `f64` would be wrong: it can land exactly halfway (PR 43, not merged) |
+  | An integer | `f16` `bf16` `f8e4m3` `f8e5m2` | It is cut to its 53 leading bits, with the last one set if anything but zeros was cut off. That is an `f64`, which is then rounded as above. The nearest `f64` would be wrong: it can land exactly halfway (decision 299) |
 
 - **A scalar of another float type** beside a tensor is converted before an arithmetic op, to the
   type the op computes in: `f32`, or `f64` for an `f64` tensor. That holds for `maximum` and
@@ -1588,12 +1586,12 @@ which is exact, and the result is rounded once to the element type.
 | `norm` of a layer | No op of its own: the IR has a `sum` of squares for each parameter, `add`s in declared order, and one `sqrt` |
 
 - **Where a sum starts** (F12). `sum`, `mean` and `norm` start from their first term. Nothing gives
-  `0.0`, or NaN for `mean`, for an empty tensor and along an empty `axis`. The seed at 17c4f1f
-  starts at `-0.0`, and **only an empty input shows the difference:** `-0.0 + x` is `x` for every x,
-  so `sum([-0.0])` stays `-0.0`. In `softmax`, `cross_entropy` and `sample` nothing shows it: none
-  of their terms is ever `-0.0`, `softmax` of nothing has no results, and the other two refuse an
-  empty input. `@` and `unembed` start at `+0.0` as before, also over zero products. An integer sum
-  of nothing is 0.
+  `0.0`, or NaN for `mean`, for an empty tensor and along an empty `axis`. Before decision 301 the
+  seed started at `-0.0`, and **only an empty input shows the difference:** `-0.0 + x` is `x` for
+  every x, so `sum([-0.0])` stays `-0.0`. In `softmax`, `cross_entropy` and `sample` nothing shows
+  it: none of their terms is ever `-0.0`, `softmax` of nothing has no results, and the other two
+  refuse an empty input. `@` and `unembed` start at `+0.0` as before, also over zero products. An
+  integer sum of nothing is 0.
 - Which zero is the largest number, m, never shows in these three either. It is only subtracted
   before `exp`, or added to log(s).
 - The seed's code walks `@` row by row, and for each row over k and then j. Seen from one element,
@@ -1943,7 +1941,7 @@ need a row:
   well. `vpackusdw` reads its input as signed, so a lane with all 32 bits set is -1 to it, and
   becomes 0.
 - **A scalar beside a tensor** is converted once, before the loop, also in `maximum` and `minimum`
-  (F15). The seed at 17c4f1f still compares those two in `f64`, until EFE changes it.
+  (F15, decision 304).
 
 ```asm
 rt.raw.bf16_8:

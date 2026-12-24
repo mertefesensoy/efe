@@ -121,8 +121,9 @@ runtime may use only what its own increment compiles; a sample with exact produc
 **F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
 key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
 
-**PR 43** (draft, not merged) changes loops, sizes, powers and conversions in the seed. The document follows it
-where it says so: a loop's bounds may have other types than its variable, the first and the last number
+**PR 43** is merged (a24b0b4, decisions 297 to 304). It changes loops, sizes, powers and conversions in the seed, and
+it has F12 to F15. The document's rules were compared with the merged text. One was missing: a loop variable
+whose type is a type parameter. The others agree: a loop's bounds may have other types than its variable, the first and the last number
 are checked before the first step, a range keeps the types of its bounds, and a size past `i64` fits
 nothing.
 
