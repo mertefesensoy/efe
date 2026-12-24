@@ -171,6 +171,21 @@ Then what belongs before increments 3 and 4:
 - On a pipe that doesn't wait, the seed can also stop where a native program finishes. The text named only the other direction.
 - In gradual code, a list and a map may be checked whole before the part is back, like a struct.
 
+**The fifth check** (`backend-394db8e.md`), with the lead's order (`_lead\plans\backend-md-5.md`). It found the three things that may meet the 0 complete, and one gap:
+
+- **An old value that goes back into its own variable** brings the 0 back: `let saved = p; p.a = a + "x"; p = saved;`, if `p.a` was taken before. The text named a call,
+  another object and another variable as the places that aren't followed, but not the variable itself. My model had the gap too, because I had built its analysis after the
+  seed's, and the seed has it (F19). Now `p = w` counts as a read of all of `p`, and `q.p = w` as one of all of `q.p`. The seed keeps the second rule and not the first.
+- **The exception of the second rule needs a sentence more than the order gave it.** If the struct and the value come from one `local.get`, putting the part back replaces nothing. Then the
+  struct is itself an old value, and the first rule has to look at where it goes. I found this with IR written by hand (`net4\f19\hand\hand.ir`). The compiler makes no such IR today,
+  since each use of a variable gets its own `local.get`.
+- **A function that hands its parameter to `drop`, `sole` and the like** puts the demand on its callers, as with addresses. A function that returns `xs + 16`, and a variable that got it,
+  still pass, and are on the list. Refusing them would refuse `let mut p` for `fresh` too.
+- **Copies of `rsp` and `rbp` are refused** outside of four places, instead of being listed as unseen. It costs nothing: in the whole text of a program with its runtime there are three, in `_start`, in
+  `rt.report.finish` and in the stub for `WriteFile`. `lea` had to be in the rule too, since `lea rax, [rbp]` is the same copy.
+- Nothing stands between the two lines of a stack probe, not even a label, and an address starts with the object, not with a number.
+- The spelling that each rule accepts stands beside it. The order named `dec rcx` for `lea rcx, [rcx - 1]`. The contract has no `dec`, so the text says `sub rcx, 1` only.
+
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
 starts a program that way, and nothing can change it. The runtime's `math.exp` and a user's module of that name differ
@@ -274,6 +289,13 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   failed in 11 of 80 runs. The checker's own model, which also takes parts before branches and with early returns, was right with the new rule in 460 programs, as the review reports.
 - **The small points of the fourth check,** with that `efe.exe` (`net4\p10\rank.py` and `late.py`): 36 empty containers of `tensor[f32]`, `tensor[f32; _]`, `tensor[f32; 3]` and a struct with a tensor,
   of which 4 aren't Efe, because a tensor or such a struct can't be a key; and a pipe of 4,096 bytes whose reader comes late, three runs each for the seed and a C program.
+- **The model of section 6, after the fifth check** (`places.py`, `gen45.py` and `gen45.sh`, `net4\f19`), with the `efe.exe` of a24b0b4 (release, Windows): 780 functions of 79 IR files, 31 programs, the IR reader
+  on six files, and 1,600 random programs, 3,200 runs, none wrong and no object left. In 500 of them (seeds 82 to 86) an old value goes back, whole or in part, also in loops and behind an `if`. The seed gets
+  103 of these wrong, as well as `b1`, `b4`, `b5` and `b6` of the checker and the 45 programs that the checker had found. There the model with parts taken out gives what it gives without. If the first rule is left
+  out, 35 of the 45 fault. The second shows in `b2` and `b3`, and once in 60 random programs. Of 90 planted mistakes 88 were noticed. The table of linear loops didn't change.
+- **The two nets, after the fifth check:** the scan finds 130 of 130 planted pieces and accepts 35 harmless ones, the listings here, and of increment 1 (track/backend at 3045607) `raw.s`, `calls.s`, `slice.s` and
+  the whole text of `slice.efe` with its runtime, 4,395 lines, as the checker had compiled it. In `regions.s` it finds `mov rax, rbp`, since that test calls `raw.frame()` in a function of its own. The third net accepts 42 right
+  functions (not the `main` that calls them with bare numbers, so that they are in the IR) and the runtime of increment 1. Of 88 mistakes it finds 67, or 60 in a file that may call `plain`, `numbers`, `fresh` and `link`. Of the checker's 47 lines it is still 42.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
@@ -295,11 +317,11 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
-- **Not checked by anybody else yet:** the changes after the fourth check (`_lead\reviews\backend-7a4ab81.md`), which looked at B1 and at the changes after the third.
+- **Not checked by anybody else yet:** the changes after the fifth check (`_lead\reviews\backend-394db8e.md`), which looked at the changes after the fourth.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
-  those of the fourth but one: whether each line goes out at once waits for the owner.
+  those of the fourth but one: whether each line goes out at once waits for the owner. Also all five points after the fifth.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
-- With the seed of a24b0b4 only the checks for the third and the fourth check, F17 and the model have run (section 6). The other figures here come from 17c4f1f.
+- With the seed of a24b0b4 only the checks for the third, the fourth and the fifth check, F17 and the model have run (section 6). The other figures here come from 17c4f1f.
 
 ## 7. Related Docs
 
