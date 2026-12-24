@@ -1657,10 +1657,14 @@ rounded (read in `builtins.rs` and `rng.rs`):
 | `gelu` | q = ((k × x) × x) × x, then (0.5 × x) × (1 + tanh(c × (x + q))), with k = 0.044715 |
 | its c | √(2 / π), each step in the element's own type. In `f32` that is `0x3f4c4229`, one below the `f32` nearest to √(2/π). In `f64` it is `0x3fe9884533d43651`. |
 | `sigmoid` | 1 / (1 + exp(-x)) |
-| One draw of `normal`'s z | u = `unit`, v = `unit`. r = √(-2 × log(1 - u)), w = (2 × π) × v. It gives r × cos(w), and keeps r × sin(w) for the next draw of the same precision. All in `f64` |
-| `unit` | The top 53 bits of the next random word × 2^-53 for a typed `f64`, else the top 24 × 2^-24 |
+| One draw of `normal`'s z | u = `unit`, v = `unit`. r = √(-2 × log(1 - u)), w = (2 × π) × v. It gives r × cos(w), and keeps r × sin(w), with its precision, for the next draw of `normal`. If that has the other precision, the kept number is lost: there is one place for it, not two. `uniform`, `randint` and `sample` leave it alone. All in `f64` |
+| `unit` | The top 53 bits of the next random word × 2^-53 for a typed `f64`, else the top 24 × 2^-24. `sample` has its own rule |
 | `normal`, `uniform` | mean + std × z, and low + (high - low) × u, in `f64`. Unless the type is a typed `f64`, that is rounded to `f32`, and then to the type |
-| `sample` | The target is `unit` × the sum of the weights. The result is the first index whose running sum is above it. If rounding leaves none, it is the last index with a weight above 0 |
+| `sample` | The target is `unit` × the sum of the weights, one for each row, and **always with 53 bits,** also for logits in `f32`. The result is the first index whose running sum is above it. If rounding leaves none, it is the last index with a weight above 0 |
+
+The generator was written again from these lines, in Python: 14 draws of `normal` and `uniform` in
+mixed precision and 40 of `sample` are the seed's (run). With a kept number for each precision 11 of
+the 14 differ, and with 24 bits 5 of the 40.
 
 Grouping the powers of `gelu` as k × (x × x × x) changes x + q for 6,638 of 80,001 values of x
 between -4 and 4 (run, in C).
