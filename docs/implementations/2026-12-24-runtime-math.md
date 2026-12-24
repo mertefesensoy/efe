@@ -53,7 +53,7 @@ What the owner decided for this track:
 | 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | `exp` done; `log` lacks the check of most numbers below 0, which all give a NaN |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
 | 4 | `tanh` in `f32` | the same |
-| 5 | The five functions in `f64` | to do |
+| 5 | The five functions in `f64` (4.7) | planned |
 | 6 | `**` in `f32` and `f64` | to do |
 | 7 | What the narrow types still lack | to do |
 
@@ -254,6 +254,47 @@ The second part is at most `2^-3.5` of the result, and its rounding errors add u
 itself, so the sum is within `2^-53` of the exact result. Measured: at most `2^-54.8` at 18,000
 arguments. That is less precise than the others. But only about `2^27` arguments have a result that
 isn't trivial, and most of them are far better.
+
+### 4.7 The plan for `f64`
+
+**Target.** The owner accepted less than 1 ulp. The design below should give at most about 0.55 ulp, and
+0.65 for `tanh`. Each function gets a bound derived by hand and a measured error, and a test fails
+above the bound.
+
+**Design.** The same steps and tables as for `f32`. The result is again `high + low`, and the last
+addition rounds it. What changes, because an `f64` argument has 53 bits and not 24:
+
+| Function | Change |
+|---|---|
+| `exp` | A whole number up to 34,441 needs a first part of `ln2/32` with at most 37 bits. The power of 2 is multiplied in last, as two factors, so that a result next to the largest doesn't overflow on the way. A result below the normal range is first rounded to a multiple of its last bit, by adding and subtracting a power of 2: otherwise it would be rounded twice. |
+| `log` | `z c` no longer fits. `z` is split into 32 bits and the rest, both products are exact, and `r` has two parts. An argument below the normal range is multiplied by `2^54` first. |
+| `sin`, `cos` | 192 bits of `1/(2 pi)` instead of 128, from a table of 1,216. The fraction of the turn is added up from five pieces without loss, because the nearest `f64` to a multiple of `pi/2` leaves only about `2^-62` of it. |
+| `tanh` | The series serves arguments up to 1/4 and goes to `s^23`. At 1/16, where it ends for `f32`, the other formula is off by up to 0.6 ulp before the last rounding. |
+
+**Files.** `exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe` and `parts64.efe`. The `f32` files stay as they
+are, so the hashes of their code stay valid. New tables go into `tables.efe`: a hash covers only the
+tables that a module names.
+
+**Measuring without a full run.** 2^64 arguments can't be checked. Instead:
+
+1. *Reference points*, about 1,000 for each function in an `[f64]` section, by the same script as for `f32`. It gives the
+   nearest `f64` and what is left up to the exact value, so the test measures the error.
+2. *Sweeps.* A second file of integer arithmetic, `exact64.rs`, encloses the exact result to about `2^-50` of a
+   step. `cargo test` compares some ten thousand arguments with it, and a run by hand in a release
+   build many millions. An argument is `first + i * stride` as a pattern, so a sweep covers all sizes evenly or
+   any range closely.
+3. *The error before the last rounding*, from the operations repeated in Python with exact
+   fractions. The error of the result is at most that plus half a step.
+
+**Finding hard cases.** Two things make an argument hard:
+
+- *An angle near a multiple of `pi/2`*, where the reduction cancels nearly everything. For each exponent the
+  worst ones are multiples of a denominator in the continued fraction of `2^e / (pi/2)`, so the
+  script finds them exactly, as for `f32`.
+- *A result near the middle between two floats.* These aren't needed for a bound below 1 ulp, but
+  they show the largest error. The sweeps print the arguments with the largest errors. The
+  worst go into the reference file, where Python confirms them. This finds the worst of the arguments
+  tried, not of all.
 
 ## 5. Design Decisions
 
