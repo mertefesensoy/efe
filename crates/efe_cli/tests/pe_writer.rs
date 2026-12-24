@@ -927,16 +927,16 @@ fn unwind_tables_are_in_order_and_complete() {
     let no_rdata = edit(own, "").replace("symbol str.0 .rdata 0", "symbol str.0 .text 63");
     // `_start` is at 0x1000, and its code ends at 0x103F.
     let fits = [
-        (no_rdata, vec![0x1000..0x103F]),
+        (no_rdata, vec![(0x1000, 0x103F)]),
         // Without a gap, and with a large one. Each entry has a record of its own, whose
         // prologue has 4 bytes, so no function is shorter.
         (
             with_functions(&[[0, 16, 0], [16, 63, 8]]),
-            vec![0x1000..0x1010, 0x1010..0x103F],
+            vec![(0x1000, 0x1010), (0x1010, 0x103F)],
         ),
         (
             with_functions(&[[0, 4, 8], [59, 63, 0]]),
-            vec![0x1000..0x1004, 0x103B..0x103F],
+            vec![(0x1000, 0x1004), (0x103B, 0x103F)],
         ),
     ];
     let order = "entry 2 of .pdata starts before the end of entry 1";
@@ -998,7 +998,8 @@ fn unwind_tables_are_in_order_and_complete() {
                 .unwrap_or_else(|e| panic!("{e} for:\n{text}"));
             matches(&object(text), &file).expect("a sound program");
             let image = pe_image::check(&file).expect("a sound program");
-            assert_eq!(image.functions, *functions);
+            let found = image.functions.iter().map(|f| (f.start, f.end));
+            assert_eq!(found.collect::<Vec<_>>(), *functions);
         }
         for (text, want, line) in &refused {
             let error = folder.write(text).expect_err(want);
