@@ -1,0 +1,862 @@
+//! The executable writer in Efe, `compiler/pe/`, through its driver
+//! `compiler/pe_check.efe`.
+//!
+//! Every system checks the bytes: `pe_image` reads the program without any help from
+//! the writer, and [`matches`] compares what it finds with the object. Only Windows
+//! runs the programs, from Cargo's own folder for tests, `target/tmp`.
+
+mod pe_image;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use efe_interp::{Options, Stop};
+use efe_ir::Module;
+
+/// The contract's shared example, which prints `Hello, Efe!` and exits with 42.
+const HELLO: &str = include_str!("pe_files/hello.obj.txt");
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+// ----- Running the writer -----
+
+/// The writer's modules, each after the ones it imports.
+const MODULES: &[&str] = &["object", "pe/buffer", "pe/imports", "pe/write", "pe/read"];
+
+fn source(name: &str) -> String {
+    let path = root().join(format!("compiler/{name}.efe"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The program `entry`, which can import the writer's modules.
+fn compile(entry: &str) -> Module {
+    let mut sources = efe_resolve::Sources::default();
+    for name in MODULES {
+        let module = Some(name.replace('/', "."));
+        sources.push(module, format!("{name}.efe"), &source(name));
+    }
+    sources.push(None, "entry.efe".to_owned(), entry);
+    let parsed = sources.parse();
+    assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
+    let resolved = efe_resolve::resolve_sources(sources.text(), &parsed.file, &sources, None);
+    assert!(!resolved.has_errors(), "{:#?}", resolved.diagnostics);
+    let checked = efe_check::check_sources(sources.text(), &parsed.file, &resolved, &sources);
+    assert!(!checked.has_errors(), "{:#?}", checked.diagnostics);
+    let module =
+        efe_ir::lower_sources(&sources, &parsed.file, &resolved, &checked).expect("it lowers");
+    let broken = efe_ir::verify(&module);
+    assert!(broken.is_empty(), "{broken:#?}");
+    module
+}
+
+fn driver() -> &'static Module {
+    static DRIVER: OnceLock<Module> = OnceLock::new();
+    DRIVER.get_or_init(|| compile(&source("pe_check")))
+}
+
+/// Runs `f` on a thread as large as `efe run`'s.
+fn on_large_stack(f: impl FnOnce() + Send) {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, f)
+            .expect("spawn a worker");
+        if let Err(panic) = worker.join() {
+            std::panic::resume_unwind(panic);
+        }
+    });
+}
+
+/// What `program` prints, or the error it returns. Any other end than those two
+/// fails the test: no input may cause one.
+fn run(program: &Module, args: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let mut out = Vec::new();
+    match efe_interp::run_with_args(program, &args, &mut out, &Options::default()) {
+        Ok(end) => match end.error {
+            None => Ok(String::from_utf8(out).expect("the output is text")),
+            Some(e) => Err(e),
+        },
+        Err(Stop::Error(e)) => panic!("the writer itself stopped: {}", e.message),
+        Err(other) => panic!("unexpected stop: {other:?}"),
+    }
+}
+
+/// A folder of one test's own in `target/tmp`. It is removed at the end, unless the
+/// test fails: then what it wrote is worth a look.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(tag: &str) -> Self {
+        let name = format!("pe_{}_{tag}", std::process::id());
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        std::fs::create_dir_all(&path).expect("make a folder");
+        Self(path)
+    }
+
+    fn file(&self, name: &str) -> String {
+        let path = self.0.join(name);
+        path.to_str().expect("a UTF-8 path").to_owned()
+    }
+
+    /// The program for the object `text`, or the error, without the folder in it.
+    fn write(&self, text: &str) -> Result<Vec<u8>, String> {
+        let (input, output) = (self.file("in.txt"), self.file("out.exe"));
+        std::fs::write(&input, text).expect("write the object");
+        let _ = std::fs::remove_file(&output);
+        match run(driver(), &[&input, &output]) {
+            Ok(printed) => {
+                assert_eq!(printed, "", "the driver prints nothing");
+                Ok(std::fs::read(&output).expect("read the program"))
+            }
+            Err(e) => {
+                assert!(!Path::new(&output).exists(), "an error left a file: {e}");
+                let rest = e.strip_prefix(&input);
+                Err(rest
+                    .unwrap_or_else(|| panic!("no file named: {e}"))
+                    .to_owned())
+            }
+        }
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+// ----- What a program must be -----
+
+/// An object, read from its text by this test's own means.
+struct Object {
+    /// Name, alignment, size and bytes.
+    sections: Vec<(String, usize, usize, Vec<u8>)>,
+    symbols: Vec<(String, Place)>,
+    /// Section, offset, kind and symbol.
+    relocs: Vec<(String, usize, String, String)>,
+}
+
+enum Place {
+    In(String, usize),
+    Import(String, String),
+}
+
+/// Reads a text that the writer accepted, so its shape is right.
+fn object(text: &str) -> Object {
+    let mut o = Object {
+        sections: Vec::new(),
+        symbols: Vec::new(),
+        relocs: Vec::new(),
+    };
+    let n = |word: &str| word.parse::<usize>().expect("a number");
+    for line in text.lines().skip(1) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[0] {
+            "section" => {
+                let head = (words[1].to_owned(), n(words[3]), n(words[5]), Vec::new());
+                o.sections.push(head);
+            }
+            "symbol" => {
+                let place = Place::In(words[2].to_owned(), n(words[3]));
+                o.symbols.push((words[1].to_owned(), place));
+            }
+            "import" => {
+                let place = Place::Import(words[2].to_owned(), words[3].to_owned());
+                o.symbols.push((words[1].to_owned(), place));
+            }
+            "reloc" => o.relocs.push((
+                words[1].to_owned(),
+                n(words[2]),
+                words[3].to_owned(),
+                words[4].to_owned(),
+            )),
+            _ => {
+                let bytes = words
+                    .iter()
+                    .map(|w| u8::from_str_radix(w, 16).expect("a byte"));
+                let section = o.sections.last_mut().expect("a section before its bytes");
+                section.3.extend(bytes);
+            }
+        }
+    }
+    o
+}
+
+/// Checks `file` in every byte: that it is a sound program, that it holds `o` and
+/// nothing else, and that every relocated field leads where the object says.
+fn matches(o: &Object, file: &[u8]) -> Result<(), String> {
+    let image = pe_image::check(file)?;
+    let ensure = |ok: bool, why: &str| if ok { Ok(()) } else { Err(why.to_owned()) };
+
+    // The imports, DLL by DLL in the order of their first function.
+    let wanted: Vec<(&str, &str)> = o
+        .symbols
+        .iter()
+        .filter_map(|(_, p)| match p {
+            Place::Import(dll, name) => Some((dll.as_str(), name.as_str())),
+            Place::In(..) => None,
+        })
+        .collect();
+    let first = |dll: &str| wanted.iter().position(|(d, _)| *d == dll);
+    let mut ordered = wanted.clone();
+    ordered.sort_by_key(|(dll, _)| first(dll));
+    let found = image.imports.iter();
+    let found: Vec<_> = found.map(|i| (i.dll.as_str(), i.name.as_str())).collect();
+    ensure(found == ordered, "the imports differ")?;
+
+    // The sections: the object's, and an `.rdata` where only the imports need one.
+    let own = |name: &str| o.sections.iter().find(|s| s.0 == name);
+    let expected = [".text", ".rdata", ".data", ".bss"]
+        .into_iter()
+        .filter(|n| own(n).is_some() || (*n == ".rdata" && !wanted.is_empty()));
+    let names = image.sections.iter().map(|s| s.name.as_str());
+    ensure(names.eq(expected), "the sections differ")?;
+    ensure(
+        image.stack_reserve == 64 << 20 && image.stack_commit == 4096,
+        "the stack differs",
+    )?;
+
+    let address = |symbol: &str| -> u64 {
+        let place = o.symbols.iter().find(|(n, _)| n == symbol);
+        let at = match &place.expect("the symbol is there").1 {
+            Place::In(section, offset) => {
+                image.section(section).expect("just compared").rva + offset
+            }
+            Place::Import(dll, name) => {
+                let mut all = image.imports.iter();
+                let import = all.find(|i| i.dll == *dll && i.name == *name);
+                import.expect("just compared").slot
+            }
+        };
+        at as u64
+    };
+    ensure(image.entry as u64 == address("_start"), "the entry differs")?;
+
+    let memory = image.load(|i| 0x7FFE_0000_0000 + i.slot as u64);
+    for (name, align, size, bytes) in &o.sections {
+        let s = image.section(name).expect("just compared");
+        ensure(s.rva % align == 0, "a section isn't aligned")?;
+        let mut want = bytes.clone();
+        want.resize(*size, 0);
+        for (_, offset, how, symbol) in o.relocs.iter().filter(|r| r.0 == *name) {
+            assert_eq!(how, "rel32", "no other relocation is accepted yet");
+            let field = &mut want[*offset..offset + 4];
+            let addend = i32::from_le_bytes((&*field).try_into().expect("4 bytes"));
+            let signed = |n: u64| i64::try_from(n).expect("an address in the program");
+            let next = signed((s.rva + offset + 4) as u64);
+            let distance = signed(address(symbol)) + i64::from(addend) - next;
+            let distance = i32::try_from(distance).map_err(|e| e.to_string())?;
+            field.copy_from_slice(&distance.to_le_bytes());
+        }
+        // In `.rdata` the import tables follow, at the next multiple of 16.
+        let end = match image.tables {
+            Some(tables) if name == ".rdata" => {
+                want.resize(size.next_multiple_of(16), 0);
+                tables
+            }
+            _ => s.rva + s.size,
+        };
+        if memory[s.rva..end] != want[..] {
+            return Err(format!("the contents of {name} differ"));
+        }
+    }
+    if own(".rdata").is_none() {
+        let start = image.section(".rdata").map(|s| s.rva);
+        ensure(image.tables == start, "something is before the imports")?;
+    }
+    Ok(())
+}
+
+/// `HELLO` with `from`, which it has exactly once, replaced by `to`.
+fn changed(from: &str, to: &str) -> String {
+    assert_eq!(HELLO.matches(from).count(), 1, "{from:?}");
+    HELLO.replace(from, to)
+}
+
+// ----- Tests -----
+
+/// Every module of the writer is compiled here, and nothing else is there.
+#[test]
+fn the_writer_s_modules_are_listed() {
+    let files = std::fs::read_dir(root().join("compiler/pe")).expect("read compiler/pe");
+    let mut names: Vec<String> = files
+        .map(|e| {
+            let name = e.expect("an entry").file_name();
+            format!("pe/{}", name.to_string_lossy())
+        })
+        .collect();
+    names.sort();
+    let of_folder = MODULES.iter().filter(|m| m.starts_with("pe/"));
+    let mut listed: Vec<String> = of_folder.map(|m| format!("{m}.efe")).collect();
+    listed.sort();
+    assert_eq!(names, listed);
+}
+
+#[test]
+fn the_shared_example_is_a_sound_program_with_the_same_bytes_twice() {
+    on_large_stack(|| {
+        let folder = Folder::new("twice");
+        let first = folder.write(HELLO).expect("it is written");
+        assert_eq!(first.len(), 1536);
+        matches(&object(HELLO), &first).expect("a sound program");
+        assert_eq!(folder.write(HELLO).expect("it is written"), first);
+    });
+}
+
+/// The bytes of `file`, 16 to a line after their place. Lines of zeros are left out,
+/// and the last line has the size.
+fn listing(file: &[u8]) -> String {
+    let mut out = String::new();
+    for (i, row) in file.chunks(16).enumerate() {
+        if row.iter().any(|&b| b != 0) {
+            let bytes: Vec<String> = row.iter().map(|b| format!("{b:02x}")).collect();
+            out += &format!("{:06x}  {}\n", i * 16, bytes.join(" "));
+        }
+    }
+    out + &format!("{} bytes\n", file.len())
+}
+
+/// The same bytes on every system. `EFE_BLESS=1` rewrites the listing: read the
+/// difference, and run the program on Windows, before it is committed.
+#[test]
+fn the_shared_example_has_the_golden_bytes() {
+    on_large_stack(|| {
+        let folder = Folder::new("golden");
+        let found = listing(&folder.write(HELLO).expect("it is written"));
+        let path = root().join("crates/efe_cli/tests/pe_files/hello.exe.txt");
+        if std::env::var_os("EFE_BLESS").is_some() {
+            std::fs::write(&path, &found).expect("write the listing");
+        }
+        let golden = std::fs::read_to_string(&path).expect("read the listing");
+        assert_eq!(found, golden.replace("\r\n", "\n"));
+    });
+}
+
+/// Each byte of the file has one right value, and the checks know it. Otherwise a
+/// mistake of the writer in that byte would go unseen.
+#[test]
+fn a_change_of_any_byte_is_noticed() {
+    on_large_stack(|| {
+        let folder = Folder::new("bytes");
+        let file = folder.write(HELLO).expect("it is written");
+        let o = object(HELLO);
+        matches(&o, &file).expect("the file itself passes");
+        for i in 0..file.len() {
+            for flip in [0x01, 0x20, 0x80, 0xFF] {
+                let mut other = file.clone();
+                other[i] ^= flip;
+                let seen = matches(&o, &other).is_err();
+                assert!(seen, "byte {i:#x} can be {:#04x}", other[i]);
+            }
+        }
+        for cut in [0, 1, 511, 512, 1024, 1535] {
+            assert!(matches(&o, &file[..cut]).is_err(), "cut to {cut} bytes");
+        }
+        let mut longer = file.clone();
+        longer.resize(file.len() + 512, 0);
+        assert!(matches(&o, &longer).is_err(), "a longer file");
+    });
+}
+
+/// Objects whose sections and imports are laid out in other ways.
+#[test]
+fn other_layouts_are_sound_programs() {
+    let no_rdata = HELLO
+        .replace(
+            "section .rdata align 1 size 13\n  48 65 6c 6c 6f 2c 20 45 66 65 21 0d 0a\n",
+            "",
+        )
+        .replace("symbol str.0 .rdata 0", "symbol str.0 .text 63");
+    let variables = "section .data align 4096 size 3\n  01 02 03\nsection .bss align 16 size 70000\nsymbol _start";
+    let mut code = "section .text align 16 size 5000\n".to_owned();
+    for _ in 0..312 {
+        code += "  cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc\n";
+    }
+    code += "  cc cc cc cc cc cc cc cc\n";
+    let cases = [
+        ("no .rdata of its own", no_rdata.clone()),
+        ("variables", changed("symbol _start", variables)),
+        (
+            "variables and no .rdata",
+            no_rdata.replace("symbol _start", variables),
+        ),
+        (
+            "a relocation into .bss with an addend",
+            changed("symbol _start", variables)
+                .replace("symbol str.0 .rdata 0", "symbol str.0 .bss 65000")
+                .replace("48 8d 15 00 00 00 00", "48 8d 15 f0 ff ff ff"),
+        ),
+        (
+            "imports whose names have even and odd lengths",
+            HELLO
+                .replace("WriteFile", "WriteFileE")
+                .replace("kernel32.dll ExitProcess", "a.dll ExitProcess"),
+        ),
+        (
+            "DLLs in turn",
+            HELLO
+                .replace("kernel32.dll WriteFile", "user32.dll WriteFile")
+                .replace(
+                    "ExitProcess line 15\nreloc",
+                    "ExitProcess line 15\nimport __imp_X user32.dll X line 16\nreloc",
+                ),
+        ),
+        (
+            "17 bytes of .rdata, so that the tables start 15 later",
+            changed("size 13", "size 17").replace("21 0d 0a", "21 0d 0a 01 02 03\n  04"),
+        ),
+        (
+            "no imports and more than one page of code",
+            format!("object 1\n{code}symbol _start .text 4999 line 1\n"),
+        ),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("layouts");
+        for (name, text) in &cases {
+            let file = folder.write(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            matches(&object(text), &file).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    });
+}
+
+/// What the writer says about an object that it can't write, and about a broken one.
+#[test]
+fn an_object_that_cannot_be_written_names_the_reason_and_the_line() {
+    let bss = |size: u64| {
+        changed(
+            "symbol _start",
+            &format!("section .bss align 16 size {size}\nsymbol _start"),
+        )
+    };
+    // The `lea`'s addend. Its symbol is 0xFE7 bytes after the end of the field.
+    let addend = |bytes: &str| changed("48 8d 15 00 00 00 00", &format!("48 8d 15 {bytes}"));
+    // The same, from the start of the code, 0x19 bytes before the end of the field.
+    let back = |bytes: &str| addend(bytes).replace("rel32 str.0", "rel32 _start");
+    let cases: Vec<(String, &str)> = vec![
+        // The entry.
+        (
+            changed("symbol _start", "symbol _main"),
+            "the entry `_start` isn't defined",
+        ),
+        (
+            changed("_start .text 0", "_start .rdata 0"),
+            "the entry `_start` is in .rdata, and it must be in .text (line 4 of the assembly text)",
+        ),
+        (
+            changed("_start .text 0", "_start .text 63"),
+            "the entry `_start` is at the end of .text, where no code is (line 4 of the assembly text)",
+        ),
+        // A field that is too small, one byte beyond each end.
+        (
+            addend("19 f0 ff 7f"),
+            "`str.0` is 2147483648 bytes away here, and the field holds -2147483648 to 2147483647 (line 9 of the assembly text)",
+        ),
+        (
+            back("18 00 00 80"),
+            "`_start` is -2147483649 bytes away here, and the field holds -2147483648 to 2147483647 (line 9 of the assembly text)",
+        ),
+        // One byte more than fits in 2 GiB beside the three pages before it.
+        (
+            bss(0x7FFF_D001),
+            "the program needs 2147487744 bytes of memory, and a Windows program has at most 2147483648",
+        ),
+        // Not written yet (pe-3).
+        (
+            changed("21 rel32", "21 addr64"),
+            "an 8-byte address (of `str.0`) isn't supported yet (line 9 of the assembly text)",
+        ),
+        (
+            changed("21 rel32", "21 rva32"),
+            "an address relative to the program's start (of `str.0`) isn't supported yet (line 9 of the assembly text)",
+        ),
+        (
+            changed(
+                "symbol _start",
+                "section .pdata align 4 size 1\n  00\nsymbol _start",
+            ),
+            ".pdata isn't supported yet",
+        ),
+        (
+            changed(
+                "symbol _start",
+                "section .xdata align 4 size 1\n  00\nsymbol _start",
+            ),
+            ".xdata isn't supported yet",
+        ),
+        // The rules of `object.broken`, as far as a text can break them.
+        (
+            changed(
+                "symbol _start",
+                "section .text align 1 size 1\n  00\nsymbol _start",
+            ),
+            "internal error: a broken object: section .text is there twice or out of order",
+        ),
+        (
+            changed("align 1 size", "align 3 size"),
+            "internal error: a broken object: section .rdata has the alignment 3",
+        ),
+        (
+            changed("size 13", "size 14"),
+            "internal error: a broken object: section .rdata has 13 bytes and the size 14",
+        ),
+        (
+            bss(0),
+            "internal error: a broken object: section .bss is empty",
+        ),
+        (
+            changed("kernel32.dll WriteFile", "KERNEL32.dll WriteFile"),
+            "internal error: a broken object: KERNEL32.dll!WriteFile isn't the name of an import",
+        ),
+        (
+            changed("kernel32.dll WriteFile", "kernel32.dll GetStdHandle"),
+            "internal error: a broken object: kernel32.dll!GetStdHandle is imported twice",
+        ),
+        (
+            HELLO.replace("str.0", "rax"),
+            "internal error: a broken object: the symbol of line 19 has a name that the assembly dialect doesn't allow",
+        ),
+        (
+            HELLO.replace("__imp_WriteFile", "__imp_Write"),
+            "internal error: a broken object: symbol __imp_Write is the slot of the import WriteFile, which is named __imp_WriteFile",
+        ),
+        (
+            HELLO.replace("str.0", "_start"),
+            "internal error: a broken object: symbol _start is there twice",
+        ),
+        (
+            changed(".rdata 0 line", ".rdata 14 line"),
+            "internal error: a broken object: symbol str.0 is outside its section, or its import is missing or out of order",
+        ),
+        (
+            changed("reloc .text 21", "reloc .text 13"),
+            "internal error: a broken object: the relocation of line 9 is out of order or overlaps the one before",
+        ),
+        (
+            changed("reloc .text 58", "reloc .text 60"),
+            "internal error: a broken object: the relocation of line 15 is outside its section's bytes",
+        ),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("refused");
+        for (text, want) in &cases {
+            let error = folder.write(text).expect_err(want);
+            assert_eq!(error, format!(": {want}"));
+        }
+        // The last values that fit.
+        for text in [addend("18 f0 ff 7f"), back("19 00 00 80")] {
+            let file = folder.write(&text).expect("it fits");
+            matches(&object(&text), &file).expect("a sound program");
+        }
+        let file = folder.write(&bss(0x7FFF_D000)).expect("exactly 2 GiB");
+        assert_eq!(pe_image::check(&file).expect("sound").size, 1 << 31);
+    });
+}
+
+/// What a text can't say: a `Target`, and symbols whose numbers are wrong.
+#[test]
+fn a_wrong_target_or_number_is_an_internal_error() {
+    let entry = r#"
+import object;
+import pe.read as reader;
+import pe.write as writer;
+
+fn main(args: list[str]) -> Result[i64, str] {
+    let read = match read_text(args[0]) {
+        Result.Ok(v: text) => reader.read(text),
+        Result.Err(..) => { return Result.Err(e: "no file"); }
+    };
+    match read {
+        Result.Ok(v: o) => { show(o); Result.Ok(v: 0) }
+        Result.Err(e) => Result.Err(e: e.why),
+    }
+}
+
+fn show(o: object.Object) {
+    let fine = object.Target(entry: "_start", stack_reserve: 8192, stack_commit: 8192);
+    try(o, fine);
+    try(o, object.Target(entry: "str.0", stack_reserve: 8192, stack_commit: 4096));
+    try(o, object.Target(entry: "__imp_WriteFile", stack_reserve: 8192, stack_commit: 4096));
+    try(o, object.Target(entry: "_start", stack_reserve: 8192, stack_commit: 12288));
+    try(o, object.Target(entry: "_start", stack_reserve: 8191, stack_commit: 4096));
+    try(o, object.Target(entry: "_start", stack_reserve: 8192, stack_commit: 100));
+    try(o, object.Target(entry: "_start", stack_reserve: 8192, stack_commit: -4096));
+    let mut a = o;
+    a.symbols[1].place = object.Place.Slot(import: 1);
+    try(a, fine);
+    let mut b = o;
+    b.symbols = pop(b.symbols);
+    b.relocs = pop(b.relocs);
+    try(b, fine);
+    let mut c = o;
+    c.relocs[0].symbol = object.SymbolId(n: 5);
+    try(c, fine);
+}
+
+fn try(o: object.Object, t: object.Target) {
+    match writer.write(o, t) {
+        Result.Ok(v: b) => print("written", len(b)),
+        Result.Err(e) => print(e.line, e.col, e.why),
+    }
+}
+"#;
+    on_large_stack(|| {
+        let folder = Folder::new("target");
+        let input = folder.file("in.txt");
+        std::fs::write(&input, HELLO).expect("write the object");
+        let printed = run(&compile(entry), &[&input]).expect("it runs");
+        let outside = "0 0 internal error: a broken object: symbol __imp_GetStdHandle is outside its section, or its import is missing or out of order";
+        let want = [
+            "written 1536",
+            "19 0 the entry `str.0` is in .rdata, and it must be in .text",
+            "13 0 the entry `__imp_WriteFile` is an import, and it must be in .text",
+            "0 0 internal error: a stack of 8192 bytes with 12288 committed",
+            "0 0 internal error: a stack of 8191 bytes with 4096 committed",
+            "0 0 internal error: a stack of 8192 bytes with 100 committed",
+            "0 0 internal error: a stack of 8192 bytes with -4096 committed",
+            outside,
+            "0 0 internal error: a broken object: an import has no symbol",
+            "0 0 internal error: a broken object: the relocation of line 7 has no symbol",
+        ];
+        assert_eq!(printed.lines().collect::<Vec<_>>(), want);
+    });
+}
+
+/// The reader of the text form takes only what `object.text` writes.
+#[test]
+fn a_text_that_is_not_canonical_names_its_place() {
+    let cases: Vec<(String, &str)> = vec![
+        (
+            String::new(),
+            "1:1: `object.text` writes this in another way or order",
+        ),
+        (changed("object 1", "object 2"), "1:1: expected `object 1`"),
+        (
+            HELLO.replace('\n', "\r\n"),
+            "1:9: only visible ASCII and spaces can be here",
+        ),
+        (
+            changed("str.0 .rdata", "str.é .rdata"),
+            "11:12: only visible ASCII and spaces can be here",
+        ),
+        (
+            changed("  48 65", "  4g 65"),
+            "8:3: expected a byte of two hexadecimal digits",
+        ),
+        (
+            changed("21 0d 0a", "21 0d 0"),
+            "8:39: expected a byte of two hexadecimal digits",
+        ),
+        (
+            changed("  48 65", "  4C 65"),
+            "8:3: expected a byte of two hexadecimal digits",
+        ),
+        (
+            changed("  48 65 6c", "  48 65  6c"),
+            "8:9: expected a byte of two hexadecimal digits",
+        ),
+        (
+            changed("  48 65 6c", "  48 65_6c"),
+            "8:8: `object.text` writes this in another way or order",
+        ),
+        (
+            HELLO
+                .replace("section .rdata align 1 size 13\n", "")
+                .replace("str.0 .rdata", "str.0 .text"),
+            "6:47: `object.text` writes this in another way or order",
+        ),
+        (
+            changed(
+                "symbol _start .text 0 line 4\n",
+                "symbol _start .text 0 line 4\n  00\n",
+            ),
+            "10:1: bytes outside a section",
+        ),
+        (
+            changed("section .rdata", "section .tls"),
+            "7:1: no section is called `.tls`",
+        ),
+        (
+            changed("size 13", "size x"),
+            "7:1: expected a number as word 6, and here is `x`",
+        ),
+        (
+            changed("size 13", "size 1000000000000000000"),
+            "7:1: expected a number as word 6, and here is `1000000000000000000`",
+        ),
+        (
+            changed("size 13", "size 013"),
+            "7:29: `object.text` writes this in another way or order",
+        ),
+        (
+            changed("size 13", "size 13 "),
+            "7:1: expected 6 words, and here are 7",
+        ),
+        (
+            changed("symbol str.0 .rdata", "symbol str.0 .data"),
+            "11:1: no section `.data` before this line",
+        ),
+        (
+            changed("reloc .text 21 rel32 str.0", "reloc .text 21 rel32 str.1"),
+            "15:1: no symbol `str.1` before this line",
+        ),
+        (
+            changed("reloc .text 21 rel32", "reloc .text 21 rel64"),
+            "15:1: no relocation is called `rel64`",
+        ),
+        (
+            changed("reloc .text 21", "reloc .rsrc 21"),
+            "15:1: no section `.rsrc` before this line",
+        ),
+        (
+            changed("reloc .text 21", "relocs .text 21"),
+            "15:1: expected `section`, `symbol`, `import` or `reloc`",
+        ),
+        (
+            changed("reloc .text 21", "\nreloc .text 21"),
+            "15:1: expected `section`, `symbol`, `import` or `reloc`",
+        ),
+        (
+            format!("{HELLO}\n"),
+            "18:1: expected `section`, `symbol`, `import` or `reloc`",
+        ),
+        (
+            HELLO.trim_end().to_owned(),
+            "17:47: `object.text` writes this in another way or order",
+        ),
+        (
+            format!("{HELLO}section .bss align 1 size 1\n"),
+            "9:2: `object.text` writes this in another way or order",
+        ),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("text");
+        for (text, want) in &cases {
+            let error = folder.write(text).expect_err(want);
+            assert_eq!(error, format!(":{want}"), "for:\n{text}");
+        }
+    });
+}
+
+/// Every line left out, doubled or swapped with the next one: the driver refuses the
+/// text with an error, or writes a sound program for it.
+#[test]
+fn edited_lines_give_an_error_or_a_sound_program() {
+    let lines: Vec<&str> = HELLO.lines().collect();
+    let mut edits = Vec::new();
+    for i in 0..lines.len() {
+        let mut without = lines.clone();
+        without.remove(i);
+        edits.push(without);
+        let mut twice = lines.clone();
+        twice.insert(i, lines[i]);
+        edits.push(twice);
+        if i + 1 < lines.len() {
+            let mut swapped = lines.clone();
+            swapped.swap(i, i + 1);
+            edits.push(swapped);
+        }
+    }
+    on_large_stack(|| {
+        let folder = Folder::new("lines");
+        let mut written = 0;
+        for lines in &edits {
+            let text = lines.join("\n") + "\n";
+            if let Ok(file) = folder.write(&text) {
+                matches(&object(&text), &file).unwrap_or_else(|e| panic!("{e} for:\n{text}"));
+                written += 1;
+            }
+        }
+        // Two symbols, or two bytes' lines, can change places.
+        assert!((5..edits.len() / 2).contains(&written), "{written}");
+    });
+}
+
+/// `efe run` on the driver, from a folder of the caller's choice.
+fn efe_run(from: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_efe"))
+        .current_dir(from)
+        .arg("run")
+        .arg(root().join("compiler/pe_check.efe"))
+        .arg("--")
+        .args(args)
+        .output()
+        .expect("run efe");
+    assert_eq!(out.stdout, b"", "the driver prints nothing");
+    (
+        out.status.code(),
+        String::from_utf8(out.stderr).expect("text"),
+    )
+}
+
+/// The command as a user runs it: the same bytes from any folder and under any name,
+/// and an error leaves an earlier program as it was.
+#[test]
+fn the_command_writes_the_same_bytes_anywhere_and_nothing_on_an_error() {
+    let folder = Folder::new("command");
+    let input = folder.file("hello.obj.txt");
+    std::fs::write(&input, HELLO).expect("write the object");
+    let elsewhere = folder.0.join("a folder with spaces, ş");
+    std::fs::create_dir_all(&elsewhere).expect("make a folder");
+
+    let one = folder.file("one.exe");
+    assert_eq!(efe_run(&root(), &[&input, &one]), (Some(0), String::new()));
+    let relative = ["../hello.obj.txt", "two.exe"];
+    assert_eq!(efe_run(&elsewhere, &relative), (Some(0), String::new()));
+    let bytes = std::fs::read(&one).expect("read the program");
+    assert_eq!(
+        std::fs::read(elsewhere.join("two.exe")).expect("read"),
+        bytes
+    );
+    matches(&object(HELLO), &bytes).expect("a sound program");
+
+    std::fs::write(&input, changed("symbol _start", "symbol _main")).expect("write");
+    let (code, error) = efe_run(&root(), &[&input, &one]);
+    assert_eq!(code, Some(4));
+    assert!(
+        error.contains("the entry `_start` isn't defined"),
+        "{error}"
+    );
+    let (code, error) = efe_run(&root(), &[&folder.file("missing.txt"), &one]);
+    assert_eq!(code, Some(4));
+    assert!(error.contains("missing.txt: "), "{error}");
+    let (code, error) = efe_run(&root(), &[&input]);
+    assert_eq!(code, Some(4));
+    assert!(
+        error.contains("usage: efe run compiler/pe_check.efe"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&one).expect("still there"), bytes);
+}
+
+/// Windows runs what the writer made: the text, and exit codes of the program's own
+/// choice, 0xC0000005 among them. The files must still be there and unchanged afterwards. If one isn't, a
+/// virus scanner may have taken it, and that is to be reported, not worked around.
+#[cfg(windows)]
+#[test]
+fn windows_runs_the_program_and_gets_its_exit_code() {
+    on_large_stack(|| {
+        let folder = Folder::new("run");
+        for code in [42_i32, 0, 1, 255, 0x1234_5678, -0x3FFF_FFFB] {
+            let [a, b, c, d] = code.to_le_bytes();
+            let mov = format!("b9 {a:02x} {b:02x} {c:02x} {d:02x} ff");
+            let text = changed("b9 2a 00 00 00 ff", &mov);
+            let file = folder.write(&text).expect("it is written");
+            let path = folder.0.join(format!("hello_{code}.exe"));
+            std::fs::write(&path, &file).expect("write the program");
+            let out = Command::new(&path).output();
+            let out = out.unwrap_or_else(|e| panic!("{} doesn't start: {e}", path.display()));
+            assert_eq!(out.stdout, b"Hello, Efe!\r\n");
+            assert_eq!(out.stderr, b"");
+            assert_eq!(out.status.code(), Some(code));
+            let after = std::fs::read(&path);
+            let after = after.unwrap_or_else(|e| panic!("{} is gone: {e}", path.display()));
+            assert_eq!(after, file, "{} was changed", path.display());
+        }
+    });
+}
