@@ -1161,7 +1161,7 @@ bytes:
 | | |
 |---|---|
 | `F` | The frames of `_start` and of `main`, once, also if `main` is on a cycle. Before `main` runs, the initializer of a global stands in its place, and the largest need counts |
-| `P` | The smaller of two bounds. The simple one is 1,001 × the largest frame of a function that is called. The other is 1,001 × the largest frame on a cycle, plus the heaviest path of the walk below, where a function outside of cycles weighs its frame, and `main` nothing |
+| `P` | The smaller of two bounds. The simple one is 1,001 × the largest frame of a function that is called, **`main` included if anything calls it.** The other is 1,001 × the largest frame on a cycle, plus the heaviest path of the walk below, where a function outside of cycles weighs its frame, and `main` nothing |
 | `D` | The deepest path in the runtime |
 | 2^20 | 1 MiB for Windows |
 
@@ -1179,7 +1179,9 @@ its base case counts too. The cycles are paid for apart.
   with the same result.
 - **Accepted so far:** the simple bound, or the call graph, without saying that the path goes on
   behind a cycle, and without `_start`. By its sentence on the call graph the need was too low in
-  5,857 of the 60,000, always with a `main` on a cycle. A program may call `main` (run).
+  5,857 of the 60,000, always with a `main` on a cycle. A program may call `main`, directly or
+  through another function, up to 1,000 calls (run). A `main` with 9,000 variables that calls itself
+  needs 72 MB, and must be refused. Such a program is a test.
 
 A frame here is `N` + 16, with the pushed `rbp` and the return address. It is 1,001 and not 1,000,
 because the call that is refused has its whole frame on the stack already: the check stands behind
@@ -1435,17 +1437,22 @@ most 5,000:** `1,000 · c + B` and `1,000 · m + b`.
 
 | | |
 |---|---|
-| `B` | The heaviest path of the walk in section 8. A function outside of cycles weighs as much as its call on the path is deep. The path's last node adds its deepest block, also if it is a cycle |
-| `c` | The depth of the deepest call in a function on a cycle, also of a call that leaves the cycle. 0 without a cycle |
+| `c` | The depth of the deepest call **that stays on its cycle:** caller and callee are on the same one. 0 without a cycle |
+| `B` | The heaviest path of the walk in section 8. **Every call on it that doesn't stay on a cycle weighs its depth:** the calls of functions outside of cycles, before and behind a recursion, and those that leave a cycle. The path's last node adds its deepest block, also if it is a cycle |
 | `m`, `b` | The depth of the deepest call, and of the deepest block, of any function |
 
 - **Why it is enough:** an open call keeps the blocks around it open, and at most 1,000 calls are
-  open. The calls in functions outside of cycles lie on one path. The blocks of the running function
-  come last. Checked as in section 8: never too low, and without a cycle the first bound is exact
-  (run).
+  open. All calls that don't stay on a cycle lie on one path, and each of them is open once. The
+  blocks of the running function come last. Checked as in section 8: never too low, and without a
+  cycle the first bound is exact (run). The coordinator found the same in 527,000 graphs, and the
+  independent checker in 6,000 graphs and 200 programs. The new `c` needs the new `B`: with a weight
+  of 0 for the calls that leave a cycle, 1,337 of my 60,000 were too low.
 - **An example that needs the path behind the cycle:** `f(990)`, whose own call is 4 deep, and whose
   base case leads through six functions with their calls 200 deep. The seed stops it (run by the
   coordinator). Here `c` is 4 and `B` is 1,200, so the first bound is 5,200.
+- **An example that passes:** a function that calls itself 1 block deep, and a helper 5 blocks deep.
+  `c` is 1 and `B` is 5 or a little more. If `c` counted every call in the function, the program
+  would be refused, though the helper is open only once.
 - **Accepted so far:** no call more than 4 blocks deep and no block more than 1,000. That is the
   second bound with `m` = 4 and `b` = 1,000, so all that it lets through still passes.
 
@@ -2260,8 +2267,8 @@ and its names are free.
 **Blocks aren't counted yet, so a program that needs it is refused.** With 6 nested `if`s around the
 call, a recursion stops at 5,000 blocks after fewer than 900 calls (run in the seed). Increment 1
 must not run on silently. **Proposed, not accepted (departure 4).** So the backend refuses a program
-whose bound in section 9 is above 5,000. It names the deepest call on a cycle, or without a cycle
-the deepest block at the end of the path. The runtime's own calls aren't counted, there or here.
+whose bound in section 9 is above 5,000. It names the deepest call that stays on a cycle, or without
+one the deepest block at the end of the path. The runtime's own calls aren't counted, there or here.
 Accepted so far: it refuses a call more than 4 blocks deep only in a function on a cycle, and that
 lets the example of section 9 through.
 
@@ -2377,8 +2384,8 @@ with increment 3 as well.
 **Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
 byte; the same input gives the same assembly text; the second and the third net of section 6 find
 nothing, and each finds its mutation; an op of a later increment stops the backend with its place.
-The programs hold every message above, 1,000 and 1,001 calls from `main`, and frames of 4,080, 4,096
-and 65,968 bytes under calls, as section 8 asks.
+The programs hold every message above, 1,000 and 1,001 calls from `main`, a `main` that calls
+itself, and frames of 4,080, 4,096 and 65,968 bytes under calls, as section 8 asks.
 
 **Proposed, not accepted (an addition of the plan).** **One option of the backend is for tests
 only.** It gives a function, by its name, a larger frame than it needs, because one that really has
@@ -2489,23 +2496,30 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 ### Still open
 
 **Proposals from the plan for increment 1**
-(`docs/implementations/2026-12-24-backend-increment-1.md` on `track/backend`, 6a4814f). The numbers
-are the plan's. The owner hasn't accepted them yet, and each place in the text says so:
+(`docs/implementations/2026-12-24-backend-increment-1.md` on `track/backend`). The numbers are the
+plan's. The owner hasn't accepted them yet, and each place in the text says so:
 
 | Plan | Accepted so far | Proposed | Why | Changing it later costs |
 |---|---|---|---|---|
-| Departure 1 | The runtime's call graph has no cycle (sections 8, 9) | Calls of `rt.fail.internal` are left out of that check. A flag at +40 ends a second one, with a text of its own | Its report uses functions that have checks too, so the old rule can't be met | Low: one function |
-| Departure 2 | A module is shown as `geo/shapes.efe` (section 9) | `mod\geo\shapes.efe`, as the seed shows it on Windows | Reports are compared byte for byte | Low: the driver |
-| Departure 4 | Only calls in functions on a cycle count for blocks (section 12). The stack's need leaves two cases open (section 8) | One walk over the whole call graph for both, with each cycle as one node of weight 0 (sections 8, 9, 12) | A program that the seed stops would run on, and the need was too low where a program calls `main` | Low |
-| Departure 6 | An op that isn't covered stops the backend anywhere (section 3) | Only in functions that the program reaches, and only those are printed. Types without an op, and any global in increment 1, are refused too | The others never run. A global always does | Low |
-| Departure 11 | Nothing | How the backend cuts `raw.s`, and which names and labels it may have (section 11) | Two files would use the same label, and nobody would print the unwind tables | Medium: every function in the file |
-| Question 6 | One text, for an op that isn't covered (section 3) | The texts of the other refusals and of an internal error (sections 3, 9) | They were missing | Low |
-| Addition | Nothing | An option for tests that enlarges a frame (section 12) | A real frame of that size takes minutes to compile | None |
+| **1** | The runtime's call graph has no cycle (sections 8, 9) | Calls of `rt.fail.internal` are left out of that check. A flag at +40 ends a second one, with a text of its own | Its report uses functions that have checks too, so the old rule can't be met | Low: one function |
+| **2** | A module is shown as `geo/shapes.efe` (section 9) | `mod\geo\shapes.efe`, as the seed shows it on Windows | Reports are compared byte for byte | Low: the driver |
+| **4, blocks** | Only calls more than 4 blocks deep in functions on a cycle are refused (section 12) | The smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000, by one walk over the whole call graph (sections 9, 12) | A program that the seed stops would run on | Low. It ends with increment 2, and then says where the counter is left out |
+| **4, stack** | `main`'s frame counts once, and the text leaves open what lies behind a recursion (section 8) | `F` + `P` + `D` + 2^20 by the same walk. `main`'s frame counts like any other if anything calls it | A `main` with 9,000 variables that calls itself would be accepted and crash | Low |
+| **6** | An op that isn't covered stops the backend anywhere (section 3) | Only in functions that the program reaches, and only those are printed. Types without an op, and any global in increment 1, are refused too | The others never run. A global always does | Low |
+| **11** | Nothing | How the backend cuts `raw.s`, and which names and labels it may have (section 11) | Two files would use the same label, and nobody would print the unwind tables | Medium: every function in the file |
+| **Question 6** | One text, for an op that isn't covered (section 3) | The texts of the other refusals and of an internal error (sections 3, 9) | They were missing | Low |
+| **Option for tests** | Nothing | A larger frame for a function, by its name (section 12) | A real frame of that size takes minutes to compile | None |
 
-In two places this document differs from the plan: where a function of `raw.s` ends, and that a
-second internal error isn't silent. It also asks for `rt.raw.` names for constants in `raw.s`.
-Departures 3, 5 and 7 to 10 only correct the document or say what comes later, so they carry no
-mark.
+The plan's other departures change nothing that was decided. They stand in the text without a mark:
+
+| Plan | What | Where |
+|---|---|---|
+| **3** | +8 of a constant text is 0 until increment 3 | Section 12 |
+| **5** | `and` and `or` aren't in increment 1, since they arise only between tensors. An error of this document | Section 12 |
+| **7** | An error of stdout is given by its number until increment 5. **A known difference from the interpreter** | Section 12 |
+| **8** | Arguments for a `main` without a parameter are ignored until increment 5. **A known difference from the interpreter** | Sections 11, 12 |
+| **9** | The first net for counts comes with increment 3 | Section 12 |
+| **10** | The prelude's text comes with increment 4 | Section 12 |
 
 ### Risks
 
