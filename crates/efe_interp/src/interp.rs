@@ -2918,12 +2918,17 @@ impl<'m, 'o> Interp<'m, 'o> {
                     if p.len() != q.len() {
                         return Ok(false);
                     }
+                    // Every key is looked up before a value is compared. The
+                    // values then follow in the left map's order: the last one
+                    // added to the work is the next (decision 310).
+                    let start = work.len();
                     for (k, x) in p.iter() {
                         match q.get(k) {
                             Some(y) => work.push((x, y, field.clone())),
                             None => return Ok(false),
                         }
                     }
+                    work[start..].reverse();
                 }
                 // Lists by their items (decision 183).
                 (Value::List(p), Value::List(q)) => {
