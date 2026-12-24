@@ -1111,7 +1111,13 @@ reaches them. So are two parts that `eq` doesn't compare: tensors of rank 1 or m
 
 The keys of two maps are looked at before any value, and a key that only one of them has is a
 difference. The values then follow from the left map's last entry to its first. Keys of
-different kinds or declarations differ, which is no error.
+different kinds, declarations or number types differ, which is no error. A weak integer
+equals a typed one of the same value.
+
+**The keys of a map.** `index`, `get`, `has` and `remove` on a map take only the keys that
+`index_set` could store in it. Any other key is a runtime error, whether or not the map
+holds an equal number. The one exception is a weak integer that the map's key type can't
+hold, also inside a key: the map doesn't have that key.
 
 **The order of a map.** A map keeps its entries in the order their keys were first added, which
 `keys`, `values` and `print` follow. Replacing a value keeps the key's place. Removing a key and

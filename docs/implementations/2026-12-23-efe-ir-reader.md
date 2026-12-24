@@ -307,11 +307,11 @@ Three things the text can't show, or the reader doesn't check:
 
 Planning the backend and the runtime listed the meanings that the specification leaves open, F1
 to F18. The owner approved each. [PR 4f](2026-12-24-large-integers.md) fixed the seed where
-it was wrong (F2, F4 and F12 to F15). The text for F1 to F13, F17 and F18 is here (decision 306), with programs
-for each sentence in `crates/efe_interp/tests/spec_text.rs`. That test also checks that the
+it was wrong (F2, F4 and F12 to F15), and [PR 4g](2026-12-24-map-keys.md) for F16. The text for F1
+to F13 and F16 to F18 is here (decision 306), with programs for each sentence in
+`crates/efe_interp/tests/spec_text.rs`. That test also checks that the
 specification still has the sentence. F14 and F15 needed no new text, and have programs there
-too. F16, a key of another type in a map, waits for its fix in the seed. Decision 307 adds one
-more: an `array` of `{integer}` items that don't all fit an `i64` is a runtime error.
+too. Decision 307 adds one more: an `array` of `{integer}` items that don't all fit an `i64` is a runtime error.
 
 F1 is the owner's last wording, two paragraphs, word for word (F17 of the lists). An empty list
 and an enum's type parameter follow different rules where a line leaves a size open:
@@ -322,6 +322,11 @@ A third paragraph, the owner's too, says what a name without brackets counts as 
 line may print `list[@M]` for a struct `M[N]`, and the text didn't say whether that writes the type
 in full. The seed agreed in each of 20 programs: structs with a size, a type parameter and both, a
 generic enum and a layer, in lists, maps and options.
+
+F16, on the keys that a lookup takes, is the owner's wording too, as are the two sentences on keys
+that differ in `==`. The seed agreed for each of 656 pairs of a map and a key: `index`, `get`, `has`
+and `remove` give an error where `index_set` does, but for the exception. A number is weak there only
+if it comes in untyped: `[1: 5]` is printed as `map[i64, i64]`.
 
 **The seed differs from the specification for types more than 256 levels deep.** The owner chose
 to fix the seed (decision 308), in PR 4h, and the text stays as it is. The seed stops comparing a type there. `Option.None` whose line writes a type of 256 levels
@@ -344,7 +349,7 @@ Of the others, these differ from the approved wording, because a program showed 
 
 | Point | Approved | Now | The program |
 |---|---|---|---|
-| F5, keys | "Two parts of different kinds, declarations or number types are a runtime error" | Two keys that differ so are no error: the maps are unequal. For number types this waits for F16. | `["a": 1] == [1: 1]` is `false` in untyped code |
+| F5, keys | "Two parts of different kinds, declarations or number types are a runtime error" | Two keys that differ so are no error: the maps are unequal | `["a": 1] == [1: 1]` is `false` in untyped code |
 | F5, order | "The first difference decides" | For maps, also: all keys first, and then the values from the left map's last entry to its first | `["a": [1], "b": [1]]` against `["a": ["x"], "b": ["x", "y"]]` is `false`, not an error |
 | F5, parts | Silent | Tensors of rank 1 or more, ranges, `()` and layers are a runtime error | Two lists of `ones(2)` |
 | F8 | "Trying a range tries both of its bounds" | "each bound that it has" | `200..` has one |

@@ -753,7 +753,7 @@ fn comparing_maps() {
         ],
     );
     says(
-        "Keys of different kinds or declarations differ, which is no error.",
+        "Keys of different kinds, declarations or number types differ, which is no error.",
         &[
             (
                 "print(eq(hide([\"a\": 1]), hide([1: 1])), eq(hide([true: 1]), hide([1: 1])));",
@@ -763,8 +763,146 @@ fn comparing_maps() {
                 "print(eq(hide([P(x: 1): 1]), hide([Q(x: 1): 1])));",
                 Prints("false"),
             ),
+            (
+                "print(eq(hide([1_u8: 1]), hide([1_i64: 1])));",
+                Prints("false"),
+            ),
+            (
+                "print(eq(hide([push([], 1_u8): 1]), hide([push([], 1_i64): 1])));",
+                Prints("false"),
+            ),
+            // `[1: 1]` is a `map[i64, i64]`: only a number that comes in untyped is weak.
+            ("print(eq(hide([1_u8: 1]), hide([1: 1])));", Prints("false")),
         ],
     );
+    let weak = |weak: &str, typed: &str| {
+        format!(
+            "let a = hide([{weak}: 1]); let b = hide([{typed}: 1]); \
+             print(eq(a, b), eq(b, a), ne(a, b));"
+        )
+    };
+    let same = "A weak integer equals a typed one of the same value.";
+    for (a, b, prints) in [
+        ("hide(1)", "1_u8", "true true false"),
+        ("hide(1)", "1_i64", "true true false"),
+        ("push([], hide(1))", "push([], 1_u8)", "true true false"),
+        (
+            "Option.Some(v: hide(1))",
+            "Option.Some(v: 1_u8)",
+            "true true false",
+        ),
+        ("hide(1)", "2_u8", "false false true"),
+        ("hide(300)", "1_u8", "false false true"),
+    ] {
+        says(same, &[(&weak(a, b), Prints(prints))]);
+    }
+}
+
+/// What a lookup in a map takes as a key (F16), for each of the four operations.
+#[test]
+fn keys_of_a_map() {
+    let look = |op: &str, map: &str, key: &str| {
+        let ask = match op {
+            "index" => "print(m[k]);",
+            "get" => {
+                "print(match get(m, k) { Option.None => \"none\", Option.Some(v: _) => \"some\", });"
+            }
+            "has" => "print(has(m, k));",
+            "remove" => "print(len(remove(m, k)));",
+            _ => "m[k] = 9; print(len(m));",
+        };
+        format!("let mut m = hide({map}); let k = hide({key}); {ask}")
+    };
+    let takes = "`index`, `get`, `has` and `remove` on a map take only the keys that `index_set` \
+        could store in it.";
+    // A key that the map has, and one that it could have.
+    for (op, found, missing) in [
+        ("index", "7", Stops("isn't in this map")),
+        ("get", "some", Prints("none")),
+        ("has", "true", Prints("false")),
+        ("remove", "0", Stops("isn't in this map")),
+        ("index_set", "1", Prints("2")),
+    ] {
+        let cases = [
+            look(op, "[1_u8: 7]", "1_u8"),
+            look(op, "[1_u8: 7]", "hide(1)"),
+            look(op, "[push([], 1_u8): 7]", "push([], hide(1))"),
+        ];
+        for case in &cases {
+            says(takes, &[(case, Prints(found))]);
+        }
+        says(takes, &[(&look(op, "[1_u8: 7]", "2_u8"), missing)]);
+    }
+    // Each of these is an error for a write, so it is one for a lookup.
+    let error_of = |body: &str| common::error(&format!("{HELPERS}fn main() {{ {body} }}\n"));
+    let refuses = "Any other key is a runtime error, whether or not the map holds an equal number.";
+    for (map, key, error) in [
+        // With an equal number in the map, and without one.
+        ("[1: 7]", "1_u8", "this map's keys are `i64`, not `u8`"),
+        ("[1: 7]", "2_u8", "this map's keys are `i64`, not `u8`"),
+        ("[1: 7]", "1.0", "this map's keys are `i64`, not `{float}`"),
+        ("[1: 7]", "1.5", "this map's keys are `i64`, not `{float}`"),
+        ("[1: 7]", "ones(2, 3)", "this map's keys are `i64`"),
+        ("[1: 7]", "zeros(0)", "this map's keys are `i64`"),
+        ("[1: 7]", "\"a\"", "this map's keys are `i64`, not `str`"),
+        ("[push([], 1): 7]", "push([], 1_u8)", "not `list[u8]`"),
+        (
+            "[Option.Some(v: 1): 7]",
+            "Option.Some(v: 1_u8)",
+            "not `Option[u8]`",
+        ),
+        ("[P(x: 1): 7]", "Q(x: 1)", "not `Q`"),
+        // No map can have these.
+        ("[:]", "[1]", "can't be a map's key"),
+        ("[:]", "1.5", "can't have a float inside"),
+        (
+            "[:]",
+            "Result.Ok(v: 1.5)",
+            "a map's key can't have a float inside, and this one is `Result[f32, _]`",
+        ),
+        // The write would give 300 the type `u8`.
+        (
+            "[hide(1): 7, hide(300): 8]",
+            "1_u8",
+            "is 300, and `u8` holds only 0 to 255",
+        ),
+    ] {
+        for op in ["index", "get", "has", "remove"] {
+            says(refuses, &[(&look(op, map, key), Stops(error))]);
+        }
+        // A write names the key's type too, in words of its own.
+        let write = look("index_set", map, key);
+        let written = error_of(&write);
+        let refused = [
+            "can't put a key of type",
+            "can't be a map's key",
+            "float inside",
+            "holds only",
+        ];
+        assert!(
+            refused.iter().any(|r| written.contains(r)),
+            "{write}: {written}"
+        );
+    }
+    let except = "The one exception is a weak integer that the map's key type can't hold, also \
+        inside a key: the map doesn't have that key.";
+    for (map, key) in [
+        ("[1_u8: 7]", "hide(300)"),
+        ("[1_u8: 7]", "hide(-1)"),
+        ("[1: 7]", "hide(9223372036854775808)"),
+        ("[push([], 1_u8): 7]", "push([], hide(300))"),
+        ("[Option.Some(v: 1_u8): 7]", "Option.Some(v: hide(300))"),
+    ] {
+        for (op, gives) in [
+            ("index", Stops("isn't in this map")),
+            ("get", Prints("none")),
+            ("has", Prints("false")),
+            ("remove", Stops("isn't in this map")),
+            ("index_set", Stops("holds only")),
+        ] {
+            says(except, &[(&look(op, map, key), gives)]);
+        }
+    }
 }
 
 #[test]
