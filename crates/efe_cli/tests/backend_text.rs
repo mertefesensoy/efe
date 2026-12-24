@@ -36,6 +36,22 @@ fn the_text_of_calls() {
     golden("calls.s", &program_part(&got[0]));
 }
 
+/// The runtime's role: loops, variables, conversions, `!`, an `if` with a value, `return`
+/// inside a region, what replaces a call of `raw`, and a failed check, which gives its
+/// place to `rt.fail.internal`. The assembler takes the text.
+#[test]
+fn the_text_of_regions() {
+    let raw = text(&backend_common::repository().join("runtime/raw.efe"));
+    let fail = "pub fn internal(place: u64) { }\n";
+    let entry = text(&file("regions.efe"));
+    let ir = modules("main.efe", &entry, &[("raw", &raw), ("fail", fail)]).ir;
+    // What `raw.s` has, as far as this program uses it.
+    let rest = ".data\nrt.raw.state:\n  .zero 48\n".to_owned();
+    let got = backend_common::results(&tool("functions"), &[ir, rest]);
+    golden("regions.s", got[0].strip_suffix('\n').expect("a line"));
+    assert_eq!(got[1], "assembled: \n");
+}
+
 // ----- Refusals -----
 
 /// Compiles one program for each line and compares the errors.

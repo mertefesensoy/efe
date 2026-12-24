@@ -6,9 +6,13 @@
 //
 //     [rbp + 16 + 8k]   argument k, in the caller's frame
 //     [rbp - 4]         the place that is running, or 0
-//     [rbp - 16] …      the homes, one after another downwards
+//     [rbp - 16] …      the homes, one after another downwards, those of variables first
 //     [rsp + 8k]        argument k of a call that this function makes
+//
+// The runtime is compiled by the same code, with two differences: it stores no place, so a
+// report skips its frames, and a failed check in it is an internal error (section 9).
 
+import backend.calls as table;
 import backend.data as data;
 import backend.facts;
 import backend.names;
@@ -68,6 +72,7 @@ struct State {
     /// Those blocks. They stand after the code, where nothing runs into them.
     cold: str;
     values: list[Where];
+    slots: list[Where];
     todo: list[Todo];
     /// How many homes are given out.
     homes: i64;
@@ -79,10 +84,14 @@ struct State {
 /// looked at it.
 pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out {
     let first = Todo.Region(id: m.RegionId(n: 0), next: 0, end: End(home: "", label: ""));
-    let mut s = State(out: out0, role: role, label: f.label, code: "", cold: "", values: [], todo: [first], homes: 0, most: 0);
+    let mut s = State(out: out0, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], homes: 0, most: 0);
     for i in 0..len(f.body.values) {
         // The first values are the parameters.
         s.values = push(s.values, if i < len(f.params) { Where.Home(at: f"rbp + {16 + 8 * i}") } else { Where.Nothing });
+    }
+    for slot in f.body.slots {
+        s.slots = push(s.slots, if slot.ty.n == m.UNIT { Where.Nothing } else { Where.Home(at: free(s)) });
+        s.homes = if slot.ty.n == m.UNIT { s.homes } else { s.homes + 1 };
     }
     // A list and not a recursion, because the interpreter that runs this has a limit of its
     // own for nested calls.
@@ -128,20 +137,49 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             let fail = f".L{s.out.label}";
             let left = load("rax", s.values[a.n]);
             let right = operand(s.values[c.n]);
-            let code = scalar.binary(what, elem(module, b.values[a.n]), right.text, fail);
+            let code = scalar.binary(what, scalar.elem(module, b.values[a.n]), right.text, fail);
             if code == "" {
                 return missing(s, o);
             }
             s.code = s.code + left + right.before + code;
-            if scalar.can_fail(o.kind) {
+            if scalar.can_fail(module, b, o) {
                 s = failure(s, o, "rt.fail.add_i64", [a, c]);
             }
             store(s, o)
         }
+        m.Kind.Not(a) => {
+            // Only of a `bool`, which is 0 or 1.
+            s.code = s.code + load("rax", s.values[a.n]) + "  xor rax, 1\n";
+            store(s, o)
+        }
+        m.Kind.Convert(a) => {
+            let fail = f".L{s.out.label}";
+            let code = scalar.convert(scalar.elem(module, b.values[a.n]), scalar.elem(module, o.ty), fail);
+            s.code = s.code + load("rax", s.values[a.n]) + code;
+            if scalar.can_fail(module, b, o) {
+                // Only the runtime converts so far, and there every failure is an internal error.
+                s = failure(s, o, "", []);
+            }
+            store(s, o)
+        }
         m.Kind.Call(func, args) => {
-            s = placed(s, o);
-            let to = names.function(s.role, module.funcs[func.n].name);
-            store(call(s, to, args), o)
+            let name = module.funcs[func.n].name;
+            if table.is_raw(s.role, name) {
+                return match table.replacement(name) {
+                    table.Raw.Call(name: stub) => store(call(s, stub, args), o),
+                    table.Raw.Code(lines) => {
+                        if len(args) > 0 {
+                            s.code = s.code + load("rax", s.values[args[0].n]);
+                        }
+                        if len(args) > 1 {
+                            s.code = s.code + load("rcx", s.values[args[1].n]);
+                        }
+                        s.code = s.code + lines;
+                        store(s, o)
+                    }
+                };
+            }
+            store(call(placed(s, o), names.function(s.role, name), args), o)
         }
         m.Kind.Print(args) => {
             s = placed(s, o);
@@ -176,6 +214,32 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             s.todo = push(s.todo, Todo.Region(id: then, next: 0, end: out));
             s
         }
+        m.Kind.While(cond, body: inner) => {
+            let again = f".L{s.out.label}";
+            let after = f".L{s.out.label + 1}";
+            s.out.label = s.out.label + 2;
+            s.code = s.code + again + ":\n";
+            s.todo = push(s.todo, Todo.Lines(text: after + ":\n"));
+            s.todo = push(s.todo, Todo.Region(id: inner, next: 0, end: End(home: "", label: again)));
+            s.todo = push(s.todo, Todo.Region(id: cond, next: 0, end: End(home: "", label: after)));
+            s
+        }
+        m.Kind.Condition(value) => {
+            // The loop's body follows, and `end` stands behind it.
+            s.code = s.code + load("rax", s.values[value.n]) + f"  test rax, rax\n  je {end.label}\n";
+            s
+        }
+        m.Kind.LocalGet(slot) => {
+            s.code = s.code + load("rax", s.slots[slot.n]);
+            store(s, o)
+        }
+        m.Kind.LocalSet(slot, value) => {
+            match s.slots[slot.n] {
+                Where.Home(at) => { s.code = s.code + load("rax", s.values[value.n]) + f"  mov qword ptr [{at}], rax\n"; }
+                _ => {}
+            }
+            s
+        }
         m.Kind.Yield(value) => {
             match value {
                 Option.Some(v: x) => {
@@ -196,6 +260,10 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             s.code = s.code + v + "  lea rsp, [rbp]\n  pop rbp\n  ret\n";
             s
         }
+        m.Kind.Unreachable => {
+            s.code = s.code + "  int3\n";
+            s
+        }
         _ => missing(s, o),
     }
 }
@@ -207,19 +275,13 @@ fn missing(s0: State, o: m.Op) -> State {
     s
 }
 
-fn elem(module: m.Module, t: m.TypeId) -> m.Elem {
-    match module.types[t.n] {
-        m.Type.Tensor(elem: e, ..) => e,
-        _ => m.Elem.Unknown,
-    }
-}
-
 // ----- Operands and results -----
 
 fn constant(s0: State, o: m.Op, c: m.Const) -> State {
     let mut s = s0;
     let is = match c {
         m.Const.Int(digits) => Where.Number(digits: digits),
+        m.Const.Bool(value: v) => Where.Number(digits: if v { "1" } else { "0" }),
         m.Const.Str(text) => {
             s.out.data = data.text(s.out.data, text);
             Where.Text(n: s.out.data.got)
@@ -263,13 +325,18 @@ fn is_short(digits: str) -> bool {
     n >= -2147483648 && n <= 2147483647
 }
 
+/// The next home that nothing has yet.
+fn free(s: State) -> str {
+    f"rbp - {16 + 8 * s.homes}"
+}
+
 /// Gives the result of `o` a home, if it has one that takes a word.
 fn home(s0: State, o: m.Op) -> State {
     let mut s = s0;
     match o.result {
         Option.Some(v) => {
             if o.ty.n != m.UNIT {
-                s.values[v.n] = Where.Home(at: f"rbp - {16 + 8 * s.homes}");
+                s.values[v.n] = Where.Home(at: free(s));
                 s.homes = s.homes + 1;
             }
         }
@@ -315,9 +382,13 @@ fn pass(k: i64, w: Where) -> str {
 
 // ----- Calls and errors -----
 
-/// Stores the place of `o`, which every op of a program does before it calls anything.
+/// Stores the place of `o`, which every op of a program does before it calls anything. In
+/// the runtime the place stays 0.
 fn placed(s0: State, o: m.Op) -> State {
     let mut s = s0;
+    if s.role == names.Role.Runtime {
+        return s;
+    }
     s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
     s.code = s.code + f"  mov dword ptr [rbp - 4], {s.out.data.got}\n";
     s
@@ -345,13 +416,23 @@ fn calling(s0: State, name: str, words: i64) -> State {
     s
 }
 
-/// Adds the block that `o` jumps to when its check fails. It stores the place and calls
-/// `report` with the operands (section 9). That never returns, so the `int3` isn't reached.
+/// Adds the block that `o` jumps to when its check fails. In a program it stores the place
+/// and calls `report` with the operands. In the runtime it gives the place's number to
+/// `rt.fail.internal`, and the frame keeps its 0 (section 9). Neither returns, so the `int3`
+/// isn't reached.
 fn failure(s0: State, o: m.Op, report: str, operands: list[m.ValueId]) -> State {
-    let mut s = calling(s0, report, len(operands));
+    let mut s = s0;
     s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
-    s.cold = s.cold + f".L{s.out.label}:\n  mov dword ptr [rbp - 4], {s.out.data.got}\n";
+    let place = s.out.data.got;
+    s.cold = s.cold + f".L{s.out.label}:\n";
     s.out.label = s.out.label + 1;
+    if s.role == names.Role.Runtime {
+        s = calling(s, table.INTERNAL, 1);
+        s.cold = s.cold + f"  mov qword ptr [rsp], {place}\n  call {table.INTERNAL}\n  int3\n";
+        return s;
+    }
+    s.cold = s.cold + f"  mov dword ptr [rbp - 4], {place}\n";
+    s = calling(s, report, len(operands));
     for k in 0..len(operands) {
         s.cold = s.cold + pass(k, s.values[operands[k].n]);
     }

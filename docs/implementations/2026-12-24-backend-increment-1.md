@@ -31,6 +31,8 @@ inside one of them.
 | `compiler/backend/names.efe`, `data.efe` | Names of the assembly text; constant texts, places, source lines, files, and the path of a module (S1). |
 | `compiler/backend/facts.efe` | What isn't covered, which functions are reached, and the walk that refuses a cycle, 1,000 calls or 5,001 blocks (S1). |
 | `compiler/backend/body.efe`, `scalar.efe` | One function: frame, ops, calls, `print`, `if`, cold blocks; `+` and `==` on `i64` (S1). |
+| `compiler/backend/body.efe`, `scalar.efe` | Loops, variables, conversions, `!`, numbers of `u64`, and the runtime's own way to fail. Only the runtime's role has them (S2). |
+| `compiler/backend/calls.efe`, `runtime/raw.efe` | The table of runtime functions, and what replaces a call of `raw` (S2). |
 | `compiler/backend/program.efe` | `compile`, so far with the program's functions only (S1). |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend in one process, and 14 tests for every system (S1). |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, two goldens, and small tools in Efe for the tests (S1). |
@@ -623,6 +625,10 @@ compared with a search of every chain of calls on 400 random graphs, of which ov
 those that `efe run` of a24b0b4 showed for 26 spellings of the entry's path. The test has 20 of them, one more with a folder of its own,
 and three in the root of a drive, which are only read off the seed's source. **Not checked in S1:** the text hasn't been assembled, because the
 functions of the runtime that it calls don't exist yet.
+
+**S2.** A third golden, `regions.s`, has every kind of op that only the runtime's role has: a loop with two conditions, variables, an `if` with a value, `return`
+inside a region, conversions, `raw`, and the cold blocks of a failed check. It was read line by line, and the assembler takes it together with its tables.
+**Not checked in S2:** nothing has run yet. `!=`, `<=` and `>=` have no line in the golden.
 
 ## 7. Related Docs
 
