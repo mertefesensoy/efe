@@ -1,0 +1,7 @@
+let N = f(ones(3));
+enum E { A(x: tensor[f32; M]), B }
+fn mk(u) -> E { E.A(x: u) }
+fn f(u) -> i64 { match mk(u) { E.A(x) => len(x), E.B => 0 } }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

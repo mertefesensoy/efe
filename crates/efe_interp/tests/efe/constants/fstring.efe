@@ -1,0 +1,6 @@
+let N = f();
+fn f() -> str { f"{M} {H}" }
+let H = "h" + str(M);
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

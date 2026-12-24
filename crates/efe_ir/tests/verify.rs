@@ -592,3 +592,86 @@ fn a_bound_out_of_place() {
     );
     reports(&with(|f| f.vars.clear()), "`E: float` out of place");
 }
+
+/// Constants that reach others in every way the text shows.
+const ORDERED: &str = "
+let M = 3;
+let N = f();
+let S = h([1.0, 2.0, 3.0]);
+let T = ask(A(w: [1.0]));
+fn f() -> i64 { g() }
+fn g() -> i64 { M }
+struct Box { x: tensor[f32; M]; }
+fn h(u) -> Box { Box(x: u) }
+layer A { param w: tensor[f32; 1]; fn size(self) -> i64 { N } }
+layer B { param w: tensor[f32; 1]; fn size(self) -> i64 { T } }
+fn ask(u) -> i64 { u.size() }
+fn main() { print(N, S, T, B(w: [1.0]).size()); }
+";
+
+/// Swaps two of the globals, as the order they are computed in.
+fn swapped(a: &str, b: &str) -> Module {
+    let mut m = common::lowered(ORDERED);
+    let at = |name: &str| m.globals.iter().position(|g| g.name == name);
+    let (a, b) = (at(a).expect("a global"), at(b).expect("a global"));
+    m.globals.swap(a, b);
+    // Each `global.get` still means the global it meant.
+    let fix = |g: &mut efe_ir::GlobalId| {
+        if g.0 as usize == a {
+            g.0 = b as u32;
+        } else if g.0 as usize == b {
+            g.0 = a as u32;
+        }
+    };
+    for f in &mut m.functions {
+        for op in ops_mut(f) {
+            if let OpKind::GlobalGet(g) = &mut op.kind {
+                fix(g);
+            }
+        }
+    }
+    m
+}
+
+#[test]
+fn a_global_is_computed_before_what_needs_it() {
+    // Through two calls, and through a size in a struct's field.
+    let found = efe_ir::verify(&swapped("M", "S"));
+    let text: Vec<String> = found.iter().map(ToString::to_string).collect();
+    assert_eq!(text.len(), 2, "{text:#?}");
+    assert!(
+        text.iter()
+            .any(|t| t.contains("in `Box`: reads the global `M`, which isn't computed before `S`")),
+        "{text:#?}"
+    );
+    assert!(
+        text.iter().any(|t| t.starts_with("in `g` at ")
+            && t.contains("reads the global `M`, which isn't computed before `N`")),
+        "{text:#?}"
+    );
+    // Through a method found by name.
+    let m = swapped("N", "T");
+    reports(
+        &m,
+        "reads the global `N`, which isn't computed before `T`, and that one can reach this",
+    );
+}
+
+#[test]
+fn a_method_found_by_name_counts_only_when_a_global_makes_its_layer() {
+    // `B.size` reads `T`, which `ask` serves; no global makes a `B`.
+    let mut m = common::lowered(ORDERED);
+    let layer = |m: &Module, name: &str| m.layers.iter().find(|l| l.name == name).map(|l| l.def);
+    let (a, b) = (layer(&m, "A"), layer(&m, "B").expect("a layer"));
+    let i = func(&mut m, "T.init");
+    for op in ops_mut(&mut m.functions[i]) {
+        if let OpKind::LayerNew { def, .. } = &mut op.kind {
+            assert_eq!(Some(*def), a);
+            *def = b;
+        }
+    }
+    reports(
+        &m,
+        "reads the global `T`, which isn't computed before `T`, and that one can reach this",
+    );
+}

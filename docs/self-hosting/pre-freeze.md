@@ -14,6 +14,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4b · Items entering lists and maps, and constraints | Check a value whose own type leaves something open against the static item type, on every way in (decision 254). Print and check `where E: float`, and settle containers that carry no item size (decision 255). | A size-3 tensor no longer enters size-2 items, an untyped caller can't pass an `i64` tensor to a float-only function, and the specification says exactly when an item's static size holds. Typed loops keep today's IR and speed. |
 | 4c · Float bits and wrapping | `to_bits`, `from_bits` and wrapping `+`, `-` and `*`, which the runtime in Efe needs (decision 284) | Every bit pattern survives, wrapping matches Rust, and the random generator and the map's hash written in Efe match the Rust ones. |
 | 4d · Moves change nothing | The interpreter keeps the type and sizes of a value that moved out, so a later check still sees them (decision 292) | A program gives the same result and the same errors with moves on and off, on structs and layers with sizes too, and loops of appends stay linear. |
+| 4e · Order of constants | A constant is computed after everything the functions it calls can read, and a constant of type `()` works (decisions 293 to 296) | Random programs with constants, functions, layers and modules in any order run or give a proper error, and the verifier checks the order. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -30,9 +31,9 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4c have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33, #35, #36 and #38 also passed the owner's
-Linux review. PRs 4d and 5 are left before the freeze.
+PRs 1 to 4d have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33 and #35 to #39 also passed the owner's
+Linux review. PRs 4e and 5 are left before the freeze.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -43,6 +44,7 @@ Linux review. PRs 4d and 5 are left before the freeze.
 | 4a · Exact float rounding | [#36](https://github.com/mertefesensoy/efe/pull/36) | `70ba538` |
 | 4b · Items entering lists and maps, and constraints | [#37](https://github.com/mertefesensoy/efe/pull/37) | `67fcffe` |
 | 4c · Float bits and wrapping | [#38](https://github.com/mertefesensoy/efe/pull/38) | `c2b4fcb` |
+| 4d · Moves change nothing | [#39](https://github.com/mertefesensoy/efe/pull/39) | `5b77156` |
 
 ## PR 1 · Repeated integer keys
 
@@ -332,6 +334,16 @@ the interpreter is wrong. The PR comes after 4c and before the freeze commit
 - movefuzz compares runs with moves on and off, with the text of the errors, and
   generates structs and layers with sizes and untyped writes after a field's
   last read. It is shown to find the bug with the fix taken out.
+
+## PR 4e · Order of constants
+
+The review of PR 5's reader found two bugs in the Rust seed. A constant that reads
+another through a function was computed too early, and `let G = u();` broke the
+verifier when `u` returns `()`. The first changes the order that globals are
+printed in, so it has to be settled before the freeze
+([record](../implementations/2026-12-24-constant-order.md)). The specification now
+says which globals a body may read (decision 295). **PR 5 has to add that rule to
+the Efe reader, with invalid files**, once this PR has merged.
 
 ## PR 5 · Efe reader and freeze gate
 

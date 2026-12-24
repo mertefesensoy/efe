@@ -1,0 +1,8 @@
+let N = f();
+fn f() -> i64 { len(H.x) }
+let H = mk(ones(3));
+struct S { x: tensor[f32; M]; }
+fn mk(u) -> S { S(x: u) }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

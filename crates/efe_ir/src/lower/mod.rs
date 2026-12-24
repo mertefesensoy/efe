@@ -208,7 +208,7 @@ impl<'s, 'a> Cx<'s, 'a> {
         cx.structs(file);
         cx.enums(file);
         cx.plan_items(file);
-        cx.order_globals(file);
+        cx.order_globals();
         cx
     }
 
@@ -742,65 +742,25 @@ impl<'s, 'a> Cx<'s, 'a> {
             .take_while(move |u| u.span.start < span.end)
     }
 
-    /// The globals in evaluation order: each constant after the constants it
-    /// reads, ties broken by source order (decision 76).
-    fn order_globals(&mut self, file: &'s File<'a>) {
-        let consts: Vec<(DefId, &ConstDecl<'a>, Span, FuncId)> = self
+    /// The globals in evaluation order, which the checker worked out: each
+    /// constant after everything it needs, otherwise in source order
+    /// (decision 76).
+    fn order_globals(&mut self) {
+        let consts: HashMap<DefId, (&ConstDecl<'a>, Span, FuncId)> = self
             .plan
             .iter()
             .enumerate()
             .filter_map(|(i, job)| match job {
                 Job::Global { decl, def, span } => {
-                    Some((*def, *decl, *span, FuncId(u32::try_from(i).ok()?)))
+                    Some((*def, (*decl, *span, FuncId(u32::try_from(i).ok()?))))
                 }
                 _ => None,
             })
             .collect();
-        let index: HashMap<DefId, usize> =
-            consts.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
-        let deps: Vec<Vec<usize>> = consts
-            .iter()
-            .map(|(_, decl, _, _)| {
-                let mut spans = vec![decl.value.span];
-                if let Some(ty) = &decl.ty {
-                    spans.push(ty.span);
-                }
-                let mut d: Vec<usize> = spans
-                    .iter()
-                    .flat_map(|s| self.uses_within(*s))
-                    .filter_map(|u| index.get(&u.def).copied())
-                    .collect();
-                d.sort_unstable();
-                d.dedup();
-                d
-            })
-            .collect();
-        // Depth-first in source order, with an explicit stack: a constant
-        // goes out once everything it reads has.
-        let mut state = vec![0u8; consts.len()]; // 0 new, 1 open, 2 done
-        let mut order = Vec::with_capacity(consts.len());
-        for root in 0..consts.len() {
-            let mut stack = vec![(root, 0usize)];
-            while let Some((c, next)) = stack.pop() {
-                if next == 0 {
-                    if state[c] != 0 {
-                        continue;
-                    }
-                    state[c] = 1;
-                }
-                if let Some(&d) = deps[c].get(next) {
-                    stack.push((c, next + 1));
-                    if state[d] == 0 {
-                        stack.push((d, 0));
-                    }
-                } else {
-                    state[c] = 2;
-                    order.push(c);
-                }
-            }
-        }
-        for c in order {
-            let (def, decl, span, init) = consts[c];
+        for &def in &self.checked.constant_order {
+            let Some(&(decl, span, init)) = consts.get(&def) else {
+                continue;
+            };
             let untyped = self.untyped.contains(&def);
             let ty = match &decl.ty {
                 Some(ann) => self.annotation(ann),
@@ -820,7 +780,6 @@ impl<'s, 'a> Cx<'s, 'a> {
                 span,
             });
         }
-        let _ = file;
     }
 }
 

@@ -1,0 +1,6 @@
+struct P[A] { x: tensor[f32; A]; }
+let N = f(P(x: ones(3)));
+fn f(p) -> i64 { let q: P[M] = p; len(q.x) }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

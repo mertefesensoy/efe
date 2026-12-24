@@ -2200,6 +2200,26 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      freeze commit. The rule to prove is that moving a value never changes a
      program's result or its errors. The [pre-freeze plan](../docs/self-hosting/pre-freeze.md) lists what the
      PR covers.
+293. **A constant is computed after every constant it needs**, also through the
+     functions it calls, directly or not, across modules, and a cycle is a
+     compile error that shows the path (`N` → `f` → `M` → `g` → `N`). Source
+     order stays wherever the dependencies allow it, so no golden changes. A
+     constant of type `()` works, as a local variable of that type does. Both
+     fixes get a PR of their own before the freeze commit.
+294. **A cycle through a branch that never runs is an error too**, so whether a
+     program is accepted doesn't depend on values. The hint suggests passing the
+     value as an argument or splitting the function.
+295. **The IR states and guarantees it.** No function that a global's body can
+     reach reads that global or a later one, and the Rust verifier checks it.
+     The Efe reader gets the same check, with invalid files, in PR 5 after this
+     PR merges.
+296. **A method found by name counts once a value of its layer can exist**:
+     some constant needs code that makes one, since before `main` no other
+     exists. Counting every method of that name rejected programs that run
+     today. The search repeats, because such a method can make another layer.
+     Making a layer counts its members' initializers and what they call, and it
+     doesn't matter where the layer is held. Record:
+     `2026-12-24-constant-order.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
