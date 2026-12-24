@@ -299,6 +299,67 @@ fn each_rule_s_file_gets_its_error() {
     assert_eq!(want, got);
 }
 
+// ----- The gate isn't trivial (decision 277) -----
+
+/// `ir_changes.efe` changes one stored field at a time before it prints. Each
+/// change must show, so nothing is printed from the file's own text. It also
+/// lists where each op is, which must be its line in the file.
+#[test]
+fn a_changed_field_changes_the_text() {
+    let program = compile(&text(&root().join("crates/efe_cli/tests/ir_changes.efe")));
+    let ir = text(&root().join("crates/efe_cli/tests/ir_files/valid.ir"));
+    let folder = Folder::new("changes");
+    let out = std::sync::Mutex::new(Vec::new());
+    on_workers(1, |_| {
+        let end = run(&program, &folder.0.join("a.ir"), ir.as_bytes());
+        *out.lock().expect("no panic") = end.expect("it reads the file");
+    });
+    let out = String::from_utf8(out.into_inner().expect("no panic")).expect("UTF-8");
+    // A change's name and its text, each before a NUL, and a line's end.
+    let parts: Vec<&str> = out.split_terminator('\0').collect();
+    let mut seen = std::collections::BTreeMap::new();
+    let mut places: Vec<usize> = Vec::new();
+    for pair in parts.chunks(2) {
+        let [name, changed] = pair else {
+            assert_eq!(pair, ["\n"]);
+            continue;
+        };
+        let name = name.trim_start_matches('\n');
+        if name == "places" {
+            places = changed
+                .split_whitespace()
+                .map(|n| n.parse().expect("a number"))
+                .collect();
+            continue;
+        }
+        assert_eq!(*changed == ir, name == "nothing", "the change `{name}`");
+        if let Some(before) = seen.insert(changed.to_owned(), name) {
+            panic!("`{before}` and `{name}` give the same text");
+        }
+    }
+    assert!(seen.len() > 60, "only {} changes ran", seen.len());
+
+    let mut at = 0;
+    let mut in_body = false;
+    let mut want = Vec::new();
+    for line in ir.split_inclusive('\n') {
+        let start = line.trim_start();
+        let is_op = in_body
+            && !start.starts_with(['}', '@'])
+            && !start.starts_with("local $")
+            && !start.trim_end().ends_with("=> {");
+        if line.starts_with(' ') && is_op {
+            want.push(at + line.len() - start.len());
+        }
+        if !line.starts_with(' ') {
+            in_body = line.starts_with("fn ") || line.starts_with("global ");
+        }
+        at += line.len();
+    }
+    assert!(want.len() > 60);
+    assert_eq!(places, want);
+}
+
 // ----- Mutated files (decision 278) -----
 
 struct Rng(u64);
