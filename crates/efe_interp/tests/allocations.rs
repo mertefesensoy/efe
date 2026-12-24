@@ -433,3 +433,92 @@ fn untyped_numbers_beside_a_checked_write_take_linear_time() {
         |n| n,
     );
 }
+
+/// Ways to build or change a `list[u8]` in `n` steps, each printing `n`.
+fn byte_shapes(n: usize) -> Vec<(&'static str, String)> {
+    let step = "u8(i % 256)";
+    let grown = |init: &str, place: &str| {
+        (
+            format!("let mut {init};"),
+            format!("{place} = push({place}, {step});"),
+            format!("len({place})"),
+        )
+    };
+    let filled = format!("let mut xs = bytes_to_list(expand(7_u8, {n}));");
+    let cases = [
+        ("a local", grown("xs: list[u8] = []", "xs")),
+        ("a field", grown("s = B(xs: [], n: 0)", "s.xs")),
+        ("a generic field", grown("s = G(xs: b, x: 1_u8)", "s.xs")),
+        ("a row", grown("rows: list[list[u8]] = [[], []]", "rows[1]")),
+        ("a list of nothing known", grown("xs: list[_] = []", "xs")),
+        ("an untyped list", grown("xs = u([])", "xs")),
+        (
+            "a map's entry",
+            (
+                "let mut m: map[str, list[u8]] = [:];".into(),
+                format!("m[\"k\"] = push(get_or(m, \"k\", []), {step});"),
+                "len(m[\"k\"])".into(),
+            ),
+        ),
+        (
+            "a helper",
+            (
+                "let mut xs = b;".into(),
+                format!("xs = add(xs, {step});"),
+                "len(xs)".into(),
+            ),
+        ),
+        (
+            "concat",
+            (
+                "let mut xs = b;".into(),
+                format!("xs = concat(xs, [{step}]);"),
+                "len(xs)".into(),
+            ),
+        ),
+        (
+            "writes",
+            (filled.clone(), format!("xs[i] = {step};"), "len(xs)".into()),
+        ),
+        (
+            "bytes to a list",
+            (filled.clone(), String::new(), "len(xs)".into()),
+        ),
+        (
+            "a list to bytes",
+            (filled, String::new(), "len(list_to_bytes(xs))".into()),
+        ),
+    ];
+    cases
+        .into_iter()
+        .map(|(name, (init, each, show))| {
+            let src = format!(
+                "{U}struct B {{ xs: list[u8]; n: i64; }}\nstruct G[type T] {{ xs: list[T]; x: T; }}\nfn add(xs: list[u8], x: u8) -> list[u8] {{ push(xs, x) }}\nfn main() {{ let b: list[u8] = []; {init} for i in 0..{n} {{ {each} }} print({show}); }}\n"
+            );
+            (name, src)
+        })
+        .collect()
+}
+
+/// Decision 223: a `list[u8]` is changed in place wherever it is kept, and
+/// converts to and from a tensor in linear time. Without moves each of these
+/// copies the list at every step, so the measure would see it.
+#[test]
+fn byte_lists_take_linear_time() {
+    let on = Options::default();
+    let off = Options { moves: false, ..on };
+    let n = 500;
+    for ((name, s), (_, l)) in byte_shapes(n).iter().zip(&byte_shapes(4 * n)) {
+        let of = |options| {
+            growth(
+                name,
+                allocated(s, &[n], options),
+                allocated(l, &[4 * n], options),
+            )
+        };
+        let ratio = of(&on);
+        assert!(ratio < LINEAR, "{name}: {ratio:.1}x, not linear");
+        let ratio = of(&off);
+        assert!(ratio > LINEAR, "{name}: only {ratio:.1}x without moves");
+    }
+}

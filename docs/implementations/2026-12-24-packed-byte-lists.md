@@ -24,6 +24,10 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | `docs/implementations/2026-12-24-packed-byte-lists.md` | This record. |
 | `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. |
 | `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
+| `crates/efe_interp/tests/bytelists.rs` | New: 91 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
+| `crates/efe_interp/tests/bytefuzz.rs` | New: random programs dense in byte lists, with moves on and off, and a digest to compare two builds. |
+| `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. |
+| `crates/efe_interp/tests/footprint.rs` | Five ways to hold 1,000,000 bytes, without a limit until P3. |
 
 ## 3. Implementation Approach
 
@@ -35,7 +39,7 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 | Piece | What | State |
 |---|---|---|
 | 1 | The error text of `==` between a `list[i64]` and a list of tensors, in a commit of its own | done |
-| P1 | Tests that pin today's behaviour, passing on the unchanged interpreter | planned |
+| P1 | Tests that pin today's behaviour, passing on the unchanged interpreter | done |
 | P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | planned |
 | P3 | `u8` as the second packed type, and the memory limit | planned |
 | P4 | Fuzzers, planted faults, speed and memory figures | planned |
@@ -53,8 +57,20 @@ two values that hold no others moves to `leaves_equal`, which is given both.
 
 No other error text changes, and no golden did.
 
+**P1.** `bytelists.rs` pins single cases. A script took the expected texts from the build of
+`17c4f1f`, and I read each one. Its mixed comparisons run for `u8`, `i32` and `i64`, and must
+differ only in the type's name.
+
+`bytefuzz.rs` finds what nobody thought of. It draws from 76 kinds of statement, each of which
+prints its name when it ends, so the test can require that every kind ran. A quarter of the
+programs get one of 40 statements that are mostly errors, in their second round. Moves on
+against off can't see a fault that both share. For that, `EFE_BYTEFUZZ_DIGEST` writes a hash of
+each program's output and error, and the unpacked and the packed interpreter must write the same
+file.
+
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
-path, for each of the three equalities, whose meanings differ:
+path in the first and the third of the three equalities, whose meanings differ. Map keys keep
+the arms they have, because of the open question in section 6:
 
 | Equality | `list[u8]` against `list[i64]` |
 |---|---|
@@ -93,12 +109,42 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
   `an_error_of_equality_names_what_was_compared` fails at its first `list[i64]` case with the
   old text.
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are
-  clean, and `cargo test --workspace` (debug) passes: 1,203 passed, none failed, 1 ignored (`footprint`, which is a release test).
+  clean, and `cargo test --workspace` (debug) passes: 1,203 passed, none failed, 1 ignored
+  (`footprint`, which is a release test).
 - Neighbours: 538 programs, each with `list[i64]` and again with `list[i32]`, compared with 20
   other values, used as keys, changed, indexed and passed to built-ins, by a script outside the
   repository. Before, 24 pairs differed by this error. After, the only differences left are the
   map lookups by floats below, and texts that name `i64` for another reason (an index's type,
   a map's values). It is a list of forms and not a proof that no other text differs.
+
+**P1**, on the interpreter as piece 1 left it, still unpacked
+
+- `cargo test -p efe_interp --test bytelists` (debug): 7 passed.
+- `cargo test -p efe_interp --test bytefuzz` (debug, the default 400 programs and seed): 297 ran
+  to the end, 103 stopped at the same error with moves on and off, none before its risky
+  statement, and all 76 kinds of statement ran. Two runs wrote the same digest. With `EFE_SOUND`
+  the only findings are `Empty`, 22 of them. The long runs with new seeds belong to P4.
+- `cargo test -p efe_interp --test allocations byte_lists` (debug): four times the steps allocate
+  3.1 to 3.8 times the bytes with moves, and 15.2 to 15.8 times without. The bound is 4.5. If
+  every copy were a sixteenth of its size, as with one byte per item, it would still be 11 times
+  or more without moves (computed), so the test keeps its teeth after P3.
+- `footprint.rs`, each case once through `EFE_FOOTPRINT_REPORT` (debug, 1,000,000 items): no
+  copies, and all memory returned. This shows that the cases work. Live bytes today:
+
+| Case | Live | Peak |
+|---|---|---|
+| `bytes`, by `push` | 16,777,312 | 16,777,640 |
+| `bytes-slice` | 16,000,096 | 32,777,792 |
+| `bytes-concat` | 16,000,096 | 32,777,984 |
+| `bytes-tensor`, by `bytes_to_list` | 16,777,312 | 17,777,848 |
+| `bytes-untyped`, from untyped numbers | 16,000,096 | 83,109,236 |
+
+- Planted faults, both undone. A `push` that stores the wrong item, only when the list has one
+  owner: `bytelists` fails in three tests, and `bytefuzz` at its first program. A `push` that
+  always copies: `byte_lists_take_linear_time` fails with 15.8 times; `bytefuzz` rightly passes,
+  since the output is the same.
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are clean,
+  and `cargo test --workspace` (debug) passes: 1,212 passed, none failed, 1 ignored (`footprint`).
 
 ### Open question
 
@@ -112,22 +158,42 @@ fn main() {
     print(has(u(m), u(1.5)));       // true
     print(get(u(m), u(ones(2))));   // Option.Some(v: 7)
     print(u(m)[u(1.5_f32)]);        // 7
+    print(has(u(m), u(zeros(0))));  // the interpreter panics, exit code 101
 }
 ```
 
-`key_eq` and `key_hash` (`map.rs`) read a number as an integer and look at neither its type nor
-its shape. The same holds for maps keyed by `i32` and `i64`, and by `list[u8]` and `list[i32]`
-with a list of floats or tensors. Typed code refuses such a key while compiling, and only
-`list[i64]`, being packed, gives the error at run time: "this map's keys are `list[i64]`, not
-`list[f32]`".
+`key_hash` and `key_eq` (`map.rs`) read a tensor's first element as an integer and look at
+neither its type nor its shape, and an empty tensor has no first element.
+
+- The wrong answers are the same for keys of type `i32` and `i64`, and for `list[u8]` and
+  `list[i32]` looked up by a list of floats or tensors.
+- The panic comes for `list[u8]` and `list[i64]` keys too, and with a list of empty tensors.
+- Typed code refuses such a key while compiling. At run time only `list[i64]` keys, being packed,
+  give an error to a list of floats: "this map's keys are `list[i64]`, not `list[f32]`".
 
 - **a. Refuse such a key for every integer key type**, with that error. Recommended, as a change
-  of its own: a wrong answer becomes an error that already exists.
+  of its own: a wrong answer and a panic become an error that already exists, and decision 163
+  allows no float inside a key.
 - **b. Leave it.**
 
 Until it is answered, packing changes nothing here: a packed `list[u8]` key must find what an
 unpacked one does, and `list[i64]` keeps its error. No test pins either result. Changing it later
-costs one comparison in `key_eq`.
+costs a test of the key's type and shape in `key_hash` and `key_eq`.
+
+### Where this meets other open work
+
+Read, not merged or tried. EFE's draft PR 43 (`codex/large-integers`, caa5901) changes seven files
+of this crate, and the approved F13, F14 and F15 will change `builtins.rs` and `interp/maps.rs`.
+
+| Place | PR 43 | This work |
+|---|---|---|
+| `interp.rs`, `for_op` | The loop over a range | Nothing: the loop over a list, just above, reads through `Items::get` |
+| `interp.rs`, `list_index` | The type of a range's bounds | Nothing: `Items::slice` and `Items::get` stay |
+| `interp.rs`, `list_index_set`, `records_equal` | Nothing | P3 and P2 |
+| `value.rs`, `Value::Range`, `convert` | Both | Nothing |
+| `value.rs`, `list_values_equal` | Nothing | P2, about 75 lines above the new `RangeVal` |
+| `format.rs`, the text of a value | The arm for ranges | The arm for lists, 20 lines below |
+| `interp/maps.rs`, `builtins.rs` | F14 in `place_out_get_or`; F13 and F15 in `extremum` | Nothing |
 
 ## 7. Related Docs
 
