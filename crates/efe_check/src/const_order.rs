@@ -8,7 +8,8 @@
 //! size in a type, and through the fields of a type, whose sizes are read when a
 //! value meets it. Building a layer also runs its members' initializers, so that is
 //! a node of its own. A method call leads to the method that the receiver's type
-//! says, or where the type is unknown to every method of that name.
+//! says. Where the type is unknown it leads to every method of that name whose layer
+//! something needed by a constant builds: before `main` no other layer exists.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -28,12 +29,13 @@ pub(crate) enum Called<'a> {
 }
 
 struct Node {
-    /// As an error writes it.
-    name: String,
+    /// As an error writes it; none for the calls of a method by name alone, which
+    /// a path leaves out.
+    name: Option<String>,
     /// The index of a constant, in source order.
     constant: Option<usize>,
-    /// The nodes this one refers to, and whether only a method's name says so.
-    to: Vec<(usize, bool)>,
+    /// The nodes this one refers to.
+    to: Vec<usize>,
 }
 
 struct Graph {
@@ -54,18 +56,22 @@ struct Walk<'g> {
     closed: Vec<bool>,
 }
 
+/// The needs of a constant kept at a time. A bound, since a chain of constants can
+/// each need all that follow.
+const KEPT: usize = 64;
+
 impl Walk<'_> {
-    /// The constants that `from` needs and that aren't placed yet, directly or
-    /// through anything but another constant, in source order; and the other
-    /// nodes it met on the way.
-    fn needs(&mut self, from: usize) -> (Vec<usize>, Vec<usize>) {
+    /// The first constants, in source order, that `from` needs and that aren't
+    /// placed yet: directly, or through anything but another constant. With none
+    /// left, `from` and all it met are closed.
+    fn needs(&mut self, from: usize) -> Vec<usize> {
         self.searches += 1;
         let mut constants = Vec::new();
         let mut met = vec![from];
         let mut next = 0;
         while let Some(&n) = met.get(next) {
             next += 1;
-            for &(t, _) in &self.graph.nodes[n].to {
+            for &t in &self.graph.nodes[n].to {
                 if self.closed[t] || self.seen[t] == self.searches {
                     continue;
                 }
@@ -76,25 +82,31 @@ impl Walk<'_> {
                 }
             }
         }
+        if constants.is_empty() {
+            for n in met {
+                self.closed[n] = true;
+            }
+        }
         constants.sort_unstable();
-        (constants, met)
+        constants.truncate(KEPT);
+        constants.shrink_to_fit();
+        constants
     }
 }
 
-/// A constant whose needs are being placed.
-struct Open {
-    constant: usize,
-    needs: Vec<usize>,
-    /// The needs already looked at.
-    next: usize,
-    /// The nodes its search met.
-    met: Vec<usize>,
-}
-
 impl Graph {
-    /// The constants, each after those it needs and otherwise in source order,
-    /// and whether one needs itself (then the order means nothing).
-    fn order(&self) -> (Vec<usize>, bool) {
+    fn add(&mut self, name: Option<String>) -> usize {
+        self.nodes.push(Node {
+            name,
+            constant: None,
+            to: Vec::new(),
+        });
+        self.nodes.len() - 1
+    }
+
+    /// The constants, each after those it needs and otherwise in source order; or
+    /// nothing if one needs itself.
+    fn order(&self) -> Option<Vec<usize>> {
         let mut walk = Walk {
             graph: self,
             seen: vec![0; self.nodes.len()],
@@ -103,66 +115,54 @@ impl Graph {
         };
         let mut started = vec![false; self.constants.len()];
         let mut order = Vec::with_capacity(self.constants.len());
-        let mut cyclic = false;
         for root in 0..self.constants.len() {
-            // Depth-first with an explicit stack: chains are as long as the file.
-            let mut stack: Vec<Open> = Vec::new();
-            let mut enter = (!started[root]).then_some(root);
-            loop {
-                if let Some(c) = enter.take() {
-                    started[c] = true;
-                    let (needs, met) = walk.needs(self.constants[c]);
-                    stack.push(Open {
-                        constant: c,
-                        needs,
-                        next: 0,
-                        met,
-                    });
-                }
-                let Some(top) = stack.last_mut() else {
-                    break;
+            if started[root] {
+                continue;
+            }
+            started[root] = true;
+            // Depth-first with an explicit stack, since chains are as long as the
+            // file: a constant and what it still needs, the next one last.
+            let mut stack: Vec<(usize, Vec<usize>)> = vec![(root, Vec::new())];
+            while let Some((c, needs)) = stack.last_mut() {
+                let Some(d) = needs.pop() else {
+                    *needs = walk.needs(self.constants[*c]);
+                    needs.reverse();
+                    if needs.is_empty() {
+                        order.push(*c);
+                        stack.pop();
+                    }
+                    continue;
                 };
-                if let Some(&d) = top.needs.get(top.next) {
-                    top.next += 1;
-                    if !started[d] {
-                        enter = Some(d);
-                    } else if !walk.closed[self.constants[d]] {
-                        // Started and not placed: one it is needed by.
-                        cyclic = true;
-                    }
-                } else if let Some(done) = stack.pop() {
-                    order.push(done.constant);
-                    for n in done.met {
-                        walk.closed[n] = true;
-                    }
+                if !started[d] {
+                    started[d] = true;
+                    stack.push((d, Vec::new()));
+                } else if !walk.closed[self.constants[d]] {
+                    // Started and not placed: `d` waits for `c`.
+                    return None;
                 }
             }
         }
-        (order, cyclic)
+        Some(order)
     }
 
     /// The shortest way from `start` back to it, both ends included.
-    fn way_back(&self, start: usize) -> Option<Vec<(usize, bool)>> {
-        let mut from: HashMap<usize, (usize, bool)> = HashMap::new();
+    fn way_back(&self, start: usize) -> Option<Vec<usize>> {
+        let mut from: HashMap<usize, usize> = HashMap::new();
         let mut queue = VecDeque::from([start]);
         while let Some(n) = queue.pop_front() {
-            for &(t, by_name) in &self.nodes[n].to {
+            for &t in &self.nodes[n].to {
                 if from.contains_key(&t) {
                     continue;
                 }
-                from.insert(t, (n, by_name));
+                from.insert(t, n);
                 if t == start {
-                    let mut way = Vec::new();
-                    let mut at = start;
-                    loop {
-                        let (before, by_name) = from[&at];
-                        way.push((at, by_name));
-                        at = before;
-                        if at == start {
-                            break;
-                        }
+                    let mut way = vec![start];
+                    let mut at = from[&start];
+                    while at != start {
+                        way.push(at);
+                        at = from[&at];
                     }
-                    way.push((start, false));
+                    way.push(start);
                     way.reverse();
                     return Some(way);
                 }
@@ -170,6 +170,38 @@ impl Graph {
             }
         }
         None
+    }
+
+    /// Follows calls of a method by name alone to the methods they can run before
+    /// `main`: those of layers that something a constant needs builds. `named` has
+    /// each such node's methods, with the node that builds the method's layer.
+    fn link_named(&mut self, named: &HashMap<usize, Vec<(usize, usize)>>) {
+        let mut waiting: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        let mut met = vec![false; self.nodes.len()];
+        let mut work = self.constants.clone();
+        for &c in &self.constants {
+            met[c] = true;
+        }
+        while let Some(n) = work.pop() {
+            for &(m, build) in named.get(&n).into_iter().flatten() {
+                if met[build] {
+                    self.nodes[n].to.push(m);
+                } else {
+                    waiting.entry(build).or_default().push((n, m));
+                }
+            }
+            let mut next = self.nodes[n].to.clone();
+            for (call, m) in waiting.remove(&n).into_iter().flatten() {
+                self.nodes[call].to.push(m);
+                next.push(m);
+            }
+            for t in next {
+                if !met[t] {
+                    met[t] = true;
+                    work.push(t);
+                }
+            }
+        }
     }
 }
 
@@ -192,37 +224,38 @@ impl<'a> Checker<'a, '_> {
             return defs;
         }
         let graph = self.constant_graph(file);
-        let (order, cyclic) = graph.order();
-        if cyclic {
-            let mut reported = vec![false; graph.nodes.len()];
-            for (i, &n) in graph.constants.iter().enumerate() {
-                if reported[n] {
-                    continue;
-                }
-                let Some(way) = graph.way_back(n) else {
-                    continue;
-                };
-                for &(at, _) in &way {
-                    reported[at] = true;
-                }
-                self.constant_cycle(names[i].span, &graph, &way);
-            }
+        if let Some(order) = graph.order() {
+            return order.into_iter().map(|c| defs[c]).collect();
         }
-        order.into_iter().map(|c| defs[c]).collect()
+        let mut reported = vec![false; graph.nodes.len()];
+        for (i, &n) in graph.constants.iter().enumerate() {
+            if reported[n] {
+                continue;
+            }
+            let Some(way) = graph.way_back(n) else {
+                continue;
+            };
+            for &at in &way {
+                reported[at] = true;
+            }
+            self.constant_cycle(names[i].span, &graph, &way);
+        }
+        defs
     }
 
-    fn constant_cycle(&mut self, at: Span, graph: &Graph, way: &[(usize, bool)]) {
-        let shown: Vec<String> = way
-            .iter()
-            .map(|&(n, _)| format!("`{}`", graph.nodes[n].name))
-            .collect();
-        let by_name = way.iter().find(|(_, by_name)| *by_name);
-        let direct = way.iter().all(|&(n, _)| graph.nodes[n].constant.is_some());
-        let hint = if let Some(&(n, _)) = by_name {
+    fn constant_cycle(&mut self, at: Span, graph: &Graph, way: &[usize]) {
+        let name = |n: usize| graph.nodes[n].name.as_ref().map(|name| format!("`{name}`"));
+        let shown: Vec<String> = way.iter().filter_map(|&n| name(n)).collect();
+        // The method that a call by name alone leads to.
+        let by_name = way
+            .windows(2)
+            .find(|w| graph.nodes[w[0]].name.is_none())
+            .and_then(|w| name(w[1]));
+        let direct = way.iter().all(|&n| graph.nodes[n].constant.is_some());
+        let hint = if let Some(method) = by_name {
             format!(
-                "`{}` counts because a method is called on a value of unknown type: \
-                 annotate that value with its layer",
-                graph.nodes[n].name
+                "{method} counts because a method is called on a value of unknown type: \
+                 annotate that value with its layer"
             )
         } else if direct {
             "a constant can only use constants that don't use it in turn".to_owned()
@@ -249,18 +282,11 @@ impl<'a> Checker<'a, '_> {
             nodes: Vec::new(),
             constants: Vec::new(),
         };
-        let mut node = |name: String| {
-            graph.nodes.push(Node {
-                name,
-                constant: None,
-                to: Vec::new(),
-            });
-            graph.nodes.len() - 1
-        };
         // What a use of a declaration as a value or in a type leads to.
         let mut value_of: HashMap<DefId, usize> = HashMap::new();
         let mut type_of: HashMap<DefId, usize> = HashMap::new();
-        let mut methods: HashMap<&'a str, Vec<usize>> = HashMap::new();
+        // Each method by name, with the node that builds its layer.
+        let mut methods: HashMap<&'a str, Vec<(usize, usize)>> = HashMap::new();
         // Which node each part of the file belongs to: the items, and before them
         // a layer's methods and initializers. Each list is in order and disjoint.
         let mut items: Vec<(Span, usize)> = Vec::new();
@@ -280,7 +306,7 @@ impl<'a> Checker<'a, '_> {
                 continue;
             };
             let shown = self.res.item_name(def).to_owned();
-            let n = node(shown.clone());
+            let n = graph.add(Some(shown.clone()));
             items.push((item.span, n));
             type_of.insert(def, n);
             value_of.insert(def, n);
@@ -290,15 +316,15 @@ impl<'a> Checker<'a, '_> {
             let ItemKind::Layer(layer) = &item.kind else {
                 continue;
             };
-            let build = node(shown.clone());
+            let build = graph.add(Some(shown.clone()));
             value_of.insert(def, build);
             builds.push((build, n));
             for member in &layer.members {
                 match &member.kind {
                     MemberKind::Fn(decl) => {
-                        let m = node(format!("{shown}.{}", decl.name.name));
+                        let m = graph.add(Some(format!("{shown}.{}", decl.name.name)));
                         parts.push((member.span, m));
-                        methods.entry(decl.name.name).or_default().push(m);
+                        methods.entry(decl.name.name).or_default().push((m, build));
                         if let Some(def) = self.def_of(decl.name) {
                             value_of.insert(def, m);
                         }
@@ -316,7 +342,7 @@ impl<'a> Checker<'a, '_> {
         }
         graph.constants = constants;
         for (build, ty) in builds {
-            graph.nodes[build].to.push((ty, false));
+            graph.nodes[build].to.push(ty);
         }
         let within = |list: &[(Span, usize)], at: Span| {
             let i = list.partition_point(|(s, _)| s.start <= at.start);
@@ -331,9 +357,11 @@ impl<'a> Checker<'a, '_> {
                 Role::Member => None,
             };
             if let (Some(&t), Some(from)) = (target, owner(u.span)) {
-                graph.nodes[from].to.push((t, false));
+                graph.nodes[from].to.push(t);
             }
         }
+        // One node for all the calls of a method by name.
+        let mut hubs: HashMap<&'a str, usize> = HashMap::new();
         for (at, called) in &self.method_calls {
             let Some(from) = owner(*at) else {
                 continue;
@@ -341,15 +369,20 @@ impl<'a> Checker<'a, '_> {
             match called {
                 Called::Method(def) => {
                     if let Some(&m) = value_of.get(def) {
-                        graph.nodes[from].to.push((m, false));
+                        graph.nodes[from].to.push(m);
                     }
                 }
                 Called::Named(name) => {
-                    let all = methods.get(name).into_iter().flatten();
-                    graph.nodes[from].to.extend(all.map(|&m| (m, true)));
+                    let hub = *hubs.entry(name).or_insert_with(|| graph.add(None));
+                    graph.nodes[from].to.push(hub);
                 }
             }
         }
+        let named = hubs
+            .into_iter()
+            .filter_map(|(name, hub)| Some((hub, methods.remove(name)?)))
+            .collect();
+        graph.link_named(&named);
         graph
     }
 }
