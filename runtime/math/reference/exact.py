@@ -20,6 +20,7 @@ The record docs/implementations/2026-12-24-runtime-math.md has the details.
 
 from fractions import Fraction
 from functools import lru_cache
+from math import isqrt
 
 # ----- Intervals -----
 
@@ -295,3 +296,58 @@ def nearest(f, x, to):
                     off = (Fraction(lo) * Fraction(2) ** scale - to.value(a)) / Fraction(2) ** e
                     return a, round(off * 65536)
         P *= 2
+
+
+def exact_power(x, y):
+    """x^y as (n, e) for n 2^e with n odd, or None if it can't be a float or the middle between
+    two: it is irrational, has no finite binary form, or n has more than 60 bits.
+
+    x > 0 and y are fractions with powers of 2 as denominators, and y isn't 0. With
+    y = n / 2^k in lowest terms, x^y is rational only if x is the 2^k-th power of a fraction b:
+    x^n is a 2^k-th power, and as n is odd, so is x.
+    """
+    n, k = y.numerator, y.denominator.bit_length() - 1
+    b = x
+    while k:
+        up, down = isqrt(b.numerator), isqrt(b.denominator)
+        if up * up != b.numerator or down * down != b.denominator:
+            return None
+        b, k = Fraction(up, down), k - 1
+    if n < 0:
+        b, n = 1 / b, -n
+    if b.denominator & (b.denominator - 1):
+        return None
+    zeros = (b.numerator & -b.numerator).bit_length() - 1
+    odd, e = b.numerator >> zeros, zeros - b.denominator.bit_length() + 1
+    if odd == 1:
+        return 1, e * n
+    if n * (odd.bit_length() - 1) > 60:
+        return None
+    return odd**n, e * n
+
+
+def power(x, y, P):
+    """x^y = e^(y ln x), for x > 0 and an exponent of at most 2^20 in size."""
+    (lo, hi), e = log(x, P + 8 + abs(y).__ceil__().bit_length())
+    ends = sorted((y * lo * Fraction(2) ** e, y * hi * Fraction(2) ** e))
+    (low, _), a = exp(ends[0], P)
+    (_, high), b = exp(ends[1], P)
+    return (low << a - min(a, b), high << b - min(a, b)), min(a, b)
+
+
+def nearest_power(x, y, to):
+    """x^y correctly rounded, as `nearest`: ties to even, and then `rest` is 32768 or -32768."""
+    (lo, hi), e = log(x, 64)
+    size = max(abs(lo), abs(hi)) * abs(y) * Fraction(2) ** e
+    if y == 0 or x == 1:
+        return to.round(1, 0)[0], 0
+    known = exact_power(x, y)
+    if size > 2000:
+        return (to.inf, None) if (lo > 0) == (y > 0) else (0, 0)
+    if known is None:
+        return nearest(lambda pair, P: power(*pair, P), (x, y), to)
+    code, _ = to.round(*known)
+    if code == to.inf:
+        return code, None
+    value = known[0] * Fraction(2) ** known[1]
+    return code, round((value - to.value(code)) / Fraction(2) ** to.spacing(*known) * 65536)

@@ -157,9 +157,40 @@ def distances(n):
     return holds(f"the distance to the exact result is right to 1/65536 of a step at {n} points", bad == 0)
 
 
+def powers(n):
+    """`nearest_power` against whole powers as exact fractions, roots of such powers, and decimal."""
+    r, bad, ties, exactly = Random(5), 0, 0, 0
+    for i in range(n):
+        t = (exact.F32, F64)[i % 2]
+        x = Fraction(r.next() % 2**13 + 1, 2 ** (r.next() % 14))
+        m = r.next() % 12 + 1
+        value = x**m
+        # The exact value, cut to 200 bits and with the last one set if that lost something, rounds alike.
+        shift = 200 - value.numerator.bit_length() + value.denominator.bit_length()
+        cut = value * Fraction(2) ** shift
+        low = cut.__floor__() | (cut.denominator != 1)
+        want, tie = t.round(low, -shift)
+        for k in (0, 1, 2):
+            got, rest = exact.nearest_power(x ** 2**k, Fraction(m, 2**k), t)
+            bad += got != want or tie != (rest in (32768, -32768))
+            exactly += rest == 0
+        ties += tie
+        # Another pair, not exact in general, against decimal's power with 90 digits.
+        y = number(r, -8, 6)
+        with localcontext() as c:
+            c.prec = 90
+            d = (Decimal(x.numerator) / x.denominator) ** (Decimal(y.numerator) / y.denominator)
+        if x != 1:
+            (lo, hi), e = exact.power(x, y, 150)
+            # decimal is off by some 10^-86 of itself, y ln x being below 1000.
+            margin = Fraction(d) / 10**80
+            bad += not lo * Fraction(2) ** e - margin <= Fraction(d) <= hi * Fraction(2) ** e + margin
+    return holds(f"powers agree with whole powers, their roots and decimal at {4 * n} pairs, {ties} ties", bad == 0 and ties and exactly)
+
+
 HALF_PI = Fraction(exact.pi(2000)[0], 2**2001)
 
 
 if __name__ == "__main__":
-    ok = [constants(), against_decimal(2000), identities(1000), nested(1000), rounding(3000), distances(1000)]
+    ok = [constants(), against_decimal(2000), identities(1000), nested(1000), rounding(3000), distances(1000), powers(1000)]
     sys.exit(0 if all(ok) else 1)
