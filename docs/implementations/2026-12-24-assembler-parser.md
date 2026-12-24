@@ -1,7 +1,7 @@
 # The assembler's text parser
 
 - **Date:** 2026-12-24
-- **Status:** planned
+- **Status:** implemented, without the driver
 - **Scope:** `compiler/asm/text.efe`, `compiler/asm/operand.efe`, `crates/efe_cli/tests/asm_text.rs`
 
 Increment 2 of [the assembler in Efe](2026-12-24-assembler.md): from the text of an assembly
@@ -24,28 +24,43 @@ place costs whoever wrote the line their time. So the parser has to
 
 | File | Change |
 |------|--------|
-| `docs/implementations/2026-12-24-assembler-parser.md` | This record, with the plan. |
+| `docs/implementations/2026-12-24-assembler-parser.md` | This record. |
+| `compiler/asm/operand.efe` | New: the place in the text and its first error, words, numbers, names, registers and addresses. |
+| `compiler/asm/text.efe` | New: `start` and `next`, lines, labels, instructions, directives and strings. |
+| `compiler/object.efe` | The contract's copy at draft 6: `is_name` refuses `__imp_` alone. |
+| `crates/efe_cli/tests/asm_text.rs` | New: the tests, with a second reader of the dialect in Rust. |
+| `crates/efe_cli/tests/asm_files/text/write.efe` | New: writes back what the parser read. |
+| `crates/efe_cli/tests/asm_files/text/hello.s` | New: the contract's example. |
+| `crates/efe_cli/tests/asm_files/text/forms.s` | New: every form of the dialect that the parser tells apart. |
+| `crates/efe_cli/tests/asm_files/text/errors.txt` | New: 278 refused texts, each with the place and message of its error. |
 
 ## 3. Implementation Approach
 
-### Plan
+**One pass, one statement at a time.** `text.next(r)` goes past empty lines and comments, reads one
+statement into `r.got`, and stops at the start of the next line. There is no list of tokens or
+lines. At the end of the file it gives `End`, however often it is called, and after an error it does
+nothing.
 
-| # | What | Tested by |
-|---|---|---|
-| 1 | `operand.efe`: the place in the text, errors, words, numbers, names, then registers, immediates and addresses | Through 2 |
-| 2 | `text.efe`: `start` and `next`, lines, labels, directives, strings | `hello.s` and a file with every form, written back and compared with the source by code that shares nothing with the parser |
-| 3 | Every kind of bad input that belongs to the parser | A table of texts, each with its exact line, column and message |
-| 4 | Limits of numbers | A table around 2^63, 2^64, each directive's range, displacements and scales |
-| 5 | Mutated text, from a generator with a fixed seed | No runtime error; verdict and meaning equal to those of a second, small recognizer in Rust |
-| 6 | Linear time | Copies counted by the interpreter don't grow with the text; times for 10,000 and 40,000 lines, by hand |
+**A cursor that keeps the first error.** Every reading function takes a `Cursor` and returns the next
+one. It goes past the blanks before what it reads. An error is kept with its byte offset, and later
+ones change nothing. So straight code needs no check after each step, and only loops and uses of
+what was read look at `ok`. The pattern is that of the IR reader (`compiler/ir/source.efe`).
 
-The driver `compiler/asm_check.efe` needs the encoder's `assemble.efe` and comes later.
+**What keeps every text from stopping the program.** The interpreter stops at a slice inside a
+character, an index outside a list, and an overflow. Therefore
 
-### How it reads
+- `byte(src, i)` answers -1 outside the text, and looking ahead only uses it;
+- slices are only taken between offsets that a scan over ASCII found;
+- a number's size is decided before its value is computed (section 4), and its sign belongs to it
+  from the start, since -2^63 fits in an `i64` and 2^63 doesn't.
 
-One pass over the bytes from left to right, without a list of tokens or lines. Every function
-takes the place in the text and returns the next one. The first error is kept, and from then
-on nothing moves, so the error reported is the leftmost one of the first bad line.
+**Messages** are "expected X, but found Y", at the byte that is wrong. A remark follows where the
+reason isn't obvious: `` expected a name, but found `.L3`: only a jump takes a local label ``.
+Characters outside ASCII, control characters and a byte-order mark are named by their code point,
+also when they break a word in the middle.
+
+**Limits stand in one place each**: `DISPLACEMENT_MIN` and `_MAX`, `ADDEND_MIN` and `_MAX`,
+`LOCAL_MAX` and `ZERO_MAX`.
 
 ## 4. Mathematical / Statistical Details
 
@@ -54,13 +69,22 @@ size is decided before the value is computed: a decimal number by its count of d
 20 digits, by comparing them as text with those of 2^64 - 1, which is the same as comparing the
 numbers since both have the same length and no leading zero. A hexadecimal number fits if it has
 at most 16 digits after its leading zeros. The value is kept as its 64 bits: `m` for a number
-without a sign, and `0 - m` modulo 2^64 for one with it.
+without a sign, and `0 - m` modulo 2^64 for one with it, where `m` is at most 2^63. Every other range
+is checked on this value together with `big`, which says that the number is above 2^63 - 1. Without
+`big`, 2^64 - 1 would look like -1 and pass as a `.byte`.
+
+**Strings.** The escape `\abc` is the byte `64a + 8b + c`, and `a` is at most 3, so it is at most 255.
+
+**Time.** Each byte is looked at a bounded number of times: a word is scanned once to find its end,
+once to check a name, and once more for the byte behind it. Lists grow in a local variable that
+alone holds them, so a push takes constant time on average.
 
 ## 5. Design Decisions
 
 - **asm-text-1. What stands inside a line is in `operand.efe`,** also words, numbers and errors, and
   `text.efe` has the lines and statements. Imports can't form a cycle: `text.efe` calls the
-  operands' code, so what both need has to be in the lower file.
+  operands' code, so what both need has to be in the lower file. A third file would be the
+  alternative, and can still be cut out without changing a function.
 - **asm-text-2. Blanks may stand between any two tokens, and nowhere else.** `[rbp-8]`, `a.b :` and
   `rep  movsb` are read as LLVM reads them. The sign of a number is part of it, so `mov eax, - 5`
   is an error, though LLVM takes it: the contract has "a number with an optional `-`".
@@ -74,12 +98,76 @@ without a sign, and `0 - m` modulo 2^64 for one with it.
   `0xcc` may be written `0xCC` or `204`, the scale 8 as `0x8`, and `-0` is 0.
 - **asm-text-6. The leftmost error wins,** also over a last line without its end. A file that ends in
   the middle of a statement gets the error of that statement.
+- **asm-text-7. The limits of draft 6.** `.zero` takes 0 to 1073741824, and `.L<n>` 0 to 2^63 - 1. What is
+  added to a name only has to fit in an `i64` here, because whether it stays inside the name's section
+  is known after the last line. `__imp_` alone isn't a name. Instructions and local labels outside
+  `.text`, and an offset on an import slot, are `assemble`'s errors.
+- **asm-text-8. Loops over bytes are `for` with a `return`.** 40,000 scans of a word of 26 letters took 0.7
+  to 0.9 s that way, and 2.5 to 2.7 s with a `while` and a counter (two runs each, start-up of 0.3 s
+  included, release).
+- **asm-text-9. The tests have a second reader.** Writing back and reading again only shows that the
+  parser agrees with itself. So the module `reference` in `asm_text.rs` reads the dialect in another
+  way, by cutting a line into tokens and matching patterns, and shares no code or table with it. The
+  same author wrote both, so a misreading of the contract could be in both. The comparison with LLVM in
+  section 6 covers a part of that.
 
 ## 6. Verification
 
-Nothing yet beyond the probes named above.
+Windows 11, rustc 1.95.0. `cargo test -p efe_cli --test asm_text` runs all tests in a debug build, in
+6 to 10 s:
+
+| Test | What it shows |
+|---|---|
+| `files_are_written_back` | `hello.s` and `forms.s`, without their comments, come back byte for byte |
+| `spellings_are_read` | Other spellings of blanks, comments, numbers, escapes and names, and what is left to the encoder's side |
+| `registers_have_their_numbers` | The writer's tables are in the processor's order, and `forms.s` has all 96 registers |
+| `errors_have_their_place_and_message` | 278 refused texts, each with its exact line, column and message |
+| `numbers_end_where_they_should` | 13 places for a number, each with 16 values around its limits, 2^63, 2^64 and 2^100, in decimal and in hexadecimal |
+| `changed_text_is_read_or_refused` | 6,000 changed texts from a fixed seed never stop the interpreter. The parser and the second reader accept the same ones, with the same statements and columns, and refuse the others in the same line |
+| `nothing_is_copied_twice` | Four times the text makes no more copies of lists or strings, for 9 shapes of text |
+
+**The tests can fail.** The code was broken on purpose in 33 ways, one at a time, and each made at
+least one test fail. For each test, one that it noticed:
+
+| Test | The code was changed so that |
+|---|---|
+| `files_are_written_back` | `rdx` and `rbx` were swapped |
+| `spellings_are_read` | a tab wasn't a blank |
+| `registers_have_their_numbers` | the writer's table had `dil` before `sil`; `forms.s` lacked `r15b` |
+| `errors_have_their_place_and_message` | a carriage return could stand in a comment; `rsp` could be an index |
+| `numbers_end_where_they_should` | a range didn't look at `big`, which only this test noticed |
+| `changed_text_is_read_or_refused` | `\400` was accepted; `next` read on after an error |
+| `nothing_is_copied_twice` | a second variable held the list of numbers, operands or bytes, which only this test noticed |
+
+Two faults were found by the tests while writing, and both would have stopped the interpreter:
+negating a refused 2^63, and a slice that ended before it began, in the message on a fill byte.
+
+**By hand, with the LLVM 22.1.2 inside rustc:** LLVM takes `forms.s` as it is.
+A throwaway script respelled the lines of `forms.s` at random (blanks, comments, hexadecimal) and changed
+characters in them, 10,897 texts from four seeds. The parser accepted 3,610. LLVM refused 107 of those, all
+for what an instruction needs, such as `mov sp, bpl`, which is the encoder's to report. For the other
+3,503 it gave the same object for the text as spelled and as written back, byte for byte.
+
+**Time** (release `efe.exe` of 17c4f1f, the least of 3 runs, counted as cycles and CPU time of the process
+because other jobs were running, so the figures are indicative):
+
+| Text such as the backend writes | Cycles a line | CPU time a line |
+|---|---|---|
+| 10,000 lines, 228 KB | 502,000 | 178 µs |
+| 20,000 lines | 640,000 | 231 µs |
+| 40,000 lines, 921 KB | 491,000 | 174 µs |
+| 80,000 lines | 597,000 | 213 µs |
+
+There is no trend, so the time is linear. The plan's probe, which reads the same files without most
+of the checks, takes 100 to 131 µs a line. A single line with four times as many numbers, operands,
+characters of a string, a name or a comment, or a file with four times as many empty lines, takes
+3.3 to 5.0 times the cycles.
+
+**Not checked:** the driver, and with it files that aren't UTF-8 (UTF-16 with a byte-order mark, for
+example), because text reaches the parser as a `str`; memory use; Linux and macOS, since nothing here
+depends on the system; `ymm` registers in LLVM beyond `forms.s`.
 
 ## 7. Related Docs
 
 - [The assembler in Efe](2026-12-24-assembler.md), the record of the whole track
-- The contract `docs/self-hosting/assembly.md`, which the lead adds
+- The contracts `docs/self-hosting/assembly.md` and `docs/self-hosting/object.md`, which the lead adds
