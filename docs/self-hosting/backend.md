@@ -2039,9 +2039,9 @@ rt.raw.bf16_8:
   mov rbp, rsp
   mov rcx, qword ptr [rbp + 16]        # 8 numbers of f32
   mov rdx, qword ptr [rbp + 24]        # where 8 of bf16 go
-  vbroadcastss ymm5, dword ptr [rip + const.3]
-  vbroadcastss ymm6, dword ptr [rip + const.4]
-  vbroadcastss ymm7, dword ptr [rip + const.5]
+  vbroadcastss ymm5, dword ptr [rip + rt.raw.lowest_bit]
+  vbroadcastss ymm6, dword ptr [rip + rt.raw.below_half]
+  vbroadcastss ymm7, dword ptr [rip + rt.raw.quiet_bit]
   vmovups ymm1, ymmword ptr [rcx]
   vcmpps ymm4, ymm1, ymm1, 3           # all bits where it is a NaN
   vpsrld ymm2, ymm1, 16
@@ -2213,31 +2213,50 @@ G = note: and 990 more calls
   expression goes on below. The backend counts them when it compiles (section 9).
 - Ten notes at most, then the line with the rest.
 
-**Strings** in increment 1 are constants with count 0, so nothing counts them yet. `==` on them
-comes with increment 3.
+**Strings** in increment 1 are constants with count 0, so nothing counts them yet. Their +8, the
+address of the type node, is 0 until increment 3, since nothing reads it before. `==` on them comes
+with increment 3 as well.
+
+**What comes later than one might think:**
+
+- The first net of section 6, the other encoding of counts, comes with `count.efe` in increment 3.
+  Before that no count changes. The second and the third net run in increment 1.
+- The prelude's text, for reports with a place in it, comes with increment 4. Each of its functions
+  is a built-in, or takes lists, maps or tensors.
+- A table of section 9 without an entry gets one of zeros, because the contract asks for bytes
+  behind every label.
+
+**Two known differences from the interpreter, until increment 5:**
+
+1. Arguments for a `main` without a parameter are ignored, instead of status 2 (section 11).
+2. An error of stdout is given by its number, `error: cannot write to stdout: Windows error 5`,
+   since the text needs `FormatMessageW` and UTF-16. The status is 2 in both. The line goes to
+   stderr with `write_all` directly. Through the buffer, a failed flush would call itself.
 
 **Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
-byte; the same input gives the same assembly text; the three nets of section 6 find nothing, and
-each finds its mutation; an op of a later increment stops the backend with its place. The programs
-hold every message above, 1,000 and 1,001 calls from `main`, and frames of 4,080, 4,096 and 65,968
-bytes under calls, as section 8 asks.
+byte; the same input gives the same assembly text; the second and the third net of section 6 find
+nothing, and each finds its mutation; an op of a later increment stops the backend with its place.
+The programs hold every message above, 1,000 and 1,001 calls from `main`, and frames of 4,080, 4,096
+and 65,968 bytes under calls, as section 8 asks.
 
 ### Every form of the IR, and its increment
 
 | Increment | Ops | Built-ins | Constants, patterns, functions, types |
 |---|---|---|---|
-| 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` `and` `or` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
+| 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
 | 2 | `global.get` `convert` `adapt` `range` `for` `match` `pow` `bitand` `bitor` `bitxor` `shl` `shr` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul` | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers; `{integer}` `{float}`, `range` |
 | 3 | `index` of `str`, `convert` to `str` | `len` `format` `parse` | String patterns |
 | 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
 | 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
 | 6 | Nothing new is known | | |
 | 7 | `check` `check.call` `call.method` `field %u.?f` `field_set %u.?f` `and_then` `or_else` | | `unknown`, unknown element types; reasons `annotation` `scalar_logic` `dropped_tail` `dropped_return` `field` `return` `item`; bounds `float` `int` `number` |
-| 8 | `dim` `matmul` | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
+| 8 | `dim` `matmul` `and` `or` | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
 | 9 | `layer.new` `dim.unbound` | `normal` `uniform` `randint` `sample` `parameters` | Options `mean` `std` `low` `high` `temperature`; methods, member initializers; members `param` and `buffer`; layer and `own` types |
 | Later | `grad` | | |
 
 `argmax`, `len`, `eq` and `convert` on the small tensors of D11 come in 5, and on all others in 8.
+`and` and `or` stand only for `&&` and `||` between tensors. Between two `bool`s these are an `if`
+in the IR (run by the coordinator).
 
 ## 13. What was checked
 

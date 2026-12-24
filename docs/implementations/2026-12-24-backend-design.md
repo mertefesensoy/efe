@@ -137,6 +137,12 @@ rule of section 6. Each was run again before it was changed. Layout tables start
 have a function of their own, `raw.numbers`, so files that copy and free objects never need `raw.plain`. While at it, I
 found which ops pass on the marks of a weak integer. The IR text doesn't say it, so it is with the owner as F18.
 
+**The plan for increment 1** (`track/backend`, 6a4814f) lists eleven departures from the document. Six of them correct it, or
+say what comes later (3, 5, 7 to 10), and are in the text. Five change it (1, 2, 4, 6 and 11). With what the plan found
+missing, they stand in the text as "proposed, not accepted", and section 14 lists them, until the owner decides. The bounds
+for blocks and for the stack were compared with the exact maximum over all chains of calls, on 60,000 random call graphs:
+never too low. The old sentence on the stack was, where the program calls `main`.
+
 **F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
 key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
 
