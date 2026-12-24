@@ -33,8 +33,16 @@ pub fn byte(src: str, i: i64) -> i64 {
     if i >= 0 && i < len(src) { i64(src[i]) } else { -1 }
 }
 
-/// `c` with an error at byte `at`, unless it has one.
-pub fn fail(c0: Cursor, at: i64, why: str) -> Cursor {
+/// `c` with the error `why` at byte `at`, unless it has one. A character that a
+/// shell or an editor puts into a file is named whatever the rule was.
+pub fn fail(c: Cursor, at: i64, why: str) -> Cursor {
+    match code_point(c.src, at) {
+        0x09 | 0x0D | 0xFEFF => wrong(c, at, why),
+        _ => keep(c, at, why),
+    }
+}
+
+fn keep(c0: Cursor, at: i64, why: str) -> Cursor {
     let mut c = c0;
     if c.ok {
         c.ok = false;
@@ -84,7 +92,7 @@ pub fn eat(c0: Cursor, text: str) -> Cursor {
 /// The error `want`, with what is there instead.
 pub fn wrong(c: Cursor, at: i64, want: str) -> Cursor {
     let why = f"{want}, but found {found(c.src, at)}";
-    fail(c, at, why)
+    keep(c, at, why)
 }
 
 /// True for a byte that continues a character: it can't start a slice.

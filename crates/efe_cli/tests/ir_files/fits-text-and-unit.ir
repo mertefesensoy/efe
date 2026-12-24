@@ -1,0 +1,7 @@
+efe-ir 1
+
+fn @f(%x: str) @1:1..9:2 {
+  local $a: ()
+  local.set $a, %x @2:1..2:2
+  return @1:1..1:9
+}

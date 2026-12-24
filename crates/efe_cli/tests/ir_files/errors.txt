@@ -1,0 +1,214 @@
+array-empty	103:3 (byte 2827): `array` has at least one operand
+array-label	103:3 (byte 2827): these operands have no labels
+blank-line-after-nothing	3:1 (byte 10): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found the end of the file
+blank-line-at-the-end	120:1 (byte 3491): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found the end of the file
+blank-line-before-function-missing	40:1 (byte 1120): a blank line comes before each global and function
+blank-line-before-global-missing	14:1 (byte 416): a blank line comes before each global and function
+blank-line-between-layouts	5:1 (byte 120): no blank line comes between layouts
+blank-line-twice	41:1 (byte 1121): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found the end of the line
+body-unclosed	118:1 (byte 3488): the body of `@area` has no closing `}`
+body-without-terminator	38:1 (byte 1095): this region doesn't end in a terminator
+bound-kind	41:119 (byte 1239): `E` can't have this bound: `eq` and `key` are for type parameters, the others for element types
+bound-kind-of-type	41:129 (byte 1249): `T` can't have this bound: `eq` and `key` are for type parameters, the others for element types
+bound-order	41:123 (byte 1243): `E` isn't in the brackets, or its bound is out of their order
+bound-twice	3:32 (byte 41): `T` isn't in the brackets, or its bound is out of their order
+bound-unknown	4:34 (byte 89): expected `eq`, `key`, `float`, `int` or `number`, but found `o`
+bound-unknown-variable	4:31 (byte 86): `U` isn't in the brackets, or its bound is out of their order
+brackets-order	41:18 (byte 1138): type parameters come last
+brackets-rank-in-struct	4:14 (byte 69): a variable of this kind can't be declared by `struct`
+brackets-size-in-enum	3:18 (byte 27): a variable of this kind can't be declared by `enum`
+brackets-type-in-layer	8:15 (byte 303): a variable of this kind can't be declared by `layer`
+call-argument-type	102:3 (byte 2772): the argument for `s` of `@area` doesn't fit its type /   the op comes from the entry file, 46:5..46:20
+call-arguments	102:15 (byte 2784): `@area` takes 4 arguments, but 3 are given
+check-call-arguments	101:15 (byte 2735): `@area` takes 4 arguments, but 3 are given
+close-of-if	84:1 (byte 2333): expected the line `  } else {` and the end of the line, because a terminator ends its region
+close-of-while	94:1 (byte 2558): expected the line `  } do {` and the end of the line, because a terminator ends its region
+comment	37:3 (byte 1045): expected an operation, but found `/`
+condition-of-if	81:3 (byte 2258): a condition is a `bool` /   the op comes from the entry file, 36:5..38:6
+condition-of-while	93:5 (byte 2531): a condition is a `bool` /   the op comes from the entry file, 42:11..42:12
+condition-rank	4:3 (byte 51): a condition is a `bool` /   the op comes from the entry file, 2:1..2:2
+constant-unknown	116:15 (byte 3441): expected a constant, but found `t`
+declaration-order	6:1 (byte 178): out of order: the prelude's enums come first, then structs, enums, layers, globals, the prelude's functions and the other functions
+declaration-order-functions	7:1 (byte 52): out of order: the prelude's enums come first, then structs, enums, layers, globals, the prelude's functions and the other functions
+declaration-unknown	5:1 (byte 120): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found `u`
+dim-minus-zero	110:18 (byte 3192): zero is written `0`, never `-0`
+dim-unbound-size	7:20 (byte 66): the layer has no size `M`
+end-branch-yields-nothing	66:7 (byte 1994): this region yields a value: its op has one /   the op comes from the entry file, 25:9..25:14
+end-condition-outside-while	90:5 (byte 2483): `condition` ends only the condition of a `while` /   the op comes from the entry file, 39:5..41:6
+end-logic-yields-nothing	99:5 (byte 2693): this region yields a value /   the op comes from the entry file, 45:10..45:20
+end-loop-yields-a-value	90:5 (byte 2483): a loop's body yields no value /   the op comes from the entry file, 39:5..41:6
+end-return-with-value	4:3 (byte 39): `return` has a value, but the function returns `()` /   the op comes from the entry file, 1:1..1:9
+end-return-without-value	70:7 (byte 2089): this `return` needs a value /   the op comes from the entry file, 26:9..26:12
+end-unit-branch-yields-a-value	83:5 (byte 2315): this region yields no value: its op has none /   the op comes from the entry file, 36:5..38:6
+end-yield-in-a-body	38:3 (byte 1097): a function's body doesn't end in `yield` /   the op comes from the entry file, 5:5..5:20
+end-yield-in-a-condition	93:5 (byte 2531): the condition of a `while` doesn't end in `yield` /   the op comes from the entry file, 42:11..42:12
+enum-empty-parentheses	108:19 (byte 3097): a variant without fields has no parentheses
+enum-fields	107:19 (byte 3036): the variant has 2 fields, but 1 is given
+enum-new-type	107:3 (byte 3020): this makes a `@Shape`, but its type is another /   the op comes from the entry file, 49:5..49:20
+enum-variant-unknown	107:19 (byte 3036): the enum has no variant `Wrecked`
+field-of-no-struct	106:19 (byte 2997): the type of this value has no field `b`; one that is found by name is `.?b`
+field-twice	4:58 (byte 113): the field `a` is declared twice
+field-unknown	106:19 (byte 2997): the type of this value has no field `c`; one that is found by name is `.?c`
+fits-element	17:3 (byte 479): the value of this `return` doesn't fit what the function returns /   the op comes from the entry file, 1:9..1:10
+fits-layout	8:3 (byte 84): the value doesn't fit the type of `$a` /   the op comes from the entry file, 2:1..2:2
+fits-list-and-map	5:3 (byte 71): the value doesn't fit the type of `$a` /   the op comes from the entry file, 2:1..2:2
+fits-nothing-is-never	5:3 (byte 57): the value doesn't fit the type of `$a` /   the op comes from the entry file, 2:1..2:2
+fits-rank	5:3 (byte 66): the value doesn't fit the type of `$a` /   the op comes from the entry file, 2:1..2:2
+fits-text-and-unit	5:3 (byte 54): the value doesn't fit the type of `$a` /   the op comes from the entry file, 2:1..2:2
+float-without-digits	69:19 (byte 2061): expected ` : `, but found `.`
+function-twice	46:1 (byte 1331): `@same` is declared twice
+function-unknown	102:15 (byte 2784): no function is called `@aria`
+function-unlisted	34:1 (byte 884): no layer's line names the function `@Lin::go`
+global-twice	20:1 (byte 503): `@K` is declared twice
+global-unknown	111:21 (byte 3234): no global is called `@M`
+global-untyped-with-a-type	15:15 (byte 431): only a global of type `{integer}` or `{float}` is untyped
+global-uses-a-later-one	16:20 (byte 464): a global uses only the ones before it
+grad-in-a-global	3:1 (byte 10): a global's body has no `grad`
+grad-without-tape	46:1 (byte 1331): this function has a `grad`, but isn't marked `tape`
+header-missing	1:1 (byte 0): the header is missing: the first line is `efe-ir 1`
+header-trailing-space	1:9 (byte 8): expected the end of the line, but found a space
+header-version	1:8 (byte 7): this version of the format isn't supported: the first line is `efe-ir 1`
+indentation	37:4 (byte 1046): expected 2 spaces at the start of this line, but found 3
+index-empty	104:19 (byte 2893): an index has at least one operand
+integer-leading-zero	116:16 (byte 3442): an integer has no leading zero
+integer-minus-zero	116:15 (byte 3441): zero is written `0`, never `-0`
+integer-plus	116:15 (byte 3441): expected a constant, but found `+`
+last-line-unended	118:2 (byte 3489): expected `}` and the end of the line, but found the end of the file
+layer-function-missing	4:11 (byte 31): no function is called `@L::go`
+layer-initializer-of-another	9:44 (byte 351): expected `@Lin::init::W`, but found `b`
+layer-member-after-function	12:1 (byte 398): a layer's members come before its functions
+layer-members	8:19 (byte 77): the layer has 1 member, but 0 are given
+layer-new-type	7:3 (byte 46): this makes a `@L`, but its type is another /   the op comes from the entry file, 1:1..1:9
+layout-twice	5:1 (byte 120): `@Pair` is declared twice
+location-after-function	47:21 (byte 1417): this location lies outside its function's
+location-backwards	47:21 (byte 1417): this location ends before it starts
+location-before-function	47:21 (byte 1417): this location lies outside its function's
+location-column-zero	46:53 (byte 1383): lines and columns count from 1
+location-function-label	46:54 (byte 1384): expected a line, but found `g`
+location-label	47:22 (byte 1418): expected a line, but found `s`
+location-label-missing	26:21 (byte 686): expected a location that starts with `@std:` and a line, as its function's name says
+location-line-zero	46:53 (byte 1383): lines and columns count from 1
+location-missing	47:20 (byte 1416): expected ` `, but found the end of the line
+location-of-a-module	4:10 (byte 47): expected a location that starts with `@geo:` and a line, as its function's name says
+location-too-large	47:31 (byte 1427): this number doesn't fit in an `i64`
+map-key-without-value	112:19 (byte 3273): expected `: `, but found a space
+match-bind-order	64:31 (byte 1929): the variant has no field `w`, or it is out of order
+match-bind-twice	64:31 (byte 1929): the variant has no field `w`, or it is out of order
+match-bind-type	60:3 (byte 1794): an arm binds a field with a type that isn't the field's /   the op comes from the entry file, 23:5..30:6
+match-bind-unknown-field	61:20 (byte 1847): the variant has no field `q`, or it is out of order
+match-binds-in-alternatives	61:33 (byte 1860): an arm of several patterns binds nothing
+match-bool-missing	4:3 (byte 40): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
+match-bound-outside-the-type	73:3 (byte 2124): a bound of the pattern 13..256 isn't a value of the type /   the op comes from the entry file, 31:5..35:6
+match-enum-unknown	68:6 (byte 2027): no enum is called `@Shap`
+match-i64-bound-too-large	4:3 (byte 39): a bound of the pattern ..9223372036854775808 isn't a value of the type /   the op comes from the entry file, 2:1..3:2
+match-i64-missing-one	4:3 (byte 39): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
+match-integer-missing	73:3 (byte 2124): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 31:5..35:6
+match-kind-of-the-value	73:3 (byte 2124): a pattern is of another kind than the value or the patterns before it /   the op comes from the entry file, 31:5..35:6
+match-kinds	73:3 (byte 2124): a pattern is of another kind than the value or the patterns before it /   the op comes from the entry file, 31:5..35:6
+match-on-a-float	4:3 (byte 39): a pattern is of another kind than the value or the patterns before it /   the op comes from the entry file, 2:1..3:2
+match-open-integer-without-any	4:3 (byte 45): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
+match-pattern-leading-zero	74:8 (byte 2154): a number has no leading zero
+match-pattern-minus-zero	74:5 (byte 2151): zero is written `0`, never `-0`
+match-pattern-negative	73:3 (byte 2124): a bound of the pattern -1..10 isn't a value of the type /   the op comes from the entry file, 31:5..35:6
+match-pattern-outside-the-type	73:3 (byte 2124): the pattern 256 isn't a value of the type /   the op comes from the entry file, 31:5..35:6
+match-pattern-unknown	74:13 (byte 2159): expected a pattern, but found `x`
+match-range-empty	73:3 (byte 2124): the pattern 12..12 is empty /   the op comes from the entry file, 31:5..35:6
+match-string-without-any	4:3 (byte 39): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
+match-u64-missing-the-largest	4:3 (byte 39): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
+match-unknown-integer-without-any	4:3 (byte 43): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 2:1..3:2
+match-unknown-pattern-too-large	4:3 (byte 43): the pattern 18446744073709551616 isn't a value of the type /   the op comes from the entry file, 2:1..3:2
+match-unknown-pattern-too-small	4:3 (byte 43): the pattern -9223372036854775809 isn't a value of the type /   the op comes from the entry file, 2:1..3:2
+match-unknown-two-kinds	4:3 (byte 43): a pattern is of another kind than the value or the patterns before it /   the op comes from the entry file, 2:1..3:2
+match-variant-missing	60:3 (byte 1794): this `match` has no `_` and doesn't cover every value /   the op comes from the entry file, 23:5..30:6
+match-variant-unknown	68:6 (byte 2027): the enum has no variant `Dt`
+match-without-arms	74:1 (byte 2147): a `match` has at least one arm
+member-function-name	12:19 (byte 413): expected `@Lin::went`, but found `g`
+member-twice	11:1 (byte 379): the member `b` is declared twice
+method-twice	13:1 (byte 414): the function `go` is listed twice
+module-name-unfinished	3:1 (byte 10): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found `f`
+name-invisible-character	52:32 (byte 1543): expected `: `, but found the character U+200B
+name-starts-with-digit	5:1 (byte 120): expected `enum @`, `struct @`, `layer @`, `global @` or `fn @` and a name, but found `s`
+op-operands-too-few	37:17 (byte 1059): expected `, `, but found a space
+op-operands-too-many	37:21 (byte 1063): expected ` : `, but found `,`
+op-two-spaces	37:15 (byte 1057): expected `%`, but found a space
+op-unknown	37:3 (byte 1045): no operation is called `matmull`
+operand-after-a-label	82:18 (byte 2295): an operand without a label comes before the ones with one
+option-twice	109:3 (byte 3132): the option `axis` is given twice
+option-unknown	109:3 (byte 3132): no built-in has an option `axes`
+parameter-twice	41:59 (byte 1179): the parameter `a` is declared twice
+reason-unknown	98:21 (byte 2655): a check has no reason `scalar`
+region-empty	75:5 (byte 2171): this region doesn't end in a terminator
+region-of-an-op-without-one	37:52 (byte 1094): expected the end of the line, but found a space
+region-without-terminator	66:5 (byte 1992): this region doesn't end in a terminator
+return-type-unit	3:12 (byte 21): `-> ()` is left out
+size-of-outside-an-initializer	46:37 (byte 1367): `size_of` names a size of the layer that this function initializes a member of
+size-of-unknown	30:59 (byte 789): `size_of` names a size of the layer that this function initializes a member of
+slot-after-an-op	58:3 (byte 1723): no operation is called `local`
+slot-suffix	54:10 (byte 1610): slot number 1 called `x`, counted from 0, is `$x.1`
+slot-suffix-missing	54:10 (byte 1610): slot number 1 called `x`, counted from 0, is `$x.1`
+slot-suffix-needless	53:10 (byte 1594): slot number 0 called `x`, counted from 0, is `$x`
+slot-type	56:3 (byte 1654): the value doesn't fit the type of `$x` /   the op comes from the entry file, 21:5..21:9
+slot-undeclared	57:19 (byte 1701): this body declares no slot `$y`
+string-escape-capital	58:16 (byte 1736): this isn't how a string writes a character: only control and invisible characters are `\u{h}`, in lowercase and without leading zeros
+string-escape-has-a-short-form	58:16 (byte 1736): this character is written `\t`
+string-escape-leading-zero	58:16 (byte 1736): this isn't how a string writes a character: only control and invisible characters are `\u{h}`, in lowercase and without leading zeros
+string-escape-needless	58:16 (byte 1736): this isn't how a string writes a character: only control and invisible characters are `\u{h}`, in lowercase and without leading zeros
+string-escape-surrogate	58:16 (byte 1736): this isn't how a string writes a character: only control and invisible characters are `\u{h}`, in lowercase and without leading zeros
+string-escape-too-large	58:16 (byte 1736): this isn't how a string writes a character: only control and invisible characters are `\u{h}`, in lowercase and without leading zeros
+string-escape-unknown	58:17 (byte 1737): expected `\u{`, but found `q`
+string-raw-invisible	58:16 (byte 1736): a string escapes control and invisible characters, but found the character U+200B
+string-raw-tab	58:16 (byte 1736): a string escapes control and invisible characters, but found a tab. Write the file with `efe ir <file> -o <out>`
+string-unclosed	58:37 (byte 1757): expected the string's closing `"`, but found the end of the line
+struct-fields	105:21 (byte 2935): the struct has 2 fields, but 1 is given
+struct-new-of-an-enum	105:21 (byte 2935): no struct is called `@Shape`
+struct-new-type	7:3 (byte 63): this makes a `@A`, but its type is another /   the op comes from the entry file, 1:1..1:9
+tape-without-grad	41:1 (byte 1121): this function is marked `tape`, but has no `grad`
+terminator-in-the-middle	48:1 (byte 1422): a line after the terminator that ends this body
+terminator-in-the-middle-of-a-region	90:1 (byte 2475): expected the line `  }` and the end of the line, because a terminator ends its region
+trailing-space	36:52 (byte 1042): expected the end of the line, but found a space
+type-arguments-of-a-layer	35:31 (byte 933): expected `)`, but found `[`
+type-arguments-of-none	52:20 (byte 1531): this layout has no sizes and no type parameters
+type-arguments-too-few	105:45 (byte 2959): expected `, `, but found `]`
+type-arguments-too-many	105:50 (byte 2964): expected `]`, but found `,`
+type-arguments-unknown	105:54 (byte 2968): a type that says nothing about its sizes and arguments has no brackets
+type-element-is-a-type-parameter	41:46 (byte 1166): no element type and no variable for one is called `T`
+type-element-unknown	46:21 (byte 1351): no element type and no variable for one is called `f33`
+type-layout-unknown	52:14 (byte 1525): no layout is called `@Shap`
+type-layout-without-at	52:14 (byte 1525): no type and no variable here is called `Shape`
+type-only-dots	41:39 (byte 1159): a tensor of any shape is written without `; ..`
+type-own-struct	52:14 (byte 1525): only a layer is `own`
+type-rank-twice	41:54 (byte 1174): a shape has one `..` at most
+type-rank-unknown	41:51 (byte 1171): no rank variable here is called `R`
+type-shape-empty	41:49 (byte 1169): expected a size, but found `]`
+type-size-as-type	42:20 (byte 1285): `N` is a size here, not a type
+type-size-global-unknown	41:78 (byte 1198): no global is called `@J`
+type-size-leading-zero	41:74 (byte 1194): a number has no leading zero
+type-size-like-terms	41:78 (byte 1198): the terms of a size are out of order, or two have the same names
+type-size-minus-zero	41:75 (byte 1195): a size has no term that is 0, and zero is written `0`
+type-size-order-of-names	41:82 (byte 1202): the names in a term are in the order of their code points
+type-size-order-of-terms	41:78 (byte 1198): the terms of a size are out of order, or two have the same names
+type-size-plus-zero	41:91 (byte 1211): a size has no term that is 0, and zero is written `0`
+type-size-times-one	41:74 (byte 1194): a size doesn't write `1 *`
+type-size-times-zero	41:74 (byte 1194): a size has no term that is 0, and zero is written `0`
+type-size-too-large	41:74 (byte 1194): this number doesn't fit in an `i64`
+type-size-unknown-name	41:54 (byte 1174): no size here is called `M`
+type-unclosed	25:34 (byte 642): expected `]`, but found `)`
+type-unknown-word	11:13 (byte 391): no type and no variable here is called `i65`
+type-variable-of-another-function	47:17 (byte 1413): no type and no variable here is called `E`
+unit-value-unused	113:3 (byte 3309): nothing reads this value of type `()`, so its number and type are left out
+value-binding-in-another-arm	65:20 (byte 1966): `%4` can't be used here: it belongs to another region, or its op isn't finished
+value-in-its-own-op	57:12 (byte 1694): `%1` can't be used here: it belongs to another region, or its op isn't finished
+value-in-its-own-region	98:17 (byte 2651): `%11` can't be used here: it belongs to another region, or its op isn't finished
+value-loop-variable-outside	93:15 (byte 2541): `%10` can't be used here: it belongs to another region, or its op isn't finished
+value-missing	110:3 (byte 3177): `dim` always defines a value: `%n = ` and a type are missing
+value-number	58:3 (byte 1723): values are numbered in order, and this one is `%2`
+value-number-leading-zero	58:4 (byte 1724): a number has no leading zero
+value-of-a-loop	88:3 (byte 2418): `for` never defines a value
+value-of-a-terminator	38:3 (byte 1097): `return` never defines a value
+value-of-none	56:3 (byte 1654): `local.set` never defines a value
+value-out-of-its-region	87:18 (byte 2393): `%7` can't be used here: it belongs to another region, or its op isn't finished
+value-undefined	56:17 (byte 1668): `%9` isn't defined before this
+value-undefined-name	47:12 (byte 1408): `%q` isn't defined before this
+variable-twice	41:27 (byte 1147): `N` is declared twice
+variant-field-twice	6:44 (byte 182): the field `w` is declared twice
+variant-twice	6:53 (byte 191): the variant `Rect` is declared twice

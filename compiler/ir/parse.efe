@@ -220,7 +220,7 @@ fn header(c0: source.Cursor) -> source.Cursor {
     if source.byte(c.src, 0) == 0xEF && source.code_point(c.src, 0) == 0xFEFF {
         return source.wrong(c, 0, "expected `efe-ir 1`");
     }
-    if source.sees(c, "efe-ir 1\r") {
+    if source.sees(c, "efe-ir 1") && token.digits_end(c.src, 8) == 8 {
         return source.wrong(c, 8, "expected the end of the line");
     }
     if source.sees(c, "efe-ir ") {
@@ -937,6 +937,10 @@ fn after_region(p0: Parser) -> Parser {
             if !source.sees(p.t.c, spaces + "}\n") {
                 return arm(p, f, value);
             }
+            if len(f.arms) == 0 {
+                let at = p.t.c.pos;
+                return fail(p, at, "a `match` has at least one arm");
+            }
             p.kind = m.Kind.Match(value: value, arms: f.arms);
         }
         _ => {}
@@ -1371,7 +1375,8 @@ fn expects(p: Parser, at: i64, want: i64, who: str, what: str) -> Parser {
         return p;
     }
     let ending = if want == 1 { "" } else { "s" };
-    fail(p, at, f"{who} {want} {what}{ending}, but {have} are given")
+    let verb = if have == 1 { "is" } else { "are" };
+    fail(p, at, f"{who} {want} {what}{ending}, but {have} {verb} given")
 }
 
 /// Reads a constant into `value`.

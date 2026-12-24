@@ -1029,6 +1029,7 @@ fn untyped_values_fit_their_printed_types() {
         }
         let module = efe_ir::lower_source(&src).expect("it checks clean");
         assert!(efe_ir::verify(&module).is_empty(), "{src}");
+        common::keep_ir(&module, &src);
         let (result, mismatches, places) =
             run_sound(&module, &[], &mut Vec::new(), &Options::default());
         common::not_internal(&result, &src);

@@ -19,6 +19,7 @@ pub fn outcome(src: &str, options: &Options) -> Result<(String, Stats), String> 
         )
     });
     assert!(efe_ir::verify(&module).is_empty());
+    keep_ir(&module, src);
     sound(&module, src, options);
     // On a thread of the interpreter's own size, as `efe run` runs it: the
     // counted depth limits, not the test harness's 2 MiB threads, then
@@ -52,6 +53,21 @@ pub fn not_internal<T>(result: &Result<T, Stop>, src: &str) {
             e.message
         );
     }
+}
+
+/// Writes the IR of `module` to the folder `EFE_IR_DUMP` names, if it is set: the
+/// input of `EFE_IR_FILES` in `efe_cli`'s `ir_reader` test. A file is named after
+/// its text, so equal ones are written once.
+pub fn keep_ir(module: &efe_ir::Module, src: &str) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Some(dir) = std::env::var_os("EFE_IR_DUMP") else {
+        return;
+    };
+    let text = efe_ir::print(module, src);
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    let path = std::path::Path::new(&dir).join(format!("{:016x}.ir", h.finish()));
+    std::fs::write(path, text).expect("write to EFE_IR_DUMP");
 }
 
 /// Runs `module` in the soundness mode too when `EFE_SOUND` names a file, and
