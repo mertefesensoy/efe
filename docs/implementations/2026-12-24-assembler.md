@@ -280,6 +280,17 @@ the parser, `assemble` and `object.text`, and `object.broken` finds nothing in a
 - Not checked: a `.text` that passes 1 GiB because its jumps grow, where the line reported is the one that
   ends the function; and running the code.
 
+### Where this stopped (2026-12-24, 19:19)
+
+The owner stopped all tracks because usage ran low. Written by the lead from the commits and logs.
+
+- **Done:** draft 8. Data in `.text` is refused, the input that stopped the assembler gives an error, and the contract's list of forms is a test.
+- **Not confirmed:** the author searched about 51,000 lines for another input that stops the assembler and found none, but the run that
+  should show that the search finds the old error hadn't started. No full test run since the commits for draft 8 is recorded here.
+- **Next:** the 28 SSE instructions (60 forms), then the table of AVX2 and F16C in `backend.md`.
+- **The independent check of the parser** (b64b80f) isn't finished. Its findings so far are in `_lead\probes\asm-check\txt\findings.out`: advice that
+  misleads for names in capitals, and three breaks in strings that no test notices.
+
 ## 7. Related Docs
 
 - [The Efe compiler and its two fixed points](../self-hosting/compiler.md)
