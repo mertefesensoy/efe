@@ -1,0 +1,321 @@
+// The instructions: every form of every mnemonic, with its encoding. The encoder
+// (`encode.efe`) holds the arguments of a line against these rows and writes what the
+// row says.
+//
+// Where the processor has several encodings for one line, the first row that fits is
+// the one used, so the order of a mnemonic's rows is LLVM's choice among them
+// (`docs/self-hosting/assembly.md`, section 5). Opcodes, `/digit`s and the names of
+// `Slots` are those of the processor manual.
+
+import asm.inst;
+
+/// What one argument has to be.
+pub enum Want {
+    /// Any register of `bits`.
+    Reg(bits: i64),
+    /// One register: `al`, `ax`, `eax` or `rax` (0) with an opcode of its own, or `cl`.
+    Only(bits: i64, n: i64),
+    /// An address with the size `bits`, or without one if that is 0.
+    Mem(bits: i64),
+    /// A register of `reg` bits, or an address with the size `mem`.
+    Either(reg: i64, mem: i64),
+    /// The number 1, which the opcode says.
+    One,
+    /// A number of 0 to `bits` - 1, written as one byte.
+    Count(bits: i64),
+    /// A number that an operand of `bits` holds, and that one byte with a sign gives.
+    Small(bits: i64),
+    /// Any number that an operand of `bits` holds. With 64 bits it is written in four
+    /// bytes, and has to fit there with its sign.
+    Full(bits: i64),
+    /// Any 64 bits.
+    Wide,
+    /// A name, the target of a `call`.
+    Code,
+    /// A local label, the target of a jump.
+    Local,
+}
+
+/// Where the arguments go. An immediate always comes last.
+pub enum Slots {
+    /// Nowhere: the opcode says them.
+    Zo,
+    /// The first in `r/m`, the second in `reg`.
+    Mr,
+    /// The first in `reg`, the second in `r/m`.
+    Rm,
+    /// The first in `r/m`, and `digit` in `reg`.
+    M,
+    /// The first in the low three bits of the opcode.
+    O,
+    /// The first is a place in the code: its distance follows the opcode.
+    D,
+}
+
+/// One form of an instruction.
+pub struct Row {
+    args: list[Want];
+    /// The byte before everything else, or 0.
+    prefix: i64;
+    /// True where the form needs `REX.W`.
+    wide: bool;
+    /// The opcode's bytes, the first one highest: `0x0FAF` is `0F AF`.
+    op: i64;
+    slots: Slots;
+    digit: i64;
+    /// The number of bytes of the immediate.
+    tail: i64;
+    /// True where the kinds and sizes of the arguments aren't enough to know that the
+    /// row fits: it takes one register or some numbers only.
+    picky: bool;
+}
+
+pub struct Table {
+    /// The mnemonics by their number.
+    names: list[str];
+    words: map[str, inst.OpId];
+    /// Each mnemonic's rows, by their number in `rows`.
+    forms: list[list[i64]];
+    rows: list[Row];
+    /// The rows for a mnemonic and the shape of its arguments: see `shape`. With it a
+    /// line looks at one to three rows, however many the mnemonic has.
+    shapes: map[i64, list[i64]];
+}
+
+/// The table, built once when the program starts.
+pub let TABLE = build();
+
+/// Every mnemonic with its number.
+pub fn words() -> map[str, inst.OpId] {
+    TABLE.words
+}
+
+// ----- Shapes -----
+
+// A shape is a number made of the mnemonic and, for each argument, its kind and size.
+// Twelve bits hold an argument, so up to four of them and the mnemonic fit in an `i64`.
+
+let REG = 0x200;
+let MEM = 0x400;
+let IMM = 0x600;
+let CODE = 0x800;
+let LOCAL = 0xA00;
+
+/// The shape of a line's instruction.
+pub fn shape(op: inst.OpId, args: list[inst.Arg]) -> i64 {
+    let mut key = op.n;
+    for a in args {
+        let one = match a.is {
+            inst.Operand.Reg(bits, ..) => REG | bits,
+            inst.Operand.Mem(bits, ..) => MEM | bits,
+            inst.Operand.Rip(bits, ..) => MEM | bits,
+            inst.Operand.Imm(..) => IMM,
+            inst.Operand.Code(..) => CODE,
+            inst.Operand.Local(..) => LOCAL,
+        };
+        key = (key << 12) | one;
+    }
+    key
+}
+
+/// The shapes of `row`, one for each choice between a register and an address.
+fn shapes_of(op: inst.OpId, row: Row) -> list[i64] {
+    let mut keys: list[i64] = [op.n];
+    for w in row.args {
+        let ones: list[i64] = match w {
+            Want.Reg(bits) => [REG | bits],
+            Want.Only(bits, ..) => [REG | bits],
+            Want.Mem(bits) => [MEM | bits],
+            Want.Either(reg, mem) => [REG | reg, MEM | mem],
+            Want.One | Want.Count(..) | Want.Small(..) | Want.Full(..) | Want.Wide => [IMM],
+            Want.Code => [CODE],
+            Want.Local => [LOCAL],
+        };
+        let mut longer: list[i64] = [];
+        for k in keys {
+            for one in ones {
+                longer = push(longer, (k << 12) | one);
+            }
+        }
+        keys = longer;
+    }
+    keys
+}
+
+// ----- Building the table -----
+
+/// Adds a form to the mnemonic `name`.
+fn add(t0: Table, name: str, prefix: i64, wide: bool, op: i64, slots: Slots, digit: i64, args: list[Want]) -> Table {
+    let mut t = t0;
+    if !has(t.words, name) {
+        t.words[name] = inst.OpId(n: len(t.names));
+        t.names = push(t.names, name);
+        t.forms = push(t.forms, []);
+    }
+    let id = t.words[name];
+    let mut tail = 0;
+    let mut picky = false;
+    for w in args {
+        match w {
+            Want.Only(..) | Want.One => { picky = true; }
+            Want.Count(..) | Want.Small(..) => { picky = true; tail = 1; }
+            Want.Full(bits) => { picky = true; tail = if bits < 32 { bits / 8 } else { 4 }; }
+            Want.Wide => { tail = 8; }
+            _ => {}
+        }
+    }
+    let row = Row(args: args, prefix: prefix, wide: wide, op: op, slots: slots, digit: digit, tail: tail, picky: picky);
+    let number = len(t.rows);
+    t.rows = push(t.rows, row);
+    t.forms[id.n] = push(t.forms[id.n], number);
+    for key in shapes_of(id, row) {
+        t.shapes[key] = push(get_or(t.shapes, key, []), number);
+    }
+    t
+}
+
+/// Adds a form for operands of `bits`, the usual way: 16 bits take the prefix `66`, 64
+/// bits `REX.W`, and 8 bits have the opcode `op` where the others have the next one.
+fn sized(t: Table, name: str, bits: i64, op: i64, slots: Slots, digit: i64, args: list[Want]) -> Table {
+    let code = if bits == 8 { op } else { op + 1 };
+    same_op(t, name, bits, code, slots, digit, args)
+}
+
+/// As `sized`, with one opcode for all sizes.
+fn same_op(t: Table, name: str, bits: i64, op: i64, slots: Slots, digit: i64, args: list[Want]) -> Table {
+    add(t, name, if bits == 16 { 0x66 } else { 0 }, bits == 64, op, slots, digit, args)
+}
+
+/// Adds a form without arguments.
+fn alone(t: Table, name: str, prefix: i64, wide: bool, op: i64) -> Table {
+    add(t, name, prefix, wide, op, Slots.Zo, 0, [])
+}
+
+/// The conditions, in the order of their numbers.
+let CONDITIONS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"];
+
+fn build() -> Table {
+    let mut t = Table(names: [], words: [:], forms: [], rows: [], shapes: [:]);
+    for bits in [8, 16, 32, 64] {
+        t = arithmetic(t, bits);
+        t = moves(t, bits);
+        t = shifts(t, bits);
+    }
+    t = extensions(t);
+    t = control(t);
+    t = alone(t, "cdq", 0, false, 0x99);
+    t = alone(t, "cqo", 0, true, 0x99);
+    t = alone(t, "rep movsb", 0xF3, false, 0xA4);
+    t = alone(t, "rep stosb", 0xF3, false, 0xAA);
+    t = alone(t, "cpuid", 0, false, 0x0FA2);
+    alone(t, "xgetbv", 0, false, 0x0F01D0)
+}
+
+fn arithmetic(t0: Table, bits: i64) -> Table {
+    let mut t = t0;
+    let any = Want.Either(reg: bits, mem: bits);
+    let reg = Want.Reg(bits: bits);
+    let accumulator = Want.Only(bits: bits, n: 0);
+    let full = Want.Full(bits: bits);
+    let small = Want.Small(bits: bits);
+    let mut k = 0;
+    for name in ["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"] {
+        t = sized(t, name, bits, 8 * k, Slots.Mr, 0, [any, reg]);
+        t = sized(t, name, bits, 8 * k + 2, Slots.Rm, 0, [reg, Want.Mem(bits: bits)]);
+        if bits > 8 {
+            t = same_op(t, name, bits, 0x83, Slots.M, k, [any, small]);
+        }
+        t = sized(t, name, bits, 8 * k + 4, Slots.Zo, 0, [accumulator, full]);
+        t = sized(t, name, bits, 0x80, Slots.M, k, [any, full]);
+        k = k + 1;
+    }
+    t = sized(t, "test", bits, 0x84, Slots.Mr, 0, [any, reg]);
+    t = sized(t, "test", bits, 0xA8, Slots.Zo, 0, [accumulator, full]);
+    t = sized(t, "test", bits, 0xF6, Slots.M, 0, [any, full]);
+    t = sized(t, "not", bits, 0xF6, Slots.M, 2, [any]);
+    t = sized(t, "neg", bits, 0xF6, Slots.M, 3, [any]);
+    t = sized(t, "mul", bits, 0xF6, Slots.M, 4, [any]);
+    t = sized(t, "div", bits, 0xF6, Slots.M, 6, [any]);
+    t = sized(t, "idiv", bits, 0xF6, Slots.M, 7, [any]);
+    if bits > 8 {
+        t = same_op(t, "imul", bits, 0x0FAF, Slots.Rm, 0, [reg, any]);
+        t = same_op(t, "imul", bits, 0x6B, Slots.Rm, 0, [reg, any, small]);
+        t = same_op(t, "imul", bits, 0x69, Slots.Rm, 0, [reg, any, full]);
+    }
+    t
+}
+
+fn moves(t0: Table, bits: i64) -> Table {
+    let mut t = t0;
+    let any = Want.Either(reg: bits, mem: bits);
+    let reg = Want.Reg(bits: bits);
+    let mem = Want.Mem(bits: bits);
+    let full = Want.Full(bits: bits);
+    t = sized(t, "mov", bits, 0x88, Slots.Mr, 0, [any, reg]);
+    t = sized(t, "mov", bits, 0x8A, Slots.Rm, 0, [reg, mem]);
+    if bits < 64 {
+        t = same_op(t, "mov", bits, if bits == 8 { 0xB0 } else { 0xB8 }, Slots.O, 0, [reg, full]);
+        sized(t, "mov", bits, 0xC6, Slots.M, 0, [mem, full])
+    } else {
+        // Four bytes with a sign are shorter than the eight of `B8+r`: see `movabs`.
+        t = sized(t, "mov", bits, 0xC6, Slots.M, 0, [any, full]);
+        t = add(t, "movabs", 0, true, 0xB8, Slots.O, 0, [reg, Want.Wide]);
+        t = add(t, "lea", 0, true, 0x8D, Slots.Rm, 0, [reg, Want.Mem(bits: 0)]);
+        t = add(t, "push", 0, false, 0x50, Slots.O, 0, [reg]);
+        add(t, "pop", 0, false, 0x58, Slots.O, 0, [reg])
+    }
+}
+
+fn shifts(t0: Table, bits: i64) -> Table {
+    let mut t = t0;
+    let any = Want.Either(reg: bits, mem: bits);
+    let mut digit = 0;
+    for name in ["rol", "ror", "", "", "shl", "shr", "", "sar"] {
+        if name != "" {
+            t = sized(t, name, bits, 0xD0, Slots.M, digit, [any, Want.One]);
+            t = sized(t, name, bits, 0xC0, Slots.M, digit, [any, Want.Count(bits: bits)]);
+            t = sized(t, name, bits, 0xD2, Slots.M, digit, [any, Want.Only(bits: 8, n: 1)]);
+        }
+        digit = digit + 1;
+    }
+    t
+}
+
+/// Moves that make a number wider.
+fn extensions(t0: Table) -> Table {
+    let mut t = t0;
+    for bits in [32, 64] {
+        let reg = Want.Reg(bits: bits);
+        let byte = Want.Either(reg: 8, mem: 8);
+        let word = Want.Either(reg: 16, mem: 16);
+        t = same_op(t, "movzx", bits, 0x0FB6, Slots.Rm, 0, [reg, byte]);
+        t = same_op(t, "movzx", bits, 0x0FB7, Slots.Rm, 0, [reg, word]);
+        t = same_op(t, "movsx", bits, 0x0FBE, Slots.Rm, 0, [reg, byte]);
+        t = same_op(t, "movsx", bits, 0x0FBF, Slots.Rm, 0, [reg, word]);
+    }
+    same_op(t, "movsxd", 64, 0x63, Slots.Rm, 0, [Want.Reg(bits: 64), Want.Either(reg: 32, mem: 32)])
+}
+
+fn control(t0: Table) -> Table {
+    let mut t = t0;
+    let target = Want.Either(reg: 64, mem: 64);
+    // An address in 64 bits is the only size these take, so they need no `REX.W`.
+    t = add(t, "call", 0, false, 0xE8, Slots.D, 0, [Want.Code]);
+    t = add(t, "call", 0, false, 0xFF, Slots.M, 2, [target]);
+    t = add(t, "jmp", 0, false, 0xEB, Slots.D, 0, [Want.Local]);
+    t = add(t, "jmp", 0, false, 0xFF, Slots.M, 4, [target]);
+    t = alone(t, "ret", 0, false, 0xC3);
+    t = alone(t, "int3", 0, false, 0xCC);
+    t = alone(t, "ud2", 0, false, 0x0F0B);
+    let mut k = 0;
+    for name in CONDITIONS {
+        t = add(t, "j" + name, 0, false, 0x70 + k, Slots.D, 0, [Want.Local]);
+        t = add(t, "set" + name, 0, false, 0x0F90 + k, Slots.M, 0, [Want.Either(reg: 8, mem: 8)]);
+        for bits in [16, 32, 64] {
+            let any = Want.Either(reg: bits, mem: bits);
+            t = same_op(t, "cmov" + name, bits, 0x0F40 + k, Slots.Rm, 0, [Want.Reg(bits: bits), any]);
+        }
+        k = k + 1;
+    }
+    t
+}

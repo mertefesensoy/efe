@@ -1,0 +1,1922 @@
+# Every form of the integer instructions of the assembly dialect, one case per line:
+#   bytes | relocations | text
+# `\n` in the text is a line break, and a relocation is `offset:kind:symbol`.
+# What the bytes rest on is in docs/implementations/2026-12-24-assembler.md.
+
+# Two registers and an address, for the eight operations of one pattern.
+00 D1 | | add cl, dl
+02 5B 08 | | add bl, byte ptr [rbx + 8]
+40 00 73 08 | | add byte ptr [rbx + 8], sil
+66 01 D1 | | add cx, dx
+66 03 5B 08 | | add bx, word ptr [rbx + 8]
+66 01 73 08 | | add word ptr [rbx + 8], si
+01 D1 | | add ecx, edx
+03 5B 08 | | add ebx, dword ptr [rbx + 8]
+01 73 08 | | add dword ptr [rbx + 8], esi
+48 01 D1 | | add rcx, rdx
+48 03 5B 08 | | add rbx, qword ptr [rbx + 8]
+48 01 73 08 | | add qword ptr [rbx + 8], rsi
+08 D1 | | or cl, dl
+0A 5B 08 | | or bl, byte ptr [rbx + 8]
+40 08 73 08 | | or byte ptr [rbx + 8], sil
+66 09 D1 | | or cx, dx
+66 0B 5B 08 | | or bx, word ptr [rbx + 8]
+66 09 73 08 | | or word ptr [rbx + 8], si
+09 D1 | | or ecx, edx
+0B 5B 08 | | or ebx, dword ptr [rbx + 8]
+09 73 08 | | or dword ptr [rbx + 8], esi
+48 09 D1 | | or rcx, rdx
+48 0B 5B 08 | | or rbx, qword ptr [rbx + 8]
+48 09 73 08 | | or qword ptr [rbx + 8], rsi
+10 D1 | | adc cl, dl
+12 5B 08 | | adc bl, byte ptr [rbx + 8]
+40 10 73 08 | | adc byte ptr [rbx + 8], sil
+66 11 D1 | | adc cx, dx
+66 13 5B 08 | | adc bx, word ptr [rbx + 8]
+66 11 73 08 | | adc word ptr [rbx + 8], si
+11 D1 | | adc ecx, edx
+13 5B 08 | | adc ebx, dword ptr [rbx + 8]
+11 73 08 | | adc dword ptr [rbx + 8], esi
+48 11 D1 | | adc rcx, rdx
+48 13 5B 08 | | adc rbx, qword ptr [rbx + 8]
+48 11 73 08 | | adc qword ptr [rbx + 8], rsi
+18 D1 | | sbb cl, dl
+1A 5B 08 | | sbb bl, byte ptr [rbx + 8]
+40 18 73 08 | | sbb byte ptr [rbx + 8], sil
+66 19 D1 | | sbb cx, dx
+66 1B 5B 08 | | sbb bx, word ptr [rbx + 8]
+66 19 73 08 | | sbb word ptr [rbx + 8], si
+19 D1 | | sbb ecx, edx
+1B 5B 08 | | sbb ebx, dword ptr [rbx + 8]
+19 73 08 | | sbb dword ptr [rbx + 8], esi
+48 19 D1 | | sbb rcx, rdx
+48 1B 5B 08 | | sbb rbx, qword ptr [rbx + 8]
+48 19 73 08 | | sbb qword ptr [rbx + 8], rsi
+20 D1 | | and cl, dl
+22 5B 08 | | and bl, byte ptr [rbx + 8]
+40 20 73 08 | | and byte ptr [rbx + 8], sil
+66 21 D1 | | and cx, dx
+66 23 5B 08 | | and bx, word ptr [rbx + 8]
+66 21 73 08 | | and word ptr [rbx + 8], si
+21 D1 | | and ecx, edx
+23 5B 08 | | and ebx, dword ptr [rbx + 8]
+21 73 08 | | and dword ptr [rbx + 8], esi
+48 21 D1 | | and rcx, rdx
+48 23 5B 08 | | and rbx, qword ptr [rbx + 8]
+48 21 73 08 | | and qword ptr [rbx + 8], rsi
+28 D1 | | sub cl, dl
+2A 5B 08 | | sub bl, byte ptr [rbx + 8]
+40 28 73 08 | | sub byte ptr [rbx + 8], sil
+66 29 D1 | | sub cx, dx
+66 2B 5B 08 | | sub bx, word ptr [rbx + 8]
+66 29 73 08 | | sub word ptr [rbx + 8], si
+29 D1 | | sub ecx, edx
+2B 5B 08 | | sub ebx, dword ptr [rbx + 8]
+29 73 08 | | sub dword ptr [rbx + 8], esi
+48 29 D1 | | sub rcx, rdx
+48 2B 5B 08 | | sub rbx, qword ptr [rbx + 8]
+48 29 73 08 | | sub qword ptr [rbx + 8], rsi
+30 D1 | | xor cl, dl
+32 5B 08 | | xor bl, byte ptr [rbx + 8]
+40 30 73 08 | | xor byte ptr [rbx + 8], sil
+66 31 D1 | | xor cx, dx
+66 33 5B 08 | | xor bx, word ptr [rbx + 8]
+66 31 73 08 | | xor word ptr [rbx + 8], si
+31 D1 | | xor ecx, edx
+33 5B 08 | | xor ebx, dword ptr [rbx + 8]
+31 73 08 | | xor dword ptr [rbx + 8], esi
+48 31 D1 | | xor rcx, rdx
+48 33 5B 08 | | xor rbx, qword ptr [rbx + 8]
+48 31 73 08 | | xor qword ptr [rbx + 8], rsi
+38 D1 | | cmp cl, dl
+3A 5B 08 | | cmp bl, byte ptr [rbx + 8]
+40 38 73 08 | | cmp byte ptr [rbx + 8], sil
+66 39 D1 | | cmp cx, dx
+66 3B 5B 08 | | cmp bx, word ptr [rbx + 8]
+66 39 73 08 | | cmp word ptr [rbx + 8], si
+39 D1 | | cmp ecx, edx
+3B 5B 08 | | cmp ebx, dword ptr [rbx + 8]
+39 73 08 | | cmp dword ptr [rbx + 8], esi
+48 39 D1 | | cmp rcx, rdx
+48 3B 5B 08 | | cmp rbx, qword ptr [rbx + 8]
+48 39 73 08 | | cmp qword ptr [rbx + 8], rsi
+
+# Every register on each side.
+44 00 F8 | | add al, r15b
+44 00 F1 | | add cl, r14b
+44 00 EA | | add dl, r13b
+44 00 E3 | | add bl, r12b
+44 00 DC | | add spl, r11b
+44 00 D5 | | add bpl, r10b
+44 00 CE | | add sil, r9b
+44 00 C7 | | add dil, r8b
+41 00 F8 | | add r8b, dil
+41 00 F1 | | add r9b, sil
+41 00 EA | | add r10b, bpl
+41 00 E3 | | add r11b, spl
+41 00 DC | | add r12b, bl
+41 00 D5 | | add r13b, dl
+41 00 CE | | add r14b, cl
+41 00 C7 | | add r15b, al
+66 44 01 F8 | | add ax, r15w
+66 44 01 F1 | | add cx, r14w
+66 44 01 EA | | add dx, r13w
+66 44 01 E3 | | add bx, r12w
+66 44 01 DC | | add sp, r11w
+66 44 01 D5 | | add bp, r10w
+66 44 01 CE | | add si, r9w
+66 44 01 C7 | | add di, r8w
+66 41 01 F8 | | add r8w, di
+66 41 01 F1 | | add r9w, si
+66 41 01 EA | | add r10w, bp
+66 41 01 E3 | | add r11w, sp
+66 41 01 DC | | add r12w, bx
+66 41 01 D5 | | add r13w, dx
+66 41 01 CE | | add r14w, cx
+66 41 01 C7 | | add r15w, ax
+44 01 F8 | | add eax, r15d
+44 01 F1 | | add ecx, r14d
+44 01 EA | | add edx, r13d
+44 01 E3 | | add ebx, r12d
+44 01 DC | | add esp, r11d
+44 01 D5 | | add ebp, r10d
+44 01 CE | | add esi, r9d
+44 01 C7 | | add edi, r8d
+41 01 F8 | | add r8d, edi
+41 01 F1 | | add r9d, esi
+41 01 EA | | add r10d, ebp
+41 01 E3 | | add r11d, esp
+41 01 DC | | add r12d, ebx
+41 01 D5 | | add r13d, edx
+41 01 CE | | add r14d, ecx
+41 01 C7 | | add r15d, eax
+4C 01 F8 | | add rax, r15
+4C 01 F1 | | add rcx, r14
+4C 01 EA | | add rdx, r13
+4C 01 E3 | | add rbx, r12
+4C 01 DC | | add rsp, r11
+4C 01 D5 | | add rbp, r10
+4C 01 CE | | add rsi, r9
+4C 01 C7 | | add rdi, r8
+49 01 F8 | | add r8, rdi
+49 01 F1 | | add r9, rsi
+49 01 EA | | add r10, rbp
+49 01 E3 | | add r11, rsp
+49 01 DC | | add r12, rbx
+49 01 D5 | | add r13, rdx
+49 01 CE | | add r14, rcx
+49 01 C7 | | add r15, rax
+44 88 F8 | | mov al, r15b
+44 88 F1 | | mov cl, r14b
+44 88 EA | | mov dl, r13b
+44 88 E3 | | mov bl, r12b
+44 88 DC | | mov spl, r11b
+44 88 D5 | | mov bpl, r10b
+44 88 CE | | mov sil, r9b
+44 88 C7 | | mov dil, r8b
+41 88 F8 | | mov r8b, dil
+41 88 F1 | | mov r9b, sil
+41 88 EA | | mov r10b, bpl
+41 88 E3 | | mov r11b, spl
+41 88 DC | | mov r12b, bl
+41 88 D5 | | mov r13b, dl
+41 88 CE | | mov r14b, cl
+41 88 C7 | | mov r15b, al
+66 44 89 F8 | | mov ax, r15w
+66 44 89 F1 | | mov cx, r14w
+66 44 89 EA | | mov dx, r13w
+66 44 89 E3 | | mov bx, r12w
+66 44 89 DC | | mov sp, r11w
+66 44 89 D5 | | mov bp, r10w
+66 44 89 CE | | mov si, r9w
+66 44 89 C7 | | mov di, r8w
+66 41 89 F8 | | mov r8w, di
+66 41 89 F1 | | mov r9w, si
+66 41 89 EA | | mov r10w, bp
+66 41 89 E3 | | mov r11w, sp
+66 41 89 DC | | mov r12w, bx
+66 41 89 D5 | | mov r13w, dx
+66 41 89 CE | | mov r14w, cx
+66 41 89 C7 | | mov r15w, ax
+44 89 F8 | | mov eax, r15d
+44 89 F1 | | mov ecx, r14d
+44 89 EA | | mov edx, r13d
+44 89 E3 | | mov ebx, r12d
+44 89 DC | | mov esp, r11d
+44 89 D5 | | mov ebp, r10d
+44 89 CE | | mov esi, r9d
+44 89 C7 | | mov edi, r8d
+41 89 F8 | | mov r8d, edi
+41 89 F1 | | mov r9d, esi
+41 89 EA | | mov r10d, ebp
+41 89 E3 | | mov r11d, esp
+41 89 DC | | mov r12d, ebx
+41 89 D5 | | mov r13d, edx
+41 89 CE | | mov r14d, ecx
+41 89 C7 | | mov r15d, eax
+4C 89 F8 | | mov rax, r15
+4C 89 F1 | | mov rcx, r14
+4C 89 EA | | mov rdx, r13
+4C 89 E3 | | mov rbx, r12
+4C 89 DC | | mov rsp, r11
+4C 89 D5 | | mov rbp, r10
+4C 89 CE | | mov rsi, r9
+4C 89 C7 | | mov rdi, r8
+49 89 F8 | | mov r8, rdi
+49 89 F1 | | mov r9, rsi
+49 89 EA | | mov r10, rbp
+49 89 E3 | | mov r11, rsp
+49 89 DC | | mov r12, rbx
+49 89 D5 | | mov r13, rdx
+49 89 CE | | mov r14, rcx
+49 89 C7 | | mov r15, rax
+41 8A 01 | | mov al, byte ptr [r9]
+41 8A 09 | | mov cl, byte ptr [r9]
+41 8A 11 | | mov dl, byte ptr [r9]
+41 8A 19 | | mov bl, byte ptr [r9]
+41 8A 21 | | mov spl, byte ptr [r9]
+41 8A 29 | | mov bpl, byte ptr [r9]
+41 8A 31 | | mov sil, byte ptr [r9]
+41 8A 39 | | mov dil, byte ptr [r9]
+45 8A 01 | | mov r8b, byte ptr [r9]
+45 8A 09 | | mov r9b, byte ptr [r9]
+45 8A 11 | | mov r10b, byte ptr [r9]
+45 8A 19 | | mov r11b, byte ptr [r9]
+45 8A 21 | | mov r12b, byte ptr [r9]
+45 8A 29 | | mov r13b, byte ptr [r9]
+45 8A 31 | | mov r14b, byte ptr [r9]
+45 8A 39 | | mov r15b, byte ptr [r9]
+66 41 8B 01 | | mov ax, word ptr [r9]
+66 41 8B 09 | | mov cx, word ptr [r9]
+66 41 8B 11 | | mov dx, word ptr [r9]
+66 41 8B 19 | | mov bx, word ptr [r9]
+66 41 8B 21 | | mov sp, word ptr [r9]
+66 41 8B 29 | | mov bp, word ptr [r9]
+66 41 8B 31 | | mov si, word ptr [r9]
+66 41 8B 39 | | mov di, word ptr [r9]
+66 45 8B 01 | | mov r8w, word ptr [r9]
+66 45 8B 09 | | mov r9w, word ptr [r9]
+66 45 8B 11 | | mov r10w, word ptr [r9]
+66 45 8B 19 | | mov r11w, word ptr [r9]
+66 45 8B 21 | | mov r12w, word ptr [r9]
+66 45 8B 29 | | mov r13w, word ptr [r9]
+66 45 8B 31 | | mov r14w, word ptr [r9]
+66 45 8B 39 | | mov r15w, word ptr [r9]
+41 8B 01 | | mov eax, dword ptr [r9]
+41 8B 09 | | mov ecx, dword ptr [r9]
+41 8B 11 | | mov edx, dword ptr [r9]
+41 8B 19 | | mov ebx, dword ptr [r9]
+41 8B 21 | | mov esp, dword ptr [r9]
+41 8B 29 | | mov ebp, dword ptr [r9]
+41 8B 31 | | mov esi, dword ptr [r9]
+41 8B 39 | | mov edi, dword ptr [r9]
+45 8B 01 | | mov r8d, dword ptr [r9]
+45 8B 09 | | mov r9d, dword ptr [r9]
+45 8B 11 | | mov r10d, dword ptr [r9]
+45 8B 19 | | mov r11d, dword ptr [r9]
+45 8B 21 | | mov r12d, dword ptr [r9]
+45 8B 29 | | mov r13d, dword ptr [r9]
+45 8B 31 | | mov r14d, dword ptr [r9]
+45 8B 39 | | mov r15d, dword ptr [r9]
+49 8B 01 | | mov rax, qword ptr [r9]
+49 8B 09 | | mov rcx, qword ptr [r9]
+49 8B 11 | | mov rdx, qword ptr [r9]
+49 8B 19 | | mov rbx, qword ptr [r9]
+49 8B 21 | | mov rsp, qword ptr [r9]
+49 8B 29 | | mov rbp, qword ptr [r9]
+49 8B 31 | | mov rsi, qword ptr [r9]
+49 8B 39 | | mov rdi, qword ptr [r9]
+4D 8B 01 | | mov r8, qword ptr [r9]
+4D 8B 09 | | mov r9, qword ptr [r9]
+4D 8B 11 | | mov r10, qword ptr [r9]
+4D 8B 19 | | mov r11, qword ptr [r9]
+4D 8B 21 | | mov r12, qword ptr [r9]
+4D 8B 29 | | mov r13, qword ptr [r9]
+4D 8B 31 | | mov r14, qword ptr [r9]
+4D 8B 39 | | mov r15, qword ptr [r9]
+
+# The same operations with an immediate. The accumulator has forms of its own.
+04 05 | | add al, 5
+04 64 | | add al, 100
+40 80 C7 05 | | add dil, 5
+40 80 C7 64 | | add dil, 100
+41 80 C2 05 | | add r10b, 5
+41 80 C2 64 | | add r10b, 100
+80 43 08 05 | | add byte ptr [rbx + 8], 5
+80 43 08 64 | | add byte ptr [rbx + 8], 100
+66 83 C0 05 | | add ax, 5
+66 05 E8 03 | | add ax, 1000
+66 83 C7 05 | | add di, 5
+66 81 C7 E8 03 | | add di, 1000
+66 41 83 C2 05 | | add r10w, 5
+66 41 81 C2 E8 03 | | add r10w, 1000
+66 83 43 08 05 | | add word ptr [rbx + 8], 5
+66 81 43 08 E8 03 | | add word ptr [rbx + 8], 1000
+83 C0 05 | | add eax, 5
+05 A0 86 01 00 | | add eax, 100000
+83 C7 05 | | add edi, 5
+81 C7 A0 86 01 00 | | add edi, 100000
+41 83 C2 05 | | add r10d, 5
+41 81 C2 A0 86 01 00 | | add r10d, 100000
+83 43 08 05 | | add dword ptr [rbx + 8], 5
+81 43 08 A0 86 01 00 | | add dword ptr [rbx + 8], 100000
+48 83 C0 05 | | add rax, 5
+48 05 A0 86 01 00 | | add rax, 100000
+48 83 C7 05 | | add rdi, 5
+48 81 C7 A0 86 01 00 | | add rdi, 100000
+49 83 C2 05 | | add r10, 5
+49 81 C2 A0 86 01 00 | | add r10, 100000
+48 83 43 08 05 | | add qword ptr [rbx + 8], 5
+48 81 43 08 A0 86 01 00 | | add qword ptr [rbx + 8], 100000
+0C 05 | | or al, 5
+0C 64 | | or al, 100
+40 80 CF 05 | | or dil, 5
+40 80 CF 64 | | or dil, 100
+41 80 CA 05 | | or r10b, 5
+41 80 CA 64 | | or r10b, 100
+80 4B 08 05 | | or byte ptr [rbx + 8], 5
+80 4B 08 64 | | or byte ptr [rbx + 8], 100
+66 83 C8 05 | | or ax, 5
+66 0D E8 03 | | or ax, 1000
+66 83 CF 05 | | or di, 5
+66 81 CF E8 03 | | or di, 1000
+66 41 83 CA 05 | | or r10w, 5
+66 41 81 CA E8 03 | | or r10w, 1000
+66 83 4B 08 05 | | or word ptr [rbx + 8], 5
+66 81 4B 08 E8 03 | | or word ptr [rbx + 8], 1000
+83 C8 05 | | or eax, 5
+0D A0 86 01 00 | | or eax, 100000
+83 CF 05 | | or edi, 5
+81 CF A0 86 01 00 | | or edi, 100000
+41 83 CA 05 | | or r10d, 5
+41 81 CA A0 86 01 00 | | or r10d, 100000
+83 4B 08 05 | | or dword ptr [rbx + 8], 5
+81 4B 08 A0 86 01 00 | | or dword ptr [rbx + 8], 100000
+48 83 C8 05 | | or rax, 5
+48 0D A0 86 01 00 | | or rax, 100000
+48 83 CF 05 | | or rdi, 5
+48 81 CF A0 86 01 00 | | or rdi, 100000
+49 83 CA 05 | | or r10, 5
+49 81 CA A0 86 01 00 | | or r10, 100000
+48 83 4B 08 05 | | or qword ptr [rbx + 8], 5
+48 81 4B 08 A0 86 01 00 | | or qword ptr [rbx + 8], 100000
+14 05 | | adc al, 5
+14 64 | | adc al, 100
+40 80 D7 05 | | adc dil, 5
+40 80 D7 64 | | adc dil, 100
+41 80 D2 05 | | adc r10b, 5
+41 80 D2 64 | | adc r10b, 100
+80 53 08 05 | | adc byte ptr [rbx + 8], 5
+80 53 08 64 | | adc byte ptr [rbx + 8], 100
+66 83 D0 05 | | adc ax, 5
+66 15 E8 03 | | adc ax, 1000
+66 83 D7 05 | | adc di, 5
+66 81 D7 E8 03 | | adc di, 1000
+66 41 83 D2 05 | | adc r10w, 5
+66 41 81 D2 E8 03 | | adc r10w, 1000
+66 83 53 08 05 | | adc word ptr [rbx + 8], 5
+66 81 53 08 E8 03 | | adc word ptr [rbx + 8], 1000
+83 D0 05 | | adc eax, 5
+15 A0 86 01 00 | | adc eax, 100000
+83 D7 05 | | adc edi, 5
+81 D7 A0 86 01 00 | | adc edi, 100000
+41 83 D2 05 | | adc r10d, 5
+41 81 D2 A0 86 01 00 | | adc r10d, 100000
+83 53 08 05 | | adc dword ptr [rbx + 8], 5
+81 53 08 A0 86 01 00 | | adc dword ptr [rbx + 8], 100000
+48 83 D0 05 | | adc rax, 5
+48 15 A0 86 01 00 | | adc rax, 100000
+48 83 D7 05 | | adc rdi, 5
+48 81 D7 A0 86 01 00 | | adc rdi, 100000
+49 83 D2 05 | | adc r10, 5
+49 81 D2 A0 86 01 00 | | adc r10, 100000
+48 83 53 08 05 | | adc qword ptr [rbx + 8], 5
+48 81 53 08 A0 86 01 00 | | adc qword ptr [rbx + 8], 100000
+1C 05 | | sbb al, 5
+1C 64 | | sbb al, 100
+40 80 DF 05 | | sbb dil, 5
+40 80 DF 64 | | sbb dil, 100
+41 80 DA 05 | | sbb r10b, 5
+41 80 DA 64 | | sbb r10b, 100
+80 5B 08 05 | | sbb byte ptr [rbx + 8], 5
+80 5B 08 64 | | sbb byte ptr [rbx + 8], 100
+66 83 D8 05 | | sbb ax, 5
+66 1D E8 03 | | sbb ax, 1000
+66 83 DF 05 | | sbb di, 5
+66 81 DF E8 03 | | sbb di, 1000
+66 41 83 DA 05 | | sbb r10w, 5
+66 41 81 DA E8 03 | | sbb r10w, 1000
+66 83 5B 08 05 | | sbb word ptr [rbx + 8], 5
+66 81 5B 08 E8 03 | | sbb word ptr [rbx + 8], 1000
+83 D8 05 | | sbb eax, 5
+1D A0 86 01 00 | | sbb eax, 100000
+83 DF 05 | | sbb edi, 5
+81 DF A0 86 01 00 | | sbb edi, 100000
+41 83 DA 05 | | sbb r10d, 5
+41 81 DA A0 86 01 00 | | sbb r10d, 100000
+83 5B 08 05 | | sbb dword ptr [rbx + 8], 5
+81 5B 08 A0 86 01 00 | | sbb dword ptr [rbx + 8], 100000
+48 83 D8 05 | | sbb rax, 5
+48 1D A0 86 01 00 | | sbb rax, 100000
+48 83 DF 05 | | sbb rdi, 5
+48 81 DF A0 86 01 00 | | sbb rdi, 100000
+49 83 DA 05 | | sbb r10, 5
+49 81 DA A0 86 01 00 | | sbb r10, 100000
+48 83 5B 08 05 | | sbb qword ptr [rbx + 8], 5
+48 81 5B 08 A0 86 01 00 | | sbb qword ptr [rbx + 8], 100000
+24 05 | | and al, 5
+24 64 | | and al, 100
+40 80 E7 05 | | and dil, 5
+40 80 E7 64 | | and dil, 100
+41 80 E2 05 | | and r10b, 5
+41 80 E2 64 | | and r10b, 100
+80 63 08 05 | | and byte ptr [rbx + 8], 5
+80 63 08 64 | | and byte ptr [rbx + 8], 100
+66 83 E0 05 | | and ax, 5
+66 25 E8 03 | | and ax, 1000
+66 83 E7 05 | | and di, 5
+66 81 E7 E8 03 | | and di, 1000
+66 41 83 E2 05 | | and r10w, 5
+66 41 81 E2 E8 03 | | and r10w, 1000
+66 83 63 08 05 | | and word ptr [rbx + 8], 5
+66 81 63 08 E8 03 | | and word ptr [rbx + 8], 1000
+83 E0 05 | | and eax, 5
+25 A0 86 01 00 | | and eax, 100000
+83 E7 05 | | and edi, 5
+81 E7 A0 86 01 00 | | and edi, 100000
+41 83 E2 05 | | and r10d, 5
+41 81 E2 A0 86 01 00 | | and r10d, 100000
+83 63 08 05 | | and dword ptr [rbx + 8], 5
+81 63 08 A0 86 01 00 | | and dword ptr [rbx + 8], 100000
+48 83 E0 05 | | and rax, 5
+48 25 A0 86 01 00 | | and rax, 100000
+48 83 E7 05 | | and rdi, 5
+48 81 E7 A0 86 01 00 | | and rdi, 100000
+49 83 E2 05 | | and r10, 5
+49 81 E2 A0 86 01 00 | | and r10, 100000
+48 83 63 08 05 | | and qword ptr [rbx + 8], 5
+48 81 63 08 A0 86 01 00 | | and qword ptr [rbx + 8], 100000
+2C 05 | | sub al, 5
+2C 64 | | sub al, 100
+40 80 EF 05 | | sub dil, 5
+40 80 EF 64 | | sub dil, 100
+41 80 EA 05 | | sub r10b, 5
+41 80 EA 64 | | sub r10b, 100
+80 6B 08 05 | | sub byte ptr [rbx + 8], 5
+80 6B 08 64 | | sub byte ptr [rbx + 8], 100
+66 83 E8 05 | | sub ax, 5
+66 2D E8 03 | | sub ax, 1000
+66 83 EF 05 | | sub di, 5
+66 81 EF E8 03 | | sub di, 1000
+66 41 83 EA 05 | | sub r10w, 5
+66 41 81 EA E8 03 | | sub r10w, 1000
+66 83 6B 08 05 | | sub word ptr [rbx + 8], 5
+66 81 6B 08 E8 03 | | sub word ptr [rbx + 8], 1000
+83 E8 05 | | sub eax, 5
+2D A0 86 01 00 | | sub eax, 100000
+83 EF 05 | | sub edi, 5
+81 EF A0 86 01 00 | | sub edi, 100000
+41 83 EA 05 | | sub r10d, 5
+41 81 EA A0 86 01 00 | | sub r10d, 100000
+83 6B 08 05 | | sub dword ptr [rbx + 8], 5
+81 6B 08 A0 86 01 00 | | sub dword ptr [rbx + 8], 100000
+48 83 E8 05 | | sub rax, 5
+48 2D A0 86 01 00 | | sub rax, 100000
+48 83 EF 05 | | sub rdi, 5
+48 81 EF A0 86 01 00 | | sub rdi, 100000
+49 83 EA 05 | | sub r10, 5
+49 81 EA A0 86 01 00 | | sub r10, 100000
+48 83 6B 08 05 | | sub qword ptr [rbx + 8], 5
+48 81 6B 08 A0 86 01 00 | | sub qword ptr [rbx + 8], 100000
+34 05 | | xor al, 5
+34 64 | | xor al, 100
+40 80 F7 05 | | xor dil, 5
+40 80 F7 64 | | xor dil, 100
+41 80 F2 05 | | xor r10b, 5
+41 80 F2 64 | | xor r10b, 100
+80 73 08 05 | | xor byte ptr [rbx + 8], 5
+80 73 08 64 | | xor byte ptr [rbx + 8], 100
+66 83 F0 05 | | xor ax, 5
+66 35 E8 03 | | xor ax, 1000
+66 83 F7 05 | | xor di, 5
+66 81 F7 E8 03 | | xor di, 1000
+66 41 83 F2 05 | | xor r10w, 5
+66 41 81 F2 E8 03 | | xor r10w, 1000
+66 83 73 08 05 | | xor word ptr [rbx + 8], 5
+66 81 73 08 E8 03 | | xor word ptr [rbx + 8], 1000
+83 F0 05 | | xor eax, 5
+35 A0 86 01 00 | | xor eax, 100000
+83 F7 05 | | xor edi, 5
+81 F7 A0 86 01 00 | | xor edi, 100000
+41 83 F2 05 | | xor r10d, 5
+41 81 F2 A0 86 01 00 | | xor r10d, 100000
+83 73 08 05 | | xor dword ptr [rbx + 8], 5
+81 73 08 A0 86 01 00 | | xor dword ptr [rbx + 8], 100000
+48 83 F0 05 | | xor rax, 5
+48 35 A0 86 01 00 | | xor rax, 100000
+48 83 F7 05 | | xor rdi, 5
+48 81 F7 A0 86 01 00 | | xor rdi, 100000
+49 83 F2 05 | | xor r10, 5
+49 81 F2 A0 86 01 00 | | xor r10, 100000
+48 83 73 08 05 | | xor qword ptr [rbx + 8], 5
+48 81 73 08 A0 86 01 00 | | xor qword ptr [rbx + 8], 100000
+3C 05 | | cmp al, 5
+3C 64 | | cmp al, 100
+40 80 FF 05 | | cmp dil, 5
+40 80 FF 64 | | cmp dil, 100
+41 80 FA 05 | | cmp r10b, 5
+41 80 FA 64 | | cmp r10b, 100
+80 7B 08 05 | | cmp byte ptr [rbx + 8], 5
+80 7B 08 64 | | cmp byte ptr [rbx + 8], 100
+66 83 F8 05 | | cmp ax, 5
+66 3D E8 03 | | cmp ax, 1000
+66 83 FF 05 | | cmp di, 5
+66 81 FF E8 03 | | cmp di, 1000
+66 41 83 FA 05 | | cmp r10w, 5
+66 41 81 FA E8 03 | | cmp r10w, 1000
+66 83 7B 08 05 | | cmp word ptr [rbx + 8], 5
+66 81 7B 08 E8 03 | | cmp word ptr [rbx + 8], 1000
+83 F8 05 | | cmp eax, 5
+3D A0 86 01 00 | | cmp eax, 100000
+83 FF 05 | | cmp edi, 5
+81 FF A0 86 01 00 | | cmp edi, 100000
+41 83 FA 05 | | cmp r10d, 5
+41 81 FA A0 86 01 00 | | cmp r10d, 100000
+83 7B 08 05 | | cmp dword ptr [rbx + 8], 5
+81 7B 08 A0 86 01 00 | | cmp dword ptr [rbx + 8], 100000
+48 83 F8 05 | | cmp rax, 5
+48 3D A0 86 01 00 | | cmp rax, 100000
+48 83 FF 05 | | cmp rdi, 5
+48 81 FF A0 86 01 00 | | cmp rdi, 100000
+49 83 FA 05 | | cmp r10, 5
+49 81 FA A0 86 01 00 | | cmp r10, 100000
+48 83 7B 08 05 | | cmp qword ptr [rbx + 8], 5
+48 81 7B 08 A0 86 01 00 | | cmp qword ptr [rbx + 8], 100000
+
+# The edges of an immediate.
+04 00 | | add al, 0
+04 01 | | add al, 1
+04 7F | | add al, 127
+04 80 | | add al, 128
+04 FF | | add al, 255
+04 FF | | add al, -1
+04 80 | | add al, -128
+80 C1 00 | | add cl, 0
+80 C1 01 | | add cl, 1
+80 C1 7F | | add cl, 127
+80 C1 80 | | add cl, 128
+80 C1 FF | | add cl, 255
+80 C1 FF | | add cl, -1
+80 C1 80 | | add cl, -128
+41 B1 00 | | mov r9b, 0
+A8 00 | | test al, 0
+41 B1 01 | | mov r9b, 1
+A8 01 | | test al, 1
+41 B1 7F | | mov r9b, 127
+A8 7F | | test al, 127
+41 B1 80 | | mov r9b, 128
+A8 80 | | test al, 128
+41 B1 FF | | mov r9b, 255
+A8 FF | | test al, 255
+41 B1 FF | | mov r9b, -1
+A8 FF | | test al, -1
+41 B1 80 | | mov r9b, -128
+A8 80 | | test al, -128
+66 83 C0 00 | | add ax, 0
+66 83 C0 7F | | add ax, 127
+66 05 80 00 | | add ax, 128
+66 83 C0 80 | | add ax, -128
+66 05 7F FF | | add ax, -129
+66 05 FF 7F | | add ax, 32767
+66 05 7F FF | | add ax, 65407
+66 83 C0 80 | | add ax, 65408
+66 83 C0 FF | | add ax, 65535
+66 05 00 80 | | add ax, -32768
+66 83 C1 00 | | add cx, 0
+66 83 C1 7F | | add cx, 127
+66 81 C1 80 00 | | add cx, 128
+66 83 C1 80 | | add cx, -128
+66 81 C1 7F FF | | add cx, -129
+66 81 C1 FF 7F | | add cx, 32767
+66 81 C1 7F FF | | add cx, 65407
+66 83 C1 80 | | add cx, 65408
+66 83 C1 FF | | add cx, 65535
+66 81 C1 00 80 | | add cx, -32768
+66 41 B9 00 00 | | mov r9w, 0
+66 A9 00 00 | | test ax, 0
+66 41 B9 7F 00 | | mov r9w, 127
+66 A9 7F 00 | | test ax, 127
+66 41 B9 80 00 | | mov r9w, 128
+66 A9 80 00 | | test ax, 128
+66 41 B9 80 FF | | mov r9w, -128
+66 A9 80 FF | | test ax, -128
+66 41 B9 7F FF | | mov r9w, -129
+66 A9 7F FF | | test ax, -129
+66 41 B9 FF 7F | | mov r9w, 32767
+66 A9 FF 7F | | test ax, 32767
+66 41 B9 7F FF | | mov r9w, 65407
+66 A9 7F FF | | test ax, 65407
+66 41 B9 80 FF | | mov r9w, 65408
+66 A9 80 FF | | test ax, 65408
+66 41 B9 FF FF | | mov r9w, 65535
+66 A9 FF FF | | test ax, 65535
+66 41 B9 00 80 | | mov r9w, -32768
+66 A9 00 80 | | test ax, -32768
+83 C0 00 | | add eax, 0
+83 C0 7F | | add eax, 127
+05 80 00 00 00 | | add eax, 128
+83 C0 80 | | add eax, -128
+05 7F FF FF FF | | add eax, -129
+05 FF FF FF 7F | | add eax, 2147483647
+05 00 00 00 80 | | add eax, 2147483648
+05 7F FF FF FF | | add eax, 4294967167
+83 C0 80 | | add eax, 4294967168
+83 C0 FF | | add eax, 4294967295
+05 00 00 00 80 | | add eax, -2147483648
+83 C1 00 | | add ecx, 0
+83 C1 7F | | add ecx, 127
+81 C1 80 00 00 00 | | add ecx, 128
+83 C1 80 | | add ecx, -128
+81 C1 7F FF FF FF | | add ecx, -129
+81 C1 FF FF FF 7F | | add ecx, 2147483647
+81 C1 00 00 00 80 | | add ecx, 2147483648
+81 C1 7F FF FF FF | | add ecx, 4294967167
+83 C1 80 | | add ecx, 4294967168
+83 C1 FF | | add ecx, 4294967295
+81 C1 00 00 00 80 | | add ecx, -2147483648
+41 B9 00 00 00 00 | | mov r9d, 0
+A9 00 00 00 00 | | test eax, 0
+41 B9 7F 00 00 00 | | mov r9d, 127
+A9 7F 00 00 00 | | test eax, 127
+41 B9 80 00 00 00 | | mov r9d, 128
+A9 80 00 00 00 | | test eax, 128
+41 B9 80 FF FF FF | | mov r9d, -128
+A9 80 FF FF FF | | test eax, -128
+41 B9 7F FF FF FF | | mov r9d, -129
+A9 7F FF FF FF | | test eax, -129
+41 B9 FF FF FF 7F | | mov r9d, 2147483647
+A9 FF FF FF 7F | | test eax, 2147483647
+41 B9 00 00 00 80 | | mov r9d, 2147483648
+A9 00 00 00 80 | | test eax, 2147483648
+41 B9 7F FF FF FF | | mov r9d, 4294967167
+A9 7F FF FF FF | | test eax, 4294967167
+41 B9 80 FF FF FF | | mov r9d, 4294967168
+A9 80 FF FF FF | | test eax, 4294967168
+41 B9 FF FF FF FF | | mov r9d, 4294967295
+A9 FF FF FF FF | | test eax, 4294967295
+41 B9 00 00 00 80 | | mov r9d, -2147483648
+A9 00 00 00 80 | | test eax, -2147483648
+48 83 C0 00 | | add rax, 0
+48 83 C0 7F | | add rax, 127
+48 05 80 00 00 00 | | add rax, 128
+48 83 C0 80 | | add rax, -128
+48 05 7F FF FF FF | | add rax, -129
+48 05 FF FF FF 7F | | add rax, 2147483647
+48 05 00 00 00 80 | | add rax, -2147483648
+48 83 C1 00 | | add rcx, 0
+48 83 C1 7F | | add rcx, 127
+48 81 C1 80 00 00 00 | | add rcx, 128
+48 83 C1 80 | | add rcx, -128
+48 81 C1 7F FF FF FF | | add rcx, -129
+48 81 C1 FF FF FF 7F | | add rcx, 2147483647
+48 81 C1 00 00 00 80 | | add rcx, -2147483648
+49 C7 C1 00 00 00 00 | | mov r9, 0
+48 A9 00 00 00 00 | | test rax, 0
+49 C7 C1 7F 00 00 00 | | mov r9, 127
+48 A9 7F 00 00 00 | | test rax, 127
+49 C7 C1 80 00 00 00 | | mov r9, 128
+48 A9 80 00 00 00 | | test rax, 128
+49 C7 C1 80 FF FF FF | | mov r9, -128
+48 A9 80 FF FF FF | | test rax, -128
+49 C7 C1 7F FF FF FF | | mov r9, -129
+48 A9 7F FF FF FF | | test rax, -129
+49 C7 C1 FF FF FF 7F | | mov r9, 2147483647
+48 A9 FF FF FF 7F | | test rax, 2147483647
+49 C7 C1 00 00 00 80 | | mov r9, -2147483648
+48 A9 00 00 00 80 | | test rax, -2147483648
+83 C0 FF | | add eax, 0xffffffff
+48 05 FF FF FF 7F | | add rax, 0x7fffffff
+66 83 C1 80 | | add cx, 0xFF80
+
+# `mov` and `movabs`.
+88 53 08 | | mov byte ptr [rbx + 8], dl
+C6 43 08 07 | | mov byte ptr [rbx + 8], 7
+41 C6 04 24 FF | | mov byte ptr [r12], -1
+B0 01 | | mov al, 1
+B1 01 | | mov cl, 1
+B2 01 | | mov dl, 1
+B3 01 | | mov bl, 1
+40 B4 01 | | mov spl, 1
+40 B5 01 | | mov bpl, 1
+40 B6 01 | | mov sil, 1
+40 B7 01 | | mov dil, 1
+41 B0 01 | | mov r8b, 1
+41 B2 01 | | mov r10b, 1
+41 B3 01 | | mov r11b, 1
+41 B4 01 | | mov r12b, 1
+41 B5 01 | | mov r13b, 1
+41 B6 01 | | mov r14b, 1
+41 B7 01 | | mov r15b, 1
+66 89 53 08 | | mov word ptr [rbx + 8], dx
+66 C7 43 08 07 00 | | mov word ptr [rbx + 8], 7
+66 41 C7 04 24 FF FF | | mov word ptr [r12], -1
+66 B8 01 00 | | mov ax, 1
+66 B9 01 00 | | mov cx, 1
+66 BA 01 00 | | mov dx, 1
+66 BB 01 00 | | mov bx, 1
+66 BC 01 00 | | mov sp, 1
+66 BD 01 00 | | mov bp, 1
+66 BE 01 00 | | mov si, 1
+66 BF 01 00 | | mov di, 1
+66 41 B8 01 00 | | mov r8w, 1
+66 41 B9 01 00 | | mov r9w, 1
+66 41 BA 01 00 | | mov r10w, 1
+66 41 BB 01 00 | | mov r11w, 1
+66 41 BC 01 00 | | mov r12w, 1
+66 41 BD 01 00 | | mov r13w, 1
+66 41 BE 01 00 | | mov r14w, 1
+66 41 BF 01 00 | | mov r15w, 1
+89 53 08 | | mov dword ptr [rbx + 8], edx
+C7 43 08 07 00 00 00 | | mov dword ptr [rbx + 8], 7
+41 C7 04 24 FF FF FF FF | | mov dword ptr [r12], -1
+B8 01 00 00 00 | | mov eax, 1
+B9 01 00 00 00 | | mov ecx, 1
+BA 01 00 00 00 | | mov edx, 1
+BB 01 00 00 00 | | mov ebx, 1
+BC 01 00 00 00 | | mov esp, 1
+BD 01 00 00 00 | | mov ebp, 1
+BE 01 00 00 00 | | mov esi, 1
+BF 01 00 00 00 | | mov edi, 1
+41 B8 01 00 00 00 | | mov r8d, 1
+41 B9 01 00 00 00 | | mov r9d, 1
+41 BA 01 00 00 00 | | mov r10d, 1
+41 BB 01 00 00 00 | | mov r11d, 1
+41 BC 01 00 00 00 | | mov r12d, 1
+41 BD 01 00 00 00 | | mov r13d, 1
+41 BE 01 00 00 00 | | mov r14d, 1
+41 BF 01 00 00 00 | | mov r15d, 1
+48 89 53 08 | | mov qword ptr [rbx + 8], rdx
+48 C7 43 08 07 00 00 00 | | mov qword ptr [rbx + 8], 7
+49 C7 04 24 FF FF FF FF | | mov qword ptr [r12], -1
+48 C7 C0 01 00 00 00 | | mov rax, 1
+48 C7 C1 01 00 00 00 | | mov rcx, 1
+48 C7 C2 01 00 00 00 | | mov rdx, 1
+48 C7 C3 01 00 00 00 | | mov rbx, 1
+48 C7 C4 01 00 00 00 | | mov rsp, 1
+48 C7 C5 01 00 00 00 | | mov rbp, 1
+48 C7 C6 01 00 00 00 | | mov rsi, 1
+48 C7 C7 01 00 00 00 | | mov rdi, 1
+49 C7 C0 01 00 00 00 | | mov r8, 1
+49 C7 C1 01 00 00 00 | | mov r9, 1
+49 C7 C2 01 00 00 00 | | mov r10, 1
+49 C7 C3 01 00 00 00 | | mov r11, 1
+49 C7 C4 01 00 00 00 | | mov r12, 1
+49 C7 C5 01 00 00 00 | | mov r13, 1
+49 C7 C6 01 00 00 00 | | mov r14, 1
+49 C7 C7 01 00 00 00 | | mov r15, 1
+48 B9 00 00 00 00 00 00 00 00 | | movabs rcx, 0
+48 B9 01 00 00 00 00 00 00 00 | | movabs rcx, 1
+48 B9 FF FF FF FF FF FF FF FF | | movabs rcx, -1
+48 B9 00 00 00 80 00 00 00 00 | | movabs rcx, 2147483648
+48 B9 FF FF FF FF FF FF FF 7F | | movabs rcx, 9223372036854775807
+48 B9 00 00 00 00 00 00 00 80 | | movabs rcx, 9223372036854775808
+48 B9 FF FF FF FF FF FF FF FF | | movabs rcx, 18446744073709551615
+48 B9 00 00 00 00 00 00 00 80 | | movabs rcx, -9223372036854775808
+48 B9 F0 DE BC 9A 78 56 34 12 | | movabs rcx, 0x123456789abcdef0
+48 B8 01 00 00 00 00 00 00 00 | | movabs rax, 1
+48 BA 01 00 00 00 00 00 00 00 | | movabs rdx, 1
+48 BB 01 00 00 00 00 00 00 00 | | movabs rbx, 1
+48 BC 01 00 00 00 00 00 00 00 | | movabs rsp, 1
+48 BD 01 00 00 00 00 00 00 00 | | movabs rbp, 1
+48 BE 01 00 00 00 00 00 00 00 | | movabs rsi, 1
+48 BF 01 00 00 00 00 00 00 00 | | movabs rdi, 1
+49 B8 01 00 00 00 00 00 00 00 | | movabs r8, 1
+49 B9 01 00 00 00 00 00 00 00 | | movabs r9, 1
+49 BA 01 00 00 00 00 00 00 00 | | movabs r10, 1
+49 BB 01 00 00 00 00 00 00 00 | | movabs r11, 1
+49 BC 01 00 00 00 00 00 00 00 | | movabs r12, 1
+49 BD 01 00 00 00 00 00 00 00 | | movabs r13, 1
+49 BE 01 00 00 00 00 00 00 00 | | movabs r14, 1
+49 BF 01 00 00 00 00 00 00 00 | | movabs r15, 1
+
+# `test`, and the operations with one operand.
+84 D1 | | test cl, dl
+44 84 6B 08 | | test byte ptr [rbx + 8], r13b
+F6 C1 01 | | test cl, 1
+41 F6 C4 01 | | test r12b, 1
+F6 43 08 01 | | test byte ptr [rbx + 8], 1
+F6 D0 | | not al
+40 F6 D5 | | not bpl
+41 F6 D6 | | not r14b
+F6 53 08 | | not byte ptr [rbx + 8]
+F6 D8 | | neg al
+40 F6 DD | | neg bpl
+41 F6 DE | | neg r14b
+F6 5B 08 | | neg byte ptr [rbx + 8]
+F6 E0 | | mul al
+40 F6 E5 | | mul bpl
+41 F6 E6 | | mul r14b
+F6 63 08 | | mul byte ptr [rbx + 8]
+F6 F0 | | div al
+40 F6 F5 | | div bpl
+41 F6 F6 | | div r14b
+F6 73 08 | | div byte ptr [rbx + 8]
+F6 F8 | | idiv al
+40 F6 FD | | idiv bpl
+41 F6 FE | | idiv r14b
+F6 7B 08 | | idiv byte ptr [rbx + 8]
+66 85 D1 | | test cx, dx
+66 44 85 6B 08 | | test word ptr [rbx + 8], r13w
+66 F7 C1 01 00 | | test cx, 1
+66 41 F7 C4 01 00 | | test r12w, 1
+66 F7 43 08 01 00 | | test word ptr [rbx + 8], 1
+66 F7 D0 | | not ax
+66 F7 D5 | | not bp
+66 41 F7 D6 | | not r14w
+66 F7 53 08 | | not word ptr [rbx + 8]
+66 F7 D8 | | neg ax
+66 F7 DD | | neg bp
+66 41 F7 DE | | neg r14w
+66 F7 5B 08 | | neg word ptr [rbx + 8]
+66 F7 E0 | | mul ax
+66 F7 E5 | | mul bp
+66 41 F7 E6 | | mul r14w
+66 F7 63 08 | | mul word ptr [rbx + 8]
+66 F7 F0 | | div ax
+66 F7 F5 | | div bp
+66 41 F7 F6 | | div r14w
+66 F7 73 08 | | div word ptr [rbx + 8]
+66 F7 F8 | | idiv ax
+66 F7 FD | | idiv bp
+66 41 F7 FE | | idiv r14w
+66 F7 7B 08 | | idiv word ptr [rbx + 8]
+85 D1 | | test ecx, edx
+44 85 6B 08 | | test dword ptr [rbx + 8], r13d
+F7 C1 01 00 00 00 | | test ecx, 1
+41 F7 C4 01 00 00 00 | | test r12d, 1
+F7 43 08 01 00 00 00 | | test dword ptr [rbx + 8], 1
+F7 D0 | | not eax
+F7 D5 | | not ebp
+41 F7 D6 | | not r14d
+F7 53 08 | | not dword ptr [rbx + 8]
+F7 D8 | | neg eax
+F7 DD | | neg ebp
+41 F7 DE | | neg r14d
+F7 5B 08 | | neg dword ptr [rbx + 8]
+F7 E0 | | mul eax
+F7 E5 | | mul ebp
+41 F7 E6 | | mul r14d
+F7 63 08 | | mul dword ptr [rbx + 8]
+F7 F0 | | div eax
+F7 F5 | | div ebp
+41 F7 F6 | | div r14d
+F7 73 08 | | div dword ptr [rbx + 8]
+F7 F8 | | idiv eax
+F7 FD | | idiv ebp
+41 F7 FE | | idiv r14d
+F7 7B 08 | | idiv dword ptr [rbx + 8]
+48 85 D1 | | test rcx, rdx
+4C 85 6B 08 | | test qword ptr [rbx + 8], r13
+48 F7 C1 01 00 00 00 | | test rcx, 1
+49 F7 C4 01 00 00 00 | | test r12, 1
+48 F7 43 08 01 00 00 00 | | test qword ptr [rbx + 8], 1
+48 F7 D0 | | not rax
+48 F7 D5 | | not rbp
+49 F7 D6 | | not r14
+48 F7 53 08 | | not qword ptr [rbx + 8]
+48 F7 D8 | | neg rax
+48 F7 DD | | neg rbp
+49 F7 DE | | neg r14
+48 F7 5B 08 | | neg qword ptr [rbx + 8]
+48 F7 E0 | | mul rax
+48 F7 E5 | | mul rbp
+49 F7 E6 | | mul r14
+48 F7 63 08 | | mul qword ptr [rbx + 8]
+48 F7 F0 | | div rax
+48 F7 F5 | | div rbp
+49 F7 F6 | | div r14
+48 F7 73 08 | | div qword ptr [rbx + 8]
+48 F7 F8 | | idiv rax
+48 F7 FD | | idiv rbp
+49 F7 FE | | idiv r14
+48 F7 7B 08 | | idiv qword ptr [rbx + 8]
+
+# `imul`.
+66 0F AF C3 | | imul ax, bx
+66 44 0F AF DC | | imul r11w, sp
+66 0F AF 53 08 | | imul dx, word ptr [rbx + 8]
+66 41 6B C8 00 | | imul cx, r8w, 0
+66 41 6B C8 7F | | imul cx, r8w, 127
+66 41 69 C8 80 00 | | imul cx, r8w, 128
+66 41 6B C8 80 | | imul cx, r8w, -128
+66 41 69 C8 7F FF | | imul cx, r8w, -129
+66 41 69 C8 FF 7F | | imul cx, r8w, 32767
+66 41 69 C8 7F FF | | imul cx, r8w, 65407
+66 41 6B C8 80 | | imul cx, r8w, 65408
+66 41 6B C8 FF | | imul cx, r8w, 65535
+66 41 69 C8 00 80 | | imul cx, r8w, -32768
+66 44 6B 4B 08 0A | | imul r9w, word ptr [rbx + 8], 10
+66 44 69 4B 08 E8 03 | | imul r9w, word ptr [rbx + 8], 1000
+0F AF C3 | | imul eax, ebx
+44 0F AF DC | | imul r11d, esp
+0F AF 53 08 | | imul edx, dword ptr [rbx + 8]
+41 6B C8 00 | | imul ecx, r8d, 0
+41 6B C8 7F | | imul ecx, r8d, 127
+41 69 C8 80 00 00 00 | | imul ecx, r8d, 128
+41 6B C8 80 | | imul ecx, r8d, -128
+41 69 C8 7F FF FF FF | | imul ecx, r8d, -129
+41 69 C8 FF FF FF 7F | | imul ecx, r8d, 2147483647
+41 69 C8 00 00 00 80 | | imul ecx, r8d, 2147483648
+41 69 C8 7F FF FF FF | | imul ecx, r8d, 4294967167
+41 6B C8 80 | | imul ecx, r8d, 4294967168
+41 6B C8 FF | | imul ecx, r8d, 4294967295
+41 69 C8 00 00 00 80 | | imul ecx, r8d, -2147483648
+44 6B 4B 08 0A | | imul r9d, dword ptr [rbx + 8], 10
+44 69 4B 08 E8 03 00 00 | | imul r9d, dword ptr [rbx + 8], 1000
+48 0F AF C3 | | imul rax, rbx
+4C 0F AF DC | | imul r11, rsp
+48 0F AF 53 08 | | imul rdx, qword ptr [rbx + 8]
+49 6B C8 00 | | imul rcx, r8, 0
+49 6B C8 7F | | imul rcx, r8, 127
+49 69 C8 80 00 00 00 | | imul rcx, r8, 128
+49 6B C8 80 | | imul rcx, r8, -128
+49 69 C8 7F FF FF FF | | imul rcx, r8, -129
+49 69 C8 FF FF FF 7F | | imul rcx, r8, 2147483647
+49 69 C8 00 00 00 80 | | imul rcx, r8, -2147483648
+4C 6B 4B 08 0A | | imul r9, qword ptr [rbx + 8], 10
+4C 69 4B 08 E8 03 00 00 | | imul r9, qword ptr [rbx + 8], 1000
+
+# Shifts and rotations.
+D0 C0 | | rol al, 1
+C0 C0 07 | | rol al, 7
+D2 C0 | | rol al, cl
+41 D0 C5 | | rol r13b, 1
+41 C0 C5 07 | | rol r13b, 7
+41 D2 C5 | | rol r13b, cl
+D0 43 08 | | rol byte ptr [rbx + 8], 1
+C0 43 08 07 | | rol byte ptr [rbx + 8], 7
+D2 43 08 | | rol byte ptr [rbx + 8], cl
+C0 C2 00 | | rol dl, 0
+C0 C2 02 | | rol dl, 2
+66 D1 C0 | | rol ax, 1
+66 C1 C0 0F | | rol ax, 15
+66 D3 C0 | | rol ax, cl
+66 41 D1 C5 | | rol r13w, 1
+66 41 C1 C5 0F | | rol r13w, 15
+66 41 D3 C5 | | rol r13w, cl
+66 D1 43 08 | | rol word ptr [rbx + 8], 1
+66 C1 43 08 0F | | rol word ptr [rbx + 8], 15
+66 D3 43 08 | | rol word ptr [rbx + 8], cl
+66 C1 C2 00 | | rol dx, 0
+66 C1 C2 02 | | rol dx, 2
+D1 C0 | | rol eax, 1
+C1 C0 1F | | rol eax, 31
+D3 C0 | | rol eax, cl
+41 D1 C5 | | rol r13d, 1
+41 C1 C5 1F | | rol r13d, 31
+41 D3 C5 | | rol r13d, cl
+D1 43 08 | | rol dword ptr [rbx + 8], 1
+C1 43 08 1F | | rol dword ptr [rbx + 8], 31
+D3 43 08 | | rol dword ptr [rbx + 8], cl
+C1 C2 00 | | rol edx, 0
+C1 C2 02 | | rol edx, 2
+48 D1 C0 | | rol rax, 1
+48 C1 C0 3F | | rol rax, 63
+48 D3 C0 | | rol rax, cl
+49 D1 C5 | | rol r13, 1
+49 C1 C5 3F | | rol r13, 63
+49 D3 C5 | | rol r13, cl
+48 D1 43 08 | | rol qword ptr [rbx + 8], 1
+48 C1 43 08 3F | | rol qword ptr [rbx + 8], 63
+48 D3 43 08 | | rol qword ptr [rbx + 8], cl
+48 C1 C2 00 | | rol rdx, 0
+48 C1 C2 02 | | rol rdx, 2
+D0 C8 | | ror al, 1
+C0 C8 07 | | ror al, 7
+D2 C8 | | ror al, cl
+41 D0 CD | | ror r13b, 1
+41 C0 CD 07 | | ror r13b, 7
+41 D2 CD | | ror r13b, cl
+D0 4B 08 | | ror byte ptr [rbx + 8], 1
+C0 4B 08 07 | | ror byte ptr [rbx + 8], 7
+D2 4B 08 | | ror byte ptr [rbx + 8], cl
+C0 CA 00 | | ror dl, 0
+C0 CA 02 | | ror dl, 2
+66 D1 C8 | | ror ax, 1
+66 C1 C8 0F | | ror ax, 15
+66 D3 C8 | | ror ax, cl
+66 41 D1 CD | | ror r13w, 1
+66 41 C1 CD 0F | | ror r13w, 15
+66 41 D3 CD | | ror r13w, cl
+66 D1 4B 08 | | ror word ptr [rbx + 8], 1
+66 C1 4B 08 0F | | ror word ptr [rbx + 8], 15
+66 D3 4B 08 | | ror word ptr [rbx + 8], cl
+66 C1 CA 00 | | ror dx, 0
+66 C1 CA 02 | | ror dx, 2
+D1 C8 | | ror eax, 1
+C1 C8 1F | | ror eax, 31
+D3 C8 | | ror eax, cl
+41 D1 CD | | ror r13d, 1
+41 C1 CD 1F | | ror r13d, 31
+41 D3 CD | | ror r13d, cl
+D1 4B 08 | | ror dword ptr [rbx + 8], 1
+C1 4B 08 1F | | ror dword ptr [rbx + 8], 31
+D3 4B 08 | | ror dword ptr [rbx + 8], cl
+C1 CA 00 | | ror edx, 0
+C1 CA 02 | | ror edx, 2
+48 D1 C8 | | ror rax, 1
+48 C1 C8 3F | | ror rax, 63
+48 D3 C8 | | ror rax, cl
+49 D1 CD | | ror r13, 1
+49 C1 CD 3F | | ror r13, 63
+49 D3 CD | | ror r13, cl
+48 D1 4B 08 | | ror qword ptr [rbx + 8], 1
+48 C1 4B 08 3F | | ror qword ptr [rbx + 8], 63
+48 D3 4B 08 | | ror qword ptr [rbx + 8], cl
+48 C1 CA 00 | | ror rdx, 0
+48 C1 CA 02 | | ror rdx, 2
+D0 E0 | | shl al, 1
+C0 E0 07 | | shl al, 7
+D2 E0 | | shl al, cl
+41 D0 E5 | | shl r13b, 1
+41 C0 E5 07 | | shl r13b, 7
+41 D2 E5 | | shl r13b, cl
+D0 63 08 | | shl byte ptr [rbx + 8], 1
+C0 63 08 07 | | shl byte ptr [rbx + 8], 7
+D2 63 08 | | shl byte ptr [rbx + 8], cl
+C0 E2 00 | | shl dl, 0
+C0 E2 02 | | shl dl, 2
+66 D1 E0 | | shl ax, 1
+66 C1 E0 0F | | shl ax, 15
+66 D3 E0 | | shl ax, cl
+66 41 D1 E5 | | shl r13w, 1
+66 41 C1 E5 0F | | shl r13w, 15
+66 41 D3 E5 | | shl r13w, cl
+66 D1 63 08 | | shl word ptr [rbx + 8], 1
+66 C1 63 08 0F | | shl word ptr [rbx + 8], 15
+66 D3 63 08 | | shl word ptr [rbx + 8], cl
+66 C1 E2 00 | | shl dx, 0
+66 C1 E2 02 | | shl dx, 2
+D1 E0 | | shl eax, 1
+C1 E0 1F | | shl eax, 31
+D3 E0 | | shl eax, cl
+41 D1 E5 | | shl r13d, 1
+41 C1 E5 1F | | shl r13d, 31
+41 D3 E5 | | shl r13d, cl
+D1 63 08 | | shl dword ptr [rbx + 8], 1
+C1 63 08 1F | | shl dword ptr [rbx + 8], 31
+D3 63 08 | | shl dword ptr [rbx + 8], cl
+C1 E2 00 | | shl edx, 0
+C1 E2 02 | | shl edx, 2
+48 D1 E0 | | shl rax, 1
+48 C1 E0 3F | | shl rax, 63
+48 D3 E0 | | shl rax, cl
+49 D1 E5 | | shl r13, 1
+49 C1 E5 3F | | shl r13, 63
+49 D3 E5 | | shl r13, cl
+48 D1 63 08 | | shl qword ptr [rbx + 8], 1
+48 C1 63 08 3F | | shl qword ptr [rbx + 8], 63
+48 D3 63 08 | | shl qword ptr [rbx + 8], cl
+48 C1 E2 00 | | shl rdx, 0
+48 C1 E2 02 | | shl rdx, 2
+D0 E8 | | shr al, 1
+C0 E8 07 | | shr al, 7
+D2 E8 | | shr al, cl
+41 D0 ED | | shr r13b, 1
+41 C0 ED 07 | | shr r13b, 7
+41 D2 ED | | shr r13b, cl
+D0 6B 08 | | shr byte ptr [rbx + 8], 1
+C0 6B 08 07 | | shr byte ptr [rbx + 8], 7
+D2 6B 08 | | shr byte ptr [rbx + 8], cl
+C0 EA 00 | | shr dl, 0
+C0 EA 02 | | shr dl, 2
+66 D1 E8 | | shr ax, 1
+66 C1 E8 0F | | shr ax, 15
+66 D3 E8 | | shr ax, cl
+66 41 D1 ED | | shr r13w, 1
+66 41 C1 ED 0F | | shr r13w, 15
+66 41 D3 ED | | shr r13w, cl
+66 D1 6B 08 | | shr word ptr [rbx + 8], 1
+66 C1 6B 08 0F | | shr word ptr [rbx + 8], 15
+66 D3 6B 08 | | shr word ptr [rbx + 8], cl
+66 C1 EA 00 | | shr dx, 0
+66 C1 EA 02 | | shr dx, 2
+D1 E8 | | shr eax, 1
+C1 E8 1F | | shr eax, 31
+D3 E8 | | shr eax, cl
+41 D1 ED | | shr r13d, 1
+41 C1 ED 1F | | shr r13d, 31
+41 D3 ED | | shr r13d, cl
+D1 6B 08 | | shr dword ptr [rbx + 8], 1
+C1 6B 08 1F | | shr dword ptr [rbx + 8], 31
+D3 6B 08 | | shr dword ptr [rbx + 8], cl
+C1 EA 00 | | shr edx, 0
+C1 EA 02 | | shr edx, 2
+48 D1 E8 | | shr rax, 1
+48 C1 E8 3F | | shr rax, 63
+48 D3 E8 | | shr rax, cl
+49 D1 ED | | shr r13, 1
+49 C1 ED 3F | | shr r13, 63
+49 D3 ED | | shr r13, cl
+48 D1 6B 08 | | shr qword ptr [rbx + 8], 1
+48 C1 6B 08 3F | | shr qword ptr [rbx + 8], 63
+48 D3 6B 08 | | shr qword ptr [rbx + 8], cl
+48 C1 EA 00 | | shr rdx, 0
+48 C1 EA 02 | | shr rdx, 2
+D0 F8 | | sar al, 1
+C0 F8 07 | | sar al, 7
+D2 F8 | | sar al, cl
+41 D0 FD | | sar r13b, 1
+41 C0 FD 07 | | sar r13b, 7
+41 D2 FD | | sar r13b, cl
+D0 7B 08 | | sar byte ptr [rbx + 8], 1
+C0 7B 08 07 | | sar byte ptr [rbx + 8], 7
+D2 7B 08 | | sar byte ptr [rbx + 8], cl
+C0 FA 00 | | sar dl, 0
+C0 FA 02 | | sar dl, 2
+66 D1 F8 | | sar ax, 1
+66 C1 F8 0F | | sar ax, 15
+66 D3 F8 | | sar ax, cl
+66 41 D1 FD | | sar r13w, 1
+66 41 C1 FD 0F | | sar r13w, 15
+66 41 D3 FD | | sar r13w, cl
+66 D1 7B 08 | | sar word ptr [rbx + 8], 1
+66 C1 7B 08 0F | | sar word ptr [rbx + 8], 15
+66 D3 7B 08 | | sar word ptr [rbx + 8], cl
+66 C1 FA 00 | | sar dx, 0
+66 C1 FA 02 | | sar dx, 2
+D1 F8 | | sar eax, 1
+C1 F8 1F | | sar eax, 31
+D3 F8 | | sar eax, cl
+41 D1 FD | | sar r13d, 1
+41 C1 FD 1F | | sar r13d, 31
+41 D3 FD | | sar r13d, cl
+D1 7B 08 | | sar dword ptr [rbx + 8], 1
+C1 7B 08 1F | | sar dword ptr [rbx + 8], 31
+D3 7B 08 | | sar dword ptr [rbx + 8], cl
+C1 FA 00 | | sar edx, 0
+C1 FA 02 | | sar edx, 2
+48 D1 F8 | | sar rax, 1
+48 C1 F8 3F | | sar rax, 63
+48 D3 F8 | | sar rax, cl
+49 D1 FD | | sar r13, 1
+49 C1 FD 3F | | sar r13, 63
+49 D3 FD | | sar r13, cl
+48 D1 7B 08 | | sar qword ptr [rbx + 8], 1
+48 C1 7B 08 3F | | sar qword ptr [rbx + 8], 63
+48 D3 7B 08 | | sar qword ptr [rbx + 8], cl
+48 C1 FA 00 | | sar rdx, 0
+48 C1 FA 02 | | sar rdx, 2
+
+# Wider numbers from smaller ones.
+44 0F B6 F8 | | movzx r15d, al
+44 0F B6 F1 | | movzx r14d, cl
+44 0F B6 EA | | movzx r13d, dl
+44 0F B6 E3 | | movzx r12d, bl
+44 0F B6 DC | | movzx r11d, spl
+44 0F B6 D5 | | movzx r10d, bpl
+44 0F B6 CE | | movzx r9d, sil
+44 0F B6 C7 | | movzx r8d, dil
+41 0F B6 F8 | | movzx edi, r8b
+41 0F B6 F1 | | movzx esi, r9b
+41 0F B6 EA | | movzx ebp, r10b
+41 0F B6 E3 | | movzx esp, r11b
+41 0F B6 DC | | movzx ebx, r12b
+41 0F B6 D5 | | movzx edx, r13b
+41 0F B6 CE | | movzx ecx, r14b
+41 0F B6 C7 | | movzx eax, r15b
+0F B6 4B 08 | | movzx ecx, byte ptr [rbx + 8]
+44 0F B7 F8 | | movzx r15d, ax
+44 0F B7 F1 | | movzx r14d, cx
+44 0F B7 EA | | movzx r13d, dx
+44 0F B7 E3 | | movzx r12d, bx
+44 0F B7 DC | | movzx r11d, sp
+44 0F B7 D5 | | movzx r10d, bp
+44 0F B7 CE | | movzx r9d, si
+44 0F B7 C7 | | movzx r8d, di
+41 0F B7 F8 | | movzx edi, r8w
+41 0F B7 F1 | | movzx esi, r9w
+41 0F B7 EA | | movzx ebp, r10w
+41 0F B7 E3 | | movzx esp, r11w
+41 0F B7 DC | | movzx ebx, r12w
+41 0F B7 D5 | | movzx edx, r13w
+41 0F B7 CE | | movzx ecx, r14w
+41 0F B7 C7 | | movzx eax, r15w
+0F B7 4B 08 | | movzx ecx, word ptr [rbx + 8]
+4C 0F B6 F8 | | movzx r15, al
+4C 0F B6 F1 | | movzx r14, cl
+4C 0F B6 EA | | movzx r13, dl
+4C 0F B6 E3 | | movzx r12, bl
+4C 0F B6 DC | | movzx r11, spl
+4C 0F B6 D5 | | movzx r10, bpl
+4C 0F B6 CE | | movzx r9, sil
+4C 0F B6 C7 | | movzx r8, dil
+49 0F B6 F8 | | movzx rdi, r8b
+49 0F B6 F1 | | movzx rsi, r9b
+49 0F B6 EA | | movzx rbp, r10b
+49 0F B6 E3 | | movzx rsp, r11b
+49 0F B6 DC | | movzx rbx, r12b
+49 0F B6 D5 | | movzx rdx, r13b
+49 0F B6 CE | | movzx rcx, r14b
+49 0F B6 C7 | | movzx rax, r15b
+48 0F B6 4B 08 | | movzx rcx, byte ptr [rbx + 8]
+4C 0F B7 F8 | | movzx r15, ax
+4C 0F B7 F1 | | movzx r14, cx
+4C 0F B7 EA | | movzx r13, dx
+4C 0F B7 E3 | | movzx r12, bx
+4C 0F B7 DC | | movzx r11, sp
+4C 0F B7 D5 | | movzx r10, bp
+4C 0F B7 CE | | movzx r9, si
+4C 0F B7 C7 | | movzx r8, di
+49 0F B7 F8 | | movzx rdi, r8w
+49 0F B7 F1 | | movzx rsi, r9w
+49 0F B7 EA | | movzx rbp, r10w
+49 0F B7 E3 | | movzx rsp, r11w
+49 0F B7 DC | | movzx rbx, r12w
+49 0F B7 D5 | | movzx rdx, r13w
+49 0F B7 CE | | movzx rcx, r14w
+49 0F B7 C7 | | movzx rax, r15w
+48 0F B7 4B 08 | | movzx rcx, word ptr [rbx + 8]
+44 0F BE F8 | | movsx r15d, al
+44 0F BE F1 | | movsx r14d, cl
+44 0F BE EA | | movsx r13d, dl
+44 0F BE E3 | | movsx r12d, bl
+44 0F BE DC | | movsx r11d, spl
+44 0F BE D5 | | movsx r10d, bpl
+44 0F BE CE | | movsx r9d, sil
+44 0F BE C7 | | movsx r8d, dil
+41 0F BE F8 | | movsx edi, r8b
+41 0F BE F1 | | movsx esi, r9b
+41 0F BE EA | | movsx ebp, r10b
+41 0F BE E3 | | movsx esp, r11b
+41 0F BE DC | | movsx ebx, r12b
+41 0F BE D5 | | movsx edx, r13b
+41 0F BE CE | | movsx ecx, r14b
+41 0F BE C7 | | movsx eax, r15b
+0F BE 4B 08 | | movsx ecx, byte ptr [rbx + 8]
+44 0F BF F8 | | movsx r15d, ax
+44 0F BF F1 | | movsx r14d, cx
+44 0F BF EA | | movsx r13d, dx
+44 0F BF E3 | | movsx r12d, bx
+44 0F BF DC | | movsx r11d, sp
+44 0F BF D5 | | movsx r10d, bp
+44 0F BF CE | | movsx r9d, si
+44 0F BF C7 | | movsx r8d, di
+41 0F BF F8 | | movsx edi, r8w
+41 0F BF F1 | | movsx esi, r9w
+41 0F BF EA | | movsx ebp, r10w
+41 0F BF E3 | | movsx esp, r11w
+41 0F BF DC | | movsx ebx, r12w
+41 0F BF D5 | | movsx edx, r13w
+41 0F BF CE | | movsx ecx, r14w
+41 0F BF C7 | | movsx eax, r15w
+0F BF 4B 08 | | movsx ecx, word ptr [rbx + 8]
+4C 0F BE F8 | | movsx r15, al
+4C 0F BE F1 | | movsx r14, cl
+4C 0F BE EA | | movsx r13, dl
+4C 0F BE E3 | | movsx r12, bl
+4C 0F BE DC | | movsx r11, spl
+4C 0F BE D5 | | movsx r10, bpl
+4C 0F BE CE | | movsx r9, sil
+4C 0F BE C7 | | movsx r8, dil
+49 0F BE F8 | | movsx rdi, r8b
+49 0F BE F1 | | movsx rsi, r9b
+49 0F BE EA | | movsx rbp, r10b
+49 0F BE E3 | | movsx rsp, r11b
+49 0F BE DC | | movsx rbx, r12b
+49 0F BE D5 | | movsx rdx, r13b
+49 0F BE CE | | movsx rcx, r14b
+49 0F BE C7 | | movsx rax, r15b
+48 0F BE 4B 08 | | movsx rcx, byte ptr [rbx + 8]
+4C 0F BF F8 | | movsx r15, ax
+4C 0F BF F1 | | movsx r14, cx
+4C 0F BF EA | | movsx r13, dx
+4C 0F BF E3 | | movsx r12, bx
+4C 0F BF DC | | movsx r11, sp
+4C 0F BF D5 | | movsx r10, bp
+4C 0F BF CE | | movsx r9, si
+4C 0F BF C7 | | movsx r8, di
+49 0F BF F8 | | movsx rdi, r8w
+49 0F BF F1 | | movsx rsi, r9w
+49 0F BF EA | | movsx rbp, r10w
+49 0F BF E3 | | movsx rsp, r11w
+49 0F BF DC | | movsx rbx, r12w
+49 0F BF D5 | | movsx rdx, r13w
+49 0F BF CE | | movsx rcx, r14w
+49 0F BF C7 | | movsx rax, r15w
+48 0F BF 4B 08 | | movsx rcx, word ptr [rbx + 8]
+4C 63 F8 | | movsxd r15, eax
+4C 63 F1 | | movsxd r14, ecx
+4C 63 EA | | movsxd r13, edx
+4C 63 E3 | | movsxd r12, ebx
+4C 63 DC | | movsxd r11, esp
+4C 63 D5 | | movsxd r10, ebp
+4C 63 CE | | movsxd r9, esi
+4C 63 C7 | | movsxd r8, edi
+49 63 F8 | | movsxd rdi, r8d
+49 63 F1 | | movsxd rsi, r9d
+49 63 EA | | movsxd rbp, r10d
+49 63 E3 | | movsxd rsp, r11d
+49 63 DC | | movsxd rbx, r12d
+49 63 D5 | | movsxd rdx, r13d
+49 63 CE | | movsxd rcx, r14d
+49 63 C7 | | movsxd rax, r15d
+48 63 4B 08 | | movsxd rcx, dword ptr [rbx + 8]
+99 | | cdq
+48 99 | | cqo
+
+# Conditions.
+0F 90 C0 | | seto al
+40 0F 90 C6 | | seto sil
+41 0F 90 C3 | | seto r11b
+0F 90 43 08 | | seto byte ptr [rbx + 8]
+66 41 0F 40 CA | | cmovo cx, r10w
+66 44 0F 40 43 08 | | cmovo r8w, word ptr [rbx + 8]
+41 0F 40 CA | | cmovo ecx, r10d
+44 0F 40 43 08 | | cmovo r8d, dword ptr [rbx + 8]
+49 0F 40 CA | | cmovo rcx, r10
+4C 0F 40 43 08 | | cmovo r8, qword ptr [rbx + 8]
+70 00 | | jo .L1\n.L1:
+0F 91 C0 | | setno al
+40 0F 91 C6 | | setno sil
+41 0F 91 C3 | | setno r11b
+0F 91 43 08 | | setno byte ptr [rbx + 8]
+66 41 0F 41 CA | | cmovno cx, r10w
+66 44 0F 41 43 08 | | cmovno r8w, word ptr [rbx + 8]
+41 0F 41 CA | | cmovno ecx, r10d
+44 0F 41 43 08 | | cmovno r8d, dword ptr [rbx + 8]
+49 0F 41 CA | | cmovno rcx, r10
+4C 0F 41 43 08 | | cmovno r8, qword ptr [rbx + 8]
+71 00 | | jno .L1\n.L1:
+0F 92 C0 | | setb al
+40 0F 92 C6 | | setb sil
+41 0F 92 C3 | | setb r11b
+0F 92 43 08 | | setb byte ptr [rbx + 8]
+66 41 0F 42 CA | | cmovb cx, r10w
+66 44 0F 42 43 08 | | cmovb r8w, word ptr [rbx + 8]
+41 0F 42 CA | | cmovb ecx, r10d
+44 0F 42 43 08 | | cmovb r8d, dword ptr [rbx + 8]
+49 0F 42 CA | | cmovb rcx, r10
+4C 0F 42 43 08 | | cmovb r8, qword ptr [rbx + 8]
+72 00 | | jb .L1\n.L1:
+0F 93 C0 | | setae al
+40 0F 93 C6 | | setae sil
+41 0F 93 C3 | | setae r11b
+0F 93 43 08 | | setae byte ptr [rbx + 8]
+66 41 0F 43 CA | | cmovae cx, r10w
+66 44 0F 43 43 08 | | cmovae r8w, word ptr [rbx + 8]
+41 0F 43 CA | | cmovae ecx, r10d
+44 0F 43 43 08 | | cmovae r8d, dword ptr [rbx + 8]
+49 0F 43 CA | | cmovae rcx, r10
+4C 0F 43 43 08 | | cmovae r8, qword ptr [rbx + 8]
+73 00 | | jae .L1\n.L1:
+0F 94 C0 | | sete al
+40 0F 94 C6 | | sete sil
+41 0F 94 C3 | | sete r11b
+0F 94 43 08 | | sete byte ptr [rbx + 8]
+66 41 0F 44 CA | | cmove cx, r10w
+66 44 0F 44 43 08 | | cmove r8w, word ptr [rbx + 8]
+41 0F 44 CA | | cmove ecx, r10d
+44 0F 44 43 08 | | cmove r8d, dword ptr [rbx + 8]
+49 0F 44 CA | | cmove rcx, r10
+4C 0F 44 43 08 | | cmove r8, qword ptr [rbx + 8]
+74 00 | | je .L1\n.L1:
+0F 95 C0 | | setne al
+40 0F 95 C6 | | setne sil
+41 0F 95 C3 | | setne r11b
+0F 95 43 08 | | setne byte ptr [rbx + 8]
+66 41 0F 45 CA | | cmovne cx, r10w
+66 44 0F 45 43 08 | | cmovne r8w, word ptr [rbx + 8]
+41 0F 45 CA | | cmovne ecx, r10d
+44 0F 45 43 08 | | cmovne r8d, dword ptr [rbx + 8]
+49 0F 45 CA | | cmovne rcx, r10
+4C 0F 45 43 08 | | cmovne r8, qword ptr [rbx + 8]
+75 00 | | jne .L1\n.L1:
+0F 96 C0 | | setbe al
+40 0F 96 C6 | | setbe sil
+41 0F 96 C3 | | setbe r11b
+0F 96 43 08 | | setbe byte ptr [rbx + 8]
+66 41 0F 46 CA | | cmovbe cx, r10w
+66 44 0F 46 43 08 | | cmovbe r8w, word ptr [rbx + 8]
+41 0F 46 CA | | cmovbe ecx, r10d
+44 0F 46 43 08 | | cmovbe r8d, dword ptr [rbx + 8]
+49 0F 46 CA | | cmovbe rcx, r10
+4C 0F 46 43 08 | | cmovbe r8, qword ptr [rbx + 8]
+76 00 | | jbe .L1\n.L1:
+0F 97 C0 | | seta al
+40 0F 97 C6 | | seta sil
+41 0F 97 C3 | | seta r11b
+0F 97 43 08 | | seta byte ptr [rbx + 8]
+66 41 0F 47 CA | | cmova cx, r10w
+66 44 0F 47 43 08 | | cmova r8w, word ptr [rbx + 8]
+41 0F 47 CA | | cmova ecx, r10d
+44 0F 47 43 08 | | cmova r8d, dword ptr [rbx + 8]
+49 0F 47 CA | | cmova rcx, r10
+4C 0F 47 43 08 | | cmova r8, qword ptr [rbx + 8]
+77 00 | | ja .L1\n.L1:
+0F 98 C0 | | sets al
+40 0F 98 C6 | | sets sil
+41 0F 98 C3 | | sets r11b
+0F 98 43 08 | | sets byte ptr [rbx + 8]
+66 41 0F 48 CA | | cmovs cx, r10w
+66 44 0F 48 43 08 | | cmovs r8w, word ptr [rbx + 8]
+41 0F 48 CA | | cmovs ecx, r10d
+44 0F 48 43 08 | | cmovs r8d, dword ptr [rbx + 8]
+49 0F 48 CA | | cmovs rcx, r10
+4C 0F 48 43 08 | | cmovs r8, qword ptr [rbx + 8]
+78 00 | | js .L1\n.L1:
+0F 99 C0 | | setns al
+40 0F 99 C6 | | setns sil
+41 0F 99 C3 | | setns r11b
+0F 99 43 08 | | setns byte ptr [rbx + 8]
+66 41 0F 49 CA | | cmovns cx, r10w
+66 44 0F 49 43 08 | | cmovns r8w, word ptr [rbx + 8]
+41 0F 49 CA | | cmovns ecx, r10d
+44 0F 49 43 08 | | cmovns r8d, dword ptr [rbx + 8]
+49 0F 49 CA | | cmovns rcx, r10
+4C 0F 49 43 08 | | cmovns r8, qword ptr [rbx + 8]
+79 00 | | jns .L1\n.L1:
+0F 9A C0 | | setp al
+40 0F 9A C6 | | setp sil
+41 0F 9A C3 | | setp r11b
+0F 9A 43 08 | | setp byte ptr [rbx + 8]
+66 41 0F 4A CA | | cmovp cx, r10w
+66 44 0F 4A 43 08 | | cmovp r8w, word ptr [rbx + 8]
+41 0F 4A CA | | cmovp ecx, r10d
+44 0F 4A 43 08 | | cmovp r8d, dword ptr [rbx + 8]
+49 0F 4A CA | | cmovp rcx, r10
+4C 0F 4A 43 08 | | cmovp r8, qword ptr [rbx + 8]
+7A 00 | | jp .L1\n.L1:
+0F 9B C0 | | setnp al
+40 0F 9B C6 | | setnp sil
+41 0F 9B C3 | | setnp r11b
+0F 9B 43 08 | | setnp byte ptr [rbx + 8]
+66 41 0F 4B CA | | cmovnp cx, r10w
+66 44 0F 4B 43 08 | | cmovnp r8w, word ptr [rbx + 8]
+41 0F 4B CA | | cmovnp ecx, r10d
+44 0F 4B 43 08 | | cmovnp r8d, dword ptr [rbx + 8]
+49 0F 4B CA | | cmovnp rcx, r10
+4C 0F 4B 43 08 | | cmovnp r8, qword ptr [rbx + 8]
+7B 00 | | jnp .L1\n.L1:
+0F 9C C0 | | setl al
+40 0F 9C C6 | | setl sil
+41 0F 9C C3 | | setl r11b
+0F 9C 43 08 | | setl byte ptr [rbx + 8]
+66 41 0F 4C CA | | cmovl cx, r10w
+66 44 0F 4C 43 08 | | cmovl r8w, word ptr [rbx + 8]
+41 0F 4C CA | | cmovl ecx, r10d
+44 0F 4C 43 08 | | cmovl r8d, dword ptr [rbx + 8]
+49 0F 4C CA | | cmovl rcx, r10
+4C 0F 4C 43 08 | | cmovl r8, qword ptr [rbx + 8]
+7C 00 | | jl .L1\n.L1:
+0F 9D C0 | | setge al
+40 0F 9D C6 | | setge sil
+41 0F 9D C3 | | setge r11b
+0F 9D 43 08 | | setge byte ptr [rbx + 8]
+66 41 0F 4D CA | | cmovge cx, r10w
+66 44 0F 4D 43 08 | | cmovge r8w, word ptr [rbx + 8]
+41 0F 4D CA | | cmovge ecx, r10d
+44 0F 4D 43 08 | | cmovge r8d, dword ptr [rbx + 8]
+49 0F 4D CA | | cmovge rcx, r10
+4C 0F 4D 43 08 | | cmovge r8, qword ptr [rbx + 8]
+7D 00 | | jge .L1\n.L1:
+0F 9E C0 | | setle al
+40 0F 9E C6 | | setle sil
+41 0F 9E C3 | | setle r11b
+0F 9E 43 08 | | setle byte ptr [rbx + 8]
+66 41 0F 4E CA | | cmovle cx, r10w
+66 44 0F 4E 43 08 | | cmovle r8w, word ptr [rbx + 8]
+41 0F 4E CA | | cmovle ecx, r10d
+44 0F 4E 43 08 | | cmovle r8d, dword ptr [rbx + 8]
+49 0F 4E CA | | cmovle rcx, r10
+4C 0F 4E 43 08 | | cmovle r8, qword ptr [rbx + 8]
+7E 00 | | jle .L1\n.L1:
+0F 9F C0 | | setg al
+40 0F 9F C6 | | setg sil
+41 0F 9F C3 | | setg r11b
+0F 9F 43 08 | | setg byte ptr [rbx + 8]
+66 41 0F 4F CA | | cmovg cx, r10w
+66 44 0F 4F 43 08 | | cmovg r8w, word ptr [rbx + 8]
+41 0F 4F CA | | cmovg ecx, r10d
+44 0F 4F 43 08 | | cmovg r8d, dword ptr [rbx + 8]
+49 0F 4F CA | | cmovg rcx, r10
+4C 0F 4F 43 08 | | cmovg r8, qword ptr [rbx + 8]
+7F 00 | | jg .L1\n.L1:
+
+# Calls, jumps and the stack.
+EB 00 | | jmp .L1\n.L1:
+FF E1 | | jmp rcx
+41 FF E3 | | jmp r11
+FF 63 08 | | jmp qword ptr [rbx + 8]
+41 FF 65 00 | | jmp qword ptr [r13]
+FF D0 | | call rax
+41 FF D4 | | call r12
+FF 53 08 | | call qword ptr [rbx + 8]
+E8 00 00 00 00 | 1:REL32:fn.f | call fn.f
+FF 15 00 00 00 00 | 2:REL32:__imp_ExitProcess | call qword ptr [rip + __imp_ExitProcess]
+C3 | | ret
+CC | | int3
+0F 0B | | ud2
+F3 A4 | | rep movsb
+F3 AA | | rep stosb
+0F A2 | | cpuid
+0F 01 D0 | | xgetbv
+50 | | push rax
+58 | | pop rax
+51 | | push rcx
+59 | | pop rcx
+52 | | push rdx
+5A | | pop rdx
+53 | | push rbx
+5B | | pop rbx
+54 | | push rsp
+5C | | pop rsp
+55 | | push rbp
+5D | | pop rbp
+56 | | push rsi
+5E | | pop rsi
+57 | | push rdi
+5F | | pop rdi
+41 50 | | push r8
+41 58 | | pop r8
+41 51 | | push r9
+41 59 | | pop r9
+41 52 | | push r10
+41 5A | | pop r10
+41 53 | | push r11
+41 5B | | pop r11
+41 54 | | push r12
+41 5C | | pop r12
+41 55 | | push r13
+41 5D | | pop r13
+41 56 | | push r14
+41 5E | | pop r14
+41 57 | | push r15
+41 5F | | pop r15
+
+# Addresses: every base, with every kind of displacement.
+48 8B 10 | | mov rdx, qword ptr [rax]
+48 8B 10 | | mov rdx, qword ptr [rax + 0]
+48 8B 50 08 | | mov rdx, qword ptr [rax + 8]
+48 8B 50 7F | | mov rdx, qword ptr [rax + 127]
+48 8B 90 80 00 00 00 | | mov rdx, qword ptr [rax + 128]
+48 8B 50 80 | | mov rdx, qword ptr [rax - 128]
+48 8B 90 7F FF FF FF | | mov rdx, qword ptr [rax - 129]
+48 8B 90 FF FF FF 7F | | mov rdx, qword ptr [rax + 2147483647]
+48 8B 90 00 00 00 80 | | mov rdx, qword ptr [rax - 2147483648]
+48 8B 11 | | mov rdx, qword ptr [rcx]
+48 8B 51 08 | | mov rdx, qword ptr [rcx + 8]
+48 8B 91 7F FF FF FF | | mov rdx, qword ptr [rcx - 129]
+48 8B 12 | | mov rdx, qword ptr [rdx]
+48 8B 52 08 | | mov rdx, qword ptr [rdx + 8]
+48 8B 92 7F FF FF FF | | mov rdx, qword ptr [rdx - 129]
+48 8B 13 | | mov rdx, qword ptr [rbx]
+48 8B 53 08 | | mov rdx, qword ptr [rbx + 8]
+48 8B 93 7F FF FF FF | | mov rdx, qword ptr [rbx - 129]
+48 8B 14 24 | | mov rdx, qword ptr [rsp]
+48 8B 14 24 | | mov rdx, qword ptr [rsp + 0]
+48 8B 54 24 08 | | mov rdx, qword ptr [rsp + 8]
+48 8B 54 24 7F | | mov rdx, qword ptr [rsp + 127]
+48 8B 94 24 80 00 00 00 | | mov rdx, qword ptr [rsp + 128]
+48 8B 54 24 80 | | mov rdx, qword ptr [rsp - 128]
+48 8B 94 24 7F FF FF FF | | mov rdx, qword ptr [rsp - 129]
+48 8B 94 24 FF FF FF 7F | | mov rdx, qword ptr [rsp + 2147483647]
+48 8B 94 24 00 00 00 80 | | mov rdx, qword ptr [rsp - 2147483648]
+48 8B 55 00 | | mov rdx, qword ptr [rbp]
+48 8B 55 00 | | mov rdx, qword ptr [rbp + 0]
+48 8B 55 08 | | mov rdx, qword ptr [rbp + 8]
+48 8B 55 7F | | mov rdx, qword ptr [rbp + 127]
+48 8B 95 80 00 00 00 | | mov rdx, qword ptr [rbp + 128]
+48 8B 55 80 | | mov rdx, qword ptr [rbp - 128]
+48 8B 95 7F FF FF FF | | mov rdx, qword ptr [rbp - 129]
+48 8B 95 FF FF FF 7F | | mov rdx, qword ptr [rbp + 2147483647]
+48 8B 95 00 00 00 80 | | mov rdx, qword ptr [rbp - 2147483648]
+48 8B 16 | | mov rdx, qword ptr [rsi]
+48 8B 56 08 | | mov rdx, qword ptr [rsi + 8]
+48 8B 96 7F FF FF FF | | mov rdx, qword ptr [rsi - 129]
+48 8B 17 | | mov rdx, qword ptr [rdi]
+48 8B 57 08 | | mov rdx, qword ptr [rdi + 8]
+48 8B 97 7F FF FF FF | | mov rdx, qword ptr [rdi - 129]
+49 8B 10 | | mov rdx, qword ptr [r8]
+49 8B 50 08 | | mov rdx, qword ptr [r8 + 8]
+49 8B 90 7F FF FF FF | | mov rdx, qword ptr [r8 - 129]
+49 8B 51 08 | | mov rdx, qword ptr [r9 + 8]
+49 8B 91 7F FF FF FF | | mov rdx, qword ptr [r9 - 129]
+49 8B 12 | | mov rdx, qword ptr [r10]
+49 8B 52 08 | | mov rdx, qword ptr [r10 + 8]
+49 8B 92 7F FF FF FF | | mov rdx, qword ptr [r10 - 129]
+49 8B 13 | | mov rdx, qword ptr [r11]
+49 8B 53 08 | | mov rdx, qword ptr [r11 + 8]
+49 8B 93 7F FF FF FF | | mov rdx, qword ptr [r11 - 129]
+49 8B 14 24 | | mov rdx, qword ptr [r12]
+49 8B 14 24 | | mov rdx, qword ptr [r12 + 0]
+49 8B 54 24 08 | | mov rdx, qword ptr [r12 + 8]
+49 8B 54 24 7F | | mov rdx, qword ptr [r12 + 127]
+49 8B 94 24 80 00 00 00 | | mov rdx, qword ptr [r12 + 128]
+49 8B 54 24 80 | | mov rdx, qword ptr [r12 - 128]
+49 8B 94 24 7F FF FF FF | | mov rdx, qword ptr [r12 - 129]
+49 8B 94 24 FF FF FF 7F | | mov rdx, qword ptr [r12 + 2147483647]
+49 8B 94 24 00 00 00 80 | | mov rdx, qword ptr [r12 - 2147483648]
+49 8B 55 00 | | mov rdx, qword ptr [r13]
+49 8B 55 00 | | mov rdx, qword ptr [r13 + 0]
+49 8B 55 08 | | mov rdx, qword ptr [r13 + 8]
+49 8B 55 7F | | mov rdx, qword ptr [r13 + 127]
+49 8B 95 80 00 00 00 | | mov rdx, qword ptr [r13 + 128]
+49 8B 55 80 | | mov rdx, qword ptr [r13 - 128]
+49 8B 95 7F FF FF FF | | mov rdx, qword ptr [r13 - 129]
+49 8B 95 FF FF FF 7F | | mov rdx, qword ptr [r13 + 2147483647]
+49 8B 95 00 00 00 80 | | mov rdx, qword ptr [r13 - 2147483648]
+49 8B 16 | | mov rdx, qword ptr [r14]
+49 8B 56 08 | | mov rdx, qword ptr [r14 + 8]
+49 8B 96 7F FF FF FF | | mov rdx, qword ptr [r14 - 129]
+49 8B 17 | | mov rdx, qword ptr [r15]
+49 8B 57 08 | | mov rdx, qword ptr [r15 + 8]
+49 8B 97 7F FF FF FF | | mov rdx, qword ptr [r15 - 129]
+
+# Every index, and every scale. `rsp` is never an index.
+8B 0C 83 | | mov ecx, dword ptr [rbx + rax*4]
+8B 0C C5 10 00 00 00 | | mov ecx, dword ptr [rax*8 + 16]
+8B 0C 8B | | mov ecx, dword ptr [rbx + rcx*4]
+8B 0C CD 10 00 00 00 | | mov ecx, dword ptr [rcx*8 + 16]
+8B 0C 93 | | mov ecx, dword ptr [rbx + rdx*4]
+8B 0C D5 10 00 00 00 | | mov ecx, dword ptr [rdx*8 + 16]
+8B 0C 9B | | mov ecx, dword ptr [rbx + rbx*4]
+8B 0C DD 10 00 00 00 | | mov ecx, dword ptr [rbx*8 + 16]
+8B 0C AB | | mov ecx, dword ptr [rbx + rbp*4]
+8B 0C ED 10 00 00 00 | | mov ecx, dword ptr [rbp*8 + 16]
+8B 0C B3 | | mov ecx, dword ptr [rbx + rsi*4]
+8B 0C F5 10 00 00 00 | | mov ecx, dword ptr [rsi*8 + 16]
+8B 0C BB | | mov ecx, dword ptr [rbx + rdi*4]
+8B 0C FD 10 00 00 00 | | mov ecx, dword ptr [rdi*8 + 16]
+42 8B 0C 83 | | mov ecx, dword ptr [rbx + r8*4]
+42 8B 0C C5 10 00 00 00 | | mov ecx, dword ptr [r8*8 + 16]
+42 8B 0C 8B | | mov ecx, dword ptr [rbx + r9*4]
+42 8B 0C CD 10 00 00 00 | | mov ecx, dword ptr [r9*8 + 16]
+42 8B 0C 93 | | mov ecx, dword ptr [rbx + r10*4]
+42 8B 0C D5 10 00 00 00 | | mov ecx, dword ptr [r10*8 + 16]
+42 8B 0C 9B | | mov ecx, dword ptr [rbx + r11*4]
+42 8B 0C DD 10 00 00 00 | | mov ecx, dword ptr [r11*8 + 16]
+42 8B 0C A3 | | mov ecx, dword ptr [rbx + r12*4]
+42 8B 0C E5 10 00 00 00 | | mov ecx, dword ptr [r12*8 + 16]
+42 8B 0C AB | | mov ecx, dword ptr [rbx + r13*4]
+42 8B 0C ED 10 00 00 00 | | mov ecx, dword ptr [r13*8 + 16]
+42 8B 0C B3 | | mov ecx, dword ptr [rbx + r14*4]
+42 8B 0C F5 10 00 00 00 | | mov ecx, dword ptr [r14*8 + 16]
+42 8B 0C BB | | mov ecx, dword ptr [rbx + r15*4]
+42 8B 0C FD 10 00 00 00 | | mov ecx, dword ptr [r15*8 + 16]
+48 8B 14 08 | | mov rdx, qword ptr [rax + rcx]
+48 8B 14 48 | | mov rdx, qword ptr [rax + rcx*2]
+48 8B 14 C8 | | mov rdx, qword ptr [rax + rcx*8]
+48 8B 94 88 38 FF FF FF | | mov rdx, qword ptr [rax + rcx*4 - 200]
+48 8B 54 08 01 | | mov rdx, qword ptr [rax + rcx + 1]
+48 8B 14 28 | | mov rdx, qword ptr [rax + rbp]
+48 8B 14 68 | | mov rdx, qword ptr [rax + rbp*2]
+48 8B 14 E8 | | mov rdx, qword ptr [rax + rbp*8]
+48 8B 94 A8 38 FF FF FF | | mov rdx, qword ptr [rax + rbp*4 - 200]
+48 8B 54 28 01 | | mov rdx, qword ptr [rax + rbp + 1]
+4A 8B 14 08 | | mov rdx, qword ptr [rax + r9]
+4A 8B 14 48 | | mov rdx, qword ptr [rax + r9*2]
+4A 8B 14 C8 | | mov rdx, qword ptr [rax + r9*8]
+4A 8B 94 88 38 FF FF FF | | mov rdx, qword ptr [rax + r9*4 - 200]
+4A 8B 54 08 01 | | mov rdx, qword ptr [rax + r9 + 1]
+4A 8B 14 20 | | mov rdx, qword ptr [rax + r12]
+4A 8B 14 60 | | mov rdx, qword ptr [rax + r12*2]
+4A 8B 14 E0 | | mov rdx, qword ptr [rax + r12*8]
+4A 8B 94 A0 38 FF FF FF | | mov rdx, qword ptr [rax + r12*4 - 200]
+4A 8B 54 20 01 | | mov rdx, qword ptr [rax + r12 + 1]
+4A 8B 14 28 | | mov rdx, qword ptr [rax + r13]
+4A 8B 14 68 | | mov rdx, qword ptr [rax + r13*2]
+4A 8B 14 E8 | | mov rdx, qword ptr [rax + r13*8]
+4A 8B 94 A8 38 FF FF FF | | mov rdx, qword ptr [rax + r13*4 - 200]
+4A 8B 54 28 01 | | mov rdx, qword ptr [rax + r13 + 1]
+48 8B 14 0C | | mov rdx, qword ptr [rsp + rcx]
+48 8B 14 4C | | mov rdx, qword ptr [rsp + rcx*2]
+48 8B 14 CC | | mov rdx, qword ptr [rsp + rcx*8]
+48 8B 94 8C 38 FF FF FF | | mov rdx, qword ptr [rsp + rcx*4 - 200]
+48 8B 54 0C 01 | | mov rdx, qword ptr [rsp + rcx + 1]
+48 8B 14 2C | | mov rdx, qword ptr [rsp + rbp]
+48 8B 14 6C | | mov rdx, qword ptr [rsp + rbp*2]
+48 8B 14 EC | | mov rdx, qword ptr [rsp + rbp*8]
+48 8B 94 AC 38 FF FF FF | | mov rdx, qword ptr [rsp + rbp*4 - 200]
+48 8B 54 2C 01 | | mov rdx, qword ptr [rsp + rbp + 1]
+4A 8B 14 0C | | mov rdx, qword ptr [rsp + r9]
+4A 8B 14 4C | | mov rdx, qword ptr [rsp + r9*2]
+4A 8B 14 CC | | mov rdx, qword ptr [rsp + r9*8]
+4A 8B 94 8C 38 FF FF FF | | mov rdx, qword ptr [rsp + r9*4 - 200]
+4A 8B 54 0C 01 | | mov rdx, qword ptr [rsp + r9 + 1]
+4A 8B 14 24 | | mov rdx, qword ptr [rsp + r12]
+4A 8B 14 64 | | mov rdx, qword ptr [rsp + r12*2]
+4A 8B 14 E4 | | mov rdx, qword ptr [rsp + r12*8]
+4A 8B 94 A4 38 FF FF FF | | mov rdx, qword ptr [rsp + r12*4 - 200]
+4A 8B 54 24 01 | | mov rdx, qword ptr [rsp + r12 + 1]
+4A 8B 14 2C | | mov rdx, qword ptr [rsp + r13]
+4A 8B 14 6C | | mov rdx, qword ptr [rsp + r13*2]
+4A 8B 14 EC | | mov rdx, qword ptr [rsp + r13*8]
+4A 8B 94 AC 38 FF FF FF | | mov rdx, qword ptr [rsp + r13*4 - 200]
+4A 8B 54 2C 01 | | mov rdx, qword ptr [rsp + r13 + 1]
+48 8B 54 0D 00 | | mov rdx, qword ptr [rbp + rcx]
+48 8B 54 4D 00 | | mov rdx, qword ptr [rbp + rcx*2]
+48 8B 54 CD 00 | | mov rdx, qword ptr [rbp + rcx*8]
+48 8B 94 8D 38 FF FF FF | | mov rdx, qword ptr [rbp + rcx*4 - 200]
+48 8B 54 0D 01 | | mov rdx, qword ptr [rbp + rcx + 1]
+48 8B 54 2D 00 | | mov rdx, qword ptr [rbp + rbp]
+48 8B 54 6D 00 | | mov rdx, qword ptr [rbp + rbp*2]
+48 8B 54 ED 00 | | mov rdx, qword ptr [rbp + rbp*8]
+48 8B 94 AD 38 FF FF FF | | mov rdx, qword ptr [rbp + rbp*4 - 200]
+48 8B 54 2D 01 | | mov rdx, qword ptr [rbp + rbp + 1]
+4A 8B 54 0D 00 | | mov rdx, qword ptr [rbp + r9]
+4A 8B 54 4D 00 | | mov rdx, qword ptr [rbp + r9*2]
+4A 8B 54 CD 00 | | mov rdx, qword ptr [rbp + r9*8]
+4A 8B 94 8D 38 FF FF FF | | mov rdx, qword ptr [rbp + r9*4 - 200]
+4A 8B 54 0D 01 | | mov rdx, qword ptr [rbp + r9 + 1]
+4A 8B 54 25 00 | | mov rdx, qword ptr [rbp + r12]
+4A 8B 54 65 00 | | mov rdx, qword ptr [rbp + r12*2]
+4A 8B 54 E5 00 | | mov rdx, qword ptr [rbp + r12*8]
+4A 8B 94 A5 38 FF FF FF | | mov rdx, qword ptr [rbp + r12*4 - 200]
+4A 8B 54 25 01 | | mov rdx, qword ptr [rbp + r12 + 1]
+4A 8B 54 2D 00 | | mov rdx, qword ptr [rbp + r13]
+4A 8B 54 6D 00 | | mov rdx, qword ptr [rbp + r13*2]
+4A 8B 54 ED 00 | | mov rdx, qword ptr [rbp + r13*8]
+4A 8B 94 AD 38 FF FF FF | | mov rdx, qword ptr [rbp + r13*4 - 200]
+4A 8B 54 2D 01 | | mov rdx, qword ptr [rbp + r13 + 1]
+49 8B 14 0C | | mov rdx, qword ptr [r12 + rcx]
+49 8B 14 4C | | mov rdx, qword ptr [r12 + rcx*2]
+49 8B 14 CC | | mov rdx, qword ptr [r12 + rcx*8]
+49 8B 94 8C 38 FF FF FF | | mov rdx, qword ptr [r12 + rcx*4 - 200]
+49 8B 54 0C 01 | | mov rdx, qword ptr [r12 + rcx + 1]
+49 8B 14 2C | | mov rdx, qword ptr [r12 + rbp]
+49 8B 14 6C | | mov rdx, qword ptr [r12 + rbp*2]
+49 8B 14 EC | | mov rdx, qword ptr [r12 + rbp*8]
+49 8B 94 AC 38 FF FF FF | | mov rdx, qword ptr [r12 + rbp*4 - 200]
+49 8B 54 2C 01 | | mov rdx, qword ptr [r12 + rbp + 1]
+4B 8B 14 0C | | mov rdx, qword ptr [r12 + r9]
+4B 8B 14 4C | | mov rdx, qword ptr [r12 + r9*2]
+4B 8B 14 CC | | mov rdx, qword ptr [r12 + r9*8]
+4B 8B 94 8C 38 FF FF FF | | mov rdx, qword ptr [r12 + r9*4 - 200]
+4B 8B 54 0C 01 | | mov rdx, qword ptr [r12 + r9 + 1]
+4B 8B 14 24 | | mov rdx, qword ptr [r12 + r12]
+4B 8B 14 64 | | mov rdx, qword ptr [r12 + r12*2]
+4B 8B 14 E4 | | mov rdx, qword ptr [r12 + r12*8]
+4B 8B 94 A4 38 FF FF FF | | mov rdx, qword ptr [r12 + r12*4 - 200]
+4B 8B 54 24 01 | | mov rdx, qword ptr [r12 + r12 + 1]
+4B 8B 14 2C | | mov rdx, qword ptr [r12 + r13]
+4B 8B 14 6C | | mov rdx, qword ptr [r12 + r13*2]
+4B 8B 14 EC | | mov rdx, qword ptr [r12 + r13*8]
+4B 8B 94 AC 38 FF FF FF | | mov rdx, qword ptr [r12 + r13*4 - 200]
+4B 8B 54 2C 01 | | mov rdx, qword ptr [r12 + r13 + 1]
+49 8B 54 0D 00 | | mov rdx, qword ptr [r13 + rcx]
+49 8B 54 4D 00 | | mov rdx, qword ptr [r13 + rcx*2]
+49 8B 54 CD 00 | | mov rdx, qword ptr [r13 + rcx*8]
+49 8B 94 8D 38 FF FF FF | | mov rdx, qword ptr [r13 + rcx*4 - 200]
+49 8B 54 0D 01 | | mov rdx, qword ptr [r13 + rcx + 1]
+49 8B 54 2D 00 | | mov rdx, qword ptr [r13 + rbp]
+49 8B 54 6D 00 | | mov rdx, qword ptr [r13 + rbp*2]
+49 8B 54 ED 00 | | mov rdx, qword ptr [r13 + rbp*8]
+49 8B 94 AD 38 FF FF FF | | mov rdx, qword ptr [r13 + rbp*4 - 200]
+49 8B 54 2D 01 | | mov rdx, qword ptr [r13 + rbp + 1]
+4B 8B 54 0D 00 | | mov rdx, qword ptr [r13 + r9]
+4B 8B 54 4D 00 | | mov rdx, qword ptr [r13 + r9*2]
+4B 8B 54 CD 00 | | mov rdx, qword ptr [r13 + r9*8]
+4B 8B 94 8D 38 FF FF FF | | mov rdx, qword ptr [r13 + r9*4 - 200]
+4B 8B 54 0D 01 | | mov rdx, qword ptr [r13 + r9 + 1]
+4B 8B 54 25 00 | | mov rdx, qword ptr [r13 + r12]
+4B 8B 54 65 00 | | mov rdx, qword ptr [r13 + r12*2]
+4B 8B 54 E5 00 | | mov rdx, qword ptr [r13 + r12*8]
+4B 8B 94 A5 38 FF FF FF | | mov rdx, qword ptr [r13 + r12*4 - 200]
+4B 8B 54 25 01 | | mov rdx, qword ptr [r13 + r12 + 1]
+4B 8B 54 2D 00 | | mov rdx, qword ptr [r13 + r13]
+4B 8B 54 6D 00 | | mov rdx, qword ptr [r13 + r13*2]
+4B 8B 54 ED 00 | | mov rdx, qword ptr [r13 + r13*8]
+4B 8B 94 AD 38 FF FF FF | | mov rdx, qword ptr [r13 + r13*4 - 200]
+4B 8B 54 2D 01 | | mov rdx, qword ptr [r13 + r13 + 1]
+
+# Without a base, and `lea`.
+48 8B 14 25 00 00 00 00 | | mov rdx, qword ptr [0]
+48 8B 14 25 10 00 00 00 | | mov rdx, qword ptr [16]
+48 8B 14 25 FF FF FF 7F | | mov rdx, qword ptr [2147483647]
+48 8B 14 45 00 00 00 00 | | mov rdx, qword ptr [rax*2]
+4A 8B 14 65 00 00 00 00 | | mov rdx, qword ptr [r12*2]
+48 8B 14 ED FF FF FF FF | | mov rdx, qword ptr [rbp*8 - 1]
+48 8D 44 24 08 | | lea rax, [rsp + 8]
+4C 8D 4C 24 08 | | lea r9, [rsp + 8]
+48 8D 45 F8 | | lea rax, [rbp - 8]
+4C 8D 4D F8 | | lea r9, [rbp - 8]
+48 8D 44 8B F0 | | lea rax, [rbx + rcx*4 - 16]
+4C 8D 4C 8B F0 | | lea r9, [rbx + rcx*4 - 16]
+4B 8D 44 ED 00 | | lea rax, [r13 + r13*8]
+4F 8D 4C ED 00 | | lea r9, [r13 + r13*8]
+48 8D 04 CD 00 00 00 00 | | lea rax, [rcx*8]
+4C 8D 0C CD 00 00 00 00 | | lea r9, [rcx*8]
+48 8D 05 00 00 00 00 | 3:REL32:str.1 | lea rax, [rip + str.1]
+4C 8D 0D 00 00 00 00 | 3:REL32:str.1 | lea r9, [rip + str.1]
+48 8D 05 08 00 00 00 | 3:REL32:str.1 | lea rax, [rip + str.1 + 8]
+4C 8D 0D 08 00 00 00 | 3:REL32:str.1 | lea r9, [rip + str.1 + 8]
+48 8D 05 F8 FF FF FF | 3:REL32:str.1 | lea rax, [rip + str.1 - 8]
+4C 8D 0D F8 FF FF FF | 3:REL32:str.1 | lea r9, [rip + str.1 - 8]
+
+# Names. The field holds what is added, less the bytes of the immediate after it.
+8A 1D 00 00 00 00 | 2:REL32:global.x | mov bl, byte ptr [rip + global.x]
+44 88 1D 00 00 00 00 | 3:REL32:global.x | mov byte ptr [rip + global.x], r11b
+80 3D FF FF FF FF 05 | 2:REL32:global.x | cmp byte ptr [rip + global.x], 5
+80 3D FF FF FF FF 64 | 2:REL32:global.x | cmp byte ptr [rip + global.x], 100
+C6 05 FF FF FF FF 03 | 2:REL32:global.x | mov byte ptr [rip + global.x], 3
+D0 25 00 00 00 00 | 2:REL32:global.x | shl byte ptr [rip + global.x], 1
+C0 25 FF FF FF FF 02 | 2:REL32:global.x | shl byte ptr [rip + global.x], 2
+F6 1D 00 00 00 00 | 2:REL32:global.x | neg byte ptr [rip + global.x]
+66 8B 1D 00 00 00 00 | 3:REL32:global.x | mov bx, word ptr [rip + global.x]
+66 44 89 1D 00 00 00 00 | 4:REL32:global.x | mov word ptr [rip + global.x], r11w
+66 83 3D FF FF FF FF 05 | 3:REL32:global.x | cmp word ptr [rip + global.x], 5
+66 81 3D FE FF FF FF E8 03 | 3:REL32:global.x | cmp word ptr [rip + global.x], 1000
+66 C7 05 FE FF FF FF 03 00 | 3:REL32:global.x | mov word ptr [rip + global.x], 3
+66 D1 25 00 00 00 00 | 3:REL32:global.x | shl word ptr [rip + global.x], 1
+66 C1 25 FF FF FF FF 02 | 3:REL32:global.x | shl word ptr [rip + global.x], 2
+66 F7 1D 00 00 00 00 | 3:REL32:global.x | neg word ptr [rip + global.x]
+8B 1D 00 00 00 00 | 2:REL32:global.x | mov ebx, dword ptr [rip + global.x]
+44 89 1D 00 00 00 00 | 3:REL32:global.x | mov dword ptr [rip + global.x], r11d
+83 3D FF FF FF FF 05 | 2:REL32:global.x | cmp dword ptr [rip + global.x], 5
+81 3D FC FF FF FF E8 03 00 00 | 2:REL32:global.x | cmp dword ptr [rip + global.x], 1000
+C7 05 FC FF FF FF 03 00 00 00 | 2:REL32:global.x | mov dword ptr [rip + global.x], 3
+D1 25 00 00 00 00 | 2:REL32:global.x | shl dword ptr [rip + global.x], 1
+C1 25 FF FF FF FF 02 | 2:REL32:global.x | shl dword ptr [rip + global.x], 2
+F7 1D 00 00 00 00 | 2:REL32:global.x | neg dword ptr [rip + global.x]
+48 8B 1D 00 00 00 00 | 3:REL32:global.x | mov rbx, qword ptr [rip + global.x]
+4C 89 1D 00 00 00 00 | 3:REL32:global.x | mov qword ptr [rip + global.x], r11
+48 83 3D FF FF FF FF 05 | 3:REL32:global.x | cmp qword ptr [rip + global.x], 5
+48 81 3D FC FF FF FF E8 03 00 00 | 3:REL32:global.x | cmp qword ptr [rip + global.x], 1000
+48 C7 05 FC FF FF FF 03 00 00 00 | 3:REL32:global.x | mov qword ptr [rip + global.x], 3
+48 D1 25 00 00 00 00 | 3:REL32:global.x | shl qword ptr [rip + global.x], 1
+48 C1 25 FF FF FF FF 02 | 3:REL32:global.x | shl qword ptr [rip + global.x], 2
+48 F7 1D 00 00 00 00 | 3:REL32:global.x | neg qword ptr [rip + global.x]
+83 3D 03 00 00 00 05 | 2:REL32:global.x | cmp dword ptr [rip + global.x + 4], 5
+48 C7 05 F8 FF FF FF 00 00 00 00 | 3:REL32:global.x | mov qword ptr [rip + global.x - 4], 0
+0F B6 05 00 00 00 00 | 3:REL32:fn.$3b1$_max | movzx eax, byte ptr [rip + fn.$3b1$_max]
+48 69 05 FC FF FF FF E8 03 00 00 | 3:REL32:rt.raw.x | imul rax, qword ptr [rip + rt.raw.x], 1000
+
+# The integer cases of `.github/llvm-mc/cases.txt` that are not above.
+48 01 D8 | | add rax, rbx
+48 89 D8 | | mov rax, rbx
+21 D8 | | and eax, ebx
+4D 09 C8 | | or r8, r9
+31 C0 | | xor eax, eax
+48 39 F7 | | cmp rdi, rsi
+48 11 D8 | | adc rax, rbx
+48 19 D8 | | sbb rax, rbx
+48 85 D8 | | test rax, rbx
+88 D8 | | mov al, bl
+40 88 F7 | | mov dil, sil
+0F B6 C3 | | movzx eax, bl
+40 0F B6 C6 | | movzx eax, sil
+48 0F B6 C3 | | movzx rax, bl
+0F B7 C1 | | movzx eax, cx
+0F BE C3 | | movsx eax, bl
+48 0F BF C1 | | movsx rax, cx
+48 63 C1 | | movsxd rax, ecx
+48 0F 44 C3 | | cmove rax, rbx
+80 C3 01 | | add bl, 1
+48 83 C0 01 | | add rax, 1
+05 E8 03 00 00 | | add eax, 1000
+48 05 E8 03 00 00 | | add rax, 1000
+81 C3 E8 03 00 00 | | add ebx, 1000
+3C 7F | | cmp al, 127
+48 3D 80 00 00 00 | | cmp rax, 128
+48 83 F8 80 | | cmp rax, -128
+A9 01 00 00 00 | | test eax, 1
+48 A9 01 00 00 00 | | test rax, 1
+F6 C3 01 | | test bl, 1
+F7 C3 01 00 00 00 | | test ebx, 1
+41 B8 0D 00 00 00 | | mov r8d, 13
+48 C7 C0 FF FF FF FF | | mov rax, -1
+48 B8 F0 DE BC 9A 78 56 34 12 | | movabs rax, 0x123456789abcdef0
+C6 00 01 | | mov byte ptr [rax], 1
+C7 00 01 00 00 00 | | mov dword ptr [rax], 1
+48 C7 00 01 00 00 00 | | mov qword ptr [rax], 1
+83 38 05 | | cmp dword ptr [rax], 5
+81 38 E8 03 00 00 | | cmp dword ptr [rax], 1000
+48 6B C3 0A | | imul rax, rbx, 10
+69 C3 E8 03 00 00 | | imul eax, ebx, 1000
+48 C1 E0 03 | | shl rax, 3
+C1 C8 07 | | ror eax, 7
+48 C1 C0 2D | | rol rax, 45
+48 8B 03 | | mov rax, qword ptr [rbx]
+48 8B 45 00 | | mov rax, qword ptr [rbp]
+49 8B 45 00 | | mov rax, qword ptr [r13]
+48 8B 04 24 | | mov rax, qword ptr [rsp]
+49 8B 04 24 | | mov rax, qword ptr [r12]
+48 8B 43 7F | | mov rax, qword ptr [rbx + 127]
+48 8B 83 80 00 00 00 | | mov rax, qword ptr [rbx + 128]
+48 8B 43 80 | | mov rax, qword ptr [rbx - 128]
+48 8B 04 0B | | mov rax, qword ptr [rbx + rcx]
+48 8B 04 CB | | mov rax, qword ptr [rbx + rcx*8]
+48 8B 44 CD 00 | | mov rax, qword ptr [rbp + rcx*8]
+48 8B 04 29 | | mov rax, qword ptr [rcx + rbp]
+48 8B 44 0D 00 | | mov rax, qword ptr [rbp + rcx]
+48 8B 04 4D 00 00 00 00 | | mov rax, qword ptr [rcx*2]
+48 8B 04 CD 10 00 00 00 | | mov rax, qword ptr [rcx*8 + 16]
+48 8B 04 25 10 00 00 00 | | mov rax, qword ptr [16]
+48 F7 E1 | | mul rcx
+48 F7 F1 | | div rcx
+48 F7 F9 | | idiv rcx
+0F 9A C1 | | setp cl
+FF 10 | | call qword ptr [rax]
+FF E0 | | jmp rax
+FF 15 00 00 00 00 | 2:REL32:__imp_WriteFile | call qword ptr [rip + __imp_WriteFile]

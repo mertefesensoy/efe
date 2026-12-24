@@ -1,7 +1,7 @@
 # An x86-64 assembler in Efe
 
 - **Date:** 2026-12-24
-- **Status:** in progress: increment 1 is done
+- **Status:** in progress: increments 1 and 3 are done, 2 is the parser's
 - **Scope:** `compiler/asm/`, `compiler/object.efe`, `compiler/asm_check.efe`, tests in `efe_cli`
 
 The assembler of the independent toolchain (decision 232): from the backend's assembly text
@@ -24,7 +24,10 @@ generated input too, and bad input has to give an error with its line.
 | `compiler/object.efe` | New: the object, byte for byte the contract's. |
 | `compiler/asm/inst.efe` | New: one statement, between the parser and the encoder, and who reports which error. |
 | `crates/efe_cli/tests/asm_common/mod.rs` | New: compiles an Efe program that imports modules from `compiler/`, and runs it in the test's process. |
-| `crates/efe_cli/tests/asm_encode.rs` | New: every file in `compiler/asm/` compiles. |
+| `compiler/asm/table.efe` | New: the integer instructions, 87 mnemonics in 374 rows. |
+| `compiler/asm/encode.efe` | New: one instruction to its bytes, and the errors where no row fits. |
+| `crates/efe_cli/tests/asm_encode.rs` | New: every file in `compiler/asm/` compiles; the integer instructions, their errors, and what is noted for names and jumps. |
+| `crates/efe_cli/tests/asm_files/integers.txt` | New: 1,886 instructions with their bytes and relocations. |
 
 ## 3. Implementation Approach
 
@@ -60,6 +63,20 @@ text --text.efe, operand.efe--> inst.Line --encode.efe--> bytes --jumps.efe--> o
 sizes, prefix, opcode, `/r` or `/digit`, kind of immediate. The first row that fits wins, so
 LLVM's preferences among several valid encodings are the order of the rows, in one place.
 
+**Finding the row.** `add` alone has 19 rows and `mov` 15. So a map leads from the mnemonic with
+the kinds and sizes of its arguments, packed into one number, to the one to three rows that can fit.
+Only a row that takes one register or some numbers then looks at the arguments. An operand that may
+be a register or an address is one row with two entries in the map.
+
+**What waits.** The encoder knows no addresses. For a name it writes what is added to the distance,
+less the bytes of the immediate after the field, because the processor counts from the
+instruction's end, and notes the place in `fixups`. A jump is written short, with a zero byte, and
+noted in `jumps`. `assemble.efe` and `jumps.efe` finish both.
+
+**Errors.** Where no row fits, the rows that agree with the line for the longest say which argument
+is wrong and what could stand there. So a message can't disagree with the table, and a new row
+needs no text: `expected a number from 0 to 63 or `cl`, but found 64`.
+
 ### Plan
 
 | # | What | Side | Tested by |
@@ -84,6 +101,12 @@ too short in every solution, and the result is the one smallest solution, in wha
 order the jumps are looked at. Each round but the last makes at least one of `n` jumps long,
 so there are at most `n + 1` rounds.
 
+**Immediates.** An operand of `b` bits holds the numbers from `-2^(b-1)` to `2^b - 1`: each has one
+pattern of `b` bits, and a number `v` of at least `2^(b-1)` has the same one as `v - 2^b`. The form
+with one byte and a sign fits if that number with a sign is from -128 to 127. So `add eax,
+0xffffffff` takes the byte `FF`, for -1. In a 64-bit instruction the four bytes are extended with
+their sign, so `v` has to be from `-2^31` to `2^31 - 1`, and nothing is subtracted.
+
 ## 5. Design Decisions
 
 - **asm-1. A statement at a time.** `text.next` reads one statement, and `assemble` deals with it
@@ -98,12 +121,17 @@ so there are at most `n + 1` rounds.
   an unknown word is its error, and yet they are listed once.
 - **asm-5. A width in bits also tells the kind of register**: 8 to 64 are the general registers, 128
   and 256 the vector ones. So a register and a size in front of an address compare as numbers.
-- **asm-6. No byte goldens before the outside review** of the two contracts, as the owner decided.
-  Draft 5 of the contracts, from the same day, says that it has passed. The tests of increment 1 use
-  none. Comparisons with Microsoft's `dumpbin` and with the LLVM 22.1.2 inside `rustc` are made by hand
-  and described here. Nothing from either is in the repository.
+- **asm-6. Byte goldens only after the outside review** of the two contracts, as the owner decided. It
+  has passed, and the owner allowed them on 2026-12-24. The bytes in `asm_files/` are the encoder's own,
+  written with `EFE_BLESS=1` and then compared with LLVM's by hand, or they come from the cases
+  that the CI job confirmed. Nothing that `dumpbin` or the LLVM inside `rustc` wrote is in the repository.
 - **asm-7. The file's last line ends in LF too.** The contract asks for LF line ends, and a missing
   one usually means that the text was cut off.
+- **asm-8. The texts of the cases don't come from the table.** A script outside the repository wrote
+  them from the contract's list of forms. If the table made them, a form missing there would be missing
+  in the test too. The other direction is a test: each row of the table is used by some case.
+- **asm-9. Cases in the format of the CI job** (`.github/llvm-mc/cases.txt`): bytes, relocations, text. So
+  that job's script can read `integers.txt` as it is, once it is allowed to.
 
 ## 6. Verification
 
@@ -123,6 +151,29 @@ Before the code, throwaway probes (release, Windows 11, on a busy machine):
 - `cargo test -p efe_cli --test asm_encode` passes in a debug build, and fails when a file in
   `compiler/asm/` has a type error (tried with one).
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
+
+**Increment 3, integers** (Windows 11, rustc 1.95.0, debug build unless it says otherwise):
+
+- `integers.txt` has 1,886 cases: every form of the contract's section 6 for integers with every size, all 16
+  registers on both sides, every base and every index with the kinds of displacement, the edges of the
+  immediates, and names. All 374 rows are used. Each case is encoded alone, and then all in one piece
+  of code, where the bytes have to be the same and the offsets shifted.
+- **What the bytes rest on.** 102 cases are in the CI job's `cases.txt`, so `llvm-mc` 22.1.2 on Linux
+  confirmed them. The other 1,784 rest on the LLVM 22.1.2 inside `rustc` 1.95.0 on Windows, run by
+  hand for the target `x86_64-pc-windows-msvc`: no difference in bytes or relocations. That is the same
+  version of the same library, but not `llvm-mc` itself: **they still need a run in CI.**
+- By hand, 30,000 random instructions from a generator that doesn't know the table (seeds 1 and 2)
+  gave the bytes and relocations of the same LLVM, without a difference.
+- 81 bad instructions give the expected text and column: the number, kinds and sizes of the operands,
+  addresses with and without a size, and one step beyond the immediates' ranges and the counts.
+- The encoder was broken on purpose in 16 places, one at a time. The tests failed for 15. The last, `>`
+  for `>=` where a number gets its sign, changes nothing: `2^(b-1)` is no byte with either sign.
+- Time grows with the input: 10,000, 40,000 and 160,000 instructions in one piece of code took 1.8, 7.5 and
+  26.6 s, 165 to 190 µs each (one run each, release `efe.exe` of 17c4f1f, on a busy machine).
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
+- Not checked here: whether a name exists and where, the sizes of jumps, and `call` to an import, which are
+  `assemble.efe`'s and `jumps.efe`'s; vector registers; and that the encoder gets what the parser
+  really makes, because these tests build the operands with a small reader of their own.
 
 ## 7. Related Docs
 
