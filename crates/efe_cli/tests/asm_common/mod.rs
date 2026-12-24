@@ -99,3 +99,73 @@ pub fn run(program: &Module, args: &[&str]) -> Result<String, String> {
         Err(other) => panic!("the program stopped: {other:?}"),
     }
 }
+
+// ----- Files of expected results -----
+
+/// A file in `asm_files/`.
+pub fn golden(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/asm_files")
+        .join(name)
+}
+
+/// The lines of a file of cases: `bytes | relocations | text`. The check against
+/// `llvm-mc` in `.github/llvm-mc/` reads the same format.
+pub fn cases(path: &Path) -> Vec<(String, String, String)> {
+    text(path)
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let mut parts = l.splitn(3, '|').map(|p| p.trim().to_owned());
+            let mut next = || parts.next().expect("three parts");
+            (next(), next(), next())
+        })
+        .collect()
+}
+
+/// Writes the bytes and relocations of a file of cases anew, as `assemble` gives them
+/// for its texts, and keeps the rest.
+pub fn bless(path: &Path, assemble: impl FnOnce(&[String]) -> Vec<(String, String)>) {
+    let lines: Vec<String> = cases(path).into_iter().map(|c| c.2).collect();
+    let mut got = assemble(&lines).into_iter().zip(&lines);
+    let mut out = String::new();
+    for line in text(path).lines() {
+        if line.is_empty() || line.starts_with('#') {
+            out.push_str(line);
+        } else {
+            let ((bytes, relocs), text) = got.next().expect("a result");
+            let gap = if relocs.is_empty() { "" } else { " " };
+            out.push_str(&format!("{bytes} |{gap}{relocs} | {text}"));
+        }
+        out.push('\n');
+    }
+    std::fs::write(path, out).expect("write the cases");
+}
+
+// ----- Random input -----
+
+/// The number in an environment variable, or `default`.
+pub fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |v| v.parse().expect("a number"))
+}
+
+/// Random numbers from a seed: xorshift64*.
+pub struct Random(u64);
+
+impl Random {
+    pub fn new(seed: u64) -> Random {
+        Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    pub fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        let high = self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32;
+        usize::try_from(high).expect("32 bits") % n
+    }
+
+    pub fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[self.below(from.len())]
+    }
+}

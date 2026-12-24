@@ -16,7 +16,7 @@ pub struct Code {
     bytes: list[u8];
     fixups: list[Fixup];
     jumps: list[Jump];
-    /// The first error: `why` is "" if there is none.
+    /// The error: `why` is "" if there is none. After one, the rest means nothing.
     problem: object.Problem;
 }
 
@@ -55,11 +55,54 @@ pub fn start() -> Code {
     Code(bytes: [], fixups: [], jumps: [], problem: object.Problem(line: 0, col: 0, why: ""))
 }
 
-/// `c` with the instruction of `line` at its end, or with an error. `op` and `args` are
-/// those of the line's `inst.Statement.Inst`.
-pub fn instruction(c: Code, line: inst.Line, op: inst.OpId, args: list[inst.Arg]) -> Code {
+/// `c` with an instruction at its end, or with an error. `op` and `args` are those of its
+/// `inst.Statement.Inst`, and `line` and `col` say where it stands.
+pub fn instruction(c0: Code, op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> Code {
+    let mut c = c0;
     let n = find(op, args);
-    if n < 0 { refuse(c, line, op, args) } else { write(c, table.TABLE.rows[n], args, line) }
+    if n < 0 {
+        c.problem = refuse(op, args, line, col);
+        return c;
+    }
+    let row = table.TABLE.rows[n];
+    let wide = if row.wide { 0x48 } else { 0 };
+    // The argument in `r/m`, if there is one.
+    let mut rm = -1;
+    match row.slots {
+        table.Slots.Zo => { c.bytes = opcode(c.bytes, row.prefix, wide, row.op); }
+        table.Slots.O => {
+            let r = args[0].is;
+            c.bytes = opcode(c.bytes, row.prefix, wide | extend(r, 1), row.op + (number(r) & 7));
+        }
+        table.Slots.M => {
+            rm = 0;
+            c.bytes = modrm(c.bytes, row.prefix, wide, row.op, row.digit, args[0].is);
+        }
+        table.Slots.Mr => {
+            rm = 0;
+            let r = args[1].is;
+            c.bytes = modrm(c.bytes, row.prefix, wide | extend(r, 4), row.op, number(r) & 7, args[0].is);
+        }
+        table.Slots.Rm => {
+            rm = 1;
+            let r = args[0].is;
+            c.bytes = modrm(c.bytes, row.prefix, wide | extend(r, 4), row.op, number(r) & 7, args[1].is);
+        }
+        table.Slots.D => { return distance(c, row.op, args[0], line); }
+    }
+    if rm >= 0 {
+        match args[rm].is {
+            inst.Operand.Rip(to, ..) => { c = field(c, to, row.tail, false, line); }
+            _ => {}
+        }
+    }
+    if row.tail > 0 {
+        match last(args).is {
+            inst.Operand.Imm(v, ..) => { c.bytes = little(c.bytes, v, row.tail); }
+            _ => {}
+        }
+    }
+    c
 }
 
 /// The number in `TABLE.rows` of the first row that fits, or -1.
@@ -150,52 +193,25 @@ fn is_byte(v: i64) -> bool {
 
 // ----- Writing -----
 
-fn write(c0: Code, row: table.Row, args: list[inst.Arg], line: inst.Line) -> Code {
-    let mut c = c0;
-    let wide = if row.wide { 0x48 } else { 0 };
-    match row.slots {
-        table.Slots.Zo => { c = opcode(c, row.prefix, wide, row.op); }
-        table.Slots.O => {
-            let r = args[0].is;
-            c = opcode(c, row.prefix, wide | extend(r, 1), row.op + (number(r) & 7));
-        }
-        table.Slots.M => { c = modrm(c, row, wide, row.digit, args[0], line); }
-        table.Slots.Mr => {
-            let r = args[1].is;
-            c = modrm(c, row, wide | extend(r, 4), number(r) & 7, args[0], line);
-        }
-        table.Slots.Rm => {
-            let r = args[0].is;
-            c = modrm(c, row, wide | extend(r, 4), number(r) & 7, args[1], line);
-        }
-        table.Slots.D => { return distance(c, row.op, args[0], line); }
-    }
-    if row.tail > 0 {
-        match last(args).is {
-            inst.Operand.Imm(v, ..) => { c.bytes = little(c.bytes, v, row.tail); }
-            _ => {}
-        }
-    }
-    c
-}
+// A call checks a struct it is given field by field, so what every instruction goes
+// through takes the bytes alone and not `Code`.
 
-/// The bytes before ModRM. `rex` is the REX prefix, or 0 where none is needed.
-fn opcode(c0: Code, prefix: i64, rex: i64, op: i64) -> Code {
-    let mut c = c0;
+/// `out` and the bytes before ModRM. `rex` is the REX prefix, or 0 where none is needed.
+fn opcode(out0: list[u8], prefix: i64, rex: i64, op: i64) -> list[u8] {
+    let mut out = out0;
     if prefix != 0 {
-        c.bytes = push(c.bytes, u8(prefix));
+        out = push(out, u8(prefix));
     }
     if rex != 0 {
-        c.bytes = push(c.bytes, u8(rex));
+        out = push(out, u8(rex));
     }
     if op > 0xFFFF {
-        c.bytes = push(c.bytes, u8(op >> 16));
+        out = push(out, u8(op >> 16));
     }
     if op > 0xFF {
-        c.bytes = push(c.bytes, u8((op >> 8) & 255));
+        out = push(out, u8((op >> 8) & 255));
     }
-    c.bytes = push(c.bytes, u8(op & 255));
-    c
+    push(out, u8(op & 255))
 }
 
 /// The processor's number of a register.
@@ -215,34 +231,18 @@ fn extend(o: inst.Operand, bit: i64) -> i64 {
     }
 }
 
-/// Everything up to the displacement, with `rm` in `r/m` and `reg` in the three bits
-/// beside it.
-fn modrm(c0: Code, row: table.Row, rex: i64, reg: i64, rm: inst.Arg, line: inst.Line) -> Code {
-    let mut c = c0;
-    match rm.is {
-        inst.Operand.Reg(n, ..) => {
-            c = opcode(c, row.prefix, rex | extend(rm.is, 1), row.op);
-            c.bytes = push(c.bytes, u8(0xC0 | (reg << 3) | (n & 7)));
-        }
+/// `out` and everything up to the displacement, with `rm` in `r/m` and `reg` in the three
+/// bits beside it. Where `rm` has a name, the four bytes of the field are missing.
+fn modrm(out0: list[u8], prefix: i64, rex: i64, op: i64, reg: i64, rm: inst.Operand) -> list[u8] {
+    match rm {
+        inst.Operand.Reg(n, ..) => push(opcode(out0, prefix, rex | extend(rm, 1), op), u8(0xC0 | (reg << 3) | (n & 7))),
         inst.Operand.Mem(at, ..) => {
             let x = if at.index > 7 { 0x42 } else { 0 };
             let b = if at.base > 7 { 0x41 } else { 0 };
-            c = opcode(c, row.prefix, rex | x | b, row.op);
-            c.bytes = place(c.bytes, reg, at);
+            place(opcode(out0, prefix, rex | x | b, op), reg, at)
         }
-        inst.Operand.Rip(to, ..) => {
-            c = opcode(c, row.prefix, rex, row.op);
-            c.bytes = push(c.bytes, u8((reg << 3) | 5));
-            // LLVM doesn't report this one: it writes the low 32 bits.
-            let first = lowest(32) + row.tail;
-            if to.add < first || to.add > highest(64) {
-                return fail(c, line.number, to.col, f"expected `{to.text}` with a number from {first} to {highest(64)}, but found {to.add}");
-            }
-            c = field(c, to, row.tail, false, line.number);
-        }
-        _ => {}
+        _ => push(opcode(out0, prefix, rex, op), u8((reg << 3) | 5)),
     }
-    c
 }
 
 /// ModRM, SIB and displacement of an address without a name.
@@ -272,24 +272,31 @@ fn place(out0: list[u8], reg: i64, at: inst.Place) -> list[u8] {
 }
 
 /// `call name` and jumps.
-fn distance(c0: Code, op: i64, arg: inst.Arg, line: inst.Line) -> Code {
+fn distance(c0: Code, op: i64, arg: inst.Arg, line: i64) -> Code {
     let mut c = c0;
     let at = len(c.bytes);
     c.bytes = push(c.bytes, u8(op));
     match arg.is {
-        inst.Operand.Code(to) => { c = field(c, to, 0, true, line.number); }
+        inst.Operand.Code(to) => { c = field(c, to, 0, true, line); }
         inst.Operand.Local(n) => {
             c.bytes = push(c.bytes, 0);
-            c.jumps = push(c.jumps, Jump(at: at, op: op, to: n, line: line.number, col: arg.col));
+            c.jumps = push(c.jumps, Jump(at: at, op: op, to: n, line: line, col: arg.col));
         }
         _ => {}
     }
     c
 }
 
-/// Four bytes that wait for the address of `to`, with `after` more to come.
+/// `c0` and four bytes that wait for the address of `to`, with `after` more to come.
 fn field(c0: Code, to: inst.Name, after: i64, call: bool, line: i64) -> Code {
     let mut c = c0;
+    // LLVM doesn't report this one: it writes the low 32 bits.
+    let first = lowest(32) + after;
+    if to.add < first || to.add > highest(64) {
+        let why = f"expected `{to.text}` with a number from {first} to {highest(64)}, but found {to.add}";
+        c.problem = object.Problem(line: line, col: to.col, why: why);
+        return c;
+    }
     c.fixups = push(c.fixups, Fixup(at: len(c.bytes), name: to.text, add: to.add, after: after, call: call, line: line, col: to.col));
     c.bytes = little(c.bytes, to.add - after, 4);
     c
@@ -308,18 +315,9 @@ pub fn little(out0: list[u8], v: i64, n: i64) -> list[u8] {
 
 // ----- Errors -----
 
-/// `c` with an error, unless it has one.
-pub fn fail(c0: Code, line: i64, col: i64, why: str) -> Code {
-    let mut c = c0;
-    if c.problem.why == "" {
-        c.problem = object.Problem(line: line, col: col, why: why);
-    }
-    c
-}
-
 /// Says why no form of the mnemonic fits. The rows that agree with the line for the
 /// longest tell which argument is wrong and what could stand there.
-fn refuse(c: Code, line: inst.Line, op: inst.OpId, args: list[inst.Arg]) -> Code {
+fn refuse(op: inst.OpId, args: list[inst.Arg], line: i64, col: i64) -> object.Problem {
     let t = table.TABLE;
     let name = t.names[op.n];
     let mut close: list[table.Row] = [];
@@ -344,8 +342,8 @@ fn refuse(c: Code, line: inst.Line, op: inst.OpId, args: list[inst.Arg]) -> Code
     }
     if agreed < 0 {
         let takes = if fewest == most { operands(most) } else { f"{fewest} to {operands(most)}" };
-        let col = if len(args) > most { args[most].col } else { line.col };
-        return fail(c, line.number, col, f"`{name}` takes {takes}, but has {operands(len(args))}");
+        let at = if len(args) > most { args[most].col } else { col };
+        return object.Problem(line: line, col: at, why: f"`{name}` takes {takes}, but has {operands(len(args))}");
     }
     let bad = args[agreed];
     let mut why = f"expected {wanted(close, agreed)}, but found {found(bad.is)}";
@@ -355,7 +353,7 @@ fn refuse(c: Code, line: inst.Line, op: inst.OpId, args: list[inst.Arg]) -> Code
     } else if name == "mov" && agreed == 1 && is_number(bad.is) && found(args[0].is) == register(64) {
         why = why + ": `movabs` takes any 64 bits";
     }
-    fail(c, line.number, bad.col, why)
+    object.Problem(line: line, col: bad.col, why: why)
 }
 
 fn operands(n: i64) -> str {

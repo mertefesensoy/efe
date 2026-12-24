@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use asm_common::{compile, compiler, on_stack, run, text};
+use asm_common::{bless, cases, compile, compiler, golden, on_stack, run};
 use efe_ir::Module;
 
 /// Every file in `compiler/asm/` type-checks and lowers, also one that no driver
@@ -107,10 +107,9 @@ fn main(args: list[str]) {
             a = push(a, arg(p[i]));
         }
         let op = words[p[0]];
-        let line = inst.Line(number: 7, col: 3, is: inst.Statement.Inst(op: op, args: a));
-        let c = encode.instruction(encode.start(), line, op, a);
+        let c = encode.instruction(encode.start(), op, a, 7, 3);
         print(f"{encode.find(op, a)}|{code(c)}|{c.problem.line}:{c.problem.col}: {c.problem.why}");
-        all = encode.instruction(all, line, op, a);
+        all = encode.instruction(all, op, a, 7, 3);
     }
     print(code(all));
 }
@@ -318,26 +317,6 @@ fn relocations(later: &str) -> String {
         .join(" ")
 }
 
-/// The lines of a file of cases: `bytes | relocations | text`. `llvm-mc`'s check in
-/// `.github/llvm-mc/` reads the same format.
-fn cases(path: &Path) -> Vec<(String, String, String)> {
-    text(path)
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| {
-            let mut parts = l.splitn(3, '|').map(|p| p.trim().to_owned());
-            let mut next = || parts.next().expect("three parts");
-            (next(), next(), next())
-        })
-        .collect()
-}
-
-fn golden(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/asm_files")
-        .join(name)
-}
-
 /// Compares the encoder with a file of cases. Returns the rows of the table used.
 fn compare(path: &Path) -> BTreeSet<i64> {
     let cases = cases(path);
@@ -363,27 +342,6 @@ fn compare(path: &Path) -> BTreeSet<i64> {
     got.iter().map(|g| g.row).collect()
 }
 
-/// Writes the bytes and relocations of a file of cases anew, and keeps the rest.
-fn bless(path: &Path) {
-    let lines: Vec<String> = cases(path).into_iter().map(|c| c.2).collect();
-    let mut got = encode(&lines).into_iter();
-    let mut out = String::new();
-    for line in text(path).lines() {
-        if line.is_empty() || line.starts_with('#') {
-            out.push_str(line);
-        } else {
-            let text = line.splitn(3, '|').nth(2).expect("a text").trim();
-            let e = got.next().expect("a result");
-            assert!(e.row >= 0, "{text}: {}", e.error);
-            let relocs = relocations(&e.later);
-            let gap = if relocs.is_empty() { "" } else { " " };
-            out.push_str(&format!("{} |{gap}{relocs} | {text}", e.bytes));
-        }
-        out.push('\n');
-    }
-    std::fs::write(path, out).expect("write the cases");
-}
-
 /// The number of rows in the table, and the mnemonics in its order.
 fn table() -> (i64, Vec<String>) {
     let entry = "import asm.table;\nfn main() {\n    print(len(table.TABLE.rows));\n    \
@@ -400,7 +358,16 @@ fn table() -> (i64, Vec<String>) {
 fn integer_instructions() {
     let path = golden("integers.txt");
     if std::env::var_os("EFE_BLESS").is_some() {
-        bless(&path);
+        bless(&path, |lines| {
+            encode(lines)
+                .into_iter()
+                .zip(lines)
+                .map(|(e, line)| {
+                    assert!(e.row >= 0, "{line}: {}", e.error);
+                    (e.bytes, relocations(&e.later))
+                })
+                .collect()
+        });
     }
     let used = compare(&path);
     let (rows, names) = table();
