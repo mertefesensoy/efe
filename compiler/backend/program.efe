@@ -1,0 +1,87 @@
+// A whole program as one assembly text (`backend.md`, section 3).
+
+import backend.body;
+import backend.data as data;
+import backend.facts;
+import backend.names;
+import ir.module as m;
+
+/// What a program is made of. Both modules are ones that `check.check` has accepted.
+/// **A module's role is the field it stands in,** and nothing else says it.
+pub struct Input {
+    program: m.Module;
+    runtime: m.Module;
+    /// The text of `runtime/raw.s`.
+    raw: str;
+    /// The program's source files.
+    files: list[data.File];
+}
+
+/// The assembly text, or one line that says why there is none, as in
+/// `main.efe:12:5: the native backend can't compile `matmul` yet`. The same input gives
+/// the same text.
+pub fn compile(i: Input) -> Result[str, str] {
+    let main = match entry(i.program) {
+        Option.Some(v) => v,
+        Option.None => {
+            let path = data.given(i.files, names.Role.Program, "").path;
+            return Result.Err(e: f"{path}: this program has no `fn main()`");
+        }
+    };
+    let nodes = facts.nodes(i.program);
+    let wanted = facts.reached(nodes, main);
+    match refused(i.program, nodes, wanted, main) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
+        Option.None => {}
+    }
+
+    let mut out = body.start(i.files);
+    for n in 0..len(i.program.funcs) {
+        if wanted[n] {
+            let f = i.program.funcs[n];
+            out = body.function(out, i.program, names.Role.Program, f);
+            if out.problem != "" {
+                return Result.Err(e: shown(i.files, names.Role.Program, facts.Refusal(label: f.label, loc: f.loc, why: out.problem)));
+            }
+        }
+    }
+    Result.Ok(v: ".intel_syntax noprefix\n.text\n" + out.text)
+}
+
+/// The number of the entry file's `main`.
+fn entry(program: m.Module) -> Option[i64] {
+    for n in 0..len(program.funcs) {
+        if program.funcs[n].name == "main" {
+            return Option.Some(v: n);
+        }
+    }
+    Option.None
+}
+
+/// The first reason not to compile the program, if there is one.
+fn refused(program: m.Module, nodes: list[facts.Node], wanted: list[bool], main: i64) -> Option[facts.Refusal] {
+    let missing = facts.uncovered(program, facts.type_texts(program), names.Role.Program, wanted);
+    if len(missing) > 0 {
+        return Option.Some(v: missing[0]);
+    }
+    // `efe run` refuses these too, but `efe ir` doesn't.
+    let f = program.funcs[main];
+    if len(f.params) > 0 || f.ret.n != m.UNIT {
+        let why = "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`";
+        return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
+    }
+    match facts.walk(nodes, main) {
+        facts.Verdict.Fine => Option.None,
+        facts.Verdict.Calls(func, op) => Option.Some(v: at(program, func, op, "the native backend can't compile a call that could reach the limit of 1000 calls yet")),
+        facts.Verdict.Blocks(func, op) => Option.Some(v: at(program, func, op, "this program could open more than 5000 blocks, and the native backend can't count them yet")),
+    }
+}
+
+fn at(module: m.Module, func: i64, op: i64, why: str) -> facts.Refusal {
+    let f = module.funcs[func];
+    facts.Refusal(label: f.label, loc: f.body.ops[op].loc, why: why)
+}
+
+fn shown(files: list[data.File], role: names.Role, r: facts.Refusal) -> str {
+    f"{data.given(files, role, r.label).path}:{r.loc.line}:{r.loc.col}: {r.why}"
+}

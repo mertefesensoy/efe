@@ -1,0 +1,41 @@
+// For the tests: compiles any number of programs with one runtime.
+//
+// The arguments are the runtime's IR and `raw.s`, and then for each program the path of its
+// entry file, its IR, the number of its source files, and the label and the text of each.
+// After each result comes a line `--`.
+
+import backend.data as data;
+import backend.program;
+import ir.check as rules;
+import ir.module as m;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let runtime = module(args[0]);
+    let mut i = 2;
+    while i < len(args) {
+        let mut files: list[data.File] = [];
+        let end = i + 3 + 2 * parse_i64(args[i + 2]);
+        let mut k = i + 3;
+        while k < end {
+            files = push(files, data.File(label: args[k], path: data.path(args[i], args[k]), text: args[k + 1]));
+            k = k + 2;
+        }
+        let input = program.Input(program: module(args[i + 1]), runtime: runtime, raw: args[1], files: files);
+        print(match program.compile(input) {
+            Result.Ok(v) => v,
+            Result.Err(e) => "error: " + e,
+        });
+        print("--");
+        i = end;
+    }
+}
+
+fn module(ir: str) -> m.Module {
+    let read = parse.parse(ir);
+    let broken = if read.error == "" { rules.check(read.module).why } else { read.error };
+    if broken != "" {
+        print("error: the IR is broken: " + broken);
+    }
+    read.module
+}

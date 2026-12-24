@@ -1,0 +1,96 @@
+// Compiles a program to assembly text:
+//
+//     efe run compiler/backend_check.efe -- main.efe main.ir runtime.ir runtime/raw.s app.s
+//
+// `main.ir` is `efe ir main.efe`, and `runtime.ir` is `efe ir runtime/runtime.efe`. The
+// source file is read for the lines that an error shows, and so are the files of its
+// modules, next to it. The first error stops it with exit status 4 and one line on stderr, and
+// `app.s` stays as it was. `asm_check.efe` and `pe_check.efe` make a program of the text.
+
+import backend.data as data;
+import backend.program;
+import ir.check as rules;
+import ir.module as m;
+import ir.parse;
+import ir.source;
+
+fn main(args: list[str]) -> Result[i64, str] {
+    if len(args) != 5 {
+        return Result.Err(e: "usage: efe run compiler/backend_check.efe -- <main.efe> <main.ir> <runtime.ir> <raw.s> <app.s>");
+    }
+    let app = match module(args[1]) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
+    let runtime = match module(args[2]) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
+    let raw = match file(args[3]) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
+    let mut files: list[data.File] = [];
+    for label in labels(app) {
+        let path = data.path(args[0], label);
+        let text = match file(slashes(path)) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
+        files = push(files, data.File(label: label, path: path, text: text));
+    }
+    let text = match program.compile(program.Input(program: app, runtime: runtime, raw: raw, files: files)) {
+        Result.Ok(v) => v,
+        Result.Err(e) => { return Result.Err(e: e); }
+    };
+    match write_text(args[4], text) {
+        Result.Ok(..) => Result.Ok(v: 0),
+        Result.Err(e) => Result.Err(e: failed(e)),
+    }
+}
+
+/// The modules whose lines an error can show: the entry file, and each one that a function
+/// or a global stands in. The prelude's lines come with increment 4.
+fn labels(app: m.Module) -> list[str] {
+    let mut seen: map[str, bool] = ["": true, "std": true];
+    let mut out = [""];
+    for g in app.globals {
+        if !has(seen, g.label) {
+            seen[g.label] = true;
+            out = push(out, g.label);
+        }
+    }
+    for f in app.funcs {
+        if !has(seen, f.label) {
+            seen[f.label] = true;
+            out = push(out, f.label);
+        }
+    }
+    out
+}
+
+/// A path that every system can open.
+fn slashes(path: str) -> str {
+    let mut out = "";
+    for c in chars(path) {
+        out = out + (if c == "\\" { "/" } else { c });
+    }
+    out
+}
+
+/// The IR file at `path`, read and checked.
+fn module(path: str) -> Result[m.Module, str] {
+    let src = match file(path) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
+    let read = parse.parse(src);
+    if read.error != "" {
+        return Result.Err(e: f"{path}:{source.position(src, read.at)}: {read.error}");
+    }
+    let broken = rules.check(read.module);
+    if broken.why != "" {
+        return Result.Err(e: f"{path}:{source.position(src, broken.at)}: {broken.why}");
+    }
+    Result.Ok(v: read.module)
+}
+
+fn file(path: str) -> Result[str, str] {
+    match read_text(path) {
+        Result.Ok(v) => Result.Ok(v: v),
+        Result.Err(e) => Result.Err(e: failed(e)),
+    }
+}
+
+fn failed(e: FileIoError) -> str {
+    match e {
+        FileIoError.Read(path, message, ..) => f"{path}: {message}",
+        FileIoError.Write(path, message, ..) => f"{path}: {message}",
+        FileIoError.InvalidUtf8(path, offset) => f"{path}: byte {offset} isn't valid UTF-8",
+    }
+}

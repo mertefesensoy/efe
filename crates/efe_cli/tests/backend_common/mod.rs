@@ -1,0 +1,202 @@
+//! For the tests of the native backend: lowers Efe programs to IR, and runs the backend,
+//! which is written in Efe, in this process.
+//!
+//! `compile_tool` to `run` are like those of the assembler's tests (`asm_common`), which aren't
+//! on this branch.
+
+#![allow(dead_code)] // Each test file uses a part of this.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use efe_interp::{Options, Stop};
+use efe_ir::Module;
+use efe_resolve::Sources;
+
+/// The top folder of the repository.
+pub fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A file in `backend_files/`.
+pub fn file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/backend_files")
+        .join(name)
+}
+
+/// The text of a file.
+pub fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+// ----- Efe programs -----
+
+/// Adds the modules that `src` imports, each after the ones it imports itself. `read`
+/// gives the text of a file next to the entry, and `open` has the modules from the entry
+/// down to `src`.
+fn add_imports(
+    sources: &mut Sources,
+    seen: &mut HashSet<String>,
+    open: &mut Vec<String>,
+    src: &str,
+    read: &dyn Fn(&str) -> String,
+) {
+    for import in &efe_parser::parse(src).file.imports {
+        let name = import.module_name();
+        assert!(!open.contains(&name), "import cycle: {open:?} -> {name}");
+        if seen.insert(name.clone()) {
+            let path = format!("{}.efe", name.replace('.', "/"));
+            let module = read(&path);
+            open.push(name.clone());
+            add_imports(sources, seen, open, &module, read);
+            open.pop();
+            sources.push(Some(name), path, &module);
+        }
+    }
+}
+
+/// Parses, checks and lowers a program. Any diagnostic fails the test.
+fn lower(entry: &str, read: &dyn Fn(&str) -> String) -> (Module, Sources) {
+    let mut sources = Sources::default();
+    add_imports(
+        &mut sources,
+        &mut HashSet::new(),
+        &mut Vec::new(),
+        entry,
+        read,
+    );
+    sources.push(None, "entry.efe".to_owned(), entry);
+    let module = {
+        let parsed = sources.parse();
+        assert!(parsed.diagnostics.is_empty(), "{:#?}", parsed.diagnostics);
+        let resolved = efe_resolve::resolve_sources(sources.text(), &parsed.file, &sources, None);
+        assert!(!resolved.has_errors(), "{:#?}", resolved.diagnostics);
+        let checked = efe_check::check_sources(sources.text(), &parsed.file, &resolved, &sources);
+        assert!(!checked.has_errors(), "{:#?}", checked.diagnostics);
+        efe_ir::lower_sources(&sources, &parsed.file, &resolved, &checked).expect("it lowers")
+    };
+    let broken = efe_ir::verify(&module);
+    assert!(broken.is_empty(), "{broken:#?}");
+    (module, sources)
+}
+
+/// A tool written in Efe, as if it stood in `compiler/`.
+pub fn compile_tool(entry: &str) -> Module {
+    lower(entry, &|path| {
+        text(&repository().join("compiler").join(path))
+    })
+    .0
+}
+
+/// Runs `f` on a thread with the stack that `efe run` has.
+pub fn on_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .stack_size(efe_interp::STACK_SIZE)
+            .spawn_scoped(scope, f)
+            .expect("spawn a thread");
+        match worker.join() {
+            Ok(value) => value,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    })
+}
+
+/// What the tool prints. It never returns an error, and if the interpreter stops it, the
+/// test fails: no input may do that.
+pub fn run(tool: &Module, args: &[String]) -> String {
+    let mut out = Vec::new();
+    match efe_interp::run_with_args(tool, args, &mut out, &Options::default()) {
+        Ok(end) => assert_eq!(end.error, None),
+        Err(Stop::Error(e)) => panic!("the tool stopped: {}", e.message),
+        Err(other) => panic!("the tool stopped: {other:?}"),
+    }
+    String::from_utf8(out).expect("the output is UTF-8")
+}
+
+/// What the tool prints, cut at the lines `--`. It writes one after each result.
+pub fn results(tool: &Module, args: &[String]) -> Vec<String> {
+    let out = on_stack(|| run(tool, args));
+    let mut got: Vec<String> = out.split("--\n").map(str::to_owned).collect();
+    assert_eq!(got.pop().as_deref(), Some(""));
+    got
+}
+
+// ----- The backend -----
+
+/// A program as the backend gets it.
+#[derive(Clone)]
+pub struct Program {
+    /// The entry file's path as the user typed it.
+    pub path: String,
+    pub ir: String,
+    /// The label and the text of each source file, the entry's first, with the label "".
+    pub files: Vec<(String, String)>,
+}
+
+/// A program of one file, `main.efe`.
+pub fn program(src: &str) -> Program {
+    modules("main.efe", src, &[])
+}
+
+/// A program whose entry file is called `path`, with its modules and their texts.
+pub fn modules(path: &str, src: &str, others: &[(&str, &str)]) -> Program {
+    let (module, sources) = lower(src, &|path| {
+        let name = path.trim_end_matches(".efe").replace('/', ".");
+        let other = others.iter().find(|o| o.0 == name);
+        other
+            .unwrap_or_else(|| panic!("no module {name}"))
+            .1
+            .to_owned()
+    });
+    let mut files = vec![(String::new(), src.to_owned())];
+    files.extend(others.iter().map(|o| (o.0.to_owned(), o.1.to_owned())));
+    Program {
+        path: path.to_owned(),
+        ir: efe_ir::print_sources(&module, &sources),
+        files,
+    }
+}
+
+/// For each program its assembly text, or `error: ` and the line that says why there is
+/// none.
+pub fn compile(programs: &[Program]) -> Vec<String> {
+    static TOOL: OnceLock<Module> = OnceLock::new();
+    let tool = TOOL.get_or_init(|| compile_tool(&text(&file("tools/compile.efe"))));
+    let mut args = vec![program("fn main() { }").ir, String::new()];
+    for p in programs {
+        args.extend([p.path.clone(), p.ir.clone(), p.files.len().to_string()]);
+        for (label, text) in &p.files {
+            args.extend([label.clone(), text.clone()]);
+        }
+    }
+    let got = results(tool, &args);
+    assert_eq!(got.len(), programs.len());
+    // `print` ends the last line once more.
+    got.into_iter()
+        .map(|g| g.strip_suffix('\n').expect("a line").to_owned())
+        .collect()
+}
+
+/// The functions of the program in an assembly text, from the first `fn.` to the last.
+/// They don't depend on the runtime.
+pub fn program_part(text: &str) -> String {
+    const HEAD: &str = ".p2align 4, 0xcc\n";
+    assert!(text.contains("\nfn.main:\n"), "{text}");
+    text.split_inclusive(HEAD)
+        .filter(|f| f.starts_with("fn."))
+        .map(|f| format!("{HEAD}{}", f.strip_suffix(HEAD).unwrap_or(f)))
+        .collect()
+}
+
+/// Compares `got` with a file in `backend_files/`. `EFE_BLESS=1` writes it anew, and then
+/// it has to be read before it is committed.
+pub fn golden(name: &str, got: &str) {
+    let path = file(name);
+    if std::env::var_os("EFE_BLESS").is_some() {
+        std::fs::write(&path, got).expect("write the golden");
+    }
+    assert!(got == text(&path), "{name} differs. Now it is:\n{got}");
+}

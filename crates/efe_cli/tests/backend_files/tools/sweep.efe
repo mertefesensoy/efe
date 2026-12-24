@@ -1,0 +1,26 @@
+// For the tests: for each IR file in the arguments `text`, or the error that `compile`
+// gives, and then how many things aren't covered in all of its functions, also in those
+// that `main` doesn't reach.
+
+import backend.data as data;
+import backend.facts;
+import backend.names;
+import backend.program;
+import ir.parse;
+
+fn main(args: list[str]) {
+    for ir in args {
+        let module = parse.parse(ir).module;
+        let files = [data.File(label: "", path: "main.efe", text: "")];
+        match program.compile(program.Input(program: module, runtime: module, raw: "", files: files)) {
+            Result.Ok(..) => { print("text"); }
+            Result.Err(e) => { print("error:", e); }
+        }
+        let mut every: list[bool] = [];
+        for f in module.funcs {
+            every = push(every, true);
+        }
+        print(len(facts.uncovered(module, facts.type_texts(module), names.Role.Program, every)));
+        print("--");
+    }
+}

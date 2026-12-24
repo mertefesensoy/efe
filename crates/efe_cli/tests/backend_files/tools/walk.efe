@@ -1,0 +1,37 @@
+// For the tests: the walk over the calls, on call graphs that are given as numbers. Each
+// argument is a graph: for each function its deepest block, and then the number of the
+// function and the depth of each call, as in `3 1:2 2:0;0;7`. Function 0 is `main`.
+
+import backend.facts;
+
+fn main(args: list[str]) {
+    for graph in args {
+        let mut nodes: list[facts.Node] = [];
+        for f in split(graph, ";") {
+            let words = split(f, " ");
+            let mut calls: list[facts.Call] = [];
+            for w in words[1..] {
+                let parts = split(w, ":");
+                calls = push(calls, facts.Call(to: parse_i64(parts[0]), depth: parse_i64(parts[1]), op: len(calls)));
+            }
+            nodes = push(nodes, facts.Node(calls: calls, deepest: parse_i64(words[0]), at: -1));
+        }
+        print(match facts.walk(nodes, 0) {
+            facts.Verdict.Fine => "fine",
+            facts.Verdict.Calls(func, op) => f"calls: function {func}, call {op}",
+            facts.Verdict.Blocks(func, ..) => f"blocks: function {func}",
+        });
+    }
+}
+
+fn split(s: str, by: str) -> list[str] {
+    let mut out: list[str] = [];
+    let mut from = 0;
+    for i in 0..len(s) {
+        if s[i] == by[0] {
+            out = push(out, s[from..i]);
+            from = i + 1;
+        }
+    }
+    push(out, s[from..])
+}

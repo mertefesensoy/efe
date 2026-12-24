@@ -1,0 +1,262 @@
+// What the code refers to: constant texts, and the places that an error can name. Each is
+// kept once and numbered in the order of its first use, so the same program gives the same
+// numbers. `tables` writes all of it for `.rdata` (`backend.md`, sections 5 and 9).
+
+import backend.names;
+import ir.module as m;
+import ir.source;
+
+/// A source file of the program. `label` is its module, and "" for the entry file.
+/// `path` is what an error shows.
+pub struct File { label: str; path: str; text: str; }
+
+pub struct Data {
+    given: list[File];
+    /// The number that the last `text` or `place` gave.
+    got: i64;
+    /// The constant texts. Number 3 is the object `str.3`.
+    texts: list[str];
+    text_ids: map[str, i64];
+    /// Place number 1 is the first one. 0 means that no place is known.
+    places: list[Place];
+    place_ids: map[str, i64];
+    lines: list[Line];
+    line_ids: map[str, i64];
+    files: list[Source];
+    file_ids: map[str, i64];
+    /// The source lines that `lines` names, one after another.
+    kept: str;
+}
+
+/// `line` is a number in `Data.lines`. `col` and `carets` count characters.
+pub struct Place { line: i64; col: i64; carets: i64; }
+/// `offset` and `size` say where its text is in `Data.kept`, `number` is the line's number
+/// in its file, and `file` the file's in `Data.files`.
+pub struct Line { offset: i64; size: i64; number: i64; file: i64; }
+/// `path` is a number in `Data.texts`. Line `n` is `text[starts[n - 1]..ends[n - 1]]`.
+pub struct Source { path: i64; text: str; starts: list[i64]; ends: list[i64]; }
+
+pub fn start(given: list[File]) -> Data {
+    Data(
+        given: given, got: 0, texts: [], text_ids: [:], places: [], place_ids: [:],
+        lines: [], line_ids: [:], files: [], file_ids: [:], kept: "",
+    )
+}
+
+/// Keeps the constant text `s`. `got` is then its number.
+pub fn text(d0: Data, s: str) -> Data {
+    let mut d = d0;
+    match get(d.text_ids, s) {
+        Option.Some(v) => { d.got = v; }
+        Option.None => {
+            d.got = len(d.texts);
+            d.text_ids[s] = d.got;
+            d.texts = push(d.texts, s);
+        }
+    }
+    d
+}
+
+/// Keeps the place `loc` in the module `label`. `got` is then its number, from 1.
+pub fn place(d0: Data, role: names.Role, label: str, loc: m.Loc) -> Data {
+    let mut d = file(d0, role, label);
+    let file = d.got;
+    let line = if role == names.Role.Program { line_text(d.files[file], loc.line) } else { "" };
+    // The carets go up to the end of the expression, or of its first line.
+    let marked = if loc.end_line == loc.line { loc.end_col - loc.col } else { len(chars(line)) - (loc.col - 1) };
+    let carets = if marked < 1 { 1 } else { marked };
+
+    let line_key = f"{file}:{loc.line}";
+    let number = match get(d.line_ids, line_key) {
+        Option.Some(v) => v,
+        Option.None => {
+            let next = len(d.lines);
+            d.line_ids[line_key] = next;
+            d.lines = push(d.lines, Line(offset: len(d.kept), size: len(line), number: loc.line, file: file));
+            d.kept = d.kept + line;
+            next
+        }
+    };
+    let key = f"{number}:{loc.col}:{carets}";
+    match get(d.place_ids, key) {
+        Option.Some(v) => { d.got = v; }
+        Option.None => {
+            d.places = push(d.places, Place(line: number, col: loc.col, carets: carets));
+            d.got = len(d.places);
+            d.place_ids[key] = d.got;
+        }
+    }
+    d
+}
+
+/// Keeps the file of the module `label`. `got` is then its number.
+fn file(d0: Data, role: names.Role, label: str) -> Data {
+    let mut d = d0;
+    let key = names.function(role, label);
+    match get(d.file_ids, key) {
+        Option.Some(v) => { d.got = v; }
+        Option.None => {
+            let from = given(d.given, role, label);
+            d = text(d, from.path);
+            let next = len(d.files);
+            d.files = push(d.files, split(d.got, from.text));
+            d.file_ids[key] = next;
+            d.got = next;
+        }
+    }
+    d
+}
+
+/// The file of the module `label`. The runtime's have no text, since no report shows their
+/// lines, and neither has a file that the caller didn't give.
+pub fn given(files: list[File], role: names.Role, label: str) -> File {
+    if role == names.Role.Program {
+        for f in files {
+            if f.label == label {
+                return f;
+            }
+        }
+        return File(label: label, path: if label == "std" { "std/prelude.efe" } else { label }, text: "");
+    }
+    let name = if label == "" { "runtime" } else { joined(label, "/") };
+    File(label: label, path: f"runtime/{name}.efe", text: "")
+}
+
+/// Where the lines are. LF, CR LF and a CR alone end one, and a byte-order mark at the
+/// start isn't part of the first.
+fn split(path: i64, text: str) -> Source {
+    let mut starts: list[i64] = [];
+    let mut ends: list[i64] = [];
+    let mut at = if source.code_point(text, 0) == 0xFEFF { 3 } else { 0 };
+    starts = push(starts, at);
+    while at < len(text) {
+        let b = text[at];
+        if b == 10 || b == 13 {
+            ends = push(ends, at);
+            if b == 13 && source.byte(text, at + 1) == 10 {
+                at = at + 1;
+            }
+            starts = push(starts, at + 1);
+        }
+        at = at + 1;
+    }
+    ends = push(ends, len(text));
+    Source(path: path, text: text, starts: starts, ends: ends)
+}
+
+fn line_text(f: Source, number: i64) -> str {
+    if number > len(f.starts) { "" } else { f.text[f.starts[number - 1]..f.ends[number - 1]] }
+}
+
+// ----- Paths -----
+
+/// The path of the module `label`, as `efe run <entry>` shows it on Windows: the entry's
+/// folder as it was typed, and then `\` before each part of the name. It is the same on
+/// every system, because the program runs on Windows.
+pub fn path(entry: str, label: str) -> str {
+    if label == "" { entry } else { folder(entry) + joined(label, "\\") + ".efe" }
+}
+
+/// What stands in front of a module's name: the folder without the separators and single
+/// dots at its end, and a `\`.
+fn folder(entry: str) -> str {
+    let drive = len(entry) > 1 && entry[1] == 58;
+    let mut end = len(entry);
+    while end > 0 && !is_separator(entry[end - 1]) {
+        end = end - 1;
+    }
+    if end == 0 {
+        // `main.efe`, and `C:main.efe`, which is in the folder that the drive has open.
+        return if drive { entry[..2] } else { ".\\" };
+    }
+    let mut going = true;
+    while going {
+        let dot = end > 0 && entry[end - 1] == 46 && (end == 1 || is_separator(entry[end - 2]));
+        going = dot || (end > 0 && is_separator(entry[end - 1]));
+        if going {
+            end = end - 1;
+        }
+    }
+    // A root keeps its own separator.
+    if end == 2 && drive {
+        entry[..3]
+    } else if end > 0 {
+        entry[..end] + "\\"
+    } else if is_separator(entry[0]) {
+        entry[..1]
+    } else {
+        ".\\"
+    }
+}
+
+fn is_separator(b: u8) -> bool {
+    b == 47 || b == 92
+}
+
+/// `a.b.c` with `by` in place of each dot.
+fn joined(label: str, by: str) -> str {
+    let mut out = "";
+    for c in chars(label) {
+        out = out + (if c == "." { by } else { c });
+    }
+    out
+}
+
+// ----- The tables -----
+
+/// Everything kept so far, for `.rdata`. A table without an entry gets one of zeros,
+/// because a label needs bytes behind it.
+pub fn tables(d: Data) -> str {
+    let mut out = "";
+    for i in 0..len(d.texts) {
+        // A `str` object (section 5). Its count of 0 says that it is a constant. After
+        // that come the tag, the address of its type, the length and the capacity. The
+        // type stays 0 until increment 3, since nothing reads it before.
+        let n = len(d.texts[i]);
+        out = out + f".p2align 4\nstr.{i}:\n  .long 0, 0\n  .quad 0, {n}, {n}\n" + ascii(d.texts[i]);
+    }
+    let mut places: list[str] = [];
+    for p in d.places {
+        places = push(places, f"  .long {p.line}, {p.col}, {p.carets}\n");
+    }
+    let mut lines: list[str] = [];
+    for l in d.lines {
+        lines = push(lines, f"  .long {l.offset}, {l.size}, {l.number}, {l.file}\n");
+    }
+    let mut files: list[str] = [];
+    for f in d.files {
+        files = push(files, f"  .quad str.{f.path}\n");
+    }
+    out = out + table(2, "places.0", places, "  .long 0, 0, 0\n");
+    out = out + table(2, "lines.0", lines, "  .long 0, 0, 0, 0\n");
+    out = out + table(3, "files.0", files, "  .quad 0\n");
+    let text = ascii(d.kept);
+    out + "text.0:\n" + (if text == "" { "  .zero 1\n" } else { text })
+}
+
+fn table(log2: i64, name: str, entries: list[str], none: str) -> str {
+    let mut out = f".p2align {log2}\n{name}:\n";
+    for e in entries {
+        out = out + e;
+    }
+    if len(entries) == 0 { out + none } else { out }
+}
+
+/// The bytes of `s` as an `.ascii` line, or nothing if there are none.
+fn ascii(s: str) -> str {
+    if s == "" {
+        return "";
+    }
+    let mut out = "  .ascii \"";
+    let mut from = 0;
+    for i in 0..len(s) {
+        let b = i64(s[i]);
+        if b < 0x20 || b > 0x7E || b == 34 || b == 92 {
+            // `from` can be inside a character, but then nothing plain stands before `i`.
+            let plain = if from < i { s[from..i] } else { "" };
+            out = out + plain + f"\\{b:03o}";
+            from = i + 1;
+        }
+    }
+    out + s[from..] + "\"\n"
+}

@@ -1,0 +1,360 @@
+// One function as assembly text (`backend.md`, section 7).
+//
+// Every value has a home of 8 bytes in the frame. An op loads its operands into registers,
+// computes, and stores the result, and no register keeps anything from one op to the
+// next. A constant has no home: it is written where it is used.
+//
+//     [rbp + 16 + 8k]   argument k, in the caller's frame
+//     [rbp - 4]         the place that is running, or 0
+//     [rbp - 16] …      the homes, one after another downwards
+//     [rsp + 8k]        argument k of a call that this function makes
+
+import backend.data as data;
+import backend.facts;
+import backend.names;
+import backend.scalar;
+import ir.module as m;
+
+/// What goes on from one function to the next.
+pub struct Out {
+    /// The code so far.
+    text: str;
+    /// The functions printed so far. The end of number `n` is `end.<n>`.
+    functions: list[str];
+    /// The number of the next local label. Those of `raw.s` are below 1,000.
+    label: i64;
+    data: data.Data;
+    /// The functions that the code calls.
+    calls: map[str, bool];
+    /// Why the last function can't be compiled, or "".
+    problem: str;
+}
+
+pub fn start(files: list[data.File]) -> Out {
+    Out(text: "", functions: [], label: 1000, data: data.start(files), calls: [:], problem: "")
+}
+
+/// Where a value is.
+enum Where {
+    /// Nowhere: it isn't computed yet, or it is a `()`, which takes no words.
+    Nothing,
+    /// In memory, at the address between the brackets.
+    Home(at: str),
+    /// A constant, and so is the next one: the text `str.<n>`.
+    Number(digits: str),
+    Text(n: i64),
+}
+
+/// What is still to be printed of the function, the next thing last.
+enum Todo {
+    /// The ops of a region from number `next` on.
+    Region(id: m.RegionId, next: i64, end: End),
+    /// Lines between two regions.
+    Lines(text: str),
+}
+
+/// Where the `yield` of a region leaves its value, or "" if it has none, and the label it
+/// jumps to.
+struct End { home: str; label: str; }
+
+/// The function at hand.
+struct State {
+    out: Out;
+    role: names.Role;
+    /// The module that its places are in.
+    label: str;
+    /// The code between the prologue and the blocks for errors.
+    code: str;
+    /// Those blocks. They stand after the code, where nothing runs into them.
+    cold: str;
+    values: list[Where];
+    todo: list[Todo];
+    /// How many homes are given out.
+    homes: i64;
+    /// The most words of arguments that a call here takes.
+    most: i64;
+}
+
+/// Adds the function `f` of `module`. Everything in it is covered: `facts.uncovered` has
+/// looked at it.
+pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out {
+    let first = Todo.Region(id: m.RegionId(n: 0), next: 0, end: End(home: "", label: ""));
+    let mut s = State(out: out0, role: role, label: f.label, code: "", cold: "", values: [], todo: [first], homes: 0, most: 0);
+    for i in 0..len(f.body.values) {
+        // The first values are the parameters.
+        s.values = push(s.values, if i < len(f.params) { Where.Home(at: f"rbp + {16 + 8 * i}") } else { Where.Nothing });
+    }
+    // A list and not a recursion, because the interpreter that runs this has a limit of its
+    // own for nested calls.
+    while len(s.todo) > 0 {
+        let next = last(s.todo);
+        s.todo = pop(s.todo);
+        match next {
+            Todo.Lines(text) => { s.code = s.code + text; }
+            Todo.Region(id, next: n, end) => {
+                let ops = f.body.regions[id.n].ops;
+                if n < len(ops) {
+                    s.todo = push(s.todo, Todo.Region(id: id, next: n + 1, end: end));
+                    s = op(s, module, f.body, f.body.ops[ops[n].n], end);
+                }
+            }
+        }
+    }
+
+    let name = names.function(role, f.name);
+    // 8 bytes for the place, and `rsp` has to be a multiple of 16.
+    let frame = (8 + 8 * s.homes + 8 * s.most + 15) / 16 * 16;
+    let mut out = s.out;
+    // Until there are stack probes, no frame may reach past a page that wasn't touched
+    // (section 8).
+    if frame >= 4096 {
+        out.problem = "the native backend can't compile a frame of 4096 bytes or more yet";
+    }
+    out.text = out.text + f".p2align 4, 0xcc\n{name}:\n"
+        + "  push rbp\n  mov rbp, rsp\n" + f"  sub rsp, {frame}\n" + "  mov dword ptr [rbp - 4], 0\n"
+        + s.code + s.cold + f"end.{len(out.functions)}:\n";
+    out.functions = push(out.functions, name);
+    out
+}
+
+/// Adds the code of one op. Its first line is a comment with the op and its place in the
+/// source. `end` says what a `yield` does here.
+fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
+    let mut s = s0;
+    s.code = s.code + f"  # {o.loc.line}:{o.loc.col} {facts.op_name(o.kind)}\n";
+    match o.kind {
+        m.Kind.Const(value) => constant(s, o, value),
+        m.Kind.Binary(op: what, a, b: c) => {
+            let fail = f".L{s.out.label}";
+            let left = load("rax", s.values[a.n]);
+            let right = operand(s.values[c.n]);
+            let code = scalar.binary(what, elem(module, b.values[a.n]), right.text, fail);
+            if code == "" {
+                return missing(s, o);
+            }
+            s.code = s.code + left + right.before + code;
+            if scalar.can_fail(o.kind) {
+                s = failure(s, o, "rt.fail.add_i64", [a, c]);
+            }
+            store(s, o)
+        }
+        m.Kind.Call(func, args) => {
+            s = placed(s, o);
+            let to = names.function(s.role, module.funcs[func.n].name);
+            store(call(s, to, args), o)
+        }
+        m.Kind.Print(args) => {
+            s = placed(s, o);
+            for i in 0..len(args) {
+                if i > 0 {
+                    s = call(s, "rt.print.space", []);
+                }
+                if args[i].label != "" {
+                    s.out.data = data.text(s.out.data, args[i].label + ": ");
+                    s.code = s.code + pass(0, Where.Text(n: s.out.data.got));
+                    s = calling(s, "rt.print.text", 1);
+                    s.code = s.code + "  call rt.print.text\n";
+                }
+                let of = match module.types[b.values[args[i].value.n].n] {
+                    m.Type.Str => "rt.print.text",
+                    _ => "rt.print.int",
+                };
+                s = call(s, of, [args[i].value]);
+            }
+            call(s, "rt.print.line", [])
+        }
+        m.Kind.If(cond, then, other) => {
+            let otherwise = f".L{s.out.label}";
+            let after = f".L{s.out.label + 1}";
+            s.out.label = s.out.label + 2;
+            s.code = s.code + load("rax", s.values[cond.n]) + f"  test rax, rax\n  je {otherwise}\n";
+            s = home(s, o);
+            let out = End(home: address(s, o), label: after);
+            s.todo = push(s.todo, Todo.Lines(text: after + ":\n"));
+            s.todo = push(s.todo, Todo.Region(id: other, next: 0, end: out));
+            s.todo = push(s.todo, Todo.Lines(text: otherwise + ":\n"));
+            s.todo = push(s.todo, Todo.Region(id: then, next: 0, end: out));
+            s
+        }
+        m.Kind.Yield(value) => {
+            match value {
+                Option.Some(v: x) => {
+                    if end.home != "" {
+                        s.code = s.code + load("rax", s.values[x.n]) + f"  mov qword ptr [{end.home}], rax\n";
+                    }
+                }
+                Option.None => {}
+            }
+            s.code = s.code + f"  jmp {end.label}\n";
+            s
+        }
+        m.Kind.Return(value) => {
+            let v = match value {
+                Option.Some(v: x) => load("rax", s.values[x.n]),
+                Option.None => "",
+            };
+            s.code = s.code + v + "  lea rsp, [rbp]\n  pop rbp\n  ret\n";
+            s
+        }
+        _ => missing(s, o),
+    }
+}
+
+/// An op that `facts` calls covered, but that has no code. No program may hide that.
+fn missing(s0: State, o: m.Op) -> State {
+    let mut s = s0;
+    s.out.problem = f"bug in the native backend: no code for `{facts.op_name(o.kind)}`";
+    s
+}
+
+fn elem(module: m.Module, t: m.TypeId) -> m.Elem {
+    match module.types[t.n] {
+        m.Type.Tensor(elem: e, ..) => e,
+        _ => m.Elem.Unknown,
+    }
+}
+
+// ----- Operands and results -----
+
+fn constant(s0: State, o: m.Op, c: m.Const) -> State {
+    let mut s = s0;
+    let is = match c {
+        m.Const.Int(digits) => Where.Number(digits: digits),
+        m.Const.Str(text) => {
+            s.out.data = data.text(s.out.data, text);
+            Where.Text(n: s.out.data.got)
+        }
+        _ => Where.Nothing,
+    };
+    match o.result {
+        Option.Some(v) => { s.values[v.n] = is; }
+        Option.None => {}
+    }
+    s
+}
+
+/// The line that puts a value into the register `to`.
+fn load(to: str, w: Where) -> str {
+    match w {
+        Where.Nothing => "",
+        Where.Home(at) => f"  mov {to}, qword ptr [{at}]\n",
+        Where.Number(digits) => if is_short(digits) { f"  mov {to}, {digits}\n" } else { f"  movabs {to}, {digits}\n" },
+        Where.Text(n) => f"  lea {to}, [rip + str.{n}]\n",
+    }
+}
+
+/// A right operand, and the line that has to stand before it, if any.
+struct Operand { before: str; text: str; }
+
+fn operand(w: Where) -> Operand {
+    match w {
+        Where.Home(at) => Operand(before: "", text: f"qword ptr [{at}]"),
+        Where.Number(digits) => if is_short(digits) { Operand(before: "", text: digits) } else { Operand(before: load("rcx", w), text: "rcx") },
+        _ => Operand(before: load("rcx", w), text: "rcx"),
+    }
+}
+
+/// True if an instruction can hold the number: it has 32 bits with a sign.
+fn is_short(digits: str) -> bool {
+    if len(digits) > 11 {
+        return false;
+    }
+    let n = parse_i64(digits);
+    n >= -2147483648 && n <= 2147483647
+}
+
+/// Gives the result of `o` a home, if it has one that takes a word.
+fn home(s0: State, o: m.Op) -> State {
+    let mut s = s0;
+    match o.result {
+        Option.Some(v) => {
+            if o.ty.n != m.UNIT {
+                s.values[v.n] = Where.Home(at: f"rbp - {16 + 8 * s.homes}");
+                s.homes = s.homes + 1;
+            }
+        }
+        Option.None => {}
+    }
+    s
+}
+
+/// The home of the result of `o`, or "".
+fn address(s: State, o: m.Op) -> str {
+    match o.result {
+        Option.Some(v) => match s.values[v.n] {
+            Where.Home(at) => at,
+            _ => "",
+        },
+        Option.None => "",
+    }
+}
+
+/// Gives the result of `o` a home, and stores `rax` there.
+fn store(s0: State, o: m.Op) -> State {
+    let mut s = home(s0, o);
+    let at = address(s, o);
+    if at != "" {
+        s.code = s.code + f"  mov qword ptr [{at}], rax\n";
+    }
+    s
+}
+
+/// The lines that make a value argument `k` of the next call.
+fn pass(k: i64, w: Where) -> str {
+    let to = if k == 0 { "rsp" } else { f"rsp + {8 * k}" };
+    let direct = match w {
+        Where.Number(digits) => if is_short(digits) { digits } else { "" },
+        _ => "",
+    };
+    if direct == "" {
+        load("rax", w) + f"  mov qword ptr [{to}], rax\n"
+    } else {
+        f"  mov qword ptr [{to}], {direct}\n"
+    }
+}
+
+// ----- Calls and errors -----
+
+/// Stores the place of `o`, which every op of a program does before it calls anything.
+fn placed(s0: State, o: m.Op) -> State {
+    let mut s = s0;
+    s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
+    s.code = s.code + f"  mov dword ptr [rbp - 4], {s.out.data.got}\n";
+    s
+}
+
+/// A call of `name`, which is a function in the text. No parameter can be a `()`, so each
+/// argument is a word.
+fn call(s0: State, name: str, args: list[m.ValueId]) -> State {
+    let mut s = s0;
+    for k in 0..len(args) {
+        s.code = s.code + pass(k, s.values[args[k].n]);
+    }
+    s = calling(s, name, len(args));
+    s.code = s.code + f"  call {name}\n";
+    s
+}
+
+/// Remembers a call of the function `name` with `words` words of arguments.
+fn calling(s0: State, name: str, words: i64) -> State {
+    let mut s = s0;
+    s.out.calls[name] = true;
+    if words > s.most {
+        s.most = words;
+    }
+    s
+}
+
+/// Adds the block that `o` jumps to when its check fails. It stores the place and calls
+/// `report` with the operands (section 9). That never returns, so the `int3` isn't reached.
+fn failure(s0: State, o: m.Op, report: str, operands: list[m.ValueId]) -> State {
+    let mut s = calling(s0, report, len(operands));
+    s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
+    s.cold = s.cold + f".L{s.out.label}:\n  mov dword ptr [rbp - 4], {s.out.data.got}\n";
+    s.out.label = s.out.label + 1;
+    for k in 0..len(operands) {
+        s.cold = s.cold + pass(k, s.values[operands[k].n]);
+    }
+    s.cold = s.cold + f"  call {report}\n  int3\n";
+    s
+}

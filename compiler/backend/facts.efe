@@ -1,0 +1,371 @@
+// What the backend finds out about a module before it prints anything: what isn't covered
+// yet, which functions are reached, and whether the calls and blocks of the program can
+// pass a limit. (`backend.md`, sections 3, 8 and 9)
+
+import backend.names;
+import ir.module as m;
+import ir.print as printer;
+import ir.words;
+
+/// Why a program isn't compiled, and the place in the source that shows it.
+pub struct Refusal { label: str; loc: m.Loc; why: str; }
+
+// ----- What is covered -----
+
+// An op is covered for certain types: the entry `add i64` is the op `add` on an `i64`.
+// One that works on no value has no type. **What isn't in the list of its role is refused.**
+// A program's list grows when a test compares the op with the interpreter, and not when
+// the backend could print it. The runtime's has what the runtime uses.
+
+/// The types of parameters, results and variables.
+let PROGRAM_TYPES = ["()", "i64"];
+let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
+
+let PROGRAM_OPS = [
+    "const i64", "const str", "add i64", "eq i64", "call", "print i64", "print str",
+    "if ()", "yield", "return",
+];
+let RUNTIME_OPS: list[str] = [];
+
+/// The first word of an op's line in the IR.
+pub fn op_name(k: m.Kind) -> str {
+    match k {
+        m.Kind.Const(..) => "const",
+        m.Kind.GlobalGet(..) => "global.get",
+        m.Kind.Dim(..) => "dim",
+        m.Kind.DimUnbound(..) => "dim.unbound",
+        m.Kind.Neg(..) => "neg",
+        m.Kind.Not(..) => "not",
+        m.Kind.Binary(op, ..) => words.binary_word(op),
+        m.Kind.Convert(..) => "convert",
+        m.Kind.Adapt(..) => "adapt",
+        m.Kind.Array(..) => "array",
+        m.Kind.ListNew(..) => "list.new",
+        m.Kind.MapNew(..) => "map.new",
+        m.Kind.Range(..) => "range",
+        m.Kind.Index(..) => "index",
+        m.Kind.IndexSet(..) => "index_set",
+        m.Kind.Field(..) => "field",
+        m.Kind.FieldByName(..) => "field",
+        m.Kind.FieldSet(..) => "field_set",
+        m.Kind.FieldSetByName(..) => "field_set",
+        m.Kind.StructNew(..) => "struct.new",
+        m.Kind.LayerNew(..) => "layer.new",
+        m.Kind.EnumNew(..) => "enum.new",
+        m.Kind.Call(..) => "call",
+        m.Kind.CallMethod(..) => "call.method",
+        m.Kind.Builtin(name, ..) => words.builtin_word(name),
+        m.Kind.Print(..) => "print",
+        m.Kind.Grad(..) => "grad",
+        m.Kind.Check(..) => "check",
+        m.Kind.CheckCall(..) => "check.call",
+        m.Kind.LocalGet(..) => "local.get",
+        m.Kind.LocalSet(..) => "local.set",
+        m.Kind.If(..) => "if",
+        m.Kind.Match(..) => "match",
+        m.Kind.For(..) => "for",
+        m.Kind.While(..) => "while",
+        m.Kind.AndThen(..) => "and_then",
+        m.Kind.OrElse(..) => "or_else",
+        m.Kind.Yield(..) => "yield",
+        m.Kind.Return(..) => "return",
+        m.Kind.Condition(..) => "condition",
+        m.Kind.Unreachable => "unreachable",
+    }
+}
+
+/// The types that decide whether an op is covered.
+fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
+    match op.kind {
+        m.Kind.Const(..) => [op.ty],
+        m.Kind.If(..) => [op.ty],
+        m.Kind.Neg(a) => [b.values[a.n]],
+        m.Kind.Not(a) => [b.values[a.n]],
+        m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
+        m.Kind.Convert(a) => [b.values[a.n], op.ty],
+        m.Kind.Print(args) => {
+            let mut out: list[m.TypeId] = [];
+            for x in args {
+                out = push(out, b.values[x.value.n]);
+            }
+            out
+        }
+        _ => [],
+    }
+}
+
+/// Everything in `module` that isn't covered for its role, in the text's order: each
+/// global, and then, for each function in `wanted`, what its signature and its variables
+/// have, and its ops. `types` is `type_texts` of the module.
+pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: list[bool]) -> list[Refusal] {
+    let known_types = set(match role { names.Role.Program => PROGRAM_TYPES, names.Role.Runtime => RUNTIME_TYPES });
+    let known_ops = set(match role { names.Role.Program => PROGRAM_OPS, names.Role.Runtime => RUNTIME_OPS });
+    let mut out: list[Refusal] = [];
+    for g in module.globals {
+        out = push(out, cannot(g.label, g.loc, "a global"));
+    }
+    for i in 0..len(module.funcs) {
+        if wanted[i] {
+            let f = module.funcs[i];
+            for v in f.vars {
+                let kind = match v.kind {
+                    m.VarKind.Size => "",
+                    m.VarKind.Rank => "..",
+                    m.VarKind.Elem => "dtype ",
+                    m.VarKind.Type => "type ",
+                };
+                out = push(out, cannot(f.label, f.loc, f"`[{kind}{v.name}]`"));
+            }
+            for t in signature(f) {
+                if !has(known_types, types[t.n]) {
+                    out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
+                }
+            }
+            for op in f.body.ops {
+                let name = op_name(op.kind);
+                let on = works_on(op, f.body);
+                if len(on) == 0 && !has(known_ops, name) {
+                    out = push(out, cannot(f.label, op.loc, f"`{name}`"));
+                }
+                for t in on {
+                    if !has(known_ops, f"{name} {types[t.n]}") {
+                        // Only an op that is covered for another type is named with its type.
+                        let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
+                        out = push(out, cannot(f.label, op.loc, what));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn cannot(label: str, loc: m.Loc, what: str) -> Refusal {
+    Refusal(label: label, loc: loc, why: f"the native backend can't compile {what} yet")
+}
+
+/// The types of the parameters, the result and the variables.
+fn signature(f: m.Func) -> list[m.TypeId] {
+    let mut out: list[m.TypeId] = [];
+    for p in f.params {
+        out = push(out, p.ty);
+    }
+    out = push(out, f.ret);
+    for s in f.body.slots {
+        out = push(out, s.ty);
+    }
+    out
+}
+
+/// The entries of a list above, and `add ` for one like `add i64`.
+fn set(entries: list[str]) -> map[str, bool] {
+    let mut out: map[str, bool] = [:];
+    for e in entries {
+        out[e] = true;
+        for i in 0..len(e) {
+            if e[i] == 32 {
+                out[e[..i + 1]] = true;
+            }
+        }
+    }
+    out
+}
+
+/// The text of each type of the module, as the IR has it. The printer keeps its function
+/// for that to itself. So this lets it print a function with one parameter of each type,
+/// all with a line end for a name, and reads the types off the lines. Of the layouts and
+/// globals, a type shows only the names.
+pub fn type_texts(module: m.Module) -> list[str] {
+    let nowhere = m.Loc(line: 1, col: 1, end_line: 1, end_col: 1);
+    let empty = m.Body(values: [], slots: [], ops: [], regions: [m.Region(ops: [])]);
+    let unit = m.TypeId(n: m.UNIT);
+    let mut layouts: list[m.Layout] = [];
+    for l in module.layouts {
+        layouts = push(layouts, m.Layout(name: l.name, vars: [], shape: m.Shape.Struct(fields: []), at: 0));
+    }
+    let mut globals: list[m.Global] = [];
+    for g in module.globals {
+        globals = push(globals, m.Global(name: g.name, ty: unit, untyped: false, label: "", loc: nowhere, body: empty, at: 0));
+    }
+    let mut params: list[m.Param] = [];
+    for i in 0..len(module.types) {
+        params = push(params, m.Param(name: "\n", ty: m.TypeId(n: i), size_of: ""));
+    }
+    params = push(params, m.Param(name: "\n", ty: unit, size_of: ""));
+    let f = m.Func(
+        name: "f", role: m.Role.Item, vars: [], params: params, ret: unit, tape: false, label: "", loc: nowhere, body: empty, at: 0,
+    );
+    let text = printer.text(m.Module(types: module.types, layouts: layouts, globals: globals, funcs: [f]));
+    // One line is `: TYPE, %`, and the next one starts with the next type.
+    let mut out: list[str] = [];
+    let mut from = 0;
+    for i in 1..len(text) {
+        if text[i] == 10 && text[i - 1] == 37 {
+            if from > 0 {
+                out = push(out, text[from..i - 3]);
+            }
+            from = i + 3;
+        }
+    }
+    out
+}
+
+// ----- What is reached -----
+
+/// A call: the function it goes to, how many blocks deep it stands in its own function,
+/// and the number of its op.
+pub struct Call { to: i64; depth: i64; op: i64; }
+
+/// What the walk over the calls needs to know of a function. A block is a region of an
+/// `if`, or the condition or the body of a loop (section 9). `deepest` says how many are
+/// open in the deepest one, and `at` is an op there.
+pub struct Node { calls: list[Call]; deepest: i64; at: i64; }
+
+/// A region has a higher number than the one around it, so its depth is known in time.
+pub fn node(b: m.Body) -> Node {
+    let mut depth: list[i64] = [];
+    for r in b.regions {
+        depth = push(depth, 0);
+    }
+    let mut out = Node(calls: [], deepest: 0, at: 0);
+    for r in 0..len(b.regions) {
+        let here = depth[r];
+        for id in b.regions[r].ops {
+            if here > out.deepest {
+                out.deepest = here;
+                out.at = id.n;
+            }
+            match b.ops[id.n].kind {
+                m.Kind.Call(func, ..) => { out.calls = push(out.calls, Call(to: func.n, depth: here, op: id.n)); }
+                m.Kind.If(then, other, ..) => {
+                    depth[then.n] = here + 1;
+                    depth[other.n] = here + 1;
+                }
+                m.Kind.While(cond, body) => {
+                    depth[cond.n] = here + 1;
+                    depth[body.n] = here + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+pub fn nodes(module: m.Module) -> list[Node] {
+    let mut out: list[Node] = [];
+    for f in module.funcs {
+        out = push(out, node(f.body));
+    }
+    out
+}
+
+/// For each function, whether a chain of calls leads to it from `first`.
+pub fn reached(nodes: list[Node], first: i64) -> list[bool] {
+    let mut out: list[bool] = [];
+    for n in nodes {
+        out = push(out, false);
+    }
+    out[first] = true;
+    let mut waiting: list[i64] = [first];
+    while len(waiting) > 0 {
+        let n = last(waiting);
+        waiting = pop(waiting);
+        for c in nodes[n].calls {
+            if !out[c.to] {
+                out[c.to] = true;
+                waiting = push(waiting, c.to);
+            }
+        }
+    }
+    out
+}
+
+// ----- The limits of 1,000 calls and 5,000 blocks -----
+
+/// The interpreter stops at both limits, and nothing here counts yet. So a program that
+/// could pass one is refused: while the slice is being built, one with a recursion or with
+/// a chain of 1,000 calls, and one that could open more than 5,000 blocks.
+pub enum Verdict {
+    Fine,
+    /// The op `op` of the function `func` is a call that could reach the limit.
+    Calls(func: i64, op: i64),
+    /// The same for an op in the deepest block of the function that is open last.
+    Blocks(func: i64, op: i64),
+}
+
+/// A function that the walk is in, and the next of its calls.
+struct Open { func: i64; next: i64; }
+
+/// Follows every chain of calls from `first`. Without a recursion, at most the functions of
+/// one chain are open at once, each of them once. An open call keeps the blocks around it
+/// open. So the most blocks are those of the heaviest chain: the depth of each call on it,
+/// and the deepest block of its last function. **A chain may end at any function, also at
+/// one that calls others,** since a block may be deeper than every call.
+pub fn walk(nodes: list[Node], first: i64) -> Verdict {
+    // 0 is a function not seen yet, 1 one that is open, and 2 one that is done.
+    let mut state: list[i64] = [];
+    // The most calls, and the most blocks, that can be open from its start on.
+    let mut calls: list[i64] = [];
+    let mut blocks: list[i64] = [];
+    for n in nodes {
+        state = push(state, 0);
+        calls = push(calls, 0);
+        blocks = push(blocks, n.deepest);
+    }
+    state[first] = 1;
+    let mut open = [Open(func: first, next: 0)];
+    while len(open) > 0 {
+        let o = last(open);
+        open = pop(open);
+        if o.next < len(nodes[o.func].calls) {
+            let c = nodes[o.func].calls[o.next];
+            if state[c.to] == 1 {
+                return Verdict.Calls(func: o.func, op: c.op);
+            }
+            if state[c.to] == 0 {
+                // This call is looked at again once the function it goes to is done.
+                state[c.to] = 1;
+                open = push(open, o);
+                open = push(open, Open(func: c.to, next: 0));
+            } else {
+                calls[o.func] = larger(calls[o.func], 1 + calls[c.to]);
+                blocks[o.func] = larger(blocks[o.func], c.depth + blocks[c.to]);
+                open = push(open, Open(func: o.func, next: o.next + 1));
+            }
+        } else {
+            state[o.func] = 2;
+        }
+    }
+    if calls[first] >= 1000 {
+        for c in nodes[first].calls {
+            if 1 + calls[c.to] == calls[first] {
+                return Verdict.Calls(func: first, op: c.op);
+            }
+        }
+    }
+    if blocks[first] > 5000 {
+        return heaviest(nodes, blocks, first);
+    }
+    Verdict.Fine
+}
+
+/// Where the heaviest chain of calls ends.
+fn heaviest(nodes: list[Node], blocks: list[i64], first: i64) -> Verdict {
+    let mut at = first;
+    let mut going = true;
+    while going && blocks[at] > nodes[at].deepest {
+        going = false;
+        for c in nodes[at].calls {
+            if !going && c.depth + blocks[c.to] == blocks[at] {
+                at = c.to;
+                going = true;
+            }
+        }
+    }
+    Verdict.Blocks(func: at, op: nodes[at].at)
+}
+
+fn larger(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}

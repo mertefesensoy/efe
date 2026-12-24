@@ -1,0 +1,17 @@
+// For the tests: what the walk over the calls gets from a program. For each function of
+// the IR in the argument its name, its deepest block, and its calls with their depth.
+
+import backend.facts;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let module = parse.parse(args[0]).module;
+    for f in module.funcs {
+        let n = facts.node(f.body);
+        let mut line = f"{f.name}: {n.deepest} at line {f.body.ops[n.at].loc.line}";
+        for c in n.calls {
+            line = line + f", {module.funcs[c.to].name} {c.depth}";
+        }
+        print(line);
+    }
+}

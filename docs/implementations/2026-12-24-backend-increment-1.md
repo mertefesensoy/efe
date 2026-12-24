@@ -27,8 +27,15 @@ inside one of them.
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-backend-increment-1.md` | This record, with the plan. |
+| `compiler/backend_check.efe` | The driver: files in, the assembly text or one error out (S1). |
+| `compiler/backend/names.efe`, `data.efe` | Names of the assembly text; constant texts, places, source lines, files, and the path of a module (S1). |
+| `compiler/backend/facts.efe` | What isn't covered, which functions are reached, and the walk that refuses a cycle, 1,000 calls or 5,001 blocks (S1). |
+| `compiler/backend/body.efe`, `scalar.efe` | One function: frame, ops, calls, `print`, `if`, cold blocks; `+` and `==` on `i64` (S1). |
+| `compiler/backend/program.efe` | `compile`, so far with the program's functions only (S1). |
+| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend in one process, and 14 tests for every system (S1). |
+| `crates/efe_cli/tests/backend_files/` | The slice's program, two goldens, and small tools in Efe for the tests (S1). |
 
-Planned, and not written yet:
+Planned, in the order of the steps. What the table above has is written:
 
 | File | What it will do | Side |
 |---|---|---|
@@ -490,6 +497,16 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 - **backend-9. The harness compares with the `efe` command,** not with the interpreter as a library, because the status and stderr
   are the command's.
 
+**Decisions while the slice was built:**
+
+- **backend-10. The backend has a list of what it covers, for each role, by op and type,** and refuses the rest before it prints anything. An op that is
+  on the list but has no code is an error of its own, "bug in the native backend", so it can't vanish from the text.
+- **backend-11. The bound for blocks is in the slice already,** for call graphs without a cycle: the heaviest path, which may end at any function. The plan had
+  it in G2. Without it, the slice would accept 25 functions with calls 200 deep and run on where the interpreter stops. G2 adds the cycles.
+- **backend-12. `compile` gives the text or one line of error text,** not a struct with a place. Nobody needs the place by itself.
+- **backend-13. `facts.type_texts` gets the text of every type from the reader's printer,** by printing one function with a parameter of each type. The
+  printer keeps its own function private, and that file isn't ours to change. *Better:* make `type_texts` in `compiler/ir/print.efe` public.
+
 ### Where the plan departs from the design
 
 **The complete list, compared with `backend.md` at e8f7a4b,** the text that the outside review and its five changes stand on. **The owner accepted
@@ -600,6 +617,12 @@ arithmetic was run. It follows an earlier list of functions, not section 12's.
 cargo test -p efe_cli --test backend_text
 cargo test -p efe_cli --test backend_run
 ```
+
+**S1.** The 14 tests of `backend_text` pass on Windows in 8 to 30 s (debug build, other tracks running). Both goldens were read line by line. The walk is
+compared with a search of every chain of calls on 400 random graphs, of which over 40 each have a cycle, too many blocks, or neither. The paths are
+those that `efe run` of a24b0b4 showed for 26 spellings of the entry's path. The test has 20 of them, one more with a folder of its own,
+and three in the root of a drive, which are only read off the seed's source. **Not checked in S1:** the text hasn't been assembled, because the
+functions of the runtime that it calls don't exist yet.
 
 ## 7. Related Docs
 
