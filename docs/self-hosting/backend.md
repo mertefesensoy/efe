@@ -138,6 +138,7 @@ instead:
 | `load8` to `load64`, `store8` to `store64` | One `mov`. Every load gives a `u64`, with zeros above, and every store takes one and stores its low bytes |
 | `state()`, `buffer()`, `places()`, `lines()`, `files()`, `source()`, `frame()` | One `lea` or `mov`: the runtime's variables, the output buffer, the tables of section 9, and the `rbp` of the function that asks |
 | `plain(at)` | Nothing: it gives back `at`, and marks memory without a header (section 6, the third net) |
+| `numbers(t)` | One `mov`: the address at +24 of a tensor, where its numbers start |
 | `text("…")`, `node("str")` | One `lea`: the address of a constant string, or of a static type node (section 11) |
 | `keep`, `drop`, `drop_later`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
 | `link`, `linked` | The chain of dead objects, also in `count.efe` |
@@ -347,10 +348,12 @@ copy fewer than 2 × `n` items. The two blocks of a map grow the same way. A lis
 made in one piece takes only what it needs.
 
 **Layout tables.** Copying, freeing, comparing, printing and looking a field up by name all read one
-static table per struct, layer and variant: +0 the number of fields (4 bytes), +4 the object's size
-(4), +8 its name, then for each field 24 bytes: +0 offset (4), +4 storage tag (4), +8 name, +16
-declared type, as a node or pattern. An enum's table is +0 the number of variants (8), then the
-address of each variant's table. Names are static strings.
+static table per struct, layer and variant: +0 a 0 that is never read (4 bytes), +4 the number of
+fields (4), +8 the object's size (8), +16 its name, then from +24 on for each field 24 bytes: +0
+offset (4), +4 storage tag (4), +8 name, +16 declared type, as a node or pattern. An enum's table is
++0 a 0 (4), +4 the number of variants (4), then from +8 on the address of each variant's table. The
+0 is there so that no read of a table looks like a read of a count (section 6, the third net). Names
+are static strings.
 
 **Strings and slices copy.** `s[2..9]` and `xs[2..9]` are new objects, as in the seed.
 
@@ -752,7 +755,11 @@ changes.
    `raw.load64(raw.plain(head))` or `raw.copy(raw.plain(buffer) + used, s + 32, n)`. `plain` prints
    nothing and lifts the demand from that one address, as `raw.state()` does. Only the runtime files
    that own such memory may call it: those for free blocks, the blocks of maps, output, Windows'
-   texts, the chain of frames, and the tables of places, lines and files.
+   texts, the chain of frames, and the tables of places, lines and files. **The files that copy,
+   free, compare and print objects never need it.** A layout table starts with a 0 that nobody
+   reads, so all its addresses add at least 4. A tensor's numbers are reached through
+   `raw.numbers(t)`, which loads the address at +24, and the check accepts a sum that starts with
+   it, as in `raw.numbers(t) + i * 4`. The same load written as `raw.load64(t + 24)` doesn't count.
 
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
 one fail, a `mov eax, dword ptr [rax]` with a `cmp eax, 1`, printed by a function other than
@@ -2247,7 +2254,7 @@ reads another syntax and may choose other encodings.
 | That the model can fail | Each rule of section 6 left out: values that nothing reads, `f(x, x)`, the left side of `and_then` deciding, a binding of `match` loaded after its enum was dropped, an enum dropped after the whole `match`, the list of a `for`, a part of a shared struct, an op that gives back its operand | A fault each time |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
 | The second net for counts | A script, on 25 ways to reach a count, seven ways to put bytes into `.text`, 13 harmless lines, the listings of this document and the files they come from | All 32 found, nothing harmless, and in the listings only the places of the list. The two ways that section 6 names are missed |
-| The third net for counts | A script, on a `push`, an allocator, a hash and a copy to a buffer, all in Efe on `raw`, and eleven functions with a mistake | The four accepted, with `raw.plain` in the allocator and the copy. All eleven refused |
+| The third net for counts | A script, on a `push`, an allocator, a hash, a copy to a buffer, reads of layout tables and of a tensor's numbers, all in Efe on `raw`, and 14 functions with a mistake | The four accepted, with `raw.plain` in the allocator and the copy. All eleven refused |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
