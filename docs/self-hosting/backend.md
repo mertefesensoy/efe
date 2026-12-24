@@ -5,9 +5,9 @@
 
 **Status:** 2026-12-24. An outside review passed, and its five changes are in. Backend code starts
 with increment 1 ([section 12](#12-instructions-and-increments)). The IR is `efe-ir 1` as it will be
-frozen, with the seventeen clarifications that the owner accepted (F1 to F17). `main` at a24b0b4 has
+frozen, with the eighteen clarifications that the owner accepted (F1 to F18). `main` at a24b0b4 has
 F12 to F15 and the rules for loops, sizes and powers (decisions 297 to 304). **F16 is still to come
-in the seed,** and the place that it changes says so. F1 and F17 change only the IR text.
+in the seed,** and the place that it changes says so. F1, F17 and F18 change only the IR text.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -256,19 +256,33 @@ constant, and an `unknown` one whose code was checked becomes typed by dropping 
 | 20 | `()`, with payload 0 |
 
 A weak number may add 32, "made by `/`", or 64, "made by a bit operation". The language needs both:
-a weak integer from a division never becomes a float, and an error about the other has its own hint
-(read).
+only `convert` makes a float from a weak integer that comes from a division, and an error about the
+other has its own hint (read).
 
-**Which ops pass the marks on** (run in untyped code, 54 expressions, and 28 more by the
-coordinator). **This is open, as F18:** the IR text says only that such an integer "never becomes a
-float". The rules below are the seed's, which the coordinator recommends to the owner:
+**Where a division still shows** (F18, in the owner's words for the specification):
 
-- `+ - * / % **`, `&`, `|` and `^` give the marks of both sides and their own, and a shift those of
-  its left side. `neg`, `!`, `round`, `floor`, `ceil` and `reshape` keep them. So does everything
-  that only hands a value on: variables, calls, and items of lists.
-- **Every other op loses them,** because it makes a new value: `abs`, `[a, b]`, `t[i]` and `t[a..b]`
-  on a tensor, `sum`, `max`, `maximum`, `transpose`, `expand`, `@`. So with a weak 7,
-  `(x / 2) * 1.5` is an error and `abs(x / 2) * 1.5` is 4.5.
+> Only `convert` makes a float from a weak integer that `div` gives. Anywhere else, one that would
+> have to become a float is a runtime error. But the options `mean`, `std`, `low`, `high` and
+> `temperature` take a number of any type by its value. The same holds for a weak integer that
+> `add`, `sub`, `mul`, `div`, `rem`, `pow`, `bitand`, `bitor` or `bitxor` computes with such a one
+> on either side, `shl` or `shr` with one on the left, or `neg`, `not`, `round`, `floor`, `ceil` or
+> `reshape` from one. It also holds for a tensor that was one before an `index_set`, whatever is
+> written into it. One that is only handed on, as by a variable, a call or an item of a list, stays
+> what it is. What any other operation gives, such as `abs`, `sum`, `maximum`, `matmul`, `array`, or
+> `index` on a tensor, may become a float.
+
+So the mark is part of the code, and each of those ops puts the marks of its operands into the code
+of its result. Every other op prints a code without marks. The mark of a bit operation goes the same
+ways, and `!` and the shifts set it too.
+
+| With a weak `x` of 7 (run in untyped code) | |
+|---|---|
+| `(x / 2) * 1.5`, `x / 2 == 3.0` | Error |
+| `f64(x / 2)`, `abs(x / 2) * 1.5`, `normal(2, mean: x / 2, std: 0.0)` | 3.0, 4.5, `[3.0, 3.0]` |
+| `t = [7, 8] / 2`, then `t[0] = 5`, then `t * 1.5` | Error. The mark is in the header's node, which `index_set` leaves alone |
+| `t = [7, 8]`, then `t[0] = x / 2`, then `t * 1.5` | Runs: what is written doesn't bring its mark along |
+
+I ran 60 programs on this, and the coordinator 54.
 
 ### The header
 
@@ -2464,13 +2478,10 @@ option of the compiler here ([section 14](#14-decided-questions-risks-and-where-
 | **Which of two equal numbers wins?** | The first, in `max`, `min`, `argmax`, `maximum` and `minimum` (F13, section 10). The seed gets an explicit comparison | Rust's `f32::max` doesn't promise which zero it gives, and on Linux it gave the other one |
 | **Should `sum`, `mean` and `norm` without `axis` add in lanes?** The serial order can't use vectors. | Not now. Decided again in increment 8. If the order changes, the interpreter and native code change in the same PR | By then the cost can be measured |
 | **Is a key of another type in a map an error if the map holds an equal number?** Only untyped code can ask | Yes, always. A lookup takes the keys that `index_set` could store (F16, section 5) | Otherwise it depends on what the map holds whether a program stops |
+| **What may become a float when a weak integer came from a division?** | What `convert` makes of it, and what any op gives that isn't on the list of F18 (section 4). The seed stays | A program that runs today keeps running |
 | **Is a user's own module `raw` refused?** | No, it is an ordinary module (section 3) | Refusing it later would break programs, and allowing it costs nothing |
 
 ### Still open
-
-| | Question | This document says |
-|---|---|---|
-| F18 | What does an op give whose operand is a weak integer from a division? | The seed's rule: arithmetic, bit operations, shifts from the left side, `neg`, `!`, `round`, `floor`, `ceil` and `reshape` pass the mark on, and every other op loses it (section 4) |
 
 **Proposals from the plan for increment 1**
 (`docs/implementations/2026-12-24-backend-increment-1.md` on `track/backend`, 6a4814f). The numbers

@@ -135,7 +135,8 @@ bare name such as `list[@Box]` carries nothing where `Box` has a type parameter.
 the order of the errors of `@`; arguments for a `main` without a parameter; lists of `()`; and the wording of the one
 rule of section 6. Each was run again before it was changed. Layout tables start with a 0 now, and a tensor's numbers
 have a function of their own, `raw.numbers`, so files that copy and free objects never need `raw.plain`. While at it, I
-found which ops pass on the marks of a weak integer. The IR text doesn't say it, so it is with the owner as F18.
+found which ops pass on the marks of a weak integer. The IR text didn't say it. The owner settled it as F18, with
+three cases that my list missed: `convert`, the options, and `index_set`.
 
 **The plan for increment 1** (`track/backend`, 6a4814f) lists eleven departures from the document. Six of them correct it, or
 say what comes later (3, 5, 7 to 10), and are in the text. Five change it (1, 2, 4, 6 and 11). With what the plan found
