@@ -59,6 +59,7 @@ here:
 | backend-design-9 | The prologue ends with `mov rbp, rsp`, so one unwind record serves every frame | One record for each frame size |
 | backend-design-10 | Probes from 4,096 bytes of frame on, before `sub rsp` | Relying on the guard area being larger than one page, as it is on this machine |
 | backend-design-11 | A write tests whether the part it replaces is 0, and `drop` doesn't | `drop` tests always: two more instructions at every drop, and an address that is 0 by mistake would pass without a word. Or the backend proves that a part is there: it can't, since that depends on counts and branches |
+| backend-design-12 | The third net refuses a `-` in an address and says what it doesn't see. It doesn't follow an address through variables, arguments, results or memory | Refuse every `-` whose result goes into a variable or an argument. Lengths are `u64` as addresses are, so that would refuse right code, such as `raw.write_file(h, at + done, n - done)` |
 
 **The owner's answers after the first version** (2026-12-24): a sum starts from its first term, and the sum
 of nothing is `0.0` (F12); the first of equal numbers wins (F13); the order of additions stays, is decided
@@ -116,6 +117,20 @@ an offset of at least 4 is an error outside a short list of places, and so are b
 spellings. **Writing** goes
 on to the last byte: the stub for `WriteFile` gives the number of bytes or the error. On a full pipe that doesn't
 wait, Windows reported success with 0 bytes, so that is an error, not another try.
+
+**The third check found holes in both nets** (`backend-e8f7a4b.md`, points 1 and 2). All its cases were run again before
+the text changed, and all were as reported. The third net now has a row for each function of `raw`, so the kernels, `write_file` and
+`read_file` are in it and a new function can't be forgotten. `numbers` has its own files, as `plain` had. An address must
+start with something that can be an object, and both functions lift the demand only there.
+In the scan, `rsp` and `rbp` change only by the prologue and the epilogue, have no index, names have no offset, an
+unknown word is an error, and program code calls nothing in `raw.s` but the processor check.
+
+- **Two of the proposed rules weren't enough.** `raw.plain(0) + xs` does start with `plain`, so a number as its argument is an error too.
+  And `push rax`, then `pop rbp`, passed the proposed rule for `rbp`. So there is no `push` but `push rbp`, and `pop rbp` stands right before `ret`.
+- **One case of the list isn't a mistake:** `tag4(xs)`, a function that adds 4 itself, is right and stays accepted.
+- **"A mark from another place is an error"** had no way to be checked. It is a test on the backend's source now.
+- **What still passes** is listed in section 6 for each net. The text no longer says "anything else is an error" of
+  something that the net can't see.
 
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
@@ -195,6 +210,10 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   through them, then 20 programs, the IR reader on five files, and 600 random programs against the seed's output
   (these 600 only with the earlier version of the model).
   With any one of the rules left out it reported a fault, and so it did for 76 planted mistakes with parts, keys, operands and types.
+- **The two nets, after the third check** (Python scripts in `_lead\probes\backend-design\own`: `net.py`, `scan.py`, and the planted cases in `net4`; the IR came from the
+  release `efe.exe` of a24b0b4, on Windows 11). The scan finds 79 of 79 planted pieces of text, accepts 26 harmless ones, and has nothing against the 396 lines of listings.
+  Of the checker's 47 lines it finds 42, where the earlier one found 26. The third net accepts 25 right functions. It finds the 14 earlier mistakes, and of
+  the checker's 25 it finds 21, or 20 in a file that may call `plain` and `numbers`. The earlier one found 12. These are models of the checks: the backend's own don't exist yet.
 - The rules F12 and F13 were tried with `0.0`, `-0.0` and NaN in every position, in lanes and one at a time.
   The seed itself doesn't have them yet.
 
@@ -214,7 +233,7 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Not run:** `gen.py 51 100`, `52 100` and `53 100`, the random programs for the new version of the model (`_lead\probes\backend-design`).
 - **Next:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), which reached the author of this text only
-  through this note: holes in the third net and in the scan, two statements on writing to stdout, `Option[@M]`, and four small ones.
+  through this note. Points 1 and 2, the holes in the third net and in the scan, are closed. Open are two statements on writing to stdout, `Option[@M]`, and four small ones.
 - **Then,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
 - Nothing here has run with the seed of a24b0b4 yet.
 

@@ -137,8 +137,8 @@ instead:
 |---|---|
 | `load8` to `load64`, `store8` to `store64` | One `mov`. Every load gives a `u64`, with zeros above, and every store takes one and stores its low bytes |
 | `state()`, `buffer()`, `places()`, `lines()`, `files()`, `source()`, `frame()` | One `lea` or `mov`: the runtime's variables, the output buffer, the tables of section 9, and the `rbp` of the function that asks |
-| `plain(at)` | Nothing: it gives back `at`, and marks memory without a header (section 6, the third net) |
-| `numbers(t)` | One `mov`: the address at +24 of a tensor, where its numbers start |
+| `plain(at)` | Nothing: it gives back `at`, and marks memory without a header. Only some files may call it (section 6, the third net) |
+| `numbers(t)` | One `mov`: the address at +24 of a tensor, where its numbers start. Only the files for tensors may call it |
 | `text("…")`, `node("str")` | One `lea`: the address of a constant string, or of a static type node (section 11) |
 | `keep`, `drop`, `drop_later`, `sole`, `fresh` | The count sequences of section 6, printed by `count.efe` |
 | `link`, `linked` | The chain of dead objects, also in `count.efe` |
@@ -841,10 +841,20 @@ changes.
 
    - it adds a constant of at least 4 to its registers: `[rax + 16]`, `[rax + rcx*8 + 32]`. So
      `[rax]`, `[rax + 0]`, `[rax + 2]`, `[rax - 8]`, `[rax + rcx*8]` and `[rcx*8]` are errors;
-   - or it starts from `rsp` or `rbp`;
-   - or it is `[rip + name]` and the name isn't an object's. The word of the label says that: `str`,
-     `empty`, `none` and `type` (a type node) are objects, while `const`, `places`, `lines`,
-     `files`, `text`, `rt.raw.…` and `global.…` aren't.
+   - or it is `rsp` or `rbp` with a constant, and no index: `[rsp + rax]` and `[rbp + rax*8]` are
+     errors;
+   - or it is `[rip + name]`, without an offset, and the name isn't an object's. The word of the
+     label says that: `const`, `layout` (a layout table of section 5), `places`, `lines`, `files`,
+     `text`, `global`, and all of `rt.raw.…` and `__imp_…` aren't objects. `str`, `empty`, `none`
+     and `type` (a type node) are, and only `lea` may name them. **A word on neither list is an
+     error,** so a new kind of label has to be put on one of them first. With an offset, as in
+     `[rip + const.3 + 32]`, the operand could reach the object that comes next.
+
+   **`rsp` and `rbp` are harmless only as long as no other address gets into them.** So they change
+   in these ways and no other: `push rbp`, `mov rbp, rsp`, `sub rsp, N` with a number,
+   `lea rsp, [rbp]`, and `pop rbp` right before `ret`. Section 11 asks the same of `raw.s`. A `mov`
+   may copy one of them to another place. Any other instruction with one of them outside of an
+   address is an error, such as `mov rbp, rax`, and so is any other `push` or `pop`.
 
    **Bytes in `.text` are an error,** because an instruction written with `.byte` has no operand to
    look at: `.byte 0x83, 0x38, 0x01` is `cmp dword ptr [rax], 1`. In `.text` the scan accepts
@@ -853,8 +863,10 @@ changes.
    contract, section 2), so this holds even for a text that the scan never saw.
 
    Three things have no such operand and are errors as well: `lea rdx, [rax - 16]`, after which
-   `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call of `rt.raw.copy`,
-   `copy_up` or `fill` from the program's code. Other instructions that reach memory without naming
+   `[rdx + 16]` would look harmless; `rep movsb` and `rep stosb`; and a call from the program's code
+   of any function in `raw.s` but `rt.raw.has_avx2`, the only one there that program code needs.
+   `copy`, `copy_up`, `fill`, the kernels and the stubs for Windows are given addresses, so only the
+   runtime calls them, where the third net looks. Other instructions that reach memory without naming
    an address are errors of the assembler, because the contract doesn't have them: the other string
    instructions, `xlatb` and `maskmovdqu`.
 
@@ -862,28 +874,81 @@ changes.
    |---|---|
    | Lines that end with `# count`, printed by `count.efe` | They are the counts |
    | Lines that end with `# plain`, printed for the runtime's `raw.load…` and `raw.store…`, and by the loop of stack probes | The third net has checked the address; a probe writes below the stack |
-   | In `raw.s`: `copy`, `copy_up`, `fill` and the kernels, by name | They get addresses of bytes and elements, which the third net checks where Efe passes them on |
+   | In `raw.s`: `copy`, `copy_up`, `fill` and the kernels, each by its full name | They get addresses of bytes and elements, which the third net checks where Efe passes them on |
 
-   A mark that comes from another place is an error too. **The scan doesn't see two things:** an
-   address moved by arithmetic, as in `sub rax, 8` and then `[rax + 8]`, and an index that cancels
-   the constant, as -4 does in `[rax + rcx*8 + 32]`. The second can't pass a bounds check. For a
-   write, the first net still finds both. A read that way passes all three.
+   A mark or a name on this list excuses a missing constant, and a name also `rep movsb` and
+   `rep stosb`. Every other rule holds there too.
+
+   **A mark that comes from another place is an error too,** but the scan can't see it, because a
+   text doesn't say who printed a line. A test on the backend's source does it: `# count` stands only
+   in `count.efe`, and `# plain` only in the two files that print the lines of the second row. In
+   `raw.s` the scan accepts no mark at all. A mark put together from pieces, as `"# " + "count"`,
+   would pass that test.
+
+   **What the scan doesn't see:**
+
+   - an address that another instruction has moved: `sub rax, 8` and then `[rax + 8]`, or
+     `lea rdx, [rax + rcx]` and then `[rdx + 16]`. The same way leads past the end of a constant:
+     `lea rdx, [rip + const.3]` and then `[rdx + 40]`;
+   - an index that cancels the constant, as -4 does in `[rax + rcx*8 + 32]`. It can't pass a bounds
+     check;
+   - a read that is wider than the constant it names, so that it reaches the next one;
+   - what a call through a register reaches.
+
+   If one of these changes a count, the first net still finds it. A read that way passes all three.
 3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
    a load and a comparison of registers, and a `raw.copy` of a whole object also copies its count.
-   The first two nets don't see that, since the loads of `raw` are marked. So the address given to
-   `load`, `store`, `copy`, `copy_up` and `fill` must be a sum that starts with the object and adds
-   a constant of at least 4, such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of
-   the backend. A function that starts an address with a parameter and adds no such constant, as
-   `store(at, step, p)` and a hash over `at + i` do, puts the same demand on its callers. One that
-   generated code calls may have no such parameter. Memory without a header is marked:
-   `raw.load64(raw.plain(head))` or `raw.copy(raw.plain(buffer) + used, s + 32, n)`. `plain` prints
-   nothing and lifts the demand from that one address, as `raw.state()` does. Only the runtime files
-   that own such memory may call it: those for free blocks, the blocks of maps, output, Windows'
-   texts, the chain of frames, and the tables of places, lines and files. **The files that copy,
-   free, compare and print objects never need it.** A layout table starts with a 0 that nobody
-   reads, so all its addresses add at least 4. A tensor's numbers are reached through
-   `raw.numbers(t)`, which loads the address at +24, and the check accepts a sum that starts with
-   it, as in `raw.numbers(t) + i * 4`. The same load written as `raw.load64(t + 24)` doesn't count.
+   The first two nets don't see that, since the loads of `raw` are marked. So
+   the check looks at every address that the runtime's Efe code gives to a function of `raw`.
+
+   **Which parameters are addresses** stands in the check, with one row for each function of `raw`:
+   the first of `load…`, `store…` and `fill`, both of `copy` and `copy_up`, every one that a kernel
+   reads from or writes to, the bytes of `write_file`, `read_file` and `write_console`, and the texts
+   and blocks given to other functions of Windows. `keep`, `drop`, `sole` and the others in
+   `count.efe` take the object itself, and so do `plain` and `numbers`. The rest take no address. **A
+   function without a row is an error,** so a new one can't be forgotten.
+
+   **What an address must be:** a sum that starts with the object and adds constants of at least 4 in
+   all, such as `xs + 16` or `xs + 32 + n * step`. Anything else is an error of the backend:
+
+   - The start is a parameter, a variable, or what `raw.load64` or a function gave. It can't be a
+     product, a conversion, an `if` or a `wrapping_sub`.
+   - There is no `-` in the sum. One inside a product is fine, as in `xs + 32 + (n - 1) * 8`: a `u64`
+     is never below 0 and `+` is checked, so what is added to the start can't move it back.
+   - A function that starts an address with a parameter and adds no such constant, as
+     `store(at, step, p)` and a hash over `at + i` do, puts the same demand on its callers. One that
+     generated code calls may have no such parameter.
+
+   **Memory without a header is marked:** `raw.load64(raw.plain(head))` or
+   `raw.copy(raw.plain(buffer) + used, s + 32, n)`. `plain` prints nothing. A sum that starts with
+   it needs no constant, as with `raw.state()`. Further back in a sum, `plain` lifts nothing:
+   `xs + raw.plain(0)` is an error. So is a number as its argument. Only the runtime files that own
+   such memory may call it: those for free blocks, the blocks of maps, output, Windows' texts, the
+   chain of frames, and the tables of places, lines and files. **The files that copy, free, compare
+   and print objects never need it.** A layout table starts with a 0 that nobody reads, so all its
+   addresses add at least 4.
+
+   **A tensor's numbers** are reached through `raw.numbers(t)`, which loads the address at +24. A sum
+   may start with it, as in `raw.numbers(t) + i * 4`. The same load written as `raw.load64(t + 24)`
+   doesn't count. Only the files for tensors may call `numbers`: in a struct, +24 can be a field, and
+   then `raw.load32(raw.numbers(xs))` is the count of the object in it.
+
+   **What this net doesn't see:**
+
+   - an address that was moved back before it got here, with a `+ 16` after it: in a variable, as
+     `let mut y = xs - 16`; as the result of a function, or as an argument; or stored and loaded
+     again;
+   - in the files that may call them, `plain` and `numbers` with the wrong thing: `raw.plain(xs)`, or
+     `raw.numbers(xs)` for a struct;
+   - an object further back in a sum that needs no constant. `raw.plain(n) + xs` looks like the right
+     `raw.plain(buffer) + used`, and in `raw.state() + (xs - raw.state()) * 1` the product hides the
+     `-`.
+
+   **Why a `-` isn't refused everywhere.** That would close the first of these. But lengths are `u64`
+   as addresses are, and right code needs a `-` in variables and arguments:
+   `raw.write_file(h, at + done, n - done)` in `write_all`, or `n - 1` in `pop`. What gets through
+   isn't a `+ 16` that somebody forgot. It needs a `-` on an address, or the wrong start in one of a
+   few files. If such an address changes a count, the first net finds it. A read passes all three.
 
 Each net has a mutation: a list function that writes a count with `raw.store32` must make the first
 one fail, a `mov eax, dword ptr [rax]` with a `cmp eax, 1`, printed by a function other than
@@ -2462,7 +2527,8 @@ with increment 3 as well.
 **What comes later than one might think:**
 
 - The first net of section 6, the other encoding of counts, comes with `count.efe` in increment 3.
-  Before that no count changes. The second and the third net run in increment 1.
+  Before that no count changes. The second and the third net run in increment 1, and so does the
+  test on the backend's source for marks.
 - The prelude's text, for reports with a place in it, comes with increment 4. Each of its functions
   is a built-in, or takes lists, maps or tensors.
 - A table of section 9 without an entry gets one of zeros, because the contract asks for bytes
@@ -2533,8 +2599,10 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 13 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it |
-| The second net for counts | A script, on 25 ways to reach a count, seven ways to put bytes into `.text`, 13 harmless lines, the listings of this document and the files they come from | All 32 found, nothing harmless, and in the listings only the places of the list. The two ways that section 6 names are missed |
-| The third net for counts | A script, on a `push`, an allocator, a hash, a copy to a buffer, reads of layout tables and of a tensor's numbers, all in Efe on `raw`, and 14 functions with a mistake | The right ones accepted, with `raw.plain` in the allocator and the copy to the buffer only. All 14 refused |
+| The second net for counts | A script, on 69 ways to reach a count, to change `rsp` or `rbp`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 26 harmless pieces; the 396 lines of listings here, and 2,303 lines of the files they come from | All 79 found and nothing harmless. In the listings only the places of the list. In the files also a test's own kernels, which aren't on the list, and its calls of the stub. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
+| The third net for counts | A script, on 25 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers and two kernels | All accepted, with `plain` and `numbers` each in its own files |
+| The same with a mistake | The 14 earlier ones, 25 of the checker's and 10 more, each in a file that may call `plain` and `numbers` and in one that may not | In the file that may: 14, 20 and 6 found. In the other: 14, 21 and 8. What passes is on the third net's list in section 6 |
 | The two-word accumulator | 3,003 rows against Python's integers | All right |
 | The `matmul` kernel | 32,000 elements against a plain loop in C | Same bits |
 | The vector forms for rounding to `f16` and `bf16`, and `relu` | The same operations from Rust, against the seed's `round.rs`, 16,524,288 values, and the rule for `relu` | None different |
@@ -2647,7 +2715,7 @@ The other eight say what comes later, or correct an error:
    there an op on a `list[i64]` that reads storage without one, when the list carries nothing or
    something else?
 3. **Section 6, the tests for counts:** can a count be read or changed outside `count.efe` without
-   any of the three nets seeing it, other than in the two ways that section 6 names?
+   any of the three nets seeing it, other than in the ways that section 6 names?
 4. **Section 7, one unwind record for every frame.** This was tried at every instruction of three
    functions and held. Is there a shape of function that they don't have?
 5. **Section 8, the threshold:** `N` + 8 ≤ 4,096, and whether the runtime's deepest path plus 1 MiB
