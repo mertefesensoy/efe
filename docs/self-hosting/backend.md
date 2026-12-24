@@ -282,7 +282,7 @@ ways, and `!` and the shifts set it too.
 | `t = [7, 8] / 2`, then `t[0] = 5`, then `t * 1.5` | Error. The mark is in the header's node, which `index_set` leaves alone |
 | `t = [7, 8]`, then `t[0] = x / 2`, then `t * 1.5` | Runs: what is written doesn't bring its mark along |
 
-I ran 60 programs on this, and the coordinator 54.
+I ran 54 expressions and 5 programs on this. The coordinator ran 28 and 26 more.
 
 ### The header
 
