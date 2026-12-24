@@ -228,6 +228,15 @@ A weak number may add 32, "made by `/`", or 64, "made by a bit operation". The l
 a weak integer from a division never becomes a float, and an error about the other has its own hint
 (read).
 
+**Which ops pass the marks on** (run in untyped code, 54 expressions):
+
+- `+ - * / % **`, `&`, `|` and `^` give the marks of both sides and their own, and a shift those of
+  its left side. `neg`, `!`, `round`, `floor`, `ceil` and `reshape` keep them. So does everything
+  that only hands a value on: variables, calls, and items of lists.
+- **Every other op loses them,** because it makes a new value: `abs`, `[a, b]`, `t[i]` and `t[a..b]`
+  on a tensor, `sum`, `max`, `maximum`, `transpose`, `expand`, `@`. So with a weak 7,
+  `(x / 2) * 1.5` is an error and `abs(x / 2) * 1.5` is 4.5.
+
 ### The header
 
 Every object starts with 16 bytes:
@@ -408,7 +417,13 @@ code hold for the whole tensor, as in the seed. So they are the element code in 
 - A weak tensor that meets a typed one takes its element type first, as a scalar does. After a `/`
   it can't become a float: `[7, 8] / 2` plus a `tensor[f32; 2]` is an error (run).
 - Where both the shapes and the element types of two tensors are wrong, the error is about the
-  shapes (run).
+  shapes. **For `@` it is the other way round.** It looks at three things in this order: a side
+  without a dimension, the element types, for which a weak side is converted, and then the inner
+  sizes. So a weak `[300, 1]` `@` an `i8` of 3 says that 300 doesn't fit, and `+` that the shapes
+  don't match (run, also for `unembed`, whose messages name `@`).
+- **`array` of weak items only** gives `i64` numbers, or `f64` ones if an item is a float. The
+  tensor is weak too. Each integer must fit `i64`, where `+` could go up to `u64`: `[a]` with a weak
+  2^63 is an error. With a typed item, the weak ones take its type (run).
 
 ### Empty containers
 
@@ -1399,11 +1414,14 @@ that stays weak until a use gives it a type:
 | `1 << 63`, `b << 1`, `!1` | -2^63, 0, -2 |
 
 **On tensors, in two rounds.** An elementwise op computes the exact result of *every* element first.
-A division by zero, a negative power, or a power past 128 bits stops at that element. Only then is
-the first result that doesn't fit an error. So `[-128, 1] / [-1, 0]` in `i8` reports `1 / 0`, and
-not the 128 before it (run). A loop therefore remembers the first element that doesn't fit, goes on
-to the end, and stops at once only for the other three. `neg`, `abs` and `!` have no such error, and
-can stop at the first.
+Four errors stop at their element: a division by zero, a negative power, a power past 128 bits, and
+a product past 2^127 - 1. The last needs two numbers above `i64`, so `u64` or weak ones. `mul` shows
+it by the top bit of `rdx`, and the message is the other one,
+`` `A * B` overflows `u64`, which holds … ``. Only then is the first result that doesn't fit an
+error. So `[-128, 1] / [-1, 0]` in `i8` reports `1 / 0`, and not the 128 before it, and
+`[2^63, 2^64 - 1] .* [2, 2^64 - 1]` in `u64` reports its second product, not its first (run). A loop
+therefore remembers the first element that doesn't fit, goes on to the end, and stops at once only
+for those four. `neg`, `abs` and `!` have no such error, and can stop at the first.
 
 ### Floats
 

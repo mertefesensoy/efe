@@ -131,6 +131,12 @@ in full without a `_`, and otherwise from its fields. The document treated `enum
 have refused programs that the seed accepts, and the reverse. The second independent check found it, and also that a
 bare name such as `list[@Box]` carries nothing where `Box` has a type parameter.
 
+**Smaller findings of the second check:** the draws of `sample` and `normal`; a product past 2^127 that stops at once;
+the order of the errors of `@`; arguments for a `main` without a parameter; lists of `()`; and the wording of the one
+rule of section 6. Each was run again before it was changed. Layout tables start with a 0 now, and a tensor's numbers
+have a function of their own, `raw.numbers`, so files that copy and free objects never need `raw.plain`. While at it, I
+found which ops pass on the marks of a weak integer.
+
 **F16 is settled:** a lookup in a map takes the keys that `index_set` could store. An earlier version joined the
 key's type with the map's, which accepts a tensor in an empty map. Now both ops call one check.
 
