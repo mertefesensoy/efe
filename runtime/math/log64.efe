@@ -1,0 +1,48 @@
+import math.parts;
+import math.parts64;
+import math.tables;
+
+/// The natural logarithm of `x`, less than 0.55 ulp from the exact value. 0 and -0 give
+/// -infinity, a number below 0 and a NaN the NaN 0x7FF8000000000000.
+///
+/// As `log32`: x = 2^k z with z from 0.691 to 1.383, and z c = 1 + r with c from a table and
+/// |r| <= 1/128, so ln x = k ln 2 - ln c + ln(1 + r).
+pub fn log64(x: f64) -> f64 {
+    let b = to_bits(x);
+    // Zeros, infinities, NaNs and numbers below 0 compute with 1 and get their result last.
+    let usual = parts.mask(wrapping_sub(b, 1) < 0x7FEF_FFFF_FFFF_FFFF);
+    let a = (b & usual) | (to_bits(1.0_f64) & !usual);
+    // A number below the normal range times 2^54 is in it.
+    let tiny = parts.mask(a < 0x0010_0000_0000_0000);
+    let w = (to_bits(f64_from_bits(a) .* 18014398509481984.0) & tiny) | (a & !tiny);
+    let t = wrapping_sub(w, 0x3FE6_2000_0000_0000);
+    let i = (t >> 46) & 63;
+    let k = f64(i64_from_bits(t) >> 52) - f64_from_bits(to_bits(54.0_f64) & tiny);
+    let z = wrapping_sub(w, t & 0xFFF0_0000_0000_0000);
+    // c has 13 bits. So its products with the first 32 bits of z and with the rest are exact,
+    // and r + r_rest is z c - 1.
+    let c = f64_from_bits(parts.at(tables.LOG_INVERSE, i));
+    let z0 = f64_from_bits(z & 0xFFFF_FFFF_FFE0_0000);
+    let r0 = z0 .* c - 1.0;
+    let r1 = (f64_from_bits(z) - z0) .* c;
+    let r = r0 + r1;
+    let r_rest = (r0 - r) + r1;
+    // ln(1 + r) - r, up to r^9 / 9
+    let s = r .* r;
+    let first = r .* tables.PART3 - 0.5;
+    let second = r .* tables.PART5 - 0.25;
+    let third = r .* tables.PART7 - tables.PART6;
+    let fourth = r .* tables.PART9 - 0.125;
+    let tail = s .* (first + s .* (second + s .* (third + s .* fourth)));
+    // `base` is exact, and it is 0 or larger than r. So `lost` is all that `high` lacks.
+    let base = k .* tables.LN2_HI + f64_from_bits(parts.at(tables.LOG_HI, i));
+    let high = base + r;
+    let lost = (base - high) + r;
+    let rest = k .* tables.LN2_LO + f64_from_bits(parts.at(tables.LOG_LO, i));
+    let y = high + (lost + (rest + (r_rest + tail)));
+    let zero = parts.mask(x == 0.0);
+    let infinite = parts.mask(b == 0x7FF0_0000_0000_0000);
+    let ends = (0xFFF0_0000_0000_0000 & zero) | (0x7FF0_0000_0000_0000 & infinite);
+    let all = (to_bits(y) & !(zero | infinite)) | ends;
+    parts64.nan64(!(x >= 0.0), f64_from_bits(all))
+}

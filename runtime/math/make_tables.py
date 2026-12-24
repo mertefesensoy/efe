@@ -71,6 +71,11 @@ def exp_tables():
     yield line("/// 32 / ln 2.", "EXP_SCALE", bits([n / LN2[1], n / LN2[0]]))
     yield line("/// ln 2 / 32 in two parts. The first has at most 40 bits, so a whole number up to 2^13\n/// times it is exact.", "EXP_STEP_HI", high)
     yield line("/// The second part: the rest, to the nearest `f64`.", "EXP_STEP_LO", low)
+    # exp64 has |k| <= 34441, 16 bits, so there the first part may have 37.
+    high, low = split(step, 41)
+    assert F64.value(high).numerator.bit_length() <= 37
+    yield line("/// The same for `f64`: the first part has at most 37 bits, for whole numbers up to 2^16.", "EXP64_STEP_HI", high)
+    yield line("/// The second part.", "EXP64_STEP_LO", low)
     yield table("/// `f64` bits of 2^(i/32).", "EXP_POWER", power)
     yield table("/// `f64` bits of what `EXP_POWER` lacks, as a fraction of it.", "EXP_REST", rest)
 
@@ -96,10 +101,10 @@ def log_tables():
         inverse.append(bits([c, c]))
         high.append(h)
         low.append(l)
-        # What log32 relies on: r = z c - 1 is small, and k ln 2 - ln c is 0 or not below it.
+        # What log32 and log64 rely on: r = z c - 1 is small, and k ln 2 - ln c is 0 or not below it.
         r = max(abs(a * c - 1), abs(b * c - 1))
         assert r <= Fraction(1, 128)
-        for k in range(-151, 129):
+        for k in range(-1075, 1025):
             assert abs(k * LN2_HIGH + F64.value(h)) >= r or (k == 0 and c == 1)
     yield "\n// ----- log -----\n\n"
     yield line("/// ln 2 in two parts. The first is a multiple of 2^-42, as `LOG_HI` is, so sums of `LOG_HI`\n/// and a whole number up to 2^10 times it are exact.", "LN2_HI", bits([LN2_HIGH] * 2))
@@ -112,8 +117,8 @@ def log_tables():
 def turn_tables():
     # The bits of 1 / (2 pi) after the point, below 64 zeros.
     words = [0]
-    ends = [Fraction(2) ** 400 / v / 2 for v in reversed(exact.pi(400))]
-    for i in range(1, 5):
+    ends = [Fraction(2) ** 1500 / v / 2 for v in reversed(exact.pi(1500))]
+    for i in range(1, 20):
         a, b = ((x * 2 ** (64 * i)).__floor__() % 2**64 for x in ends)
         assert a == b
         words.append(a)
@@ -126,11 +131,13 @@ def turn_tables():
         # What sincos.efe relies on: a sine is 0 or not below any cos a r.
         assert i % 32 == 0 or abs(F64.value(sines[i][0])) > Fraction(1, 16)
     yield "\n// ----- sin and cos -----\n\n"
-    yield table("/// The bits of 1 / (2 pi) after the point, 64 in each entry, with 64 zeros before them.", "TURN", words)
+    yield table("/// The bits of 1 / (2 pi) after the point, 64 in each entry, with 64 zeros before them.", "TURN", words[:5])
+    yield table("/// The same for `f64`, with 19 entries after the zeros.", "TURN64", words)
     yield line("/// 2 pi / 2^64, and the same in two parts, of which the first has at most 26 bits.", "TAU", bits(tau))
     yield line("/// The first part.", "TAU_HI", high)
     yield line("/// The second part.", "TAU_LO", low)
     yield line("/// 2^-32.", "UNIT32", bits([Fraction(1, 2**32)] * 2))
+    yield line("/// 2^-64.", "UNIT64", bits([Fraction(1, 2**64)] * 2))
     yield table("/// `f64` bits of the sine of i/64 of a turn, to a multiple of 2^-26.", "SIN_HI", [h for h, _ in sines])
     yield table("/// `f64` bits of what `SIN_HI` lacks.", "SIN_LO", [l for _, l in sines])
 
@@ -138,12 +145,12 @@ def turn_tables():
 def tanh_tables():
     # tanh s = s - s^3/3 + 2 s^5/15 - ..., from t' = 1 - t^2: (n + 1) t[n + 1] = -sum t[i] t[n - i].
     t = [Fraction(0), Fraction(1)]
-    for n in range(1, 13):
+    for n in range(1, 23):
         t.append(-sum(t[i] * t[n - i] for i in range(n + 1)) / (n + 1))
     assert t[3] == Fraction(-1, 3) and t[5] == Fraction(2, 15)
     yield "\n// ----- tanh -----\n\n"
     yield "/// The sizes of the coefficients of s^5, s^7 and so on. The signs alternate, + for s^5.\n"
-    for n in range(5, 14, 2):
+    for n in range(5, 24, 2):
         yield f"pub let TANH{n}: f64 = f64_from_bits(0x{bits([abs(t[n])] * 2):016X});\n"
 
 

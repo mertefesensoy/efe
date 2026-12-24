@@ -25,6 +25,10 @@ pub let EXP_SCALE: f64 = f64_from_bits(0x40471547652B82FE);
 pub let EXP_STEP_HI: f64 = f64_from_bits(0x3F962E42FEFA4000);
 /// The second part: the rest, to the nearest `f64`.
 pub let EXP_STEP_LO: f64 = f64_from_bits(0xBCF8432A1B0E2634);
+/// The same for `f64`: the first part has at most 37 bits, for whole numbers up to 2^16.
+pub let EXP64_STEP_HI: f64 = f64_from_bits(0x3F962E42FEFA0000);
+/// The second part.
+pub let EXP64_STEP_LO: f64 = f64_from_bits(0x3D2CF79ABC9E3B3A);
 /// `f64` bits of 2^(i/32).
 pub let EXP_POWER: tensor[u64; 32] = [
     0x3FF0000000000000, 0x3FF059B0D3158574, 0x3FF0B5586CF9890F, 0x3FF11301D0125B51,
@@ -120,6 +124,14 @@ pub let TURN: tensor[u64; 5] = [
     0x0000000000000000, 0x28BE60DB9391054A, 0x7F09D5F47D4D3770, 0x36D8A5664F10E410,
     0x7F9458EAF7AEF158,
 ];
+/// The same for `f64`, with 19 entries after the zeros.
+pub let TURN64: tensor[u64; 20] = [
+    0x0000000000000000, 0x28BE60DB9391054A, 0x7F09D5F47D4D3770, 0x36D8A5664F10E410,
+    0x7F9458EAF7AEF158, 0x6DC91B8E909374B8, 0x01924BBA82746487, 0x3F877AC72C4A69CF,
+    0xBA208D7D4BAED121, 0x3A671C09AD17DF90, 0x4E64758E60D4CE7D, 0x272117E2EF7E4A0E,
+    0xC7FE25FFF7816603, 0xFBCBC462D6829B47, 0xDB4D9FB3C9F2C26D, 0xD3D18FD9A797FA8B,
+    0x5D49EEB1FAF97C5E, 0xCF41CE7DE294A4BA, 0x9AFED7EC47E35742, 0x1580CC11BF1EDAEA,
+];
 /// 2 pi / 2^64, and the same in two parts, of which the first has at most 26 bits.
 pub let TAU: f64 = f64_from_bits(0x3C1921FB54442D18);
 /// The first part.
@@ -128,6 +140,8 @@ pub let TAU_HI: f64 = f64_from_bits(0x3C1921FB58000000);
 pub let TAU_LO: f64 = f64_from_bits(0xBA6DDE973DCB3B3A);
 /// 2^-32.
 pub let UNIT32: f64 = f64_from_bits(0x3DF0000000000000);
+/// 2^-64.
+pub let UNIT64: f64 = f64_from_bits(0x3BF0000000000000);
 /// `f64` bits of the sine of i/64 of a turn, to a multiple of 2^-26.
 pub let SIN_HI: tensor[u64; 64] = [
     0x0000000000000000, 0x3FB917A6C0000000, 0x3FC8F8B840000000, 0x3FD2940630000000,
@@ -175,3 +189,8 @@ pub let TANH7: f64 = f64_from_bits(0x3FABA1BA1BA1BA1C);
 pub let TANH9: f64 = f64_from_bits(0x3F9664F4882C10FA);
 pub let TANH11: f64 = f64_from_bits(0x3F8226E355E6C23D);
 pub let TANH13: f64 = f64_from_bits(0x3F6D6D3D0E157DE0);
+pub let TANH15: f64 = f64_from_bits(0x3F57DA36452B75E3);
+pub let TANH17: f64 = f64_from_bits(0x3F43558248036744);
+pub let TANH19: f64 = f64_from_bits(0x3F2F57D7734D1664);
+pub let TANH21: f64 = f64_from_bits(0x3F1967E18AFCAFAD);
+pub let TANH23: f64 = f64_from_bits(0x3F0497D8EEA25259);

@@ -1,0 +1,45 @@
+import math.parts;
+import math.parts64;
+import math.tables;
+
+/// e to the power `x`, less than 0.55 ulp from the exact value. A NaN gives the NaN
+/// 0x7FF8000000000000.
+///
+/// As `exp32`: with n the whole number nearest to 32 x / ln 2, x = n ln 2 / 32 + r and
+/// |r| < 0.0109, so e^x = 2^k 2^(i/32) e^r with n = 32 k + i.
+pub fn exp64(x: f64) -> f64 {
+    // Below -746 the result is 0 and above 710 infinity, as at those two. A NaN takes -746.
+    let above = parts.mask(x >= -746.0);
+    let below = parts.mask(x <= 710.0);
+    let edge = (to_bits(-746.0_f64) & !above) | (to_bits(710.0_f64) & above & !below);
+    let d = f64_from_bits((to_bits(x) & above & below) | edge);
+    // Adding 1.5 * 2^52 rounds to a whole number, whose bits are the last ones of the sum.
+    let sum = d .* tables.EXP_SCALE + 6755399441055744.0;
+    let n = to_bits(sum);
+    let whole = sum - 6755399441055744.0;
+    let r = (d - whole .* tables.EXP64_STEP_HI) - whole .* tables.EXP64_STEP_LO;
+    let i = n & 31;
+    let k = i64_from_bits(wrapping_sub(n, 0x4338_0000_0000_0000)) >> 5;
+    let power = f64_from_bits(parts.at(tables.EXP_POWER, i));
+    // e^r - 1 - r, up to r^7 / 7!
+    let s = r .* r;
+    let first = 0.5 + r .* tables.FACT3;
+    let second = tables.FACT4 + r .* tables.FACT5;
+    let third = tables.FACT6 + r .* tables.FACT7;
+    let tail = s .* (first + s .* (second + s .* third));
+    let low = power .* (r + (f64_from_bits(parts.at(tables.EXP_REST, i)) + tail));
+    let y = power + low;
+    let lost = (power - y) + low;
+    // The result is 2^k y. It lies below the normal range where y < `least` = 2^(-1022 - k), and
+    // `least` is 0 for k > 0. Its last bit is then worth as much as that of a number from
+    // `least` to twice that. So adding `least` rounds y to it, once, and with what y lost.
+    let least = f64_from_bits((to_bits(1 - k) & parts.mask(k <= 0)) << 52);
+    let raised = least + y;
+    let coarse = (raised + (((least - raised) + y) + lost)) - least;
+    let z = parts64.pick(parts.mask(y < least), coarse, y);
+    // 2^k in two factors: neither is out of range, and only the second product can be.
+    let half = k >> 1;
+    let up = f64_from_bits(to_bits(half + 1023) << 52);
+    let on = f64_from_bits(to_bits((k - half) + 1023) << 52);
+    parts64.nan64(x != x, (z .* up) .* on)
+}

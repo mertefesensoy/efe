@@ -24,8 +24,12 @@
 //! - `EFE_MATH_MINUTES` is when a run stops taking new parts, 5 unless it is set;
 //! - `EFE_MATH_THREADS` is the number of threads, 4 unless it is set.
 
+#[path = "runtime_math/double.rs"]
+mod double;
 #[path = "runtime_math/exact.rs"]
 mod exact;
+#[path = "runtime_math/exact64.rs"]
+mod exact64;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -39,7 +43,10 @@ use efe_interp::Options;
 use efe_ir::{BinOp, Builtin, Module, OpKind, Region};
 
 /// The modules of `runtime/math`, each after the ones it imports.
-const FILES: &[&str] = &["tables", "parts", "exp", "log", "sincos", "tanh"];
+const FILES: &[&str] = &[
+    "tables", "parts", "exp", "log", "sincos", "tanh", "parts64", "exp64", "log64", "sincos64",
+    "tanh64",
+];
 
 /// A function, its results by integers alone, and what it gives for special arguments.
 struct Function {
@@ -232,12 +239,17 @@ fn compile(wide: bool, entry: &str) -> Module {
     module
 }
 
+/// The imports of an entry: every module of functions.
+fn imports() -> String {
+    FILES[2..].iter().fold(String::new(), |mut out, name| {
+        let _ = writeln!(out, "import math.{name} as {name}_module;");
+        out
+    })
+}
+
 /// The imports of an entry, and the body of its `call`, which picks a function by name.
 fn dispatch() -> (String, String) {
-    let (mut imports, mut body) = (String::new(), String::new());
-    for name in &FILES[2..] {
-        let _ = writeln!(imports, "import math.{name} as {name}_module;");
-    }
+    let (imports, mut body) = (imports(), String::new());
     for f in FUNCTIONS {
         let (n, module) = (f.name, f.module);
         let _ = writeln!(
@@ -338,34 +350,42 @@ fn run(program: &Module, args: &[String]) -> Vec<u8> {
     out
 }
 
-/// The results the wide program printed, `per_line` on each line but a shorter last one.
-fn decode(out: &[u8], per_line: usize) -> Vec<u32> {
+/// The results a wide program printed, `per_line` on each line but a shorter last one. Each
+/// is `width` characters: 7 bits each, the low ones first.
+fn decode(out: &[u8], per_line: usize, width: usize) -> Vec<u64> {
     // Any byte of a result may be `\n`, so the lines are found by their length.
-    out.chunks(5 * per_line + 1)
+    out.chunks(width * per_line + 1)
         .flat_map(|line| {
             let (end, results) = line.split_last().expect("a chunk isn't empty");
-            assert!(*end == b'\n' && results.len() % 5 == 0, "a line ends early");
+            assert!(
+                *end == b'\n' && results.len() % width == 0,
+                "a line ends early"
+            );
             results
-                .chunks_exact(5)
-                .map(|g| g.iter().rev().fold(0, |v, b| v << 7 | u32::from(*b)))
+                .chunks_exact(width)
+                .map(|g| g.iter().rev().fold(0, |v, b| v << 7 | u64::from(*b)))
         })
         .collect()
+}
+
+fn low32(v: u64) -> u32 {
+    u32::try_from(v).expect("32 bits")
 }
 
 fn wide_list(name: &str, t: &str, codes: &[u32]) -> Vec<u32> {
     let mut args = [name, t, "list"].map(str::to_owned).to_vec();
     args.extend(codes.iter().map(u32::to_string));
-    let got = decode(&on_a_large_stack(|| run(&WIDE, &args)), codes.len());
+    let got = decode(&on_a_large_stack(|| run(&WIDE, &args)), codes.len(), 5);
     assert_eq!(got.len(), codes.len());
-    got
+    got.into_iter().map(low32).collect()
 }
 
 /// `count` is below [`STEP`] or a multiple of it. Call it on a large stack.
 fn wide_range(name: &str, t: &str, first: u32, count: usize) -> Vec<u32> {
     let args = [name, t, "range", &first.to_string(), &count.to_string()].map(str::to_owned);
-    let got = decode(&run(&WIDE, &args), count.min(STEP));
+    let got = decode(&run(&WIDE, &args), count.min(STEP), 5);
     assert_eq!(got.len(), count);
-    got
+    got.into_iter().map(low32).collect()
 }
 
 fn scalars(name: &str, codes: &[u32]) -> Vec<u32> {
@@ -428,7 +448,7 @@ fn hex(s: &str) -> u64 {
 }
 
 fn hex32(s: &str) -> u32 {
-    u32::try_from(hex(s)).expect("32 bits")
+    low32(hex(s))
 }
 
 /// A line of `[f32]`: the argument, the nearest result, and the exact one less that, in
@@ -725,15 +745,17 @@ fn only_operations_that_round_alike_everywhere() {
             assert!(fine, "`{name}` does something else: {:?}", op.kind);
         }
     }
-    let (mut functions, mut ops) = (0, 0);
-    for f in &SCALAR.functions {
-        if f.name.starts_with("math.") {
-            functions += 1;
-            walk(&f.name, &f.body, &mut ops);
+    for program in [&SCALAR, &double::SCALAR] {
+        let (mut functions, mut ops) = (0, 0);
+        for f in &program.functions {
+            if f.name.starts_with("math.") {
+                functions += 1;
+                walk(&f.name, &f.body, &mut ops);
+            }
         }
+        println!("{functions} functions with {ops} operations");
+        assert!(functions > 10 && ops > 200);
     }
-    println!("{functions} functions with {ops} operations");
-    assert!(functions > 4 && ops > 60);
 }
 
 /// The integers of `exact.rs` against the reference files, which Python made.

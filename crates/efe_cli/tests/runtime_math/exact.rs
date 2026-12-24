@@ -7,10 +7,10 @@
 //! which gives an upper bound. If both round to the same `f32`, it is the right one.
 
 /// 1, in units of 2^-120.
-const ONE: u128 = 1 << 120;
+pub const ONE: u128 = 1 << 120;
 
 /// ln 2, rounded down: the exact value is less than one unit above it.
-const LN2: u128 = 0xB1_7217_F7D1_CF79_ABC9_E3B3_9803_F2F6;
+pub const LN2: u128 = 0xB1_7217_F7D1_CF79_ABC9_E3B3_9803_F2F6;
 
 /// The one NaN that the functions return, as bits.
 pub const NAN: u32 = 0x7FC0_0000;
@@ -51,7 +51,7 @@ const UNDECIDED: Verdict = Verdict {
 };
 
 /// `a * b`, rounded down. The product must be below 2^128 units.
-fn mul(a: u128, b: u128) -> u128 {
+pub fn mul(a: u128, b: u128) -> u128 {
     const LOW: u128 = u64::MAX as u128;
     let (a1, a0, b1, b0) = (a >> 64, a & LOW, b >> 64, b & LOW);
     let (ll, lh, hl, hh) = (a0 * b0, a0 * b1, a1 * b0, a1 * b1);
@@ -104,7 +104,7 @@ fn parts(bits: u32) -> (u32, i32) {
 }
 
 /// 1, 1/1!, 1/2! and so on, rounded down.
-const FACTORIALS: [u128; 32] = {
+pub const FACTORIALS: [u128; 32] = {
     let mut t = [ONE; 32];
     let (mut n, mut f) = (1, 1_u128);
     while n < 32 {
@@ -116,7 +116,7 @@ const FACTORIALS: [u128; 32] = {
 };
 
 /// 1, 1/3, 1/5 and so on, rounded down.
-const ODDS: [u128; 25] = {
+pub const ODDS: [u128; 25] = {
     let mut t = [ONE; 25];
     let mut n = 1;
     while n < 25 {
@@ -127,7 +127,7 @@ const ODDS: [u128; 25] = {
 };
 
 /// `c[0] + c[1] x + c[2] x^2 + …`, for `x` below 1.
-fn series(c: &[u128], x: u128) -> u128 {
+pub fn series(c: &[u128], x: u128) -> u128 {
     c.iter().rev().fold(0, |sum, c| c + mul(sum, x))
 }
 
@@ -235,7 +235,7 @@ pub fn log(bits: u32) -> Verdict {
 }
 
 /// pi / 2, rounded down.
-const HALF_PI: u128 = 0x0192_1FB5_4442_D184_6989_8CC5_1701_B839;
+pub const HALF_PI: u128 = 0x0192_1FB5_4442_D184_6989_8CC5_1701_B839;
 
 /// The bits of 1 / (2 pi) after the point, 64 in each word, below 64 zeros.
 const TURN: [u64; 6] = [

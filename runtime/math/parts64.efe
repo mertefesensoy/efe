@@ -1,0 +1,31 @@
+// What the `f64` functions share, besides `parts.efe`. The same rule holds: single operations
+// on scalars, without a branch.
+
+import math.parts;
+
+/// The first 26 bits of a number, so that the product of two such numbers is exact.
+pub fn head(x: f64) -> f64 {
+    f64_from_bits(to_bits(x) & 0xFFFF_FFFF_F800_0000)
+}
+
+/// `a` where all bits of `m` are set, and `b` where none is.
+pub fn pick(m: u64, a: f64, b: f64) -> f64 {
+    f64_from_bits((to_bits(a) & m) | (to_bits(b) & !m))
+}
+
+/// `y`, or where `c` holds the one NaN that every `f64` function here returns.
+pub fn nan64(c: bool, y: f64) -> f64 {
+    let m = parts.mask(c);
+    f64_from_bits((to_bits(y) & !m) | (0x7FF8_0000_0000_0000 & m))
+}
+
+/// The upper 64 bits of a product of 128.
+pub fn high_product(x: u64, y: u64) -> u64 {
+    let x0 = x & 0xFFFF_FFFF;
+    let x1 = x >> 32;
+    let y0 = y & 0xFFFF_FFFF;
+    let y1 = y >> 32;
+    let middle = x1 .* y0 + ((x0 .* y0) >> 32);
+    let carried = x0 .* y1 + (middle & 0xFFFF_FFFF);
+    x1 .* y1 + (middle >> 32) + (carried >> 32)
+}

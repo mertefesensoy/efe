@@ -1,0 +1,375 @@
+//! Bounds around exact results for `f64` arguments, from integers alone, and the error of a
+//! computed result. As in `exact.rs`, a unit is 2^-120 and every step rounds down.
+
+use super::exact::{FACTORIALS, HALF_PI, LN2, ODDS, ONE, mul, series};
+
+/// The one NaN that the functions return, as bits.
+pub const NAN: u64 = 0x7FF8_0000_0000_0000;
+pub const INFINITY: u64 = 0x7FF0_0000_0000_0000;
+const SIGN: u64 = 1 << 63;
+/// The bits of 2^-40. Below it a first term is enough.
+const TINY: u64 = (1023 - 40) << 52;
+
+/// What is known about an exact result.
+#[derive(Debug, Clone, Copy)]
+pub enum Exact {
+    /// It is this number, as bits, or rounds to it from very far away.
+    Is(u64),
+    /// Its size is from `low` to `low + above` units, times 2^`e`.
+    Near {
+        negative: bool,
+        low: u128,
+        above: u128,
+        e: i32,
+    },
+}
+
+/// How far `got` is from the exact result, in steps between `f64`s there. At most: the width of
+/// the bounds is added.
+pub fn error(got: u64, exact: Exact) -> f64 {
+    let (negative, low, above, e) = match exact {
+        Exact::Is(bits) => {
+            let same =
+                got == bits || (f64::from_bits(got).is_nan() && f64::from_bits(bits).is_nan());
+            return if same { 0.0 } else { f64::INFINITY };
+        }
+        Exact::Near {
+            negative,
+            low,
+            above,
+            e,
+        } => (negative, low, above, e),
+    };
+    let size = got & !SIGN;
+    if size > INFINITY || (got & SIGN != 0) != negative || low == 0 {
+        return f64::INFINITY;
+    }
+    // The exponents of a unit, of the exact result's last bit, and of `got`'s.
+    let unit = e - 120;
+    let top = 128 - low.leading_zeros() as i32 + unit;
+    if top > 1024 {
+        // 2^1024 or more
+        return if size == INFINITY { 0.0 } else { f64::INFINITY };
+    }
+    let step = (top - 53).max(-1074) - unit;
+    // Infinity stands for 2^1024.
+    let (m, last) = parts(size);
+    let shift = last - unit;
+    let value = match shift {
+        _ if m == 0 => 0,
+        0.. if shift < m.leading_zeros() as i32 => m << shift,
+        -127..0 => m >> -shift,
+        _ => return f64::INFINITY,
+    };
+    let off = value.abs_diff(low) + above;
+    #[allow(clippy::cast_precision_loss)]
+    let off = off as f64;
+    off / 2.0_f64.powi(step)
+}
+
+/// The size of a finite `f64` as (mantissa, exponent): `m * 2^e`. Infinity counts as 2^1024.
+fn parts(bits: u64) -> (u128, i32) {
+    let (e, m) = ((bits >> 52 & 0x7FF) as i32, bits & 0xF_FFFF_FFFF_FFFF);
+    if e == 0 {
+        (u128::from(m), -1074)
+    } else {
+        (u128::from(m | 1 << 52), e - 1075)
+    }
+}
+
+/// The size of `bits` in units, as (v, e) with v from 2^119 to 2^120: it is v 2^(e - 120).
+fn large(bits: u64) -> (u128, i32) {
+    let (m, e) = parts(bits);
+    let shift = m.leading_zeros() - 8;
+    (m << shift, e + 120 - shift as i32)
+}
+
+/// e^x for x = m 2^e, or for minus that, as (v, k): the result is from v to v + 2^12 units,
+/// times 2^k. x is below 750.
+///
+/// As `power` in `exact.rs`. x itself can be too large for units in 128 bits, but r isn't. So the
+/// subtraction is done modulo 2^128. In units, r can be low by up to k + 1 <= 1078, plus 1 for a
+/// bit of x below a unit. So s = r / 64 is low by up to 18, and with the series 26. Six squarings
+/// make that less than 64 * 2 * (26 + 1) < 2^12.
+fn power(m: u128, e: i32, negative: bool) -> (u128, i32) {
+    let shift = e + 120;
+    let size = match shift {
+        0..128 => m << shift,
+        -127..0 => m >> -shift,
+        _ => 0, // below a unit
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let about = m as f64 * 2.0_f64.powi(e.max(-200)) / std::f64::consts::LN_2;
+    #[allow(clippy::cast_possible_truncation)]
+    let mut k = about as i32;
+    let multiple = |k: i32| LN2.wrapping_mul(u128::from(k.unsigned_abs()));
+    // The estimate of k can be off by one where r is next to 0 or ln 2.
+    let mut r = size.wrapping_sub(multiple(k));
+    if r > u128::MAX / 2 {
+        k -= 1;
+        r = r.wrapping_add(LN2);
+    } else if r >= LN2 {
+        k += 1;
+        r -= LN2;
+    }
+    if negative {
+        r = LN2 - r;
+        k = -k - 1;
+        r = r.saturating_sub(1);
+    } else {
+        r = r.saturating_sub(k as u128);
+    }
+    let mut v = series(&FACTORIALS[..18], r >> 6);
+    for _ in 0..6 {
+        v = mul(v, v);
+    }
+    (v, k)
+}
+
+/// e^x.
+pub fn exp(bits: u64) -> Exact {
+    let x = f64::from_bits(bits);
+    if x.is_nan() {
+        return Exact::Is(NAN);
+    }
+    // e^710 > 2^1024 and e^-746 < 2^-1075, half of the smallest f64.
+    if x >= 710.0 {
+        return Exact::Is(INFINITY);
+    }
+    if x <= -746.0 {
+        return Exact::Is(0);
+    }
+    let (m, e) = parts(bits & !SIGN);
+    let (low, e) = power(m, e, x < 0.0);
+    Exact::Near {
+        negative: false,
+        low,
+        above: 1 << 12,
+        e,
+    }
+}
+
+/// ln x, as `log` in `exact.rs`: k ln 2 + ln m, where m = a / b is from 0.707 to 1.415.
+///
+/// The size of ln m is low by under 6 units. k ln 2 can be too large for 128 bits, so where k
+/// isn't 0 the unit is 2^-116, and each of the two is low by 1 more, and by up to |k| for `LN2`.
+pub fn log(bits: u64) -> Exact {
+    if bits & !SIGN == 0 {
+        return Exact::Is(SIGN | INFINITY);
+    }
+    if bits > INFINITY {
+        return Exact::Is(NAN);
+    }
+    if bits == INFINITY {
+        return Exact::Is(INFINITY);
+    }
+    let (m, e) = parts(bits);
+    let shift = m.leading_zeros() - 75;
+    let a = m << shift;
+    let (b, k) = if a < 0x16_A09E_667F_3BCD {
+        (1 << 52, e - shift as i32 + 52)
+    } else {
+        (1 << 53, e - shift as i32 + 53)
+    };
+    if a == b && k == 0 {
+        return Exact::Is(0);
+    }
+    let (up, down) = (a.abs_diff(b) << 74, a + b);
+    let z = ((up / down) << 46) + ((up % down) << 46) / down;
+    let size = 2 * mul(z, series(&ODDS, mul(z, z)));
+    if k == 0 {
+        return Exact::Near {
+            negative: a < b,
+            low: size,
+            above: 6,
+            e: 0,
+        };
+    }
+    let turns = u128::from(k.unsigned_abs());
+    let whole = turns * (LN2 >> 4);
+    let low = if (k > 0) == (a >= b) {
+        whole + (size >> 4)
+    } else {
+        whole - (size >> 4) - 2
+    };
+    Exact::Near {
+        negative: k < 0,
+        low,
+        above: turns + 4,
+        e: 4,
+    }
+}
+
+/// The bits of 1 / (2 pi) after the point, 64 in each word, below 128 zeros.
+const TURN: [u64; 23] = [
+    0,
+    0,
+    0x28BE_60DB_9391_054A,
+    0x7F09_D5F4_7D4D_3770,
+    0x36D8_A566_4F10_E410,
+    0x7F94_58EA_F7AE_F158,
+    0x6DC9_1B8E_9093_74B8,
+    0x0192_4BBA_8274_6487,
+    0x3F87_7AC7_2C4A_69CF,
+    0xBA20_8D7D_4BAE_D121,
+    0x3A67_1C09_AD17_DF90,
+    0x4E64_758E_60D4_CE7D,
+    0x2721_17E2_EF7E_4A0E,
+    0xC7FE_25FF_F781_6603,
+    0xFBCB_C462_D682_9B47,
+    0xDB4D_9FB3_C9F2_C26D,
+    0xD3D1_8FD9_A797_FA8B,
+    0x5D49_EEB1_FAF9_7C5E,
+    0xCF41_CE7D_E294_A4BA,
+    0x9AFE_D7EC_47E3_5742,
+    0x1580_CC11_BF1E_DAEA,
+    0xFC33_EF08_26BD_0D87,
+    0x6A78_E458_57B9_86C2,
+];
+
+/// The sine of a size for `quarter` 0, and its cosine for 1. The size is from 2^-40 on and
+/// finite.
+///
+/// As `wave` in `exact.rs`, with 256 bits of 1 / (2 pi). F, what is left of the quarter, is
+/// 1 - F where that is smaller, and is kept as a number of 128 bits times 2^-zeros. So a tiny F
+/// is as precise as any other. In units, t = F pi/2 is low by under 6 before the shift.
+fn wave(bits: u64, quarter: u64) -> Exact {
+    let (m, e) = parts(bits);
+    let from = usize::try_from(e + 128).expect("not below 2^-40");
+    let (j, k) = (from / 64, from % 64);
+    let mut product = [0_u64; 4];
+    let mut carry = 0;
+    for i in (0..4).rev() {
+        let two = u128::from(TURN[j + i]) << 64 | u128::from(TURN[j + i + 1]);
+        let sum = m * (two << k >> 64) + carry;
+        product[i] = sum as u64;
+        carry = sum >> 64;
+    }
+    let pair = |i: usize| u128::from(product[i]) << 64 | u128::from(product[i + 1]);
+    let quarter = (product[0] >> 62) + quarter;
+    let (mut high, mut low) = (pair(0) << 2 | u128::from(product[2] >> 62), pair(2) << 2);
+    let mirrored = high >> 127 == 1;
+    if mirrored {
+        low = (!low).wrapping_add(1);
+        high = (!high).wrapping_add(u128::from(low == 0));
+    }
+    let zeros = high.leading_zeros();
+    assert!((1..100).contains(&zeros), "an angle too near to pi/2 k");
+    let f = high << zeros | low >> (128 - zeros);
+    let long = mul(f >> 8, HALF_PI);
+    let t = long >> zeros;
+    let z = mul(t, t);
+    let odd = usize::from((quarter & 1 == 1) == mirrored);
+    let sum = (0..16)
+        .rev()
+        .fold(0, |sum, n| FACTORIALS[2 * n + odd] - mul(z, sum));
+    let (v, e) = if odd == 1 {
+        (mul(long, sum), -(zeros as i32))
+    } else {
+        (sum, 0)
+    };
+    // Off by under 6 + 1.58 * 13 + 1 < 40 either way.
+    Exact::Near {
+        negative: quarter & 2 == 2,
+        low: v - 40,
+        above: 80,
+        e,
+    }
+}
+
+/// `exact` for a positive argument, with the sign of `bits`: for sin and tanh.
+fn with_sign(exact: Exact, bits: u64) -> Exact {
+    match exact {
+        Exact::Is(v) => Exact::Is(v ^ bits & SIGN),
+        Exact::Near {
+            negative,
+            low,
+            above,
+            e,
+        } => Exact::Near {
+            negative: negative ^ (bits & SIGN != 0),
+            low,
+            above,
+            e,
+        },
+    }
+}
+
+/// A size below 2^-40, less up to 2^-80 of it.
+fn nearly(size: u64) -> Exact {
+    let (v, e) = large(size);
+    let less = (v >> 80) + 1;
+    Exact::Near {
+        negative: false,
+        low: v - less,
+        above: less,
+        e,
+    }
+}
+
+/// sin x.
+pub fn sin(bits: u64) -> Exact {
+    let size = bits & !SIGN;
+    let exact = match size {
+        INFINITY.. => return Exact::Is(NAN),
+        0 => Exact::Is(0),
+        1..TINY => nearly(size), // x - x^3/6
+        _ => wave(size, 0),
+    };
+    with_sign(exact, bits)
+}
+
+/// cos x.
+pub fn cos(bits: u64) -> Exact {
+    let size = bits & !SIGN;
+    match size {
+        INFINITY.. => Exact::Is(NAN),
+        0 => Exact::Is(1.0_f64.to_bits()),
+        1..TINY => Exact::Near {
+            negative: false,
+            low: ONE - (1 << 39), // 1 - x^2/2
+            above: 1 << 39,
+            e: 0,
+        },
+        _ => wave(size, 1),
+    }
+}
+
+/// tanh x = (E - 1) / (E + 1), with E = e^(2 |x|), as in `exact.rs`.
+pub fn tanh(bits: u64) -> Exact {
+    let size = bits & !SIGN;
+    let exact = match f64::from_bits(size) {
+        x if x.is_nan() => return Exact::Is(NAN),
+        0.0 => Exact::Is(0),
+        _ if size < TINY => nearly(size), // x - x^3/3
+        // 1 - tanh 40 < 2 e^-80 < 2^-114
+        x if x >= 40.0 => Exact::Near {
+            negative: false,
+            low: ONE - (1 << 6),
+            above: 1 << 6,
+            e: 0,
+        },
+        _ => {
+            let (m, e) = parts(size);
+            let (v, k) = power(m, e + 1, false);
+            let one = ONE >> k;
+            let (mut rest, below) = (v - one, v + one);
+            let mut q = 0;
+            for _ in 0..120 {
+                rest <<= 1;
+                q <<= 1;
+                if rest >= below {
+                    rest -= below;
+                    q |= 1;
+                }
+            }
+            Exact::Near {
+                negative: false,
+                low: q,
+                above: 1 << 12,
+                e: 0,
+            }
+        }
+    };
+    with_sign(exact, bits)
+}
