@@ -156,6 +156,7 @@ HEADER = """\
 # [f16], [bf16]: line n has the hash of the results of the patterns 256 n to 256 n + 255:
 #   FNV-1a, 64 bits, over each result's low byte and then its high byte.
 # A narrow type's result is the f32 result, correctly rounded, rounded again to the type.
+# Every NaN stands here as one pattern: 7f in f8e4m3, 7e in f8e5m2, 7e00 in f16, 7fc0 in bf16.
 """
 
 
@@ -177,6 +178,8 @@ def text(name):
                     out.append(f"{code:0{t.width // 4}x} {result:0{t.width // 4}x} {rest}\n")
     for t in NARROW:
         out.append(f"\n[{t.name}]\n")
+        # A result that is a NaN goes in as the type's one fixed NaN (`Type.nan`). Whoever
+        # compares with it has to turn every NaN into that one first.
         results = [narrow(f(code, t, F32), t) for code in range(1 << t.width)]
         if t.width == 8:
             rows = (" ".join(f"{v:02x}" for v in results[i : i + 16]) for i in range(0, 256, 16))

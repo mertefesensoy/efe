@@ -7,6 +7,7 @@
 # [f16], [bf16]: line n has the hash of the results of the patterns 256 n to 256 n + 255:
 #   FNV-1a, 64 bits, over each result's low byte and then its high byte.
 # A narrow type's result is the f32 result, correctly rounded, rounded again to the type.
+# Every NaN stands here as one pattern: 7f in f8e4m3, 7e in f8e5m2, 7e00 in f16, 7fc0 in bf16.
 
 [f32]
 # any result
