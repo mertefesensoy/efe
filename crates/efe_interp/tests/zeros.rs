@@ -1,4 +1,6 @@
-//! Which zero an operation gives: a sum of nothing is `0.0` (decision 301).
+//! Which zero an operation gives: a sum of nothing is `0.0` (decision 301), and the
+//! maximum and minimum of equal numbers is the first of them (decision 302). Both
+//! depended on the standard library, and the second on the platform.
 
 mod common;
 
@@ -52,4 +54,116 @@ layer Fixed { buffer w: tensor[f32; 1]; }
 fn main() { print(norm(Empty(w: zeros(0))), norm(Fixed(w: ones(1)))); }
 ";
     assert_eq!(run(src), "0.0 0.0\n");
+}
+
+/// The first of the largest numbers (`max`) or smallest, or NaN if there is one.
+fn first(items: &[f64], max: bool) -> f64 {
+    if items.iter().any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
+    let beats = |x: f64, y: f64| if max { x > y } else { x < y };
+    let best = |x: &&f64| !items.iter().any(|y| beats(*y, **x));
+    *items.iter().find(best).expect("an item")
+}
+
+/// How the programs print a number: its bits, or `NaN`.
+fn shown(x: f64, single: bool) -> String {
+    if x.is_nan() {
+        "NaN".to_owned()
+    } else if single {
+        (x as f32).to_bits().to_string()
+    } else {
+        x.to_bits().to_string()
+    }
+}
+
+fn written(items: &[f64]) -> String {
+    let one = |x: &f64| match *x {
+        x if x.is_nan() => "nan".to_owned(),
+        x if x == f64::INFINITY => "inf".to_owned(),
+        x if x == f64::NEG_INFINITY => "-inf".to_owned(),
+        x => format!("{x:?}"),
+    };
+    format!("[{}]", items.iter().map(one).collect::<Vec<_>>().join(", "))
+}
+
+/// `max`, `min`, `maximum` and `minimum` against `first`, bit by bit: zeros of both
+/// signs in every order, up to 40 items, alone and with an axis, in `f32` and `f64`.
+#[test]
+fn the_first_of_equal_numbers() {
+    let mut state = 0x5EED_2026_1224_u64;
+    let mut next = |n: usize| {
+        // xorshift64
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % n
+    };
+    // Both orders of two zeros, then longer rows: only zeros, and mixtures.
+    let mut rows = vec![vec![0.0, -0.0], vec![-0.0, 0.0]];
+    for n in [3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 40] {
+        for zero in [0.0, -0.0] {
+            let mut row = vec![-zero; n];
+            row[0] = zero;
+            rows.push(row.clone());
+            row.reverse();
+            rows.push(row);
+        }
+        for kinds in [2, 4, 6, 7] {
+            let of = [
+                0.0,
+                -0.0,
+                1.0,
+                -1.0,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NAN,
+            ];
+            rows.push((0..n).map(|_| of[next(kinds)]).collect());
+            // All of one sign, so that the zeros are the extreme ones.
+            let up = [0.0, -0.0, 2.0];
+            let row: Vec<f64> = (0..n).map(|_| up[next(3)]).collect();
+            rows.push(row.iter().map(|x| -x).collect());
+            rows.push(row);
+        }
+    }
+    for (t, single) in [("f32", true), ("f64", false)] {
+        let mut src = format!(
+            "fn show(x: {t}) {{ if x == x {{ print(to_bits(x)); }} else {{ print(\"NaN\"); }} }}
+fn all(x: tensor[{t}; _]) {{ for i in 0..len(x) {{ show(x[i]); }} }}
+fn main() {{
+    let inf = {t}(1.0 / 0.0);
+    let nan = {t}(0.0 / 0.0);
+"
+        );
+        let mut want = Vec::new();
+        for row in &rows {
+            let turned: Vec<f64> = row.iter().rev().copied().collect();
+            src.push_str(&format!(
+                "    {{ let a: tensor[{t}; _] = {}; let b: tensor[{t}; _] = {};
+    show(max(a)); show(min(a)); show(max(b)); show(min(b));
+    all(max([a, b], axis: 1)); all(min([a, b], axis: 1));
+    all(max([a, b], axis: 0)); all(min([a, b], axis: 0));
+    all(maximum(a, b)); all(minimum(a, b)); }}
+",
+                written(row),
+                written(&turned)
+            ));
+            let ends = |r: &[f64]| [first(r, true), first(r, false)];
+            let ([a, b], [c, d]) = (ends(row), ends(&turned));
+            want.extend([a, b, c, d, a, c, b, d]);
+            let pairs = || row.iter().zip(&turned).map(|(x, y)| [*x, *y]);
+            for _ in ["with an axis", "of two tensors"] {
+                want.extend(pairs().map(|p| first(&p, true)));
+                want.extend(pairs().map(|p| first(&p, false)));
+            }
+        }
+        src.push_str("}\n");
+        let got = run(&src);
+        let want: Vec<String> = want.into_iter().map(|x| shown(x, single)).collect();
+        assert_eq!(got.lines().count(), want.len());
+        for (i, (g, w)) in got.lines().zip(&want).enumerate() {
+            assert_eq!(g, w, "{t}, number {i}");
+        }
+    }
 }

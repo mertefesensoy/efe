@@ -551,12 +551,11 @@ fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let (la, lb) = (a.len().max(1), b.len().max(1));
     let pick = |x: f64, y: f64| {
         if x.is_nan() || y.is_nan() {
-            f64::NAN
-        } else if (x >= y) == max {
-            x
-        } else {
-            y
+            return f64::NAN;
         }
+        // The first of two equal numbers, which `0.0` and `-0.0` are (decision 302).
+        let first = if max { x >= y } else { x <= y };
+        if first { x } else { y }
     };
     let data = match dt {
         ElemType::Num(d) if is_float(d) => {
@@ -660,6 +659,28 @@ fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail
     Ok(t)
 }
 
+/// The first of `n` numbers, at least one, that no other is `better` than, or `nan` if
+/// one is a NaN. `0.0` and `-0.0` are equal, so the first of them stays (decision 302).
+/// The standard library's `max` and `min` may give either, and do so by platform.
+fn first_best<T: Copy + PartialOrd>(
+    n: usize,
+    nan: T,
+    get: impl Fn(usize) -> T,
+    better: impl Fn(T, T) -> bool,
+) -> T {
+    let mut best = get(0);
+    for k in 0..n {
+        let x = get(k);
+        if x.partial_cmp(&x).is_none() {
+            return nan;
+        }
+        if better(x, best) {
+            best = x;
+        }
+    }
+    best
+}
+
 /// The sum of `n` numbers, from the first to the last, and `0.0` if there are none
 /// (decision 301). It starts from the first number, so a sum of nothing but `-0.0` is
 /// `-0.0`. The standard library's `sum` of nothing is `-0.0`.
@@ -678,20 +699,8 @@ fn fold(func: Builtin, n: usize, get: impl Fn(usize) -> f64) -> f64 {
         Builtin::Sum => total(n, get),
         Builtin::Mean => total(n, get) / n as f64,
         Builtin::Norm => total(n, |k| get(k) * get(k)).sqrt(),
-        Builtin::Max => (0..n).map(&get).fold(f64::NEG_INFINITY, |a, b| {
-            if a.is_nan() || b.is_nan() {
-                f64::NAN
-            } else {
-                a.max(b)
-            }
-        }),
-        _ => (0..n).map(&get).fold(f64::INFINITY, |a, b| {
-            if a.is_nan() || b.is_nan() {
-                f64::NAN
-            } else {
-                a.min(b)
-            }
-        }),
+        Builtin::Max => first_best(n, f64::NAN, get, |x, best| x > best),
+        _ => first_best(n, f64::NAN, get, |x, best| x < best),
     }
 }
 
@@ -700,20 +709,8 @@ fn fold32(func: Builtin, n: usize, get: impl Fn(usize) -> f32) -> f32 {
         Builtin::Sum => total(n, get),
         Builtin::Mean => total(n, get) / n as f32,
         Builtin::Norm => total(n, |k| get(k) * get(k)).sqrt(),
-        Builtin::Max => (0..n).map(&get).fold(f32::NEG_INFINITY, |a, b| {
-            if a.is_nan() || b.is_nan() {
-                f32::NAN
-            } else {
-                a.max(b)
-            }
-        }),
-        _ => (0..n).map(&get).fold(f32::INFINITY, |a, b| {
-            if a.is_nan() || b.is_nan() {
-                f32::NAN
-            } else {
-                a.min(b)
-            }
-        }),
+        Builtin::Max => first_best(n, f32::NAN, get, |x, best| x > best),
+        _ => first_best(n, f32::NAN, get, |x, best| x < best),
     }
 }
 
