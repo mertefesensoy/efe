@@ -89,7 +89,7 @@ const STATEMENTS: &[(&str, &str)] = &[
     ("pop", "if len(a) > 0 { a = pop(a); }"),
     ("pop untyped", "if len(x) > 1 { x = pop(x); }"),
     ("slice", "a = a[len(a) / 2..];"),
-    ("slice untyped", "x = x[..len(x) / 2 + 1];"),
+    ("slice untyped", "x = x[..(len(x) + 1) / 2];"),
     ("concat", "a = cap(concat($l, $l));"),
     ("concat unknown", "o = cap(concat($o, $o));"),
     ("reverse", "a = reverse($l);"),
@@ -126,6 +126,27 @@ const STATEMENTS: &[(&str, &str)] = &[
         "let mut z = u(two(two($w, $w), two($w, $w))); z[0] = push(z[0], $b); print(z);",
     ),
     ("gain at a type", "let z = two($w, $w); a = z; print(z, a);"),
+    ("own item", "if len(a) > 0 { a[0] = a[0] / 2; }"),
+    (
+        "own row item",
+        "if len(g[1]) > 0 { g[1][0] = g[1][0] / 2; }",
+    ),
+    (
+        "gain, item out",
+        "w = two($w, $w); w[0] = u8(w[0]); print(w, !w[1]); w = push(w, $w);",
+    ),
+    (
+        "gain, last item out",
+        "let mut z: list[_] = two($w, $w); z[1] = u8(z[1]); z = push(z, $w); print(z, !z[0], !z[2]);",
+    ),
+    (
+        "gain in a field, item out",
+        "h = H(v: u(1), l: two($w, $w), n: n); h.l[0] = u8(h.l[0]); h.l = push(h.l, $w); print(h, !h.l[1]);",
+    ),
+    (
+        "gain in a row, item out",
+        "r = two(two($w, $w), two($w, $w)); r[1][0] = u8(r[1][0]); r[1] = push(r[1], $w); print(r, !r[0][1], !r[1][1]);",
+    ),
     (
         "write generic field",
         "h.v = 7_u8; h.l = push(h.l, $w); print(h); h.l = two($w, $w);",
@@ -239,6 +260,10 @@ const RISKS: &[&str] = &[
     "x = concat(two(1, 300), u(a));",
     "x = two(1, 300); x[0] = 7_u8;",
     "x = push(two(1, 300), 7_u8);",
+    "w = two(1, 300); w[0] = u8(w[0]);",
+    "w = two(300, 1); w[0] = u8(w[0]);",
+    "r = two(two(1, 2), two(3, 300)); r[1][0] = u8(r[1][0]);",
+    "h = H(v: u(1), l: two(300, 1), n: 1); h.l[1] = u8(h.l[1]);",
     "a = u(li);",
     "a = two(1, 256);",
     "a = u(two(1.0, 2.0));",

@@ -269,6 +269,34 @@ fn a_list_of_untyped_numbers_gains_the_type() {
             "let mut p = u(P(l: two(1, 2), k: 0)); p.l = push(p.l, 9_u8); print(p, !p.l[0]);",
             "P(l: [1, 2, 9], k: 0) 254\n",
         ),
+        (
+            "let mut l: list[_] = two(1, 2); l[0] = u8(l[0]); print(l, !l[1]); l = push(l, u(3)); print(l, !l[2]);",
+            "[1, 2] 253\n[1, 2, 3] 252\n",
+        ),
+        (
+            "let mut l: list[_] = two(1, 2); l[1] = i64(l[1]); print(l); l = push(l, u(3)); print(l, l == u(n));",
+            "[1, 2]\n[1, 2, 3] false\n",
+        ),
+        (
+            "let mut l: list[_] = two(1, 300); l[0] = u8(l[0]); print(l);",
+            "error: item 1 is 300, and `u8` holds only 0 to 255\n  at `l[0]`\n",
+        ),
+        (
+            "let mut l: list[_] = two(300, 1); l[0] = u8(l[0]); print(l);",
+            "error: can't convert 300 to `u8`, which holds 0 to 255\n  at `u8(l[0])`\n",
+        ),
+        (
+            "let mut p: P[_] = u(P(l: two(1, 2), k: 0)); p.l[1] = u8(p.l[1]); p.l = push(p.l, u(9)); print(p, !p.l[0]);",
+            "P(l: [1, 2, 9], k: 0) 254\n",
+        ),
+        (
+            "let mut g: list[list[_]] = two(two(1, 2), two(3, 4)); g[1][0] = u8(g[1][0]); g[1] = push(g[1], u(5)); print(g, !g[1][1], !g[0][1]);",
+            "[[1, 2], [3, 4, 5]] 251 253\n",
+        ),
+        (
+            "let mut g: list[list[_]] = two(two(1, 300), two(3, 4)); g[1][0] = u8(g[1][0]); print(g);",
+            "error: item 1 is 300, and `u8` holds only 0 to 255\n  at `g[1]`\n",
+        ),
     ]);
 }
 
@@ -317,6 +345,10 @@ fn lists_are_read_and_changed() {
         (
             "let mut x = b; for y in x { x = push(x, y); } print(x, len(x));",
             "[1, 200, 1, 200] 4\n",
+        ),
+        (
+            "let mut x = b; x[0] = x[0] + 1; x[1] = x[1] / 3; print(x, b); x[1] = x[1] - 67;",
+            "[2, 66] [1, 200]\nerror: `-` overflows `u8`: -1 is outside 0 to 255\n  at `x[1] - 67`\n  help: convert to a wider type first, as in `i64(x)`\n",
         ),
         (
             "let mut x = b; x = insert(x, 2, 5); x = insert(x, 0, 6); x = remove(x, 1); x = pop(x); print(x);",
