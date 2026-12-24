@@ -167,3 +167,75 @@ fn main() {{
         }
     }
 }
+
+/// `maximum` and `minimum` convert their operands as `+` does, and then compare
+/// (decision 304).
+#[test]
+fn operands_are_converted_before_they_are_compared() {
+    let with = |body: &str| {
+        run(&format!(
+            "fn hide(x) -> _ {{ x }}\nfn mx(a, b) -> _ {{ maximum(a, b) }}\n\
+             fn mn(a, b) -> _ {{ minimum(a, b) }}\nfn main() {{ {body} }}\n"
+        ))
+    };
+    // The scalar is a tie in `f16` once it is an `f32`, and above it in `f64`.
+    let tie = "let s = 1.0004882812509095_f64; let t = f16([1.0]); ";
+    assert_eq!(
+        with(&format!(
+            "{tie} print(to_bits(maximum(t, s)), to_bits(maximum(s, t)), \
+             to_bits(minimum(f16([2.0]), s)), to_bits(f16([0.0]) + s));"
+        )),
+        "[15360] [15360] [15360] [15360]\n"
+    );
+    // The scalar becomes `0.0`, equal to the `-0.0` before it.
+    assert_eq!(
+        with(
+            "let m = f32([-0.0]); print(to_bits(maximum(m, 1e-59_f64)), \
+             to_bits(maximum(1e-59_f64, m)), to_bits(minimum(m, 1e-59_f64)));"
+        ),
+        "[2147483648] [0] [2147483648]\n"
+    );
+    // `f64` isn't narrowed, and an `f32` scalar beside it is exact.
+    assert_eq!(
+        with(
+            "print(maximum(f64([1.0]), 1.0000000000000002_f64), \
+             maximum(f64([0.1]), 0.1_f32) == f64([0.1_f32]));"
+        ),
+        "[1.0000000000000002] [true]\n"
+    );
+    // Integers: only the result must fit.
+    assert_eq!(
+        with(
+            "print(mn(u8([200]), 300_i64), mx(u8([200]), -1_i64), mn(i4([7]), 9_u64)); \
+             print(mx(9223372036854775808, 1), mn(9223372036854775808, 1));"
+        ),
+        "[200] [200] [7]\n9223372036854775808 1\n"
+    );
+    for (body, says) in [
+        ("print(mx(u8([200]), 300_i64));", "`maximum` overflows `u8`"),
+        ("print(mn(u8([200]), -1_i64));", "`minimum` overflows `u8`"),
+        ("print(mx(u8([200]), 300));", "can't convert 300 to `u8`"),
+    ] {
+        let src = format!(
+            "fn mx(a, b) -> _ {{ maximum(a, b) }}\nfn mn(a, b) -> _ {{ minimum(a, b) }}\n\
+             fn main() {{ {body} }}\n"
+        );
+        let e = common::error(&src);
+        assert!(e.contains(says), "{e}");
+    }
+}
+
+/// The gradient sees the tie that the comparison saw, and splits it.
+#[test]
+fn a_tie_after_the_conversion_splits_the_gradient() {
+    let src = "\
+fn of(x: tensor[f32; 2], s: f64) -> tensor[f32; 2] { grad(sum(maximum(x, s)), wrt: x) }
+fn untyped(x: tensor[f32; 2], s) -> tensor[f32; 2] { grad(sum(minimum(x, s)), wrt: x) }
+fn main() {
+    print(of([0.1, 5.0], 0.1_f64));
+    print(untyped([0.1, 5.0], 0.1));
+    print(of([1.0, 5.0], 2.0_f64));
+}
+";
+    assert_eq!(run(src), "[0.5, 1.0]\n[0.5, 0.0]\n[0.0, 1.0]\n");
+}

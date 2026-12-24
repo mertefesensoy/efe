@@ -540,6 +540,17 @@ fn round_like(
     map_float(x, name, f32fn, f64fn)
 }
 
+/// What `maximum` and `minimum` compare of a float operand, for a result of type `dt`:
+/// the number in the `f32` or `f64` that `dt` computes in, as `+` converts it (decision
+/// 304). The gradient decides ties on the same numbers.
+pub(crate) fn compared_as(dt: ElemType) -> fn(f64) -> f64 {
+    if dt == ElemType::Num(Dtype::F64) {
+        |x| x
+    } else {
+        |x| f64::from(x as f32)
+    }
+}
+
 fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     let name = func.name();
     let shape = ops::broadcast(name, a.shape(), b.shape())?;
@@ -559,8 +570,11 @@ fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     };
     let data = match dt {
         ElemType::Num(d) if is_float(d) => {
+            let of = compared_as(dt);
             let v: Vec<f64> = with_tensor_elements!(left = a.f64_at, right = b.f64_at; {
-                (0..n).map(|i| pick(left(i % la), right(i % lb))).collect()
+                (0..n)
+                    .map(|i| pick(of(left(i % la)), of(right(i % lb))))
+                    .collect()
             });
             Data::from_f64(d, v)
         }
@@ -573,7 +587,13 @@ fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
                     })
                     .collect()
             });
-            Data::from_i128(d, &v).map_err(|bad| ops::overflow(name, bad, d))?
+            // Only the result must fit. Two weak integers give an `i64`, or a `u64` above it.
+            let fitted = if weak {
+                ops::weak_ints(&v)
+            } else {
+                Data::from_i128(d, &v)
+            };
+            fitted.map_err(|bad| ops::overflow(name, bad, d))?
         }
         ElemType::Bool => return Err(Fail::new(format!("`{name}` needs numbers, not `bool`"))),
     };
