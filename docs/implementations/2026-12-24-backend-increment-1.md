@@ -3,7 +3,7 @@
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
   checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 6ffcb49, so G1, R1 to R4 and
-  [G2](#g2) as well. **G3 is being built.** G4 and G5 are open: see [the table of pieces](#the-rest-of-increment-1)
+  [G2](#g2) as well. **[G3](#g3) is done and waits for its review.** G4 and G5 are open: see [the table of pieces](#the-rest-of-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
@@ -51,7 +51,10 @@ inside one of them.
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S5): 26, and 30 since G1. Since the check: the eight bytes of the unwind record. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. Since the outside review it also follows the ways through a function, and has all rules of a4faeac. |
 | `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. 18 since G1. Each program has a limit of time, which is the 19th. |
-| `crates/efe_cli/tests/backend_common/blocks.rs`, `backend_files/limits.efe`, `counts.s`, `tools/walk.efe`, `stack.efe`, `need.efe` | Programs on both sides of 5,000 blocks and of 1,000 calls, a golden of a program that counts, and three tools for the bounds (G2). |
+| `crates/efe_cli/tests/backend_common/blocks.rs`, `backend_files/limits.efe`, `counts.s`, `tools/walk.efe`, `stack.efe` | Programs on both sides of 5,000 blocks and of 1,000 calls, a golden of a program that counts, and two tools for the bounds (G2). A third, `need.efe`, is part of `compile.efe` since G3. |
+| `compiler/backend/body.efe`, `program.efe`, `backend_check.efe` | The stack probe, and `Input.options` with the frames that a test asks for (G3). |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs`, `mod.rs` | Two rules more, on `N` and on the addresses that Windows gets, with their planted cases. A program of a test can have larger frames (G3). |
+| `crates/efe_cli/tests/backend_text.rs`, `backend_run.rs`, `backend_files/frames.efe`, `probes.s`, `tools/compile.efe` | The tests of G3: see [there](#g3). |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -128,9 +131,8 @@ slice:
 - **Recursion, or a chain of 1,000 calls, until calls are counted (G2).** `add`, `==`, `if` and `call` are enough for
   `fn f(n: i64) -> i64 { if n == 2000 { 0 } else { f(n + 1) + 1 } }`. The seed stops it at 1,000 calls (run), and the slice would
   run on.
-- **A frame of 4,096 bytes or more, until there are stack probes (G3),** also in the runtime.
 
-The last two refusals exist only while increment 1 is being built. At its end, neither is left.
+The last refusal existed only until G2. Another one, for large frames, was there until G3 brought the stack probes.
 
 | Step | What | It is done when |
 |---|---|---|
@@ -157,12 +159,14 @@ pub struct Input {
     runtime: m.Module;
     raw: str;                  // the text of runtime/raw.s
     files: list[data.File];    // the program's source files. The entry file's label is ""
+    options: Options;          // for the tests. The driver gives `no_options()`
 }
+pub struct Options { frames: map[str, i64]; }   // the least `N` of functions of the program (backend-25)
 pub struct Output { text: str; stack: i64; }    // `stack` is for the tests (backend-24)
 pub fn compile(i: Input) -> Result[Output, str]
 ```
 
-**This is what the code has. Planned with G3:** a field `options`, for tests only. See "The large frame" below.
+**This is what the code has.** For `options`, see "The large frame" below.
 
 - It takes modules that `check.check` has accepted, and relies on what `module.efe` promises then.
 - The result is one text in the assembly dialect. The same input gives the same text. With it comes the most bytes of stack that the program can need.
@@ -299,10 +303,10 @@ hands the `Object` straight to the writer. The object's text form isn't needed. 
 runs them side by side. Each then reads the runtime's IR again, which costs processor time and saves waiting.
 
 **The large frame.** 65,968 bytes are about 8,200 homes: some 25,000 lines of IR and at least 8,200 of assembly, so
-minutes in a debug build. Therefore, *planned with G3,* an option can give a function, by name, a larger frame than it needs. One
-program then has frames of 4,080, 4,096 and 65,968 bytes. This shows that the probes are right for such a frame. It
-doesn't show that the size itself is computed right. A function that really has 520 homes tests that, and once,
-by hand in a release build, one with 8,200. If `_start`, `main` and the runtime need more than what 65,968 bytes leave, the
+minutes in a debug build. Therefore an option can give a function, by name, a larger frame than it needs. One
+program then has frames of 4,080, 4,096, 36,848, 36,864 and 65,968 bytes. This shows that the probes are right for such a frame. It
+doesn't show that the size itself is computed right. A function that really has more than 500 homes tests that, and in
+release two programs that really need 65,968 and 65,904 bytes, by a call with thousands of arguments. If `_start`, `main` and the runtime need more than what 65,968 bytes leave, the
 test takes the largest frame that the backend accepts.
 
 ### How long it takes
@@ -395,7 +399,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
   `fail.efe`. A program without a cycle and with no chain of 1,000 calls has none of that, so the five goldens so far may not change by a byte.
 - **The stack:** `body.add` notes the `N` of each function, and `cut.efe` that of each function in `raw.s`. The need is computed when all of them are printed. The runtime is one
   more graph, and its functions weigh their frames.
-- **The stack's refusal can only be tested with numbers in G2.** A frame of 4,096 bytes or more is refused until G3 has the probes. So 1,001 frames are at most 4.1 MB, and no real
+- **The stack's refusal can only be tested with numbers in G2.** Without stack probes, 1,001 frames are at most 4.1 MB, and no real
   program comes near 64 MiB. Programs with a wide `main` or large frames come with G3.
 - **Tests on every system:** the bounds on graphs given as numbers, with the table below on both sides; random graphs against the exact maximum over all chains of up to 1,000 calls
   (1,001 frames), which Rust computes call by call; the depths read off real programs; one golden of a program that counts.
@@ -407,7 +411,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 **G3 in detail** (written before its code):
 
 - **The probe** is one function in `body.efe`, `probe(n, label)`, printed between `mov rbp, rsp` and `sub rsp, N`: nothing below 4,096, one store for each whole page up to 36,848, and
-  from 36,864 on the loop. The runtime's functions in Efe go the same way. The refusal of a frame of 4,096 bytes goes away.
+  from 36,864 on the loop. The runtime's functions in Efe go the same way.
 - **`options` in `Input`** has one field, `frames`: the least `N` of a function of the program, by its name (backend-25). The driver gives none.
 - **The scan** gets two rules: `N` is a multiple of 16; and a stub gives Windows only an address above the words that it passes on the stack, so `[rbp - n]` with `n` from 16 to `N` less 32,
   and less 8 more for each argument after the fourth. The second is the design's table in section 6.
@@ -417,8 +421,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
   without its probes has to crash. A program that needs exactly 2^26 bytes runs down to the report of its 1,001st call. With 16 more it is refused.
 - **The stack's refusal, from the source to the message:** one large frame before the recursion, on it, and behind it, and a wide `main` that calls itself and one that calls it through `again`.
 - **Real programs,** whose frames are that large without the option, in one more ignored test, `real_frames`. **A call with thousands of arguments makes them cheap:** they stand in the caller's frame, and each
-  is two lines of code, where a home for a sum is about ten. A recursion with 8,240 parameters takes 2.6 s in the seed and about 10 s in the backend (release, by hand). CI's release
-  step runs that test by itself.
+  is two lines of code, where a home for a sum is about ten. CI's release step runs that test by itself.
 - **Is there room?** By G2's numbers the runtime needs 2,016 bytes and twice 1,696, together 5,408. 65,968 leaves 10,304 for that, `_start` and `main`. So 65,968 should be accepted.
 
 **Blocks and stack,** on both sides of the refusals:
@@ -448,15 +451,15 @@ of the call graph: for each function its frame, its deepest block, and the depth
 numbers directly, and small real programs check that the numbers are read off the IR correctly. The large programs run once by hand, in
 release.
 
-**For G3, from the check of a4faeac** (`_lead\reviews\backend-70000e2.md`, which found the rules on stack probes right):
+**For G3, from the check of a4faeac** (`_lead\reviews\backend-70000e2.md`, which found the rules on stack probes right). All of it is in [G3](#g3):
 
-1. **`N` is a multiple of 16,** as a rule of the scan, with 4,095, 8,191 and 40 as planted cases. Today it takes `sub rsp, 4095` without a probe, and then the next call can
+1. **`N` is a multiple of 16,** as a rule of the scan, with 4,095, 8,191 and 40 as planted cases. Before, it took `sub rsp, 4095` without a probe, and then the next call can
    skip a page. The backend rounds `N` up, so it never prints one.
 2. **No store below 4,096, `N` / 4,096 stores up to 36,848, and from 36,864 on the loop.** Both of the last numbers are in the texts and in the frames that the tests use.
 3. **The native test doesn't notice a loop that ends one or two pages early,** because the guard area has three pages (run by the checker). So the text of that test goes through
    the scan as well, and the planted fault "one page too few" has to be caught there.
 4. **A stub that calls Windows:** `N` is at least 48, and 8 more for each argument after the fourth, rounded up to 16. The `n` in `lea rX, [rbp - n]` is from 16 to `N` - 32, less
-   8 for each argument after the fourth. So the result lies above every word at `[rsp + n]`. `write_file` has 64 and is right. The scan takes `[rbp - 64]` with an `N` of 64 today.
+   8 for each argument after the fourth. So the result lies above every word at `[rsp + n]`. `write_file` has 64 and is right. Before, the scan took `[rbp - 64]` with an `N` of 64.
 
 5. **Planted faults for the scan** (from the owner): an `N` that isn't a multiple of 16; and the largest frame with one page missing, and with two, each as a whole text made
    from that of the native test with 65,968 bytes.
@@ -464,7 +467,7 @@ release.
 G2 and G3 are reviewed one by one, so the commits of G2 hold nothing of G3.
 
 **For G3, to be checked first:** a frame of 65,968 bytes leaves 10,304 bytes for `_start`, `main` and the runtime. Homes aren't shared, and the path of
-`rt.fail.internal` counts twice, so the runtime may need more. Then the test takes the largest frame that is accepted.
+`rt.fail.internal` counts twice, so the runtime may need more. Then the test takes the largest frame that is accepted. *(It fits: 65,968 is accepted.)*
 
 The design's tests for `raw` in section 3 are in `modules` and in `backend_text.rs`. At the end of each piece: `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`, the backend's tests, the planted faults, and this record. At the end
@@ -541,6 +544,10 @@ that last function adds its deepest block.**
 Why that is enough: at most 1,000 calls are open besides `main`. A call that doesn't stay on a cycle is open at most once, and all the open ones of
 that kind lie on one path, so `B` has them. Each of the others is at most `c` deep. The second bound with `m` = 4 and `b` = 1,000 is section 9's rule,
 so whatever section 9 accepts is accepted here. Without a cycle, the first is the exact number.
+
+*The stack probe.* Windows gives the stack page by page, when the area just below what it has given is touched. An access far below that ends the program. The rule here is the strict one: no step is longer than a page of 4,096 bytes. With `p = ⌊N / 4096⌋`, the probe touches `rbp - 4096·k` for `k` from 1 to `p`. `push rbp` has touched
+`[rbp]`, so each step is exactly one page. Below the last store, `N - 4096·p` is at most 4,080, since `N` is a multiple of 16, and the next `call` writes 8 bytes below `rsp`. So no step is longer than 4,088 bytes there,
+and a frame without a probe has the same bound. With an `N` of 4,095, the next `call` would write 4,103 bytes below `rbp`, more than a page. That is why the scan wants the multiple of 16.
 
 *Stack.* The need is `F + P + D + 2^20` bytes, at most 2^26. A frame is `N` + 16 here.
 
@@ -669,8 +676,7 @@ Those definitions belong to this list.
 - ``main.efe:3:1: this program could need 70 MiB of stack, and a native program has 64 MiB: a call of `f` takes 72000 bytes``;
 - `runtime error: internal error in the native runtime, at runtime/output.efe:12`, then the program's place and notes as usual, status 3;
 - `internal error in the native runtime, while reporting another`, status 3;
-- only while increment 1 is being built: `… can't compile a call that could reach the limit of 1000 calls yet` (gone since G2), and
-  `… can't compile a frame of 4096 bytes or more yet`.
+- only while increment 1 was being built: `… can't compile a call that could reach the limit of 1000 calls yet` (gone since G2).
 
 **Postponed, with a visible difference** until increment 5
 
@@ -975,7 +981,7 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 
 - A program counts its calls if it has a cycle or a chain of 1,000 calls. Otherwise its text has no line about it, and the goldens so far didn't change by a byte.
 - A program that could open more than 5,000 blocks is refused, and so is one that could need more than 64 MiB of stack, both by the bounds of section 4.
-- `… can't compile a call that could reach the limit of 1000 calls yet` is gone. Everything else that is refused stays so, frames of 4,096 bytes and more among it (G3).
+- `… can't compile a call that could reach the limit of 1000 calls yet` is gone.
 
 **Which side of each limit is checked, and how** (Windows; the tests of the third column run on every system):
 
@@ -984,7 +990,7 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 | **1,000 calls** | `limits.efe`: 1,000 calls run and one more stops, for a function that calls itself, one whose own call is 4 blocks deep, and one that calls another at the end, and two that call each other. `main` that calls itself, and through another function: only the stop. Other errors with 500 and with 999 calls open. 500 rounds of calls that come back from inside two loops or early. A chain of 1,001 functions without a cycle: 1,000 calls run, 1,001 stop | That a chain of 999 calls isn't counted and one of 1,000 is |
 | **5,000 blocks** | In the normal suite only the *bound* is 5,000: `f(900)` with its call 4 deep, and 1,000 blocks behind it, the last 99 behind the last call. It opens 4,600. **Exactly 5,000 open blocks run only in release, by an ignored test:** 25 functions with calls 200 deep, and the owner's case, 24 functions with 200 blocks behind the last call | 25 functions and the owner's case, as in the ignored tests, on every system. A recursion with blocks before it, behind it and in it, each part of the bound by itself |
 | **5,001 blocks** | *Nothing runs natively, since the backend refuses it.* The seed stops these: 999 calls 5 deep and 6 blocks; 25 functions; the owner's case with 201 blocks; six functions before or behind `f(990)`. All but the first are refused as real programs only by an ignored test, though the seed runs them all in the normal one. The seed doesn't stop these, and refusing them is only caution: six functions behind `f(900)`, and the row above with one block more | The same |
-| **64 MiB of stack** | **Nothing.** The seed has no such limit, and until G3 no frame is large enough: 1,001 of 4,096 bytes are 4.1 MB | Exactly 2^26 bytes and one more, with `_start` and the runtime, `main`, a function before the recursion, or one behind it as the part that grows. 1,001 frames of 65,984 bytes, and of 66,000. A wide `main` that something calls |
+| **64 MiB of stack** | **Nothing in G2,** because no frame was large enough. [G3](#g3) has it. The seed has no such limit | Exactly 2^26 bytes and one more, with `_start` and the runtime, `main`, a function before the recursion, or one behind it as the part that grows. 1,001 frames of 65,984 bytes, and of 66,000. A wide `main` that something calls |
 
 - **The bounds against the exact maximum:** 600 random graphs of up to 7 functions. Rust computes the most blocks over all chains of up to 1,000 calls and the most bytes over
   1,001, one call after the other. No bound is lower, and without a cycle both are equal. The generator of the graphs is new, so this doesn't rest on `walk.py`.
@@ -1018,8 +1024,51 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 **Time in debug,** each file twice with and without G2's tests, one after the other: `backend_text` 41 and 57 s against 38 and 39, `backend_run` 83 and 87 s against 59 and 59. So G2 adds
 3 to 18 s on every system and 24 to 28 s on Windows, about 30 to 45 s together. Which test costs how much isn't measured.
 
-**Not checked:** a native program near 64 MiB (G3); a program refused for its stack from its source to the message (G3, for the same reason); the block bound on random programs
+**Not checked in G2:** a native program near 64 MiB, and a program refused for its stack from its source to the message ([G3](#g3) has both); the block bound on random programs
 (G5); anything of this on another processor or an older Windows.
+
+### G3
+
+**What is in** (35fc92d and 0a446ad; its plan is 0ae5601):
+
+- A function with an `N` of 4,096 bytes or more has a stack probe: a store for each whole page up to 36,848, and from 36,864 on a loop. No older golden changed by a byte.
+- The refusal of large frames is gone, in the program and in the runtime. `raw.s` keeps its limit of 4,080 bytes, which `cut.efe` checks, because nobody writes probes there.
+- **The scan refuses an `N` that is no multiple of 16,** and an address for Windows that lies in the words of its call (section 6 of the design). Its rule on the probe itself was there already.
+
+**The owner's five points** (Windows, debug, except where it says release):
+
+| Point | How |
+|---|---|
+| **1. The scan** refuses an `N` that isn't a multiple of 16, and one and two missing pages | **Text,** on every system. Planted in the whole text of the native test: 65,960 and 65,976; a loop that ends at 61,440 and at 57,344; of the stores of 36,848, one and two missing. Each is one finding, on the right line. 4,095, 8,191 and 40 are planted cases too |
+| **2. The text of the largest frame** goes through the scan | **Text,** on every system, and again in the native test before it is assembled |
+| **3. `N` of 4,080, 4,096, 36,848, 36,864 and 65,968** | **Native,** each with 1,000 calls open and then the report of the 1,001st, equal to the interpreter's. 65,968 is accepted, so no smaller one was needed. The sizes come from the test's option. Without the probes, the last three crash with 0xC0000005 |
+| **4. The limit of 64 MiB** | **Native, with real frames,** in release: a recursion with an `N` of 65,968, by a call with 8,240 arguments. It runs with 1,000 calls open, and reports the 1,001st from down there, once as a call of `f` and once of the function with the 8,240. With 8,241 arguments `N` is 65,984. That is refused, and the message names `f`. The same for a `main` with 65,904 that calls itself, directly and through another function, though there only the stop is reached, not a return; 65,920 is refused, with `main` in the message. **Native, with the option:** a program that needs exactly 2^26 bytes. **Only the message, on every system:** exactly 2^26 bytes are accepted and 16 more refused, with the frame that grows before the recursion, behind it, and in `main` |
+| **5. The old refusal** | Nothing in the backend or the tests has it any more. The record names it once, as history |
+
+**What a run alone notices.** The native tests put each text through the scan first, so a planted fault stops there. With the scan switched off (by hand, release):
+
+| Fault | A run alone |
+|---|---|
+| No probe; three or four pages missing in the loop; the stores from the bottom up | Crashes |
+| One or two pages missing in the loop; one store missing; the probe after `sub rsp` | **Runs.** Only the scan and the golden notice it |
+
+- **Real programs at the limit don't show that the bound is exact.** 1 MiB of the 64 is kept for Windows, so a need that is computed too low by less than that wouldn't crash either. That the number is right
+  rests on G2's tests, and on `needs_the_stack_of_the_text`, which counts it once more from the printed text.
+- **22 faults,** one at a time, in release (`rest\f_g3.py`), on 35fc92d. One wasn't noticed: the option could make a frame smaller. 0a446ad has the test for it, and there it is noticed. The other 21 are noticed on every system.
+
+**Different from the plan:**
+
+- **There are two real programs, `real_frames_of_a_recursion` and `real_frames_of_main`,** and the first has another shape. With thousands of parameters on the recursion itself, `main` has to pass them too. Then its frame
+  is as large, and `f` only gets 65,904. Now `f` has one parameter, and calls the function with 8,240 at its deepest point.
+- `marks_stand_in_one_file` is `marks_stand_in_their_files` now: `body.efe` may have `# plain` on the one line of the loop, as section 6 says.
+
+**Whole suite:** `cargo test --workspace` on 0a446ad: 1,283 passed, none failed, 5 ignored (Windows, debug, through `heavy.sh`, 416 s with the build). After it, only this record changed. The five are `footprint`, the two of G2, and the two real programs.
+The four ignored ones of the backend passed in release on the same commit: 34 s for the three in `backend_run`, 43 s for the one in `backend_text`, 89 s with the build. The two new ones alone take 20 s. **CI's release step runs them by itself on Windows.**
+
+**Time:** in debug, each file with and without G3's tests, one after the other. `backend_text`: 45 and 46 s against 43 and 38. `backend_run`: 95, 171 and 148 s against 89, 177 and 103. Other sessions were building
+meanwhile, so the numbers for `backend_run` are rough. So G3 adds 3 to 8 s on every system. On Windows the native file took 5 s more in the quietest pair. In the other two the difference was -6 and +45 s, so there the load hides it.
+
+**Not checked:** anything of this on another processor or an older Windows; the real programs in a debug build; the native part on Linux or macOS, where these tests don't exist.
 
 ## 7. Related Docs
 
