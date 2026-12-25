@@ -34,7 +34,7 @@ fn u(x) -> _ { x }
 
 /// Where the part is that was read, and how the copy goes back: a name, the body of
 /// `main`, and what it prints.
-const COPIES: [(&str, &str, &str); 29] = [
+const COPIES: [(&str, &str, &str); 31] = [
     (
         "a field",
         r#"let mut p = mk(); let a = p.a; let k = p; p.a = a + "x"; p = k; print(p.a, a);"#,
@@ -180,16 +180,30 @@ const COPIES: [(&str, &str, &str); 29] = [
         r#"let mut p = mk(); let a = p.i.s; let k = p.i; p.i.s = a + "x"; p.i = k; print(p.i);"#,
         "In(s: \"k2\", n: 1)\n",
     ),
+    (
+        "a write inside the value of another write",
+        r#"let mut p = mk(); let a = p.a; p.o = { p.a = a + "x"; Option.None }; print(p.a, p.o);"#,
+        "k1x Option.None\n",
+    ),
+    (
+        "a write inside the index of another write",
+        r#"let mut p = mk(); let a = p.a; p.l[{ p.a = a + "x"; 0 }] = "z"; print(p.a, p.l);"#,
+        "k1x [\"z\", \"k4\"]\n",
+    ),
 ];
 
-/// The programs above that were right before the fix, too: there the part is still held or
-/// read by something else, so it never moved out.
-const RIGHT_BEFORE: [&str; 5] = [
+/// The programs above that were right before the fix, too. In the first five, the part is
+/// still held or read by something else, so it never moved out. The last two put nothing
+/// back: they hold only as long as lowering reads a variable after the value and the
+/// indices of an assignment, which `Analysis::put_back` relies on.
+const RIGHT_BEFORE: [&str; 7] = [
     "every pass, from a copy made before the loop",
     "a read after the copy",
     "two copies",
     "an untyped variable",
     "a part put back",
+    "a write inside the value of another write",
+    "a write inside the index of another write",
 ];
 
 /// Everything that can show, compare or hand on a value that lacks a part. `p`, `l`, `m`

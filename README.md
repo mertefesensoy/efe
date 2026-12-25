@@ -1422,7 +1422,7 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   - Putting a copy back reads all of it: with `let k = st; … st = k`, no part of
     `st` that is read before the copy moves out, because `st` gets it back.
   - A part that moved out never gets into any output. If the pass is ever wrong,
-    `print`, `str`, `==` and a map's key stop with an internal error.
+    `print`, `str`, `==` and a lookup in a map stop with an internal error.
   - Anything else that holds the value keeps it: the write copies.
     `Options::moves` turns moving off. A test runs the IR's programs and the
     examples both ways, and the owner's fuzzer (`movefuzz.rs`) random
@@ -2731,7 +2731,7 @@ The following are deliberately left out of v1:
     since G3b a list pushed onto and walked, and a list of lists changed at
     keys that may alias, and in all three of its tests copies of whole variables
     in an immutable `let` that go back, always, in one branch or in one pass of a
-    loop); in the crate's own tests, 29 ways to put a copy back, each run also
+    loop); in the crate's own tests, 31 programs around such copies, each run also
     with moves off and with the bug F19 brought back, where nothing may show a
     part that moved out; in
     `lets.rs`, known values that don't fit a typed use as compile errors and

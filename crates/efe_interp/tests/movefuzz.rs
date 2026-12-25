@@ -672,8 +672,8 @@ fn fitting_value(r: &mut R, kind: char) -> &'static str {
     fits[usize::try_from(r.n(fits.len() as u64)).expect("small")]
 }
 
-/// A path of a program's variables, with what kind of value it holds.
-/// The first is the variable it is a part of.
+/// A path of a program's variables, which starts with the variable's name, and what
+/// kind of value it holds.
 const PATHS: [(&str, char); 25] = [
     ("p.i.a", 't'),
     ("p.i", 's'),
@@ -730,11 +730,11 @@ fn sized_stmt(r: &mut R, depth: u32, names: &mut u32, copies: &mut Copies, out: 
         11 | 12 => {
             let (p, kind) = path(r);
             let value = if r.n(3) == 0 {
-                "u(READ)"
+                "READ"
             } else {
                 fitting_value(r, kind)
             };
-            let write = format!("{p} = {value};");
+            let write = format!("{p} = u({value});");
             copies.around(r, root_of(&SIZED_ROOTS, p), p, &write, out);
         }
         13 => copy_stmt(r, &SIZED_ROOTS, copies, out),
