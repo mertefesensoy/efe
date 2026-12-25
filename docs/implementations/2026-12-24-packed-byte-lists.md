@@ -1,7 +1,7 @@
 # Packed byte lists
 
 - **Date:** 2026-12-24
-- **Status:** in progress. The long comparisons and the speed figures are open (section 6, P4).
+- **Status:** implemented. The speed figures are open (section 6, "What wasn't checked").
 - **Scope:** `crates/efe_interp`
 
 Decision 223: `list[u8]` takes one byte per item in the interpreter, before Efe's own
@@ -47,7 +47,8 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 | P1 | Tests that pin today's behaviour, passing on the unchanged interpreter | done |
 | P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | done |
 | P3 | `u8` as the second packed type, and the memory limit | done |
-| P4 | Fuzzers, planted faults, speed and memory figures | planned |
+| P4 | Fuzzers, planted faults and memory figures | done |
+| | Speed against `main`, with nothing else running | open |
 
 **Piece 1.** Since G3d, `records_equal` compares a packed list with an unpacked one through a
 nested call for each item. The nested call forgets which value the program compared and
@@ -217,7 +218,7 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
 | `bytes-concat` | 16,000,096 | 1,000,096 | 2,049,344 |
 | `bytes-tensor`, by `bytes_to_list` | 16,777,312 | 1,048,672 | 9,000,281 |
 | `bytes-untyped`, from untyped numbers | 16,000,096 | 1,000,096 | 84,109,140 |
-| `bytes-gained`, by a write of its own item | not measured | 1,000,096 | 17,777,728 |
+| `bytes-gained`, by a write of its own item | 16,777,312 | 1,000,096 | 17,777,728 |
 
 - **Still linear.** Four times the steps allocate 3.0 to 3.8 times the bytes, and 8.7 to 13.4 times
   without moves (the bound is 4.5).
@@ -255,7 +256,105 @@ gives the same for every case.
 | `lists_are_keys_by_their_numbers` | Lookups in untyped code by a `list[i64]` and a `list[i32]` found a `list[u8]` key with the same numbers, and one by a `list[u8]` found a `list[i64]` key | The first of them in each of the two programs is the error "this map's keys are …" |
 | `a_packed_list_equals_what_one_of_values_does` | Of the 45 other lists, 9 were equal as a key | 3: by type, and one of numbers without a type yet |
 
-The results of P4 follow when its runs have ended.
+**P4.** Each long run was watched: a run in which the script or its programs stood still for more
+than a minute would have been done again. None did.
+
+- **No program changes its output.** Both sides are release builds, from `main` at `ec6982a` and
+  from `aaead86`, after which no code changed. 3,731 programs gave the same exit code, stdout,
+  stderr, files and IR: 3,643 that earlier work saved, and every example, test program and module of
+  the compiler in the repository. The reader of the IR, written in Efe, did the same with all 353 IR
+  files of the tests. Only 15 of the programs name `list[u8]`, and a build that prints bytes as signed
+  numbers gives no difference in any of them. So this shows that programs without byte lists are
+  untouched, and next to nothing about byte lists. The next point covers those.
+- **Random programs**, release, in both builds with the same tests. Compared are the output, the
+  error, the number of copies, and in the soundness mode what it found. No seed was used before,
+  but for 2072123325, with which P3 ran an earlier version of `bytefuzz`.
+
+| Programs | Count | Seeds | Runs in each build | Same |
+|---|---|---|---|---|
+| `bytefuzz` | 200,000 | 2072123325, 1320032961, 3907718453, 811250347 | 400,000 | all |
+| `bytefuzz`, also in the soundness mode | 100,000 | 1633410315, 407044623, 2963301177, 1190477539 | 400,000 | all, with 14,070 findings in each, all `Empty` |
+| `movefuzz`, packed lists as parts | 100,000 | 2334321747, 616444849, 3518840267, 95517121 | 200,000 | all; a kept copy went back in 93,522 |
+| The same, also in the soundness mode | 10,000 | 1874466093 | 40,000 | all, no findings |
+| `movefuzz`, the first test | 50,000 | 2746350111, 1405916587 | 100,000 | all |
+| `movefuzz`, sizes | 25,000 | 3370259041 | 50,000 | all |
+| `movefuzz`, untyped numbers | 25,000 | 1010358913 | 49,448 | all |
+| `boundaryfuzz`, typed and untyped twins | 100,000 | 527941919, 284221881 | 160,649 | all |
+| `boundaryfuzz`, bit functions | 20,000 | 4038181695 | 17,848 | all |
+| `boundaryfuzz`, routes | 100,000 | 307364421, 563893857 | 88,453 | all |
+| Expressions | 400,000 | 3230796903, 1759002215 | 157,239 | all |
+| Sizes from numbers | 100,000 | 774047351 | 72,006 | all |
+| `orderfuzz` | 20,000 | 2217469845, 690114433 | 18,006 | all, but see below |
+
+  Every test passed in both builds, but for `orderfuzz` with the seed 690114433. It stops in both at
+  the same program, 4080: the checker names a cycle through `L0.m1` that the fuzzer's model doesn't
+  have. The program has another cycle, so it is an error either way. This is in the checker, which
+  this work doesn't touch. As a control, two of these comparisons against a build that prints bytes
+  as signed numbers differ, with 500 and 400 programs.
+
+- **They reach packed bytes.** 5,000 programs of each kind with the seed 4171150325 (release).
+  How many runs did each thing with a packed `list[u8]` at least once:
+
+| Runs | With a packed one | Pushed | Inserted, removed or popped (most) | Written | An item taken out | Sliced | Joined | Compared with bytes | With values | As a key | Printed |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `bytefuzz`: 10,000 | 10,000 | 10,000 | 3,576 | 7,025 | 974 | 3,656 | 5,118 | 3,338 | 910 | 10,000 | 9,558 |
+| `movefuzz`, packed lists as parts: 10,000 | 10,000 | 8,112 | 2,862 | 7,607 | 514 | 4,670 | 4,794 | 5,934 | 0 | 10,000 | 9,982 |
+| `movefuzz`, sizes: 10,000 | 8,320 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `movefuzz`, untyped numbers: 9,886 | 685 | 458 | 0 | 48 | 4 | 0 | 0 | 0 | 0 | 0 | 10 |
+| `boundaryfuzz`, twins: 8,003 | 85 | 31 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `boundaryfuzz`, routes: 4,425 | 93 | 59 | 1 | 1 | 0 | 3 | 4 | 0 | 0 | 0 | 0 |
+
+  `movefuzz`'s first test, the expressions and the order of constants have no `list[u8]`: they show
+  that nothing else changed.
+
+- **Planted faults**, one at a time, on a copy (debug). The digest says whether the output of the
+  random programs changed:
+
+| Fault | Tests that fail | Output of `bytefuzz` / `movefuzz` |
+|---|---|---|
+| One `push` in seven unpacks the list | `a_byte_list_stores_a_byte_per_item`, `a_packed_list_changes_as_one_of_values_does` | same / same |
+| `x[i] = v` doesn't pack again | `a_byte_list_stores_a_byte_per_item` | same / same |
+| A slice of bytes keeps values | `a_byte_list_stores_a_byte_per_item`, `a_packed_list_changes_as_one_of_values_does` | same / same |
+| A number without a type yet goes in as a byte | `a_list_is_packed_only_where_nothing_is_lost`, `a_packed_list_changes_as_one_of_values_does` | same / same |
+| The hash of a byte feeds another mark | `lists_are_keys_by_their_numbers`, `a_part_that_moved_out_near_a_packed_list_is_never_shown`, `a_packed_list_changes_as_one_of_values_does` | differs / same |
+| A packed key never equals one kept as values | `lists_are_keys_by_their_numbers`, `a_part_that_moved_out_near_a_packed_list_is_never_shown`, `a_packed_list_changes_as_one_of_values_does` and 1 more | differs / same |
+| `==` of two packed lists compares only the lengths | `equality_compares_types_too` | differs / same |
+| `==` of a packed and an unpacked list skips the first item | `equality_compares_types_too`, `a_part_that_moved_out_near_a_packed_list_is_never_shown` | same / same |
+| Bytes print as signed numbers | `a_list_of_untyped_numbers_gains_the_type`, `lists_are_keys_by_their_numbers`, `lists_are_read_and_changed` and 3 more | differs / differs |
+| The bug of F19 is back | `packed_lists_as_parts_run_the_same_with_moves_off`, `a_part_that_moved_out_near_a_packed_list_is_never_shown` | same / stops at the fault |
+| Taking a byte out leaves 0 behind | `a_packed_list_changes_as_one_of_values_does` | same / same |
+| Items taken out of a list with one owner lose the last one | `a_byte_list_stores_a_byte_per_item`, `a_list_of_untyped_numbers_gains_the_type`, `byte_lists_take_linear_time` and 3 more | differs / stops at the fault |
+| Joining two packed lists drops the last item | `a_byte_list_stores_a_byte_per_item`, `a_list_of_untyped_numbers_gains_the_type`, `byte_lists_take_linear_time` and 2 more | differs / differs |
+| `same_values` of a packed and an unpacked list skips the first item | `a_packed_list_equals_what_one_of_values_does` | same / same |
+| `same_values` of two packed lists compares only the lengths | `a_packed_list_equals_what_one_of_values_does` | same / same |
+| `Items::iter` gives the first item twice | `equality_compares_types_too` | differs / same |
+
+  Each run had 20 tests and the default 400 programs, and passes without a fault. The first round of
+  these found two gaps in the tests, both closed. No test noticed the 0 that taking a byte left
+  behind, since with the right rules for moves that place is always written again. `bytefuzz` didn't
+  notice the two faults in keys, so it looks up keys of untyped numbers now.
+
+- **Nothing leaves a list unpacked by accident.** With a check planted that a list of settled `i64`s
+  or `u8`s stays unpacked only while an item is out of it, the tests of lists, maps, moves, generics,
+  carried types, soundness and both fuzzers (debug, their default counts) fail only in one unit test,
+  which tries to pack other numbers on purpose.
+
+- **Memory.** `footprint.rs` in release: the live bytes of the tables above, in the build of `main`
+  and in this one, and every limit holds.
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are clean.
+  `cargo test -p efe_interp` (debug): 455 passed, none failed, 1 ignored (`footprint`).
+
+### What wasn't checked
+
+- Linux, macOS and Rust 1.85, which CI runs, and any 32-bit or big-endian system.
+- The time against `main` with nothing else running. A first round on a busy machine shows no
+  program without byte lists that is clearly slower. It isn't a result.
+- Whether a move that takes one byte wrongly would be noticed. A packed list keeps the number that is
+  taken out, as `list[i64]` has since G3d. So such a bug can't print a gap, and doesn't stop the
+  program either.
+- Lists too large for this machine's memory.
+- The saved programs reach next to no byte lists, as said above. What is known about those comes
+  from the random programs and the tests, which cover the forms their authors thought of.
 
 ## 7. Related Docs
 
