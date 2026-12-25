@@ -17,9 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the outside review of the last commit on PR 5, which declares `efe-ir 1`
-frozen (decision 319). Then the owner merges PR 5, and packed `list[u8]` comes next.
-`docs/self-hosting/pre-freeze.md` has the plan. The next free decision number is 320.
+**Next action:** the tracks of the independent toolchain, each as a draft PR of its own into
+`main` (decision 321). `docs/self-hosting/compiler.md` has their order and what each one
+needs. After the documents comes the fix of F19, a bug of the interpreter, and then packed
+`list[u8]`. The executable writer's PR can be reviewed meanwhile. The next free decision number is 335.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2424,6 +2425,41 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      with a list of their names, so none can go missing, and one fails for an added,
      a removed or a renamed form. `EFE_BLESS` writes neither. The owner merges every
      PR themself.
+320. **A PR that changes `docs/ir/efe-ir-1.md` says for each changed sentence why its
+     meaning stays the same.** The owner's rule since the freeze. The PR of the
+     toolchain's documents does the same for the two contracts.
+321. **The order of the toolchain's PRs,** the owner's: the documents, the fix of F19,
+     packed `list[u8]`, the executable writer, the assembler, the check against `llvm-mc`, the backend's
+     increment 1, the math functions. Each is a draft PR of its own into `main`, the
+     outside reviewer checks it, and the owner merges. Agents don't merge. The assembler
+     merges without the 28 instructions and the AVX2 and F16C table that aren't written
+     yet. Its PR lists them in `assembly.md`, with a test that each gives an error with
+     its place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
+     workflow of its own, and it never skips silently. `docs/self-hosting/compiler.md`
+     says what each PR needs. A rule of `assembly.md` or `object.md` changes only with the
+     owner's decision. Record: `2026-12-25-toolchain-documents.md`.
+322. **The backend's design,** the owner's answers D1 to D11 in
+     `docs/self-hosting/backend.md`, section 2: the module `raw`, plain reference counts
+     with moves, two words for `unknown`, the interpreter's limits and error texts, SSE2
+     with AVX2 and F16C only for tensors and never a fused multiply-add, tensors row
+     after row, one body for a generic function, unwind tables, arguments on the stack,
+     and small `u8` and `bool` tensors before self-compilation. The owner also accepted
+     the 16 points in which increment 1 departs from the first text (section 14 there).
+323–334. **What follows from it,** in the table of the record
+     `2026-12-24-backend-design.md`, where they were backend-design-1 to 12: containers
+     store by the type they carry (323), items enter as a code and a payload (324), drops
+     are decided when compiling (325), dead objects form a chain (326), the running place
+     is a number in the frame (327), the AVX2 check is printed only where it's needed
+     (328), at most 64 MiB of stack (329), all counts in one file (330), one unwind record
+     (331), stack probes from 4,096 bytes on (332), a write tests for a part that moved
+     out (333), and what the third net refuses (334).
+- **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
+  bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
+  before the backend's increment 8.
+- **TODO:** F19, an interpreter bug: `let saved = p; p.a = a + "x"; p = saved;` prints
+  `P(a: <moved>, b: "two")` with status 0 if `p.a` was read before the copy was made. The
+  IR isn't affected. `movefuzz` never puts a kept copy back, so it can't find it. The fix is
+  the next PR.
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.
