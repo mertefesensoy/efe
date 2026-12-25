@@ -600,20 +600,34 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
             let a = a.array_data().expect("non-scalar left matrix");
             let b = b.array_data().expect("non-scalar right matrix");
             let mut out: Vec<i128> = crate::value::try_vec(total, 0i128, &out_shape)?;
+            // Only the result must fit, so a sum may leave `i128` and come back. It is kept
+            // modulo 2^128, and here is how often it wrapped, up less down: 0 at the end if
+            // it is exact. Empty until the first time.
+            let mut wraps: Vec<i64> = Vec::new();
             for bi in 0..count {
                 let (ao, bo) = ((bi % a_count) * sa, (bi % b_count) * sb);
                 for i in 0..n {
                     for p in 0..k {
                         let av = a.i128_at(ao + i * k + p);
                         for j in 0..m {
-                            let prod = av
-                                .checked_mul(b.i128_at(bo + p * m + j))
-                                .and_then(|x| x.checked_add(out[bi * so + i * m + j]))
-                                .ok_or_else(|| overflow("@", i128::MAX, d))?;
-                            out[bi * so + i * m + j] = prod;
+                            let (y, cell) = (b.i128_at(bo + p * m + j), bi * so + i * m + j);
+                            let sum = av.checked_mul(y).and_then(|x| x.checked_add(out[cell]));
+                            out[cell] = match sum {
+                                Some(sum) => sum,
+                                None => {
+                                    if wraps.is_empty() {
+                                        wraps = crate::value::try_vec(total, 0i64, &out_shape)?;
+                                    }
+                                    wrap(av, y, out[cell], &mut wraps[cell])
+                                        .ok_or_else(|| far_out(d, weak, true))?
+                                }
+                            };
                         }
                     }
                 }
+            }
+            if let Some(w) = wraps.iter().find(|w| **w != 0) {
+                return Err(far_out(d, weak, *w > 0));
             }
             int_data("@", d, weak, &out)?
         }
@@ -621,6 +635,31 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     };
     // Two weak sides give a weak result, as any other operator's do.
     Ok(Tensor::new(out_shape, data).with_weak(weak))
+}
+
+/// `sum + x * y` modulo 2^128, where it isn't in `i128`, counting in `wraps` whether it went
+/// past the top or the bottom. `None` if `x * y` alone is outside: both are then above
+/// 2^63, so of `u64`s, and no other term is negative and brings the sum back.
+#[cold]
+#[inline(never)]
+fn wrap(x: i128, y: i128, sum: i128, wraps: &mut i64) -> Option<i128> {
+    let term = x.checked_mul(y)?;
+    *wraps += if term > 0 { 1 } else { -1 };
+    Some(sum.wrapping_add(term))
+}
+
+/// The error for a result of `@` that not even an `i128` holds, so without its value.
+fn far_out(d: Dtype, weak: bool, positive: bool) -> Fail {
+    let d = if weak && positive { Dtype::U64 } else { d };
+    let (lo, hi) = crate::value::int_range(d);
+    Fail::new(format!(
+        "`@` overflows `{}`: the result is outside {lo} to {hi}",
+        d.as_str()
+    ))
+    .hint(wider_hint(
+        Some(if positive { i128::MAX } else { i128::MIN }),
+        d,
+    ))
 }
 
 // Give the floating-point kernel only one batch of plain slices. Inlining

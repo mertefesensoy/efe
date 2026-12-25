@@ -610,3 +610,59 @@ fn a_number_that_settles_an_element_type_has_it() {
     assert!(e.contains("`-` overflows `u64`: -2 is outside"), "{e}");
     assert_eq!(of("5", "!x").unwrap(), "[-3, -7]\n");
 }
+
+/// Only the result of `@` has to fit. Its sums may leave even an `i128` on the way.
+#[test]
+fn a_matrix_product_is_exact() {
+    let ends = "let lo = -9223372036854775807_i64 - 1; let hi = 9223372036854775807_i64;";
+    // 2^127 after two terms, and 0 at the end.
+    let left = "[lo, lo, hi, hi, 1_i64, 1_i64]";
+    let right = "[lo, lo, lo, lo, lo, lo]";
+    assert_eq!(main(&format!("{ends} print({left} @ {right});")), "0\n");
+    // The same without types, and down first: the other half of the terms comes first.
+    let (lo, hi) = ("-9223372036854775808", "9223372036854775807");
+    for (left, right) in [
+        (
+            format!("{lo}, {lo}, {hi}, {hi}, 1, 1"),
+            format!("{lo}, {lo}, {lo}, {lo}, {lo}, {lo}"),
+        ),
+        (
+            format!("{hi}, {hi}, {hi}, {lo}, {lo}, {lo}, 3"),
+            format!("{lo}, {lo}, {lo}, {lo}, {lo}, {lo}, {lo}"),
+        ),
+    ] {
+        assert_eq!(
+            run(&format!(
+                "{U}fn main() {{ print(u([{left}]) @ u([{right}])); }}"
+            )),
+            "0\n"
+        );
+    }
+    // Two rows, of which one never leaves `i128`.
+    assert_eq!(
+        main(&format!(
+            "{ends} print([{left}, [1_i64, 0, 0, 0, 0, 0]] @ {right});"
+        )),
+        "[0, -9223372036854775808]\n"
+    );
+    let e = error(&format!(
+        "fn main() {{ {ends} print([lo, lo, 1_i64] @ [lo, lo, 1_i64]); }}"
+    ));
+    assert!(
+        e.contains("`@` overflows `i64`: the result is outside -9223372036854775808 to"),
+        "{e}"
+    );
+    let big = "(u([1, 9223372036854775807]) + 9223372036854775800)";
+    let e = error(&format!("{U}fn main() {{ print({big} @ {big}); }}"));
+    assert!(
+        e.contains("`@` overflows `u64`: the result is outside 0 to"),
+        "{e}"
+    );
+    let e = error(&format!(
+        "{U}fn main() {{ print(-u([{lo}, {lo}, {lo}]) @ u([{lo}, {lo}, {lo}])); }}"
+    ));
+    assert!(
+        e.contains("`@` overflows `i64`: the result is outside"),
+        "{e}"
+    );
+}
