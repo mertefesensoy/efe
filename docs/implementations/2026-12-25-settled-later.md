@@ -133,11 +133,16 @@ EFE_SETTLED=20000 EFE_SETTLED_SEED=7 cargo test --release -p efe_interp --test s
 
   | File | `main` | Here | Median, here / `main` | Median, `main` / `main` |
   |---|---|---|---|---|
-  | 3,000 functions full of open types, 0.8 MB | 965 M | 1,000 M | 1.04 | 0.98 |
-  | 4,000 functions with written types, 1.1 MB | 1,237 M | 1,265 M | 1.02 | 0.99 |
-  | 300 functions with chains of 450 operators, 0.7 MB | 1,274 M | 1,245 M | 0.98 | 0.97 |
+  | 3,000 functions full of open types, 0.8 MB | 1,020 M | 1,070 M | 1.05 | 0.99 |
+  | 4,000 functions with written types, 1.1 MB | 1,380 M | 1,382 M | 1.00 | 0.99 |
+  | 300 functions with chains of 450 operators, 0.7 MB | 1,122 M | 1,181 M | 1.05 | 1.02 |
 
-  So a file full of open types takes about 4 % longer. For the others the difference is within the noise.
+  So `efe check` takes up to 5 % longer, on a file full of open types. An earlier run gave 1.04, 1.02 and 0.98,
+  so for the two other files the difference is hardly more than the noise.
+- **The stack.** `efe_check`'s stack test overflowed in a debug build with the first version, since the new
+  local variables were on the stack once for each nested block. They now live in `outer_left`, on the heap, and
+  the work is in functions that return before the next level starts. Each of the 17 shapes was measured in
+  steps of 8 KiB: none needs more than on `main`, and `else if` chains need 451 KiB and not 513.
 
 **Not checked:**
 

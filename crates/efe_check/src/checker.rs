@@ -151,6 +151,9 @@ pub(crate) struct Checker<'a, 'r> {
     /// each block, branch and loop. The type can't say it: a `match` in statement
     /// position is `()` even if every arm returns.
     pub(crate) left: Option<usize>,
+    /// The `left` of what the parts being checked are inside of, innermost last. On the
+    /// heap, since a local variable would make each nested block take more stack.
+    pub(crate) outer_left: Vec<Option<usize>>,
     /// The code that never runs, since a statement before it leaves the block.
     pub(crate) dead: Vec<Span>,
     /// The bound of each type variable, its own `where` or implied by a
@@ -281,6 +284,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             opened: Vec::new(),
             misfits: Vec::new(),
             left: None,
+            outer_left: Vec::new(),
             dead: Vec::new(),
             type_bounds: HashMap::new(),
             implying: false,
@@ -1584,18 +1588,10 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// With `discard`, the block's value is dropped, and so is its tail's.
     pub(crate) fn block(&mut self, block: &Block<'a>, discard: bool) -> Ty {
         let mut finished = true;
-        // Entered after a `return` in the same expression: none of it runs.
-        let mut left = std::mem::take(&mut self.left);
-        if left.is_some() {
-            self.dead.push(block.span);
-        }
+        self.enter(block.span.start, block.span.end);
         for stmt in &block.stmts {
             finished &= self.stmt(stmt) != Ty::Never;
-            // What follows never runs and isn't lowered (decision 347).
-            if let Some(at) = self.left.take() {
-                self.dead.push(Span::new(stmt.span.end, block.span.end));
-                left = left.or(Some(at));
-            }
+            self.stmt_done(stmt.span.end, block.span.end);
         }
         // No closure here: in a debug build it would add a frame to the
         // recursion path of every nested block.
@@ -1608,8 +1604,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             None => None,
         };
-        // The tail took nothing over if an earlier statement left.
-        self.left = left.or(self.left);
+        self.block_done();
         match tail {
             _ if !finished => Ty::Never,
             Some(ty) => ty,
@@ -1675,13 +1670,9 @@ impl<'a, 'r> Checker<'a, 'r> {
                 let var_ty = self.loop_range(iter);
                 self.bind_local(*var, var_ty);
                 // If the header returns, the loop never starts.
-                let left = self.left.take();
-                if left.is_some() {
-                    self.dead.push(Span::new(iter.span.end, stmt.span.end));
-                }
+                self.enter(iter.span.end, stmt.span.end);
                 self.block(body, true);
-                // The body may run zero times, so a `return` in it doesn't count.
-                self.left = left;
+                self.for_done();
                 Ty::Unit
             }
             StmtKind::While { cond, body } => {
@@ -2215,13 +2206,9 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
         let place = self.expr(target);
-        let target_left = self.left.take();
+        self.branch_done();
         let got = self.expr(value);
-        // When the program runs, the value comes before the indices in the target.
-        if self.left.is_some() {
-            self.dead.push(target.span);
-        }
-        self.left = self.left.or(target_left);
+        self.assign_done(target.span);
         if self.indexes_text(target) {
             return;
         }

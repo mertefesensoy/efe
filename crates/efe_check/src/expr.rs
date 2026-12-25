@@ -96,10 +96,7 @@ impl<'a> Checker<'a, '_> {
         while let Some((node, apply)) = tasks.pop() {
             if apply {
                 let ty = self.apply_node(node, &mut values);
-                // Holes filled so far read as what fills them (Stage G3a).
-                let ty = self.resolve_holes(ty);
-                self.record(node.span, &ty);
-                values.push(ty);
+                self.typed(node.span, ty, &mut values);
                 continue;
             }
             // Operands are pushed last-first, so they are typed in source
@@ -148,14 +145,21 @@ impl<'a> Checker<'a, '_> {
                 }
                 _ => {
                     let ty = self.leaf(node);
-                    // A variable's type may have been settled since its `let`.
-                    let ty = self.resolve_holes(ty);
-                    self.record(node.span, &ty);
-                    values.push(ty);
+                    self.typed(node.span, ty, &mut values);
                 }
             }
         }
         values.pop().unwrap_or(Ty::Error)
+    }
+
+    /// Records the type of the node at `span`, and puts it on `values`. Holes filled so
+    /// far read as what fills them (Stage G3a): a variable's type may have been settled
+    /// since its `let`.
+    #[inline(never)]
+    fn typed(&mut self, span: Span, ty: Ty, values: &mut Vec<Ty>) {
+        let ty = self.resolve_holes(ty);
+        self.record(span, &ty);
+        values.push(ty);
     }
 
     /// Applies an operator node to its operands' types, popped from `values`.
@@ -169,9 +173,7 @@ impl<'a> Checker<'a, '_> {
                 let r = pop(values);
                 let l = pop(values);
                 if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                    // The right side may not run, so a `return` in it doesn't count.
-                    // One before it does.
-                    self.left = self.left.filter(|&at| at < rhs.span.start);
+                    self.right_may_not_run(rhs.span.start);
                 }
                 self.binary(*op, l, r, node.span, lhs, rhs)
             }
@@ -189,26 +191,11 @@ impl<'a> Checker<'a, '_> {
             }
             ExprKind::Field { name, .. } => self.apply_field(*name, node.span, values),
             ExprKind::Range { start, end } => {
-                let e = end.as_ref().map(|end| (pop(values), end.span));
-                let s = start.as_ref().map(|start| (pop(values), start.span));
-                if let Some((t, at)) = s {
-                    // The end may have settled it.
-                    let t = self.resolve_holes(t);
-                    self.int_operand(&t, at, "a range's start");
-                }
-                if let Some((t, at)) = e {
-                    self.int_operand(&t, at, "a range's end");
-                }
+                self.range_bounds(start.as_deref(), end.as_deref(), values);
                 Ty::Range
             }
             ExprKind::Call { callee, args } => {
-                let mut arg_tys = pop_n(values, args.len());
-                // A later argument may have settled an earlier one.
-                for ty in &mut arg_tys {
-                    if matches!(ty, Ty::Hole(_)) {
-                        *ty = self.resolve_holes(ty.clone());
-                    }
-                }
+                let arg_tys = self.arg_types(args.len(), values);
                 let callee_ty = callee_operand(callee, self.res).map(|_| pop(values));
                 self.apply_call(callee, args, arg_tys, callee_ty, None, node.span)
             }
@@ -783,23 +770,23 @@ impl<'a> Checker<'a, '_> {
         let discard = self.take_discard(span);
         let c = self.expr(&ie.cond);
         self.condition(&c, ie.cond.span, "`if`");
-        let left = std::mem::take(&mut self.left);
-        if left.is_some() {
-            self.dead.push(Span::new(ie.cond.span.end, span.end));
-        }
+        self.enter(ie.cond.span.end, span.end);
         let then = self.block(&ie.then_block, discard);
-        let then_left = std::mem::take(&mut self.left);
+        self.branch_done();
         match &ie.else_branch {
             Some(other) => {
                 if discard {
                     self.discard_at = Some(other.span);
                 }
                 let o = self.expr(other);
-                self.left = left.or(then_left.and(self.left).map(|_| span.start));
+                self.branch_done();
+                self.branches_done(2, span.start);
                 self.join_if(ie, then, o, span)
             }
             None => {
-                self.left = left;
+                // The missing branch doesn't return.
+                self.branch_done();
+                self.branches_done(2, span.start);
                 if discard {
                     Ty::Unit
                 } else {
@@ -842,6 +829,39 @@ impl<'a> Checker<'a, '_> {
             self.note_branches(span, &[(first, then), (Some(other), o)]);
         }
         ty
+    }
+
+    /// Checks a range's bounds, whose types are popped from `values`.
+    #[inline(never)]
+    fn range_bounds(
+        &mut self,
+        start: Option<&Expr<'a>>,
+        end: Option<&Expr<'a>>,
+        values: &mut Vec<Ty>,
+    ) {
+        let e = end.map(|end| (pop(values), end.span));
+        let s = start.map(|start| (pop(values), start.span));
+        if let Some((t, at)) = s {
+            // The end may have settled it.
+            let t = self.resolve_holes(t);
+            self.int_operand(&t, at, "a range's start");
+        }
+        if let Some((t, at)) = e {
+            self.int_operand(&t, at, "a range's end");
+        }
+    }
+
+    /// The types of a call's `count` arguments, popped from `values`. A later argument
+    /// may have settled an earlier one.
+    #[inline(never)]
+    fn arg_types(&mut self, count: usize, values: &mut Vec<Ty>) -> Vec<Ty> {
+        let mut types = pop_n(values, count);
+        for ty in &mut types {
+            if matches!(ty, Ty::Hole(_)) {
+                *ty = self.resolve_holes(ty.clone());
+            }
+        }
+        types
     }
 
     /// The type of an `if` whose branches (or a `match` whose arms, as

@@ -208,10 +208,8 @@ impl<'a> Checker<'a, '_> {
     pub(crate) fn match_expr(&mut self, m: &MatchExpr<'a>, span: Span) -> Ty {
         let discard = self.take_discard(span);
         let at = m.scrutinee.span;
-        let scrut = match self.expr(&m.scrutinee) {
-            open if self.unsettled(&open, "`match`", at, at, None) => Ty::Error,
-            scrut => scrut,
-        };
+        let scrut = self.expr(&m.scrutinee);
+        let scrut = self.settled(scrut, "`match`", at);
         let domain = self.domain_of(&scrut);
         let mut cover = Cover {
             domain,
@@ -221,11 +219,7 @@ impl<'a> Checker<'a, '_> {
             ints: BTreeMap::new(),
             failed: matches!(scrut, Ty::Error),
         };
-        let left = std::mem::take(&mut self.left);
-        if left.is_some() {
-            self.dead.push(Span::new(at.end, span.end));
-        }
-        let mut all_left = true;
+        self.enter(at.end, span.end);
         let mut ty = Ty::Never;
         let mut arms = Vec::with_capacity(m.arms.len());
         let mut agree = true;
@@ -235,7 +229,7 @@ impl<'a> Checker<'a, '_> {
                 self.discard_at = Some(arm.body.span);
             }
             let t = self.expr(&arm.body);
-            all_left &= self.left.take().is_some();
+            self.branch_done();
             arms.push((Some(arm.body.span), t.clone()));
             ty = self.join(ty, t, arm.body.span, "arms of `match`");
             // Arms that disagree are reported here, and only here.
@@ -244,7 +238,7 @@ impl<'a> Checker<'a, '_> {
         if agree {
             self.note_branches(span, &arms);
         }
-        self.left = left.or((all_left && !m.arms.is_empty()).then_some(span.start));
+        self.branches_done(m.arms.len(), span.start);
         self.exhaustive(&scrut, &cover, m.scrutinee.span);
         if discard { Ty::Unit } else { ty }
     }

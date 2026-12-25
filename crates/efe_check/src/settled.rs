@@ -75,6 +75,89 @@ impl<'a> Checker<'a, '_> {
         true
     }
 
+    /// `ty`, or the error type if it is still open. See [`Checker::unsettled`].
+    #[inline(never)]
+    pub(crate) fn settled(&mut self, ty: Ty, what: &str, at: Span) -> Ty {
+        if self.unsettled(&ty, what, at, at, None) {
+            Ty::Error
+        } else {
+            ty
+        }
+    }
+
+    // The next functions keep `left` as lowering does: it drops what follows a `return`.
+    // None of them is on the stack while a nested block is checked.
+
+    /// Starts a part that runs from `from` to `to`: a block, or the branches or the body
+    /// after a header. If a `return` came before it, none of it runs.
+    #[inline(never)]
+    pub(crate) fn enter(&mut self, from: usize, to: usize) {
+        let left = self.left.take();
+        if left.is_some() {
+            self.dead.push(Span::new(from, to));
+        }
+        self.outer_left.push(left);
+    }
+
+    /// After a statement of the block entered last. If it always returns, the rest of
+    /// the block, from `from` to `to`, never runs.
+    #[inline(never)]
+    pub(crate) fn stmt_done(&mut self, from: usize, to: usize) {
+        let Some(at) = self.left.take() else {
+            return;
+        };
+        self.dead.push(Span::new(from, to));
+        if let Some(outer) = self.outer_left.last_mut() {
+            outer.get_or_insert(at);
+        }
+    }
+
+    /// Ends a block: it returns if one of its statements or its tail does.
+    #[inline(never)]
+    pub(crate) fn block_done(&mut self) {
+        self.left = self.outer_left.pop().flatten().or(self.left);
+    }
+
+    /// Ends a `for`: its body may run zero times, so a `return` there doesn't count.
+    #[inline(never)]
+    pub(crate) fn for_done(&mut self) {
+        self.left = self.outer_left.pop().flatten();
+    }
+
+    /// Ends one branch of an `if`, or one arm of a `match`.
+    #[inline(never)]
+    pub(crate) fn branch_done(&mut self) {
+        let left = self.left.take();
+        self.outer_left.push(left);
+    }
+
+    /// Ends an `if` or a `match` that starts at `start`, after its `count` branches: it
+    /// returns if all of them do.
+    #[inline(never)]
+    pub(crate) fn branches_done(&mut self, count: usize, start: usize) {
+        let branches = self.outer_left.len().saturating_sub(count);
+        let all = self.outer_left.drain(branches..).all(|b| b.is_some());
+        let outer = self.outer_left.pop().flatten();
+        self.left = outer.or((all && count > 0).then_some(start));
+    }
+
+    /// Ends an assignment, after `branch_done` for its target. When the program runs,
+    /// the value comes before the indices in the target.
+    #[inline(never)]
+    pub(crate) fn assign_done(&mut self, target: Span) {
+        if self.left.is_some() {
+            self.dead.push(target);
+        }
+        self.left = self.left.or(self.outer_left.pop().flatten());
+    }
+
+    /// After an `&&` or `||` whose right side starts at `right`. That side may not run,
+    /// so a `return` in it doesn't count. One before it does.
+    #[inline(never)]
+    pub(crate) fn right_may_not_run(&mut self, right: usize) {
+        self.left = self.left.filter(|&at| at < right);
+    }
+
     /// Notes a `let` whose value has an open type, for the hint.
     pub(crate) fn note_opened(&mut self, name: Ident<'a>, mutable: bool, ty: &Ty, value: Span) {
         if self.holes.is_empty() || !self.has_open_hole(ty) {
