@@ -220,7 +220,10 @@ parameter takes the untyped container itself. The other 45 differ by themselves:
 | An argument of a function or method that is called inside | `param of a callee`, `method param` |
 
 One change (`ae8f738`) fixed all of them, since each asks `target` for the type, and `target` now knows
-what `E` stands for. The code didn't change after the search. With the type written out, `main` and this
+what `E` stands for. The code didn't change after the search. So at each of them a program that runs on
+`main` can give other output or stop now. Of the 13,776 differences on `main`, the 15 parameter places
+included, 6,630 are another value, 4,744 a value where the written type stops, 174 the reverse, and 1,256
+only another error. In the IR each of these places has a `check`, a `return` or a call. With the type written out, `main` and this
 change give the same for all 20,835 values. So each place that names `E` now gives what it gives on `main`
 with the type written out.
 
