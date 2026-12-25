@@ -398,16 +398,16 @@ fn refuses_a_wrong_raw() {
         // before it that counts for this one.
         (
             function("a", "sub rsp, 32\n  call qword ptr [rip + __imp_Sleep]\n  "),
-            "7: a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`",
+            "7: a function that calls Windows needs `sub rsp, 48` or more, because Windows may write to the 32 bytes from `rsp` on",
         ),
         (
             function("a", "call qword ptr [rip + __imp_Sleep]\n  "),
-            "6: a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`",
+            "6: a function that calls Windows needs `sub rsp, 48` or more, because Windows may write to the 32 bytes from `rsp` on",
         ),
         (
             function("a", "sub rsp, 64\n  ")
                 + &function("b", "call qword ptr [rip + __imp_Sleep]\n  "),
-            "13: a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`",
+            "13: a function that calls Windows needs `sub rsp, 48` or more, because Windows may write to the 32 bytes from `rsp` on",
         ),
         (
             function("a", "mov eax, é\n  "),
@@ -626,7 +626,7 @@ fn refuses_ops_that_are_not_covered() {
             &format!("22: {NOT} `const` on `{{integer}}`"),
         ),
         ("print(true);", &format!("19: {NOT} `const` on `bool`")),
-        ("print();", &format!("13: {NOT} `print`")),
+        ("print();", &format!("13: {NOT} `print` without a value")),
         ("print(f() == 1);", &format!("13: {NOT} `print` on `bool`")),
         (
             "print(if f() == 1 { f() } else { 2 });",

@@ -399,8 +399,9 @@ fn placed(s0: State, o: m.Op) -> State {
     s
 }
 
-/// A call of `name`, which is a function in the text. No parameter can be a `()`, so each
-/// argument is a word.
+/// A call of `name`, which is a function in the text. Each argument is a word. Efe has no way
+/// to write `()` as a parameter's type, but an IR file could: then nobody reads that word, and
+/// who calls and who is called both count it.
 fn call(s0: State, name: str, args: list[m.ValueId]) -> State {
     let mut s = s0;
     for k in 0..len(args) {

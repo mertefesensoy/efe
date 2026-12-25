@@ -100,7 +100,8 @@ pub const PLANTED: [&str; 134] = [
     "mov rax, qword ptr [rbp - 65]",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 8], rax",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov dword ptr [rbp - 36], eax\n  sub rsp, 32",
-    "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  lea rsp, [rbp]\n  pop rbp\n  ret\nend.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 32], rax\n  sub rsp, 16",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  lea rsp, [rbp]\n  pop rbp\n  ret\n\
+     end.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 32], rax\n  sub rsp, 16",
     "rt.raw.write_file:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 24], rax\n  sub rsp, 16",
     // A second prologue, or one in another place. An epilogue that leaves something out.
     "push rbp",
@@ -264,7 +265,8 @@ pub const FINE: [&str; 34] = [
     "mov qword ptr [rbp - 64], rax",
     "movups xmmword ptr [rbp - 16], xmm0",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  sub rsp, 10016",
-    "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  lea rsp, [rbp]\n  pop rbp\n  ret\nend.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rbp - 32], rax",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  lea rsp, [rbp]\n  pop rbp\n  ret\n\
+     end.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rbp - 32], rax",
     // Two ends of one function, and one without bytes of its own.
     "lea rsp, [rbp]\n  pop rbp\n  ret\n.L1:\n  mov qword ptr [rsp], rax\n  lea rsp, [rbp]\n  pop rbp\n  ret",
     "rt.raw.copy:\n  push rbp\n  mov rbp, rsp\n  pop rbp\n  ret",

@@ -212,10 +212,11 @@ fn refused_runtime(runtime: m.Module, types: list[str], wanted: list[bool]) -> O
         return Option.Some(v: missing[0]);
     }
     let nodes = facts.nodes(runtime);
+    let back = "a call in the runtime leads back to its own function";
     for n in 0..len(nodes) {
         if wanted[n] {
             match facts.walk(nodes, n) {
-                facts.Verdict.Calls(func, op) => { return Option.Some(v: at(runtime, func, op, "a call in the runtime leads back to its own function")); }
+                facts.Verdict.Calls(func, op) => { return Option.Some(v: at(runtime, func, op, back)); }
                 _ => {}
             }
         }
@@ -245,10 +246,12 @@ fn refused(program: m.Module, nodes: list[facts.Node], wanted: list[bool], main:
         let why = "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`";
         return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
     }
+    let calls = "the native backend can't compile a call that could reach the limit of 1000 calls yet";
+    let blocks = "this program could open more than 5000 blocks, and the native backend can't count them yet";
     match facts.walk(nodes, main) {
         facts.Verdict.Fine => Option.None,
-        facts.Verdict.Calls(func, op) => Option.Some(v: at(program, func, op, "the native backend can't compile a call that could reach the limit of 1000 calls yet")),
-        facts.Verdict.Blocks(func, op) => Option.Some(v: at(program, func, op, "this program could open more than 5000 blocks, and the native backend can't count them yet")),
+        facts.Verdict.Calls(func, op) => Option.Some(v: at(program, func, op, calls)),
+        facts.Verdict.Blocks(func, op) => Option.Some(v: at(program, func, op, blocks)),
     }
 }
 

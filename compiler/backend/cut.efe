@@ -154,7 +154,8 @@ fn in_code(s0: State, st: str) -> State {
         } else if starts(st, "jmp ") && !starts(st, "jmp .L") {
             s.why = "a function here may jump only to its own labels";
         } else if starts(st, "call qword ptr ") && s.frame < 48 {
-            s.why = "a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`";
+            // Above those 32 stands the function's place, at `[rbp - 4]`.
+            s.why = "a function that calls Windows needs `sub rsp, 48` or more, because Windows may write to the 32 bytes from `rsp` on";
         }
     }
     s.before = st;

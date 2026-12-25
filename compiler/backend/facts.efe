@@ -132,7 +132,9 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                 let name = op_name(op.kind);
                 let on = works_on(op, f.body);
                 if len(on) == 0 && !has(known_ops, name) {
-                    out = push(out, cannot(f.label, op.loc, f"`{name}`"));
+                    // `print()` prints no value, so it has no type that could be covered.
+                    let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
+                    out = push(out, cannot(f.label, op.loc, what));
                 }
                 for t in on {
                     if !has(known_ops, f"{name} {types[t.n]}") {
