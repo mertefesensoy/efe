@@ -701,13 +701,14 @@ checks below read them.
   written `_`.
 - **When a list or map is made.** `list.new` and `map.new` whose line's type is
   closed give the value that type. A closed type names no variable, constant
-  size, `..`, `unknown`, unknown element type or weak number; an unknown size `_`
-  may appear and is carried as unknown. Any other `list.new` or `map.new` joins
+  size, `..`, `unknown`, unknown rank, unknown element type or weak number; an
+  unknown size `_` may appear and is carried as unknown. Any other `list.new` or `map.new` joins
   the types of its operands, starting from unknown.
 
   An empty list or map carries its item type only if the line that made it writes
-  that type in full: with no `unknown`, type parameter, element-type variable,
-  named size or rank variable in it. Only a size may be `_`. One emptied by a slice
+  that type in full: with no `unknown`, unknown rank, type parameter, element-type
+  variable, named size or rank variable in it. Only a size may be `_`. The rank is
+  unknown in `tensor[f32]`, and in a shape with `..`. One emptied by a slice
   or `remove` keeps the type it carried. What carries nothing fits any type, and
   keeps carrying nothing in any typed place until an item enters.
 - **When an enum is made.** A value of a generic enum carries something for each
@@ -1058,6 +1059,14 @@ on both sides, except:
 
 Any other pair is a runtime error. Integers and floats never mix, and `bool` meets
 only `bool`.
+
+**The type of a weak integer.** Its value alone decides: it is an `i64` if that holds it,
+and otherwise a `u64`, whatever it was computed from. A weak tensor is a `u64` one only if
+an element needs it. `not`, `shl` and `shr` use the type of their first operand by that
+rule. `index_set` into a weak tensor uses the tensor's type before the write, and a value
+that this type can't hold is a runtime error. `neg`, `abs`, `sum`, `max`, `min` and
+`matmul` of weak integers alone compute exactly, and one of the two types must hold the
+whole result.
 
 Only `convert` makes a float from a weak integer that `div` gives. Anywhere else, one
 that would have to become a float is a runtime error. But the options `mean`, `std`,

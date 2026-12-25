@@ -70,6 +70,15 @@ fn refused(ty: &str) -> String {
     format!(", but it is `{ty}`")
 }
 
+/// Types of a tensor whose rank isn't known.
+const UNKNOWN_RANK: [&str; 5] = [
+    "tensor[f32]",
+    "tensor[f32; ..]",
+    "tensor[f32; .., 3]",
+    "tensor[f32; 3, ..]",
+    "tensor[f32; _, ..]",
+];
+
 /// The sentences on empty containers, with a case for each kind of item type that a line
 /// can write (F1 of the freeze list).
 #[test]
@@ -88,8 +97,8 @@ fn empty_containers() {
         )
     };
     let carries = "An empty list or map carries its item type only if the line that made it writes \
-        that type in full: with no `unknown`, type parameter, element-type variable, named size \
-        or rank variable in it. Only a size may be `_`.";
+        that type in full: with no `unknown`, unknown rank, type parameter, element-type \
+        variable, named size or rank variable in it. Only a size may be `_`.";
     let full = [
         "list[i64]",
         "list[list[i64]]",
@@ -126,6 +135,37 @@ fn empty_containers() {
             ),
         ],
     );
+    let rank = "The rank is unknown in `tensor[f32]`, and in a shape with `..`.";
+    for ty in UNKNOWN_RANK {
+        let map = format!("let m: map[str, {ty}] = [:]; strmap(hide(m));");
+        says(
+            rank,
+            &[
+                (&make(&format!("list[{ty}]")), Prints("ok []")),
+                (&make(&format!("list[Box[{ty}]]")), Prints("ok []")),
+                (&map, Prints("ok [:]")),
+            ],
+        );
+    }
+    // Such a type isn't closed either, so what is made with items carries their sizes. With
+    // `_`, which is closed, it carries `_`.
+    let closed = "A closed type names no variable, constant size, `..`, `unknown`, unknown rank, \
+        unknown element type or weak number; an unknown size `_` may appear and is carried as \
+        unknown.";
+    for (ty, carried) in [
+        ("tensor[f32]", "tensor[f32; 3]"),
+        ("tensor[f32; ..]", "tensor[f32; 3]"),
+        ("tensor[f32; .., 3]", "tensor[f32; 3]"),
+        ("tensor[f32; _]", "tensor[f32; _]"),
+    ] {
+        let list = format!("let l: list[{ty}] = [ones(3)]; strs(hide(l));");
+        let map = format!("let m: map[str, {ty}] = [\"a\": ones(3)]; strmap(hide(m));");
+        let (l, m) = (
+            refused(&format!("list[{carried}]")),
+            refused(&format!("map[str, {carried}]")),
+        );
+        says(closed, &[(&list, Stops(&l)), (&map, Stops(&m))]);
+    }
     let none = "What carries nothing fits any type, and keeps carrying nothing in any typed place \
         until an item enters.";
     let open = [
@@ -361,6 +401,22 @@ fn second(x: Result[str, tensor[i32; 2]]) { print(\"ok\"); }
             ),
         ],
     );
+    // A tensor of unknown rank isn't in full.
+    for ty in UNKNOWN_RANK {
+        let none = format!("let a: Option[{ty}] = Option.None; lists(hide(a));");
+        let boxed = format!("let a: Option[Box[{ty}]] = Option.None; lists(hide(a));");
+        let some = format!("let a: Option[{ty}] = Option.Some(v: ones(3, 3)); lists(hide(a));");
+        check(
+            "What the line that made it writes for the parameter counts first, if that is in full \
+             and no size in it is `_`. Otherwise it is what the values of the fields that show the \
+             parameter carry.",
+            &[
+                (&none, Prints("ok")),
+                (&boxed, Prints("ok")),
+                (&some, Stops("but it is `Option[tensor[f32; 3, 3]]`")),
+            ],
+        );
+    }
     check(
         "What carries nothing fits any type, and keeps carrying nothing in any typed place.",
         &[
@@ -1436,7 +1492,6 @@ fn equal_numbers_and_nothing() {
     );
 }
 
-/// `maximum` and `minimum` convert their operands as `add` does, and then compare (F15).
 #[test]
 fn remove_of_a_map() {
     says(
@@ -1472,6 +1527,7 @@ fn remove_of_a_map() {
     assert!(ir.contains("= remove %x, %k : unknown @"), "{ir}");
 }
 
+/// `maximum` and `minimum` convert their operands as `add` does, and then compare (F15).
 #[test]
 fn operands_of_maximum() {
     says(
@@ -1490,6 +1546,108 @@ fn operands_of_maximum() {
             (
                 "print(maximum(hide(u8([200])), hide(300_i64)));",
                 Stops("`maximum` overflows `u8`"),
+            ),
+        ],
+    );
+}
+
+/// The type of a weak integer (decision 313). `weak_ints.rs` has random chains of these.
+#[test]
+fn the_type_of_a_weak_integer() {
+    // `B` is 2^63 and `C` is 8. `big` and `small` are the same as weak tensors.
+    let weak = |sentence: &str, cases: &[(&str, Gives)]| {
+        for (body, gives) in cases {
+            let gives = match gives {
+                Prints(s) => Prints(s),
+                Stops(s) => Stops(s),
+            };
+            let program = format!(
+                "let A = 9223372036854775807;\nlet B = A + 1;\nlet C = B >> 60;\n\
+                 fn main() {{ let big = hide([1, A]) + 1; let small = big[0..1]; {body} }}"
+            );
+            says(sentence, &[(&program, gives)]);
+        }
+    };
+    weak(
+        "Its value alone decides: it is an `i64` if that holds it, and otherwise a `u64`, \
+         whatever it was computed from.",
+        &[
+            ("print(C, !C, !hide(C));", Prints("8 -9 -9")),
+            (
+                "print(!B, !hide(B));",
+                Prints("9223372036854775807 9223372036854775807"),
+            ),
+        ],
+    );
+    weak(
+        "A weak tensor is a `u64` one only if an element needs it.",
+        &[
+            (
+                "print(!big);",
+                Prints("[18446744073709551613, 9223372036854775807]"),
+            ),
+            ("print(!small, !zeros_like(big));", Prints("[-3] [-1, -1]")),
+        ],
+    );
+    weak(
+        "`not`, `shl` and `shr` use the type of their first operand by that rule.",
+        &[
+            (
+                "print(hide(1) << 63, small << 62);",
+                Prints("-9223372036854775808 [-9223372036854775808]"),
+            ),
+            (
+                "print(big << 62, big >> 63);",
+                Prints("[9223372036854775808, 0] [0, 1]"),
+            ),
+        ],
+    );
+    weak(
+        "`index_set` into a weak tensor uses the tensor's type before the write, and a value that \
+         this type can't hold is a runtime error.",
+        &[
+            (
+                "let mut t = big; t[1] = 5; t[0] = hide(-1); print(t);",
+                Prints("[-1, 5]"),
+            ),
+            (
+                "let mut t = big; t[0] = hide(-1);",
+                Stops("can't convert -1 to `u64`"),
+            ),
+            (
+                "let mut t = big; t[1] = 5; t[0] = B;",
+                Stops("can't convert 9223372036854775808 to `i64`"),
+            ),
+        ],
+    );
+    weak(
+        "`neg`, `abs`, `sum`, `max`, `min` and `matmul` of weak integers alone compute exactly, \
+         and one of the two types must hold the whole result.",
+        &[
+            (
+                "print(-B, -hide(B), abs(hide(-B)), max(big), min(big));",
+                Prints(
+                    "-9223372036854775808 -9223372036854775808 9223372036854775808 9223372036854775808 2",
+                ),
+            ),
+            (
+                "print(sum(hide([A, A])), hide([A, 1]) @ hide([2, 1]));",
+                Prints("18446744073709551614 18446744073709551615"),
+            ),
+            // The sums on the way leave even an `i128`.
+            (
+                "let l = hide([-A - 1, -A - 1, A, A, 1, 1]); print(l @ hide([-A - 1, -A - 1, -A - 1, \
+                 -A - 1, -A - 1, -A - 1]));",
+                Prints("0"),
+            ),
+            ("print(-(hide(B) + 1));", Stops("`-` overflows `i64`")),
+            (
+                "print(sum(hide([A, A, A])));",
+                Stops("`sum` overflows `u64`"),
+            ),
+            (
+                "print(-(hide([-A, A]) + hide([0, 1])) + hide([1, 0]));",
+                Stops("no integer type holds both"),
             ),
         ],
     );
