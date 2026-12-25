@@ -9,8 +9,8 @@
 //! interpreter that agree write the same file. `EFE_BYTEFUZZ_COUNTS=1` prints how
 //! many programs ran each kind of statement and met each error.
 //!
-//! Lookups by floats or tensors are left out: they find integer keys until the
-//! change for F16, which the packed byte lists' record describes.
+//! Lookups by floats or tensors are left out: each is an error (decision 305),
+//! and `bytelists.rs` has them.
 
 mod common;
 

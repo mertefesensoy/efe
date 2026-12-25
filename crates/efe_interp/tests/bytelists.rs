@@ -405,11 +405,55 @@ fn lists_are_read_and_changed() {
     ]);
 }
 
-/// Not here: a lookup by floats or tensors, which finds integer keys until the
-/// change for F16 (see the record).
+/// A lookup by a key of another type is an error, whether or not the numbers are the same
+/// (decision 305).
 #[test]
 fn lists_are_keys_by_their_numbers() {
     check(&[
+        (
+            "let m: map[list[u8], str] = [b: \"b\"]; print(m[two(1, 200)], has(u(m), two(1, 201)), has(u(m), two(1, 300)), get(u(m), u(s)));",
+            "error: this map's keys are `list[u8]`, not `list[i32]`\n  at `get(u(m), u(s))`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "let m: map[list[i64], str] = [n: \"n\"]; print(m[two(1, 200)], has(u(m), u(b[..1])));",
+            "error: this map's keys are `list[i64]`, not `list[u8]`\n  at `has(u(m), u(b[..1]))`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "let m = u([b: \"b\"]); print(has(m, two(1.0, 200.0)));",
+            "error: this map's keys are `list[u8]`, not `list[{float}]`\n  at `has(m, two(1.0, 200.0))`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "let m = u([b: \"b\"]); print(get(m, two(1.5, 200.0)));",
+            "error: this map's keys are `list[u8]`, not `list[{float}]`\n  at `get(m, two(1.5, 200.0))`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "let m = u([b: \"b\"]); print(m[two(ones(2), ones(2))]);",
+            "error: this map's keys are `list[u8]`, not `list[tensor[{float}; 2]]`\n  at `m[two(ones(2), ones(2))]`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "let m = u([b: \"b\"]); print(get_or(m, u(t), \"z\"));",
+            "error: `get_or`'s `K` is `list[u8]` from its first argument but `list[tensor[f32; 2]]` from its second\n  at `get_or(m, u(t), \"z\")`\n",
+        ),
+        (
+            "let m = u([b: \"b\"]); print(has(m, zeros(0)));",
+            "error: this map's keys are `list[u8]`, not `tensor[{float}; 0]`\n  at `has(m, zeros(0))`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "let m = u([two(1, 200): \"w\"]); print(m[b], has(m, u(b[..1]))); print(has(m, u(n)));",
+            "w false\ntrue\n",
+        ),
+        (
+            "let m = u([two(1, 300): \"w\"]); print(has(m, b));",
+            "error: item 1 is 300, and `u8` holds only 0 to 255\n  at `has(m, b)`\n",
+        ),
+        (
+            "let m = u([P(l: b, k: 1): 1]); print(m[P(l: two(1, 200), k: 1)], has(m, P(l: b, k: 2))); print(has(m, P(l: n, k: 1)));",
+            "1 false\nerror: this map's keys are `P[u8]`, not `P[i64]`\n  at `has(m, P(l: n, k: 1))`\n  help: a map's keys have one type\n",
+        ),
+        (
+            "print(u([b: 1]) == u([two(1, 200): 1]), u([b: 1]) == u([n: 1]), u([e: 1]) == u([n[..0]: 1]));",
+            "true false true\n",
+        ),
         (
             "let m: map[list[u8], str] = [b: \"b\"]; print(m[two(1, 200)], has(u(m), u(n)), has(u(m), two(1, 201)), get(u(m), u(s)));",
             "error: this map's keys are `list[u8]`, not `list[i64]`\n  at `has(u(m), u(n))`\n  help: a map's keys have one type\n",

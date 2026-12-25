@@ -413,10 +413,7 @@ mod tests {
             }
             // By type. A key of numbers without a type yet is equal too (decision 305).
             assert_eq!(equal, [2, 3], "{d:?}");
-            // Bytes also give the answer of values for items of another kind.
-            if d == Dtype::I64 {
-                continue;
-            }
+            // Nor does it matter for items of another kind.
             let ones =
                 || Value::Tensor(Tensor::new(vec![2], super::super::Data::F32(vec![1.0; 2])));
             let float = |x| Value::Tensor(Tensor::scalar(super::super::Data::F32(vec![x])));
