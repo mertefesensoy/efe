@@ -532,3 +532,156 @@ fn an_empty_container_settles_nothing() {
         }
     }
 }
+
+/// What the variable is in a call with the list or map `x`, of the type `ty`, and the untyped
+/// tensor `y`: read from `y` and from `x`, which stands before or after `y`. Or the error.
+fn beside(x: &str, ty: &str, y: &str, bound: &str, before: bool) -> Result<String, String> {
+    let (params, args) = match before {
+        true => (format!("x: {ty}, y: tensor[E; N]"), "x, y"),
+        false => (format!("y: tensor[E; N], x: {ty}"), "y, x"),
+    };
+    let bound = match bound {
+        "" => String::new(),
+        b => format!(" where E: {b}"),
+    };
+    // A tensor has to declare the variable, so one comes first in both orders.
+    let call = |body: &str| {
+        run(&format!(
+            "{HEAD}fn f(w: tensor[E; N], {params}){bound} {{ {body} }}\n\
+             fn main() {{ {x} let y = u({y}); f(u([1, 2]), {args}); }}\n"
+        ))
+    };
+    call("")?;
+    let read = |body: &str| {
+        let e = call(body).expect_err(body);
+        let e = e.lines().next().unwrap();
+        let at = e.rfind("tensor[").expect(e) + "tensor[".len();
+        e[at..at + e[at..].find(';').unwrap()].to_owned()
+    };
+    let e = read("let t: bool = u(y);");
+    assert_eq!(read("let t: list[map[bool, str]] = u(x);"), e, "{x} {y}");
+    Ok(e)
+}
+
+/// Lists and maps that lost the item `{}`, and the same with it.
+const EMPTIED: [(&str, &str, &str); 5] = [
+    (
+        "list[tensor[E; N]]",
+        "let x = remove(u(push([], {})), 0);",
+        "let x = u(push([], {}));",
+    ),
+    (
+        "list[tensor[E; N]]",
+        "let x = u(push([], {}))[0..0];",
+        "let x = u(push([], {}))[0..1];",
+    ),
+    (
+        "map[str, tensor[E; N]]",
+        "let x = remove(u([\"a\": {}]), \"a\");",
+        "let x = u([\"a\": {}]);",
+    ),
+    (
+        "list[list[tensor[E; N]]]",
+        "let x = u(push([], remove(u(push([], {})), 0)));",
+        "let x = u(push([], u(push([], {}))));",
+    ),
+    (
+        "Option[list[tensor[E; N]]]",
+        "let x = u(Option.Some(v: u(push([], {}))[0..0]));",
+        "let x = u(Option.Some(v: u(push([], {}))));",
+    ),
+];
+
+/// An empty container that carries a type of its own counts as a typed argument, wherever it
+/// stands: the untyped ones take that type, as they do with one item in it.
+#[test]
+fn an_empty_container_with_a_type_decides() {
+    for e in ["u8", "i32", "i64", "u64", "f16", "f64"] {
+        let mut lists: Vec<(&str, String, String)> = EMPTIED
+            .iter()
+            .map(|(ty, empty, one)| {
+                let item = |s: &str| s.replace("{}", &format!("u({e}([1, 2]))"));
+                (*ty, item(empty), item(one))
+            })
+            .collect();
+        // The line that made it writes the type.
+        let written =
+            |init: &str| format!("let own: list[tensor[{e}; 2]] = {init}; let x = u(own);");
+        let one = written(&format!("push([], {e}([1, 2]))"));
+        lists.push(("list[tensor[E; N]]", written("[]"), one));
+        for (ty, empty, one) in lists {
+            for before in [true, false] {
+                let what = format!("{empty} {before}");
+                let got = beside(&empty, ty, "[3, 4]", "", before);
+                assert_eq!(got.as_deref(), Ok(e), "{what}");
+                assert_eq!(beside(&one, ty, "[3, 4]", "", before), got, "{what}");
+                // What its type can't hold is an error, as beside an item.
+                let far = "[1e300, 1.0]";
+                assert_eq!(
+                    beside(&empty, ty, far, "", before).is_ok(),
+                    e == "f64",
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
+/// An empty container that carries only a weak type has no value that could need more: a weak
+/// integer counts as one that fits `i64`, and a weak float as one that fits `f32`. So it
+/// settles what one small item in it does, whatever it held before.
+#[test]
+fn an_empty_container_with_a_weak_type_counts_as_a_small_item() {
+    for (ty, empty, one) in EMPTIED {
+        for (small, large) in [
+            (Kind::Small, Kind::AboveI64),
+            (Kind::Small, Kind::Negative),
+            (Kind::Small, Kind::Divided),
+            (Kind::Float, Kind::AboveF32),
+        ] {
+            for y in KINDS {
+                for bound in ["", "float", "int"] {
+                    for before in [true, false] {
+                        let what = format!("{ty} of {large:?} beside {y:?} {bound} {before}");
+                        let item = |s: &str, k: Kind| s.replace("{}", k.source());
+                        let settle = |x: &str| beside(x, ty, y.source(), bound, before);
+                        let want = settle(&item(one, small));
+                        match model(&[Kind::Small, small, y], bound) {
+                            Ok(e) => assert_eq!(want.as_deref(), Ok(e), "{what}"),
+                            Err(text) => {
+                                assert!(want.as_ref().unwrap_err().contains(text), "{what}");
+                            }
+                        }
+                        for held in [small, large] {
+                            let got = settle(&item(empty, held));
+                            match &want {
+                                Ok(_) => assert_eq!(got, want, "{what}"),
+                                Err(_) => assert!(got.is_err(), "{what}: {got:?}"),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A large number that a list lost doesn't count, though the list has other items.
+#[test]
+fn a_removed_item_does_not_count() {
+    for (large, small, e) in [
+        ("u([1e300, 1.0])", "u([0.5, 1.5])", "f32"),
+        ("(u([1, 9223372036854775807]) + 1)", "u([1, 2])", "i64"),
+    ] {
+        let both = format!("u(push(push([], {large}), {small}))");
+        for x in [
+            format!("let x = remove({both}, 0);"),
+            format!("let x = {both}[1..2];"),
+        ] {
+            for before in [true, false] {
+                let got = beside(&x, "list[tensor[E; N]]", "[3, 4]", "", before);
+                assert_eq!(got.as_deref(), Ok(e), "{x}");
+            }
+        }
+    }
+}
