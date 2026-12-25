@@ -963,7 +963,7 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 | Limit | In the seed and natively, compared byte for byte | Only with numbers |
 |---|---|---|
 | **1,000 calls** | `limits.efe`: 1,000 calls run and one more stops, for a function that calls itself, one whose own call is 4 blocks deep, and one that calls another at the end, and two that call each other. `main` that calls itself, and through another function: only the stop. Other errors with 500 and with 999 calls open. 500 rounds of calls that come back from inside two loops or early. A chain of 1,001 functions without a cycle: 1,000 calls run, 1,001 stop | That a chain of 999 calls isn't counted and one of 1,000 is |
-| **5,000 blocks** | In the normal suite only the *bound* is 5,000: `f(900)` with its call 4 deep, and 1,000 blocks behind it, the last 99 behind the last call. It opens 4,600. **Exactly 5,000 open blocks run only in release, by an ignored test:** 25 functions with calls 200 deep, and the owner's case, 24 functions with 200 blocks behind the last call | All rows of the table, and the parts of the bound one by one |
+| **5,000 blocks** | In the normal suite only the *bound* is 5,000: `f(900)` with its call 4 deep, and 1,000 blocks behind it, the last 99 behind the last call. It opens 4,600. **Exactly 5,000 open blocks run only in release, by an ignored test:** 25 functions with calls 200 deep, and the owner's case, 24 functions with 200 blocks behind the last call | 25 functions and the owner's case, as in the ignored tests, on every system. A recursion with blocks before it, behind it and in it, each part of the bound by itself |
 | **5,001 blocks** | *Nothing runs natively, since the backend refuses it.* The seed stops these: 999 calls 5 deep and 6 blocks; 25 functions; the owner's case with 201 blocks; six functions before or behind `f(990)`. All but the first are refused as real programs only by an ignored test, though the seed runs them all in the normal one. The seed doesn't stop these, and refusing them is only caution: six functions behind `f(900)`, and the row above with one block more | The same |
 | **64 MiB of stack** | **Nothing.** The seed has no such limit, and until G3 no frame is large enough: 1,001 of 4,096 bytes are 4.1 MB | Exactly 2^26 bytes and one more, with `_start` and the runtime, `main`, a function before the recursion, or one behind it as the part that grows. 1,001 frames of 65,984 bytes, and of 66,000. A wide `main` that something calls |
 
@@ -991,7 +991,7 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 `footprint` ignored. If the two of G2 should run by themselves, that has to be CI's release step, which only the lead can set up.
 
 **Time in debug,** each file twice with and without G2's tests, one after the other: `backend_text` 41 and 57 s against 38 and 39, `backend_run` 83 and 87 s against 59 and 59. So G2 adds
-3 to 18 s on every system and 24 to 28 s on Windows, about 30 to 45 s together. Most of it is `blocks` and `refuses_too_many_blocks`, whose programs have about 1,000 `if`s.
+3 to 18 s on every system and 24 to 28 s on Windows, about 30 to 45 s together. Which test costs how much isn't measured.
 
 **Not checked:** a native program near 64 MiB (G3); a program refused for its stack from its source to the message (G3, for the same reason); the block bound on random programs
 (G5); anything of this on another processor or an older Windows.
