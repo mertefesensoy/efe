@@ -328,6 +328,12 @@ that differ in `==`. The seed agreed for each of 656 pairs of a map and a key: `
 and `remove` give an error where `index_set` does, but for the exception. A number is weak there only
 if it comes in untyped: `[1: 5]` is printed as `map[i64, i64]`.
 
+Keys can hold the same and carry two types: two empty lists, for example. The seed finds them equal in
+`==` of two maps, and the first text could be read either way. The owner kept the seed and gave the
+sentence (decision 311): `==` compares what two keys hold, as it does for values outside maps, so a
+backend needs no types there. The alternative was to compare the carried types too, as a lookup does.
+Four pairs that are equal and three that differ are kept as tests, each with its lookup.
+
 **The seed differs from the specification for types more than 256 levels deep.** The owner chose
 to fix the seed (decision 308), in PR 4h, and the text stays as it is. The seed stops comparing a type there. `Option.None` whose line writes a type of 256 levels
 or more carries nothing, and so does `[]` from 257 levels. From 257 levels, a variable of a list

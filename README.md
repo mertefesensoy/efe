@@ -848,8 +848,10 @@ error: matmul inner dimensions don't match
     keys(m)`, which leaves room for a pair form once tuples exist (decision
     205).
   - **Comparing and formatting** (decision 202): `==` is true when both maps
-    hold the same keys with equal values, in any order; keys of two types
-    aren't the same, and a map of tensors doesn't compare. A map prints in insertion order as its literal reads,
+    hold the same keys with equal values, in any order. Keys compare by what
+    they hold, not by the types they carry (decision 311): `1_u8` and `1_i64`
+    differ, and two empty lists are equal. A map of tensors doesn't compare.
+    A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
   - **An index into a value of unknown type** is checked when the program

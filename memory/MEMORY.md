@@ -2318,7 +2318,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      rest of its type is unknown), and one whose type an untyped key in the map
      doesn't fit, whether or not the map holds an equal number. The one
      exception is an untyped integer that the map's type can't hold: the map
-     doesn't have it. It follows that maps with keys of two types aren't equal.
+     doesn't have it. `==` of two maps is another question: decision 311.
      Record: `2026-12-24-map-keys.md`. The specification says so in the owner's
      words, in PR 5.
 306. **The meanings that the specification left open are part of `efe-ir 1`** (F1 to
@@ -2353,6 +2353,12 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 307. **An `array` of untyped integers that don't all fit an `i64` is a runtime
      error** in `efe-ir 1`. The later fix belongs in the checker, which can give
      the array its type from `u64(…)`, so the meaning of the IR doesn't change.
+311. **`==` of two maps compares what their keys hold, and not the types they
+     carry.** Two empty lists, two `Option.None`, or `Result.Ok(v: 1)` of
+     `Result[i64, u8]` and of `Result[i64, str]` are equal, although a lookup of one
+     in the other's map is an error (305). Keys of different kinds, declarations or
+     number types still differ. The seed did this already, and the specification says
+     it in the owner's words. (308 and 310 are in PR 4h, 309 is under 306.)
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

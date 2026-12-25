@@ -798,6 +798,73 @@ fn comparing_maps() {
     }
 }
 
+/// `==` of two maps compares what the keys hold, and a lookup the types they carry
+/// (decision 311).
+#[test]
+fn keys_that_hold_the_same() {
+    let sentence = "`eq` compares what two keys hold, and not the types they carry. So two empty \
+        lists, two `Option.None`, or `Result.Ok(v: 1)` of `Result[i64, u8]` and of \
+        `Result[i64, str]` are equal, although a lookup of one in the other's map is a runtime \
+        error.";
+    let ok = "Result.Ok(v: 1)";
+    for (a, x, b, y, equal) in [
+        ("list[u8]", "[]", "list[str]", "[]", true),
+        (
+            "Option[u8]",
+            "Option.None",
+            "Option[str]",
+            "Option.None",
+            true,
+        ),
+        ("Result[i64, u8]", ok, "Result[i64, str]", ok, true),
+        (
+            "Option[list[u8]]",
+            "Option.Some(v: [])",
+            "Option[list[str]]",
+            "Option.Some(v: [])",
+            true,
+        ),
+        // Another number type, and another declaration.
+        ("Result[i64, u8]", ok, "Result[u8, u8]", ok, false),
+        ("E", "E.A", "Other", "Other.A", false),
+        ("E", "E.B(n: 1)", "Other", "Other.B(n: 1)", false),
+    ] {
+        let program = |body: &str| {
+            format!(
+                "enum Other {{ A, B(n: i64) }}\n\
+                 fn a() -> {a} {{ {x} }}\nfn b() -> {b} {{ {y} }}\n\
+                 fn main() {{ let m = hide([a(): 1]); let n = hide([b(): 1]); {body} }}"
+            )
+        };
+        let compared = program("print(eq(m, n), eq(n, m), ne(m, n));");
+        let prints = if equal {
+            "true true false"
+        } else {
+            "false false true"
+        };
+        says(sentence, &[(&compared, Prints(prints))]);
+        let (in_a, in_b) = (
+            format!("this map's keys are `{a}`, not `{b}`"),
+            format!("this map's keys are `{b}`, not `{a}`"),
+        );
+        for look in [
+            "K[hide(V)]",
+            "get(K, hide(V))",
+            "has(K, hide(V))",
+            "remove(K, hide(V))",
+        ] {
+            let ask = |map: &str, key: &str| {
+                program(&format!(
+                    "print({});",
+                    look.replace('K', map).replace('V', key)
+                ))
+            };
+            says(sentence, &[(&ask("m", "b()"), Stops(&in_a))]);
+            says(sentence, &[(&ask("n", "a()"), Stops(&in_b))]);
+        }
+    }
+}
+
 /// What a lookup in a map takes as a key (F16), for each of the four operations.
 #[test]
 fn keys_of_a_map() {
