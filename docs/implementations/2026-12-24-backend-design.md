@@ -256,6 +256,13 @@ Its four findings, corrected by the lead:
 
 *The other choice for the console* was a parameter of `write_all` that says what the handle is. Every caller for files would have to pass the right one, and a wrong one shows only on a console.
 
+**The eighth check** (`_lead\reviews\backend-70000e2.md`) covers a4faeac and 70000e2, again by somebody new. The owner wanted it before G3. The rule on stack probes holds for every multiple of 16, computed and run at each limit. Corrected by the lead:
+
+- **`N` is a multiple of 16** as a rule of the second net, and the number of stores is `N` / 4,096 up to 36,848. The native test doesn't notice one or two missing pages, so its text goes through the scan.
+- **The console,** which the reviewer built into a copy of increment 1: it works. But `say` through `write_letters` ran until the stack overflowed if the conversion had a fault, so `say` stays with bytes. `flush` empties the buffer before it writes, as today. Each test has the mutation that it finds, and the new functions have names.
+- **The third net:** `report.efe` calls no function of `raw` that is given an object either.
+- **Stubs:** the frame and the place of a result leave out the words for the arguments after the fourth.
+
 **The outside review of increment 1's slice** (PR 46, passed at `be928f9` on 2026-12-25) added one rule to section 9: a second `runtime error:` starts on a new line if a check fails in the middle of an ordinary report.
 
 **The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a
@@ -340,7 +347,7 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - **A console,** by the lead on 2026-12-25 (`_lead\probes\lead\console`): a console without a window, code page 437, on Windows 11. The interpreter showed `ä é ß ş €` and 40,000 times `é` right, and native programs of increment 1 wrongly.
   `GetConsoleMode` gave 0 for a file, a pipe and `NUL`. `WriteConsoleW` took 131,072 units in one call. The way of section 11 itself isn't built yet.
 - **The third net's rule on frames,** in its second form: 13 wrong uses of a frame in a copy of `report.efe` are found, 2 loads are accepted, and 2 right reads through `raw.copy` and `raw.write_file` are refused, which nothing needs. The runtime of increment 1 and 40 other files get the same answer as before.
-- **The second net after the seventh check** (`scan.py`, `shape_all.py`, and `model.py` in `_lead\probes\backend-check8`): 205 planted pieces found, 59 harmless ones and 397 lines of listings accepted, and the texts of the slice too, but for the exception in `regions.s`. The random texts have the reviewer's 7 kinds of blocks, so other instructions weren't tried there.
+- **The second net after the seventh and the eighth check** (`scan.py`, `shape_all.py`, and `model.py` in `_lead\probes\backend-check8`): 214 planted pieces found, 62 harmless ones and 397 lines of listings accepted, and the texts of the slice too, but for the exception in `regions.s`. The random texts have the reviewer's 7 kinds of blocks, so other instructions weren't tried there.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
@@ -362,10 +369,10 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
-- **Not checked by anybody else yet:** the corrections after the seventh check (`_lead\reviews\backend-ab33f3f.md`), which looked at the corrections after the sixth. The new rules in `scan.py` and `net.py` were run by the lead only.
+- **Not checked by anybody else yet:** the corrections after the eighth check (`_lead\reviews\backend-70000e2.md`), which looked at those after the seventh. They follow the reviewer's own words, and their lines in `scan.py` and `net.py` were run by the lead only.
 - **Still to do on `track/backend`,** after the owner's review of the slice: its scan (`scan.rs`) needs the rules on the ways through a function and on `rt.raw.top`, and those of the seventh check. Its author has them. The slice's own texts keep them already (`shape_all.py`: `raw.s`, the expected texts and 11 whole programs).
 - **By the lead, after the check of the slice** (`_lead\reviews\backend-slice-3045607.md`): the scan let a store below the frame and a second prologue through. Section 6 has two rules
-  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found (205 since the seventh check, and 59 harmless ones pass). The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
+  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found (214 since the eighth check, and 62 harmless ones pass). The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
   those of the fourth. The last of them, that each `print` goes out at once, is the owner's decision of 2026-12-25. Also all five points after the fifth.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
