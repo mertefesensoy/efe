@@ -418,6 +418,11 @@ release.
 4. **A stub that calls Windows:** `N` is at least 48, and 8 more for each argument after the fourth, rounded up to 16. The `n` in `lea rX, [rbp - n]` is from 16 to `N` - 32, less
    8 for each argument after the fourth. So the result lies above every word at `[rsp + n]`. `write_file` has 64 and is right. The scan takes `[rbp - 64]` with an `N` of 64 today.
 
+5. **Planted faults for the scan** (from the owner): an `N` that isn't a multiple of 16; and the largest frame with one page missing, and with two, each as a whole text made
+   from that of the native test with 65,968 bytes.
+
+G2 and G3 are reviewed one by one, so the commits of G2 hold nothing of G3.
+
 **For G3, to be checked first:** a frame of 65,968 bytes leaves 10,304 bytes for `_start`, `main` and the runtime. Homes aren't shared, and the path of
 `rt.fail.internal` counts twice, so the runtime may need more. Then the test takes the largest frame that is accepted.
 
@@ -896,6 +901,17 @@ by then, so with a source line about that long. Its unfinished line is out, and 
 - Both goldens were read, `ops.s` one function for each op and type.
 - 37 faults in the generator and the runtime, one at a time on ba7d655, in release (`rest\f_g1.py`). 36 are noticed by the test that was meant to. The other one, a check on a `u8` that can't
   fail, changes no result, and only the golden sees it.
+
+- 10 faults in the report, the output and the places, one at a time on b70d821 (`rest\f_r34.py`). Nine are noticed. The tenth takes a character of three or four bytes for no
+  character. It changed nothing, because the search for a tab only went on into the marked text, and stopped before the tab there. Case 10 has more such characters since, and
+  notices it. One of the nine is noticed only because the program never ends: no test here has a limit of time.
+- No test and no golden has an untyped number at 2^63 or beyond: every such constant in the IR of `numbers.efe`, `ops.efe`, `slice.efe` and the runtime has the type `i64` or `u64` (seen).
+
+- `cargo test --workspace` on b70d821: 1,271 passed, 1 ignored (Windows, debug, through `heavy.sh`). After it, only case 10 of `reports` and this record changed.
+
+**Time:** `backend_run` took 60 s in that run, and 53 s by itself before. That is the minute from which I wanted to propose something. `numbers` has about 550 errors, each with a
+native run and one of the interpreter, about 0.14 s together. *Proposal:* leave it so, and look at the Windows job of CI. If that is too slow, a test in
+release for the whole file saves the most, which only the lead can set up.
 
 **Not checked:** operands between the edges (random programs are G5).
 

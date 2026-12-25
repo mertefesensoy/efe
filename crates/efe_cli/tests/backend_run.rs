@@ -307,7 +307,8 @@ fn numbers() {
 /// and a carriage return ends one of its lines. A tab follows a character of two bytes,
 /// because the blanks under a line would else be right even if they were counted in bytes.
 /// The module's error stands in line 1003. Case 9 stops in `main` itself, so nothing called it.
-/// In case 10, characters of three and four bytes stand before the error, and a tab inside it.
+/// In case 10, characters of three and four bytes stand before the error, and a tab inside it:
+/// blanks for too many characters would go on to that tab, and copy it.
 /// The last two are errors in a condition, one of them in a later round of a loop.
 #[test]
 fn reports() {
@@ -324,7 +325,7 @@ fn reports() {
              fn c4(n: i64) -> i64 {{ c3(n) }} fn c5(n: i64) -> i64 {{ c4(n) }} fn c6(n: i64) -> i64 {{ c5(n) }}\n\
              fn c7(n: i64) -> i64 {{ c6(n) }} fn c8(n: i64) -> i64 {{ c7(n) }} fn c9(n: i64) -> i64 {{ c8(n) }}\n\
              fn c10(n: i64) -> i64 {{ c9(n) }} fn c11(n: i64) -> i64 {{ c10(n) }}\n\
-             fn wide(n: i64) -> i64 {{ let s = \"漢🙂é\"; n +\t5000000000000000000 }}\n\
+             fn wide(n: i64) -> i64 {{ let s = \"漢🙂漢🙂é漢\"; n +\t5000000000000000000 }}\n\
              fn round(n: i64) {{\n    let mut i = n;\n    while 6 / i > 0 {{\n        i = i - 1;\n    }}\n}}\n\
              fn chosen(n: i64) {{\n    if n == 0 {{\n        print(\"no\");\n    }} else if 6 % (n - 1) == 0 {{\n        print(\"no\");\n    }}\n}}\n\
              fn main() {{\n    \
