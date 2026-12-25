@@ -456,7 +456,8 @@ that a slice of whole rows can later share its parent's numbers without a new la
 without gaps can be shared (D6), so `transpose` always copies. The elements start at 40 + 8 × rank,
 which isn't a multiple of 32. So vector code uses unaligned loads and stores only.
 
-**Weak tensors.** `[7, 8]` in untyped code is a tensor of weak integers. "Weak", its marks and its
+**Weak tensors.** `[7, 8]` is a tensor of weak integers until something gives it a type, such as a
+`let` or a typed operand. In untyped code it stays one, also in a variable. "Weak", its marks and its
 code hold for the whole tensor, as in the seed. So they are the element code in the header's node:
 17, 18 or 19, plus 32 or 64. These are a few static nodes. An element takes 8 bytes.
 
@@ -473,7 +474,9 @@ code hold for the whole tensor, as in the seed. So they are the element code in 
   the numbers are stored, because a slice of such a tensor or a write into it can leave only numbers
   that fit `i64`. So what goes by the type, which is `!`, `<<`, `>>`, `index_set` and a call that settles
   an element type, looks at the elements first if the code is 18, as the seed does (read). With a
-  weak tensor `t` of 2^63 and 2, which only untyped code can make, `!t[1..2]` is `[-3]`. `t[1] = -1` is an error there, and fine after `t[0] = 1` (run).
+  weak tensor `t` of 2^63 and 2, as `[a, 2] + [1, 0]` gives for an untyped `a` = 2^63 - 1, `!t[1..2]`
+  is `[-3]`. (A `let` would make it a `tensor[i64; _]`, so a variable holds one only in untyped code.)
+  There, `t[1] = -1` is an error, and fine after `t[0] = 1` (run).
   A number that is read out of a tensor gets its code from its value.
 - `sum`, `@`, `max`, `min` and `abs` are exact too, and their results get their code in the same way:
   the `sum` of two times 2^63 - 1 is 18446744073709551614 (run).
@@ -3020,7 +3023,7 @@ reads another syntax and may choose other encodings.
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
-| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 58 small programs in the seed of 20619d9, each compared with what the text says | All as it says. The checks above weren't repeated, and their figures belong to the seeds named there |
+| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 61 small programs in the seed of 20619d9, each compared with what the text says | All as it says. The checks above weren't repeated, and their figures belong to the seeds named there |
 
 **What the model of section 6 leaves out.** It takes parts out of their places only where the read,
 the call and the write stand in one straight piece of code, which is less than `moves.rs` does. It

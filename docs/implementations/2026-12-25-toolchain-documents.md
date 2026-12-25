@@ -77,7 +77,7 @@ decided more:
 | Section | Change | Because of |
 |---|---|---|
 | Status, 2 | The review has passed, and the IR is frozen | |
-| 4, weak tensors | The elements alone decide the type. The ops that go by the type look at the elements first if the code is 18. `sum`, `@`, `max`, `min`, `abs` and `neg` are exact, and there are three cases of the error | Decision 313. **This changes a rule of the design,** which kept the code of the operand |
+| 4, weak tensors | Typed code has them too, until something gives them a type. The elements alone decide the type. The ops that go by the type look at the elements first if the code is 18. `sum`, `@`, `max`, `min`, `abs` and `neg` are exact, and there are three cases of the error | Decision 313. **This changes a rule of the design,** which kept the code of the operand |
 | 5, map keys | The seed follows the rule now, so the table has one column | Decision 305 |
 | 5, empty containers | The specification's words, which had gained two sentences since. Two sizes for one parameter are an error where the line says nothing for it | F1 and F17 as frozen |
 | 6 | F19 is still in the seed | Run at d9fe969 |
@@ -114,7 +114,7 @@ enough. With `i32` and `u32` the products are below 2^64 and the sums below 2^12
 - The first commit's contracts have the SHA-256 of the accepted drafts, `fdbb1bcd…` for `assembly.md` and `a6bf037e…`
   for `object.md`.
 - The script for the list above finds each of its 23 entries once, and its result is the new text.
-- 58 small programs show what the design now says of the seed: large weak integers, `@` past 128 bits, map keys, two
+- 61 small programs show what the design now says of the seed: large weak integers, `@` past 128 bits, map keys, two
   sizes for one parameter, and F19. All agree. They ran on Windows 11 with the release build of 20619d9, whose source is
   `main`'s at d9fe969.
 - The quotes of F1, F17 and F18 are the specification's words. A script compared them, apart from line breaks.
