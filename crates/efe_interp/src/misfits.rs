@@ -577,6 +577,18 @@ pub(crate) fn holds_weak(v: &Value) -> bool {
     }
 }
 
+/// True if a number of the untyped tensor `t` can't become `e`. Asks the index that `t`
+/// keeps, so that asking again after a write reads only what was written.
+pub(crate) fn refused(t: &Tensor, e: ElemType) -> bool {
+    match t.misfits() {
+        Some(cache) => cache
+            .with(|| Misfits::all(t.len()), |of| of.elements(t))
+            .iter()
+            .any(|(_, kinds)| holds(*kinds, e)),
+        None => holds(kinds_at(t, 0), e),
+    }
+}
+
 /// Element `i` of `t` as a tensor of one element, untyped as `t` is.
 fn one_element(t: &Tensor, i: usize) -> Tensor {
     let data: Data = t.data().gather(&[i]);
@@ -1095,6 +1107,12 @@ mod tests {
                 left(&types, &Value::Tensor(fresh)),
                 "step {step}"
             );
+            // What a write asks (decision 313) is what an operator reads.
+            for d in [Dtype::I64, Dtype::U64] {
+                let e = ElemType::Num(d);
+                let read = (0..20).any(|i| holds(kinds_at(&t, i), e));
+                assert_eq!(refused(&t, e), read, "step {step}: {d:?}");
+            }
         }
     }
 

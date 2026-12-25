@@ -1574,6 +1574,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let Value::Tensor(b) = b else {
                     return Err(fail(self, Fail::new("only a tensor can be indexed")));
                 };
+                let b = index::writable(b);
                 let mut items = Vec::with_capacity(indices.len());
                 for i in indices {
                     items.push(self.get(fr, *i, at)?);

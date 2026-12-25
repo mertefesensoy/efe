@@ -602,6 +602,26 @@ impl Tensor {
         matches!(self.dtype(), ElemType::Num(d) if !is_float(d))
     }
 
+    /// The type a weak integer or a tensor of them has, by its numbers alone (decision 313):
+    /// `i64` if that holds them all, and `u64` if not. `None` for anything else.
+    ///
+    /// The *stored* type doesn't say it. A slice of a `u64` tensor or a write into one can
+    /// leave numbers that an `i64` holds. An `i64` is always right.
+    #[must_use]
+    pub fn weak_int_type(&self) -> Option<Dtype> {
+        if !self.weak || !self.is_int() {
+            return None;
+        }
+        let large = self.dtype() != ElemType::Num(Dtype::I64)
+            && with_tensor_elements!(read = self.i128_at; {
+                (0..self.len()).any(|i| {
+                    crate::work::compared();
+                    i64::try_from(read(i)).is_err()
+                })
+            });
+        Some(if large { Dtype::U64 } else { Dtype::I64 })
+    }
+
     /// The value of an integer scalar, if it is one.
     #[must_use]
     pub fn as_int(&self) -> Option<i128> {

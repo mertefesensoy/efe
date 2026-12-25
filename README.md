@@ -1327,6 +1327,13 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   with an `f8e4m3` `u` (rounding is fine: `464.0` becomes `f8e4m3`'s 448).
   Alone it is an `i64` (a `u64` above `i64`'s range) or an `f32` (an `f64`
   above `f32`'s). A comparison always gives a plain `bool`.
+  - **An untyped integer's value alone decides between `i64` and `u64`**
+    (decision 313), whatever it was computed from: with `B` 2^63, `B >> 60` is
+    8, an `i64`, so `!(B >> 60)` is -9. An untyped tensor is a `u64` one only if
+    an element needs it. `!`, `<<` and `>>` work in that type, and a write into
+    such a tensor has to fit it. `-`, `abs`, `sum`, `max`, `min` and `@` of
+    untyped integers alone are exact, so `-B` is -2^63. A result that neither
+    type holds is an error. `[…]` of untyped integers alone is an `i64` tensor.
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
@@ -1427,7 +1434,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     them. Call `to_bits` in its caller and pass the bits in, or use it on the
     value the function returns.
 - **One exception to weak values matching typed code:** a bit operator on an
-  untyped number alone computes it as an `i64`. With a `u8` `x`, typed code
+  untyped number alone computes it as an `i64` (a `u64` for a number above
+  `i64`'s range). With a `u8` `x`, typed code
   reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
   `i64` -16, which no `u8` holds, so it fails; likewise `1 << 7` meeting an
   `i8`. Convert first (`!u8(0x0F)`) to get the same value in both. The
