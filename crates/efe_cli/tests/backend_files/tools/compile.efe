@@ -23,7 +23,7 @@ fn main(args: list[str]) {
         }
         let input = program.Input(program: module(args[i + 1]), runtime: runtime, raw: args[1], files: files);
         print(match program.compile(input) {
-            Result.Ok(v) => v,
+            Result.Ok(v) => v.text,
             Result.Err(e) => "error: " + e,
         });
         print("--");

@@ -1,0 +1,22 @@
+// For the tests: how much stack each program can need. The arguments are the runtime's IR and
+// `raw.s`, and then for each program its source and its IR. A line with the number comes
+// first, then the assembly text, and then a line `--`.
+
+import backend.data as data;
+import backend.program;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let runtime = parse.parse(args[0]).module;
+    let mut i = 2;
+    while i < len(args) {
+        let files = [data.File(label: "", path: "main.efe", text: args[i])];
+        let input = program.Input(program: parse.parse(args[i + 1]).module, runtime: runtime, raw: args[1], files: files);
+        match program.compile(input) {
+            Result.Ok(v) => { print(v.stack); print(v.text); }
+            Result.Err(e) => { print("error: " + e); }
+        }
+        print("--");
+        i = i + 2;
+    }
+}

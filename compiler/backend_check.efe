@@ -27,11 +27,11 @@ fn main(args: list[str]) -> Result[i64, str] {
         let text = match file(slashes(path)) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
         files = push(files, data.File(label: label, path: path, text: text));
     }
-    let text = match program.compile(program.Input(program: app, runtime: runtime, raw: raw, files: files)) {
+    let got = match program.compile(program.Input(program: app, runtime: runtime, raw: raw, files: files)) {
         Result.Ok(v) => v,
         Result.Err(e) => { return Result.Err(e: e); }
     };
-    match write_text(args[4], text) {
+    match write_text(args[4], got.text) {
         Result.Ok(..) => Result.Ok(v: 0),
         Result.Err(e) => Result.Err(e: failed(e)),
     }

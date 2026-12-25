@@ -10,6 +10,8 @@ pub struct Function {
     text: str;
     /// The functions of this file that it calls.
     calls: list[str];
+    /// The `N` of its `sub rsp, N`, or 0.
+    frame: i64;
 }
 
 pub struct Cut {
@@ -248,7 +250,7 @@ fn finish(s0: State) -> State {
         if s.before != "ret" && s.before != "int3" && !starts(s.before, "jmp ") {
             s.why = f"the function `{s.name}` must end with `ret`, `int3` or `jmp`";
         }
-        s.out.functions = push(s.out.functions, Function(name: s.name, text: s.text, calls: s.calls));
+        s.out.functions = push(s.out.functions, Function(name: s.name, text: s.text, calls: s.calls, frame: s.frame));
     }
     s.name = "";
     s.text = "";

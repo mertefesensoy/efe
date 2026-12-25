@@ -1,0 +1,90 @@
+// The limit of 1,000 calls. `main` isn't one of them. Every function here counts its calls,
+// because some of them call themselves.
+
+fn which() -> i64 { 0 }
+
+/// `n + 1` calls, one inside the other.
+fn down(n: i64) -> i64 {
+    if n == 0 {
+        return 0;
+    }
+    down(n - 1) + 1
+}
+
+fn even(n: i64) -> bool {
+    if n == 0 { true } else { odd(n - 1) }
+}
+
+fn odd(n: i64) -> bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+/// Its own call is 4 blocks deep, the deepest that a cycle may have until blocks are counted.
+fn in_four_blocks(n: i64) -> i64 {
+    if n >= 0 { if n >= 0 { if n >= 0 { if n > 0 { return in_four_blocks(n - 1); } } } }
+    n
+}
+
+/// Comes back from the middle of two loops, or from their end.
+fn from_a_loop(n: i64) -> i64 {
+    let mut i = 0_i64;
+    while i < 3 {
+        let mut j = 0_i64;
+        while j < 3 {
+            if i * 3 + j == n {
+                return n;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    -1
+}
+
+/// Comes back without a result, early or at the end.
+fn nothing(n: i64) {
+    if n > 0 {
+        return;
+    }
+}
+
+/// An error with `n + 1` calls open.
+fn fails_at(n: i64) -> i64 {
+    if n == 0 { 9223372036854775807 + which() } else { fails_at(n - 1) }
+}
+
+/// Calls another function when `n` calls are open.
+fn other_at(n: i64) -> i64 {
+    if n == 1 { from_a_loop(5) } else { other_at(n - 1) }
+}
+
+/// `n + 1` calls, and then `main`.
+fn again(n: i64) {
+    if n == 0 { main(); } else { again(n - 1); }
+}
+
+fn main() {
+    let n = which();
+    if n == 0 {
+        print(down(999), even(998), odd(998), in_four_blocks(999), other_at(999));
+        // Each of these gives its call back, or the next line would be stopped.
+        let mut i = 0_i64;
+        while i < 500 {
+            from_a_loop(i % 10);
+            nothing(i % 2);
+            i = i + 1;
+        }
+        print(down(999));
+    }
+    if n == 1 { print(down(1000)); }
+    if n == 2 { print(even(1000)); }
+    if n == 3 { print(in_four_blocks(1000)); }
+    if n == 4 { print("one"); main(); }
+    if n == 5 { again(0); }
+    // The call that is refused is one of `main`.
+    if n == 6 { again(5); }
+    if n == 7 { print(fails_at(499)); }
+    if n == 8 { print(fails_at(998)); }
+    if n == 9 { print(fails_at(999)); }
+    if n == 10 { print(other_at(1000)); }
+}

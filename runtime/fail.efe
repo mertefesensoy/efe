@@ -146,6 +146,16 @@ fn convert(negative: bool, size: u64, code: u64) {
     report.finish(0);
 }
 
+// ----- Too many calls -----
+
+/// One call more than may be open. The function that was called is open already, but it has no
+/// place yet. So the report shows the call.
+pub fn calls() {
+    report.begin();
+    output.text(raw.text("too many nested calls: the limit is 1000"));
+    report.finish(raw.text("a recursion this deep usually never ends; check its base case"));
+}
+
 // ----- Parts of the messages -----
 
 fn signed(negative: bool, high: u64, low: u64) {

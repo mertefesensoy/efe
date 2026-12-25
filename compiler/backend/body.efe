@@ -15,6 +15,7 @@
 import backend.calls as table;
 import backend.data as data;
 import backend.facts;
+import backend.graph;
 import backend.names;
 import backend.scalar;
 import ir.module as m;
@@ -30,12 +31,16 @@ pub struct Out {
     data: data.Data;
     /// The functions that the code calls.
     calls: map[str, bool];
+    /// The `N` of each function's frame.
+    frames: map[str, i64];
+    /// Whether the functions of the program count their calls (section 9).
+    counted: bool;
     /// Why the last function can't be compiled, or "".
     problem: str;
 }
 
 pub fn start(files: list[data.File]) -> Out {
-    Out(text: "", functions: [], label: 1000, data: data.start(files), calls: [:], problem: "")
+    Out(text: "", functions: [], label: 1000, data: data.start(files), calls: [:], frames: [:], counted: false, problem: "")
 }
 
 /// Where a value is.
@@ -93,6 +98,9 @@ pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out
         s.slots = push(s.slots, if slot.ty.n == m.UNIT { Where.Nothing } else { Where.Home(at: free(s)) });
         s.homes = if slot.ty.n == m.UNIT { s.homes } else { s.homes + 1 };
     }
+    if is_counted(s) {
+        s = count_call(s);
+    }
     // A list and not a recursion, because the interpreter that runs this has a limit of its
     // own for nested calls.
     while len(s.todo) > 0 {
@@ -120,12 +128,31 @@ pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out
         out.problem = "the native backend can't compile a frame of 4096 bytes or more yet";
     }
     let code = "  push rbp\n  mov rbp, rsp\n" + f"  sub rsp, {frame}\n" + "  mov dword ptr [rbp - 4], 0\n" + s.code + s.cold;
-    add(out, name, code)
+    add(out, name, frame, code)
 }
 
-/// Adds a function with its padding and the label of its end, for the unwind tables.
-pub fn add(out0: Out, name: str, code: str) -> Out {
+/// True for a function that counts its calls: one of a program that has to.
+fn is_counted(s: State) -> bool {
+    s.out.counted && s.role == names.Role.Program
+}
+
+/// One more call is open. If that is one too many, the call is reported: this function's place
+/// is still 0.
+fn count_call(s0: State) -> State {
+    let mut s = s0;
+    let fail = f".L{s.out.label}";
+    s.out.label = s.out.label + 1;
+    s.code = s.code + f"  add dword ptr [rip + rt.raw.calls], 1\n  cmp dword ptr [rip + rt.raw.calls], {graph.CALLS}\n  jg {fail}\n";
+    s = calling(s, "rt.fail.calls", 0);
+    s.cold = s.cold + f"{fail}:\n  call rt.fail.calls\n  int3\n";
+    s
+}
+
+/// Adds a function with its padding and the label of its end, for the unwind tables. `frame`
+/// is its `N`.
+pub fn add(out0: Out, name: str, frame: i64, code: str) -> Out {
     let mut out = out0;
+    out.frames[name] = frame;
     out.text = out.text + f".p2align 4, 0xcc\n{name}:\n" + code + f"end.{len(out.functions)}:\n";
     out.functions = push(out.functions, name);
     out
@@ -243,7 +270,8 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
                 Option.Some(v: x) => load("rax", s.values[x.n]),
                 Option.None => "",
             };
-            s.code = s.code + v + "  lea rsp, [rbp]\n  pop rbp\n  ret\n";
+            let count = if is_counted(s) { "  sub dword ptr [rip + rt.raw.calls], 1\n" } else { "" };
+            s.code = s.code + v + count + "  lea rsp, [rbp]\n  pop rbp\n  ret\n";
             s
         }
         m.Kind.Unreachable => {

@@ -11,6 +11,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use backend_common::blocks::Seed;
 use backend_common::{
     Program, assemble, compile, compile_with, file, modules, program, raw, runtime, runtime_line,
     text, well_formed,
@@ -232,7 +233,8 @@ fn.which:
   push rbp
   mov rbp, rsp
   sub rsp, 64
-  lea rcx, [rip + case.0]
+  mov dword ptr [rbp - 4], 0
+COUNT  lea rcx, [rip + case.0]
   lea rdx, [rbp - 16]
   mov r8d, 16
   call qword ptr [rip + __imp_GetEnvironmentVariableA]
@@ -249,16 +251,34 @@ fn.which:
   add r9, 1
   jmp .L900001
 .L900002:
-  lea rsp, [rbp]
+GIVE BACK  lea rsp, [rbp]
   pop rbp
   ret
 ";
 
+/// What a function has in place of `COUNT` and `GIVE BACK` if the program counts its calls,
+/// and what stands behind it then.
+const COUNT: &str = "  add dword ptr [rip + rt.raw.calls], 1
+  cmp dword ptr [rip + rt.raw.calls], 1000
+  jg .L900003
+";
+const GIVE_BACK: &str = "  sub dword ptr [rip + rt.raw.calls], 1\n";
+const ONE_TOO_MANY: &str = ".L900003:\n  call rt.fail.calls\n  int3\n";
+
 fn from_environment(text: &str) -> String {
     let start = text.find("fn.which:\n").expect("fn.which");
     let end = start + text[start..].find("end.").expect("its end");
+    let counts = text[start..end].contains("rt.raw.calls");
+    let [count, back, behind] = if counts {
+        [COUNT, GIVE_BACK, ONE_TOO_MANY]
+    } else {
+        [""; 3]
+    };
+    let which = FROM_ENVIRONMENT
+        .replace("COUNT", count)
+        .replace("GIVE BACK", back);
     format!(
-        "{}{FROM_ENVIRONMENT}{}\n.section .rdata,\"dr\"\ncase.0:\n  .ascii \"EFE_CASE\\000\"\n",
+        "{}{which}{behind}{}\n.section .rdata,\"dr\"\ncase.0:\n  .ascii \"EFE_CASE\\000\"\n",
         &text[..start],
         &text[end..]
     )
@@ -327,6 +347,87 @@ fn slice() {
     // Until increment 5, arguments that `main` doesn't take are ignored. `efe run` refuses them.
     let native = output(cases.native(0).args(["one", "two"]));
     assert_eq!(show(&native), "status Some(0)\nsum: 5\n");
+}
+
+// ----- Limits -----
+
+/// The limit of 1,000 calls, on both sides, in each way to get there.
+#[test]
+fn limits() {
+    let src = text(&file("limits.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| program(&src.replace(WHICH, which));
+    let cases = Cases::new("limits", &source);
+    let all = cases.agree(0);
+    assert_eq!(show(&all), "status Some(0)\n999 true false 0 5\n999\n");
+    for case in 1..=10 {
+        let stopped = cases.agree(case);
+        assert_eq!(stopped.status.code(), Some(3), "case {case}");
+        // The errors with 500 and with 999 calls open are others.
+        let limit = String::from_utf8_lossy(&stopped.stderr)
+            .starts_with("runtime error: too many nested calls: the limit is 1000\n");
+        assert_eq!(limit, case != 7 && case != 8, "case {case}");
+    }
+}
+
+/// A chain of 1,000 calls without a cycle, and one of 1,001. Both are in one program, so it
+/// counts.
+#[test]
+fn a_long_chain() {
+    let source = |which: &str| {
+        let mut src = which.to_owned();
+        for n in 1..=1000 {
+            src += &format!("fn f{n}() {{ f{}(); }}\n", n + 1);
+        }
+        src += "fn f1001() { print(\"the end\"); }\n\
+            fn main() { if which() == 0 { f2(); } else { f1(); } }\n";
+        program(&src)
+    };
+    let cases = Cases::new("chain", &source);
+    assert_eq!(show(&cases.agree(0)), "status Some(0)\nthe end\n");
+    assert_eq!(cases.agree(1).status.code(), Some(3));
+}
+
+/// The programs of the table "Blocks and stack". The interpreter runs each of them, and the
+/// ones that the backend accepts run natively too, but for the large ones. `backend_text.rs`
+/// has the refusals.
+#[test]
+fn blocks() {
+    run_blocks("blocks", false);
+}
+
+/// The large ones:
+/// `cargo test --release -p efe_cli --test backend_run -- --ignored more_blocks`
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn more_blocks() {
+    run_blocks("more_blocks", true);
+}
+
+fn run_blocks(test: &str, large: bool) {
+    let folder = folder(test);
+    for (n, case) in backend_common::blocks::cases().iter().enumerate() {
+        let program = program(&case.src);
+        let folder = folder.join(n.to_string());
+        write(&folder, &program);
+        let want = output(&mut interpreter(&folder, &program));
+        let errors = String::from_utf8_lossy(&want.stderr);
+        let seed = if errors.starts_with("runtime error: too many nested calls") {
+            Seed::Calls
+        } else if errors.starts_with("runtime error: too deeply nested: more than 5000 blocks") {
+            Seed::Blocks
+        } else {
+            assert_eq!(want.status.code(), Some(0), "{}", case.name);
+            assert!(want.stdout.ends_with(b"end\n"), "{}", case.name);
+            Seed::Runs
+        };
+        assert_eq!(seed, case.seed, "{}", case.name);
+        if case.refused.is_none() && case.is_large() == large {
+            let got = compile(&[program]).remove(0);
+            let native = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
+            same(&native, &want, case.name);
+        }
+    }
 }
 
 // ----- Numbers -----

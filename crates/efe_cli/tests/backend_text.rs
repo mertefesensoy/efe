@@ -3,6 +3,7 @@
 
 mod backend_common;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use backend_common::planted::{
@@ -45,6 +46,18 @@ fn the_text_of_calls() {
     let part = program_part(&got[0]);
     assert_eq!(scan::program(&part), Vec::<String>::new());
     golden("calls.s", &part);
+}
+
+/// A program that counts its calls: at the start of each function, and before each way out.
+#[test]
+fn the_text_of_counting() {
+    let src = "fn nothing() { }\n\n\
+        fn down(n: i64) -> i64 {\n    if n == 0 {\n        return 7;\n    }\n    down(n - 1)\n}\n\n\
+        fn main() {\n    nothing();\n    print(down(3));\n}\n";
+    let got = compile(&[program(src)]);
+    let part = program_part(&got[0]);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("counts.s", &part);
 }
 
 /// The runtime's role: loops, variables, conversions, `!`, an `if` with a value, `return`
@@ -550,7 +563,7 @@ fn refuses_another_runtime() {
             "output.byte(u64(abs(-32_i64)));",
             "error: runtime/print.efe:LINE:21: the native backend can't compile `abs` yet",
         ),
-        // A cycle of one function, and of two.
+        // A cycle of one function, and of two. Of these, the first call in the file is shown.
         (
             "print.efe",
             "output.byte(32);",
@@ -561,7 +574,7 @@ fn refuses_another_runtime() {
             "print.efe",
             "output.byte(32);\n}\n\npub fn line() {",
             "line();\n}\n\npub fn line() {\n    space();",
-            "error: runtime/print.efe:LINE+4:5: a call in the runtime leads back to its own function",
+            "error: runtime/print.efe:LINE:5: a call in the runtime leads back to its own function",
         ),
         (
             "print.efe",
@@ -572,9 +585,7 @@ fn refuses_another_runtime() {
     ];
     for (file, old, new, want) in cases {
         let line = runtime_line(file, old);
-        let want = want
-            .replace("LINE+4", &(line + 4).to_string())
-            .replace("LINE", &line.to_string());
+        let want = want.replace("LINE", &line.to_string());
         assert_eq!(with_runtime(file, old, new), want, "{new}");
     }
     // A stub that isn't there.
@@ -583,6 +594,15 @@ fn refuses_another_runtime() {
     assert_eq!(
         got,
         "error: runtime/raw.s: the function `rt.raw.exit` is missing"
+    );
+    // One that calls itself. What the runtime needs of the stack couldn't be said then.
+    let call = "  call qword ptr [rip + __imp_ExitProcess]\n";
+    assert_eq!(raw().matches(call).count(), 1);
+    let around = raw().replace(call, &format!("  call rt.raw.exit\n{call}"));
+    let got = compile_with(real_runtime(), &around, &[program("fn main() { }")]).remove(0);
+    assert_eq!(
+        got,
+        "error: runtime/raw.s: a call leads back to its own function"
     );
 }
 
@@ -769,21 +789,45 @@ fn refuses_what_is_no_main() {
 }
 
 /// Nothing counts calls yet, so none of these may run.
+/// The programs of the table "Blocks and stack" that are about blocks. `backend_run.rs` runs
+/// them.
 #[test]
-fn refuses_recursion() {
-    const NOT: &str =
-        "the native backend can't compile a call that could reach the limit of 1000 calls yet";
-    refused(&[
-        (
-            "fn f(n: i64) -> i64 {\n    f(n + 1)\n}\nfn main() { print(f(0)); }",
-            &format!("main.efe:2:5: {NOT}"),
-        ),
-        (
-            "fn f(n: i64) {\n    if n == 5 { g(n); }\n}\nfn g(n: i64) { f(n + 1); }\nfn main() { f(0); }",
-            &format!("main.efe:4:16: {NOT}"),
-        ),
-        ("fn main() { main(); }", &format!("main.efe:1:13: {NOT}")),
-    ]);
+fn refuses_too_many_blocks() {
+    refuses_blocks(false);
+}
+
+/// The large ones:
+/// `cargo test --release -p efe_cli --test backend_text -- --ignored refuses_more_blocks`
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn refuses_more_blocks() {
+    refuses_blocks(true);
+}
+
+fn refuses_blocks(large: bool) {
+    let mut cases = backend_common::blocks::cases();
+    cases.retain(|c| c.is_large() == large);
+    // It takes long to compile, and `backend_run.rs` does it.
+    cases.retain(|c| large || !c.name.ends_with(", 5000"));
+    let programs: Vec<Program> = cases.iter().map(|c| program(&c.src)).collect();
+    for (case, got) in cases.iter().zip(compile(&programs)) {
+        let Some(at) = case.refused else {
+            assert!(!got.starts_with("error"), "{}: {got}", case.name);
+            continue;
+        };
+        let before = &case.src[..case.src.rfind(at).expect("the place")];
+        let line = before.matches('\n').count() + 1;
+        let col = before.len() - before.rfind('\n').map_or(0, |n| n + 1) + 1;
+        assert_eq!(
+            got,
+            format!(
+                "error: main.efe:{line}:{col}: this program could open more than 5000 blocks, \
+                 and the native backend can't count them yet"
+            ),
+            "{}",
+            case.name
+        );
+    }
 }
 
 /// A function that `main` doesn't reach isn't looked at, and isn't in the text.
@@ -813,9 +857,9 @@ fn refuses_a_large_frame() {
     );
 }
 
-// ----- The walk over the calls -----
+// ----- The graph of calls -----
 
-/// What the walk gets from a program: the deepest block, and how deep each call is.
+/// What the graph gets from a program: the deepest block, and how deep each call is.
 #[test]
 fn reads_calls_and_blocks() {
     let src = "fn a() -> i64 { 1 }\n\
@@ -833,42 +877,96 @@ fn reads_calls_and_blocks() {
     );
 }
 
-/// The verdict for each graph, written as in `tools/walk.efe`.
+/// For each graph whether calls are counted, the bounds for blocks and stack, and the place to
+/// show. The graphs are written as in `tools/walk.efe`.
 fn walk(graphs: &[String]) -> Vec<String> {
     let out = on_stack(|| run(&tool("walk"), graphs));
     out.lines().map(str::to_owned).collect()
 }
 
+/// Both sides of the limits, on graphs that no program has to have.
 #[test]
-fn stops_at_both_limits() {
+fn bounds_of_graphs() {
     // `calls` functions behind `main`, each called by the one before it, `depth` blocks deep.
     let chain = |calls: usize, depth: usize, last: &str| {
-        let mut out: Vec<String> = (1..=calls).map(|n| format!("0 {n}:{depth}")).collect();
+        let mut out: Vec<String> = (1..=calls).map(|n| format!("0/16 {n}:{depth}")).collect();
         out.push(last.to_owned());
         out.join(";")
     };
-    // 24 calls 200 deep. The last function calls `small` at depth 0, and has a deeper block.
-    let behind = |deepest: usize| format!("{};0", chain(24, 200, &format!("{deepest} 25:0")));
+    // 24 calls 200 deep. The last function calls another one at depth 0, and has a deeper block.
+    let behind = |deepest| format!("{};0/16", chain(24, 200, &format!("{deepest}/16 25:0")));
     let cases = [
-        (chain(999, 0, "0"), "fine"),
-        (chain(1000, 0, "0"), "calls: function 0, call 0"),
-        (chain(25, 200, "0"), "fine"),
-        (chain(24, 200, "201"), "blocks: function 24"),
-        (behind(200), "fine"),
-        (behind(201), "blocks: function 24"),
-        ("5000".to_owned(), "fine"),
-        ("5001".to_owned(), "blocks: function 0"),
+        // Calls are counted from 1,000 on, and in every cycle.
+        (chain(999, 0, "0/16"), "false 0 15984 fine"),
+        (chain(1000, 0, "0/16"), "true 0 16000 fine"),
+        ("0/16 1:0;0/16 1:0".to_owned(), "true 0 16016 fine"),
+        ("0/16 1:0;0/16 0:0".to_owned(), "true 0 16016 fine"),
+        // Function 1 is a recursion that nobody calls, and it is large.
+        ("0/16;7000/9999 1:9".to_owned(), "false 0 0 fine"),
+        // Blocks without a cycle.
+        (chain(25, 200, "0/16"), "false 5000 400 fine"),
+        (chain(24, 200, "201/16"), "false 5001 384 function 24, op 0"),
+        (behind(200), "false 5000 400 fine"),
+        (behind(201), "false 5001 400 function 24, op 0"),
+        ("5000/16".to_owned(), "false 5000 0 fine"),
+        ("5001/16".to_owned(), "false 5001 0 function 0, op 0"),
         // The second call is the heavier one, and the third is seen before.
-        ("0 1:0 2:4999 1:4000;1000;1".to_owned(), "fine"),
         (
-            "0 1:0 2:4999 1:4001;1000;1".to_owned(),
-            "blocks: function 1",
+            "0/16 1:0 2:4999 1:4000;1000/16;1/16".to_owned(),
+            "false 5000 16 fine",
         ),
-        // Behind two functions, and into itself.
-        ("0 1:0;0 2:0;0 1:3".to_owned(), "calls: function 2, call 0"),
-        ("0 1:0;0 1:0".to_owned(), "calls: function 1, call 0"),
-        // Function 1 is a recursion that nobody calls.
-        ("0;0 1:0".to_owned(), "fine"),
+        (
+            "0/16 1:0 2:4999 1:4001;1000/16;1/16".to_owned(),
+            "false 5001 16 function 1, op 0",
+        ),
+        // A cycle whose calls are 4 deep, and what comes before it, behind it, and in it.
+        (
+            "0/16 1:500;0/16 1:4 2:300;200/16".to_owned(),
+            "true 5000 16016 fine",
+        ),
+        (
+            "0/16 1:501;0/16 1:4 2:300;200/16".to_owned(),
+            "true 5001 16016 function 1, op 1",
+        ),
+        (
+            "0/16 1:500;0/16 1:4 2:301;200/16".to_owned(),
+            "true 5001 16016 function 1, op 1",
+        ),
+        (
+            "0/16 1:500;0/16 1:4 2:300;201/16".to_owned(),
+            "true 5001 16016 function 1, op 1",
+        ),
+        (
+            "0/16 1:500;501/16 1:4 2:300;200/16".to_owned(),
+            "true 5001 16016 function 1, op 1",
+        ),
+        // The depth of a call counts from the function on the cycle that makes it, and the
+        // function that is entered may be another one: 0 to 1, 1 to 2, 2 to 1, 2 to 3.
+        (
+            "0/16 1:7;0/16 2:3;0/16 1:2 3:900;90/16".to_owned(),
+            "true 3997 16016 fine",
+        ),
+        // No call on the cycle is in a block, so the end of the path is shown.
+        (
+            "0/16 1:0;0/16 1:0 2:3000;2001/16".to_owned(),
+            "true 5001 16016 function 2, op 0",
+        ),
+        // Each call is at most 4 deep and each block at most 1,000: the second bound.
+        (
+            "0/16 1:4;0/16 2:4;1000/16 1:4 3:4;1000/16".to_owned(),
+            "true 5000 16016 fine",
+        ),
+        // Frames before a cycle, on it, and behind it. The larger one on the cycle counts.
+        (
+            "0/7 1:0;0/1000000 2:0;0/32 3:0;0/64 2:0 4:0;0/2000000".to_owned(),
+            "true 0 3064064 fine",
+        ),
+        // 1,001 times the largest frame is less than with the way to the cycle.
+        ("0/7 1:0;0/60 2:0;0/64 2:0".to_owned(), "true 0 64064 fine"),
+        // `main` counts for the 1,001 only if something calls it.
+        ("0/70000 1:0;0/32 1:0".to_owned(), "true 0 32032 fine"),
+        ("0/70000 0:0".to_owned(), "true 0 70070000 fine"),
+        ("0/70000 1:0;0/32 0:0".to_owned(), "true 0 70070000 fine"),
     ];
     let graphs: Vec<String> = cases.iter().map(|c| c.0.clone()).collect();
     for (case, got) in cases.iter().zip(walk(&graphs)) {
@@ -876,69 +974,248 @@ fn stops_at_both_limits() {
     }
 }
 
-/// Random graphs against a search of every chain of calls.
+/// Random graphs against the exact maximum over all chains of calls, which is computed one
+/// call after the other. The bounds may never be lower. Without a cycle they are exact.
 #[test]
-fn walks_random_graphs() {
-    type Graph = Vec<(u64, Vec<(usize, u64)>)>;
-    /// The most blocks open from the start of `at` on, or nothing if it can reach itself.
-    fn most(graph: &Graph, at: usize, open: &mut Vec<usize>) -> Option<u64> {
-        if open.contains(&at) {
-            return None;
+fn bounds_of_random_graphs() {
+    struct Function {
+        deepest: u64,
+        frame: u64,
+        calls: Vec<(usize, u64)>,
+    }
+    /// The most that `calls` more calls add to each function, if `one` is what a call adds and
+    /// `end` what a function has at the end.
+    fn most(
+        graph: &[Function],
+        calls: usize,
+        end: impl Fn(&Function) -> u64,
+        one: impl Fn(usize, u64) -> u64,
+    ) -> Vec<u64> {
+        let mut out: Vec<u64> = graph.iter().map(&end).collect();
+        for _ in 0..calls {
+            let next = |f: &Function| {
+                let on = f.calls.iter().map(|&(to, depth)| one(to, depth) + out[to]);
+                on.fold(end(f), u64::max)
+            };
+            out = graph.iter().map(next).collect();
         }
-        open.push(at);
-        let mut out = graph[at].0;
-        for &(to, depth) in &graph[at].1 {
-            out = out.max(depth + most(graph, to, open)?);
+        out
+    }
+    fn reaches_itself(graph: &[Function], first: usize) -> bool {
+        let mut seen = vec![false; graph.len()];
+        let mut waiting = vec![first];
+        while let Some(f) = waiting.pop() {
+            for &(to, _) in &graph[f].calls {
+                if to == first {
+                    return true;
+                }
+                if !seen[to] {
+                    seen[to] = true;
+                    waiting.push(to);
+                }
+            }
         }
-        open.pop();
-        Some(out)
+        false
     }
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
     let mut below = |n: u64| random.next() % n;
-    let mut graphs = Vec::new();
+    let mut texts = Vec::new();
     let mut want = Vec::new();
-    for _ in 0..400 {
+    for _ in 0..600 {
         let n = 1 + below(7) as usize;
-        let graph: Graph = (0..n)
-            .map(|from| {
-                let calls = (0..below(4))
+        let graph: Vec<Function> = (0..n)
+            .map(|from| Function {
+                deepest: below(12) * below(100),
+                frame: 16 * (1 + below(50)),
+                calls: (0..below(4))
                     .map(|_| {
                         // Most calls go to a later function, or nearly every graph has a cycle.
-                        let to = if below(12) == 0 {
+                        let to = if below(3) == 0 {
                             below(n as u64)
                         } else {
                             from as u64 + 1 + below(3)
                         };
-                        (to as usize, below(2500))
+                        (to as usize, below(3) * below(6))
                     })
                     .filter(|c| c.0 < n)
-                    .collect();
-                // Some blocks are deeper than every call, so that a chain ends before its last
-                // function.
-                let more = if below(3) == 0 { below(3000) } else { 0 };
-                (below(2500) + more, calls)
+                    .collect(),
             })
             .collect();
-        want.push(match most(&graph, 0, &mut Vec::new()) {
-            None => "calls",
-            Some(b) if b > 5000 => "blocks",
-            Some(_) => "fine",
-        });
+        let mut reached = vec![false; n];
+        reached[0] = true;
+        let mut waiting = vec![0];
+        while let Some(f) = waiting.pop() {
+            for &(to, _) in &graph[f].calls {
+                if !reached[to] {
+                    reached[to] = true;
+                    waiting.push(to);
+                }
+            }
+        }
+        let cycle = (0..n).any(|f| reached[f] && reaches_itself(&graph, f));
+        let blocks = most(&graph, 1000, |f| f.deepest, |_, depth| depth)[0];
+        // The call that is refused has its frame. The first call of `main` isn't in the sum.
+        let stack = most(&graph, 1001, |_| 0, |to, _| graph[to].frame)[0];
+        want.push((cycle, blocks, stack));
         let functions: Vec<String> = graph
             .iter()
-            .map(|(deepest, calls)| {
-                let calls: String = calls.iter().map(|(to, d)| format!(" {to}:{d}")).collect();
-                format!("{deepest}{calls}")
+            .map(|f| {
+                let calls: String = f.calls.iter().map(|(to, d)| format!(" {to}:{d}")).collect();
+                format!("{}/{}{calls}", f.deepest, f.frame)
             })
             .collect();
-        graphs.push(functions.join(";"));
+        texts.push(functions.join(";"));
     }
-    for kind in ["calls", "blocks", "fine"] {
-        let n = want.iter().filter(|w| **w == kind).count();
-        assert!(n > 40, "only {n} graphs are {kind}");
+    let (mut cycles, mut blocks_exact, mut stack_exact) = (0, 0, 0);
+    for ((graph, (cycle, blocks, stack)), got) in texts.iter().zip(want).zip(walk(&texts)) {
+        let words: Vec<&str> = got.splitn(4, ' ').collect();
+        let number = |n: usize| words[n].parse::<u64>().expect("a number");
+        assert_eq!(words[0] == "true", cycle, "{graph}");
+        assert_eq!(words[3] == "fine", number(1) <= 5000, "{graph}: {got}");
+        assert!(number(1) >= blocks, "{graph}: {got}, and not {blocks}");
+        assert!(number(2) >= stack, "{graph}: {got}, and not {stack}");
+        if cycle {
+            cycles += 1;
+            blocks_exact += usize::from(number(1) == blocks);
+            stack_exact += usize::from(number(2) == stack);
+        } else {
+            assert_eq!((number(1), number(2)), (blocks, stack), "{graph}");
+        }
     }
-    for ((graph, want), got) in graphs.iter().zip(want).zip(walk(&graphs)) {
-        assert_eq!(got.split(':').next(), Some(want), "{graph}");
+    println!("{cycles} with a cycle: blocks exact {blocks_exact}, stack {stack_exact}");
+    assert!((200..400).contains(&cycles), "{cycles} graphs with a cycle");
+}
+
+/// The need of stack, on both sides of 64 MiB. Frames are given as numbers, because no real
+/// one can be large enough before the stack probes are there.
+#[test]
+fn refuses_too_much_stack() {
+    const FREE: u64 = (64 - 1) << 20;
+    // `main` calls `before`, that calls the recursion `f`, and `f` calls `behind`.
+    let src = "fn behind() { }\n\
+        fn f(n: i64) {\n    if n > 0 { f(n - 1); } else { behind(); }\n}\n\
+        fn before() { f(3); }\n\
+        fn main() { before(); }\n";
+    // Function 0 is the first in the IR, and `main` has to be that for the tool.
+    let src = format!(
+        "fn main() {{ before(); }}\n{}",
+        src.replace("fn main() { before(); }\n", "")
+    );
+    let ir = program(&src).ir;
+    // What the runtime needs, and the frames of `main`, `behind`, `f` and `before`.
+    // Each of the 1,001 is as large as the largest, or `behind` and `before` come on top of `f`.
+    let need = |own: [u64; 5]| {
+        let [rest, main, behind, f, before] = own;
+        rest + main + (1001 * behind.max(f).max(before)).min(1001 * f + behind + before)
+    };
+    let numbers = |own: [u64; 5]| own.map(|n| n.to_string()).join(" ");
+    let mut args = vec![ir];
+    let mut want = Vec::new();
+    for (large, name, place) in [
+        (0, "main", "1:1"),
+        (1, "main", "1:1"),
+        (2, "behind", "2:1"),
+        (4, "before", "6:1"),
+    ] {
+        let mut own = [5000, 32, 48, 65_008, 64];
+        // Large enough that the heaviest path is the smaller bound, and then exact.
+        own[large] += 2_000_000;
+        own[large] -= need(own) - FREE;
+        args.push(numbers(own));
+        want.push("fine".to_owned());
+        own[large] += 1;
+        args.push(numbers(own));
+        // With the runtime's part too large, the largest frame is that of `f`.
+        let (name, place, bytes) = if large == 0 {
+            ("f", "3:1", own[3])
+        } else {
+            (name, place, own[large])
+        };
+        want.push(format!(
+            "{place}: this program could need 65 MiB of stack, and a native program has 64 MiB: \
+             a call of `{name}` takes {bytes} bytes"
+        ));
+    }
+    // The recursion itself: 65,984 bytes fit 1,001 times, and 66,000 don't.
+    args.push(numbers([5000, 32, 48, 65_984, 64]));
+    want.push("fine".to_owned());
+    args.push(numbers([5000, 32, 48, 66_000, 64]));
+    want.push(
+        "3:1: this program could need 65 MiB of stack, and a native program has 64 MiB: \
+         a call of `f` takes 66000 bytes"
+            .to_owned(),
+    );
+    let got = on_stack(|| run(&tool("stack"), &args));
+    assert_eq!(got.lines().collect::<Vec<_>>(), want);
+}
+
+/// The need of real programs, computed once more from the frames and the calls that the printed
+/// text has: once a recursion with a function before it and one behind it, and once a chain.
+#[test]
+fn needs_the_stack_of_the_text() {
+    const INTERNAL: &str = "rt.fail.internal";
+    struct Function {
+        frame: u64,
+        calls: Vec<String>,
+    }
+    /// The heaviest path from `name` on, without the calls of `INTERNAL`.
+    fn path(all: &BTreeMap<String, Function>, name: &str) -> u64 {
+        let f = &all[name];
+        let calls = f.calls.iter().filter(|c| *c != INTERNAL);
+        f.frame + calls.map(|c| path(all, c)).max().unwrap_or(0)
+    }
+    let ends = "fn end(n: i64) -> i64 { n + 1 }\nfn main() { print(before(3)); }\n";
+    let sources = [
+        format!(
+            "fn before(n: i64) -> i64 {{ let a = n * 2; let b = a * 3; f(a + b) }}\n\
+             fn f(n: i64) -> i64 {{ if n > 0 {{ f(n - 1) }} else {{ end(n) }} }}\n{ends}"
+        ),
+        format!(
+            "fn before(n: i64) -> i64 {{ let a = n * 2; let b = a * 3; f(a + b) }}\n\
+             fn f(n: i64) -> i64 {{ end(n) + end(n * n) }}\n{ends}"
+        ),
+    ];
+    let mut args = vec![real_runtime().to_owned(), raw()];
+    for src in &sources {
+        args.extend([src.clone(), program(src).ir]);
+    }
+    let got = backend_common::results(&tool("need"), &args);
+    for (n, got) in got.iter().enumerate() {
+        let (need, text) = got.split_once('\n').expect("two parts");
+        let mut all: BTreeMap<String, Function> = BTreeMap::new();
+        let mut name = String::new();
+        for line in text.lines().take_while(|l| !l.starts_with(".section")) {
+            if let Some(label) = line.strip_suffix(':') {
+                if !label.starts_with('.') && !label.starts_with("end.") {
+                    name = label.to_owned();
+                    // The return address and the pushed `rbp`.
+                    let calls = Vec::new();
+                    all.insert(name.clone(), Function { frame: 16, calls });
+                }
+            } else if let Some(n) = line.strip_prefix("  sub rsp, ") {
+                all.get_mut(&name).expect("a function").frame += n.parse::<u64>().expect("N");
+            } else if let Some(to) = line.strip_prefix("  call ").filter(|t| !t.contains('[')) {
+                let calls = &mut all.get_mut(&name).expect("a function").calls;
+                calls.push(to.to_owned());
+            }
+        }
+        let frame = |name: &str| all[name].frame;
+        let runtime = all
+            .keys()
+            .filter(|k| k.starts_with("rt.") && *k != INTERNAL);
+        let ordinary = runtime.map(|k| path(&all, k)).max().expect("a function");
+        let (before, f, end) = (frame("fn.before"), frame("fn.f"), frame("fn.end"));
+        let calls = if n == 0 {
+            (1001 * f + before + end).min(1001 * f.max(before).max(end))
+        } else {
+            before + f + end
+        };
+        let want = frame("_start") + frame("fn.main") + calls + ordinary + 2 * path(&all, INTERNAL);
+        println!(
+            "program {n}: {want} and 1 MiB, of which the runtime {ordinary} and twice {}",
+            path(&all, INTERNAL)
+        );
+        assert_eq!(need, (want + (1 << 20)).to_string(), "program {n}");
     }
 }
 
