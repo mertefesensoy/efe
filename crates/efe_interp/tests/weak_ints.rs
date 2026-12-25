@@ -649,20 +649,91 @@ fn a_matrix_product_is_exact() {
         "fn main() {{ {ends} print([lo, lo, 1_i64] @ [lo, lo, 1_i64]); }}"
     ));
     assert!(
-        e.contains("`@` overflows `i64`: the result is outside -9223372036854775808 to"),
+        e.contains("`@` overflows `i64`: 170141183460469231731687303715884105729 is outside"),
         "{e}"
     );
     let big = "(u([1, 9223372036854775807]) + 9223372036854775800)";
     let e = error(&format!("{U}fn main() {{ print({big} @ {big}); }}"));
     assert!(
-        e.contains("`@` overflows `u64`: the result is outside 0 to"),
+        e.contains("`@` overflows `u64`: 425352958651173078868049657446971474050 is outside 0 to"),
         "{e}"
     );
     let e = error(&format!(
         "{U}fn main() {{ print(-u([{lo}, {lo}, {lo}]) @ u([{lo}, {lo}, {lo}])); }}"
     ));
     assert!(
-        e.contains("`@` overflows `i64`: the result is outside"),
+        e.contains("`@` overflows `i64`: -255211775190703847597530955573826158592 is outside"),
         "{e}"
     );
+}
+
+/// Every order of `0..n`.
+fn orders(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![vec![]];
+    }
+    let mut out = Vec::new();
+    for order in orders(n - 1) {
+        for at in 0..n {
+            let mut order = order.clone();
+            order.insert(at, n - 1);
+            out.push(order);
+        }
+    }
+    out
+}
+
+/// The order of the products doesn't matter: the sum is exact, and so is the number in an
+/// error. The review's sum gave 0 in one order and an overflow in another.
+#[test]
+fn a_matrix_product_is_one_number_in_every_order() {
+    const LOW: &str = "-9223372036854775808";
+    const HIGH: &str = "9223372036854775807";
+    let sum = |terms: &[(&str, &str)], order: &[usize], ty: &str| {
+        let side = |second: bool| {
+            let pick = |&i: &usize| if second { terms[i].1 } else { terms[i].0 };
+            order.iter().map(pick).collect::<Vec<_>>().join(", ")
+        };
+        let (a, b, n) = (side(false), side(true), order.len());
+        match ty {
+            "" => format!("{U}fn main() {{ print(u([{a}]) @ u([{b}])); }}"),
+            ty => format!(
+                "fn main() {{ let a: tensor[{ty}; {n}] = [{a}]; let b: tensor[{ty}; {n}] = [{b}]; \
+                 print(a @ b); }}"
+            ),
+        }
+    };
+    for ty in ["i64", ""] {
+        let zero = [(LOW, HIGH), (LOW, LOW), (LOW, HIGH), (LOW, LOW), (LOW, "2")];
+        let far = [
+            (LOW, LOW),
+            (LOW, LOW),
+            (HIGH, LOW),
+            (HIGH, HIGH),
+            (LOW, LOW),
+        ];
+        for order in orders(5) {
+            assert_eq!(run(&sum(&zero, &order, ty)), "0\n", "{ty} {order:?}");
+            // 3 * 2^126 - (2^63 - 1) * 2^63 + (2^63 - 1)^2, which no `i128` holds.
+            let e = error(&sum(&far, &order, ty));
+            let exact = "255211775190703847588307583536971382785 is outside";
+            assert!(e.contains(exact), "{ty} {order:?}: {e}");
+        }
+    }
+    // Of several results, the first one that doesn't fit is named, however far it is.
+    let ends = "let lo = -9223372036854775807_i64 - 1; let b = [lo, lo, lo];";
+    let (near, far) = ("[-1_i64, 0, 0]", "[lo, lo, lo]");
+    for (rows, named) in [
+        (
+            format!("[[1_i64, 0, 0], {near}, {far}]"),
+            "`i64`: 9223372036854775808 is",
+        ),
+        (
+            format!("[[1_i64, 0, 0], {far}, {near}]"),
+            "`i64`: 255211775190703847597530955573826158592 is",
+        ),
+    ] {
+        let e = error(&format!("fn main() {{ {ends} print({rows} @ b); }}"));
+        assert!(e.contains(named), "{rows}: {e}");
+    }
 }

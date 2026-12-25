@@ -205,25 +205,61 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
 /// A number that the type can't hold, or weak numbers that neither type holds together.
 #[inline]
 pub(crate) fn int_data(symbol: &str, d: Dtype, weak: bool, v: &[i128]) -> Result<Data, Fail> {
-    let d = if weak { Dtype::I64 } else { d };
-    match Data::from_i128(d, v) {
-        Ok(data) => Ok(data),
-        Err(bad) if weak => above_i64(symbol, bad, v),
-        Err(bad) => Err(overflow(symbol, bad, d)),
+    fit_ints(d, weak, v).map_err(|unfit| unfit.fail(symbol, |x| x.to_string()))
+}
+
+/// Why no type holds the integers that an operator gives.
+enum Unfit {
+    /// The first that this type can't hold.
+    One(i128, Dtype),
+    /// A negative one and one above `i64`, both untyped.
+    Both(i128, i128),
+}
+
+impl Unfit {
+    /// The error, with a number written as `shown` says.
+    #[cold]
+    #[inline(never)]
+    fn fail(&self, symbol: &str, shown: impl Fn(i128) -> String) -> Fail {
+        match *self {
+            Unfit::One(bad, d) => {
+                let (lo, hi) = crate::value::int_range(d);
+                Fail::new(format!(
+                    "`{symbol}` overflows `{}`: {} is outside {lo} to {hi}",
+                    d.as_str(),
+                    shown(bad)
+                ))
+                .hint(wider_hint(Some(bad), d))
+            }
+            Unfit::Both(low, high) => Fail::new(format!(
+                "`{symbol}` gives {} and {}, and no integer type holds both",
+                shown(low),
+                shown(high)
+            ))
+            .hint("compute in a float, as in `f64(x)`, if rounding is acceptable"),
+        }
     }
 }
 
-/// [`int_data`] of weak integers of which `bad` is the first that no `i64` holds.
+/// [`int_data`], with the reason in place of the error.
+#[inline]
+fn fit_ints(d: Dtype, weak: bool, v: &[i128]) -> Result<Data, Unfit> {
+    let d = if weak { Dtype::I64 } else { d };
+    match Data::from_i128(d, v) {
+        Ok(data) => Ok(data),
+        Err(bad) if weak => above_i64(bad, v),
+        Err(bad) => Err(Unfit::One(bad, d)),
+    }
+}
+
+/// [`fit_ints`] of weak integers of which `bad` is the first that no `i64` holds.
 #[cold]
 #[inline(never)]
-fn above_i64(symbol: &str, bad: i128, v: &[i128]) -> Result<Data, Fail> {
+fn above_i64(bad: i128, v: &[i128]) -> Result<Data, Unfit> {
     match v.iter().find(|x| **x < 0) {
-        None => Data::from_i128(Dtype::U64, v).map_err(|bad| overflow(symbol, bad, Dtype::U64)),
-        Some(low) if bad > 0 && i64::try_from(*low).is_ok() => Err(Fail::new(format!(
-            "`{symbol}` gives {low} and {bad}, and no integer type holds both"
-        ))
-        .hint("compute in a float, as in `f64(x)`, if rounding is acceptable")),
-        Some(_) => Err(overflow(symbol, bad, Dtype::I64)),
+        None => Data::from_i128(Dtype::U64, v).map_err(|bad| Unfit::One(bad, Dtype::U64)),
+        Some(low) if bad > 0 && i64::try_from(*low).is_ok() => Err(Unfit::Both(*low, bad)),
+        Some(_) => Err(Unfit::One(bad, Dtype::I64)),
     }
 }
 
@@ -365,12 +401,7 @@ fn wider_hint(value: Option<i128>, d: Dtype) -> String {
 
 /// The error for a result of `symbol` that doesn't fit `d`.
 pub fn overflow(symbol: &str, value: i128, d: Dtype) -> Fail {
-    let (lo, hi) = crate::value::int_range(d);
-    Fail::new(format!(
-        "`{symbol}` overflows `{}`: {value} is outside {lo} to {hi}",
-        d.as_str()
-    ))
-    .hint(wider_hint(Some(value), d))
+    Unfit::One(value, d).fail(symbol, |x| x.to_string())
 }
 
 /// `-x` or `!x`: `!` is logical not on a `bool` and bitwise not on an
@@ -609,37 +640,27 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
         ElemType::Num(d) => {
             let a = a.array_data().expect("non-scalar left matrix");
             let b = b.array_data().expect("non-scalar right matrix");
-            let mut out: Vec<i128> = crate::value::try_vec(total, 0i128, &out_shape)?;
-            // Only the result must fit, so a sum may leave `i128` and come back. It is kept
-            // modulo 2^128, and here is how often it wrapped, up less down: 0 at the end if
-            // it is exact. Empty until the first time.
-            let mut wraps: Vec<i64> = Vec::new();
-            for bi in 0..count {
-                let (ao, bo) = ((bi % a_count) * sa, (bi % b_count) * sb);
-                for i in 0..n {
-                    for p in 0..k {
-                        let av = a.i128_at(ao + i * k + p);
-                        for j in 0..m {
-                            let (y, cell) = (b.i128_at(bo + p * m + j), bi * so + i * m + j);
-                            let sum = av.checked_mul(y).and_then(|x| x.checked_add(out[cell]));
-                            out[cell] = match sum {
-                                Some(sum) => sum,
-                                None => {
-                                    if wraps.is_empty() {
-                                        wraps = crate::value::try_vec(total, 0i64, &out_shape)?;
-                                    }
-                                    wrap(av, y, out[cell], &mut wraps[cell])
-                                        .ok_or_else(|| far_out(d, weak, true))?
-                                }
-                            };
-                        }
-                    }
-                }
+            let to = Products {
+                shape: &out_shape,
+                batches: (count, a_count, b_count),
+                sizes: (n, k, m),
+                d,
+                weak,
+            };
+            match (a, b) {
+                (Data::I4(x), Data::I4(y)) | (Data::I8(x), Data::I8(y)) => to.integers(x, y)?,
+                (Data::I16(x), Data::I16(y)) => to.integers(x, y)?,
+                (Data::I32(x), Data::I32(y)) => to.integers(x, y)?,
+                (Data::I64(x), Data::I64(y)) => to.integers(x, y)?,
+                (Data::U8(x), Data::U8(y)) => to.integers(x, y)?,
+                (Data::U16(x), Data::U16(y)) => to.integers(x, y)?,
+                (Data::U32(x), Data::U32(y)) => to.integers(x, y)?,
+                (Data::U64(x), Data::U64(y)) => to.integers(x, y)?,
+                // Untyped integers, each side stored as its own numbers need.
+                (Data::I64(x), Data::U64(y)) => to.integers(x, y)?,
+                (Data::U64(x), Data::I64(y)) => to.integers(x, y)?,
+                _ => return Err(Fail::new("internal error: `@` of two element types")),
             }
-            if let Some(w) = wraps.iter().find(|w| **w != 0) {
-                return Err(far_out(d, weak, *w > 0));
-            }
-            int_data("@", d, weak, &out)?
         }
         ElemType::Bool => return Err(Fail::new("`@` needs numbers, not `bool`")),
     };
@@ -647,29 +668,184 @@ pub fn matmul(a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
     Ok(Tensor::new(out_shape, data).with_weak(weak))
 }
 
-/// `sum + x * y` modulo 2^128, where it isn't in `i128`, counting in `wraps` whether it went
-/// past the top or the bottom. `None` if `x * y` alone is outside: both are then above
-/// 2^63, so of `u64`s, and no other term is negative and brings the sum back.
-#[cold]
-#[inline(never)]
-fn wrap(x: i128, y: i128, sum: i128, wraps: &mut i64) -> Option<i128> {
-    let term = x.checked_mul(y)?;
-    *wraps += if term > 0 { 1 } else { -1 };
-    Some(sum.wrapping_add(term))
+/// An integer `@`: what [`matmul`] found of the shapes, and the type of its result.
+struct Products<'a> {
+    /// The result's shape.
+    shape: &'a [usize],
+    /// How many matrices the result, the left and the right side have.
+    batches: (usize, usize, usize),
+    /// The rows of the left side, the inner size, and the columns of the right side.
+    sizes: (usize, usize, usize),
+    d: Dtype,
+    weak: bool,
 }
 
-/// The error for a result of `@` that not even an `i128` holds, so without its value.
-fn far_out(d: Dtype, weak: bool, positive: bool) -> Fail {
-    let d = if weak && positive { Dtype::U64 } else { d };
-    let (lo, hi) = crate::value::int_range(d);
-    Fail::new(format!(
-        "`@` overflows `{}`: the result is outside {lo} to {hi}",
-        d.as_str()
-    ))
-    .hint(wider_hint(
-        Some(if positive { i128::MAX } else { i128::MIN }),
-        d,
-    ))
+impl Products<'_> {
+    /// The result, computed exactly: only it has to fit, and not the sums on the way.
+    ///
+    /// In 128 bits if no sum can leave them, going by the largest number of each side. That
+    /// is so for every type below 64 bits, and for all but large numbers of the others.
+    /// The rest, in [`Wide`], is slower and rare.
+    fn integers<T, U>(&self, x: &[T], y: &[U]) -> Result<Data, Fail>
+    where
+        T: Copy + Into<i128>,
+        U: Copy + Into<i128>,
+    {
+        // The largest product is below 2^128, so this doesn't wrap.
+        let most = match size_of::<T>() {
+            8 => largest(x) * largest(y),
+            _ => 1 << 64,
+        };
+        let most = most.checked_mul(self.sizes.1 as u128);
+        if most.is_some_and(|most| most <= i128::MAX.unsigned_abs()) {
+            return int_data("@", self.d, self.weak, &self.sums::<T, U, i128>(x, y)?);
+        }
+        self.exactly(&self.sums::<T, U, Wide>(x, y)?)
+    }
+
+    /// The sum of each element of the result.
+    fn sums<T, U, S>(&self, x: &[T], y: &[U]) -> Result<Vec<S>, Fail>
+    where
+        T: Copy + Into<i128>,
+        U: Copy + Into<i128>,
+        S: Sum,
+    {
+        let ((count, a_count, b_count), (n, k, m)) = (self.batches, self.sizes);
+        let total = crate::value::element_count(self.shape)?;
+        let mut out: Vec<S> = crate::value::try_vec(total, S::default(), self.shape)?;
+        let (sa, sb, so) = (n * k, k * m, n * m);
+        for bi in 0..count {
+            let (ao, bo, oo) = ((bi % a_count) * sa, (bi % b_count) * sb, bi * so);
+            matmul_int(
+                &x[ao..ao + sa],
+                &y[bo..bo + sb],
+                &mut out[oo..oo + so],
+                k,
+                m,
+            );
+        }
+        Ok(out)
+    }
+
+    /// `sums` as the result's type. The error is the one that [`int_data`] gives, with the
+    /// number in full where 128 bits don't hold it.
+    #[cold]
+    #[inline(never)]
+    fn exactly(&self, sums: &[Wide]) -> Result<Data, Fail> {
+        let near: Vec<i128> = sums.iter().map(Wide::nearest).collect();
+        fit_ints(self.d, self.weak, &near).map_err(|unfit| {
+            // The first that isn't held has the first place of its nearest number.
+            let place = |x: i128| near.iter().position(|n| *n == x);
+            unfit.fail("@", |x| {
+                place(x).map_or(x.to_string(), |i| sums[i].to_string())
+            })
+        })
+    }
+}
+
+/// The largest absolute value in `v`, or 0.
+fn largest<T: Copy + Into<i128>>(v: &[T]) -> u128 {
+    v.iter()
+        .fold(0, |most, &n| most.max(n.into().unsigned_abs()))
+}
+
+/// A sum of products of two integers.
+trait Sum: Copy + Default {
+    /// Adds `x * y`.
+    fn add(&mut self, x: i128, y: i128);
+}
+
+/// Where no sum leaves 128 bits.
+impl Sum for i128 {
+    #[inline(always)]
+    fn add(&mut self, x: i128, y: i128) {
+        *self += x * y;
+    }
+}
+
+/// An integer of 192 bits, `high * 2^128 + low`. It holds every sum: a product of two
+/// 64-bit integers is below 2^128, and there are fewer than 2^63 of them.
+#[derive(Clone, Copy, Default)]
+struct Wide {
+    high: i64,
+    low: u128,
+}
+
+impl Sum for Wide {
+    fn add(&mut self, x: i128, y: i128) {
+        let term = x.unsigned_abs() * y.unsigned_abs();
+        let (low, over) = match (x < 0) == (y < 0) {
+            true => self.low.overflowing_add(term),
+            false => self.low.overflowing_sub(term),
+        };
+        self.low = low;
+        if over {
+            self.high += if (x < 0) == (y < 0) { 1 } else { -1 };
+        }
+    }
+}
+
+impl Wide {
+    /// The number, or the end of `i128` that is nearest to it.
+    fn nearest(&self) -> i128 {
+        match (self.high, i128::try_from(self.low)) {
+            (0, Ok(n)) => n,
+            // Two's complement: the top bit of `low` is the sign.
+            (-1, Err(_)) => self.low as i128,
+            (0.., _) => i128::MAX,
+            _ => i128::MIN,
+        }
+    }
+}
+
+/// In decimal.
+impl std::fmt::Display for Wide {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const TEN_19: u128 = 10_000_000_000_000_000_000;
+        let negative = self.high < 0;
+        let (high, low) = match negative {
+            true => {
+                let (low, none) = (!self.low).overflowing_add(1);
+                ((!self.high).unsigned_abs() + u64::from(none), low)
+            }
+            false => (self.high.unsigned_abs(), self.low),
+        };
+        // Limbs of 64 bits, the highest first, divided by 10^19 until nothing is left.
+        let mut limbs = [high, (low >> 64) as u64, low as u64];
+        let mut parts = Vec::new();
+        while limbs != [0; 3] {
+            let mut rest = 0;
+            for limb in &mut limbs {
+                let n = rest << 64 | u128::from(*limb);
+                *limb = (n / TEN_19) as u64;
+                rest = n % TEN_19;
+            }
+            parts.push(rest);
+        }
+        let first = parts.pop().unwrap_or(0);
+        write!(f, "{}{first}", if negative { "-" } else { "" })?;
+        parts.iter().rev().try_for_each(|p| write!(f, "{p:019}"))
+    }
+}
+
+/// [`matmul_float`] for integers, in the same order.
+#[inline(never)]
+fn matmul_int<T, U, S>(left: &[T], right: &[U], out: &mut [S], inner: usize, columns: usize)
+where
+    T: Copy + Into<i128>,
+    U: Copy + Into<i128>,
+    S: Sum,
+{
+    if inner == 0 || columns == 0 {
+        return;
+    }
+    for (left_row, out_row) in left.chunks_exact(inner).zip(out.chunks_exact_mut(columns)) {
+        for (&a, right_row) in left_row.iter().zip(right.chunks_exact(columns)) {
+            for (result, &b) in out_row.iter_mut().zip(right_row) {
+                result.add(a.into(), b.into());
+            }
+        }
+    }
 }
 
 // Give the floating-point kernel only one batch of plain slices. Inlining

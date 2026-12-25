@@ -49,7 +49,7 @@ use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
 
 use crate::builtins;
-use crate::carried::{RtTy, Types, parts};
+use crate::carried::{RtTy, Stands, Types, parts};
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
@@ -92,6 +92,26 @@ struct Env {
     dims: HashMap<DefId, i64>,
     dtypes: HashMap<DefId, ElemType>,
     rests: HashMap<DefId, Vec<usize>>,
+}
+
+impl Env {
+    /// For the fields of a struct: their sizes bind afresh, but an element-type variable
+    /// in the struct's type arguments is the one of the function. It moves there, and
+    /// goes back after.
+    fn of_elements(&mut self) -> Self {
+        Self {
+            dtypes: std::mem::take(&mut self.dtypes),
+            ..Self::default()
+        }
+    }
+
+    /// What the variables that this binds stand for in a type.
+    fn stands(&self) -> Stands<'_> {
+        Stands {
+            dtypes: Some(&self.dtypes),
+            ..Stands::default()
+        }
+    }
 }
 
 /// One call's values.
@@ -3198,19 +3218,22 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .m
                     .struct_of(*def)
                     .ok_or_else(|| Fail::new("unknown struct"))?;
-                let mut inner = Env::default();
-                let mut inner_deferred = Vec::new();
+                let (mut inner, mut inner_deferred) = (env.of_elements(), Vec::new());
                 // A field a conversion changed (a weak number reaching a
                 // known type, decision 197) is rebuilt into a new struct.
                 let mut changed: Option<Fields> = None;
-                for (k, (f, val)) in layout.fields.iter().zip(a.fields.iter()).enumerate() {
+                let mut fields = layout.fields.iter().zip(a.fields.iter()).enumerate();
+                let fit = fields.try_for_each(|(k, (f, val))| {
                     // A field of type `T` is checked as the type argument.
                     let fty = subst_params(&f.ty, &layout.type_params, args);
                     let new = self.conform(val.clone(), &fty, &mut inner, &mut inner_deferred)?;
                     if checks::differs(val, &new) {
                         changed.get_or_insert_with(|| a.fields.clone())[k] = new;
                     }
-                }
+                    Ok(())
+                });
+                env.dtypes = std::mem::take(&mut inner.dtypes);
+                fit?;
                 for (k, var) in layout.dims.iter().enumerate() {
                     if let (Some(&size), Some(dim)) = (inner.dims.get(var), dims.get(k)) {
                         self.dim(dim, size, env, deferred)?;
@@ -3230,7 +3253,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .as_ref()
                     .is_some_and(|t| t.flags & crate::carried::WEAK != 0)
                 {
-                    let target = self.types.target(ty, &[], &[]);
+                    let target = self.types.target_in(ty, env.stands());
                     self.convert(Value::Enum(e), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::Enum(e))
@@ -3241,7 +3264,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             // type). One carrying weak numbers converts (decision 197).
             (Ty::Map { .. }, Value::Map(map)) => {
                 if (map.key.flags | map.val.flags) & crate::carried::WEAK != 0 {
-                    let target = self.types.target(ty, &[], &[]);
+                    let target = self.types.target_in(ty, env.stands());
                     self.convert(Value::Map(map), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::Map(map))
@@ -3249,7 +3272,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             (Ty::List { .. }, Value::List(l)) => {
                 if l.elem.flags & crate::carried::WEAK != 0 {
-                    let target = self.types.target(ty, &[], &[]);
+                    let target = self.types.target_in(ty, env.stands());
                     self.convert(Value::List(l), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::List(l))
@@ -3458,19 +3481,30 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
             }
         });
-        let mut parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+        let mut with: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
         if let Ty::Tensor(t) = ty {
             // The element type another argument settled, where this value
             // doesn't have it (decision 268).
             let held = shown.trim_start_matches("tensor[").split([';', ']']).next();
             if let Dt::Param(d) = t.dtype {
                 if let Some(e) = env.dtypes.get(&d).filter(|e| Some(e.as_str()) != held) {
-                    parts.insert(0, format!("{} = {}", self.m.def_name(d), e.as_str()));
+                    with.insert(0, format!("{} = {}", self.m.def_name(d), e.as_str()));
                 }
             }
         }
-        if !parts.is_empty() {
-            bound = format!(" (with {})", parts.join(", "));
+        // Inside a list or another type that carries it, always.
+        for t in parts(ty).filter(|_| checks::carries(ty)) {
+            let Ty::Tensor(t) = t else { continue };
+            let Dt::Param(d) = t.dtype else { continue };
+            if let Some(e) = env.dtypes.get(&d) {
+                let bound = format!("{} = {}", self.m.def_name(d), e.as_str());
+                if !with.contains(&bound) {
+                    with.insert(0, bound);
+                }
+            }
+        }
+        if !with.is_empty() {
+            bound = format!(" (with {})", with.join(", "));
         }
         Fail::new(format!(
             "{what} should be `{want}`{bound}, but it is `{shown}`"

@@ -52,6 +52,34 @@ is a `u64` only if an element needs it.
 - Writing into a weak tensor uses the tensor's type by the rule, before the write.
 - `[…]` stays as it is: weak items alone give an `i64` tensor, and a larger item is an error.
 
+## 2b. The owner's answers of 2026-12-25 (decisions 314 to 316), and the plan for them
+
+**314. Untyped arguments settle an element type together.** For an element-type variable `E` that no
+typed argument settles: a weak float makes it `f32`, or `f64` if a finite value is beyond `f32`; integers
+alone make it `i64`, or `u64` if one is above `i64`, and a negative one beside that is an error. With
+`E: float`, integers alone give `f32`. With `E: int`, a float is an error. An integer from `/` still
+can't become a float. Then every such argument has the type `E`. The order doesn't matter. A type
+variable `T` keeps its rule, and so does typed code.
+
+Plan, one commit each:
+
+1. *Tensors.* `settle_args` asks all weak arguments before it binds `E`, and then converts them. The
+   first one no longer decides. No program that runs changes its result.
+2. *What a list, map, enum or struct carries.* Found while planning: where a type names `E` inside a
+   container, nothing compares or converts untyped items. `fn f(y: tensor[E; N], x: list[tensor[E; N]])`
+   with a `u8` tensor and an untyped list of `[1, 300]` runs, and prints 300 from a
+   `list[tensor[u8; 2]]`. A function that returns `list[tensor[E; N]]` can hand floats to a typed caller.
+   From then on a settled `E` acts as the type it stands for: in the vote, in the bounds, in the
+   comparison (`fit`) and in the conversion (`target`, `conform`). This changes programs that run, so it
+   is a commit of its own and the owner decides.
+
+**315. An exact `@` for typed integers too** (`9dc8b04`). An overflow error names the exact result, also
+where that is outside 128 bits, and the first one in the result's order. The same products in another
+order give the same answer. Ordinary products must not get slower than on `main`.
+
+**316. The pinned goldens bind the reader, not the compiler.** The compiler may lower a program
+differently within `efe-ir 1`. The pinned copies and the pinned inventory change only with `efe-ir 2`.
+
 ## 3. What Changed
 
 | File | Change |
