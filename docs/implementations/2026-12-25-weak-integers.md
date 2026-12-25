@@ -23,13 +23,23 @@ The first is a wrong result without an error. The review of PR 5 found it.
 `typed_consts.rs`, which folds constants for patterns, had the same mistake for an untyped part of a
 typed constant, such as the count in `1 << (!(B >> 60) + 12)`.
 
-**Two more, found while planning.** Each has its own commit:
+**Two more, found while planning.** Each has its own commit, and each goes further than the owner's rule,
+so both wait for the owner's yes:
 
-- An untyped value above `i64` that binds an element type variable binds it to `u64`, but stayed untyped
+- (`502614a`) An untyped value above `i64` that binds an element type variable binds it to `u64`, but stayed untyped
   itself. So in `fn f(x: tensor[E; N], …)`, `u(x) * 0.5` ran, though `x` is printed with `E`, a `u64`.
   With an `i64` it is an error. The new rule would also have made `!` of a slice of `x` wrong there.
-- `@` on integers stopped where a partial sum left `i128`, though the final sum fits, as in
+- (`9dc8b04`) `@` on integers stopped where a partial sum left `i128`, though the final sum fits, as in
   `[lo, lo, hi, hi, 1, 1] @ [lo, lo, lo, lo, lo, lo]`, which is 0 (`lo` and `hi` are the ends of `i64`).
+  The rule asks for this on untyped integers. The commit changes `@` on typed integers too, as section 9
+  of the specification says: integers compute exactly, and only the result must fit.
+
+**An open question about `502614a`.** The specification says that where only weak arguments could settle
+a variable, "they stay weak", and that "the order of the arguments doesn't matter". For a type variable
+`T` the seed does that. For the element type of a tensor parameter it doesn't: the first argument settles
+`E`, as `i64`, `u64`, `f32` or `f64`. So with untyped arguments `f([1, 2], [1.5, 2.5])` is an error and
+`f([1.5, 2.5], [1, 2])` runs. Typed code takes both orders. Neither side is changed here. The commit
+follows what the seed does today.
 
 ## 2. The owner's rule of 2026-12-25 (decision 313)
 
@@ -94,8 +104,13 @@ count ends at 0, and otherwise it is outside `W`.
 
 - **The operators ask, instead of storing every weak tensor in its smallest type.** That would add a scan
   to each slice, write and `reshape`, for a type that few operators read.
-- **`settled` is fixed here, not later.** It lets a value differ from its printed type, and the new rule
-  would turn a right `!` into a wrong one there.
+- **`settled` is proposed here, not later.** It lets a value differ from its printed type, and without it
+  the new rule would turn a right `!` into a wrong one there.
+- **Both extra commits can be taken out.** `9dc8b04` reverts cleanly. `502614a` conflicts in
+  `weak_ints.rs`, where its test, `a_number_that_settles_an_element_type_has_it`, has to go by hand.
+  Without either one, all other tests of `efe_interp` pass in release.
+- **The soundness mode shows why `502614a` belongs before the freeze.** Without it, the mode reports that
+  `x` "prints `tensor[E; N]`, but holds `tensor[{integer}; 2]`". With it, `weak_ints.rs` has no finding.
 
 ## 7. Verification
 
@@ -108,7 +123,14 @@ EFE_WEAKFUZZ=6000 EFE_WEAKFUZZ_SEED=103001 cargo test --release -p efe_interp --
 `abs`, `max`, `min`, `sum` and `@` around 2^63. For numbers it compares three values: the checker's (a
 constant used as a pattern), the run's, and exact arithmetic. For tensors, which the checker doesn't fold,
 it compares the run with exact arithmetic, also after slices, writes and `reshape`. 200 chains of each run
-normally. 12,000 of each with seeds 103001 and 103002 were clean, 138,090 steps of numbers among them.
+normally. 12,000 of each with seeds 103011 and 103012 were clean on the final code, with 138,111 steps of
+numbers that have a value. 12,000 with seeds 103001 and 103002 were clean before the last speed changes.
+
+**No other place depends on how the number is stored.** 153 small programs use the same untyped numbers
+twice, once stored as a `u64` and once as an `i64`: in loops, ranges, keys, comparisons, patterns, indices,
+items, fields, generic calls, conversions, reductions and options. 151 give the same output and the same
+error. The other two differ in the error's text only: `mean` and `exp` need a float and name `u64` where
+the number is an `i64`. That is a TODO. On `main` 28 of the 153 differ.
 
 **Each part is needed.** With any one of these taken out, a test fails: the type of `!`, of the shifts, of
 a write, and what `-`, `@`, `abs`, `sum` and `max` store, and the two in `typed_consts.rs`. Two aren't
@@ -138,7 +160,8 @@ where it gave large ones, and a write of a number above `i64` meets a tensor who
 | `@` of two 160 by 160 `i64` matrices | +5.5% to +6.1% | -25% |
 | 400,000 writes into a tensor | +4.8% to +5.9% | +3.2% |
 
-The figures of the default build move by a few percent with where the compiler places the code, as the
+The column for one codegen unit was measured before the last change to writes, which only moved a rare
+case out of line. The figures of the default build move by a few percent with where the compiler places the code, as the
 matrix product shows. `@` on floats has its own loop, which didn't change.
 
 **The full check** (seeds 103001 to 103006): Clippy, rustfmt, the documentation and Rust 1.85 pass.

@@ -2382,10 +2382,14 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      `max`, `min` and `@` of untyped integers alone are exact, and the result
      must fit one of the two types. The run took the type in which it happened to
      store the operand, so `!C` gave 2^64 - 9 where the checker had -9. `[…]` of
-     untyped integers alone stays an `i64` tensor. With it: an untyped number
-     above `i64` that settles an element type is a `u64` from then on, and only
-     the result of an integer `@` has to fit, not its partial sums.
+     untyped integers alone stays an `i64` tensor.
      Section 9 of the specification states it. Record: `2026-12-25-weak-integers.md`.
+     **Proposed there, and not decided yet:** an untyped number above `i64` that settles an element type is a `u64`
+     from then on (`502614a`), and an `@` on typed integers is as exact as one on
+     untyped ones (`9dc8b04`).
+- **TODO:** an error on an untyped integer may name `u64` for a number that fits an
+  `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
+  is wrong. Found with decision 313.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
