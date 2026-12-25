@@ -608,18 +608,25 @@ impl Tensor {
     /// The *stored* type doesn't say it. A slice of a `u64` tensor or a write into one can
     /// leave numbers that an `i64` holds. An `i64` is always right.
     #[must_use]
+    #[inline]
     pub fn weak_int_type(&self) -> Option<Dtype> {
         if !self.weak || !self.is_int() {
             return None;
         }
-        let large = self.dtype() != ElemType::Num(Dtype::I64)
-            && with_tensor_elements!(read = self.i128_at; {
-                (0..self.len()).any(|i| {
-                    crate::work::compared();
-                    i64::try_from(read(i)).is_err()
-                })
-            });
-        Some(if large { Dtype::U64 } else { Dtype::I64 })
+        let small = self.dtype() == ElemType::Num(Dtype::I64) || self.fits_i64();
+        Some(if small { Dtype::I64 } else { Dtype::U64 })
+    }
+
+    /// True if an `i64` holds each integer of a tensor of another type.
+    #[cold]
+    #[inline(never)]
+    fn fits_i64(&self) -> bool {
+        with_tensor_elements!(read = self.i128_at; {
+            (0..self.len()).all(|i| {
+                crate::work::compared();
+                i64::try_from(read(i)).is_ok()
+            })
+        })
     }
 
     /// The value of an integer scalar, if it is one.

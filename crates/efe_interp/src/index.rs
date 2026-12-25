@@ -120,12 +120,24 @@ pub fn index(x: &Tensor, indices: &[Value]) -> Result<Tensor, Fail> {
 
 /// `x` as a write into it finds it: untyped integers are stored as the type their numbers
 /// give them (decision 313), which the value written has to fit.
+#[inline]
+pub fn writable(x: Tensor) -> Tensor {
+    if x.weak && x.dtype() == ElemType::Num(Dtype::U64) {
+        narrowed(x)
+    } else {
+        x
+    }
+}
+
+/// The untyped `u64` tensor `x`, stored as an `i64` one if that holds it.
 ///
 /// The tensor's index of misfits answers, and a write keeps that up to date, so `n` writes
 /// read the tensor once. It becomes an `i64` one at most once: then only an `i64` fits it.
-pub fn writable(x: Tensor) -> Tensor {
+#[cold]
+#[inline(never)]
+fn narrowed(x: Tensor) -> Tensor {
     let i64s = ElemType::Num(Dtype::I64);
-    if !x.weak || x.dtype() != ElemType::Num(Dtype::U64) || misfits::refused(&x, i64s) {
+    if misfits::refused(&x, i64s) {
         return x;
     }
     let Ok(mut out) = convert(&x, i64s) else {

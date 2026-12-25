@@ -203,18 +203,28 @@ pub fn binary(op: BinOp, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
 /// # Errors
 ///
 /// A number that the type can't hold, or weak numbers that neither type holds together.
+#[inline]
 pub(crate) fn int_data(symbol: &str, d: Dtype, weak: bool, v: &[i128]) -> Result<Data, Fail> {
-    if !weak {
-        return Data::from_i128(d, v).map_err(|bad| overflow(symbol, bad, d));
+    let d = if weak { Dtype::I64 } else { d };
+    match Data::from_i128(d, v) {
+        Ok(data) => Ok(data),
+        Err(bad) if weak => above_i64(symbol, bad, v),
+        Err(bad) => Err(overflow(symbol, bad, d)),
     }
-    Data::from_i128(Dtype::I64, v).or_else(|bad| match v.iter().find(|x| **x < 0) {
+}
+
+/// [`int_data`] of weak integers of which `bad` is the first that no `i64` holds.
+#[cold]
+#[inline(never)]
+fn above_i64(symbol: &str, bad: i128, v: &[i128]) -> Result<Data, Fail> {
+    match v.iter().find(|x| **x < 0) {
         None => Data::from_i128(Dtype::U64, v).map_err(|bad| overflow(symbol, bad, Dtype::U64)),
         Some(low) if bad > 0 && i64::try_from(*low).is_ok() => Err(Fail::new(format!(
             "`{symbol}` gives {low} and {bad}, and no integer type holds both"
         ))
         .hint("compute in a float, as in `f64(x)`, if rounding is acceptable")),
         Some(_) => Err(overflow(symbol, bad, Dtype::I64)),
-    })
+    }
 }
 
 fn compare(op: BinOp, dt: ElemType, a: &Tensor, b: &Tensor, n: usize) -> Result<Data, Fail> {
