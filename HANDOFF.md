@@ -17,8 +17,9 @@ It can already train models on the CPU.
 it reads the printed IR, checks it and prints it again, byte for byte, on every
 golden. What is left is the owner's last review of it, and then, once the owner
 confirms, a last commit that declares `efe-ir 1` frozen and pins it (decision 282).
-PRs 1 to 4i come before it (#31, #32, #33, #35 to #39, #41, #43 to #45 and #47), so
-the format is specified in
+PRs 1 to 4i come before it (#31, #32, #33, #35 to #39, #41, #43 to #45 and #47), and
+PR 4j, the type of an untyped integer ([record](docs/implementations/2026-12-25-weak-integers.md)),
+so the format is specified in
 [`docs/ir/efe-ir-1.md`](docs/ir/efe-ir-1.md), and every value fits the type the IR
 prints for it, but for the two exceptions listed there.
 

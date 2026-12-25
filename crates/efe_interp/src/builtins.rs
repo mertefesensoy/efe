@@ -518,7 +518,7 @@ fn abs(x: &Tensor) -> Result<Tensor, Fail> {
             let v: Vec<i128> = with_tensor_elements!(read = x.i128_at; {
                 (0..x.len()).map(|i| read(i).abs()).collect()
             });
-            let data = Data::from_i128(d, &v).map_err(|bad| ops::overflow("abs", bad, d))?;
+            let data = ops::int_data("abs", d, x.weak, &v)?;
             let mut t = Tensor::new(x.shape().to_vec(), data);
             t.weak = x.weak;
             Ok(t)
@@ -587,13 +587,8 @@ fn extremum(func: Builtin, a: &Tensor, b: &Tensor) -> Result<Tensor, Fail> {
                     })
                     .collect()
             });
-            // Only the result must fit. Two weak integers give an `i64`, or a `u64` above it.
-            let fitted = if weak {
-                ops::weak_ints(&v)
-            } else {
-                Data::from_i128(d, &v)
-            };
-            fitted.map_err(|bad| ops::overflow(name, bad, d))?
+            // Only the result must fit.
+            ops::int_data(name, d, weak, &v)?
         }
         ElemType::Bool => return Err(Fail::new(format!("`{name}` needs numbers, not `bool`"))),
     };
@@ -671,7 +666,7 @@ fn reduce(func: Builtin, x: &Tensor, axis: Option<usize>) -> Result<Tensor, Fail
                     }
                 }
             });
-            Data::from_i128(d, &out).map_err(|bad| ops::overflow(name, bad, d))?
+            ops::int_data(name, d, x.weak, &out)?
         }
     };
     let mut t = Tensor::new(shape, data);
