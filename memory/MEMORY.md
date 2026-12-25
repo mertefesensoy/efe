@@ -17,9 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-25, through G4, pre-freeze PR 4j and the IR reader of PR 5)
 
-**Next action:** the last review of pre-freeze PR 5. Once the owner confirms, a last
-commit on it declares `efe-ir 1` frozen and pins the goldens for the reader and the
-inventory of its forms (decisions 282 and 316). Packed `list[u8]` comes after that.
+**Next action:** the owner's review of pre-freeze PR 4j and its merge, then the last
+review of PR 5. Once the owner confirms, a last commit on PR 5 declares `efe-ir 1`
+frozen and pins the goldens for the reader and the inventory of its forms (decisions
+282 and 316). Packed `list[u8]` comes after that.
 `docs/self-hosting/pre-freeze.md` has the plan. The next free decision number is 318.
 
 What exists (describe content here, not branch status, which goes stale):
