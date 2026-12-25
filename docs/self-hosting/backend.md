@@ -2469,10 +2469,22 @@ goes through `WriteFile`, and a console shows letters outside ASCII wrongly: wit
   increment 3 (the owner, 2026-12-25). The setting belongs to the console and not to the program, so
   it would outlast it and change what other programs show there.
 - **Reports take the same way,** since they show source lines, and those may have any letter.
-- **No test in Cargo sees a console:** that takes calls of Windows, and the tests have no `unsafe`.
-  It is run by hand, with a console without a window.
-- **What increment 3 changes in the files of increment 1:** in `raw.s` the block `rt.raw.state`, which
-  ends at +47 so far, the second block, and stubs for `WriteConsoleW` and `GetConsoleMode`;
+- **A program started on a console can still write to a file.** That is a test in Cargo, from
+  increment 3 on. It needs no `unsafe`: the test starts itself with `creation_flags(0x08000000)`,
+  which gives it a console without a window, opens `CONOUT$` there as a file, and hands it to the
+  program as its stdout. `is_terminal` says that it is a console (run). Three programs:
+
+  | Stdout | The file | Way | From |
+  |---|---|---|---|
+  | The console | stderr, with the report of an error whose source line has `ä é €` | `flush` | Increment 3 |
+  | The console, opened only for reading, so that nothing can be written to it | stderr, with `error: cannot write to stdout: …` | `say` | Increment 3 |
+  | The console | One that the program writes with `write_text`, with `ä é € 🦀` | `write_all` for files | Increment 5, which has `write_text` |
+
+  Each file must hold what the seed writes. A `write_all` that converts whenever +48 is 1 is the
+  mutation. The seed did all three, and a native program of increment 1 the first two (run).
+- **What the console shows is checked by hand,** because reading it back takes calls of Windows, and
+  the tests have no `unsafe`.
+- **What increment 3 changes in the files of increment 1:** in `raw.s` the second block, and stubs for `WriteConsoleW` and `GetConsoleMode`;
   `raw.store16`, with the new names' rows in section 3 and in the third net; and in `output.efe`
   `to_stdout`, `to_stderr`, `flush`, `used`, `say` and `say_number`. `start.efe` and `report.efe` stay.
 
@@ -2683,7 +2695,7 @@ stderr, exit status and files, byte for byte.
 |---|---|---|
 | 1 | **First executable.** `raw`, so the runtime is Efe from the start; `i64`, `u64`, `u8`, `bool`, and conversions between the first three; printing them and constant text; errors with places and notes; the call limit; stack probes; unwind tables | Constants, recursion, each overflow, 1,000 and 1,001 calls, a large frame |
 | 2 | **Scalars and flow.** The other scalars but the narrow floats; ranges, `match`, globals, bits, conversions, weak numbers; the block limit | Generated scalar programs, and each error at the edges of each type |
-| 3 | **Memory and text.** The allocator, counts, moves, `str`, also on a console. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times |
+| 3 | **Memory and text.** The allocator, counts, moves, and `str`. **Text on a console:** `write_letters`, and what goes with it in section 11. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times. A program started on a console can still write to a file |
 | 4 | **Records and lists.** Structs, enums, lists, generic functions, `==` and printing of all of them | `examples/enums.efe`. A list of 1,000,000 nodes, built, compared, printed and freed, at 32 bytes a node |
 | 5 | **Maps and files.** Also `main` with arguments and `Result`, and D11's tensor operations | **The IR reader, compiled natively, reprints every golden** |
 | 6 | **Self-compilation.** What the backend's own source still needs, listed from its IR | The compiler compiled by itself gives its own bytes again |
@@ -2764,6 +2776,7 @@ reached.
 | +32 | 8 | How many bytes the buffer holds |
 | +40 | 8 | 1 while an internal error is reported (section 9) |
 | +48 | 8 | From increment 3 on: 1 if the handle at +24 is a console (section 11) |
+| +56 | 8 | 0 until an error is reported. Then 1 if what went out of the report ends a line, and 2 if it stands in the middle of one, so that a second report starts on a new line (section 9) |
 
 The buffer is `rt.raw.buffer`, 65,536 bytes in `.bss`. An error report first writes out what stdout
 still has, which is something only if a `print` failed halfway. Then it collects its own text in the

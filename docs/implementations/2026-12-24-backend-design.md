@@ -251,6 +251,9 @@ Its four findings, corrected by the lead:
 - **"A frame is only read"** missed the usual ways to a frame, a parameter among them. The new rule is about the file and not about the address: `report.efe` calls only the loads.
 - **Smaller points:** the 48 bytes for a call of Windows, the part of the second known difference that stays, and the remark in section 7 on another prologue.
 
+- **The owner's addition of 2026-12-25:** `write_letters` stands in the list of increment 3, with a test that a program started on a console can still write to a file. The lead found a way for it without `unsafe`, so it can run in Cargo
+  (`_lead\probes\lead\console2\t.rs`: the seed in all three cases, a native program of increment 1 in the two that it can do). Files of a program's own come with increment 5, so until then the file is stderr. The three programs that crashed stay as planted faults in the slice's scan.
+
 *The other choice for the console* was a parameter of `write_all` that says what the handle is. Every caller for files would have to pass the right one, and a wrong one shows only on a console.
 
 **The outside review of increment 1's slice** (PR 46, passed at `be928f9` on 2026-12-25) added one rule to section 9: a second `runtime error:` starts on a new line if a check fails in the middle of an ordinary report.
