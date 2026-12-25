@@ -133,8 +133,10 @@ bytes hold 1,048,576 bytes and a header of 96 (computed, and measured since). Th
 - **packed-2. `bytes_to_list` and `list_to_bytes` keep their Efe bodies.** Making them built-ins
   would change the IR. They take about 0.7 µs per byte (measured, release, on a busy machine).
 
-The owner accepted both, and the memory limit, before the work began (2026-12-24). Everything
-else in section 3 is the author's choice.
+The owner decided three things before the work began (2026-12-24): packed-1 and packed-2, which were
+listed as assumptions and accepted, with the memory limit of 2,000,000 bytes; and the corrected error
+text of `==` (section 3, piece 1), approved as recommended. Everything else in section 3 is the
+author's choice.
 
 ## 6. Verification
 
@@ -262,8 +264,11 @@ than a minute would have been done again. None did.
 - **No program changes its output.** Both sides are release builds, from `main` at `ec6982a` and
   from `aaead86`, after which no code changed. 3,731 programs gave the same exit code, stdout,
   stderr, files and IR: 3,643 that earlier work saved, and every example, test program and module of
-  the compiler in the repository. The reader of the IR, written in Efe, did the same with all 353 IR
-  files of the tests. Only 15 of the programs name `list[u8]`, and a build that prints bytes as signed
+  the compiler in the repository. Of these, 2,602 compile and have a `main`: 2,171 ended normally and
+  426 stopped at a runtime error. One ran out of memory in both builds, so it shows nothing, and four
+  ended with another status. 679 don't compile and 450 have no `main`, so of those only the messages
+  and the IR are compared. The reader of the IR, written in Efe, did the same with all 353 IR files of
+  the tests: it accepts 90 and refuses 263. Only 15 of the programs name `list[u8]`, and a build that prints bytes as signed
   numbers gives no difference in any of them. So this shows that programs without byte lists are
   untouched, and next to nothing about byte lists. The next point covers those.
 - **Random programs**, release, in both builds with the same tests. Compared are the output, the
@@ -286,10 +291,11 @@ than a minute would have been done again. None did.
 | Sizes from numbers | 100,000 | 774047351 | 72,006 | all |
 | `orderfuzz` | 20,000 | 2217469845, 690114433 | 18,006 | all, but see below |
 
-  Every test passed in both builds, but for `orderfuzz` with the seed 690114433. It stops in both at
-  the same program, 4080: the checker names a cycle through `L0.m1` that the fuzzer's model doesn't
-  have. The program has another cycle, so it is an error either way. This is in the checker, which
-  this work doesn't touch. As a control, two of these comparisons against a build that prints bytes
+  Every test passed in both builds, but for `orderfuzz` with the seed 690114433. It reports one of its
+  10,000 programs, number 4080, the same in both builds: the checker names a cycle through `L0.m1`
+  that the fuzzer's model doesn't have. Which of the two is wrong isn't known. The program has another
+  cycle, so it is an error either way. Neither the checker nor this fuzzer is changed here, and `main`
+  does the same. As a control, two of these comparisons against a build that prints bytes
   as signed numbers differ, with 500 and 400 programs.
 
 - **They reach packed bytes.** 5,000 programs of each kind with the seed 4171150325 (release).
@@ -335,9 +341,11 @@ than a minute would have been done again. None did.
   notice the two faults in keys, so it looks up keys of untyped numbers now.
 
 - **Nothing leaves a list unpacked by accident.** With a check planted that a list of settled `i64`s
-  or `u8`s stays unpacked only while an item is out of it, the tests of lists, maps, moves, generics,
-  carried types, soundness and both fuzzers (debug, their default counts) fail only in one unit test,
-  which tries to pack other numbers on purpose.
+  or `u8`s stays unpacked only while an item is out of it, the unit tests and 14 of the test files
+  (debug, the fuzzers with their default counts) fail only in one unit test,
+  `a_list_is_packed_only_where_nothing_is_lost`, which tries to pack other numbers on purpose. The
+  files are those of lists, byte lists, maps, moves, reads, generics, carried types, allocations,
+  soundness, whole programs and the four fuzzers.
 
 - **Memory.** `footprint.rs` in release: the live bytes of the tables above, in the build of `main`
   and in this one, and every limit holds.
@@ -347,6 +355,7 @@ than a minute would have been done again. None did.
 ### What wasn't checked
 
 - Linux, macOS and Rust 1.85, which CI runs, and any 32-bit or big-endian system.
+- The tests of the other crates since the merge with `main`. They passed before it.
 - The time against `main` with nothing else running. A first round on a busy machine shows no
   program without byte lists that is clearly slower. It isn't a result.
 - Whether a move that takes one byte wrongly would be noticed. A packed list keeps the number that is
