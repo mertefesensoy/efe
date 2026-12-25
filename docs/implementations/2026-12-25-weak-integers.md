@@ -205,14 +205,16 @@ or map of `Option`s, and it is small, too large, rounded, or can't become a floa
 typed argument or by untyped ones. A normal run compares 20,835 values, and one with two more values and
 numbers in all seven containers compared 33,929. **None differ.**
 
-The same test with `main`'s interpreter finds 13,776 differences among the 20,835 values, all of them with
-a container and none with a plain tensor or number. They are at 60 of the 87 places. At 15 of these a
-parameter takes the untyped container itself. The other 45 differ by themselves:
+The same test with `main`'s interpreter finds 13,776 differences among the 20,835 values. All of them are
+where a container of untyped items meets a type that names `E`: the value is one, or the place itself makes
+one, as in `let l: list[tensor[E; 2]] = z`. Where a plain tensor or number meets such a type directly, none
+differ. The differences are at 62 of the 87 places. At 16 of these a parameter takes the untyped container
+itself. The other 46 differ by themselves:
 
 | What `main` does differently when the value is a container | Places in the test |
 |---|---|
 | A `return`, also of a method and of a function that is called inside | `return`, `early return`, `return if`, `return of a callee`, `return twice`, `method return` |
-| An annotation, also of a struct or enum that is built there, and what a match arm or `for` then reads | `let`, `let if`, `let match`, `struct new`, `struct in struct`, `enum new`, `enum two written`, `enum own let`, `list literal written`, `arm of let`, `for of let` |
+| An annotation, also of a struct or enum that is built there, and what a match arm or `for` then reads | `let`, `let if`, `let match`, `struct new`, `struct in struct`, `enum new`, `enum two written`, `enum own let`, `list literal written`, `arm of let`, `for of let`, `open size` |
 | An assignment to a variable, with or without a written type | `assign`, `assign weak first`, `assign unwritten`, `assign in loop`, `while`, `slot param` |
 | A write to a field | `field write` and its three forms, `field in field` |
 | A field of an enum that another field settles | `enum two`, `arm of new` |
@@ -220,9 +222,13 @@ parameter takes the untyped container itself. The other 45 differ by themselves:
 | An argument of a function or method that is called inside | `param of a callee`, `method param` |
 
 One change (`ae8f738`) fixed all of them, since each asks `target` for the type, and `target` now knows
-what `E` stands for. The code didn't change after the search. With the type written out, `main` and this
-change give the same for all 20,835 values. So each place that names `E` now gives what it gives on `main`
-with the type written out.
+what `E` stands for. The code didn't change after the search. So at each of them a program that runs on
+`main` can give other output or stop now. Of the 13,776 differences on `main`, the 16 parameter places
+included, 7,131 are another value, 5,113 a value where the written type stops, 192 the reverse, and 1,340
+only another error. In the IR each of these places has a `check`, a `return` or a call.
+
+With the type written out, `main` and this change give the same for all 20,835 values. So each place that
+names `E` now gives what it gives on `main` with the type written out.
 
 - The error's text may differ in one way: where a call settles a type, it also names the argument and the
   field, as section 9 of the specification asks.
