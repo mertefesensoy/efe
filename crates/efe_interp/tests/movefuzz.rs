@@ -26,7 +26,9 @@
 //!
 //! A fourth test has packed lists (`list[u8]`, decision 223) as those parts, and
 //! lists of untyped numbers that become packed ones. `EFE_MOVEFUZZ_COUNTS` prints how
-//! many of its programs ran each change of each kind of place.
+//! many of its programs ran each change of each kind of place, and
+//! `EFE_MOVEFUZZ_DIGEST` names a file that gets a hash of what each prints, to
+//! compare two builds.
 //!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
@@ -1589,6 +1591,13 @@ fn packed_program(r: &mut R) -> String {
     )
 }
 
+fn hash_of(x: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+
 #[test]
 fn packed_lists_as_parts_run_the_same_with_moves_off() {
     use std::collections::BTreeMap;
@@ -1603,6 +1612,7 @@ fn packed_lists_as_parts_run_the_same_with_moves_off() {
     let (mut ran, mut stopped, mut put_back, mut saved) = (0, 0, 0, 0);
     // How many programs ran each change of each kind of place.
     let mut changes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut digest = String::new();
     for i in 0..count {
         let src = packed_program(&mut r);
         let moved = counted(&src, &Options::default());
@@ -1617,6 +1627,7 @@ fn packed_lists_as_parts_run_the_same_with_moves_off() {
             text(&still),
             "program {i} (seed {seed})\n{src}"
         );
+        writeln!(digest, "{i} {:016x}", hash_of(&text(&moved))).unwrap();
         let (Ok((out, few)), Ok((_, many))) = (moved, still) else {
             stopped += 1;
             continue;
@@ -1633,6 +1644,9 @@ fn packed_lists_as_parts_run_the_same_with_moves_off() {
     eprintln!(
         "{count} programs with packed lists (seed {seed}): {ran} ran, {stopped} stopped; a kept copy went back in {put_back} of those that ran, and {saved} copied less with moves"
     );
+    if let Some(path) = std::env::var_os("EFE_MOVEFUZZ_DIGEST") {
+        std::fs::write(path, digest).expect("write the digest");
+    }
     if std::env::var_os("EFE_MOVEFUZZ_COUNTS").is_some() {
         eprintln!("{changes:#?}");
     }
