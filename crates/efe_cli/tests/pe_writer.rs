@@ -11,9 +11,11 @@
 
 mod pe_image;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use efe_interp::{Options, Stop};
 use efe_ir::Module;
@@ -2051,16 +2053,107 @@ fn edited_lines_give_an_error_or_a_sound_program() {
     });
 }
 
+/// How long a program may run that a test starts. None needs more than a second or two, but
+/// the machine may be slow and busy.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// A program that a test started, and its name in an error.
+struct Started {
+    child: Child,
+    name: String,
+}
+
+impl Started {
+    fn new(name: &str, command: &mut Command) -> Self {
+        let command = command.stdin(Stdio::null());
+        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = command.spawn();
+        Self {
+            child: child.unwrap_or_else(|e| panic!("{name} doesn't start: {e}")),
+            name: name.to_owned(),
+        }
+    }
+
+    /// Waits for the program's end, and returns its output and its exit code. After `limit` it
+    /// ends this one program by its own handle, and the error has the name.
+    fn finish(mut self, limit: Duration) -> Result<Output, String> {
+        // Read while the program runs, because a full pipe would stop it.
+        fn read(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                let mut all = Vec::new();
+                pipe.read_to_end(&mut all).expect("read a pipe");
+                all
+            })
+        }
+        let begin = Instant::now();
+        let stdout = read(self.child.stdout.take().expect("a pipe"));
+        let stderr = read(self.child.stderr.take().expect("a pipe"));
+        let late = loop {
+            if self.child.try_wait().expect("ask for its end").is_some() {
+                break false;
+            }
+            if begin.elapsed() >= limit {
+                self.child.kill().expect("end the program");
+                break true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let output = Output {
+            status: self.child.wait().expect("wait for its end"),
+            stdout: stdout.join().expect("stdout"),
+            stderr: stderr.join().expect("stderr"),
+        };
+        if late {
+            return Err(format!(
+                "{} didn't end within {limit:?}, so the test ended it. It had written {} bytes",
+                self.name,
+                output.stdout.len()
+            ));
+        }
+        Ok(output)
+    }
+}
+
+/// Also when a test fails before the program's end, so that none runs on.
+impl Drop for Started {
+    fn drop(&mut self) {
+        // For a program that has ended, this does nothing.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Runs a program to its end, which must come within [`LIMIT`].
+fn finished(name: &str, command: &mut Command) -> Output {
+    let output = Started::new(name, command).finish(LIMIT);
+    output.unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The limit itself: the error names the program, and another one of the same file runs on.
+#[test]
+fn a_program_that_never_ends_is_ended_and_named() {
+    let folder = Folder::new("endless");
+    let file = folder.file("endless.efe");
+    std::fs::write(&file, "fn main() {\n    while true { }\n}\n").expect("write it");
+    let start = |name: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_efe"));
+        Started::new(name, command.arg("run").arg(&file))
+    };
+    let (first, mut second) = (start("the first"), start("the second"));
+    assert_eq!(
+        first.finish(Duration::from_millis(300)).err().as_deref(),
+        Some("the first didn't end within 300ms, so the test ended it. It had written 0 bytes")
+    );
+    let end = second.child.try_wait().expect("ask for its end");
+    assert_eq!(end, None, "only the first was to be ended");
+}
+
 /// `efe run` on the driver, from a folder of the caller's choice.
 fn efe_run(from: &Path, args: &[&str]) -> (Option<i32>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_efe"))
-        .current_dir(from)
-        .arg("run")
-        .arg(root().join("compiler/pe_check.efe"))
-        .arg("--")
-        .args(args)
-        .output()
-        .expect("run efe");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_efe"));
+    command.current_dir(from).arg("run");
+    command.arg(root().join("compiler/pe_check.efe"));
+    let out = finished("efe run", command.arg("--").args(args));
     assert_eq!(out.stdout, b"", "the driver prints nothing");
     (
         out.status.code(),
@@ -2115,13 +2208,35 @@ fn the_command_writes_the_same_bytes_anywhere_and_nothing_on_an_error() {
 fn run_program(folder: &Folder, name: &str, file: &[u8]) -> (Vec<u8>, Option<i32>) {
     let path = folder.0.join(format!("{}.exe", name.replace(' ', "_")));
     std::fs::write(&path, file).expect("write the program");
-    let out = Command::new(&path).output();
-    let out = out.unwrap_or_else(|e| panic!("{} doesn't start: {e}", path.display()));
+    let out = finished(&path.display().to_string(), &mut Command::new(&path));
     assert_eq!(out.stderr, b"", "{name}");
     let after = std::fs::read(&path);
     let after = after.unwrap_or_else(|e| panic!("{} is gone: {e}", path.display()));
     assert_eq!(after, file, "{} was changed", path.display());
     (out.stdout, out.status.code())
+}
+
+/// The limit for a program of the writer: `jmp` to itself is its first instruction. Windows
+/// keeps the file of a program that still runs, so removing it shows that this one ended.
+#[cfg(windows)]
+#[test]
+fn windows_ends_a_program_that_never_ends() {
+    on_large_stack(|| {
+        let folder = Folder::new("jmp");
+        let file = folder.write(&changed("  48 83 ec 38", "  eb fe ec 38"));
+        let path = folder.file("jmp.exe");
+        std::fs::write(&path, file.expect("it is written")).expect("write the program");
+        let started = Started::new("jmp.exe", &mut Command::new(&path));
+        let error = started.finish(Duration::from_millis(300)).err();
+        let want = "jmp.exe didn't end within 300ms, so the test ended it. It had written 0 bytes";
+        assert_eq!(error.as_deref(), Some(want));
+        // A virus scanner may hold the file for a moment.
+        let begin = Instant::now();
+        while let Err(e) = std::fs::remove_file(&path) {
+            assert!(begin.elapsed() < LIMIT / 4, "it still runs: {e}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
 }
 
 /// The text, and exit codes of the program's own choice, 0xC0000005 among them.
@@ -2998,7 +3113,7 @@ fn how_long_writing_takes() {
         let program = compile(TIMED);
         let shortest = |args: &[&str]| {
             let time = |_| {
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 let printed = run(&program, args).expect("it runs");
                 (start.elapsed().as_secs_f64(), printed)
             };
