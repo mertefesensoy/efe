@@ -567,6 +567,10 @@ Run on Windows 11 with rustc 1.95.0:
   tests pass, and the generated programs with new seeds (104001 to 104006) give no finding. In the
   soundness mode every value found is an empty container, one of the two exceptions that
   the specification lists. The reader, the goldens and the printed IR didn't change.
+- **With all of PR 4j merged in** (untyped arguments and items, exact products) and `HANDOFF.md`
+  gone, at `39e33ae`: 1,307 debug and 1,308 release tests pass, and the generated programs with new seeds
+  (10901 to 10906) give no finding. The soundness mode finds only empty containers. Clippy, formatting,
+  the docs and the build on Rust 1.85 are clean. All 210 relative links in the Markdown files work.
 - **The owner's Linux review** at `dd7411a`: the tests pass. It asked for the type of a weak integer
   and for unknown rank, both above.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
