@@ -71,6 +71,13 @@ pub(crate) const PLACE_OUT: u8 = 16;
 /// field may check the struct whole, this part included (decision 292).
 pub(crate) const CHECKED: u8 = 32;
 
+#[cfg(test)]
+thread_local! {
+    /// Brings F19 back in this crate's unit tests, so that a program can hand the
+    /// interpreter a part that moved out, and the tests see what becomes of it.
+    pub(crate) static FORGET_PUT_BACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A path inside a value: its steps, outermost first; empty for the whole.
 pub(crate) type Path = Vec<Step>;
 
@@ -168,7 +175,7 @@ impl Step {
 ///
 /// Two questions differ: whether a slot or value is still *held* (some
 /// later op reads it at all, even only to write it back with a field
-/// replaced, which observes none of its paths), and which of its paths are
+/// replaced, which observes none of its other paths), and which of its paths are
 /// still *observed*. Taking a whole slot or value needs the first to be no;
 /// moving a field out needs only the second, for that field's path.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1091,7 +1098,8 @@ impl<'f> Analysis<'f> {
     /// The paths of slot `s` that the value `v` (the slot's value at `at`)
     /// lets its readers observe. A field read observes its path; replacing a
     /// field and writing the struct back to `s` observes nothing of it; any
-    /// other reader observes all of `at`. Approximate in the safe direction.
+    /// other reader observes all of `at`, and so does writing back what was
+    /// read as it is ([`Self::put_back`]). Approximate in the safe direction.
     fn observed(
         &self,
         v: ValueId,
@@ -1172,10 +1180,27 @@ impl<'f> Analysis<'f> {
                         _ => out.push(at.to_vec()),
                     }
                 }
-                OpKind::LocalSet(s2, x) if *s2 == s && *x == v && at.is_empty() => {}
+                OpKind::LocalSet(s2, x)
+                    if *s2 == s && *x == v && at.is_empty() && !self.put_back(v) => {}
                 _ => out.push(at.to_vec()),
             }
         }
+    }
+
+    /// True if writing `v` to the slot it was read from puts an older value back:
+    /// `v` is the `local.get` itself, as in `let k = p; p.a = x; p = k`, and the slot
+    /// may have been written in between. The variable then has every part that `k`
+    /// has, so none may move out before the copy is made (F19).
+    ///
+    /// With a part replaced, `v` is a `field_set` or an `index_set`, and the slot still
+    /// holds what that op's base read: lowering an assignment computes the value first,
+    /// then the indices, and reads the variable last.
+    fn put_back(&self, v: ValueId) -> bool {
+        #[cfg(test)]
+        if FORGET_PUT_BACK.get() {
+            return false;
+        }
+        matches!(self.def(v).map(|op| &op.kind), Some(OpKind::LocalGet(_)))
     }
 
     /// The paths of slot `s` that writing `v` to it replaces: none where `v`

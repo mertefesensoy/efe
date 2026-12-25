@@ -1,0 +1,85 @@
+efe-ir 1
+
+struct @Batch[N] { rows: list[tensor[f32; N]], mean: tensor[f32; N], step: i64 }
+layer @Scale[D] {
+  param w: tensor[f32; D]
+  param b: tensor[f32; D]
+}
+
+fn @build[N](%rows: unknown, %mean: tensor[f32; N], %twice: tensor[f32; N]) -> @Batch[N] @16:1..18:2 {
+  %0 = add %mean, %twice : tensor[f32; N] @17:29..17:41
+  %1 = const 0 : i64 @17:49..17:50
+  %2 = check %rows, field : list[tensor[f32; _]] @17:5..17:51
+  %3 = struct.new @Batch(%2, %0, %1) : @Batch[N] @17:5..17:51
+  return %3 @17:5..17:51
+}
+
+fn @write(%b: @Batch[2], %rows: unknown, %mean: unknown, %step: unknown) -> @Batch[2] @21:1..27:2 {
+  local $out: @Batch[2]
+  local.set $out, %b @22:5..22:21
+  %0 = local.get $out : @Batch[2] @23:5..23:8
+  %1 = check %rows, field : list[tensor[f32; 2]] @23:5..23:13
+  %2 = field_set %0.rows, %1 : @Batch[2] @23:5..23:13
+  local.set $out, %2 @23:5..23:21
+  %3 = local.get $out : @Batch[2] @24:5..24:8
+  %4 = check %mean, field : tensor[f32; 2] @24:5..24:13
+  %5 = field_set %3.mean, %4 : @Batch[2] @24:5..24:13
+  local.set $out, %5 @24:5..24:21
+  %6 = local.get $out : @Batch[2] @25:5..25:8
+  %7 = check %step, field : i64 @25:5..25:13
+  %8 = field_set %6.step, %7 : @Batch[2] @25:5..25:13
+  local.set $out, %8 @25:5..25:21
+  %9 = local.get $out : @Batch[2] @26:5..26:8
+  return %9 @26:5..26:8
+}
+
+fn @write_any(%b: @Batch, %mean: tensor[f32; _]) -> @Batch @30:1..34:2 {
+  local $out: @Batch
+  local.set $out, %b @31:5..31:21
+  %0 = local.get $out : @Batch @32:5..32:8
+  %1 = field_set %0.mean, %mean : @Batch @32:5..32:13
+  local.set $out, %1 @32:5..32:21
+  %2 = local.get $out : @Batch @33:5..33:8
+  return %2 @33:5..33:8
+}
+
+fn @shift(%s: @Scale, %b: unknown) -> @Scale @37:1..41:2 {
+  local $out: @Scale
+  local.set $out, %s @38:5..38:21
+  %0 = local.get $out : @Scale @39:5..39:8
+  %1 = check %b, field : tensor[f32; _] @39:5..39:10
+  %2 = field_set %0.b, %1 : @Scale @39:5..39:10
+  local.set $out, %2 @39:5..39:15
+  %3 = local.get $out : @Scale @40:5..40:8
+  return %3 @40:5..40:8
+}
+
+fn @main() @43:1..48:2 {
+  %0 = const 2 : {integer} @44:44..44:45
+  %1 = ones %0 : tensor[f32; 2] @44:39..44:46
+  %2 = list.new %1 : list[tensor[f32; 2]] @44:38..44:47
+  %3 = const 2 : {integer} @45:30..45:31
+  %4 = ones %3 : tensor[f32; 2] @45:25..45:32
+  %5 = const 2 : {integer} @45:39..45:40
+  %6 = ones %5 : tensor[f32; 2] @45:34..45:41
+  %7 = call @build(%2, %4, %6) : @Batch[2] @45:13..45:42
+  %8 = const 2 : {integer} @46:32..46:33
+  %9 = zeros %8 : tensor[{float}; 2] @46:26..46:34
+  %10 = const 3 : {integer} @46:36..46:37
+  %11 = call @write(%7, %2, %9, %10) : @Batch[2] @46:11..46:38
+  %12 = const 2 : {integer} @46:59..46:60
+  %13 = zeros %12 : tensor[f32; 2] @46:53..46:61
+  %14 = call @write_any(%7, %13) : @Batch @46:40..46:62
+  print %11, %14 @46:5..46:63
+  %15 = const 2 : {integer} @47:31..47:32
+  %16 = ones %15 : tensor[f32; 2] @47:26..47:33
+  %17 = const 2 : {integer} @47:44..47:45
+  %18 = zeros %17 : tensor[f32; 2] @47:38..47:46
+  %19 = layer.new @Scale(%16, %18) : @Scale @47:17..47:47
+  %20 = const 2 : {integer} @47:54..47:55
+  %21 = ones %20 : tensor[{float}; 2] @47:49..47:56
+  %22 = call @shift(%19, %21) : @Scale @47:11..47:57
+  %23 = field %22.b : tensor[f32; _] @47:11..47:59
+  print %23 @47:5..47:60
+  return @43:11..48:2
+}

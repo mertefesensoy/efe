@@ -30,16 +30,20 @@ const THRESHOLD: usize = 1000;
 const EDGE: usize = 3;
 
 /// One `print` line, without the final newline.
-#[must_use]
-pub fn print_line(items: &[(Option<&str>, &Value)], m: &Module) -> String {
-    let parts: Vec<String> = items
-        .iter()
-        .map(|(label, v)| match label {
-            Some(l) => format!("{l}: {}", value_text(v, m)),
-            None => value_text(v, m),
-        })
-        .collect();
-    parts.join(" ")
+///
+/// # Errors
+///
+/// A part that moved out: see [`value_text`].
+pub fn print_line(items: &[(Option<&str>, &Value)], m: &Module) -> Result<String, Fail> {
+    let mut parts = Vec::with_capacity(items.len());
+    for (label, v) in items {
+        let text = value_text(v, m)?;
+        parts.push(match label {
+            Some(l) => format!("{l}: {text}"),
+            None => text,
+        });
+    }
+    Ok(parts.join(" "))
 }
 
 /// The text of one value. Structs print as they are built, `P(x: 1, y:
@@ -48,15 +52,22 @@ pub fn print_line(items: &[(Option<&str>, &Value)], m: &Module) -> String {
 /// is written (`Q(s: "x, y")`, decision 182); a `str` on its own prints
 /// raw. With a work list, not recursion: a list of any length prints in
 /// constant stack (decision 145).
-#[must_use]
-pub fn value_text(v: &Value, m: &Module) -> String {
+///
+/// # Errors
+///
+/// A part that moved out has no text: an internal error, before anything is
+/// written ([`Fail::moved`]).
+pub fn value_text(v: &Value, m: &Module) -> Result<String, Fail> {
     value_text_at(v, m, false)
 }
 
 /// A value as it prints inside a record or a list: a `str` quoted and
 /// escaped (decision 182), as an error names a map's key.
-#[must_use]
-pub fn nested_text(v: &Value, m: &Module) -> String {
+///
+/// # Errors
+///
+/// As [`value_text`].
+pub fn nested_text(v: &Value, m: &Module) -> Result<String, Fail> {
     value_text_at(v, m, true)
 }
 
@@ -72,7 +83,7 @@ fn push_numbers(out: &mut String, numbers: &[impl std::fmt::Display]) {
     out.push(']');
 }
 
-fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
+fn value_text_at(v: &Value, m: &Module, nested: bool) -> Result<String, Fail> {
     /// A piece still to write: a value, or text.
     enum Piece<'v> {
         /// A value, and whether it sits inside another.
@@ -117,11 +128,8 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
                 out.push_str("()");
                 continue;
             }
-            // Never printed: a moved field is refilled before any read.
-            Value::Moved(_) => {
-                out.push_str("<moved>");
-                continue;
-            }
+            // Refilled before any read, or the move analysis is wrong.
+            Value::Moved(_) => return Err(Fail::moved()),
             // `[1, 2]`, `["a", "b"]`: items as inside a record (decision
             // 182), so a text item prints quoted.
             Value::List(l) => {
@@ -206,7 +214,7 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> String {
             work.push(Piece::Text(format!("{sep}{n}: ")));
         }
     }
-    out
+    Ok(out)
 }
 
 /// The text of a tensor or scalar.
@@ -335,9 +343,9 @@ pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
         // One routine for `print`, `str` and `f"{v}"`, so they always agree
         // (decision 175).
         Value::Str(_) | Value::Enum(_) | Value::Struct(_) | Value::List(_) | Value::Map(_) => {
-            Ok(value_text(v, m))
+            value_text(v, m)
         }
-        Value::Tensor(t) if t.shape().is_empty() => Ok(value_text(v, m)),
+        Value::Tensor(t) if t.shape().is_empty() => value_text(v, m),
         other => {
             let shown = crate::value::type_text(other, &|d| m.def_name(d).to_owned());
             let fail = Fail::new(format!("`str` formats one value, not `{shown}`"));
@@ -363,7 +371,7 @@ pub fn str_of(v: &Value, m: &Module) -> Result<String, Fail> {
 /// value's type wasn't known while checking).
 pub fn interpolate(v: &Value, spec: &str, m: &Module) -> Result<String, Fail> {
     if spec.is_empty() {
-        return Ok(value_text(v, m));
+        return value_text(v, m);
     }
     let s = efe_check::fmt::parse(spec).map_err(Fail::new)?;
     let (kind, body) = match v {

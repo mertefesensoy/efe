@@ -16,6 +16,10 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4d · Moves change nothing | The interpreter keeps the type and sizes of a value that moved out, so a later check still sees them (decision 292) | A program gives the same result and the same errors with moves on and off, on structs and layers with sizes too, and loops of appends stay linear. |
 | 4e · Order of constants | A constant is computed after everything the functions it calls can read, and a constant of type `()` works (decisions 293 to 296) | Random programs with constants, functions, layers and modules in any order run or give a proper error, and the verifier checks the order. |
 | 4f · Large integers | Loops run over every integer of a range, an integer is rounded once to a float, a size past `i64` fits nothing, and the sign of a zero no longer depends on the platform (decisions 297 to 304) | Loops match a model for every pair of integer types at their limits, and conversions to every float type match exact arithmetic beside every midpoint. No golden changes, and typed loops keep their speed. |
+| 4g · Keys of another type | A lookup in a map refuses every key that a write refuses (decision 305) | Every pair of a map and a key of any kind gives the same with a lookup as with a write, but for the one exception. Typed lookups keep their speed. |
+| 4h · Types at any depth, and the order of map values | Compare types at any depth without recursion, and the values of two maps from first to last (decisions 308 and 310) | Values of a million levels work, and wrong types are refused at 255 to 2,000 levels. |
+| 4i · `remove` of an unknown value | `remove` of a value of unknown type prints `unknown` and takes any key, and a wrong kind of container is a proper error (decision 312) | Every built-in runs on every kind of value of unknown type: no result differs from its printed type, and none gives an internal error. |
+| 4j · The type of an untyped number | The value alone decides whether an untyped integer is an `i64` or a `u64` (decision 313). Untyped arguments settle an element type together (decision 314), and an integer `@` is exact (decision 315). | The run gives what the checker folds, on random chains of operators around 2^63, for numbers and tensors. Every pair of untyped arguments settles the same type in both orders, also inside containers. At every place, a type that names `E` does what the type written out does. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -27,15 +31,19 @@ Both must merge before PR 5: 4b changes what the IR contains, and 4a makes
 the interpreter do what the specification says. They don't depend on each
 other.
 
-After the Efe reader, packed `list[u8]` (decision 223) comes next, then
-Efe's own assembler and PE executable writer. The
-[independent toolchain](compiler.md#independent-toolchain) section explains
-the plan (decision 232). There is no release-workflow PR for now.
+After the Efe reader come packed `list[u8]` (decision 223), Efe's own PE executable
+writer and its assembler. The [independent toolchain](compiler.md#independent-toolchain)
+section explains the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4d have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33 and #35 to #39 also passed the owner's
-Linux review. PR 4e merged as #41 after its review too. PRs 4f and 5 are left
-before the freeze.
+All of these PRs have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
+passed the owner's Linux review. PR 5's reader passes the gate below, and its last
+commit declares `efe-ir 1` frozen.
+
+**Next action:** packed `list[u8]`. The tracks of the independent toolchain come as pull
+requests of their own, in [this order](compiler.md#the-order-of-the-pull-requests). Its
+first two are done: the documents, and [the fix of F19](../implementations/2026-12-25-put-back.md),
+a bug of the interpreter. The executable writer's PR can be reviewed meanwhile.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -47,6 +55,13 @@ before the freeze.
 | 4b · Items entering lists and maps, and constraints | [#37](https://github.com/mertefesensoy/efe/pull/37) | `67fcffe` |
 | 4c · Float bits and wrapping | [#38](https://github.com/mertefesensoy/efe/pull/38) | `c2b4fcb` |
 | 4d · Moves change nothing | [#39](https://github.com/mertefesensoy/efe/pull/39) | `5b77156` |
+| 4e · Order of constants | [#41](https://github.com/mertefesensoy/efe/pull/41) | `17c4f1f` |
+| 4f · Large integers | [#43](https://github.com/mertefesensoy/efe/pull/43) | `a24b0b4` |
+| 4g · Keys of another type | [#44](https://github.com/mertefesensoy/efe/pull/44) | `4ea7d75` |
+| 4h · Types at any depth, and the order of map values | [#45](https://github.com/mertefesensoy/efe/pull/45) | `a84474a` |
+| 4i · `remove` of an unknown value | [#47](https://github.com/mertefesensoy/efe/pull/47) | `1b29a85` |
+| 4j · The type of an untyped number | [#48](https://github.com/mertefesensoy/efe/pull/48) | `bfaf3aa` |
+| 5 · Efe IR reader | [#40](https://github.com/mertefesensoy/efe/pull/40) | `d9fe969` |
 
 ## PR 1 · Repeated integer keys
 
@@ -344,8 +359,7 @@ another through a function was computed too early, and `let G = u();` broke the
 verifier when `u` returns `()`. The first changes the order that globals are
 printed in, so it has to be settled before the freeze
 ([record](../implementations/2026-12-24-constant-order.md)). The specification now
-says which globals a body may read (decision 295). **PR 5 has to add that rule to
-the Efe reader, with invalid files**, once this PR has merged.
+says which globals a body may read (decision 295), and PR 5's reader checks it too.
 
 ## PR 4f · Large integers
 
@@ -358,7 +372,39 @@ printed one, and sizes that weren't compared
 ([record](../implementations/2026-12-24-large-integers.md)). It also settles which zero
 two operations give (F12 and F13 of that list), counts a `get_or` that is read in place as
 a call (F14), and converts the operands of `maximum` and `minimum` as `+` does (F15). The
-other points are text, in PR 5.
+other points are text, in PR 5: see "The other freeze points" there.
+
+## PR 4g · Keys of another type
+
+In untyped code a lookup compared the first number of a key and not its type, so `m[1.5]`
+gave the value of the key 1, and an empty tensor as a key stopped the interpreter (F16 of the
+same list). A lookup now refuses what a write refuses
+([record](../implementations/2026-12-24-map-keys.md)).
+
+## PR 4h · Types at any depth, and the order of map values
+
+The seed stopped comparing types past 256 levels, so a variable of a list of `i64` could
+hold a list of `str`. Past 65 nested structs it didn't compare the size that a list
+carries. It now compares types at any depth, without recursion. The values of two maps
+compare from first to last, as lists and structs do
+([record](../implementations/2026-12-24-deep-types.md)).
+
+## PR 4i · `remove` of an unknown value
+
+`remove` is a list's function and a map's. Where the checker didn't know which, it printed
+`list[unknown]`, also when the program removed a key from a map. Now it prints `unknown` and
+takes any key. Built-ins that get the wrong kind of container in untyped code say so,
+where some called it an internal error
+([record](../implementations/2026-12-25-remove-of-unknown.md)).
+
+## PR 4j · The type of an untyped number
+
+An operator on an untyped integer took the type in which the interpreter stored the number,
+so `!(B >> 60)` with `B` = 2^63 was a `u64`, where the checker had -9. Now the value alone
+decides, as the checker always did. In a call with only untyped arguments, the first one decided
+the element type, and items inside containers were neither compared nor converted. Now all of them
+decide together and then have that type. A sum of integer products no longer depends on their order
+([record](../implementations/2026-12-25-weak-integers.md)).
 
 ## PR 5 · Efe reader and freeze gate
 
@@ -377,11 +423,26 @@ the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
 
-PR 4d found one rule that the specification doesn't state, for PR 5's fixes to
-it: a write that gives a list or map of untyped numbers a type converts the item
+It passes, and `efe-ir 1` is frozen. A new, removed or changed form needs `efe-ir 2`, and
+so does any changed meaning; only the specification's wording may get clearer (decision
+319). `crates/efe_ir/tests/efe-ir-1/` holds a copy of the 41 goldens and the list of forms.
+
+PR 5's review found two bugs in the seed, which PR 4e fixed. The reader checks PR
+4e's rule on the order of globals too.
+
+PR 4d found one rule that the specification didn't state, and PR 5 added it: a
+write that gives a list or map of untyped numbers a type converts the item
 it replaces too, so `l[0] = 1_u8` is an error if `l[0]` holds 300.
 
-The [compiler guide](compiler.md) has the field audit checklist and
+### The other freeze points
+
+The plans for the backend and the runtime listed the points that the specification
+left open or that the seed did differently (F1 to F18). PRs 4f and 4g change the
+seed. PR 5 adds the text for F1 to F13 and F16 to F18, each sentence with programs
+that are kept as tests (decision 306).
+
+The [record](../implementations/2026-12-23-efe-ir-reader.md) lists each rule with its
+test. The [compiler guide](compiler.md) has the field audit checklist and
 existing fixtures to start from. The [G4 record](../implementations/2026-12-20-g4-modules-and-file-io.md)
 and the [G2b match record](../implementations/2026-12-18-g2b-patterns.md)
 hold the earlier evidence for the follow-ups.

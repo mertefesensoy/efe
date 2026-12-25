@@ -1,0 +1,7 @@
+let M = three();
+let N = f(hide(5), false);
+enum E { A(x: tensor[f32; M]), B }
+fn three() -> i64 { 3 }
+fn hide(x) -> _ { x }
+fn f(u, go: bool) -> i64 { if go { match u { E.A(x) => len(x), E.B => 2 } } else { 7 } }
+fn main() { print(N, M, f(E.A(x: hide(ones(3))), true)); }

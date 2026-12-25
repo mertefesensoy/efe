@@ -24,6 +24,14 @@ impl Fail {
         }
     }
 
+    /// A part of a value was needed after it moved out: a fault of the move
+    /// analysis, never of the program. Whatever would show or compare the part
+    /// stops with this, so no output and no result can come from it (F19).
+    #[cold]
+    pub(crate) fn moved() -> Self {
+        Self::new("internal error in the interpreter: a value read after it was moved")
+    }
+
     /// The same failure with a hint.
     #[must_use]
     pub fn hint(mut self, hint: impl Into<String>) -> Self {

@@ -1,7 +1,8 @@
 # Moves change nothing
 
 - **Date:** 2026-12-23
-- **Status:** implemented, waiting for review
+- **Status:** implemented and merged
+  ([#39](https://github.com/mertefesensoy/efe/pull/39), `5b77156`)
 - **Scope:** `crates/efe_interp`
 
 PR 4d of [the pre-freeze plan](../self-hosting/pre-freeze.md), decision 292.
@@ -262,6 +263,28 @@ The second runs all three generators with one seed: random programs, sizes
   with moves and isn't fixed here. The generator keeps that type at most 5 deep.
 - A loop that adds to a generic struct through an untyped helper function
   (`fn add(g0, x)`) is quadratic on `main` and stays so.
+
+### Linux review
+
+By the owner, on `67d81fe`, with rustc 1.97.0. It found nothing to fix. CI's four
+jobs (Linux, Windows, macOS and Rust 1.85) passed on the same commit.
+
+| Check | Result |
+|---|---|
+| Release tests | 1,190 passed |
+| Footprint gates | Passed |
+| Movefuzz, 20,000, seed 94001 | No findings |
+| Random expressions in the soundness mode, 100,000, seed 94002 | No findings |
+| Sizes in the mode, 50,000, seed 94003 | No findings |
+| Boundaryfuzz, 30,000, and 30,000 calls of the bit functions in the mode, seed 94004 | No findings |
+| Boundaryfuzz's routes in the mode, 30,000, seed 94005 | No findings |
+| An independent generator, which compares each program with a copy where nothing can move | 185 differences in 2,500 programs on `main` (`c2b4fcb`), none in 11,500 on `67d81fe` |
+| Instructions in a 3-step training run | 39,621,432,428 |
+
+Typed loops took 5 to 12% longer on Linux with the default build. With
+`codegen-units = 1` the difference is 2% or less, with about 1% more
+instructions, so it comes from the code's layout. Building releases that way is an
+optional TODO in `memory/MEMORY.md`.
 
 ## 7. Related Docs
 

@@ -1,0 +1,5 @@
+efe-ir 1
+
+fn @f[dtype u8](%x: u8) @1:1..9:2 {
+  return @1:1..1:9
+}

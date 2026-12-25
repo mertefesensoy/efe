@@ -15,7 +15,12 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-18, Stage G2a implemented, uncommitted)
+## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
+
+**Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
+their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
+what each one needs. The first two are done: the documents and the fix of F19. The executable
+writer's PR can be reviewed meanwhile. The next free decision number is 335.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -285,6 +290,10 @@ What exists (describe content here, not branch status, which goes stale):
     Shakespeare full runs 216.1/222.7 s and 223.2/261.4 s (the last with
     the least free memory), outputs byte-identical; quick mode CPU medians
     27.14/27.30 s, G1e 0.09 s less on average over 8 pairs: no difference.
+- **The IR reader in Efe** (record `2026-12-23-efe-ir-reader.md`), in `compiler/`:
+  `efe run compiler/ir_check.efe -- app.ir` reads, checks and reprints a file.
+  `ir/module.efe` documents the tables as the backend's interface. The first
+  error stops it with exit status 4, line, column and byte.
 - **Checks.** Build, test, fmt, clippy (`-D warnings`) and doc run locally on
   rustc 1.95.0 on Windows, and in CI on Linux, Windows and macOS for every pull
   request. Read a PR's CI jobs before merging it. Only 1.95.0 is installed
@@ -2121,9 +2130,9 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      n;` fails when that branch runs. Where the expected type is known
      directly (an annotated `let`, a return, an argument, a field), each known
      branch still fails to compile.
-270. **An empty list or map and `Option.None` fit any item type.** They carry
-     none, and take the item type of the first typed place they reach. The
-     specification says so.
+270. **An empty list or map and `Option.None` fit any item type.** Corrected by
+     decision 306: a typed place doesn't give them one, and only one whose line
+     doesn't write the type in full carries none.
 271. **How the fourteen causes are fixed.** One commit per cause, a shared
      root first, each with its tests passing. After each, the soundness mode
      runs over the goldens and a short fuzz run, and the record says which
@@ -2156,14 +2165,73 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      does. The inventory test fails if an op that reads an item is missing
      from that list. The soundness mode accepts only the exceptions the
      specification lists.
+274. **Two effects of the freeze rules on typed programs are intended.** The
+     value of a whole number in a `let mut`, a list or a map is no size, so
+     decision 269 covers `let mut n = 2; let t: tensor[f32; 3] = ones(n);`:
+     it compiles, and fails when it runs. And `fn total(h: Held[N], …)`,
+     looping over `h.l`, stops at an item of another size than the first,
+     since each item is printed `tensor[f32; N]`. A function for items of any
+     size takes `list[tensor[f32; _]]`.
+275. **The Efe reader lives in `compiler/` at the root.** `compiler/ir_check.efe`
+     is its entry file and `compiler/ir/` holds its modules. The backend's
+     entry file goes beside it later and imports the same modules.
+276. **The reader's data are numbered tables, with one enum variant per op.**
+     Types, values, ops and regions are numbers into tables, and each distinct
+     type is stored once. One-field structs (`TypeId`, `ValueId`, `OpId`,
+     `RegionId`) keep the kinds of number apart if their cost is acceptable:
+     measure them against plain `i64` and show the owner before settling. Every
+     op keeps its source location and its position in the IR file, since the
+     backend's errors need both. The tables are documented as an interface:
+     what each number means, which orders are guaranteed, and what a backend may
+     rely on.
+277. **The reader's printer rebuilds everything except names and constant
+     digits.** Those two are checked against the grammar as they are read, so a
+     spelling that isn't canonical is rejected, not copied through. Value
+     numbers and slot suffixes are recomputed and compared with the text. The
+     Rust test compares the bytes, not only the Efe program. A test shows that
+     the gate isn't trivial: it changes one stored field at a time (a type, a
+     size term, a location, an operand) before printing, and the comparison
+     must fail.
+278. **The reader stops at the first error, with exit status 4.** No input may
+     cause a runtime error (3) or an internal error. Mutated goldens test it,
+     with bytes and lines deleted, inserted, swapped and truncated and the seed
+     recorded: each either prints a proper error or is a valid file that
+     reprints exactly.
+279. **The reader checks what the Rust verifier checks.** The record lists every
+     verifier rule with its sentence in the specification, its check in the
+     reader and its invalid test file. A rule missing one of the three is a
+     finding. The reader also runs over the IR of the existing fuzzers'
+     programs, and must accept and exactly reprint everything the Rust
+     verifier accepts.
+280. **The specification's gaps are fixed first, in PR 5.** The reader is
+     written from the specification, not from the Rust printer, and every place
+     where the specification isn't enough is a finding to fix there. A gap that
+     only a change to the printed IR or its meaning can close goes to the owner.
+281. **The reader runs in `cargo test --workspace`.** It adds less than about 60
+     seconds in debug on the slowest CI job, and the owner gets the real
+     figures. If it goes over, the normal run gets fewer mutations, never fewer
+     goldens.
+282. **What freezes `efe-ir 1`, and what guards it.** Files that `EFE_BLESS`
+     can't touch pin a copy of the goldens and the inventory: every op,
+     built-in, option, type form, check reason, bound and declaration form, and
+     the specification's grammar blocks. A test fails if anything is added,
+     removed or renamed. After the freeze wording may be clarified, but a new
+     form, a removed form or a changed meaning goes into `efe-ir 2`. Before the
+     freeze the owner gets a list of what the plan after it (packed `list[u8]`,
+     the backend, compile-time autodiff) would need as a new op or type. The
+     freeze is its own last commit, added only after the owner's Linux review of
+     the draft PR and their confirmation.
+283. **The reader's numbers are one-field structs** (`TypeId`, `ValueId`,
+     `OpId`, `RegionId`). Measured, they cost 1.4 to 1.8 µs and about 340 bytes
+     more per op when the tables are built, where reading a line of IR takes
+     roughly 300 µs.
 284. **Float bits and wrapping arithmetic join `efe-ir 1`, in a PR of their
      own before the freeze.** The runtime will be written in Efe, and `rng.rs`
      and `map.rs` need wrapping 64-bit multiplication. The operations that
      compile-time autodiff may need (summing down to another tensor's shape,
      adding at repeated indices, choosing by a mask) wait for the autodiff
      stage: no design says yet which ones the pass uses, and a guess frozen now
-     would stay. They then bring `efe-ir 2`. (Decisions 274 to 283 are on PR 5's
-     branch, which is rebased after this PR.)
+     would stay. They then bring `efe-ir 2`.
 285. **Names.** `to_bits(x)`, and one function per type to go back, such as
      `f32_from_bits(b)`, because 16 bits can be an `f16` or a `bf16`. The IR has
      one `from_bits`, which takes its type from the line as `parse` does.
@@ -2250,6 +2318,154 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      compare** (F15): below `f64`, both become an `f32` first. The gradient sees
      the same ties. Of integers, only the result must fit. Record for 297 to 304:
      `2026-12-24-large-integers.md`.
+305. **A lookup in a map refuses every key that `m[k] = v` would** (F16): a key of
+     another type, one that can't be a key (a float inside counts also where the
+     rest of its type is unknown), and one whose type an untyped key in the map
+     doesn't fit, whether or not the map holds an equal number. The one
+     exception is an untyped integer that the map's type can't hold: the map
+     doesn't have it. `==` of two maps is another question: decision 311.
+     Record: `2026-12-24-map-keys.md`. The specification says so in the owner's
+     words, in PR 5.
+306. **The meanings that the specification left open are part of `efe-ir 1`** (F1 to
+     F13, F16 to F18 of the lists from the backend and runtime plans; F2 and F4 are
+     decisions 297 to 299, F12 and F13 301 and 302, F16 305). Each sentence was run as a
+     program and is kept as a test, `spec_text.rs`. Record:
+     `2026-12-23-efe-ir-reader.md`, "The other freeze points".
+     - F1 corrects decision 270: an empty list or map carries its item type only if
+       the line that made it writes that type in full, where a size may be `_` and
+       the rank is known: `tensor[f32]` and a shape with `..` aren't in full. An
+       enum carries something for each type parameter by itself: what its line writes,
+       if that is in full and has no `_`, or else what its fields show (F17). What
+       carries nothing keeps carrying nothing in any typed place. In both rules a
+       struct's or an enum's name without brackets has the sizes `_` and `unknown`
+       type arguments, and a layer's name is always in full.
+     - F3: `array` of values that aren't tensors is a list.
+     - F5: how structs, enums, lists and maps compare, and what is an error there.
+     - F6: a map keeps the order in which its keys were first added.
+     - F7: the shapes of `matmul`. A batch dimension of size 1 isn't stretched.
+     - F8: a pattern number that the value's type can't hold is an error only if the
+       match reaches it.
+     - F9: at least 1,000 open calls and 5,000 open blocks.
+     - F10: the math functions give Annex F's special values. Their last bits stay
+       with the interpreter.
+     - F11: `matmul` rounds each product before adding it, so nothing is fused. The
+       order in which it adds is left to the interpreter.
+     - Decision 309: `matmul` and `unembed` add their products to `0.0`, so a result
+       whose products are all `-0.0` is `0.0`, where `sum` of them is `-0.0`.
+     - F18: only `convert` makes a float from a weak integer that `div` gives. The
+       operators but `@`, the unary ones, `round`, `floor`, `ceil`, `reshape` and
+       `index_set` pass that on, and shifts only from the left. Any other result may
+       become a float.
+307. **An `array` of untyped integers that don't all fit an `i64` is a runtime
+     error** in `efe-ir 1`. The later fix belongs in the checker, which can give
+     the array its type from `u64(…)`, so the meaning of the IR doesn't change.
+308. **Types are compared at any depth, and no comparison of types recurses once
+     per level.** The seed stopped at 256 levels, and at 64 structs in each other.
+     The specification has no limit. Only the text of an error is cut off with `…`.
+     A conversion remembers the types it has settled, so a deep value costs the
+     same at each level. Record: `2026-12-24-deep-types.md`.
+310. **The values of two maps compare from first to last**, in the left map's
+     order, each one completely before the next. Every key is looked up first, so
+     a missing key gives `false` before any value is compared.
+311. **`==` of two maps compares what their keys hold, and not the types they
+     carry.** Two empty lists, two `Option.None`, or `Result.Ok(v: 1)` of
+     `Result[i64, u8]` and of `Result[i64, str]` are equal, although a lookup of one
+     in the other's map is an error (305). Keys of different kinds, declarations or
+     number types still differ. The seed did this already, and the specification says
+     it in the owner's words. (309 is under 306.)
+312. **`remove` of a value of unknown type prints `unknown` and takes any key**,
+     since it may be the list's or the map's. It printed `list[unknown]` also for
+     a map, and a key such as `"a"` didn't compile. With a known list or map
+     nothing changes. In untyped code, a function of a list, a map or a `str`
+     that gets something else says what it takes and what it got, never "internal
+     error". The specification describes both forms among the built-ins that the
+     prelude doesn't declare. Record: `2026-12-25-remove-of-unknown.md`.
+313. **An untyped integer's value alone decides its type.** It is an `i64` if
+     that holds it, otherwise a `u64`, and an untyped tensor is a `u64` one only
+     if an element needs it. `!`, `<<` and `>>` use the operand's type by that
+     rule, and a write uses the tensor's before the write. `-`, `abs`, `sum`,
+     `max`, `min` and `@` of untyped integers alone are exact, and the result
+     must fit one of the two types. The run took the type in which it happened to
+     store the operand, so `!C` gave 2^64 - 9 where the checker had -9. `[…]` of
+     untyped integers alone stays an `i64` tensor.
+     Section 9 of the specification states it. Record: `2026-12-25-weak-integers.md`.
+314. **Untyped arguments settle an element-type variable `E` together**, where no
+     typed one does. A float makes it `f32`, or `f64` if a finite value is beyond
+     the finite range of `f32`. Integers alone make it `i64`, or `u64` if one is
+     above `i64`, and `f32` with `E: float`. A negative one beside one above `i64`,
+     a float with `E: int` and an integer from `/` with a float are errors. Then
+     every such argument has the type `E`, in any order. Untyped items in a list,
+     map, enum or generic struct whose type names `E` count like arguments; the
+     owner approved that this changes programs that ran. An empty container that
+     carries no item type settles nothing, and one that carries a type counts as
+     its items would. Inside the function, such a container converts its items too
+     wherever it meets a type that names `E`: `return`, `let`, an assignment, a
+     field, an item of a list or map. The test `written_types.rs` compares every
+     place with the type written out. A type variable `T` still leaves its weak
+     arguments and items weak, and typed code keeps its rule. Record: the same.
+315. **`@` on integers is exact, typed or not.** Only the result has to fit, so the
+     order of the products doesn't matter, and an error names the exact result.
+     Record: the same.
+316. **The pinned goldens bind the reader, not the compiler.** The compiler may
+     lower a program differently within `efe-ir 1`. The pinned copies and the
+     pinned inventory change only with `efe-ir 2`. For PR 5's freeze.
+317. **`HANDOFF.md` is gone.** No PR updates or recreates it. What was still true and
+     stood only there is in the README ("How to change Efe safely", "Verification
+     before a PR"). The next action stands in `docs/self-hosting/pre-freeze.md` and
+     here. Notes for handing work to another session stay outside the repository.
+318. **CI reads the reader's rule files in its release step.** Of the reader tests'
+     98 CPU seconds in debug, these 271 files took 62 and the random changes 5, so
+     fewer random changes couldn't keep the tests under decision 281's 60 seconds.
+     The test is ignored in debug, with the release command in its text, and it
+     fails unless it read all 271. The 40 files of the random changes stay.
+319. **`efe-ir 1` is frozen.** A new, a removed or a changed form needs `efe-ir 2`, and
+     so does any changed meaning. After the freeze only the specification's wording
+     may get clearer. `crates/efe_ir/tests/efe-ir-1/` holds exact copies of the 41
+     goldens of the commit before, and the list of forms. A test compares the copies
+     with a list of their names, so none can go missing, and one fails for an added,
+     a removed or a renamed form. `EFE_BLESS` writes neither. The owner merges every
+     PR themself.
+320. **A PR that changes `docs/ir/efe-ir-1.md` says for each changed sentence why its
+     meaning stays the same.** The owner's rule since the freeze. The PR of the
+     toolchain's documents does the same for the two contracts.
+321. **The order of the toolchain's PRs,** the owner's: the documents, the fix of F19,
+     packed `list[u8]`, the executable writer, the assembler, the check against `llvm-mc`, the backend's
+     increment 1, the math functions. Each is a draft PR of its own into `main`, the
+     outside reviewer checks it, and the owner merges. Agents don't merge. The assembler
+     merges without the 28 instructions and the AVX2 and F16C table that aren't written
+     yet. Its PR lists them in `assembly.md`, with a test that each gives an error with
+     its place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
+     workflow of its own, and it never skips silently. `docs/self-hosting/compiler.md`
+     says what each PR needs. A rule of `assembly.md` or `object.md` changes only with the
+     owner's decision. Record: `2026-12-25-toolchain-documents.md`.
+322. **The backend's design,** the owner's answers D1 to D11 in
+     `docs/self-hosting/backend.md`, section 2: the module `raw`, plain reference counts
+     with moves, two words for `unknown`, the interpreter's limits and error texts, SSE2
+     with AVX2 and F16C only for tensors and never a fused multiply-add, tensors row
+     after row, one body for a generic function, unwind tables, arguments on the stack,
+     and small `u8` and `bool` tensors before self-compilation. The owner also accepted
+     the 16 points in which increment 1 departs from the first text (section 14 there).
+323–334. **What follows from it,** in the table of the record
+     `2026-12-24-backend-design.md`, where they were backend-design-1 to 12: containers
+     store by the type they carry (323), items enter as a code and a payload (324), drops
+     are decided when compiling (325), dead objects form a chain (326), the running place
+     is a number in the frame (327), the AVX2 check is printed only where it's needed
+     (328), at most 64 MiB of stack (329), all counts in one file (330), one unwind record
+     (331), stack probes from 4,096 bytes on (332), a write tests for a part that moved
+     out (333), and what the third net refuses (334).
+- **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
+  bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
+  before the backend's increment 8.
+- **TODO:** an error on an untyped integer may name `u64` for a number that fits an
+  `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
+  is wrong. Found with decision 313.
+- **TODO:** a map literal, or a list literal of containers, doesn't compile as an
+  argument whose type names `E`, as in `f(u8([1, 2]), ["a": u8([3, 4])])`. With the
+  map in a `let` first it does. Found with decision 314.
+- **TODO:** `let a = p.a; p = p; p.a = push(a, i);` copies the list without need, and so
+  does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
+  growing with their square. The owner left it so with the fix of F19. Look at it again if a
+  real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2321,6 +2537,16 @@ constants as patterns, unreachable arms, and the example.
   through `efe_lexer::escape`. A new `CheckReason` needs a name and must
   appear in some golden (`constructs.rs` checks both); a new op that holds
   text must print it through `escape`.
+- **`efe-ir 1` is frozen** (decision 319). Never edit `crates/efe_ir/tests/efe-ir-1/`,
+  and never change a form or a meaning in `docs/ir/efe-ir-1.md`: that is `efe-ir 2`,
+  which the owner decides. The compiler may lower a program differently within
+  `efe-ir 1`, and then only the normal goldens change (decision 316).
+- **A new rule of the IR** needs its sentence in `docs/ir/`, its check in
+  `verify.rs` and in `compiler/ir/`, and an invalid file in
+  `crates/efe_cli/tests/ir_files/`, counted in `RULE_FILES` in `ir_reader.rs`
+  (`EFE_BLESS=1 cargo test --release -p efe_cli --test ir_reader` writes
+  `errors.txt`; read the diff). A new module of the reader goes in `MODULES`
+  there, after what it imports.
 - **`f"…"` strings** are split in one place, `efe_lexer::fstr_parts`, used
   by the lexer's checks (through the same rules in `scan_hole`) and the
   parser; the lexer tests' invariant checker asserts the parts tile every
@@ -2330,7 +2556,11 @@ constants as patterns, unreachable arms, and the example.
   liveness, like `If`'s or `For`'s; G2's `match` is one). Run the fuzzer
   with `EFE_MOVEFUZZ=20000` in release after changing the pass. A moved slot is `None` and a
   moved field `Value::Moved`: reading either must stay an internal error,
-  and `moves.rs`'s on/off test must keep passing. A new op that *checks* one
+  and `moves.rs`'s on/off test must keep passing. The same goes for anything
+  that shows or compares a value with a part missing (`Fail::moved`): never a
+  text for it. Writing a variable's own `local.get` back reads all of it (F19);
+  `put_back.rs` brings that bug back with `FORGET_PUT_BACK`, so that its programs
+  reach these errors. A new op that *checks* one
   part of a value against the others must count as looking at them
   (`CHECKED`, decision 292), and a new way to change a list, map or tensor
   must update its `misfits` index.
@@ -2577,10 +2807,29 @@ constants as patterns, unreachable arms, and the example.
   9;` is, because `constant_expr` accepts names of top-level constants and
   adaptive locals only. A typed local constant should fold through
   arithmetic too, so it can be a pattern.
+- **TODO: deep values and types that are slow**, found with decision 308. A generic
+  struct doesn't carry its type, so it is read from the fields each time, with a call
+  for each level: 10,000 in each other take about 40 s. The checker's time for a type
+  grows with about the cube of its depth: two lists that are 256 levels deep, built one
+  level a line, take about 20 s to compile, and so does one of 2,000 levels, built 200 at
+  a time.
+- **TODO: two mistakes in untyped code**, found with decision 312. `len(x, axis: 5)`
+  of a list or a map counts the items and ignores the axis, where typed code doesn't
+  compile. A `for` over a map says "a `for` loop runs over a range", although it runs
+  over a list too; typed code asks whether it walks the keys or the values.
 - **TODO: converting one of two swapped type parameters** takes twice as long for
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
   `main` too; found by movefuzz in PR 4d.
+- **TODO after the freeze: appending to a list inside a list's item copies it.** A move
+  path ends at an index (decision 190), so `rs[k].ops = push(rs[k].ops, x)` is
+  quadratic. 80,000 appends take 0.8 s on Linux with `i64` items and 29 s with one-field
+  structs. Taking the list out first (`let mut o = rs[k].ops; rs[k].ops = []; o = push(o,
+  x); rs[k].ops = o;`) is linear, and the IR reader does that in `parse.efe`.
+- **Optional TODO: `codegen-units = 1` for release builds.** With the default,
+  code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
+  PR 4d. With one unit the difference was 2% or less, with about 1% more
+  instructions. It would make timing comparisons steadier. Not changed now.
 - **TODO: sort coverage intervals once** (from G2b's choice 19): coverage
   re-sorts and re-merges the intervals for every alternative, quadratic in
   an arm's alternatives; 20,000 integer arms take 4.8 s to check on Linux
@@ -2617,7 +2866,7 @@ constants as patterns, unreachable arms, and the example.
   writes through a helper (`out = emit(out, x)`) or a struct field
   (`st.out = st.out + p`) copy every time, which is quadratic. G1d must land
   before the backend is written in Efe.
-- **TODO: an array of untyped integers of which only some fit an `i64`**, as in
+- **TODO: an array of untyped integers that don't all fit an `i64`** (decision 307), as in
   `u64([1, 9223372036854775808])`, is a runtime error; `let t: tensor[u64; 2] = [1,
   9223372036854775808];` works. The later fix belongs in the checker, which can give
   the array its type from `u64(…)`, so that the meaning of the IR doesn't change.
