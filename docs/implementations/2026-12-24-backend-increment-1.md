@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
-  checked it. Its findings are [worked in](#after-the-independent-check). It passed the owner's outside review at be928f9. **The rest is being built,**
-  up to G3: see [the table of pieces](#the-rest-of-increment-1)
+  checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 4aedcac. **The rest is being built:** G1, R1 to R4 and
+  [G2](#g2) are done and wait for their review. G3 to G5 are open: see [the table of pieces](#the-rest-of-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
@@ -32,7 +32,9 @@ inside one of them.
 | `docs/implementations/2026-12-24-backend-increment-1.md` | This record, with the plan. |
 | `compiler/backend_check.efe` | The driver: files in, the assembly text or one error out (S1). |
 | `compiler/backend/names.efe`, `data.efe` | Names of the assembly text; constant texts, places, source lines, files, and the path of a module (S1). |
-| `compiler/backend/facts.efe` | What isn't covered, which functions are reached, and the walk that refuses a cycle, 1,000 calls or 5,001 blocks (S1). |
+| `compiler/backend/facts.efe` | What isn't covered (S1). Its walk over the calls is replaced by `graph.efe`. |
+| `compiler/backend/graph.efe` | The graph of calls and its cycles: which functions are reached, whether calls are counted, and the bounds for blocks and stack (G2). |
+| `compiler/backend/body.efe`, `calls.efe`, `cut.efe`, `program.efe`, `runtime/fail.efe` | The counter and its error; the frame of each function; the need of stack, and its refusal (G2). |
 | `compiler/backend/body.efe`, `scalar.efe` | One function: frame, ops, calls, `print`, `if`, cold blocks; `+` and `==` on `i64` (S1). |
 | `compiler/backend/body.efe`, `scalar.efe` | Loops, variables, conversions, `!`, numbers of `u64`, and the runtime's own way to fail. Only the runtime's role has them (S2). |
 | `compiler/backend/calls.efe`, `runtime/raw.efe` | The table of runtime functions, and what replaces a call of `raw` (S2). |
@@ -49,6 +51,7 @@ inside one of them.
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S5): 26, and 30 since G1. Since the check: the eight bytes of the unwind record. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. Since the outside review it also follows the ways through a function, and has all rules of a4faeac. |
 | `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. 18 since G1. Each program has a limit of time, which is the 19th. |
+| `crates/efe_cli/tests/backend_common/blocks.rs`, `backend_files/limits.efe`, `counts.s`, `tools/walk.efe`, `stack.efe`, `need.efe` | Programs on both sides of 5,000 blocks and of 1,000 calls, a golden of a program that counts, and three tools for the bounds (G2). |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -643,7 +646,7 @@ Those definitions belong to this list.
 - ``main.efe:3:1: this program could need 70 MiB of stack, and a native program has 64 MiB: a call of `f` takes 72000 bytes``;
 - `runtime error: internal error in the native runtime, at runtime/output.efe:12`, then the program's place and notes as usual, status 3;
 - `internal error in the native runtime, while reporting another`, status 3;
-- only while increment 1 is being built: `… can't compile a call that could reach the limit of 1000 calls yet`, and
+- only while increment 1 is being built: `… can't compile a call that could reach the limit of 1000 calls yet` (gone since G2), and
   `… can't compile a frame of 4096 bytes or more yet`.
 
 **Postponed, with a visible difference** until increment 5
@@ -870,7 +873,7 @@ the lead, not by the slice's author, and nobody else has checked it yet.
 
 ### After the outside review
 
-The owner's review of PR 46 passed at be928f9, with two small things to do first. The first is the scan's missing rules, and the design's
+The owner's review of PR 46 passed at be928f9, with two small things to do first. It covers the branch up to 4aedcac since. The first is the scan's missing rules, and the design's
 seventh check added some more. All are in `scan.rs` now, as in a4faeac:
 
 - **`ways` looks at whole functions:** the prologue; before `sub rsp, N` exactly the stack probe that `N` needs, and its lines nowhere else in the
@@ -942,6 +945,47 @@ native run and one of the interpreter, about 0.14 s together. In release the who
 it so, and look at the Windows job of CI. If that is too slow, the file could run in CI's release step, which only the lead can set up.
 
 **Not checked:** operands between the edges (random programs are G5).
+
+### G2
+
+**What is in** (a20ac0d; its plan is 58b90b6):
+
+- A program counts its calls if it has a cycle or a chain of 1,000 calls. Otherwise its text has no line about it, and the goldens so far didn't change by a byte.
+- A program that could open more than 5,000 blocks is refused, and so is one that could need more than 64 MiB of stack, both by the bounds of section 4.
+- `… can't compile a call that could reach the limit of 1000 calls yet` is gone. Everything else that is refused stays so, frames of 4,096 bytes and more among it (G3).
+
+**Which side of each limit is checked, and how** (Windows; the tests of the third column run on every system):
+
+| Limit | In the seed and natively, compared byte for byte | Only with numbers |
+|---|---|---|
+| **1,000 calls** | `limits.efe`: 1,000 calls run and one more stops, for a function that calls itself, one whose own call is 4 blocks deep, and one that calls another at the end, and two that call each other. `main` that calls itself, and through another function: only the stop. Other errors with 500 and with 999 calls open. 500 rounds of calls that come back from inside two loops or early. A chain of 1,001 functions without a cycle: 1,000 calls run, 1,001 stop | That a chain of 999 calls isn't counted and one of 1,000 is |
+| **5,000 blocks** | Bound exactly 5,000: a recursion with 1,000 blocks behind it, the deepest of them behind the last call. In release only, by the ignored tests: 25 functions with calls 200 deep, and 24 with 200 blocks behind the last call | All rows of the table, and the parts of the bound one by one |
+| **5,001 blocks** | *Nothing runs natively, since the backend refuses it.* The seed stops these: 25 functions, 24 functions and 201 blocks, 999 calls 5 deep and 6 blocks, six functions before or behind `f(990)`. The seed runs these, and the refusal is only caution: `f(900)`, and the recursion with a bound of 5,001 | The same |
+| **64 MiB of stack** | **Nothing.** The seed has no such limit, and until G3 no frame is large enough: 1,001 of 4,096 bytes are 4.1 MB | Exactly 2^26 bytes and one more, with `_start` and the runtime, `main`, a function before the recursion, or one behind it as the part that grows. 1,001 frames of 65,984 bytes, and of 66,000. A wide `main` that something calls |
+
+- **The bounds against the exact maximum:** 600 random graphs of up to 7 functions. Rust computes the most blocks over all chains of up to 1,000 calls and the most bytes over
+  1,001, one call after the other. No bound is lower, and without a cycle both are equal. The generator of the graphs is new, so this doesn't rest on `walk.py`.
+- **The need of stack of real programs** is `Output.stack`, a second result of `compile` that only a test reads. Without it no test would notice a wrong frame before G3. The test
+  computes the number once more from the `sub rsp` and the `call` lines of the printed text. The runtime needs 2,016 bytes, and twice 1,696 for internal errors.
+- **The depths:** `if` in `reads_calls_and_blocks` and in all of these programs. A `while` is one block in the seed too, for its body and for its condition (5,000 run and 5,001
+  stop, by hand in release).
+- **32 faults,** one at a time on a20ac0d, in release (`rest\f_g2.py`), those that the plan names among them. Each is noticed. "The path stops only where nothing is called" is noticed
+  by the random graphs, by the numbers, and by a real program.
+- **The time limit of the native tests** (576ff7e, 305ebe6): three faults, all noticed: a late program is fine, its name lacks the case, and a dropped program runs on.
+
+**Different from the plan:**
+
+- The native test and its program are called `limits`, not `calls`, because `calls.s` is a golden already.
+- **The large programs of the table are two ignored tests,** `refuses_more_blocks` and `more_blocks`, and not a run by hand. A program with 5,000 `if`s has up to 5 MB of IR, and the backend
+  needs 34 s in release to compile and assemble two of them, with all runs. In Cargo a recursion does most of the 5,000, so a fifth of the `if`s is enough.
+- `rt.fail.internal`'s path isn't part of "the deepest path without it", as section 4 says. My first draft had it there, which was safe and too high.
+
+**Found on the way:** `raw.efe` declares the functions of `raw.s` too, so the first version had them twice in the runtime's graph. The tests stopped at once.
+
+**Whole suite:** see the end of this section.
+
+**Not checked:** a native program near 64 MiB (G3); a program refused for its stack from its source to the message (G3, for the same reason); the block bound on random programs
+(G5); anything of this on another processor or an older Windows.
 
 ## 7. Related Docs
 
