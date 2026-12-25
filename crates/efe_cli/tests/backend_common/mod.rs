@@ -140,7 +140,20 @@ pub struct Program {
     pub ir: String,
     /// The label and the text of each source file, the entry's first, with the label "".
     pub files: Vec<(String, String)>,
+    /// The least `N` of some functions, as in `f:4096 main:64`.
+    pub frames: String,
 }
+
+impl Program {
+    /// The same program with larger frames.
+    pub fn with_frames(mut self, frames: &str) -> Self {
+        self.frames = frames.to_owned();
+        self
+    }
+}
+
+/// The frames that `frames.efe` gets.
+pub const FRAMES: &str = "f4080:4080 f4096:4096 f36848:36848 f36864:36864 f65968:65968";
 
 /// A program of one file, `main.efe`.
 pub fn program(src: &str) -> Program {
@@ -163,6 +176,7 @@ pub fn modules(path: &str, src: &str, others: &[(&str, &str)]) -> Program {
         path: path.to_owned(),
         ir: efe_ir::print_sources(&module, &sources),
         files,
+        frames: String::new(),
     }
 }
 
@@ -204,11 +218,18 @@ pub fn compile(programs: &[Program]) -> Vec<String> {
 
 /// The same with another runtime.
 pub fn compile_with(runtime: &str, raw: &str, programs: &[Program]) -> Vec<String> {
+    let got = compile_all(runtime, raw, programs);
+    got.into_iter().map(|g| g.1).collect()
+}
+
+/// For each program the most bytes of stack that it can need, and its text. An error has 0.
+pub fn compile_all(runtime: &str, raw: &str, programs: &[Program]) -> Vec<(u64, String)> {
     static TOOL: OnceLock<Module> = OnceLock::new();
     let tool = TOOL.get_or_init(|| compile_tool(&text(&file("tools/compile.efe"))));
     let mut args = vec![runtime.to_owned(), raw.to_owned()];
     for p in programs {
-        args.extend([p.path.clone(), p.ir.clone(), p.files.len().to_string()]);
+        args.extend([p.path.clone(), p.ir.clone(), p.frames.clone()]);
+        args.push(p.files.len().to_string());
         for (label, text) in &p.files {
             args.extend([label.clone(), text.clone()]);
         }
@@ -217,7 +238,14 @@ pub fn compile_with(runtime: &str, raw: &str, programs: &[Program]) -> Vec<Strin
     assert_eq!(got.len(), programs.len());
     // `print` ends the last line once more.
     got.into_iter()
-        .map(|g| g.strip_suffix('\n').expect("a line").to_owned())
+        .map(|g| {
+            let g = g.strip_suffix('\n').expect("a line");
+            if g.starts_with("error: ") {
+                return (0, g.to_owned());
+            }
+            let (stack, text) = g.split_once('\n').expect("a number and a text");
+            (stack.parse().expect("a number"), text.to_owned())
+        })
         .collect()
 }
 
@@ -282,8 +310,8 @@ fn statements(text: &str, section: &str) -> Vec<String> {
 
 /// Checks what every text of the backend must keep to, and what nothing later can notice:
 /// each function has an unwind entry from its label to its own end, and starts with the
-/// prologue that this entry describes, byte by byte. No access could touch a count, and every frame is a
-/// multiple of 16 below a page. The names come from the lines of `.text`, and not from the
+/// prologue that this entry describes, byte by byte. No access could touch a count, and every frame has
+/// the stack probe that it needs. The names come from the lines of `.text`, and not from the
 /// backend.
 #[track_caller]
 pub fn well_formed(text: &str) {
@@ -310,13 +338,6 @@ pub fn well_formed(text: &str) {
         assert_eq!(code[at + 1..at + 3], ["push rbp", "mov rbp, rsp"], "{name}");
     }
     assert_eq!(scan::program(text), Vec::<String>::new());
-    for line in text
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("sub rsp, "))
-    {
-        let n: u32 = line.parse().expect("a number");
-        assert!(n % 16 == 0 && n <= 4080, "{n}");
-    }
 }
 
 /// The words of a line, with one space between two.

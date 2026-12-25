@@ -7,7 +7,7 @@
 pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
 
 /// Pieces in which the scan has to find one line each.
-pub const PLANTED: [&str; 151] = [
+pub const PLANTED: [&str; 155] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -105,6 +105,11 @@ pub const PLANTED: [&str; 151] = [
     // Where Windows would write past the function's own bytes.
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 80]",
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea rdx, [rbp - 8]",
+    // Where the called function has its 32 bytes, or its fifth argument.
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 64]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 40]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 32]\n  mov qword ptr [rsp + 32], 0",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 80\n  lea r9, [rbp - 40]\n  mov qword ptr [rsp + 40], 0",
     // An empty line or a comment doesn't hide which function it is.
     "fn.f:\n\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp + 8], rax",
     "fn.f:\n  # here\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 4000], rax",
@@ -260,7 +265,7 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 27] = [
 ];
 
 /// Pieces that are right.
-pub const FINE: [&str; 42] = [
+pub const FINE: [&str; 44] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -299,7 +304,9 @@ pub const FINE: [&str; 42] = [
     "_start:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rip + rt.raw.top], rbp",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968",
     "rt.report.finish:\n  mov rax, rbp",
-    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 16]\n  lea r8, [rbp - 64]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 24]\n  mov qword ptr [rsp + 32], 0",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 80\n  lea r9, [rbp - 32]\n  mov qword ptr [rsp + 40], 0",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 16]\n  lea r8, [rbp - 32]",
     // What only reads an argument.
     "cmp qword ptr [rbp + 16], 5",
     "test byte ptr [rbp + 16], 1",
@@ -349,7 +356,7 @@ pub const PARTS: [(&str, &str); 5] = [
 
 /// Whole functions with a way that leaves something out, and the lines that say so. A line of
 /// one letter stands for its part.
-pub const WAYS: [(&str, &[usize]); 51] = [
+pub const WAYS: [(&str, &[usize]); 54] = [
     // A way that leaves the `sub rsp` out, one through it twice, and one around the epilogue.
     (
         "P\n  test rcx, rcx\n  je .L2\nS\n.L2:\n  mov qword ptr [rsp + 8], rcx\nX",
@@ -459,6 +466,13 @@ pub const WAYS: [(&str, &[usize]); 51] = [
     ("P\n  mov rcx, rbp\n  mov qword ptr [rcx + 8], rdx\nX", &[4]),
     ("P\nS\n  mov rcx, rbp\nX", &[5]),
     ("P\n  sub rsp, 65968\nX", &[4]),
+    // An N that is no multiple of 16: without a probe, with the right one, and a small one.
+    ("P\n  sub rsp, 4095\nX", &[4]),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 8191\nX",
+        &[5],
+    ),
+    ("P\n  sub rsp, 40\nX", &[4]),
     ("P\n  sub rsp, 4096\nX", &[4]),
     (
         "P\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 65968\nX",

@@ -16,7 +16,7 @@ fn main(args: list[str]) {
     let mut out = body.start([data.File(label: "", path: "main.efe", text: "")]);
     for f in module.funcs {
         if !calls.is_raw(names.Role.Runtime, f.name) {
-            out = body.function(out, module, names.Role.Runtime, f);
+            out = body.function(out, module, names.Role.Runtime, f, 0);
             if out.problem != "" {
                 print("error:", out.problem);
             }

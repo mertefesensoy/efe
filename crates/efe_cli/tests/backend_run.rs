@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
 use backend_common::{
-    Program, assemble, compile, compile_with, file, modules, program, raw, runtime, runtime_line,
-    text, well_formed,
+    FRAMES, Program, assemble, compile, compile_all, compile_with, file, modules, program, raw,
+    real_runtime, runtime, runtime_line, text, well_formed,
 };
 
 /// An empty folder for one test.
@@ -211,11 +211,16 @@ fn same(native: &Output, want: &Output, what: &str) {
 /// Compiles and runs a program, and compares it with the interpreter.
 #[track_caller]
 fn agrees(test: &str, program: &Program) -> Output {
+    agrees_as(test, program, &compile(std::slice::from_ref(program))[0])
+}
+
+/// The same with the text that the backend gave for it.
+#[track_caller]
+fn agrees_as(test: &str, program: &Program, got: &str) -> Output {
     let folder = folder(test);
     write(&folder, program);
     let want = output(&mut interpreter(&folder, program));
-    let got = compile(std::slice::from_ref(program)).remove(0);
-    let native = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
+    let native = output(&mut Command::new(build(&folder, got, &str::to_owned)));
     same(&native, &want, test);
     native
 }
@@ -295,9 +300,14 @@ impl<'a> Cases<'a> {
     /// `source` gives the program with this line in place of `WHICH`.
     #[track_caller]
     fn new(test: &str, source: &'a (dyn Fn(&str) -> Program + Sync)) -> Self {
+        Self::of(test, &compile(&[source(WHICH)])[0], source)
+    }
+
+    /// The same with the text that the backend gave for it.
+    #[track_caller]
+    fn of(test: &str, got: &str, source: &'a (dyn Fn(&str) -> Program + Sync)) -> Self {
         let folder = folder(test);
-        let got = compile(&[source(WHICH)]).remove(0);
-        let exe = build(&folder, &got, &from_environment);
+        let exe = build(&folder, got, &from_environment);
         Self {
             folder,
             exe,
@@ -428,6 +438,147 @@ fn run_blocks(test: &str, large: bool) {
             same(&native, &want, case.name);
         }
     }
+}
+
+// ----- Large frames -----
+
+/// Windows' status for an access to memory that isn't there.
+const ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
+
+/// Frames on both sides of each limit of the stack probes, each with 1,000 calls open, and the
+/// report of the 1,001st. Without the probes it crashes. `backend_text.rs` looks at this text
+/// too, because a probe that is one or two pages short makes no difference here.
+#[test]
+fn frames() {
+    let src = text(&file("frames.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| program(&src.replace(WHICH, which)).with_frames(FRAMES);
+    let got = compile(&[source(WHICH)]).remove(0);
+    for n in [4080, 4096, 36848, 36864, 65968] {
+        assert_eq!(got.matches(&format!("  sub rsp, {n}\n")).count(), 1);
+    }
+    let cases = Cases::of("frames", &got, &source);
+    let all = cases.agree(0);
+    assert_eq!(show(&all), "status Some(0)\n1000 1001 1002 1003 1004\n");
+    for case in 1..=5 {
+        assert_eq!(cases.agree(case).status.code(), Some(3), "case {case}");
+    }
+
+    // The same text, but nothing stands between the prologue and `sub rsp`.
+    let mut kept = String::new();
+    let (mut program, mut probe) = (false, false);
+    for line in got.split_inclusive('\n') {
+        if line.ends_with(":\n") && !line.starts_with('.') {
+            program = line.starts_with("fn.");
+        }
+        probe = probe && !line.starts_with("  sub rsp, ");
+        if !probe {
+            kept += line;
+        }
+        probe = probe || program && line == "  mov rbp, rsp\n";
+    }
+    let exe = folder("frames_without").join("main.exe");
+    assert_eq!(assemble(&from_environment(&kept), Some(&exe)), "");
+    for case in 3..=5 {
+        let status = output(Command::new(&exe).env("EFE_CASE", case.to_string())).status;
+        assert_eq!(status.code(), Some(ACCESS_VIOLATION), "case {case}");
+    }
+}
+
+/// A program that can need exactly the 64 MiB that it has, down to the report of its 1,001st
+/// call.
+#[test]
+fn needs_all_of_the_stack() {
+    let src = "fn f(n: i64) -> i64 {\n    if n == 0 { 0 } else { f(n - 1) + 1 }\n}\n\n\
+        fn main() {\n    print(f(999));\n    print(f(1000));\n}\n";
+    let sized = |main: u64| program(src).with_frames(&format!("f:65968 main:{main}"));
+    let compiled = |p: &Program| {
+        let all = compile_all(real_runtime(), &raw(), std::slice::from_ref(p));
+        all.into_iter().next().expect("one")
+    };
+    let left = (64 << 20) - compiled(&sized(64)).0;
+    let full = sized(64 + left);
+    let (need, text) = compiled(&full);
+    assert_eq!(need, 64 << 20);
+    let got = agrees_as("all_of_the_stack", &full, &text);
+    assert_eq!(got.status.code(), Some(3));
+    assert_eq!(got.stdout, b"999\n");
+}
+
+/// `count` arguments `item`, twenty in a line.
+fn many(count: usize, item: impl Fn(usize) -> String) -> String {
+    let all: Vec<String> = (0..count).map(item).collect();
+    let lines: Vec<String> = all.chunks(20).map(|c| c.join(", ")).collect();
+    lines.join(",\n        ")
+}
+
+/// Real programs with such frames: they call a function with thousands of arguments, which stand
+/// in the caller's frame. With one argument more they are refused. Here a recursion does so at
+/// its deepest point, with 1,000 calls open. Then the 1,001st is that call, and then its own.
+///
+/// `cargo test --release -p efe_cli --test backend_run -- --ignored real_`
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn real_frames_of_a_recursion() {
+    let source = |which: &str, count: usize| {
+        let params = many(count, |n| format!("a{n}: i64"));
+        let last = count - 1;
+        let given = many(count, |n| if n == last { "7" } else { "n" }.to_owned());
+        program(&format!(
+            "{which}fn wide({params}) -> i64 {{ a0 * 100 + a{last} }}\n\n\
+             fn f(n: i64) -> i64 {{\n    if n == 0 {{ return wide({given}); }}\n    \
+             f(n - 1) + 1\n}}\n\n\
+             fn main() {{ print(f(998 + which())); }}\n"
+        ))
+    };
+    let got = compile(&[source(WHICH, 8240), source(WHICH, 8241)]);
+    assert!(got[0].contains("\n  sub rsp, 65968\n"));
+    assert!(got[1].starts_with("error: main.efe:"), "no refusal");
+    assert!(
+        got[1].ends_with(
+            ": this program could need 65 MiB of stack, and a native program has 64 MiB: \
+             a call of `f` takes 66000 bytes"
+        ),
+        "{}",
+        got[1]
+    );
+    let under = |which: &str| source(which, 8240);
+    let cases = Cases::of("real_recursion", &got[0], &under);
+    assert_eq!(show(&cases.agree(0)), "status Some(0)\n1005\n");
+    assert_eq!(cases.agree(1).status.code(), Some(3));
+    assert_eq!(cases.agree(2).status.code(), Some(3));
+}
+
+/// The same with a `main` that calls itself, and one that another function calls.
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn real_frames_of_main() {
+    let source = |which: &str, count: usize| {
+        let params = many(count, |n| format!("a{n}: i64"));
+        let given = many(count, |_| "x".to_owned());
+        program(&format!(
+            "{which}fn wide({params}) {{ }}\n\
+             fn again() {{ main(); }}\n\
+             fn main() {{\n    let x = which();\n    wide({given});\n    \
+             if x == 1 {{ main(); }}\n    if x == 2 {{ again(); }}\n    print(\"end\");\n}}\n"
+        ))
+    };
+    let got = compile(&[source(WHICH, 8233), source(WHICH, 8235)]);
+    assert!(got[0].contains("\n  sub rsp, 65904\n"));
+    assert!(got[1].starts_with("error: main.efe:"), "no refusal");
+    assert!(
+        got[1].ends_with(
+            ": this program could need 65 MiB of stack, and a native program has 64 MiB: \
+             a call of `main` takes 65936 bytes"
+        ),
+        "{}",
+        got[1]
+    );
+    let under = |which: &str| source(which, 8233);
+    let cases = Cases::of("real_main", &got[0], &under);
+    assert_eq!(show(&cases.agree(0)), "status Some(0)\nend\n");
+    assert_eq!(cases.agree(1).status.code(), Some(3));
+    assert_eq!(cases.agree(2).status.code(), Some(3));
 }
 
 // ----- Numbers -----

@@ -11,7 +11,7 @@ use backend_common::planted::{
 };
 use backend_common::scan::{self, scan, ways};
 use backend_common::{
-    Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
+    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
     functions, golden, modules, on_stack, program, program_part, raw, real_runtime, repository,
     run, runtime, runtime_line, text, well_formed,
 };
@@ -306,13 +306,20 @@ fn raw_touches_no_count() {
 }
 
 /// A mark says that something else has checked the address. So only the file that replaces
-/// a call of `raw` may print `# plain`, and until increment 3 nothing prints `# count`.
+/// a call of `raw` may print `# plain`, and the one with the loop of a stack probe, on that one
+/// line. Until increment 3 nothing prints `# count`.
 #[test]
-fn marks_stand_in_one_file() {
+fn marks_stand_in_their_files() {
+    const PROBE: &str = r#"+ "  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain\n""#;
+    let mut probes = 0;
     let mut seen = Vec::new();
     for entry in std::fs::read_dir(repository().join("compiler/backend")).expect("a folder") {
         let path = entry.expect("an entry").path();
         for line in text(&path).lines() {
+            if path.ends_with("body.efe") && line.trim() == PROBE {
+                probes += 1;
+                continue;
+            }
             for after in line.split('#').skip(1) {
                 let after = after.trim_start();
                 if after.starts_with("plain") || after.starts_with("count") {
@@ -324,6 +331,7 @@ fn marks_stand_in_one_file() {
             }
         }
     }
+    assert_eq!(probes, 1);
     assert!(!seen.is_empty());
     for (name, mark) in seen {
         assert!(
@@ -839,9 +847,9 @@ fn leaves_out_what_is_not_reached() {
     assert!(!got.contains("unused"), "{got}");
 }
 
-/// A frame of 4,080 bytes is the largest one without stack probes.
+/// Frames that really are that large: 4,080 bytes is the largest one without a stack probe.
 #[test]
-fn refuses_a_large_frame() {
+fn a_frame_of_a_page() {
     // One home for each `+`, 16 bytes of arguments for the report, and 8 for the place.
     let sums = |n: usize| {
         let sum = "a".to_owned() + &" + 1".repeat(n);
@@ -850,11 +858,126 @@ fn refuses_a_large_frame() {
         ))
     };
     let got = compile(&[sums(507), sums(508)]);
-    assert!(got[0].contains("fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 4080\n"));
-    assert_eq!(
-        got[1],
-        "error: main.efe:1:1: the native backend can't compile a frame of 4096 bytes or more yet"
-    );
+    let start = "fn.f:\n  push rbp\n  mov rbp, rsp\n  ";
+    assert!(got[0].contains(&format!("{start}sub rsp, 4080\n")));
+    let probe = "mov dword ptr [rbp - 4096], eax\n  sub rsp, 4096\n";
+    assert!(got[1].contains(&format!("{start}{probe}")));
+}
+
+/// The stack probes on both sides of each limit, and that a frame is rounded up to 16 bytes.
+#[test]
+fn the_text_of_stack_probes() {
+    const SIZES: [u32; 9] = [4080, 4081, 4096, 8176, 8192, 32768, 36848, 36864, 65968];
+    let mut src = String::new();
+    let mut calls = String::new();
+    let mut frames = Vec::new();
+    for n in SIZES {
+        src += &format!("fn f{n}() {{ }}\n");
+        calls += &format!(" f{n}();");
+        frames.push(format!("f{n}:{n}"));
+    }
+    let src = format!("{src}fn main() {{{calls} }}\n");
+    let got = compile(&[program(&src).with_frames(&frames.join(" "))]);
+    assert_eq!(scan::program(&got[0]), Vec::<String>::new());
+    golden("probes.s", &program_part(&got[0]));
+}
+
+/// The text of the native test with the largest frame. With one or two pages missing, that
+/// test would still pass, because Windows' guard area has three. So the scan has to notice.
+#[test]
+fn the_scan_counts_the_pages() {
+    let frames = program(&text(&file("frames.efe"))).with_frames(FRAMES);
+    let got = compile(&[frames]).remove(0);
+    assert_eq!(scan::program(&got), Vec::<String>::new());
+    let loops = "  lea rax, [rbp - 65536]\n";
+    let sub = "  sub rsp, 65968\n";
+    let stores = "  mov dword ptr [rbp - 28672], eax\n  mov dword ptr [rbp - 32768], eax\n";
+    let probe = "not the stack probe that N needs before it";
+    let multiple = "an N that is no multiple of 16";
+    for (old, new, line, why) in [
+        (sub, "  sub rsp, 65960\n", "sub rsp, 65960", multiple),
+        (sub, "  sub rsp, 65976\n", "sub rsp, 65976", multiple),
+        // One page missing, and two.
+        (loops, "  lea rax, [rbp - 61440]\n", "sub rsp, 65968", probe),
+        (loops, "  lea rax, [rbp - 57344]\n", "sub rsp, 65968", probe),
+        (
+            stores,
+            "  mov dword ptr [rbp - 28672], eax\n",
+            "sub rsp, 36848",
+            probe,
+        ),
+        (stores, "", "sub rsp, 36848", probe),
+        // A frame of one page more than its probe touches.
+        (sub, "  sub rsp, 69632\n", "sub rsp, 69632", probe),
+    ] {
+        assert_eq!(got.matches(old).count(), 1, "{old}");
+        let found = scan::program(&got.replace(old, new));
+        assert_eq!(found.len(), 1, "{new}: {found:#?}");
+        assert!(
+            found[0].ends_with(&format!(": {line}: {why}")),
+            "{found:#?}"
+        );
+    }
+}
+
+/// The refusal of a program because of its stack, from its source to the message. A frame
+/// before a recursion, on it, or behind it is the one that is too large, and a `main` that
+/// something calls.
+#[test]
+fn refuses_a_program_for_its_stack() {
+    const ALL: u64 = 64 << 20;
+    let src = "fn behind() { }\n\
+        fn f(n: i64) {\n    if n > 0 { f(n - 1); } else { behind(); }\n}\n\
+        fn before() { f(3); }\n\
+        fn main() { before(); }\n";
+    let sized = |src: &str, frames: String| program(src).with_frames(&frames);
+    let all = |programs: &[Program]| backend_common::compile_all(real_runtime(), &raw(), programs);
+    let refused = |place: &str, name: &str, frame: u64| {
+        format!(
+            "error: main.efe:{place}: this program could need 65 MiB of stack, and a native \
+             program has 64 MiB: a call of `{name}` takes {frame} bytes"
+        )
+    };
+
+    // What is left if these three have a million bytes each. Then one of them gets all of it, and
+    // 16 bytes more.
+    const LARGE: [(&str, &str); 3] = [("behind", "1:1"), ("before", "5:1"), ("main", "6:1")];
+    let given = |large: &str, more: u64| {
+        let one = |name: &str| 1_000_000 + if name == large { more } else { 0 };
+        let of = LARGE.map(|(name, _)| format!("{name}:{}", one(name)));
+        sized(src, format!("f:60000 {}", of.join(" ")))
+    };
+    let base = all(&[given("", 0)]).remove(0);
+    assert!(base.0 > 0, "{}", base.1);
+    let left = ALL - base.0;
+    let mut programs = Vec::new();
+    for (name, _) in LARGE {
+        programs.extend([given(name, left), given(name, left + 16)]);
+    }
+    let got = all(&programs);
+    for (i, (name, place)) in LARGE.into_iter().enumerate() {
+        assert_eq!(got[2 * i].0, ALL, "{name}: {}", got[2 * i].1);
+        let frame = 1_000_000 + left + 16 + 16;
+        assert_eq!(got[2 * i + 1].1, refused(place, name, frame));
+    }
+
+    // The recursion itself, and a `main` that calls itself or that another function calls.
+    let itself = "fn main() { main(); }\n";
+    let again = "fn again() { main(); }\nfn main() { again(); }\n";
+    let got = all(&[
+        sized(src, "f:65968".to_owned()),
+        sized(src, "f:65984".to_owned()),
+        sized(itself, "main:65888".to_owned()),
+        sized(itself, "main:66000".to_owned()),
+        sized(again, "main:65888".to_owned()),
+        sized(again, "main:66000".to_owned()),
+    ]);
+    for (n, stack) in [(0, got[0].0), (2, got[2].0), (4, got[4].0)] {
+        assert!(stack > ALL - 100_000 && stack <= ALL, "{n}: {stack}");
+    }
+    assert_eq!(got[1].1, refused("2:1", "f", 66_000));
+    assert_eq!(got[3].1, refused("1:1", "main", 66_016));
+    assert_eq!(got[5].1, refused("2:1", "main", 66_016));
 }
 
 // ----- The graph of calls -----
@@ -1175,13 +1298,9 @@ fn needs_the_stack_of_the_text() {
              fn f(n: i64) -> i64 {{ end(n) + end(n * n) }}\n{ends}"
         ),
     ];
-    let mut args = vec![real_runtime().to_owned(), raw()];
-    for src in &sources {
-        args.extend([src.clone(), program(src).ir]);
-    }
-    let got = backend_common::results(&tool("need"), &args);
-    for (n, got) in got.iter().enumerate() {
-        let (need, text) = got.split_once('\n').expect("two parts");
+    let programs = sources.map(|src| program(&src));
+    let got = backend_common::compile_all(real_runtime(), &raw(), &programs);
+    for (n, (need, text)) in got.iter().enumerate() {
         let mut all: BTreeMap<String, Function> = BTreeMap::new();
         let mut name = String::new();
         for line in text.lines().take_while(|l| !l.starts_with(".section")) {
@@ -1215,7 +1334,7 @@ fn needs_the_stack_of_the_text() {
             "program {n}: {want} and 1 MiB, of which the runtime {ordinary} and twice {}",
             path(&all, INTERNAL)
         );
-        assert_eq!(need, (want + (1 << 20)).to_string(), "program {n}");
+        assert_eq!(*need, want + (1 << 20), "program {n}");
     }
 }
 

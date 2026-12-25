@@ -19,6 +19,18 @@ pub struct Input {
     raw: str;
     /// The program's source files.
     files: list[data.File];
+    options: Options;
+}
+
+/// What only a test asks for. The driver gives `no_options()`.
+pub struct Options {
+    /// The least `N` of functions of the program, by name. So a test gets a large frame without
+    /// thousands of values.
+    frames: map[str, i64];
+}
+
+pub fn no_options() -> Options {
+    Options(frames: [:])
 }
 
 /// The assembly text of a program, and the most bytes of stack that it can need. The number is
@@ -58,7 +70,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
 
     let mut out = start(body.start(i.files));
     out.counted = graph.counts_calls(calls_of);
-    out = functions(out, i.program, names.Role.Program, wanted);
+    out = functions(out, i.program, names.Role.Program, wanted, i.options);
     if out.problem != "" {
         return Result.Err(e: out.problem);
     }
@@ -70,7 +82,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
         Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Runtime, r)); }
         Option.None => {}
     }
-    out = functions(out, i.runtime, names.Role.Runtime, used.wanted);
+    out = functions(out, i.runtime, names.Role.Runtime, used.wanted, no_options());
     if out.problem != "" {
         return Result.Err(e: out.problem);
     }
@@ -110,12 +122,12 @@ fn start(out0: body.Out) -> body.Out {
 
 /// Adds the functions of `module` that are in `wanted`. If one can't be compiled,
 /// `problem` says why, with its place.
-fn functions(out0: body.Out, module: m.Module, role: names.Role, wanted: list[bool]) -> body.Out {
+fn functions(out0: body.Out, module: m.Module, role: names.Role, wanted: list[bool], options: Options) -> body.Out {
     let mut out = out0;
     for n in 0..len(module.funcs) {
         if wanted[n] {
             let f = module.funcs[n];
-            out = body.function(out, module, role, f);
+            out = body.function(out, module, role, f, get_or(options.frames, f.name, 0));
             if out.problem != "" {
                 out.problem = shown(out.data.given, role, facts.Refusal(label: f.label, loc: f.loc, why: out.problem));
                 return out;

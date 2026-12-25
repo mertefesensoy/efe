@@ -27,7 +27,7 @@ fn main(args: list[str]) -> Result[i64, str] {
         let text = match file(slashes(path)) { Result.Ok(v) => v, Result.Err(e) => { return Result.Err(e: e); } };
         files = push(files, data.File(label: label, path: path, text: text));
     }
-    let got = match program.compile(program.Input(program: app, runtime: runtime, raw: raw, files: files)) {
+    let got = match program.compile(program.Input(program: app, runtime: runtime, raw: raw, files: files, options: program.no_options())) {
         Result.Ok(v) => v,
         Result.Err(e) => { return Result.Err(e: e); }
     };

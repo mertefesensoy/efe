@@ -1,8 +1,10 @@
 // For the tests: compiles any number of programs with one runtime.
 //
 // The arguments are the runtime's IR and `raw.s`, and then for each program the path of its
-// entry file, its IR, the number of its source files, and the label and the text of each.
-// After each result comes a line `--`.
+// entry file, its IR, the least frames of some functions as in `f:4096 main:64`, the number
+// of its source files, and the label and the text of each. The result is an error, or the
+// most bytes of stack that the program can need and then its text. After it comes a line
+// `--`.
 
 import backend.data as data;
 import backend.program;
@@ -15,20 +17,41 @@ fn main(args: list[str]) {
     let mut i = 2;
     while i < len(args) {
         let mut files: list[data.File] = [];
-        let end = i + 3 + 2 * parse_i64(args[i + 2]);
-        let mut k = i + 3;
+        let end = i + 4 + 2 * parse_i64(args[i + 3]);
+        let mut k = i + 4;
         while k < end {
             files = push(files, data.File(label: args[k], path: data.path(args[i], args[k]), text: args[k + 1]));
             k = k + 2;
         }
-        let input = program.Input(program: module(args[i + 1]), runtime: runtime, raw: args[1], files: files);
-        print(match program.compile(input) {
-            Result.Ok(v) => v.text,
-            Result.Err(e) => "error: " + e,
-        });
+        let options = program.Options(frames: frames(args[i + 2]));
+        let input = program.Input(program: module(args[i + 1]), runtime: runtime, raw: args[1], files: files, options: options);
+        match program.compile(input) {
+            Result.Ok(v) => { print(v.stack); print(v.text); }
+            Result.Err(e) => { print("error: " + e); }
+        }
         print("--");
         i = end;
     }
+}
+
+/// Reads `f:4096 main:64`.
+fn frames(text: str) -> map[str, i64] {
+    let mut out: map[str, i64] = [:];
+    let mut from = 0;
+    let mut name = "";
+    for i in 0..len(text) + 1 {
+        if i == len(text) || text[i] == 32 {
+            if name != "" {
+                out[name] = parse_i64(text[from..i]);
+            }
+            name = "";
+            from = i + 1;
+        } else if text[i] == 58 {
+            name = text[from..i];
+            from = i + 1;
+        }
+    }
+    out
 }
 
 fn module(ir: str) -> m.Module {

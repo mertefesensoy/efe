@@ -13,7 +13,8 @@ fn main(args: list[str]) {
     for ir in args[2..] {
         let module = parse.parse(ir).module;
         let files = [data.File(label: "", path: "main.efe", text: "")];
-        match program.compile(program.Input(program: module, runtime: runtime, raw: args[1], files: files)) {
+        let input = program.Input(program: module, runtime: runtime, raw: args[1], files: files, options: program.no_options());
+        match program.compile(input) {
             Result.Ok(..) => { print("text"); }
             Result.Err(e) => { print("error:", e); }
         }

@@ -86,8 +86,8 @@ struct State {
 }
 
 /// Adds the function `f` of `module`. Everything in it is covered: `facts.uncovered` has
-/// looked at it.
-pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out {
+/// looked at it. Its frame has at least `least` bytes.
+pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func, least: i64) -> Out {
     let first = Todo.Region(id: m.RegionId(n: 0), next: 0, end: End(home: "", label: ""));
     let mut s = State(out: out0, role: role, label: f.label, code: "", cold: "", values: [], slots: [], todo: [first], homes: 0, most: 0);
     for i in 0..len(f.body.values) {
@@ -120,15 +120,35 @@ pub fn function(out0: Out, module: m.Module, role: names.Role, f: m.Func) -> Out
 
     let name = names.function(role, f.name);
     // 8 bytes for the place, and `rsp` has to be a multiple of 16.
-    let frame = (8 + 8 * s.homes + 8 * s.most + 15) / 16 * 16;
+    let needed = 8 + 8 * s.homes + 8 * s.most;
+    let frame = (graph.larger(needed, least) + 15) / 16 * 16;
     let mut out = s.out;
-    // Until there are stack probes, no frame may reach past a page that wasn't touched
-    // (section 8).
-    if frame >= 4096 {
-        out.problem = "the native backend can't compile a frame of 4096 bytes or more yet";
+    let pages = frame / 4096;
+    let code = "  push rbp\n  mov rbp, rsp\n" + probe(pages, out.label) + f"  sub rsp, {frame}\n"
+        + "  mov dword ptr [rbp - 4], 0\n" + s.code + s.cold;
+    if pages > STORES {
+        out.label = out.label + 1;
     }
-    let code = "  push rbp\n  mov rbp, rsp\n" + f"  sub rsp, {frame}\n" + "  mov dword ptr [rbp - 4], 0\n" + s.code + s.cold;
     add(out, name, frame, code)
+}
+
+/// How many pages a stack probe touches with a store for each. From one more on it is a loop.
+let STORES = 8;
+
+/// The stack probe for a frame with so many whole pages (section 8). Windows gives the stack
+/// page by page, and an access that skips one ends the program. So each page is touched
+/// once, from the top down. `label` is for the loop.
+fn probe(pages: i64, label: i64) -> str {
+    if pages > STORES {
+        return f"  mov rcx, rbp\n  lea rax, [rbp - {4096 * pages}]\n.L{label}:\n"
+            + "  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain\n"
+            + f"  cmp rcx, rax\n  jne .L{label}\n";
+    }
+    let mut out = "";
+    for page in 1..pages + 1 {
+        out = out + f"  mov dword ptr [rbp - {4096 * page}], eax\n";
+    }
+    out
 }
 
 /// True for a function that counts its calls: one of a program that has to.

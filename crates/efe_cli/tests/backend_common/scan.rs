@@ -48,6 +48,8 @@ struct Place<'a> {
     function: &'a str,
     /// The N of the function's `sub rsp, N`, or 0. The N bytes below `[rbp]` are its own.
     frame: i64,
+    /// How many bytes from `rsp` on belong to the functions that this one calls.
+    passed: i64,
     /// Whether that line has stood before. Until then `rsp` is `rbp`.
     lowered: bool,
     /// The statement before it and the one after it. A label and a directive are one too.
@@ -67,6 +69,7 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
     let mut place = Place {
         function: "",
         frame: frame(&bare),
+        passed: passed(&bare),
         lowered: false,
         last: "",
         next: "",
@@ -95,6 +98,7 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
             if starts_function(st) {
                 place.function = st.strip_suffix(':').unwrap_or(st);
                 place.frame = frame(&bare[n + 1..]);
+                place.passed = passed(&bare[n + 1..]);
                 place.lowered = false;
             }
         } else if st.starts_with('.') && !st.starts_with(".p2align ") {
@@ -128,8 +132,8 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
 /// lines, and a jump could leave some of them out: with `je .L2` over the `sub rsp`, a store
 /// to `[rsp + 8]` hits the return address. So for each function:
 ///
-/// - It starts with the prologue, and only the stack probe that its N needs stands before
-///   `sub rsp, N`. `mov rcx, rbp` stands nowhere else, and in the program's code neither do the
+/// - It starts with the prologue. N is a multiple of 16, and only the stack probe that it needs
+///   stands before `sub rsp, N`. `mov rcx, rbp` stands nowhere else, and in the program's code neither do the
 ///   two lines that write in its loop.
 /// - `ret` stands right after `pop rbp`. The last line is `ret`, `int3` or a `jmp`, so that no
 ///   function runs into the next one.
@@ -177,6 +181,9 @@ fn way(function: &[(usize, String)], out: &mut Vec<String>) {
     if sub.is_some_and(|i| i < 3 || between != probe(st[i], between)) {
         bad(end, "not the stack probe that N needs before it");
     }
+    if sub.is_some_and(|i| bytes(st[i]) % 16 != 0) {
+        bad(end, "an N that is no multiple of 16");
+    }
     for (i, line) in st.iter().enumerate() {
         let (first, rest) = line.split_once(' ').unwrap_or((line, ""));
         let before = if i == 0 { "" } else { st[i - 1] };
@@ -215,8 +222,7 @@ fn way(function: &[(usize, String)], out: &mut Vec<String>) {
 /// for each whole page, and above 8 of them a loop. `found` is what stands there, only for the
 /// name of the loop's label.
 fn probe(sub: &str, found: &[&str]) -> Vec<String> {
-    let n = sub.strip_prefix("sub rsp, ").and_then(number).unwrap_or(0);
-    let pages = n / 4096;
+    let pages = bytes(sub) / 4096;
     if pages <= 8 {
         return (1..=pages)
             .map(|k| format!("mov dword ptr [rbp - {}], eax", 4096 * k))
@@ -233,6 +239,11 @@ fn probe(sub: &str, found: &[&str]) -> Vec<String> {
         "cmp rcx, rax".to_owned(),
         format!("jne {label}"),
     ]
+}
+
+/// The N of a line `sub rsp, N`. What is no number counts as 1, which no rule allows.
+fn bytes(sub: &str) -> i64 {
+    sub.strip_prefix("sub rsp, ").and_then(number).unwrap_or(1)
 }
 
 /// Both, for the text of a program: `plain` is the only mark that it has so far.
@@ -264,6 +275,17 @@ fn frame(rest: &[String]) -> i64 {
         .unwrap_or(0)
 }
 
+/// How many bytes from `rsp` on a function of Windows uses that is called there: 32 of its own,
+/// and one word for each argument after the fourth, up to the highest in what stands before
+/// the next function.
+fn passed(rest: &[String]) -> i64 {
+    rest.iter()
+        .take_while(|st| !starts_function(st))
+        .filter_map(|st| st.split_once("[rsp + ")?.1.split_once(']'))
+        .filter_map(|(n, _)| number(n))
+        .fold(32, |most, n| most.max(n + 8))
+}
+
 /// The last comment of a line, without blanks around it.
 fn comment(line: &str) -> Option<&str> {
     line.rsplit_once('#').map(|(_, c)| c.trim())
@@ -292,8 +314,9 @@ fn copies(st: &str, place: &Place) -> bool {
         .and_then(|r| r.strip_suffix(']'))
         .and_then(|r| r.split_once(", [rbp - "))
         .filter(|(to, n)| !names_stack(to) && is_decimal(n));
-    // Windows writes a result there. So it lies within the function's own bytes.
-    let own = |n: &str| number(n).is_some_and(|n| (16..=place.frame).contains(&n));
+    // Windows writes a result there. So it lies within the function's own bytes, and above the
+    // words that the called function uses.
+    let own = |n: &str| number(n).is_some_and(|n| (16..=place.frame - place.passed).contains(&n));
     match st {
         "mov qword ptr [rip + rt.raw.top], rbp" => place.function == "_start",
         "mov rcx, rbp" => place.last == "mov rbp, rsp",
