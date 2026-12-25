@@ -315,8 +315,14 @@ impl Image<'_> {
                     return Err(format!("the correction at {place:#x} is out of order"));
                 }
                 let mut others = self.sections.iter().filter(|s| s.name != ".reloc");
-                if !others.any(|s| s.raw > 0 && s.rva <= place && place + 8 <= s.rva + s.size) {
+                let holds =
+                    |s: &&Section| s.raw > 0 && s.rva <= place && place + 8 <= s.rva + s.size;
+                let Some(s) = others.find(holds) else {
                     return Err(format!("the correction at {place:#x} is outside"));
+                };
+                // It would make another unwind record out of the one that the file has.
+                if s.name == ".xdata" {
+                    return Err(format!("the correction at {place:#x} is in .xdata"));
                 }
                 out.push(place);
             }
@@ -359,7 +365,8 @@ impl Image<'_> {
     /// Checks the unwind record at `rva` for a function of `length` bytes: 4 bytes, and 2
     /// for each step of the prologue, from the last to the first. An odd number of steps is
     /// followed by 2 more bytes. A step has the place where it ends, and what it does: it
-    /// pushes a register (0), makes the frame larger (2) or sets the frame register (3).
+    /// pushes a register (0), makes the frame larger (2) or sets the frame register (3), which
+    /// is the register 5, `rbp`.
     fn record(&self, s: &Section, rva: usize, length: usize) -> Result<(), String> {
         let at = rva.checked_sub(s.rva).filter(|at| at + 4 <= s.size);
         let at = at.ok_or_else(|| format!("the unwind record {rva:#x} isn't in .xdata"))?;
@@ -381,6 +388,12 @@ impl Image<'_> {
         if kinds.contains(&3) != (b[3] & 0xF != 0) {
             return Err(format!(
                 "the unwind record {rva:#x} has a frame register or its step without the other"
+            ));
+        }
+        let register = b[3] & 0xF;
+        if ![0, 5].contains(&register) {
+            return Err(format!(
+                "the unwind record {rva:#x} names the register {register}, not rbp"
             ));
         }
         Ok(())

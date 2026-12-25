@@ -122,6 +122,11 @@ fn fault(b: tensor[u8; _], at: i64, left: i64) -> str {
     if sets && named == 0 {
         return "has a step of kind 3, and names no frame register";
     }
+    // Windows finds the caller from this register. The functions of the contract have `rbp` for
+    // it, and with one that holds something else Windows goes astray or never stops looking.
+    if named != 0 && named != 5 {
+        return f"names the frame register {named}, and it must be 5, which is rbp";
+    }
     ""
 }
 
