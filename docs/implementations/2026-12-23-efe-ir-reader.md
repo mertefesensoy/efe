@@ -511,6 +511,10 @@ Run on Windows 11 with rustc 1.95.0:
   programs.
 - **With #44 merged in** (F16), at `62fa590`: 1,257 debug and 1,258 release tests pass, and 40,000
   generated programs with new seeds (100601 to 100606) give no finding.
+- **With #45 merged in** (types at any depth, the order of map values), at `97e8394`: 1,267
+  debug and 1,268 release tests pass, and 40,000 generated programs with new seeds (101001 to
+  101006) give no finding. In the soundness mode `spec_text.rs` reports three values that don't
+  fit their printed type. All come from `remove` of a value of unknown type, which PR 4i fixes.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
   other programs come back exactly, and 5,200 edited files give no internal error. It
   asked for the append above.
