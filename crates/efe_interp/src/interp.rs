@@ -1700,6 +1700,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 for v in args {
                     vals.push(self.get(fr, *v, at)?);
                 }
+                self.check_container(*b, vals.first(), at)?;
                 if matches!(vals.first(), Some(Value::Map(_))) {
                     return self.map_builtin(*b, (fr.func, op.result), vals, at);
                 }
@@ -1858,6 +1859,33 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// True if `v` holds a list now.
     fn is_list(fr: &Frame, v: ValueId) -> bool {
         matches!(fr.values.get(v.0 as usize), Some(Some(Value::List(_))))
+    }
+
+    /// An error unless `first` is what `b`, a function of a list, a map or a
+    /// `str`, takes first. Untyped code can give it anything.
+    #[inline]
+    fn check_container(&self, b: Builtin, first: Option<&Value>, at: Span) -> R<()> {
+        let (fits, takes) = match b {
+            Builtin::Get | Builtin::Has | Builtin::Keys | Builtin::Values => {
+                (matches!(first, Some(Value::Map(_))), "a map")
+            }
+            Builtin::Remove => (
+                matches!(first, Some(Value::List(_) | Value::Map(_))),
+                "a list or a map",
+            ),
+            Builtin::Chars => (matches!(first, Some(Value::Str(_))), "a `str`"),
+            _ => (matches!(first, Some(Value::List(_))), "a list"),
+        };
+        if fits {
+            return Ok(());
+        }
+        let got = first.unwrap_or(&Value::Unit);
+        let got = type_text(got, &|d| self.m.def_name(d).to_owned());
+        let name = b.name();
+        Err(self.fail(
+            Fail::new(format!("`{name}` takes {takes}, not `{got}`")),
+            at,
+        ))
     }
 
     /// The list functions (decisions 162, 165, 168, 184). A list held once

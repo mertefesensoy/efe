@@ -1155,6 +1155,7 @@ own. A size, an index, a count and an axis are integer scalars.
 | `sample %logits` | `temperature` (1) | One index for each row of the last dimension, with probability `softmax(%logits / temperature)` |
 | `maximum %a, %b`, `minimum %a, %b` | | Elementwise, with operands as for `add`; NaN if either is |
 | `sum`, `mean`, `max`, `min`, `norm`, `argmax`, `softmax` of `%x` | `axis` | Without `axis`, as declared in the prelude. With it, along that dimension, which the result doesn't have, but for `softmax` |
+| `remove %m, %k` of a map | | `%m` without the key `%k`; a missing key is a runtime error. The prelude declares only the list's form. On an operand of type `unknown`, the value decides which form it is: `%k` may have any type, and the line's type is `unknown` |
 | `norm %layer` | | The square root of the sum of the squares of its `param`s, an `f32` |
 | `load_idx %path` | | An IDX file as a tensor |
 | `load_bytes %path` | | A file's bytes, a `tensor[u8; _]` |

@@ -1438,6 +1438,41 @@ fn equal_numbers_and_nothing() {
 
 /// `maximum` and `minimum` convert their operands as `add` does, and then compare (F15).
 #[test]
+fn remove_of_a_map() {
+    says(
+        "| `remove %m, %k` of a map | | `%m` without the key `%k`; a missing key is a runtime \
+         error. The prelude declares only the list's form. On an operand of type `unknown`, the \
+         value decides which form it is: `%k` may have any type, and the line's type is \
+         `unknown` |",
+        &[
+            (
+                "print(remove([\"a\": 1, \"b\": 2], \"a\"));",
+                Prints("[\"b\": 2]"),
+            ),
+            ("print(remove([\"a\": 1], \"c\"));", Stops("\"c\"")),
+            // The same line removes a key from a map and an index from a list.
+            (
+                "fn at_1(x) -> _ { remove(x, 1) }\n\
+                 fn main() { print(at_1([0: 5, 1: 6])); print(at_1(push(push([], 5), 6))); }",
+                Prints("[0: 5]\n[5]"),
+            ),
+            (
+                "print(remove(hide([\"a\": 1, \"b\": 2]), hide(\"a\")));",
+                Prints("[\"b\": 2]"),
+            ),
+            ("print(remove(hide([1: 2]), 3));", Stops("3")),
+            (
+                "print(remove(hide(push([], 5)), \"a\"));",
+                Stops("`remove` takes an integer index"),
+            ),
+        ],
+    );
+    let src = "fn f(x, k) -> _ { remove(x, k) }\nfn main() { print(f([1: 2], 1)); }\n";
+    let ir = efe_ir::print(&efe_ir::lower_source(src).expect("compiles"), src);
+    assert!(ir.contains("= remove %x, %k : unknown @"), "{ir}");
+}
+
+#[test]
 fn operands_of_maximum() {
     says(
         "| `maximum %a, %b`, `minimum %a, %b` | | Elementwise, with operands as for `add`; NaN if \

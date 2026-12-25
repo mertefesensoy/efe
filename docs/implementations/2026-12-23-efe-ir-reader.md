@@ -348,6 +348,12 @@ operation the text names, on both sides, the implicit conversions, items of cont
 constants, and tensors that share their numbers. One of the owner's examples needs its tensor to
 come in untyped: `let mut t = [1, 2];` makes `t` an `i64` tensor, so `t * 1.5` doesn't compile.
 
+`remove` was described for a list only. Section 9 gives a built-in the parameters that
+`std/prelude.efe` declares, and that file declares the list's `remove`, with an `i64`. The table of
+built-ins that the prelude doesn't declare now has a row for the map's form. The row also says what
+an operand of unknown type gives (decision 312). `ir_files/valid-remove-of-unknown.ir` keeps the
+reader accepting that line. The row's wording is new, and the owner hasn't seen it yet.
+
 Of the others, these differ from the approved wording, because a program showed something else:
 
 | Point | Approved | Now | The program |
@@ -515,6 +521,7 @@ Run on Windows 11 with rustc 1.95.0:
   debug and 1,268 release tests pass, and 40,000 generated programs with new seeds (101001 to
   101006) give no finding. In the soundness mode `spec_text.rs` reports three values that don't
   fit their printed type. All come from `remove` of a value of unknown type, which PR 4i fixes.
+- **With #47 merged in** (`remove` of a value of unknown type): CHECKS
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
   other programs come back exactly, and 5,200 edited files give no internal error. It
   asked for the append above.

@@ -842,7 +842,9 @@ error: matmul inner dimensions don't match
     its place (decision 163). `m = remove(m, k)` deletes, written in place
     when the map is held once; removing a missing key is a runtime error
     naming it, and dropping the result is decision 162's error. A key
-    removed and inserted again goes to the end.
+    removed and inserted again goes to the end. `remove` of a value whose
+    type isn't known may be the list's or the map's: it takes any key, and
+    its result is of unknown type too (decision 312).
   - **Walking a map** (decision 168): `keys(m)` and `values(m)` are lists
     in insertion order. `for k in m` is an error with the hint `for k in
     keys(m)`, which leaves room for a pair form once tuples exist (decision
@@ -1096,6 +1098,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `[:]`). `m[k]` and `m[k] = v` are `index` and `index_set` on a map, and
   `get`, `has`, `keys`, `values` and `remove` are built-ins, `%5 = get %m,
   %k : @std.Option[i64]`. `get_or` is linked from the prelude like `contains`.
+  `remove` of a value of type `unknown` prints `unknown` (decision 312).
   A map's layout is not in the text: a backend that needs to match the
   interpreter's order and hashing reads "Maps" under "What running does".
 - **Control flow is structured.** `if` has two regions, which yield its value;
