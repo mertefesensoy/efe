@@ -208,7 +208,7 @@ const RIGHT_BEFORE: [&str; 7] = [
 
 /// Everything that can show, compare or hand on a value that lacks a part. `p`, `l`, `m`
 /// and `key` each hold one in the third run.
-const READERS: [(&str, &str); 20] = [
+const READERS: [(&str, &str); 29] = [
     ("print", "print(p);"),
     ("print with a label", "print(p: p);"),
     ("print of a list", "print(l);"),
@@ -229,6 +229,36 @@ const READERS: [(&str, &str); 20] = [
     ("a key that is there", "print(names[key]);"),
     ("has", "print(has(names, key));"),
     ("get_or", "print(get_or(names, key, 0));"),
+    ("a write", "names[key] = 1; print(names);"),
+    (
+        "a write by get_or",
+        "names[key] = get_or(names, In(s: t(1), n: 2), 0) + 1; print(len(names));",
+    ),
+    (
+        "a write to an empty map",
+        "let mut none: map[In, i64] = [:]; none[key] = 1; print(len(none));",
+    ),
+    (
+        "a write to an untyped map",
+        "let mut some = u(names); some[u(key)] = 1; print(len(some));",
+    ),
+    (
+        "a write by an untyped key",
+        "let mut some = u([:]); some[u(key)] = 1; print(len(some));",
+    ),
+    (
+        "a write by a key deep inside",
+        "let mut some = [[Option.Some(v: In(s: t(1), n: 2))]: 7]; some[[Option.Some(v: key)]] = 1; print(len(some));",
+    ),
+    ("a map literal", "print(len([key: 1]));"),
+    (
+        "a key twice in a literal",
+        "print(len([In(s: t(1), n: 2): 1, key: 2]));",
+    ),
+    (
+        "an untyped map literal",
+        "print(len([u(In(s: t(1), n: 2)): 1, u(key): 2]));",
+    ),
 ];
 
 /// What `src` prints, `main`'s `Err` included, then its error if it stops.
@@ -305,7 +335,7 @@ fn a_part_that_moved_out_is_never_shown() {
     let mut p = In(s: t(1), n: 2); let a = p.s; let p0 = p; p.s = a + "x"; p = p0;
     let mut l = [[t(1)]]; let b = l[0]; let l0 = l; l[0] = push(b, "x"); l = l0;
     let mut m = ["k": [t(1)]]; let d = m["k"]; let m0 = m; m["k"] = push(d, "x"); m = m0;
-    let names = [In(s: t(1), n: 2): 7];
+    let mut names = [In(s: t(1), n: 2): 7];
     let mut key = In(s: t(1), n: 2); let e = key.s; let key0 = key; key.s = e + "x"; key = key0;
 "#;
     let wants = [
@@ -329,6 +359,15 @@ fn a_part_that_moved_out_is_never_shown() {
         "7\n",
         "true\n",
         "7\n",
+        "[In(s: \"k1\", n: 2): 1]\n",
+        "1\n",
+        "1\n",
+        "1\n",
+        "1\n",
+        "1\n",
+        "1\n",
+        "1\n",
+        "1\n",
     ];
     let run = |((name, body), want): ((&str, &str), &str)| {
         let src = format!("{HEADER}fn main() {{ {setup} {body} }}\n");
