@@ -217,6 +217,90 @@ fn every_golden_and_example_comes_back() {
     all_come_back("goldens", &inputs);
 }
 
+// ----- The goldens from the freeze (decisions 282, 316 and 319) -----
+
+/// The goldens that `efe-ir 1` had at its freeze. `crates/efe_ir/tests/efe-ir-1` holds
+/// their copies, which `EFE_BLESS` doesn't write: they change only with `efe-ir 2`.
+const FROZEN: &[&str] = &[
+    "modules/app",
+    "programs/bit_functions",
+    "programs/bits",
+    "programs/builtins",
+    "programs/carried",
+    "programs/const_sizes",
+    "programs/constants",
+    "programs/dtypes",
+    "programs/early_return",
+    "programs/enums",
+    "programs/float_constants",
+    "programs/fstrings",
+    "programs/generics",
+    "programs/grad",
+    "programs/gradual",
+    "programs/int_floats",
+    "programs/items",
+    "programs/layers",
+    "programs/lets",
+    "programs/library",
+    "programs/lists",
+    "programs/maps",
+    "programs/members",
+    "programs/named_args",
+    "programs/patterns",
+    "programs/pipes",
+    "programs/places",
+    "programs/rare",
+    "programs/reads",
+    "programs/returns",
+    "programs/short_circuit",
+    "programs/sizes",
+    "programs/slots",
+    "programs/strings",
+    "programs/text",
+    "programs/type_names",
+    "programs/type_params",
+    "programs/unknown_args",
+    "programs/untyped",
+    "programs/values",
+    "snapshots/tiny_transformer",
+];
+
+/// The FNV-1a hash of those files, each after its name, so that an edit to many `.ir`
+/// files at once can't change them unnoticed.
+const FROZEN_HASH: u64 = 0x5F88_D95C_9A5C_BB2A;
+
+/// The reader reads every golden from the freeze and prints it back exactly, whatever
+/// the compiler prints for that program today.
+#[test]
+fn every_frozen_golden_comes_back() {
+    let base = root().join("crates/efe_ir/tests/efe-ir-1");
+    let mut inputs = Vec::new();
+    for dir in ["modules", "programs", "snapshots"] {
+        for entry in std::fs::read_dir(base.join(dir)).expect("read a frozen folder") {
+            let path = entry.expect("an entry").path();
+            let file = path.file_name().expect("a name").to_string_lossy();
+            let name = file.strip_suffix(".ir").unwrap_or(&file);
+            inputs.push((format!("{dir}/{name}"), text(&path)));
+        }
+    }
+    inputs.sort();
+    let names: Vec<&str> = inputs.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, FROZEN, "the goldens from the freeze");
+    let bytes = inputs
+        .iter()
+        .flat_map(|(n, t)| n.bytes().chain(*b"\n").chain(t.bytes()));
+    let hash = bytes.fold(0xCBF2_9CE4_8422_2325, |h: u64, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3)
+    });
+    assert_eq!(
+        hash, FROZEN_HASH,
+        "a golden from the freeze changed, which needs `efe-ir 2`"
+    );
+    // The longest first, as above.
+    inputs.sort_by_key(|(_, t)| std::cmp::Reverse(t.len()));
+    all_come_back("frozen", &inputs);
+}
+
 /// Fails with every input that doesn't come back exactly, or that has a name with
 /// `.early` and gets no error for the order of its globals.
 fn all_come_back(tag: &str, inputs: &[(String, String)]) {

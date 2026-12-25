@@ -15,12 +15,11 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-25, through G4, pre-freeze PR 4j and the IR reader of PR 5)
+## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the last commit on PR 5, which the owner has confirmed: it declares
-`efe-ir 1` frozen and pins the goldens for the reader and the inventory of its forms
-(decisions 282 and 316). Packed `list[u8]` comes after that.
-`docs/self-hosting/pre-freeze.md` has the plan. The next free decision number is 319.
+**Next action:** the outside review of the last commit on PR 5, which declares `efe-ir 1`
+frozen (decision 319). Then the owner merges PR 5, and packed `list[u8]` comes next.
+`docs/self-hosting/pre-freeze.md` has the plan. The next free decision number is 320.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2418,6 +2417,13 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      fewer random changes couldn't keep the tests under decision 281's 60 seconds.
      The test is ignored in debug, with the release command in its text, and it
      fails unless it read all 271. The 40 files of the random changes stay.
+319. **`efe-ir 1` is frozen.** A new, a removed or a changed form needs `efe-ir 2`, and
+     so does any changed meaning. After the freeze only the specification's wording
+     may get clearer. `crates/efe_ir/tests/efe-ir-1/` holds exact copies of the 41
+     goldens of the commit before, and the list of forms. A test compares the copies
+     with a list of their names, so none can go missing, and one fails for an added,
+     a removed or a renamed form. `EFE_BLESS` writes neither. The owner merges every
+     PR themself.
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.
@@ -2495,6 +2501,10 @@ constants as patterns, unreachable arms, and the example.
   through `efe_lexer::escape`. A new `CheckReason` needs a name and must
   appear in some golden (`constructs.rs` checks both); a new op that holds
   text must print it through `escape`.
+- **`efe-ir 1` is frozen** (decision 319). Never edit `crates/efe_ir/tests/efe-ir-1/`,
+  and never change a form or a meaning in `docs/ir/efe-ir-1.md`: that is `efe-ir 2`,
+  which the owner decides. The compiler may lower a program differently within
+  `efe-ir 1`, and then only the normal goldens change (decision 316).
 - **A new rule of the IR** needs its sentence in `docs/ir/`, its check in
   `verify.rs` and in `compiler/ir/`, and an invalid file in
   `crates/efe_cli/tests/ir_files/`, counted in `RULE_FILES` in `ir_reader.rs`

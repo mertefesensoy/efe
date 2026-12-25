@@ -1,12 +1,11 @@
 # The Efe reader and the freeze of `efe-ir 1`
 
 - **Date:** 2026-12-23
-- **Status:** the reader is written and tested. The freeze is its own last
-  commit, after the owner's Linux review (decision 282)
+- **Status:** the reader is written and tested, and `efe-ir 1` is frozen
 - **Scope:** a reader in Efe, its tests in Rust, `docs/ir/efe-ir-1.md`
 
-This is PR 5 of [the pre-freeze plan](../self-hosting/pre-freeze.md), the last
-one before `efe-ir 1` freezes.
+This is PR 5 of [the pre-freeze plan](../self-hosting/pre-freeze.md). Its last commit
+freezes `efe-ir 1`.
 
 ## 1. Problem / Motivation
 
@@ -37,7 +36,9 @@ data structures are the backend's input.
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. `orderfuzz.rs` writes its programs with neighbouring globals swapped too. |
 | `crates/efe_interp/tests/spec_text.rs` | New: each sentence on the other freeze points, with the programs that show it. |
 | `crates/efe_interp/tests/common/swapped.rs`, `tests/efe/constants/` | Swaps two globals of a module, and a program for each way that a global can need another. |
-| `README.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
+| `crates/efe_ir/tests/efe-ir-1/` | From the freeze: copies of the 41 goldens, and `forms.md` with every form and the grammar. |
+| `crates/efe_ir/tests/inventory.rs` | Compares the forms and the grammar with `forms.md`, and the names in its own lists with the printer's. |
+| `README.md`, `docs/self-hosting/pre-freeze.md`, `docs/self-hosting/compiler.md`, `memory/MEMORY.md` | Describe the reader and its tests, the freeze, and what is left. |
 | `HANDOFF.md` | Removed, in a commit of its own (decision 317). `README.md` has what was only there, and the links to it are changed. |
 | `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
 
@@ -423,6 +424,37 @@ Of the others, these differ from the approved wording, because a program showed 
 | F9 | "`main` isn't counted as a call" | "and neither is a global's body" | `let G = down(999);` runs, and 1,000 doesn't |
 | F13 | "`max` and `min` of nothing are runtime errors" | `argmax` too | `argmax(zeros(0))` |
 
+### The freeze
+
+`efe-ir 1` is frozen (decision 319), in a commit that changes only tests and documents. Two things in
+`crates/efe_ir/tests/efe-ir-1/` hold what was frozen, and no code writes them, so `EFE_BLESS` can't.
+
+- **The goldens.** Exact copies of the 41 goldens of the commit before. `every_frozen_golden_comes_back`
+  in `ir_reader.rs` compares the folder with a list of their names, both ways, and with one hash of all
+  their bytes (64-bit FNV-1a, against an edit to many `.ir` files at once). Then the reader reads each and
+  prints it back. The compiler isn't compared with them (decision 316).
+- **The forms.** `forms.md` has 209 forms, one a line, and the nine blocks of grammar. In `inventory.rs`,
+  `the_forms_are_the_frozen_ones` compares both with what the code and the specification have now.
+
+A list alone could go stale, so each part of it comes from the code:
+
+| Part | Where it comes from | What a change does |
+|---|---|---|
+| Ops, operators, built-ins, options, reasons, bounds, element types, constants, patterns, functions, members | An exhaustive `match` for each enum, which also gives the list | A new variant doesn't compile until the list has it, and then the comparison fails |
+| Their words | `every_name_is_the_printed_one` compares each label with `name()` or `as_str()`, and the length of each `ALL` with the list | A renamed word fails, and so does a variant that `ALL` misses |
+| Types | One type of every form, printed by the real printer | Another spelling fails, and so does a form without a type here |
+| Declarations | The first word of every top-level line in the programs' IR | A new field of `Module` has to be named in this test, which then asks for a golden, and its word fails |
+| Grammar | The nine `ebnf` blocks of the specification, byte for byte | Any change fails, a comment in the grammar too |
+
+The six forms that no module can print are left out: `Ty::Hole`, `Ty::Error`, `Dt::Var`, `Atom::Fresh`,
+`Rest::Fresh` and the pattern `..` without bounds. They are the compiler's own matter, and freezing them
+would make a change inside the compiler look like a new version of the format. `dim.unbound` is in the
+list, although no checked program has it, because the specification has it.
+
+If the compiler later lowers a program differently, `spec.rs` fails where the specification quotes the old
+text, since it looks for each example in the normal goldens. The frozen copies still have it, so that test
+should look there then, and the example can stay.
+
 ### Numbers as one-field structs
 
 Decision 283 takes the structs.
@@ -530,6 +562,13 @@ The owner's answers:
      62 of these tests' 98 CPU seconds. The test is ignored in debug, with the
      reason and the release command in its text, and fails unless it read all 271
      files. The 40 files of the random changes stay.
+319. **`efe-ir 1` is frozen.** A new, a removed or a changed form needs `efe-ir 2`, and
+     so does any changed meaning. After the freeze only the specification's wording
+     may get clearer. `crates/efe_ir/tests/efe-ir-1/` holds exact copies of the 41
+     goldens of the commit before, and the list of forms. A test compares the copies
+     with a list of their names, so none can go missing, and one fails for an added,
+     a removed or a renamed form. `EFE_BLESS` writes neither. The owner merges every
+     PR themself.
 
 ## 6. Verification
 
@@ -601,6 +640,19 @@ Run on Windows 11 with rustc 1.95.0:
   finding. The soundness mode finds only empty containers. Clippy, formatting, the docs and the build
   on Rust 1.85 are clean. The commits after it change only tests, CI and documents.
 - **The outside Linux review** at `0622193` passed.
+- **The guards of the freeze**, each with a change planted in the sources and undone after:
+
+  | Planted | What failed |
+  |---|---|
+  | A new check reason in `ir.rs` | `inventory.rs` doesn't compile. With the reason in its list too, the comparison: `not in the frozen list: ["check reason: extra"]`, and `ALL` missed a variant until it had it |
+  | The op `dim.unbound` removed from all of `efe_ir`, then from the test too | `inventory.rs` doesn't compile, and then `only in the frozen list: ["op: dim.unbound"]` |
+  | The op `adapt` renamed in `ir.rs`, then in the test too | The comparison with the printer's names, and then the one with the frozen list |
+  | The type `never` and the declaration `struct` renamed in the printer | The comparison with the frozen list |
+  | One more element type in the specification's grammar | The comparison of the grammar |
+  | A frozen golden missing, one too many, and one with an op's name changed | `every_frozen_golden_comes_back` |
+
+  With `EFE_BLESS=1` the tests left the changed copy as it was, and it still failed. Another text for
+  `bits.efe` changed only its normal golden after `EFE_BLESS=1`, and the tests of the freeze passed.
 - **The owner's Linux review** at `dd7411a`: the tests pass. It asked for the type of a weak integer
   and for unknown rank, both above.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843

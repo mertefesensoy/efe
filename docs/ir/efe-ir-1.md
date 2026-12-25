@@ -1,10 +1,8 @@
 # `efe-ir 1`: the Efe IR text format
 
-**Status:** freeze candidate (PR 4). PR 5's Efe reader reads it, and a commit
-after the owner's review declares it frozen
-once it parses and reprints every golden byte for byte. After the freeze,
-this file changes only for wording that leaves the meaning alone. Any
-other change goes into `efe-ir-2.md` (decision 233).
+**Status:** frozen on 2026-12-25. A new, a removed or a changed form needs
+`efe-ir 2`, and so does any changed meaning. In this file only the wording
+may still get clearer ([section 13](#13-versions)).
 
 `efe ir <file.efe>` prints a checked Efe program in this format. This
 document is meant to be enough to write a reader without reading the Rust
@@ -1455,7 +1453,16 @@ The prelude's source offsets are printed as `@std:` locations instead.
 
 ## 13. Versions
 
-`efe-ir 1` isn't frozen yet. The reader in Efe, `compiler/ir_check.efe`, reads and
-reprints every golden. The freeze is a change of its own after the owner's review.
-After that, any change to the grammar or to the meaning of a form, including an
-added form, requires a new version number and a new document.
+`efe-ir 1` is frozen. The reader in Efe, `compiler/ir_check.efe`, reads every golden
+and prints it back byte for byte.
+
+A new form, a removed form and a changed form each need `efe-ir 2`: a new number in
+the header and a new document, `efe-ir-2.md`. So does any change to what a form
+means. In this document only the wording may still get clearer, where the meaning
+stays the same.
+
+`crates/efe_ir/tests/efe-ir-1/` holds what was frozen: a copy of the goldens, and a
+list of every form with the grammar above. They change only with `efe-ir 2`. Tests
+compare the list with the compiler and with this document, and the reader must read
+every copy and print it back exactly. The compiler may still lower a program to
+other ops of `efe-ir 1` than it does today.

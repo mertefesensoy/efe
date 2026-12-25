@@ -5,8 +5,9 @@ systems (LLMs, ML models, neural networks). Source files use the `.efe`
 extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
 command-line tool is `efe`.
 
-For what is left before the IR is frozen, see the
-[pre-freeze plan](docs/self-hosting/pre-freeze.md). For the plan to bootstrap an
+The IR's text format, [`efe-ir 1`](docs/ir/efe-ir-1.md), is frozen. The
+[pre-freeze plan](docs/self-hosting/pre-freeze.md) shows how it got there and what
+comes next. For the plan to bootstrap an
 Efe compiler that emits x86-64 assembly, see the
 [compiler guide](docs/self-hosting/compiler.md).
 
@@ -2631,8 +2632,11 @@ The following are deliberately left out of v1:
   - `tests/modules`, a program of several files with its golden IR;
   - `inventory.rs`: every op, type form and printed field has a golden and is
     named in the specification, names are unique, and types that differ
-    print differently; `spec.rs`: the specification's examples are in the
-    goldens;
+    print differently. It also compares the forms and the grammar with
+    `tests/efe-ir-1/forms.md`, the list from the freeze of `efe-ir 1`, and fails
+    if one is added, removed or renamed: that needs `efe-ir 2`, so
+    `EFE_BLESS` doesn't write this file. `spec.rs`: the specification's
+    examples are in the goldens;
   - the IR contract (decision 111): every `check` reason has a name that
     reads back and appears in some golden, and a string constant reads back
     through the lexer;
@@ -2887,6 +2891,9 @@ The following are deliberately left out of v1:
 - **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
   `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
   - every IR golden and example comes back exactly;
+  - so does every golden from the freeze of `efe-ir 1`, in
+    `crates/efe_ir/tests/efe-ir-1/`. The test has their names and a hash of
+    them, and `EFE_BLESS` doesn't write them;
   - `tests/ir_files` has one file per rule that breaks only that rule, and
     `errors.txt` the error of each. These files are slow in debug, so the test
     runs in release only, in CI too: `cargo test --release -p efe_cli --test

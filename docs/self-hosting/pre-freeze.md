@@ -39,11 +39,11 @@ the plan (decision 232). There is no release-workflow PR for now.
 PRs 1 to 4j have merged into `main`, each after its Linux, Windows, macOS
 and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5 (#40) is left, and it contains all of
-them. Its reader is written and passes the gate below.
+them. Its reader passes the gate below, and its last commit declares `efe-ir 1`
+frozen.
 
-**Next action:** the last commit on PR 5, which the owner has confirmed: it declares `efe-ir 1`
-frozen and pins the goldens and the inventory of its forms (decisions 282 and 316). After PR 5
-has merged comes packed `list[u8]`, as above.
+**Next action:** the outside review of PR 5's last commit, the freeze. Then the owner merges
+PR 5, and packed `list[u8]` comes next, as above.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -421,6 +421,10 @@ truncated regions. Keep grammar, printer and golden fixes together if
 the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
+
+It passes, and `efe-ir 1` is frozen. A new, removed or changed form needs `efe-ir 2`, and
+so does any changed meaning; only the specification's wording may get clearer (decision
+319). `crates/efe_ir/tests/efe-ir-1/` holds a copy of the 41 goldens and the list of forms.
 
 PR 5's review found two bugs in the seed, which PR 4e fixed. The reader checks PR
 4e's rule on the order of globals too.
