@@ -1,6 +1,6 @@
 # From collections to a compiler written in Efe
 
-[Project handoff](../../HANDOFF.md) · [Compiler](compiler.md) · [Training](training.md)
+[Compiler](compiler.md) · [Training](training.md)
 
 ## Reviewed G3c baseline
 
@@ -37,7 +37,7 @@ Three choices deserve particular attention.
 
 ### Reproduce the review
 
-Run in a checkout containing G3c. Start with [the workspace checks](../../HANDOFF.md#verification-before-a-pr).
+Run in a checkout containing G3c. Start with [the workspace checks](../../README.md#verification-before-a-pr).
 These extra commands exercise the cases whose cost or depth changes in release.
 
 ```sh

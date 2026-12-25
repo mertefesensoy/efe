@@ -1,6 +1,6 @@
 # The Efe compiler and its two fixed points
 
-[Project handoff](../../HANDOFF.md) · [Runtime and G4](runtime.md) · [Autodiff and training](training.md)
+[Runtime and G4](runtime.md) · [Autodiff and training](training.md)
 
 ## First target
 

@@ -5,9 +5,10 @@ systems (LLMs, ML models, neural networks). Source files use the `.efe`
 extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
 command-line tool is `efe`.
 
-For the current compiler baseline, next decisions and the plan to bootstrap
-an Efe compiler that emits x86-64 assembly, start with the
-[project handoff](HANDOFF.md).
+For what is left before the IR is frozen, see the
+[pre-freeze plan](docs/self-hosting/pre-freeze.md). For the plan to bootstrap an
+Efe compiler that emits x86-64 assembly, see the
+[compiler guide](docs/self-hosting/compiler.md).
 
 This repository holds the toolchain so far:
 
@@ -36,9 +37,10 @@ All crates share the same guarantees:
   lexer, the parser, the resolver, the checker, the IR and the interpreter. The one dev-dependency is `efe_ir`, in the parser, the resolver
   and the checker: their test helpers lower every program that checks clean
   (see "Testing").
-- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The sole
-  exception in the repository is a counting allocator in the separate
-  [memory test](crates/efe_interp/tests/footprint.rs) (decision 208).
+- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The only
+  exceptions in the repository are the counting allocators of two tests,
+  [footprint](crates/efe_interp/tests/footprint.rs) and
+  [allocations](crates/efe_interp/tests/allocations.rs) (decisions 208 and 259).
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
 - **Never panics.** That holds on any input, and deterministic fuzz tests check
@@ -2956,6 +2958,36 @@ without the size limit and retains the drop and result checks. Compare
 identical copies of the test on both revisions. Only use `map` on G3c or
 later. The [implementation record](docs/implementations/2026-12-19-g3d-compact-values.md)
 explains the peak and process readings, which are reported separately.
+
+### How to change Efe safely
+
+- **Test what has to fail too,** and not only what works. A new contextual form
+  needs parser tests. Keep the parser's recovery and the order of its
+  diagnostics.
+- **A failing parser, resolver or checker test can come from the IR,** because
+  their helpers also lower every program that checks clean.
+- **A new built-in** touches the prelude, the special names, the type rules, the
+  IR and its printer, the verifier, the interpreter, the moves and the gradient
+  classes. Check each of them, and add tests to the stages it changes.
+- **Leave `EFE_BLESS` unset when you verify.** With it, a test writes the golden
+  file instead of comparing with it.
+- **Discuss the scope and the open choices with the owner first.**
+- **Keep generated binaries, logs and model weights out of a commit,** as well as
+  datasets.
+
+### Verification before a PR
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test --release -p efe_interp --test limits --test zeros
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command.
+Give the exact commands, the revision, the system, the seed, the results and what
+is still missing in the PR.
 
 ### Continuous integration
 
