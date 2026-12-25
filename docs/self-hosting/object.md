@@ -160,8 +160,10 @@ which native programs keep. So the text needn't carry sizes.
 
 - `sections[k].data = push(sections[k].data, b)` copies on every push. Grow bytes in a
   local or in a direct field of a struct, and build the sections at the end.
-- Until `list[u8]` is packed (decision 223), it takes one whole value per byte in the
-  interpreter. Neither side depends on that for its results, only for memory.
+- `list[u8]` takes one byte per item in the interpreter (decision 223), with room to grow
+  after `push`. A list of numbers without a type yet takes 16 on the 64-bit runtime, so give a
+  list of bytes its type where it is made. Neither side depends on that for its results, only
+  for memory.
 
 ## Not in this version
 

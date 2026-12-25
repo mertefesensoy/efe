@@ -1,8 +1,8 @@
 # Packed byte lists
 
 - **Date:** 2026-12-24
-- **Status:** implemented. The speed figures are open (section 6, "What wasn't checked").
-- **Scope:** `crates/efe_interp`
+- **Status:** implemented and checked on Windows; not reviewed on Linux yet
+- **Scope:** `crates/efe_interp`, and the documents that name the memory of a `list[u8]`
 
 Decision 223: `list[u8]` takes one byte per item in the interpreter, before Efe's own
 assembler and executable writer produce binary output. "Read", "measured" and "assumed"
@@ -33,6 +33,8 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | `crates/efe_interp/tests/movefuzz.rs` | A fourth test: packed lists as parts of structs, enums, lists and maps that are read, changed and put back. |
 | `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. 35 ways to come by one: a byte per item. |
 | `crates/efe_interp/tests/footprint.rs` | Six ways to hold 1,000,000 bytes, each in 2,000,000 live bytes at most. |
+| `README.md`, `docs/self-hosting/object.md`, `runtime.md` | The memory of a `list[u8]`. In `object.md` it's an item on costs, and no rule changes. |
+| `docs/self-hosting/compiler.md`, `pre-freeze.md`, `memory/MEMORY.md` | This step is done, and decisions 335 to 337. |
 
 ## 3. Implementation Approach
 
@@ -48,7 +50,7 @@ numbers have no type yet, stays unpacked, because each number has flags of its o
 | P2 | One path for two lists stored in different ways, still with `i64` as the only packed type | done |
 | P3 | `u8` as the second packed type, and the memory limit | done |
 | P4 | Fuzzers, planted faults and memory figures | done |
-| | Speed against `main`, with nothing else running | open |
+| | Speed against `main`, with nothing else running | done |
 
 **Piece 1.** Since G3d, `records_equal` compares a packed list with an unpacked one through a
 nested call for each item. The nested call forgets which value the program compared and
@@ -67,7 +69,7 @@ No other error text changes, and no golden did.
 `17c4f1f`, and I read each one. Its mixed comparisons run for `u8`, `i32` and `i64`, and must
 differ only in the type's name.
 
-`bytefuzz.rs` finds what nobody thought of. It draws from 82 kinds of statement, each of which
+`bytefuzz.rs` finds what nobody thought of. It draws from 83 kinds of statement, each of which
 prints its name when it ends, so the test can require that every kind ran. A quarter of the
 programs get one of 44 statements that are mostly errors, in their second round. Moves on
 against off can't see a fault that both share. For that, `EFE_BYTEFUZZ_DIGEST` writes a hash of
@@ -76,8 +78,8 @@ file. Both must come from the same base: after a rebase, the unpacked one is bui
 rebased tests.
 
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
-path in the first and the third of the three equalities, whose meanings differ. Map keys keep
-the arms they have. `Items::iter` lends an item that is
+path in the first and the third of the three equalities, whose meanings differ. For map
+keys it came with the merge with `main`, below. `Items::iter` lends an item that is
 kept as a value and makes one from a packed number, so the path has one loop for any two forms:
 
 | Equality | `list[u8]` against `list[i64]` |
@@ -127,15 +129,15 @@ bytes hold 1,048,576 bytes and a header of 96 (computed, and measured since). Th
 
 ## 5. Design Decisions
 
-- **packed-1. Only `u8` joins `i64`.** One packed form for every element type would need a
+- **packed-1 (decision 335). Only `u8` joins `i64`.** One packed form for every element type would need a
   second dispatch per item, and floats carry tape marks and, in the small types, compare
   otherwise than their bits do.
-- **packed-2. `bytes_to_list` and `list_to_bytes` keep their Efe bodies.** Making them built-ins
+- **packed-2 (decision 336). `bytes_to_list` and `list_to_bytes` keep their Efe bodies.** Making them built-ins
   would change the IR. They take about 0.7 µs per byte (measured, release, on a busy machine).
 
 The owner decided three things before the work began (2026-12-24): packed-1 and packed-2, which were
 listed as assumptions and accepted, with the memory limit of 2,000,000 bytes; and the corrected error
-text of `==` (section 3, piece 1), approved as recommended. Everything else in section 3 is the
+text of `==` (section 3, piece 1; decision 337), approved as recommended. Everything else in section 3 is the
 author's choice.
 
 ## 6. Verification
@@ -208,8 +210,8 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
   new seed 2072123325 give one digest too: 15,044 ran to the end and 4,956 stopped at the same
   error, with moves on and off. The long comparison belongs to P4.
 - **One byte per item.** `a_byte_list_stores_a_byte_per_item` (debug, so CI runs it) slices a list
-  of 1,000 items 40 times, made in 35 ways, among them the ways I know for a list to gain its type. Each takes 1.16
-  to 1.21 bytes per item, the slice's header included.
+  of 1,000 items 40 times, made in 35 ways, among them the ways I know for a list to gain its type. Each takes at
+  most 1.21 bytes per item, the slice's header included.
 - **Live bytes for 1,000,000 items**, by `footprint.rs` (debug; release gives the same live
   bytes and passes the limit):
 
@@ -293,8 +295,9 @@ than a minute would have been done again. None did.
 
   Every test passed in both builds, but for `orderfuzz` with the seed 690114433. It reports one of its
   10,000 programs, number 4080, the same in both builds: the checker names a cycle through `L0.m1`
-  that the fuzzer's model doesn't have. Which of the two is wrong isn't known. The program has another
-  cycle, so it is an error either way. Neither the checker nor this fuzzer is changed here, and `main`
+  that the fuzzer's model doesn't have. The program has another
+  cycle, so it is an error either way. Without that cycle the checker accepts it, so the second message is wrong,
+  and nothing right was seen to be refused. Neither the checker nor this fuzzer is changed here, and `main`
   does the same. As a control, two of these comparisons against a build that prints bytes
   as signed numbers differ, with 500 and 400 programs.
 
@@ -350,14 +353,60 @@ than a minute would have been done again. None did.
 - **Memory.** `footprint.rs` in release: the live bytes of the tables above, in the build of `main`
   and in this one, and every limit holds.
 - `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` are clean.
-  `cargo test -p efe_interp` (debug): 455 passed, none failed, 1 ignored (`footprint`).
+  `cargo test -p efe_interp` (debug): 454 passed, none failed, 1 ignored (`footprint`).
+
+**The independent check** (release, on 66d5722), by somebody who wrote none of it. No program gave another output, error,
+place, number of copies or finding of the soundness mode than `main`, but for the approved text of `==`:
+
+- 44,668 random programs of a generator of its own, 17,187 programs that pair 38 lists in 13 forms (24 differ, all by
+  the approved text), and 113 written by hand. Moves on and off never differed.
+- 340 programs with the bug of F19 brought back in both builds. Both do the same, and none shows a part that moved out.
+- 40 kinds of loop and 1,500 random ones make as many copies as on `main`. No loop was found in which packing again after
+  `x[i] = v` becomes quadratic. That is evidence and not a proof.
+- 22 planted faults, of which 20 were noticed. The other two changed the order in which `==` compares a packed list
+  with an unpacked one: from the last item, or all items before it answers. A new case of `equality_compares_types_too`
+  has a first item that differs and a number that doesn't fit after it. Both faults were planted again, and it notices them.
+- No test had a layer with a byte list. `a_layer_holds_a_byte_list` has one now, with the output of `main`.
+
+**The whole workspace:** every step of CI passed on a copy of 66d5722: 1,329 tests in a debug build, none failed, 2 are left
+out of an ordinary run, and 22 in the release step. After it only `bytelists.rs` and documents changed, and
+`cargo test -p efe_interp` (debug) passed again: 455, none failed, 1 ignored.
+
+### Time against `main`
+
+Release builds of `ec6982a` and `aaead86`, on a laptop with an i7-13650HX, with no other test or build running. The
+builds run in turns (A B B A) on one core, 10 or 25 rounds. Each time is the shortest, start of the program
+included. A first run of 5 rounds had moved by up to 15 to 20% from round to round, so these rows were measured again.
+
+| Program | `main` | Packed | Ratio |
+|---|---|---|---|
+| `u8`: 20 times `==` of 1,000,000 | 2,574 ms | 344 ms | 0.13 |
+| `u8`: 50,000 slices of 1,000 | 423 ms | 76 ms | 0.18 |
+| `u8`: 20,000 inserts and removes | 79 ms | 21 ms | 0.27 |
+| `u8`: 50,000 times `concat` of 16 | 35 ms | 18 ms | 0.52 |
+| `u8`: 4,000,000 pushes | 533 ms | 505 ms | 0.95 |
+| `u8`: 1,000,000 writes `x[i] = v` | 449 ms | 443 ms | 0.99 |
+| `u8`: 1,000,000 reads | 663 ms | 662 ms | 1.00 |
+| `u8`: 100,000 empty lists | 34 ms | 35 ms | 1.04 |
+| `i64`: 1,000,000 pushes | 124 ms | 121 ms | 0.98 |
+| `f32`: 500,000 pushes, reads and writes | 248 ms | 247 ms | 1.00 |
+| `str`: 300,000 pushes, reads and writes | 213 ms | 218 ms | 1.03 |
+| Structs: 300,000 pushes into a field | 165 ms | 167 ms | 1.01 |
+| Maps: 300,000 writes, `i64` keys | 327 ms | 334 ms | 1.02 |
+| Maps: 200,000 writes, `list[i64]` keys | 228 ms | 233 ms | 1.02 |
+| 2,000,000 steps of arithmetic | 1,118 ms | 1,121 ms | 1.00 |
+| The assembler: 8,000 instructions | 755 ms | 755 ms | 1.00 |
+
+The largest private memory of the whole process fell from 98.3 to 8.1 MiB for 4,000,000 pushes, from 130.6 to 9.8 MiB
+for the comparisons, and from 27.2 to 9.8 MiB for the reads and writes. In programs without byte lists it's the same.
+
+Programs without byte lists take the same time within 3%. Some measured slower, by 1 to 3%. Single rows move as much
+between two runs, so that isn't shown to be a loss, and a small one isn't ruled out.
 
 ### What wasn't checked
 
 - Linux, macOS and Rust 1.85, which CI runs, and any 32-bit or big-endian system.
-- The tests of the other crates since the merge with `main`. They passed before it.
-- The time against `main` with nothing else running. A first round on a busy machine shows no
-  program without byte lists that is clearly slower. It isn't a result.
+- `movefuzz` never compares a packed list with an unpacked one. `bytefuzz` and the independent check do.
 - Whether a move that takes one byte wrongly would be noticed. A packed list keeps the number that is
   taken out, as `list[i64]` has since G3d. So such a bug can't print a gap, and doesn't stop the
   program either.
