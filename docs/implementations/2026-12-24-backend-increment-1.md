@@ -55,6 +55,11 @@ inside one of them.
 | `compiler/backend/body.efe`, `program.efe`, `backend_check.efe` | The stack probe, and `Input.options` with the frames that a test asks for (G3). |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs`, `mod.rs` | Two rules more, on `N` and on the addresses that Windows gets, with their planted cases. A program of a test can have larger frames (G3). |
 | `crates/efe_cli/tests/backend_text.rs`, `backend_run.rs`, `backend_files/frames.efe`, `probes.s`, `tools/compile.efe` | The tests of G3: see [there](#g3). |
+| `compiler/backend/addresses.efe`, `program.efe` | The third net for counts: the addresses and objects that the runtime gives to `raw`, in every `compile` (G4). |
+| `compiler/backend/read.efe`, `backend_check.efe`, `calls.efe` | Broken IR is shown with its place in the IR and in the source. A wrong or missing function of the runtime has a place too (G4). |
+| `crates/efe_cli/tests/backend_text.rs`, `backend_files/addresses/`, `tools/addresses.efe`, `tools/compile.efe` | The tests of G4: see [there](#g4). |
+| `compiler/backend/facts.efe` | `const` on `()` is covered. It was forgotten in G1, and G5 found it. |
+| `crates/efe_cli/tests/backend_common/random.rs`, `mod.rs`, `backend_files/tools/ops.efe`, `backend_text.rs`, `backend_run.rs` | Random programs, and the stack walk (G5): see [there](#g5). |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -392,7 +397,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 - **A place for every refusal of the runtime.** A wrong signature and an unknown function of `raw` have none today. They get the function's line. A function that isn't there gets its file.
 - **What the reader refuses:** the driver shows the place in the IR file, and on a second line where that comes from, as in `runtime/output.efe:20:31`, for both files. It reads it off the end of the IR's line, because after a parse error there is
   no module to ask. A line without a place, such as `yield`'s without one or the end of the file, has only the first.
-- **Tests, on every system:** the design's right files and its 87 planted cases with the message of each, in a file that may not call `plain`, `numbers`, `fresh` and `link`, and in one that may; its 17 uses of `raw.frame()`; the real runtime, which
+- **Tests, on every system:** the design's right files and its 89 planted cases with the message of each, in a file that may not call `plain`, `numbers`, `fresh` and `link`, and in one that may; its 17 uses of `raw.frame()`; the real runtime, which
   passes; and faults in the real runtime's files, through `compile`, because the lists of files there are not those of the cases. The driver with a broken program, a broken runtime, and both.
 - The design's model (`net.py`) accepts today's runtime with today's list of entries (run before this was written). Without `output` in the list for `plain` it refuses four functions.
 
@@ -669,6 +674,14 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   scan is a test, and `cut.efe` runs whenever the backend does.
 - **backend-21. One table has an op's code, its checks, and their reports** (`Code` in `scalar.efe`). `body.efe` adds the cold blocks from it, and `can_fail`, which finds the calls of
   `rt.fail.internal`, asks it too. *Instead of* a second list of ops that can fail, which could differ from the first.
+- **backend-30. The stack walk replaces `fn.walk` in the finished text,** as the cases do with `fn.which`. So the backend needs no option for it, and the walk stands in a frame like any other. *The other choice* was a stub in `raw.s` that only a test
+  calls.
+- **backend-29. The random programs are made in Rust, from fixed seeds, with a checked-in hash of each,** and `EFE_SEEDS` gives other seeds. *Instead of* checked-in programs: git may change a line end or a byte-order mark, and both are in the programs on purpose.
+  *Instead of* one more ignored test: CI's step for the large tests would have run it by itself, for minutes.
+- **backend-28. The place behind an error in IR is read off the end of the IR's line** (`read.efe`). After a parse error there is no module that could be asked. A line that has no place gives only the first line of the message.
+- **backend-27. The third net refuses more than the design's model in two cases.** An address that starts with the variable of a loop or of a pattern, and an object that is one: the design's text allows neither, and its model lets the first pass. And a function of `raw`
+  without a row is refused where it is declared, not only where something calls it.
+- **backend-26. `addresses.efe` is a file of its own, and has the rows of later increments already.** The design's cases use them, so they could be taken over unchanged. No program gets them by this: `calls.efe` still refuses a function that it doesn't know.
 - **backend-25. `Input.options.frames` gives a function of the program a larger frame than it needs,** by its name. It is a struct with one field, because the owner accepted "options for tests"
   as departure 13, and the driver passes an empty one. It can only make a frame larger, so no option can break a program.
 - **backend-24. `compile` gives the need of stack along with the text.** Only a test reads it. *The other choice:* nothing, and then a wrong frame in the runtime's part would stay
@@ -1121,6 +1134,35 @@ meanwhile, so the numbers for `backend_run` are rough. On `backend_text`, which 
 - The native tests of G3 anywhere but on Windows, since they don't exist elsewhere. Nothing here ran on an older Windows either.
 - **A function of the runtime with a frame of 4,096 bytes or more.** None has one, and the test's option reaches only the program. That it would get a probe is read: the same code prints both.
 - The real programs in a debug build.
+
+### G4
+
+**What is in** (20f03b2, and the tests of 3878a19 and 25c11bf; its plan is 404fc27):
+
+- **The third net,** `addresses.efe`: which file of the runtime may call which function of `raw`, and what it may give as an address or as an object. It looks at the whole runtime in every `compile`, not only at what the program reaches.
+- **Every refusal of the runtime has its place** in the runtime's file. Broken IR has two: `runtime.ir:41:3: why`, and on a second line where that comes from, as in `runtime/output.efe:20:5`.
+
+**The owner's two points** (all on text, for every system; run here on Windows):
+
+| Point | How |
+|---|---|
+| **1. A runtime whose IR breaks a rule is refused with its place** | **What the reader refuses:** `refuses_broken_ir_with_both_places` has IR that doesn't parse and IR that breaks a rule, each with both places, and `the_driver` does it with files. **The third net:** the 89 planted functions of the design's author and 30 of my own, each with the whole message, in a file that may call `plain`, `numbers`, `fresh` and `link` and in one that may not (`the_third_net`). Its nine right files pass. 17 uses of `raw.frame()` in a file that may call it and in one that may not. Five faults in real files of the runtime, each with its line (`the_third_net_on_the_runtime`). **The real runtime passes unchanged** |
+| **2. The program's own IR still gets its own errors** | The same tests with a broken program, with a broken runtime, and with both: then the program's comes first, with the program's place |
+
+**The order of errors:** the program's IR as the reader sees it; the runtime's; what the program has that isn't covered; `raw.s`; a function of the runtime that is missing or has another signature; the third net; what the runtime has that isn't covered; the program's stack.
+**So the program's own error comes before any of the runtime's, except for the stack:** that sum needs the frames of the runtime.
+
+**Two rules of the owner's list** are among the cases: only `report.efe` may call `raw.frame()`, and it only reads (nothing but the loads and `plain`); and a function of `raw` without a row is an error.
+
+**Different from the design:** the two cases of backend-27, both stricter. **From the plan:** the design has 89 planted cases, not 87.
+
+**Compared with the design's model:** the same verdict on all 119 cases, but for those two. The model also accepts today's runtime (96 functions).
+
+**42 faults,** one at a time (`rest\f_g4.py`, release). 41 were noticed at once. The other one looked at the objects of a caller in one round only: 25c11bf has a test for it, and there it is noticed.
+
+**Time:** one `compile` of a small program took 0.95 s of processor time with the net and 0.90 s without (release, the median of six pairs, other work running beside it).
+
+**Not checked:** functions of later increments beyond the design's cases. The net has their rows, and nothing in the runtime uses them.
 
 ## 7. Related Docs
 
