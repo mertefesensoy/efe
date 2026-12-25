@@ -1,14 +1,14 @@
 # The native backend, increment 1: the first executable
 
 - **Date:** 2026-12-24
-- **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and waits for its check and the
-  owner's review. Nothing after it is started
+- **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
+  checked it. Its findings are [worked in](#after-the-independent-check). It waits for the owner's review, and nothing after it is started
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed at the end of the slice is 394db8e.** From there
-the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
+planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the independent check is a5a481e** (before that, 394db8e).
+From there the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
 says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
 Decisions are called `backend-1`, `backend-2` and so on.
@@ -36,15 +36,15 @@ inside one of them.
 | `compiler/backend/body.efe`, `scalar.efe` | Loops, variables, conversions, `!`, numbers of `u64`, and the runtime's own way to fail. Only the runtime's role has them (S2). |
 | `compiler/backend/calls.efe`, `runtime/raw.efe` | The table of runtime functions, and what replaces a call of `raw` (S2). |
 | `compiler/backend/program.efe` | `compile`: the program's functions (S1), then `_start`, what the program needs of the runtime, the unwind tables and the sections (S3). |
-| `compiler/backend/cut.efe` | Cuts `raw.s` into functions, and checks its rules line by line (S3). |
+| `compiler/backend/cut.efe` | Cuts `raw.s` into functions, and checks its rules line by line (S3). Since the check also that Windows gets its 32 bytes. |
 | `runtime/raw.s` | `copy`, three stubs for Windows, the runtime's variables and the buffer (S3). |
 | `runtime/runtime.efe`, `start.efe`, `output.efe`, `print.efe` | Start and end, the buffer, printing (S3). |
 | `runtime/report.efe` | The report of an error: frames, places, the source line, carets, help and notes (S4). |
 | `runtime/wide.efe` | Exact sums of two words, and their decimal digits, in plain Efe (S4). |
 | `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
-| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the 26 tests for every system (S1 to S5). |
-| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). |
-| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5). |
+| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the 26 tests for every system (S1 to S5). Since the check: the eight bytes of the unwind record. |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. |
+| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check two more, `reports_from_two_files` and `stdout_goes_out_late`. |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -141,29 +141,32 @@ wait for that.
 **The function everything goes through.** It is pure: no file access, no clock, no randomness.
 
 ```efe
-// compiler/backend/program.efe
+// compiler/backend/data.efe
 pub struct File { label: str; path: str; text: str; }
+
+// compiler/backend/program.efe
 pub struct Input {
     program: m.Module;
     runtime: m.Module;
-    raw: str;             // the text of runtime/raw.s
-    files: list[File];    // the program's source files. The entry file's label is ""
-    options: Options;     // for tests only: see "The large frame"
+    raw: str;                  // the text of runtime/raw.s
+    files: list[data.File];    // the program's source files. The entry file's label is ""
 }
-pub fn compile(i: Input) -> Result[str, Problem]
+pub fn compile(i: Input) -> Result[str, str]
 ```
+
+**This is what the code has. Planned with G3:** a field `options`, for tests only. See "The large frame" below.
 
 - It takes modules that `check.check` has accepted, and relies on what `module.efe` promises then.
 - The result is one text in the assembly dialect. The same input gives the same text.
-- A `Problem` is one line, `main.efe:12:5: why`, as in section 3.
+- An error is one line of text, `main.efe:12:5: why`, as in section 3 (backend-12).
 - **What isn't covered is found first, by a pass of its own** in `facts.efe`. It goes through the globals, and then through the signature,
   the variables and the ops of each reached function, in the text's order. It gives a list, and `compile` reports the first entry. So
   nothing is printed for a program that is refused, and one place says what is covered.
 - A program without `main` is refused: ``main.efe: this program has no `fn main()` ``. `efe run` refuses it too.
 
 **Roles.** A module's role comes from the field of `Input` it stands in. It is passed on as an argument,
-`Role.Program` or `Role.Runtime`, to the two places that need it: `names`, for the prefix, and `calls`,
-which looks up a replacement for `raw` only in the runtime's role. Nothing in an IR file can set it, and no
+`Role.Program` or `Role.Runtime`: to `names` for the prefix, to `calls`, which looks up a replacement for `raw` only in the
+runtime's role, to `facts` for what is covered, and to `data` and `body` for places. Nothing in an IR file can set it, and no
 name is compared to find it. The driver goes by the position of its arguments:
 
 ```text
@@ -180,22 +183,25 @@ does.** Goldens hold only that part.
 needs". The slice has `rt.start.begin`, `rt.start.finish`, `rt.print.int`, `text`, `space` and `line`,
 `rt.fail.add_i64` and `rt.fail.internal`.
 
-- `calls.efe` holds them as a table: the name, the words of the arguments and of the result, which
-  arguments it takes, and whether it returns. **`compile` first compares each row with the runtime's IR.** So a
-  signature that differs is an error on every system, and not a crash on Windows.
+- `calls.efe` holds them as a table, `CALLED`. A `Row` has the name, the types of the arguments and the type of the result, as the IR
+  has them. **`compile` first compares each row with the runtime's IR.** So a signature that differs is an error on every system, and
+  not a crash on Windows.
+- **The table doesn't say which arguments a function takes, or whether it returns.** No function takes one so far, as a comment above the table says. *Planned
+  with increment 3:* a column for it, together with the first function that takes an argument. That no `rt.fail.…` returns is known in `body.efe`,
+  which prints an `int3` after the call.
 - An op of a program whose `rt.fail` function isn't in the table yet is refused, like one of a later
   increment. So the runtime can't be behind the generator without a message.
 - **Ownership:** every text of increment 1 is a constant with count 0. A `str` can be a parameter, a variable,
-  a result and the value of an `if`, and nothing has to be counted. This ends with increment 3. The table
-  already says what is taken: nothing, since printing borrows.
+  a result and the value of an `if`, and nothing has to be counted. This ends with increment 3. **In the slice a program has a text only as an
+  argument of `print`.** The other four are planned with G1.
 
 **Counts.** No code of increment 1 reads or writes the first 4 bytes of an object. `count.efe` comes with
 increment 3, and is then the only file that prints such an instruction. The second net of section 6, the
-scan of the text, runs from the slice on. The third, on the runtime's IR, comes with piece G4, and the
+scan of the text, runs from the slice on, in the tests. The third, on the runtime's IR, comes with piece G4, and the
 runtime's code uses `raw.plain` from the start, as it asks. The first net needs a count to change, so it
 comes with `count.efe`.
 
-**Places** are those of section 9. `data.place(label, loc)` makes one, and equal ones only once.
+**Places** are those of section 9. `data.place(d, role, label, loc)` makes one, and equal ones only once.
 
 - `places.0`, 12 bytes: the line's index, the column in characters, the number of carets.
 - `lines.0`, 16 bytes: offset and length of its text, the line's number, the file's index.
@@ -226,8 +232,10 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
   file leaves `.text`. **After coming back to `.text`, the first statement must be a label that isn't local.** Anything else is an error with
   its line, because the contract would let the old function go on there. A test has a file for each case: an instruction, a local label, and a new
   function.
-- It has the common prologue, then at most one `sub rsp, N`, with `N` a multiple of 16 up to 4,080. The backend checks that and
-  takes `N` for the stack's need.
+- It has the common prologue, then at most one `sub rsp, N`, with `N` a multiple of 16 up to 4,080. The backend checks that.
+  *Planned with G2:* `cut.efe` gives the `N` of each function along, for the stack's need.
+- **A function that calls Windows has an `N` of at least 48:** Windows may write to the 32 bytes from `rsp` on, and the function's place stands above them. No
+  function copies `rsp` or `rbp`, or jumps out of itself. All three are checked as well (backend-20).
 - The backend adds the padding, the label `end.<n>` and the entry in `.pdata`, as for its own functions. The file has none of them.
 - One that isn't reached isn't printed. One of them may call another, and that reaches it too. It may call no function in Efe (backend-14).
 - Functions, variables and constants are all called `rt.raw.<name>`, since a `const.3` could meet one of the backend's.
@@ -241,18 +249,25 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 
 - goldens of the program's part of the text, and the same text twice in one process;
 - refusals, each with its exact message;
-- the scan for counts on every text;
-- one whole text through `assemble`: no error, nothing from `object.broken`, and one entry in `.pdata` for each
-  function, from its label to its own `end.<n>`. **Only this test can notice** a function without an entry, or an entry that ends too early: the
-  writer refuses broken records, but can't know which functions there are;
+- the scan for counts on `raw.s`, on the whole text of `slice.efe`, and on the goldens `slice.s` and `calls.s`. On Windows also on the whole text of each
+  program that a test runs, before the test changes it. **Not on `regions.s`:** it has `raw.frame()` in a function of the test's own, so it isn't the text of a program;
+- one whole text through `assemble`: no error, nothing from `object.broken`, one entry in `.pdata` for each
+  function, from its label to its own `end.<n>`, and the eight bytes of the record in `.xdata`. **Only this test can notice** a function without an entry, an
+  entry that ends too early, or a record that names another register: the writer refuses broken records, but can't know which functions there are or what they do;
 - `wide.efe` in the interpreter, against Rust's `u128`;
 - every IR golden of `crates/efe_ir/tests` through `compile`. It must give a text or a refusal, and never stop the interpreter. Only 22
   of the 41 have a `main`, and 10 have a global (counted), so `compile` alone would look at few ops. Therefore the test also asks
   the pass above for its whole list, with every function counted as reached.
 
 **On Windows** (`backend_run.rs`): the program's stdout, stderr and status against those of the `efe` command that
-Cargo built (`CARGO_BIN_EXE_efe run`). Nothing expected is written down by hand, **with three exceptions,** where the interpreter has
-another text or none: the first two [known differences](#known-differences-from-the-interpreter), and an internal error of the runtime.
+Cargo built (`CARGO_BIN_EXE_efe run`). Nothing expected is written down by hand, **but for these results,** where the interpreter has
+another one or none:
+
+- the [known differences](#known-differences-from-the-interpreter): the text of an error of stdout, arguments that `main` doesn't take, the status when stderr can't be
+  written, with and without a stdout, and the status after a reader has gone;
+- the three internal errors of a runtime with a fault put in;
+- the four tests whose stub in `raw.s` is changed, so that Windows seems to answer something else: `writes_in_small_parts`, `stops_if_nothing_is_written`,
+  `runs_without_stdout` and `ends_quietly_without_a_reader`.
 
 **One program, many cases.** An error ends a process, so 60 errors would need 60 programs, which is slow twice:
 
@@ -274,7 +289,7 @@ hands the `Object` straight to the writer. The object's text form isn't needed. 
 runs them side by side. Each then reads the runtime's IR again, which costs processor time and saves waiting.
 
 **The large frame.** 65,968 bytes are about 8,200 homes: some 25,000 lines of IR and at least 8,200 of assembly, so
-minutes in a debug build. Therefore `Options` can give a function, by name, a larger frame than it needs. One
+minutes in a debug build. Therefore, *planned with G3,* an option can give a function, by name, a larger frame than it needs. One
 program then has frames of 4,080, 4,096 and 65,968 bytes. This shows that the probes are right for such a frame. It
 doesn't show that the size itself is computed right. A function that really has 520 homes tests that, and once,
 by hand in a release build, one with 8,200. If `_start`, `main` and the runtime need more than what 65,968 bytes leave, the
@@ -339,13 +354,13 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 
 | Piece | What | Tests |
 |---|---|---|
-| G1 | `i64`, `u64`, `u8`: `+ - * / %`, `neg`, `not`, comparisons, conversions among the three. `bool`: `==`, `!=`, `!` | `values`: each op for each type at 0, 1, the edges and beside them. Goldens: one function for each op and type |
-| R1 | `uint`, `bool`, `()`, labels, an empty `print`, text with quotes, tabs, NUL and letters outside ASCII | `values` |
+| G1 | `i64`, `u64`, `u8`: `+ - * / %`, `neg`, `not`, comparisons, conversions among the three. `bool`: `==`, `!=`, `!`. What so far only the runtime has: `while`, variables, and an `if` with a value. `str` as a parameter, a variable, a result and the value of an `if`. **`unreachable`,** which stands behind an `if` whose arms both return, and with it an `if` on `never`: the slice refuses it with ``can't compile `if` on `never` yet`` | `values`: each op for each type at 0, 1, the edges and beside them. Goldens: one function for each op and type. For `unreachable`: both arms return, one of them returns, and the same inside another `if` and at the end of a loop |
+| R1 | `uint`, `bool`, `()`, labels, an empty `print` (the slice refuses it with ``can't compile `print` without a value yet``), text with quotes, tabs, NUL and letters outside ASCII | `values` |
 | R2 | Every message of section 12's table, with its hint | `stops`: each op and type on both sides of each limit. For products also both sides of 2^127, and the largest one |
-| R3 | The report: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 callers. With 11 the last line is `= note: and 1 more call`, without the `s`, and with 12 `and 2 more calls` (run). An internal error, from a runtime with a fault put in for the test, and a second one while the first is reported | `stops`, `modules`, `calls` |
+| R3 | The report, where `reports` and `reports_from_two_files` don't have it yet: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 callers. With 11 the last line is `= note: and 1 more call`, without the `s`, and with 12 `and 2 more calls` (run). An internal error, from a runtime with a fault put in for the test, and a second one while the first is reported | `stops`, `modules`, `calls` |
 | R4 | Writing: more than the buffer holds, a closed pipe, no stdout, one that can't be written, a report after output that is still in the buffer | `values` and `stops`, with the handles that the test gives them |
-| G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, `main` calling itself, directly and through another function. "Blocks and stack" below |
-| G3 | Stack probes, up to eight pages and as a loop | Text for `N` of 4,080, 4,096, 32,768 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
+| G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, for which `cut.efe` gives the `N` of each function in `raw.s` along, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, `main` calling itself, directly and through another function. "Blocks and stack" below |
+| G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | Text for `N` of 4,080, 4,096, 32,768 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
 | G5 | Unwind tables under load, and generated programs | A stack walk with `RtlCaptureStackBackTrace` from 60 calls deep names the right functions. Random programs, as cases of one `.exe`, against the interpreter, and more of them by hand in release through `heavy.sh` |
 
@@ -522,13 +537,24 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   itself, and stops at the first line that breaks a rule. A `call rt.…` of a function in Efe, which the plan allowed, is refused: no stub needs it, and the check for a cycle in the
   runtime doesn't see such a call.
 - **backend-15. Whether stdout goes out at each line end is decided in one function,** `line` in `output.efe`. So far it goes out when the buffer is full, before a
-  report, and at the end. The owner may still choose lines, as in the interpreter, and that would be one more line there.
+  report, and at the end. The owner may still choose lines, as in the interpreter, and that would be one more line there. What a user can see of it is the fifth of the
+  [known differences](#known-differences-from-the-interpreter).
 - **backend-16. While an error is reported, the handle of stdout in the runtime's variables is 0.** That tells `flush` that nothing more can be said if
   stderr can't be written. A comparison of both handles wouldn't do, since a parent process can give one handle for both.
 - **backend-17. An exact result has a sign and 128 bits,** as two words and nine digits at a time (`wide.efe`). A sum of two `i64`s needs 65 bits: -2^63 - 2^63 is -2^64.
   G1 will need the full width for products, and the test compares it with Rust's `u128` already.
 - **backend-18. One `.exe` serves all cases of a program.** After the scan and the check of the unwind entries, the test replaces `fn.which` with a body that reads the case's number from the
   environment. That body is the only code in a native test that the backend didn't print.
+
+**Decisions after the independent check:**
+
+- **backend-19. The scan asks two things about the stack that section 6 doesn't spell out.** An operand from `rsp` stands only behind the `sub rsp, N`, because before
+  it `[rsp]` is the saved `rbp`. And the lines of the epilogue stand together, `lea rsp, [rbp]`, `pop rbp` and `ret`, without the first only in a function without an `N`: after
+  the `lea`, `[rsp]` is the saved `rbp` again. Section 6 says that an operand from `rsp` lies within the function's `N` bytes, so this follows from it. But the model of
+  the design's author takes `mov qword ptr [rsp], rax` in both places (run, `rsp_hole.py`).
+- **backend-20. `cut.efe` refuses what a stub could do wrong without a test noticing:** less than 48 bytes in a function that calls Windows, a copy of `rsp` or
+  `rbp`, and a jump out of the function, by which a stub could reach Windows without a call. *The other choice* for the 48 bytes was a rule of the scan. But the
+  scan is a test, and `cut.efe` runs whenever the backend does.
 
 ### Where the plan departs from the design
 
@@ -602,8 +628,28 @@ it writes up to 65,536 bytes at once (section 11), and the other way round, beca
 **Until increment 3, a console may show letters outside ASCII wrongly** (section 11). The program writes UTF-8 through `WriteFile`, and `WriteConsoleW` comes later. In a pipe or a file the bytes are right. Nothing was tried on
 a console.
 
-**A fourth one was found in S5, and the owner hasn't seen it yet:** if stderr can't be written, `efe run` ends with status 101 after an error, because `eprint!` panics (run, with a handle that may only be
-read). The native program ends with 3, as section 11 says. The test pins 3 for it, and compares only stdout.
+**A fourth one was found in S5: if stderr can't be written, `efe run` ends with status 101 after an error,** because `eprint!` panics. With handles that may only be read (run, `late.py`):
+
+| Can't be written | `efe run` | Native |
+|---|---|---|
+| Stderr, and the program stops with an error | 101 | 3, as section 11 says |
+| Stdout and stderr | 101 | 2, the status for an error of stdout |
+
+The test `streams` pins 3 and 2. For the first it also compares stdout. The first row was reported with the slice, the second came with the independent check.
+
+**A fifth one was found by the independent check: stdout goes out late. The owner decides whether it stays,** and until then the behaviour isn't touched. The
+interpreter writes each line at once. A native program writes when 65,536 bytes are full, before a report, and at the end (backend-15). That has two effects:
+
+| What happens | `efe run` | Native |
+|---|---|---|
+| **Another exit status.** A program prints a line, computes for some seconds, prints another line and stops with an error. Its reader closes the pipe after the first line, as `head -n 1` does (10 runs each) | Status 0 and nothing on stderr. The second line meets a reader that is gone, which is no error | Status 3 and the report. Both lines go out together before it, while the reader is still there |
+| **Lost output.** A program like it is ended from outside while it computes (one run each) | Stdout has the first line | Stdout is empty |
+
+It needs no unusual parent process. It will show more often from increment 2 on, when loops can run for minutes (expected). So the design's sentence that a program whose
+reader leaves "ends quietly with status 0, as in the seed" doesn't hold here.
+
+**What the answer changes:** if stdout is to go out at each line end, `line` in `runtime/output.efe` gets the line `flush();`, and `NATIVE` becomes `QUIET` in the test
+`stdout_goes_out_late`. Tried in the committed sources and undone: with the first change alone, that test fails and the other 40 pass. With both, all 15 of `backend_run` pass, and that test five more times. With 10 runs of a release build, status 0 and nothing on stderr, as in the interpreter. The checker measured about 2 millionths of a second more for each line into a pipe, and 7 into a file, on a busy machine.
 
 ### Questions about the design
 
@@ -704,6 +750,37 @@ from the runtime. The plan estimated 4,700 for all of increment 1, with a throwa
 larger than estimated.
 
 **Not checked in the slice:** any run on another machine, Linux and macOS (only CI will show them), a console as stdout (the tests have pipes and files), a pipe that doesn't wait, and any timing on a quiet machine.
+
+### After the independent check
+
+The check of 3045607 found no program that is compiled wrongly, and none that the backend crashes on. This is what came of its findings:
+
+| Finding | Now |
+|---|---|
+| 1. The late stdout | The fifth known difference, and the test `stdout_goes_out_late`. The behaviour is as before |
+| 2. This page described an interface that wasn't built | Corrected above, each row of the review's table, and what is only planned has its piece. Two more statements of the same kind were found on the way: that the backend takes `N` from `raw.s`, and that a program may have a `str` anywhere |
+| 3. No test looked at the unwind record | `well_formed` compares its eight bytes, in every text that a native test runs and in that of `slice.efe` |
+| 4. Four wrong reports that no test noticed | `reports_from_two_files` |
+| 5. The 32 bytes for Windows | `cut.efe`, with six wrong versions of `raw.s` more (backend-20) |
+| 6. Small things | `print()` has a message of its own, G1 has `unreachable`, the long lines are shorter. **The comment on `()` was right:** `fn s(x: (), y: i64)` isn't Efe, the parser wants a type there (run with a24b0b4, and in the checker's own `t6.txt`). An untyped parameter and one of type `T` are refused. Only IR written by hand can have one, and then both sides count a word for it (run). The comment says so now |
+| 7. The scan | It follows a5a481e, with backend-19 |
+
+**The scan's cases:** 162 wrong pieces, 6 that need a mark, 34 right ones, and 9 that the design says it can't see. Each wrong piece has exactly one line that is found, and `EFE_SHOW=1` prints why. I read that list once: each is found for the reason
+it was planted for. 30,000 random pieces with three sets of marks each went through this scan and the author's model (`scan2\diff2.py`, a copy of the checker's script with whole
+prologues, epilogues and copies added). With both marks allowed, the model alone found something only in lines with `rt.free.object` (641), whose rule begins with increment 3. This scan alone found something
+in 1,972 pieces. By kind these are operands from `rsp` and `rbp` where the function has no `sub rsp` or it comes later, epilogues that aren't whole, and a few lines behind one that is
+wrong already. It also finds nothing in the 397 lines of the design's listings but for those that are cut out of a function, and the three kernels, which `BYTES` doesn't have yet.
+
+**39 faults were planted,** one at a time in the committed sources (`_lead\probes\backend\s5\plant3.py`, results in `plant5.log`). First the nine of the review that nothing had
+noticed: all are now. Then five in `cut.efe` and `facts.efe`, with both test files after each, and 25 in the scan itself, with the six tests that use it. Among those are rules made too strict as well as too
+loose. One wasn't noticed at first: a function without a `sub rsp` that takes the `N` of the next one. It has a planted case now, and was planted again. The review's two faults without an effect weren't repeated.
+
+**The whole suite** at 22fc482, a debug build on Windows, through `heavy.sh`: 1,264 passed, none failed, and 1 ignored, which isn't one of the backend's. In it, `backend_text` took 23 s with 26 tests, and
+`backend_run` 18 s with 15. `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` find nothing. After that commit only this record changed. There are 16 `.exe` files now.
+
+**Not checked:** the 51 earlier faults and the 36 random programs weren't repeated, since the backend prints the same as before: the whole text of `slice.efe`, with the runtime, is byte for
+byte that of 3045607 (compared), and the goldens didn't change. Nothing was run on
+Linux, macOS, another Windows or a console. The late stdout was timed on a busy machine: the test needs the reader to close its pipe within about a second.
 
 ## 7. Related Docs
 
