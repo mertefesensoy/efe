@@ -2765,7 +2765,7 @@ and its names are free.
 |---|---|
 | `rt.start.begin()` | Asks for the handle of stdout. `_start` calls it first |
 | `rt.start.finish(status: u64)` | Ends the program. It writes the buffer first, which is empty after a `print` |
-| `rt.print.int(v: i64)`, `rt.print.uint(v: u64)`, `rt.print.bool(v: bool)` | One value. `uint` is also for `u8` |
+| `rt.print.int(v: i64)`, `rt.print.uint(v: u64)`, `rt.print.boolean(v: bool)` | One value. `uint` is also for `u8`. It isn't named `bool`, because in a file with such a function that name no longer means the type |
 | `rt.print.text(s: u64)` | The bytes of a text, as they are, without quotes. Also for `()`, which a function without a result gives, and for the name of an argument: `print(n: 4_i64)` prints `n: 4`, and `print(s: "")` prints `s: ` with the space |
 | `rt.print.space()`, `rt.print.line()` | Between two values, and at the end. `line` also writes the buffer (section 11) |
 | `rt.fail.add_i64(a: i64, b: i64)`, `sub_i64`, `mul_i64` | An overflow. The function computes the exact result again for its message |
