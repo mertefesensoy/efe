@@ -731,6 +731,33 @@ fn the_third_net() {
     assert_eq!(got, want);
 }
 
+/// What a parameter is goes on to the callers, one function in each round if the callers stand
+/// first. Addresses and objects are each alone here, since one of them would keep the net going
+/// for the other.
+#[test]
+fn the_third_net_goes_on_to_the_callers() {
+    let read = |_: &str| text(&file("addresses/raw.efe"));
+    let chain = |given: &str, last: &str| {
+        let src = format!(
+            "import raw;\nfn start(xs: u64) {{ f1({given}); }}\nfn f1(p: u64) {{ f2(p); }}\n\
+             fn f2(p: u64) {{ f3(p); }}\nfn f3(p: u64) {{ {last}(p); }}\nfn main() {{ }}\n"
+        );
+        let mut args = vec![ir(&src, &read), "start".to_owned()];
+        args.extend((0..5).map(|_| String::new()));
+        let mut got = net(&args);
+        got.retain(|line| !line.starts_with("raw:"));
+        got
+    };
+    assert_eq!(
+        chain("xs", "raw.load8"),
+        [":2: generated code calls `start`, so its parameter 1 can't be an address"]
+    );
+    assert_eq!(
+        chain("xs + 16", "raw.keep"),
+        [":2: argument 1 of `f1` is an object, so it can't come from `add`"]
+    );
+}
+
 /// The runtime passes as it is, with the backend's own lists. The file that asks for a frame
 /// can only read from it.
 #[test]

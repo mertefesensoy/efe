@@ -504,9 +504,5 @@ pub fn case119(xs: u64, n: u64) -> u64 { raw.matmul_f32_16(xs + 32, n + 32, 1, 1
 fn outer(at: u64) -> u64 { middle(at) }
 fn middle(at: u64) -> u64 { inmost(at) }
 fn inmost(at: u64) -> u64 { raw.load32(at + 2) }
-// This way is longer than the one above. So the net has to go on for the objects alone.
-fn outer_object(p: u64) { object2(p); }
-fn object2(p: u64) { object3(p); }
-fn object3(p: u64) { object4(p); }
-fn object4(p: u64) { object5(p); }
-fn object5(p: u64) { raw.keep(p); }
+fn outer_object(p: u64) { middle_object(p); }
+fn middle_object(p: u64) { raw.keep(p); }
