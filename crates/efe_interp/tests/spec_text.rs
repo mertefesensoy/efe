@@ -8,6 +8,7 @@ mod common;
 use common::{error, run};
 
 /// What a program must do.
+#[derive(Clone, Copy)]
 enum Gives<'a> {
     /// It prints these lines.
     Prints(&'a str),
@@ -1648,6 +1649,313 @@ fn the_type_of_a_weak_integer() {
             (
                 "print(-(hide([-A, A]) + hide([0, 1])) + hide([1, 0]));",
                 Stops("no integer type holds both"),
+            ),
+        ],
+    );
+}
+
+/// What only untyped arguments settle (decision 314). `element_types.rs` runs every pair of
+/// them, in both orders and with every bound.
+#[test]
+fn weak_arguments() {
+    // `f` prints its arguments, and `is` says in an error which type `D` is, the text's `E`.
+    const F: &str = "
+fn f(x: tensor[D; N], y: tensor[D; N]) { print(x, y); }
+fn is(x: tensor[D; N], y: tensor[D; N]) { let t: bool = hide(x); }
+fn fl(x: tensor[D; N], y: tensor[D; N]) where D: float { print(x, y); }
+fn int(x: tensor[D; N], y: tensor[D; N]) where D: int { print(x, y); }
+fn ty[type T](x: list[T], y: list[T]) { let t: list[str] = hide(x); }
+fn big(x) -> _ { x + 9223372036854775807 }
+";
+    let check = |sentence: &str, cases: &[(&str, Gives)]| {
+        for (call, gives) in cases {
+            let program = format!("{F}fn main() {{ {call} }}");
+            says(sentence, &[(&program, *gives)]);
+        }
+    };
+    check(
+        "Where only weak arguments could settle a type variable `T`, they stay weak, and so do \
+         their items, as in `list[T]`.",
+        &[
+            (
+                "ty(hide(push([], hide(1))), hide(push([], hide(2))));",
+                Stops("but it is `list[{integer}]`"),
+            ),
+            (
+                "ty(hide(push([], hide([1.5]))), hide([]));",
+                Stops("but it is `list[tensor[{float}; 1]]`"),
+            ),
+        ],
+    );
+    check(
+        "If one of them is a float, `E` is `f32`. It is `f64` only if a finite value is beyond \
+         the finite range of `f32`, so that it doesn't round to a finite `f32`. Lost precision \
+         doesn't count, and neither do infinities and NaN.",
+        &[
+            ("f(hide([1]), hide([1.5]));", Prints("[1.0] [1.5]")),
+            ("f(hide([1.5]), hide([1]));", Prints("[1.5] [1.0]")),
+            ("is(hide([1]), hide([1.5]));", Stops("`tensor[f32; 1]`")),
+            ("is(hide([1]), hide([1e300]));", Stops("`tensor[f64; 1]`")),
+            ("is(hide([1e300]), hide([1]));", Stops("`tensor[f64; 1]`")),
+            // It rounds to the largest `f32`, and the next one doesn't round to a finite one.
+            (
+                "is(hide([3.4028235e38]), hide([1]));",
+                Stops("`tensor[f32; 1]`"),
+            ),
+            (
+                "is(hide([3.4028236e38]), hide([1]));",
+                Stops("`tensor[f64; 1]`"),
+            ),
+            (
+                "f(hide([16777217]), hide([1.5]));",
+                Prints("[16777216.0] [1.5]"),
+            ),
+            (
+                "is(hide([1.0]) / 0.0, hide([1]));",
+                Stops("`tensor[f32; 1]`"),
+            ),
+            (
+                "is(hide([0.0]) / 0.0, hide([1]));",
+                Stops("`tensor[f32; 1]`"),
+            ),
+        ],
+    );
+    check(
+        "If all are integers and `f` doesn't bound `E` by `float`, `E` is `i64`. It is `u64` \
+         only if one is above the range of `i64`. If another is negative, no type holds both, \
+         and that is a runtime error.",
+        &[
+            ("is(hide([1]), hide([-2]));", Stops("`tensor[i64; 1]`")),
+            ("is(hide([1]), big(hide([1])));", Stops("`tensor[u64; 1]`")),
+            ("is(big(hide([1])), hide([1]));", Stops("`tensor[u64; 1]`")),
+            (
+                "f(hide([-2]), big(hide([1])));",
+                Stops("can't convert -2 to `u64`"),
+            ),
+            (
+                "f(big(hide([1])), hide([-2]));",
+                Stops("can't convert -2 to `u64`"),
+            ),
+        ],
+    );
+    check(
+        "If all are integers and `f` bounds `E` by `float`, `E` is `f32`. If `f` bounds it by \
+         `int`, a float is a runtime error.",
+        &[
+            ("fl(hide([1]), hide([2]));", Prints("[1.0] [2.0]")),
+            (
+                "fl(hide([1]), big(hide([1])));",
+                Prints("[1.0] [9.223372e18]"),
+            ),
+            (
+                "fl(hide([-2]), big(hide([1])));",
+                Prints("[-2.0] [9.223372e18]"),
+            ),
+            ("int(hide([1]), hide([2]));", Prints("[1] [2]")),
+            ("int(hide([1]), hide([1.5]));", Stops("which isn't `int`")),
+            ("int(hide([1.5]), hide([1]));", Stops("which isn't `int`")),
+        ],
+    );
+    check(
+        "A weak integer that `div` gives can't become a float here either. Where `E` is a \
+         float type, it is a runtime error.",
+        &[
+            ("f(half([7]), hide([1]));", Prints("[3] [1]")),
+            (
+                "f(half([7]), hide([1.5]));",
+                Stops("computed with `/` can't become `f32`"),
+            ),
+            (
+                "f(hide([1.5]), half([7]));",
+                Stops("computed with `/` can't become `f32`"),
+            ),
+            (
+                "fl(half([7]), hide([1]));",
+                Stops("computed with `/` can't become `f32`"),
+            ),
+        ],
+    );
+}
+
+/// Untyped items count like untyped arguments, and so does what an empty container carries.
+#[test]
+fn weak_items() {
+    const F: &str = "
+fn l(y: tensor[D; N], x: list[tensor[D; N]]) { print(y, x); }
+fn m(y: tensor[D; N], x: map[str, tensor[D; N]]) { print(y, x); }
+fn o(y: tensor[D; N], x: Option[tensor[D; N]]) { print(y, x); }
+fn b(y: tensor[D; N], x: Box[tensor[D; N]]) { print(y, x); }
+fn sub(y: tensor[D; N], x: map[str, tensor[D; N]]) where D: number {
+    print(x[\"a\"] / 2, x[\"a\"] - x[\"b\"]);
+}
+fn late(w: tensor[D; N], x: list[tensor[D; N]], y: tensor[D; N]) { print(w, x, y); }
+fn is(y: tensor[D; N], x: list[tensor[D; N]]) { let t: bool = hide(y); }
+";
+    let check = |sentence: &str, cases: &[(&str, Gives)]| {
+        for (call, gives) in cases {
+            let program = format!("{F}fn main() {{ {call} }}");
+            says(sentence, &[(&program, *gives)]);
+        }
+    };
+    let both = "hide(push(push([], hide([1])), hide([1.5])))";
+    let turned = "hide(push(push([], hide([1.5])), hide([1])))";
+    check(
+        "Weak items of a list, map, enum or struct count like weak arguments wherever the \
+         parameter's type names `E`. They help to settle `E`, and they then have that type. \
+         The order of the items doesn't matter.",
+        &[
+            (
+                "l(hide([1.5]), hide(push([], hide([1]))));",
+                Prints("[1.5] [[1.0]]"),
+            ),
+            (
+                "l(hide([1]), hide(push([], hide([1.5]))));",
+                Prints("[1.0] [[1.5]]"),
+            ),
+            (
+                "m(hide([1]), hide([\"a\": hide([1.5])]));",
+                Prints("[1.0] [\"a\": [1.5]]"),
+            ),
+            (
+                "o(hide([1.5]), hide(Option.Some(v: hide([1]))));",
+                Prints("[1.5] Option.Some(v: [1.0])"),
+            ),
+            (
+                "b(hide([1]), hide(Box(v: hide([1.5]))));",
+                Prints("[1.0] Box(v: [1.5])"),
+            ),
+            (
+                "l(hide(u8([1])), hide(push([], hide([300]))));",
+                Stops("can't convert 300 to `u8`"),
+            ),
+            (
+                &format!("l(hide([2]), {both});"),
+                Prints("[2.0] [[1.0], [1.5]]"),
+            ),
+            (
+                &format!("l(hide([2]), {turned});"),
+                Prints("[2.0] [[1.5], [1.0]]"),
+            ),
+            // They compute as tensors beside a float do.
+            (
+                "sub(hide([0.5]), hide([\"a\": hide([7]), \"b\": hide([2])]));",
+                Prints("[3.5] [5.0]"),
+            ),
+            (
+                "sub(hide([0.5]), hide([\"a\": hide([0.3]), \"b\": hide([0.1])]));",
+                Prints("[0.15] [0.20000002]"),
+            ),
+        ],
+    );
+    check(
+        "An empty container that carries no item type settles nothing; one that carries a type \
+         counts as its items would.",
+        &[
+            ("l(hide([1]), hide([]));", Prints("[1] []")),
+            ("m(hide([1]), hide([:]));", Prints("[1] [:]")),
+            (
+                "o(hide([1]), hide(Option.None));",
+                Prints("[1] Option.None"),
+            ),
+        ],
+    );
+    let written = "let e: list[tensor[u8; 1]] = [];";
+    let removed = "let e = remove(hide(push([], hide(u8([1])))), 0);";
+    let sliced = "let e = hide(push([], hide(u8([1]))))[0..0];";
+    for empty in [written, removed, sliced] {
+        check(
+            "If it carries a type such as `u8`, it counts like an argument with a type of its \
+             own: it settles `E`, and the weak arguments take that type.",
+            &[
+                (
+                    &format!("{empty} is(hide([1]), hide(e));"),
+                    Stops("`tensor[u8; 1]`"),
+                ),
+                (
+                    &format!("{empty} late(hide([1]), hide(e), hide([300]));"),
+                    Stops("can't convert 300 to `u8`"),
+                ),
+                (
+                    &format!("{empty} l(hide([1.5]), hide(e));"),
+                    Stops("(with D = u8"),
+                ),
+            ],
+        );
+    }
+    let gone = |item: &str| {
+        [
+            format!("let e = remove(hide(push([], {item})), 0);"),
+            format!("let e = hide(push([], {item}))[0..0];"),
+        ]
+    };
+    for (item, ty) in [
+        ("hide([1])", "`tensor[i64; 1]`"),
+        ("(hide([1]) + 9223372036854775807)", "`tensor[i64; 1]`"),
+        ("hide([1.5])", "`tensor[f32; 1]`"),
+        ("hide([1e300])", "`tensor[f32; 1]`"),
+    ] {
+        for empty in gone(item) {
+            check(
+                "If it carries only a weak type, there is no value that could need more: a weak \
+                 integer counts as one that fits `i64`, and a weak float as one that fits `f32`.",
+                &[(&format!("{empty} is(hide([1]), e);"), Stops(ty))],
+            );
+        }
+    }
+}
+
+/// Items that meet `E` inside a function: at its `return` and at an annotation.
+#[test]
+fn weak_items_in_a_body() {
+    const F: &str = "
+fn back(y: tensor[D; N], z) -> list[tensor[D; N]] { z }
+fn kept(y: tensor[D; N], z) { let a: map[str, tensor[D; N]] = z; print(a); }
+";
+    for (call, gives) in [
+        (
+            "print(back(f32([1]), hide(push([], hide([2])))));",
+            Prints("[[2.0]]"),
+        ),
+        (
+            "print(back(hide([1]), hide(push([], hide([2])))));",
+            Prints("[[2]]"),
+        ),
+        (
+            "print(back(u8([1]), hide(push([], hide([300])))));",
+            Stops("can't convert 300 to `u8`"),
+        ),
+        (
+            "kept(f32([1]), hide([\"a\": hide([2])]));",
+            Prints("[\"a\": [2.0]]"),
+        ),
+        (
+            "kept(u8([1]), hide([\"a\": hide([300])]));",
+            Stops("can't convert 300 to `u8`"),
+        ),
+    ] {
+        says(
+            "A weak number takes the return type's element type.",
+            &[(&format!("{F}fn main() {{ {call} }}"), gives)],
+        );
+    }
+}
+
+/// An integer `matmul` is exact, so the order of its products doesn't matter, and an error
+/// names the result.
+#[test]
+fn integer_products() {
+    says(
+        "**Integers** compute exactly, and a result outside the type is a runtime error, that of \
+         `neg` too.",
+        &[
+            (
+                "let m = -9223372036854775807_i64 - 1; let x = 9223372036854775807_i64; \
+                 print([m, m, m, m, m] @ [x, m, x, m, 2], [m, m, m, m, m] @ [m, m, x, x, 2]);",
+                Prints("0 0"),
+            ),
+            (
+                "let m = -9223372036854775807_i64 - 1; print([m, m, m] @ [m, m, m]);",
+                Stops("255211775190703847597530955573826158592 is outside"),
             ),
         ],
     );

@@ -748,9 +748,34 @@ declared with that parameter have.
   converts the weak ones that meet it (decision 268): an integer to any
   number type, a float to a float type. One that can't become it is a runtime
   error that names the argument and the type. The order of the arguments
-  doesn't matter. Where `f`'s bound is `float` and only weak integers meet
-  the variable, it is `f32`. Where only weak arguments could settle a
-  variable and it has no such bound, they stay weak.
+  doesn't matter. Where only weak arguments could settle a type variable `T`,
+  they stay weak, and so do their items, as in `list[T]`.
+- **Weak arguments alone.** Where no argument with a type of its own settles an
+  element-type variable `E`, the weak arguments that meet it settle it together
+  (decision 314):
+  - If one of them is a float, `E` is `f32`. It is `f64` only if a finite value
+    is beyond the finite range of `f32`, so that it doesn't round to a finite
+    `f32`. Lost precision doesn't count, and neither do infinities and NaN.
+  - If all are integers and `f` doesn't bound `E` by `float`, `E` is `i64`. It is
+    `u64` only if one is above the range of `i64`. If another is negative, no type
+    holds both, and that is a runtime error.
+  - If all are integers and `f` bounds `E` by `float`, `E` is `f32`. If `f` bounds
+    it by `int`, a float is a runtime error.
+  - A weak integer that `div` gives can't become a float here either. Where `E` is
+    a float type, it is a runtime error.
+
+  Then every such argument has the element type `E`. The order of the arguments
+  doesn't matter.
+- **Weak items.** Weak items of a list, map, enum or struct count like weak
+  arguments wherever the parameter's type names `E`. They help to settle `E`, and
+  they then have that type. The order of the items doesn't matter.
+
+  An empty container that carries no item type settles nothing; one that carries a
+  type counts as its items would. If it carries a type such as `u8`, it counts like
+  an argument with a type of its own: it settles `E`, and the weak arguments take
+  that type. If it carries only a weak type, there is no value that could need more:
+  a weak integer counts as one that fits `i64`, and a weak float as one that fits
+  `f32`.
 - **`check.call`** comes before a `call` when the static types of its
   arguments don't prove it: one leaves open what its parameter's type
   carries, two that meet one type variable leave an element type or a rank

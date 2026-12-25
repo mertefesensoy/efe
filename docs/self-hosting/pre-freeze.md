@@ -39,8 +39,12 @@ the plan (decision 232). There is no release-workflow PR for now.
 PRs 1 to 4i have merged into `main`, each after its Linux, Windows, macOS
 and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45 and #47 also
 passed the owner's Linux review. PRs 4j and 5 (#40) are left, and PR 5 contains all of
-them. Its reader is written and passes the gate below; its last commit, the freeze,
-waits for the owner's review.
+them. Its reader is written and passes the gate below.
+
+**Next action:** the owner's Linux review of PR 4j, and its merge. Then the last review of
+PR 5. Once the owner confirms, a last commit on PR 5 declares `efe-ir 1` frozen and pins the
+goldens and the inventory of its forms (decisions 282 and 316). After PR 5 has merged comes
+packed `list[u8]`, as above.
 
 | PR | Merged as | Merge commit |
 |---|---|---|

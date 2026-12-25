@@ -36,7 +36,8 @@ data structures are the backend's input.
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. `orderfuzz.rs` writes its programs with neighbouring globals swapped too. |
 | `crates/efe_interp/tests/spec_text.rs` | New: each sentence on the other freeze points, with the programs that show it. |
 | `crates/efe_interp/tests/common/swapped.rs`, `tests/efe/constants/` | Swaps two globals of a module, and a program for each way that a global can need another. |
-| `README.md`, `HANDOFF.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
+| `README.md`, `docs/self-hosting/pre-freeze.md`, `memory/MEMORY.md` | Describe the reader and its tests, and what is left. |
+| `HANDOFF.md` | Removed, in a commit of its own (decision 317). `README.md` has what was only there, and the links to it are changed. |
 | `docs/implementations/2026-12-22-items-and-constraints.md`, `2026-12-23-moves-change-nothing.md` | The owner's Linux reviews of [#37](https://github.com/mertefesensoy/efe/pull/37) and [#39](https://github.com/mertefesensoy/efe/pull/39). |
 
 ## 3. Implementation Approach
@@ -376,9 +377,18 @@ such a type carries nothing. Such a type isn't closed either. The seed did both 
 for each kind of container and ten types, agree. The sentence that says which types have an unknown rank
 is new wording, and so is the paragraph on the type of a weak integer.
 
-**Open: the sentence on weak arguments.** It says that weak arguments stay weak where nothing else settles
-a variable, and that their order doesn't matter. For the element type of a tensor parameter the seed does
-neither ([PR 4j](2026-12-25-weak-integers.md), section 1). Neither side is changed yet.
+**Weak arguments** (decision 314). The text said that weak arguments stay weak where nothing else settles a
+variable, and that their order doesn't matter. For the element type of a tensor parameter the seed did
+neither, and [PR 4j](2026-12-25-weak-integers.md) changes it. The section on calls now has the owner's
+rule: "they stay weak" speaks of a type variable `T` only, and two new points say how weak arguments alone
+settle an element-type variable `E`, and that the items of a container count like them. The sentence on
+empty containers is the owner's choice between two readings. `weak_arguments` and `weak_items` in
+`spec_text.rs` run a program for each sentence. An integer `matmul` was exact in the text already
+("**Integers** compute exactly"), and now it is in the seed (decision 315); `integer_products` checks it.
+
+**The freeze** (decision 316). The pinned copies of the goldens bind the reader only. The compiler may lower
+a program differently within `efe-ir 1`, and the normal goldens show that. The pinned copies and the pinned
+inventory change only with `efe-ir 2`.
 
 Of the others, these differ from the approved wording, because a program showed something else:
 
