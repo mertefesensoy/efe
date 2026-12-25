@@ -627,8 +627,9 @@ ignores them, so it has to be changed when increment 5 comes.
 **A third one stays for good:** on a pipe that doesn't wait (`PIPE_NOWAIT`), a program stops with the line above if the reader is too slow. The
 native program is faster, and the interpreter writes some `print`s in parts, so one can stop where the other goes on (section 11). It takes an unusual parent process, and no test compares it.
 
-**Until increment 3, a console may show letters outside ASCII wrongly** (section 11). The program writes UTF-8 through `WriteFile`, and `WriteConsoleW` comes later. In a pipe or a file the bytes are right. Nothing was tried on
-a console.
+**Until increment 3, a console shows letters outside ASCII wrongly** (sections 11 and 12). The program writes UTF-8 through `WriteFile`, and `WriteConsoleW` comes later.
+With code page 437, `ä é` became `├ñ ├⌐`, where the interpreter shows it right (run by the lead, on a console without a window, `_lead\probes\lead\console`). In a pipe or a file the
+bytes are right. **A program never changes the console's code page,** because that would outlast it (the owner).
 
 **A fourth one was found in S5: if stderr can't be written, `efe run` ends with status 101 after an error,** because `eprint!` panics. With handles that may only be read (run, `late.py`):
 
@@ -834,6 +835,17 @@ numbers of the lines that say so, and 17 right ones, with frames on both sides o
 - 80,000 random texts of one or two functions with up to four changes each, against the author's script (`rest\cmp.py`). What that refuses, this refuses too. This
   one refuses 2,025 more: code before the first label, but for one text with a `.text` between two lines of the probe.
 - An empty line or a comment between `fn.f:` and `push rbp` doesn't hide the function's `N`. Two wrong cases and two right ones say so.
+
+**The second: a second `runtime error:` starts on a new line,** if a check of the runtime fails in the middle of an ordinary report (section 9, 5bdfcf5). A
+variable at +56 of the runtime's says whether a report has begun, and whether what went out of it ended a line. `flush` sets it, because the buffer is empty after that.
+`to_stderr` ends the line, and writes it out at once. So nothing depends on +16, which is 0 without a stdout too. +48 is left for the console (section 12). *The other
+choice* was to compare the handles at +16 and +24, but stdout and stderr can be one and the same.
+
+The test `a_second_report_starts_on_a_new_line` plants a fault in the runtime in six ways: in the middle of a line and at the start of one, each with the text still in the buffer, and after it
+went out with no stdout; in the middle of a `print` without a stdout; and with a third error, which now stands on a line of its own.
+
+**What stays, and isn't changed here:** the text for a third error can still land in the middle of a line, but only if the second report has filled the buffer of 65,536 bytes
+by then, so with a source line about that long. Its unfinished line is out, and the text goes past the buffer.
 
 ## 7. Related Docs
 

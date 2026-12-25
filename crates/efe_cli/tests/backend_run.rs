@@ -332,6 +332,77 @@ fn reports_an_internal_error() {
     assert_eq!(got.stdout, b"a");
 }
 
+/// A check can also fail in the middle of an ordinary report. The second report starts on a new
+/// line, and no line is empty. What a `print` has left on stdout doesn't count, and neither
+/// does it matter whether there is a stdout, or whether the buffer went out just before.
+#[test]
+fn a_second_report_starts_on_a_new_line() {
+    let src = "fn add(a: i64, b: i64) -> i64 { a + b }\n\nfn main() {\n    \
+        print(\"a\", \"line\");\n    add(-9223372036854775807, -2);\n}\n";
+    let place = " --> main.efe:1:33\n  |\n1 | fn add(a: i64, b: i64) -> i64 { a + b }\n  |                                 ^^^^^\n";
+    let note = "  = note: called from main.efe:5:5\n";
+    let message = "runtime error: `+` overflows `i64`: ";
+    let range = " is outside -9223372036854775808 to 9223372036854775807\n";
+    // Right before the sign of the sum, and at the start of the line with the help. An
+    // internal error comes to neither.
+    let sign = |new| ("fail.efe", "output.byte(45);", new);
+    let help = |new| ("report.efe", "    if hint != 0 {\n", new);
+    let middle = internal("fail.efe", "output.byte(45);");
+    let middle = format!("{message}\n{middle}{place}{note}");
+    let start = internal("report.efe", "if hint != 0 {");
+    let start = format!("{message}-9223372036854775809{range}{place}{start}{place}{note}");
+    let no_stdout = ("start.efe", "raw.std_handle(-11)", "0");
+    // The one of a `print`, which was in the middle of a line too.
+    let space = ("print.efe", "output.byte(32);", "output.byte(32 - 33);");
+    let print = internal(space.0, space.1)
+        + " --> main.efe:4:5\n  |\n4 |     print(\"a\", \"line\");\n  |     ^^^^^^^^^^^^^^^^^^\n";
+    let digits = (
+        "report.efe",
+        "let mut left = n / 10;",
+        "let mut left = n / 0;",
+    );
+    let third =
+        format!("{message}\ninternal error in the native runtime, while reporting another\n");
+    let cases = [
+        (vec![sign("output.byte(45 - 46);")], "a line\n", &middle),
+        (
+            vec![sign("output.flush(); output.byte(45 - 46);"), no_stdout],
+            "",
+            &middle,
+        ),
+        (
+            vec![help("    if hint != 0 { output.byte(0 - 1);\n")],
+            "a line\n",
+            &start,
+        ),
+        (
+            vec![
+                help("    output.flush(); if hint != 0 { output.byte(0 - 1);\n"),
+                no_stdout,
+            ],
+            "",
+            &start,
+        ),
+        (vec![space, no_stdout], "", &print),
+        // The line has gone out by the time that a third check fails.
+        (
+            vec![sign("output.byte(45 - 46);"), digits],
+            "a line\n",
+            &third,
+        ),
+    ];
+    // Each has a runtime of its own, and compiling that takes seconds.
+    std::thread::scope(|all| {
+        for (i, (faults, stdout, stderr)) in cases.iter().enumerate() {
+            all.spawn(move || {
+                let got = run_with_fault(&format!("new-line-{i}"), src, faults);
+                let want = format!("status Some(3)\n{stdout}{stderr}");
+                assert_eq!(show(&got), want, "case {i}");
+            });
+        }
+    });
+}
+
 /// One that fails while another is reported ends the program all the same.
 #[test]
 fn reports_a_second_internal_error() {

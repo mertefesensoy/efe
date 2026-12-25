@@ -5,6 +5,8 @@
 //     +16   the handle of stdout, and 0 while an error is reported
 //     +24   the handle that the buffer goes to now
 //     +32   how many bytes the buffer holds
+//     +56   0 until an error is reported. Then 1 if what has gone out of the report ends a
+//           line, and 2 if it stands in the middle of one
 //
 // This file owns the buffer, so it may use `raw.plain`.
 
@@ -20,17 +22,27 @@ pub fn to_stdout(handle: u64) {
 }
 
 /// Writes what stdout still has, which is something only if a `print` failed halfway. From
-/// here on the buffer goes to stderr, for the report of an error. A second call changes
-/// nothing but writes what the buffer holds.
+/// here on the buffer goes to stderr, for the report of an error. A second call means that a
+/// check failed in the middle of that report: its unfinished line ends first.
 pub fn to_stderr() {
     flush();
+    if raw.load64(raw.state() + 56) == 2 {
+        byte(10);
+        flush();
+    }
     raw.store64(raw.state() + 16, 0);
     raw.store64(raw.state() + 24, raw.std_handle(-12));
+    raw.store64(raw.state() + 56, 1);
 }
 
 /// Writes the buffer, and empties it. If stdout can't be written, that may end the program.
 pub fn flush() {
     let n = raw.load64(raw.state() + 32);
+    if n > 0 && raw.load64(raw.state() + 56) != 0 {
+        let last = n - 1;
+        let ended = raw.load8(raw.plain(raw.buffer()) + last) == 10;
+        raw.store64(raw.state() + 56, if ended { 1 } else { 2 });
+    }
     raw.store64(raw.state() + 32, 0);
     let got = write_all(raw.load64(raw.state() + 24), raw.buffer(), n);
     // While an error is reported, nothing more can be said if stderr can't be written.
