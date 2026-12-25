@@ -14,14 +14,12 @@ use efe_resolve::DefId;
 
 use super::sites::Site;
 use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
-use crate::carried::{Clash, HAS_DT, LOOSE, RtDt, RtKind, RtTy, SHARED, Types, WEAK, names_param};
+use crate::carried::{
+    Clash, HAS_DT, LOOSE, Pairs, RtDt, RtKind, RtTy, SHARED, Settled, Types, WEAK, names_param,
+};
 use crate::error::Fail;
 use crate::misfits::{Left, Part, Place, Was, holds_weak};
 use crate::value::{Agg, ListVal, Value};
-
-/// The deepest a check walks a wanted type (a static type of the program,
-/// within the parser's nesting limit) before it stops checking.
-const MAX_DEPTH: usize = 256;
 
 /// Why a value doesn't fit a type.
 pub(super) enum Misfit {
@@ -263,7 +261,7 @@ impl<'m> Interp<'m, '_> {
             let before = binds.iter().enumerate().fold(0u128, |m, (k, b)| {
                 if b.is_some() { m | 1 << (k % 128) } else { m }
             });
-            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, loose, 0) {
+            if let Err(k) = self.types.bind_params(&f.ty, &got, params, binds, loose) {
                 let owner = format!("{}.{}", layout.name, names.map_or("?", |v| v.name.as_str()));
                 let earlier = match from[k] {
                     Some(j) => format!("field `{}`", declared[j].name),
@@ -312,7 +310,7 @@ impl<'m> Interp<'m, '_> {
             if args.iter().any(|a| a.flags & HAS_DT != 0) {
                 for (f, val) in declared.iter().zip(fields.iter_mut()) {
                     if holds_weak(val) {
-                        let t = self.types.target(&f.ty, params, args, 0);
+                        let t = self.types.target(&f.ty, params, args);
                         let v = std::mem::replace(val, Value::Unit);
                         *val = self.convert(v, &t, Spot::Field(f.name.as_str()))?;
                     }
@@ -331,7 +329,6 @@ impl<'m> Interp<'m, '_> {
     /// sizes, binding in `env` the sizes and element types not bound yet,
     /// and in `binds` the type variables. An unknown part passes, and a
     /// size widened to `_` is left to the item reads (decision 193).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn fit(
         &self,
         want: &Ty,
@@ -340,12 +337,29 @@ impl<'m> Interp<'m, '_> {
         deferred: &mut Vec<(Poly, i64)>,
         binds: &mut Binds,
         src: usize,
-        depth: usize,
     ) -> Result<(), Misfit> {
-        crate::work::compared();
-        if depth > MAX_DEPTH || matches!(got.kind, RtKind::Unknown) {
-            return Ok(());
+        let mut todo = Pairs::new(want, got);
+        while let Some((want, got)) = todo.pop() {
+            crate::work::compared();
+            if !matches!(got.kind, RtKind::Unknown) {
+                self.fit_node(want, got, env, deferred, binds, src, &mut todo)?;
+            }
         }
+        Ok(())
+    }
+
+    /// [`Interp::fit`] of one node: its parts are added to `todo`.
+    #[allow(clippy::too_many_arguments)]
+    fn fit_node<'t>(
+        &self,
+        want: &'t Ty,
+        got: &'t Rc<RtTy>,
+        env: &mut Env,
+        deferred: &mut Vec<(Poly, i64)>,
+        binds: &mut Binds,
+        src: usize,
+        todo: &mut Pairs<'t>,
+    ) -> Result<(), Misfit> {
         match want {
             Ty::Unknown | Ty::Error | Ty::Never | Ty::Hole(_) => Ok(()),
             Ty::Param(p) => match binds.get(p) {
@@ -440,9 +454,7 @@ impl<'m> Interp<'m, '_> {
                 if d != def {
                     return Err(Misfit::Type);
                 }
-                for (a, g) in args.iter().zip(got_args.iter()) {
-                    self.fit(a, g, env, deferred, binds, src, depth + 1)?;
-                }
+                todo.add(args, got_args.iter());
                 Ok(())
             }
             Ty::Struct { def, dims, args } => {
@@ -458,31 +470,22 @@ impl<'m> Interp<'m, '_> {
                         self.dim(d, n, env, deferred).map_err(|_| Misfit::Type)?;
                     }
                 }
-                for (a, g) in args.iter().zip(got_args.iter()) {
-                    self.fit(a, g, env, deferred, binds, src, depth + 1)?;
-                }
+                todo.add(args, got_args.iter());
                 Ok(())
             }
             Ty::List { args } => {
                 let RtKind::List(elem) = &got.kind else {
                     return Err(Misfit::Type);
                 };
-                match args.first() {
-                    Some(a) => self.fit(a, elem, env, deferred, binds, src, depth + 1),
-                    None => Ok(()),
-                }
+                todo.add(args, [elem]);
+                Ok(())
             }
             Ty::Map { args } => {
                 let RtKind::Map(k, v) = &got.kind else {
                     return Err(Misfit::Type);
                 };
-                if let Some(a) = args.first() {
-                    self.fit(a, k, env, deferred, binds, src, depth + 1)?;
-                }
-                match args.get(1) {
-                    Some(a) => self.fit(a, v, env, deferred, binds, src, depth + 1),
-                    None => Ok(()),
-                }
+                todo.add(args, [k, v]);
+                Ok(())
             }
         }
     }
@@ -550,7 +553,7 @@ impl<'m> Interp<'m, '_> {
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
         let mut fits = self
-            .fit(want, &got, env, &mut deferred, &mut binds, 0, 0)
+            .fit(want, &got, env, &mut deferred, &mut binds, 0)
             .is_ok();
         // What each field of a struct carries: where two differ in a size, the
         // struct's own type leaves it open.
@@ -591,7 +594,7 @@ impl<'m> Interp<'m, '_> {
             return None;
         }
         let got = self.types.of_value(v);
-        self.fit(want, &got, env, deferred, &mut Binds::new(), 0, 0)
+        self.fit(want, &got, env, deferred, &mut Binds::new(), 0)
             .err()
             .map(|_| self.types.show(&got))
     }
@@ -658,7 +661,7 @@ impl<'m> Interp<'m, '_> {
                 // `check.call` refused arguments that clash.
                 let _ = self
                     .types
-                    .bind_params(&p.ty, &got, &f.type_params, &mut binds, LOOSE, 0);
+                    .bind_params(&p.ty, &got, &f.type_params, &mut binds, LOOSE);
             }
         }
         binds
@@ -687,7 +690,7 @@ impl<'m> Interp<'m, '_> {
                 .iter()
                 .map(|b| b.clone().unwrap_or_else(|| self.types.unknown()))
                 .collect();
-            let target = self.types.target(&op.ty, params, &bound, 0);
+            let target = self.types.target(&op.ty, params, &bound);
             self.convert(v, &target, Spot::Whole).map_err(|e| Fail {
                 message: format!(
                     "{} can't become `{}`: {}",
@@ -702,7 +705,7 @@ impl<'m> Interp<'m, '_> {
         };
         let got = self.types.of_value(&v);
         self.types
-            .bind_params(&op.ty, &got, params, &mut fr.params, LOOSE, 0)
+            .bind_params(&op.ty, &got, params, &mut fr.params, LOOSE)
             .map_err(|k| {
                 let bound = fr.params[k]
                     .as_ref()
@@ -753,7 +756,7 @@ impl<'m> Interp<'m, '_> {
         let mut binds = Binds::new();
         for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
             let got = self.types.of_value(v);
-            match self.fit(&p.ty, &got, &mut env, &mut deferred, &mut binds, k, 0) {
+            match self.fit(&p.ty, &got, &mut env, &mut deferred, &mut binds, k) {
                 Ok(()) => {}
                 Err(Misfit::Type) => {
                     return Err(self.mismatch(
@@ -846,7 +849,7 @@ impl<'m> Interp<'m, '_> {
                 .zip(Rc::make_mut(&mut a).fields.iter_mut())
             {
                 if holds_weak(val) {
-                    let t = self.types.target(&f.ty, params, &args, 0);
+                    let t = self.types.target(&f.ty, params, &args);
                     let old = std::mem::replace(val, Value::Unit);
                     *val = self.convert(old, &t, Spot::Field(f.name.as_str()))?;
                 }
@@ -992,7 +995,7 @@ impl<'m> Interp<'m, '_> {
         for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
             // What doesn't fit is reported where the argument is checked.
             let got = self.types.of_value(a);
-            let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k, 0);
+            let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k);
         }
         let bound: Vec<Rc<RtTy>> = f
             .type_params
@@ -1010,7 +1013,7 @@ impl<'m> Interp<'m, '_> {
                 if !holds_weak(&a) {
                     return Ok(a);
                 }
-                let target = self.types.target(&p.ty, &f.type_params, &bound, 0);
+                let target = self.types.target(&p.ty, &f.type_params, &bound);
                 self.settle_arg(a, &target, &p.name, &f.name)
             })
             .collect()
@@ -1151,10 +1154,11 @@ impl<'m> Interp<'m, '_> {
     ) -> Result<Value, Fail> {
         let mut todo: Vec<Job<'m>> = vec![Job::Go(v, Rc::clone(target), spot)];
         let mut done: Vec<Value> = Vec::new();
+        let mut settled = Settled::default();
         while let Some(job) = todo.pop() {
             match job {
                 Job::Go(v, target, spot) => {
-                    self.convert_one(v, target, spot, &mut todo, &mut done)?
+                    self.convert_one(v, target, spot, &mut todo, &mut done, &mut settled)?
                 }
                 Job::List { cache, elem, n } => {
                     let items = done.split_off(done.len() - n);
@@ -1237,6 +1241,7 @@ impl<'m> Interp<'m, '_> {
         spot: Spot<'m>,
         todo: &mut Vec<Job<'m>>,
         done: &mut Vec<Value>,
+        settled: &mut Settled,
     ) -> Result<(), Fail> {
         if target.flags & HAS_DT == 0 || !holds_weak(&v) {
             done.push(v);
@@ -1247,7 +1252,7 @@ impl<'m> Interp<'m, '_> {
             // (decision 292).
             (Value::Moved(was), _) => {
                 self.left_fits(&was.lefts(), &target, spot)?;
-                let ty = was.ty().map(|t| self.types.settle(t, &target, 0));
+                let ty = was.ty().map(|t| self.types.settle(t, &target, settled));
                 done.push(Value::Moved(match ty {
                     Some(t) => Was::new(t, was.lefts()),
                     None => was,
@@ -1273,7 +1278,7 @@ impl<'m> Interp<'m, '_> {
                         }
                     }
                 }
-                let now = self.types.settle(&l.elem, elem, 0);
+                let now = self.types.settle(&l.elem, elem, settled);
                 let (items, cache) = match Rc::try_unwrap(l) {
                     Ok(mut owned) => (std::mem::take(&mut owned.items).into_values(), None),
                     Err(shared) => {
@@ -1295,7 +1300,9 @@ impl<'m> Interp<'m, '_> {
                     done.push(Value::Enum(e));
                     return Ok(());
                 };
-                let ty = e.ty.as_ref().map(|t| self.types.settle(t, &target, 0));
+                let ty =
+                    e.ty.as_ref()
+                        .map(|t| self.types.settle(t, &target, settled));
                 let (variant, fields) = match Rc::try_unwrap(e) {
                     Ok(mut owned) => (owned.variant, std::mem::take(&mut owned.fields)),
                     Err(shared) => (shared.variant, shared.fields.clone()),
@@ -1312,7 +1319,7 @@ impl<'m> Interp<'m, '_> {
                     n: fields.len(),
                 });
                 for (f, val) in declared.iter().zip(fields.into_vec()).rev() {
-                    let t = self.types.target(&f.ty, &layout.type_params, args, 0);
+                    let t = self.types.target(&f.ty, &layout.type_params, args);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
                 }
             }
@@ -1331,8 +1338,8 @@ impl<'m> Interp<'m, '_> {
                     }
                 }
                 let now = (
-                    self.types.settle(&m.key, kt, 0),
-                    self.types.settle(&m.val, vt, 0),
+                    self.types.settle(&m.key, kt, settled),
+                    self.types.settle(&m.val, vt, settled),
                 );
                 let (entries, cache): (Vec<(Value, Value)>, _) = match Rc::try_unwrap(m) {
                     Ok(mut owned) => (
@@ -1372,7 +1379,7 @@ impl<'m> Interp<'m, '_> {
                     n: fields.len(),
                 });
                 for (f, val) in layout.fields.iter().zip(fields.into_vec()).rev() {
-                    let t = self.types.target(&f.ty, &layout.type_params, args, 0);
+                    let t = self.types.target(&f.ty, &layout.type_params, args);
                     todo.push(Job::Go(val, t, Spot::Field(f.name.as_str())));
                 }
             }
@@ -1399,7 +1406,7 @@ impl<'m> Interp<'m, '_> {
                     | (Part::Key, RtKind::Map(t, _))
                     | (Part::Value, RtKind::Map(_, t)) => Some(t),
                     (Part::Arg(k), RtKind::Struct(_, args, _) | RtKind::Enum(_, args)) => {
-                        args.get(*k)
+                        args.get(k)
                     }
                     _ => None,
                 };

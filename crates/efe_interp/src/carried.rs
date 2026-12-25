@@ -20,8 +20,9 @@
 //!   inside, so a bound (`eq`, `key`) is checked, and an item read, without
 //!   walking a deep type.
 //! - **No recursion.** A carried type can be as deep as the value (untyped
-//!   `l = [l]` a million times), so it is dropped, compared and printed
-//!   without recursion, or with a depth limit.
+//!   `l = [l]` a million times), so it is dropped, compared, joined and
+//!   rebuilt with work lists, at any depth (decision 308). Only the text of an
+//!   error stops at a depth.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -64,10 +65,66 @@ pub(crate) const OPEN: u8 = 128;
 /// Every type parameter: two sizes one binds are widened to `_`.
 pub(crate) const LOOSE: u128 = u128::MAX;
 
-/// The deepest a carried type is rebuilt or printed. Past it, a join gives
-/// unknown and text gives `…`: the check stops there instead of using the
-/// stack (a type that deep comes only from untyped `l = [l]`).
-const MAX_DEPTH: usize = 256;
+/// How many levels of a type the text of an error shows. Past them, `…`.
+const SHOWN: usize = 16;
+
+/// Types to compare: a written one, and what a value carries for it.
+pub(crate) type Pair<'t> = (&'t Ty, &'t Rc<RtTy>);
+
+/// Pairs of types still to compare, in the order a reader has them. The first
+/// of some new ones is handed out next without being stored, so a type that is
+/// only deep allocates nothing.
+pub(crate) struct Pairs<'t> {
+    next: Option<Pair<'t>>,
+    rest: Vec<Pair<'t>>,
+}
+
+impl<'t> Pairs<'t> {
+    pub(crate) fn new(want: &'t Ty, got: &'t Rc<RtTy>) -> Self {
+        Self {
+            next: Some((want, got)),
+            rest: Vec::new(),
+        }
+    }
+
+    /// The next pair.
+    pub(crate) fn pop(&mut self) -> Option<Pair<'t>> {
+        self.next.take().or_else(|| self.rest.pop())
+    }
+
+    /// The parts of the pair handed out last.
+    pub(crate) fn add<G>(&mut self, want: &'t [Ty], got: G)
+    where
+        G: IntoIterator<Item = &'t Rc<RtTy>>,
+        G::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+    {
+        let mut parts = want.iter().zip(got);
+        self.next = parts.next();
+        self.rest.extend(parts.rev());
+    }
+}
+
+/// The type arguments of `ty`: a list's item type and a map's two among them.
+fn type_args(ty: &Ty) -> &[Ty] {
+    match ty {
+        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
+            args
+        }
+        _ => &[],
+    }
+}
+
+/// `ty` and every type in it, each before its arguments, without recursion.
+pub(crate) fn parts(ty: &Ty) -> impl Iterator<Item = &Ty> {
+    let (mut next, mut rest) = (Some(ty), Vec::new());
+    std::iter::from_fn(move || {
+        let ty = next.take().or_else(|| rest.pop())?;
+        let mut args = type_args(ty).iter();
+        next = args.next();
+        rest.extend(args.rev());
+        Some(ty)
+    })
+}
 
 /// A carried element type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -197,6 +254,51 @@ pub(crate) struct FieldClash {
     pub(crate) got: Rc<RtTy>,
 }
 
+/// A closed type by its parts, which are shared nodes and so stand for
+/// themselves by address: two closed types are one node if they are equal.
+#[derive(PartialEq, Eq, Hash)]
+enum Closed {
+    Tensor(ElemType, Sizes),
+    List(usize),
+    Map(usize, usize),
+    Struct(DefId, Box<[usize]>, Sizes),
+    Enum(DefId, Box<[usize]>),
+}
+
+/// What [`Types::settle`] gave for the deep types of one conversion. A value
+/// settles its type at every level, and each is a part of the one above, so
+/// without this a deep value would cost the square of its depth. The nodes are
+/// kept, since their addresses are the key.
+#[derive(Default)]
+pub(crate) struct Settled {
+    /// Kept from the first type that is more than [`Settled::DEEP`] levels deep.
+    seen: Option<Pointers>,
+}
+
+/// A type, its target and what the type settled as, by the addresses of the
+/// first two.
+type Pointers = HashMap<(usize, usize), [Rc<RtTy>; 3]>;
+
+impl Settled {
+    const DEEP: usize = 64;
+
+    fn key(ty: &Rc<RtTy>, target: &Rc<RtTy>) -> (usize, usize) {
+        (Rc::as_ptr(ty) as usize, Rc::as_ptr(target) as usize)
+    }
+
+    fn get(&self, ty: &Rc<RtTy>, target: &Rc<RtTy>) -> Option<Rc<RtTy>> {
+        let [_, _, settled] = self.seen.as_ref()?.get(&Self::key(ty, target))?;
+        Some(Rc::clone(settled))
+    }
+}
+
+/// A step of joining two types, or of settling one: a pair to visit, or a node
+/// like this one to make from the last parts done, with these sizes.
+enum Step<'t> {
+    Go(&'t Rc<RtTy>, &'t Rc<RtTy>),
+    Make(&'t Rc<RtTy>, &'t Rc<RtTy>, Sizes),
+}
+
 /// The carried types of one run: the module's declarations' flags, and the
 /// shared nodes.
 pub(crate) struct Types<'m> {
@@ -212,7 +314,7 @@ pub(crate) struct Types<'m> {
     /// struct or layer.
     plain: RefCell<HashMap<DefId, Rc<RtTy>>>,
     /// One node per closed static type, so sites of one type share it.
-    interned: RefCell<HashMap<Ty, Option<Rc<RtTy>>>>,
+    interned: RefCell<HashMap<Closed, Rc<RtTy>>>,
     /// One node per scalar element type, shared by every scalar.
     scalars: RefCell<HashMap<RtDt, Rc<RtTy>>>,
     /// One node per enum of at most two shared arguments, so values built
@@ -390,150 +492,161 @@ impl<'m> Types<'m> {
     /// part is unknown or variable (a type parameter, a dimension variable,
     /// a rest, a weak or unknown element type).
     pub(crate) fn closed(&self, ty: &Ty) -> Option<Rc<RtTy>> {
-        self.closed_at(ty, 0)
-    }
-
-    fn closed_at(&self, ty: &Ty, depth: usize) -> Option<Rc<RtTy>> {
-        if let Some(n) = self.interned.borrow().get(ty) {
-            return n.clone();
-        }
-        let n = self.closed_uncached(ty, depth);
-        self.interned.borrow_mut().insert(ty.clone(), n.clone());
-        n
-    }
-
-    fn closed_uncached(&self, ty: &Ty, depth: usize) -> Option<Rc<RtTy>> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        let kind = match ty {
-            Ty::Tensor(t) => {
-                let Dt::Known(e) = t.dtype else { return None };
-                if t.shape.rest.is_some() {
-                    return None;
-                }
-                RtKind::Tensor {
-                    dt: RtDt::Known(e),
-                    dims: Some(
-                        t.shape
-                            .prefix
-                            .iter()
-                            .map(closed_dim)
-                            .collect::<Option<_>>()?,
-                    ),
-                }
-            }
-            Ty::Str => return Some(self.text()),
-            Ty::Unit => return Some(Rc::clone(&self.unit)),
-            Ty::Range => return Some(Rc::clone(&self.range)),
-            Ty::Layer { def, .. } => return Some(self.plain(*def, true)),
-            Ty::Enum { def, args } if args.is_empty() => {
-                return Some(self.plain(*def, false));
-            }
-            Ty::Struct { def, dims, args } if args.is_empty() && dims.is_empty() => {
-                return Some(self.plain(*def, false));
-            }
-            Ty::Enum { def, args } => {
-                return Some(self.enum_node(*def, self.closed_args(args, depth)?, true));
-            }
-            Ty::Struct { def, dims, args } => RtKind::Struct(
-                *def,
-                self.closed_args(args, depth)?,
-                dims.iter().map(closed_dim).collect::<Option<_>>()?,
-            ),
-            Ty::List { args } => RtKind::List(self.closed_at(args.first()?, depth + 1)?),
-            Ty::Map { args } => RtKind::Map(
-                self.closed_at(args.first()?, depth + 1)?,
-                self.closed_at(args.get(1)?, depth + 1)?,
-            ),
-            _ => return None,
-        };
-        Some(match kind {
-            RtKind::Tensor {
-                dims: Some(ref d), ..
-            } if d.is_empty() => self.node(kind),
-            kind => self.shared(kind),
-        })
-    }
-
-    fn closed_args(&self, args: &[Ty], depth: usize) -> Option<Box<[Rc<RtTy>]>> {
-        args.iter().map(|a| self.closed_at(a, depth + 1)).collect()
+        let (t, closed) = self.written(ty, &[], &[]);
+        closed.then_some(t)
     }
 
     /// What a value of static type `ty` converts to (decision 197): its
     /// known parts, with `params` read as `args` and anything not known
     /// unknown. A closed type is its interned node.
-    pub(crate) fn target(
+    pub(crate) fn target(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> Rc<RtTy> {
+        self.written(ty, params, args).0
+    }
+
+    /// The node of `ty` as [`Types::target`] has it, and whether it is closed.
+    fn written(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> (Rc<RtTy>, bool) {
+        // Lists around a type need only be counted.
+        let (mut inner, mut lists) = (ty, 0);
+        while let Ty::List { args } = inner {
+            let [elem] = args.as_slice() else { break };
+            (inner, lists) = (elem, lists + 1);
+        }
+        let mut node = self
+            .written_leaf(inner, params, args)
+            .unwrap_or_else(|| self.written_parts(inner, params, args));
+        for _ in 0..lists {
+            node = self.written_list(node);
+        }
+        node
+    }
+
+    fn written_list(&self, (elem, closed): (Rc<RtTy>, bool)) -> (Rc<RtTy>, bool) {
+        if !closed {
+            return (self.node(RtKind::List(elem)), false);
+        }
+        let key = Closed::List(Rc::as_ptr(&elem) as usize);
+        (self.intern(key, || self.shared(RtKind::List(elem))), true)
+    }
+
+    /// [`Types::written`] of a type with arguments, built from its innermost
+    /// types outwards, with a work list.
+    fn written_parts(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> (Rc<RtTy>, bool) {
+        // A type, and whether its arguments are done.
+        let mut work = vec![(ty, false)];
+        let mut done: Vec<(Rc<RtTy>, bool)> = Vec::new();
+        while let Some((ty, ready)) = work.pop() {
+            let inner = type_args(ty);
+            if ready && matches!(ty, Ty::List { .. }) {
+                let elem = done.pop().unwrap_or_else(|| (self.unknown(), false));
+                done.push(self.written_list(elem));
+            } else if ready {
+                let inner = done.split_off(done.len() - inner.len());
+                done.push(self.written_node(ty, inner));
+            } else if let Some(leaf) = self.written_leaf(ty, params, args) {
+                done.push(leaf);
+            } else {
+                work.push((ty, true));
+                work.extend(inner.iter().rev().map(|a| (a, false)));
+            }
+        }
+        done.pop().unwrap_or_else(|| (self.unknown(), false))
+    }
+
+    /// [`Types::written`] of a type without arguments and sizes of its own.
+    fn written_leaf(
         &self,
         ty: &Ty,
         params: &[DefId],
         args: &[Rc<RtTy>],
-        depth: usize,
-    ) -> Rc<RtTy> {
-        if depth > MAX_DEPTH {
-            return self.unknown();
-        }
-        if params.is_empty() {
-            if let Some(n) = self.closed(ty) {
-                return n;
+    ) -> Option<(Rc<RtTy>, bool)> {
+        Some(match ty {
+            Ty::Param(p) => {
+                let arg = params.iter().position(|q| q == p);
+                let arg = arg.and_then(|i| args.get(i));
+                (arg.map_or_else(|| self.unknown(), Rc::clone), false)
             }
-        }
-        match ty {
-            Ty::Param(p) => params
-                .iter()
-                .position(|q| q == p)
-                .and_then(|i| args.get(i))
-                .map_or_else(|| self.unknown(), Rc::clone),
             Ty::Tensor(t) => {
                 let Dt::Known(e) = t.dtype else {
-                    return self.unknown();
+                    return Some((self.unknown(), false));
                 };
-                let dims = if t.shape.rest.is_some() {
-                    None
-                } else {
-                    Some(t.shape.prefix.iter().map(constant_dim).collect())
-                };
-                self.node(RtKind::Tensor {
-                    dt: RtDt::Known(e),
-                    dims,
-                })
+                if t.shape.rest.is_some() {
+                    let dt = RtDt::Known(e);
+                    return Some((self.node(RtKind::Tensor { dt, dims: None }), false));
+                }
+                self.written_tensor(e, &t.shape.prefix)
             }
-            Ty::Str => self.text(),
-            Ty::Unit => Rc::clone(&self.unit),
-            Ty::Range => Rc::clone(&self.range),
-            Ty::Layer { def, .. } => self.plain(*def, true),
-            Ty::Enum { def, args: a } if a.is_empty() => self.plain(*def, false),
-            Ty::Struct { def, dims, args: a } if a.is_empty() && dims.is_empty() => {
-                self.plain(*def, false)
+            Ty::Str => (self.text(), true),
+            Ty::Unit => (Rc::clone(&self.unit), true),
+            Ty::Range => (Rc::clone(&self.range), true),
+            Ty::Layer { def, .. } => (self.plain(*def, true), true),
+            Ty::Enum { def, args } if args.is_empty() => (self.plain(*def, false), true),
+            Ty::Struct { def, dims, args } if args.is_empty() && dims.is_empty() => {
+                (self.plain(*def, false), true)
             }
-            Ty::Enum { def, args: a } => {
-                let a = a
-                    .iter()
-                    .map(|x| self.target(x, params, args, depth + 1))
-                    .collect();
-                self.enum_node(*def, a, false)
-            }
-            Ty::Struct { def, dims, args: a } => {
-                let a = a
-                    .iter()
-                    .map(|x| self.target(x, params, args, depth + 1))
-                    .collect();
-                let sizes = dims.iter().map(constant_dim).collect();
-                self.node(RtKind::Struct(*def, a, sizes))
-            }
-            Ty::List { args: a } => match a.first() {
-                Some(x) => self.node(RtKind::List(self.target(x, params, args, depth + 1))),
-                None => self.unknown(),
-            },
-            Ty::Map { args: a } => match (a.first(), a.get(1)) {
-                (Some(k), Some(v)) => self.node(RtKind::Map(
-                    self.target(k, params, args, depth + 1),
-                    self.target(v, params, args, depth + 1),
-                )),
-                _ => self.unknown(),
-            },
-            _ => self.unknown(),
+            Ty::Enum { .. } | Ty::Struct { .. } => return None,
+            Ty::List { args } if args.len() == 1 => return None,
+            Ty::Map { args } if args.len() == 2 => return None,
+            _ => (self.unknown(), false),
+        })
+    }
+
+    fn written_tensor(&self, e: ElemType, shape: &[Dim]) -> (Rc<RtTy>, bool) {
+        let dt = RtDt::Known(e);
+        if shape.is_empty() {
+            return (self.scalar(dt), true);
         }
+        let dims: Sizes = shape.iter().map(constant_dim).collect();
+        if shape.iter().any(|d| closed_dim(d).is_none()) {
+            let dims = Some(dims);
+            return (self.node(RtKind::Tensor { dt, dims }), false);
+        }
+        let key = Closed::Tensor(e, dims.clone());
+        let dims = Some(dims);
+        let node = || self.shared(RtKind::Tensor { dt, dims });
+        (self.intern(key, node), true)
+    }
+
+    /// [`Types::written`] of a map, a struct or an enum whose arguments are done.
+    fn written_node(&self, ty: &Ty, inner: Vec<(Rc<RtTy>, bool)>) -> (Rc<RtTy>, bool) {
+        let mut closed = inner.iter().all(|(_, closed)| *closed);
+        let at: Box<[usize]> = inner.iter().map(|(t, _)| Rc::as_ptr(t) as usize).collect();
+        let args: Box<[Rc<RtTy>]> = inner.into_iter().map(|(t, _)| t).collect();
+        let (key, kind) = match (ty, &*args) {
+            (Ty::Map { .. }, [k, v]) => (
+                Closed::Map(at[0], at[1]),
+                RtKind::Map(Rc::clone(k), Rc::clone(v)),
+            ),
+            (Ty::Struct { def, dims, .. }, _) => {
+                closed &= dims.iter().all(|d| closed_dim(d).is_some());
+                let sizes: Sizes = dims.iter().map(constant_dim).collect();
+                (
+                    Closed::Struct(*def, at, sizes.clone()),
+                    RtKind::Struct(*def, args, sizes),
+                )
+            }
+            (Ty::Enum { def, .. }, _) => {
+                let node = |closed| self.enum_node(*def, args, closed);
+                return match closed {
+                    true => (self.intern(Closed::Enum(*def, at), || node(true)), true),
+                    false => (node(false), false),
+                };
+            }
+            _ => return (self.unknown(), false),
+        };
+        match closed {
+            true => (self.intern(key, || self.shared(kind)), true),
+            false => (self.node(kind), false),
+        }
+    }
+
+    /// The one node of the closed type `key`, made by `node` the first time.
+    fn intern(&self, key: Closed, node: impl FnOnce() -> Rc<RtTy>) -> Rc<RtTy> {
+        if let Some(n) = self.interned.borrow().get(&key) {
+            return Rc::clone(n);
+        }
+        let n = node();
+        self.interned.borrow_mut().insert(key, Rc::clone(&n));
+        n
     }
 
     /// The carried element type of a tensor.
@@ -602,7 +715,7 @@ impl<'m> Types<'m> {
         for (i, (f, val)) in layout.fields.iter().zip(a.fields.iter()).enumerate() {
             if names_param(&f.ty) {
                 let got = self.of_value(val);
-                if let Err(param) = self.bind_params(&f.ty, &got, params, &mut binds, LOOSE, 0) {
+                if let Err(param) = self.bind_params(&f.ty, &got, params, &mut binds, LOOSE) {
                     return Err(FieldClash {
                         param,
                         bound: binds.swap_remove(param),
@@ -658,87 +771,147 @@ impl<'m> Types<'m> {
         params: &[DefId],
         binds: &mut [Option<Rc<RtTy>>],
         loose: u128,
-        depth: usize,
     ) -> Result<(), usize> {
-        if depth > MAX_DEPTH || matches!(got.kind, RtKind::Unknown) {
-            return Ok(());
+        let mut todo = Pairs::new(want, got);
+        while let Some((want, got)) = todo.pop() {
+            match (want, &got.kind) {
+                (_, RtKind::Unknown) => {}
+                (Ty::Param(p), _) => {
+                    let Some(i) = params.iter().position(|q| q == p) else {
+                        continue;
+                    };
+                    let joined = match &binds[i] {
+                        None => Rc::clone(got),
+                        Some(old) if loose & 1 << (i % 128) == 0 => {
+                            self.unify(old, got).map_err(|Clash| i)?
+                        }
+                        Some(old) => self.join(old, got).map_err(|Clash| i)?,
+                    };
+                    binds[i] = Some(joined);
+                }
+                (Ty::List { args }, RtKind::List(elem)) => todo.add(args, [elem]),
+                (Ty::Map { args }, RtKind::Map(k, v)) => todo.add(args, [k, v]),
+                (Ty::Enum { def, args }, RtKind::Enum(d, got))
+                | (Ty::Struct { def, args, .. }, RtKind::Struct(d, got, _))
+                    if def == d =>
+                {
+                    todo.add(args, got.iter());
+                }
+                _ => {}
+            }
         }
-        match (want, &got.kind) {
-            (Ty::Param(p), _) => {
-                let Some(i) = params.iter().position(|q| q == p) else {
-                    return Ok(());
-                };
-                let joined = match &binds[i] {
-                    None => Rc::clone(got),
-                    Some(old) if loose & 1 << (i % 128) == 0 => {
-                        self.unify(old, got).map_err(|Clash| i)?
-                    }
-                    Some(old) => self.join(old, got).map_err(|Clash| i)?,
-                };
-                binds[i] = Some(joined);
-                Ok(())
-            }
-            (Ty::List { args }, RtKind::List(elem)) => match args.first() {
-                Some(a) => self.bind_params(a, elem, params, binds, loose, depth + 1),
-                None => Ok(()),
-            },
-            (Ty::Map { args }, RtKind::Map(k, v)) => {
-                if let Some(a) = args.first() {
-                    self.bind_params(a, k, params, binds, loose, depth + 1)?;
-                }
-                match args.get(1) {
-                    Some(a) => self.bind_params(a, v, params, binds, loose, depth + 1),
-                    None => Ok(()),
-                }
-            }
-            (Ty::Enum { def, args }, RtKind::Enum(d, got_args))
-            | (Ty::Struct { def, args, .. }, RtKind::Struct(d, got_args, _))
-                if def == d =>
-            {
-                for (a, g) in args.iter().zip(got_args.iter()) {
-                    self.bind_params(a, g, params, binds, loose, depth + 1)?;
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+        Ok(())
     }
 
     /// `ty`, what a value carries, once its untyped numbers have become what
     /// `target` says: everything else stays, sizes too. As the specification
     /// has it, a carried type only gains, so an emptied list still carries one.
-    pub(crate) fn settle(&self, ty: &Rc<RtTy>, target: &Rc<RtTy>, depth: usize) -> Rc<RtTy> {
-        if ty.flags & WEAK == 0 || target.flags & HAS_DT == 0 || depth > MAX_DEPTH {
-            return Rc::clone(ty);
+    pub(crate) fn settle(
+        &self,
+        ty: &Rc<RtTy>,
+        target: &Rc<RtTy>,
+        settled: &mut Settled,
+    ) -> Rc<RtTy> {
+        if let Some(t) = settled.get(ty, target) {
+            return t;
         }
-        let all = |a: &[Rc<RtTy>], b: &[Rc<RtTy>]| {
-            let settled = |(a, b)| self.settle(a, b, depth + 1);
-            a.iter().zip(b).map(settled).collect()
-        };
+        // Lists around a type need only be counted.
+        let (mut from, mut to, mut lists) = (ty, target, 0);
+        while lists < Settled::DEEP {
+            crate::work::compared();
+            if let Some(mut t) = self.settle_leaf(from, to) {
+                for _ in 0..lists {
+                    t = self.node(RtKind::List(t));
+                }
+                return t;
+            }
+            let (RtKind::List(a), RtKind::List(b)) = (&from.kind, &to.kind) else {
+                break;
+            };
+            (from, to, lists) = (a, b, lists + 1);
+        }
+        let mut work = vec![Step::Go(ty, target)];
+        let mut done: Vec<Rc<RtTy>> = Vec::new();
+        while let Some(step) = work.pop() {
+            match step {
+                Step::Go(ty, target) => {
+                    crate::work::compared();
+                    if let Some(leaf) = self.settle_leaf(ty, target) {
+                        done.push(leaf);
+                        continue;
+                    }
+                    if let Some(t) = settled.get(ty, target) {
+                        done.push(t);
+                        continue;
+                    }
+                    if work.len() > Settled::DEEP {
+                        settled.seen.get_or_insert_default();
+                    }
+                    let sizes = match &ty.kind {
+                        RtKind::Struct(_, _, sizes) => sizes.clone(),
+                        _ => Box::default(),
+                    };
+                    work.push(Step::Make(ty, target, sizes));
+                    go(&mut work, &ty.kind, &target.kind);
+                }
+                Step::Make(ty, target, sizes) => {
+                    let made = match self.remake(&ty.kind, sizes, &mut done) {
+                        RtKind::Enum(d, args) => self.enum_node(d, args, false),
+                        kind => self.node(kind),
+                    };
+                    if let Some(seen) = &mut settled.seen {
+                        let nodes = [ty, target, &made].map(Rc::clone);
+                        seen.insert(Settled::key(ty, target), nodes);
+                    }
+                    done.push(made);
+                }
+            }
+        }
+        done.pop().unwrap_or_else(|| Rc::clone(ty))
+    }
+
+    /// [`Types::settle`] where that needs no parts; `None` for two types of
+    /// one kind that have some.
+    fn settle_leaf(&self, ty: &Rc<RtTy>, target: &Rc<RtTy>) -> Option<Rc<RtTy>> {
+        if ty.flags & WEAK == 0 || target.flags & HAS_DT == 0 {
+            return Some(Rc::clone(ty));
+        }
         match (&ty.kind, &target.kind) {
             (RtKind::Tensor { dt, dims }, RtKind::Tensor { dt: to, .. }) => {
-                match join_dt(*dt, *to) {
+                Some(match join_dt(*dt, *to) {
                     Ok(dt) => self.node(RtKind::Tensor {
                         dt,
                         dims: dims.clone(),
                     }),
                     Err(Clash) => Rc::clone(ty),
-                }
+                })
             }
-            (RtKind::List(a), RtKind::List(b)) => {
-                self.node(RtKind::List(self.settle(a, b, depth + 1)))
+            (RtKind::List(_), RtKind::List(_)) | (RtKind::Map(..), RtKind::Map(..)) => None,
+            (RtKind::Struct(d, a, _), RtKind::Struct(e, b, _))
+            | (RtKind::Enum(d, a), RtKind::Enum(e, b))
+                if d == e && a.len() == b.len() =>
+            {
+                None
             }
-            (RtKind::Map(k, v), RtKind::Map(kt, vt)) => self.node(RtKind::Map(
-                self.settle(k, kt, depth + 1),
-                self.settle(v, vt, depth + 1),
-            )),
-            (RtKind::Struct(d, a, sizes), RtKind::Struct(e, b, _)) if d == e => {
-                self.node(RtKind::Struct(*d, all(a, b), sizes.clone()))
+            _ => Some(Rc::clone(ty)),
+        }
+    }
+
+    /// The kind of `like`, a type with parts, over the last nodes of `done`.
+    fn remake(&self, like: &RtKind, sizes: Sizes, done: &mut Vec<Rc<RtTy>>) -> RtKind {
+        let mut take = |n: usize| done.split_off(done.len() - n);
+        match like {
+            RtKind::Struct(d, args, _) => {
+                RtKind::Struct(*d, take(args.len()).into_boxed_slice(), sizes)
             }
-            (RtKind::Enum(d, a), RtKind::Enum(e, b)) if d == e => {
-                self.enum_node(*d, all(a, b), false)
+            RtKind::Enum(d, args) => RtKind::Enum(*d, take(args.len()).into_boxed_slice()),
+            RtKind::Map(..) => {
+                let v = done.pop().unwrap_or_else(|| self.unknown());
+                let k = done.pop().unwrap_or_else(|| self.unknown());
+                RtKind::Map(k, v)
             }
-            _ => Rc::clone(ty),
+            // Only types with parts come here.
+            _ => RtKind::List(done.pop().unwrap_or_else(|| self.unknown())),
         }
     }
 
@@ -750,7 +923,7 @@ impl<'m> Types<'m> {
         if holds(a, b)? {
             return Ok(Rc::clone(a));
         }
-        self.join_at(a, b, 0, false)
+        self.join_parts(a, b, false)
     }
 
     /// The one type a type variable binds when `a` meets `b`, as typed
@@ -761,80 +934,80 @@ impl<'m> Types<'m> {
         if holds(a, b)? {
             return Ok(Rc::clone(a));
         }
-        self.join_at(a, b, 0, true)
+        self.join_parts(a, b, true)
     }
 
-    fn join_at(
+    /// The join of two types, with a work list: their parts are joined before
+    /// the node that holds them is made.
+    fn join_parts(&self, a: &Rc<RtTy>, b: &Rc<RtTy>, strict: bool) -> Result<Rc<RtTy>, Clash> {
+        if let Some(leaf) = self.join_leaf(a, b, strict)? {
+            return Ok(leaf);
+        }
+        let mut work = vec![Step::Go(a, b)];
+        let mut done: Vec<Rc<RtTy>> = Vec::new();
+        while let Some(step) = work.pop() {
+            match step {
+                Step::Go(a, b) => {
+                    crate::work::compared();
+                    if let Some(leaf) = self.join_leaf(a, b, strict)? {
+                        done.push(leaf);
+                        continue;
+                    }
+                    let sizes = match (&a.kind, &b.kind) {
+                        (RtKind::Struct(_, _, m), RtKind::Struct(_, _, n)) => {
+                            join_sizes(m, n, strict)?
+                        }
+                        _ => Box::default(),
+                    };
+                    work.push(Step::Make(a, b, sizes));
+                    go(&mut work, &a.kind, &b.kind);
+                }
+                Step::Make(a, _, sizes) => {
+                    let kind = self.remake(&a.kind, sizes, &mut done);
+                    done.push(self.node(kind));
+                }
+            }
+        }
+        done.pop().ok_or(Clash)
+    }
+
+    /// The join of two types where that needs no parts; `None` for two of one
+    /// kind that have some.
+    fn join_leaf(
         &self,
         a: &Rc<RtTy>,
         b: &Rc<RtTy>,
-        depth: usize,
         strict: bool,
-    ) -> Result<Rc<RtTy>, Clash> {
+    ) -> Result<Option<Rc<RtTy>>, Clash> {
         if Rc::ptr_eq(a, b) {
-            return Ok(Rc::clone(a));
+            return Ok(Some(Rc::clone(a)));
         }
-        if depth > MAX_DEPTH {
-            // Past the limit, nothing more is checked.
-            return Ok(self.unknown());
-        }
-        let kind = match (&a.kind, &b.kind) {
-            (RtKind::Unknown, _) => return Ok(Rc::clone(b)),
-            (_, RtKind::Unknown) => return Ok(Rc::clone(a)),
+        Ok(Some(match (&a.kind, &b.kind) {
+            (RtKind::Unknown, _) => Rc::clone(b),
+            (_, RtKind::Unknown) => Rc::clone(a),
             (RtKind::Tensor { dt: da, dims: xa }, RtKind::Tensor { dt: db, dims: xb }) => {
                 let dt = join_dt(*da, *db)?;
                 let dims = match (xa, xb) {
                     (None, x) | (x, None) => x.clone(),
                     (Some(p), Some(q)) => Some(join_sizes(p, q, strict)?),
                 };
-                RtKind::Tensor { dt, dims }
+                self.node(RtKind::Tensor { dt, dims })
             }
-            (RtKind::Enum(d, x), RtKind::Enum(e, y)) => {
-                if d != e {
-                    return Err(Clash);
-                }
-                if x.is_empty() || y.is_empty() {
-                    return Ok(Rc::clone(if x.is_empty() { b } else { a }));
-                }
-                RtKind::Enum(*d, self.join_args(x, y, depth, strict)?)
+            (RtKind::Enum(d, x), RtKind::Enum(e, y)) if d == e => match (x.len(), y.len()) {
+                (0, _) => Rc::clone(b),
+                (_, 0) => Rc::clone(a),
+                _ => return Ok(None),
+            },
+            (RtKind::Struct(d, ..), RtKind::Struct(e, ..)) if d == e => return Ok(None),
+            (RtKind::List(_), RtKind::List(_)) | (RtKind::Map(..), RtKind::Map(..)) => {
+                return Ok(None);
             }
-            (RtKind::Struct(d, x, m), RtKind::Struct(e, y, n)) => {
-                if d != e {
-                    return Err(Clash);
-                }
-                RtKind::Struct(
-                    *d,
-                    self.join_args(x, y, depth, strict)?,
-                    join_sizes(m, n, strict)?,
-                )
-            }
-            (RtKind::List(x), RtKind::List(y)) => {
-                RtKind::List(self.join_at(x, y, depth + 1, strict)?)
-            }
-            (RtKind::Map(k1, v1), RtKind::Map(k2, v2)) => RtKind::Map(
-                self.join_at(k1, k2, depth + 1, strict)?,
-                self.join_at(v1, v2, depth + 1, strict)?,
-            ),
-            (RtKind::Layer(d), RtKind::Layer(e)) if d == e => return Ok(Rc::clone(a)),
+            (RtKind::Layer(d), RtKind::Layer(e)) if d == e => Rc::clone(a),
             (RtKind::Str, RtKind::Str)
             | (RtKind::Unit, RtKind::Unit)
-            | (RtKind::Range, RtKind::Range) => return Ok(Rc::clone(a)),
+            | (RtKind::Range, RtKind::Range) => Rc::clone(a),
             _ => return Err(Clash),
-        };
-        Ok(self.node(kind))
-    }
-
-    fn join_args(
-        &self,
-        x: &[Rc<RtTy>],
-        y: &[Rc<RtTy>],
-        depth: usize,
-        strict: bool,
-    ) -> Result<Box<[Rc<RtTy>]>, Clash> {
-        x.iter()
-            .zip(y)
-            .map(|(p, q)| self.join_at(p, q, depth + 1, strict))
-            .collect()
+        }))
     }
 
     /// The carried type of a list after `v` joins it, or `None` when it
@@ -890,7 +1063,7 @@ impl<'m> Types<'m> {
     }
 
     /// The carried type as a program writes it: `list[i64]`,
-    /// `Option[str]`, `tensor[f32; 3, _]`. Past [`MAX_DEPTH`], `…`.
+    /// `Option[str]`, `tensor[f32; 3, _]`. Past [`SHOWN`] levels, `…`.
     pub(crate) fn show(&self, t: &RtTy) -> String {
         let mut out = String::new();
         self.write(&mut out, t, 0);
@@ -898,7 +1071,7 @@ impl<'m> Types<'m> {
     }
 
     fn write(&self, out: &mut String, t: &RtTy, depth: usize) {
-        if depth > 16 {
+        if depth > SHOWN {
             out.push('…');
             return;
         }
@@ -965,6 +1138,22 @@ impl<'m> Types<'m> {
     }
 }
 
+/// Adds the parts of two types of one kind to `work`, the first on top.
+fn go<'t>(work: &mut Vec<Step<'t>>, a: &'t RtKind, b: &'t RtKind) {
+    match (a, b) {
+        (RtKind::List(x), RtKind::List(y)) => work.push(Step::Go(x, y)),
+        (RtKind::Map(k1, v1), RtKind::Map(k2, v2)) => {
+            work.push(Step::Go(v1, v2));
+            work.push(Step::Go(k1, k2));
+        }
+        (RtKind::Struct(_, x, _), RtKind::Struct(_, y, _))
+        | (RtKind::Enum(_, x), RtKind::Enum(_, y)) => {
+            work.extend(x.iter().zip(y.iter()).rev().map(|(x, y)| Step::Go(x, y)));
+        }
+        _ => {}
+    }
+}
+
 /// [`OPEN`] if a size is `_`.
 fn open_flag(sizes: &[Option<usize>]) -> u8 {
     if sizes.contains(&None) { OPEN } else { 0 }
@@ -1015,54 +1204,81 @@ fn size_at(t: &TensorTy, var: DefId, rank: usize) -> Option<usize> {
     })
 }
 
-/// The size `var`, written in `ty`, that the carried type `got` says.
-fn size_in(ty: &Ty, got: &RtTy, var: DefId) -> Option<usize> {
-    let args =
-        |args: &[Ty], got: &[Rc<RtTy>]| args.iter().zip(got).find_map(|(a, g)| size_in(a, g, var));
-    match (ty, &got.kind) {
-        (Ty::Tensor(t), RtKind::Tensor { dims: Some(n), .. }) => {
-            size_at(t, var, n.len()).and_then(|i| n.get(i).copied().flatten())
+/// The size `var`, written in `ty`, that the carried type `got` says: the
+/// first one that it knows.
+fn size_in(ty: &Ty, got: &Rc<RtTy>, var: DefId) -> Option<usize> {
+    let mut todo = Pairs::new(ty, got);
+    while let Some((ty, got)) = todo.pop() {
+        let size = match (ty, &got.kind) {
+            (Ty::Tensor(t), RtKind::Tensor { dims: Some(n), .. }) => {
+                size_at(t, var, n.len()).and_then(|i| n.get(i).copied().flatten())
+            }
+            (Ty::Struct { dims, args, .. }, RtKind::Struct(_, got, n)) => {
+                todo.add(args, got.iter());
+                let i = dims.iter().position(|d| is_var(d, var));
+                i.and_then(|i| n.get(i).copied().flatten())
+            }
+            (Ty::Enum { args, .. }, RtKind::Enum(_, got)) => {
+                todo.add(args, got.iter());
+                None
+            }
+            (Ty::List { args }, RtKind::List(elem)) => {
+                todo.add(args, [elem]);
+                None
+            }
+            (Ty::Map { args }, RtKind::Map(k, v)) => {
+                todo.add(args, [k, v]);
+                None
+            }
+            _ => None,
+        };
+        if size.is_some() {
+            return size;
         }
-        (Ty::Struct { dims, args: a, .. }, RtKind::Struct(_, b, n)) => dims
-            .iter()
-            .position(|d| is_var(d, var))
-            .and_then(|i| n.get(i).copied().flatten())
-            .or_else(|| args(a, b)),
-        (Ty::Enum { args: a, .. }, RtKind::Enum(_, b)) => args(a, b),
-        (Ty::List { args: a }, RtKind::List(b)) => size_in(a.first()?, b, var),
-        (Ty::Map { args: a }, RtKind::Map(k, v)) => {
-            size_in(a.first()?, k, var).or_else(|| size_in(a.get(1)?, v, var))
-        }
-        _ => None,
     }
+    None
 }
 
 /// True if `ty` names a type parameter.
 pub(crate) fn names_param(ty: &Ty) -> bool {
-    match ty {
-        Ty::Param(_) => true,
-        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(names_param)
-        }
-        _ => false,
-    }
+    parts(ty).any(|t| matches!(t, Ty::Param(_)))
 }
 
-/// True if the checker knows all of the key type `ty`, up to type parameters, which each
-/// call has one type for. So two values of this static type have one type when they run.
-pub(crate) fn known_key(ty: &Ty, depth: usize) -> bool {
-    match ty {
-        _ if depth > MAX_DEPTH => false,
-        Ty::Tensor(t) => {
-            matches!(t.dtype, Dt::Known(_)) && t.shape.prefix.is_empty() && t.shape.rest.is_none()
-        }
-        Ty::Str | Ty::Param(_) => true,
-        Ty::Struct { dims, args, .. } => {
-            dims.is_empty() && args.iter().all(|a| known_key(a, depth + 1))
-        }
-        Ty::Enum { args, .. } | Ty::List { args } => args.iter().all(|a| known_key(a, depth + 1)),
-        _ => false,
-    }
+/// True if `a` and `b` are one key type that the checker knows all of, up to type
+/// parameters, which each call has one type for. So two values of these static types have
+/// one type when they run. The walk doesn't recurse (decision 308).
+pub(crate) fn one_known_key(a: &Ty, b: &Ty) -> bool {
+    // The parts come in one order, each before its arguments: where all agree so far, the
+    // next two are at the same place.
+    let mut others = parts(b);
+    parts(a).all(|a| {
+        others.next().is_some_and(|b| match (a, b) {
+            (Ty::Tensor(t), Ty::Tensor(u)) => {
+                matches!(t.dtype, Dt::Known(_))
+                    && t.shape.prefix.is_empty()
+                    && t.shape.rest.is_none()
+                    && t == u
+            }
+            (Ty::Str, Ty::Str) | (Ty::List { .. }, Ty::List { .. }) => true,
+            (Ty::Param(p), Ty::Param(q)) => p == q,
+            (Ty::Enum { def: d, args: x }, Ty::Enum { def: e, args: y }) => {
+                d == e && x.len() == y.len()
+            }
+            (
+                Ty::Struct {
+                    def: d,
+                    dims,
+                    args: x,
+                },
+                Ty::Struct {
+                    def: e,
+                    dims: others,
+                    args: y,
+                },
+            ) => d == e && dims.is_empty() && others.is_empty() && x.len() == y.len(),
+            _ => false,
+        })
+    })
 }
 
 /// The element type that holds both: unknown filled in, a weak number
@@ -1171,7 +1387,7 @@ fn declaration_flags(m: &Module) -> HashMap<DefId, u8> {
         for (def, fields) in decls {
             let f = fields
                 .iter()
-                .fold(0, |f, field| f | static_flags(&field.ty, &flags, 0));
+                .fold(0, |f, field| f | static_flags(&field.ty, &flags));
             if flags.get(&def).copied().unwrap_or(0) != f {
                 flags.insert(def, f);
                 changed = true;
@@ -1184,32 +1400,37 @@ fn declaration_flags(m: &Module) -> HashMap<DefId, u8> {
 }
 
 /// The flags a declared field type gives, its type parameters nothing.
-fn static_flags(ty: &Ty, defs: &HashMap<DefId, u8>, depth: usize) -> u8 {
-    if depth > MAX_DEPTH {
-        return 0;
+fn static_flags(ty: &Ty, defs: &HashMap<DefId, u8>) -> u8 {
+    let (mut flags, mut work) = (0, vec![ty]);
+    while let Some(ty) = work.pop() {
+        flags |= match ty {
+            Ty::Param(_) | Ty::Unknown | Ty::Hole(_) | Ty::Error | Ty::Str | Ty::Never => 0,
+            Ty::Tensor(t) => {
+                let float = match t.dtype {
+                    Dt::Known(ElemType::Num(d)) if crate::value::is_float(d) => FLOAT,
+                    Dt::Weak(WeakKind::Float) => FLOAT,
+                    _ => 0,
+                };
+                let shape = &t.shape;
+                let scalar =
+                    shape.rest.is_none() && shape.prefix.is_empty() && shape.suffix.is_empty();
+                float | if scalar { 0 } else { NOT_EQ }
+            }
+            Ty::Enum { def, args } | Ty::Struct { def, args, .. } => {
+                work.extend(args);
+                defs.get(def).copied().unwrap_or(0)
+            }
+            Ty::List { args } => {
+                work.extend(args);
+                0
+            }
+            // Compared by its values; never a key (decision 202).
+            Ty::Map { args } => {
+                work.extend(args.get(1));
+                NOT_KEY
+            }
+            Ty::Unit | Ty::Range | Ty::Layer { .. } => NOT_EQ,
+        };
     }
-    match ty {
-        Ty::Param(_) | Ty::Unknown | Ty::Hole(_) | Ty::Error | Ty::Str | Ty::Never => 0,
-        Ty::Tensor(t) => {
-            let float = match t.dtype {
-                Dt::Known(ElemType::Num(d)) if crate::value::is_float(d) => FLOAT,
-                Dt::Weak(WeakKind::Float) => FLOAT,
-                _ => 0,
-            };
-            let scalar =
-                t.shape.rest.is_none() && t.shape.prefix.is_empty() && t.shape.suffix.is_empty();
-            float | if scalar { 0 } else { NOT_EQ }
-        }
-        Ty::Enum { def, args } | Ty::Struct { def, args, .. } => args
-            .iter()
-            .fold(defs.get(def).copied().unwrap_or(0), |f, a| {
-                f | static_flags(a, defs, depth + 1)
-            }),
-        Ty::List { args } => args
-            .iter()
-            .fold(0, |f, a| f | static_flags(a, defs, depth + 1)),
-        // Compared by its values; never a key (decision 202).
-        Ty::Map { args } => NOT_KEY | args.get(1).map_or(0, |a| static_flags(a, defs, depth + 1)),
-        Ty::Unit | Ty::Range | Ty::Layer { .. } => NOT_EQ,
-    }
+    flags
 }

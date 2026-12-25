@@ -2353,12 +2353,20 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 307. **An `array` of untyped integers that don't all fit an `i64` is a runtime
      error** in `efe-ir 1`. The later fix belongs in the checker, which can give
      the array its type from `u64(…)`, so the meaning of the IR doesn't change.
+308. **Types are compared at any depth, and no comparison of types recurses once
+     per level.** The seed stopped at 256 levels, and at 64 structs in each other.
+     The specification has no limit. Only the text of an error is cut off with `…`.
+     A conversion remembers the types it has settled, so a deep value costs the
+     same at each level. Record: `2026-12-24-deep-types.md`.
+310. **The values of two maps compare from first to last**, in the left map's
+     order, each one completely before the next. Every key is looked up first, so
+     a missing key gives `false` before any value is compared.
 311. **`==` of two maps compares what their keys hold, and not the types they
      carry.** Two empty lists, two `Option.None`, or `Result.Ok(v: 1)` of
      `Result[i64, u8]` and of `Result[i64, str]` are equal, although a lookup of one
      in the other's map is an error (305). Keys of different kinds, declarations or
      number types still differ. The seed did this already, and the specification says
-     it in the owner's words. (308 and 310 are in PR 4h, 309 is under 306.)
+     it in the owner's words. (309 is under 306.)
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2691,6 +2699,12 @@ constants as patterns, unreachable arms, and the example.
   9;` is, because `constant_expr` accepts names of top-level constants and
   adaptive locals only. A typed local constant should fold through
   arithmetic too, so it can be a pattern.
+- **TODO: deep values and types that are slow**, found with decision 308. A generic
+  struct doesn't carry its type, so it is read from the fields each time, with a call
+  for each level: 10,000 in each other take about 40 s. The checker's time for a type
+  grows with about the cube of its depth: two lists that are 256 levels deep, built one
+  level a line, take about 20 s to compile, and so does one of 2,000 levels, built 200 at
+  a time.
 - **TODO: converting one of two swapped type parameters** takes twice as long for
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On

@@ -4,8 +4,8 @@
 //! A check that walked a list's items would allocate and copy nothing, so
 //! neither [`crate::Stats`] nor a count of allocated bytes would show it.
 //! [`compared`] is called wherever a value or a carried type is compared or
-//! read: [`crate::carried::Types::of_value`], `Types::add`, and the
-//! interpreter's `fit` and `conform`, and wherever an untyped number is
+//! read: [`crate::carried::Types::of_value`], `Types::add`, each step of
+//! `Types::join` and `Types::settle`, and the interpreter's `fit` and `conform`, and wherever an untyped number is
 //! compared with the types' limits (`crate::misfits`). Outside the unit tests it is empty.
 
 #[cfg(test)]
@@ -266,5 +266,22 @@ mod tests {
                  }}"
             )
         });
+    }
+
+    /// Decision 308: a value settles its type at every level where its numbers take
+    /// one. The type of each level is a part of the one above, and is settled once.
+    #[test]
+    fn converting_a_deep_value_costs_the_same_at_each_level() {
+        for (name, first, second) in [
+            ("untyped after typed", "1_u8", "1"),
+            ("typed after untyped", "1", "1_u8"),
+        ] {
+            linear(name, 500, |n| {
+                format!(
+                    "fn deep(x) -> _ {{ let mut l: _ = x; for i in 0..{n} {{ l = push([], l); }} l }}
+                     fn main() {{ print(len(push(push([], deep({first})), deep({second}))) - 2 + {n}); }}"
+                )
+            });
+        }
     }
 }
