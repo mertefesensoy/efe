@@ -587,6 +587,9 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 - **backend-20. `cut.efe` refuses what a stub could do wrong without a test noticing:** less than 48 bytes in a function that calls Windows, a copy of `rsp` or
   `rbp` by `mov`, and a `jmp` to anything but a local label, by which a stub could reach Windows without a call. It doesn't look inside an address, so `lea rax, [rbp + 8]` is left to the scan. *The other choice* for the 48 bytes was a rule of the scan. But the
   scan is a test, and `cut.efe` runs whenever the backend does.
+- **backend-21. One table has an op's code, its checks, and their reports** (`Code` in `scalar.efe`). `body.efe` adds the cold blocks from it, and `can_fail`, which finds the calls of
+  `rt.fail.internal`, asks it too. *Instead of* a second list of ops that can fail, which could differ from the first.
+- **backend-22. `rt.print.boolean`, not `rt.print.bool`.** In a file with a function `bool`, the name no longer means the type, so its own parameter couldn't have it.
 
 ### Where the plan departs from the design
 
@@ -904,14 +907,16 @@ by then, so with a source line about that long. Its unfinished line is out, and 
 
 - 10 faults in the report, the output and the places, one at a time on b70d821 (`rest\f_r34.py`). Nine are noticed. The tenth takes a character of three or four bytes for no
   character. It changed nothing, because the search for a tab only went on into the marked text, and stopped before the tab there. Case 10 has more such characters since, and
-  notices it. One of the nine is noticed only because the program never ends: no test here has a limit of time.
-- No test and no golden has an untyped number at 2^63 or beyond: every such constant in the IR of `numbers.efe`, `ops.efe`, `slice.efe` and the runtime has the type `i64` or `u64` (seen).
-
+  notices it. One of the nine made the program run without an end, and
+  the test failed only when I stopped that program by hand after seven minutes. **No native test has a limit of time,** so in CI such a mistake would hold the job until its own limit.
+- **No program that a test runs natively has an untyped number,** at 2^63 or anywhere: the backend refuses a `const` on `{integer}` and an `adapt`. The IR of the runtime, of `ops.efe`
+  and of 14 programs in the folders of the native tests has neither (seen). These numbers at the edge get their type only from where they stand: in `reports`,
+  `prints_numbers`, and in `edge_…`, `fits_…` and `constants` of `numbers.efe`.
 - `cargo test --workspace` on b70d821: 1,271 passed, 1 ignored (Windows, debug, through `heavy.sh`). After it, only case 10 of `reports` and this record changed.
 
 **Time:** `backend_run` took 60 s in that run, and 53 s by itself before. That is the minute from which I wanted to propose something. `numbers` has about 550 errors, each with a
-native run and one of the interpreter, about 0.14 s together. *Proposal:* leave it so, and look at the Windows job of CI. If that is too slow, a test in
-release for the whole file saves the most, which only the lead can set up.
+native run and one of the interpreter, about 0.14 s together. In release the whole file takes 23 s (one run). *Proposal:* leave
+it so, and look at the Windows job of CI. If that is too slow, the file could run in CI's release step, which only the lead can set up.
 
 **Not checked:** operands between the edges (random programs are G5).
 
