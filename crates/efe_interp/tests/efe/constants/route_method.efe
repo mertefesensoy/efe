@@ -1,0 +1,6 @@
+layer L { param w: tensor[f32; 1]; fn size(self) -> i64 { M } }
+fn ask(u) -> i64 { u.size() }
+let N = ask(L(w: [1.0]));
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

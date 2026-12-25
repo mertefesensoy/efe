@@ -1,0 +1,6 @@
+let N = f();
+fn f() -> i64 { g() }
+fn g() -> i64 { M }
+fn three() -> i64 { 3 }
+let M = three();
+fn main() { print(N, M); }

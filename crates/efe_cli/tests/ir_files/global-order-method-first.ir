@@ -1,0 +1,58 @@
+efe-ir 1
+
+layer @A {
+  param w: tensor[f32; 1]
+  fn go = @A::go
+}
+layer @L {
+  param w: tensor[f32; 1]
+  fn size = @L::size
+}
+
+global @N: i64 @5:1..5:28 {
+  %0 = const 1.0 : f32 @5:21..5:24
+  %1 = array %0 : tensor[f32; 1] @5:20..5:25
+  %2 = layer.new @A(%1) : @A @5:15..5:26
+  %3 = call @start(%2) : i64 @5:9..5:27
+  return %3 @5:9..5:27
+}
+
+global @M: i64 @7:1..7:17 {
+  %0 = call @three() : i64 @7:9..7:16
+  return %0 @7:9..7:16
+}
+
+fn @A::go(%self: own @A) -> i64 @1:36..1:75 {
+  %0 = const 1.0 : f32 @1:67..1:70
+  %1 = array %0 : tensor[f32; 1] @1:66..1:71
+  %2 = layer.new @L(%1) : @L @1:61..1:72
+  %3 = call @ask(%2) : i64 @1:57..1:73
+  return %3 @1:57..1:73
+}
+
+fn @L::size(%self: own @L) -> i64 @2:36..2:62 {
+  %0 = global.get @M : i64 @2:59..2:60
+  return %0 @2:59..2:60
+}
+
+fn @ask(%u: unknown) -> i64 @3:1..3:30 {
+  %0 = call.method %u.size() : unknown @3:20..3:28
+  return %0 @3:20..3:28
+}
+
+fn @start(%u: unknown) -> i64 @4:1..4:30 {
+  %0 = call.method %u.go() : unknown @4:22..4:28
+  return %0 @4:22..4:28
+}
+
+fn @three() -> i64 @6:1..6:24 {
+  %0 = const 3 : i64 @6:21..6:22
+  return %0 @6:21..6:22
+}
+
+fn @main() @8:1..8:27 {
+  %0 = global.get @N : i64 @8:19..8:20
+  %1 = global.get @M : i64 @8:22..8:23
+  print %0, %1 @8:13..8:24
+  return @8:11..8:27
+}

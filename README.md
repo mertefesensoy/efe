@@ -5,9 +5,11 @@ systems (LLMs, ML models, neural networks). Source files use the `.efe`
 extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
 command-line tool is `efe`.
 
-For the current compiler baseline, next decisions and the plan to bootstrap
-an Efe compiler that emits x86-64 assembly, start with the
-[project handoff](HANDOFF.md).
+The IR's text format, [`efe-ir 1`](docs/ir/efe-ir-1.md), is frozen. The
+[pre-freeze plan](docs/self-hosting/pre-freeze.md) shows how it got there and what
+comes next. For the plan to bootstrap an
+Efe compiler that emits x86-64 assembly, see the
+[compiler guide](docs/self-hosting/compiler.md).
 
 This repository holds the toolchain so far:
 
@@ -36,9 +38,10 @@ All crates share the same guarantees:
   lexer, the parser, the resolver, the checker, the IR and the interpreter. The one dev-dependency is `efe_ir`, in the parser, the resolver
   and the checker: their test helpers lower every program that checks clean
   (see "Testing").
-- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The sole
-  exception in the repository is a counting allocator in the separate
-  [memory test](crates/efe_interp/tests/footprint.rs) (decision 208).
+- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The only
+  exceptions in the repository are the counting allocators of two tests,
+  [footprint](crates/efe_interp/tests/footprint.rs) and
+  [allocations](crates/efe_interp/tests/allocations.rs) (decisions 208 and 259).
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
 - **Never panics.** That holds on any input, and deterministic fuzz tests check
@@ -591,7 +594,7 @@ error: matmul inner dimensions don't match
   to put the tensor on the left (`m && c`) or to expand the scalar. A tensor
   on the left is elementwise, both sides evaluated. A right side whose rank
   isn't known is checked when the program runs.
-- **`@`** follows NumPy. The inner sizes (the left's last, and the right's
+- **`@`** follows NumPy, except that a batch size of 1 isn't stretched. The inner sizes (the left's last, and the right's
   second to last) must be equal, and the leading dimensions combine as for an
   elementwise operator: `[B, T, D] @ [D, V]` is `[B, T, V]`. A rank-1 operand
   is a vector. When the right side looks transposed (its last size is the one
@@ -850,10 +853,12 @@ error: matmul inner dimensions don't match
     keys(m)`, which leaves room for a pair form once tuples exist (decision
     205).
   - **Comparing and formatting** (decision 202): `==` is true when both maps
-    hold the same keys with equal values, in any order; keys of two types
-    aren't the same. Every key is looked up first, and then the values compare
-    in the left map's order, each one completely before the next (decision
-    310). A map of tensors doesn't compare. A map prints in insertion order as its literal reads,
+    hold the same keys with equal values, in any order. Keys compare by what
+    they hold, not by the types they carry (decision 311): `1_u8` and `1_i64`
+    differ, and two empty lists are equal. Every key is looked up first, and
+    then the values compare in the left map's order, each one completely
+    before the next (decision 310). A map of tensors doesn't compare.
+    A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
   - **An index into a value of unknown type** is checked when the program
@@ -2627,8 +2632,11 @@ The following are deliberately left out of v1:
   - `tests/modules`, a program of several files with its golden IR;
   - `inventory.rs`: every op, type form and printed field has a golden and is
     named in the specification, names are unique, and types that differ
-    print differently; `spec.rs`: the specification's examples are in the
-    goldens;
+    print differently. It also compares the forms and the grammar with
+    `tests/efe-ir-1/forms.md`, the list from the freeze of `efe-ir 1`, and fails
+    if one is added, removed or renamed: that needs `efe-ir 2`, so
+    `EFE_BLESS` doesn't write this file. `spec.rs`: the specification's
+    examples are in the goldens;
   - the IR contract (decision 111): every `check` reason has a name that
     reads back and appears in some golden, and a string constant reads back
     through the lexer;
@@ -2880,6 +2888,24 @@ The following are deliberately left out of v1:
   187). The CLI's unit tests also run a program into the stack
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
+- **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
+  `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
+  - every IR golden and example comes back exactly;
+  - so does every golden from the freeze of `efe-ir 1`, in
+    `crates/efe_ir/tests/efe-ir-1/`. The test has their names and a hash of
+    them, and `EFE_BLESS` doesn't write them;
+  - `tests/ir_files` has one file per rule that breaks only that rule, and
+    `errors.txt` the error of each. These files are slow in debug, so the test
+    runs in release only, in CI too: `cargo test --release -p efe_cli --test
+    ir_reader` (`EFE_BLESS=1` with it rewrites `errors.txt`; read the diff);
+  - `ir_changes.efe` changes one stored field at a time before printing, and
+    each change must show, so nothing is copied from the input;
+  - goldens with random changes to their bytes and lines give a proper error or
+    come back exactly (`EFE_IRFUZZ=2500` for 10,000 of them over every golden,
+    `EFE_IRFUZZ_SEED` for another seed);
+  - `EFE_IR_FILES=<folder>` reads every `.ir` file there. With
+    `EFE_IR_DUMP=<folder>`, the interpreter's tests and fuzzers write the IR of
+    each program they run into one.
 - **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):
   a 2→8→2 MLP written in Efe trains with SGD, under the debug
   `efe` binary, on 64 linearly separable 2-D points the test writes as IDX
@@ -2954,6 +2980,36 @@ identical copies of the test on both revisions. Only use `map` on G3c or
 later. The [implementation record](docs/implementations/2026-12-19-g3d-compact-values.md)
 explains the peak and process readings, which are reported separately.
 
+### How to change Efe safely
+
+- **Test what has to fail too,** and not only what works. A new contextual form
+  needs parser tests. Keep the parser's recovery and the order of its
+  diagnostics.
+- **A failing parser, resolver or checker test can come from the IR,** because
+  their helpers also lower every program that checks clean.
+- **A new built-in** touches the prelude, the special names, the type rules, the
+  IR and its printer, the verifier, the interpreter, the moves and the gradient
+  classes. Check each of them, and add tests to the stages it changes.
+- **Leave `EFE_BLESS` unset when you verify.** With it, a test writes the golden
+  file instead of comparing with it.
+- **Discuss the scope and the open choices with the owner first.**
+- **Keep generated binaries, logs and model weights out of a commit,** as well as
+  datasets.
+
+### Verification before a PR
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command.
+Give the exact commands, the revision, the system, the seed, the results and what
+is still missing in the PR.
+
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
@@ -2964,7 +3020,8 @@ explains the peak and process readings, which are reported separately.
   checked with locally. It is pinned in the workflow, so a new clippy lint
   can't turn `main` red with no code change. Raise it on purpose. Then the
   interpreter's depth-limit tests run again in a release build, to show they
-  stop at the same points there.
+  stop at the same points there, and so do its tests of zeros. The IR reader's
+  tests run there too, with the rule files that are too slow in debug.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
@@ -3076,6 +3133,13 @@ crates/efe_cli/            the `efe` command
   tests/cli.rs             runs the built binary
   tests/training.rs        the CI training test: an MLP on generated IDX data
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
+  tests/ir_reader.rs       runs the IR reader below on goldens, invalid files and mutations
+compiler/ir_check.efe      reads, checks and reprints one IR file: `efe run compiler/ir_check.efe -- app.ir`
+compiler/ir/               the IR reader's modules, written in Efe:
+  source.efe, token.efe    bytes, positions and errors; names, numbers and strings
+  module.efe, words.efe    the tables a backend works on, documented as an interface; each word of the format
+  types.efe, parse.efe     types and sizes; declarations and bodies
+  check.efe, print.efe     the rules that need the whole body; the canonical text
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)

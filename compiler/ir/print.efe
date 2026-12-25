@@ -1,0 +1,487 @@
+// The canonical text of a module, from its tables alone (specification,
+// sections 3 to 10). Only names and the digits of constants are copied. Blank
+// lines, indentation, the numbers of values and slots, types, sizes, bounds,
+// locations and escapes are all written anew.
+
+import ir.token;
+import ir.words;
+import ir.module as m;
+
+/// What printing a body needs to know.
+struct Names {
+    module: m.Module;
+    /// The text of each type.
+    types: list[str];
+    /// `@` or `@geo:`.
+    prefix: str;
+    params: list[m.Param];
+    /// The text of each slot, `x` or `x.1`.
+    slots: list[str];
+}
+
+/// A region being printed: what comes next in it, and what follows it.
+struct Open { region: i64; next: i64; depth: i64; then: list[Follow]; }
+/// A line and the region after it, if any.
+struct Follow { line: str; region: Option[m.RegionId]; depth: i64; }
+
+pub fn text(module: m.Module) -> str {
+    let types = type_texts(module);
+    let mut out = "efe-ir 1\n";
+    let mut first = true;
+    for l in module.layouts {
+        if first {
+            out = out + "\n";
+            first = false;
+        }
+        out = out + layout(l, module, types);
+    }
+    for g in module.globals {
+        let kind = if g.untyped { " untyped" } else { "" };
+        let names = Names(module: module, types: types, prefix: prefix(g.label), params: [], slots: slots(g.body));
+        out = out + f"\nglobal @{g.name}: {types[g.ty.n]}{kind} {location(names, g.loc)} {{\n";
+        out = body(out, g.body, names);
+    }
+    for f in module.funcs {
+        let names = Names(module: module, types: types, prefix: prefix(f.label), params: f.params, slots: slots(f.body));
+        out = out + "\n" + signature(f, names);
+        out = body(out, f.body, names);
+    }
+    out
+}
+
+fn prefix(label: str) -> str {
+    if label == "" { "@" } else { f"@{label}:" }
+}
+
+fn location(names: Names, l: m.Loc) -> str {
+    f"{names.prefix}{l.line}:{l.col}..{l.end_line}:{l.end_col}"
+}
+
+/// `out` with `item`, after a `, ` unless it is the first.
+fn listed(out: str, item: str) -> str {
+    if out == "" { item } else { out + ", " + item }
+}
+
+// ----- Types -----
+
+/// The text of every type. A type's parts have lower numbers, so theirs are
+/// there already, and nothing recurses.
+fn type_texts(module: m.Module) -> list[str] {
+    let mut out: list[str] = [];
+    for t in module.types {
+        let text = match t {
+            m.Type.Unit => "()",
+            m.Type.Unknown => "unknown",
+            m.Type.Str => "str",
+            m.Type.Range => "range",
+            m.Type.Never => "never",
+            m.Type.Param(name) => name,
+            m.Type.List(item) => f"list[{out[item.n]}]",
+            m.Type.Map(key, value) => f"map[{out[key.n]}, {out[value.n]}]",
+            m.Type.Tensor(elem, ranked, dims) => {
+                let e = words.elem_word(elem);
+                if !ranked {
+                    f"tensor[{e}]"
+                } else if len(dims) == 0 {
+                    e
+                } else {
+                    let mut shape = "";
+                    for d in dims {
+                        shape = listed(shape, dim(module, d));
+                    }
+                    f"tensor[{e}; {shape}]"
+                }
+            }
+            m.Type.Named(layout, own, sizes, args) => {
+                let mut inner = "";
+                let mut known = false;
+                for d in sizes {
+                    known = known || d != m.Dim.Unknown;
+                    inner = listed(inner, dim(module, d));
+                }
+                for a in args {
+                    known = known || a.n != m.UNKNOWN;
+                    inner = listed(inner, out[a.n]);
+                }
+                let view = if own { "own @" } else { "@" };
+                let brackets = if known { f"[{inner}]" } else { "" };
+                view + module.layouts[layout.n].name + brackets
+            }
+        };
+        out = push(out, text);
+    }
+    out
+}
+
+fn dim(module: m.Module, d: m.Dim) -> str {
+    match d {
+        m.Dim.Unknown => "_",
+        m.Dim.Rest(name) => ".." + name,
+        m.Dim.Size(size: s) => size(module, s),
+    }
+}
+
+fn size(module: m.Module, s: m.Size) -> str {
+    if len(s.terms) == 0 {
+        return "0";
+    }
+    let mut out = "";
+    for t in s.terms {
+        // The digits without the sign: the smallest `i64` has no opposite.
+        let written = str(t.times);
+        let digits = if t.times < 0 { written[1..] } else { written };
+        let sign = if out == "" {
+            if t.times < 0 { "-" } else { "" }
+        } else {
+            if t.times < 0 { " - " } else { " + " }
+        };
+        let mut term = if len(t.atoms) == 0 || digits != "1" { digits } else { "" };
+        for a in t.atoms {
+            let name = match a {
+                m.Atom.Var(name: n) => n,
+                m.Atom.Global(global: g) => "@" + module.globals[g.n].name,
+            };
+            term = if term == "" { name } else { term + " * " + name };
+        }
+        out = out + sign + term;
+    }
+    out
+}
+
+// ----- Declarations -----
+
+fn brackets(vars: list[m.Var]) -> str {
+    let mut out = "";
+    for v in vars {
+        let kind = match v.kind {
+            m.VarKind.Size => "",
+            m.VarKind.Rank => "..",
+            m.VarKind.Elem => "dtype ",
+            m.VarKind.Type => "type ",
+        };
+        out = listed(out, kind + v.name);
+    }
+    if out == "" { "" } else { f"[{out}]" }
+}
+
+fn bounds(vars: list[m.Var]) -> str {
+    let mut out = "";
+    for v in vars {
+        if v.bound != m.Bound.None {
+            out = listed(out, v.name + ": " + words.bound_word(v.bound));
+        }
+    }
+    if out == "" { "" } else { " where " + out }
+}
+
+fn fields(list: list[m.Field], types: list[str]) -> str {
+    let mut out = "";
+    for f in list {
+        out = listed(out, f"{f.name}: {types[f.ty.n]}");
+    }
+    out
+}
+
+fn layout(l: m.Layout, module: m.Module, types: list[str]) -> str {
+    let head = f"@{l.name}{brackets(l.vars)}{bounds(l.vars)}";
+    match l.shape {
+        m.Shape.Struct(fields: list) => f"struct {head} {{ {fields(list, types)} }}\n",
+        m.Shape.Enum(variants) => {
+            let mut out = "";
+            for v in variants {
+                let inner = fields(v.fields, types);
+                out = listed(out, v.name + (if inner == "" { "" } else { f"({inner})" }));
+            }
+            f"enum {head} {{ {out} }}\n"
+        }
+        m.Shape.Layer(members, methods) => {
+            let mut out = f"layer {head} {{\n";
+            for x in members {
+                let role = if x.trained { "param" } else { "buffer" };
+                let init = match x.init {
+                    Option.Some(v: f) => " = @" + module.funcs[f.n].name,
+                    Option.None => "",
+                };
+                out = out + f"  {role} {x.name}: {types[x.ty.n]}{init}\n";
+            }
+            for x in methods {
+                out = out + f"  fn {x.name} = @{module.funcs[x.func.n].name}\n";
+            }
+            out + "}\n"
+        }
+    }
+}
+
+fn signature(f: m.Func, names: Names) -> str {
+    let mut params = "";
+    for p in f.params {
+        let size = if p.size_of == "" { "" } else { " size_of " + p.size_of };
+        params = listed(params, f"%{p.name}: {names.types[p.ty.n]}{size}");
+    }
+    let ret = if f.ret.n == m.UNIT { "" } else { " -> " + names.types[f.ret.n] };
+    let tape = if f.tape { " tape" } else { "" };
+    f"fn @{f.name}{brackets(f.vars)}({params}){ret}{bounds(f.vars)}{tape} {location(names, f.loc)} {{\n"
+}
+
+/// The name of each slot, with a number from the second of the same name on.
+fn slots(b: m.Body) -> list[str] {
+    let mut out: list[str] = [];
+    let mut count: map[str, i64] = [:];
+    for s in b.slots {
+        let k = get_or(count, s.name, 0);
+        count[s.name] = k + 1;
+        out = push(out, if k == 0 { s.name } else { f"{s.name}.{k}" });
+    }
+    out
+}
+
+// ----- Bodies -----
+
+/// `out` with the lines of a body and its closing `}`.
+fn body(out0: str, b: m.Body, names: Names) -> str {
+    let mut out = out0;
+    for i in 0..len(b.slots) {
+        out = out + f"  local ${names.slots[i]}: {names.types[b.slots[i].ty.n]}\n";
+    }
+    let mut open: list[Open] = [];
+    open = push(open, Open(region: 0, next: 0, depth: 1, then: [Follow(line: "}\n", region: Option.None, depth: 0)]));
+    // What a depth is indented by, made once.
+    let mut spaces: list[str] = [];
+    spaces = push(spaces, "");
+    while len(open) > 0 {
+        let o = last(open);
+        open = pop(open);
+        while len(spaces) <= o.depth + 2 {
+            spaces = push(spaces, last(spaces) + "  ");
+        }
+        let ops = b.regions[o.region].ops;
+        if o.next < len(ops) {
+            open = push(open, Open(region: o.region, next: o.next + 1, depth: o.depth, then: o.then));
+            let op = b.ops[ops[o.next].n];
+            let line = op_line(op, b, names);
+            let after = regions(op, b, names, spaces, o.depth);
+            if len(after) == 0 {
+                out = out + spaces[o.depth] + line + "\n";
+            } else {
+                out = out + spaces[o.depth] + line + " {\n" + after[0].line;
+                open = follow(open, after);
+            }
+        } else {
+            out = out + o.then[0].line;
+            open = follow(open, o.then);
+        }
+    }
+    out
+}
+
+/// `open` with the region that comes after the first line of `then`.
+fn follow(open: list[Open], then: list[Follow]) -> list[Open] {
+    match then[0].region {
+        Option.Some(v) => push(open, Open(region: v.n, next: 0, depth: then[0].depth, then: then[1..])),
+        Option.None => open,
+    }
+}
+
+/// The regions of an op, each with what is written before it, and last its closing
+/// line. Before a `match`'s arm comes the end of the arm above it, if any.
+fn regions(op: m.Op, b: m.Body, names: Names, spaces: list[str], depth: i64) -> list[Follow] {
+    let mut out: list[Follow] = [];
+    let end = spaces[depth] + "}\n";
+    let inner = depth + 1;
+    match op.kind {
+        m.Kind.If(then, other, ..) => {
+            out = two(then, spaces[depth] + "} else {\n", other, inner);
+        }
+        m.Kind.While(cond, body: b2) => {
+            out = two(cond, spaces[depth] + "} do {\n", b2, inner);
+        }
+        m.Kind.For(body: b2, ..) => { out = one(b2, inner); }
+        m.Kind.AndThen(right, ..) => { out = one(right, inner); }
+        m.Kind.OrElse(right, ..) => { out = one(right, inner); }
+        m.Kind.Match(arms, ..) => {
+            let mut before = "";
+            for a in arms {
+                let line = before + spaces[inner] + arm(a, b, names) + " => {\n";
+                out = push(out, Follow(line: line, region: Option.Some(v: a.body), depth: depth + 2));
+                before = spaces[inner] + "}\n";
+            }
+            return push(out, Follow(line: before + end, region: Option.None, depth: 0));
+        }
+        _ => { return out; }
+    }
+    push(out, Follow(line: end, region: Option.None, depth: 0))
+}
+
+fn one(r: m.RegionId, depth: i64) -> list[Follow] {
+    [Follow(line: "", region: Option.Some(v: r), depth: depth)]
+}
+
+fn two(a: m.RegionId, line: str, b: m.RegionId, depth: i64) -> list[Follow] {
+    push(one(a, depth), Follow(line: line, region: Option.Some(v: b), depth: depth))
+}
+
+fn arm(a: m.Arm, b: m.Body, names: Names) -> str {
+    let mut out = "";
+    for p in a.patterns {
+        let text = match p {
+            m.Pattern.Any => "_",
+            m.Pattern.Bool(value) => str(value),
+            m.Pattern.Int(digits) => digits,
+            m.Pattern.Range(start, end) => start + ".." + end,
+            m.Pattern.Str(text: t) => token.quote(t),
+            m.Pattern.Variant(layout, variant) => {
+                let mut binds = "";
+                for x in a.binds {
+                    let name = variant_of(names.module, layout, variant).fields[x.field].name;
+                    binds = listed(binds, f"{name}: {value(x.value, names)} : {names.types[b.values[x.value.n].n]}");
+                }
+                variant_name(names.module, layout, variant) + (if binds == "" { "" } else { f"({binds})" })
+            }
+        };
+        out = if out == "" { text } else { out + " | " + text };
+    }
+    out
+}
+
+fn variant_of(module: m.Module, id: m.LayoutId, index: i64) -> m.Variant {
+    match module.layouts[id.n].shape {
+        m.Shape.Enum(variants) => variants[index],
+        _ => m.Variant(name: "", fields: []),
+    }
+}
+
+fn variant_name(module: m.Module, id: m.LayoutId, index: i64) -> str {
+    f"@{module.layouts[id.n].name}::{variant_of(module, id, index).name}"
+}
+
+/// The name of field `index` of a value of type `t`.
+fn field_name(module: m.Module, t: m.TypeId, index: i64) -> str {
+    match module.types[t.n] {
+        m.Type.Named(layout, ..) => match module.layouts[layout.n].shape {
+            m.Shape.Struct(fields: list) => list[index].name,
+            m.Shape.Layer(members, ..) => members[index].name,
+            m.Shape.Enum(..) => "",
+        },
+        _ => "",
+    }
+}
+
+fn value(v: m.ValueId, names: Names) -> str {
+    let n = len(names.params);
+    if v.n < n { "%" + names.params[v.n].name } else { f"%{v.n - n}" }
+}
+
+fn values(vs: list[m.ValueId], names: Names) -> str {
+    let mut out = "";
+    for v in vs {
+        out = listed(out, value(v, names));
+    }
+    out
+}
+
+fn args(list: list[m.Arg], names: Names) -> str {
+    let mut out = "";
+    for a in list {
+        let label = if a.label == "" { "" } else { a.label + ": " };
+        out = listed(out, label + value(a.value, names));
+    }
+    out
+}
+
+/// A value after a space, or nothing.
+fn spaced(v: Option[m.ValueId], names: Names) -> str {
+    match v {
+        Option.Some(v: x) => " " + value(x, names),
+        Option.None => "",
+    }
+}
+
+/// `word` and its operands, with a space between them if there are any.
+fn with(word: str, operands: str) -> str {
+    if operands == "" { word } else { word + " " + operands }
+}
+
+/// An op's line, up to its location.
+fn op_line(op: m.Op, b: m.Body, names: Names) -> str {
+    let there = location(names, op.loc);
+    match op.result {
+        Option.Some(v) => f"{value(v, names)} = {operation(op.kind, b, names)} : {names.types[op.ty.n]} {there}",
+        Option.None => f"{operation(op.kind, b, names)} {there}",
+    }
+}
+
+fn constant(c: m.Const) -> str {
+    match c {
+        m.Const.Int(digits) => digits,
+        m.Const.Float(digits) => digits,
+        m.Const.Bool(value: v) => str(v),
+        m.Const.Str(text: t) => token.quote(t),
+        m.Const.Unit => "()",
+    }
+}
+
+fn operation(k: m.Kind, b: m.Body, n: Names) -> str {
+    let md = n.module;
+    match k {
+        m.Kind.Const(value: c) => "const " + constant(c),
+        m.Kind.GlobalGet(global) => "global.get @" + md.globals[global.n].name,
+        m.Kind.Dim(base, dim: d) => f"dim {value(base, n)}, {d}",
+        m.Kind.DimUnbound(size: s, owner) => f"dim.unbound {s} of {md.layouts[owner.n].name}",
+        m.Kind.Neg(a) => "neg " + value(a, n),
+        m.Kind.Not(a) => "not " + value(a, n),
+        m.Kind.Binary(op, a, b: c) => f"{words.binary_word(op)} {value(a, n)}, {value(c, n)}",
+        m.Kind.Convert(a) => "convert " + value(a, n),
+        m.Kind.Adapt(a) => "adapt " + value(a, n),
+        m.Kind.Array(items) => with("array", values(items, n)),
+        m.Kind.ListNew(items) => with("list.new", values(items, n)),
+        m.Kind.MapNew(entries) => {
+            let mut out = "";
+            for e in entries {
+                out = listed(out, value(e.key, n) + ": " + value(e.value, n));
+            }
+            with("map.new", out)
+        }
+        m.Kind.Range(start, end) => {
+            let from = spaced(start, n);
+            let to = spaced(end, n);
+            "range " + (if from == "" { "" } else { from[1..] }) + ".." + (if to == "" { "" } else { to[1..] })
+        }
+        m.Kind.Index(base, at) => f"index {value(base, n)}[{values(at, n)}]",
+        m.Kind.IndexSet(base, at, value: v) => f"index_set {value(base, n)}[{values(at, n)}], {value(v, n)}",
+        m.Kind.Field(base, index) => f"field {value(base, n)}.{field_name(md, b.values[base.n], index)}",
+        m.Kind.FieldByName(base, name) => f"field {value(base, n)}.?{name}",
+        m.Kind.FieldSet(base, index, value: v) => f"field_set {value(base, n)}.{field_name(md, b.values[base.n], index)}, {value(v, n)}",
+        m.Kind.FieldSetByName(base, name, value: v) => f"field_set {value(base, n)}.?{name}, {value(v, n)}",
+        m.Kind.StructNew(layout: l, fields: vs) => f"struct.new @{md.layouts[l.n].name}({values(vs, n)})",
+        m.Kind.LayerNew(layout: l, members: vs) => f"layer.new @{md.layouts[l.n].name}({values(vs, n)})",
+        m.Kind.EnumNew(layout: l, variant, fields: vs) => {
+            let inner = if len(vs) == 0 { "" } else { f"({values(vs, n)})" };
+            "enum.new " + variant_name(md, l, variant) + inner
+        }
+        m.Kind.Call(func, args: vs) => f"call @{md.funcs[func.n].name}({values(vs, n)})",
+        m.Kind.CheckCall(func, args: vs) => f"check.call @{md.funcs[func.n].name}({values(vs, n)})",
+        m.Kind.CallMethod(base, name, args: list) => f"call.method {value(base, n)}.{name}({args(list, n)})",
+        m.Kind.Builtin(name, args: vs, options) => {
+            let mut out = values(vs, n);
+            for o in options {
+                out = listed(out, words.setter_word(o.option) + ": " + value(o.value, n));
+            }
+            with(words.builtin_word(name), out)
+        }
+        m.Kind.Print(args: list) => with("print", args(list, n)),
+        m.Kind.Grad(loss, wrt) => f"grad {value(loss, n)}, wrt: {value(wrt, n)}",
+        m.Kind.Check(value: v, reason) => f"check {value(v, n)}, {words.reason_word(reason)}",
+        m.Kind.LocalGet(slot) => "local.get $" + n.slots[slot.n],
+        m.Kind.LocalSet(slot, value: v) => f"local.set ${n.slots[slot.n]}, {value(v, n)}",
+        m.Kind.If(cond, ..) => "if " + value(cond, n),
+        m.Kind.Match(value: v, ..) => "match " + value(v, n),
+        m.Kind.For(item, items, ..) => f"for {value(item, n)} : {n.types[b.values[item.n].n]} in {value(items, n)}",
+        m.Kind.While(..) => "while",
+        m.Kind.AndThen(left, ..) => "and_then " + value(left, n),
+        m.Kind.OrElse(left, ..) => "or_else " + value(left, n),
+        m.Kind.Yield(value: v) => "yield" + spaced(v, n),
+        m.Kind.Return(value: v) => "return" + spaced(v, n),
+        m.Kind.Condition(value: v) => "condition " + value(v, n),
+        m.Kind.Unreachable => "unreachable",
+    }
+}

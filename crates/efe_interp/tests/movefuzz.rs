@@ -272,6 +272,7 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     };
     let broken = efe_ir::verify(&module);
     assert!(broken.is_empty(), "{broken:#?}\n{src}");
+    common::keep_ir(&module, src);
     common::sound(&module, src, options);
     let run = std::thread::scope(|scope| {
         std::thread::Builder::new()

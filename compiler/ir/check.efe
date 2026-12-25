@@ -1,0 +1,467 @@
+// The rules that the tables can break: which terminator ends which region,
+// which types meet, what a `match` covers, and `tape` (specification, sections 6
+// to 8), and the order of globals, in `order.efe`. Names, scopes, numbers and
+// counts of operands were checked on reading.
+
+import ir.token;
+import ir.types;
+import ir.module as m;
+import ir.order;
+
+/// The first broken rule: `why` is empty if there is none. `at` is a byte of the
+/// IR file, and `place` where the op is in the program, or "".
+pub struct Problem { why: str; at: i64; place: str; }
+
+/// What a region belongs to.
+enum Owner {
+    /// A function's or a global's body.
+    Body,
+    /// An `if` or `match` of this type.
+    Branch(ty: m.TypeId),
+    /// A loop's body.
+    Loop,
+    /// The condition of a `while`.
+    Condition,
+    /// The right side of `and_then` or `or_else`.
+    Logic,
+}
+
+pub fn check(module: m.Module) -> Problem {
+    for g in module.globals {
+        let p = body(module, g.body, g.ty, g.label);
+        if p.why != "" {
+            return p;
+        }
+        if has_grad(g.body) {
+            return Problem(why: "a global's body has no `grad`", at: g.at, place: "");
+        }
+    }
+    for f in module.funcs {
+        let p = body(module, f.body, f.ret, f.label);
+        if p.why != "" {
+            return p;
+        }
+        if has_grad(f.body) != f.tape {
+            let why = if f.tape { "this function is marked `tape`, but has no `grad`" } else { "this function has a `grad`, but isn't marked `tape`" };
+            return Problem(why: why, at: f.at, place: "");
+        }
+    }
+    let e = order.check(module);
+    if e.why == "" {
+        return fine();
+    }
+    let past = e.body - len(module.globals);
+    let b = if past < 0 { module.globals[e.body].body } else { module.funcs[past].body };
+    if e.op >= 0 {
+        return placed(broken(e.op, e.why), b, if past < 0 { module.globals[e.body].label } else { module.funcs[past].label });
+    }
+    Problem(why: e.why, at: if past < 0 { module.globals[e.body].at } else { module.funcs[past].at }, place: "")
+}
+
+fn has_grad(b: m.Body) -> bool {
+    for op in b.ops {
+        match op.kind {
+            m.Kind.Grad(..) => { return true; }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The first rule that an op of `b` breaks. `ret` is what a `return` gives.
+fn body(module: m.Module, b: m.Body, ret: m.TypeId, label: str) -> Problem {
+    let whole = ends(module, b, m.RegionId(n: 0), Owner.Body);
+    if whole.why != "" {
+        return placed(whole, b, label);
+    }
+    for i in 0..len(b.ops) {
+        let p = operation(module, b, i, ret);
+        if p.why != "" {
+            return placed(p, b, label);
+        }
+    }
+    whole
+}
+
+/// `p`, whose `at` is an op's number, with its places.
+fn placed(p: Problem, b: m.Body, label: str) -> Problem {
+    let op = b.ops[p.at];
+    let file = if label == "" { "the entry file" } else if label == "std" { "the prelude" } else { f"module `{label}`" };
+    Problem(why: p.why, at: op.at, place: f"{file}, {op.loc.line}:{op.loc.col}..{op.loc.end_line}:{op.loc.end_col}")
+}
+
+fn fine() -> Problem {
+    Problem(why: "", at: 0, place: "")
+}
+
+fn broken(op: i64, why: str) -> Problem {
+    Problem(why: why, at: op, place: "")
+}
+
+fn type_of(b: m.Body, v: m.ValueId) -> m.TypeId {
+    b.values[v.n]
+}
+
+fn operation(module: m.Module, b: m.Body, i: i64, ret: m.TypeId) -> Problem {
+    let op = b.ops[i];
+    match op.kind {
+        m.Kind.Return(value) => match value {
+            Option.Some(v) => {
+                if ret.n == m.UNIT {
+                    return broken(i, "`return` has a value, but the function returns `()`");
+                }
+                if !types.fits(module.types, type_of(b, v), ret) {
+                    return broken(i, "the value of this `return` doesn't fit what the function returns");
+                }
+                fine()
+            }
+            Option.None => {
+                if ret.n != m.UNIT { broken(i, "this `return` needs a value") } else { fine() }
+            }
+        },
+        m.Kind.Condition(value) => truth(module, b, i, value),
+        m.Kind.LocalSet(slot, value) => {
+            if types.fits(module.types, type_of(b, value), b.slots[slot.n].ty) {
+                fine()
+            } else {
+                broken(i, f"the value doesn't fit the type of `${b.slots[slot.n].name}`")
+            }
+        }
+        m.Kind.Call(func, args) => {
+            let f = module.funcs[func.n];
+            for k in 0..len(args) {
+                if !types.fits(module.types, type_of(b, args[k]), f.params[k].ty) {
+                    return broken(i, f"the argument for `{f.params[k].name}` of `@{f.name}` doesn't fit its type");
+                }
+            }
+            fine()
+        }
+        m.Kind.StructNew(layout, ..) => made(module, i, op.ty, layout),
+        m.Kind.LayerNew(layout, ..) => made(module, i, op.ty, layout),
+        m.Kind.EnumNew(layout, ..) => made(module, i, op.ty, layout),
+        m.Kind.If(cond, then, other) => {
+            first(truth(module, b, i, cond), first(ends(module, b, then, Owner.Branch(ty: op.ty)), ends(module, b, other, Owner.Branch(ty: op.ty))))
+        }
+        m.Kind.For(body: inner, ..) => ends(module, b, inner, Owner.Loop),
+        m.Kind.While(cond, body: inner) => first(ends(module, b, cond, Owner.Condition), ends(module, b, inner, Owner.Loop)),
+        m.Kind.AndThen(right, ..) => ends(module, b, right, Owner.Logic),
+        m.Kind.OrElse(right, ..) => ends(module, b, right, Owner.Logic),
+        m.Kind.Match(value, arms) => {
+            let mut p = arms_of(module, b, i, value, arms);
+            for a in arms {
+                p = first(p, ends(module, b, a.body, Owner.Branch(ty: op.ty)));
+            }
+            p
+        }
+        _ => fine(),
+    }
+}
+
+fn first(a: Problem, b: Problem) -> Problem {
+    if a.why != "" { a } else { b }
+}
+
+/// A construction has the type of its layout.
+fn made(module: m.Module, i: i64, ty: m.TypeId, layout: m.LayoutId) -> Problem {
+    let same = match module.types[ty.n] {
+        m.Type.Named(layout: l, ..) => l.n == layout.n,
+        _ => false,
+    };
+    if same { fine() } else { broken(i, f"this makes a `@{module.layouts[layout.n].name}`, but its type is another") }
+}
+
+/// A condition is a `bool`, as far as the text tells.
+fn truth(module: m.Module, b: m.Body, i: i64, v: m.ValueId) -> Problem {
+    let good = match module.types[type_of(b, v).n] {
+        m.Type.Unknown | m.Type.Param(..) | m.Type.Never => true,
+        m.Type.Tensor(elem, ranked, dims) => {
+            (elem == m.Elem.Bool || !types.is_known(elem)) && types.ranks_fit(ranked, dims, true, [])
+        }
+        _ => false,
+    };
+    if good { fine() } else { broken(i, "a condition is a `bool`") }
+}
+
+// ----- The ends of regions (section 8) -----
+
+fn ends(module: m.Module, b: m.Body, region: m.RegionId, owner: Owner) -> Problem {
+    let i = last(b.regions[region.n].ops).n;
+    match b.ops[i].kind {
+        m.Kind.Condition(..) => match owner {
+            Owner.Condition => fine(),
+            _ => broken(i, "`condition` ends only the condition of a `while`"),
+        },
+        m.Kind.Yield(value) => {
+            let has_one = value != Option.None;
+            let why = match owner {
+                Owner.Body => "a function's body doesn't end in `yield`",
+                Owner.Condition => "the condition of a `while` doesn't end in `yield`",
+                Owner.Loop => if has_one { "a loop's body yields no value" } else { "" },
+                Owner.Logic => if has_one { "" } else { "this region yields a value" },
+                Owner.Branch(ty) => {
+                    let empty = match module.types[ty.n] {
+                        m.Type.Unit | m.Type.Never => true,
+                        _ => false,
+                    };
+                    match value {
+                        Option.Some(v) => {
+                            if empty {
+                                "this region yields no value: its op has none"
+                            } else if types.fits(module.types, type_of(b, v), ty) {
+                                ""
+                            } else {
+                                "the value of this `yield` doesn't fit the type of its op"
+                            }
+                        }
+                        Option.None => if empty { "" } else { "this region yields a value: its op has one" },
+                    }
+                }
+            };
+            if why == "" { fine() } else { broken(i, why) }
+        }
+        _ => fine(),
+    }
+}
+
+// ----- `match` (section 8) -----
+
+/// What the patterns of a `match` are about.
+enum Subject {
+    /// Nothing says so yet.
+    Open,
+    Enum(layout: i64),
+    /// Integers of a known type, or not: then they are between the smallest `i64`
+    /// and the largest `u64`, and never cover everything.
+    Ints(known: bool, low: Point, past: Point),
+    Bools,
+    Texts,
+    /// Something that no pattern but `_` matches.
+    Other,
+}
+
+/// An integer from the smallest `i64` to 2^64, in order: `low` itself while `high`
+/// is 0, and `high` times 2^63 more than it from there on.
+struct Point { high: i64; low: i64; }
+
+/// The integers from `from` up to but not including `to`.
+struct Span { from: Point; to: Point; }
+
+fn before(a: Point, b: Point) -> bool {
+    a.high < b.high || (a.high == b.high && a.low < b.low)
+}
+
+fn next(p: Point) -> Point {
+    if p.low == LARGEST { Point(high: p.high + 1, low: 0) } else { Point(high: p.high, low: p.low + 1) }
+}
+
+let LARGEST = 9223372036854775807;
+
+/// The integer `text`, canonical and of any size. One out of reach is `Option.None`.
+fn point(text: str) -> Option[Point] {
+    let negative = text[0] == 45;
+    let digits = if negative { text[1..] } else { text };
+    if negative {
+        if token.compare(digits, "9223372036854775808") > 0 {
+            return Option.None;
+        }
+        return Option.Some(v: Point(high: 0, low: parse_i64(text)));
+    }
+    if token.compare(digits, "9223372036854775807") <= 0 {
+        return Option.Some(v: Point(high: 0, low: parse_i64(digits)));
+    }
+    if token.compare(digits, "18446744073709551615") > 0 {
+        return Option.None;
+    }
+    Option.Some(v: Point(high: 1, low: i64(parse_u64(digits) - 9223372036854775808_u64)))
+}
+
+/// The integers that `e` holds, or `Option.None` if it isn't an integer type.
+fn range_of(e: m.Elem) -> Option[Span] {
+    match e {
+        m.Elem.I4 => signed(3),
+        m.Elem.I8 => signed(7),
+        m.Elem.I16 => signed(15),
+        m.Elem.I32 => signed(31),
+        m.Elem.I64 => Option.Some(v: Span(from: Point(high: 0, low: -LARGEST - 1), to: Point(high: 1, low: 0))),
+        m.Elem.U8 => unsigned(8),
+        m.Elem.U16 => unsigned(16),
+        m.Elem.U32 => unsigned(32),
+        m.Elem.U64 => Option.Some(v: Span(from: Point(high: 0, low: 0), to: Point(high: 2, low: 0))),
+        _ => Option.None,
+    }
+}
+
+fn signed(bits: i64) -> Option[Span] {
+    Option.Some(v: Span(from: Point(high: 0, low: -(1 << bits)), to: Point(high: 0, low: 1 << bits)))
+}
+
+fn unsigned(bits: i64) -> Option[Span] {
+    Option.Some(v: Span(from: Point(high: 0, low: 0), to: Point(high: 0, low: 1 << bits)))
+}
+
+fn any_integer() -> Subject {
+    Subject.Ints(known: false, low: Point(high: 0, low: -LARGEST - 1), past: Point(high: 2, low: 0))
+}
+
+/// What the type of the matched value says.
+fn subject(module: m.Module, ty: m.TypeId) -> Subject {
+    match module.types[ty.n] {
+        m.Type.Named(layout, ..) => match module.layouts[layout.n].shape {
+            m.Shape.Enum(..) => Subject.Enum(layout: layout.n),
+            _ => Subject.Other,
+        },
+        m.Type.Str => Subject.Texts,
+        m.Type.Tensor(elem, ranked, dims) => {
+            if !ranked || len(dims) > 0 {
+                return Subject.Open;
+            }
+            match elem {
+                m.Elem.Bool => Subject.Bools,
+                m.Elem.WeakInt => any_integer(),
+                m.Elem.WeakFloat => Subject.Other,
+                m.Elem.Unknown | m.Elem.Var(..) => Subject.Open,
+                _ => match range_of(elem) {
+                    Option.Some(v: s) => Subject.Ints(known: true, low: s.from, past: s.to),
+                    Option.None => Subject.Other,
+                },
+            }
+        }
+        m.Type.Unknown | m.Type.Param(..) | m.Type.Never => Subject.Open,
+        _ => Subject.Other,
+    }
+}
+
+/// What the pattern says, for a value whose type doesn't.
+fn subject_of(p: m.Pattern) -> Subject {
+    match p {
+        m.Pattern.Variant(layout, ..) => Subject.Enum(layout: layout.n),
+        m.Pattern.Int(..) | m.Pattern.Range(..) => any_integer(),
+        m.Pattern.Bool(..) => Subject.Bools,
+        m.Pattern.Str(..) => Subject.Texts,
+        m.Pattern.Any => Subject.Open,
+    }
+}
+
+fn arms_of(module: m.Module, b: m.Body, i: i64, value: m.ValueId, arms: list[m.Arm]) -> Problem {
+    if len(arms) == 0 {
+        return broken(i, "a `match` has at least one arm");
+    }
+    let mut what = subject(module, type_of(b, value));
+    let mut any = false;
+    let mut variants: map[i64, bool] = [:];
+    let mut spans: list[Span] = [];
+    let mut bools: map[bool, bool] = [:];
+    for a in arms {
+        for p in a.patterns {
+            if what == Subject.Open {
+                what = subject_of(p);
+            }
+            let mut fits = true;
+            match p {
+                m.Pattern.Any => { any = true; }
+                m.Pattern.Variant(layout, variant) => {
+                    match what {
+                        Subject.Enum(layout: l) => { fits = l == layout.n; }
+                        _ => { fits = false; }
+                    }
+                    variants[variant] = true;
+                    if !binds_fit(module, b, a.binds, layout, variant) {
+                        return broken(i, "an arm binds a field with a type that isn't the field's");
+                    }
+                }
+                m.Pattern.Bool(value: v) => {
+                    fits = what == Subject.Bools;
+                    bools[v] = true;
+                }
+                m.Pattern.Str(..) => { fits = what == Subject.Texts; }
+                m.Pattern.Int(digits) => {
+                    match what {
+                        Subject.Ints(low, past, ..) => {
+                            match point(digits) {
+                                Option.Some(v) => {
+                                    if before(v, low) || !before(v, past) {
+                                        return broken(i, f"the pattern {digits} isn't a value of the type");
+                                    }
+                                    spans = push(spans, Span(from: v, to: next(v)));
+                                }
+                                Option.None => { return broken(i, f"the pattern {digits} isn't a value of the type"); }
+                            }
+                        }
+                        _ => { fits = false; }
+                    }
+                }
+                m.Pattern.Range(start, end) => {
+                    match what {
+                        Subject.Ints(low, past, ..) => {
+                            let from = if start == "" { Option.Some(v: low) } else { point(start) };
+                            let to = if end == "" { Option.Some(v: past) } else { point(end) };
+                            match from {
+                                Option.Some(v: x) => match to {
+                                    Option.Some(v: y) => {
+                                        let inside = !before(x, low) && before(x, past) && !before(y, low) && (end == "" || before(y, past));
+                                        if !inside {
+                                            return broken(i, f"a bound of the pattern {start}..{end} isn't a value of the type");
+                                        }
+                                        if !before(x, y) {
+                                            return broken(i, f"the pattern {start}..{end} is empty");
+                                        }
+                                        spans = push(spans, Span(from: x, to: y));
+                                    }
+                                    Option.None => { return broken(i, f"a bound of the pattern {start}..{end} isn't a value of the type"); }
+                                },
+                                Option.None => { return broken(i, f"a bound of the pattern {start}..{end} isn't a value of the type"); }
+                            }
+                        }
+                        _ => { fits = false; }
+                    }
+                }
+            }
+            if !fits {
+                return broken(i, "a pattern is of another kind than the value or the patterns before it");
+            }
+        }
+    }
+    let covered = any || (match what {
+        Subject.Enum(layout) => match module.layouts[layout].shape {
+            m.Shape.Enum(variants: all) => len(variants) == len(all),
+            _ => false,
+        },
+        Subject.Ints(known, low, past) => known && covers(spans, low, past),
+        Subject.Bools => len(bools) == 2,
+        _ => false,
+    });
+    if covered { fine() } else { broken(i, "this `match` has no `_` and doesn't cover every value") }
+}
+
+/// True if every integer from `low` up to `past` is in one of `spans`.
+fn covers(spans: list[Span], low: Point, past: Point) -> bool {
+    let mut reached = low;
+    let mut going = true;
+    while going {
+        going = false;
+        for s in spans {
+            if !before(reached, s.from) && before(reached, s.to) {
+                reached = s.to;
+                going = true;
+            }
+        }
+    }
+    !before(reached, past)
+}
+
+/// Each bound value has the type of its field, as far as the text tells.
+fn binds_fit(module: m.Module, b: m.Body, binds: list[m.Bind], layout: m.LayoutId, variant: i64) -> bool {
+    match module.layouts[layout.n].shape {
+        m.Shape.Enum(variants) => {
+            for x in binds {
+                let have = type_of(b, x.value);
+                let want = variants[variant].fields[x.field].ty;
+                if !types.fits(module.types, have, want) || !types.fits(module.types, want, have) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}

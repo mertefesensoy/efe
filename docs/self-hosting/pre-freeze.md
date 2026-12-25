@@ -36,9 +36,14 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4i have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45 and #47 also
-passed the owner's Linux review. PRs 4j and 5 are left before the freeze.
+PRs 1 to 4j have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45, #47 and #48 also
+passed the owner's Linux review. PR 5 (#40) is left, and it contains all of
+them. Its reader passes the gate below, and its last commit declares `efe-ir 1`
+frozen.
+
+**Next action:** the outside review of PR 5's last commit, the freeze. Then the owner merges
+PR 5, and packed `list[u8]` comes next, as above.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -55,6 +60,7 @@ passed the owner's Linux review. PRs 4j and 5 are left before the freeze.
 | 4g · Keys of another type | [#44](https://github.com/mertefesensoy/efe/pull/44) | `4ea7d75` |
 | 4h · Types at any depth, and the order of map values | [#45](https://github.com/mertefesensoy/efe/pull/45) | `a84474a` |
 | 4i · `remove` of an unknown value | [#47](https://github.com/mertefesensoy/efe/pull/47) | `1b29a85` |
+| 4j · The type of an untyped number | [#48](https://github.com/mertefesensoy/efe/pull/48) | `bfaf3aa` |
 
 ## PR 1 · Repeated integer keys
 
@@ -352,8 +358,7 @@ another through a function was computed too early, and `let G = u();` broke the
 verifier when `u` returns `()`. The first changes the order that globals are
 printed in, so it has to be settled before the freeze
 ([record](../implementations/2026-12-24-constant-order.md)). The specification now
-says which globals a body may read (decision 295). **PR 5 has to add that rule to
-the Efe reader, with invalid files**, once this PR has merged.
+says which globals a body may read (decision 295), and PR 5's reader checks it too.
 
 ## PR 4f · Large integers
 
@@ -366,7 +371,7 @@ printed one, and sizes that weren't compared
 ([record](../implementations/2026-12-24-large-integers.md)). It also settles which zero
 two operations give (F12 and F13 of that list), counts a `get_or` that is read in place as
 a call (F14), and converts the operands of `maximum` and `minimum` as `+` does (F15). The
-other points are text, in PR 5.
+other points are text, in PR 5: see "The other freeze points" there.
 
 ## PR 4g · Keys of another type
 
@@ -417,11 +422,26 @@ the reader exposes a candidate ambiguity. The full Efe round trip is the
 first executable test of the grammar and the gate for declaring
 `efe-ir 1` frozen.
 
-PR 4d found one rule that the specification doesn't state, for PR 5's fixes to
-it: a write that gives a list or map of untyped numbers a type converts the item
+It passes, and `efe-ir 1` is frozen. A new, removed or changed form needs `efe-ir 2`, and
+so does any changed meaning; only the specification's wording may get clearer (decision
+319). `crates/efe_ir/tests/efe-ir-1/` holds a copy of the 41 goldens and the list of forms.
+
+PR 5's review found two bugs in the seed, which PR 4e fixed. The reader checks PR
+4e's rule on the order of globals too.
+
+PR 4d found one rule that the specification didn't state, and PR 5 added it: a
+write that gives a list or map of untyped numbers a type converts the item
 it replaces too, so `l[0] = 1_u8` is an error if `l[0]` holds 300.
 
-The [compiler guide](compiler.md) has the field audit checklist and
+### The other freeze points
+
+The plans for the backend and the runtime listed the points that the specification
+left open or that the seed did differently (F1 to F18). PRs 4f and 4g change the
+seed. PR 5 adds the text for F1 to F13 and F16 to F18, each sentence with programs
+that are kept as tests (decision 306).
+
+The [record](../implementations/2026-12-23-efe-ir-reader.md) lists each rule with its
+test. The [compiler guide](compiler.md) has the field audit checklist and
 existing fixtures to start from. The [G4 record](../implementations/2026-12-20-g4-modules-and-file-io.md)
 and the [G2b match record](../implementations/2026-12-18-g2b-patterns.md)
 hold the earlier evidence for the follow-ups.

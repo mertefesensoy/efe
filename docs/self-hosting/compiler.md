@@ -1,6 +1,6 @@
 # The Efe compiler and its two fixed points
 
-[Project handoff](../../HANDOFF.md) · [Runtime and G4](runtime.md) · [Autodiff and training](training.md)
+[Runtime and G4](runtime.md) · [Autodiff and training](training.md)
 
 ## First target
 
@@ -53,10 +53,10 @@ Release packaging returns once the toolchain is independent.
 
 ## Turn the IR text into a versioned contract
 
-The printer is deterministic and tested, and since the freeze candidate
-(PR 4) its text has a version header and a standalone specification,
-[`efe-ir-1.md`](../ir/efe-ir-1.md). The rest of this section is the plan that
-led there. Where it and the specification differ, the specification is right.
+The printer is deterministic and tested, and its text has a version header and
+a standalone specification, [`efe-ir-1.md`](../ir/efe-ir-1.md), which is frozen.
+The rest of this section is the plan that led there. Where it and the
+specification differ, the specification is right.
 
 The [approved pre-freeze plan](pre-freeze.md) defines the PR sequence.
 Land a candidate grammar, header, goldens and metadata audit together.
