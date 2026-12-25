@@ -2272,6 +2272,17 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      nothing changes. In untyped code, a function of a list, a map or a `str`
      that gets something else says what it takes and what it got, never "internal
      error". Record: `2026-12-25-remove-of-unknown.md`.
+313. **An untyped integer's value alone decides its type.** It is an `i64` if
+     that holds it, otherwise a `u64`, and an untyped tensor is a `u64` one only
+     if an element needs it. `!`, `<<` and `>>` use the operand's type by that
+     rule, and a write uses the tensor's before the write. `-`, `abs`, `sum`,
+     `max`, `min` and `@` of untyped integers alone are exact, and the result
+     must fit one of the two types. The run took the type in which it happened to
+     store the operand, so `!C` gave 2^64 - 9 where the checker had -9. `[…]` of
+     untyped integers alone stays an `i64` tensor. With it: an untyped number
+     above `i64` that settles an element type is a `u64` from then on, and only
+     the result of an integer `@` has to fit, not its partial sums.
+     Record: `2026-12-25-weak-integers.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
