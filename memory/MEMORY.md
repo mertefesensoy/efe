@@ -2485,6 +2485,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   `tensor[f32; 2, 2]`". Writing the list's type helps. Found with decision 347; older than it.
 - **TODO:** `remove(v, k)` takes the list form while the type of `v` is open, so on a map from a
   later line a key that is no integer is refused. Found with decision 347; older than it.
+- **TODO:** a second error on the same variable can still show `list[_]`. After
+  `v1 = if c { v1 } else { [3] };`, which already has its own error, `same(v1, [3])` says that
+  its argument "should be `list[_]`": the first error made the open type unknown. Only the text
+  is wrong, and `_` there reads like a type to write. Found in the review of decision 347.
 - **TODO:** Rust 1.85 warns about an unused variable `index` in `crates/efe_interp/src/interp.rs`,
   which newer versions don't. It came with b3308c1. The build passes.
 
