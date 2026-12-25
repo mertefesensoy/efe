@@ -5,6 +5,7 @@
 
 mod backend_common;
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -247,6 +248,48 @@ fn reports() {
     }
 }
 
+/// What a report has to get right about files. CR LF ends the lines of `main.efe`, and its
+/// error goes over two of them. In `geo.efe` the error stands in the last line, which has no
+/// line end, and the function that calls the failing one is in a module too. Both calls on
+/// the way there stand in line 11, each of its own file.
+#[test]
+fn reports_from_two_files() {
+    let source = |which: &str| {
+        let main = format!(
+            "import geo;\n\
+             {which}\
+             fn own(n: i64) -> i64 {{\n    \
+                 n +\n        \
+                 9223372036854775807\n\
+             }}\n\
+             \n\
+             fn main() {{\n    \
+                 print(\"ran\");\n    \
+                 if which() == 1 {{ own(1); }}\n    \
+                 if which() == 2 {{ geo.up(1); }}\n\
+             }}\n"
+        );
+        let geo = "\n".repeat(10)
+            + "pub fn up(größe: i64) -> i64 { last(größe) }\n\
+               fn last(n: i64) -> i64 { n + 9223372036854775807 }";
+        modules("main.efe", &main.replace('\n', "\r\n"), &[("geo", &geo)])
+    };
+    let cases = Cases::new("files", &source);
+    assert_eq!(cases.agree(0).status.code(), Some(0));
+    assert_eq!(cases.agree(1).status.code(), Some(3));
+    let stopped = cases.agree(2);
+    assert_eq!(stopped.status.code(), Some(3));
+    // The program is what this comment says it is.
+    let report = String::from_utf8(stopped.stderr).expect("UTF-8");
+    for place in [
+        "--> .\\geo.efe:12:",
+        "from .\\geo.efe:11:",
+        "from main.efe:11:",
+    ] {
+        assert!(report.contains(place), "no {place} in\n{report}");
+    }
+}
+
 // ----- What the interpreter doesn't have -----
 
 /// Runs a program with a runtime that has a fault: `new` in place of `old` in each file.
@@ -429,6 +472,12 @@ fn streams() {
     let other = output(cases.interpreter(1).stderr(closed()));
     assert_eq!(native.stdout, other.stdout);
 
+    // Nor if neither can be written. The interpreter ends with 101 here too.
+    for case in [0, 1] {
+        let native = output(cases.native(case).stdout(closed()).stderr(closed()));
+        assert_eq!(show(&native), "status Some(2)\n", "case {case}");
+    }
+
     // What was printed stands before the report.
     let both = |command: &mut Command| {
         let path = cases.folder.join("both.txt");
@@ -443,6 +492,55 @@ fn streams() {
         "{native:?}"
     );
     assert_eq!(native, both(&mut cases.interpreter(1)));
+}
+
+/// A program that prints a line, computes for about a second, prints another line and stops
+/// with an error. Its reader closes the pipe after the first line, as `head -n 1` does. The
+/// status says how it ended, and stderr whether there is a report.
+///
+/// The interpreter writes each line at once. So the second one meets a reader that is gone, and
+/// the program ends quietly. The native program writes both lines together before the report,
+/// and the reader is still there. **This is a known difference, and the owner decides whether
+/// it stays.** If stdout is to go out at each line end, `line` in `runtime/output.efe` gets
+/// the call of `flush` that its comment names, and `NATIVE` becomes `QUIET`.
+#[test]
+fn stdout_goes_out_late() {
+    const QUIET: (Option<i32>, bool) = (Some(0), false);
+    const NATIVE: (Option<i32>, bool) = (Some(3), true);
+
+    // Each function calls the next one twice.
+    let source = |levels: usize| {
+        let mut src = String::from("fn add(a: i64, b: i64) -> i64 { a + b }\n");
+        for n in 0..levels {
+            src += &format!("fn f{n}() {{ f{}(); f{}(); }}\n", n + 1, n + 1);
+        }
+        program(&format!(
+            "{src}fn f{levels}() {{ }}\n\
+             fn main() {{ print(\"one\"); f0(); print(\"two\"); add(9223372036854775807, 1); }}\n"
+        ))
+    };
+    let end = |mut command: Command| {
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run a program");
+        let mut first = String::new();
+        BufReader::new(child.stdout.take().expect("a pipe"))
+            .read_line(&mut first)
+            .expect("read a line"); // This also closes the pipe.
+        assert_eq!(first, "one\n");
+        let end = child.wait_with_output().expect("run a program");
+        (end.status.code(), !end.stderr.is_empty())
+    };
+
+    let folder = folder("late");
+    let slow = source(20);
+    write(&folder, &slow);
+    assert_eq!(end(interpreter(&folder, &slow)), QUIET);
+    let got = compile(&[source(29)]).remove(0);
+    let exe = build(&folder, &got, &str::to_owned);
+    assert_eq!(end(Command::new(exe)), NATIVE);
 }
 
 /// Windows may take fewer bytes than asked.
