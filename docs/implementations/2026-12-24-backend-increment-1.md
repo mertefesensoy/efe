@@ -2,12 +2,13 @@
 
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
-  checked it. Its findings are [worked in](#after-the-independent-check). It waits for the owner's review, and nothing after it is started
+  checked it. Its findings are [worked in](#after-the-independent-check). It passed the owner's outside review at be928f9. **The rest is being built,**
+  up to G3: see [the table of pieces](#the-rest-of-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the independent check is a5a481e** (before that, 394db8e).
+planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the outside review is a4faeac** (before that, a5a481e and 394db8e).
 From there the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
 says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
@@ -43,7 +44,7 @@ inside one of them.
 | `runtime/wide.efe` | Exact sums of two words, and their decimal digits, in plain Efe (S4). |
 | `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the 26 tests for every system (S1 to S5). Since the check: the eight bytes of the unwind record. |
-| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. Since the outside review it also follows the ways through a function, and has all rules of a4faeac. |
 | `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
@@ -250,7 +251,7 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 
 - goldens of the program's part of the text, and the same text twice in one process;
 - refusals, each with its exact message;
-- the scan for counts on `raw.s`, on the whole text of `slice.efe`, and on the goldens `slice.s` and `calls.s`. On Windows also on the whole text of each
+- the scan for counts, with the ways through each function, on `raw.s`, on the whole text of `slice.efe`, and on the goldens `slice.s` and `calls.s`. On Windows also on the whole text of each
   program that a test runs, before the test changes it. **Not on `regions.s`:** it has `raw.frame()` in a function of the test's own, so it isn't the text of a program;
 - one whole text through `assemble`: no error, nothing from `object.broken`, one entry in `.pdata` for each
   function, from its label to its own `end.<n>`, and the eight bytes of the record in `.xdata`. **Only this test can notice** a function without an entry, an
@@ -812,6 +813,27 @@ a right program, since the buffer is empty there. It was noticed only because a 
 
 **Not checked:** a console, Linux and macOS, where these tests don't run, and the times on another machine. The 51 and 39 earlier faults weren't planted again. The change was made by
 the lead, not by the slice's author, and nobody else has checked it yet.
+
+### After the outside review
+
+The owner's review of PR 46 passed at be928f9, with two small things to do first. The first is the scan's missing rules, and the design's
+seventh check added some more. All are in `scan.rs` now, as in a4faeac:
+
+- **`ways` looks at whole functions:** the prologue; before `sub rsp, N` exactly the stack probe that `N` needs, and its lines nowhere else in the
+  program's code; `ret` right after `pop rbp`; a last line that can't run into the next function; jumps only to local labels of the function, and none into the probe.
+  It is a function of its own, so a test's fragment simply doesn't go through it. Where the author's script has a switch, this has two functions.
+- **`scan`:** the program's code names only `rt.raw.calls` and `rt.raw.blocks`, and `_start` also `rt.raw.top`. The arguments, from `[rbp + 16]` on, are only
+  read. A stub gives Windows only an address within its own bytes.
+
+**The cases:** 178 wrong pieces, 6 that need a mark, 42 right ones, and 9 that the design says it can't see; 51 functions with a wrong way, each with the
+numbers of the lines that say so, and 17 right ones, with frames on both sides of each limit of the probe.
+
+**How it was checked** (Windows, by itself with `rustc`, and `backend_text` in a debug build):
+
+- 45 faults in the scan, one at a time in a copy (`rest\plant_scan.py`). At first four in the probe weren't noticed, and got cases. All 45 are now.
+- 80,000 random texts of one or two functions with up to four changes each, against the author's script (`rest\cmp.py`). What that refuses, this refuses too. This
+  one refuses 2,025 more: code before the first label, but for one text with a `.text` between two lines of the probe.
+- An empty line or a comment between `fn.f:` and `push rbp` doesn't hide the function's `N`. Two wrong cases and two right ones say so.
 
 ## 7. Related Docs
 

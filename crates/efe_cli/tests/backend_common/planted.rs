@@ -1,5 +1,5 @@
 //! The planted cases of the scan for counts: all those of the model that the design was
-//! checked with, up to its sixth check, but for `rt.free.object`, and some more.
+//! checked with, up to its seventh check, but for `rt.free.object`, and some more.
 //!
 //! A piece that starts with a label stands by itself. Any other is put into `BODY`.
 
@@ -7,7 +7,7 @@
 pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
 
 /// Pieces in which the scan has to find one line each.
-pub const PLANTED: [&str; 135] = [
+pub const PLANTED: [&str; 151] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -88,6 +88,26 @@ pub const PLANTED: [&str; 135] = [
     "mov qword ptr [rsp + 60], rax",
     "movups xmmword ptr [rsp + 56], xmm0",
     "mov qword ptr [rsp - 8], rax",
+    // The runtime's names: `rt.raw.top` holds an address in the stack.
+    "mov rax, qword ptr [rip + rt.raw.top]",
+    "mov qword ptr [rip + rt.raw.top], rcx",
+    "lea rax, [rip + rt.raw.state]",
+    "lea rax, [rip + rt.raw.copy]\n  call rax",
+    "_start:\n  mov rax, qword ptr [rip + rt.raw.state + 16]",
+    "_start:\n  lea rax, [rip + rt.raw.buffer]",
+    // The arguments are only read.
+    "mov qword ptr [rbp + 72], rdx",
+    "mov qword ptr [rbp + 16], 0",
+    "add dword ptr [rbp + 24], 1",
+    "sete byte ptr [rbp + 16]",
+    "neg qword ptr [rbp + 16]",
+    "rt.raw.write_file:\n  movsd qword ptr [rbp + 16], xmm0",
+    // Where Windows would write past the function's own bytes.
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 80]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea rdx, [rbp - 8]",
+    // An empty line or a comment doesn't hide which function it is.
+    "fn.f:\n\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp + 8], rax",
+    "fn.f:\n  # here\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 4000], rax",
     // The same without a `sub rsp`, before it, and after the epilogue has begun.
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp], rax",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp], rax\n  sub rsp, 32",
@@ -240,7 +260,7 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 27] = [
 ];
 
 /// Pieces that are right.
-pub const FINE: [&str; 34] = [
+pub const FINE: [&str; 42] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -248,6 +268,8 @@ pub const FINE: [&str; 34] = [
     "lea rax, [rip + empty.0]",
     "lea rdx, [rax + 32]",
     "add dword ptr [rip + rt.raw.calls], 1",
+    "sub dword ptr [rip + rt.raw.blocks], 2",
+    "rt.output.flush:\n  lea rax, [rip + rt.raw.state]",
     "rt.raw.write_file:\n  call qword ptr [rip + __imp_WriteFile]",
     "mov qword ptr [rsp], 7",
     "mulsd xmm0, qword ptr [rip + const.3]",
@@ -277,8 +299,15 @@ pub const FINE: [&str; 34] = [
     "_start:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rip + rt.raw.top], rbp",
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968",
     "rt.report.finish:\n  mov rax, rbp",
-    "rt.raw.write_file:\n  lea r9, [rbp - 16]",
-    "rt.raw.read_file:\n  lea rdx, [rbp - 24]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 16]\n  lea r8, [rbp - 64]",
+    // What only reads an argument.
+    "cmp qword ptr [rbp + 16], 5",
+    "test byte ptr [rbp + 16], 1",
+    "mul qword ptr [rbp + 24]",
+    "add rax, qword ptr [rbp + 24]",
+    "call qword ptr [rbp + 16]",
+    "fn.f:\n\n  push rbp\n  # here\n\n  mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rbp - 32], rax",
+    "fn.f:\n  # here\n  push rbp\n  mov rbp, rsp\n\n  sub rsp, 32\n  mov qword ptr [rsp + 24], rax",
 ];
 
 /// The same, with the marks that they need.
@@ -299,7 +328,189 @@ pub const MISSED: [&str; 9] = [
     "lea rdx, [rax + rcx]\n  mov ecx, dword ptr [rdx + 16]",
     "lea rdx, [rip + const.3]\n  mov ecx, dword ptr [rdx + 40]",
     "movups xmm0, xmmword ptr [rip + const.3]",
-    "lea rax, [rip + rt.raw.copy]\n  call rax",
+    "mov rax, qword ptr [rbp - 8]\n  call rax",
     "mov rax, qword ptr [rbp - 16]\n  mov dword ptr [rax + 32], 1",
     "mov rcx, qword ptr [rax + 24]\n  cmp dword ptr [rax + rcx*8 + 32], 1",
+];
+
+/// The parts that `WAYS` and `RIGHT` are made of: `P` is the prologue, `S` a `sub rsp`, `X` the
+/// epilogue, `L` the loop of stack probes with its `sub rsp`, and `G` the next function.
+pub const PARTS: [(&str, &str); 5] = [
+    ("P", "fn.f:\n  push rbp\n  mov rbp, rsp\n"),
+    ("S", "  sub rsp, 48\n"),
+    ("X", "  lea rsp, [rbp]\n  pop rbp\n  ret\n"),
+    (
+        "L",
+        "  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax   # plain\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968\n",
+    ),
+    ("G", "fn.g:\n  push rbp\n  mov rbp, rsp\n"),
+];
+
+/// Whole functions with a way that leaves something out, and the lines that say so. A line of
+/// one letter stands for its part.
+pub const WAYS: [(&str, &[usize]); 51] = [
+    // A way that leaves the `sub rsp` out, one through it twice, and one around the epilogue.
+    (
+        "P\n  test rcx, rcx\n  je .L2\nS\n.L2:\n  mov qword ptr [rsp + 8], rcx\nX",
+        &[6],
+    ),
+    ("P\n.L1:\nS\n  sub rax, 1\n  jne .L1\nX", &[5, 7]),
+    ("P\nS\n  mov qword ptr [rsp], rax\n  ret", &[6]),
+    ("P\nS\n  je .L2\n  ret\n.L2:\nX", &[6]),
+    (
+        "P\nS\n  je .L2\n  lea rsp, [rbp]\n  pop rbp\n.L2:\n  ret",
+        &[9],
+    ),
+    // No prologue, or not at the start.
+    ("fn.f:\nS\n  mov qword ptr [rsp], rax\nX", &[1, 2]),
+    ("fn.f:\n  push rbp\nS\nX", &[1, 3]),
+    ("fn.f:\n  ret", &[1, 2]),
+    ("fn.f:\n.L1:\n  push rbp\n  mov rbp, rsp\nX", &[1]),
+    ("  nop\nP\nX", &[1, 1]),
+    ("  nop\n  push rbp\n  mov rbp, rsp\nX", &[1]),
+    ("P\nS\nX\nend.0:\n  int3", &[8]),
+    ("  ret\nP\nX", &[1, 1]),
+    // Something else before the `sub rsp`, or a second one.
+    ("P\n  mov qword ptr [rbp - 16], rax\nS\nX", &[5]),
+    ("P\n  call fn.g\nS\nX", &[5]),
+    ("P\nS\nS\nX", &[5]),
+    // A jump out of the function, or to no label at all.
+    (
+        "P\nS\n  jmp .L9\nX\nG\n  sub rsp, 480\n.L9:\n  mov qword ptr [rbp - 400], rax\nX",
+        &[5],
+    ),
+    ("P\nS\n  jmp fn.g", &[5]),
+    ("P\nS\n  jmp fn.f", &[5]),
+    ("P\nS\n  jmp rax", &[5]),
+    ("P\nS\n  jmp qword ptr [rax + 16]", &[5]),
+    ("P\nS\n  call end.0\nX", &[5]),
+    // A function that runs into the next one.
+    ("P\nS\n  mov rax, rdx\n  call fn.g", &[6]),
+    ("P\nS\n  je .L1\nX\n.L1:", &[9]),
+    ("P\nS\nX\n.L1:\n  mov rax, 1\n  jne .L1", &[10]),
+    ("P\nS\n  call fn.g\nend.0:\nG\nX", &[5]),
+    // The loop of probes, with one line that is another one.
+    ("P\nL\n  jmp .L1\nX", &[12]),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  nop\n  jne .L1\n  sub rsp, 65968\nX",
+        &[12],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n.L1:\n  jne .L1\n  sub rsp, 65968\nX",
+        &[11],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx + 8], eax\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968\nX",
+        &[11],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rdx\n  jne .L1\n  sub rsp, 65968\nX",
+        &[11],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L2:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968\n.L1:\nX",
+        &[11],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65000]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968\nX",
+        &[11],
+    ),
+    // Its store once more after the loop, or without one. That writes below the frame.
+    (
+        "P\nL\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain\nX",
+        &[13],
+    ),
+    (
+        "P\nS\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain\nX",
+        &[6],
+    ),
+    (
+        "_start:\n  push rbp\n  mov rbp, rsp\nS\n  sub rcx, 4096\n  mov dword ptr [rcx], eax\nX",
+        &[6],
+    ),
+    // A probe that isn't the one for this N.
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  jne .L1\nX",
+        &[4, 8],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 32\nX",
+        &[11],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 69632\nX",
+        &[11],
+    ),
+    (
+        "P\n  mov rcx, rbp\n  lea rax, [rbp - 32768]\n.L1:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 32768\nX",
+        &[11],
+    ),
+    ("P\n  mov rcx, rbp\n  mov qword ptr [rcx + 8], rdx\nX", &[4]),
+    ("P\nS\n  mov rcx, rbp\nX", &[5]),
+    ("P\n  sub rsp, 65968\nX", &[4]),
+    ("P\n  sub rsp, 4096\nX", &[4]),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 65968\nX",
+        &[5],
+    ),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 4080\nX",
+        &[5],
+    ),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 8192\nX",
+        &[5],
+    ),
+    (
+        "P\n  mov dword ptr [rbp - 8192], eax\n  sub rsp, 8192\nX",
+        &[5],
+    ),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 8192\nX",
+        &[6],
+    ),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  sub rsp, 4096\nX",
+        &[6],
+    ),
+    (
+        "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  mov dword ptr [rbp - 12288], eax\n  mov dword ptr [rbp - 16384], eax\n  mov dword ptr [rbp - 20480], eax\n  mov dword ptr [rbp - 24576], eax\n  mov dword ptr [rbp - 28672], eax\n  mov dword ptr [rbp - 32768], eax\n  mov dword ptr [rbp - 36864], eax\n  sub rsp, 36864\nX",
+        &[13],
+    ),
+];
+
+/// Whole functions that are right.
+pub const RIGHT: [&str; 17] = [
+    "P\nS\nX",
+    "P\nX",
+    "P\n  pop rbp\n  ret",
+    "P\nL\nX",
+    "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  sub rsp, 10016\nX",
+    "P\nS\n  je .L9\nX\n.L9:\n  mov eax, 1\nX",
+    "P\nS\n.L1:\n  sub rcx, 1\n  jne .L1\nX",
+    "P\nS\n  call rt.fail.internal\n  int3",
+    "P\nS\nX\nend.0:\n.p2align 4\nG\nX",
+    // The runtime may subtract and store there.
+    "rt.heap.f:\n  push rbp\n  mov rbp, rsp\nS\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain\nX",
+    "P\nS\n.L1:\n  sub rcx, 1\n  jne .L1\n  jmp .L1",
+    // The same store, but no probe.
+    "P\nS\n  mov dword ptr [rcx], eax   # count\nX",
+    // The sizes on both sides of each limit.
+    "P\n  sub rsp, 4080\nX",
+    "P\n  mov dword ptr [rbp - 4096], eax\n  sub rsp, 4096\nX",
+    "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  mov dword ptr [rbp - 12288], eax\n  mov dword ptr [rbp - 16384], eax\n  mov dword ptr [rbp - 20480], eax\n  mov dword ptr [rbp - 24576], eax\n  mov dword ptr [rbp - 28672], eax\n  mov dword ptr [rbp - 32768], eax\n  sub rsp, 32768\nX",
+    "P\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  mov dword ptr [rbp - 12288], eax\n  mov dword ptr [rbp - 16384], eax\n  mov dword ptr [rbp - 20480], eax\n  mov dword ptr [rbp - 24576], eax\n  mov dword ptr [rbp - 28672], eax\n  mov dword ptr [rbp - 32768], eax\n  sub rsp, 36848\nX",
+    "P\n  mov rcx, rbp\n  lea rax, [rbp - 36864]\n.L7:\n  sub rcx, 4096\n  \
+         mov dword ptr [rcx], eax   # plain\n  cmp rcx, rax\n  jne .L7\n  sub rsp, 36864\nX",
 ];

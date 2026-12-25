@@ -5,8 +5,8 @@ mod backend_common;
 
 use std::path::Path;
 
-use backend_common::planted::{BODY, FINE, MARKED, MISSED, PLANTED, UNEXCUSED};
-use backend_common::scan::scan;
+use backend_common::planted::{BODY, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS};
+use backend_common::scan::{scan, ways};
 use backend_common::{
     Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
     functions, golden, modules, on_stack, program, program_part, raw, real_runtime, repository,
@@ -27,6 +27,7 @@ fn the_text_of_a_program() {
     let got = compile(&[slice.clone(), slice]);
     let part = program_part(&got[0]);
     assert_eq!(scan(&part, &["plain"]), Vec::<String>::new());
+    assert_eq!(ways(&part), Vec::<String>::new());
     golden("slice.s", &part);
     assert!(got[0] == got[1], "the same program gave two texts");
 }
@@ -42,6 +43,7 @@ fn the_text_of_calls() {
     let got = compile(&[modules("main.efe", main, &[("geo.shapes", shapes)])]);
     let part = program_part(&got[0]);
     assert_eq!(scan(&part, &["plain"]), Vec::<String>::new());
+    assert_eq!(ways(&part), Vec::<String>::new());
     golden("calls.s", &part);
 }
 
@@ -222,10 +224,43 @@ fn the_scan_finds_what_was_planted() {
     }
 }
 
+/// The same for the ways through whole functions, with the numbers of the lines.
+#[test]
+fn the_scan_follows_every_way() {
+    let whole = |piece: &str| -> String {
+        let lines = piece.split('\n').map(|line| {
+            let part = PARTS.iter().find(|p| p.0 == line);
+            part.map_or_else(|| format!("{line}\n"), |p| p.1.to_owned())
+        });
+        lines.collect()
+    };
+    for (piece, want) in WAYS {
+        let found = ways(&whole(piece));
+        let lines: Vec<usize> = found
+            .iter()
+            .map(|f| f.split(':').next().unwrap_or("").parse().expect("a line"))
+            .collect();
+        assert_eq!(lines, want, "{piece}\n{found:#?}");
+        if std::env::var_os("EFE_SHOW").is_some() {
+            println!("{}", found.join("\n"));
+        }
+    }
+    for piece in RIGHT {
+        let text = whole(piece);
+        assert_eq!(ways(&text), Vec::<String>::new(), "{piece}");
+        assert_eq!(
+            scan(&text, &["count", "plain"]),
+            Vec::<String>::new(),
+            "{piece}"
+        );
+    }
+}
+
 /// `raw.s` has no mark, and the scan finds nothing in all of it.
 #[test]
 fn raw_touches_no_count() {
     assert_eq!(scan(&raw(), &[]), Vec::<String>::new());
+    assert_eq!(ways(&raw()), Vec::<String>::new());
 }
 
 /// A mark says that something else has checked the address. So only the file that replaces

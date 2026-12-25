@@ -4,6 +4,9 @@
 //!
 //! **It reads what the backend prints.** So a test that changes a text, or puts a function of
 //! its own into it, scans the text before that.
+//!
+//! `scan` goes by the order of the lines, and takes any piece of a text. `ways` looks at the
+//! ways through a function, so it takes only whole ones.
 
 use super::words;
 
@@ -22,6 +25,12 @@ const PROBE: (&str, &str) = ("sub rcx, 4096", "mov dword ptr [rcx], eax");
 
 /// What code of the program may call in `raw.s`.
 const NO_ADDRESS: [&str; 1] = ["rt.raw.has_avx2"];
+/// The variables in `raw.s` that it may name. `_start` also sets `TOP`, which holds an
+/// address in the stack.
+const COUNTERS: [&str; 2] = ["rt.raw.calls", "rt.raw.blocks"];
+const TOP: &str = "rt.raw.top";
+/// The instructions that only read an operand in memory that stands first.
+const READS: [&str; 7] = ["cmp", "test", "mul", "imul", "div", "idiv", "call"];
 const STACK: [&str; 8] = ["rsp", "esp", "sp", "spl", "rbp", "ebp", "bp", "bpl"];
 
 /// What may excuse a line that isn't allowed.
@@ -72,8 +81,8 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
             place.next = next.map_or("", |b| b);
         }
         let mut bad = |why: &str| out.push(format!("{}: {}: {why}", n + 1, line.trim()));
-        if [".text", ".section", ".data", ".bss"].contains(&st.split(' ').next().unwrap_or("")) {
-            code = st == ".text";
+        if let Some(text) = section(st) {
+            code = text;
             continue;
         }
         if !code || st == ".intel_syntax noprefix" {
@@ -113,6 +122,125 @@ pub fn scan(text: &str, marks: &[&str]) -> Vec<String> {
         }
     }
     out
+}
+
+/// The way through each function of a whole text. The rules of `scan` go by the order of the
+/// lines, and a jump could leave some of them out: with `je .L2` over the `sub rsp`, a store
+/// to `[rsp + 8]` hits the return address. So for each function:
+///
+/// - It starts with the prologue, and only the stack probe that its N needs stands before
+///   `sub rsp, N`. `mov rcx, rbp` stands nowhere else, and in the program's code neither do the
+///   two lines that write in its loop.
+/// - `ret` stands right after `pop rbp`. The last line is `ret`, `int3` or a `jmp`, so that no
+///   function runs into the next one.
+/// - A jump names a local label of the function, but not that of the probe. A call doesn't
+///   name the end of a function.
+///
+/// Each line that breaks one of these is an error, with its number and why.
+pub fn ways(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut code = true;
+    let mut function: Vec<(usize, String)> = Vec::new();
+    for (n, line) in text.split('\n').enumerate() {
+        let st = words(line.split('#').next().unwrap_or(""));
+        if let Some(text) = section(&st) {
+            code = text;
+        } else if code && !st.is_empty() && (!st.starts_with('.') || st.ends_with(':')) {
+            if starts_function(&st) {
+                way(&function, &mut out);
+                function.clear();
+            }
+            function.push((n + 1, st));
+        }
+    }
+    way(&function, &mut out);
+    out
+}
+
+/// One function, from its label on: each statement with the number of its line. The label of
+/// a function's end has nothing after it.
+fn way(function: &[(usize, String)], out: &mut Vec<String>) {
+    let st: Vec<&str> = function.iter().map(|(_, st)| st.as_str()).collect();
+    if st.is_empty() || st.len() == 1 && st[0].starts_with("end.") {
+        return;
+    }
+    let mut bad = |i: usize, why: &str| {
+        out.push(format!("{}: {}: {why}", function[i].0, st[i]));
+    };
+    if !starts_function(st[0]) || !st[1..].starts_with(&["push rbp", "mov rbp, rsp"]) {
+        bad(0, "a function without the prologue");
+    }
+    // The lines of the probe are those from 3 up to here.
+    let sub = st.iter().position(|line| line.starts_with("sub rsp"));
+    let end = sub.unwrap_or(3);
+    let between = st.get(3..end).unwrap_or(&[]);
+    if sub.is_some_and(|i| i < 3 || between != probe(st[i], between)) {
+        bad(end, "not the stack probe that N needs before it");
+    }
+    for (i, line) in st.iter().enumerate() {
+        let (first, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let before = if i == 0 { "" } else { st[i - 1] };
+        let inside = (3..end).contains(&i);
+        if line.starts_with("sub rsp") && Some(i) != sub {
+            bad(i, "a second `sub rsp`");
+        }
+        if *line == "mov rcx, rbp" && !inside {
+            bad(i, "a copy of `rbp` without a stack probe");
+        }
+        if *line == PROBE.1 && before == PROBE.0 && !inside && !st[0].starts_with("rt.") {
+            bad(i, "the store of a stack probe outside of it");
+        }
+        if first == "ret" && before != "pop rbp" {
+            bad(i, "`ret` not right after `pop rbp`");
+        }
+        if first == "call" && rest.starts_with("end.") {
+            bad(i, "a call of the end of a function");
+        }
+        if first.starts_with('j') && !line.ends_with(':') {
+            let label = format!("{rest}:");
+            if !rest.starts_with(".L") || !st.contains(&label.as_str()) {
+                bad(i, "a jump to something else than a label of the function");
+            } else if between.contains(&label.as_str()) && !inside {
+                bad(i, "a jump into the stack probe");
+            }
+        }
+    }
+    let last = st[st.len() - 1];
+    if last != "ret" && last != "int3" && !last.starts_with("jmp ") {
+        bad(st.len() - 1, "a function that runs into the next one");
+    }
+}
+
+/// The stack probe that has to stand before `sub`, a line `sub rsp, N` (section 8): one store
+/// for each whole page, and above 8 of them a loop. `found` is what stands there, only for the
+/// name of the loop's label.
+fn probe(sub: &str, found: &[&str]) -> Vec<String> {
+    let n = sub.strip_prefix("sub rsp, ").and_then(number).unwrap_or(0);
+    let pages = n / 4096;
+    if pages <= 8 {
+        return (1..=pages)
+            .map(|k| format!("mov dword ptr [rbp - {}], eax", 4096 * k))
+            .collect();
+    }
+    let label = found.get(2).and_then(|line| line.strip_suffix(':'));
+    let label = label.unwrap_or(".L1");
+    vec![
+        "mov rcx, rbp".to_owned(),
+        format!("lea rax, [rbp - {}]", 4096 * pages),
+        format!("{label}:"),
+        PROBE.0.to_owned(),
+        PROBE.1.to_owned(),
+        "cmp rcx, rax".to_owned(),
+        format!("jne {label}"),
+    ]
+}
+
+/// Whether a directive that changes the section goes to `.text`. `None` for any other line.
+fn section(st: &str) -> Option<bool> {
+    let first = st.split(' ').next().unwrap_or("");
+    [".text", ".section", ".data", ".bss"]
+        .contains(&first)
+        .then_some(st == ".text")
 }
 
 /// True for a label that isn't local.
@@ -156,15 +284,16 @@ fn copies(st: &str, place: &Place) -> bool {
         .strip_prefix("lea ")
         .and_then(|r| r.strip_suffix(']'))
         .and_then(|r| r.split_once(", [rbp - "))
-        .filter(|(to, n)| !names_stack(to) && is_decimal(n))
-        .map(|(to, _)| to);
+        .filter(|(to, n)| !names_stack(to) && is_decimal(n));
+    // Windows writes a result there. So it lies within the function's own bytes.
+    let own = |n: &str| number(n).is_some_and(|n| (16..=place.frame).contains(&n));
     match st {
         "mov qword ptr [rip + rt.raw.top], rbp" => place.function == "_start",
         "mov rcx, rbp" => place.last == "mov rbp, rsp",
         "mov rax, rbp" => place.function.starts_with("rt.report."),
         _ => {
-            below == Some("rax") && place.last == "mov rcx, rbp"
-                || below.is_some() && place.function.starts_with("rt.raw.")
+            below.is_some_and(|(to, _)| to == "rax") && place.last == "mov rcx, rbp"
+                || below.is_some_and(|(_, n)| own(n)) && place.function.starts_with("rt.raw.")
         }
     }
 }
@@ -226,8 +355,10 @@ fn suspect(st: &str, place: &Place) -> (&'static str, Excuse) {
         return bad("an address without a register");
     }
     if registers.iter().any(|r| names_stack(r)) {
-        // At [rbp] is what `pop rbp` gives the caller, and after it the return address.
+        // At [rbp] is what `pop rbp` gives the caller, and after it the return address. From 16
+        // on are the arguments, and somewhere above them the caller's own return address.
         let end = offset + size(st);
+        let written = !st.split('[').next().unwrap_or("").contains(',') && !READS.contains(&first);
         return if registers != ["rsp"] && registers != ["rbp"] {
             bad("an index beside `rsp` or `rbp`")
         } else if lea {
@@ -238,6 +369,8 @@ fn suspect(st: &str, place: &Place) -> (&'static str, Excuse) {
             }
         } else if registers == ["rbp"] && offset < 16 && end > 0 {
             bad("the saved `rbp` or the return address")
+        } else if registers == ["rbp"] && offset >= 16 && written {
+            bad("a store above the function's frame")
         } else if registers == ["rbp"] && offset < -place.frame {
             bad("below the function's frame")
         } else if registers == ["rsp"] && !(place.lowered && offset >= 0 && end <= place.frame) {
@@ -253,6 +386,12 @@ fn suspect(st: &str, place: &Place) -> (&'static str, Excuse) {
             bad("an offset on a name")
         } else if name.starts_with("__imp_") && !place.function.starts_with("rt.raw.") {
             bad("Windows is reached from outside of `raw.s`")
+        } else if name.starts_with("rt.raw.")
+            && !place.function.starts_with("rt.")
+            && !COUNTERS.contains(&name)
+            && (place.function, name) != ("_start", TOP)
+        {
+            bad("a name of the runtime in the program's code")
         } else if OTHERS.contains(&word)
             || name.starts_with("rt.raw.")
             || name.starts_with("__imp_")
