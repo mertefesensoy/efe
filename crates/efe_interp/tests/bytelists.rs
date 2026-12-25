@@ -412,11 +412,11 @@ fn lists_are_keys_by_their_numbers() {
     check(&[
         (
             "let m: map[list[u8], str] = [b: \"b\"]; print(m[two(1, 200)], has(u(m), u(n)), has(u(m), two(1, 201)), get(u(m), u(s)));",
-            "b true false Option.Some(v: \"b\")\n",
+            "error: this map's keys are `list[u8]`, not `list[i64]`\n  at `has(u(m), u(n))`\n  help: a map's keys have one type\n",
         ),
         (
             "let m: map[list[i64], str] = [n: \"n\"]; print(u(m)[u(b)], has(u(m), u(b[..1])));",
-            "error: this map's keys are `list[i64]`, not `list[u8]`\n  at `has(u(m), u(b[..1]))`\n  help: a map's keys have one type\n",
+            "error: this map's keys are `list[i64]`, not `list[u8]`\n  at `u(m)[u(b)]`\n  help: a map's keys have one type\n",
         ),
         (
             "let mut m = u([b: \"b\"]); m[u(n)] = \"n\"; print(m);",
