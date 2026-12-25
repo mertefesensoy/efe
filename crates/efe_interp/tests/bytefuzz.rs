@@ -168,6 +168,11 @@ const STATEMENTS: &[(&str, &str)] = &[
         "look up",
         "print(has(k, $l), get(k, $l), get_or(u(k), $o, -1), has(u(k), $o));",
     ),
+    // Untyped numbers find the key of bytes that they made, and that key finds them.
+    (
+        "look up a weak key",
+        "let z = two($w, $w); k[z] = n; print(has(u(k), z), get(u(k), z)); let q: list[u8] = z; print(has(u([z: 1]), q));",
+    ),
     (
         "keys and values",
         "for y in keys(k) { a = cap(concat(a, y)); } for y in values(m) { a = y; }",
