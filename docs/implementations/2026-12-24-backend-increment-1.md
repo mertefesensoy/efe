@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
-  checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 6ffcb49, so G1, R1 to R4 and
-  [G2](#g2) as well. **[G3](#g3) is done and waits for its review.** G4 and G5 are open: see [the table of pieces](#the-rest-of-increment-1)
+  checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 9f3a43e, so G1, R1 to R4,
+  [G2](#g2) and [G3](#g3) as well. **G4 and G5 are being built:** see [the table of pieces](#the-rest-of-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
@@ -210,7 +210,7 @@ needs". The slice has `rt.start.begin`, `rt.start.finish`, `rt.print.int`, `text
 
 **Counts.** No code of increment 1 reads or writes the first 4 bytes of an object. `count.efe` comes with
 increment 3, and is then the only file that prints such an instruction. The second net of section 6, the
-scan of the text, runs from the slice on, in the tests. The third, on the runtime's IR, comes with piece G4, and the
+scan of the text, runs from the slice on, in the tests. The third, on the runtime's IR, is `addresses.efe` (piece G4), and the
 runtime's code uses `raw.plain` from the start, as it asks. The first net needs a count to change, so it
 comes with `count.efe`.
 
@@ -377,6 +377,39 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | The owner's list of 2026-12-25: the scan refuses an `N` that isn't a multiple of 16, and one or two missing pages; the text of the largest frame goes through the scan; `N` of 4,080, 4,096, 36,848, 36,864 and 65,968 under 900 and more calls; real programs just under and just over 64 MiB. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
 | G5 | Unwind tables under load, and generated programs | A stack walk with `RtlCaptureStackBackTrace` from 60 calls deep names the right functions. Random programs, as cases of one `.exe`, against the interpreter, and more of them by hand in release through `heavy.sh` |
+
+**G4 in detail** (written before its code):
+
+- **A file of its own, `addresses.efe`** (backend-26). It has one row for each function of `raw` in the design, with the parameters that are addresses, whether the first one is the object itself, and
+  whether the result may be an object. **The rows of later increments are there already,** because the design's cases use them. That lets none of them in: `calls.efe` still refuses a function that it doesn't know.
+- **It gives all refusals, each with its place,** in the order of the text, and `compile` shows the first. So the cases can be functions of one module, one in a line.
+- **How it judges an address:** the start is the leftmost term of the chain of `+`. A number or a `-` there is refused, and so is any op but a variable, `raw.load64` and a call of a function that is no load. The constants of
+  the chain are added up, and 4 or more counts as 4, so no `u64` is too large for it. If they are less and the start is a parameter, that parameter becomes an address of this function, and its callers are
+  looked at again. That goes on until nothing is added. The object itself works the same way.
+- **What starts neither with a parameter nor with an op's result,** such as the number of a `for` loop, is refused as a start and as an object. The design's text allows neither, and its model lets the first pass.
+- **When it runs:** in each `compile`, over the whole runtime and not only what the program reaches. **The order of errors:** the program's IR as the reader sees it, the runtime's as the reader sees it, what the program has that isn't covered,
+  `raw.s`, the runtime's signatures, the third net, what the runtime has that isn't covered, and last the program's stack, which needs the runtime. So a program's own error comes before any of the runtime's, except for the stack.
+- **A place for every refusal of the runtime.** A wrong signature and an unknown function of `raw` have none today. They get the function's line. A function that isn't there gets its file.
+- **What the reader refuses:** the driver shows the place in the IR file, and on a second line where that comes from, as in `runtime/output.efe:20:31`, for both files. It reads it off the end of the IR's line, because after a parse error there is
+  no module to ask. A line without a place, such as `yield`'s without one or the end of the file, has only the first.
+- **Tests, on every system:** the design's right files and its 87 planted cases with the message of each, in a file that may not call `plain`, `numbers`, `fresh` and `link`, and in one that may; its 17 uses of `raw.frame()`; the real runtime, which
+  passes; and faults in the real runtime's files, through `compile`, because the lists of files there are not those of the cases. The driver with a broken program, a broken runtime, and both.
+- The design's model (`net.py`) accepts today's runtime with today's list of entries (run before this was written). Without `output` in the list for `plain` it refuses four functions.
+
+**G5 in detail** (written before its code):
+
+- **The generator is Rust, `backend_common/random.rs`.** It has its own random numbers, computes only with `u64`, and has no map, no time and no path. Each number in a program has its type written down, and none is a literal of 2^63.
+- **A program** has functions with random parameters and results, in the entry file and in a module. A function can call only earlier ones, except for one cycle of one to three functions. Most operands are first
+  brought to a range where nothing fails, and some are not. `main` picks one case by number, as in the tests so far. **The errors are dealt, not hoped for:** each kind gets its case, with random operands and a random place.
+- **Kinds of errors:** `+`, `-` and `*` on `i64`, `u64` and `u8`, `-x` on the three, `/` of the smallest `i64` by -1, `/` and `%` by zero on the three, the four conversions that can fail, and the limit of calls: 24.
+- **The recursion** opens a number of calls that the generator knows. Two cases go to exactly 1,000 and to 1,001. A function on the cycle has a call with over 500 arguments, so its frame is a real one above a page.
+- **On every system** (`backend_text`): the source of each fixed seed has a checked-in hash. The interpreter runs every case in this process, and each kind of error has to occur, and both sides of the limit. The ops in what `main` reaches have to be all of the
+  list in `facts.efe`, which is compared with section 12 once by hand. `unreachable` can only be printed, not run. The backend compiles the programs, and the scan finds nothing.
+- **On Windows** (`backend_run`): every case, natively against `efe run`. The programs are not compiled and scanned twice there.
+- **A failure prints the seed and the program,** whatever fails: lowering, the backend, the scan, the assembler, a case or the time limit. `EFE_SEEDS=100..140` runs others in place of the fixed ones. So there is no new ignored test, and CI's step for the large
+  tests stays as it is.
+- **The stack walk:** `fn walk()` becomes a function that calls `RtlCaptureStackBackTrace` and writes the addresses out. The test finds each one's function in the `.pdata` of the `.exe` and compares the names with the calls that are open.
+- **Time:** at most 25 s more here in debug, for both files together.
 
 **G1, R1 and R2 in detail** (written before their tests):
 
@@ -902,7 +935,7 @@ the lead, not by the slice's author, and nobody else has checked it yet.
 
 ### After the outside review
 
-The owner's review of PR 46 passed at be928f9, with two small things to do first. **It covers the branch up to 6ffcb49 since,** so G1, R1 to R4 and G2: see [G2](#g2). The first is the scan's missing rules, and the design's
+The owner's review of PR 46 passed at be928f9, with two small things to do first. **It covers the branch up to 9f3a43e since,** so G1, R1 to R4, G2 and G3: see [G2](#g2) and [G3](#g3). The first is the scan's missing rules, and the design's
 seventh check added some more. All are in `scan.rs` now, as in a4faeac:
 
 - **`ways` looks at whole functions:** the prologue; before `sub rsp, N` exactly the stack probe that `N` needs, and its lines nowhere else in the
@@ -1046,7 +1079,17 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 | **4. The limit of 64 MiB** | **Native, with real frames,** in release: a recursion with an `N` of 65,968, by a call with 8,240 arguments. It runs with 1,000 calls open, and reports the 1,001st from down there, once as a call of `f` and once of the function with the 8,240. With 8,241 arguments `N` is 65,984. That is refused, and the message names `f`. The same for a `main` with 65,904 that calls itself, directly and through another function, though there only the stop is reached, not a return; 65,920 is refused, with `main` in the message. **Native, with the option:** a program that needs exactly 2^26 bytes. **Only text:** exactly 2^26 bytes are accepted and 16 more refused, with the frame that grows before the recursion, behind it, and in `main` |
 | **5. The old refusal** | Nothing in the backend or the tests has it any more. The record names it once, as history |
 
-The rows with text are tests for every system, but so far they ran only on Windows: nothing of G3 is pushed, so CI hasn't seen it.
+The rows with text are tests for every system. When this was written they had run only on Windows. **CI at 9f3a43e passed on all three systems.** Its step for the large tests ran four on
+Windows in 95 s, and one each on Linux (51 s) and on macOS (41 s).
+
+**Checked by others** (their numbers, not run again here):
+
+- The outside review, at 9f3a43e, on Linux through a loader that gives the stack one page at a time: 34 frame sizes from 64 to 65,968 bytes with 1,000 and 1,001 open calls, 9 programs with
+  real frames up to 34,480 bytes and 60 random programs, all equal to the interpreter. The computed stack was never below what was used. 1,259 tests passed in a release build.
+- The lead: 61 programs with real wide frames. 60 were accepted, with frames from 1,360 to 66,128 bytes, and 360 runs of them equal the interpreter. One was refused, because it could need 65 MiB.
+
+**For the increment that adds a stub with more than five arguments:** `cut.efe` demands 48 bytes of each stub that calls Windows, but not the 8 more for each argument after the fourth. Today only the
+scan checks those, which is a test. With 48 bytes a fifth argument fits, and no stub has a sixth yet. So the check goes into `cut.efe` together with the first such stub (the lead's decision).
 
 **What a run alone notices.** The native tests put each text through the scan first, so a planted fault stops there. With the scan switched off (by hand, release):
 
@@ -1075,7 +1118,7 @@ meanwhile, so the numbers for `backend_run` are rough. On `backend_text`, which 
 
 **Not checked:**
 
-- Anything of G3 on Linux or macOS. Its text tests are for them too, and the native ones don't exist there. Nothing ran on another processor or an older Windows either.
+- The native tests of G3 anywhere but on Windows, since they don't exist elsewhere. Nothing here ran on an older Windows either.
 - **A function of the runtime with a frame of 4,096 bytes or more.** None has one, and the test's option reaches only the program. That it would get a probe is read: the same code prints both.
 - The real programs in a debug build.
 
