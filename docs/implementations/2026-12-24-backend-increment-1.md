@@ -8,7 +8,7 @@
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the outside review is a4faeac** (before that, a5a481e and 394db8e).
+planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the outside review is a4faeac** (before that, a5a481e and 394db8e), and for G2 it is 2aa2b39.
 From there the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
 says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
@@ -158,17 +158,19 @@ pub struct Input {
     raw: str;                  // the text of runtime/raw.s
     files: list[data.File];    // the program's source files. The entry file's label is ""
 }
-pub fn compile(i: Input) -> Result[str, str]
+pub struct Output { text: str; stack: i64; }    // `stack` is for the tests (backend-24)
+pub fn compile(i: Input) -> Result[Output, str]
 ```
 
 **This is what the code has. Planned with G3:** a field `options`, for tests only. See "The large frame" below.
 
 - It takes modules that `check.check` has accepted, and relies on what `module.efe` promises then.
-- The result is one text in the assembly dialect. The same input gives the same text.
+- The result is one text in the assembly dialect. The same input gives the same text. With it comes the most bytes of stack that the program can need.
 - An error is one line of text, `main.efe:12:5: why`, as in section 3 (backend-12).
 - **What isn't covered is found first, by a pass of its own** in `facts.efe`. It goes through the globals, and then through the signature,
   the variables and the ops of each reached function, in the text's order. It gives a list, and `compile` reports the first entry. So
-  nothing is printed for a program that is refused, and one place says what is covered.
+  nothing is printed for a program that is refused, and one place says what is covered. *Since G2 one refusal comes later:* the need of stack is known only when every
+  frame is, so after all functions. The driver still writes no text then.
 - A program without `main` is refused: ``main.efe: this program has no `fn main()` ``. `efe run` refuses it too.
 
 **Roles.** A module's role comes from the field of `Input` it stands in. It is passed on as an argument,
@@ -610,6 +612,8 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   scan is a test, and `cut.efe` runs whenever the backend does.
 - **backend-21. One table has an op's code, its checks, and their reports** (`Code` in `scalar.efe`). `body.efe` adds the cold blocks from it, and `can_fail`, which finds the calls of
   `rt.fail.internal`, asks it too. *Instead of* a second list of ops that can fail, which could differ from the first.
+- **backend-24. `compile` gives the need of stack along with the text.** Only a test reads it. *The other choice:* nothing, and then a wrong frame in the runtime's part would stay
+  unseen until G3, because no program before that comes near the limit.
 - **backend-23. The call graph is a file of its own, `graph.efe`.** `facts.efe` had it, together with what is covered. The two share nothing but the module, and the graph is also used
   for the runtime's stack, whose functions partly come from `raw.s` and not from a module.
 - **backend-22. `rt.print.boolean`, not `rt.print.bool`.** In a file with a function `bool`, the name no longer means the type, so its own parameter couldn't have it.
@@ -959,8 +963,8 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 | Limit | In the seed and natively, compared byte for byte | Only with numbers |
 |---|---|---|
 | **1,000 calls** | `limits.efe`: 1,000 calls run and one more stops, for a function that calls itself, one whose own call is 4 blocks deep, and one that calls another at the end, and two that call each other. `main` that calls itself, and through another function: only the stop. Other errors with 500 and with 999 calls open. 500 rounds of calls that come back from inside two loops or early. A chain of 1,001 functions without a cycle: 1,000 calls run, 1,001 stop | That a chain of 999 calls isn't counted and one of 1,000 is |
-| **5,000 blocks** | Bound exactly 5,000: a recursion with 1,000 blocks behind it, the deepest of them behind the last call. In release only, by the ignored tests: 25 functions with calls 200 deep, and 24 with 200 blocks behind the last call | All rows of the table, and the parts of the bound one by one |
-| **5,001 blocks** | *Nothing runs natively, since the backend refuses it.* The seed stops these: 25 functions, 24 functions and 201 blocks, 999 calls 5 deep and 6 blocks, six functions before or behind `f(990)`. The seed runs these, and the refusal is only caution: `f(900)`, and the recursion with a bound of 5,001 | The same |
+| **5,000 blocks** | In the normal suite only the *bound* is 5,000: `f(900)` with its call 4 deep, and 1,000 blocks behind it, the last 99 behind the last call. It opens 4,600. **Exactly 5,000 open blocks run only in release, by an ignored test:** 25 functions with calls 200 deep, and the owner's case, 24 functions with 200 blocks behind the last call | All rows of the table, and the parts of the bound one by one |
+| **5,001 blocks** | *Nothing runs natively, since the backend refuses it.* The seed stops these: 999 calls 5 deep and 6 blocks; 25 functions; the owner's case with 201 blocks; six functions before or behind `f(990)`. All but the first are refused as real programs only by an ignored test, though the seed runs them all in the normal one. The seed doesn't stop these, and refusing them is only caution: six functions behind `f(900)`, and the row above with one block more | The same |
 | **64 MiB of stack** | **Nothing.** The seed has no such limit, and until G3 no frame is large enough: 1,001 of 4,096 bytes are 4.1 MB | Exactly 2^26 bytes and one more, with `_start` and the runtime, `main`, a function before the recursion, or one behind it as the part that grows. 1,001 frames of 65,984 bytes, and of 66,000. A wide `main` that something calls |
 
 - **The bounds against the exact maximum:** 600 random graphs of up to 7 functions. Rust computes the most blocks over all chains of up to 1,000 calls and the most bytes over
@@ -969,7 +973,7 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
   computes the number once more from the `sub rsp` and the `call` lines of the printed text. The runtime needs 2,016 bytes, and twice 1,696 for internal errors.
 - **The depths:** `if` in `reads_calls_and_blocks` and in all of these programs. A `while` is one block in the seed too, for its body and for its condition (5,000 run and 5,001
   stop, by hand in release).
-- **32 faults,** one at a time on a20ac0d, in release (`rest\f_g2.py`), those that the plan names among them. Each is noticed. "The path stops only where nothing is called" is noticed
+- **32 faults,** one at a time on a20ac0d, in release (`rest\f_g2.py`), those that the plan names among them. Each is noticed. **Three of them only by the native tests, so only on Windows:** the runtime counts too, `main` is the first call, and the help is missing. "The path stops only where nothing is called" is noticed
   by the random graphs, by the numbers, and by a real program.
 - **The time limit of the native tests** (576ff7e, 305ebe6): three faults, all noticed: a late program is fine, its name lacks the case, and a dropped program runs on.
 
@@ -977,12 +981,17 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 
 - The native test and its program are called `limits`, not `calls`, because `calls.s` is a golden already.
 - **The large programs of the table are two ignored tests,** `refuses_more_blocks` and `more_blocks`, and not a run by hand. A program with 5,000 `if`s has up to 5 MB of IR, and the backend
-  needs 34 s in release to compile and assemble two of them, with all runs. In Cargo a recursion does most of the 5,000, so a fifth of the `if`s is enough.
+  needs 34 s in release to compile and assemble two of them, with all runs. **Nothing runs these two tests by itself.** Both passed in release on a20ac0d. In Cargo a recursion does most of the 5,000, so a fifth of the `if`s is enough.
 - `rt.fail.internal`'s path isn't part of "the deepest path without it", as section 4 says. My first draft had it there, which was safe and too high.
 
 **Found on the way:** `raw.efe` declares the functions of `raw.s` too, so the first version had them twice in the runtime's graph. The tests stopped at once.
 
-**Whole suite:** see the end of this section.
+**Whole suite:** `cargo test --workspace` on 7ac59dd: 1,278 passed, none failed, 3 ignored (Windows, debug, through `heavy.sh`). After it, only this record changed. The three are `footprint` in
+`crates/efe_interp/tests/footprint.rs`, a memory measurement that is ignored in debug builds only, and the two of G2 above. On 305ebe6, before G2, it was 1,272 passed and
+`footprint` ignored. If the two of G2 should run by themselves, that has to be CI's release step, which only the lead can set up.
+
+**Time in debug,** each file twice with and without G2's tests, one after the other: `backend_text` 41 and 57 s against 38 and 39, `backend_run` 83 and 87 s against 59 and 59. So G2 adds
+3 to 18 s on every system and 24 to 28 s on Windows, about 30 to 45 s together. Most of it is `blocks` and `refuses_too_many_blocks`, whose programs have about 1,000 `if`s.
 
 **Not checked:** a native program near 64 MiB (G3); a program refused for its stack from its source to the message (G3, for the same reason); the block bound on random programs
 (G5); anything of this on another processor or an older Windows.
