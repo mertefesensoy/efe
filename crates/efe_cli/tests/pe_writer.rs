@@ -1088,6 +1088,7 @@ fn right_records() -> Vec<(Vec<u8>, Vec<[i32; 3]>)> {
         (vec![1, 63, 0, 0], all.clone()),
         // The upper four bits aren't the kind, and not the frame register.
         (vec![1, 4, 1, 0, 4, 0xF0, 0, 0], all.clone()),
+        (vec![1, 4, 2, 5, 4, 0x13, 1, 0x50], all.clone()),
         (vec![1, 0, 0, 0x10], all.clone()),
         (many(516), all),
     ]
@@ -1180,8 +1181,8 @@ fn broken_records() -> Vec<Broken> {
     add(&[1, 4, 2, 0, 4, 3, 1, 0x50], &all, why, 1);
     add(&[1, 4, 2, 0x10, 4, 0x50, 1, 3], &all, why, 1);
     // Another register than 5, right beside it and at both ends, with its step first, last and
-    // not at all.
-    for register in [1, 4, 6, 15] {
+    // not at all. 13 ends in the same three bits as 5.
+    for register in [1, 4, 6, 13, 15] {
         let why = format!("names the frame register {register}, and it must be 5, which is rbp");
         add(&[1, 4, 2, register, 4, 3, 1, 0x50], &all, &why, 1);
         add(&[1, 4, 2, 0x50 + register, 4, 0x50, 1, 3], &all, &why, 1);
@@ -1225,7 +1226,7 @@ fn other_prologues() -> Vec<(Vec<u8>, String)> {
     };
     let mut out = Vec::new();
     // The offset, at both ends and in the middle.
-    for n in [1, 8, 15] {
+    for n in [1, 2, 8, 15] {
         out.push((vec![1, 4, 2, 0x10 * n + 5, 4, 3, 1, 0x50], offset(n)));
     }
     // The last step: a push of another register, of `r13` too, whose number ends in the same
@@ -1235,6 +1236,9 @@ fn other_prologues() -> Vec<(Vec<u8>, String)> {
     }
     // The step before it, after one of kind 3.
     out.push((vec![1, 4, 3, 5, 4, 3, 2, 0x42, 1, 0x50, 0, 0], before(2, 2)));
+    out.push((vec![1, 4, 3, 5, 4, 3, 4, 0x30, 1, 0x50, 0, 0], before(0, 2)));
+    // The right two steps, and one more after them.
+    out.push((vec![1, 4, 3, 5, 4, 3, 1, 0x50, 1, 0x40, 0, 0], last(3)));
     // Another push, in the first step, in a middle one and in the last that isn't one of the two.
     out.push((vec![1, 4, 3, 5, 4, 0x40, 4, 3, 1, 0x50, 0, 0], push(4, 1)));
     for (at, register) in [(0, 15), (1, 0), (2, 5)] {

@@ -78,7 +78,7 @@ The writer knows every size before the first byte, so it fills one tensor in pla
    bytes, once for each entry of `.pdata`. The header's first byte is 1: version 1, without a handler and
    without a chain. The second is the length of the prologue, and the third the number of steps. The lower four
    bits of the fourth name the frame register: 5 for `rbp`, or 0 for none. Its upper four bits are the record's
-   offset, from `rsp` to the frame register. After an odd number of steps come 2 more bytes, which lie inside
+   offset from `rsp` to the frame register, in units of 16 bytes. After an odd number of steps come 2 more bytes, which lie inside
    `.xdata` too.
    **No `Addr64` stands in `.xdata`.** Windows adds the distance to it when it moves the program, so the record in
    memory would be another one than the writer has read. An `Rva32` or a `Rel32` doesn't change then.
@@ -91,11 +91,12 @@ The writer knows every size before the first byte, so it fills one tensor in pla
    **A record with a frame register has the offset 0, its last two steps are one of kind 3 and a push of register 5,
    and no other step is a push.** "Last" is meant in the record. It lists its steps from the last to the first of the
    prologue, so its last two steps come first in the code: `push rbp`, then `mov rbp, rsp`. Windows undoes the
-   steps in the record's order. With another form it can take the caller's
-   `rbp` or the return address from a wrong place.
-   **What the writer can't catch** is a record without a frame register for a function that has one. The same record
-   is right for a function without a frame, and the writer doesn't compare records with code. The backend's own
-   test covers that case: every function that pushes `rbp` points at the record with the frame register.
+   steps in the record's order. With another form it can take the caller's `rbp` or the return address from
+   a wrong place.
+   **What the writer can't catch** is a record that fits another function, above all a record without a frame register
+   for a function that has one. The same record is right for a function without a frame, and the writer doesn't
+   compare records with code. The backend's own test covers that case: every function that pushes `rbp` points
+   at the record with the frame register.
 
 ## Who reports what
 
