@@ -242,6 +242,17 @@ Its four findings, corrected by the lead:
 
 *The other choice for the first* was to follow all ways through a function in the scan. The four conditions are simpler, and nothing that the backend prints breaks them.
 
+**The seventh check** (`_lead\reviews\backend-ab33f3f.md`) covers the lead's corrections, e5433b6 to ab33f3f, by somebody who hadn't seen the design before. The rules against the jump were right and refused nothing that the backend prints. Corrected by the lead:
+
+- **Three more ways to a wrong `ret`:** a function that runs into the next one, a stack probe that isn't the one `N` needs, and a store above the frame, which hits the caller's return address. Each crashed in a native program of the reviewer. Section 6 has a rule for each, in the reviewer's words or close to them.
+  One more came from the lead's own random texts: the two lines of the loop a second time, after the loop.
+- **The console:** `write_all` can't know whether its handle is one, so files would have failed on a console from increment 5 on, and no test would have shown it. Letters have a function of their own now, and only `flush` looks at +48. `used` has to return the bytes that `flush` kept.
+  Section 11 also says what happens after a short write, what the interpreter can test, and what increment 3 changes in the files of increment 1.
+- **"A frame is only read"** missed the usual ways to a frame, a parameter among them. The new rule is about the file and not about the address: `report.efe` calls only the loads.
+- **Smaller points:** the 48 bytes for a call of Windows, the part of the second known difference that stays, and the remark in section 7 on another prologue.
+
+*The other choice for the console* was a parameter of `write_all` that says what the handle is. Every caller for files would have to pass the right one, and a wrong one shows only on a console.
+
 **The outside review of increment 1's slice** (PR 46, passed at `be928f9` on 2026-12-25) added one rule to section 9: a second `runtime error:` starts on a new line if a check fails in the middle of an ordinary report.
 
 **The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a
@@ -325,7 +336,8 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
   functions (not the `main` that calls them with bare numbers, so that they are in the IR) and the runtime of increment 1. Of 88 mistakes it finds 67, or 60 in a file that may call `plain`, `numbers`, `fresh` and `link`. (`plant.py` prints 26 for the checker's group, not 25: `tag4(xs)` in it is right code.) Of the checker's 47 lines it is still 42.
 - **A console,** by the lead on 2026-12-25 (`_lead\probes\lead\console`): a console without a window, code page 437, on Windows 11. The interpreter showed `ä é ß ş €` and 40,000 times `é` right, and native programs of increment 1 wrongly.
   `GetConsoleMode` gave 0 for a file, a pipe and `NUL`. `WriteConsoleW` took 131,072 units in one call. The way of section 11 itself isn't built yet.
-- **The third net's new rule:** 3 planted uses of a frame are found, a store through a `let mut` isn't, and the runtime of increment 1 and 40 other files get the same answer as before.
+- **The third net's rule on frames,** in its second form: 13 wrong uses of a frame in a copy of `report.efe` are found, 2 loads are accepted, and 2 right reads through `raw.copy` and `raw.write_file` are refused, which nothing needs. The runtime of increment 1 and 40 other files get the same answer as before.
+- **The second net after the seventh check** (`scan.py`, `shape_all.py`, and `model.py` in `_lead\probes\backend-check8`): 205 planted pieces found, 59 harmless ones and 397 lines of listings accepted, and the texts of the slice too, but for the exception in `regions.s`. The random texts have the reviewer's 7 kinds of blocks, so other instructions weren't tried there.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
@@ -347,10 +359,10 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
-- **Not checked by anybody else yet:** the corrections after the sixth check (`_lead\reviews\backend-e5433b6.md`), which looked at the changes after the fourth.
-- **Still to do on `track/backend`,** after the owner's review of the slice: its scan (`scan.rs`) needs the rules on the ways through a function and on `rt.raw.top`. The slice's own texts keep them already (`shape_all.py`: `raw.s`, the expected texts and 11 whole programs).
+- **Not checked by anybody else yet:** the corrections after the seventh check (`_lead\reviews\backend-ab33f3f.md`), which looked at the corrections after the sixth. The new rules in `scan.py` and `net.py` were run by the lead only.
+- **Still to do on `track/backend`,** after the owner's review of the slice: its scan (`scan.rs`) needs the rules on the ways through a function and on `rt.raw.top`, and those of the seventh check. Its author has them. The slice's own texts keep them already (`shape_all.py`: `raw.s`, the expected texts and 11 whole programs).
 - **By the lead, after the check of the slice** (`_lead\reviews\backend-slice-3045607.md`): the scan let a store below the frame and a second prologue through. Section 6 has two rules
-  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found (173 since the sixth check, and 49 harmless ones pass). The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
+  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found (205 since the seventh check, and 59 harmless ones pass). The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
   those of the fourth. The last of them, that each `print` goes out at once, is the owner's decision of 2026-12-25. Also all five points after the fifth.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.

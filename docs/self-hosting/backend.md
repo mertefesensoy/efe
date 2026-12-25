@@ -956,13 +956,19 @@ changes.
      mov qword ptr [rsp + 8], rcx         # the return address, if the jump was taken
    ```
 
-   So four things hold for each function, also in `raw.s`:
+   So five things hold for each function, also in `raw.s`:
 
    - It starts with `push rbp` and `mov rbp, rsp`.
-   - Between those and `sub rsp, N` stand only the lines of a stack probe, in one of the two forms of
-     [section 8](#8-the-stack). Without a `sub rsp` everything after `mov rbp, rsp` is the body.
+   - Between those and `sub rsp, N` stands exactly the stack probe that `N` needs, in the form of
+     [section 8](#8-the-stack): nothing below 4,096, one store for each whole page up to 8 pages, and
+     above that the loop, whose `lea` has `N` rounded down to a multiple of 4,096. Without a
+     `sub rsp` everything after `mov rbp, rsp` is the body. `mov rcx, rbp` and the two lines that
+     write in the loop stand nowhere else in the program's functions.
    - `ret` stands only right after `pop rbp`, with no label between.
-   - The label of a jump is in the same function, and only the probe's own `jne` names the probe's.
+   - The last line is `ret`, `int3` or a `jmp`. Otherwise the function would run into the next one,
+     whose `ret` would take a home of this one for an address (run: `0xc0000005`).
+   - A jump names a local label of the same function, and only the probe's own `jne` names the
+     probe's. A `call` never names an `end.` label.
 
    **Another place gets an address in the frame only by one of these lines:**
 
@@ -971,7 +977,7 @@ changes.
    | `mov qword ptr [rip + rt.raw.top], rbp` | In `_start` |
    | `mov rcx, rbp` right after `mov rbp, rsp`, and `lea rax, [rbp - N]` right after that | The loop of stack probes ([section 8](#8-the-stack)) |
    | `mov rax, rbp` | In a function `rt.report.…`, printed for `raw.frame()`. So only that file may call it |
-   | `lea r9, [rbp - 16]`, or another register and number | In `raw.s`, where a stub tells Windows where to put a result |
+   | `lea r9, [rbp - 16]`, or another register and a number from 16 to `N` | In `raw.s`, where a stub tells Windows where to put a result |
 
    Any other copy is an error, with `mov` as with `lea`. The scan doesn't follow registers: after
    `mov rax, rbp`, a store to `[rax + 8]` would look harmless and overwrite the return address.
@@ -985,7 +991,9 @@ changes.
    look for its homes inside that object. So an operand that starts from `rbp` starts at `[rbp + 16]`
    or above, or lies within the `N` bytes below `[rbp]`, where `N` is that of the function's own
    `sub rsp, N`. One that starts from `rsp` lies within the same bytes. Without a `sub rsp` there are
-   none. This holds for the stores of a stack probe too, which stand before it. **An operand that starts
+   none. This holds for the stores of a stack probe too, which stand before it. **An operand from
+   `[rbp + 16]` on is only read.** Those words are the caller's, and further up is the caller's own
+   return address: with an `N` of 48 there, `mov qword ptr [rbp + 72], rdx` hits it (run). **An operand that starts
    from `rsp` stands only after the `sub rsp, N`, and the lines of the epilogue follow each other,**
    `lea rsp, [rbp]`, `pop rbp` and `ret`: before the one and after the other, `[rsp]` is the saved
    `rbp`. In a function without a `sub rsp` the `lea` may be missing. (`lea` touches nothing. A report reads the chain of frames from
@@ -1038,8 +1046,8 @@ changes.
    - a write past the end of an object, as `mov dword ptr [rax + 32], 1` on one of 32 bytes, or 16
      bytes stored at `[rax + 24]`. It reaches the header of the object behind it;
    - what a call through a register reaches;
-   - where `rcx` comes from in the two lines of a stack probe, if they were printed outside of a
-     prologue.
+   - what `rcx` and `rax` hold after the loop of a stack probe. It is an address in the frame, so a
+     store to `[rcx + 65544]` could reach the return address.
 
    If one of these changes a count, the first net still finds it. A read that way passes all three.
 3. **A check of the runtime's IR,** each time the runtime is compiled. `raw.load32(xs) == 1` becomes
@@ -1082,8 +1090,9 @@ changes.
 
    - **The word before a frame,** which holds its place, is `raw.load32(raw.plain(f - 4))`. The other
      spelling, `raw.plain(f) - 4`, is an error, because the chain ends in a `-`.
-   - **A frame is only read.** An address that starts with `raw.frame()`, also inside a `plain`, is an
-     error for every function of `raw` but the loads: a store could reach a return address.
+   - **A frame is only read,** since a store could reach a return address. So `report.efe`, the only
+     file that may call `raw.frame()`, calls only the loads of all the functions of `raw` that are
+     given an address. It writes through `output.efe`.
    - **`plain` holds only in the sum where it stands,** not over the result of a function. If
      `place_at(p)` gives `raw.places() + (p - 1) * 12`, its callers write `raw.plain(place_at(p))`.
 
@@ -1128,8 +1137,8 @@ changes.
      then `raw.sole(y)`. It is the price of the spelling with `let mut`;
    - bytes past the end of an object: `raw.copy(to + 32, s + 32, n + 8)`, a field that the object
      doesn't have, or an item at the capacity of a list. They are the next object's header;
-   - a store into a frame whose address comes from a variable or a function, as after
-     `let mut f = raw.frame();`;
+   - a store into a frame in another file: to an address that `report.efe` gives it, or to
+     `raw.load64(raw.state())`, which is the frame of `_start`;
    - an object that isn't the start of the sum. `raw.plain(n) + xs` looks like the right
      `raw.plain(buffer) + used`. In `raw.state() + (xs - raw.state())` and `n + (xs - 16) + 16` the
      `-` is in a term that is added.
@@ -1479,8 +1488,8 @@ unwind.0:
   Windows found the right caller from every instruction of three functions, in the probes and in the
   epilogue too, 471 single steps (run by the independent checker). At any instruction in it, `rbp`
   or the recognized epilogue gives the right caller.
-- Every function in the text has this prologue, `_start` and the stubs too. One that needs another
-  gets a record of its own.
+- Every function in the text has this prologue, `_start` and the stubs too. The second net allows no
+  other (section 6), so one record is enough.
 - The entries are in address order because they are printed with their functions. `end.<n>` is the
   label after a function's last instruction, before the padding.
 
@@ -2300,7 +2309,9 @@ holds only what it reaches.
   else is an error with its line. The contract would let a function go on there, and the backend
   would lose its second half.
 - **It has the common prologue,** `push rbp` and `mov rbp, rsp`, then at most one `sub rsp, N`, with
-  `N` a multiple of 16 up to 4,080. Nothing else changes `rsp` or `rbp` but the epilogue. The
+  `N` a multiple of 16 up to 4,080. **A function that calls Windows has at least 48:** the
+  called function may write to the 32 bytes from `[rsp]` on. With an `N` of 32 the function's own
+  place would lie in them, and with less the saved `rbp` and the return address too. Nothing else changes `rsp` or `rbp` but the epilogue. The
   backend checks that, because the one unwind record has to fit, and takes `N` for the stack's need.
 - **The backend adds the rest,** as for its own functions: `.p2align 4, 0xcc`, the label
   `end.<number>`, and the entry in `.pdata`. The file may have none of these.
@@ -2395,8 +2406,8 @@ programs of increment 1, three runs each:
 
 It takes an unusual parent process to get there: Git Bash makes pipes that wait (run).
 
-`WriteConsoleW` counts in units of UTF-16, and `write_all` for a console goes on in the same way
-([below](#startup-and-exit)).
+`write_all` writes bytes and never asks what its handle is. Letters for a console go through another
+function, `write_letters` ([below](#startup-and-exit)).
 `ReadFile` may give fewer bytes than asked too: reading goes on until it gives 0, which is the end
 of the file.
 
@@ -2433,22 +2444,37 @@ goes through `WriteFile`, and a console shows letters outside ASCII wrongly: wit
 `ä é` became `├ñ ├⌐`, where the seed shows them right (run on a console without a window).
 
 - **What is a console?** A handle for which `GetConsoleMode` answers other than 0. It gave 0 for a
-  file, a pipe and `NUL` (run). `rt.start.begin` asks for stdout, `to_stderr` for stderr, and the
-  answer stands beside the handle, at +48 of the runtime's variables.
+  file, a pipe and `NUL` (run). `to_stdout` and `to_stderr` ask for the handle that they store at
+  +24, and put the answer at +48 of the runtime's variables.
+- **+48 speaks of the handle at +24 and of no other.** So only `flush` looks at it, and chooses
+  between `write_all` and `write_letters`. `say`, which writes to stderr past the buffer, asks for
+  stderr itself. Files always take `write_all`: `WriteConsoleW` on a file gives error 6 (run), so a
+  program on a console couldn't write any file, and in the tests, which have pipes, it could.
 - **Only whole letters.** The buffer is cut between any two bytes when it is full, which would make
   two wrong letters of one. So `flush` writes up to the last whole letter for a console, and moves
   the rest, at most 3 bytes, to the front of the buffer. A `str` is always valid UTF-8, so nothing is
-  left at the end of a `print`.
-- **The way:** `write_all` turns pieces of at most 8,192 bytes into UTF-16, each ending with a whole
-  letter. They go into a second block in `.bss`, of 16,384 bytes: a byte never becomes more than one
-  unit of 2 bytes. `rt.raw.write_console(handle, at, units)` gets the UTF-16 text. A `print` is more
-  than one write then, which nobody can see. The conversion is Efe code, and the interpreter tests it.
+  left at the end of a `print`. `flush` leaves the number of kept bytes at +32, and `used` returns
+  that. In increment 1 it returns 0, and the next bytes would overwrite the kept ones. `to_stderr`
+  sets +32 to 0 after its `flush`, so no half letter gets into a report.
+- **The way:** `write_letters(handle, at, n)` turns pieces of at most 8,192 bytes into UTF-16, each
+  ending with a whole letter. They go into a second block in `.bss`, of 16,384 bytes: a byte never
+  becomes more than one unit of 2 bytes. `rt.raw.write_console(handle, at, units)` gets the UTF-16
+  text. A `print` of more than 8,192 bytes is more than one write then, which nobody can see.
+- **If Windows takes fewer units than asked,** `write_letters` goes on with the rest in the block. A 0
+  or an error ends it as in `write_all`. A pair of units that is cut there does no harm: written in
+  two calls, it came out as one letter (run).
+- **Tests:** one function on plain values turns the bytes of a letter into one or two units, and the
+  interpreter tests it. The loop around it is Efe on `raw`, so only native programs test it.
 - **A program never changes the console's code page,** as with `SetConsoleOutputCP`, also not before
   increment 3 (the owner, 2026-12-25). The setting belongs to the console and not to the program, so
   it would outlast it and change what other programs show there.
 - **Reports take the same way,** since they show source lines, and those may have any letter.
 - **No test in Cargo sees a console:** that takes calls of Windows, and the tests have no `unsafe`.
   It is run by hand, with a console without a window.
+- **What increment 3 changes in the files of increment 1:** in `raw.s` the block `rt.raw.state`, which
+  ends at +47 so far, the second block, and stubs for `WriteConsoleW` and `GetConsoleMode`;
+  `raw.store16`, with the new names' rows in section 3 and in the third net; and in `output.efe`
+  `to_stdout`, `to_stderr`, `flush`, `used`, `say` and `say_number`. `start.efe` and `report.efe` stay.
 
 A file is written to a temporary name and then renamed, as in the seed.
 
@@ -2818,14 +2844,15 @@ with increment 3 as well.
 - A table of section 9 without an entry gets one of zeros, because the contract asks for bytes
   behind every label.
 
-**Five known differences from the interpreter.** The first two end with increment 5, the third with
-increment 3, and the last two stay for good:
+**Five known differences from the interpreter.** The first two end with increment 5, but for one part
+of the second, the third with increment 3, and the last two stay for good:
 
 1. Arguments for a `main` without a parameter are ignored, instead of status 2 (section 11).
 2. An error of stdout is given by its number, `error: cannot write to stdout: Windows error 5`,
    since the text needs `FormatMessageW` and UTF-16. Only a write that gives 0 has no number. There
    the line is `error: cannot write to stdout: failed to write the buffered data`, now and later
-   (section 11). The status is 2 in both. The line goes to stderr with `write_all` directly.
+   (section 11). For some `print`s the seed says `failed to write whole buffer` there, and that
+   part stays for good. The status is 2 in both. The line goes to stderr with `write_all` directly.
    Through the buffer, a failed flush would call itself.
 3. A console shows letters outside ASCII wrongly: `ä é` became `├ñ ├⌐` with code page 437, where the
    seed shows them right (run). In a file or a pipe the bytes are right. The way out is
@@ -2897,7 +2924,8 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
-| The second net for counts | A script, on 163 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, to store below the frame, to print a second prologue, to leave a line of it out by a jump, or to put bytes into `.text`; ten where a mark or a name excuses too much; 49 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 173 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The second net for counts | A script, on 195 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, to store below the frame, to print a second prologue, to leave a line of it out by a jump, to run into the next function, to print another stack probe than `N` needs, to store above the frame, or to put bytes into `.text`; ten where a mark or a name excuses too much; 59 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 205 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The ways through a function | 120,000 right functions with one to four random changes each. Those that the scan accepts were walked on every way, with the numbers of `rsp`, `rbp`, `rcx` and `rax` | 5,461 accepted, and none returns wrongly, writes outside of its frame or runs off its end. Before the last rules it was 392 of 8,930 |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
 | The third net for counts | A script, on 42 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, the places of a report, a new object, also in a block from a free list or a chunk, a helper that calls `drop`, and a copy and a walk with a part that is 0. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
 | The same with a mistake | The 14 earlier ones, 25 of the checker's and 49 more, each in a file that may call `plain`, `numbers`, `fresh` and `link`, and in one that may not | In the file that may: 14, 19 and 27 found. In the other: 14, 20 and 33. What passes is on the third net's list in section 6 |
