@@ -2354,16 +2354,18 @@ What its callers do with an error:
 
 **A known difference: a pipe that doesn't wait,** made with `PIPE_NOWAIT`. Windows takes a request
 there as a whole or not at all. So one that is larger than the free space gives 0, unless a reader
-is waiting already. The seed writes line by line, and a native program up to 65,536 bytes at once.
-So a native program can stop with the error above where the seed doesn't. With a reader that emptied
-the pipe all the time, the seed wrote 20,000 lines through pipes of 4,096, 65,536 and 262,144 bytes.
-A C program that wrote 65,536 bytes at a time stopped each time, after one, two and five writes
-(run). If nobody reads, the seed stops as well (run). **It can also be the other way round:** with a
-reader that came 0.7 s late to a pipe of 4,096 bytes, the seed stopped after 4,082 bytes of 300
-lines. A C program that wrote 5,100 bytes at once after a second, as a native program does at its
-end, finished (run, three times each). It takes an unusual parent process to get there: Git Bash
-makes pipes that wait (run). Writing smaller pieces wouldn't cure it, since requests of 4,096 bytes
-failed too.
+is waiting already. Then both the seed and a native program stop with the error above. What differs
+is the speed, and that the seed writes some `print`s in parts: a text of 3,000 bytes and its line end
+one after the other, and a text with a line end inside in two parts (run). Measured with native
+programs of increment 1, three runs each:
+
+| | The seed | Native |
+|---|---|---|
+| 100,000 lines of 40 bytes, a pipe of 4,096 bytes, a reader that empties it all the time | One run finished, two stopped | All stopped |
+| The same with 65,536 bytes | All finished | All finished |
+| Nobody reads, 4,096 or 65,536 bytes | Stopped, after 4,080 and 65,520 bytes | The same |
+
+It takes an unusual parent process to get there: Git Bash makes pipes that wait (run).
 
 `WriteConsoleW` counts in units of UTF-16, and `write_all` for a console goes on in the same way.
 `ReadFile` may give fewer bytes than asked too: reading goes on until it gives 0, which is the end
@@ -2384,14 +2386,22 @@ of the file.
    arguments are ignored.
 5. The globals, in the order the IR prints them: one call of each initializer (section 9). Errors
    there have places too.
-6. `fn.main`, then the exit status of section 9. It writes what is left in the output buffer and
-   calls `ExitProcess`.
+6. `fn.main`, then the exit status of section 9, and `ExitProcess`.
 
-Output collects in a buffer in `.bss` and goes out when it is full, before an error report, and at
-exit. To a console it goes out after each line, through `WriteConsoleW`, since a console may not
-expect UTF-8. (That comes with increment 3. Until then everything goes through `WriteFile`, and only
-a console may show other letters than ASCII wrongly.) A file is written to a temporary name and then
-renamed, as in the seed.
+**Each `print` goes out at its end, in one write,** also with line ends inside. It collects in a
+buffer of 65,536 bytes in `.bss`, so only a longer one takes more writes. **The owner decided this on
+2026-12-25,** because the seed writes each line at once too. With a buffer that goes out only when it
+is full, a program whose reader leaves after the first line, and which then fails, ended with 3 and
+a report, and the seed with 0 (run). A program that is ended from outside lost what it had printed.
+**What it costs:** a program that prints 100,000 lines of 40 bytes takes 351 ms instead of 11 into a
+file, and 95 instead of 9 into a pipe. The seed takes 497 and 273 (measured, medians of 11 runs).
+
+If a check of the runtime fails in the middle of a `print`, what it has so far goes out before the
+report.
+
+To a console it goes through `WriteConsoleW`, since a console may not expect UTF-8. (That comes with
+increment 3. Until then everything goes through `WriteFile`, and only a console may show other
+letters than ASCII wrongly.) A file is written to a temporary name and then renamed, as in the seed.
 
 **The processor check** (P6). Every register is free here:
 
@@ -2635,10 +2645,10 @@ and its names are free.
 | Function | What |
 |---|---|
 | `rt.start.begin()` | Asks for the handle of stdout. `_start` calls it first |
-| `rt.start.finish(status: u64)` | Writes what is left in the buffer, and ends the program |
+| `rt.start.finish(status: u64)` | Ends the program. It writes the buffer first, which is empty after a `print` |
 | `rt.print.int(v: i64)`, `rt.print.uint(v: u64)`, `rt.print.bool(v: bool)` | One value. `uint` is also for `u8` |
 | `rt.print.text(s: u64)` | The bytes of a text, as they are, without quotes. Also for `()`, which a function without a result gives, and for the name of an argument: `print(n: 4_i64)` prints `n: 4`, and `print(s: "")` prints `s: ` with the space |
-| `rt.print.space()`, `rt.print.line()` | Between two values, and at the end |
+| `rt.print.space()`, `rt.print.line()` | Between two values, and at the end. `line` also writes the buffer (section 11) |
 | `rt.fail.add_i64(a: i64, b: i64)`, `sub_i64`, `mul_i64` | An overflow. The function computes the exact result again for its message |
 | `rt.fail.add_u64(a: u64, b: u64)`, `sub_u64`, `mul_u64`, `neg_u64(a: u64)` | The same |
 | `rt.fail.edge_i64(op: u64)` | `-x` or `x / -1` of the smallest `i64`. `op` is the text `-` or `/` |
@@ -2680,7 +2690,8 @@ reached.
 | +40 | 8 | 1 while an internal error is reported (section 9) |
 
 The buffer is `rt.raw.buffer`, 65,536 bytes in `.bss`. An error report first writes out what stdout
-still has, then collects its own text in the same buffer, and writes that to stderr.
+still has, which is something only if a `print` failed halfway. Then it collects its own text in the
+same buffer, and writes that to stderr.
 
 **`_start`** of a program without globals. It is a function like the others, with the common
 prologue and an entry in `.pdata`:
@@ -2766,11 +2777,11 @@ stays for good:
    the line is `error: cannot write to stdout: failed to write the buffered data`, now and later
    (section 11). The status is 2 in both. The line goes to stderr with `write_all` directly.
    Through the buffer, a failed flush would call itself.
-3. On a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the error of point 2
-   where the seed goes on, because it writes larger pieces, and the seed can stop where the native
-   program goes on, because it writes earlier (section 11). No increment changes that.
-   Smaller pieces fail there too, and waiting until there is room would hang where the seed stops,
-   if nobody reads. It takes an unusual parent process, and no test compares it.
+3. On a pipe that doesn't wait (`PIPE_NOWAIT`), a program stops with the error of point 2 if the
+   reader is too slow. A native program is faster than the seed, and the seed writes some `print`s in
+   parts, so one of them can stop where the other goes on (section 11). No increment changes that.
+   Waiting until there is room would hang where the seed stops, if nobody reads. It takes an unusual
+   parent process, and no test compares it.
 
 **Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
 byte; the same input gives the same assembly text; the second and the third net of section 6 find
@@ -2883,8 +2894,8 @@ Rust program on a busy machine and are good for comparing, not for planning.
 **Where native programs differ from `efe run` on purpose:** the stack error of section 8 becomes a
 refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, which is an
 option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)). **One more
-comes with the buffer of 65,536 bytes:** on a pipe that doesn't wait, a native program can stop where
-the seed doesn't, and the reverse ([section 11](#11-the-runtime)).
+is for good:** on a pipe that doesn't wait, a native program can stop where the seed doesn't, and the
+reverse ([section 11](#11-the-runtime)).
 
 ## 14. Decided questions, risks and where to look
 

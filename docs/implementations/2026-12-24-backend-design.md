@@ -152,7 +152,7 @@ to count as `_` there. The seed does it that way, and the IR prints `M[_]` and `
 - `# plain` stood free for every line that the file with the prologue prints. In the program's code the scan now allows it only on the store of a stack probe.
 - Import slots are harmless only in `raw.s`, and no operand touches the saved `rbp` or the return address. The second matters: `pop rbp` would hand the caller an
   object as its frame. Two simple rules close it, one for `rbp` and one for `rsp`.
-- **Open, for the owner:** whether each line goes out at once, as in the seed (finding 3). The text says nothing about it yet.
+- **Whether each line goes out at once, as in the seed** (finding 3), was the owner's to decide. The answer is under "Each `print` goes out at once" below.
 
 Then what belongs before increments 3 and 4:
 
@@ -220,6 +220,15 @@ have refused programs that the seed accepts, and the reverse. The second indepen
 bare name such as `list[@Box]` carries nothing where `Box` has a type parameter. The owner settled the bare names on
 2026-12-25 with a third sentence, which also covers layers: a layer's name is always in full. It changed no rule here, but
 the tables had no row for a layer.
+
+**Each `print` goes out at once,** in one write at its end. The owner decided it on 2026-12-25, after the check of the slice had shown what a buffer
+changes: with a reader that leaves after the first line, a program that fails later ended with 3 and a report, and the seed with 0. The lead changed
+sections 11, 12 and 13. *The other choice* was to keep the buffer, which is faster for very many lines: 100,000 of 40 bytes take 351 ms instead of 11
+into a file, and 95 instead of 9 into a pipe. The seed takes 497 and 273. How that was measured is in the record of increment 1.
+
+With it, the pipe that doesn't wait was tried again, for the first time with native programs (`_lead\probes\lead\lines\pieces.py`, three runs each, a24b0b4, Windows 11).
+The difference has become smaller. If nobody reads, both sides stop after the same bytes in all four cases tried. With a reader at a pipe of
+4,096 bytes both can stop, and it depends on their speed. The statement above that the seed's single lines pass was too strong: with 100,000 lines two of three runs stopped.
 
 **The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a
 native program would hang where the seed stops, if nobody reads, which is worse than a clear error.
@@ -325,7 +334,7 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **By the lead, after the check of the slice** (`_lead\reviews\backend-slice-3045607.md`): the scan let a store below the frame and a second prologue through. Section 6 has two rules
   for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found. The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
-  those of the fourth but one: whether each line goes out at once waits for the owner. Also all five points after the fifth.
+  those of the fourth. The last of them, that each `print` goes out at once, is the owner's decision of 2026-12-25. Also all five points after the fifth.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
 - With the seed of a24b0b4 only the checks for the third, the fourth and the fifth check, F17 and the model have run (section 6). The other figures here come from 17c4f1f.
 
