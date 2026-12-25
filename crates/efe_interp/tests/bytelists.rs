@@ -8,6 +8,7 @@ use efe_interp::{Options, Stop};
 
 const HEAD: &str = r#"struct P[type T] { l: list[T]; k: i64; }
 enum E[type T] { L(l: list[T]), N }
+layer Y { buffer b: list[u8]; fn at(self, i: i64) -> u8 { self.b[i] } }
 fn u(x) -> _ { x }
 fn two(a, b) -> _ { push(push([], a), b) }
 fn add[type T](xs: list[T], x: T) -> list[T] { push(xs, x) }
@@ -98,6 +99,11 @@ fn equality_compares_types_too() {
         (
             "print(u(b) == two(1, 300));",
             "error: can't convert 300 to `u8`, which holds 0 to 255\n  at `u(b) == two(1, 300)`\n",
+        ),
+        (
+            // The first items differ, so nothing asks whether 300 fits.
+            "print(u(b) == two(2, 300)); print(two(2, 300) == u(b));",
+            "false\nfalse\n",
         ),
         (
             "print(u(b) == two(1.0, 200.0));",
@@ -407,6 +413,25 @@ fn lists_are_read_and_changed() {
 
 /// A lookup by a key of another type is an error, whether or not the numbers are the same
 /// (decision 305).
+/// A layer's buffer is a field like another: read, compared, taken out and put back.
+#[test]
+fn a_layer_holds_a_byte_list() {
+    check(&[
+        (
+            "let y = Y(b: b); print(y); print(y.b, y.at(1), y.b == b, u(y).b == two(1, 200));",
+            "Y(b: [1, 200])\n[1, 200] 200 true true\n",
+        ),
+        (
+            "let y = Y(b: b); let mut z = y; z.b = push(z.b, 7); z.b[0] = 9; print(z.b, y.b);",
+            "[9, 200, 7] [1, 200]\n",
+        ),
+        (
+            "let mut z = Y(b: b); let l = z.b; let c = z; z.b = push(l, 7); print(z.b); z = c; print(z.b, z.at(2));",
+            "[1, 200, 7]\nerror: index 2 is out of range for a list of length 2\n  at `self.b[i]`\n",
+        ),
+    ]);
+}
+
 #[test]
 fn lists_are_keys_by_their_numbers() {
     check(&[
