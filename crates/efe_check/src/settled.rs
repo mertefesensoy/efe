@@ -60,11 +60,6 @@ impl<'a> Checker<'a, '_> {
         let Ty::Hole(hole) = self.resolve_holes(ty.clone()) else {
             return false;
         };
-        if self.left.is_some() {
-            // Something before it in the same expression has left the function, as in
-            // `f({ return; }, x + 1)`.
-            self.dead.push(at);
-        }
         self.unsettled.push(Use {
             hole,
             what: what.to_owned(),
@@ -85,79 +80,6 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    // The next functions keep `left` as lowering does: it drops what follows a `return`.
-    // None of them is on the stack while a nested block is checked.
-
-    /// Starts a part that runs from `from` to `to`: a block, or the branches or the body
-    /// after a header. If a `return` came before it, none of it runs.
-    #[inline(never)]
-    pub(crate) fn enter(&mut self, from: usize, to: usize) {
-        let left = self.left.take();
-        if left.is_some() {
-            self.dead.push(Span::new(from, to));
-        }
-        self.outer_left.push(left);
-    }
-
-    /// After a statement of the block entered last. If it always returns, the rest of
-    /// the block, from `from` to `to`, never runs.
-    #[inline(never)]
-    pub(crate) fn stmt_done(&mut self, from: usize, to: usize) {
-        let Some(at) = self.left.take() else {
-            return;
-        };
-        self.dead.push(Span::new(from, to));
-        if let Some(outer) = self.outer_left.last_mut() {
-            outer.get_or_insert(at);
-        }
-    }
-
-    /// Ends a block: it returns if one of its statements or its tail does.
-    #[inline(never)]
-    pub(crate) fn block_done(&mut self) {
-        self.left = self.outer_left.pop().flatten().or(self.left);
-    }
-
-    /// Ends a `for`: its body may run zero times, so a `return` there doesn't count.
-    #[inline(never)]
-    pub(crate) fn for_done(&mut self) {
-        self.left = self.outer_left.pop().flatten();
-    }
-
-    /// Ends one branch of an `if`, or one arm of a `match`.
-    #[inline(never)]
-    pub(crate) fn branch_done(&mut self) {
-        let left = self.left.take();
-        self.outer_left.push(left);
-    }
-
-    /// Ends an `if` or a `match` that starts at `start`, after its `count` branches: it
-    /// returns if all of them do.
-    #[inline(never)]
-    pub(crate) fn branches_done(&mut self, count: usize, start: usize) {
-        let branches = self.outer_left.len().saturating_sub(count);
-        let all = self.outer_left.drain(branches..).all(|b| b.is_some());
-        let outer = self.outer_left.pop().flatten();
-        self.left = outer.or((all && count > 0).then_some(start));
-    }
-
-    /// Ends an assignment, after `branch_done` for its target. When the program runs,
-    /// the value comes before the indices in the target.
-    #[inline(never)]
-    pub(crate) fn assign_done(&mut self, target: Span) {
-        if self.left.is_some() {
-            self.dead.push(target);
-        }
-        self.left = self.left.or(self.outer_left.pop().flatten());
-    }
-
-    /// After an `&&` or `||` whose right side starts at `right`. That side may not run,
-    /// so a `return` in it doesn't count. One before it does.
-    #[inline(never)]
-    pub(crate) fn right_may_not_run(&mut self, right: usize) {
-        self.left = self.left.filter(|&at| at < right);
-    }
-
     /// Notes a `let` whose value has an open type, for the hint.
     pub(crate) fn note_opened(&mut self, name: Ident<'a>, mutable: bool, ty: &Ty, value: Span) {
         if self.holes.is_empty() || !self.has_open_hole(ty) {
@@ -170,31 +92,14 @@ impl<'a> Checker<'a, '_> {
         });
     }
 
-    /// Reports the patterns noted in [`Checker::misfits`] that do run, and the uses
-    /// noted, except:
-    ///
-    /// - those whose type nothing settled: that has an error of its own
-    ///   (`report_open_holes`, which runs next);
-    /// - those in code that never runs, unless one gave its error type to a value
-    ///   that does exist.
+    /// Reports the uses noted, except those whose type nothing settled: that has an
+    /// error of its own (`report_open_holes`, which runs next).
     #[inline(never)]
     pub(crate) fn report_unsettled(&mut self) {
-        for (at, message) in std::mem::take(&mut self.misfits) {
-            if !self.never_runs(at) {
-                self.error(CheckErrorKind::Mismatch, at, message, None, None);
-            }
-        }
-        if self.unsettled.is_empty() {
-            return;
-        }
-        let spoiled = self.errors.is_empty() && self.spoils_live_value();
         let mut done: Vec<Span> = Vec::new();
         for u in std::mem::take(&mut self.unsettled) {
             let hole = Ty::Hole(u.hole);
-            if matches!(self.resolve_holes(hole), Ty::Hole(_))
-                || done.contains(&u.at)
-                || (self.never_runs(u.at) && !spoiled)
-            {
+            if matches!(self.resolve_holes(hole), Ty::Hole(_)) || done.contains(&u.at) {
                 continue;
             }
             done.push(u.at);
@@ -216,23 +121,6 @@ impl<'a> Checker<'a, '_> {
                 Some(hint),
             );
         }
-    }
-
-    /// True if `at` is in code that a `return` before it keeps from running.
-    pub(crate) fn never_runs(&self, at: Span) -> bool {
-        self.dead
-            .iter()
-            .any(|d| d.start <= at.start && at.end <= d.end)
-    }
-
-    /// True if the error type fills a hole that code which runs opened, as
-    /// `return; w = w + 1;` does to a `w` made before the `return`.
-    fn spoils_live_value(&self) -> bool {
-        (0..self.holes.len()).any(|h| {
-            let id = u32::try_from(h).unwrap_or(u32::MAX);
-            !self.never_runs(self.hole_origins[h].0)
-                && holds_error(&self.resolve_holes(Ty::Hole(id)))
-        })
     }
 
     /// The line that settles the type of `u` where the value is made.
@@ -283,22 +171,6 @@ impl<'a> Checker<'a, '_> {
         }
         false
     }
-}
-
-/// True if the error type is in `ty`.
-fn holds_error(ty: &Ty) -> bool {
-    let mut work = vec![ty];
-    while let Some(t) = work.pop() {
-        match t {
-            Ty::Error => return true,
-            Ty::Enum { args, .. }
-            | Ty::Struct { args, .. }
-            | Ty::List { args }
-            | Ty::Map { args } => work.extend(args),
-            _ => {}
-        }
-    }
-    false
 }
 
 /// `ty` with `guess` for each type argument that isn't known.

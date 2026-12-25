@@ -219,7 +219,6 @@ impl<'a> Checker<'a, '_> {
             ints: BTreeMap::new(),
             failed: matches!(scrut, Ty::Error),
         };
-        self.enter(at.end, span.end);
         let mut ty = Ty::Never;
         let mut arms = Vec::with_capacity(m.arms.len());
         let mut agree = true;
@@ -229,7 +228,6 @@ impl<'a> Checker<'a, '_> {
                 self.discard_at = Some(arm.body.span);
             }
             let t = self.expr(&arm.body);
-            self.branch_done();
             arms.push((Some(arm.body.span), t.clone()));
             ty = self.join(ty, t, arm.body.span, "arms of `match`");
             // Arms that disagree are reported here, and only here.
@@ -238,7 +236,6 @@ impl<'a> Checker<'a, '_> {
         if agree {
             self.note_branches(span, &arms);
         }
-        self.branches_done(m.arms.len(), span.start);
         self.exhaustive(&scrut, &cover, m.scrutinee.span);
         if discard { Ty::Unit } else { ty }
     }
@@ -691,14 +688,6 @@ impl<'a> Checker<'a, '_> {
             let earlier = self.domain_text(cover.domain);
             format!("this pattern is {this}, but an earlier arm matches {earlier}")
         };
-        if misfit {
-            // Reported later, unless it is in code that never runs.
-            if self.left.is_some() {
-                self.dead.push(at);
-            }
-            self.misfits.push((at, message));
-            return false;
-        }
         self.error(CheckErrorKind::Mismatch, at, message, None, None);
         false
     }

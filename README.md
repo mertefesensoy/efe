@@ -800,7 +800,7 @@ error: matmul inner dimensions don't match
     for i in 0..3 { for x in l { print(x + 1); } l = push(l, i); }`, `` `+`
     needs the type of `x`, and nothing before it settles that type ``, with
     the hint `let mut l: list[i64] = []`. The same holds for `[:]` and
-    `Option.None`. Code after a `return` is exempt, since it never runs.
+    `Option.None`, and in code after a `return`.
   - **Changing a list:** `push(xs, x)`, `pop(xs)`, `insert(xs, i, x)` and
     `remove(xs, i)` return the changed list, written in place when it is
     held once; there are no methods. Dropping the result is an error with

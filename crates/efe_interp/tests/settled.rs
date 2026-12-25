@@ -6,8 +6,7 @@
 //! the checker accepts must verify, run and print the same; whatever it refuses must
 //! get the error of decision 347, and the program that its hint writes must run.
 //!
-//! Two random tests: one combines the operations, the other compares with lowering which
-//! code never runs. For both, `EFE_SETTLED` sets the count (800 by default),
+//! The random test combines them. `EFE_SETTLED` sets the count (800 by default),
 //! `EFE_SETTLED_SEED` the seed, and `EFE_SETTLED_SHOW` prints the first programs.
 
 mod common;
@@ -499,26 +498,42 @@ fn an_operation_before_the_type_is_settled_runs_or_gets_the_error() {
 }
 
 #[test]
-fn code_after_a_return_is_not_held_to_it() {
-    // It never runs and isn't lowered, so these programs ran before the rule.
-    let leaves = [
-        "return;",
-        "if len(li()) == 0 { return; } else { return; }",
-        "match len(li()) { 0 => { return; } _ => { return; } }",
-        "let z = if len(li()) == 0 { return; } else { return; };",
-        "{ return; }",
-        "match len(li()) { 0 => { return; } _ => { match 1 { _ => { return; } } } }",
-        "let z = { return; };",
-    ];
-    for leave in leaves {
-        let (of, accepted) = sweep(1, true, |used, settles| {
-            format!(
-                "print(7); {leave}\n    for r in 0..2 {{\n        {used}\n        {settles}\n    }}"
-            )
-        });
-        // Only `w = w + 1`, where the error type reaches `c`, which does exist: that
-        // ended in the internal error before. And the two of `settled_wrong`.
-        assert_eq!(of - accepted, 9, "{leave}");
+fn code_after_a_return_gets_the_same_errors() {
+    // It never runs, but a type mistake is an error there too.
+    let count = |before: &str| {
+        sweep(1, true, |used, settles| {
+            format!("{before}\n    for r in 0..2 {{\n        {used}\n        {settles}\n    }}")
+        })
+    };
+    let live = count("print(7);");
+    assert_eq!(count("print(7); return;"), live);
+    assert_eq!(
+        count("print(7); if true { return; } else { return; }"),
+        live
+    );
+    let (message, _) =
+        refusal("let mut l = []; print(7); return; for x in l { print(x + 1); } l = push(l, 3);");
+    assert_eq!(
+        message,
+        "`+` needs the type of `x`, and nothing before it settles that type"
+    );
+}
+
+#[test]
+fn an_operator_with_a_side_that_returns_needs_no_type() {
+    // Such an operator takes a value of any type.
+    for used in [
+        "print(\"a\" + { return; });",
+        "print(x + { return; });",
+        "print({ return; } + x);",
+        "print(x == { return; });",
+    ] {
+        prints(
+            &format!(
+                "let mut l = []; for r in 0..2 {{ print(r); for x in l {{ {used} }} l = push(l, r); }}"
+            ),
+            "0\n1\n",
+        );
     }
 }
 
@@ -641,6 +656,9 @@ fn a_number_without_a_type_yet_matches_only_integers() {
         for body in [
             format!("match {value} {{ {pattern} => {{ print(1); }} _ => {{ print(2); }} }}"),
             format!(
+                "return; match {value} {{ {pattern} => {{ print(1); }} _ => {{ print(2); }} }}"
+            ),
+            format!(
                 "let mut l = []; l = push(l, {value}); for v in l {{ match v {{ {pattern} => {{ print(1); }} _ => {{ print(2); }} }} }}"
             ),
         ] {
@@ -653,14 +671,6 @@ fn a_number_without_a_type_yet_matches_only_integers() {
         }
     }
     prints("match 3 { 3 => { print(1); } _ => { print(2); } }", "1\n");
-    // In code that never runs they did run before, and still do.
-    for body in [
-        "print(7); return; match 3 { \"a\" => { print(1); } _ => { print(2); } }",
-        "print(7); { return; } match 1.5 { 1 => { print(1); } _ => { print(2); } }",
-        "print(7); print({ return; } + match 3 { true => 1, _ => 2 });",
-    ] {
-        prints(body, "7\n");
-    }
 }
 
 #[test]
@@ -746,52 +756,6 @@ fn a_function_a_field_or_a_branch_settles_it_too() {
         assert_eq!(errors.len(), 1, "{body}");
         let hint = format!("write the type where the value is made: `{line}`");
         assert_eq!(errors[0].hint.as_deref(), Some(hint.as_str()), "{body}");
-    }
-}
-
-#[test]
-fn a_return_inside_an_expression_ends_it_too() {
-    let run = |used: &str| {
-        attempt(&format!(
-            "{TOP}fn two(a: i64, b: i64) -> i64 {{ a + b }}\nfn main() {{ print(7); let mut l = []; for r in 0..2 {{ for x in l {{ {used} }} l = push(l, r); }} print(8); }}\n"
-        ))
-    };
-    // What follows never runs, and these programs ran before the rule.
-    for used in [
-        "print(two({ return; }, x + 1));",
-        "print(two({ return; }, { while false { print(x + 1); } print(x + 2); x + 3 }));",
-        "print({ return; } + (x + 1));",
-        // An `&&` or `||` after the `return` doesn't undo it.
-        "print({ return; } && true); print(x + 1);",
-        "print(two({ return; }, if r == 0 && true { x + 1 } else { 2 }));",
-        "print(two({ return; }, two(if true || false { 1 } else { 2 }, x + 1)));",
-        "if { return; } { print(x + 1); }",
-        "match { return; } { _ => { print(x + 1); } }",
-        "for q in 0..two({ return; }, 1) { print(x + 1); }",
-        // The value of an assignment comes before its index.
-        "let mut a = li(); a[x + 1] = two({ return; }, 1);",
-        "for q in 0..two({ return; }, 1) { } print(x + 1);",
-    ] {
-        assert_eq!(run(used), Did::Printed("7\n".to_owned()), "{used}");
-    }
-    // Here it may run, or it is lowered all the same.
-    for used in [
-        "while { return; } { print(x + 1); }",
-        "while { return; } { } print(x + 1);",
-        "let mut a = li(); a[two({ return; }, 1)] = x + 1;",
-        "print(false && { return; }); print(x + 1);",
-        "print(true || { return; }); print(x + 1);",
-        "for q in 0..0 { return; } print(x + 1);",
-        "while false { return; } print(x + 1);",
-        "if false { return; } print(x + 1);",
-        "if false { return; } else { print(1); } print(x + 1);",
-        "match r { 0 => { return; } _ => {} } print(x + 1);",
-        "{ if false { return; } } print(x + 1);",
-    ] {
-        assert!(
-            matches!(run(used), Did::Refused(e) if e.len() == 1),
-            "{used}"
-        );
     }
 }
 
@@ -909,191 +873,5 @@ fn what_the_checker_accepts_never_ends_in_an_internal_error() {
     // Both happen, each often.
     if count >= 500 {
         assert!(accepted > count / 10 && accepted < count * 9 / 10);
-    }
-}
-
-/// Random statements with a `return` in any place that takes a block. `@` stands where
-/// an `i64` does.
-struct Flow<'r>(&'r mut R);
-
-impl Flow<'_> {
-    fn int(&mut self, depth: usize) -> String {
-        if depth == 0 {
-            return (*self.0.of(&["1", "r", "@", "@"])).to_owned();
-        }
-        let d = depth - 1;
-        match self.0.n(17) {
-            0 => "@".to_owned(),
-            1 | 2 => format!("two({}, {})", self.int(d), self.int(d)),
-            3 => format!("({} + {})", self.int(d), self.int(d)),
-            4 => format!(
-                "if {} {{ {} {} }} else {{ {} {} }}",
-                self.truth(d),
-                self.stmts(d),
-                self.int(d),
-                self.stmts(d),
-                self.int(d)
-            ),
-            5 => format!(
-                "match {} {{ 0 => {}, _ => {{ {} {} }} }}",
-                self.of_match(d),
-                self.int(d),
-                self.stmts(d),
-                self.int(d)
-            ),
-            6 | 7 => format!("{{ {} {} }}", self.stmts(d), self.int(d)),
-            8 | 9 => "{ return; }".to_owned(),
-            10 => format!("two(b: {}, a: {})", self.int(d), self.int(d)),
-            11 => format!("P(b: {}, a: {}).a", self.int(d), self.int(d)),
-            12 => format!("ls[{}]", self.int(d)),
-            13 => format!("len(push(ls, {}))", self.int(d)),
-            14 => format!("({} |> two({}))", self.int(d), self.int(d)),
-            15 => format!("len(insert(ls, {}, {}))", self.int(d), self.int(d)),
-            _ => format!("idf({})", self.int(d)),
-        }
-    }
-
-    fn of_match(&mut self, depth: usize) -> String {
-        if self.0.one_in(4) {
-            format!("two(r, {})", self.int(depth))
-        } else {
-            "r".to_owned()
-        }
-    }
-
-    fn truth(&mut self, depth: usize) -> String {
-        if depth == 0 {
-            return (*self.0.of(&["true", "r == 0"])).to_owned();
-        }
-        let d = depth - 1;
-        match self.0.n(7) {
-            0 => "r == 1".to_owned(),
-            1 => format!("({} == {})", self.int(d), self.int(d)),
-            2 | 3 => format!("({} && {})", self.truth(d), self.truth(d)),
-            4 => format!("({} || {})", self.truth(d), self.truth(d)),
-            5 => "{ return; }".to_owned(),
-            _ => format!("{{ {} {} }}", self.stmts(d), self.truth(d)),
-        }
-    }
-
-    fn stmts(&mut self, depth: usize) -> String {
-        let count = self.0.n(3);
-        (0..count).map(|_| self.stmt(depth) + " ").collect()
-    }
-
-    fn stmt(&mut self, depth: usize) -> String {
-        if depth == 0 {
-            return (*self.0.of(&["print(@);", "return;", "print(r);"])).to_owned();
-        }
-        let d = depth - 1;
-        match self.0.n(17) {
-            0 | 1 => format!("print({});", self.int(d)),
-            2 => format!("print({});", self.truth(d)),
-            3 => format!("if {} {{ {} }}", self.truth(d), self.stmts(d)),
-            4 | 5 => format!(
-                "if {} {{ {} }} else {{ {} }}",
-                self.truth(d),
-                self.stmts(d),
-                self.stmts(d)
-            ),
-            6 => format!("while {} {{ {} }}", self.truth(d), self.stmts(d)),
-            7 => format!("for q in 0..{} {{ {} }}", self.int(d), self.stmts(d)),
-            8 => format!(
-                "match {} {{ 0 => {{ {} }} _ => {{ {} }} }}",
-                self.of_match(d),
-                self.stmts(d),
-                self.stmts(d)
-            ),
-            9 => format!("let z = {};", self.int(d)),
-            10 => format!("t = {};", self.int(d)),
-            11 | 12 => format!("ls[{}] = {};", self.int(d), self.int(d)),
-            13 => format!("ls = push(ls, {});", self.int(d)),
-            14 => format!("p.a = {};", self.int(d)),
-            15 => format!("ms[{}] = {};", self.int(d), self.int(d)),
-            _ => "return;".to_owned(),
-        }
-    }
-}
-
-/// `body` with its `nth` `@` as `this`, and every other as `1`.
-fn with_one(body: &str, nth: usize, this: &str) -> String {
-    let mut out = String::new();
-    for (i, part) in body.split('@').enumerate() {
-        if i > 0 {
-            out += if i - 1 == nth { this } else { "1" };
-        }
-        out += part;
-    }
-    out
-}
-
-/// The checker decides by itself which code a `return` keeps from running, and
-/// lowering drops such code. Both must agree: a use in code that is lowered and not
-/// reported ends in an internal error, and one that is reported and not lowered
-/// refuses a program that runs.
-#[test]
-fn a_use_is_an_error_exactly_where_it_is_lowered() {
-    let count = number("EFE_SETTLED", 800);
-    let mut r = R(number("EFE_SETTLED_SEED", 347).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-    let (mut lowered, mut dropped, mut bad) = (0u64, 0u64, Vec::new());
-    for _ in 0..count {
-        let body = loop {
-            let mut flow = Flow(&mut r);
-            let body: String = (0..3).map(|_| flow.stmt(3) + " ").collect();
-            if body.contains('@') && body.len() < 1500 {
-                break body;
-            }
-        };
-        let uses = body.matches('@').count();
-        let nth = r.n(uses);
-        let make = |list: &str, this: &str| {
-            let body = with_one(&body, nth, this);
-            format!(
-                "struct P {{ a: i64; b: i64; }}\nfn two(a: i64, b: i64) -> i64 {{ a + b }}\nfn idf[type T](x: T) -> T {{ x }}\n\
-                 fn mark(x: i64) -> i64 {{ x }}\nfn li() -> list[i64] {{ [3, 4] }}\nfn main() {{\n    let mut l{list} = [];\n    \
-                 let mut t = 0; let mut ls = li(); let mut p = P(a: 1, b: 2); let mut ms = [0: 1];\n    for r in 0..2 {{\n        for x in l {{ {body} }}\n        \
-                 l = push(l, r);\n    }}\n}}\n"
-            )
-        };
-        let marked = make(": list[i64]", "mark(x)");
-        let parsed = efe_parser::parse(&marked);
-        assert!(
-            parsed.diagnostics.is_empty(),
-            "{marked}\n{:#?}",
-            parsed.diagnostics
-        );
-        let resolved = efe_resolve::resolve(&marked, &parsed.file);
-        assert!(resolved.diagnostics.is_empty(), "{marked}");
-        // A block that always returns has no value for some places, such as a range.
-        if !efe_check::check(&marked, &parsed.file, &resolved)
-            .diagnostics
-            .is_empty()
-        {
-            continue;
-        }
-        let module = efe_ir::lower_source(&marked).expect("it checked clean");
-        let kept = efe_ir::print(&module, &marked).contains("call @mark");
-        if kept {
-            lowered += 1;
-        } else {
-            dropped += 1;
-        }
-        for this in ["(x + 1)", "(match 3 { true => 1, _ => 2 })"] {
-            let src = make("", this);
-            let parsed = efe_parser::parse(&src);
-            let resolved = efe_resolve::resolve(&src, &parsed.file);
-            let errors = efe_check::check(&src, &parsed.file, &resolved).diagnostics;
-            if errors.is_empty() == kept {
-                bad.push(format!("lowered: {kept}, but {errors:#?}\n{src}"));
-            }
-        }
-    }
-    none_bad(&bad, usize::try_from(count).unwrap());
-    println!("{lowered} lowered, {dropped} dropped, of {count}");
-    if count >= 500 {
-        assert!(
-            lowered > count / 8 && dropped > count / 8,
-            "{lowered} {dropped}"
-        );
     }
 }

@@ -20,8 +20,9 @@ programming language. The name is settled and final (decision 89): write
 **Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
 their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
 what each one needs. The first two are done: the documents and the fix of F19. The executable
-writer's PR can be reviewed meanwhile. The next free decision number is
-348; 335 to 346 are set aside for the packed lists and the executable writer.
+writer's PR can be reviewed meanwhile. The next free decision number is 348. 335 to 346 are
+reserved for the tracks, whose PRs bring them: 335 to 337 for the packed lists, 338 for draft 9 of
+`object.md` (the executable writer), 339 to 346 for the PRs after those.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2458,10 +2459,13 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a
      later line settles the type. The error names the value, and its hint writes out the
-     line with the type. `==` and `!=` settle the type instead, as decision 171 says. Code
-     after a `return` is exempt. The owner asked for the error; before, these programs
-     passed `efe check` and ended in an internal error. 335 to 346 are set aside for the
-     packed lists and the executable writer. Record: `2026-12-25-settled-later.md`.
+     line with the type. `==` and `!=` settle the type instead, as decision 171 says. The
+     owner asked for the error; before, these programs passed `efe check` and ended in an
+     internal error. **Code that never runs is treated like all other code, which is a
+     change:** a few programs with such an operation, or with a type mistake, after a
+     `return` ran before and are refused now. The owner's condition is that a program that
+     runs may be refused only for something in code that never runs.
+     Record: `2026-12-25-settled-later.md`.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
@@ -2481,6 +2485,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   `tensor[f32; 2, 2]`". Writing the list's type helps. Found with decision 347; older than it.
 - **TODO:** `remove(v, k)` takes the list form while the type of `v` is open, so on a map from a
   later line a key that is no integer is refused. Found with decision 347; older than it.
+- **TODO:** Rust 1.85 warns about an unused variable `index` in `crates/efe_interp/src/interp.rs`,
+  which newer versions don't. It came with b3308c1. The build passes.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

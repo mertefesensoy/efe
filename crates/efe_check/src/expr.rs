@@ -172,9 +172,6 @@ impl<'a> Checker<'a, '_> {
                 }
                 let r = pop(values);
                 let l = pop(values);
-                if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                    self.right_may_not_run(rhs.span.start);
-                }
                 self.binary(*op, l, r, node.span, lhs, rhs)
             }
             ExprKind::Paren(inner) => {
@@ -770,29 +767,17 @@ impl<'a> Checker<'a, '_> {
         let discard = self.take_discard(span);
         let c = self.expr(&ie.cond);
         self.condition(&c, ie.cond.span, "`if`");
-        self.enter(ie.cond.span.end, span.end);
         let then = self.block(&ie.then_block, discard);
-        self.branch_done();
         match &ie.else_branch {
             Some(other) => {
                 if discard {
                     self.discard_at = Some(other.span);
                 }
                 let o = self.expr(other);
-                self.branch_done();
-                self.branches_done(2, span.start);
                 self.join_if(ie, then, o, span)
             }
-            None => {
-                // The missing branch doesn't return.
-                self.branch_done();
-                self.branches_done(2, span.start);
-                if discard {
-                    Ty::Unit
-                } else {
-                    self.no_else(&then, span)
-                }
-            }
+            None if discard => Ty::Unit,
+            None => self.no_else(&then, span),
         }
     }
 

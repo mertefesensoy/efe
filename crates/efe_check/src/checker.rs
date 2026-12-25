@@ -144,18 +144,6 @@ pub(crate) struct Checker<'a, 'r> {
     /// (decision 347).
     pub(crate) unsettled: Vec<crate::settled::Use>,
     pub(crate) opened: Vec<crate::settled::Opened>,
-    /// The patterns that can't match a number whose type isn't fixed, with the error.
-    pub(crate) misfits: Vec<(Span, String)>,
-    /// Where, once what was just checked always leaves the function, as `return` does,
-    /// or an `if` whose branches both do. Lowering drops what follows it. Taken by
-    /// each block, branch and loop. The type can't say it: a `match` in statement
-    /// position is `()` even if every arm returns.
-    pub(crate) left: Option<usize>,
-    /// The `left` of what the parts being checked are inside of, innermost last. On the
-    /// heap, since a local variable would make each nested block take more stack.
-    pub(crate) outer_left: Vec<Option<usize>>,
-    /// The code that never runs, since a statement before it leaves the block.
-    pub(crate) dead: Vec<Span>,
     /// The bound of each type variable, its own `where` or implied by a
     /// declaration it is an argument of (decision 173).
     pub(crate) type_bounds: HashMap<DefId, BoundKind>,
@@ -282,10 +270,6 @@ impl<'a, 'r> Checker<'a, 'r> {
             hole_with: HashMap::new(),
             unsettled: Vec::new(),
             opened: Vec::new(),
-            misfits: Vec::new(),
-            left: None,
-            outer_left: Vec::new(),
-            dead: Vec::new(),
             type_bounds: HashMap::new(),
             implying: false,
             type_vars,
@@ -1542,7 +1526,6 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
         // Without `->`, the body's value is dropped.
         let got = self.block(body, ret == Ty::Unit);
-        self.left = None;
         self.ret = None;
         self.readable = None;
         let at = body.tail.as_ref().map_or(body.span, |t| t.span);
@@ -1588,10 +1571,10 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// With `discard`, the block's value is dropped, and so is its tail's.
     pub(crate) fn block(&mut self, block: &Block<'a>, discard: bool) -> Ty {
         let mut finished = true;
-        self.enter(block.span.start, block.span.end);
         for stmt in &block.stmts {
-            finished &= self.stmt(stmt) != Ty::Never;
-            self.stmt_done(stmt.span.end, block.span.end);
+            if self.stmt(stmt) == Ty::Never {
+                finished = false;
+            }
         }
         // No closure here: in a debug build it would add a frame to the
         // recursion path of every nested block.
@@ -1604,7 +1587,6 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             None => None,
         };
-        self.block_done();
         match tail {
             _ if !finished => Ty::Never,
             Some(ty) => ty,
@@ -1654,7 +1636,6 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             StmtKind::Return(value) => {
                 self.ret_stmt(value.as_ref(), stmt.span);
-                self.left = Some(stmt.span.start);
                 Ty::Never
             }
             StmtKind::Expr(e) => {
@@ -1669,20 +1650,13 @@ impl<'a, 'r> Checker<'a, 'r> {
             StmtKind::For { var, iter, body } => {
                 let var_ty = self.loop_range(iter);
                 self.bind_local(*var, var_ty);
-                // If the header returns, the loop never starts.
-                self.enter(iter.span.end, stmt.span.end);
                 self.block(body, true);
-                self.for_done();
                 Ty::Unit
             }
             StmtKind::While { cond, body } => {
                 let c = self.expr(cond);
                 self.condition(&c, cond.span, "`while`");
-                // Lowering keeps the body, and what follows the loop, even if the
-                // condition returns.
-                self.left = None;
                 self.block(body, true);
-                self.left = None;
                 Ty::Unit
             }
             StmtKind::Error => Ty::Unit,
@@ -2206,9 +2180,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
         let place = self.expr(target);
-        self.branch_done();
         let got = self.expr(value);
-        self.assign_done(target.span);
         if self.indexes_text(target) {
             return;
         }
