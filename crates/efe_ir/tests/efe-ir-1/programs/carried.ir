@@ -1,0 +1,78 @@
+efe-ir 1
+
+enum @std.Option[type T] { Some(v: T), None }
+struct @Tagged[type T] where T: eq { tags: list[T], n: i64 }
+struct @Names { xs: list[str] }
+
+fn @same[type T](%a: T, %b: T) -> bool where T: eq @14:1..16:2 {
+  %0 = eq %a, %b : bool @15:5..15:11
+  return %0 @15:5..15:11
+}
+
+fn @firsts(%xs: list[str]) -> str @18:1..20:2 {
+  %0 = const 0 : {integer} @19:8..19:9
+  %1 = index %xs[%0] : str @19:5..19:10
+  return %1 @19:5..19:10
+}
+
+fn @untyped(%x: unknown) -> unknown @22:1..24:2 {
+  return %x @23:5..23:6
+}
+
+fn @tagged(%x: unknown) -> @Tagged[str] @26:1..28:2 {
+  %0 = call @untyped(%x) : unknown @27:18..27:28
+  %1 = const 1 : i64 @27:33..27:34
+  %2 = struct.new @Tagged(%0, %1) : @Tagged @27:5..27:35
+  %3 = check %2, return : @Tagged[str] @27:5..27:35
+  return %3 @27:5..27:35
+}
+
+fn @names(%x: unknown) -> list[str] @30:1..32:2 {
+  %0 = call @untyped(%x) : unknown @31:5..31:15
+  %1 = check %0, return : list[str] @31:5..31:15
+  return %1 @31:5..31:15
+}
+
+fn @named(%x: unknown) -> @Names @34:1..36:2 {
+  %0 = call @untyped(%x) : unknown @35:15..35:25
+  %1 = check %0, field : list[str] @35:5..35:26
+  %2 = struct.new @Names(%1) : @Names @35:5..35:26
+  return %2 @35:5..35:26
+}
+
+fn @wrapped(%x: unknown) -> @std.Option[i64] @38:1..40:2 {
+  %0 = call @untyped(%x) : unknown @39:20..39:30
+  %1 = enum.new @std.Option::Some(%0) : @std.Option @39:5..39:31
+  %2 = check %1, return : @std.Option[i64] @39:5..39:31
+  return %2 @39:5..39:31
+}
+
+fn @main() @42:1..51:2 {
+  %0 = const 1 : {integer} @43:22..43:23
+  %1 = const 2 : {integer} @43:25..43:26
+  %2 = call @same(%0, %1) : bool @43:17..43:27
+  %3 = const 1 : {integer} @44:30..44:31
+  %4 = call @untyped(%3) : unknown @44:22..44:32
+  %5 = const 2 : {integer} @44:34..44:35
+  check.call @same(%4, %5) @44:17..44:36
+  %6 = call @same(%4, %5) : bool @44:17..44:36
+  %7 = const "a" : str @45:33..45:36
+  %8 = list.new %7 : list[str] @45:32..45:37
+  %9 = call @untyped(%8) : unknown @45:24..45:38
+  check.call @firsts(%9) @45:17..45:39
+  %10 = call @firsts(%9) : str @45:17..45:39
+  %11 = const "a" : str @46:21..46:24
+  %12 = list.new %11 : list[str] @46:20..46:25
+  %13 = call @tagged(%12) : @Tagged[str] @46:13..46:26
+  %14 = const "b" : str @47:20..47:23
+  %15 = list.new %14 : list[str] @47:19..47:24
+  %16 = call @names(%15) : list[str] @47:13..47:25
+  %17 = const 3 : {integer} @48:21..48:22
+  %18 = call @wrapped(%17) : @std.Option[i64] @48:13..48:23
+  %19 = const "c" : str @49:20..49:23
+  %20 = list.new %19 : list[str] @49:19..49:24
+  %21 = call @named(%20) : @Names @49:13..49:25
+  %22 = field %13.n : i64 @50:32..50:35
+  print %2, %6, %10, %22, %16, %18, %21 @50:5..50:45
+  return @42:11..51:2
+}

@@ -83,7 +83,7 @@ fn an_untyped_read_with_a_key_of_another_kind_fails() {
         ("has(m, 1)", "this map's keys are `str`, not `{integer}`"),
         ("get(m, 1)", "this map's keys are `str`, not `{integer}`"),
         ("m[1]", "this map's keys are `str`, not `{integer}`"),
-        ("remove(m, 1)", "this map's keys are `str`, not `i64`"),
+        ("remove(m, 1)", "this map's keys are `str`, not `{integer}`"),
         ("m[1.5]", "this map's keys are `str`, not `{float}`"),
         ("m[1..]", "a map is read by a key, not sliced"),
         (
@@ -328,6 +328,61 @@ fn a_million_entry_map_is_built_compared_printed_and_dropped() {
         last = n - 1
     );
     assert_eq!(run(&src), format!("{n} true {}\ntrue\n", 2 * (n - 1)));
+}
+
+/// `==` looks up every key first. The values then compare in the left map's order, each one
+/// completely before the next (decision 310). A pair that differs gives `false`, and one that
+/// can't be compared is an error, so what comes first decides.
+#[test]
+fn map_values_compare_from_first_to_last() {
+    // `lists` gives a map from "a" and "b" to lists, whose items may differ in kind.
+    const HEAD: &str = "\
+fn u(x) -> _ { x }
+struct Box[type T] { v: T; }
+fn lists(a, b) -> _ { let mut m = u([:]); m[\"a\"] = a; m[\"b\"] = b; m }
+fn one(a) -> _ { let mut m = u([:]); m[\"a\"] = a; m }
+fn swapped(a, b) -> _ { let mut m = u([:]); m[\"b\"] = b; m[\"a\"] = a; m }
+fn ints() -> _ { push([], 1) }
+fn strs() -> _ { push([], \"x\") }
+fn both() -> _ { push(push([], \"x\"), \"y\") }
+";
+    // Beside `ints`, `both` differs in its length and `strs` can't be compared.
+    let differs_first = "lists(both(), strs())";
+    let error_first = "lists(strs(), both())";
+    let clash = "`==` compares two values of one type, not `i64` and `str`";
+    let check = |left: &str, right: &str, gives: Option<&str>| {
+        let src = format!("{HEAD}fn main() {{ print({left} == {right}); }}\n");
+        match gives {
+            Some(want) => assert_eq!(run(&src), want, "{src}"),
+            None => assert!(error(&src).contains(clash), "{src}"),
+        }
+    };
+    let ints = "lists(ints(), ints())";
+    check(ints, differs_first, Some("false\n"));
+    check(ints, error_first, None);
+    // By the left map's order, whatever the right one's is.
+    check("swapped(ints(), ints())", differs_first, None);
+    check("swapped(ints(), ints())", error_first, Some("false\n"));
+    check(ints, "swapped(both(), strs())", Some("false\n"));
+    check(ints, "swapped(strs(), both())", None);
+    // The same inside a list, a struct and another map.
+    for (open, close) in [("push([], ", ")"), ("Box(v: ", ")"), ("one(", ")")] {
+        let inside = |m: &str| format!("u({open}{m}{close})");
+        check(&inside(ints), &inside(differs_first), Some("false\n"));
+        check(&inside(ints), &inside(error_first), None);
+    }
+    // Each value completely before the next: here both are maps, and the one in "b" can't
+    // be compared.
+    let nested = |a: &str, b: &str| format!("lists({a}, {b})");
+    let (left, clashes) = (nested(ints, ints), "lists(strs(), strs())");
+    check(&left, &nested(differs_first, clashes), Some("false\n"));
+    check(&left, &nested(error_first, "lists(both(), both())"), None);
+    check(&left, &nested(clashes, differs_first), None);
+    // A key that is missing decides before any value.
+    let mut missing = String::from("fn other(a) -> _ { let mut m = u([:]); ");
+    missing.push_str("m[\"a\"] = a; m[\"c\"] = a; m }\n");
+    let src = format!("{HEAD}{missing}fn main() {{ print({ints} == other(strs())); }}\n");
+    assert_eq!(run(&src), "false\n");
 }
 
 #[test]

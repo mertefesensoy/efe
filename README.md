@@ -5,9 +5,11 @@ systems (LLMs, ML models, neural networks). Source files use the `.efe`
 extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
 command-line tool is `efe`.
 
-For the current compiler baseline, next decisions and the plan to bootstrap
-an Efe compiler that emits x86-64 assembly, start with the
-[project handoff](HANDOFF.md).
+The IR's text format, [`efe-ir 1`](docs/ir/efe-ir-1.md), is frozen. The
+[pre-freeze plan](docs/self-hosting/pre-freeze.md) shows how it got there and what
+comes next. For the plan to bootstrap an
+Efe compiler that emits x86-64 assembly, see the
+[compiler guide](docs/self-hosting/compiler.md).
 
 This repository holds the toolchain so far:
 
@@ -36,9 +38,10 @@ All crates share the same guarantees:
   lexer, the parser, the resolver, the checker, the IR and the interpreter. The one dev-dependency is `efe_ir`, in the parser, the resolver
   and the checker: their test helpers lower every program that checks clean
   (see "Testing").
-- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The sole
-  exception in the repository is a counting allocator in the separate
-  [memory test](crates/efe_interp/tests/footprint.rs) (decision 208).
+- **Safe.** The toolchain crates use `#![forbid(unsafe_code)]`. The only
+  exceptions in the repository are the counting allocators of two tests,
+  [footprint](crates/efe_interp/tests/footprint.rs) and
+  [allocations](crates/efe_interp/tests/allocations.rs) (decisions 208 and 259).
 - **Zero-copy.** Names, literals and doc comments are `&str` slices of the
   source, in tokens and in the tree alike.
 - **Never panics.** That holds on any input, and deterministic fuzz tests check
@@ -591,7 +594,7 @@ error: matmul inner dimensions don't match
   to put the tensor on the left (`m && c`) or to expand the scalar. A tensor
   on the left is elementwise, both sides evaluated. A right side whose rank
   isn't known is checked when the program runs.
-- **`@`** follows NumPy. The inner sizes (the left's last, and the right's
+- **`@`** follows NumPy, except that a batch size of 1 isn't stretched. The inner sizes (the left's last, and the right's
   second to last) must be equal, and the leading dimensions combine as for an
   elementwise operator: `[B, T, D] @ [D, V]` is `[B, T, V]`. A rank-1 operand
   is a vector. When the right side looks transposed (its last size is the one
@@ -836,19 +839,26 @@ error: matmul inner dimensions don't match
     or read it with `get` or `get_or`), `get(m, k)` an `Option[V]`,
     `has(m, k)` a `bool`, `get_or(m, k, d)` the value or `d`, and `len(m)`
     the number of entries. A key of another type is an error ("this map's
-    keys are `str`, not `{integer}`"); a map takes one key, never a slice.
+    keys are `str`, not `{integer}`"), whether or not the map holds an equal
+    number; a map takes one key, never a slice.
   - **Changing a map:** `m[k] = v` inserts or replaces; a replaced key keeps
     its place (decision 163). `m = remove(m, k)` deletes, written in place
     when the map is held once; removing a missing key is a runtime error
     naming it, and dropping the result is decision 162's error. A key
-    removed and inserted again goes to the end.
+    removed and inserted again goes to the end. `remove` of a value whose
+    type isn't known may be the list's or the map's: it takes any key, and
+    its result is of unknown type too (decision 312).
   - **Walking a map** (decision 168): `keys(m)` and `values(m)` are lists
     in insertion order. `for k in m` is an error with the hint `for k in
     keys(m)`, which leaves room for a pair form once tuples exist (decision
     205).
   - **Comparing and formatting** (decision 202): `==` is true when both maps
-    hold the same keys with equal values, in any order; a map of tensors
-    doesn't compare. A map prints in insertion order as its literal reads,
+    hold the same keys with equal values, in any order. Keys compare by what
+    they hold, not by the types they carry (decision 311): `1_u8` and `1_i64`
+    differ, and two empty lists are equal. Every key is looked up first, and
+    then the values compare in the left map's order, each one completely
+    before the next (decision 310). A map of tensors doesn't compare.
+    A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
   - **An index into a value of unknown type** is checked when the program
@@ -869,7 +879,11 @@ error: matmul inner dimensions don't match
     is dropped and that's fine.
   - A `for` loop runs over an integer range. Its variable has the bounds'
     integer type: `i32` in `0..n` with `n: i32`, and `i64` when the bounds are
-    literals.
+    literals. In untyped code it takes the bounds' type when the program runs,
+    and two different types are an error there too (decision 297).
+  - A loop whose variable can't hold every integer of its range is a runtime
+    error before the first step (decision 298): `for i in 253_u8..n` with an
+    untyped `n` of 257. With 256 it runs three times, since the end is excluded.
 - **Constants** are checked in dependency order, so each can use the ones it
   depends on. They are computed before `main`, each after every constant it
   needs, also through the functions it calls, in any module (decision 293).
@@ -945,7 +959,7 @@ the random generator. They are typed by rule:
 | `zeros(d1, …, dn)`, `ones(…)` | a tensor of those sizes, with a float element type that adapts like `0.0`; `f16(zeros(B, T))` converts. Where an integer or a `bool` is expected, the error's hint converts: "`zeros` makes floats; convert it: `i64(zeros(4))`" |
 | `normal(d1, …, dn, mean:, std:)`, `uniform(d1, …, dn, low:, high:)` | random tensors of those sizes, for initializers; the labels are optional floats, and the element type adapts like `0.0` |
 | `expand(x, d1, …, dn)` | `x` stretched to `[d1, …, dn]`: only sizes of 1 stretch, and leading dimensions may be added |
-| `maximum(a, b)`, `minimum(a, b)` | elementwise, broadcast like `+` |
+| `maximum(a, b)`, `minimum(a, b)` | elementwise; the operands are broadcast and converted as for `+`, and then compared |
 | `parameters(l1, …)` | every parameter of those layers: `tensor[_]`, until Efe has lists |
 | `norm(layer)` | the global L2 norm of the layer's params, an `f32` |
 | `sum`, `mean`, `max`, `min`, `norm`, `softmax` with `axis: k` | `x` without dimension `k` (with it, for `softmax`); the element type is checked against the library's bound |
@@ -1087,6 +1101,7 @@ fn @report(%step: i64, %loss: f32) @171:1..181:2 {
   `[:]`). `m[k]` and `m[k] = v` are `index` and `index_set` on a map, and
   `get`, `has`, `keys`, `values` and `remove` are built-ins, `%5 = get %m,
   %k : @std.Option[i64]`. `get_or` is linked from the prelude like `contains`.
+  `remove` of a value of type `unknown` prints `unknown` (decision 312).
   A map's layout is not in the text: a backend that needs to match the
   interpreter's order and hashing reads "Maps" under "What running does".
 - **Control flow is structured.** `if` has two regions, which yield its value;
@@ -1263,13 +1278,25 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     one joining a list of known type converts there (`300` pushed onto a
     `list[u8]` fails: "this item can't become `u8`"), a call converts its
     untyped arguments to the type the others settle ("argument `b` of `same`
-    can't become `u8`: …", decision 268),
+    can't become `u8`: …", decision 268; see below where all are untyped),
     a list whose type turns known converts its earlier weak items once, and
     a list or enum still carrying a weak type converts where it meets a
     known one. It converts in place when it is held only there; otherwise a
     list keeps its converted copy for that type until it changes, so a
     typed function called on it in a loop converts it once. Floats round
     once to the target, as typed code rounds its literals.
+  - **Untyped arguments settle an element type together** (decision 314). In
+    a call of `fn f(x: tensor[E; N], y: tensor[E; N])` with only untyped
+    tensors, a float makes `E` an `f32`, or an `f64` if a finite value is
+    beyond `f32`. Integers alone make it an `i64`, or a `u64` if one is above
+    `i64`, and an `f32` with `where E: float`. All of them then have that type,
+    in any order: `f(u([1, 2]), u([1.5, 2.5]))` gets `[1.0, 2.0]`, where `u`
+    hides a type. A number that the type can't hold is an error. Items in a
+    list, map, enum or generic struct whose type names `E` count like
+    arguments. An empty one counts by the type it carries, if it carries one.
+    Inside the function, a `return`, `let`, assignment, field or item of such a
+    type converts its items the same way.
+    A type variable `T` leaves untyped values as they are.
   - **The checks** are IR ops, emitted only where a value's static type
     isn't fully known and the type it meets carries a list's element type,
     a generic type's arguments or a type variable, so typed code runs none:
@@ -1317,6 +1344,13 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   with an `f8e4m3` `u` (rounding is fine: `464.0` becomes `f8e4m3`'s 448).
   Alone it is an `i64` (a `u64` above `i64`'s range) or an `f32` (an `f64`
   above `f32`'s). A comparison always gives a plain `bool`.
+  - **An untyped integer's value alone decides between `i64` and `u64`**
+    (decision 313), whatever it was computed from: with `B` 2^63, `B >> 60` is
+    8, an `i64`, so `!(B >> 60)` is -9. An untyped tensor is a `u64` one only if
+    an element needs it. `!`, `<<` and `>>` work in that type, and a write into
+    such a tensor has to fit it. `-`, `abs`, `sum`, `max`, `min` and `@` of
+    untyped integers alone are exact, so `-B` is -2^63. A result that neither
+    type holds is an error. `[…]` of untyped integers alone is an `i64` tensor.
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
@@ -1349,12 +1383,16 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     a typed boundary, naming the entry ("the value of entry 1 is 300, and
     `u8` holds only 0 to 255"), and a weak map keeps its converted copy for
     a loop of typed calls.
-  - **Lookups** that miss check the key, as typed code refuses it while
-    compiling (decision 196): a key of another kind than the map's ("this
-    map's keys are `str`, not `{integer}`"), a key with a float inside, or a
-    range ("a map is read by a key, not sliced") is an error; a key of the
-    map's kind that isn't there gives `false`, `Option.None` or the
-    default. A lookup that finds its key checks nothing.
+  - **Lookups** refuse every key that `m[k] = v` would, as typed code does
+    while compiling (decisions 196 and 305): a key of another type than the
+    map's ("this map's keys are `str`, not `{integer}`"), one that no map can
+    have, such as a tensor or a key with a float inside, or a range ("a map is
+    read by a key, not sliced") is an error. So is a key whose type an untyped
+    key in the map doesn't fit. A key of the map's type that isn't there gives
+    `false`, `Option.None` or the default, and so does an untyped integer that
+    the map's type can't hold. Typed code checks nothing when it runs: where
+    the key has the static type of the map's keys, the checker has compared
+    them.
   - **Moves:** `m[k] = v` writes in place when the map is held once, and
     `m[k] = push(get_or(m, k, []), v)` moves the value at `k` out, pushes,
     and puts it back (decision 201), as `xs[i] = push(xs[i], v)` does
@@ -1413,7 +1451,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     them. Call `to_bits` in its caller and pass the bits in, or use it on the
     value the function returns.
 - **One exception to weak values matching typed code:** a bit operator on an
-  untyped number alone computes it as an `i64`. With a `u8` `x`, typed code
+  untyped number alone computes it as an `i64` (a `u64` for a number above
+  `i64`'s range). With a `u8` `x`, typed code
   reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
   `i64` -16, which no `u8` holds, so it fails; likewise `1 << 7` meeting an
   `i8`. Convert first (`!u8(0x0F)`) to get the same value in both. The
@@ -1523,7 +1562,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
 - **Built-ins.** `gelu` is the tanh approximation, `0.5 x (1 + tanh(√(2/π)
   (x + 0.044715 x³)))`. `softmax` and `cross_entropy` subtract the maximum
   before `exp`. `max`, `min`, `maximum` and `minimum` give NaN when a NaN
-  takes part. `round` ties to even. Indices must be in range, with no
+  takes part, and otherwise the first of equal numbers, as in `max([-0.0, 0.0])`,
+  which is `-0.0` (decision 302). `sum` and `norm` of nothing are `0.0`. `round` ties to even. Indices must be in range, with no
   negative indices and no clamping.
 
 ## Training on MNIST
@@ -2592,8 +2632,11 @@ The following are deliberately left out of v1:
   - `tests/modules`, a program of several files with its golden IR;
   - `inventory.rs`: every op, type form and printed field has a golden and is
     named in the specification, names are unique, and types that differ
-    print differently; `spec.rs`: the specification's examples are in the
-    goldens;
+    print differently. It also compares the forms and the grammar with
+    `tests/efe-ir-1/forms.md`, the list from the freeze of `efe-ir 1`, and fails
+    if one is added, removed or renamed: that needs `efe-ir 2`, so
+    `EFE_BLESS` doesn't write this file. `spec.rs`: the specification's
+    examples are in the goldens;
   - the IR contract (decision 111): every `check` reason has a name that
     reads back and appears in some golden, and a string constant reads back
     through the lexer;
@@ -2845,6 +2888,24 @@ The following are deliberately left out of v1:
   187). The CLI's unit tests also run a program into the stack
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
+- **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
+  `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
+  - every IR golden and example comes back exactly;
+  - so does every golden from the freeze of `efe-ir 1`, in
+    `crates/efe_ir/tests/efe-ir-1/`. The test has their names and a hash of
+    them, and `EFE_BLESS` doesn't write them;
+  - `tests/ir_files` has one file per rule that breaks only that rule, and
+    `errors.txt` the error of each. These files are slow in debug, so the test
+    runs in release only, in CI too: `cargo test --release -p efe_cli --test
+    ir_reader` (`EFE_BLESS=1` with it rewrites `errors.txt`; read the diff);
+  - `ir_changes.efe` changes one stored field at a time before printing, and
+    each change must show, so nothing is copied from the input;
+  - goldens with random changes to their bytes and lines give a proper error or
+    come back exactly (`EFE_IRFUZZ=2500` for 10,000 of them over every golden,
+    `EFE_IRFUZZ_SEED` for another seed);
+  - `EFE_IR_FILES=<folder>` reads every `.ir` file there. With
+    `EFE_IR_DUMP=<folder>`, the interpreter's tests and fuzzers write the IR of
+    each program they run into one.
 - **The training test** in `crates/efe_cli/tests/training.rs` (decision 72):
   a 2→8→2 MLP written in Efe trains with SGD, under the debug
   `efe` binary, on 64 linearly separable 2-D points the test writes as IDX
@@ -2919,6 +2980,36 @@ identical copies of the test on both revisions. Only use `map` on G3c or
 later. The [implementation record](docs/implementations/2026-12-19-g3d-compact-values.md)
 explains the peak and process readings, which are reported separately.
 
+### How to change Efe safely
+
+- **Test what has to fail too,** and not only what works. A new contextual form
+  needs parser tests. Keep the parser's recovery and the order of its
+  diagnostics.
+- **A failing parser, resolver or checker test can come from the IR,** because
+  their helpers also lower every program that checks clean.
+- **A new built-in** touches the prelude, the special names, the type rules, the
+  IR and its printer, the verifier, the interpreter, the moves and the gradient
+  classes. Check each of them, and add tests to the stages it changes.
+- **Leave `EFE_BLESS` unset when you verify.** With it, a test writes the golden
+  file instead of comparing with it.
+- **Discuss the scope and the open choices with the owner first.**
+- **Keep generated binaries, logs and model weights out of a commit,** as well as
+  datasets.
+
+### Verification before a PR
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command.
+Give the exact commands, the revision, the system, the seed, the results and what
+is still missing in the PR.
+
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
@@ -2929,7 +3020,8 @@ explains the peak and process readings, which are reported separately.
   checked with locally. It is pinned in the workflow, so a new clippy lint
   can't turn `main` red with no code change. Raise it on purpose. Then the
   interpreter's depth-limit tests run again in a release build, to show they
-  stop at the same points there.
+  stop at the same points there, and so do its tests of zeros. The IR reader's
+  tests run there too, with the rule files that are too slow in debug.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
@@ -3041,6 +3133,13 @@ crates/efe_cli/            the `efe` command
   tests/cli.rs             runs the built binary
   tests/training.rs        the CI training test: an MLP on generated IDX data
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
+  tests/ir_reader.rs       runs the IR reader below on goldens, invalid files and mutations
+compiler/ir_check.efe      reads, checks and reprints one IR file: `efe run compiler/ir_check.efe -- app.ir`
+compiler/ir/               the IR reader's modules, written in Efe:
+  source.efe, token.efe    bytes, positions and errors; names, numbers and strings
+  module.efe, words.efe    the tables a backend works on, documented as an interface; each word of the format
+  types.efe, parse.efe     types and sizes; declarations and bodies
+  check.efe, print.efe     the rules that need the whole body; the canonical text
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)

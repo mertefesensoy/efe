@@ -1,0 +1,3 @@
+efe-ir 1
+
+struct @A[type T] where T: eq, T: eq { a: T }

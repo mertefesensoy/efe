@@ -10,7 +10,7 @@ use efe_parser::Span;
 use super::checks::Spot;
 use super::reads::Kept;
 use super::{Frame, Interp, R};
-use crate::carried::{Clash, HAS_DT, OPEN, RtTy, UNKNOWN, WEAK};
+use crate::carried::{Clash, HAS_DT, OPEN, RtKind, RtTy, WEAK};
 use crate::error::Fail;
 use crate::map::MapVal;
 use crate::misfits::holds_weak;
@@ -87,17 +87,8 @@ impl Interp<'_, '_> {
         // (decision 163): untyped code finds out here, typed code while
         // compiling.
         if let Some(t) = &k {
-            if t.flags & crate::carried::FLOAT != 0 && t.flags & UNKNOWN == 0 {
-                let shown = self.types.show(t);
-                return Err(Fail::new(format!(
-                    "a map's key can't have a float inside, and this one is `{shown}`"
-                ))
-                .hint("a key is compared with `==`, and a `NaN` key could be stored but never found (decision 163)"));
-            }
-            if t.flags & crate::carried::NOT_KEY != 0 || t.flags & crate::carried::NOT_EQ != 0 {
-                let shown = self.types.show(t);
-                return Err(Fail::new(format!("`{shown}` can't be a map's key"))
-                    .hint("a key is a number, `bool`, `str`, or an enum, struct or list of them"));
+            if let Some(f) = self.not_a_key(t) {
+                return Err(f);
             }
         }
         // A side whose weak type just turned known converts its earlier
@@ -153,18 +144,66 @@ impl Interp<'_, '_> {
         let key = self.get(fr, *k, at)?;
         match map.get(&key) {
             Some(Value::Moved(_)) => Err(self.internal("a map value read after it was moved", at)),
-            Some(v) => self.read_item(fr, id, map.val.flags, v.clone(), at, |this| {
-                this.item_of(&Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
-            }),
+            Some(v) => {
+                if let Some(f) = self.refused((fr.func, id), &map, &key, true) {
+                    return Err(self.fail(f, at));
+                }
+                self.read_item(fr, id, map.val.flags, v.clone(), at, |this| {
+                    this.item_of(&Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val)))
+                })
+            }
             None => Err(self.fail(self.missed(&map, &key), at)),
         }
     }
 
-    /// After a lookup missed: a key no entry of this map could have, which
-    /// typed code refuses while compiling (decision 196): a range, a key of
-    /// another kind than the map's, or a key with a float inside. Only on
-    /// a miss, so a lookup that finds its key pays nothing.
-    pub(super) fn key_misfit(&self, map: &MapVal, key: &Value) -> Option<Fail> {
+    /// Why no key of type `t` can be stored in a map, if none can: untyped code finds out
+    /// when it runs, typed code while compiling.
+    fn not_a_key(&self, t: &RtTy) -> Option<Fail> {
+        use crate::carried::{FLOAT, NOT_EQ, NOT_KEY};
+        if t.flags & FLOAT != 0 {
+            return Some(
+                Fail::new(format!(
+                    "a map's key can't have a float inside, and this one is `{}`",
+                    self.types.show(t)
+                ))
+                .hint("a key is compared with `==`, and a `NaN` key could be stored but never found (decision 163)"),
+            );
+        }
+        (t.flags & (NOT_KEY | NOT_EQ) != 0).then(|| {
+            Fail::new(format!("`{}` can't be a map's key", self.types.show(t)))
+                .hint("a key is a number, `bool`, `str`, or an enum, struct or list of them")
+        })
+    }
+
+    /// Why `m[k] = v` couldn't store `key` in `map`, if it couldn't: a lookup refuses the
+    /// same keys, whether or not the map holds an equal one (decision 305). `found` says
+    /// that it does.
+    ///
+    /// Two cases cost nothing. What is found by a number or a `str` has the map's key type
+    /// already, because [`crate::map::key_eq`] compares it. An empty list and a variant
+    /// without a value show no type to it, and a key with a type settles the untyped ones
+    /// in the map. And where the op `at` has one static type for both, the checker has
+    /// compared them.
+    fn refused(
+        &self,
+        at: (FuncId, ValueId),
+        map: &Rc<MapVal>,
+        key: &Value,
+        found: bool,
+    ) -> Option<Fail> {
+        let plain = matches!(key, Value::Tensor(_) | Value::Str(_));
+        if (found && plain && map.key.flags & WEAK == 0) || self.typed_lookup(at.0, at.1) {
+            return None;
+        }
+        self.key_misfit(map, key)
+    }
+
+    /// As [`Self::refused`], looking at the types: a range, a key of another type than the
+    /// map's, one that no map can have, or one whose type an untyped key in the map
+    /// doesn't fit. An untyped integer that the map's type can't hold isn't one of these:
+    /// the map doesn't have that key.
+    #[inline(never)]
+    fn key_misfit(&self, map: &Rc<MapVal>, key: &Value) -> Option<Fail> {
         if matches!(key, Value::Range(..)) {
             return Some(
                 Fail::new("a map is read by a key, not sliced")
@@ -183,22 +222,23 @@ impl Interp<'_, '_> {
                     .hint("a map's keys have one type"),
                 )
             }
-            Ok(t) => {
-                let t = t.unwrap_or_else(|| Rc::clone(&map.key));
-                (t.flags & crate::carried::FLOAT != 0 && t.flags & UNKNOWN == 0).then(|| {
-                    Fail::new(format!(
-                        "a map's key can't have a float inside, and this one is `{}`",
-                        self.types.show(&t)
-                    ))
-                    .hint("a key is compared with `==`, and a `NaN` key could be stored but never found (decision 163)")
-                })
+            Ok(None) => None,
+            Ok(Some(t)) => {
+                if let Some(f) = self.not_a_key(&t) {
+                    return Some(f);
+                }
+                if map.key.flags & WEAK == 0 || t.flags & HAS_DT == 0 {
+                    return None;
+                }
+                let left = self.types.leaves(&Value::Map(Rc::clone(map)));
+                let target = self.types.node(RtKind::Map(t, self.types.unknown()));
+                self.left_fits(&left, &target, Spot::Whole).err()
             }
         }
     }
 
-    /// A lookup that missed: the key's misfit if it has one, else the
-    /// missing-key error.
-    fn missed(&self, map: &MapVal, key: &Value) -> Fail {
+    /// A lookup that missed: why the key is refused, else the missing-key error.
+    fn missed(&self, map: &Rc<MapVal>, key: &Value) -> Fail {
         self.key_misfit(map, key)
             .unwrap_or_else(|| self.missing_key(key))
     }
@@ -250,7 +290,14 @@ impl Interp<'_, '_> {
     }
 
     /// `get`, `has`, `keys`, `values` and `remove` of a map.
-    pub(super) fn map_builtin(&mut self, b: Builtin, args: Vec<Value>, at: Span) -> R<Value> {
+    /// `op` is the function and the result of the call.
+    pub(super) fn map_builtin(
+        &mut self,
+        b: Builtin,
+        op: (FuncId, ValueId),
+        args: Vec<Value>,
+        at: Span,
+    ) -> R<Value> {
         let mut args = args.into_iter();
         let Some(Value::Map(mut map)) = args.next() else {
             return Err(self.internal(&format!("`{}` without a map", b.name()), at));
@@ -259,20 +306,16 @@ impl Interp<'_, '_> {
             Builtin::Get => {
                 let key = args.next().unwrap_or(Value::Unit);
                 let found = map.get(&key).cloned();
-                if found.is_none() {
-                    if let Some(f) = self.key_misfit(&map, &key) {
-                        return Err(self.fail(f, at));
-                    }
+                if let Some(f) = self.refused(op, &map, &key, found.is_some()) {
+                    return Err(self.fail(f, at));
                 }
                 self.option(found, &map.val, at)
             }
             Builtin::Has => {
                 let key = args.next().unwrap_or(Value::Unit);
                 let found = map.get(&key).is_some();
-                if !found {
-                    if let Some(f) = self.key_misfit(&map, &key) {
-                        return Err(self.fail(f, at));
-                    }
+                if let Some(f) = self.refused(op, &map, &key, found) {
+                    return Err(self.fail(f, at));
                 }
                 Ok(Value::Tensor(crate::value::Tensor::scalar(
                     crate::value::Data::Bool(vec![found]),
@@ -296,6 +339,9 @@ impl Interp<'_, '_> {
                 let key = args.next().unwrap_or(Value::Unit);
                 if map.get(&key).is_none() {
                     return Err(self.fail(self.missed(&map, &key), at));
+                }
+                if let Some(f) = self.refused(op, &map, &key, true) {
+                    return Err(self.fail(f, at));
                 }
                 if Rc::strong_count(&map) > 1 {
                     self.stats.copies += 1;
@@ -350,16 +396,18 @@ impl Interp<'_, '_> {
     /// still convert the map's untyped numbers, this value's too.
     pub(super) fn map_place_out(
         &mut self,
+        op: (FuncId, ValueId),
         map: &mut Rc<MapVal>,
         key: &Value,
         default: Option<Value>,
         checked: bool,
         at: Span,
     ) -> R<Value> {
-        if map.get(key).is_none() {
-            if let Some(f) = self.key_misfit(map, key) {
-                return Err(self.fail(f, at));
-            }
+        let found = map.get(key).is_some();
+        if let Some(f) = self.refused(op, map, key, found) {
+            return Err(self.fail(f, at));
+        }
+        if !found {
             return match default {
                 // As the call would convert it (decision 268).
                 Some(d) if holds_weak(&d) => self
@@ -393,7 +441,8 @@ impl Interp<'_, '_> {
     /// d)` (decision 201): the value at `k` moves out of the map in the
     /// path's slot, or `d` when `k` is missing, and the assignment after it
     /// refills the key, so `m[k] = push(get_or(m, k, []), v)` changes the
-    /// value in place.
+    /// value in place. It meets the limits that the call would, in the same order:
+    /// one more call, and then a block for an arm of the `match` in its body.
     #[inline(never)]
     pub(super) fn place_out_get_or(
         &mut self,
@@ -407,6 +456,7 @@ impl Interp<'_, '_> {
         };
         let key = self.get(fr, *key, at)?;
         let default = self.get(fr, *default, at)?;
+        self.call_limit(at)?;
         // The map read so far: dropped first, so the slot's is unshared.
         drop(self.take(fr, *base, at)?);
         let moves = Rc::clone(&fr.moves);
@@ -425,18 +475,40 @@ impl Interp<'_, '_> {
         } else {
             Self::open_argument(std::slice::from_ref(&default))
         };
-        let out = self.map_place_out(&mut map, &key, Some(default), checked, at);
+        let out = self.map_place_out(
+            (fr.func, op.result),
+            &mut map,
+            &key,
+            Some(default),
+            checked,
+            at,
+        );
         if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
             *slot = map;
         }
         // A call's result, as if it had been called: the default too.
         let v = out?;
+        if let efe_ir::OpKind::Call { func, .. } = &op.kind {
+            self.calls.push(at);
+            let open = self.block_limit(self.match_of(*func).unwrap_or(at));
+            self.calls.pop();
+            open?;
+        }
         if !self.claims(fr, op.result) {
             return Ok(v);
         }
         self.match_item(fr, op.result, v, at, |this| {
             this.result_of("get_or", from.as_ref())
         })
+    }
+
+    /// Where the first `match` of `func`'s body is.
+    fn match_of(&self, func: efe_ir::FuncId) -> Option<Span> {
+        let ops = &self.m.function(func).body.ops;
+        let found = ops
+            .iter()
+            .find(|o| matches!(o.kind, efe_ir::OpKind::Match { .. }));
+        found.map(|o| o.span)
     }
 
     /// True if `v` holds a map now.

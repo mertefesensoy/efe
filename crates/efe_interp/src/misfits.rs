@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use efe_check::ty::Ty;
+use efe_check::ty::{Dt, Ty};
 use efe_ir::FieldLayout;
 use efe_parser::{Dtype, ElemType};
 use efe_resolve::DefId;
@@ -62,11 +62,84 @@ pub(crate) enum Part {
     Arg(usize),
 }
 
+/// The parts of a type on the way to a number, the outermost first. A value adds one
+/// step in front of the way inside it and shares the rest, so that a value nested `n`
+/// levels deep keeps `n` steps in all. A copy at each level would take `n * n / 2`.
+#[derive(Debug, Clone, Default)]
+struct Route(Option<Rc<Step>>);
+
+#[derive(Debug)]
+struct Step {
+    part: Part,
+    rest: Route,
+    /// How many steps there are from here on.
+    len: usize,
+}
+
+impl Route {
+    /// `part`, and then `self`.
+    fn under(&self, part: Part) -> Self {
+        Self(Some(Rc::new(Step {
+            part,
+            rest: self.clone(),
+            len: self.len() + 1,
+        })))
+    }
+
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |s| s.len)
+    }
+
+    /// The first step, and the rest.
+    fn split(&self) -> Option<(Part, &Self)> {
+        self.0.as_deref().map(|s| (s.part, &s.rest))
+    }
+
+    fn steps(&self) -> impl Iterator<Item = Part> + '_ {
+        let mut route = self;
+        std::iter::from_fn(move || {
+            let (part, rest) = route.split()?;
+            route = rest;
+            Some(part)
+        })
+    }
+}
+
+/// Without recursion, and only as far as the two don't share their steps.
+impl PartialEq for Route {
+    fn eq(&self, other: &Self) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        let (mut a, mut b) = (self, other);
+        while let (Some(x), Some(y)) = (&a.0, &b.0) {
+            if Rc::ptr_eq(x, y) {
+                return true;
+            }
+            if x.part != y.part {
+                return false;
+            }
+            (a, b) = (&x.rest, &y.rest);
+        }
+        true
+    }
+}
+
+/// Without recursion: the steps that nothing else shares go one after the other.
+impl Drop for Route {
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        while let Some(mut step) = next.and_then(|s| Rc::try_unwrap(s).ok()) {
+            next = step.rest.0.take();
+        }
+    }
+}
+
 /// The numbers of a value that meet one part of its type and don't fit the
 /// same types.
 #[derive(Debug, Clone, PartialEq)]
 struct Class {
-    route: Vec<Part>,
+    route: Route,
     kinds: Kinds,
 }
 
@@ -96,8 +169,28 @@ pub(crate) struct Left {
 
 impl Left {
     /// The part of the value's type it meets.
-    pub(crate) fn route(&self) -> &[Part] {
-        &self.class.route
+    pub(crate) fn route(&self) -> impl Iterator<Item = Part> + '_ {
+        self.class.route.steps()
+    }
+
+    /// The element-type variable that it meets in a value of type `ty`, if it does.
+    pub(crate) fn meets(&self, ty: &Ty) -> Option<DefId> {
+        let mut ty = ty;
+        for part in self.route() {
+            ty = match (part, ty) {
+                (Part::Item, Ty::List { args }) | (Part::Key, Ty::Map { args }) => args.first()?,
+                (Part::Value, Ty::Map { args }) => args.get(1)?,
+                (Part::Arg(k), Ty::Struct { args, .. } | Ty::Enum { args, .. }) => args.get(k)?,
+                _ => return None,
+            };
+        }
+        match ty {
+            Ty::Tensor(t) => match t.dtype {
+                Dt::Param(var) => Some(var),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// True if it can't become `e`.
@@ -262,9 +355,7 @@ impl Misfits {
         }
         for at in std::mem::take(&mut self.unread).iter() {
             for l in inside(at).iter() {
-                let mut route = Vec::with_capacity(l.class.route.len() + 1);
-                route.push(part(at));
-                route.extend(&l.class.route);
+                let route = l.class.route.under(part(at));
                 let kinds = l.class.kinds;
                 self.add(Class { route, kinds }, at);
             }
@@ -272,7 +363,10 @@ impl Misfits {
         let mut out: Vec<(usize, usize, Left)> = Vec::new();
         for (class, at) in self.firsts() {
             let of = inside(at);
-            let same = |l: &Left| l.class.kinds == class.kinds && l.class.route == class.route[1..];
+            let Some((_, rest)) = class.route.split() else {
+                continue;
+            };
+            let same = |l: &Left| l.class.kinds == class.kinds && l.class.route == *rest;
             if let Some(j) = of.iter().position(same) {
                 let left = Left {
                     class: class.clone(),
@@ -296,7 +390,7 @@ impl Misfits {
         for i in std::mem::take(&mut self.unread).iter() {
             let kinds = kinds_at(t, i);
             if kinds != 0 {
-                let route = Vec::new();
+                let route = Route::default();
                 self.add(Class { route, kinds }, i);
             }
         }
@@ -503,6 +597,18 @@ pub(crate) fn holds_weak(v: &Value) -> bool {
     }
 }
 
+/// True if a number of the untyped tensor `t` can't become `e`. Asks the index that `t`
+/// keeps, so that asking again after a write reads only what was written.
+pub(crate) fn refused(t: &Tensor, e: ElemType) -> bool {
+    match t.misfits() {
+        Some(cache) => cache
+            .with(|| Misfits::all(t.len()), |of| of.elements(t))
+            .iter()
+            .any(|(_, kinds)| holds(*kinds, e)),
+        None => holds(kinds_at(t, 0), e),
+    }
+}
+
 /// Element `i` of `t` as a tensor of one element, untyped as `t` is.
 fn one_element(t: &Tensor, i: usize) -> Tensor {
     let data: Data = t.data().gather(&[i]);
@@ -659,20 +765,19 @@ fn nests(v: &Value) -> bool {
 /// The part of a struct or enum that `route` in a field declared `ty` meets:
 /// one of its type parameters, and what is left of the route in that. `None`
 /// where the declaration gives the numbers no type to take.
-fn through(ty: &Ty, params: &[DefId], route: &[Part]) -> Option<Vec<Part>> {
+fn through(ty: &Ty, params: &[DefId], route: &Route) -> Option<Route> {
     let mut ty = ty;
     let mut route = route;
     loop {
         if let Ty::Param(p) = ty {
-            let mut out = vec![Part::Arg(params.iter().position(|q| q == p)?)];
-            out.extend(route);
-            return Some(out);
+            let arg = params.iter().position(|q| q == p)?;
+            return Some(route.under(Part::Arg(arg)));
         }
-        let (part, rest) = route.split_first()?;
+        let (part, rest) = route.split()?;
         ty = match (part, ty) {
             (Part::Item, Ty::List { args }) | (Part::Key, Ty::Map { args }) => args.first()?,
             (Part::Value, Ty::Map { args }) => args.get(1)?,
-            (Part::Arg(k), Ty::Struct { args, .. } | Ty::Enum { args, .. }) => args.get(*k)?,
+            (Part::Arg(k), Ty::Struct { args, .. } | Ty::Enum { args, .. }) => args.get(k)?,
             _ => return None,
         };
         route = rest;
@@ -684,7 +789,7 @@ fn in_tensor(t: &Tensor) -> Vec<Left> {
     let mut out: Vec<Left> = Vec::new();
     let mut add = |kinds: Kinds, number: Tensor| {
         if kinds != 0 && out.iter().all(|l| l.class.kinds != kinds) {
-            let route = Vec::new();
+            let route = Route::default();
             out.push(Left {
                 class: Class { route, kinds },
                 number,
@@ -796,6 +901,32 @@ mod tests {
         efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"))
     }
 
+    /// Ways of a million steps are compared and dropped on a small stack, and one step more
+    /// shares the rest.
+    #[test]
+    fn a_long_way_takes_no_stack_and_is_shared() {
+        let way = |last: Part| {
+            let first = Route::default().under(last);
+            (1..1_000_000).fold(first, |r, _| r.under(Part::Item))
+        };
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let (a, b, other) = (way(Part::Key), way(Part::Key), way(Part::Value));
+                assert!(a == b && a != other);
+                let (c, d) = (a.under(Part::Item), a.under(Part::Item));
+                assert!(c == d && c != a);
+                let rest = |r: &Route| Rc::as_ptr(r.split().unwrap().1.0.as_ref().unwrap());
+                assert_eq!(rest(&c), rest(&d));
+                assert_eq!(c.steps().count(), 1_000_001);
+                drop((b, other, a, c));
+                assert_eq!(d.steps().last(), Some(Part::Key));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// A chain 100,000 deep on a stack that recursion through it would use up.
     #[test]
     fn a_deep_value_takes_no_stack() {
@@ -827,7 +958,7 @@ mod tests {
             }
             let left = types.leaves(&v);
             assert!(left.iter().any(|l| l.number.as_int() == Some(300)));
-            assert!(left.iter().all(|l| l.route() == [Part::Arg(0)]));
+            assert!(left.iter().all(|l| l.route().eq([Part::Arg(0)])));
         };
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -996,6 +1127,12 @@ mod tests {
                 left(&types, &Value::Tensor(fresh)),
                 "step {step}"
             );
+            // What a write asks (decision 313) is what an operator reads.
+            for d in [Dtype::I64, Dtype::U64] {
+                let e = ElemType::Num(d);
+                let read = (0..20).any(|i| holds(kinds_at(&t, i), e));
+                assert_eq!(refused(&t, e), read, "step {step}: {d:?}");
+            }
         }
     }
 

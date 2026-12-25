@@ -139,6 +139,22 @@ pub fn encode(x: f64, fmt: Fmt) -> u16 {
     sign | u16::try_from(code).unwrap_or(u16::MAX)
 }
 
+/// `x` as an `f64` that [`encode`] rounds as it would round `x` itself: exact, or cut
+/// toward zero with its last bit set where that drops something ("round to odd").
+///
+/// Rounding `x` to the nearest `f64` first can land exactly between two values of the
+/// narrow type and lose which side `x` was on. The set bit keeps that, since an `f64`
+/// has far more than two bits below any of those types' last one.
+#[must_use]
+pub fn int_to_odd(x: i128) -> f64 {
+    let m = x.unsigned_abs();
+    let drop = (128 - m.leading_zeros()).saturating_sub(53);
+    let kept = m >> drop;
+    let sticky = u128::from(kept << drop != m);
+    let f = ((kept | sticky) << drop) as f64;
+    if x < 0 { -f } else { f }
+}
+
 /// Whether rounding finite `x` to `fmt` (to nearest, ties to even) passes
 /// its largest finite value: where [`encode`] gives infinity, or saturates
 /// for `f8e4m3`. False for NaN and the infinities.

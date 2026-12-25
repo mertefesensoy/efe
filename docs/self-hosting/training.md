@@ -1,6 +1,6 @@
 # Training, GPU execution and a real Efe project
 
-[Project handoff](../../HANDOFF.md) · [Runtime and modules](runtime.md) · [Compiler](compiler.md)
+[Runtime and modules](runtime.md) · [Compiler](compiler.md)
 
 ## Reference runs
 

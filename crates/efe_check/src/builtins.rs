@@ -116,19 +116,13 @@ impl<'a> Checker<'a, '_> {
             "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
                 self.wrapping_rule(name, &positional, &named, span)
             }
-            // `remove(m, k)` on a map (Stage G3c, decision 164); the
-            // prelude's signature is the list's `remove(xs, i)`.
-            "remove"
-                if positional.first().is_some_and(|(t, _)| {
-                    matches!(self.resolve_holes(t.clone()), Ty::Map { .. })
-                }) =>
-            {
-                self.map_remove_rule(&positional, &named, span)
-            }
             _ => {
                 let Some(f) = library_fn(name) else {
                     return Ty::Unknown;
                 };
+                if name == "remove" {
+                    return self.remove_rule(f, positional, named, span);
+                }
                 let axis = named.iter().any(|(label, ..)| label.name == "axis");
                 if axis && AXIS_FNS.contains(&name) {
                     self.axis_rule(f, &positional, &named, span)
@@ -136,6 +130,36 @@ impl<'a> Checker<'a, '_> {
                     self.call_template(f, positional, named, span)
                 }
             }
+        }
+    }
+
+    /// `remove`, one name for two functions: `remove(xs, i)` of a list, which
+    /// is the prelude's signature `f`, and `remove(m, k)` of a map (Stage G3c,
+    /// decision 164). A value of unknown type may be either, so its result is
+    /// unknown, and any key fits (decision 312).
+    fn remove_rule(
+        &mut self,
+        f: &'static LibFn,
+        positional: Positional,
+        named: Named<'a>,
+        span: Span,
+    ) -> Ty {
+        let labelled = || named.iter().find(|(l, ..)| l.name == f.params[0].0);
+        let operand = match positional.first() {
+            Some((t, _)) => Some(t),
+            None => labelled().map(|(_, t, _)| t),
+        };
+        match operand.map(|t| self.resolve_holes(t.clone())) {
+            Some(Ty::Map { .. }) if !positional.is_empty() => {
+                self.map_remove_rule(&positional, &named, span)
+            }
+            Some(Ty::Unknown) => {
+                let any: Vec<(&'static str, Ty)> =
+                    f.params.iter().map(|(n, _)| (*n, Ty::Unknown)).collect();
+                let s = Subst::default();
+                self.call_sig(f.name, &any, &Ty::Unknown, s, positional, named, span)
+            }
+            _ => self.call_template(f, positional, named, span),
         }
     }
 
