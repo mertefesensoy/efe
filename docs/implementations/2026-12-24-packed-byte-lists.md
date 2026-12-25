@@ -233,16 +233,22 @@ formatter and clippy ran again and are clean.
 The change for F16 will meet this work in `map.rs`. `key_hash` has an arm for bytes beside the one
 for `i64`, and `key_eq` compares bytes with another form through the rule for two numbers.
 
-### Where this stopped (2026-12-24, 19:19)
+### Plan for the merge with `main` at `ec6982a` (2026-12-25)
 
-The owner stopped all tracks because usage ran low. Written by the lead from the commits and logs.
+`main` has the rule for keys of another type (F16, decision 305), the fix of F19 and the rules for
+a part that moved out ([A copy that is put back](2026-12-25-put-back.md)), and decisions 307 to 315.
+`efe-ir 1` is frozen, so no IR text and no golden may change.
 
-- **Done:** P1 to P3, rebased onto a24b0b4, with a full test run at c59a672. After it only tests and this record changed.
-- **P4 is open:** the long comparisons with the fuzzers and new seeds, soundness mode included, and speed and memory with the other tracks paused.
-- **The planted faults** (`_lead\probes\packed\faults.py`) stopped while the tenth was built. The first nine rows are in `faults.txt`: the run without
-  a fault passed, and each of the eight faults was noticed.
-- **The independent check** (from 35ab837 on) has no result yet. One of its scripts stopped with an error of its own.
-- **A second small rebase** comes when EFE's change for F16 is merged (draft PR 44).
+1. Merge `main` in one merge commit. Read `map.rs` as a whole, and each place where `main` added a
+   walk over the items of a list or a match on values: is it right for a packed list?
+2. Show with the bug of F19 brought back that a part that moved out, next to or around a packed
+   list, stops with the internal error and never prints.
+3. Give the two tests that pinned lookups by keys of another type the rule of decision 305. Only
+   what they expect changes, to what the unpacked interpreter of `main` gives.
+4. Give the random move tests packed lists as parts that are read, changed and put back.
+5. Compare with an unpacked build of `main`: every saved program, golden and example, and the random
+   tests with new seeds. Then the planted faults that are left.
+6. One script that measures time and memory of both builds, also without byte lists.
 
 ## 7. Related Docs
 
