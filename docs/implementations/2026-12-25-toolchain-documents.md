@@ -19,7 +19,7 @@ follows them, and wants the order of all these pull requests written down (decis
 | `docs/self-hosting/object.md` | New: the object structure, from the assembler to the executable writer. The same |
 | `docs/self-hosting/backend.md` | New: the backend's design, brought up to date with `main` at d9fe969 |
 | `docs/implementations/2026-12-24-backend-design.md` | New: the design's record, without notes for handing work over and paths outside the repository. Its decisions have their numbers |
-| `docs/self-hosting/compiler.md` | The order of the pull requests with what each one needs, and where the open choices for Windows are settled |
+| `docs/self-hosting/compiler.md` | The order of the pull requests with what each one needs, where the open choices for Windows are settled, and that debug information is still open |
 | `docs/self-hosting/pre-freeze.md` | The next action, and PR 5 in the table of merges |
 | `docs/self-hosting/runtime.md` | One sentence names the new order |
 | `memory/MEMORY.md` | The next action, decisions 320 to 334, and two TODOs |
@@ -70,8 +70,9 @@ line breaks. So the list is complete.
 
 ### What changed in the design
 
-The outside review read `backend.md` as it stood at f41bc70. These places changed since, almost all because `main`
-has decided more:
+The outside review read `backend.md` as it stood at f41bc70, on the branch `track/backend-design`.
+`git diff f41bc70 HEAD -- docs/self-hosting/backend.md` shows everything since. Almost all of it is there because `main` has
+decided more:
 
 | Section | Change | Because of |
 |---|---|---|
@@ -80,10 +81,13 @@ has decided more:
 | 5, map keys | The seed follows the rule now, so the table has one column | Decision 305 |
 | 5, empty containers | The specification's words, which had gained two sentences since. Two sizes for one parameter are an error where the line says nothing for it | F1 and F17 as frozen |
 | 6 | F19 is still in the seed | Run at d9fe969 |
+| 10, integers | "`neg` of an unsigned value is an error" means a typed one | Decision 313 |
 | 10, weak integers | `neg` and `abs` are exact, and `!`, `<<` and `>>` get the code of the result from its value | Decision 313. **This changes a rule too** |
 | 10, exact integer sums | Marked as out of date for `@` on `i64`, `u64` and weak integers, with what increment 8 has to meet | Decision 315. **It is a gap in the design:** the kernel has to be designed again |
+| 11 | `rt.print.bool` is `rt.print.boolean`, since the name `bool` would hide the type in its file (2aa2b39) | Increment 1 |
+| 12, 13, 14 | #42 is named as a probe that never merges. "Run by the coordinator" says "run separately" | |
 | 13 | What was run again, and where older figures come from | |
-| 14 | What `main` decided after the review, by increment | Decisions 305 to 315 |
+| 14 | What `main` decided after the review, by increment. Item 8 for reviewers says that `@` past 128 bits isn't designed | Decisions 305 to 315 |
 
 ## 4. Mathematical / Statistical Details
 
@@ -110,15 +114,20 @@ enough. With `i32` and `u32` the products are below 2^64 and the sums below 2^12
 - The first commit's contracts have the SHA-256 of the accepted drafts, `fdbb1bcd…` for `assembly.md` and `a6bf037e…`
   for `object.md`.
 - The script for the list above finds each of its 23 entries once, and its result is the new text.
-- 57 small programs show what the design now says of the seed: large weak integers, `@` past 128 bits, map keys, two
+- 58 small programs show what the design now says of the seed: large weak integers, `@` past 128 bits, map keys, two
   sizes for one parameter, and F19. All agree. They ran on Windows 11 with the release build of 20619d9, whose source is
   `main`'s at d9fe969.
 - The quotes of F1, F17 and F18 are the specification's words. A script compared them, apart from line breaks.
 - Every link and anchor in the changed documents leads somewhere.
 
+- The README's checks before a pull request ran too, although no code changed. On
+  Windows 11, `fmt`, `clippy` and `doc` are clean. `cargo test --workspace` has 1,310 tests that pass, none that fails,
+  and the 2 that debug always ignores (the reader's rule files and `footprint`). The release command has 22 of 22, with
+  the rule files.
+
 **Not covered:** the design's listings and models weren't run again, and their figures belong to the older seeds that
 section 13 names. The whole design wasn't compared with decisions 305 to 315 line by line. The places above were found by
-a search and by two readers. No system but Windows was used, and no code was built, since none changed.
+a search and by two readers. No system but Windows was used here.
 
 ## 7. Related Docs
 

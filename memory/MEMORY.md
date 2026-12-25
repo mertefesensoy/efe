@@ -2433,8 +2433,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      increment 1, the math functions. Each is a draft PR of its own into `main`, the
      outside reviewer checks it, and the owner merges. Agents don't merge. The assembler
      merges without the 28 instructions and the AVX2 and F16C table that aren't written
-     yet: `assembly.md` lists them, and a test shows that each gives an error with its
-     place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
+     yet. Its PR lists them in `assembly.md`, with a test that each gives an error with
+     its place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
      workflow of its own, and it never skips silently. `docs/self-hosting/compiler.md`
      says what each PR needs. Record: `2026-12-25-toolchain-documents.md`.
 322. **The backend's design,** the owner's answers D1 to D11 in

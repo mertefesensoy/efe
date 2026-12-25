@@ -12,7 +12,7 @@ and PE executable writer turn it into Windows executables (decision 232; see
 [Independent toolchain](#independent-toolchain)). The s390x port remains a
 TODO.
 
-**Where the choices for Windows bring-up are settled**
+**Where the choices for Windows bring-up are settled, and the one that is open**
 
 | Choice | Settled in | Consequence to test |
 |---|---|---|
@@ -22,6 +22,7 @@ TODO.
 | Process entry, runtime implementation and host services | [`backend.md`](backend.md), sections 3 and 11 | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
 | Internal representation and calling convention | [`backend.md`](backend.md), sections 4 to 7 | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
 | Diagnostics | [`backend.md`](backend.md), section 9 | Carry file, function and source spans through code generation. Show a failing instruction's Efe expression, including a prelude call. |
+| Debug information | **Open.** The design has unwind tables only, so a debugger can walk the stack but shows no source lines. | Decide what an executable carries beyond that, and test it with a debugger. |
 
 A few operations on `u8` and `bool` tensors of rank 1 come before self-compilation, because the
 compiler's own source uses them (D11 in `backend.md`).

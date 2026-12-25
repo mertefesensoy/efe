@@ -143,8 +143,8 @@ nothing, unlike a list from `: list[@M]`. The table of section 5 says so now, an
 For `shl` and `shr` only the left operand passes on its mark. The path of a module has two cases more: an entry such as `C:main.efe`, and one in a root.
 The random generator is written down, with its seeding and `randint`. The three constants of the `bf16` listing have their values.
 
-*A question for the owner:* the sentence for F17 says "in full and no size in it is `_`". A size that is left out, as in `Option[M]`, has
-to count as `_` there. The seed does it that way, and the IR prints `M[_]` and `M` alike. The sentence itself is unchanged.
+*A question for the owner, settled since (see F17 below):* the sentence for F17 says "in full and no size in it is `_`". A size that is left
+out, as in `Option[M]`, has to count as `_` there. The seed does it that way, and the IR prints `M[_]` and `M` alike.
 
 **The fourth check**. First what touches increment 1:
 
@@ -162,7 +162,7 @@ Then what belongs before increments 3 and 4:
   is read while the part is out, but only other parts of it are used, and the seed takes the part there. The copy now takes the 0 over. My model had hidden
   this once more, since it shared the part in that case. It takes it now, and the fault "the copy keeps the 0" is among the planted ones.
 - **The nested write** `st.a.out = st.a.out + t` has a second read, of `a`. The document shows its IR, and says that the analysis has to mark both. The first
-  answer was that they move together or not at all. At run time neither direction holds: for `st.a.n = st.a.n + 1` only the second moves, because a number has no count, and
+  plan was that they move together or not at all. At run time neither direction holds: for `st.a.n = st.a.n + 1` only the second moves, because a number has no count, and
   with `let w = st;` between the reads only the first does (both run in the model, `num.efe` and `between.efe`).
 - **The default of a `get_or` that moves** is dropped if the key exists. Nobody owned it before.
 - **Functions that take the object itself,** such as `keep` and `sole`, get no sum and no number, and `fresh`, `link`, `linked` and `drop_later` have their files. The call of
@@ -178,7 +178,7 @@ Then what belongs before increments 3 and 4:
 - **An old value that goes back into its own variable** brings the 0 back: `let saved = p; p.a = a + "x"; p = saved;`, if `p.a` was taken before. The text named a call,
   another object and another variable as the places that aren't followed, but not the variable itself. My model had the gap too, because I had built its analysis after the
   seed's, and the seed has it (F19). Now `p = w` counts as a read of all of `p`, and `q.p = w` as one of all of `q.p`. The seed keeps the second rule and not the first.
-- **The exception of the second rule needs a sentence more than the order gave it.** If the struct and the value come from one `local.get`, putting the part back replaces nothing. Then the
+- **The exception of the second rule needs a sentence more than was planned.** If the struct and the value come from one `local.get`, putting the part back replaces nothing. Then the
   struct is itself an old value, and the first rule has to look at where it goes. I found this with IR written by hand. The compiler makes no such IR today,
   since each use of a variable gets its own `local.get`.
 - **A function that hands its parameter to `drop`, `sole` and the like** puts the demand on its callers, as with addresses. A function that returns `xs + 16`, and a variable that got it,
@@ -190,7 +190,7 @@ Then what belongs before increments 3 and 4:
   One expected text of increment 1, `regions.s`, has `raw.frame()` in a function of its own. No scan reads it there today, and the document leaves such texts out. Increment 1 has no stack probes yet, so
   the line for them was compared with the document's own listing only. Its version of the scan in Rust still accepts the copies (`planted.rs`) and has to follow.
 - Nothing stands between the two lines of a stack probe, not even a label, and an address starts with the object, not with a number.
-- The spelling that each rule accepts stands beside it. The order named `dec rcx` for `lea rcx, [rcx - 1]`. The contract has no `dec`, so the text says `sub rcx, 1` only.
+- The spelling that each rule accepts stands beside it. The plan named `dec rcx` for `lea rcx, [rcx - 1]`. The contract has no `dec`, so the text says `sub rcx, 1` only.
 
 **Three notes of the math track.** `convert` keeps the fixed NaN of each type fixed. The kernel for `bf16` used to
 make every NaN `ffff`; it now does what `round.rs` does, bit for bit. Subnormal numbers are never flushed to 0: Windows
@@ -233,7 +233,7 @@ The difference has become smaller. If nobody reads, both sides stop after the sa
 4,096 bytes both can stop, and it depends on their speed. The statement above that the seed's single lines pass was too strong: with 100,000 lines two of three runs stopped.
 
 **The sixth check** covers 394db8e to e5433b6, so also what was changed after the fifth. The points of the fifth check are closed, and an old value that goes back was right in 34 more programs.
-Its four findings, corrected:
+Its four findings, now corrected:
 
 - **A jump got past the rules for `rsp`.** They go by the order of lines, and `je .L2`, `sub rsp, 48`, `.L2:` leaves one out. Section 6 now says what every way through a function meets: the prologue, only a stack probe before
   `sub rsp`, `ret` right after `pop rbp`, and jumps that stay in the function. The reviewer proposed the first three. The probe's own label is an addition: a jump back to it would lower `rsp` twice.

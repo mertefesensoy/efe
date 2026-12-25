@@ -4,7 +4,8 @@
 [Record](../implementations/2026-12-24-backend-design.md)
 
 **Status:** 2026-12-25. An outside review passed for this text as it stood at f41bc70, before it came
-to `main`. [Section 14](#what-main-decided-after-the-review) lists what changed after that. The IR is
+to `main`. [The record](../implementations/2026-12-25-toolchain-documents.md#what-changed-in-the-design)
+lists every place that changed after that. The IR is
 `efe-ir 1`, which is frozen, with the owner's clarifications F1 to F18, and `main` at d9fe969 has all of
 them. Backend code starts with increment 1 ([section 12](#12-instructions-and-increments)). **One rule
 here is out of date:** how `@` adds `i64` and `u64` products. [Section 10](#exact-integer-sums) says
@@ -445,7 +446,7 @@ with untyped code, in increment 7. The seed does the same since decision 305:
 | `has` with 1 in `[1: 7]`, a `map[i64, i64]` | `true` |
 | `has` with `1.5`, `1_i32` or `2_i32` in it | Error |
 | `has` with 300 in `[1: 7]`, a `map[u8, i64]` | `false` |
-| `has` with a weak 300 inside, as in `Option.Some(v: 300)`, where the keys are `Option[u8]` | `false` |
+| `has` with `Option.Some(v: x)`, where `x` is an untyped 300 and the keys are `Option[u8]`. (With a plain `v: 300` the option is an `Option[i64]`, which is an error) | `false` |
 | `has` with `Option.Some(v: 1.5)`, where the keys are `Option[i64]` and hold 1 | Error |
 | `has` with `1_i32` in a map with the weak key 1 | `true` |
 | `has` with a tensor or a map in an empty map without a key type | Error |
@@ -471,8 +472,8 @@ code hold for the whole tensor, as in the seed. So they are the element code in 
   2^63 - 1, whatever the tensor was computed from. Code 17 always means `i64`. Code 18 only says how
   the numbers are stored, because a slice of such a tensor or a write into it can leave only numbers
   that fit `i64`. So what goes by the type, which is `!`, `<<`, `>>`, `index_set` and a call that settles
-  an element type, looks at the elements first if the code is 18, as the seed does (read). For
-  `t = [2^63, 2]`, `!t[1..2]` is `[-3]`. `t[1] = -1` is an error there, and fine after `t[0] = 1` (run).
+  an element type, looks at the elements first if the code is 18, as the seed does (read). With a
+  weak tensor `t` of 2^63 and 2, which only untyped code can make, `!t[1..2]` is `[-3]`. `t[1] = -1` is an error there, and fine after `t[0] = 1` (run).
   A number that is read out of a tensor gets its code from its value.
 - `sum`, `@`, `max`, `min` and `abs` are exact too, and their results get their code in the same way:
   the `sum` of two times 2^63 - 1 is 18446744073709551614 (run).
@@ -1887,8 +1888,8 @@ one word it would be -2, which fits `i8`.
 
 - **`neg`, `abs` and `/` need this check too.** `-a` with `a` = -128 in `i8` is 128, which 64 bits
   hold and `i8` doesn't. The same goes for `abs(a)` and `a / -1_i8` (run). For `i64`, `neg` sets the
-  overflow flag. `abs` is `neg` for a negative number and nothing for the others. `neg` of an
-  unsigned value is an error for any but 0.
+  overflow flag. `abs` is `neg` for a negative number and nothing for the others. `neg` of a
+  typed unsigned value is an error for any but 0. A weak one has [rules of its own](#integers).
 - **Two words** are a number with 128 bits. Each side is widened by its own sign. `add` with `adc`,
   or `sub` with `sbb`, gives the exact result. A product multiplies the sizes without their signs,
   with `mul`, and puts the sign back. `/` and `%` divide the sizes without their signs, with `div`:
@@ -3019,7 +3020,7 @@ reads another syntax and may choose other encodings.
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
-| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 57 small programs in the seed of 20619d9, each compared with what the text says | All as it says. The checks above weren't repeated, and their figures belong to the seeds named there |
+| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 58 small programs in the seed of 20619d9, each compared with what the text says | All as it says. The checks above weren't repeated, and their figures belong to the seeds named there |
 
 **What the model of section 6 leaves out.** It takes parts out of their places only where the read,
 the call and the write stand in one straight piece of code, which is less than `moves.rs` does. It
@@ -3106,7 +3107,7 @@ The review read this text as it stood at f41bc70. `main` has decided more since,
 | Decision | What it says | Here |
 |---|---|---|
 | 305 | A lookup takes the keys that a write could store | In [section 5](#5-layouts). The rule was here already, and the seed has it now |
-| 308 | Types are compared at any depth, and without recursion | To work in with increment 7 |
+| 308 | Types are compared at any depth, and without recursion | To work in with increment 7. The backend's own walks over types come from increment 4 on (layouts, `==`, printing, freeing). It runs in the interpreter first, with its 1,000 calls, so for deeper types they need a loop too |
 | 309 | `matmul` and `unembed` add to `0.0` | Was here already ([section 10](#10-numbers)) |
 | 310, 311 | `==` of two maps looks for all keys first. Then it compares the values in the left map's order, each one completely before the next. Keys compare by what they hold, not by the types they carry | To work in with increment 5 |
 | 312 | `remove` of an `unknown` prints `unknown` and takes any key. A container of the wrong kind is a proper error | To work in with increment 7 |
