@@ -48,6 +48,16 @@ fn the_text_of_calls() {
     golden("calls.s", &part);
 }
 
+/// A value that a block without a tail gives, as an op of its own.
+#[test]
+fn a_constant_without_a_value() {
+    let src = "fn main() {\n    let u = { };\n    print(u, { });\n}\n";
+    let program = program(src);
+    assert_eq!(program.ir.matches(" = const () : ()").count(), 2);
+    let part = program_part(&compile(&[program])[0]);
+    assert_eq!(part.matches("  call rt.print.text\n").count(), 2, "{part}");
+}
+
 /// A program that counts its calls: at the start of each function, and before each way out.
 #[test]
 fn the_text_of_counting() {

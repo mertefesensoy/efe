@@ -21,7 +21,7 @@ let PROGRAM_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
 let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
 
 let PROGRAM_OPS = [
-    "const bool", "const i64", "const str", "const u64", "const u8",
+    "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
     "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
     "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
     "div i64", "div u64", "div u8", "rem i64", "rem u64", "rem u8",
