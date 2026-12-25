@@ -119,7 +119,7 @@ impl Items {
     /// from their numbers.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Cow<'_, Value>> {
         (0..self.len())
-            .map(|i| on_items!(self, v => Cow::Borrowed(&v[i]), v => Cow::Owned(v[i].value())))
+            .map(move |i| on_items!(self, v => Cow::Borrowed(&v[i]), v => Cow::Owned(v[i].value())))
     }
 
     /// Item `index` where items are kept as values.
