@@ -1488,24 +1488,34 @@ fn every_field_needs_its_relocation_in_every_entry() {
     });
 }
 
-/// A table that is longer than a page of memory, over code that is too. Real programs have
-/// one, and the tables of the other tests have ten entries at most.
-#[test]
-fn a_table_of_several_hundred_functions() {
-    const COUNT: usize = 400;
+/// The number of functions in [`hundreds`]. The first 341 entries of a table fill a page.
+const COUNT: usize = 400;
+
+/// The entries of [`COUNT`] functions, 12 bytes each. Each has another one of two records than
+/// the function before, and the last one ends with the code.
+fn hundreds() -> Vec<[i32; 3]> {
+    let starts = (0..).step_by(12).take(COUNT);
+    let entries: Vec<_> = starts.map(|n| [n, n + 12, 8 * (n / 12 % 2)]).collect();
+    assert_eq!(entries[..2], [[0, 12, 0], [12, 24, 8]]);
+    entries
+}
+
+/// `text`, which has the code of [`HELLO`], with 12 bytes of code for each of [`COUNT`] functions.
+fn with_code_for_hundreds(text: &str) -> String {
     let mut code = object(HELLO).sections.swap_remove(0).3;
     let section = |b: &[u8]| format!("section .text align 16 size {}\n{}", b.len(), rows(b));
     let short = section(&code);
     code.resize(12 * COUNT, 0xCC);
-    let with = |entries: &[[i32; 3]]| {
-        let text = with_functions(entries);
-        assert_eq!(text.matches(&short).count(), 1);
-        text.replacen(&short, &section(&code), 1)
-    };
-    // Each function has another record than the one before, and the last one ends with the code.
-    let starts = (0..).step_by(12).take(COUNT);
-    let mut entries: Vec<[i32; 3]> = starts.map(|n| [n, n + 12, 8 * (n / 12 % 2)]).collect();
-    assert_eq!(entries[..2], [[0, 12, 0], [12, 24, 8]]);
+    assert_eq!(text.matches(&short).count(), 1);
+    text.replacen(&short, &section(&code), 1)
+}
+
+/// A table that is longer than a page of memory, over code that is too. Real programs have
+/// one, and the tables of the other tests have ten entries at most.
+#[test]
+fn a_table_of_several_hundred_functions() {
+    let with = |entries: &[[i32; 3]]| with_code_for_hundreds(&with_functions(entries));
+    let mut entries = hundreds();
     let right = with(&entries);
     let last = "reloc .pdata 4796 rva32 unwind.0 line 1239\n";
     assert_eq!(right.matches(last).count(), 1);
@@ -1533,6 +1543,80 @@ fn a_table_of_several_hundred_functions() {
         for (text, want) in &refused {
             let error = folder.write(text).expect_err(want);
             assert_eq!(error, format!(": {want} of the assembly text)"));
+        }
+    });
+}
+
+/// Each rule about the three numbers of an entry and about its record holds behind the first page
+/// of a table too. Each case breaks one rule, in the last entry only. The order of the entries
+/// and their relocations are in the test above.
+#[test]
+fn every_rule_holds_after_several_hundred_entries() {
+    // The third record is broken, and no entry of the right table has it.
+    let mut records = BACKEND.repeat(3);
+    records[16] = 9;
+    let with = |entries: &[[i32; 3]]| with_code_for_hundreds(&with_record(&records, entries));
+    let right = hundreds();
+    let [start, end, record] = right[COUNT - 1];
+    assert_eq!([start, end, record], [4788, 4800, 8]);
+    on_large_stack(|| {
+        let folder = Folder::new("after_hundreds");
+        let file = folder.write(&with(&right)).expect("a right table");
+        matches(&object(&with(&right)), &file).expect("a sound program");
+        for (entry, field, why) in [
+            (
+                [-1, end, record],
+                0,
+                "entry 400 of .pdata starts outside .text",
+            ),
+            (
+                [end, end + 1, record],
+                0,
+                "entry 400 of .pdata starts outside .text",
+            ),
+            (
+                [start, start, record],
+                1,
+                "entry 400 of .pdata ends where it starts, or before",
+            ),
+            (
+                [start, end + 1, record],
+                1,
+                "entry 400 of .pdata ends outside .text",
+            ),
+            (
+                [start, end, -4],
+                2,
+                "entry 400 of .pdata has no unwind record in .xdata",
+            ),
+            (
+                [start, end, 24],
+                2,
+                "entry 400 of .pdata has no unwind record in .xdata",
+            ),
+            (
+                [start, end, record + 2],
+                2,
+                "the unwind record of entry 400 of .pdata is at 10 in .xdata, and it must be at a multiple of 4",
+            ),
+            (
+                [start, end, 16],
+                2,
+                "the unwind record of entry 400 of .pdata starts with the byte 9, and it must be 1",
+            ),
+            (
+                [start, start + 3, record],
+                2,
+                "the unwind record of entry 400 of .pdata has a prologue of 4 bytes, and the function has 3",
+            ),
+        ] {
+            let mut entries = right.clone();
+            entries[COUNT - 1] = entry;
+            let line = 1237 + field;
+            assert_eq!(
+                folder.write(&with(&entries)).expect_err(why),
+                format!(": {why} (line {line} of the assembly text)")
+            );
         }
     });
 }
