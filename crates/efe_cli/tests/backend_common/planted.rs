@@ -7,7 +7,7 @@
 pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
 
 /// Pieces in which the scan has to find one line each.
-pub const PLANTED: [&str; 155] = [
+pub const PLANTED: [&str; 158] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -105,6 +105,10 @@ pub const PLANTED: [&str; 155] = [
     // Where Windows would write past the function's own bytes.
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 80]",
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea rdx, [rbp - 8]",
+    // A call of Windows without its 32 bytes and 16 more, and with a fifth or a sixth argument.
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  call qword ptr [rip + __imp_Sleep]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 48\n  mov qword ptr [rsp + 32], 0\n  call qword ptr [rip + __imp_ReadFile]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 48\n  mov qword ptr [rsp + 40], 0\n  call qword ptr [rip + __imp_ReadFile]",
     // Where the called function has its 32 bytes, or its fifth argument.
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 64]",
     "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  lea r9, [rbp - 40]",
@@ -265,7 +269,7 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 27] = [
 ];
 
 /// Pieces that are right.
-pub const FINE: [&str; 44] = [
+pub const FINE: [&str; 45] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -275,7 +279,8 @@ pub const FINE: [&str; 44] = [
     "add dword ptr [rip + rt.raw.calls], 1",
     "sub dword ptr [rip + rt.raw.blocks], 2",
     "rt.output.flush:\n  lea rax, [rip + rt.raw.state]",
-    "rt.raw.write_file:\n  call qword ptr [rip + __imp_WriteFile]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 48\n  call qword ptr [rip + __imp_Sleep]",
+    "rt.raw.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n  mov qword ptr [rsp + 40], 0\n  call qword ptr [rip + __imp_ReadFile]",
     "mov qword ptr [rsp], 7",
     "mulsd xmm0, qword ptr [rip + const.3]",
     "mov rax, qword ptr [rip + global.main.G]",

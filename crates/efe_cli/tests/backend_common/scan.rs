@@ -416,6 +416,9 @@ fn suspect(st: &str, place: &Place) -> (&'static str, Excuse) {
             bad("an offset on a name")
         } else if name.starts_with("__imp_") && !place.function.starts_with("rt.raw.") {
             bad("Windows is reached from outside of `raw.s`")
+        } else if name.starts_with("__imp_") && place.frame < place.passed + 16 {
+            // 16 for a result and the function's own place (section 11).
+            bad("a frame too small for what the called function of Windows uses")
         } else if name.starts_with("rt.raw.")
             && !place.function.starts_with("rt.")
             && !COUNTERS.contains(&name)
