@@ -306,7 +306,9 @@ fn numbers() {
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
 /// and a carriage return ends one of its lines. A tab follows a character of two bytes,
 /// because the blanks under a line would else be right even if they were counted in bytes.
-/// The module's error stands in line 1003.
+/// The module's error stands in line 1003. Case 9 stops in `main` itself, so nothing called it.
+/// In case 10, characters of three and four bytes stand before the error, and a tab inside it.
+/// The last two are errors in a condition, one of them in a later round of a loop.
 #[test]
 fn reports() {
     let source = |which: &str| {
@@ -322,6 +324,9 @@ fn reports() {
              fn c4(n: i64) -> i64 {{ c3(n) }} fn c5(n: i64) -> i64 {{ c4(n) }} fn c6(n: i64) -> i64 {{ c5(n) }}\n\
              fn c7(n: i64) -> i64 {{ c6(n) }} fn c8(n: i64) -> i64 {{ c7(n) }} fn c9(n: i64) -> i64 {{ c8(n) }}\n\
              fn c10(n: i64) -> i64 {{ c9(n) }} fn c11(n: i64) -> i64 {{ c10(n) }}\n\
+             fn wide(n: i64) -> i64 {{ let s = \"漢🙂é\"; n +\t5000000000000000000 }}\n\
+             fn round(n: i64) {{\n    let mut i = n;\n    while 6 / i > 0 {{\n        i = i - 1;\n    }}\n}}\n\
+             fn chosen(n: i64) {{\n    if n == 0 {{\n        print(\"no\");\n    }} else if 6 % (n - 1) == 0 {{\n        print(\"no\");\n    }}\n}}\n\
              fn main() {{\n    \
                  print(sum(-5, 3), sum(-9223372036854775807, -1), sum(0, 0), sum(9223372036854775806, 1), x: sum(99, 1));\n    \
                  if which() == 1 {{ sum(9223372036854775807, 9223372036854775807); }}\n    \
@@ -331,7 +336,11 @@ fn reports() {
                  if which() == 5 {{ shapes.grow(9223372036854775807); }}\n    \
                  if which() == 6 {{ c9(5000000000000000000); }}\n    \
                  if which() == 7 {{ c10(5000000000000000000); }}\n    \
-                 if which() == 8 {{ c11(5000000000000000000); }}\n\
+                 if which() == 8 {{ c11(5000000000000000000); }}\n    \
+                 if which() == 9 {{ print(\"in main\", x: 7 % which() / (which() - 9)); }}\n    \
+                 if which() == 10 {{ wide(5000000000000000000); }}\n    \
+                 if which() == 11 {{ round(2); }}\n    \
+                 if which() == 12 {{ chosen(1); }}\n\
              }}\n"
         );
         let shapes = "\n".repeat(1000)
@@ -341,7 +350,7 @@ fn reports() {
     };
     let cases = Cases::new("reports", &source);
     assert_eq!(cases.agree(0).status.code(), Some(0));
-    for case in 1..=8 {
+    for case in 1..=12 {
         assert_eq!(cases.agree(case).status.code(), Some(3), "case {case}");
     }
 }
@@ -579,15 +588,22 @@ fn prints_texts() {
 fn prints_more_than_the_buffer_holds() {
     let letters = |n: usize| -> String { ('a'..='z').cycle().take(n).collect() };
     let src = format!(
-        "fn main() {{\n    print(\"{0}\");\n    print(\"{0}\", \"yz\");\n    \
+        "fn long(n: i64) -> i64 {{ print(\"{1}\"); n + 9223372036854775807 }}\n\
+         fn main() {{\n    print(\"{0}\");\n    print(\"{0}\", \"yz\");\n    \
              print(\"{0}\", \"\");\n    print(\"x\", \"{0}\");\n    \
-             print(\"{1}\", \"y\");\n}}\n",
+             print(\"{1}\", \"y\");\n    \
+             print(\"{2}\", 18446744073709551615_u64, -5_i64, true);\n    \
+             long(1);\n}}\n",
         letters(65_535),
         letters(66_000),
+        letters(65_530),
     );
     let got = agrees("buffer", &program(&src));
-    let lines = [65_536, 65_539, 65_537, 65_538, 66_003];
+    let lines = [65_536, 65_539, 65_537, 65_538, 66_003, 65_560, 66_001];
     assert_eq!(got.stdout.len(), lines.iter().sum::<usize>());
+    assert_eq!(got.status.code(), Some(3));
+    // The line of the source, and as many blanks under it.
+    assert!(got.stderr.len() > 132_000);
 }
 
 // ----- Where the output goes -----

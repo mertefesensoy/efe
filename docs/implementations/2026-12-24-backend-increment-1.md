@@ -365,7 +365,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | R3 | The report, where `reports` and `reports_from_two_files` don't have it yet: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 callers. With 11 the last line is `= note: and 1 more call`, without the `s`, and with 12 `and 2 more calls` (run). An internal error, from a runtime with a fault put in for the test, and a second one while the first is reported | `stops`, `modules`, `calls` |
 | R4 | Writing: more than the buffer holds, a closed pipe, no stdout, one that can't be written | `values` and `stops`, with the handles that the test gives them |
 | G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, for which `cut.efe` gives the `N` of each function in `raw.s` along, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, `main` calling itself, directly and through another function. "Blocks and stack" below |
-| G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | Text for `N` of 4,080, 4,096, 32,768 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
+| G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | Text for `N` of 4,080, 4,096, 32,768, 36,848 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
 | G5 | Unwind tables under load, and generated programs | A stack walk with `RtlCaptureStackBackTrace` from 60 calls deep names the right functions. Random programs, as cases of one `.exe`, against the interpreter, and more of them by hand in release through `heavy.sh` |
 
@@ -407,6 +407,16 @@ The programs with 1,000 and more `if`s have thousands of lines of IR, up to minu
 of the call graph: for each function its frame, its deepest block, and the depth and target of each call. The tests in Cargo give it these
 numbers directly, and small real programs check that the numbers are read off the IR correctly. The large programs run once by hand, in
 release.
+
+**For G3, from the check of a4faeac** (`_lead\reviews\backend-70000e2.md`, which found the rules on stack probes right):
+
+1. **`N` is a multiple of 16,** as a rule of the scan, with 4,095, 8,191 and 40 as planted cases. Today it takes `sub rsp, 4095` without a probe, and then the next call can
+   skip a page. The backend rounds `N` up, so it never prints one.
+2. **No store below 4,096, `N` / 4,096 stores up to 36,848, and from 36,864 on the loop.** Both of the last numbers are in the texts and in the frames that the tests use.
+3. **The native test doesn't notice a loop that ends one or two pages early,** because the guard area has three pages (run by the checker). So the text of that test goes through
+   the scan as well, and the planted fault "one page too few" has to be caught there.
+4. **A stub that calls Windows:** `N` is at least 48, and 8 more for each argument after the fourth, rounded up to 16. The `n` in `lea rX, [rbp - n]` is from 16 to `N` - 32, less
+   8 for each argument after the fourth. So the result lies above every word at `[rsp + n]`. `write_file` has 64 and is right. The scan takes `[rbp - 64]` with an `N` of 64 today.
 
 **For G3, to be checked first:** a frame of 65,968 bytes leaves 10,304 bytes for `_start`, `main` and the runtime. Homes aren't shared, and the path of
 `rt.fail.internal` counts twice, so the runtime may need more. Then the test takes the largest frame that is accepted.
@@ -864,6 +874,30 @@ went out with no stdout; in the middle of a `print` without a stdout; and with a
 
 **What stays, and isn't changed here:** the text for a third error can still land in the middle of a line, but only if the second report has filled the buffer of 65,536 bytes
 by then, so with a source line about that long. Its unfinished line is out, and the text goes past the buffer.
+
+### G1 and R1 to R4
+
+**What is in:** every op of increment 1 on `i64`, `u64`, `u8` and `bool`, with its errors; `print` for these, for `()` and without a value; `while`, variables, `str` as a value, and
+`unreachable`. One table in `scalar.efe` says for each op its lines, its checks, and what each report gets.
+
+**Different from the plan:**
+
+- One program, `numbers.efe`, in place of `values` and `stops`. Its case 0 also runs `flow.efe`.
+- G1, R1 and R2 are one commit, because the code of G1 calls the functions of the other two.
+- `rt.print.bool` is called `rt.print.boolean`. In a file with a function `bool`, the type `bool` has no name any more.
+- R4 was nearly all in the slice already (`streams` and the tests with a changed stub). New are a number that goes over the end of the buffer, and a report whose source line is
+  longer than the buffer.
+- R3 got four cases in `reports`: an error in `main` itself, characters of three and four bytes before the carets and a tab among them, and errors in the conditions of an `if` and a `while`.
+
+**How it was checked** (Windows, `efe` of this branch):
+
+- 14, 12 and 9 edges for `i64`, `u64` and `u8`, each with each: whatever fits, in one run, and each of the errors in a run of its own, with stdout, stderr and status of the
+  interpreter. Rust computes in 128 bits how many results have to fit, so the program can't leave one out. Products are on both sides of 2^63, 2^64 and 2^127.
+- Both goldens were read, `ops.s` one function for each op and type.
+- 37 faults in the generator and the runtime, one at a time on ba7d655, in release (`rest\f_g1.py`). 36 are noticed by the test that was meant to. The other one, a check on a `u8` that can't
+  fail, changes no result, and only the golden sees it.
+
+**Not checked:** operands between the edges (random programs are G5).
 
 ## 7. Related Docs
 
