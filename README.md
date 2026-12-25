@@ -1289,6 +1289,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     hides a type. A number that the type can't hold is an error. Items in a
     list, map, enum or generic struct whose type names `E` count like
     arguments. An empty one counts by the type it carries, if it carries one.
+    Inside the function, a `return`, `let`, assignment, field or item of such a
+    type converts its items the same way.
     A type variable `T` leaves untyped values as they are.
   - **The checks** are IR ops, emitted only where a value's static type
     isn't fully known and the type it meets carries a list's element type,

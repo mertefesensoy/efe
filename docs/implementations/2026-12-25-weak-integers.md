@@ -60,6 +60,10 @@ typed argument settles:
 - **Items count like arguments**, wherever a parameter's type names `E` in a list, map, enum or generic
   struct. This changes programs that run today, which the owner approved. For plain tensors no program
   that runs changes its result.
+- **The same inside the function**, wherever such a container meets a type that names `E`: at a `return`,
+  a `let`, an assignment, a field, and an item of a list or map. `main` keeps its untyped items there. The
+  owner approved this for `return` and `let`, and asked for a search of every other place, which are to
+  follow the same rule. The search found the rest of this list. Section 7 has all of them.
 - **Empty containers.** One that carries no item type settles nothing. One that carries a type counts as
   its items would: with a type such as `u8` like a typed argument, and with a weak type like an integer
   that fits `i64` or a float that fits `f32`, whatever it held before.
@@ -87,6 +91,8 @@ a program differently within `efe-ir 1`. The pinned copies and the pinned invent
 | `crates/efe_interp/src/work.rs` | New test: a write into an untyped `u64` tensor costs the same at any length. |
 | `crates/efe_interp/tests/weak_ints.rs` | New: the checker's value against the run's and against exact arithmetic. |
 | `crates/efe_interp/tests/element_types.rs` | New: what untyped arguments and items settle, against a model written apart from the code. |
+| `crates/efe_interp/tests/written_types.rs` | New: at every place, a type that names `E` does what the type written out does. |
+| `crates/efe_interp/tests/common/mod.rs` | The soundness mode takes a program's arguments. |
 | `README.md`, `memory/MEMORY.md`, `docs/self-hosting/pre-freeze.md` | The rules for users, decisions 313 to 316, and the plan. |
 
 `crates/efe_check/src/consts.rs` had the rule already and is unchanged. So is the printed IR.
@@ -111,7 +117,8 @@ and a number that the type can't hold is an error there, which names the argumen
 
 **From then on a settled variable acts as the type it stands for.** `target`, which says what a value
 converts to, and `fit`, which compares, know the binding of the call. So the same rule holds at a
-`return`, an annotation, a pushed item and a field inside the function.
+`return`, an annotation, a pushed item and a field inside the function. For a plain tensor or number they
+did the same on `main`. For a container, each of them changes what a program can give (section 7).
 
 **An integer `@` picks its loop once.** With `a` and `b` the largest absolute values of the two sides and
 `k` products in each sum, no sum leaves `i128` if `a·b·k < 2^127`. This holds for every type below 64 bits
@@ -188,6 +195,45 @@ and type with a model written apart from the code. The same pairs run with one s
 a list. Empty containers, emptied by `remove`, by a slice or written with a type, settle what one small
 item settles, before and after the other arguments.
 
+**Every place where a value meets a type that can name `E`.** `written_types.rs` has 87: parameters,
+`return`, `let`, assignments, generic structs, enum fields, writes to fields, lists, maps and tensors,
+the built-ins that add or read an item, match arms, the results of `if` and `match`, loops and methods.
+Each gets an untyped value twice, in a function whose types name `E` and in the same one with `u8`,
+`i64` or `f32` written out. Both must print the same, give the same type and stop with the same error.
+The value is a tensor or one number, alone or in a list, map, `Option`, generic struct, list of structs
+or map of `Option`s, and it is small, too large, rounded, or can't become a float. `E` is settled by a
+typed argument or by untyped ones. A normal run compares 20,835 values, and one with two more values and
+numbers in all seven containers compared 33,929. **None differ.**
+
+The same test with `main`'s interpreter finds 13,776 differences among the 20,835 values, all of them with
+a container and none with a plain tensor or number. They are at 60 of the 87 places. At 15 of these a
+parameter takes the untyped container itself. The other 45 differ by themselves:
+
+| What `main` does differently when the value is a container | Places in the test |
+|---|---|
+| A `return`, also of a method and of a function that is called inside | `return`, `early return`, `return if`, `return of a callee`, `return twice`, `method return` |
+| An annotation, also of a struct or enum that is built there, and what a match arm or `for` then reads | `let`, `let if`, `let match`, `struct new`, `struct in struct`, `enum new`, `enum two written`, `enum own let`, `list literal written`, `arm of let`, `for of let` |
+| An assignment to a variable, with or without a written type | `assign`, `assign weak first`, `assign unwritten`, `assign in loop`, `while`, `slot param` |
+| A write to a field | `field write` and its three forms, `field in field` |
+| A field of an enum that another field settles | `enum two`, `arm of new` |
+| An item of a list or map: a literal, `push`, `insert`, `concat`, a write | `list literal`, `push`, `push empty`, `push mut`, `insert`, `list set`, `for writes`, `concat`, `remove`, `map literal`, `map set`, `map set empty`, `map replace` |
+| An argument of a function or method that is called inside | `param of a callee`, `method param` |
+
+One change (`ae8f738`) fixed all of them, since each asks `target` for the type, and `target` now knows
+what `E` stands for. The code didn't change after the search. With the type written out, `main` and this
+change give the same for all 20,835 values. So each place that names `E` now gives what it gives on `main`
+with the type written out.
+
+- The error's text may differ in one way: where a call settles a type, it also names the argument and the
+  field, as section 9 of the specification asks.
+- A struct's field, a layer's member and a map's key can't name `E`: the first two are resolver errors,
+  and a bound can't make `E` a `key`. A range over `E` needs `where E: int`, and an integer pattern on an
+  `f32` is a compile error with the type written out and a runtime error with `E`.
+- **TODO, on `main` too:** a map literal, or a list literal of containers, can't stand directly as an
+  argument whose type names `E`: `f(u8([1, 2]), ["a": u8([3, 4])])` doesn't compile ("the values of a map
+  must have one type: `tensor[E; 2]` and `tensor[u8; 2]`"). It compiles with `u8` written out, or with
+  the map in a `let` first. It is never a wrong result.
+
 **`@`.** The review's sum gives 0 in all 120 orders of its products, and another gives the same error. 6,000
 random products agree with Python's integers (seeds 10502 and 10513); 918 of them had a result that 128
 bits don't hold.
@@ -213,6 +259,21 @@ All 935 print what `main` prints for the same call when its arguments already ha
 | An integer that `E` can't hold | 19 |
 | A float or integer beyond the range of `E` | 17 |
 | The body computes a result that `E` can't hold; `main` stops there too with typed arguments | 8 |
+
+**Types that name `E` inside a function, old and new**, 11,000 generated programs (seeds 10701 to 10703)
+where an untyped value meets such a type at a `return`, an annotation, a push or a field write. Where the
+value is a plain tensor, and it always is one at the push and the field write here, every program that runs
+on `main` gives the same. At a `return` or an annotation of a list, map, `Option` or struct 2,156 run on
+`main`:
+
+| | Programs |
+|---|---|
+| The same now | 825 |
+| Other output, each what typed arguments give on `main` | 529 |
+| Stop now: a float where `E` is an integer type | 380 |
+| Stop now: an integer from `/` where `E` is a float type | 154 |
+| Stop now: an integer that `E` can't hold | 147 |
+| Stop now: a number beyond the range of `E` | 121 |
 
 **Integer programs, old and new**, 9,000 random ones (seeds 10511 and 10512) after the last change to `@`:
 of 3,000 typed programs, none changed its output and seven name another number in an error, now the exact
@@ -240,7 +301,7 @@ The last two convert numbers that `main` left alone. A parameter that writes `i6
 them on `main` too: the call with the list then costs nearly the same there (0.50 against 0.53 billion
 cycles), and the one with two small tensors less (1.15 against 1.64).
 
-**The full check** on the final code, `84f48bb` (seeds 106001 to 106006): all 1,272 debug and 1,273 release
+**The full check** on the final code, `84f48bb` (seeds 10601 to 10606): all 1,272 debug and 1,273 release
 tests pass, and so do Clippy, rustfmt, the documentation and the build on Rust 1.85. No golden and no
 example changed. The fuzzers found nothing: moves on and off (2,000 programs three ways), typed against
 untyped calls (5,000), bit functions, routes (3,000), orders of constants (1,000), and 6,000 chains of each
@@ -249,6 +310,11 @@ sizes, the boundary fuzzer, the map tests, `weak_ints.rs` and `element_types.rs`
 documented exception for empty containers. 10,000 more calls that settle `E` (seeds 10614 and 10615) say the
 same as the tables above: the 2,073 with tensors only that run on `main` are unchanged, all 674 with other
 output print what typed arguments give on `main`, and the 253 that stop do so for the reasons listed.
+
+**Again with `written_types.rs`**, on `2b63bf0` with new seeds (10801 to 10806, and 108012 for 6,000
+chains of each kind): all 1,273 debug and 1,274 release tests pass, with Clippy, rustfmt, the documentation
+and the build on Rust 1.85. The fuzzers found nothing, and the soundness mode again reported only empty
+containers, also for the programs of `written_types.rs`. The code is that of `84f48bb`.
 
 **Limits.** All of this ran on Windows. The Linux review and CI are still to come.
 

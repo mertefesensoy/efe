@@ -2290,8 +2290,11 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      map, enum or generic struct whose type names `E` count like arguments; the
      owner approved that this changes programs that ran. An empty container that
      carries no item type settles nothing, and one that carries a type counts as
-     its items would. A type variable `T` still leaves its weak arguments and items
-     weak, and typed code keeps its rule. Record: the same.
+     its items would. Inside the function, such a container converts its items too
+     wherever it meets a type that names `E`: `return`, `let`, an assignment, a
+     field, an item of a list or map. The test `written_types.rs` compares every
+     place with the type written out. A type variable `T` still leaves its weak
+     arguments and items weak, and typed code keeps its rule. Record: the same.
 315. **`@` on integers is exact, typed or not.** Only the result has to fit, so the
      order of the products doesn't matter, and an error names the exact result.
      Record: the same.
@@ -2301,6 +2304,9 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.
+- **TODO:** a map literal, or a list literal of containers, doesn't compile as an
+  argument whose type names `E`, as in `f(u8([1, 2]), ["a": u8([3, 4])])`. With the
+  map in a `let` first it does. Found with decision 314.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
