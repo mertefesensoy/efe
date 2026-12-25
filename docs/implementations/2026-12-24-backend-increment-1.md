@@ -43,9 +43,12 @@ inside one of them.
 | `runtime/report.efe` | The report of an error: frames, places, the source line, carets, help and notes (S4). |
 | `runtime/wide.efe` | Exact sums of two words, and their decimal digits, in plain Efe (S4). |
 | `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
-| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the 26 tests for every system (S1 to S5). Since the check: the eight bytes of the unwind record. |
+| `compiler/backend/scalar.efe`, `body.efe`, `facts.efe` | All ops of increment 1 on `i64`, `u64`, `u8` and `bool`, each with its checks and reports in one table. `print` by type, `unreachable`, `str` as a value (G1). |
+| `runtime/fail.efe`, `print.efe`, `wide.efe`, `compiler/backend/calls.efe` | The messages of all these checks, `u64`, `bool` and exact products (G1, for R1 and R2). |
+| `crates/efe_cli/tests/backend_files/` | `ops.efe` and `flow.efe` with their goldens, and `numbers.efe`, every op on every pair of edges (G1, R1, R2). |
+| `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S5): 26, and 30 since G1. Since the check: the eight bytes of the unwind record. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. Since the outside review it also follows the ways through a function, and has all rules of a4faeac. |
-| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. |
+| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. 18 since G1. |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -365,6 +368,18 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | Text for `N` of 4,080, 4,096, 32,768 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
 | G5 | Unwind tables under load, and generated programs | A stack walk with `RtlCaptureStackBackTrace` from 60 calls deep names the right functions. Random programs, as cases of one `.exe`, against the interpreter, and more of them by hand in release through `heavy.sh` |
+
+**G1, R1 and R2 in detail** (written before their tests):
+
+- `scalar.efe` gives for each op a `Code`: the lines, and for each check that can fail the report and what goes to it. `body.efe` adds the cold blocks from that list.
+  So which report belongs to which op stands in one table, and `can_fail`, which finds the runtime's own calls, asks the same table.
+- The code that G1 prints calls the reports of R2 and the printing of R1, and `calls.efe` refuses a runtime without them. So the functions of the runtime come with G1, and
+  R1 and R2 are their tests.
+- **One program for all numbers,** `numbers.efe`, and so one `.exe` instead of the planned two (`values` and `stops`). It has a list of edges for each type.
+  Case 0 prints each result that fits, for each op and each pair of edges. Every other case computes one result that doesn't fit. The program itself decides what fits, with
+  the same ops. Rust computes it in 128 bits, counts the lines of case 0, and gives the numbers of the other cases. So no pair can be left out unseen.
+- `ops.efe` is the golden with one function for each op and type, `flow.efe` the one for `unreachable`, `if` and `while`, variables and `str`. `numbers.efe` runs `flow.efe` too.
+- The words of a product are checked against 128 bits in `wide_numbers`, on every system.
 
 **Blocks and stack,** on both sides of the refusals:
 

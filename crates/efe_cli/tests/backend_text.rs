@@ -67,6 +67,26 @@ fn the_text_of_regions() {
     assert_eq!(got[1], "assembled: \n");
 }
 
+/// One function for each op and type.
+#[test]
+fn the_text_of_every_op() {
+    let got = compile(&[program(&text(&file("ops.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("ops.s", &part);
+}
+
+/// Every way through a function, and values that aren't numbers.
+#[test]
+fn the_text_of_every_way() {
+    let main = "import flow;\nfn main() { flow.show(); }\n";
+    let flow = text(&file("flow.efe"));
+    let got = compile(&[modules("main.efe", main, &[("flow", &flow)])]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("flow.s", &part);
+}
+
 /// A whole text: the assembler takes it, and it keeps to what `well_formed` asks.
 #[test]
 fn the_whole_text() {
@@ -140,7 +160,7 @@ fn the_driver() {
     let main = "import geo.shapes;\nfn main() { print(shapes.grow(1)); }\n";
     let shapes = "pub fn grow(n: i64) -> i64 { n + 1 }\n";
     let good = modules("main.efe", main, &[("geo.shapes", shapes)]);
-    let bad = program("fn main() { print(true); }\n");
+    let bad = program("fn main() { print(1.5_f64); }\n");
     let write = |name: &str, text: &str| {
         std::fs::write(folder.join(name), text).expect("write a file");
     };
@@ -169,7 +189,7 @@ fn the_driver() {
     let want = compile(std::slice::from_ref(&good)).remove(0);
     assert_eq!(text(&folder.join("app.s")), want);
 
-    let why = "main.efe:1:19: the native backend can't compile `const` on `bool` yet\n";
+    let why = "main.efe:1:19: the native backend can't compile `const` on `f64` yet\n";
     assert_eq!(run(&bad), (Some(4), why.to_owned()));
     assert_eq!(text(&folder.join("app.s")), want, "the old text stays");
 }
@@ -607,15 +627,18 @@ fn wide_numbers() {
         let number = u128::from(*high) << 64 | u128::from(*low);
         let group = |n: u32| number / 10_u128.pow(9 * n) % 1_000_000_000;
         let sum = u128::from(*high) + u128::from(*low);
+        let product = u128::from(*high) * u128::from(*low);
         let want = format!(
-            "{} {} {} {} {} {} {}",
+            "{} {} {} {} {} {} {} {} {}",
             group(4),
             group(3),
             group(2),
             group(1),
             group(0),
             sum >> 64,
-            sum as u64
+            sum as u64,
+            product >> 64,
+            product as u64
         );
         assert_eq!(got, want, "{high} {low}");
     }
@@ -660,7 +683,7 @@ fn refused_in_main(cases: &[(&str, &str)]) {
 fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        ("print(f() - 1);", &format!("19: {NOT} `sub`")),
+        ("print(f() & 1);", &format!("19: {NOT} `bitand`")),
         ("print(abs(f()));", &format!("19: {NOT} `abs`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
         // A bare number has no type of its own yet.
@@ -669,18 +692,13 @@ fn refuses_ops_that_are_not_covered() {
             "print(n: 4);",
             &format!("22: {NOT} `const` on `{{integer}}`"),
         ),
-        ("print(true);", &format!("19: {NOT} `const` on `bool`")),
-        ("print();", &format!("13: {NOT} `print` without a value")),
-        ("print(f() == 1);", &format!("13: {NOT} `print` on `bool`")),
+        ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
         (
-            "print(if f() == 1 { f() } else { 2 });",
-            &format!("19: {NOT} `if` on `i64`"),
+            "print(i64(f() == 1));",
+            &format!("19: {NOT} `convert` on `bool`"),
         ),
-        ("while f() == 2 { }", &format!("13: {NOT} `while`")),
-        (
-            "let mut x = f(); x = 2; print(x);",
-            &format!("13: {NOT} `local.set`"),
-        ),
+        ("print(i32(f()));", &format!("19: {NOT} `convert` on `i32`")),
+        ("for i in 0..f() { }", &format!("22: {NOT} `range`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);
 }
@@ -703,8 +721,8 @@ fn refuses_types_that_are_not_covered() {
             &format!("main.efe:1:1: {NOT} `@std.Option[i64]` yet"),
         ),
         (
-            "fn main() { let mut s = \"a\"; s = \"b\"; }",
-            &format!("main.efe:1:1: {NOT} `str` yet"),
+            "fn main() { let mut s = 1_i32; s = 2_i32; }",
+            &format!("main.efe:1:1: {NOT} `i32` yet"),
         ),
         (
             "fn f[type T](x: i64, y: T) { }\nfn main() { f(1, \"a\"); }",

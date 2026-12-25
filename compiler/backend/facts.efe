@@ -18,16 +18,25 @@ pub struct Refusal { label: str; loc: m.Loc; why: str; }
 // the backend could print it. The runtime's has what the runtime uses.
 
 /// The types of parameters, results and variables.
-let PROGRAM_TYPES = ["()", "i64"];
+let PROGRAM_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
 let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
 
 let PROGRAM_OPS = [
-    "const i64", "const str", "add i64", "eq i64", "call", "print i64", "print str",
-    "if ()", "yield", "return",
+    "const bool", "const i64", "const str", "const u64", "const u8",
+    "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
+    "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
+    "div i64", "div u64", "div u8", "rem i64", "rem u64", "rem u8",
+    "eq bool", "eq i64", "eq u64", "eq u8", "ne bool", "ne i64", "ne u64", "ne u8",
+    "lt i64", "lt u64", "lt u8", "gt i64", "gt u64", "gt u8",
+    "le i64", "le u64", "le u8", "ge i64", "ge u64", "ge u8",
+    "convert i64", "convert u64", "convert u8", "local.get", "local.set", "call",
+    "print", "print ()", "print bool", "print i64", "print str", "print u64", "print u8",
+    "if ()", "if bool", "if i64", "if never", "if str", "if u64", "if u8",
+    "while", "condition", "yield", "return", "unreachable",
 ];
 let RUNTIME_OPS = [
     "const i64", "const u64", "const bool", "const str",
-    "sub i64", "eq i64", "lt i64", "le i64",
+    "not bool", "sub i64", "eq i64", "lt i64", "le i64",
     "add u64", "sub u64", "mul u64", "div u64", "rem u64",
     "eq u64", "ne u64", "lt u64", "gt u64", "le u64", "ge u64",
     "convert i64", "convert u64", "local.get", "local.set", "call",

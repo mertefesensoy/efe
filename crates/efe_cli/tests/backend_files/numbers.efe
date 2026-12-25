@@ -1,0 +1,243 @@
+// Every op on numbers, at the edges of each type. Case 0 prints each result that fits. Any
+// other case computes one that doesn't, for which an error has to come: its last digit is
+// the type, the one before it the op, and the others are the numbers of both operands, with
+// two digits for the second.
+
+import flow;
+
+fn which() -> i64 { 0 }
+
+/// The 14 edges of `i64`.
+fn edge_i64(n: i64) -> i64 {
+    if n == 0 { return -9223372036854775808; }
+    if n == 1 { return -9223372036854775807; }
+    if n == 2 { return -3037000500; }
+    if n == 3 { return -2147483648; }
+    if n == 4 { return -1; }
+    if n == 5 { return 0; }
+    if n == 6 { return 1; }
+    if n == 7 { return 7; }
+    if n == 8 { return 255; }
+    if n == 9 { return 256; }
+    if n == 10 { return 3037000500; }
+    if n == 11 { return 4294967296; }
+    if n == 12 { return 9223372036854775806; }
+    9223372036854775807
+}
+
+/// The 12 edges of `u64`.
+fn edge_u64(n: i64) -> u64 {
+    if n == 0 { return 0; }
+    if n == 1 { return 1; }
+    if n == 2 { return 2; }
+    if n == 3 { return 255; }
+    if n == 4 { return 256; }
+    if n == 5 { return 4294967295; }
+    if n == 6 { return 4294967296; }
+    if n == 7 { return 9223372036854775807; }
+    if n == 8 { return 9223372036854775808; }
+    if n == 9 { return 9223372036854775809; }
+    if n == 10 { return 18446744073709551614; }
+    18446744073709551615
+}
+
+/// The 9 edges of `u8`.
+fn edge_u8(n: i64) -> u8 {
+    if n == 0 { return 0; }
+    if n == 1 { return 1; }
+    if n == 2 { return 2; }
+    if n == 3 { return 15; }
+    if n == 4 { return 16; }
+    if n == 5 { return 17; }
+    if n == 6 { return 127; }
+    if n == 7 { return 128; }
+    255
+}
+
+/// The size of an `i64`, without its sign.
+fn size(v: i64) -> u64 {
+    if v < 0 { u64(-1 - v) + 1 } else { u64(v) }
+}
+
+// Whether the result of `a op b` fits. `op` is 0 to 4 for `+ - * / %`.
+
+fn fits_i64(op: i64, a: i64, b: i64) -> bool {
+    if op == 0 { return if b < 0 { a >= -9223372036854775808 - b } else { a <= 9223372036854775807 - b }; }
+    if op == 1 { return if b < 0 { a <= 9223372036854775807 + b } else { a >= -9223372036854775808 + b }; }
+    if op == 2 {
+        let most: u64 = if (a < 0) == (b < 0) { 9223372036854775807 } else { 9223372036854775808 };
+        return b == 0 || size(a) <= most / size(b);
+    }
+    if op == 3 { return b != 0 && (a != -9223372036854775808 || b != -1); }
+    b != 0
+}
+
+fn fits_u64(op: i64, a: u64, b: u64) -> bool {
+    if op == 0 { return a <= 18446744073709551615 - b; }
+    if op == 1 { return a >= b; }
+    if op == 2 { return b == 0 || a <= 18446744073709551615 / b; }
+    b != 0
+}
+
+fn fits_u8(op: i64, a: u8, b: u8) -> bool {
+    if op == 0 { return a <= 255 - b; }
+    if op == 1 { return a >= b; }
+    if op == 2 { return b == 0 || a <= 255 / b; }
+    b != 0
+}
+
+fn op_i64(op: i64, a: i64, b: i64) {
+    if op == 0 { print("i64:", a, "+", b, "=", a + b); }
+    if op == 1 { print("i64:", a, "-", b, "=", a - b); }
+    if op == 2 { print("i64:", a, "*", b, "=", a * b); }
+    if op == 3 { print("i64:", a, "/", b, "=", a / b); }
+    if op == 4 { print("i64:", a, "%", b, "=", a % b); }
+}
+
+fn op_u64(op: i64, a: u64, b: u64) {
+    if op == 0 { print("u64:", a, "+", b, "=", a + b); }
+    if op == 1 { print("u64:", a, "-", b, "=", a - b); }
+    if op == 2 { print("u64:", a, "*", b, "=", a * b); }
+    if op == 3 { print("u64:", a, "/", b, "=", a / b); }
+    if op == 4 { print("u64:", a, "%", b, "=", a % b); }
+}
+
+fn op_u8(op: i64, a: u8, b: u8) {
+    if op == 0 { print("u8:", a, "+", b, "=", a + b); }
+    if op == 1 { print("u8:", a, "-", b, "=", a - b); }
+    if op == 2 { print("u8:", a, "*", b, "=", a * b); }
+    if op == 3 { print("u8:", a, "/", b, "=", a / b); }
+    if op == 4 { print("u8:", a, "%", b, "=", a % b); }
+}
+
+// ----- One operand: 5 is `-`, and 6, 7 and 8 convert to `i64`, `u64` and `u8` -----
+
+fn one_i64(op: i64, a: i64) {
+    if op == 5 { print("i64: -", a, "=", -a); }
+    if op == 6 { print("i64: i64", a, "=", i64(a)); }
+    if op == 7 { print("i64: u64", a, "=", u64(a)); }
+    if op == 8 { print("i64: u8", a, "=", u8(a)); }
+}
+
+fn one_u64(op: i64, a: u64) {
+    if op == 5 { print("u64: -", a, "=", -a); }
+    if op == 6 { print("u64: i64", a, "=", i64(a)); }
+    if op == 7 { print("u64: u64", a, "=", u64(a)); }
+    if op == 8 { print("u64: u8", a, "=", u8(a)); }
+}
+
+fn one_u8(op: i64, a: u8) {
+    if op == 5 { print("u8: -", a, "=", -a); }
+    if op == 6 { print("u8: i64", a, "=", i64(a)); }
+    if op == 7 { print("u8: u64", a, "=", u64(a)); }
+    if op == 8 { print("u8: u8", a, "=", u8(a)); }
+}
+
+// ----- Everything that fits -----
+
+fn all_i64() {
+    let mut i = 0_i64;
+    while i < 14 {
+        let a = edge_i64(i);
+        let mut j = 0_i64;
+        while j < 14 {
+            let b = edge_i64(j);
+            let mut op = 0_i64;
+            while op < 5 {
+                if fits_i64(op, a, b) { op_i64(op, a, b); }
+                op = op + 1;
+            }
+            print("compare", a, b, a == b, a != b, a < b, a > b, a <= b, a >= b);
+            j = j + 1;
+        }
+        print("not", a, !a);
+        if a != -9223372036854775808 { one_i64(5, a); }
+        one_i64(6, a);
+        if a >= 0 { one_i64(7, a); }
+        if a >= 0 && a <= 255 { one_i64(8, a); }
+        i = i + 1;
+    }
+}
+
+fn all_u64() {
+    let mut i = 0_i64;
+    while i < 12 {
+        let a = edge_u64(i);
+        let mut j = 0_i64;
+        while j < 12 {
+            let b = edge_u64(j);
+            let mut op = 0_i64;
+            while op < 5 {
+                if fits_u64(op, a, b) { op_u64(op, a, b); }
+                op = op + 1;
+            }
+            print("compare", a, b, a == b, a != b, a < b, a > b, a <= b, a >= b);
+            j = j + 1;
+        }
+        print("not", a, !a);
+        if a == 0 { one_u64(5, a); }
+        if a <= 9223372036854775807 { one_u64(6, a); }
+        one_u64(7, a);
+        if a <= 255 { one_u64(8, a); }
+        i = i + 1;
+    }
+}
+
+fn all_u8() {
+    let mut i = 0_i64;
+    while i < 9 {
+        let a = edge_u8(i);
+        let mut j = 0_i64;
+        while j < 9 {
+            let b = edge_u8(j);
+            let mut op = 0_i64;
+            while op < 5 {
+                if fits_u8(op, a, b) { op_u8(op, a, b); }
+                op = op + 1;
+            }
+            print("compare", a, b, a == b, a != b, a < b, a > b, a <= b, a >= b);
+            j = j + 1;
+        }
+        print("not", a, !a);
+        if a == 0 { one_u8(5, a); }
+        one_u8(6, a);
+        one_u8(7, a);
+        one_u8(8, a);
+        i = i + 1;
+    }
+}
+
+/// Numbers of 32 bits, and longer ones, as either operand.
+fn constants(a: i64, b: u64, c: u8) {
+    print(a + 2147483647, a + 2147483648, a * -2147483648, a * -2147483649, a / 7, a % 5000000000, 5 - a, a < -5000000000);
+    print(b + 2147483647, b + 2147483648, b * 3, b / 18446744073709551615, b % 7, 18446744073709551615 - b, b < 5);
+    print(c + 5, c * 3, c / 7, c % 7, 255 - c, c < 5);
+    print(7_i64 / -2, 7_i64 % -2, -7_i64 / 2, -7_i64 % 2, 200_u8 + 55, !5_u8, !5_u64, !5_i64, true == false, true != false);
+}
+
+fn main() {
+    let n = which();
+    if n == 0 {
+        flow.show();
+        all_i64();
+        all_u64();
+        all_u8();
+        constants(-40, 40, 40);
+        constants(4294967294, 4294967296, 80);
+        return;
+    }
+    let op = n / 10 % 10;
+    let of = n % 10;
+    let i = n / 10000;
+    let j = n / 100 % 100;
+    print("case", n);
+    if of == 1 {
+        if op < 5 { op_i64(op, edge_i64(i), edge_i64(j)); } else { one_i64(op, edge_i64(i)); }
+    }
+    if of == 2 {
+        if op < 5 { op_u64(op, edge_u64(i), edge_u64(j)); } else { one_u64(op, edge_u64(i)); }
+    }
+    if of == 3 {
+        if op < 5 { op_u8(op, edge_u8(i), edge_u8(j)); } else { one_u8(op, edge_u8(i)); }
+    }
+}

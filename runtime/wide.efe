@@ -23,6 +23,24 @@ pub fn sum_low(a: u64, b: u64) -> u64 {
     if b > room { b - room - 1 } else { a + b }
 }
 
+// A product is made as on paper, with digits of 32 bits: a = upper(a) * 2^32 + lower(a). Each
+// digit is at most 2^32 - 1, so a product of two and one more digit is below 2^64.
+
+fn upper(a: u64) -> u64 { a / 4294967296 }
+fn lower(a: u64) -> u64 { a % 4294967296 }
+
+/// The first of the two products that stand for 2^32, with what comes up from the lowest one.
+fn first(a: u64, b: u64) -> u64 { upper(a) * lower(b) + upper(lower(a) * lower(b)) }
+
+/// The second one, with the lower digit of the first.
+fn second(a: u64, b: u64) -> u64 { lower(a) * upper(b) + lower(first(a, b)) }
+
+/// The high word of `a * b`.
+pub fn product_high(a: u64, b: u64) -> u64 { upper(a) * upper(b) + upper(first(a, b)) + upper(second(a, b)) }
+
+/// The low word of `a * b`.
+pub fn product_low(a: u64, b: u64) -> u64 { lower(second(a, b)) * 4294967296 + lower(lower(a) * lower(b)) }
+
 /// Nine digits of high * 2^64 + low in decimal: those that stand for 10^(9n) up to
 /// 10^(9n + 8). The largest number has 39 digits, so `n` = 4 gives the highest ones.
 ///

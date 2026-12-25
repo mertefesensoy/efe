@@ -7,25 +7,167 @@ import raw;
 import report;
 import wide;
 
-/// `a + b` isn't an `i64`.
+// `op` is the text of the operator, as `raw.text` gives it. `code` says which type is meant
+// (section 4): 6 is `i64`, 7 is `u8`, and 10 is `u64`.
+
+// ----- A result outside of its type -----
+
+/// `a + b` isn't an `i64`. Both have the same sign, or the sum would fit. So their sizes are
+/// added, and it has their sign.
 pub fn add_i64(a: i64, b: i64) {
-    report.begin();
-    output.text(raw.text("`+` overflows `i64`: "));
-    // Both have the same sign, or the sum would fit. So their sizes are added.
-    if a < 0 {
-        output.byte(45);
+    outside(raw.text("+"), 6, a < 0, wide.sum_high(wide.size(a), wide.size(b)), wide.sum_low(wide.size(a), wide.size(b)));
+}
+
+/// `a - b` isn't an `i64`. Here the signs differ, and 0 counts as one above it. So the sizes
+/// are added again, and it has the sign of `a`.
+pub fn sub_i64(a: i64, b: i64) {
+    outside(raw.text("-"), 6, a < 0, wide.sum_high(wide.size(a), wide.size(b)), wide.sum_low(wide.size(a), wide.size(b)));
+}
+
+/// `a * b` isn't an `i64`, so neither side is 0.
+pub fn mul_i64(a: i64, b: i64) {
+    let negative = if a < 0 { 0 < b } else { b < 0 };
+    outside(raw.text("*"), 6, negative, wide.product_high(wide.size(a), wide.size(b)), wide.product_low(wide.size(a), wide.size(b)));
+}
+
+/// `-x` or `x / -1` of the smallest `i64`, as `op` says: 2^63.
+pub fn edge_i64(op: u64) {
+    outside(op, 6, false, 0, 9223372036854775808);
+}
+
+/// `a + b` is 2^64 or more.
+pub fn add_u64(a: u64, b: u64) {
+    outside(raw.text("+"), 10, false, wide.sum_high(a, b), wide.sum_low(a, b));
+}
+
+/// `a - b` is below 0.
+pub fn sub_u64(a: u64, b: u64) {
+    outside(raw.text("-"), 10, true, 0, b - a);
+}
+
+/// `a * b` is 2^64 or more.
+pub fn mul_u64(a: u64, b: u64) {
+    if wide.product_high(a, b) >= 9223372036854775808 {
+        // The interpreter computes with a sign in 128 bits. From 2^127 on it has no exact
+        // result, so it shows the operands.
+        report.begin();
+        output.text(raw.text("`"));
+        output.number(a);
+        output.text(raw.text(" * "));
+        output.number(b);
+        output.text(raw.text("` overflows `u64`, which holds "));
+        output.text(range(10));
+        report.finish(no_type());
     }
-    let high = wide.sum_high(wide.size(a), wide.size(b));
-    let low = wide.sum_low(wide.size(a), wide.size(b));
-    output.wide_number(high, low);
-    output.text(raw.text(" is outside -9223372036854775808 to 9223372036854775807"));
-    // 2^63 - 1 twice is less than 2^64, so a `u64` holds every sum above 0.
-    report.finish(if a < 0 {
-        raw.text("no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable")
+    outside(raw.text("*"), 10, false, wide.product_high(a, b), wide.product_low(a, b));
+}
+
+/// `-a`, and `a` isn't 0.
+pub fn neg_u64(a: u64) {
+    outside(raw.text("-"), 10, true, 0, a);
+}
+
+/// The exact result `v` doesn't fit the type `code`, which has less than 64 bits.
+pub fn small(op: u64, v: i64, code: u64) {
+    outside(op, code, v < 0, 0, wide.size(v));
+}
+
+/// The result of `op` is the number with this sign and with the size high * 2^64 + low, and
+/// that isn't one of the type `code`.
+fn outside(op: u64, code: u64, negative: bool, high: u64, low: u64) {
+    report.begin();
+    output.text(raw.text("`"));
+    output.text(op);
+    output.text(raw.text("` overflows `"));
+    output.text(name(code));
+    output.text(raw.text("`: "));
+    signed(negative, high, low);
+    output.text(raw.text(" is outside "));
+    output.text(range(code));
+    report.finish(if code == 7 {
+        raw.text("convert to a wider type first, as in `i64(x)`")
     } else {
-        raw.text("convert first to a type that holds it, as in `u64(x)`")
+        // The type with the other sign may hold it.
+        if code == 6 && !negative && high == 0 {
+            raw.text("convert first to a type that holds it, as in `u64(x)`")
+        } else {
+            if code == 10 && negative && high == 0 && low <= 9223372036854775808 {
+                raw.text("convert first to a type that holds it, as in `i64(x)`")
+            } else {
+                no_type()
+            }
+        }
     });
 }
+
+fn no_type() -> u64 {
+    raw.text("no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable")
+}
+
+// ----- A division by 0, and a conversion -----
+
+/// `a / 0` or `a % 0`.
+pub fn zero_i64(op: u64, a: i64) {
+    zero(op, a < 0, wide.size(a));
+}
+
+pub fn zero_u64(op: u64, a: u64) {
+    zero(op, false, a);
+}
+
+fn zero(op: u64, negative: bool, size: u64) {
+    report.begin();
+    // 37 is `%`.
+    output.text(if raw.load8(op + 32) == 37 { raw.text("integer remainder by zero: ") } else { raw.text("integer division by zero: ") });
+    signed(negative, 0, size);
+    output.byte(32);
+    output.text(op);
+    output.text(raw.text(" 0"));
+    report.finish(0);
+}
+
+/// The type `code` can't hold `v`.
+pub fn convert_i64(v: i64, code: u64) {
+    convert(v < 0, wide.size(v), code);
+}
+
+pub fn convert_u64(v: u64, code: u64) {
+    convert(false, v, code);
+}
+
+fn convert(negative: bool, size: u64, code: u64) {
+    report.begin();
+    output.text(raw.text("can't convert "));
+    signed(negative, 0, size);
+    output.text(raw.text(" to `"));
+    output.text(name(code));
+    output.text(raw.text("`, which holds "));
+    output.text(range(code));
+    report.finish(0);
+}
+
+// ----- Parts of the messages -----
+
+fn signed(negative: bool, high: u64, low: u64) {
+    if negative {
+        output.byte(45);
+    }
+    output.wide_number(high, low);
+}
+
+fn name(code: u64) -> u64 {
+    if code == 6 { raw.text("i64") } else { if code == 7 { raw.text("u8") } else { raw.text("u64") } }
+}
+
+fn range(code: u64) -> u64 {
+    if code == 6 {
+        raw.text("-9223372036854775808 to 9223372036854775807")
+    } else {
+        if code == 7 { raw.text("0 to 255") } else { raw.text("0 to 18446744073709551615") }
+    }
+}
+
+// ----- The runtime's own errors -----
 
 /// A failed check in the runtime itself, at the runtime's place `place`. The report needs
 /// functions that have checks too. So the variable at +40 says that one is being written, and

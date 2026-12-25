@@ -145,13 +145,13 @@ fn from_environment(text: &str) -> String {
 struct Cases<'a> {
     folder: PathBuf,
     exe: PathBuf,
-    source: &'a dyn Fn(&str) -> Program,
+    source: &'a (dyn Fn(&str) -> Program + Sync),
 }
 
 impl<'a> Cases<'a> {
     /// `source` gives the program with this line in place of `WHICH`.
     #[track_caller]
-    fn new(test: &str, source: &'a dyn Fn(&str) -> Program) -> Self {
+    fn new(test: &str, source: &'a (dyn Fn(&str) -> Program + Sync)) -> Self {
         let folder = folder(test);
         let got = compile(&[source(WHICH)]).remove(0);
         let exe = build(&folder, &got, &from_environment);
@@ -168,11 +168,12 @@ impl<'a> Cases<'a> {
         command
     }
 
-    /// Run it before the next call, which writes other source files.
+    /// Each case has a folder of its own for its source files.
     fn interpreter(&self, case: usize) -> Command {
         let program = (self.source)(&WHICH.replace('0', &case.to_string()));
-        write(&self.folder, &program);
-        interpreter(&self.folder, &program)
+        let folder = self.folder.join(format!("case{case}"));
+        write(&folder, &program);
+        interpreter(&folder, &program)
     }
 
     /// Runs a case natively and in the interpreter, and compares them.
@@ -203,6 +204,103 @@ fn slice() {
     // Until increment 5, arguments that `main` doesn't take are ignored. `efe run` refuses them.
     let native = output(cases.native(0).args(["one", "two"]));
     assert_eq!(show(&native), "status Some(0)\nsum: 5\n");
+}
+
+// ----- Numbers -----
+
+/// The edges in `numbers.efe`, for `i64`, `u64` and `u8`.
+const EDGES: [&[i128]; 3] = [
+    &[
+        -MIDDLE,
+        -MIDDLE + 1,
+        -3037000500,
+        -2147483648,
+        -1,
+        0,
+        1,
+        7,
+        255,
+        256,
+        3037000500,
+        4294967296,
+        MIDDLE - 2,
+        MIDDLE - 1,
+    ],
+    &[
+        0,
+        1,
+        2,
+        255,
+        256,
+        4294967295,
+        4294967296,
+        MIDDLE - 1,
+        MIDDLE,
+        MIDDLE + 1,
+        2 * MIDDLE - 2,
+        2 * MIDDLE - 1,
+    ],
+    &[0, 1, 2, 15, 16, 17, 127, 128, 255],
+];
+/// The smallest number and the largest one of each type.
+const RANGES: [(i128, i128); 3] = [(-MIDDLE, MIDDLE - 1), (0, 2 * MIDDLE - 1), (0, 255)];
+const MIDDLE: i128 = 1 << 63;
+
+/// Whether the result of an op of `numbers.efe` fits. Its operands have the type `of`.
+fn fits(op: usize, of: usize, a: i128, b: i128) -> bool {
+    let (result, range) = match op {
+        0 => (Some(a + b), RANGES[of]),
+        1 => (Some(a - b), RANGES[of]),
+        // From 2^127 on there is no result, and that doesn't fit either.
+        2 => (a.checked_mul(b), RANGES[of]),
+        3 => (a.checked_div(b), RANGES[of]),
+        4 => (a.checked_rem(b), RANGES[of]),
+        5 => (Some(-a), RANGES[of]),
+        _ => (Some(a), RANGES[op - 6]),
+    };
+    result.is_some_and(|r| range.0 <= r && r <= range.1)
+}
+
+/// Every op on every pair of edges: what fits in one run, and each error in a run of its own.
+#[test]
+fn numbers() {
+    let src = text(&file("numbers.efe"));
+    let flow = text(&file("flow.efe"));
+    assert_eq!(src.matches(WHICH).count(), 1);
+    let source = |which: &str| modules("main.efe", &src.replace(WHICH, which), &[("flow", &flow)]);
+    let cases = Cases::new("edges", &source);
+
+    let (mut fit, mut stops) = (0, Vec::new());
+    for (of, edges) in EDGES.iter().enumerate() {
+        for op in 0..9 {
+            for (i, &a) in edges.iter().enumerate() {
+                let right = if op < 5 { *edges } else { &[0] };
+                for (j, &b) in right.iter().enumerate() {
+                    if fits(op, of, a, b) {
+                        fit += 1;
+                    } else {
+                        stops.push(i * 10000 + j * 100 + op * 10 + of + 1);
+                    }
+                }
+            }
+        }
+    }
+    let all = cases.agree(0);
+    assert_eq!(all.status.code(), Some(0));
+    let all = String::from_utf8(all.stdout).expect("UTF-8");
+    assert_eq!(all.lines().filter(|l| l.contains(" = ")).count(), fit);
+
+    assert!(stops.len() > 300, "only {} errors", stops.len());
+    let cases = &cases;
+    std::thread::scope(|scope| {
+        for part in stops.chunks(stops.len().div_ceil(6)) {
+            scope.spawn(move || {
+                for &case in part {
+                    assert_eq!(cases.agree(case).status.code(), Some(3), "case {case}");
+                }
+            });
+        }
+    });
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
