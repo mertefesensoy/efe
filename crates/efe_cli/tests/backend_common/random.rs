@@ -200,7 +200,7 @@ impl Sample {
 /// so that the message shows the one that is to blame.
 pub fn compile_samples(samples: &[Sample]) -> Vec<String> {
     let texts = |some: &[Sample]| -> Vec<String> {
-        let programs: Vec<Program> = some.iter().map(|s| s.guard(|| s.program())).collect();
+        let programs: Vec<Program> = some.iter().map(Sample::program).collect();
         let got = compile_all(real_runtime(), &raw(), &programs);
         got.into_iter().map(|g| g.1).collect()
     };
@@ -599,7 +599,7 @@ impl Writer {
             "a \\\"b\\\"",
             "ß\\n%d {",
         ];
-        let small = self.dice.percent(70);
+        let small = self.dice.percent(50);
         match ty {
             I64 if small => {
                 let n = self.dice.below(100);
@@ -660,8 +660,12 @@ impl Writer {
         open(format!("{value} % {}_{}", most + 1, ty.name()))
     }
 
-    /// A value from 1 to at most 7.
+    /// A value from 1 to at most 7. Often it is 1, with which an error of `stop` is just outside
+    /// of the type.
     fn little(&mut self, ty: Ty, depth: u64) -> String {
+        if self.dice.percent(40) {
+            return format!("1_{}", ty.name());
+        }
         let value = self.value(ty, depth).inner();
         match ty {
             I64 => format!("({value} % 4_i64 + 4_i64)"),
@@ -751,6 +755,7 @@ impl Writer {
                 let (a, b) = (self.value(of, depth), self.value(of, depth));
                 self.binary(a, op, b)
             }
+            // Two `bool`s, both computed only if the first one doesn't decide.
             Form::And | Form::Or => {
                 let op = if matches!(form, Form::And) {
                     "&&"
@@ -1045,28 +1050,28 @@ impl Writer {
         let other = self.dice.percent(50);
         let text = match what {
             "add i64" if other => {
-                format!("(-9223372036854775800_i64 - {a}) + (-8_i64 - {b})")
+                format!("(-9223372036854775800_i64 - {a}) + (-7_i64 - {b})")
             }
-            "add i64" => format!("(9223372036854775800_i64 + {a}) + (8_i64 + {b})"),
+            "add i64" => format!("(9223372036854775800_i64 + {a}) + (6_i64 + {b})"),
             "sub i64" if other => {
-                format!("(-9223372036854775800_i64 - {a}) - (9_i64 + {b})")
+                format!("(-9223372036854775800_i64 - {a}) - (7_i64 + {b})")
             }
-            "sub i64" => format!("(9223372036854775800_i64 + {a}) - (-8_i64 - {b})"),
+            "sub i64" => format!("(9223372036854775800_i64 + {a}) - (-6_i64 - {b})"),
             "mul i64" if other => {
                 format!("(3037000500_i64 + {a}) * (-3037000500_i64 - {b})")
             }
             "mul i64" => format!("(4611686018427387904_i64 + {a}) * (1_i64 + {b})"),
             "neg i64" => format!("-(-9223372036854775807_i64 - {a} / {a})"),
             "div i64" => format!("(-9223372036854775807_i64 - {a} / {a}) / (0_i64 - {b} / {b})"),
-            "add u64" => format!("(18446744073709551600_u64 + {a}) + (15_u64 + {b})"),
+            "add u64" => format!("(18446744073709551600_u64 + {a}) + (14_u64 + {b})"),
             "mul u64" if other => {
                 format!("(18446744073709551600_u64 + {a}) * (18446744073709551600_u64 + {b})")
             }
             "mul u64" => format!("(9223372036854775807_u64 + {a}) * (1_u64 + {b})"),
-            "add u8" => format!("(250_u8 + {a}) + (5_u8 + {b})"),
+            "add u8" => format!("(250_u8 + {a}) + (4_u8 + {b})"),
             "mul u8" => format!("(127_u8 + {a}) * (1_u8 + {b})"),
-            "sub u64" | "sub u8" => format!("{a} - (8_{t} + {b})"),
-            "neg u64" | "neg u8" => format!("-{a}"),
+            "sub u64" | "sub u8" => format!("{a} - ({a} + {b})"),
+            "neg u64" | "neg u8" => format!("-({a})"),
             "convert i64 to u64" => return (U64, format!("u64(0_i64 - {a})")),
             "convert i64 to u8" if other => return (U8, format!("u8(0_i64 - {a})")),
             "convert i64 to u8" => return (U8, format!("u8(255_i64 + {a})")),

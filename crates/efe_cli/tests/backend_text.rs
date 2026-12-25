@@ -1762,7 +1762,7 @@ fn goes_through_every_golden() {
 /// The same seed gives the same program on every system.
 #[test]
 fn random_programs_are_the_same_everywhere() {
-    const HASHES: [u64; 2] = [0x7aed_3acb_0610_0082, 0x54f2_76e5_c2ad_a735];
+    const HASHES: [u64; 2] = [0x7b3e_21f7_bce6_4a2d, 0xa39f_a637_1298_fa54];
     for (seed, hash) in SEEDS.into_iter().zip(HASHES) {
         let sample = sample(seed);
         sample.guard(|| {
