@@ -1243,6 +1243,197 @@ fn the_checker_refuses_the_same_unwind_records() {
     });
 }
 
+/// A right table of six functions, each 2 bytes after the one before, and the bytes of six
+/// records. The functions have these in order, or from the last to the first.
+fn six_functions(upwards: bool) -> (Vec<u8>, Vec<[i32; 3]>) {
+    let record = |i: i32| 8 * if upwards { i } else { 5 - i };
+    let entries = (0..6).map(|i| [10 * i, 10 * i + 8, record(i)]);
+    (BACKEND.repeat(6), entries.collect())
+}
+
+/// Every rule holds for the first, a middle and the last entry of a table, and the message
+/// names the right one. Each case breaks one rule in one entry of [`six_functions`].
+fn broken_at_each_place() -> Vec<Broken> {
+    let mut out: Vec<Broken> = Vec::new();
+    for n in [1, 4, 6] {
+        let i = n - 1;
+        let mut add = |records: &[u8], entries: &[[i32; 3]], field: usize, why: String| {
+            let line = 40 + 3 * i + field;
+            out.push((records.to_vec(), entries.to_vec(), why, n, line));
+        };
+        let its = format!("the unwind record of entry {n} of .pdata");
+        let short = format!("{its} has a prologue of 4 bytes, and the function has 3");
+
+        // One of its three numbers.
+        let (records, entries) = six_functions(true);
+        let [start, end, record] = entries[i];
+        let outside = format!("entry {n} of .pdata starts outside .text");
+        let empty = format!("entry {n} of .pdata ends where it starts, or before");
+        let none = format!("entry {n} of .pdata has no unwind record in .xdata");
+        let grid = format!(
+            "{its} is at {} in .xdata, and it must be at a multiple of 4",
+            record + 2
+        );
+        for (entry, field, why) in [
+            ([63, 64, record], 0, &outside),
+            ([-1, end, record], 0, &outside),
+            ([start, start, record], 1, &empty),
+            (
+                [start, 64, record],
+                1,
+                &format!("entry {n} of .pdata ends outside .text"),
+            ),
+            ([start, end, 48], 2, &none),
+            ([start, end, -4], 2, &none),
+            ([start, end, record + 2], 2, &grid),
+            ([start, start + 3, record], 2, &short),
+        ] {
+            let mut entries = entries.clone();
+            entries[i] = entry;
+            add(&records, &entries, field, why.clone());
+        }
+        if n > 1 {
+            let mut entries = entries.clone();
+            entries[i][0] = entries[i - 1][1] - 1;
+            let why = format!("entry {n} of .pdata starts before the end of entry {i}");
+            add(&records, &entries, 0, why);
+        }
+        // All have one record, and only this function is too short for it.
+        let mut entries: Vec<_> = entries.iter().map(|e| [e[0], e[1], 0]).collect();
+        entries[i][1] = start + 3;
+        add(&records, &entries, 2, short);
+
+        // One byte of its record, which is after all the right ones or before them.
+        for upwards in [true, false] {
+            let (good, entries) = six_functions(upwards);
+            let at = usize::try_from(entries[i][2]).expect("a small place");
+            let left = good.len() - at;
+            for (byte, value, why) in [
+                (0, 9, "starts with the byte 9, and it must be 1".to_owned()),
+                (
+                    2,
+                    255,
+                    format!("has 516 bytes with its steps, and .xdata ends after {left}"),
+                ),
+                (
+                    3,
+                    0,
+                    "has a step of kind 3, and names no frame register".to_owned(),
+                ),
+                (
+                    3,
+                    4,
+                    "names the frame register 4, and it must be 5, which is rbp".to_owned(),
+                ),
+                (
+                    4,
+                    5,
+                    "has step 1 at 5, and its prologue ends at 4".to_owned(),
+                ),
+                (
+                    5,
+                    1,
+                    "has kind 1 in step 1, and a step's kind must be 0, 2 or 3".to_owned(),
+                ),
+            ] {
+                let mut records = good.clone();
+                records[at + byte] = value;
+                add(&records, &entries, 2, format!("{its} {why}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_rule_holds_for_the_first_a_middle_and_the_last_entry() {
+    on_large_stack(|| {
+        let folder = Folder::new("places");
+        for upwards in [true, false] {
+            let (records, entries) = six_functions(upwards);
+            let text = with_record(&records, &entries);
+            let file = folder.write(&text).expect("a right table");
+            matches(&object(&text), &file).expect("a sound program");
+        }
+        for (records, entries, why, _, line) in broken_at_each_place() {
+            let error = folder
+                .write(&with_record(&records, &entries))
+                .expect_err(&why);
+            assert_eq!(error, format!(": {why} (line {line} of the assembly text)"));
+        }
+    });
+}
+
+/// The same for the relocation that each field needs: another kind, and none. Without one,
+/// the line is that of the entry's first.
+#[test]
+fn every_field_needs_its_relocation_in_every_entry() {
+    let (records, entries) = six_functions(true);
+    let text = with_record(&records, &entries);
+    on_large_stack(|| {
+        let folder = Folder::new("each_field");
+        for n in [1, 4, 6] {
+            for (k, what) in ["start", "end", "unwind record"].into_iter().enumerate() {
+                let field = 3 * (n - 1) + k;
+                let symbol = if k == 2 { "unwind.0" } else { "_start" };
+                let line = 40 + field;
+                let own = format!("reloc .pdata {} rva32 {symbol} line {line}\n", 4 * field);
+                assert_eq!(text.matches(&own).count(), 1, "{own}");
+                let first = 40 + 3 * (n - 1) + usize::from(k == 0);
+                for (other, line) in [
+                    (own.replace("rva32", "rel32"), line),
+                    (String::new(), first),
+                ] {
+                    let error = folder
+                        .write(&text.replacen(&own, &other, 1))
+                        .expect_err("it needs one");
+                    assert_eq!(
+                        error,
+                        format!(
+                            ": entry {n} of .pdata has no Rva32 relocation for its {what} (line {line} of the assembly text)"
+                        )
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// The tests' own checker refuses the same tables. Each is put into the finished program of
+/// the right one.
+#[test]
+fn the_checker_refuses_the_same_entries() {
+    on_large_stack(|| {
+        let folder = Folder::new("checked_places");
+        let (records, entries) = six_functions(true);
+        let good = folder
+            .write(&with_record(&records, &entries))
+            .expect("a right table");
+        let image = pe_image::check(&good).expect("a sound program");
+        let place = |name: &str| image.section(name).expect("it is there");
+        let (table, xdata) = (place(".pdata"), place(".xdata"));
+        let xdata_at = i32::try_from(xdata.rva).expect("small");
+        let with = |records: &[u8], entries: &[[i32; 3]]| {
+            let mut file = good.clone();
+            file[xdata.at..xdata.at + records.len()].copy_from_slice(records);
+            let numbers = entries
+                .iter()
+                .flat_map(|e| [0x1000 + e[0], 0x1000 + e[1], xdata_at + e[2]]);
+            let bytes: Vec<u8> = numbers.flat_map(i32::to_le_bytes).collect();
+            file[table.at..table.at + bytes.len()].copy_from_slice(&bytes);
+            file
+        };
+        assert_eq!(with(&records, &entries), good);
+        let (records, entries) = six_functions(false);
+        pe_image::check(&with(&records, &entries)).expect("the other right table");
+        for (records, entries, why, ..) in broken_at_each_place() {
+            let error = pe_image::check(&with(&records, &entries)).expect_err(&why);
+            let of_the_table = error.contains("unwind record") || error.contains("is out of place");
+            assert!(of_the_table, "{error} for {why}");
+        }
+    });
+}
+
 /// The record of every function that Efe's backend writes: `push rbp; mov rbp, rsp`.
 const BACKEND: [u8; 8] = [1, 4, 2, 5, 4, 3, 1, 0x50];
 
