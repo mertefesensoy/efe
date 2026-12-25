@@ -2520,7 +2520,11 @@ constants as patterns, unreachable arms, and the example.
   liveness, like `If`'s or `For`'s; G2's `match` is one). Run the fuzzer
   with `EFE_MOVEFUZZ=20000` in release after changing the pass. A moved slot is `None` and a
   moved field `Value::Moved`: reading either must stay an internal error,
-  and `moves.rs`'s on/off test must keep passing. A new op that *checks* one
+  and `moves.rs`'s on/off test must keep passing. The same goes for anything
+  that shows or compares a value with a part missing (`Fail::moved`): never a
+  text for it. Writing a variable's own `local.get` back reads all of it (F19);
+  `put_back.rs` brings that bug back with `FORGET_PUT_BACK`, so that its programs
+  reach these errors. A new op that *checks* one
   part of a value against the others must count as looking at them
   (`CHECKED`, decision 292), and a new way to change a list, map or tensor
   must update its `misfits` index.
