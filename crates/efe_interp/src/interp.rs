@@ -274,7 +274,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let tag = layout.and_then(|layout| layout.variants.get(value.variant as usize));
                 match (tag.map(|v| v.name.as_str()), &*value.fields) {
                     (Some("Ok"), [_]) => Ok(None),
-                    (Some("Err"), [error]) => Ok(Some(format::value_text(error, self.m))),
+                    (Some("Err"), [error]) => format::value_text(error, self.m)
+                        .map(Some)
+                        .map_err(|e| self.fail(e, at)),
                     _ => Err(self.internal("invalid Result returned by main", at)),
                 }
             }
@@ -1304,7 +1306,8 @@ impl<'m, 'o> Interp<'m, 'o> {
     // ----- Values -----
 
     /// The value `v`: moved out of the frame on its last use (the op
-    /// running now is its last reader), shared otherwise.
+    /// running now is its last reader), shared otherwise. A part that moved
+    /// out of a list or map can get here as an item, and stops the run.
     fn get(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
         let own = fr.moves.takes(fr.at, v);
         let found = match fr.values.get_mut(v.0 as usize) {
@@ -1312,11 +1315,16 @@ impl<'m, 'o> Interp<'m, 'o> {
             Some(x) => x.clone(),
             None => None,
         };
-        found.ok_or_else(|| self.internal(&format!("value %{} is used before it has one", v.0), at))
+        match found {
+            Some(Value::Moved(_)) => Err(self.fail(Fail::moved(), at)),
+            Some(x) => Ok(x),
+            None => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
+        }
     }
 
     fn take(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
         match fr.values.get_mut(v.0 as usize).and_then(Option::take) {
+            Some(Value::Moved(_)) => Err(self.fail(Fail::moved(), at)),
             Some(x) => Ok(x),
             None => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
         }
@@ -1803,7 +1811,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .zip(&vals)
                     .map(|((l, _), v)| (l.as_deref(), v))
                     .collect();
-                let line = format::print_line(&pairs, self.m);
+                let line = format::print_line(&pairs, self.m).map_err(|e| self.fail(e, at))?;
                 writeln!(self.out, "{line}").map_err(output_error)?;
                 Ok(Value::Unit)
             }
@@ -2933,6 +2941,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         let mut work: Vec<Pair<'_>> = vec![(l, r, None)];
         while let Some((a, b, field)) = work.pop() {
             match (a, b) {
+                (Value::Moved(_), _) | (_, Value::Moved(_)) => return Err(Fail::moved()),
                 (Value::Enum(p), Value::Enum(q)) if p.def == q.def => {
                     if p.variant != q.variant {
                         return Ok(false);

@@ -1419,6 +1419,10 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     struct value or of a variable's struct. Reading all of `st` keeps every
     `st.…` path live; assigning `st.inner` ends `st.inner.s`; a value the
     next pass of a loop needs never moves.
+  - Putting a copy back reads all of it: with `let k = st; … st = k`, no part of
+    `st` that is read before the copy moves out, because `st` gets it back.
+  - A part that moved out never gets into any output. If the pass is ever wrong,
+    `print`, `str`, `==` and a map's key stop with an internal error.
   - Anything else that holds the value keeps it: the write copies.
     `Options::moves` turns moving off. A test runs the IR's programs and the
     examples both ways, and the owner's fuzzer (`movefuzz.rs`) random
@@ -2725,7 +2729,11 @@ The following are deliberately left out of v1:
     generator, with G1e's shapes, since G2a enums and `match` arms, and
     since G3a generic functions passing strings, structs and tensors, and
     since G3b a list pushed onto and walked, and a list of lists changed at
-    keys that may alias); in
+    keys that may alias, and in all three of its tests copies of whole variables
+    in an immutable `let` that go back, always, in one branch or in one pass of a
+    loop); in the crate's own tests, 31 programs around such copies, each run also
+    with moves off and with the bug F19 brought back, where nothing may show a
+    part that moved out; in
     `lets.rs`, known values that don't fit a typed use as compile errors and
     untyped ones as runtime errors, and weak top-level constants holding
     `u64` values; and, in the crate's own tests, the move analysis timed on
@@ -3125,6 +3133,7 @@ crates/efe_interp/         the interpreter
   src/parse.rs             parse_<type>: reading text as a value
   src/work.rs              a counter of comparisons for unit tests: checks must not walk a list's items
   src/testing.rs           runs an Efe program in a unit test
+  src/put_back.rs          copies of a variable that are put back (unit tests)
   tests/efe/               the random generator and the map's hash written in Efe, compared with rng.rs and map.rs
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
   tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types, maps and the boundary fuzzer
