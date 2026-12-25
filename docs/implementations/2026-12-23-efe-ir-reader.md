@@ -521,7 +521,10 @@ Run on Windows 11 with rustc 1.95.0:
   debug and 1,268 release tests pass, and 40,000 generated programs with new seeds (101001 to
   101006) give no finding. In the soundness mode `spec_text.rs` reports three values that don't
   fit their printed type. All come from `remove` of a value of unknown type, which PR 4i fixes.
-- **With #47 merged in** (`remove` of a value of unknown type): CHECKS
+- **With #47 merged in** (`remove` of a value of unknown type), at `04bc020`: those three are
+  gone. 1,275 debug and 1,276 release tests pass, and 40,000 generated programs with new seeds
+  (102001 to 102006) give no finding. Clippy and formatting are clean, the docs build, and it
+  builds on Rust 1.85.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
   other programs come back exactly, and 5,200 edited files give no internal error. It
   asked for the append above.

@@ -35,11 +35,11 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4e have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33 and #35 to #39 also passed the owner's
-Linux review, and so did #41. PRs 4f (#43) and 5 (#40) are left before the freeze. PR 5
-contains 4f. Its reader is written and passes the gate below; its last commit, the
-freeze, waits for the owner's review.
+PRs 1 to 4i have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45 and #47 also
+passed the owner's Linux review. PR 5 (#40) is left. It contains all of them. Its
+reader is written and passes the gate below; its last commit, the freeze, waits for
+the owner's review.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -52,6 +52,10 @@ freeze, waits for the owner's review.
 | 4c · Float bits and wrapping | [#38](https://github.com/mertefesensoy/efe/pull/38) | `c2b4fcb` |
 | 4d · Moves change nothing | [#39](https://github.com/mertefesensoy/efe/pull/39) | `5b77156` |
 | 4e · Order of constants | [#41](https://github.com/mertefesensoy/efe/pull/41) | `17c4f1f` |
+| 4f · Large integers | [#43](https://github.com/mertefesensoy/efe/pull/43) | `a24b0b4` |
+| 4g · Keys of another type | [#44](https://github.com/mertefesensoy/efe/pull/44) | `4ea7d75` |
+| 4h · Types at any depth, and the order of map values | [#45](https://github.com/mertefesensoy/efe/pull/45) | `a84474a` |
+| 4i · `remove` of an unknown value | [#47](https://github.com/mertefesensoy/efe/pull/47) | `1b29a85` |
 
 ## PR 1 · Repeated integer keys
 
