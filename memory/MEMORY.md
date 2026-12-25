@@ -2462,6 +2462,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 - **TODO:** a map literal, or a list literal of containers, doesn't compile as an
   argument whose type names `E`, as in `f(u8([1, 2]), ["a": u8([3, 4])])`. With the
   map in a `let` first it does. Found with decision 314.
+- **TODO:** `let a = p.a; p = p; p.a = push(a, i);` copies the list without need, and so
+  does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
+  growing with their square. The owner left it so with the fix of F19. Look at it again if a
+  real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
