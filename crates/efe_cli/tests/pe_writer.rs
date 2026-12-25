@@ -1236,9 +1236,6 @@ fn other_prologues() -> Vec<(Vec<u8>, String)> {
     }
     // The step before it, after one of kind 3.
     out.push((vec![1, 4, 3, 5, 4, 3, 2, 0x42, 1, 0x50, 0, 0], before(2, 2)));
-    out.push((vec![1, 4, 3, 5, 4, 3, 4, 0x30, 1, 0x50, 0, 0], before(0, 2)));
-    // The right two steps, and one more after them.
-    out.push((vec![1, 4, 3, 5, 4, 3, 1, 0x50, 1, 0x40, 0, 0], last(3)));
     // Another push, in the first step, in a middle one and in the last that isn't one of the two.
     out.push((vec![1, 4, 3, 5, 4, 0x40, 4, 3, 1, 0x50, 0, 0], push(4, 1)));
     for (at, register) in [(0, 15), (1, 0), (2, 5)] {
@@ -1248,6 +1245,8 @@ fn other_prologues() -> Vec<(Vec<u8>, String)> {
     }
     // More than one part. The message is that of the first: the offset, the end, the pushes.
     out.push((vec![1, 4, 2, 0x25, 4, 0x50, 1, 3], offset(2)));
+    out.push((vec![1, 4, 3, 5, 4, 3, 4, 0x30, 1, 0x50, 0, 0], before(0, 2)));
+    out.push((vec![1, 4, 3, 5, 4, 3, 1, 0x50, 1, 0x40, 0, 0], last(3)));
     out.push((vec![1, 4, 1, 5, 4, 3, 0, 0], last(1)));
     out.push((vec![1, 4, 2, 5, 4, 0x50, 3, 3], last(2)));
     out.push((
@@ -1854,7 +1853,15 @@ fn records_for_another_prologue_and_what_becomes_of_them() {
 fn the_checker_refuses_a_corrected_unwind_record() {
     on_large_stack(|| {
         let folder = Folder::new("corrected");
-        let mut file = folder.write(FRAMES).expect("it is written");
+        // The record twice, so that a field of 8 bytes has more than one place there.
+        let one = "section .xdata align 4 size 8\n  01 04 02 05 04 03 01 50\n";
+        assert_eq!(FRAMES.matches(one).count(), 1);
+        let two = one
+            .replace("size 8", "size 16")
+            .replace(" 50\n", " 50 01 04 02 05 04 03 01 50\n");
+        let mut file = folder
+            .write(&FRAMES.replace(one, &two))
+            .expect("it is written");
         let image = pe_image::check(&file).expect("a sound program");
         let place = |name: &str| image.section(name).expect("it is there");
         let (data, records) = (place(".data").rva, place(".xdata").rva);
@@ -1862,10 +1869,18 @@ fn the_checker_refuses_a_corrected_unwind_record() {
         let block = place(".reloc").at;
         let page = u32::try_from(records).expect("small").to_le_bytes();
         file[block..block + 4].copy_from_slice(&page);
-        assert_eq!(
-            pe_image::check(&file).err(),
-            Some(format!("the correction at {records:#x} is in .xdata"))
-        );
+        // The first place, two in the middle and the last. The lowest byte of the correction
+        // is that of its place in the page.
+        for at in [0, 1, 4, 8] {
+            file[block + 8] = at;
+            assert_eq!(
+                pe_image::check(&file).err(),
+                Some(format!(
+                    "the correction at {:#x} is in .xdata",
+                    records + usize::from(at)
+                ))
+            );
+        }
     });
 }
 
