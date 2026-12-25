@@ -41,8 +41,8 @@ passed the owner's Linux review. PR 5's reader passes the gate below, and its la
 commit declares `efe-ir 1` frozen.
 
 **Next action:** the tracks of the independent toolchain, each as a pull request of its
-own, in [this order](compiler.md#the-order-of-the-pull-requests). After the documents,
-packed `list[u8]` merges first. The executable writer's PR can be reviewed meanwhile.
+own, in [this order](compiler.md#the-order-of-the-pull-requests). After the documents
+comes the fix of F19, a bug of the interpreter, and then packed `list[u8]`. The executable writer's PR can be reviewed meanwhile.
 
 | PR | Merged as | Merge commit |
 |---|---|---|

@@ -101,7 +101,8 @@ enough. With `i32` and `u32` the products are below 2^64 and the sums below 2^12
   stays the same. This one doesn't change it, and does the same for the two contracts.
 - **Decision 321:** the order of the pull requests, in [`compiler.md`](../self-hosting/compiler.md#the-order-of-the-pull-requests).
   *The other choice* was to merge packed lists last, since the tracks don't need them for their results.
-  Decisions 223 and 232 had put them first, and the owner kept that.
+  Decisions 223 and 232 had put them first, and the owner kept that. The fix of F19 comes before them, in a pull
+  request of its own. The owner also confirmed that a rule of the two contracts changes only with their decision.
 - **Decisions 322 to 334** are the design's own. They get their numbers here, since the design comes to `main` here.
 - **The shared example stands in the contracts' text.** *The other choice* was a link to the tests' files, which
   aren't on `main` before the assembler and the writer are.
@@ -119,7 +120,6 @@ enough. With `i32` and `u32` the products are below 2^64 and the sums below 2^12
   `main`'s at d9fe969.
 - The quotes of F1, F17 and F18 are the specification's words. A script compared them, apart from line breaks.
 - Every link and anchor in the changed documents leads somewhere.
-
 - The README's checks before a pull request ran too, although no code changed. On
   Windows 11, `fmt`, `clippy` and `doc` are clean. `cargo test --workspace` has 1,310 tests that pass, none that fails,
   and the 2 that debug always ignores (the reader's rule files and `footprint`). The release command has 22 of 22, with
@@ -127,7 +127,18 @@ enough. With `i32` and `u32` the products are below 2^64 and the sums below 2^12
 
 **Not covered:** the design's listings and models weren't run again, and their figures belong to the older seeds that
 section 13 names. The whole design wasn't compared with decisions 305 to 315 line by line. The places above were found by
-a search and by two readers. No system but Windows was used here.
+a search and by two readers. Compared were weak tensors in section 4, map keys and empty containers in section 5, "Integers"
+and "Exact integer sums" in section 10, and the table in section 14. These parts weren't:
+
+- sections 1, 2, 3, 7, 8, 9 and 11 as a whole
+- section 4 but for weak tensors: the words, the codes, the header, the type nodes and what a container stores
+- section 5 but for map keys and empty containers: the layouts of every other value
+- section 6 but for F19: who holds what, updates in place, `push`, and how a value is freed
+- section 10 but for integers: the floats, and the order of additions (of it, only that `matmul` adds to `0.0`,
+  decision 309, was looked up)
+- section 12: the instructions, and what each increment needs (the table in section 14 names the increments)
+
+No system but Windows was used here.
 
 ## 7. Related Docs
 

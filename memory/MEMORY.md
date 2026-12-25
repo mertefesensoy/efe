@@ -19,8 +19,8 @@ programming language. The name is settled and final (decision 89): write
 
 **Next action:** the tracks of the independent toolchain, each as a draft PR of its own into
 `main` (decision 321). `docs/self-hosting/compiler.md` has their order and what each one
-needs. After the documents, packed `list[u8]` merges first, and the executable writer's PR
-can be reviewed meanwhile. The next free decision number is 335.
+needs. After the documents comes the fix of F19, a bug of the interpreter, and then packed
+`list[u8]`. The executable writer's PR can be reviewed meanwhile. The next free decision number is 335.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2428,15 +2428,16 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 320. **A PR that changes `docs/ir/efe-ir-1.md` says for each changed sentence why its
      meaning stays the same.** The owner's rule since the freeze. The PR of the
      toolchain's documents does the same for the two contracts.
-321. **The order of the toolchain's PRs,** the owner's: the documents, packed `list[u8]`,
-     the executable writer, the assembler, the check against `llvm-mc`, the backend's
+321. **The order of the toolchain's PRs,** the owner's: the documents, the fix of F19,
+     packed `list[u8]`, the executable writer, the assembler, the check against `llvm-mc`, the backend's
      increment 1, the math functions. Each is a draft PR of its own into `main`, the
      outside reviewer checks it, and the owner merges. Agents don't merge. The assembler
      merges without the 28 instructions and the AVX2 and F16C table that aren't written
      yet. Its PR lists them in `assembly.md`, with a test that each gives an error with
      its place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
      workflow of its own, and it never skips silently. `docs/self-hosting/compiler.md`
-     says what each PR needs. Record: `2026-12-25-toolchain-documents.md`.
+     says what each PR needs. A rule of `assembly.md` or `object.md` changes only with the
+     owner's decision. Record: `2026-12-25-toolchain-documents.md`.
 322. **The backend's design,** the owner's answers D1 to D11 in
      `docs/self-hosting/backend.md`, section 2: the module `raw`, plain reference counts
      with moves, two words for `unknown`, the interpreter's limits and error texts, SSE2
@@ -2457,7 +2458,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   before the backend's increment 8.
 - **TODO:** F19, an interpreter bug: `let saved = p; p.a = a + "x"; p = saved;` prints
   `P(a: <moved>, b: "two")` with status 0 if `p.a` was read before the copy was made. The
-  IR isn't affected. `movefuzz` never puts a kept copy back, so it can't find it.
+  IR isn't affected. `movefuzz` never puts a kept copy back, so it can't find it. The fix is
+  the next PR.
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.
