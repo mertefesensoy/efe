@@ -382,8 +382,10 @@ variable, and that their order doesn't matter. For the element type of a tensor 
 neither, and [PR 4j](2026-12-25-weak-integers.md) changes it. The section on calls now has the owner's
 rule: "they stay weak" speaks of a type variable `T` only, and two new points say how weak arguments alone
 settle an element-type variable `E`, and that the items of a container count like them. The sentence on
-empty containers is the owner's choice between two readings. `weak_arguments` and `weak_items` in
-`spec_text.rs` run a program for each sentence. An integer `matmul` was exact in the text already
+empty containers is the owner's choice between two readings. Two short sentences, at "Leaving `f`" and
+under "Checks", say that the weak items of a container are converted like a weak number there too: the
+owner asked for them, and PR 4j makes the seed do it at every place. `weak_arguments`, `weak_items` and
+`weak_items_in_a_body` in `spec_text.rs` run a program for each sentence. An integer `matmul` was exact in the text already
 ("**Integers** compute exactly"), and now it is in the seed (decision 315); `integer_products` checks it.
 
 **The freeze** (decision 316). The pinned copies of the goldens bind the reader only. The compiler may lower
