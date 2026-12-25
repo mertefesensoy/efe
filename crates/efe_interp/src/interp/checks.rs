@@ -92,6 +92,16 @@ impl Vote {
     }
 }
 
+/// The vote on `var`. A function has few variables, so a list of them does.
+fn vote_of(votes: &mut Vec<(DefId, Vote)>, var: DefId) -> &mut Vote {
+    let at = votes.iter().position(|(v, _)| *v == var);
+    let at = at.unwrap_or_else(|| {
+        votes.push((var, Vote::default()));
+        votes.len() - 1
+    });
+    &mut votes[at].1
+}
+
 /// `first`, `second`, … for the argument or field at `i`.
 pub(super) fn ordinal(i: usize) -> String {
     const WORDS: [&str; 10] = [
@@ -1025,12 +1035,12 @@ impl<'m> Interp<'m, '_> {
         for (ty, a) in named() {
             self.typed_elements(ty, a, env);
         }
-        let mut votes: HashMap<DefId, Vote> = HashMap::new();
+        let mut votes: Vec<(DefId, Vote)> = Vec::new();
         for (ty, a) in named() {
             let mut open = false;
             self.elements_of(ty, a, |var, dt| {
                 if !env.dtypes.contains_key(&var) {
-                    votes.entry(var).or_default().float |= dt == RtDt::WeakFloat;
+                    vote_of(&mut votes, var).float |= dt == RtDt::WeakFloat;
                     open = true;
                 }
             });
@@ -1042,13 +1052,14 @@ impl<'m> Interp<'m, '_> {
                     let Dt::Param(var) = want.dtype else {
                         continue;
                     };
-                    let vote = votes.entry(var).or_default();
+                    let vote = vote_of(&mut votes, var);
                     vote.above_f32 |= t.is_float() && t.needs_f64();
                     vote.above_i64 |= t.weak_int_type() == Some(Dtype::U64);
                 }
                 _ => {
                     for l in self.types.leaves(a).iter() {
-                        if let Some(vote) = l.meets(ty).and_then(|var| votes.get_mut(&var)) {
+                        let Some(var) = l.meets(ty) else { continue };
+                        if let Some((_, vote)) = votes.iter_mut().find(|(v, _)| *v == var) {
                             let above = |d| l.refuses(ElemType::Num(d));
                             vote.above_f32 |= l.number.is_float() && above(Dtype::F32);
                             vote.above_i64 |= l.number.is_int() && above(Dtype::I64);
@@ -1081,7 +1092,9 @@ impl<'m> Interp<'m, '_> {
         }
         let (mut binds, mut deferred) = (Binds::new(), Vec::new());
         let mut own = Env::default();
-        for (k, (p, a)) in f.params.iter().zip(&args).enumerate() {
+        // Only a type variable needs to know what every argument carries.
+        let generic = !f.type_params.is_empty();
+        for (k, (p, a)) in f.params.iter().zip(&args).enumerate().filter(|_| generic) {
             // What doesn't fit is reported where the argument is checked.
             let got = self.types.of_value(a);
             let _ = self.fit(&p.ty, &got, &mut own, &mut deferred, &mut binds, k);
