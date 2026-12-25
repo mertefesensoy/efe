@@ -1029,32 +1029,37 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 
 ### G3
 
-**What is in** (35fc92d and 0a446ad; its plan is 0ae5601):
+**What is in** (35fc92d, 0a446ad and 9d00b42; its plan is 0ae5601):
 
 - A function with an `N` of 4,096 bytes or more has a stack probe: a store for each whole page up to 36,848, and from 36,864 on a loop. No older golden changed by a byte.
 - The refusal of large frames is gone, in the program and in the runtime. `raw.s` keeps its limit of 4,080 bytes, which `cut.efe` checks, because nobody writes probes there.
-- **The scan refuses an `N` that is no multiple of 16,** and an address for Windows that lies in the words of its call (section 6 of the design). Its rule on the probe itself was there already.
+- **The scan refuses an `N` that is no multiple of 16,** and an address for Windows that lies in the words of its call (section 6 of the design). It also refuses a call of Windows from a frame below 48 bytes, and 8 more for each argument after the fourth (section 11).
+  `cut.efe` demands the 48 as well, but not the 8 more. The scan takes the number of arguments from the highest `[rsp + n]` in the function, because the text doesn't say how many the called function has. Its rule on the probe itself was there already.
 
 **The owner's five points** (Windows, debug, except where it says release):
 
 | Point | How |
 |---|---|
-| **1. The scan** refuses an `N` that isn't a multiple of 16, and one and two missing pages | **Text,** on every system. Planted in the whole text of the native test: 65,960 and 65,976; a loop that ends at 61,440 and at 57,344; of the stores of 36,848, one and two missing. Each is one finding, on the right line. 4,095, 8,191 and 40 are planted cases too |
-| **2. The text of the largest frame** goes through the scan | **Text,** on every system, and again in the native test before it is assembled |
+| **1. The scan** refuses an `N` that isn't a multiple of 16, and one and two missing pages | **Text.** Planted in the whole text of the native test: 65,960 and 65,976; a loop that ends at 61,440 and at 57,344; of the stores of 36,848, one and two missing. Each is one finding, on the right line. 4,095, 8,191 and 40 are planted cases too |
+| **2. The text of the largest frame** goes through the scan | **Text,** and again in the native test before it is assembled |
 | **3. `N` of 4,080, 4,096, 36,848, 36,864 and 65,968** | **Native,** each with 1,000 calls open and then the report of the 1,001st, equal to the interpreter's. 65,968 is accepted, so no smaller one was needed. The sizes come from the test's option. Without the probes, the last three crash with 0xC0000005 |
-| **4. The limit of 64 MiB** | **Native, with real frames,** in release: a recursion with an `N` of 65,968, by a call with 8,240 arguments. It runs with 1,000 calls open, and reports the 1,001st from down there, once as a call of `f` and once of the function with the 8,240. With 8,241 arguments `N` is 65,984. That is refused, and the message names `f`. The same for a `main` with 65,904 that calls itself, directly and through another function, though there only the stop is reached, not a return; 65,920 is refused, with `main` in the message. **Native, with the option:** a program that needs exactly 2^26 bytes. **Only the message, on every system:** exactly 2^26 bytes are accepted and 16 more refused, with the frame that grows before the recursion, behind it, and in `main` |
+| **4. The limit of 64 MiB** | **Native, with real frames,** in release: a recursion with an `N` of 65,968, by a call with 8,240 arguments. It runs with 1,000 calls open, and reports the 1,001st from down there, once as a call of `f` and once of the function with the 8,240. With 8,241 arguments `N` is 65,984. That is refused, and the message names `f`. The same for a `main` with 65,904 that calls itself, directly and through another function, though there only the stop is reached, not a return; 65,920 is refused, with `main` in the message. **Native, with the option:** a program that needs exactly 2^26 bytes. **Only text:** exactly 2^26 bytes are accepted and 16 more refused, with the frame that grows before the recursion, behind it, and in `main` |
 | **5. The old refusal** | Nothing in the backend or the tests has it any more. The record names it once, as history |
+
+The rows with text are tests for every system, but so far they ran only on Windows: nothing of G3 is pushed, so CI hasn't seen it.
 
 **What a run alone notices.** The native tests put each text through the scan first, so a planted fault stops there. With the scan switched off (by hand, release):
 
 | Fault | A run alone |
 |---|---|
 | No probe; three or four pages missing in the loop; the stores from the bottom up | Crashes |
-| One or two pages missing in the loop; one store missing; the probe after `sub rsp` | **Runs.** Only the scan and the golden notice it |
+| One or two pages missing in the loop; one store missing | **Runs.** Only the scan and the golden notice it |
+| The probe after `sub rsp` | **Runs** too. `frames` still fails, but only in its second half: it takes out what stands before `sub rsp`, so nothing is taken out and nothing crashes |
 
 - **Real programs at the limit don't show that the bound is exact.** 1 MiB of the 64 is kept for Windows, so a need that is computed too low by less than that wouldn't crash either. That the number is right
   rests on G2's tests, and on `needs_the_stack_of_the_text`, which counts it once more from the printed text.
-- **22 faults,** one at a time, in release (`rest\f_g3.py`), on 35fc92d. One wasn't noticed: the option could make a frame smaller. 0a446ad has the test for it, and there it is noticed. The other 21 are noticed on every system.
+- **24 faults,** one at a time (`rest\f_g3.py`): 22 on 35fc92d in release, and two for the call of Windows on 9d00b42 in debug. One wasn't noticed: the option could make a frame smaller. 0a446ad has the test for it, and there it is noticed.
+  Each is noticed by a test in `backend_text.rs`, so none needs a native run.
 
 **Different from the plan:**
 
@@ -1062,13 +1067,17 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
   is as large, and `f` only gets 65,904. Now `f` has one parameter, and calls the function with 8,240 at its deepest point.
 - `marks_stand_in_one_file` is `marks_stand_in_their_files` now: `body.efe` may have `# plain` on the one line of the loop, as section 6 says.
 
-**Whole suite:** `cargo test --workspace` on 0a446ad: 1,283 passed, none failed, 5 ignored (Windows, debug, through `heavy.sh`, 416 s with the build). After it, only this record changed. The five are `footprint`, the two of G2, and the two real programs.
-The four ignored ones of the backend passed in release on the same commit: 34 s for the three in `backend_run`, 43 s for the one in `backend_text`, 89 s with the build. The two new ones alone take 20 s. **CI's release step runs them by itself on Windows.**
+**Whole suite:** `cargo test --workspace` on 9d00b42: 1,283 passed, none failed, 5 ignored (Windows, debug, through `heavy.sh`, 611 s with the build). After it, only this record changed. The five are `footprint`, the two of G2, and the two real programs.
+The four ignored ones of the backend passed in release on the same commit: 39 s for the three in `backend_run`, 41 s for the one in `backend_text`, 90 s with the build. The two new ones alone took 20 s on an earlier commit. **CI's release step will run them by itself on Windows.**
 
 **Time:** in debug, each file with and without G3's tests, one after the other. `backend_text`: 45 and 46 s against 43 and 38. `backend_run`: 95, 171 and 148 s against 89, 177 and 103. Other sessions were building
-meanwhile, so the numbers for `backend_run` are rough. So G3 adds 3 to 8 s on every system. On Windows the native file took 5 s more in the quietest pair. In the other two the difference was -6 and +45 s, so there the load hides it.
+meanwhile, so the numbers for `backend_run` are rough. On `backend_text`, which every system runs, G3 adds 3 to 8 s here. On Windows the native file took 5 s more in the quietest pair. In the other two the difference was -6 and +45 s, so there the load hides it.
 
-**Not checked:** anything of this on another processor or an older Windows; the real programs in a debug build; the native part on Linux or macOS, where these tests don't exist.
+**Not checked:**
+
+- Anything of G3 on Linux or macOS. Its text tests are for them too, and the native ones don't exist there. Nothing ran on another processor or an older Windows either.
+- **A function of the runtime with a frame of 4,096 bytes or more.** None has one, and the test's option reaches only the program. That it would get a probe is read: the same code prints both.
+- The real programs in a debug build.
 
 ## 7. Related Docs
 
