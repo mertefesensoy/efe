@@ -550,7 +550,9 @@ fn a_mutated_file_is_an_error_or_comes_back() {
             .ok()
             .map(|v| v.parse::<u64>().expect(name))
     };
-    let count = number("EFE_IRFUZZ").unwrap_or(60);
+    // Few, so that these tests stay under about a minute on the slowest CI job
+    // (decision 281).
+    let count = number("EFE_IRFUZZ").unwrap_or(10);
     let seed = number("EFE_IRFUZZ_SEED").unwrap_or(0x2545_F491_4F6C_DD1D);
     // A normal run takes the short goldens, which hold every form but few of
     // each. A long one takes all.

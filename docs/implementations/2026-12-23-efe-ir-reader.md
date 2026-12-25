@@ -212,9 +212,22 @@ included:
 Four times the lines in one body took 5 times as long, which included the quadratic
 append above. Those rows are from before it was fixed. A body of 80,010 lines (3.7 MB)
 took 161 s before and 54 s after, one run each beside other builds, and the largest
-golden 0.99 and 0.93 s, medians of 7. The tests take 26 s in debug, on 4 threads. In CI, at
-`c49e80b`, they take 34.8 s on Windows, 44.2 s on Ubuntu and 51.9 s on macOS, below the owner's
-limit of about 60.
+golden 0.99 and 0.93 s, medians of 7. The tests take 26 s in debug, on 4 threads.
+
+In CI the same tests vary by a factor of two between runs, with the machine they get. The
+slowest job went over the owner's limit of about 60 s in four runs, in debug:
+
+| Commit | Windows | Ubuntu | macOS |
+|---|---|---|---|
+| `c49e80b` | 34.8 s | 44.2 s | 51.9 s |
+| `03d715c` | 55.7 s | 63.3 s | 41.5 s |
+| `5dbc530` | 49.8 s | 29.6 s | 69.5 s |
+| `08d8867` | 78.6 s | 44.2 s | 48.0 s |
+| `cdecc7c` | 79.9 s | 29.9 s | 57.0 s |
+
+So a normal run now changes 40 files at random and not 240 (decision 281: fewer mutations, never
+fewer goldens). That takes 28% off the CPU time of these tests here: 208 s against 289, means of
+3 runs each. The long run with 10,000 changed files stays as it was.
 
 The IR of a program is 3 to 4 times its source (`enums.efe`: 10,789 bytes to
 31,526). A reader of about 60 KB would give roughly 200 KB of IR, which the
