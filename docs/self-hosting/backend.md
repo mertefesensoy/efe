@@ -942,7 +942,9 @@ changes.
    in these ways and no other: `push rbp`, `mov rbp, rsp`, `sub rsp, N` with a number,
    `lea rsp, [rbp]`, and `pop rbp` right before `ret`. Section 11 asks the same of `raw.s`. Any other
    instruction with one of them outside of an address is an error, such as `mov rbp, rax`, and so is
-   any other `push` or `pop`.
+   any other `push` or `pop`. **The prologue stands once in each function:** `push rbp` right after
+   its label, `mov rbp, rsp` right after that, and at most one `sub rsp, N`. A second `push rbp` or
+   `mov rbp, rsp` would make `ret` jump to a wrong address.
 
    **Another place gets an address in the frame only by one of these lines:**
 
@@ -960,9 +962,10 @@ changes.
 
    **No operand touches the saved `rbp` or the return address,** the 16 bytes from `[rbp]` on. If a
    home were stored there, `pop rbp` would put an object's address into `rbp`, and the caller would
-   look for its homes inside that object. So an operand that starts from `rbp` ends at or below it,
-   or starts at `[rbp + 16]` or above. One that starts from `rsp` lies within the `N` bytes of the
-   function's own `sub rsp, N`. (`lea` touches nothing. A report reads the chain of frames from
+   look for its homes inside that object. So an operand that starts from `rbp` starts at `[rbp + 16]`
+   or above, or lies within the `N` bytes below `[rbp]`, where `N` is that of the function's own
+   `sub rsp, N`. One that starts from `rsp` lies within the same bytes. Without a `sub rsp` there are
+   none. This holds for the stores of a stack probe too, which stand before it. (`lea` touches nothing. A report reads the chain of frames from
    `rax`, with the mark `# plain`.)
 
    **Bytes in `.text` are an error,** because an instruction written with `.byte` has no operand to
@@ -2825,7 +2828,7 @@ reads another syntax and may choose other encodings.
 | That it notices a mistake with a part, a key or an operand | 76 mistakes, one at a time, in three programs: nine with parts and keys, such as a write that forgets the old part, or a `remove` that forgets the key; 61 operands of 30 ops in the wrong column of section 6's table; six kinds of types taken as ones without a count | The run faults or leaves objects each time. The checker of the steps sees none of the 76 |
 | A write over a part that moved out | The listing of section 6 in assembly, six passes of a loop: a struct held once, one that becomes shared, and without the test for 0 | Right with no copy, right with one copy, and an access violation |
 | The table of linear loops | Items copied by the model at 200 and 400 passes, for 16 loops | Linear as the table says. `a[i].xs` is not, and neither is `match` if the enum is dropped after it, nor `let w = p;` if `w.a` is used |
-| The second net for counts | A script, on 120 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, or to put bytes into `.text`; ten where a mark or a name excuses too much; 35 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 130 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
+| The second net for counts | A script, on 133 ways to reach a count, to free an object, to change or copy `rsp` and `rbp`, to change what is saved at `[rbp]`, to store below the frame, to print a second prologue, or to put bytes into `.text`; ten where a mark or a name excuses too much; 37 harmless pieces; the 397 lines of listings here, 2,303 lines of the files they come from, and from increment 1 as it stood on 2026-12-25 `raw.s`, two expected texts, and the whole text of a program with its runtime, 4,694 lines | All 143 found and nothing harmless. In the listings and in increment 1 only the places of the list. In the files also a test's own kernels, which aren't on the list, its calls of Windows and of the stub, and an older report that stored `rbp` in a variable. One more expected text of increment 1 has `raw.frame()` in a function of its own, which is found. The checker's 47 lines: 42 found. The other five are an address moved by another instruction, four times, and `call rax` |
 | The test on the backend's source, for marks | The same script, on four small files made up for it, since there is no source yet | A mark in the wrong file found, four times. One put together from pieces isn't |
 | The third net for counts | A script, on 42 right functions in Efe on `raw`: a `push`, an allocator, a hash, output, reading, `remove`, layout tables, a tensor's numbers, two kernels, the last byte of a text, the places of a report, a new object, also in a block from a free list or a chunk, a helper that calls `drop`, and a copy and a walk with a part that is 0. Also on the runtime of increment 1 as it stood on 2026-12-25 | All accepted, with `plain` and `numbers` each in its own files |
 | The same with a mistake | The 14 earlier ones, 25 of the checker's and 49 more, each in a file that may call `plain`, `numbers`, `fresh` and `link`, and in one that may not | In the file that may: 14, 19 and 27 found. In the other: 14, 20 and 33. What passes is on the third net's list in section 6 |
