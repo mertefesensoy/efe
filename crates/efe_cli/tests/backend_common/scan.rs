@@ -235,6 +235,13 @@ fn probe(sub: &str, found: &[&str]) -> Vec<String> {
     ]
 }
 
+/// Both, for the text of a program: `plain` is the only mark that it has so far.
+pub fn program(text: &str) -> Vec<String> {
+    let mut out = scan(text, &["plain"]);
+    out.extend(ways(text));
+    out
+}
+
 /// Whether a directive that changes the section goes to `.text`. `None` for any other line.
 fn section(st: &str) -> Option<bool> {
     let first = st.split(' ').next().unwrap_or("");

@@ -5,8 +5,10 @@ mod backend_common;
 
 use std::path::Path;
 
-use backend_common::planted::{BODY, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS};
-use backend_common::scan::{scan, ways};
+use backend_common::planted::{
+    BODY, CRASHED, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS,
+};
+use backend_common::scan::{self, scan, ways};
 use backend_common::{
     Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
     functions, golden, modules, on_stack, program, program_part, raw, real_runtime, repository,
@@ -26,8 +28,7 @@ fn the_text_of_a_program() {
     let slice = program(&text(&file("slice.efe")));
     let got = compile(&[slice.clone(), slice]);
     let part = program_part(&got[0]);
-    assert_eq!(scan(&part, &["plain"]), Vec::<String>::new());
-    assert_eq!(ways(&part), Vec::<String>::new());
+    assert_eq!(scan::program(&part), Vec::<String>::new());
     golden("slice.s", &part);
     assert!(got[0] == got[1], "the same program gave two texts");
 }
@@ -42,8 +43,7 @@ fn the_text_of_calls() {
     let shapes = "pub fn area(side: i64) -> i64 { side + 2147483648 }\n";
     let got = compile(&[modules("main.efe", main, &[("geo.shapes", shapes)])]);
     let part = program_part(&got[0]);
-    assert_eq!(scan(&part, &["plain"]), Vec::<String>::new());
-    assert_eq!(ways(&part), Vec::<String>::new());
+    assert_eq!(scan::program(&part), Vec::<String>::new());
     golden("calls.s", &part);
 }
 
@@ -253,6 +253,15 @@ fn the_scan_follows_every_way() {
             Vec::<String>::new(),
             "{piece}"
         );
+    }
+}
+
+/// Each program that crashed is found by the rule that was made for it, and by no other one.
+/// So the test fails without that rule.
+#[test]
+fn the_scan_finds_what_crashed() {
+    for (want, text) in CRASHED {
+        assert_eq!(scan::program(text), [want]);
     }
 }
 

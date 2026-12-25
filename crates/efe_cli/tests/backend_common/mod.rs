@@ -308,8 +308,7 @@ pub fn well_formed(text: &str) {
         let at = code.iter().position(|st| *st == label).expect("its label");
         assert_eq!(code[at + 1..at + 3], ["push rbp", "mov rbp, rsp"], "{name}");
     }
-    assert_eq!(scan::scan(text, &["plain"]), Vec::<String>::new());
-    assert_eq!(scan::ways(text), Vec::<String>::new());
+    assert_eq!(scan::program(text), Vec::<String>::new());
     for line in text
         .lines()
         .filter_map(|l| l.trim().strip_prefix("sub rsp, "))

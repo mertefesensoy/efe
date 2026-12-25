@@ -514,3 +514,97 @@ pub const RIGHT: [&str; 17] = [
     "P\n  mov rcx, rbp\n  lea rax, [rbp - 36864]\n.L7:\n  sub rcx, 4096\n  \
          mov dword ptr [rcx], eax   # plain\n  cmp rcx, rax\n  jne .L7\n  sub rsp, 36864\nX",
 ];
+
+/// **Crashed with 0xc0000005 in a native program:** the three that the design's seventh check
+/// ran, each with the one line that the scan has to say. The first copies `rbp` without a stack
+/// probe and overwrites its own return address. The second overwrites the one of `fn.main`,
+/// above its own frame. The third runs into `fn.g`, whose `ret` takes a home for an address.
+///
+/// These are all functions of each program but its `_start`, which called Windows itself. The
+/// scan refuses that as well, and here it would hide the line that matters.
+pub const CRASHED: [(&str, &str); 3] = [
+    (
+        "17: mov rcx, rbp: a copy of `rbp` without a stack probe",
+        "\
+.intel_syntax noprefix
+.text
+.p2align 4, 0xcc
+fn.main:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  xor edx, edx
+  call fn.f
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.p2align 4, 0xcc
+fn.f:
+  push rbp
+  mov rbp, rsp
+  mov rcx, rbp
+  mov qword ptr [rcx + 8], rdx
+  lea rsp, [rbp]
+  pop rbp
+  ret
+",
+    ),
+    (
+        "18: mov qword ptr [rbp + 72], rdx: a store above the function's frame",
+        "\
+.intel_syntax noprefix
+.text
+.p2align 4, 0xcc
+fn.main:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  xor edx, edx
+  call fn.f
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.p2align 4, 0xcc
+fn.f:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  mov qword ptr [rbp + 72], rdx
+  lea rsp, [rbp]
+  pop rbp
+  ret
+",
+    ),
+    (
+        "19: call fn.g: a function that runs into the next one",
+        "\
+.intel_syntax noprefix
+.text
+.p2align 4, 0xcc
+fn.main:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  xor edx, edx
+  call fn.f
+  lea rsp, [rbp]
+  pop rbp
+  ret
+.p2align 4, 0xcc
+fn.f:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  mov rax, rdx
+  call fn.g
+.p2align 4, 0xcc
+fn.g:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 48
+  lea rsp, [rbp]
+  pop rbp
+  ret
+",
+    ),
+];

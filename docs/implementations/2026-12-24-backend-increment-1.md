@@ -834,6 +834,9 @@ numbers of the lines that say so, and 17 right ones, with frames on both sides o
 - 45 faults in the scan, one at a time in a copy (`rest\plant_scan.py`). At first four in the probe weren't noticed, and got cases. All 45 are now.
 - 80,000 random texts of one or two functions with up to four changes each, against the author's script (`rest\cmp.py`). What that refuses, this refuses too. This
   one refuses 2,025 more: code before the first label, but for one text with a `.text` between two lines of the probe.
+- **The three programs that crashed with `0xc0000005`** in that check (`_lead\probes\backend-check7\a`) are a group of their own, `CRASHED`, at the owner's wish. Their
+  functions go through the same call as the text of every program, `scan::program`. Each gives exactly one line, that of the rule made for it. Without the rule the test fails
+  (tried in a copy, for each of the three).
 - An empty line or a comment between `fn.f:` and `push rbp` doesn't hide the function's `N`. Two wrong cases and two right ones say so.
 
 **The second: a second `runtime error:` starts on a new line,** if a check of the runtime fails in the middle of an ordinary report (section 9, 5bdfcf5). A
