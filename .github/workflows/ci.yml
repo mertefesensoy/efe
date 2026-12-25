@@ -48,6 +48,10 @@ jobs:
       # not depend on the build or the platform either.
       - name: Depth limits and zeros in a release build
         run: cargo test --release -p efe_interp --test limits --test zeros
+      # Programs with thousands of blocks take minutes in a debug build, so these
+      # tests are ignored there. Those of `backend_run` exist only on Windows.
+      - name: Large block tests of the backend in a release build
+        run: cargo test --release -p efe_cli --test backend_run --test backend_text -- --ignored
       - name: cargo doc
         run: cargo doc --workspace --no-deps
         env:
