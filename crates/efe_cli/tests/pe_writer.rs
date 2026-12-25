@@ -7,7 +7,8 @@
 //!
 //! Two tests make their own objects. `EFE_PEFUZZ` sets how many (24 by default, and twice
 //! as many changed texts), `EFE_PEFUZZ_SEED` the seed: `$env:EFE_PEFUZZ = "2000";
-//! cargo test --release -p efe_cli --test pe_writer fuzz -- --nocapture`.
+//! cargo test --release -p efe_cli --test pe_writer fuzz -- --nocapture`. The seed can't be 0,
+//! from which this kind of generator makes nothing but zeros.
 
 mod pe_image;
 
@@ -2577,6 +2578,7 @@ fn fuzzing() -> (usize, u64, R) {
     let env = |name: &str| std::env::var(name).ok();
     let count = env("EFE_PEFUZZ").map_or(OBJECTS, |v| v.parse().expect("a number of objects"));
     let seed = env("EFE_PEFUZZ_SEED").map_or(0x9E37_79B9_7F4A_7C15, |v| v.parse().expect("a seed"));
+    assert_ne!(seed, 0, "the seed 0 gives only zeros");
     (count, seed, R(seed))
 }
 
@@ -2993,9 +2995,8 @@ fn with_a_change(r: &mut R, text: &str) -> String {
 fn with_a_record_changed(r: &mut R, text: &str) -> String {
     let section = |b: &[u8]| format!("section .xdata align 4 size {}\n{}", b.len(), rows(b));
     let sections = object(text).sections;
-    let Some((.., old)) = sections.into_iter().find(|s| s.0 == ".xdata") else {
-        return text.to_owned();
-    };
+    let records = sections.into_iter().find(|s| s.0 == ".xdata");
+    let old = records.expect("it has records").3;
     let mut new = old.clone();
     if r.rarely(4) {
         new.truncate(old.len() - 1 - r.n(8));
@@ -3021,25 +3022,31 @@ const RECORD_FAULTS: [&str; 10] = [
     "has a prologue of",
 ];
 
-/// Random changes to random texts, every fourth time to the unwind records only: an error with a message, or a sound program. The
-/// interpreter stopping would fail the test, and so would a file after an error. Nothing
-/// that comes out here is run.
+/// Random changes to random texts: an error with a message, or a sound program. Every fourth
+/// time only the unwind records change, if there are any. The interpreter stopping would fail
+/// the test, and so would a file after an error. Nothing that comes out here is run. A change
+/// can put in what was there already, and such a text is only counted.
 #[test]
 fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
     let (count, seed, mut r) = fuzzing();
     on_large_stack(|| {
         let folder = Folder::new("changes");
-        let (mut sound, mut by_reader, mut by_writer) = (0, 0, 0);
+        let (mut sound, mut by_reader, mut by_writer, mut same) = (0, 0, 0, 0);
         let mut by_record: std::collections::BTreeMap<&str, usize> =
             RECORD_FAULTS.iter().map(|&f| (f, 0)).collect();
         for i in 0..2 * count {
-            let mut text = generated(&mut r, i % SHAPES);
-            if r.rarely(4) {
+            let before = generated(&mut r, i % SHAPES);
+            let mut text = before.clone();
+            if before.contains("section .xdata") && r.rarely(4) {
                 text = with_a_record_changed(&mut r, &text);
             } else {
                 for _ in 0..1 + r.n(3) {
                     text = with_a_change(&mut r, &text);
                 }
+            }
+            if text == before {
+                same += 1;
+                continue;
             }
             let name = format!("text {i} of seed {seed}");
             match folder.write(&text) {
@@ -3062,8 +3069,8 @@ fn fuzz_changed_texts_give_an_error_or_a_sound_program() {
             }
         }
         println!(
-            "seed {seed}: {sound} sound programs, {by_reader} refused by the reader, \
-             {by_writer} by the writer, of these for a broken unwind record: {by_record:?}"
+            "seed {seed}: {same} texts didn't change, {sound} sound programs, {by_reader} refused by \
+             the reader, {by_writer} by the writer, of these for a broken unwind record: {by_record:?}"
         );
         if count >= OBJECTS {
             assert!(sound.min(by_reader).min(by_writer) > 0, "a case is missing");
