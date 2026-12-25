@@ -25,7 +25,7 @@ impl Interp<'_, '_> {
             let mut map = MapVal::new(Rc::clone(k), Rc::clone(v));
             let mut it = vals.into_iter();
             while let (Some(key), Some(val)) = (it.next(), it.next()) {
-                map.insert(key, val);
+                map.insert(key, val)?;
             }
             return Ok(Value::Map(Rc::new(map)));
         }
@@ -34,7 +34,7 @@ impl Interp<'_, '_> {
         let mut i = 0;
         while let (Some(key), Some(val)) = (it.next(), it.next()) {
             let (key, val) = self.map_add(&mut map, key, val, i, "a map literal")?;
-            map.insert(key, val);
+            map.insert(key, val)?;
             i += 1;
         }
         Ok(Value::Map(Rc::new(map)))
@@ -119,7 +119,7 @@ impl Interp<'_, '_> {
                 } else {
                     b
                 };
-                fresh.insert(a, b);
+                fresh.insert(a, b)?;
             }
             *map = fresh;
         }
@@ -192,6 +192,10 @@ impl Interp<'_, '_> {
         found: bool,
     ) -> Option<Fail> {
         let plain = matches!(key, Value::Tensor(_) | Value::Str(_));
+        // A key that lost a part equals none, so it would only seem to be missing.
+        if !found && !plain && crate::map::holds_moved(key) {
+            return Some(Fail::moved());
+        }
         if (found && plain && map.key.flags & WEAK == 0) || self.typed_lookup(at.0, at.1) {
             return None;
         }
@@ -245,7 +249,10 @@ impl Interp<'_, '_> {
 
     /// The error for a key a map doesn't hold, naming it (decision 164).
     pub(super) fn missing_key(&self, key: &Value) -> Fail {
-        let shown = crate::format::nested_text(key, self.m);
+        let shown = match crate::format::nested_text(key, self.m) {
+            Ok(shown) => shown,
+            Err(moved) => return moved,
+        };
         Fail::new(format!("the key {shown} isn't in this map"))
             .hint("test it with `has(m, k)`, or read it with `get(m, k)` or `get_or(m, k, d)`")
     }
@@ -270,7 +277,9 @@ impl Interp<'_, '_> {
         }
         if !self.map_types {
             // Measuring decision 204: the insert alone.
-            Rc::make_mut(&mut map).insert(key, val);
+            Rc::make_mut(&mut map)
+                .insert(key, val)
+                .map_err(|e| self.fail(e, at))?;
             return Ok(Value::Map(map));
         }
         let m = Rc::make_mut(&mut map);
@@ -285,7 +294,7 @@ impl Interp<'_, '_> {
             self.map_add(m, key, val, m.len(), "`m[k] = …`")
                 .map_err(|e| self.fail(e, at))?
         };
-        m.insert(key, val);
+        m.insert(key, val).map_err(|e| self.fail(e, at))?;
         Ok(Value::Map(map))
     }
 

@@ -1327,7 +1327,7 @@ impl<'m> Interp<'m, '_> {
                         {
                             map.val = j;
                         }
-                        map.insert(k, v);
+                        map.insert(k, v)?;
                     }
                     (map.key, map.val) = (key, val);
                     let map = Rc::new(map);

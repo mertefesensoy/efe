@@ -17,10 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the tracks of the independent toolchain, each as a draft PR of its own into
-`main` (decision 321). `docs/self-hosting/compiler.md` has their order and what each one
-needs. After the documents comes the fix of F19, a bug of the interpreter, and then packed
-`list[u8]`. The executable writer's PR can be reviewed meanwhile. The next free decision number is 335.
+**Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
+their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
+what each one needs. The first two are done: the documents and the fix of F19. The executable
+writer's PR can be reviewed meanwhile. The next free decision number is 335.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2456,16 +2456,16 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
-- **TODO:** F19, an interpreter bug: `let saved = p; p.a = a + "x"; p = saved;` prints
-  `P(a: <moved>, b: "two")` with status 0 if `p.a` was read before the copy was made. The
-  IR isn't affected. `movefuzz` never puts a kept copy back, so it can't find it. The fix is
-  the next PR.
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.
 - **TODO:** a map literal, or a list literal of containers, doesn't compile as an
   argument whose type names `E`, as in `f(u8([1, 2]), ["a": u8([3, 4])])`. With the
   map in a `let` first it does. Found with decision 314.
+- **TODO:** `let a = p.a; p = p; p.a = push(a, i);` copies the list without need, and so
+  does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
+  growing with their square. The owner left it so with the fix of F19. Look at it again if a
+  real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2556,7 +2556,11 @@ constants as patterns, unreachable arms, and the example.
   liveness, like `If`'s or `For`'s; G2's `match` is one). Run the fuzzer
   with `EFE_MOVEFUZZ=20000` in release after changing the pass. A moved slot is `None` and a
   moved field `Value::Moved`: reading either must stay an internal error,
-  and `moves.rs`'s on/off test must keep passing. A new op that *checks* one
+  and `moves.rs`'s on/off test must keep passing. The same goes for anything
+  that shows or compares a value with a part missing (`Fail::moved`): never a
+  text for it. Writing a variable's own `local.get` back reads all of it (F19);
+  `put_back.rs` brings that bug back with `FORGET_PUT_BACK`, so that its programs
+  reach these errors. A new op that *checks* one
   part of a value against the others must count as looking at them
   (`CHECKED`, decision 292), and a new way to change a list, map or tensor
   must update its `misfits` index.

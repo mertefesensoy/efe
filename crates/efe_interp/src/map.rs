@@ -31,6 +31,7 @@ use std::rc::Rc;
 use efe_parser::ElemType;
 
 use crate::carried::RtTy;
+use crate::error::Fail;
 use crate::misfits::{Cache, Was};
 use crate::value::{Tensor, Value, list::Items};
 
@@ -157,15 +158,22 @@ impl MapVal {
 
     /// Sets `key` to `val`: a key already there keeps its place; a new one
     /// goes at the end (decision 163).
-    pub(crate) fn insert(&mut self, key: Value, val: Value) {
+    ///
+    /// Fails, with the map as it was, if a part of `key` moved out: such a key equals none,
+    /// so the map would get the same key twice ([`Fail::moved`]). Only a new key can have
+    /// lost a part, since [`key_eq`] never finds one that did.
+    pub(crate) fn insert(&mut self, key: Value, val: Value) -> Result<(), Fail> {
         if let Some(e) = self.find(&key) {
             self.put(e, val);
-            return;
+            return Ok(());
+        }
+        let (h, moved) = hash_and_moved(&key);
+        if moved {
+            return Err(Fail::moved());
         }
         if (self.entries.len() + 1) * 2 > self.table.len() {
             self.rebuild((self.len + 1) * 2);
         }
-        let h = hash(&key);
         let e = self.entries.len();
         if let Some(of) = self.misfits.known() {
             of.entry(None);
@@ -173,6 +181,7 @@ impl MapVal {
         self.entries.push(Some((key, val)));
         self.len += 1;
         self.place(h, e);
+        Ok(())
     }
 
     /// Removes `key`; false if it wasn't there.
@@ -285,6 +294,12 @@ fn slot_of(h: u64, mask: usize) -> usize {
 /// FNV-1a over the key's encoding (see the module docs).
 #[must_use]
 pub fn hash(key: &Value) -> u64 {
+    hash_and_moved(key).0
+}
+
+/// [`hash`], and true if the walk met a part that moved out, as [`holds_moved`] says.
+fn hash_and_moved(key: &Value) -> (u64, bool) {
+    let mut moved = false;
     let mut h = FNV_BASIS;
     let mut feed = |bytes: &[u8]| {
         for b in bytes {
@@ -331,10 +346,35 @@ pub fn hash(key: &Value) -> u64 {
                     }
                 }
             }
+            Value::Moved(_) => {
+                moved = true;
+                feed(&[9]);
+            }
             _ => feed(&[9]),
         }
     }
-    h
+    (h, moved)
+}
+
+/// True if a part of `key` moved out, which only a wrong move analysis can cause
+/// ([`crate::error::Fail::moved`]). A walk like [`hash`]'s.
+#[must_use]
+pub fn holds_moved(key: &Value) -> bool {
+    let mut work: Vec<&Value> = vec![key];
+    while let Some(v) = work.pop() {
+        match v {
+            Value::Moved(_) => return true,
+            Value::Enum(e) => work.extend(e.fields.iter()),
+            Value::Struct(a) => work.extend(a.fields.iter()),
+            Value::List(l) => {
+                if let Items::Values(v) = &l.items {
+                    work.extend(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Two numbers in a key equal: scalars of one type and one value. An integer without a type

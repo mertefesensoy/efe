@@ -177,7 +177,7 @@ Then what belongs before increments 3 and 4:
 
 - **An old value that goes back into its own variable** brings the 0 back: `let saved = p; p.a = a + "x"; p = saved;`, if `p.a` was taken before. The text named a call,
   another object and another variable as the places that aren't followed, but not the variable itself. My model had the gap too, because I had built its analysis after the
-  seed's, and the seed has it (F19). Now `p = w` counts as a read of all of `p`, and `q.p = w` as one of all of `q.p`. The seed keeps the second rule and not the first.
+  seed's, and the seed has it (F19). Now `p = w` counts as a read of all of `p`, and `q.p = w` as one of all of `q.p`. The seed kept the second rule and not the first; it is [corrected](2026-12-25-put-back.md) since.
 - **The exception of the second rule needs a sentence more than was planned.** If the struct and the value come from one `local.get`, putting the part back replaces nothing. Then the
   struct is itself an old value, and the first rule has to look at where it goes. I found this with IR written by hand. The compiler makes no such IR today,
   since each use of a variable gets its own `local.get`.

@@ -1085,7 +1085,7 @@ mod tests {
             match r.n(5) {
                 0..=2 => {
                     let x = r.number();
-                    m.insert(k, x);
+                    m.insert(k, x).expect("a whole key");
                 }
                 3 => {
                     m.remove(&k);
