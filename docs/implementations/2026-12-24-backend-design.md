@@ -230,6 +230,17 @@ With it, the pipe that doesn't wait was tried again, for the first time with nat
 The difference has become smaller. If nobody reads, both sides stop after the same bytes in all four cases tried. With a reader at a pipe of
 4,096 bytes both can stop, and it depends on their speed. The statement above that the seed's single lines pass was too strong: with 100,000 lines two of three runs stopped.
 
+**The sixth check** (`_lead\reviews\backend-e5433b6.md`) covers 394db8e to e5433b6, so also the lead's own changes. The points of the fifth check are closed, and an old value that goes back was right in 34 more programs.
+Its four findings, corrected by the lead:
+
+- **A jump got past the rules for `rsp`.** They go by the order of lines, and `je .L2`, `sub rsp, 48`, `.L2:` leaves one out. Section 6 now says what every way through a function meets: the prologue, only a stack probe before
+  `sub rsp`, `ret` right after `pop rbp`, and jumps that stay in the function. The reviewer proposed the first three. The probe's own label is an addition: a jump back to it would lower `rsp` twice.
+- **A console wasn't described.** Section 11 says now how one is noticed, that a letter is never cut in two, and that reports go the same way. The lead ran both sides on a console for the first time: before increment 3 a native program shows letters outside ASCII wrongly there.
+- **`rt.raw.top` and `raw.frame()`** give an address in a frame without a copy of `rbp`. The program's functions name neither, and a frame is only read.
+- **`+16` is 0 while an error is reported.** The table says so.
+
+*The other choice for the first* was to follow all ways through a function in the scan. The four conditions are simpler, and nothing that the backend prints breaks them.
+
 **The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a
 native program would hang where the seed stops, if nobody reads, which is worse than a clear error.
 
@@ -309,6 +320,9 @@ and limits. In short, on one Windows 11 machine with the release `efe.exe` of 17
 - **The two nets, after the fifth check:** the scan finds 130 of 130 planted pieces and accepts 35 harmless ones, the listings here, and of increment 1 (track/backend at 3045607) `raw.s`, `calls.s`, `slice.s` and
   the whole text of `slice.efe` with its runtime, 4,395 lines, as the checker had compiled it. In `regions.s` it finds `mov rax, rbp`, since that test calls `raw.frame()` in a function of its own. The third net accepts 42 right
   functions (not the `main` that calls them with bare numbers, so that they are in the IR) and the runtime of increment 1. Of 88 mistakes it finds 67, or 60 in a file that may call `plain`, `numbers`, `fresh` and `link`. (`plant.py` prints 26 for the checker's group, not 25: `tag4(xs)` in it is right code.) Of the checker's 47 lines it is still 42.
+- **A console,** by the lead on 2026-12-25 (`_lead\probes\lead\console`): a console without a window, code page 437, on Windows 11. The interpreter showed `ä é ß ş €` and 40,000 times `é` right, and native programs of increment 1 wrongly.
+  `GetConsoleMode` gave 0 for a file, a pipe and `NUL`. `WriteConsoleW` took 131,072 units in one call. The way of section 11 itself isn't built yet.
+- **The third net's new rule:** 3 planted uses of a frame are found, a store through a `let mut` isn't, and the runtime of increment 1 and 40 other files get the same answer as before.
 - **The `bf16` kernel over every `f32`,** run by the lead on 2026-12-25 with the checker's corrected program (`backend-check\v3\lst\bf33.exe`, logs `bf33-0.log` and `bf33-80000000.log`):
   4,294,967,296 values with 16,777,214 NaNs, none wrong. The earlier figures are gone from the document, since those programs didn't save `xmm6` and `xmm7`. The two planted
   faults of then, something added to a NaN and no `0x40`, weren't repeated with it.
@@ -330,9 +344,10 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Done:** the three text fixes of the owner, the accepted departures without their marks (598ee6b), and B1 of the second check, what a write
   over a part that moved out does. B1 is committed as it stood, and nobody has checked it yet.
 - **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
-- **Not checked by anybody else yet:** the changes after the fifth check (`_lead\reviews\backend-394db8e.md`), which looked at the changes after the fourth.
+- **Not checked by anybody else yet:** the corrections after the sixth check (`_lead\reviews\backend-e5433b6.md`), which looked at the changes after the fourth.
+- **Still to do on `track/backend`,** after the owner's review of the slice: its scan (`scan.rs`) needs the rules on the ways through a function and on `rt.raw.top`. The slice's own texts keep them already (`shape_all.py`: `raw.s`, the expected texts and 11 whole programs).
 - **By the lead, after the check of the slice** (`_lead\reviews\backend-slice-3045607.md`): the scan let a store below the frame and a second prologue through. Section 6 has two rules
-  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found. The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
+  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found (173 since the sixth check, and 49 harmless ones pass). The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
   those of the fourth. The last of them, that each `print` goes out at once, is the owner's decision of 2026-12-25. Also all five points after the fifth.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
