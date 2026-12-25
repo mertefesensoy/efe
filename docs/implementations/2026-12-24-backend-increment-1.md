@@ -910,7 +910,8 @@ by then, so with a source line about that long. Its unfinished line is out, and 
   notices it. One of the nine made the program run without an end, and
   the test failed only when I stopped that program by hand after seven minutes. No native test had a limit of time then. **Now one program may run for 60 s.** After that the
   test ends this one process and fails, with the program's name, its case, and what it had printed (`Started` in `backend_run.rs`). A program that never ends shows it, with a
-  limit of 0.3 s, while a second one of the same file runs on. The limit is for `.exe` files and for `efe run`, not for what a test interprets in its own process.
+  limit of 0.3 s, while a second one of the same file runs on. If a test fails for another
+  reason, the program that it started is ended as well. The limit is for `.exe` files and for `efe run`, not for what a test interprets in its own process.
 - **No program that a test runs natively has an untyped number,** at 2^63 or anywhere: the backend refuses a `const` on `{integer}` and an `adapt`. The IR of the runtime, of `ops.efe`
   and of 14 programs in the folders of the native tests has neither (seen). These numbers at the edge get their type only from where they stand: in `reports`,
   `prints_numbers`, and in `edge_…`, `fits_…` and `constants` of `numbers.efe`.

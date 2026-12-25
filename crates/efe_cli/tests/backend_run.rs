@@ -138,6 +138,16 @@ impl Started {
     }
 }
 
+/// Also if the test fails before the program ends. Else that one would run on, and hold the
+/// output of the test.
+impl Drop for Started {
+    fn drop(&mut self) {
+        // After the program has ended by itself, this does nothing.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// Runs a program, and keeps its stdout and stderr.
 fn output(command: &mut Command) -> Output {
     start(command.stdout(Stdio::piped()).stderr(Stdio::piped())).end()
@@ -164,7 +174,14 @@ fn ends_a_program_that_never_ends() {
     );
     let running = second.child.try_wait().expect("ask for the program");
     assert_eq!(running, None);
-    assert!(second.finish(Duration::ZERO).is_err());
+    drop(second);
+    // Windows keeps the file of a program that still runs. A virus scanner may hold it too,
+    // but only for a moment.
+    let begin = Instant::now();
+    while std::fs::remove_file(&exe).is_err() {
+        assert!(begin.elapsed() < LIMIT / 4, "a program still runs");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn show(o: &Output) -> String {
