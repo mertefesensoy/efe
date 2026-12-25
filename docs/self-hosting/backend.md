@@ -773,10 +773,11 @@ and the new value, also if one of them is an `if` that writes to the same variab
 four such programs). The rules rely on that order. A pass that moves a `local.get` over a write
 would break them.
 
-**The seed gets the first rule wrong** (F19), at a24b0b4 as at d9fe969. The program above prints
-`P(a: <moved>, b: "two")` with status 0, and with `print(p.a)` it ends with an internal error (run).
-It keeps the second rule. So until the seed is corrected, a program with `x = w` that prints
-`<moved>` there, or ends with that error, is no measure for the backend.
+**The seed keeps both rules.** Up to d9fe969 it got the first one wrong (F19): the program above
+printed `P(a: <moved>, b: "two")` with status 0, or ended with an internal error at `print(p.a)`. It
+is [corrected](../implementations/2026-12-25-put-back.md), so for such programs too the seed is the
+measure for the backend. The text `<moved>` is gone: if a part is ever missing where it is needed,
+the seed ends with an internal error.
 
 **The program has to test, because the backend can't know the answer.** Whether the part moved
 depends on a count, and after a branch also on the way. In `st.out = if c { st.out + p } else { q }`
@@ -3023,7 +3024,7 @@ reads another syntax and may choose other encodings.
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
-| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 61 small programs in the seed of 20619d9, each compared with what the text says | All as it says. The checks above weren't repeated, and their figures belong to the seeds named there |
+| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 61 small programs in the seed of 20619d9, each compared with what the text said | All as it said. F19 is corrected since. The checks above weren't repeated, and their figures belong to the seeds named there |
 
 **What the model of section 6 leaves out.** It takes parts out of their places only where the read,
 the call and the write stand in one straight piece of code, which is less than `moves.rs` does. It

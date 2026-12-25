@@ -17,10 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the tracks of the independent toolchain, each as a draft PR of its own into
-`main` (decision 321). `docs/self-hosting/compiler.md` has their order and what each one
-needs. After the documents comes the fix of F19, a bug of the interpreter, and then packed
-`list[u8]`. The executable writer's PR can be reviewed meanwhile. The next free decision number is 335.
+**Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
+their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
+what each one needs. The first two are done: the documents and the fix of F19. The executable
+writer's PR can be reviewed meanwhile. The next free decision number is 335.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2456,10 +2456,6 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
-- **TODO:** F19, an interpreter bug: `let saved = p; p.a = a + "x"; p = saved;` prints
-  `P(a: <moved>, b: "two")` with status 0 if `p.a` was read before the copy was made. The
-  IR isn't affected. `movefuzz` never puts a kept copy back, so it can't find it. The fix is
-  the next PR.
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.

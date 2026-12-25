@@ -57,12 +57,13 @@ x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge.
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 and 2 are done, and 3
+comes next.
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|
 | 1 | **The documents:** [`assembly.md`](assembly.md), [`object.md`](object.md), [`backend.md`](backend.md) | Nothing | Bring the contracts before the code that follows them, with no rule changed |
-| 2 | **The fix of F19,** a bug of the interpreter: a kept copy that is put back prints `<moved>` | Nothing | The random tests find it on `main` first. Then no program shows `<moved>` with status 0, and the gates for time and memory of updates in place still hold |
+| 2 | **The fix of F19,** a bug of the interpreter: a kept copy that was put back printed `<moved>` | Nothing | The random tests find it on `main` first. Then no program shows `<moved>` with status 0, and the gates for time and memory of updates in place still hold |
 | 3 | **Packed `list[u8]`** | 1 and 2 | Two of its tests fail on top of `main`. They get the key rule of decision 305: only what they expect changes, and the PR explains it. It shows that no program changes its output, and measures time and memory against `main`, also for programs without byte lists. It corrects the item on `list[u8]` in `object.md`. |
 | 4 | **The executable writer** | 1 | Brings `compiler/object.efe` and `compiler/pe/`. It can be prepared and reviewed while 3 is finished. |
 | 5 | **The assembler,** with its reader of the text | 1 | The findings of the check of its parser are fixed first, and the three planted breaks are now noticed. `assembly.md` lists what isn't written yet: 28 instructions with 60 forms, and the table of AVX2 and F16C forms. A test shows that each of them gives an error with its place. It merges without them. |
