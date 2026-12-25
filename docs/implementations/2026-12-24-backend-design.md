@@ -323,7 +323,7 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Run since then:** the 600 random programs for the new version of the model (`gen43.py` and `gen600.sh` in `_lead\probes\backend-design\own`).
 - **Not checked by anybody else yet:** the changes after the fifth check (`_lead\reviews\backend-394db8e.md`), which looked at the changes after the fourth.
 - **By the lead, after the check of the slice** (`_lead\reviews\backend-slice-3045607.md`): the scan let a store below the frame and a second prologue through. Section 6 has two rules
-  for that now, and `scan.py` 13 cases for them, 2 harmless pieces beside. All 143 planted pieces are found. The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
+  for that now. The slice's author added a third: `[rsp]` before `sub rsp` and after `lea rsp, [rbp]` is the saved `rbp`. `scan.py` has 19 cases for the three, 3 harmless pieces beside. All 149 planted pieces are found. The whole text of the slice, `raw.s`, `slice.s`, `calls.s` and the listings pass.
 - **Done since then:** the findings of parts 2 to 5 of the third check (`_lead\reviews\backend-e8f7a4b.md`), all six points, and
   those of the fourth but one: whether each line goes out at once waits for the owner. Also all five points after the fifth.
 - **Next,** before increment 4: parts that are taken out before a branch and put back after it, also with a `return` inside.
