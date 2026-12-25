@@ -135,6 +135,23 @@ mod tests {
         }
     }
 
+    /// Decision 313: a write into an untyped tensor has to know whether a number in it needs
+    /// a `u64`. The only one here is the last, so looking for it at each write would read
+    /// the whole tensor each time.
+    #[test]
+    fn writing_an_untyped_u64_tensor_costs_the_same_at_any_length() {
+        linear("a write into an untyped `u64` tensor", 500, |n| {
+            format!(
+                "fn u(x) -> _ {{ x }}
+                 fn main() {{
+                     let mut t = expand(u(9223372036854775807) + 1, {n});
+                     for i in 0..{n} - 1 {{ t[i] = i; }}
+                     print(len(t));
+                 }}"
+            )
+        });
+    }
+
     /// Decision 192: a typed push compares the item's carried type with the
     /// list's, never with the items already there.
     #[test]

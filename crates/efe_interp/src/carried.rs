@@ -104,6 +104,40 @@ impl<'t> Pairs<'t> {
     }
 }
 
+/// What the variables in a type stand for in one call.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Stands<'a> {
+    /// The type parameters, and the type of each.
+    pub(crate) params: &'a [DefId],
+    pub(crate) args: &'a [Rc<RtTy>],
+    /// The element-type variables that are bound.
+    pub(crate) dtypes: Option<&'a HashMap<DefId, ElemType>>,
+}
+
+/// Each element type that a value of type `got` has where `want` names an element-type
+/// variable, with the variable. Without recursion.
+pub(crate) fn named_elements(want: &Ty, got: &Rc<RtTy>, mut found: impl FnMut(DefId, RtDt)) {
+    let mut todo = Pairs::new(want, got);
+    while let Some((want, got)) = todo.pop() {
+        match (want, &got.kind) {
+            (Ty::Tensor(t), RtKind::Tensor { dt, .. }) => {
+                if let Dt::Param(var) = t.dtype {
+                    found(var, *dt);
+                }
+            }
+            (Ty::Enum { def, args }, RtKind::Enum(d, have))
+            | (Ty::Struct { def, args, .. }, RtKind::Struct(d, have, _))
+                if d == def =>
+            {
+                todo.add(args, have.iter());
+            }
+            (Ty::List { args }, RtKind::List(item)) => todo.add(args, [item]),
+            (Ty::Map { args }, RtKind::Map(k, v)) => todo.add(args, [k, v]),
+            _ => {}
+        }
+    }
+}
+
 /// The type arguments of `ty`: a list's item type and a map's two among them.
 fn type_args(ty: &Ty) -> &[Ty] {
     match ty {
@@ -492,7 +526,7 @@ impl<'m> Types<'m> {
     /// part is unknown or variable (a type parameter, a dimension variable,
     /// a rest, a weak or unknown element type).
     pub(crate) fn closed(&self, ty: &Ty) -> Option<Rc<RtTy>> {
-        let (t, closed) = self.written(ty, &[], &[]);
+        let (t, closed) = self.written(ty, Stands::default());
         closed.then_some(t)
     }
 
@@ -500,11 +534,22 @@ impl<'m> Types<'m> {
     /// known parts, with `params` read as `args` and anything not known
     /// unknown. A closed type is its interned node.
     pub(crate) fn target(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> Rc<RtTy> {
-        self.written(ty, params, args).0
+        let dtypes = None;
+        let stands = Stands {
+            params,
+            args,
+            dtypes,
+        };
+        self.target_in(ty, stands)
+    }
+
+    /// [`Types::target`] of a type that also names element-type variables.
+    pub(crate) fn target_in(&self, ty: &Ty, stands: Stands<'_>) -> Rc<RtTy> {
+        self.written(ty, stands).0
     }
 
     /// The node of `ty` as [`Types::target`] has it, and whether it is closed.
-    fn written(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> (Rc<RtTy>, bool) {
+    fn written(&self, ty: &Ty, stands: Stands<'_>) -> (Rc<RtTy>, bool) {
         // Lists around a type need only be counted.
         let (mut inner, mut lists) = (ty, 0);
         while let Ty::List { args } = inner {
@@ -512,8 +557,8 @@ impl<'m> Types<'m> {
             (inner, lists) = (elem, lists + 1);
         }
         let mut node = self
-            .written_leaf(inner, params, args)
-            .unwrap_or_else(|| self.written_parts(inner, params, args));
+            .written_leaf(inner, stands)
+            .unwrap_or_else(|| self.written_parts(inner, stands));
         for _ in 0..lists {
             node = self.written_list(node);
         }
@@ -530,7 +575,7 @@ impl<'m> Types<'m> {
 
     /// [`Types::written`] of a type with arguments, built from its innermost
     /// types outwards, with a work list.
-    fn written_parts(&self, ty: &Ty, params: &[DefId], args: &[Rc<RtTy>]) -> (Rc<RtTy>, bool) {
+    fn written_parts(&self, ty: &Ty, stands: Stands<'_>) -> (Rc<RtTy>, bool) {
         // A type, and whether its arguments are done.
         let mut work = vec![(ty, false)];
         let mut done: Vec<(Rc<RtTy>, bool)> = Vec::new();
@@ -542,7 +587,7 @@ impl<'m> Types<'m> {
             } else if ready {
                 let inner = done.split_off(done.len() - inner.len());
                 done.push(self.written_node(ty, inner));
-            } else if let Some(leaf) = self.written_leaf(ty, params, args) {
+            } else if let Some(leaf) = self.written_leaf(ty, stands) {
                 done.push(leaf);
             } else {
                 work.push((ty, true));
@@ -553,20 +598,20 @@ impl<'m> Types<'m> {
     }
 
     /// [`Types::written`] of a type without arguments and sizes of its own.
-    fn written_leaf(
-        &self,
-        ty: &Ty,
-        params: &[DefId],
-        args: &[Rc<RtTy>],
-    ) -> Option<(Rc<RtTy>, bool)> {
+    fn written_leaf(&self, ty: &Ty, stands: Stands<'_>) -> Option<(Rc<RtTy>, bool)> {
         Some(match ty {
             Ty::Param(p) => {
-                let arg = params.iter().position(|q| q == p);
-                let arg = arg.and_then(|i| args.get(i));
+                let arg = stands.params.iter().position(|q| q == p);
+                let arg = arg.and_then(|i| stands.args.get(i));
                 (arg.map_or_else(|| self.unknown(), Rc::clone), false)
             }
             Ty::Tensor(t) => {
-                let Dt::Known(e) = t.dtype else {
+                let known = match t.dtype {
+                    Dt::Known(e) => Some(e),
+                    Dt::Param(d) => stands.dtypes.and_then(|of| of.get(&d).copied()),
+                    _ => None,
+                };
+                let Some(e) = known else {
                     return Some((self.unknown(), false));
                 };
                 if t.shape.rest.is_some() {
@@ -1242,6 +1287,11 @@ fn size_in(ty: &Ty, got: &Rc<RtTy>, var: DefId) -> Option<usize> {
 /// True if `ty` names a type parameter.
 pub(crate) fn names_param(ty: &Ty) -> bool {
     parts(ty).any(|t| matches!(t, Ty::Param(_)))
+}
+
+/// True if `ty` names an element-type variable.
+pub(crate) fn names_element(ty: &Ty) -> bool {
+    parts(ty).any(|t| matches!(t, Ty::Tensor(t) if matches!(t.dtype, Dt::Param(_))))
 }
 
 /// True if `a` and `b` are one key type that the checker knows all of, up to type

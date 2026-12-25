@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use efe_check::ty::Ty;
+use efe_check::ty::{Dt, Ty};
 use efe_ir::FieldLayout;
 use efe_parser::{Dtype, ElemType};
 use efe_resolve::DefId;
@@ -171,6 +171,26 @@ impl Left {
     /// The part of the value's type it meets.
     pub(crate) fn route(&self) -> impl Iterator<Item = Part> + '_ {
         self.class.route.steps()
+    }
+
+    /// The element-type variable that it meets in a value of type `ty`, if it does.
+    pub(crate) fn meets(&self, ty: &Ty) -> Option<DefId> {
+        let mut ty = ty;
+        for part in self.route() {
+            ty = match (part, ty) {
+                (Part::Item, Ty::List { args }) | (Part::Key, Ty::Map { args }) => args.first()?,
+                (Part::Value, Ty::Map { args }) => args.get(1)?,
+                (Part::Arg(k), Ty::Struct { args, .. } | Ty::Enum { args, .. }) => args.get(k)?,
+                _ => return None,
+            };
+        }
+        match ty {
+            Ty::Tensor(t) => match t.dtype {
+                Dt::Param(var) => Some(var),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// True if it can't become `e`.
@@ -574,6 +594,18 @@ pub(crate) fn holds_weak(v: &Value) -> bool {
         // By the type it left.
         Value::Moved(was) => was.ty().is_some_and(|t| weak(t)),
         _ => false,
+    }
+}
+
+/// True if a number of the untyped tensor `t` can't become `e`. Asks the index that `t`
+/// keeps, so that asking again after a write reads only what was written.
+pub(crate) fn refused(t: &Tensor, e: ElemType) -> bool {
+    match t.misfits() {
+        Some(cache) => cache
+            .with(|| Misfits::all(t.len()), |of| of.elements(t))
+            .iter()
+            .any(|(_, kinds)| holds(*kinds, e)),
+        None => holds(kinds_at(t, 0), e),
     }
 }
 
@@ -1095,6 +1127,12 @@ mod tests {
                 left(&types, &Value::Tensor(fresh)),
                 "step {step}"
             );
+            // What a write asks (decision 313) is what an operator reads.
+            for d in [Dtype::I64, Dtype::U64] {
+                let e = ElemType::Num(d);
+                let read = (0..20).any(|i| holds(kinds_at(&t, i), e));
+                assert_eq!(refused(&t, e), read, "step {step}: {d:?}");
+            }
         }
     }
 

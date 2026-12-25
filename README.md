@@ -1273,13 +1273,25 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     one joining a list of known type converts there (`300` pushed onto a
     `list[u8]` fails: "this item can't become `u8`"), a call converts its
     untyped arguments to the type the others settle ("argument `b` of `same`
-    can't become `u8`: …", decision 268),
+    can't become `u8`: …", decision 268; see below where all are untyped),
     a list whose type turns known converts its earlier weak items once, and
     a list or enum still carrying a weak type converts where it meets a
     known one. It converts in place when it is held only there; otherwise a
     list keeps its converted copy for that type until it changes, so a
     typed function called on it in a loop converts it once. Floats round
     once to the target, as typed code rounds its literals.
+  - **Untyped arguments settle an element type together** (decision 314). In
+    a call of `fn f(x: tensor[E; N], y: tensor[E; N])` with only untyped
+    tensors, a float makes `E` an `f32`, or an `f64` if a finite value is
+    beyond `f32`. Integers alone make it an `i64`, or a `u64` if one is above
+    `i64`, and an `f32` with `where E: float`. All of them then have that type,
+    in any order: `f(u([1, 2]), u([1.5, 2.5]))` gets `[1.0, 2.0]`, where `u`
+    hides a type. A number that the type can't hold is an error. Items in a
+    list, map, enum or generic struct whose type names `E` count like
+    arguments. An empty one counts by the type it carries, if it carries one.
+    Inside the function, a `return`, `let`, assignment, field or item of such a
+    type converts its items the same way.
+    A type variable `T` leaves untyped values as they are.
   - **The checks** are IR ops, emitted only where a value's static type
     isn't fully known and the type it meets carries a list's element type,
     a generic type's arguments or a type variable, so typed code runs none:
@@ -1327,6 +1339,13 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
   with an `f8e4m3` `u` (rounding is fine: `464.0` becomes `f8e4m3`'s 448).
   Alone it is an `i64` (a `u64` above `i64`'s range) or an `f32` (an `f64`
   above `f32`'s). A comparison always gives a plain `bool`.
+  - **An untyped integer's value alone decides between `i64` and `u64`**
+    (decision 313), whatever it was computed from: with `B` 2^63, `B >> 60` is
+    8, an `i64`, so `!(B >> 60)` is -9. An untyped tensor is a `u64` one only if
+    an element needs it. `!`, `<<` and `>>` work in that type, and a write into
+    such a tensor has to fit it. `-`, `abs`, `sum`, `max`, `min` and `@` of
+    untyped integers alone are exact, so `-B` is -2^63. A result that neither
+    type holds is an error. `[…]` of untyped integers alone is an `i64` tensor.
 - **`x[i] = v`** writes in place when the tensor has one owner; if something
   else shares it (`let mut a = b;`), the first write copies, so `b` never
   changes.
@@ -1427,7 +1446,8 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     them. Call `to_bits` in its caller and pass the bits in, or use it on the
     value the function returns.
 - **One exception to weak values matching typed code:** a bit operator on an
-  untyped number alone computes it as an `i64`. With a `u8` `x`, typed code
+  untyped number alone computes it as an `i64` (a `u64` for a number above
+  `i64`'s range). With a `u8` `x`, typed code
   reads `x & !0x0F` as `x & 0xF0`, but in untyped code `!0x0F` is the weak
   `i64` -16, which no `u8` holds, so it fails; likewise `1 << 7` meeting an
   `i8`. Convert first (`!u8(0x0F)`) to get the same value in both. The
