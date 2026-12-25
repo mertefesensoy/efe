@@ -181,6 +181,7 @@ impl Items {
         self.values_mut()[index] = value;
     }
 
+    /// Item `index`, moved out: `Moved` stays in its place. A packed number is copied.
     pub(crate) fn take(&mut self, index: usize, was: Was) -> Value {
         on_items!(
             self,
@@ -323,6 +324,8 @@ mod tests {
                         let i = r.n(len);
                         let out = a.take(i, Was::default());
                         assert_eq!(out, b.take(i, Was::default()));
+                        // A number that is taken stays, so no gap can show.
+                        assert_eq!(a.get(i), Some(out));
                         a.set(i, v.clone());
                         b.set(i, v);
                     }
