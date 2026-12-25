@@ -263,6 +263,8 @@ Its four findings, corrected by the lead:
 - **The third net:** `report.efe` calls no function of `raw` that is given an object either.
 - **Stubs:** the frame and the place of a result leave out the words for the arguments after the fourth.
 
+**Untyped integers around 2^63** (the owner, 2026-12-25): the checker and the interpreter disagree there, and a fix is proposed for before the freeze. Sections 4 and 10 describe today's seed, and say so now. They have to be read again after the fix, before increment 2.
+
 **The outside review of increment 1's slice** (PR 46, passed at `be928f9` on 2026-12-25) added one rule to section 9: a second `runtime error:` starts on a new line if a check fails in the middle of an ordinary report.
 
 **The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a

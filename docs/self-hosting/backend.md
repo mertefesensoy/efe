@@ -462,7 +462,8 @@ code hold for the whole tensor, as in the seed. So they are the element code in 
 - An op with two weak sides computes all elements first. If all fit `i64`, the code of the result is
   17. Else, if all fit `u64`, it is 18. Else it is an error at the first element that doesn't fit
   `u64`. So two times 2^63 - 1 plus `[1, 1]` gives two times 2^63 (run), and a tensor with both -1
-  and 2^63 can't exist.
+  and 2^63 can't exist. (Around 2^63 this may change before the freeze, as may the codes 17 and 18:
+  see "Weak integers" in section 10.)
 - `sum` and `@` don't change the code. The `sum` of two times 2^63 - 1 stops at `i64`, where `+`
   would go on (run).
 - A weak tensor that meets a typed one takes its element type first, as a scalar does. After a `/`
@@ -1901,6 +1902,13 @@ that stays weak until a use gives it a type:
 |---|---|
 | `+` `-` `*` `/` `%` `**` `&` `\|` `^` with two weak sides | Code 17 if it fits `i64`, else code 18 if it fits `u64`, else an error. It names `u64` if the number is above 0, and `i64` if it is below. A product past 2^127 - 1 names `i64` with its range, though it is above 0 (run) |
 | `neg` `abs` `!` `<<` `>>` | The code of the operand, or of the left side, and an error if it doesn't fit that |
+
+**What these rules give around 2^63 may still change.** The checker and the interpreter disagree
+there on untyped integers, and a fix is proposed for before the freeze (the owner, 2026-12-25). So
+the table below, and what section 4 says of weak tensors with such numbers, is the behaviour of
+today's seed. Nothing is built on it: increment 2 takes these rules from the seed after the fix. A
+number that takes a type where it stands, as in `let x: i64 = -9223372036854775808;`, is a typed
+`const` in the IR (run), and isn't meant here.
 
 | With `a` = 2^63 - 1, `b` = 2^63, `m` = -2^63 | Result (run) |
 |---|---|
