@@ -83,7 +83,7 @@ fn an_untyped_read_with_a_key_of_another_kind_fails() {
         ("has(m, 1)", "this map's keys are `str`, not `{integer}`"),
         ("get(m, 1)", "this map's keys are `str`, not `{integer}`"),
         ("m[1]", "this map's keys are `str`, not `{integer}`"),
-        ("remove(m, 1)", "this map's keys are `str`, not `i64`"),
+        ("remove(m, 1)", "this map's keys are `str`, not `{integer}`"),
         ("m[1.5]", "this map's keys are `str`, not `{float}`"),
         ("m[1..]", "a map is read by a key, not sliced"),
         (

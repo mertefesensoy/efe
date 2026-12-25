@@ -2264,8 +2264,14 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      same at each level. Record: `2026-12-24-deep-types.md`.
 310. **The values of two maps compare from first to last**, in the left map's
      order, each one completely before the next. Every key is looked up first, so
-     a missing key gives `false` before any value is compared. (306, 307 and 309
-     are in PR 5.)
+     a missing key gives `false` before any value is compared. (306, 307, 309
+     and 311 are in PR 5.)
+312. **`remove` of a value of unknown type prints `unknown` and takes any key**,
+     since it may be the list's or the map's. It printed `list[unknown]` also for
+     a map, and a key such as `"a"` didn't compile. With a known list or map
+     nothing changes. In untyped code, a function of a list, a map or a `str`
+     that gets something else says what it takes and what it got, never "internal
+     error". Record: `2026-12-25-remove-of-unknown.md`.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
@@ -2599,6 +2605,10 @@ constants as patterns, unreachable arms, and the example.
   grows with about the cube of its depth: two lists that are 256 levels deep, built one
   level a line, take about 20 s to compile, and so does one of 2,000 levels, built 200 at
   a time.
+- **TODO: two mistakes in untyped code**, found with decision 312. `len(x, axis: 5)`
+  of a list or a map counts the items and ignores the axis, where typed code doesn't
+  compile. A `for` over a map says "a `for` loop runs over a range", although it runs
+  over a list too; typed code asks whether it walks the keys or the values.
 - **TODO: converting one of two swapped type parameters** takes twice as long for
   each level: with `enum Turn[type X, type Y] { Go(a: X, b: Y, next: Turn[Y, X]),
   Stop }`, 22 levels of untyped numbers take 5 s when only `X` gets a type. On
