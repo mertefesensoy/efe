@@ -1110,11 +1110,12 @@ reaches them. So are two parts that `eq` doesn't compare: tensors of rank 1 or m
 `()` and layers.
 
 The keys of two maps are looked at before any value, and a key that only one of them has is a
-difference. The values then follow from the left map's last entry to its first. Keys of
-different kinds, declarations or number types differ, which is no error. A weak integer
-equals a typed one of the same value. `eq` compares what two keys hold, and not the types they
-carry. So two empty lists, two `Option.None`, or `Result.Ok(v: 1)` of `Result[i64, u8]` and of
-`Result[i64, str]` are equal, although a lookup of one in the other's map is a runtime error.
+difference. The values then follow in the left map's order, each one completely before the
+next. Keys of different kinds, declarations or number types differ, which is no error. A weak
+integer equals a typed one of the same value. `eq` compares what two keys hold, and not the
+types they carry. So two empty lists, two `Option.None`, or `Result.Ok(v: 1)` of
+`Result[i64, u8]` and of `Result[i64, str]` are equal, although a lookup of one in the other's
+map is a runtime error.
 
 **The keys of a map.** `index`, `get`, `has` and `remove` on a map take only the keys that
 `index_set` could store in it. Any other key is a runtime error, whether or not the map

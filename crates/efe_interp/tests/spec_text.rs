@@ -731,7 +731,8 @@ fn comparing_values_with_parts() {
 
 #[test]
 fn comparing_maps() {
-    // The value of `a` can't be compared, and that of `b` differs.
+    // One value can't be compared, and the other differs: `b` in the last map, `a` in the
+    // first one.
     let maps = |r: &str| {
         format!(
             "let l: map[str, list[i64]] = [\"a\": [1], \"b\": [1]]; \
@@ -745,11 +746,19 @@ fn comparing_maps() {
     );
     says(
         "The keys of two maps are looked at before any value, and a key that only one of them has \
-         is a difference. The values then follow from the left map's last entry to its first.",
+         is a difference. The values then follow in the left map's order, each one completely \
+         before the next.",
         &[
             (&other, Prints("false")),
-            (&last, Prints("false")),
-            (&first, Stops("not `i64` and `str`")),
+            (&first, Prints("false")),
+            (&last, Stops("not `i64` and `str`")),
+            // Two items inside `a` can't be compared, and `b` differs already in its length.
+            (
+                "let l = [\"a\": push([], push([], 1)), \"b\": push([], push([], 1))]; \
+                 let r: map[str, list[list[str]]] = [\"a\": push([], push([], \"x\")), \"b\": []]; \
+                 print(eq(hide(l), hide(r)));",
+                Stops("not `i64` and `str`"),
+            ),
         ],
     );
     says(

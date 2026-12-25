@@ -334,13 +334,10 @@ sentence (decision 311): `==` compares what two keys hold, as it does for values
 backend needs no types there. The alternative was to compare the carried types too, as a lookup does.
 Four pairs that are equal and three that differ are kept as tests, each with its lookup.
 
-**The seed differs from the specification for types more than 256 levels deep.** The owner chose
-to fix the seed (decision 308), in PR 4h, and the text stays as it is. The seed stops comparing a type there. `Option.None` whose line writes a type of 256 levels
-or more carries nothing, and so does `[]` from 257 levels. From 257 levels, a variable of a list
-of `i64` takes a list of `str` that comes in untyped, so it holds a value that doesn't fit its
-printed type. A call and `push` still refuse it at 260 levels. `main` does the same. A type in a
-source file can't be that deep, but one that the checker infers can: 257 lines that each put the
-last list in a new one. Two such lists take about 20 seconds to compile.
+**Two bugs of the seed came out of testing these sentences.** The seed stopped comparing types past
+256 levels, where the specification has no limit, and the values of two maps compared from last to
+first. The owner chose to fix the seed for both (decisions 308 and 310). PR 4h did, and the sentence
+on the order of the values is the owner's.
 
 The sentence on what `matmul` and `unembed` add their products to is the owner's too (decision
 309). It held in 567 checks of the sign of a zero: every float type, lengths from 0 to 64, every
@@ -356,7 +353,7 @@ Of the others, these differ from the approved wording, because a program showed 
 | Point | Approved | Now | The program |
 |---|---|---|---|
 | F5, keys | "Two parts of different kinds, declarations or number types are a runtime error" | Two keys that differ so are no error: the maps are unequal | `["a": 1] == [1: 1]` is `false` in untyped code |
-| F5, order | "The first difference decides" | For maps, also: all keys first, and then the values from the left map's last entry to its first | `["a": [1], "b": [1]]` against `["a": ["x"], "b": ["x", "y"]]` is `false`, not an error |
+| F5, order | "The first difference decides" | For maps, also: all keys first, and then the values in the left map's order, each one completely before the next (decision 310, the owner's wording) | `["a": [1], "b": [1]]` against `["a": ["x"], "b": ["x", "y"]]` is an error, and `false` with the two values of the second map swapped |
 | F5, parts | Silent | Tensors of rank 1 or more, ranges, `()` and layers are a runtime error | Two lists of `ones(2)` |
 | F8 | "Trying a range tries both of its bounds" | "each bound that it has" | `200..` has one |
 | F9 | "`main` isn't counted as a call" | "and neither is a global's body" | `let G = down(999);` runs, and 1,000 doesn't |
