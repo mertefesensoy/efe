@@ -19,7 +19,7 @@ PRs. Base each on `main` and keep its tests and measurements with the change.
 | 4g · Keys of another type | A lookup in a map refuses every key that a write refuses (decision 305) | Every pair of a map and a key of any kind gives the same with a lookup as with a write, but for the one exception. Typed lookups keep their speed. |
 | 4h · Types at any depth, and the order of map values | Compare types at any depth without recursion, and the values of two maps from first to last (decisions 308 and 310) | Values of a million levels work, and wrong types are refused at 255 to 2,000 levels. |
 | 4i · `remove` of an unknown value | `remove` of a value of unknown type prints `unknown` and takes any key, and a wrong kind of container is a proper error (decision 312) | Every built-in runs on every kind of value of unknown type: no result differs from its printed type, and none gives an internal error. |
-| 4j · The type of an untyped integer | The value alone decides whether an untyped integer is an `i64` or a `u64` (decision 313) | The run gives what the checker folds, on random chains of operators around 2^63, for numbers and tensors. |
+| 4j · The type of an untyped number | The value alone decides whether an untyped integer is an `i64` or a `u64` (decision 313). Untyped arguments settle an element type together (decision 314), and an integer `@` is exact (decision 315). | The run gives what the checker folds, on random chains of operators around 2^63, for numbers and tensors. Every pair of untyped arguments settles the same type in both orders, also inside containers. |
 | 5 · Efe IR reader | Parse, check and reprint the candidate format in Efe | Every golden parses and reprints byte for byte. Declare `efe-ir 1` frozen when this passes. |
 
 Open each change as its own PR for the owner's Linux review before merging.
@@ -391,11 +391,13 @@ takes any key. Built-ins that get the wrong kind of container in untyped code sa
 where some called it an internal error
 ([record](../implementations/2026-12-25-remove-of-unknown.md)).
 
-## PR 4j · The type of an untyped integer
+## PR 4j · The type of an untyped number
 
 An operator on an untyped integer took the type in which the interpreter stored the number,
 so `!(B >> 60)` with `B` = 2^63 was a `u64`, where the checker had -9. Now the value alone
-decides, as the checker always did
+decides, as the checker always did. In a call with only untyped arguments, the first one decided
+the element type, and items inside containers were neither compared nor converted. Now all of them
+decide together and then have that type. A sum of integer products no longer depends on their order
 ([record](../implementations/2026-12-25-weak-integers.md)).
 
 ## PR 5 · Efe reader and freeze gate
