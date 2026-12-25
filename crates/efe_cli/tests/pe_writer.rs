@@ -1068,6 +1068,8 @@ fn right_records() -> Vec<(Vec<u8>, Vec<[i32; 3]>)> {
         // All three, with kind 3 in the middle and at the end.
         (vec![1, 8, 3, 5, 8, 0x42, 4, 3, 1, 0x50, 0, 0], all.clone()),
         (vec![1, 4, 2, 5, 4, 0x50, 3, 3], all.clone()),
+        // The upper four bits of the register's byte don't name it.
+        (vec![1, 4, 2, 0xF5, 4, 3, 1, 0x50], all.clone()),
         // Two steps at one place, and a last step before the end of the prologue.
         (vec![1, 4, 2, 5, 4, 3, 4, 0x50], all.clone()),
         (vec![1, 9, 2, 5, 4, 3, 1, 0x50], all.clone()),
@@ -1165,6 +1167,12 @@ fn broken_records() -> Vec<Broken> {
     let why = "has a step of kind 3, and names no frame register";
     add(&[1, 4, 2, 0, 4, 3, 1, 0x50], &all, why, 1);
     add(&[1, 4, 2, 0x10, 4, 0x50, 1, 3], &all, why, 1);
+    // Another register than 5, right beside it and at both ends, with its step first and last.
+    for register in [1, 4, 6, 15] {
+        let why = format!("names the frame register {register}, and it must be 5, which is rbp");
+        add(&[1, 4, 2, register, 4, 3, 1, 0x50], &all, &why, 1);
+        add(&[1, 4, 2, 0x50 + register, 4, 0x50, 1, 3], &all, &why, 1);
+    }
     // One byte more than the function has. Two functions share the second record, and only
     // the second one is too short for it.
     let why = "has a prologue of 4 bytes, and the function has 3";
@@ -1232,6 +1240,187 @@ fn the_checker_refuses_the_same_unwind_records() {
         }
         // All but the three whose `.xdata` is shorter than a header.
         assert_eq!(tried, broken_records().len() - 3);
+    });
+}
+
+/// The record of every function that Efe's backend writes: `push rbp; mov rbp, rsp`.
+const BACKEND: [u8; 8] = [1, 4, 2, 5, 4, 3, 1, 0x50];
+
+/// Point 8 of the contract names one frame register, 5, which is `rbp`. Every other one is
+/// refused, with the line of the relocation that leads to the record.
+#[test]
+fn a_frame_register_other_than_rbp_is_refused() {
+    on_large_stack(|| {
+        let folder = Folder::new("registers");
+        for register in 0..16 {
+            // The upper four bits aren't the register: 0x50 is a 5 in the wrong half.
+            for upper in [0, 0x50] {
+                let mut record = BACKEND;
+                record[3] = upper + register;
+                let text = with_record(&record, &[[0, 63, 0]]);
+                let why = match register {
+                    0 => "has a step of kind 3, and names no frame register".to_owned(),
+                    5 => {
+                        let file = folder.write(&text).expect("rbp is allowed");
+                        matches(&object(&text), &file).expect("a sound program");
+                        continue;
+                    }
+                    _ => format!(
+                        "names the frame register {register}, and it must be 5, which is rbp"
+                    ),
+                };
+                assert_eq!(
+                    folder.write(&text).expect_err(&why),
+                    format!(
+                        ": the unwind record of entry 1 of .pdata {why} (line 42 of the assembly text)"
+                    )
+                );
+            }
+        }
+    });
+}
+
+/// `text` with relocations of `.xdata`, the last section, whose lines are 60, 61 and so on.
+fn with_fields(text: &str, relocs: &[(usize, &str, &str)]) -> String {
+    let mut text = text.to_owned();
+    for (k, (at, how, symbol)) in relocs.iter().enumerate() {
+        text += &format!("reloc .xdata {at} {how} {symbol} line {}\n", 60 + k);
+    }
+    text
+}
+
+/// Windows changes an `Addr64` when it moves the program, and an unwind record may not
+/// change. So there is none in `.xdata`, whatever it leads to and whether or not a record is
+/// there. The other two kinds stay as they are in the file, and are allowed.
+#[test]
+fn an_absolute_address_in_the_unwind_records_is_refused() {
+    // Two records of 8 bytes, and functions that have only the first one.
+    let table = with_functions(&[[0, 16, 0], [16, 63, 0]]);
+    let start = table.find("section .pdata").expect("it has a table");
+    let end = table.find("section .xdata").expect("it has records");
+    let without_table = table.replacen(&table[start..end], "", 1);
+    let line = |l: &&str| !l.starts_with("reloc .pdata");
+    let without_table: String = without_table
+        .lines()
+        .filter(line)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert!(!without_table.contains(".pdata"));
+    let near = (0, "rva32", "_start");
+    // The relocations, and the number and place of the one that is refused.
+    let refused = [
+        // At the first, a middle and the last place, and off the grid of 4 bytes.
+        (vec![(0, "addr64", "_start")], 0, 0),
+        (vec![(5, "addr64", "_start")], 0, 5),
+        (vec![(8, "addr64", "_start")], 0, 8),
+        // To each other sort of place: data, an import slot, and `.xdata` itself.
+        (vec![(0, "addr64", "str.0")], 0, 0),
+        (vec![(0, "addr64", "__imp_WriteFile")], 0, 0),
+        (vec![(0, "addr64", "unwind.0")], 0, 0),
+        // After one that is allowed, and before one.
+        (vec![near, (4, "addr64", "_start")], 1, 4),
+        (
+            vec![near, (4, "rel32", "_start"), (8, "addr64", "_start")],
+            2,
+            8,
+        ),
+        (vec![(0, "addr64", "_start"), (8, "rva32", "_start")], 0, 0),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("fields");
+        for text in [&table, &without_table] {
+            let file = folder.write(text).expect("it has no such address");
+            matches(&object(text), &file).expect("a sound program");
+            for (relocs, k, at) in &refused {
+                let text = with_fields(text, relocs);
+                assert_eq!(
+                    folder.write(&text).expect_err("an absolute address"),
+                    format!(
+                        ": .xdata has an Addr64 at {at}, which changes when Windows moves the program, \
+                         so it must be an Rva32 or a Rel32 (line {} of the assembly text)",
+                        60 + k
+                    )
+                );
+            }
+        }
+        // The backend's record again, whose last 4 bytes come from a relocation.
+        for (field, how, symbol) in COMPLETED {
+            let record = [&BACKEND[..4], &i32::to_le_bytes(field)[..]].concat();
+            let text = with_record(&record, &[[0, 63, 0]]);
+            let text = with_fields(&text, &[(4, how, symbol)]);
+            let file = folder.write(&text).expect("it doesn't change");
+            matches(&object(&text), &file).expect("a sound program");
+            let image = pe_image::check(&file).expect("a sound program");
+            let at = image.section(".xdata").expect("it is there").at;
+            assert_eq!(file[at..at + 8], BACKEND, "{how}");
+        }
+    });
+}
+
+/// What the last 4 bytes of [`BACKEND`] are before their relocation, its kind and its symbol.
+/// `_start` is 0x1000 bytes after the program's start, and `unwind.0` is 8 bytes before the
+/// end of the field.
+const COMPLETED: [(i32, &str, &str); 2] = [
+    (0x5001_0304 - 0x1000, "rva32", "_start"),
+    (0x5001_0304 + 8, "rel32", "unwind.0"),
+];
+
+/// Four programs that an independent check made from `frames.s` when both of these records
+/// were still allowed. Run by Windows, they crashed or never ended.
+#[test]
+fn the_programs_that_crashed_or_never_ended_are_refused() {
+    let record = "  01 04 02 05 04 03 01 50\n";
+    assert_eq!(FRAMES.matches(record).count(), 1);
+    let address = "reloc .xdata 0 addr64 _start line 150\n";
+    let changes = |line: &str| {
+        format!(
+            ".xdata has an Addr64 at 0, which changes when Windows moves the program, \
+             so it must be an Rva32 or a Rel32 (line {line} of the assembly text)"
+        )
+    };
+    let names = |register: usize| {
+        format!(
+            "the unwind record of entry 1 of .pdata names the frame register {register}, \
+             and it must be 5, which is rbp (line 131 of the assembly text)"
+        )
+    };
+    let cases = [
+        // At the preferred address this is the right record. It crashed at every other one.
+        ("  01 f4 01 c5 02 03 01 50\n", address, changes("150")),
+        // `.quad _start + 1`, which is a right record there too. It never ended.
+        ("  01 00 00 00 00 00 00 00\n", address, changes("150")),
+        // `rsp`, which crashed, and `rcx`, with which it never ended.
+        ("  01 04 02 04 04 03 01 50\n", "", names(4)),
+        ("  01 04 02 01 04 03 01 50\n", "", names(1)),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("crashed");
+        for (other, end, why) in cases {
+            let text = FRAMES.replacen(record, other, 1) + end;
+            let error = folder.write(&text).expect_err(&why);
+            assert_eq!(error, format!(": {why}"));
+        }
+    });
+}
+
+/// The tests' own checker refuses an address in `.xdata` too. The writer makes no such file,
+/// so the only entry of `.reloc` is led from `.data` to there.
+#[test]
+fn the_checker_refuses_a_corrected_unwind_record() {
+    on_large_stack(|| {
+        let folder = Folder::new("corrected");
+        let mut file = folder.write(FRAMES).expect("it is written");
+        let image = pe_image::check(&file).expect("a sound program");
+        let place = |name: &str| image.section(name).expect("it is there");
+        let (data, records) = (place(".data").rva, place(".xdata").rva);
+        assert_eq!(image.addresses, [data]);
+        let block = place(".reloc").at;
+        let page = u32::try_from(records).expect("small").to_le_bytes();
+        file[block..block + 4].copy_from_slice(&page);
+        assert_eq!(
+            pe_image::check(&file).err(),
+            Some(format!("the correction at {records:#x} is in .xdata"))
+        );
     });
 }
 
@@ -1866,6 +2055,7 @@ fn walks(output: &[u8], size: usize) -> Vec<Walk> {
             .map(|w| u64::from_le_bytes(w.try_into().expect("whole words")))
             .collect();
         let base = words[0] - 0x1000;
+        assert_ne!(base, pe_image::PREFERRED, "Windows didn't move it");
         let place = |word: u64| {
             let at = usize::try_from(word.checked_sub(base)?).ok()?;
             (at < size).then_some(at)
@@ -1880,69 +2070,86 @@ fn walks(output: &[u8], size: usize) -> Vec<Walk> {
     output.chunks(520).map(read).collect()
 }
 
-/// Windows finds every caller by the tables: from the innermost of 25 frames, with frames of
-/// 32 to 8,192 bytes, and from the filter that it calls after a fault there.
+/// Runs `frames.s`, or `text` that is a variant of it. Windows must find every caller by the
+/// tables: from the innermost of 25 frames, with frames of 32 to 8,192 bytes, and from the
+/// filter that it calls after a fault there.
+#[cfg(windows)]
+fn walks_the_stack(folder: &Folder, name: &str, text: &str) {
+    let file = folder.write(text).expect("it is written");
+    let o = object(text);
+    matches(&o, &file).expect("a sound program");
+    let image = pe_image::check(&file).expect("a sound program");
+    let memory = image.load(pe_image::PREFERRED, |_| 0);
+    let (output, exit) = run_program(folder, name, &file);
+    assert_eq!(exit, Some(7), "the filter ends the program");
+    let walks = walks(&output, image.size);
+    assert_eq!(walks.len(), 2);
+
+    // The function around an address, and its start.
+    let function = |at: usize| {
+        let all = image.functions.iter();
+        let f = all.filter(|f| f.contains(&at)).collect::<Vec<_>>();
+        assert_eq!(f.len(), 1, "{at:#x} is in no function");
+        let is_start =
+            |p: &Place| matches!(p, Place::In(s, n) if s == ".text" && n + 0x1000 == f[0].start);
+        let mut names = o.symbols.iter().filter(|(_, p)| is_start(p));
+        (names.next().expect("it has a name").0.as_str(), f[0].start)
+    };
+    // Checks that `found` is in `names`, one after the other, and then outside.
+    // Each address but the first must follow a call of the function before it.
+    let check = |found: &[Option<usize>], names: &[&str]| {
+        let inside: Vec<usize> = found.iter().map_while(|&a| a).collect();
+        let functions: Vec<_> = inside.iter().map(|&a| function(a)).collect();
+        let found_names: Vec<&str> = functions.iter().map(|f| f.0).collect();
+        assert_eq!(found_names, names);
+        for (i, &at) in inside.iter().enumerate().skip(1) {
+            let distance = i32::from_le_bytes(memory[at - 4..at].try_into().expect("4"));
+            let to = i64::try_from(at).expect("small") + i64::from(distance);
+            assert_eq!(memory[at - 5], 0xE8, "a call is before {at:#x}");
+            assert_eq!(to, i64::try_from(functions[i - 1].1).expect("small"));
+        }
+        assert!(found.len() > inside.len(), "Windows itself called `_start`");
+        assert!(found[inside.len()..].iter().all(Option::is_none));
+    };
+    let mut callers = vec!["fn.last"];
+    callers.extend(["fn.deep"; 21]);
+    callers.extend(["fn.outer", "_start"]);
+
+    assert_eq!(walks[0].fault, None);
+    check(&walks[0].found, &[&["fn.trace"], &callers[..]].concat());
+
+    // From the filter through Windows to the fault, and on from there.
+    let found = &walks[1].found;
+    let fault = walks[1].fault.expect("the fault is in the program");
+    assert_eq!(memory[fault..fault + 3], [0x48, 0x8B, 0x00]);
+    assert_eq!(
+        [found[0], found[1]].map(|a| function(a.expect("inside")).0),
+        ["fn.trace", "fn.filter"]
+    );
+    let at = found
+        .iter()
+        .position(|&a| a == Some(fault))
+        .expect("it finds the fault");
+    assert!(at > 2 && found[2..at].iter().all(Option::is_none));
+    check(&found[at..], &callers);
+}
+
+/// The record as it is, and completed by the two relocations that are allowed in it: they
+/// stay right although Windows moves the program.
 #[cfg(windows)]
 #[test]
 fn windows_walks_the_stack_by_the_unwind_tables() {
     on_large_stack(|| {
         let folder = Folder::new("frames");
-        let file = folder.write(FRAMES).expect("it is written");
-        let o = object(FRAMES);
-        matches(&o, &file).expect("a sound program");
-        let image = pe_image::check(&file).expect("a sound program");
-        let memory = image.load(pe_image::PREFERRED, |_| 0);
-        let (output, exit) = run_program(&folder, "frames", &file);
-        assert_eq!(exit, Some(7), "the filter ends the program");
-        let walks = walks(&output, image.size);
-        assert_eq!(walks.len(), 2);
-
-        // The function around an address, and its start.
-        let function = |at: usize| {
-            let all = image.functions.iter();
-            let f = all.filter(|f| f.contains(&at)).collect::<Vec<_>>();
-            assert_eq!(f.len(), 1, "{at:#x} is in no function");
-            let is_start = |p: &Place| matches!(p, Place::In(s, n) if s == ".text" && n + 0x1000 == f[0].start);
-            let mut names = o.symbols.iter().filter(|(_, p)| is_start(p));
-            (names.next().expect("it has a name").0.as_str(), f[0].start)
-        };
-        // Checks that `found` is in `names`, one after the other, and then outside.
-        // Each address but the first must follow a call of the function before it.
-        let check = |found: &[Option<usize>], names: &[&str]| {
-            let inside: Vec<usize> = found.iter().map_while(|&a| a).collect();
-            let functions: Vec<_> = inside.iter().map(|&a| function(a)).collect();
-            let found_names: Vec<&str> = functions.iter().map(|f| f.0).collect();
-            assert_eq!(found_names, names);
-            for (i, &at) in inside.iter().enumerate().skip(1) {
-                let distance = i32::from_le_bytes(memory[at - 4..at].try_into().expect("4"));
-                let to = i64::try_from(at).expect("small") + i64::from(distance);
-                assert_eq!(memory[at - 5], 0xE8, "a call is before {at:#x}");
-                assert_eq!(to, i64::try_from(functions[i - 1].1).expect("small"));
-            }
-            assert!(found.len() > inside.len(), "Windows itself called `_start`");
-            assert!(found[inside.len()..].iter().all(Option::is_none));
-        };
-        let mut callers = vec!["fn.last"];
-        callers.extend(["fn.deep"; 21]);
-        callers.extend(["fn.outer", "_start"]);
-
-        assert_eq!(walks[0].fault, None);
-        check(&walks[0].found, &[&["fn.trace"], &callers[..]].concat());
-
-        // From the filter through Windows to the fault, and on from there.
-        let found = &walks[1].found;
-        let fault = walks[1].fault.expect("the fault is in the program");
-        assert_eq!(memory[fault..fault + 3], [0x48, 0x8B, 0x00]);
-        assert_eq!(
-            [found[0], found[1]].map(|a| function(a.expect("inside")).0),
-            ["fn.trace", "fn.filter"]
-        );
-        let at = found
-            .iter()
-            .position(|&a| a == Some(fault))
-            .expect("it finds the fault");
-        assert!(at > 2 && found[2..at].iter().all(Option::is_none));
-        check(&found[at..], &callers);
+        walks_the_stack(&folder, "frames", FRAMES);
+        for (field, how, symbol) in COMPLETED {
+            let [a, b, c, d] = field.to_le_bytes();
+            let record = format!("  01 04 02 05 {a:02x} {b:02x} {c:02x} {d:02x}\n");
+            let text = FRAMES.replacen("  01 04 02 05 04 03 01 50\n", &record, 1);
+            assert_ne!(text, FRAMES);
+            let text = with_fields(&text, &[(4, how, symbol)]);
+            walks_the_stack(&folder, &format!("frames {how}"), &text);
+        }
     });
 }
 
@@ -2442,15 +2649,16 @@ fn with_a_record_changed(r: &mut R, text: &str) -> String {
 }
 
 /// A part of each message about a broken unwind record.
-const RECORD_FAULTS: [&str; 9] = [
+const RECORD_FAULTS: [&str; 10] = [
     "has a header of 4 bytes",
     "starts with the byte",
     "bytes with its steps",
     "a step's kind must be",
     "and its prologue ends at",
     "from the last to the first",
-    "names the frame register",
+    "and no step of kind 3 sets it",
     "names no frame register",
+    "and it must be 5, which is rbp",
     "has a prologue of",
 ];
 
