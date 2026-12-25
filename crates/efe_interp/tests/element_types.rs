@@ -387,3 +387,148 @@ fn main() {
 }\n";
     assert_eq!(run(src).as_deref(), Ok("[1.0, 2.0] []\n[1, 2] []"));
 }
+
+/// Beside a float tensor, a number computes the same as a tensor and inside a map: 7 / 2 is
+/// 3.5 and not 3, and 0.3 - 0.1 is computed as `f32`.
+#[test]
+fn an_item_computes_as_a_tensor_does() {
+    let f32s = run(&format!(
+        "{HEAD}fn main() {{ print(f32([0.3]) - f32([0.1])); }}\n"
+    ))
+    .unwrap();
+    let weak = run(&format!(
+        "{HEAD}fn main() {{ print(u([0.3]) - u([0.1])); }}\n"
+    ));
+    assert_ne!(weak.as_deref(), Ok(&*f32s), "the types have to show");
+    for y in ["u([0.5])", "f32([0.5])", "u(f32([0.5]))"] {
+        let plain = |a: &str, b: &str, body: &str| {
+            run(&format!(
+                "{HEAD}fn f(y: tensor[E; N], a: tensor[E; N], b: tensor[E; N]) where E: number {{ print({body}); }}\n\
+                 fn main() {{ f({y}, u([{a}]), u([{b}])); }}\n"
+            ))
+        };
+        let held = |a: &str, b: &str, body: &str| {
+            run(&format!(
+                "{HEAD}fn g(y: tensor[E; N], m: map[str, tensor[E; N]]) where E: number {{\n\
+                 let a = m[\"a\"]; let b = m[\"b\"]; print({body}); }}\n\
+                 fn main() {{ g({y}, u([\"a\": u([{a}]), \"b\": u([{b}])])); }}\n"
+            ))
+        };
+        for (a, b, body, want) in [
+            ("7", "2", "a / 2", "[3.5]"),
+            ("7", "2", "a / b", "[3.5]"),
+            ("0.3", "0.1", "a - b", &*f32s),
+        ] {
+            assert_eq!(plain(a, b, body).as_deref(), Ok(want), "{y}: {body}");
+            assert_eq!(
+                held(a, b, body).as_deref(),
+                Ok(want),
+                "{y}: {body} in a map"
+            );
+        }
+    }
+}
+
+/// The order of the items doesn't matter, and that of the arguments beside them neither.
+#[test]
+fn the_order_of_the_items_does_not_matter() {
+    let kinds = [
+        Kind::Small,
+        Kind::Negative,
+        Kind::AboveI64,
+        Kind::Stale,
+        Kind::Float,
+        Kind::AboveF32,
+    ];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for a in kinds {
+        for b in kinds {
+            for c in kinds {
+                let three = [a, b, c];
+                let want = model(&three, "");
+                for [i, j, k] in orders {
+                    let (x, y, z) = (three[i], three[j], three[k]);
+                    let what = format!("{x:?} beside a list of {y:?} and {z:?}");
+                    let got = run(&format!(
+                        "{HEAD}fn f(y: tensor[E; N], x: list[tensor[E; N]]) {{\n\
+                         let t: list[str] = u(x); }}\n\
+                         fn main() {{ f({}, u(push(push([], {}), {}))); }}\n",
+                        x.source(),
+                        y.source(),
+                        z.source()
+                    ))
+                    .expect_err(&what);
+                    match &want {
+                        Err(text) => assert!(got.contains(text), "{what}: {got}"),
+                        Ok(e) => {
+                            let ty = format!("but it is `list[tensor[{e}; 2]]`");
+                            assert!(got.contains(&ty), "{what}: {got}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Untyped items of a type variable stay untyped, also beside an element-type variable
+/// that settles.
+#[test]
+fn a_type_variable_leaves_its_items_weak() {
+    let call = |args: &str| {
+        run(&format!(
+            "{HEAD}fn f[type T](y: tensor[E; N], z: tensor[E; N], a: T, x: list[T]) {{\n\
+             let t: list[str] = u(x); }}\n\
+             fn main() {{ f({args}); }}\n"
+        ))
+        .expect_err(args)
+    };
+    for (y, a, x, carried) in [
+        ("[1.5, 2.5]", "1", "u(1)", "{integer}"),
+        (
+            "[1, 2]",
+            "u([0.5, 1.5])",
+            "u([1, 2])",
+            "tensor[{integer}; 2]",
+        ),
+        ("[1, 2]", "u([1, 2])", "u([0.5, 1.5])", "tensor[{float}; 2]"),
+        // A typed argument still gives them its type.
+        ("[1.5, 2.5]", "u8(1)", "u(1)", "u8"),
+    ] {
+        let e = call(&format!("u({y}), u({y}), u({a}), u(push([], {x}))"));
+        assert!(e.contains(&format!("but it is `list[{carried}]`")), "{e}");
+    }
+}
+
+/// An empty container that carries nothing settles nothing.
+#[test]
+fn an_empty_container_settles_nothing() {
+    for (empty, ty) in [
+        ("[]", "list[tensor[E; N]]"),
+        ("[:]", "map[str, tensor[E; N]]"),
+        ("Option.None", "Option[tensor[E; N]]"),
+    ] {
+        for (y, e) in [
+            ("[1, 2]", "i64"),
+            ("[0.5, 1.5]", "f32"),
+            ("u8([1, 2])", "u8"),
+        ] {
+            let got = run(&format!(
+                "{HEAD}fn f(y: tensor[E; N], x: {ty}) {{ let t: bool = u(y); }}\n\
+                 fn main() {{ f(u({y}), u({empty})); }}\n"
+            ))
+            .expect_err(empty);
+            assert!(
+                got.contains(&format!("but it is `tensor[{e}; 2]`")),
+                "{empty}: {got}"
+            );
+        }
+    }
+}
