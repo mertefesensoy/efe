@@ -36,15 +36,14 @@ Efe's own assembler and PE executable writer. The
 [independent toolchain](compiler.md#independent-toolchain) section explains
 the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4i have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45 and #47 also
-passed the owner's Linux review. PRs 4j and 5 (#40) are left, and PR 5 contains all of
+PRs 1 to 4j have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45, #47 and #48 also
+passed the owner's Linux review. PR 5 (#40) is left, and it contains all of
 them. Its reader is written and passes the gate below.
 
-**Next action:** the owner's Linux review of PR 4j, and its merge. Then the last review of
-PR 5. Once the owner confirms, a last commit on PR 5 declares `efe-ir 1` frozen and pins the
-goldens and the inventory of its forms (decisions 282 and 316). After PR 5 has merged comes
-packed `list[u8]`, as above.
+**Next action:** the last commit on PR 5, which the owner has confirmed: it declares `efe-ir 1`
+frozen and pins the goldens and the inventory of its forms (decisions 282 and 316). After PR 5
+has merged comes packed `list[u8]`, as above.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -61,6 +60,7 @@ packed `list[u8]`, as above.
 | 4g · Keys of another type | [#44](https://github.com/mertefesensoy/efe/pull/44) | `4ea7d75` |
 | 4h · Types at any depth, and the order of map values | [#45](https://github.com/mertefesensoy/efe/pull/45) | `a84474a` |
 | 4i · `remove` of an unknown value | [#47](https://github.com/mertefesensoy/efe/pull/47) | `1b29a85` |
+| 4j · The type of an untyped number | [#48](https://github.com/mertefesensoy/efe/pull/48) | `bfaf3aa` |
 
 ## PR 1 · Repeated integer keys
 

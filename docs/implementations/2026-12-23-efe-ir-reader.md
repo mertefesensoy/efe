@@ -403,7 +403,9 @@ settle an element-type variable `E`, and that the items of a container count lik
 empty containers is the owner's choice between two readings. Two short sentences, at "Leaving `f`" and
 under "Checks", say that the weak items of a container are converted like a weak number there too: the
 owner asked for them, and PR 4j makes the seed do it at every place. `weak_arguments`, `weak_items` and
-`weak_items_in_a_body` in `spec_text.rs` run a program for each sentence. An integer `matmul` was exact in the text already
+`weak_items_in_a_body` in `spec_text.rs` run a program for each sentence. The owner also approved one in
+"Members": apart from weak items, which a `check` or a `return` converts, the items of a member aren't
+looked at (`items_of_a_member`). An integer `matmul` was exact in the text already
 ("**Integers** compute exactly"), and now it is in the seed (decision 315); `integer_products` checks it.
 
 **The freeze** (decision 316). The pinned copies of the goldens bind the reader only. The compiler may lower
@@ -594,6 +596,11 @@ Run on Windows 11 with rustc 1.95.0:
   gone, at `39e33ae`: 1,307 debug and 1,308 release tests pass, and the generated programs with new seeds
   (10901 to 10906) give no finding. The soundness mode finds only empty containers. Clippy, formatting,
   the docs and the build on Rust 1.85 are clean. All 210 relative links in the Markdown files work.
+- **With #48 merged as `bfaf3aa`** and the sentence on a member's weak items, at `7769186`: 1,308 debug
+  and 1,309 release tests pass, and the generated programs with new seeds (11001 to 11006) give no
+  finding. The soundness mode finds only empty containers. Clippy, formatting, the docs and the build
+  on Rust 1.85 are clean. The commits after it change only tests, CI and documents.
+- **The outside Linux review** at `0622193` passed.
 - **The owner's Linux review** at `dd7411a`: the tests pass. It asked for the type of a weak integer
   and for unknown rank, both above.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
