@@ -2888,7 +2888,9 @@ The following are deliberately left out of v1:
   `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
   - every IR golden and example comes back exactly;
   - `tests/ir_files` has one file per rule that breaks only that rule, and
-    `errors.txt` the error of each (`EFE_BLESS=1` rewrites it; read the diff);
+    `errors.txt` the error of each. These files are slow in debug, so the test
+    runs in release only, in CI too: `cargo test --release -p efe_cli --test
+    ir_reader` (`EFE_BLESS=1` with it rewrites `errors.txt`; read the diff);
   - `ir_changes.efe` changes one stored field at a time before printing, and
     each change must show, so nothing is copied from the input;
   - goldens with random changes to their bytes and lines give a proper error or
@@ -2993,7 +2995,7 @@ explains the peak and process readings, which are reported separately.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo test --release -p efe_interp --test limits --test zeros
+cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
@@ -3011,7 +3013,8 @@ is still missing in the PR.
   checked with locally. It is pinned in the workflow, so a new clippy lint
   can't turn `main` red with no code change. Raise it on purpose. Then the
   interpreter's depth-limit tests run again in a release build, to show they
-  stop at the same points there.
+  stop at the same points there, and so do its tests of zeros. The IR reader's
+  tests run there too, with the rule files that are too slow in debug.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 

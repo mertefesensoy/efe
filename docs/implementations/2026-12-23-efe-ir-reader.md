@@ -31,8 +31,9 @@ data structures are the backend's input.
 | `compiler/ir/order.efe` | The order of globals (decision 295), over the whole module. |
 | `compiler/ir/print.efe` | The canonical text, from the tables alone. |
 | `crates/efe_cli/tests/ir_reader.rs` | The gate, the invalid files, the changed fields, the mutations and the command. |
+| `.github/workflows/ci.yml` | Runs these tests in the release step too, where the rule files are read (decision 318). |
 | `crates/efe_cli/tests/ir_changes.efe` | Changes one stored field at a time, then prints. |
-| `crates/efe_cli/tests/ir_files/` | Seven valid files, one invalid file per rule, and `errors.txt` with the error of each. |
+| `crates/efe_cli/tests/ir_files/` | Eight valid files, one invalid file per rule, and `errors.txt` with the error of each. |
 | `crates/efe_interp/tests/common/mod.rs`, `movefuzz.rs`, `boundaryfuzz.rs`, `soundness.rs` | `EFE_IR_DUMP` writes the IR of every program they run, for the reader. `orderfuzz.rs` writes its programs with neighbouring globals swapped too. |
 | `crates/efe_interp/tests/spec_text.rs` | New: each sentence on the other freeze points, with the programs that show it. |
 | `crates/efe_interp/tests/common/swapped.rs`, `tests/efe/constants/` | Swaps two globals of a module, and a program for each way that a global can need another. |
@@ -229,6 +230,23 @@ slowest job went over the owner's limit of about 60 s in four runs, in debug:
 So a normal run now changes 40 files at random and not 240 (decision 281: fewer mutations, never
 fewer goldens). That takes 28% off the CPU time of these tests here: 208 s against 289, means of
 3 runs each. The long run with 10,000 changed files stays as it was.
+
+That wasn't enough. With 40 files these tests took 36.2 s on Windows at `dd7411a`, but 66.3 s at
+`0622193`. Measured one test at a time in debug, they take about 98 s of CPU time:
+
+| Test | CPU time |
+|---|---|
+| The 271 rule files | 62 s |
+| The goldens and examples | 17 s |
+| The order of globals | 11 s |
+| The 40 files changed at random | 5 s |
+| The rest | 3 s |
+
+Most of a rule file's time is the reader working through about 3.5 KB to reach the one line that
+breaks the rule, so fewer random changes don't help. CI now reads the rule files in its release step,
+where they take 14 s of CPU time (decision 318). In debug the test shows as ignored, with the command
+that runs it. It counts the files that it read and fails unless they are 271, so a run that finds none
+can't pass. Here the tests now take 8.8 s in debug and 7.9 s in release.
 
 The IR of a program is 3 to 4 times its source (`enums.efe`: 10,789 bytes to
 31,526). A reader of about 60 KB would give roughly 200 KB of IR, which the
@@ -506,11 +524,16 @@ The owner's answers:
      `OpId`, `RegionId`). Measured, they cost 1.4 to 1.8 µs and about 340 bytes
      more per op when the tables are built, where reading a line of IR takes
      roughly 300 µs.
+318. **CI reads the rule files in its release step**, not in debug, where they take
+     62 of these tests' 98 CPU seconds. The test is ignored in debug, with the
+     reason and the release command in its text, and fails unless it read all 271
+     files. The 40 files of the random changes stay.
 
 ## 6. Verification
 
 ```sh
 cargo test -p efe_cli --test ir_reader
+cargo test --release -p efe_cli --test ir_reader       # with the rule files
 efe ir examples/enums.efe -o enums.ir
 efe run compiler/ir_check.efe -- enums.ir > again.ir   # the same bytes
 ```

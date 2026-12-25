@@ -21,7 +21,7 @@ programming language. The name is settled and final (decision 89): write
 review of PR 5. Once the owner confirms, a last commit on PR 5 declares `efe-ir 1`
 frozen and pins the goldens for the reader and the inventory of its forms (decisions
 282 and 316). Packed `list[u8]` comes after that.
-`docs/self-hosting/pre-freeze.md` has the plan. The next free decision number is 318.
+`docs/self-hosting/pre-freeze.md` has the plan. The next free decision number is 319.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2414,6 +2414,11 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      stood only there is in the README ("How to change Efe safely", "Verification
      before a PR"). The next action stands in `docs/self-hosting/pre-freeze.md` and
      here. Notes for handing work to another session stay outside the repository.
+318. **CI reads the reader's rule files in its release step.** Of the reader tests'
+     98 CPU seconds in debug, these 271 files took 62 and the random changes 5, so
+     fewer random changes couldn't keep the tests under decision 281's 60 seconds.
+     The test is ignored in debug, with the release command in its text, and it
+     fails unless it read all 271. The 40 files of the random changes stay.
 - **TODO:** an error on an untyped integer may name `u64` for a number that fits an
   `i64`, as in "`exp` needs a float element type, but this is `u64`". Only the text
   is wrong. Found with decision 313.
@@ -2493,9 +2498,10 @@ constants as patterns, unreachable arms, and the example.
   text must print it through `escape`.
 - **A new rule of the IR** needs its sentence in `docs/ir/`, its check in
   `verify.rs` and in `compiler/ir/`, and an invalid file in
-  `crates/efe_cli/tests/ir_files/` (`EFE_BLESS=1 cargo test -p efe_cli --test
-  ir_reader` writes `errors.txt`; read the diff). A new module of the reader goes
-  in `MODULES` in `ir_reader.rs`, after what it imports.
+  `crates/efe_cli/tests/ir_files/`, counted in `RULE_FILES` in `ir_reader.rs`
+  (`EFE_BLESS=1 cargo test --release -p efe_cli --test ir_reader` writes
+  `errors.txt`; read the diff). A new module of the reader goes in `MODULES`
+  there, after what it imports.
 - **`f"…"` strings** are split in one place, `efe_lexer::fstr_parts`, used
   by the lexer's checks (through the same rules in `scan_hole`) and the
   parser; the lexer tests' invariant checker asserts the parts tile every

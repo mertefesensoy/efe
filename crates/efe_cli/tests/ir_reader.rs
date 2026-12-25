@@ -290,10 +290,22 @@ fn the_reader_and_the_verifier_agree_on_the_order_of_globals() {
 
 // ----- One file per rule (decision 279) -----
 
+/// How many files `tests/ir_files` holds. The test reads exactly these, so a run that
+/// finds fewer, or none, fails.
+const RULE_FILES: usize = 271;
+
 /// `tests/ir_files` holds valid files, named `valid…`, and for each rule one that
 /// breaks only it. `errors.txt` has the error of each: its name, a tab, and the
-/// place and the text, with ` / ` for a line's end. `EFE_BLESS=1` rewrites it.
+/// place and the text, with ` / ` for a line's end. `EFE_BLESS=1` with the release
+/// command below rewrites it.
+///
+/// In debug these files take two thirds of this suite's time, so CI reads them in its
+/// release step (decision 318).
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "slow in debug; run `cargo test --release -p efe_cli --test ir_reader`"
+)]
 fn each_rule_s_file_gets_its_error() {
     let dir = root().join("crates/efe_cli/tests/ir_files");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -309,7 +321,7 @@ fn each_rule_s_file_gets_its_error() {
         .collect();
     names.sort();
     let folder = Folder::new("rules");
-    let next = AtomicUsize::new(0);
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let lines = std::sync::Mutex::new(Vec::new());
     on_workers(WORKERS, |w| {
         let file = folder.0.join(format!("{w}.ir"));
@@ -324,8 +336,10 @@ fn each_rule_s_file_gets_its_error() {
                     .expect("no panic")
                     .push(format!("{name}\t{e}\n"));
             }
+            done.fetch_add(1, Ordering::Relaxed);
         }
     });
+    assert_eq!(done.into_inner(), RULE_FILES, "the rule files read");
     let mut lines = lines.into_inner().expect("no panic");
     lines.sort();
     let got = lines.concat();
