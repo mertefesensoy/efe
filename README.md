@@ -1277,13 +1277,25 @@ runtime error: shapes of `+` don't match: [2, 3] + [4]
     one joining a list of known type converts there (`300` pushed onto a
     `list[u8]` fails: "this item can't become `u8`"), a call converts its
     untyped arguments to the type the others settle ("argument `b` of `same`
-    can't become `u8`: …", decision 268),
+    can't become `u8`: …", decision 268; see below where all are untyped),
     a list whose type turns known converts its earlier weak items once, and
     a list or enum still carrying a weak type converts where it meets a
     known one. It converts in place when it is held only there; otherwise a
     list keeps its converted copy for that type until it changes, so a
     typed function called on it in a loop converts it once. Floats round
     once to the target, as typed code rounds its literals.
+  - **Untyped arguments settle an element type together** (decision 314). In
+    a call of `fn f(x: tensor[E; N], y: tensor[E; N])` with only untyped
+    tensors, a float makes `E` an `f32`, or an `f64` if a finite value is
+    beyond `f32`. Integers alone make it an `i64`, or a `u64` if one is above
+    `i64`, and an `f32` with `where E: float`. All of them then have that type,
+    in any order: `f(u([1, 2]), u([1.5, 2.5]))` gets `[1.0, 2.0]`, where `u`
+    hides a type. A number that the type can't hold is an error. Items in a
+    list, map, enum or generic struct whose type names `E` count like
+    arguments. An empty one counts by the type it carries, if it carries one.
+    Inside the function, a `return`, `let`, assignment, field or item of such a
+    type converts its items the same way.
+    A type variable `T` leaves untyped values as they are.
   - **The checks** are IR ops, emitted only where a value's static type
     isn't fully known and the type it meets carries a list's element type,
     a generic type's arguments or a type variable, so typed code runs none:

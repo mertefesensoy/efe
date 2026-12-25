@@ -81,6 +81,11 @@ pub fn keep_text(text: impl FnOnce() -> String, kind: &str) {
 /// adds what didn't fit its printed type to it, with the program (decision
 /// 266).
 pub fn sound(module: &efe_ir::Module, src: &str, options: &Options) {
+    sound_with(module, &[], src, options);
+}
+
+/// [`sound`] of a program that takes arguments.
+pub fn sound_with(module: &efe_ir::Module, args: &[String], src: &str, options: &Options) {
     use std::io::Write;
     let Some(path) = std::env::var_os("EFE_SOUND") else {
         return;
@@ -90,7 +95,7 @@ pub fn sound(module: &efe_ir::Module, src: &str, options: &Options) {
             .stack_size(efe_interp::STACK_SIZE)
             .spawn_scoped(scope, || {
                 let (_, found, places) =
-                    efe_interp::run_sound(module, &[], &mut Vec::new(), options);
+                    efe_interp::run_sound(module, args, &mut Vec::new(), options);
                 (found, places)
             })
             .expect("spawn the interpreter's thread")
