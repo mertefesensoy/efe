@@ -15,7 +15,8 @@ use efe_resolve::DefId;
 use super::sites::Site;
 use super::{Env, Frame, Interp, ModuleNames, R, subst_params, write_ty};
 use crate::carried::{
-    Clash, HAS_DT, LOOSE, Pairs, RtDt, RtKind, RtTy, SHARED, Settled, Types, WEAK, names_param,
+    Clash, HAS_DT, LOOSE, Pairs, RtDt, RtKind, RtTy, SHARED, Settled, Stands, Types, WEAK,
+    named_elements, names_element, names_param,
 };
 use crate::error::Fail;
 use crate::misfits::{Left, Part, Place, Was, holds_weak};
@@ -411,17 +412,14 @@ impl<'m> Interp<'m, '_> {
                 };
                 match tt.dtype {
                     Dt::Known(e) if !dt_fits(*dt, e) => return Err(Misfit::Type),
-                    Dt::Param(d) => {
-                        if let RtDt::Known(e) = dt {
-                            match env.dtypes.get(&d) {
-                                Some(bound) if bound != e => return Err(Misfit::Type),
-                                Some(_) => {}
-                                None => {
-                                    env.dtypes.insert(d, *e);
-                                }
-                            }
+                    Dt::Param(d) => match (env.dtypes.get(&d), dt) {
+                        // Bound, it is the type it stands for.
+                        (Some(bound), _) if !dt_fits(*dt, *bound) => return Err(Misfit::Type),
+                        (None, RtDt::Known(e)) => {
+                            env.dtypes.insert(d, *e);
                         }
-                    }
+                        _ => {}
+                    },
                     _ => {}
                 }
                 let Some(dims) = dims else { return Ok(()) };
@@ -642,18 +640,17 @@ impl<'m> Interp<'m, '_> {
         if layout.dims.is_empty() && args.is_empty() {
             return Ok(());
         }
-        let mut inner = Env::default();
-        let mut inner_deferred = Vec::new();
-        for (f, val) in layout.fields.iter().zip(a.fields.iter()) {
+        let (mut inner, mut inner_deferred) = (env.of_elements(), Vec::new());
+        let fields = layout.fields.iter().zip(a.fields.iter());
+        let fit = fields.map(|(f, val)| {
             let ty = subst_params(&f.ty, &layout.type_params, args);
             self.conform(val.clone(), &ty, &mut inner, &mut inner_deferred)?;
-            if self
-                .carried_sizes(val, &ty, &mut inner, &mut inner_deferred)
-                .is_some()
-            {
-                return Err(Fail::new(""));
-            }
-        }
+            let sizes = self.carried_sizes(val, &ty, &mut inner, &mut inner_deferred);
+            sizes.map_or(Ok(()), |_| Err(Fail::new("")))
+        });
+        let fit = fit.collect::<Result<(), Fail>>();
+        env.dtypes = std::mem::take(&mut inner.dtypes);
+        fit?;
         for (d, want) in layout.dims.iter().zip(dims) {
             if let Some(&size) = inner.dims.get(d) {
                 self.dim(want, size, env, deferred)?;
@@ -778,6 +775,12 @@ impl<'m> Interp<'m, '_> {
         let mut env = Env::default();
         let mut deferred = Vec::new();
         let mut binds = Binds::new();
+        // An untyped argument is held to what a typed one after it says too.
+        if !f.vars.is_empty() && vals.iter().any(|v| holds_weak(v)) {
+            for (p, v) in f.params.iter().zip(vals) {
+                self.typed_elements(&p.ty, v, &mut env);
+            }
+        }
         for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
             let got = self.types.of_value(v);
             match self.fit(&p.ty, &got, &mut env, &mut deferred, &mut binds, k) {
@@ -930,19 +933,22 @@ impl<'m> Interp<'m, '_> {
         vals: &[&Value],
     ) -> Result<(), Fail> {
         for (k, (p, v)) in f.params.iter().zip(vals).enumerate() {
-            let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, v) else {
-                continue;
-            };
-            if want.dtype != Dt::Param(var) {
-                continue;
-            }
-            let holds = match bound {
-                BoundKind::Float => t.is_float() || (t.weak && t.is_int()),
-                BoundKind::Int => t.is_int(),
-                _ => t.is_float() || t.is_int(),
-            };
-            if !holds {
-                let shown = match crate::carried::Types::tensor_dt(t) {
+            let mut wrong = None;
+            self.elements_of(&p.ty, v, |named, dt| {
+                let float = |e| matches!(e, ElemType::Num(d) if crate::value::is_float(d));
+                let holds = match (bound, dt) {
+                    (BoundKind::Float, RtDt::Known(e)) => float(e),
+                    (BoundKind::Float, _) => true,
+                    (BoundKind::Int, RtDt::Known(e)) => e != ElemType::Bool && !float(e),
+                    (BoundKind::Int, _) => dt == RtDt::WeakInt,
+                    _ => dt != RtDt::Known(ElemType::Bool),
+                };
+                if named == var && !holds {
+                    wrong = Some(dt);
+                }
+            });
+            if let Some(dt) = wrong {
+                let shown = match dt {
                     RtDt::Known(e) => e.as_str(),
                     RtDt::WeakInt => "{integer}",
                     RtDt::WeakFloat => "{float}",
@@ -978,6 +984,31 @@ impl<'m> Interp<'m, '_> {
         })
     }
 
+    /// Each element type that `v` has where `ty` names an element-type variable.
+    fn elements_of(&self, ty: &Ty, v: &Value, mut found: impl FnMut(DefId, RtDt)) {
+        match (ty, v) {
+            (Ty::Tensor(want), Value::Tensor(t)) => {
+                if let Dt::Param(var) = want.dtype {
+                    found(var, Types::tensor_dt(t));
+                }
+            }
+            _ if carries(ty) && names_element(ty) => {
+                named_elements(ty, &self.types.of_value(v), found);
+            }
+            _ => {}
+        }
+    }
+
+    /// Binds in `env` the element-type variables of `ty` that `v`, of a type of its own,
+    /// gives one. The first to do so decides.
+    fn typed_elements(&self, ty: &Ty, v: &Value, env: &mut Env) {
+        self.elements_of(ty, v, |var, dt| {
+            if let RtDt::Known(e) = dt {
+                env.dtypes.entry(var).or_insert(e);
+            }
+        });
+    }
+
     /// Binds in `env` each element-type variable of `f` that `args` give a type.
     ///
     /// The first argument with a type of its own decides. Where there is none, the
@@ -990,31 +1021,40 @@ impl<'m> Interp<'m, '_> {
     /// beside one above `i64`, is an error where the argument is converted.
     #[inline(never)]
     fn settle_elements(&self, f: &efe_ir::Function, args: &[Value], env: &mut Env) {
-        let meets = || {
-            f.params
-                .iter()
-                .zip(args)
-                .filter_map(|(p, a)| match (&p.ty, a) {
-                    (Ty::Tensor(want), Value::Tensor(t)) => match want.dtype {
-                        Dt::Param(var) => Some((var, t)),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-        };
-        for (var, t) in meets() {
-            if let RtDt::Known(e) = Types::tensor_dt(t) {
-                env.dtypes.entry(var).or_insert(e);
-            }
+        let named = || f.params.iter().map(|p| &p.ty).zip(args);
+        for (ty, a) in named() {
+            self.typed_elements(ty, a, env);
         }
         let mut votes: HashMap<DefId, Vote> = HashMap::new();
-        for (var, t) in meets().filter(|(var, _)| !env.dtypes.contains_key(var)) {
-            let vote = votes.entry(var).or_default();
-            if t.is_float() {
-                vote.float = true;
-                vote.above_f32 |= t.needs_f64();
-            } else {
-                vote.above_i64 |= t.weak_int_type() == Some(Dtype::U64);
+        for (ty, a) in named() {
+            let mut open = false;
+            self.elements_of(ty, a, |var, dt| {
+                if !env.dtypes.contains_key(&var) {
+                    votes.entry(var).or_default().float |= dt == RtDt::WeakFloat;
+                    open = true;
+                }
+            });
+            // Which numbers are too large: a tensor says it itself, and of anything
+            // else, what is in it or moved out of it.
+            match (ty, a) {
+                _ if !open => {}
+                (Ty::Tensor(want), Value::Tensor(t)) => {
+                    let Dt::Param(var) = want.dtype else {
+                        continue;
+                    };
+                    let vote = votes.entry(var).or_default();
+                    vote.above_f32 |= t.is_float() && t.needs_f64();
+                    vote.above_i64 |= t.weak_int_type() == Some(Dtype::U64);
+                }
+                _ => {
+                    for l in self.types.leaves(a).iter() {
+                        if let Some(vote) = l.meets(ty).and_then(|var| votes.get_mut(&var)) {
+                            let above = |d| l.refuses(ElemType::Num(d));
+                            vote.above_f32 |= l.number.is_float() && above(Dtype::F32);
+                            vote.above_i64 |= l.number.is_int() && above(Dtype::I64);
+                        }
+                    }
+                }
             }
         }
         for (var, vote) in votes {
@@ -1036,7 +1076,7 @@ impl<'m> Interp<'m, '_> {
         env: &mut Env,
     ) -> Result<Vec<Value>, Fail> {
         self.settle_elements(f, &args, env);
-        if f.type_params.is_empty() {
+        if f.type_params.is_empty() && env.dtypes.is_empty() {
             return Ok(args);
         }
         let (mut binds, mut deferred) = (Binds::new(), Vec::new());
@@ -1062,7 +1102,12 @@ impl<'m> Interp<'m, '_> {
                 if !holds_weak(&a) {
                     return Ok(a);
                 }
-                let target = self.types.target(&p.ty, &f.type_params, &bound);
+                let stands = Stands {
+                    params: &f.type_params,
+                    args: &bound,
+                    dtypes: Some(&env.dtypes),
+                };
+                let target = self.types.target_in(&p.ty, stands);
                 self.settle_arg(a, &target, &p.name, &f.name)
             })
             .collect()

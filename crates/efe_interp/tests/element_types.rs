@@ -248,3 +248,142 @@ fn typed_code_keeps_its_rule() {
     assert!(!compiles("[1e300, 1.0], [1.5, 2.5]"));
     assert!(!compiles("[1, 9223372036854775808], [1, 2]"));
 }
+
+/// How a container holds the tensor `{}`, untyped, and its type.
+const HELD: [(&str, &str); 5] = [
+    ("u(push([], {}))", "list[tensor[E; N]]"),
+    ("u(Option.Some(v: {}))", "Option[tensor[E; N]]"),
+    ("u([\"a\": {}])", "map[str, tensor[E; N]]"),
+    ("u(Box(v: {}))", "Box[tensor[E; N]]"),
+    (
+        "u(push([], [\"a\": Box(v: {})]))",
+        "list[map[str, Box[tensor[E; N]]]]",
+    ),
+];
+
+const BOX: &str = "struct Box[type T] { v: T; }\n";
+
+/// What a list, map, enum or struct carries settles the variable with the rest, and takes
+/// its type: `x` in it and `y` beside it give what two tensors give.
+#[test]
+fn what_a_container_carries_settles_with_the_rest() {
+    for (form, ty) in HELD {
+        for bound in ["", "float", "int"] {
+            let clause = match bound {
+                "" => String::new(),
+                b => format!(" where E: {b}"),
+            };
+            for a in KINDS {
+                for b in KINDS {
+                    // The variable has to be declared by a tensor, so that comes first.
+                    let what = format!("{a:?} beside {ty} of {b:?} with `E: {bound}`");
+                    let f = |body: &str| {
+                        format!(
+                            "{HEAD}{BOX}fn f(y: tensor[E; N], x: {ty}){clause} {{ {body} }}\n\
+                             fn main() {{ f({}, {}); }}\n",
+                            a.source(),
+                            form.replace("{}", b.source())
+                        )
+                    };
+                    let got = run(&f("print(y, x);"));
+                    match model(&[a, b], bound) {
+                        Err(text) => {
+                            let e = got.expect_err(&what);
+                            assert!(e.contains(text), "{what}: {e}");
+                        }
+                        Ok(e) => {
+                            let typed = |k: Kind| format!("{e}({})", k.source());
+                            let want = run(&format!(
+                                "{HEAD}{BOX}fn main() {{ print({}, {}); }}\n",
+                                typed(a),
+                                form.replace("{}", &typed(b))
+                            ));
+                            assert_eq!(got, want, "{what}");
+                            let err = run(&f("let t: list[str] = u(x);")).expect_err(&what);
+                            let ty = ty.replace("E; N", &format!("{e}; 2"));
+                            assert!(err.contains(&format!("but it is `{ty}`")), "{what}: {err}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The variable of the call holds inside it too: what is returned or annotated with a type
+/// that names it takes its type, or is an error.
+#[test]
+fn a_return_and_an_annotation_name_the_variable() {
+    for (form, ty) in HELD {
+        for (body, main) in [
+            (format!("-> {ty} {{ z }}"), "print(f(?));"),
+            (format!("{{ let a: {ty} = z; print(a); }}"), "f(?);"),
+        ] {
+            let call = |y: &str, z: &str| {
+                let main = main.replace('?', &format!("{y}, {}", form.replace("{}", z)));
+                run(&format!(
+                    "{HEAD}{BOX}fn f(y: tensor[E; N], z) {body}\nfn main() {{ {main} }}\n"
+                ))
+            };
+            let what = format!("{body} with {form}");
+            let want = run(&format!(
+                "{HEAD}{BOX}fn main() {{ print({}); }}\n",
+                form.replace("{}", "f64([1, 300])")
+            ));
+            assert_eq!(call("f64([1, 2])", "u([1, 300])"), want, "{what}");
+            for (y, z) in [
+                ("u8([1, 2])", "u([1, 300])"),
+                ("u8([1, 2])", "u([1.5, 2.5])"),
+                ("u8([1, 2])", "u(i64([1, 2]))"),
+                ("f16([1, 2])", "u([1e9, 2.5])"),
+                ("f32([1, 2])", "(u([7, 9]) / 2)"),
+            ] {
+                assert!(call(y, z).is_err(), "{what}: {y}, {z}");
+            }
+        }
+    }
+}
+
+/// A typed item decides, though an untyped tensor comes first.
+#[test]
+fn a_typed_item_decides() {
+    for (form, ty) in HELD {
+        let call = |y: &str, x: &str, clause: &str| {
+            run(&format!(
+                "{HEAD}{BOX}fn f(y: tensor[E; N], x: {ty}){clause} {{ print(y); print(x); }}\n\
+                 fn main() {{ f({y}, {}); }}\n",
+                form.replace("{}", x)
+            ))
+        };
+        let first = |r: Result<String, String>| r.map(|s| s.lines().next().map(str::to_owned));
+        let floats = Ok(Some("[1.0, 2.0]".to_owned()));
+        assert_eq!(
+            first(call("u([1, 2])", "u(f16([3, 4]))", "")),
+            floats,
+            "{ty}"
+        );
+        let e = call("u([1, 300])", "u(u8([3, 4]))", "").expect_err(ty);
+        assert!(
+            e.contains("argument `y` of `f`") && e.contains("300"),
+            "{e}"
+        );
+        let e = call("u([1.5, 2.5])", "u(u8([3, 4]))", "").expect_err(ty);
+        assert!(e.contains("(with E = u8"), "{e}");
+        // The bound holds for what the container carries.
+        let e = call("u([1, 2])", "u(f32([3, 4]))", " where E: int").expect_err(ty);
+        assert!(e.contains("isn't `int`"), "{e}");
+    }
+}
+
+/// A list that lost its items still says what they were.
+#[test]
+fn an_emptied_list_still_decides() {
+    let src = "fn u(x) -> _ { x }
+fn f(y: tensor[E; N], x: list[tensor[E; N]]) { print(y, x); }
+fn main() {
+    let some = u(push([], u([0.5, 1.5])));
+    f(u([1, 2]), remove(some, 0));
+    f(u([1, 2]), u([]));
+}\n";
+    assert_eq!(run(src).as_deref(), Ok("[1.0, 2.0] []\n[1, 2] []"));
+}
