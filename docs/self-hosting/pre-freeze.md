@@ -31,19 +31,18 @@ Both must merge before PR 5: 4b changes what the IR contains, and 4a makes
 the interpreter do what the specification says. They don't depend on each
 other.
 
-After the Efe reader, packed `list[u8]` (decision 223) comes next, then
-Efe's own assembler and PE executable writer. The
-[independent toolchain](compiler.md#independent-toolchain) section explains
-the plan (decision 232). There is no release-workflow PR for now.
+After the Efe reader come packed `list[u8]` (decision 223), Efe's own PE executable
+writer and its assembler. The [independent toolchain](compiler.md#independent-toolchain)
+section explains the plan (decision 232). There is no release-workflow PR for now.
 
-PRs 1 to 4j have merged into `main`, each after its Linux, Windows, macOS
-and Rust 1.85 CI jobs passed. #32, #33, #35 to #39, #41, #43 to #45, #47 and #48 also
-passed the owner's Linux review. PR 5 (#40) is left, and it contains all of
-them. Its reader passes the gate below, and its last commit declares `efe-ir 1`
-frozen.
+All of these PRs have merged into `main`, each after its Linux, Windows, macOS
+and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
+passed the owner's Linux review. PR 5's reader passes the gate below, and its last
+commit declares `efe-ir 1` frozen.
 
-**Next action:** the outside review of PR 5's last commit, the freeze. Then the owner merges
-PR 5, and packed `list[u8]` comes next, as above.
+**Next action:** the tracks of the independent toolchain, each as a pull request of its
+own, in [this order](compiler.md#the-order-of-the-pull-requests). After the documents,
+packed `list[u8]` merges first. The executable writer's PR can be reviewed meanwhile.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
@@ -61,6 +60,7 @@ PR 5, and packed `list[u8]` comes next, as above.
 | 4h · Types at any depth, and the order of map values | [#45](https://github.com/mertefesensoy/efe/pull/45) | `a84474a` |
 | 4i · `remove` of an unknown value | [#47](https://github.com/mertefesensoy/efe/pull/47) | `1b29a85` |
 | 4j · The type of an untyped number | [#48](https://github.com/mertefesensoy/efe/pull/48) | `bfaf3aa` |
+| 5 · Efe IR reader | [#40](https://github.com/mertefesensoy/efe/pull/40) | `d9fe969` |
 
 ## PR 1 · Repeated integer keys
 
