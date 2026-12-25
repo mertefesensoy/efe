@@ -1297,12 +1297,6 @@ fn broken_at_each_place() -> Vec<Broken> {
             entries[i] = entry;
             add(&records, &entries, field, why.clone());
         }
-        if n > 1 {
-            let mut entries = entries.clone();
-            entries[i][0] = entries[i - 1][1] - 1;
-            let why = format!("entry {n} of .pdata starts before the end of entry {i}");
-            add(&records, &entries, 0, why);
-        }
         // All have one record, and only this function is too short for it.
         let mut entries: Vec<_> = entries.iter().map(|e| [e[0], e[1], 0]).collect();
         entries[i][1] = start + 3;
@@ -1346,6 +1340,16 @@ fn broken_at_each_place() -> Vec<Broken> {
                 add(&records, &entries, 2, format!("{its} {why}"));
             }
         }
+    }
+    // Entry 1 has none before it, and the others here have even numbers, so entry 5 is tried too.
+    for n in [2, 4, 5, 6] {
+        let (records, mut entries) = six_functions(true);
+        entries[n - 1][0] = entries[n - 2][1] - 1;
+        let why = format!(
+            "entry {n} of .pdata starts before the end of entry {}",
+            n - 1
+        );
+        out.push((records, entries, why, n, 40 + 3 * (n - 1)));
     }
     out
 }
