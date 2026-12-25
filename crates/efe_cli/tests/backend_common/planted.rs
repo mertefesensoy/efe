@@ -7,7 +7,7 @@
 pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
 
 /// Pieces in which the scan has to find one line each.
-pub const PLANTED: [&str; 134] = [
+pub const PLANTED: [&str; 135] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -103,6 +103,9 @@ pub const PLANTED: [&str; 134] = [
     "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  lea rsp, [rbp]\n  pop rbp\n  ret\n\
      end.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 32], rax\n  sub rsp, 16",
     "rt.raw.write_file:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 24], rax\n  sub rsp, 16",
+    // Its own N is 0, and that of the next function doesn't count.
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 8], rax\n  pop rbp\n  ret\n\
+     end.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32",
     // A second prologue, or one in another place. An epilogue that leaves something out.
     "push rbp",
     "mov rbp, rsp",
