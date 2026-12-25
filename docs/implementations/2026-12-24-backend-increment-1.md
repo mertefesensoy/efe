@@ -235,7 +235,8 @@ listings of section 7. A constant divisor is no special case. Parameters stay wh
 - It has the common prologue, then at most one `sub rsp, N`, with `N` a multiple of 16 up to 4,080. The backend checks that.
   *Planned with G2:* `cut.efe` gives the `N` of each function along, for the stack's need.
 - **A function that calls Windows has an `N` of at least 48:** Windows may write to the 32 bytes from `rsp` on, and the function's place stands above them. No
-  function copies `rsp` or `rbp`, or jumps out of itself. All three are checked as well (backend-20).
+  instruction but those of the prologue and the epilogue names `rsp` or `rbp` outside of an address, and a `jmp` goes only to a label `.L…`. All three are checked as well (backend-20). A
+  `lea` that takes a wrong address in the frame passes here, and the scan finds it.
 - The backend adds the padding, the label `end.<n>` and the entry in `.pdata`, as for its own functions. The file has none of them.
 - One that isn't reached isn't printed. One of them may call another, and that reaches it too. It may call no function in Efe (backend-14).
 - Functions, variables and constants are all called `rt.raw.<name>`, since a `const.3` could meet one of the backend's.
@@ -553,7 +554,7 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   the `lea`, `[rsp]` is the saved `rbp` again. Section 6 says that an operand from `rsp` lies within the function's `N` bytes, so this follows from it. But the model of
   the design's author takes `mov qword ptr [rsp], rax` in both places (run, `rsp_hole.py`).
 - **backend-20. `cut.efe` refuses what a stub could do wrong without a test noticing:** less than 48 bytes in a function that calls Windows, a copy of `rsp` or
-  `rbp`, and a jump out of the function, by which a stub could reach Windows without a call. *The other choice* for the 48 bytes was a rule of the scan. But the
+  `rbp` by `mov`, and a `jmp` to anything but a local label, by which a stub could reach Windows without a call. It doesn't look inside an address, so `lea rax, [rbp + 8]` is left to the scan. *The other choice* for the 48 bytes was a rule of the scan. But the
   scan is a test, and `cut.efe` runs whenever the backend does.
 
 ### Where the plan departs from the design
@@ -648,7 +649,7 @@ interpreter writes each line at once. A native program writes when 65,536 bytes 
 It needs no unusual parent process. It will show more often from increment 2 on, when loops can run for minutes (expected). So the design's sentence that a program whose
 reader leaves "ends quietly with status 0, as in the seed" doesn't hold here.
 
-**What the answer changes:** if stdout is to go out at each line end, `line` in `runtime/output.efe` gets the line `flush();`, and `NATIVE` becomes `QUIET` in the test
+**What the answer changes:** if stdout is to go out at each line end, `line` in `runtime/output.efe` gets the line `flush();`, and `NATIVE` gets the value of `QUIET` in the test
 `stdout_goes_out_late`. Tried in the committed sources and undone: with the first change alone, that test fails and the other 40 pass. With both, all 15 of `backend_run` pass, and that test five more times. With 10 runs of a release build, status 0 and nothing on stderr, as in the interpreter. The checker measured about 2 millionths of a second more for each line into a pipe, and 7 into a file, on a busy machine.
 
 ### Questions about the design
@@ -765,9 +766,11 @@ The check of 3045607 found no program that is compiled wrongly, and none that th
 | 6. Small things | `print()` has a message of its own, G1 has `unreachable`, the long lines are shorter. **The comment on `()` was right:** `fn s(x: (), y: i64)` isn't Efe, the parser wants a type there (run with a24b0b4, and in the checker's own `t6.txt`). An untyped parameter and one of type `T` are refused. Only IR written by hand can have one, and then both sides count a word for it (run). The comment says so now |
 | 7. The scan | It follows a5a481e, with backend-19 |
 
-**The scan's cases:** 162 wrong pieces, 6 that need a mark, 34 right ones, and 9 that the design says it can't see. Each wrong piece has exactly one line that is found, and `EFE_SHOW=1` prints why. I read that list once: each is found for the reason
-it was planted for. 30,000 random pieces with three sets of marks each went through this scan and the author's model (`scan2\diff2.py`, a copy of the checker's script with whole
-prologues, epilogues and copies added). With both marks allowed, the model alone found something only in lines with `rt.free.object` (641), whose rule begins with increment 3. This scan alone found something
+**The scan's cases:** 162 wrong pieces, 6 that need a mark, 34 right ones, and 9 that the design says it can't see. Each wrong piece has exactly one line that is found, and `EFE_SHOW=1` prints why. I read that list once: the reasons are the right ones, but for two
+lines with `# plain` in the program's code. The rule on where that mark may stand finds them before the rule they were planted for, which has cases of its own. 30,000 random pieces with three sets of marks each went through this scan and the author's model (`scan2\diff2.py`, a copy of the checker's script with whole
+prologues, epilogues and copies added). With both marks allowed, the model alone found something only in lines with `rt.free.object` (641), whose rule begins with increment 3.
+With `plain` alone it found 574 more, and with no mark 1,123. All of these are a `mov rbp, rsp` or a second `sub rsp, N` behind a line that this scan refuses already for its mark, so no piece passes here that the model refuses
+(`scan2\diff3.py`). This scan alone found something
 in 1,972 pieces. By kind these are operands from `rsp` and `rbp` where the function has no `sub rsp` or it comes later, epilogues that aren't whole, and a few lines behind one that is
 wrong already. It also finds nothing in the 397 lines of the design's listings but for those that are cut out of a function, and the three kernels, which `BYTES` doesn't have yet.
 
@@ -776,7 +779,7 @@ noticed: all are now. Then five in `cut.efe` and `facts.efe`, with both test fil
 loose. One wasn't noticed at first: a function without a `sub rsp` that takes the `N` of the next one. It has a planted case now, and was planted again. The review's two faults without an effect weren't repeated.
 
 **The whole suite** at 22fc482, a debug build on Windows, through `heavy.sh`: 1,264 passed, none failed, and 1 ignored, which isn't one of the backend's. In it, `backend_text` took 23 s with 26 tests, and
-`backend_run` 18 s with 15. `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` find nothing. After that commit only this record changed. There are 16 `.exe` files now.
+`backend_run` 18 s with 15. `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` find nothing. After that commit only this record changed. The native tests make 16 `.exe` files now.
 
 **Not checked:** the 51 earlier faults and the 36 random programs weren't repeated, since the backend prints the same as before: the whole text of `slice.efe`, with the runtime, is byte for
 byte that of 3045607 (compared), and the goldens didn't change. Nothing was run on
