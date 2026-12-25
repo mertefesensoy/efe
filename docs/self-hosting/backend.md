@@ -2439,6 +2439,9 @@ goes through `WriteFile`, and a console shows letters outside ASCII wrongly: wit
   letter. They go into a second block in `.bss`, of 16,384 bytes: a byte never becomes more than one
   unit of 2 bytes. `rt.raw.write_console(handle, at, units)` gets the UTF-16 text. A `print` is more
   than one write then, which nobody can see. The conversion is Efe code, and the interpreter tests it.
+- **A program never changes the console's code page,** as with `SetConsoleOutputCP`, also not before
+  increment 3 (the owner, 2026-12-25). The setting belongs to the console and not to the program, so
+  it would outlast it and change what other programs show there.
 - **Reports take the same way,** since they show source lines, and those may have any letter.
 - **No test in Cargo sees a console:** that takes calls of Windows, and the tests have no `unsafe`.
   It is run by hand, with a console without a window.
@@ -2811,8 +2814,8 @@ with increment 3 as well.
 - A table of section 9 without an entry gets one of zeros, because the contract asks for bytes
   behind every label.
 
-**Three known differences from the interpreter.** The first two end with increment 5, and the third
-stays for good:
+**Five known differences from the interpreter.** The first two end with increment 5, the third with
+increment 3, and the last two stay for good:
 
 1. Arguments for a `main` without a parameter are ignored, instead of status 2 (section 11).
 2. An error of stdout is given by its number, `error: cannot write to stdout: Windows error 5`,
@@ -2820,11 +2823,16 @@ stays for good:
    the line is `error: cannot write to stdout: failed to write the buffered data`, now and later
    (section 11). The status is 2 in both. The line goes to stderr with `write_all` directly.
    Through the buffer, a failed flush would call itself.
-3. On a pipe that doesn't wait (`PIPE_NOWAIT`), a program stops with the error of point 2 if the
+3. A console shows letters outside ASCII wrongly: `ä é` became `├ñ ├⌐` with code page 437, where the
+   seed shows them right (run). In a file or a pipe the bytes are right. The way out is
+   `WriteConsoleW` (section 11), and never another code page.
+4. On a pipe that doesn't wait (`PIPE_NOWAIT`), a program stops with the error of point 2 if the
    reader is too slow. A native program is faster than the seed, and the seed writes some `print`s in
    parts, so one of them can stop where the other goes on (section 11). No increment changes that.
    Waiting until there is room would hang where the seed stops, if nobody reads. It takes an unusual
    parent process, and no test compares it.
+5. If stderr can't be written, a program that stops with an error keeps its status, 3, or 2 if stdout
+   can't be written either. The seed ends with 101 then, a panic (run).
 
 **Done means,** for each program in the tests: the interpreter's stdout, stderr and status, byte for
 byte; the same input gives the same assembly text; the second and the third net of section 6 find
@@ -2936,9 +2944,9 @@ Rust program on a busy machine and are good for comparing, not for planning.
 
 **Where native programs differ from `efe run` on purpose:** the stack error of section 8 becomes a
 refusal by the compiler; NaN patterns; the wording of rare Windows errors; and `--seed`, which is an
-option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)). **One more
-is for good:** on a pipe that doesn't wait, a native program can stop where the seed doesn't, and the
-reverse ([section 11](#11-the-runtime)).
+option of the compiler here ([section 14](#14-decided-questions-risks-and-where-to-look)). **Two more
+are for good:** a pipe that doesn't wait, and a stderr that can't be written
+([section 12](#12-instructions-and-increments)).
 
 ## 14. Decided questions, risks and where to look
 
@@ -2985,9 +2993,9 @@ The other eight say what comes later, or correct an error:
 | **15** | A bare number in an example of increment 1, as in `print(n: 4)`, needs increment 2. An error of this document | Section 12 |
 | **16** | `and 1 more call`, without the `s`. An error of this document | Sections 9, 12 |
 
-**One more known difference belongs beside 7 and 8,** found after the plan: on a pipe that doesn't
-wait, a native program can stop where the seed goes on. Unlike those two, it stays for good
-(sections 11 and 12).
+**Three more known differences belong beside 7 and 8,** found after the plan: letters outside ASCII on
+a console, until increment 3; and for good, a pipe that doesn't wait, and a stderr that can't be
+written (sections 11 and 12).
 
 ### Risks
 

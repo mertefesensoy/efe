@@ -236,6 +236,7 @@ Its four findings, corrected by the lead:
 - **A jump got past the rules for `rsp`.** They go by the order of lines, and `je .L2`, `sub rsp, 48`, `.L2:` leaves one out. Section 6 now says what every way through a function meets: the prologue, only a stack probe before
   `sub rsp`, `ret` right after `pop rbp`, and jumps that stay in the function. The reviewer proposed the first three. The probe's own label is an addition: a jump back to it would lower `rsp` twice.
 - **A console wasn't described.** Section 11 says now how one is noticed, that a letter is never cut in two, and that reports go the same way. The lead ran both sides on a console for the first time: before increment 3 a native program shows letters outside ASCII wrongly there.
+  The owner decided on 2026-12-25 that this is a known difference until then, and that a program never changes the console's code page, since that would outlast it. Section 12 lists it, and also the stderr that can't be written, which only the record of increment 1 had.
 - **`rt.raw.top` and `raw.frame()`** give an address in a frame without a copy of `rbp`. The program's functions name neither, and a frame is only read.
 - **`+16` is 0 while an error is reported.** The table says so.
 
