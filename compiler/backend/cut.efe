@@ -35,9 +35,9 @@ struct State {
     name: str;
     text: str;
     calls: list[str];
-    /// The number of its statements, whether it has a `sub rsp, N`, and its last statement.
+    /// The number of its statements, the N of its `sub rsp, N` or 0, and its last statement.
     count: i64;
-    frame: bool;
+    frame: i64;
     before: str;
     why: str;
 }
@@ -45,7 +45,7 @@ struct State {
 pub fn cut(raw: str) -> Cut {
     let mut s = State(
         out: Cut(functions: [], rest: "", error: ""), seen: 0, code: false, data: false, labels: [:],
-        name: "", text: "", calls: [], count: 0, frame: false, before: "", why: "",
+        name: "", text: "", calls: [], count: 0, frame: 0, before: "", why: "",
     );
     let mut number = 0;
     let mut from = 0;
@@ -136,8 +136,9 @@ fn in_code(s0: State, st: str) -> State {
             s.why = "a function must start with `push rbp` and `mov rbp, rsp`";
         }
     } else if s.count == 3 && starts(st, "sub rsp, ") {
-        s.frame = true;
-        if !is_frame(st[9..]) {
+        if is_frame(st[9..]) {
+            s.frame = parse_i64(st[9..]);
+        } else {
             s.why = "a frame must be a multiple of 16, from 16 to 4080";
         }
     } else if is_label(st) {
@@ -150,6 +151,10 @@ fn in_code(s0: State, st: str) -> State {
             s.calls = push(s.calls, st[5..]);
         } else if starts(st, "call ") && !starts(st, "call qword ptr ") {
             s.why = "a function here may call only Windows and functions of this file";
+        } else if starts(st, "jmp ") && !starts(st, "jmp .L") {
+            s.why = "a function here may jump only to its own labels";
+        } else if starts(st, "call qword ptr ") && s.frame < 48 {
+            s.why = "a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`";
         }
     }
     s.before = st;
@@ -176,10 +181,11 @@ fn local(s0: State, name: str) -> State {
 /// Why the instruction may not stand here, or "". One unwind record serves every function.
 /// So `rsp` and `rbp` change only in the prologue and in the epilogue, which is
 /// `lea rsp, [rbp]`, `pop rbp` and `ret`. The first of the three may be missing if there is
-/// no frame.
+/// no frame. No other place gets a copy of one of the two, since a store through it could
+/// reach the saved `rbp`. `lea r9, [rbp - 16]` may stand here, where Windows puts a result.
 fn misuse(s: State, st: str) -> str {
     if st == "pop rbp" {
-        return if s.before == "lea rsp, [rbp]" || !s.frame { "" } else { "`lea rsp, [rbp]` must stand before `pop rbp`" };
+        return if s.before == "lea rsp, [rbp]" || s.frame == 0 { "" } else { "`lea rsp, [rbp]` must stand before `pop rbp`" };
     }
     if (st == "ret") != (s.before == "pop rbp") {
         return "`pop rbp` and `ret` must follow one another";
@@ -190,10 +196,8 @@ fn misuse(s: State, st: str) -> str {
     if starts(st, "push ") || starts(st, "pop ") {
         return "nothing but the prologue and the epilogue may use the stack this way";
     }
-    // `mov` may copy one of the two to another place.
-    let read = starts(st, "mov ") && (ends(st, ", rsp") || ends(st, ", rbp"));
-    if names_stack(if read { st[..len(st) - 5] } else { st }) {
-        return "nothing but the prologue and the epilogue may change `rsp` or `rbp`";
+    if names_stack(st) {
+        return "nothing but the prologue and the epilogue may change or copy `rsp` or `rbp`";
     }
     ""
 }
@@ -249,7 +253,7 @@ fn finish(s0: State) -> State {
     s.text = "";
     s.calls = [];
     s.count = 0;
-    s.frame = false;
+    s.frame = 0;
     s.before = "";
     s
 }

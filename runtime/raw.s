@@ -6,7 +6,9 @@
 #
 # - only names `rt.raw.…`, and local labels from `.L1` to `.L999`, each once in the file;
 # - for each function the common prologue, then at most one `sub rsp, N`, with N a multiple
-#   of 16 up to 4080. Nothing but the epilogue changes `rsp` or `rbp` after that;
+#   of 16 up to 4080. Nothing but the epilogue changes `rsp` or `rbp` after that, and nothing
+#   copies them, but for an address like `lea r9, [rbp - 16]` that Windows gets;
+# - in a function that calls Windows an N of at least 48: see below;
 # - no data between the functions.
 #
 # Argument k is at [rbp + 16 + 8k], and the result goes to rax. `runtime/raw.efe` says what
@@ -26,7 +28,9 @@ rt.raw.copy:
   ret
 
 # A stub gives Windows its first four arguments in rcx, rdx, r8 and r9, the others from
-# [rsp + 32] on, and leaves it the 32 bytes below them.
+# [rsp + 32] on, and leaves it the 32 bytes below them. Windows may write there. So its N is
+# at least 48: with less, these bytes would hold the function's place, at [rbp - 4], the
+# saved rbp or the return address.
 
 rt.raw.std_handle:
   push rbp

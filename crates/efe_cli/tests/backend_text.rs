@@ -301,14 +301,25 @@ fn refuses_a_wrong_raw() {
         ),
         (
             function("a", "mov eax, eax\n  sub rsp, 16\n  "),
-            "7: nothing but the prologue and the epilogue may change `rsp` or `rbp`",
+            "7: nothing but the prologue and the epilogue may change or copy `rsp` or `rbp`",
         ),
         (
             function("a", "mov rbp, rax\n  "),
-            "6: nothing but the prologue and the epilogue may change `rsp` or `rbp`",
+            "6: nothing but the prologue and the epilogue may change or copy `rsp` or `rbp`",
         ),
         (
-            function("a", "mov rax, rbp\n  mov rcx, qword ptr [rbp + 16]\n  "),
+            function("a", "mov rax, rbp\n  "),
+            "6: nothing but the prologue and the epilogue may change or copy `rsp` or `rbp`",
+        ),
+        (
+            function("a", "mov qword ptr [rbp - 16], rsp\n  "),
+            "6: nothing but the prologue and the epilogue may change or copy `rsp` or `rbp`",
+        ),
+        (
+            function(
+                "a",
+                "sub rsp, 16\n  mov rcx, qword ptr [rbp + 16]\n  lea r9, [rbp - 16]\n  ",
+            ),
             "rt.raw.a ",
         ),
         (
@@ -375,9 +386,28 @@ fn refuses_a_wrong_raw() {
         (
             function(
                 "a",
-                "call rt.raw.b\n  call qword ptr [rip + __imp_Sleep]   # wait\n  ",
+                "sub rsp, 48\n  call rt.raw.b\n  call qword ptr [rip + __imp_Sleep]   # wait\n  ",
             ),
             "rt.raw.a ",
+        ),
+        (
+            format!("rt.raw.a:\n  {START}sub rsp, 48\n  jmp qword ptr [rip + __imp_ExitProcess]\n"),
+            "7: a function here may jump only to its own labels",
+        ),
+        // Less than 32 bytes for Windows and 16 for the place, and nothing of the function
+        // before it that counts for this one.
+        (
+            function("a", "sub rsp, 32\n  call qword ptr [rip + __imp_Sleep]\n  "),
+            "7: a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`",
+        ),
+        (
+            function("a", "call qword ptr [rip + __imp_Sleep]\n  "),
+            "6: a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`",
+        ),
+        (
+            function("a", "sub rsp, 64\n  ")
+                + &function("b", "call qword ptr [rip + __imp_Sleep]\n  "),
+            "13: a function that calls Windows needs `sub rsp, 48` or more: Windows may write to the 32 bytes from `rsp` on, and its place stands above them, at `[rbp - 4]`",
         ),
         (
             function("a", "mov eax, é\n  "),
