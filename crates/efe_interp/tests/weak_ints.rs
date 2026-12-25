@@ -581,3 +581,32 @@ fn what_no_type_holds_is_an_error() {
         "18446744073709551610 -6 0\n"
     );
 }
+
+/// An untyped number that settles an element type has that type from then on. One above
+/// `i64` made the type a `u64`, but stayed untyped itself.
+#[test]
+fn a_number_that_settles_an_element_type_has_it() {
+    let of = |v: &str, body: &str| {
+        let src = format!(
+            "{U}fn f(x: tensor[E; N], y: tensor[E; N]) -> tensor[E; N] where E: int {{ {body} }}
+             fn main() {{ let t = u([1, {v}]) + 1; print(f(t, t)); }}"
+        );
+        outcome(&src, &Options::default()).map(|(out, _)| out)
+    };
+    // `u` hides the type from the checker, and the run still knows it.
+    for (v, ty) in [("5", "i64"), ("9223372036854775807", "u64")] {
+        for p in ["x", "y"] {
+            let e = of(v, &format!("print(u({p}) * 0.5); x")).unwrap_err();
+            let want = format!("these are `tensor[{ty}; 2]` and `{{float}}`");
+            assert!(e.contains(&want), "{e}");
+        }
+    }
+    // So its operators are those of the type, whatever the numbers in a part of it are.
+    assert_eq!(
+        of("9223372036854775807", "print(!x[0..1], !u(x)[0..1]); !x").unwrap(),
+        "[18446744073709551613] [18446744073709551613]\n[18446744073709551613, 9223372036854775807]\n"
+    );
+    let e = of("9223372036854775807", "-x").unwrap_err();
+    assert!(e.contains("`-` overflows `u64`: -2 is outside"), "{e}");
+    assert_eq!(of("5", "!x").unwrap(), "[-3, -7]\n");
+}

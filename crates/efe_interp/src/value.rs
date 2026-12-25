@@ -640,7 +640,8 @@ impl Tensor {
         (self.shape().is_empty() && self.dtype() == ElemType::Bool).then(|| self.bool_at(0))
     }
 
-    /// The type a weak value takes when nothing else decides: `i64` or `f32`.
+    /// The type a weak value takes when nothing else decides: `i64` or `f32`, or `u64` or
+    /// `f64` for what those don't hold. The result is never weak.
     #[must_use]
     pub fn settled(&self) -> Self {
         if !self.weak || self.dtype() == ElemType::Bool {
@@ -648,8 +649,8 @@ impl Tensor {
         }
         // A float is an `f32`, or an `f64` when `f32` can't hold it, as a
         // weak integer is an `i64`, or a `u64` above that (choice 24).
-        let to = if !self.is_float() {
-            Dtype::I64
+        let to = if let Some(d) = self.weak_int_type() {
+            d
         } else if with_tensor_elements!(read = self.f64_at; {
             (0..self.len()).all(|i| float_holds(read(i), Dtype::F32))
         }) {
