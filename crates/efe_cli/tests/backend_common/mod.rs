@@ -281,7 +281,7 @@ fn statements(text: &str, section: &str) -> Vec<String> {
 
 /// Checks what every text of the backend must keep to, and what nothing later can notice:
 /// each function has an unwind entry from its label to its own end, and starts with the
-/// prologue that this entry describes. No access could touch a count, and every frame is a
+/// prologue that this entry describes, byte by byte. No access could touch a count, and every frame is a
 /// multiple of 16 below a page. The names come from the lines of `.text`, and not from the
 /// backend.
 #[track_caller]
@@ -291,6 +291,17 @@ pub fn well_formed(text: &str) {
         .map(|(name, end)| [name.clone(), end.clone(), "unwind.0".to_owned()])
         .collect();
     assert_eq!(unwind_entries(text), want);
+    // The record that all entries share: version 1, a prologue of 4 bytes, 2 codes, and `rbp` as
+    // the frame register, at `rsp` + 0. The codes, the last first: after 4 bytes `rbp` was set
+    // (3), after 1 byte register 5, which is `rbp`, was pushed (0).
+    assert_eq!(
+        statements(text, ".section .xdata,\"dr\""),
+        [
+            ".p2align 2",
+            "unwind.0:",
+            ".byte 0x01, 0x04, 0x02, 0x05, 0x04, 0x03, 0x01, 0x50"
+        ]
+    );
     let code = statements(text, ".text");
     for (name, _) in functions(text) {
         let label = format!("{name}:");

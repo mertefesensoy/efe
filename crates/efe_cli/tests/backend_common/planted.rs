@@ -1,8 +1,13 @@
 //! The planted cases of the scan for counts: all those of the model that the design was
-//! checked with, up to its fourth check, and some more.
+//! checked with, up to its sixth check, but for `rt.free.object`, and some more.
+//!
+//! A piece that starts with a label stands by itself. Any other is put into `BODY`.
 
-/// Lines that the scan has to find, in a function of the program.
-pub const PLANTED: [&str; 79] = [
+/// A function of the program with 64 bytes of its own, up to where a piece follows.
+pub const BODY: &str = "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 64\n";
+
+/// Pieces in which the scan has to find one line each.
+pub const PLANTED: [&str; 134] = [
     "mov eax, dword ptr [rax]",
     "mov eax, dword ptr [rax + 0]",
     "mov eax, dword ptr [rax - 0]",
@@ -50,8 +55,9 @@ pub const PLANTED: [&str; 79] = [
     "cmovne rbp, rax",
     "pop rsp",
     "pop rcx",
-    "push rax\n  pop rbp\n  cmp dword ptr [rbp], 1",
-    "pop rbp\n  cmp dword ptr [rbp], 1",
+    "push rax",
+    "pop rbp",
+    "cmp dword ptr [rbp], 1",
     "mov rbp, qword ptr [rcx + 16]",
     "mov eax, dword ptr [rsp + rax]",
     "cmp dword ptr [rbp + rax*8 + 0], 1",
@@ -78,16 +84,74 @@ pub const PLANTED: [&str; 79] = [
     "mov dword ptr [rbp + 12], eax",
     "mov qword ptr [rbp - 4], rax",
     "mov rax, qword ptr [rbp]",
-    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 32], rax",
-    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 28], rax",
-    "mov rbp, rsp\n  sub rsp, 32\n  movups xmmword ptr [rsp + 24], xmm0",
-    "mov rbp, rsp\n  mov qword ptr [rsp], rax",
-    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp - 8], rax",
+    "mov qword ptr [rsp + 64], rax",
+    "mov qword ptr [rsp + 60], rax",
+    "movups xmmword ptr [rsp + 56], xmm0",
+    "mov qword ptr [rsp - 8], rax",
+    // The same without a `sub rsp`, before it, and after the epilogue has begun.
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp], rax",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp], rax\n  sub rsp, 32",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rsp - 8], rax\n  sub rsp, 32",
+    "lea rsp, [rbp]\n  mov qword ptr [rsp], rax",
+    "lea rsp, [rbp]\n.L1:\n  mov qword ptr [rsp + 8], rax",
+    // Below the N bytes of the function, also before its `sub rsp, N`.
+    "mov qword ptr [rbp - 4000], rax",
+    "mov qword ptr [rbp - 72], rax",
+    "mov rax, qword ptr [rbp - 65]",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 8], rax",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov dword ptr [rbp - 36], eax\n  sub rsp, 32",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  lea rsp, [rbp]\n  pop rbp\n  ret\nend.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 32], rax\n  sub rsp, 16",
+    "rt.raw.write_file:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rbp - 24], rax\n  sub rsp, 16",
+    // A second prologue, or one in another place. An epilogue that leaves something out.
+    "push rbp",
+    "mov rbp, rsp",
+    "sub rsp, 64",
+    "sub rsp, 48",
+    "fn.f:\n  nop\n  push rbp",
+    "fn.f:\n.L1:\n  push rbp",
+    "fn.f:\n  mov rbp, rsp",
+    "fn.f:\n  push rbp\n  nop\n  mov rbp, rsp",
+    "fn.f:\n  push rbp\n.L1:\n  mov rbp, rsp",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rbp, rsp",
+    "rt.raw.copy:\n  mov rax, qword ptr [rbp + 16]\n  push rbp",
+    "pop rbp\n  ret",
+    "lea rsp, [rbp]\n  ret",
+    // An address in the frame, in another place.
+    "mov rax, rbp",
+    "mov rax, rsp",
+    "mov rcx, rbp",
+    "mov ecx, ebp",
+    "movq xmm0, rbp",
+    "mov qword ptr [rbp - 16], rbp",
+    "mov qword ptr [rbp - 16], rsp",
+    "mov qword ptr [rip + rt.raw.top], rbp",
+    "lea rax, [rbp]",
+    "lea rax, [rbp - 16]",
+    "lea rax, [rbp - 65536]",
+    "lea rax, [rbp + 16]",
+    "lea rax, [rsp + 8]",
+    "_start:\n  mov rax, rbp",
+    "_start:\n  mov qword ptr [rip + rt.raw.top], rsp",
+    "_start:\n  mov qword ptr [rip + rt.raw.state], rbp",
+    "rt.list.push:\n  mov rax, rbp",
+    "rt.list.push:\n  mov qword ptr [rip + rt.raw.top], rbp",
+    "rt.report.finish:\n  mov rcx, rbp",
+    "rt.report.finish:\n  mov rax, rsp",
+    "rt.report.finish:\n  lea rax, [rbp - 16]",
+    "rt.raw.write_file:\n  mov rax, rbp",
+    "rt.raw.write_file:\n  lea r9, [rbp]",
+    "rt.raw.write_file:\n  lea r9, [rbp + 8]",
+    "rt.raw.write_file:\n  lea r9, [rsp + 32]",
+    "rt.raw.write_file:\n  lea rbp, [rbp - 16]",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rcx, rbp\n  lea rdx, [rbp - 65536]",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n.L1:\n  mov rcx, rbp",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  nop\n  mov rcx, rbp",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rcx, rbp\n  nop\n  lea rax, [rbp - 65536]",
 ];
 
 /// Lines that a mark or the name of a function doesn't excuse: the label before them, the
 /// line, and the marks that the text may have.
-pub const UNEXCUSED: [(&str, &str, &[&str]); 22] = [
+pub const UNEXCUSED: [(&str, &str, &[&str]); 27] = [
     ("rt.raw.copy_count:", "add dword ptr [rcx], 1", &[]),
     ("rt.raw.copy:", "mov rbp, rax", &[]),
     ("rt.raw.dot_i64:", "mov eax, dword ptr [rip + str.3]", &[]),
@@ -132,6 +196,32 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 22] = [
         "mov dword ptr [rcx], eax   # plain",
         &["plain"],
     ),
+    // Something between the two lines.
+    (
+        "fn.f:\n  sub rcx, 4096\n.L2:",
+        "mov dword ptr [rcx], eax   # plain",
+        &["plain"],
+    ),
+    (
+        "_start:\n  sub rcx, 4096\n.L2:   # here",
+        "mov dword ptr [rcx], eax   # plain",
+        &["plain"],
+    ),
+    (
+        "fn.f:\n  sub rcx, 4096\n  .p2align 4",
+        "mov dword ptr [rcx], eax   # plain",
+        &["plain"],
+    ),
+    (
+        "fn.f:\n  sub rcx, 4096\n  nop",
+        "mov dword ptr [rcx], eax   # plain",
+        &["plain"],
+    ),
+    (
+        "fn.f:\n  sub rcx, 4096\n.data\n.text",
+        "mov dword ptr [rcx], eax   # plain",
+        &["plain"],
+    ),
     ("_start:", "lea rax, [rip + __imp_ReadFile]", &[]),
     (
         "rt.raw.copy:",
@@ -145,8 +235,8 @@ pub const UNEXCUSED: [(&str, &str, &[&str]); 22] = [
     ),
 ];
 
-/// Lines that are right.
-pub const FINE: [&str; 31] = [
+/// Pieces that are right.
+pub const FINE: [&str; 34] = [
     "mov eax, dword ptr [rax + 4]",
     "mov rax, qword ptr [rax + rcx*8 + 32]",
     "mov rax, qword ptr [rbp - 8]",
@@ -161,41 +251,50 @@ pub const FINE: [&str; 31] = [
     ".p2align 4, 0xcc",
     ".section .rdata,\"dr\"\n  .long 1",
     ".data\n  .quad 0",
-    "push rbp",
-    "mov rbp, rsp",
-    "sub rsp, 64",
     "lea rsp, [rbp]\n  pop rbp\n  ret",
-    "mov rcx, rbp",
-    "mov qword ptr [rip + rt.raw.top], rbp",
     "lea rcx, [rip + layout.3]",
     "call rt.raw.has_avx2",
     "rt.list.push:\n  call rt.raw.copy",
     "rt.raw.fill:\n  rep stosb",
     "rt.raw.copy:\n  mov al, byte ptr [rcx]",
-    "lea rax, [rbp - 65536]",
-    "mov qword ptr [rbp - 16], rsp",
     "mov rax, qword ptr [rbp + 16]",
-    "lea rax, [rbp]",
-    "mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rsp + 24], rax\n  mov qword ptr [rbp - 8], rax",
     "mov byte ptr [rbp - 1], al",
+    // The N bytes of the function, from both ends, also before its `sub rsp, N`.
+    "mov qword ptr [rsp + 56], rax",
+    "mov qword ptr [rbp - 64], rax",
+    "movups xmmword ptr [rbp - 16], xmm0",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov dword ptr [rbp - 4096], eax\n  mov dword ptr [rbp - 8192], eax\n  sub rsp, 10016",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 16\n  lea rsp, [rbp]\n  pop rbp\n  ret\nend.0:\nfn.g:\n  push rbp\n  mov rbp, rsp\n  sub rsp, 32\n  mov qword ptr [rbp - 32], rax",
+    // Two ends of one function, and one without bytes of its own.
+    "lea rsp, [rbp]\n  pop rbp\n  ret\n.L1:\n  mov qword ptr [rsp], rax\n  lea rsp, [rbp]\n  pop rbp\n  ret",
+    "rt.raw.copy:\n  push rbp\n  mov rbp, rsp\n  pop rbp\n  ret",
+    // The four copies of an address in the frame.
+    "_start:\n  push rbp\n  mov rbp, rsp\n  mov qword ptr [rip + rt.raw.top], rbp",
+    "fn.f:\n  push rbp\n  mov rbp, rsp\n  mov rcx, rbp\n  lea rax, [rbp - 65536]\n.L1:\n  cmp rcx, rax\n  jne .L1\n  sub rsp, 65968",
+    "rt.report.finish:\n  mov rax, rbp",
+    "rt.raw.write_file:\n  lea r9, [rbp - 16]",
+    "rt.raw.read_file:\n  lea rdx, [rbp - 24]",
 ];
 
 /// The same, with the marks that they need.
-pub const MARKED: [&str; 5] = [
+pub const MARKED: [&str; 6] = [
     "fn.f:\n.L1:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
     "_start:\n  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain",
+    "fn.f:\n  sub rcx, 4096   # one page\n\n  # Touch it.\n  mov dword ptr [rcx], eax   # plain",
     "rt.heap.alloc:\n  mov rax, qword ptr [rax]   # plain",
     "fn.f:\n  cmp dword ptr [rax], 1   # count",
     "rt.list.push:\n  cmp dword ptr [rax], 1   # count",
 ];
 
 /// What the scan can't see (section 6). If it finds one of these one day, the design says too little.
-pub const MISSED: [&str; 7] = [
-    "  sub rax, 8\n  mov eax, dword ptr [rax + 8]",
-    "  mov rcx, -4\n  mov eax, dword ptr [rax + rcx*8 + 32]",
-    "  shr rax, 3\n  mov ecx, dword ptr [rax*8 + 8]",
-    "  lea rdx, [rax + rcx]\n  mov ecx, dword ptr [rdx + 16]",
-    "  lea rdx, [rip + const.3]\n  mov ecx, dword ptr [rdx + 40]",
-    "  movups xmm0, xmmword ptr [rip + const.3]",
-    "  lea rax, [rip + rt.raw.copy]\n  call rax",
+pub const MISSED: [&str; 9] = [
+    "sub rax, 8\n  mov eax, dword ptr [rax + 8]",
+    "mov rcx, -4\n  mov eax, dword ptr [rax + rcx*8 + 32]",
+    "shr rax, 3\n  mov ecx, dword ptr [rax*8 + 8]",
+    "lea rdx, [rax + rcx]\n  mov ecx, dword ptr [rdx + 16]",
+    "lea rdx, [rip + const.3]\n  mov ecx, dword ptr [rdx + 40]",
+    "movups xmm0, xmmword ptr [rip + const.3]",
+    "lea rax, [rip + rt.raw.copy]\n  call rax",
+    "mov rax, qword ptr [rbp - 16]\n  mov dword ptr [rax + 32], 1",
+    "mov rcx, qword ptr [rax + 24]\n  cmp dword ptr [rax + rcx*8 + 32], 1",
 ];

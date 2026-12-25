@@ -5,7 +5,7 @@ mod backend_common;
 
 use std::path::Path;
 
-use backend_common::planted::{FINE, MARKED, MISSED, PLANTED, UNEXCUSED};
+use backend_common::planted::{BODY, FINE, MARKED, MISSED, PLANTED, UNEXCUSED};
 use backend_common::scan::scan;
 use backend_common::{
     Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
@@ -25,7 +25,9 @@ fn tool(name: &str) -> efe_ir::Module {
 fn the_text_of_a_program() {
     let slice = program(&text(&file("slice.efe")));
     let got = compile(&[slice.clone(), slice]);
-    golden("slice.s", &program_part(&got[0]));
+    let part = program_part(&got[0]);
+    assert_eq!(scan(&part, &["plain"]), Vec::<String>::new());
+    golden("slice.s", &part);
     assert!(got[0] == got[1], "the same program gave two texts");
 }
 
@@ -38,12 +40,18 @@ fn the_text_of_calls() {
         print(shapes.area(7));\n}\n";
     let shapes = "pub fn area(side: i64) -> i64 { side + 2147483648 }\n";
     let got = compile(&[modules("main.efe", main, &[("geo.shapes", shapes)])]);
-    golden("calls.s", &program_part(&got[0]));
+    let part = program_part(&got[0]);
+    assert_eq!(scan(&part, &["plain"]), Vec::<String>::new());
+    golden("calls.s", &part);
 }
 
 /// The runtime's role: loops, variables, conversions, `!`, an `if` with a value, `return`
 /// inside a region, what replaces a call of `raw`, and a failed check, which gives its
 /// place to `rt.fail.internal`. The assembler takes the text.
+///
+/// The scan for counts leaves this text out, as section 6 of `backend.md` says: `raw.frame()`
+/// stands in a function of the test's own here, and only `rt.report.…` may take that address.
+/// So it isn't the text of a program.
 #[test]
 fn the_text_of_regions() {
     let raw = text(&repository().join("runtime/raw.efe"));
@@ -179,36 +187,38 @@ fn a_program_may_have_a_module_raw() {
 
 // ----- Counts -----
 
-/// The scan finds every planted line, and none that is right.
+/// The scan finds the one planted line in each piece, and none that is right. `EFE_SHOW=1`
+/// prints why it takes each for an error.
 #[test]
 fn the_scan_finds_what_was_planted() {
-    let indented = |l: &str| {
-        if l.contains(':') {
-            l.to_owned()
+    let none = Vec::<String>::new();
+    let whole = |piece: &str| {
+        if piece.split('\n').next().is_some_and(|l| l.ends_with(':')) {
+            piece.to_owned()
         } else {
-            format!("  {l}")
+            format!("{BODY}  {piece}")
         }
     };
-    for line in PLANTED {
-        assert!(!scan(&indented(line), &[]).is_empty(), "not found: {line}");
+    let one = |text: &str, marks: &[&str]| {
+        let found = scan(text, marks);
+        assert_eq!(found.len(), 1, "{text}\n{found:#?}");
+        if std::env::var_os("EFE_SHOW").is_some() {
+            println!("{}", found[0]);
+        }
+    };
+    assert_eq!(scan(BODY, &[]), none);
+    for piece in PLANTED {
+        one(&whole(piece), &[]);
     }
     for (label, line, marks) in UNEXCUSED {
-        let text = format!("{label}\n  {line}");
-        assert!(!scan(&text, marks).is_empty(), "excused: {text}");
+        one(&format!("{label}\n  {line}"), marks);
     }
-    for line in MARKED {
-        assert_eq!(
-            scan(line, &["count", "plain"]),
-            Vec::<String>::new(),
-            "{line}"
-        );
-        assert!(!scan(line, &[]).is_empty(), "without its mark: {line}");
+    for piece in MARKED {
+        assert_eq!(scan(piece, &["count", "plain"]), none, "{piece}");
+        one(piece, &[]);
     }
-    for line in FINE {
-        assert_eq!(scan(&indented(line), &[]), Vec::<String>::new(), "{line}");
-    }
-    for line in MISSED {
-        assert_eq!(scan(line, &[]), Vec::<String>::new(), "{line}");
+    for piece in FINE.into_iter().chain(MISSED) {
+        assert_eq!(scan(&whole(piece), &[]), none, "{piece}");
     }
 }
 
