@@ -2466,6 +2466,19 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
   growing with their square. The owner left it so with the fix of F19. Look at it again if a
   real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
+- **TODO:** a checker bug. With `struct In { s: str; }`, this valid program is refused with
+  "`In` has no fields":
+  `fn main() { let k = Option.None; match k { Option.Some(v) => { let l: list[In] = [v];
+  print(v.s); } Option.None => { print("none"); } } }`. With `let k: Option[In]` it works.
+  - **Cause:** the type of `v` is a hole, which `let l` fills. `Checker::expr` in
+    `efe_check/src/expr.rs` resolves holes for operator nodes and calls, but not for a
+    leaf, so a plain name still gives the hole. `(v).s` works, since parentheses are a node.
+  - **Also refused:** `for`, `match`, `if`, `!`, `-`, `len`, `f32(v)`, `.T`, a range's bound
+    and a format spec on such a `v`. `v + 1`, `v == v` and `v @ v` pass `efe check`, and
+    then `efe run` stops with an internal error, because `binary` returns the error type
+    for a hole and reports nothing. The IR of `sum(v)` has the type `_`.
+  - **Proposed, not started:** resolve the hole for a leaf too. That leaves `v + 1` *before*
+    the line that fills the hole: it needs an error of its own there, as `v.s` has.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on
