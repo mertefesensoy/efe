@@ -1,7 +1,7 @@
 # Packed byte lists
 
 - **Date:** 2026-12-24
-- **Status:** in progress. Sections 3 to 5 are the plan until a piece is marked done.
+- **Status:** in progress. The long comparisons and the speed figures are open (section 6, P4).
 - **Scope:** `crates/efe_interp`
 
 Decision 223: `list[u8]` takes one byte per item in the interpreter, before Efe's own
@@ -22,13 +22,15 @@ moves on and off, apart from one error text that the owner approved (section 3, 
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-packed-byte-lists.md` | This record. |
-| `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared: `leaves_equal`, split out of `records_equal`. `list_index_set` packs again after a write. |
 | `crates/efe_interp/src/value/list.rs` | `u8` as the second packed type. `Items::iter` gives the items however they are stored. Unit tests hold a packed list against the same numbers kept as values. |
+| `crates/efe_interp/src/interp.rs` | `==` between a packed and an unpacked list names what the program compared, and stops at a part that moved out: `leaves_equal`, split out of `records_equal`. `list_index_set` packs again after a write. |
 | `crates/efe_interp/src/map.rs`, `format.rs` | The arms for bytes: a key's hash and equality, and the printed text. |
-| `crates/efe_interp/src/value.rs` | `list_values_equal` compares lists stored in two ways through it, as `records_equal` does. |
-| `crates/efe_interp/tests/lists.rs` | That text, for six item types, five shapes, `==` and `!=`, on both sides. |
-| `crates/efe_interp/tests/bytelists.rs` | New: 101 small programs, and 11 comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
+| `crates/efe_interp/src/value.rs` | `list_values_equal` compares lists stored in two ways through `Items::iter`, as `records_equal` does. |
+| `crates/efe_interp/src/put_back.rs` | 32 cases with a part that moved out beside or around a packed list, with the bug of F19 brought back. |
+| `crates/efe_interp/tests/lists.rs` | The changed error text, for six item types, five shapes, `==` and `!=`, on both sides. |
+| `crates/efe_interp/tests/bytelists.rs` | New: small programs, and comparisons for three item types, with exact output, or the error's text, place and hint, with moves on and off. |
 | `crates/efe_interp/tests/bytefuzz.rs` | New: random programs dense in byte lists, with moves on and off, and a digest to compare two builds. |
+| `crates/efe_interp/tests/movefuzz.rs` | A fourth test: packed lists as parts of structs, enums, lists and maps that are read, changed and put back. |
 | `crates/efe_interp/tests/allocations.rs` | Twelve ways to build, change or convert a `list[u8]`: linear with moves, quadratic without. 35 ways to come by one: a byte per item. |
 | `crates/efe_interp/tests/footprint.rs` | Six ways to hold 1,000,000 bytes, each in 2,000,000 live bytes at most. |
 
@@ -74,13 +76,13 @@ rebased tests.
 
 **P2.** Two lists stored the same way compare as slices. Any other pair goes through one
 path in the first and the third of the three equalities, whose meanings differ. Map keys keep
-the arms they have, because of F16 (section 6). `Items::iter` lends an item that is
+the arms they have. `Items::iter` lends an item that is
 kept as a value and makes one from a packed number, so the path has one loop for any two forms:
 
 | Equality | `list[u8]` against `list[i64]` |
 |---|---|
 | A program's `==` (`records_equal`) | An error naming both types, in their order; `true` if both are empty |
-| Map keys (`key_eq`, `key_hash`) | Equal if the numbers are |
+| Map keys (`key_eq`, `hash`) | Unequal, unless both are empty (decision 305) |
 | The interpreter's own (`same_values`) | Unequal, unless both are empty |
 
 **P3.** `Items` has a third form, `U8(Vec<u8>)`. The macro `packed!` makes the forms, says which
@@ -93,9 +95,28 @@ A list can gain its type while an item is out of it, as in `xs[0] = u8(xs[0])`. 
 can't pack, so `xs[i] = v` packs again once the item is back. For a list that is packed, or of
 another type, that is one look at how it is stored and one at its type.
 
-A `list[u8]` as a map key finds what it found before. Against a list in another form, `key_eq`
-compares it item by item as two numbers, so it follows the rule for numbers when F16 changes that.
-`key_eq` keeps its own arm for a `list[i64]`.
+**Where `main` walks over items.** The merge with `main` (`ec6982a`) brought the rule for keys of
+another type (decision 305) and the rules for a part that moved out (F19). A packed list holds only
+settled numbers, and taking one out copies it, so no part of it is ever out. I read every place
+that walks over the items of a list or matches on values:
+
+| Place | Why it is right for a packed list |
+|---|---|
+| `map.rs`, `hash_and_moved` (the inner function of `hash`) | Its arm for bytes feeds the mark 1 and the number as 16 bytes for each item, which is what a value that is an integer feeds, of any type. So a packed key has the hash of the same list kept as values. It leaves `moved` as it is, since no item is out. |
+| `map.rs`, `holds_moved` | It looks only into lists that keep values. In a packed one there is nothing to find. |
+| `map.rs`, `key_eq` | Bytes against bytes compare as slices: one type, no flags. Bytes against another form go item by item through `key_eq`, so `number_eq` decides as for two values: another type is unequal, and a number without a type equals the same integer. The arms for `list[i64]` do the same. |
+| `misfits.rs` (`leaves`, `found`) | They look for numbers without a type yet. A list with one isn't packed. |
+| `interp/checks.rs` | Only lists without a type are converted, and `ListVal::new` or `retype` packs the result. |
+| `interp.rs`, `records_equal` | It was wrong, by this work. See below. |
+| `interp.rs`, indices, slices, `for`, `last`, parts that move out and back | They go through `get`, `slice`, `take` and `set`, which have an arm for packed items. |
+| `interp/maps.rs`, `reads.rs`, `sites.rs`, `sound.rs`, `carried.rs` | They read the type that a list carries, not its items. |
+| `value.rs`, dropping a list | Numbers hold nothing to drop. |
+| `builtins.rs` and `ops.rs` (`sum`, `@`) | They take tensors, no lists. |
+
+In `records_equal`, a list with a part that moved out, compared with a packed one, gave an ordinary
+error that named the part as "a value that moved". It must stop with the internal error. The check
+for such a part now stands in `leaves_equal`, where both ways to get there meet. Only the bug of F19
+could show it, and that is fixed.
 
 ## 4. Mathematical / Statistical Details
 
@@ -108,9 +129,11 @@ bytes hold 1,048,576 bytes and a header of 96 (computed, and measured since). Th
 - **packed-1. Only `u8` joins `i64`.** One packed form for every element type would need a
   second dispatch per item, and floats carry tape marks and, in the small types, compare
   otherwise than their bits do.
-- **packed-2. `bytes_to_list` and `list_to_bytes` keep their Efe bodies** (the owner's answer
-  to question 14 of the tracks). They take about 0.7 µs per byte (measured, release, on a
-  busy machine).
+- **packed-2. `bytes_to_list` and `list_to_bytes` keep their Efe bodies.** Making them built-ins
+  would change the IR. They take about 0.7 µs per byte (measured, release, on a busy machine).
+
+The owner accepted both, and the memory limit, before the work began (2026-12-24). Everything
+else in section 3 is the author's choice.
 
 ## 6. Verification
 
@@ -204,18 +227,6 @@ All on Windows 11, x86-64, rustc 1.95.0. Linux and macOS weren't run.
   2.05 times where 1.1 is allowed. It compares two timings of a loop that uses no list. Five more
   runs of the same binary gave 0.82 to 1.36, so I take it for noise.
 
-### A key of another type (F16, settled)
-
-Found while looking for places where the storage shows, and older than this work. In untyped code
-a map with the integer key 1 also finds 1.5 and `ones(2)`, and a lookup by `zeros(0)` makes the
-interpreter panic, because `key_hash` and `key_eq` (`map.rs`) read a tensor's first element as an
-integer and look at neither its type nor its shape. The owner decided that a lookup takes only the
-keys that `index_set` could store. EFE makes that change in the seed, not this track.
-
-Until then, a packed `list[u8]` key finds what an unpacked one did, right or wrong, and
-`list[i64]` keys keep the error they have had since G3d. No test here pins a result for a key of
-another type; a unit test only asks that packing doesn't change it.
-
 ### Rebase onto PR 43
 
 Rebased from `17c4f1f` to `a24b0b4` (PR 43, with F12 to F15). The head before it was `cddb07f`.
@@ -230,29 +241,26 @@ On the rebased P3 (`c59a672`), `cargo test --workspace` (debug) passes: 1,237 pa
 two comments and one more way to make a list in `allocations.rs` changed. Those tests, the
 formatter and clippy ran again and are clean.
 
-The change for F16 will meet this work in `map.rs`. `key_hash` has an arm for bytes beside the one
-for `i64`, and `key_eq` compares bytes with another form through the rule for two numbers.
+### Merge with `main` at `ec6982a` (2026-12-25)
 
-### Plan for the merge with `main` at `ec6982a` (2026-12-25)
+One merge commit. `format.rs` and `allocations.rs` keep both sides. `efe-ir 1` is frozen: no IR text
+and no golden changed.
 
-`main` has the rule for keys of another type (F16, decision 305), the fix of F19 and the rules for
-a part that moved out ([A copy that is put back](2026-12-25-put-back.md)), and decisions 307 to 315.
-`efe-ir 1` is frozen, so no IR text and no golden may change.
+**Two tests expect something else now**, both for decision 305 alone. A lookup by a key of another
+type used to find a key with the same numbers, and is an error now. The unpacked build of `main`
+gives the same for every case.
 
-1. Merge `main` in one merge commit. Read `map.rs` as a whole, and each place where `main` added a
-   walk over the items of a list or a match on values: is it right for a packed list?
-2. Show with the bug of F19 brought back that a part that moved out, next to or around a packed
-   list, stops with the internal error and never prints.
-3. Give the two tests that pinned lookups by keys of another type the rule of decision 305. Only
-   what they expect changes, to what the unpacked interpreter of `main` gives.
-4. Give the random move tests packed lists as parts that are read, changed and put back.
-5. Compare with an unpacked build of `main`: every saved program, golden and example, and the random
-   tests with new seeds. Then the planted faults that are left.
-6. One script that measures time and memory of both builds, also without byte lists.
+| Test | Before | Now |
+|---|---|---|
+| `lists_are_keys_by_their_numbers` | Lookups in untyped code by a `list[i64]` and a `list[i32]` found a `list[u8]` key with the same numbers, and one by a `list[u8]` found a `list[i64]` key | The first of them in each of the two programs is the error "this map's keys are …" |
+| `a_packed_list_equals_what_one_of_values_does` | Of the 45 other lists, 9 were equal as a key | 3: by type, and one of numbers without a type yet |
+
+The results of P4 follow when its runs have ended.
 
 ## 7. Related Docs
 
 - Decisions 169, 199, 208 and 223 in [memory/MEMORY.md](../../memory/MEMORY.md)
 - [Stage G3d, compact values](2026-12-19-g3d-compact-values.md)
+- [A copy that is put back](2026-12-25-put-back.md)
 - [Moves change nothing](2026-12-23-moves-change-nothing.md)
 - [Runtime](../self-hosting/runtime.md)
