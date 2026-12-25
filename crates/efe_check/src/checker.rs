@@ -144,11 +144,13 @@ pub(crate) struct Checker<'a, 'r> {
     /// (decision 347).
     pub(crate) unsettled: Vec<crate::settled::Use>,
     pub(crate) opened: Vec<crate::settled::Opened>,
-    /// True once what was just checked always leaves the function, as `return` does,
+    /// The patterns that can't match a number whose type isn't fixed, with the error.
+    pub(crate) misfits: Vec<(Span, String)>,
+    /// Where, once what was just checked always leaves the function, as `return` does,
     /// or an `if` whose branches both do. Lowering drops what follows it. Taken by
     /// each block, branch and loop. The type can't say it: a `match` in statement
     /// position is `()` even if every arm returns.
-    pub(crate) left: bool,
+    pub(crate) left: Option<usize>,
     /// The code that never runs, since a statement before it leaves the block.
     pub(crate) dead: Vec<Span>,
     /// The bound of each type variable, its own `where` or implied by a
@@ -277,7 +279,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             hole_with: HashMap::new(),
             unsettled: Vec::new(),
             opened: Vec::new(),
-            left: false,
+            misfits: Vec::new(),
+            left: None,
             dead: Vec::new(),
             type_bounds: HashMap::new(),
             implying: false,
@@ -1535,7 +1538,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
         // Without `->`, the body's value is dropped.
         let got = self.block(body, ret == Ty::Unit);
-        self.left = false;
+        self.left = None;
         self.ret = None;
         self.readable = None;
         let at = body.tail.as_ref().map_or(body.span, |t| t.span);
@@ -1583,15 +1586,15 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut finished = true;
         // Entered after a `return` in the same expression: none of it runs.
         let mut left = std::mem::take(&mut self.left);
-        if left {
+        if left.is_some() {
             self.dead.push(block.span);
         }
         for stmt in &block.stmts {
             finished &= self.stmt(stmt) != Ty::Never;
             // What follows never runs and isn't lowered (decision 347).
-            if std::mem::take(&mut self.left) {
+            if let Some(at) = self.left.take() {
                 self.dead.push(Span::new(stmt.span.end, block.span.end));
-                left = true;
+                left = left.or(Some(at));
             }
         }
         // No closure here: in a debug build it would add a frame to the
@@ -1605,7 +1608,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             None => None,
         };
-        self.left |= left;
+        // The tail took nothing over if an earlier statement left.
+        self.left = left.or(self.left);
         match tail {
             _ if !finished => Ty::Never,
             Some(ty) => ty,
@@ -1655,7 +1659,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             StmtKind::Return(value) => {
                 self.ret_stmt(value.as_ref(), stmt.span);
-                self.left = true;
+                self.left = Some(stmt.span.start);
                 Ty::Never
             }
             StmtKind::Expr(e) => {
@@ -1670,19 +1674,24 @@ impl<'a, 'r> Checker<'a, 'r> {
             StmtKind::For { var, iter, body } => {
                 let var_ty = self.loop_range(iter);
                 self.bind_local(*var, var_ty);
-                self.left = false;
+                // If the header returns, the loop never starts.
+                let left = self.left.take();
+                if left.is_some() {
+                    self.dead.push(Span::new(iter.span.end, stmt.span.end));
+                }
                 self.block(body, true);
-                // The body may run zero times. Lowering keeps it, and what follows the
-                // loop, even if the header returns.
-                self.left = false;
+                // The body may run zero times, so a `return` in it doesn't count.
+                self.left = left;
                 Ty::Unit
             }
             StmtKind::While { cond, body } => {
                 let c = self.expr(cond);
                 self.condition(&c, cond.span, "`while`");
-                self.left = false;
+                // Lowering keeps the body, and what follows the loop, even if the
+                // condition returns.
+                self.left = None;
                 self.block(body, true);
-                self.left = false;
+                self.left = None;
                 Ty::Unit
             }
             StmtKind::Error => Ty::Unit,
@@ -2206,7 +2215,13 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
         }
         let place = self.expr(target);
+        let target_left = self.left.take();
         let got = self.expr(value);
+        // When the program runs, the value comes before the indices in the target.
+        if self.left.is_some() {
+            self.dead.push(target.span);
+        }
+        self.left = self.left.or(target_left);
         if self.indexes_text(target) {
             return;
         }

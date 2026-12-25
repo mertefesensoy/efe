@@ -28,7 +28,7 @@ it at the first line that says more, such as `l = push(l, 3)` (decision 171). Tw
 | `crates/efe_check/src/builtins.rs` | The built-ins that need a type use the new error |
 | `crates/efe_check/src/patterns.rs` | `match` uses the new error; a number without a fixed type no longer accepts a pattern of another kind |
 | `crates/efe_check/src/ty.rs` | An open type inside another prints as `…`, not `_` |
-| `crates/efe_interp/tests/settled.rs` | New: 12 tests |
+| `crates/efe_interp/tests/settled.rs` | New: 13 tests |
 | `README.md` | The rule |
 | `memory/MEMORY.md` | Decision 347, two TODOs; the TODO on this bug is gone |
 | `docs/implementations/2026-12-25-put-back.md` | One more case that needs a copy (the owner's note on F19) |
@@ -58,14 +58,25 @@ with `[]`, `[:]` and `Option.None`. Both have to fail on `main`.
   the operation gets the error type. `report_unsettled` runs when the whole program is checked. By then a
   later line has settled the type, so the hint can write it: `let mut l: list[i64] = []`. The hint names
   the `let` that made the container, not the variable read from it.
-- **Code that never runs.** Lowering drops what follows a statement that always returns. The checker now
-  tracks the same with one flag, `left`: `return` sets it, an `if` keeps it if both branches do, a `match`
-  if every arm does, and a loop never does. A use in such code isn't reported, unless its error type fills
-  the type of a value made in code that does run.
+- **Code that never runs.** Lowering drops what follows an expression or a statement that always returns. The
+  checker now tracks the same in `left`, the place of that `return`:
+
+  | Construct | What it does to `left` |
+  |---|---|
+  | `return` | sets it |
+  | `if`, `match` | sets it if every branch or arm does |
+  | `&&`, <code>&#124;&#124;</code> | a `return` in the right side doesn't count, one before it does |
+  | `for` | a `return` in the header ends the loop and what follows, one in the body doesn't |
+  | `while` | neither the condition nor the body counts, since lowering gives each a region of its own |
+  | `a[i] = v` | the value comes before the index |
+
+  A use in such code isn't reported, unless its error type fills the type of a value made in code that does
+  run. The first version of this missed some of these cases. The test that compares the checker with lowering
+  was written for that reason, and it found the `for` header and the order in an assignment.
 - **`match` on a number without a fixed type.** The random test found a second way to the internal error:
   `match 3 { "a" => … }`, and the same with `true` or an enum's variant, or `match 1.5 { 1 => … }`. The
   checker accepted these on `main` and the verifier refused them. They get the error that a number with a
-  type gets.
+  type gets, except in code that never runs, where such a program runs today.
 
 ## 4. Mathematical / Statistical Details
 
@@ -93,7 +104,7 @@ cargo test -p efe_interp --test settled
 EFE_SETTLED=20000 EFE_SETTLED_SEED=7 cargo test --release -p efe_interp --test settled what_the_checker
 ```
 
-- **The tests fail on `main`.** Of the 12 tests, 10 fail there. The two others check the test's own table and
+- **The tests fail on `main`.** Of the 13 tests, 11 fail there. The two others check the test's own table and
   programs that already run.
 
   | Test | Wrong on `main` | Now |
@@ -102,28 +113,31 @@ EFE_SETTLED=20000 EFE_SETTLED_SEED=7 cargo test --release -p efe_interp --test s
   | Each operation after the type is settled | 198 of 1,377 | 0 |
   | Each operation in code after a `return` | 197 of 459 | 0 |
   | Random programs | 606 of 800 | 0 |
+  | Random control flow with a `return` | 722 errors in 800 programs | 0 |
 
   Each program is compared with the one that writes the type out. For a refused one, the hint is applied
   and the program must then print the same.
 - **60,000 random programs, on `main` and here.** Some hold wrong types on purpose. None ends in an internal
-  error here; 6,393 do on `main`. All 11,149 whose result stays the same kind give the same output or
-  runtime error. 9,758 that `main` refused run now. 78 that ran on `main` are refused, and all 78 are the
-  exception of section 5: a `return` stands before the line with the wrong type.
+  error here; 6,393 do on `main`. All 11,151 whose result stays the same kind give the same output or
+  runtime error. 9,763 that `main` refused run now. 76 that ran on `main` are refused, and all 76 are the
+  exception of section 5: `main` refuses each of them too once its types are written out.
 - **90,000 random programs** of the permanent test, seeds 7 to 10, 21 and 22 with 15,000 each. All pass, and
-  about 46 % are accepted. The 12 tests also pass in the soundness mode (`EFE_SOUND`).
+  about 46 % are accepted. The 13 tests also pass in the soundness mode (`EFE_SOUND`).
+- **80,000 random control flows,** seeds 1 to 8. The test marks one place, asks lowering whether it keeps
+  that place, and compares: the checker must report a use there exactly if lowering keeps it. 71,098 programs
+  could be compared, and all agree. The others put a block that always returns where `main` allows none.
 - **The IR** of the 88 Efe files in the repository is the same byte for byte (78 compile, and the errors of
   the 10 others are the same).
-- **The time of `efe check`**, 15 runs each, alternating, release build on Windows. `main` against itself
-  is there to show the noise:
+- **The time of `efe check`**, in CPU cycles, 24 runs each, alternating, release build on Windows. Other
+  builds ran on the computer, so the clock says little. `main` against itself shows the noise:
 
   | File | `main` | Here | Median, here / `main` | Median, `main` / `main` |
   |---|---|---|---|---|
-  | 3,000 functions full of open types, 0.8 MB | 287 ms | 302 ms | 1.05 | 1.05 |
-  | 4,000 functions with written types, 1.1 MB | 475 ms | 502 ms | 1.06 | 1.02 |
-  | 300 functions with chains of 450 operators, 0.7 MB | 364 ms | 367 ms | 1.01 | 0.98 |
+  | 3,000 functions full of open types, 0.8 MB | 965 M | 1,000 M | 1.04 | 0.98 |
+  | 4,000 functions with written types, 1.1 MB | 1,237 M | 1,265 M | 1.02 | 0.99 |
+  | 300 functions with chains of 450 operators, 0.7 MB | 1,274 M | 1,245 M | 0.98 | 0.97 |
 
-  An earlier run gave 1.05, 1.01 and 1.02. So the first file takes up to 5 % longer, and for the others no
-  difference can be told from the noise.
+  So a file full of open types takes about 4 % longer. For the others the difference is within the noise.
 
 **Not checked:**
 
@@ -131,8 +145,10 @@ EFE_SETTLED=20000 EFE_SETTLED_SEED=7 cargo test --release -p efe_interp --test s
 - The random programs have up to three open variables in one function, and each is settled by a write, a
   push or an annotated `let`. Settling through a generic function, a field, a call or a branch has 13
   directed programs, and nothing random.
-- A use that the checker takes to be in code that never runs isn't reported. If the checker and lowering
-  disagree there, the internal error comes back. The tests have 12 ways to always return, and 9 that only look like it.
+- The checker decides which code a `return` keeps from running, and lowering decides it again. The random
+  control flows compare the two for `if`, `match`, loops, blocks, `&&`, `||`, calls, pipes, struct literals,
+  indexes and assignments. They don't have methods,
+  `f"…"`, tensors or slices. 20 programs with those were compared with `main` by hand, and none differs.
 
 ## 7. Related Docs
 

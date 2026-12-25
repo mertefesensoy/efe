@@ -60,7 +60,7 @@ impl<'a> Checker<'a, '_> {
         let Ty::Hole(hole) = self.resolve_holes(ty.clone()) else {
             return false;
         };
-        if self.left {
+        if self.left.is_some() {
             // Something before it in the same expression has left the function, as in
             // `f({ return; }, x + 1)`.
             self.dead.push(at);
@@ -87,7 +87,8 @@ impl<'a> Checker<'a, '_> {
         });
     }
 
-    /// Reports the uses noted, except:
+    /// Reports the patterns noted in [`Checker::misfits`] that do run, and the uses
+    /// noted, except:
     ///
     /// - those whose type nothing settled: that has an error of its own
     ///   (`report_open_holes`, which runs next);
@@ -95,6 +96,11 @@ impl<'a> Checker<'a, '_> {
     ///   that does exist.
     #[inline(never)]
     pub(crate) fn report_unsettled(&mut self) {
+        for (at, message) in std::mem::take(&mut self.misfits) {
+            if !self.never_runs(at) {
+                self.error(CheckErrorKind::Mismatch, at, message, None, None);
+            }
+        }
         if self.unsettled.is_empty() {
             return;
         }
@@ -129,8 +135,8 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    /// True if a statement before `at` leaves its block.
-    fn never_runs(&self, at: Span) -> bool {
+    /// True if `at` is in code that a `return` before it keeps from running.
+    pub(crate) fn never_runs(&self, at: Span) -> bool {
         self.dead
             .iter()
             .any(|d| d.start <= at.start && at.end <= d.end)

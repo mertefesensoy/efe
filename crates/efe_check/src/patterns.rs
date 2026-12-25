@@ -222,7 +222,7 @@ impl<'a> Checker<'a, '_> {
             failed: matches!(scrut, Ty::Error),
         };
         let left = std::mem::take(&mut self.left);
-        if left {
+        if left.is_some() {
             self.dead.push(Span::new(at.end, span.end));
         }
         let mut all_left = true;
@@ -235,7 +235,7 @@ impl<'a> Checker<'a, '_> {
                 self.discard_at = Some(arm.body.span);
             }
             let t = self.expr(&arm.body);
-            all_left &= std::mem::take(&mut self.left);
+            all_left &= self.left.take().is_some();
             arms.push((Some(arm.body.span), t.clone()));
             ty = self.join(ty, t, arm.body.span, "arms of `match`");
             // Arms that disagree are reported here, and only here.
@@ -244,7 +244,7 @@ impl<'a> Checker<'a, '_> {
         if agree {
             self.note_branches(span, &arms);
         }
-        self.left = left || (all_left && !m.arms.is_empty());
+        self.left = left.or((all_left && !m.arms.is_empty()).then_some(span.start));
         self.exhaustive(&scrut, &cover, m.scrutinee.span);
         if discard { Ty::Unit } else { ty }
     }
@@ -697,6 +697,14 @@ impl<'a> Checker<'a, '_> {
             let earlier = self.domain_text(cover.domain);
             format!("this pattern is {this}, but an earlier arm matches {earlier}")
         };
+        if misfit {
+            // Reported later, unless it is in code that never runs.
+            if self.left.is_some() {
+                self.dead.push(at);
+            }
+            self.misfits.push((at, message));
+            return false;
+        }
         self.error(CheckErrorKind::Mismatch, at, message, None, None);
         false
     }

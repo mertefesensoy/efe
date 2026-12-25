@@ -169,8 +169,9 @@ impl<'a> Checker<'a, '_> {
                 let r = pop(values);
                 let l = pop(values);
                 if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                    // The right side may not run.
-                    self.left = false;
+                    // The right side may not run, so a `return` in it doesn't count.
+                    // One before it does.
+                    self.left = self.left.filter(|&at| at < rhs.span.start);
                 }
                 self.binary(*op, l, r, node.span, lhs, rhs)
             }
@@ -783,7 +784,7 @@ impl<'a> Checker<'a, '_> {
         let c = self.expr(&ie.cond);
         self.condition(&c, ie.cond.span, "`if`");
         let left = std::mem::take(&mut self.left);
-        if left {
+        if left.is_some() {
             self.dead.push(Span::new(ie.cond.span.end, span.end));
         }
         let then = self.block(&ie.then_block, discard);
@@ -794,7 +795,7 @@ impl<'a> Checker<'a, '_> {
                     self.discard_at = Some(other.span);
                 }
                 let o = self.expr(other);
-                self.left = left || (then_left && self.left);
+                self.left = left.or(then_left.and(self.left).map(|_| span.start));
                 self.join_if(ie, then, o, span)
             }
             None => {
