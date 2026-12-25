@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
 use backend_common::{
-    FRAMES, Program, assemble, compile, compile_all, compile_with, file, modules, program, raw,
-    real_runtime, runtime, runtime_line, text, well_formed,
+    FRAMES, Program, assemble, compile, compile_all, compile_with, file, functions, modules,
+    program, raw, real_runtime, runtime, runtime_line, text, well_formed,
 };
 
 /// An empty folder for one test.
@@ -1171,4 +1171,106 @@ fn ends_quietly_without_a_reader() {
     );
     let got = with_fault("error-109", &[failed, why]);
     assert_eq!(got, "status Some(0)\na b\n");
+}
+
+// ----- The unwind tables -----
+
+/// The code of `fn.walk` in the native program. It writes three things to stdout, each in words
+/// of 8 bytes: its own address, how many frames Windows finds above this one, and for each of
+/// up to 64 the address it returns to.
+const WALK: &str = "\
+fn.walk:
+  push rbp
+  mov rbp, rsp
+  sub rsp, 608
+  mov dword ptr [rbp - 4], 0
+  lea rax, [rip + fn.walk]
+  mov qword ptr [rbp - 544], rax
+  mov rcx, 0
+  mov rdx, 64
+  lea r8, [rbp - 528]
+  mov r9, 0
+  call qword ptr [rip + __imp_RtlCaptureStackBackTrace]
+  mov qword ptr [rbp - 536], rax
+  mov rcx, -11
+  call qword ptr [rip + __imp_GetStdHandle]
+  mov rcx, rax
+  lea rdx, [rbp - 544]
+  mov r8, 528
+  lea r9, [rbp - 16]
+  mov qword ptr [rsp + 32], 0
+  call qword ptr [rip + __imp_WriteFile]
+  lea rsp, [rbp]
+  pop rbp
+  ret
+";
+
+/// Windows finds its way through 60 open calls with the tables alone, as it does for an exception
+/// or a debugger: every function in its place, below `main` and `_start`, and then the two of
+/// Windows that started the thread. The frames are of each kind: less than a page, with a probe,
+/// and with the loop of probes.
+#[test]
+fn walks_the_stack() {
+    let src = "fn walk() { }\n\n\
+        fn small(n: i64) -> i64 {\n    if n == 0_i64 { walk(); 0_i64 } else { page(n - 1_i64) + 1_i64 }\n}\n\n\
+        fn page(n: i64) -> i64 {\n    if n == 0_i64 { walk(); 0_i64 } else { large(n - 1_i64) + 1_i64 }\n}\n\n\
+        fn large(n: i64) -> i64 {\n    if n == 0_i64 { walk(); 0_i64 } else { small(n - 1_i64) + 1_i64 }\n}\n\n\
+        fn main() { print(small(58_i64)); }\n";
+    let program = program(src).with_frames("page:8192 large:40000");
+    let got = compile(&[program]).remove(0);
+    let walks = |text: &str| {
+        let start = text.find("fn.walk:\n").expect("fn.walk");
+        let end = start + text[start..].find("end.").expect("its end");
+        format!("{}{WALK}{}", &text[..start], &text[end..])
+    };
+    let exe = build(&folder("walk"), &got, &walks);
+    let out = output(&mut Command::new(&exe));
+    assert_eq!(out.status.code(), Some(0), "{}", show(&out));
+    let (found, printed) = out.stdout.split_at(528);
+    assert_eq!(printed, b"58\n");
+    let found: Vec<u64> = found
+        .chunks(8)
+        .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes")))
+        .collect();
+
+    // The tables as Windows reads them, with the names from the text.
+    let table = exception_table(&std::fs::read(&exe).expect("read the program"));
+    let names: Vec<String> = functions(&got).into_iter().map(|f| f.0).collect();
+    assert_eq!(table.len(), names.len());
+    let walk = names.iter().position(|n| n == "fn.walk").expect("fn.walk");
+    let base = found[0] - table[walk].0;
+    let calls: Vec<&str> = found[2..2 + found[1] as usize]
+        .iter()
+        .map(|&at| {
+            let of = |e: &(u64, u64)| (base + e.0..base + e.1).contains(&at);
+            let entry = table.iter().position(of);
+            entry.map_or("another file", |n| names[n].as_str())
+        })
+        .collect();
+    let mut want = vec!["fn.walk"];
+    want.extend((0..59).map(|n| ["fn.page", "fn.small", "fn.large"][n % 3]));
+    want.extend(["fn.main", "_start", "another file", "another file"]);
+    assert_eq!(calls, want);
+}
+
+/// Where each entry of a program's exception table starts and ends, from the start of the
+/// program in memory. The header says where the table is.
+fn exception_table(exe: &[u8]) -> Vec<(u64, u64)> {
+    let word = |at: usize| {
+        let bytes = exe[at..at + 4].try_into().expect("4 bytes");
+        u32::from_le_bytes(bytes) as usize
+    };
+    let header = word(0x3c);
+    let sections = word(header + 6) & 0xffff;
+    let optional = word(header + 20) & 0xffff;
+    // The fourth directory. The first one stands 112 bytes behind the optional header's start.
+    let [start, size] = [0, 4].map(|n| word(header + 24 + 112 + 3 * 8 + n));
+    let section = (0..sections)
+        .map(|n| header + 24 + optional + 40 * n)
+        .find(|&s| (word(s + 12)..word(s + 12) + word(s + 16)).contains(&start))
+        .expect("a section with the table");
+    let at = start - word(section + 12) + word(section + 20);
+    (0..size / 12)
+        .map(|n| (word(at + 12 * n) as u64, word(at + 12 * n + 4) as u64))
+        .collect()
 }
