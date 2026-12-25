@@ -2,13 +2,13 @@
 
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
-  checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 4aedcac. **The rest is being built:** G1, R1 to R4 and
-  [G2](#g2) are done and wait for their review. G3 to G5 are open: see [the table of pieces](#the-rest-of-increment-1)
+  checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 6ffcb49, so G1, R1 to R4 and
+  [G2](#g2) as well. **G3 is being built.** G4 and G5 are open: see [the table of pieces](#the-rest-of-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
 The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
-planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the outside review is a4faeac** (before that, a5a481e and 394db8e), and for G2 it is 2aa2b39.
+planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the outside review is a4faeac** (before that, a5a481e and 394db8e), and for G2 and G3 it is 2aa2b39.
 From there the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
 says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
 design. **Every place where it departs from the design is in [one list](#where-the-plan-departs-from-the-design).**
@@ -370,7 +370,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | R3 | The report, where `reports` and `reports_from_two_files` don't have it yet: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 callers. With 11 the last line is `= note: and 1 more call`, without the `s`, and with 12 `and 2 more calls` (run). An internal error, from a runtime with a fault put in for the test, and a second one while the first is reported | `stops`, `modules`, `calls` |
 | R4 | Writing: more than the buffer holds, a closed pipe, no stdout, one that can't be written | `values` and `stops`, with the handles that the test gives them |
 | G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, for which `cut.efe` gives the `N` of each function in `raw.s` along, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, `main` calling itself, directly and through another function. "Blocks and stack" below |
-| G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | Text for `N` of 4,080, 4,096, 32,768, 36,848 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
+| G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | The owner's list of 2026-12-25: the scan refuses an `N` that isn't a multiple of 16, and one or two missing pages; the text of the largest frame goes through the scan; `N` of 4,080, 4,096, 36,848, 36,864 and 65,968 under 900 and more calls; real programs just under and just over 64 MiB. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
 | G5 | Unwind tables under load, and generated programs | A stack walk with `RtlCaptureStackBackTrace` from 60 calls deep names the right functions. Random programs, as cases of one `.exe`, against the interpreter, and more of them by hand in release through `heavy.sh` |
 
@@ -403,6 +403,23 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
   calls. Of the table below, programs on both sides for a recursion with its call 4 and 5 deep, for exactly 5,000 blocks along a chain, and for a path that stops early. The accepted
   ones run in both, the refused ones run in the interpreter and are refused by the backend.
 - `fn.which` of the native tests is replaced by a function that reads the case. It has to count itself if the one it replaces did.
+
+**G3 in detail** (written before its code):
+
+- **The probe** is one function in `body.efe`, `probe(n, label)`, printed between `mov rbp, rsp` and `sub rsp, N`: nothing below 4,096, one store for each whole page up to 36,848, and
+  from 36,864 on the loop. The runtime's functions in Efe go the same way. The refusal of a frame of 4,096 bytes goes away.
+- **`options` in `Input`** has one field, `frames`: the least `N` of a function of the program, by its name (backend-25). The driver gives none.
+- **The scan** gets two rules: `N` is a multiple of 16; and a stub gives Windows only an address above the words that it passes on the stack, so `[rbp - n]` with `n` from 16 to `N` less 32,
+  and less 8 more for each argument after the fourth. The second is the design's table in section 6.
+- **Text, on every system:** the lines before `sub rsp, N` for `N` of 4,080, 4,096, 8,192, 32,768, 36,848, 36,864 and 65,968. The whole text of the native test, through the scan, and then with
+  a fault planted in it: an `N` that isn't a multiple of 16, a loop with one page missing and with two.
+- **Native, in every run:** `frames`, five recursions with an `N` of 4,080, 4,096, 36,848, 36,864 and 65,968, each with 1,000 calls open, and the report of the 1,001st from each. The same program
+  without its probes has to crash. A program that needs exactly 2^26 bytes runs down to the report of its 1,001st call. With 16 more it is refused.
+- **The stack's refusal, from the source to the message:** one large frame before the recursion, on it, and behind it, and a wide `main` that calls itself and one that calls it through `again`.
+- **Real programs,** whose frames are that large without the option, in one more ignored test, `real_frames`. **A call with thousands of arguments makes them cheap:** they stand in the caller's frame, and each
+  is two lines of code, where a home for a sum is about ten. A recursion with 8,240 parameters takes 2.6 s in the seed and about 10 s in the backend (release, by hand). CI's release
+  step runs that test by itself.
+- **Is there room?** By G2's numbers the runtime needs 2,016 bytes and twice 1,696, together 5,408. 65,968 leaves 10,304 for that, `_start` and `main`. So 65,968 should be accepted.
 
 **Blocks and stack,** on both sides of the refusals:
 
@@ -612,6 +629,8 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   scan is a test, and `cut.efe` runs whenever the backend does.
 - **backend-21. One table has an op's code, its checks, and their reports** (`Code` in `scalar.efe`). `body.efe` adds the cold blocks from it, and `can_fail`, which finds the calls of
   `rt.fail.internal`, asks it too. *Instead of* a second list of ops that can fail, which could differ from the first.
+- **backend-25. `Input.options.frames` gives a function of the program a larger frame than it needs,** by its name. It is a struct with one field, because the owner accepted "options for tests"
+  as departure 13, and the driver passes an empty one. It can only make a frame larger, so no option can break a program.
 - **backend-24. `compile` gives the need of stack along with the text.** Only a test reads it. *The other choice:* nothing, and then a wrong frame in the runtime's part would stay
   unseen until G3, because no program before that comes near the limit.
 - **backend-23. The call graph is a file of its own, `graph.efe`.** `facts.efe` had it, together with what is covered. The two share nothing but the module, and the graph is also used
@@ -877,7 +896,7 @@ the lead, not by the slice's author, and nobody else has checked it yet.
 
 ### After the outside review
 
-The owner's review of PR 46 passed at be928f9, with two small things to do first. It covers the branch up to 4aedcac since. The first is the scan's missing rules, and the design's
+The owner's review of PR 46 passed at be928f9, with two small things to do first. **It covers the branch up to 6ffcb49 since,** so G1, R1 to R4 and G2: see [G2](#g2). The first is the scan's missing rules, and the design's
 seventh check added some more. All are in `scan.rs` now, as in a4faeac:
 
 - **`ways` looks at whole functions:** the prologue; before `sub rsp, N` exactly the stack probe that `N` needs, and its lines nowhere else in the
@@ -981,14 +1000,20 @@ it so, and look at the Windows job of CI. If that is too slow, the file could ru
 
 - The native test and its program are called `limits`, not `calls`, because `calls.s` is a golden already.
 - **The large programs of the table are two ignored tests,** `refuses_more_blocks` and `more_blocks`, and not a run by hand. A program with 5,000 `if`s has up to 5 MB of IR, and the backend
-  needs 34 s in release to compile and assemble two of them, with all runs. **Nothing runs these two tests by itself.** Both passed in release on a20ac0d. In Cargo a recursion does most of the 5,000, so a fifth of the `if`s is enough.
+  needs 34 s in release to compile and assemble two of them, with all runs. **CI runs them in release on each system since 6ffcb49:** 116 s on Windows, 41 s on Linux, 54 s on macOS. In Cargo a recursion does most of the 5,000, so a fifth of the `if`s is enough.
 - `rt.fail.internal`'s path isn't part of "the deepest path without it", as section 4 says. My first draft had it there, which was safe and too high.
 
 **Found on the way:** `raw.efe` declares the functions of `raw.s` too, so the first version had them twice in the runtime's graph. The tests stopped at once.
 
 **Whole suite:** `cargo test --workspace` on 7ac59dd: 1,278 passed, none failed, 3 ignored (Windows, debug, through `heavy.sh`). After it, only this record changed. The three are `footprint` in
 `crates/efe_interp/tests/footprint.rs`, a memory measurement that is ignored in debug builds only, and the two of G2 above. On 305ebe6, before G2, it was 1,272 passed and
-`footprint` ignored. If the two of G2 should run by themselves, that has to be CI's release step, which only the lead can set up.
+`footprint` ignored.
+
+**Checked by others** (their numbers, not run again here):
+
+- The outside review, on Linux, through a loader of its own: 320 random programs with every op of G1 and with recursions equal the interpreter; 6,012 results on edge values equal
+  Python's integers; the bounds for blocks and stack were never too low on 3,000 random call graphs; 1,256 tests passed in a release build, and the one large test that Linux has.
+- The lead: 50 programs close to the two limits. 45 were accepted, and 213 runs of them equal the interpreter. 5 were refused because of their blocks, and the seed stops 3 of those too.
 
 **Time in debug,** each file twice with and without G2's tests, one after the other: `backend_text` 41 and 57 s against 38 and 39, `backend_run` 83 and 87 s against 59 and 59. So G2 adds
 3 to 18 s on every system and 24 to 28 s on Windows, about 30 to 45 s together. Which test costs how much isn't measured.
