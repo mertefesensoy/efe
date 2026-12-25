@@ -849,7 +849,9 @@ error: matmul inner dimensions don't match
     205).
   - **Comparing and formatting** (decision 202): `==` is true when both maps
     hold the same keys with equal values, in any order; keys of two types
-    aren't the same, and a map of tensors doesn't compare. A map prints in insertion order as its literal reads,
+    aren't the same. Every key is looked up first, and then the values compare
+    in the left map's order, each one completely before the next (decision
+    310). A map of tensors doesn't compare. A map prints in insertion order as its literal reads,
     text quoted (`["a": 1, "b": 2]`), `[:]` when empty; `str(m)` and
     `f"{m}"` agree. Any other operator on maps is an error.
   - **An index into a value of unknown type** is checked when the program

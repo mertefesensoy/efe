@@ -433,3 +433,42 @@ fn untyped_numbers_beside_a_checked_write_take_linear_time() {
         |n| n,
     );
 }
+
+/// Each level of a value notes the numbers in it that not every type holds, such as 300.
+/// The way to such a number has a step for each level, which the levels share: a copy at
+/// each would take the square of the depth, 1 GB at 8,000 levels.
+#[test]
+fn a_number_deep_in_a_value_takes_linear_memory() {
+    for (shape, wrap) in [
+        ("lists", "push([], v)"),
+        ("options", "Option.Some(v: v)"),
+        ("structs in lists", "push([], One(v: v))"),
+    ] {
+        for (what, body) in [
+            (
+                "a lookup",
+                "let mut m = u([:]); m[deep(300)] = 1; print(m[deep(300_u16)] * N);",
+            ),
+            (
+                "a write after a move",
+                "let mut l = push(push(u([]), deep(300)), deep(300)); let t = l[0];
+                 l[0] = deep(300_u16); print((len(push(l, t)) - 2) * N);",
+            ),
+        ] {
+            linear(
+                &format!("{what}, {shape}"),
+                250,
+                |n| {
+                    let body = body.replace('N', &n.to_string());
+                    format!(
+                        "struct One[type T] {{ v: T; }}
+                         fn u(x) -> _ {{ x }}
+                         fn deep(x) -> _ {{ let mut v: _ = x; for i in 0..{n} {{ v = {wrap}; }} v }}
+                         fn main() {{ {body} }}"
+                    )
+                },
+                |n| n,
+            );
+        }
+    }
+}
