@@ -381,6 +381,24 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 - `ops.efe` is the golden with one function for each op and type, `flow.efe` the one for `unreachable`, `if` and `while`, variables and `str`. `numbers.efe` runs `flow.efe` too.
 - The words of a product are checked against 128 bits in `wide_numbers`, on every system.
 
+**G2 in detail** (written before its code):
+
+- **A file of its own, `graph.efe`** (backend-23), has the call graph, its cycles, and the three bounds: whether calls are counted, blocks, and stack. `facts.efe` keeps what is
+  covered. The cycles come from two searches (Kosaraju's way), so a call always goes to a group with the same number or a higher one, and one pass from the last group to the first
+  finds the heaviest path. The old walk, which refused each cycle, goes away.
+- **The counter:** `add`, `cmp` and `jg` behind the prologue of each function of the program, and `sub` before each `ret`. The cold block calls `rt.fail.calls()`, which is new in
+  `fail.efe`. A program without a cycle and with no chain of 1,000 calls has none of that, so the five goldens so far may not change by a byte.
+- **The stack:** `body.add` notes the `N` of each function, and `cut.efe` that of each function in `raw.s`. The need is computed when all of them are printed. The runtime is one
+  more graph, and its functions weigh their frames.
+- **The stack's refusal can only be tested with numbers in G2.** A frame of 4,096 bytes or more is refused until G3 has the probes. So 1,001 frames are at most 4.1 MB, and no real
+  program comes near 64 MiB. Programs with a wide `main` or large frames come with G3.
+- **Tests on every system:** the bounds on graphs given as numbers, with the table below on both sides; random graphs against the exact maximum over all chains of up to 1,000 calls
+  (1,001 frames), which Rust computes call by call; the depths read off real programs; one golden of a program that counts.
+- **Native tests:** `limits.efe`, with 999 and 1,000 calls below `main` in each way to recurse, a call given back on each way out of a function, and errors at 500, 999 and 1,000 open
+  calls. Of the table below, programs on both sides for a recursion with its call 4 and 5 deep, for exactly 5,000 blocks along a chain, and for a path that stops early. The accepted
+  ones run in both, the refused ones run in the interpreter and are refused by the backend.
+- `fn.which` of the native tests is replaced by a function that reads the case. It has to count itself if the one it replaces did.
+
 **Blocks and stack,** on both sides of the refusals:
 
 | Program | The seed (run) | The backend must |
@@ -589,6 +607,8 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
   scan is a test, and `cut.efe` runs whenever the backend does.
 - **backend-21. One table has an op's code, its checks, and their reports** (`Code` in `scalar.efe`). `body.efe` adds the cold blocks from it, and `can_fail`, which finds the calls of
   `rt.fail.internal`, asks it too. *Instead of* a second list of ops that can fail, which could differ from the first.
+- **backend-23. The call graph is a file of its own, `graph.efe`.** `facts.efe` had it, together with what is covered. The two share nothing but the module, and the graph is also used
+  for the runtime's stack, whose functions partly come from `raw.s` and not from a module.
 - **backend-22. `rt.print.boolean`, not `rt.print.bool`.** In a file with a function `bool`, the name no longer means the type, so its own parameter couldn't have it.
 
 ### Where the plan departs from the design
