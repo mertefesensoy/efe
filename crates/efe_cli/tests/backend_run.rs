@@ -359,7 +359,7 @@ fn limits() {
     let source = |which: &str| program(&src.replace(WHICH, which));
     let cases = Cases::new("limits", &source);
     let all = cases.agree(0);
-    assert_eq!(show(&all), "status Some(0)\n999 true false 0 5\n999\n");
+    assert_eq!(show(&all), "status Some(0)\n999 false true 0 5\n999\n");
     for case in 1..=10 {
         let stopped = cases.agree(case);
         assert_eq!(stopped.status.code(), Some(3), "case {case}");

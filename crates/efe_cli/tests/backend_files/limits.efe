@@ -66,7 +66,7 @@ fn again(n: i64) {
 fn main() {
     let n = which();
     if n == 0 {
-        print(down(999), even(998), odd(998), in_four_blocks(999), other_at(999));
+        print(down(999), even(999), odd(999), in_four_blocks(999), other_at(999));
         // Each of these gives its call back, or the next line would be stopped.
         let mut i = 0_i64;
         while i < 500 {
