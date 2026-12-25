@@ -849,8 +849,9 @@ fn pick[type T](a: T, x) -> T { x }
      again;
    - a list, map or enum must be of `D`'s kind or declaration, and the type
      it carries is matched to `D`'s arguments in the same way. A part of
-     the carried type that is unknown matches anything. The items aren't
-     looked at;
+     the carried type that is unknown matches anything. Apart from weak
+     items, which a `check` or a `return` converts, the items aren't looked
+     at;
    - `str`, `()`, `range` and `bool` must be the same type, and `unknown` or
      a type parameter matches any value.
 3. A struct's type parameter must be one thing in all its members, as in

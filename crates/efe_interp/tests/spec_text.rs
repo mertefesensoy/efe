@@ -1941,6 +1941,39 @@ fn value(y: tensor[D; N], s: list[tensor[D; N]], z) { let m = [\"a\": s, \"b\": 
     }
 }
 
+/// A member's items: only weak ones are looked at, where a `check` converts them. So a list
+/// that leaves its items' size open passes, whatever size they have.
+#[test]
+fn items_of_a_member() {
+    const F: &str = "
+struct Bytes { l: list[tensor[u8; 2]]; }
+struct Rows { l: list[tensor[f32; 3]]; }
+fn open(x: tensor[f32; _]) -> list[tensor[f32; _]] { push([], x) }
+";
+    let sentence = "Apart from weak items, which a `check` or a `return` converts, the items aren't \
+                    looked at";
+    for (main, gives) in [
+        (
+            "print(Bytes(l: hide(push([], hide([1, 2])))));",
+            Prints("Bytes(l: [[1, 2]])"),
+        ),
+        (
+            "print(Bytes(l: hide(push([], hide([1, 300])))));",
+            Stops("can't convert 300 to `u8`"),
+        ),
+        (
+            "print(Rows(l: open(ones(2))));",
+            Prints("Rows(l: [[1.0, 1.0]])"),
+        ),
+        (
+            "print(Rows(l: hide(open(ones(2)))));",
+            Prints("Rows(l: [[1.0, 1.0]])"),
+        ),
+    ] {
+        says(sentence, &[(&format!("{F}fn main() {{ {main} }}"), gives)]);
+    }
+}
+
 /// An integer `matmul` is exact, so the order of its products doesn't matter, and an error
 /// names the result.
 #[test]
