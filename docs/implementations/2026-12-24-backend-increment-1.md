@@ -3,7 +3,7 @@
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
   checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 9f3a43e, so G1, R1 to R4,
-  [G2](#g2) and [G3](#g3) as well. **G4 and G5 are being built:** see [the table of pieces](#the-rest-of-increment-1)
+  [G2](#g2) and [G3](#g3) as well. **[G4](#g4) and [G5](#g5) are built, and wait for the outside review.** With them, increment 1 is complete, but for [what is still open](#still-open-for-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
@@ -1163,6 +1163,68 @@ meanwhile, so the numbers for `backend_run` are rough. On `backend_text`, which 
 **Time:** one `compile` of a small program took 0.95 s of processor time with the net and 0.90 s without (release, the median of six pairs, other work running beside it).
 
 **Not checked:** functions of later increments beyond the design's cases. The net has their rows, and nothing in the runtime uses them.
+
+### G5
+
+**What is in** (bf64893, ceec66a, b27b1da and 45f567b; its plan is 404fc27):
+
+- **Random programs,** `backend_common/random.rs`. Each has functions in the entry file and in a module, and `main` runs one of 18 or 19 cases by its number: one that can't fail, half of the errors, the recursion with 1,000 calls, with 1,001, and with an error while 1,000 are
+  open, and three where anything may happen. Two of them run in every `cargo test`, seeds 1 and 2.
+- **A stack walk** by Windows, `walks_the_stack`.
+- **A gap from G1 is closed:** `let u = { };` and `print({ })` are a `const` on `()` in the IR. Section 12 has it in increment 1 ("unit constants"), but the list in `facts.efe` didn't, so the backend refused it as not covered yet. Only that entry was missing. No other
+  form of the row is (compared by hand).
+
+**The owner's points:**
+
+| Point | How |
+|---|---|
+| **1. Every op of increment 1** | **Every system.** A tool in Efe lists the ops and types in the functions that `main` reaches, and which entry of the list in `facts.efe` is missing. None is, in the two programs together. `unreachable` is only printed: nothing gets there |
+| **2. Near the limit of calls, and frames above a page** | **Every system,** in the interpreter: the case with exactly 1,000 open calls ends well, and the one with 1,001 stops with the limit. **Native:** the same. A function of the recursion has a call with 505 to 564 arguments, so its frame is a real one above 4,096 bytes, which the test asks of the text |
+| **3. Every kind of error** | **Every system:** 23 kinds, by op and type, are dealt to the two programs, and the limit of calls is the 24th. In the interpreter each case has to stop with its own error. The test finds the kind by the op at the error's place, and not by the message, and counts that none is left |
+| **4. A failure shows the seed and the program** | A test on every system makes a check fail and looks for the seed and both files in the message. The native test does it with a real case, compared with the output of another. Seen as well (run): programs that didn't lower while the generator was written, and a case that differs under a planted fault (`<` on `u64` as if it had a sign: seed 16, case 16, with both outputs). That a refusal of the backend, the scan, the assembler and the time limit go the same way is read |
+| **5. The same program on every system** | The hash of each of the two is checked in, over both files. The generator has only `u64`, and no map, time or path. **Seen only on Windows until CI runs it** |
+| **6. Time** | **Here in debug, alone: `random_programs` takes 24 s** with the tools in Efe that it shares with other tests, so twice as slow is still under a minute. In the whole file it adds less, because the others run beside it: on four threads (CI's number is assumed) 10 s in `backend_run` with the walk (109 s against 98) and 2 s in `backend_text` (63 against 61), one pair of runs each. On 20 threads about 3 s and 2 s. Linux and macOS have only `backend_text`, and there the two programs are compiled and scanned as well: 11 s alone in debug, measured on Windows |
+| **7. More by hand, in release** | **120 programs, seeds 3 to 122, with 2,220 cases, natively and in `efe run`: all equal,** in 512 s |
+
+**Others:** `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run random_programs`. No test is ignored for this, so CI's step for the large tests stays as it is.
+
+**The stack walk:** three functions in a circle, with frames of less than a page, of 8,192 bytes with stores, and of 40,000 with the loop. 60 calls are open below `main`. `RtlCaptureStackBackTrace` finds 64 frames: all 60 in the right function by the table that Windows reads
+in the `.exe`, then `main`, `_start`, and two outside of the program. The larger frames come from the test's option.
+
+**22 faults** on 45f567b, one at a time (`rest\f_g5.py`, release):
+
+| Where | Noticed |
+|---|---|
+| Seven in the backend | **Four by the two fixed programs. Three not:** `<` on `u64` as if it had a sign, a check for `u8` that lets 256 through, and `!` on a `u8` that leaves the top bit. `numbers` finds these three, with every pair of edges, and so do other seeds: from 3 on, the first is seed 16, seed 8 and seed 3 |
+| Thirteen in the generator and its message | All. **Four of them only by the hash,** which notices any change: another way to an error of the same kind, one source of `const ()` less while another is left, a number of the process in the seed, and functions called `f64`, which no fixed seed has. A missing op, a missing kind of error, another kind than the dealt one, and one call too many or too few are noticed by `random_programs_have_everything` itself |
+| Two in the unwind tables | Both by the walk |
+
+**So the two programs in CI show that everything is there and fits together. They don't replace the tests with edges.**
+
+**Different from the plan:** the errors are dealt over two programs, half to each. The assembler needs most of the time, and it grows with the text. The stack walk has 60 calls and asks for 64 frames, not 62, so that `_start` and Windows' two are among them.
+
+**Whole suite:** `cargo test --workspace` on a42c98d, whose code is that of 45f567b: 1,295 passed, none failed, 5 ignored (Windows, debug, through `heavy.sh`, 6 minutes with clippy and the build). The five are those of G3. The four of the backend passed in release: 30 s for the three in
+`backend_run`, 35 s for the one in `backend_text`. After that, only this record changed.
+
+**Not checked in G5:**
+
+- The hashes, and compiling these programs, on Linux and macOS. CI will show it. `random_programs_compile` does its work there. On Windows it returns at once, because `backend_run` compiles and scans the same programs.
+- The stack walk on another Windows. It expects exactly two frames behind `_start`, and those are Windows' own, not ours. If CI finds another number there, that is no fault of the tables.
+- The bound for blocks near 5,000: the recursion opens one or two blocks in each call, so a random program stays at about 2,000 (read). `blocks` in G2 has both sides.
+- That a random program is refused where it should be. All are accepted.
+- `==` between texts, weak numbers and everything else of later increments: the programs don't have them. Every number has its type written down, and none is a literal of 2^63.
+
+### Still open for increment 1
+
+Nothing is left to build. What remains:
+
+- The outside review of G4 and G5, and CI on the three systems, after the push.
+- **After the freeze, once:** `main` comes in, with the rule of PR 48 for untyped integers and one line in `ci.yml`. Then the copies of the reader, the assembler and the writer give way to the real ones, and all of this runs again.
+- **Known differences** that later increments change: [the list above](#known-differences-from-the-interpreter).
+- **For the increment that adds a stub with more than five arguments:** the 8 bytes more in `cut.efe` (see [G3](#g3)).
+- **For increment 2:** counting blocks. Until then a program that could open more than 5,000 is refused.
+- **For increment 3:** `used()` in `output.efe` gives a 0 after `flush()`, which has to change with the console, and text on a console.
+- Never run here: another processor and an older Windows. No test has a console as stdout.
 
 ## 7. Related Docs
 
