@@ -365,7 +365,20 @@ come in untyped: `let mut t = [1, 2];` makes `t` an `i64` tensor, so `t * 1.5` d
 `std/prelude.efe` declares, and that file declares the list's `remove`, with an `i64`. The table of
 built-ins that the prelude doesn't declare now has a row for the map's form. The row also says what
 an operand of unknown type gives (decision 312). `ir_files/valid-remove-of-unknown.ir` keeps the
-reader accepting that line. The row's wording is new, and the owner hasn't seen it yet.
+reader accepting that line. The row's wording is new. The owner reviewed it at `dd7411a` without a comment
+on it.
+
+**The review at `dd7411a` asked for two more.** The type of a weak integer (decision 313): its value
+alone decides. The seed took the type in which it stored the number, which
+[PR 4j](2026-12-25-weak-integers.md) fixes, and section 9 states the rule. And a tensor of unknown rank,
+`tensor[f32]` or one with `..`, isn't written in full, so an empty container or an `Option.None` made with
+such a type carries nothing. Such a type isn't closed either. The seed did both already: 30 programs, one
+for each kind of container and ten types, agree. The sentence that says which types have an unknown rank
+is new wording, and so is the paragraph on the type of a weak integer.
+
+**Open: the sentence on weak arguments.** It says that weak arguments stay weak where nothing else settles
+a variable, and that their order doesn't matter. For the element type of a tensor parameter the seed does
+neither ([PR 4j](2026-12-25-weak-integers.md), section 1). Neither side is changed yet.
 
 Of the others, these differ from the approved wording, because a program showed something else:
 
@@ -538,6 +551,12 @@ Run on Windows 11 with rustc 1.95.0:
   gone. 1,275 debug and 1,276 release tests pass, and 40,000 generated programs with new seeds
   (102001 to 102006) give no finding. Clippy and formatting are clean, the docs build, and it
   builds on Rust 1.85.
+- **With PR 4j merged in** (the type of a weak integer), at `00f9ade`: 1,285 debug and 1,286 release
+  tests pass, and the generated programs with new seeds (104001 to 104006) give no finding. In the
+  soundness mode every value found is an empty container, one of the two exceptions that
+  the specification lists. The reader, the goldens and the printed IR didn't change.
+- **The owner's Linux review** at `dd7411a`: the tests pass. It asked for the type of a weak integer
+  and for unknown rank, both above.
 - **The owner's Linux review** at `a50191e` found nothing blocking: 1,198 release tests, 843
   other programs come back exactly, and 5,200 edited files give no internal error. It
   asked for the append above.

@@ -2327,7 +2327,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      program and is kept as a test, `spec_text.rs`. Record:
      `2026-12-23-efe-ir-reader.md`, "The other freeze points".
      - F1 corrects decision 270: an empty list or map carries its item type only if
-       the line that made it writes that type in full, where a size may be `_`. An
+       the line that made it writes that type in full, where a size may be `_` and
+       the rank is known: `tensor[f32]` and a shape with `..` aren't in full. An
        enum carries something for each type parameter by itself: what its line writes,
        if that is in full and has no `_`, or else what its fields show (F17). What
        carries nothing keeps carrying nothing in any typed place. In both rules a
