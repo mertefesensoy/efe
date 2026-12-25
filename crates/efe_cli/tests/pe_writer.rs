@@ -1405,6 +1405,55 @@ fn every_field_needs_its_relocation_in_every_entry() {
     });
 }
 
+/// A table that is longer than a page of memory, over code that is too. Real programs have
+/// one, and the tables of the other tests have ten entries at most.
+#[test]
+fn a_table_of_several_hundred_functions() {
+    const COUNT: usize = 400;
+    let mut code = object(HELLO).sections.swap_remove(0).3;
+    let section = |b: &[u8]| format!("section .text align 16 size {}\n{}", b.len(), rows(b));
+    let short = section(&code);
+    code.resize(12 * COUNT, 0xCC);
+    let with = |entries: &[[i32; 3]]| {
+        let text = with_functions(entries);
+        assert_eq!(text.matches(&short).count(), 1);
+        text.replacen(&short, &section(&code), 1)
+    };
+    // Each function has another record than the one before, and the last one ends with the code.
+    let starts = (0..).step_by(12).take(COUNT);
+    let mut entries: Vec<[i32; 3]> = starts.map(|n| [n, n + 12, 8 * (n / 12 % 2)]).collect();
+    assert_eq!(entries[..2], [[0, 12, 0], [12, 24, 8]]);
+    let right = with(&entries);
+    let last = "reloc .pdata 4796 rva32 unwind.0 line 1239\n";
+    assert_eq!(right.matches(last).count(), 1);
+    let wrong_kind = right.replacen(last, &last.replace("rva32", "rel32"), 1);
+    entries[COUNT - 1][0] -= 1;
+    let refused = [
+        (
+            with(&entries),
+            "entry 400 of .pdata starts before the end of entry 399 (line 1237",
+        ),
+        (
+            wrong_kind,
+            "entry 400 of .pdata has no Rva32 relocation for its unwind record (line 1239",
+        ),
+    ];
+    on_large_stack(|| {
+        let folder = Folder::new("hundreds");
+        let file = folder.write(&right).expect("a right table");
+        matches(&object(&right), &file).expect("a sound program");
+        let image = pe_image::check(&file).expect("a sound program");
+        let starts = (0x1000..).step_by(12).take(COUNT);
+        let functions: Vec<_> = starts.map(|n| n..n + 12).collect();
+        assert_eq!(image.functions, functions);
+        assert!(image.section(".pdata").expect("it is there").size > 4096);
+        for (text, want) in &refused {
+            let error = folder.write(text).expect_err(want);
+            assert_eq!(error, format!(": {want} of the assembly text)"));
+        }
+    });
+}
+
 /// The tests' own checker refuses the same tables. Each is put into the finished program of
 /// the right one.
 #[test]
