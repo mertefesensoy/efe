@@ -189,7 +189,12 @@ pub fn raw() -> String {
 /// the text to use.
 pub fn runtime(change: &dyn Fn(&str, String) -> String) -> String {
     let read = |path: &str| change(path, text(&repository().join("runtime").join(path)));
-    let (module, sources) = lower(&read("runtime.efe"), &read);
+    ir(&read("runtime.efe"), &read)
+}
+
+/// The IR of a program. `read` gives the text of a file next to the entry.
+pub fn ir(entry: &str, read: &dyn Fn(&str) -> String) -> String {
+    let (module, sources) = lower(entry, read);
     efe_ir::print_sources(&module, &sources)
 }
 

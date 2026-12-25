@@ -1,0 +1,4 @@
+import raw;
+// The items behind number i move one down, and the last is taken: lengths with a `-` in variables, arguments and products.
+pub fn at(xs: u64, i: u64) -> u64 { let n = raw.load64(xs + 16); let rest = n - i - 1; let item = raw.load64(xs + 32 + i * 8); raw.copy(xs + 32 + i * 8, xs + 40 + i * 8, rest * 8); raw.store64(xs + 16, n - 1); item }
+pub fn last(xs: u64) -> u64 { let n = raw.load64(xs + 16); let at = xs + 32 + (n - 1) * 8; raw.load64(at) }

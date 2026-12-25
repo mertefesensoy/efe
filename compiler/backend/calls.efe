@@ -1,8 +1,9 @@
 // The line between the backend and the runtime: which functions of the runtime generated
 // code calls, and what becomes of a call of `raw` (`backend.md`, sections 3 and 12). Before
-// anything is printed, `mismatch` compares both tables with the runtime's IR. So a function
-// that differs is an error on every system, and not a crash on Windows.
+// anything is printed, `missing` and `mismatch` compare both tables with the runtime's IR.
+// So a function that differs is an error on every system, and not a crash on Windows.
 
+import backend.facts;
 import backend.names;
 import ir.module as m;
 
@@ -120,35 +121,62 @@ pub fn stubs() -> list[str] {
     out
 }
 
-/// How the runtime's IR differs from the two tables, or "". `types` is `facts.type_texts`.
-pub fn mismatch(runtime: m.Module, types: list[str]) -> str {
-    let mut there: map[str, str] = [:];
+/// The functions of the runtime that generated code calls.
+pub fn entries() -> list[str] {
+    let mut out: list[str] = [];
+    for r in CALLED {
+        out = push(out, r.name);
+    }
+    out
+}
+
+/// Both tables as one.
+fn rows() -> list[Row] {
+    let mut out = CALLED;
+    for r in REPLACED {
+        out = push(out, r.row);
+    }
+    out
+}
+
+/// The first function of the two tables that the runtime doesn't have, or "".
+pub fn missing(runtime: m.Module) -> str {
+    let mut there: map[str, bool] = [:];
+    for f in runtime.funcs {
+        there[f.name] = true;
+    }
+    for r in rows() {
+        if !has(there, r.name) {
+            return r.name;
+        }
+    }
+    ""
+}
+
+/// The first function of the runtime that has other types than in the two tables, or that is
+/// one of `raw` and isn't in them. `types` is `facts.type_texts`.
+pub fn mismatch(runtime: m.Module, types: list[str]) -> Option[facts.Refusal] {
+    let mut wanted: map[str, str] = [:];
+    for r in rows() {
+        wanted[r.name] = signature(r.args, r.result);
+    }
     for f in runtime.funcs {
         let mut args: list[str] = [];
         for p in f.params {
             args = push(args, types[p.ty.n]);
         }
-        there[f.name] = signature(args, types[f.ret.n]);
-    }
-    let mut rows = CALLED;
-    let mut known: map[str, bool] = [:];
-    for r in REPLACED {
-        rows = push(rows, r.row);
-        known[r.row.name] = true;
-    }
-    for r in rows {
-        let want = signature(r.args, r.result);
-        let got = get_or(there, r.name, "missing");
-        if got != want {
-            return f"the runtime's function `{r.name}` should be `{want}`, but it is `{got}`";
+        let got = signature(args, types[f.ret.n]);
+        let want = get_or(wanted, f.name, "");
+        if want == "" && is_raw(names.Role.Runtime, f.name) {
+            let why = f"the native backend doesn't know the runtime's function `{f.name}`";
+            return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
+        }
+        if want != "" && got != want {
+            let why = f"the runtime's function `{f.name}` should be `{want}`, but it is `{got}`";
+            return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
         }
     }
-    for f in runtime.funcs {
-        if is_raw(names.Role.Runtime, f.name) && !has(known, f.name) {
-            return f"the native backend doesn't know the runtime's function `{f.name}`";
-        }
-    }
-    ""
+    Option.None
 }
 
 fn signature(args: list[str], result: str) -> str {

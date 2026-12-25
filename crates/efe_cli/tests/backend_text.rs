@@ -12,8 +12,8 @@ use backend_common::planted::{
 use backend_common::scan::{self, scan, ways};
 use backend_common::{
     FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
-    functions, golden, modules, on_stack, program, program_part, raw, real_runtime, repository,
-    run, runtime, runtime_line, text, well_formed,
+    functions, golden, ir, modules, on_stack, program, program_part, raw, real_runtime, repository,
+    results, run, runtime, runtime_line, text, well_formed,
 };
 
 fn tool(name: &str) -> efe_ir::Module {
@@ -177,11 +177,11 @@ fn the_driver() {
     let write = |name: &str, text: &str| {
         std::fs::write(folder.join(name), text).expect("write a file");
     };
-    write("runtime.ir", real_runtime());
     write("geo/shapes.efe", shapes);
     let driver = repository().join("compiler/backend_check.efe");
     let raw = repository().join("runtime/raw.s");
-    let run = |program: &Program| {
+    let run = |program: &Program, runtime: &str| {
+        write("runtime.ir", runtime);
         write("main.efe", &program.files[0].1);
         write("main.ir", &program.ir);
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_efe"))
@@ -198,12 +198,32 @@ fn the_driver() {
             String::from_utf8(out.stderr).expect("UTF-8"),
         )
     };
-    assert_eq!(run(&good), (Some(0), String::new()));
+    assert_eq!(run(&good, real_runtime()), (Some(0), String::new()));
     let want = compile(std::slice::from_ref(&good)).remove(0);
     assert_eq!(text(&folder.join("app.s")), want);
 
     let why = "main.efe:1:19: the native backend can't compile `const` on `f64` yet\n";
-    assert_eq!(run(&bad), (Some(4), why.to_owned()));
+    assert_eq!(run(&bad, real_runtime()), (Some(4), why.to_owned()));
+
+    // Broken IR. The names are those of the files, and the program's error comes first.
+    let broken = real_runtime().replacen("  return", "  retrun", 1);
+    let line = 1 + broken[..broken.find("retrun").expect("it is there")]
+        .matches('\n')
+        .count();
+    let (status, why) = run(&good, &broken);
+    assert_eq!(status, Some(4));
+    let first = format!("runtime.ir:{line}:3: ");
+    assert!(why.starts_with(&first), "{why}");
+    assert!(why.contains("\n  it comes from runtime/"), "{why}");
+    let mut also = good.clone();
+    also.ir = good.ir.replacen("  return", "  retrun", 1);
+    let (status, why) = run(&also, &broken);
+    assert_eq!(status, Some(4));
+    assert!(why.starts_with("main.ir:"), "{why}");
+    assert!(
+        why.contains("\n  it comes from .\\geo\\shapes.efe:1:"),
+        "{why}"
+    );
     assert_eq!(text(&folder.join("app.s")), want, "the old text stays");
 }
 
@@ -519,6 +539,8 @@ fn refuses_a_wrong_raw() {
     }
 }
 
+const FINE_PROGRAM: &str = "fn main() { print(\"a\", f()); }\nfn f() -> i64 { 1 }";
+
 /// The error for a program that is fine, with `new` in place of `old` in one file of the
 /// runtime. `old` stands there once.
 fn with_runtime(file: &str, old: &str, new: &str) -> String {
@@ -530,8 +552,7 @@ fn with_runtime(file: &str, old: &str, new: &str) -> String {
             text
         }
     };
-    let program = program("fn main() { print(\"a\", f()); }\nfn f() -> i64 { 1 }");
-    let got = compile_with(&runtime(&change), &raw(), &[program]).remove(0);
+    let got = compile_with(&runtime(&change), &raw(), &[program(FINE_PROGRAM)]).remove(0);
     got.lines().next().unwrap_or("").to_owned()
 }
 
@@ -549,21 +570,21 @@ fn refuses_another_runtime() {
         ),
         (
             "print.efe",
-            "pub fn text(s: u64) {",
+            "/// The bytes of the text object `s`, as they are.\npub fn text(s: u64) {",
             "pub fn text(s: u64, more: u64) {",
-            "error: the runtime's function `print.text` should be `(u64) -> ()`, but it is `(u64, u64) -> ()`",
+            "error: runtime/print.efe:LINE:1: the runtime's function `print.text` should be `(u64) -> ()`, but it is `(u64, u64) -> ()`",
         ),
         (
             "print.efe",
             "pub fn space() {",
             "pub fn blank() {",
-            "error: the runtime's function `print.space` should be `() -> ()`, but it is `missing`",
+            "error: runtime/print.efe: the function `print.space` is missing",
         ),
         (
             "raw.efe",
-            "pub fn exit(status: u64) { }",
-            "pub fn exit(status: u64) { }\npub fn sleep(ms: u64) { }",
-            "error: the native backend doesn't know the runtime's function `raw.sleep`",
+            "/// Ends the program.\npub fn exit(status: u64) { }",
+            "pub fn sleep(ms: u64) { }\npub fn exit(status: u64) { }",
+            "error: runtime/raw.efe:LINE:1: the native backend doesn't know the runtime's function `raw.sleep`",
         ),
         (
             "print.efe",
@@ -612,6 +633,272 @@ fn refuses_another_runtime() {
         got,
         "error: runtime/raw.s: a call leads back to its own function"
     );
+}
+
+// ----- The third net -----
+
+/// What the lines `//! ` below each function in `cases` say about the third net's answer, as
+/// `label:line: why`. The file is the module `label`, and starts on this line. `ordinary: `
+/// is only for the module with that name.
+fn expected(label: &str, first: usize, cases: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = 0;
+    for (n, text) in cases.lines().enumerate() {
+        if text.starts_with("fn ") || text.starts_with("pub fn ") {
+            line = first + n;
+        }
+        let Some(why) = text.strip_prefix("//! ") else {
+            continue;
+        };
+        let why = match why.split_once(": ") {
+            Some(("ordinary", _)) if label != "ordinary" => continue,
+            Some(("ordinary" | "both", why)) => why,
+            _ => why,
+        };
+        out.push(format!("{label}:{line}: {why}"));
+    }
+    out
+}
+
+/// What the third net refuses, as `expected` writes it: without the column, and without the
+/// module of a function that isn't one of `raw`.
+fn net(args: &[String]) -> Vec<String> {
+    let got = results(&tool("addresses"), args).remove(0);
+    got.lines()
+        .map(|line| {
+            let mut parts = line.splitn(4, ':');
+            let mut part = || parts.next().expect("label:line:column: why");
+            let (label, line, _, why) = (part(), part(), part(), part());
+            format!("{label}:{line}:{}", why.replace(&format!("`{label}."), "`"))
+        })
+        .collect()
+}
+
+/// The names of the functions of a file, as `label.name`, whose line starts so.
+fn names(label: &str, text: &str, start: &str) -> Vec<String> {
+    let lines = text.lines().filter_map(|l| l.strip_prefix(start));
+    lines
+        .map(|l| format!("{label}.{}", l.split('(').next().expect("a name")))
+        .collect()
+}
+
+/// The design's accepted and refused functions, and more for each row of the table. The
+/// refused ones stand in a file that may call everything, and in one that may not.
+#[test]
+fn the_third_net() {
+    const RIGHT: [&str; 9] = [
+        "list", "heap", "tables", "tensors", "output", "remove", "report", "text", "free",
+    ];
+    let read = |name: &str| text(&file(&format!("addresses/{name}")));
+    let cases = read("cases.efe");
+    let mut entry = "import ordinary;\nimport owner;\n".to_owned();
+    let mut entries = names("ordinary", &cases, "pub fn ");
+    entries.extend(names("owner", &cases, "pub fn "));
+    assert_eq!(entries.len(), 2 * 119);
+    for label in RIGHT {
+        entry += &format!("import {label};\n");
+        entries.extend(names(
+            label,
+            &read(&format!("right/{label}.efe")),
+            "pub fn ",
+        ));
+    }
+    // These two are given an address by the runtime itself.
+    entries.retain(|e| !["heap.fnv", "output.write_all"].contains(&e.as_str()));
+    let ir = ir(&(entry + "fn main() { }\n"), &|path| match path {
+        "ordinary.efe" | "owner.efe" => cases.clone(),
+        "raw.efe" => read(path),
+        _ => read(&format!("right/{path}")),
+    });
+    let got = net(&[
+        ir,
+        entries.join(" "),
+        "owner heap output report tables remove".to_owned(),
+        "owner tensors".to_owned(),
+        "owner heap".to_owned(),
+        "owner free".to_owned(),
+        "report".to_owned(),
+    ]);
+    let new = read("raw.efe")
+        .lines()
+        .position(|l| l.starts_with("pub fn load_new("));
+    let mut want = vec![format!(
+        "raw:{}: the native backend doesn't know what the runtime's function `load_new` takes",
+        new.expect("it is there") + 1
+    )];
+    want.extend(expected("ordinary", 1, &cases));
+    want.extend(expected("owner", 1, &cases));
+    assert_eq!(got, want);
+}
+
+/// The runtime passes as it is, with the backend's own lists. The file that asks for a frame
+/// can only read from it.
+#[test]
+fn a_frame_is_only_read() {
+    let uses = text(&file("addresses/frames.efe"));
+    let mut first = 0;
+    let with_uses = runtime(&|path, text| {
+        if path == "report.efe" {
+            text + &uses
+        } else {
+            text
+        }
+    });
+    first += text(&repository().join("runtime/report.efe"))
+        .lines()
+        .count()
+        + 1;
+    assert_eq!(net(&[with_uses]), expected("report", first, &uses));
+    assert_eq!(net(&[real_runtime().to_owned()]), Vec::<String>::new());
+}
+
+/// The third net in the real files, since their lists aren't those of the design's cases. Five
+/// faults at once: the net gives all of them, and the backend shows the first with its whole
+/// place. A program's own error comes before.
+#[test]
+fn the_third_net_on_the_runtime() {
+    const DOC: &str = "/// The bytes of the text object `s`, as they are.\n";
+    let text_of = format!("{DOC}pub fn text(s: u64) {{");
+    // A file, what stands there and what does then, on one line, and what is wrong with it.
+    let faults = [
+        (
+            "output",
+            "let n = raw.load64(raw.state() + 32);\n    if n < 65536 {",
+            "let n = raw.load64(raw.frame() + 32);\n    if n < 65536 {",
+            "this file may not call `raw.frame`",
+        ),
+        (
+            "report",
+            "raw.exit(3);",
+            "raw.store64(raw.state() + 8, 0);",
+            "this file may ask for a frame, so it only reads, and may not call `raw.store64`",
+        ),
+        (
+            "print",
+            &text_of,
+            &format!("{DOC}pub fn text(s: u64) {{ output.byte(raw.load32(s));"),
+            "generated code calls `text`, so its parameter 1 can't be an address",
+        ),
+        (
+            "print",
+            "output.byte(32);",
+            "output.byte(raw.load8(raw.plain(raw.state())));",
+            "this file may not call `raw.plain`",
+        ),
+        (
+            "print",
+            "    output.line();",
+            "    output.byte(raw.load8(raw.state() - 8));",
+            "argument 1 of `raw.load8` is an address, so it can't start with `sub`",
+        ),
+    ];
+    let broken = runtime(&|path, mut text| {
+        for (label, old, new, _) in &faults {
+            if path == format!("{label}.efe") {
+                assert_eq!(text.matches(old).count(), 1, "{old}");
+                text = text.replace(old, new);
+            }
+        }
+        text
+    });
+    let want = faults.map(|(label, old, _, why)| {
+        let line = runtime_line(&format!("{label}.efe"), old);
+        format!("{label}:{line}: {why}")
+    });
+    assert_eq!(net(std::slice::from_ref(&broken)), want);
+
+    let float = program("fn main() { print(1.5_f64); }");
+    let got = compile_with(&broken, &raw(), &[program(FINE_PROGRAM), float]);
+    let line = runtime_line("output.efe", faults[0].1);
+    let first = format!("error: runtime/output.efe:{line}:24: {}", faults[0].3);
+    assert_eq!(got[0], first);
+    assert_eq!(
+        got[1],
+        "error: main.efe:1:19: the native backend can't compile `const` on `f64` yet"
+    );
+}
+
+/// An IR file that the reader refuses is shown with its own place and with the one in the
+/// source. That is a file of the runtime for the runtime's, and one of the program for the
+/// program's, also if both have a module `output`. The program's error comes first.
+#[test]
+fn refuses_broken_ir_with_both_places() {
+    // `new` in place of `old`, which stands in one line that ends in `place`.
+    let broken = |ir: &str, old: &str, new: &str, place: &str| {
+        let lines: Vec<&str> = ir.lines().collect();
+        let hits: Vec<usize> = (0..lines.len())
+            .filter(|&n| lines[n].contains(old) && lines[n].ends_with(place))
+            .collect();
+        assert_eq!(hits.len(), 1, "{old} {place}");
+        let mut lines: Vec<String> = lines.iter().map(|&l| l.to_owned()).collect();
+        lines[hits[0]] = lines[hits[0]].replace(old, new);
+        (lines.join("\n") + "\n", hits[0] + 1)
+    };
+    let main = "import output;\nfn main() {\n    print(output.half(5_i64));\n}\n";
+    let half = "// Half of it.\npub fn half(n: i64) -> i64 { n / 2 }\n";
+    let good = modules("src/main.efe", main, &[("output", half)]);
+    // One that can't be read, and one that breaks a rule.
+    let at = runtime_line("output.efe", "raw.store64(raw.state() + 16, handle);");
+    let (unread, line) = broken(
+        real_runtime(),
+        "@raw.store64(%2, %handle)",
+        "@raw.store64(%2, %gone)",
+        &format!(" @output:{at}:5..{at}:42"),
+    );
+    let gone = format!(
+        "error: runtime.ir:{line}:25: `%gone` isn't defined before this\n  it comes from runtime/output.efe:{at}:5"
+    );
+    let at = runtime_line("wide.efe", "while left > 0 {");
+    let (wrong, line) = broken(
+        real_runtime(),
+        "condition %10",
+        "condition %9",
+        &format!(" @wide:{at}:11..{at}:19"),
+    );
+    let condition = format!(
+        "error: runtime.ir:{line}:5: a condition is a `bool`\n  it comes from runtime/wide.efe:{at}:11"
+    );
+
+    // The same two in the program, one in the entry file, and one that has no place there.
+    let mut unread_program = good.clone();
+    let (ir, line) = broken(
+        &good.ir,
+        "div %n, %0",
+        "div %n, %gone",
+        " @output:2:30..2:35",
+    );
+    unread_program.ir = ir;
+    let div = format!(
+        "error: main.ir:{line}:16: `%gone` isn't defined before this\n  it comes from src\\output.efe:2:30"
+    );
+    let mut wrong_program = good.clone();
+    let (ir, line) = broken(&good.ir, "return %1", "return", " @output:2:30..2:35");
+    wrong_program.ir = ir;
+    let end = format!(
+        "error: main.ir:{line}:3: this `return` needs a value\n  it comes from src\\output.efe:2:30"
+    );
+    let mut entry = good.clone();
+    let (ir, line) = broken(&good.ir, "print %1", "print %gone", " @3:5..3:30");
+    entry.ir = ir;
+    let print = format!(
+        "error: main.ir:{line}:9: `%gone` isn't defined before this\n  it comes from src/main.efe:3:5"
+    );
+    let mut nothing = good.clone();
+    nothing.ir = "efe-ir 2\n".to_owned();
+
+    let programs = [good, unread_program, wrong_program, entry, nothing];
+    let say = |runtime: &str| compile_with(runtime, &raw(), &programs);
+    let got = say(real_runtime());
+    assert!(!got[0].starts_with("error: "), "{}", got[0]);
+    assert_eq!(got[1..4], [div, end, print]);
+    assert!(got[4].starts_with("error: main.ir:1:"), "{}", got[4]);
+    assert_eq!(got[4].lines().count(), 1, "{}", got[4]);
+    // With a broken runtime, only the program that is right gets another answer.
+    for (runtime, why) in [(unread, gone), (wrong, condition)] {
+        let also = say(&runtime);
+        assert_eq!(also[0], why);
+        assert_eq!(also[1..], got[1..]);
+    }
 }
 
 /// Sums and decimal text of numbers of two words, against Rust's `u128`.

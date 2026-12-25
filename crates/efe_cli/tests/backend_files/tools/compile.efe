@@ -4,16 +4,16 @@
 // entry file, its IR, the least frames of some functions as in `f:4096 main:64`, the number
 // of its source files, and the label and the text of each. The result is an error, or the
 // most bytes of stack that the program can need and then its text. After it comes a line
-// `--`.
+// `--`. As in the driver, the program's IR is read first. The two are called `main.ir` and
+// `runtime.ir`.
 
 import backend.data as data;
+import backend.names;
 import backend.program;
-import ir.check as rules;
-import ir.module as m;
-import ir.parse;
+import backend.read;
 
 fn main(args: list[str]) {
-    let runtime = module(args[0]);
+    let runtime = read.module("runtime.ir", args[0], names.Role.Runtime, "");
     let mut i = 2;
     while i < len(args) {
         let mut files: list[data.File] = [];
@@ -24,13 +24,24 @@ fn main(args: list[str]) {
             k = k + 2;
         }
         let options = program.Options(frames: frames(args[i + 2]));
-        let input = program.Input(program: module(args[i + 1]), runtime: runtime, raw: args[1], files: files, options: options);
-        match program.compile(input) {
-            Result.Ok(v) => { print(v.stack); print(v.text); }
+        match read.module("main.ir", args[i + 1], names.Role.Program, args[i]) {
+            Result.Ok(v: app) => {
+                match runtime {
+                    Result.Ok(v) => { compile(program.Input(program: app, runtime: v, raw: args[1], files: files, options: options)); }
+                    Result.Err(e) => { print("error: " + e); }
+                }
+            }
             Result.Err(e) => { print("error: " + e); }
         }
         print("--");
         i = end;
+    }
+}
+
+fn compile(input: program.Input) {
+    match program.compile(input) {
+        Result.Ok(v) => { print(v.stack); print(v.text); }
+        Result.Err(e) => { print("error: " + e); }
     }
 }
 
@@ -52,13 +63,4 @@ fn frames(text: str) -> map[str, i64] {
         }
     }
     out
-}
-
-fn module(ir: str) -> m.Module {
-    let read = parse.parse(ir);
-    let broken = if read.error == "" { rules.check(read.module).why } else { read.error };
-    if broken != "" {
-        print("error: the IR is broken: " + broken);
-    }
-    read.module
 }

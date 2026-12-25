@@ -1,0 +1,70 @@
+// Uses of `raw.frame()` in the file of the reports, which only reads (section 6). The test
+// puts them at the end of the real `runtime/report.efe`. What the net has to say about each
+// stands below it.
+
+// store64(frame() + 8)
+fn use1(x: u64) { raw.store64(raw.frame() + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// store64(plain(frame() + 8))
+fn use2(x: u64) { raw.store64(raw.plain(raw.frame() + 8), x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// store64(plain(frame()) + 8)
+fn use3(x: u64) { raw.store64(raw.plain(raw.frame()) + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// store32(plain(frame() - 4)), the word of the place
+fn use4(x: u64) { raw.store32(raw.plain(raw.frame() - 4), x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store32`
+
+// store64(plain(frame() - 8) + 16)
+fn use5(x: u64) { raw.store64(raw.plain(raw.frame() - 8) + 16, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// plain in plain
+fn use6(x: u64) { raw.store64(raw.plain(raw.plain(raw.frame())) + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// plain(8 + frame())
+fn use7(x: u64) { raw.store64(raw.plain(8 + raw.frame()), x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// through a function: put_word(frame())
+fn use8(x: u64) { put_word(raw.frame(), x); }
+fn put_word(at: u64, x: u64) { raw.store64(at + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// the next frame
+fn use9(x: u64) { raw.store64(raw.load64(raw.plain(raw.frame())) + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// the frame of `_start`
+fn use10(x: u64) { raw.store64(raw.load64(raw.state()) + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// copy to a frame
+fn use11(x: u64) { raw.copy(raw.plain(raw.frame()) + 8, x + 32, 8); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.copy`
+
+// copy from a frame. It only reads that, but it writes too
+fn use12(x: u64) { raw.copy(raw.plain(x), raw.plain(raw.frame()) + 8, 8); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.copy`
+
+// write_file from a frame. `output` is there for that
+fn use13(x: u64) -> i64 { raw.write_file(x, raw.plain(raw.frame()) + 8, 8) }
+//! this file may ask for a frame, so it only reads, and may not call `raw.write_file`
+
+// load64(plain(frame()))
+fn use14() -> u64 { raw.load64(raw.plain(raw.frame())) }
+
+// load32(plain(frame() - 4))
+fn use15() -> u64 { raw.load32(raw.plain(raw.frame() - 4)) }
+
+// with a name for the frame
+fn use16(x: u64) { let f = raw.frame(); raw.store64(raw.plain(f) + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`
+
+// with a variable for it
+fn use17(x: u64) { let mut f = raw.frame(); raw.store64(raw.plain(f) + 8, x); }
+//! this file may ask for a frame, so it only reads, and may not call `raw.store64`

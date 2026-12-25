@@ -1,5 +1,6 @@
 // A whole program as one assembly text (`backend.md`, section 3).
 
+import backend.addresses;
 import backend.body;
 import backend.calls;
 import backend.cut;
@@ -62,10 +63,19 @@ pub fn compile(i: Input) -> Result[Output, str] {
     if parts.error != "" {
         return Result.Err(e: parts.error);
     }
+    let lost = calls.missing(i.runtime);
+    if lost != "" {
+        let path = data.given(i.files, names.Role.Runtime, m.module_part(lost)).path;
+        return Result.Err(e: f"{path}: the function `{lost}` is missing");
+    }
     let types = facts.type_texts(i.runtime);
-    let wrong = calls.mismatch(i.runtime, types);
-    if wrong != "" {
-        return Result.Err(e: wrong);
+    match calls.mismatch(i.runtime, types) {
+        Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Runtime, r)); }
+        Option.None => {}
+    }
+    let unsafe = addresses.refusals(i.runtime, addresses.files(), calls.entries());
+    if len(unsafe) > 0 {
+        return Result.Err(e: shown(i.files, names.Role.Runtime, unsafe[0]));
     }
 
     let mut out = start(body.start(i.files));

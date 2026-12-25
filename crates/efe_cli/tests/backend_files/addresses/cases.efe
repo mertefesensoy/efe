@@ -1,0 +1,508 @@
+// The planted cases of the design for the third net, each a function that generated code
+// calls. What the net has to say about one stands below it: `//! both:` if every file gets it, and
+// `//! ordinary:` if only one that may not call `plain`, `numbers`, `fresh` and `link` does. **One
+// without such a line passes.** For the design's cases, section 6 says why: another net
+// finds it, none does ("What this net doesn't see"), or it is right.
+import raw;
+
+// ----- Helpers -----
+
+fn place_at(p: u64) -> u64 { raw.plain(raw.state()) + (p - 1) * 12 }
+//! ordinary: this file may not call `raw.plain`
+fn back(x: u64) -> u64 { x - 16 }
+fn release(p: u64) { raw.drop(p); }
+fn twice(p: u64) { release(p); }
+fn both(k: u64, p: u64) { if raw.sole(p) { raw.keep(p); } }
+fn inner(x: u64) -> u64 { x + 16 }
+fn tag(x: u64) -> u64 { raw.load32(x + 16) }
+fn tag4(x: u64) -> u64 { raw.load32(x + 4) }
+fn put(at: u64, p: u64) { raw.store64(at, p); }
+fn one(at: u64) -> u64 { raw.load32(at) }
+fn fnv(at: u64, n: u64) -> u64 { let mut h: u64 = 0; let mut i: u64 = 0; while i < n { h = h ^ raw.load32(at + i); i = i + 1; } h }
+
+// ----- Ways to the count, from the independent checker of the design -----
+
+// direct
+pub fn case1(xs: u64, n: u64) -> u64 { raw.load32(xs) }
+//! both: generated code calls `case1`, so its parameter 1 can't be an address
+
+// xs + 0
+pub fn case2(xs: u64, n: u64) -> u64 { raw.load32(xs + 0) }
+//! both: generated code calls `case2`, so its parameter 1 can't be an address
+
+// xs + 2
+pub fn case3(xs: u64, n: u64) -> u64 { raw.load32(xs + 2) }
+//! both: generated code calls `case3`, so its parameter 1 can't be an address
+
+// xs - 16 + 16
+pub fn case4(xs: u64, n: u64) -> u64 { raw.load32(xs - 16 + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// let y = xs - 16
+pub fn case5(xs: u64, n: u64) -> u64 { let y = xs - 16; raw.load32(y + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// 16 + xs - 16
+pub fn case6(xs: u64, n: u64) -> u64 { raw.load32(16 + xs - 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// xs + k, k = 0
+pub fn case7(xs: u64, n: u64) -> u64 { let k: u64 = 0; raw.load32(xs + k) }
+//! both: generated code calls `case7`, so its parameter 1 can't be an address
+
+// xs + 16 - k
+pub fn case8(xs: u64, n: u64) -> u64 { let k: u64 = 16; raw.load32(xs + 32 - k - k) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// a list item: load64(xs + 32)
+pub fn case9(xs: u64, n: u64) -> u64 { raw.load32(raw.load64(xs + 32)) }
+//! both: argument 1 of `raw.load32` is an address, so it must add at least 4 to its start
+
+// variable
+pub fn case10(xs: u64, n: u64) -> u64 { let mut y = xs - 16; y = y + 0; raw.load32(y + 16) }
+
+// if
+pub fn case11(xs: u64, n: u64) -> u64 { let y = if n > 0 { xs - 16 } else { xs - 16 }; raw.load32(y + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `if`
+
+// times 1
+pub fn case12(xs: u64, n: u64) -> u64 { raw.load32((xs - 16) * 1 + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `mul`
+
+// convert
+pub fn case13(xs: u64, n: u64) -> u64 { raw.load32(u64(i64(xs) - 16) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `convert`
+
+// wrapping_sub
+pub fn case14(xs: u64, n: u64) -> u64 { raw.load32(wrapping_sub(xs, 16) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `wrapping_sub`
+
+// result of a function
+pub fn case15(xs: u64, n: u64) -> u64 { raw.load32(back(xs) + 16) }
+
+// argument xs - 16 of a function that adds 16
+pub fn case16(xs: u64, n: u64) -> u64 { tag(xs - 16) }
+
+// argument, fixed: xs of a function that adds 4
+pub fn case17(xs: u64, n: u64) -> u64 { tag4(xs) }
+
+// stored and loaded
+pub fn case18(xs: u64, n: u64) -> u64 { raw.store64(raw.state() + 8, xs - 16); raw.load32(raw.load64(raw.state() + 8) + 16) }
+
+// numbers of a struct whose second field is an object
+pub fn case19(xs: u64, n: u64) -> u64 { raw.load32(raw.numbers(xs)) }
+//! ordinary: this file may not call `raw.numbers`
+
+// write_file of the whole object
+pub fn case20(xs: u64, n: u64) -> u64 { u64(raw.write_file(1, xs, 24)) }
+//! both: generated code calls `case20`, so its parameter 1 can't be an address
+
+// read_file into the object
+pub fn case21(xs: u64, n: u64) -> u64 { u64(raw.read_file(1, xs, 24)) }
+//! both: generated code calls `case21`, so its parameter 1 can't be an address
+
+// a kernel on the object
+pub fn case22(xs: u64, n: u64) -> u64 { raw.dot_f32(xs, xs, 8) }
+//! both: generated code calls `case22`, so its parameter 1 can't be an address
+
+// state() + (xs - state())
+pub fn case23(xs: u64, n: u64) -> u64 { raw.load32(raw.state() + (xs - raw.state())) }
+
+// plain(0) + xs
+pub fn case24(xs: u64, n: u64) -> u64 { raw.load32(raw.plain(0) + xs) }
+//! ordinary: this file may not call `raw.plain`
+//! both: argument 1 of `raw.plain` is an address, so it can't be a number
+
+// copy to plain + from xs
+pub fn case25(xs: u64, n: u64) -> u64 { raw.copy(raw.plain(n), xs, 24); 0 }
+//! both: generated code calls `case25`, so its parameter 1 can't be an address
+//! ordinary: this file may not call `raw.plain`
+
+// param first: n + xs + 16 - 16
+pub fn case26(xs: u64, n: u64) -> u64 { raw.load32(n * 0 + xs) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `mul`
+
+// ----- More, from its author -----
+
+// 32 + xs
+pub fn case27(xs: u64, n: u64) -> u64 { raw.load32(32 + xs) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with a number
+
+// 32 + xs, a step after it
+pub fn case28(xs: u64, n: u64) -> u64 { raw.load32(32 + xs + n * 8) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with a number
+
+// xs + plain(0)
+pub fn case29(xs: u64, n: u64) -> u64 { raw.load32(xs + raw.plain(0)) }
+//! both: generated code calls `case29`, so its parameter 1 can't be an address
+//! ordinary: this file may not call `raw.plain`
+//! both: argument 1 of `raw.plain` is an address, so it can't be a number
+
+// plain(n) + xs
+pub fn case30(xs: u64, n: u64) -> u64 { raw.load32(raw.plain(n) + xs) }
+//! ordinary: this file may not call `raw.plain`
+
+// plain(xs)
+pub fn case31(xs: u64, n: u64) -> u64 { raw.load32(raw.plain(xs)) }
+//! ordinary: this file may not call `raw.plain`
+
+// xs + numbers(xs)
+pub fn case32(xs: u64, n: u64) -> u64 { raw.load32(xs + raw.numbers(xs)) }
+//! both: generated code calls `case32`, so its parameter 1 can't be an address
+//! ordinary: this file may not call `raw.numbers`
+
+// wrapping_add(xs, n) + 16
+pub fn case33(xs: u64, n: u64) -> u64 { raw.load32(wrapping_add(xs, n) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `wrapping_add`
+
+// a function without a row
+pub fn case34(xs: u64, n: u64) -> u64 { raw.load_new(xs) }
+
+// if, straight in the address
+pub fn case35(xs: u64, n: u64) -> u64 { raw.load32((if n > 0 { xs - 16 } else { xs }) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `if`
+
+// times 1 behind the start
+pub fn case36(xs: u64, n: u64) -> u64 { raw.load32(raw.state() + (xs - raw.state()) * 1) }
+
+// bitand
+pub fn case37(xs: u64, n: u64) -> u64 { raw.load32((xs & 18446744073709551600) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `bitand`
+
+// plain(f) - 4
+pub fn case38(xs: u64, n: u64) -> u64 { raw.load32(raw.plain(xs) - 4) }
+//! ordinary: this file may not call `raw.plain`
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// a place without plain
+pub fn case39(xs: u64, n: u64) -> u64 { raw.load32(place_at(xs)) }
+//! both: argument 1 of `raw.load32` is an address, so it must add at least 4 to its start
+
+// xs + 32 - 8
+pub fn case40(xs: u64, n: u64) -> u64 { raw.load32(xs + 32 - 8) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// xs + (16 - k)
+pub fn case41(xs: u64, n: u64) -> u64 { raw.load32(xs + (16 - n)) }
+//! both: generated code calls `case41`, so its parameter 1 can't be an address
+
+// (xs - 16) + 16
+pub fn case42(xs: u64, n: u64) -> u64 { raw.load32((xs - 16) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `sub`
+
+// 16 + (xs - 16)
+pub fn case43(xs: u64, n: u64) -> u64 { raw.load32(16 + (xs - 16)) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with a number
+
+// n + (xs - 16) + 16
+pub fn case44(xs: u64, n: u64) -> u64 { raw.load32(n + (xs - 16) + 16) }
+
+// state() + (xs - state())
+pub fn case45(xs: u64, n: u64) -> u64 { raw.load32(raw.state() + (xs - raw.state())) }
+
+// a variable of the end, moved back
+pub fn case46(xs: u64, n: u64) -> u64 { let mut p = xs + 32; while n > 9 { p = p - 8; } raw.load32(p + 4) }
+
+// ----- The object itself, and past its end -----
+
+// sole(xs + 16)
+pub fn case47(xs: u64, n: u64) -> u64 { if raw.sole(xs + 16) { 1 } else { 0 } }
+//! both: argument 1 of `raw.sole` is an object, so it can't come from `add`
+
+// drop(xs + 16)
+pub fn case48(xs: u64, n: u64) -> u64 { raw.drop(xs + 16); 0 }
+//! both: argument 1 of `raw.drop` is an object, so it can't come from `add`
+
+// keep(xs - 0)
+pub fn case49(xs: u64, n: u64) -> u64 { raw.keep(xs - 0); 0 }
+//! both: argument 1 of `raw.keep` is an object, so it can't come from `sub`
+
+// keep(16)
+pub fn case50(xs: u64, n: u64) -> u64 { raw.keep(16); 0 }
+//! both: argument 1 of `raw.keep` is an object, so it can't come from `const`
+
+// sole(load32)
+pub fn case51(xs: u64, n: u64) -> u64 { if raw.sole(raw.load32(xs + 16)) { 1 } else { 0 } }
+//! both: argument 1 of `raw.sole` is an object, so it can't come from `raw.load32`
+
+// keep of an if
+pub fn case52(xs: u64, n: u64) -> u64 { raw.keep(if n > 0 { xs } else { n }); 0 }
+//! both: argument 1 of `raw.keep` is an object, so it can't come from `if`
+
+// numbers(t + 8)
+pub fn case53(xs: u64, n: u64) -> u64 { raw.load32(raw.numbers(xs + 8) + 4) }
+//! ordinary: this file may not call `raw.numbers`
+//! both: argument 1 of `raw.numbers` is an object, so it can't come from `add`
+
+// keep in a loop, of its number
+pub fn case54(xs: u64, n: u64) -> u64 { for i in 0..3 { raw.keep(u64(i)); } 0 }
+//! both: argument 1 of `raw.keep` is an object, so it can't come from `convert`
+
+// release(xs + 16), whose parameter goes to drop
+pub fn case55(xs: u64, n: u64) -> u64 { release(xs + 16); 0 }
+//! both: argument 1 of `release` is an object, so it can't come from `add`
+
+// through two helpers
+pub fn case56(xs: u64, n: u64) -> u64 { twice(xs + 16); 0 }
+//! both: argument 1 of `twice` is an object, so it can't come from `add`
+
+// the second parameter
+pub fn case57(xs: u64, n: u64) -> u64 { both(n, xs + 16); 0 }
+//! both: argument 2 of `both` is an object, so it can't come from `add`
+
+// a helper with plain(xs)
+pub fn case58(xs: u64, n: u64) -> u64 { release(raw.plain(xs)); 0 }
+//! ordinary: this file may not call `raw.plain`
+//! both: argument 1 of `release` is an object, so it can't come from `raw.plain`
+
+// a helper with a 4-byte load
+pub fn case59(xs: u64, n: u64) -> u64 { release(raw.load32(xs + 16)); 0 }
+//! both: argument 1 of `release` is an object, so it can't come from `raw.load32`
+
+// sole(inner(xs)), which gives xs + 16
+pub fn case60(xs: u64, n: u64) -> u64 { if raw.sole(inner(xs)) { 1 } else { 0 } }
+
+// a variable that got + 16
+pub fn case61(xs: u64, n: u64) -> u64 { let mut y = xs; y = y + 16; if raw.sole(y) { 1 } else { 0 } }
+
+// a variable, then a helper
+pub fn case62(xs: u64, n: u64) -> u64 { let mut y = xs + 16; release(y); 0 }
+
+// a helper with inner(xs)
+pub fn case63(xs: u64, n: u64) -> u64 { release(inner(xs)); 0 }
+
+// fresh on a live object
+pub fn case64(xs: u64, n: u64) -> u64 { raw.fresh(xs, 0, n); 0 }
+//! ordinary: this file may not call `raw.fresh`
+
+// link on a live object
+pub fn case65(xs: u64, n: u64) -> u64 { raw.link(xs, n); 0 }
+//! ordinary: this file may not call `raw.link`
+
+// linked
+pub fn case66(xs: u64, n: u64) -> u64 { raw.linked(xs) }
+//! ordinary: this file may not call `raw.linked`
+
+// drop_later
+pub fn case67(xs: u64, n: u64) -> u64 { raw.drop_later(xs); 0 }
+//! ordinary: this file may not call `raw.drop_later`
+
+// keep(load64) of a length
+pub fn case68(xs: u64, n: u64) -> u64 { raw.keep(raw.load64(xs + 16)); 0 }
+
+// sole(load64) of a length
+pub fn case69(xs: u64, n: u64) -> u64 { if raw.sole(raw.load64(xs + 24)) { 1 } else { 0 } }
+
+// copy past the end
+pub fn case70(xs: u64, n: u64) -> u64 { raw.copy(xs + 32, n + 32, n + 16); 0 }
+
+// fill past the end
+pub fn case71(xs: u64, n: u64) -> u64 { raw.fill(xs + 32, 0, n + 8); 0 }
+
+// the item at the capacity
+pub fn case72(xs: u64, n: u64) -> u64 { raw.load32(xs + 32 + raw.load64(xs + 24) * 8) }
+
+// store at the capacity
+pub fn case73(xs: u64, n: u64) -> u64 { raw.store64(xs + 32 + raw.load64(xs + 24) * 8, n); 0 }
+
+// a field that the object has not
+pub fn case74(xs: u64, n: u64) -> u64 { raw.load32(xs + 40) }
+
+// write_file past the end
+pub fn case75(xs: u64, n: u64) -> u64 { u64(raw.write_file(1, xs + 32, n + 8)) }
+
+// ----- Earlier mistakes -----
+
+// bad1
+pub fn case76(xs: u64, n: u64) -> u64 { raw.load32(xs) }
+//! both: generated code calls `case76`, so its parameter 1 can't be an address
+
+// bad2
+pub fn case77(xs: u64, n: u64) -> u64 { raw.copy(n, xs + 32, 8); 0 }
+//! both: generated code calls `case77`, so its parameter 2 can't be an address
+
+// bad3
+pub fn case78(xs: u64, n: u64) -> u64 { raw.copy(n + 32, xs, 8); 0 }
+//! both: generated code calls `case78`, so its parameter 1 can't be an address
+
+// bad4
+pub fn case79(xs: u64, n: u64) -> u64 { put(xs, 1); 0 }
+//! both: generated code calls `case79`, so its parameter 1 can't be an address
+
+// bad5
+pub fn case80(xs: u64, n: u64) -> u64 { raw.load64(xs + n) }
+//! both: generated code calls `case80`, so its parameter 1 can't be an address
+
+// bad6
+pub fn case81(xs: u64, n: u64) -> u64 { let mut p = xs + 32; p = p + 0; raw.store64(p, 1); 0 }
+//! both: argument 1 of `raw.store64` is an address, so it must add at least 4 to its start
+
+// bad7
+pub fn case82(xs: u64, n: u64) -> u64 { raw.store32(xs + 0, 1); 0 }
+//! both: generated code calls `case82`, so its parameter 1 can't be an address
+
+// bad8
+pub fn case83(xs: u64, n: u64) -> u64 { raw.store32(xs + 32 - 32, 1); 0 }
+//! both: argument 1 of `raw.store32` is an address, so it can't start with `sub`
+
+// bad9
+pub fn case84(xs: u64, n: u64) -> u64 { one(xs) }
+//! both: generated code calls `case84`, so its parameter 1 can't be an address
+
+// bad_hash
+pub fn case85(xs: u64, n: u64) -> u64 { fnv(xs, raw.load64(xs + 8)) }
+//! both: generated code calls `case85`, so its parameter 1 can't be an address
+
+// bad_out
+pub fn case86(xs: u64, n: u64) -> u64 { raw.copy(raw.plain(n), xs, 24); 0 }
+//! both: generated code calls `case86`, so its parameter 1 can't be an address
+//! ordinary: this file may not call `raw.plain`
+
+// bad_table
+pub fn case87(xs: u64, n: u64) -> u64 { raw.load32(raw.load64(xs + 24)) }
+//! both: argument 1 of `raw.load32` is an address, so it must add at least 4 to its start
+
+// bad_numbers
+pub fn case88(xs: u64, n: u64) -> u64 { raw.load32(raw.load64(xs + 24)) }
+//! both: argument 1 of `raw.load32` is an address, so it must add at least 4 to its start
+
+// bad_row
+pub fn case89(xs: u64, n: u64) -> u64 { raw.copy(raw.numbers(xs), xs, n); 0 }
+//! both: generated code calls `case89`, so its parameter 1 can't be an address
+//! ordinary: this file may not call `raw.numbers`
+
+// ----- Not from the design: the edge, the order of functions, and every row of the table -----
+
+// xs + 1 + 3, which is enough
+pub fn case90(xs: u64, n: u64) -> u64 { raw.load32(xs + 1 + 3) }
+
+// xs + 3
+pub fn case91(xs: u64, n: u64) -> u64 { raw.load32(xs + 3) }
+//! both: generated code calls `case91`, so its parameter 1 can't be an address
+
+// the largest constant
+pub fn case92(xs: u64, n: u64) -> u64 { raw.load32(xs + 18446744073709551615) }
+
+// through functions that stand further down
+pub fn case93(xs: u64, n: u64) -> u64 { outer(xs) }
+//! both: generated code calls `case93`, so its parameter 1 can't be an address
+
+// an object through functions that stand further down
+pub fn case94(xs: u64, n: u64) -> u64 { outer_object(xs + 16); 0 }
+//! both: argument 1 of `outer_object` is an object, so it can't come from `add`
+
+// the start is a 2-byte load
+pub fn case95(xs: u64, n: u64) -> u64 { raw.load32(raw.load16(xs + 16) + 16) }
+//! both: argument 1 of `raw.load32` is an address, so it can't start with `raw.load16`
+
+// the variable of a loop
+pub fn case96(xs: u64, n: u64) -> u64 { let l: list[u64] = [1]; for x in l { raw.keep(x); raw.store64(x + 16, 1); } 0 }
+//! both: argument 1 of `raw.keep` is an object, so it can't be the variable of a loop or a pattern
+//! both: argument 1 of `raw.store64` is an address, so it can't start with the variable of a loop or a pattern
+
+// what takes no address
+pub fn case97(xs: u64, n: u64) -> u64 { let more = raw.virtual_alloc(xs); raw.exit(xs); n + more }
+
+// the other arguments
+pub fn case98(xs: u64, n: u64) -> u64 { raw.copy(xs + 32, n + 32, xs); raw.store64(xs + 32, xs); u64(raw.write_file(xs, xs + 32, xs)) }
+
+// load8
+pub fn case99(xs: u64, n: u64) -> u64 { raw.load8(xs) }
+//! both: generated code calls `case99`, so its parameter 1 can't be an address
+
+// load16
+pub fn case100(xs: u64, n: u64) -> u64 { raw.load16(xs) }
+//! both: generated code calls `case100`, so its parameter 1 can't be an address
+
+// store8
+pub fn case101(xs: u64, n: u64) -> u64 { raw.store8(xs, 1); 0 }
+//! both: generated code calls `case101`, so its parameter 1 can't be an address
+
+// store16
+pub fn case102(xs: u64, n: u64) -> u64 { raw.store16(xs, 1); 0 }
+//! both: generated code calls `case102`, so its parameter 1 can't be an address
+
+// copy_up
+pub fn case103(xs: u64, n: u64) -> u64 { raw.copy_up(xs, n, 8); 0 }
+//! both: generated code calls `case103`, so its parameter 1 can't be an address
+//! both: generated code calls `case103`, so its parameter 2 can't be an address
+
+// fill
+pub fn case104(xs: u64, n: u64) -> u64 { raw.fill(xs, 0, 8); 0 }
+//! both: generated code calls `case104`, so its parameter 1 can't be an address
+
+// dot_i64
+pub fn case105(xs: u64, n: u64) -> u64 { raw.dot_i64(xs, n, 8) }
+//! both: generated code calls `case105`, so its parameter 1 can't be an address
+//! both: generated code calls `case105`, so its parameter 2 can't be an address
+
+// bf16_8
+pub fn case106(xs: u64, n: u64) -> u64 { raw.bf16_8(xs, n); 0 }
+//! both: generated code calls `case106`, so its parameter 1 can't be an address
+//! both: generated code calls `case106`, so its parameter 2 can't be an address
+
+// write_console
+pub fn case107(xs: u64, n: u64) -> u64 { raw.write_console(1, xs, 8); 0 }
+//! both: generated code calls `case107`, so its parameter 1 can't be an address
+
+// create_file
+pub fn case108(xs: u64, n: u64) -> u64 { raw.create_file(xs, 1); 0 }
+//! both: generated code calls `case108`, so its parameter 1 can't be an address
+
+// file_attributes
+pub fn case109(xs: u64, n: u64) -> u64 { raw.file_attributes(xs); 0 }
+//! both: generated code calls `case109`, so its parameter 1 can't be an address
+
+// delete_file
+pub fn case110(xs: u64, n: u64) -> u64 { raw.delete_file(xs); 0 }
+//! both: generated code calls `case110`, so its parameter 1 can't be an address
+
+// move_file
+pub fn case111(xs: u64, n: u64) -> u64 { raw.move_file(xs, n); 0 }
+//! both: generated code calls `case111`, so its parameter 1 can't be an address
+//! both: generated code calls `case111`, so its parameter 2 can't be an address
+
+// format_message
+pub fn case112(xs: u64, n: u64) -> u64 { raw.format_message(1, xs, 8) }
+//! both: generated code calls `case112`, so its parameter 1 can't be an address
+
+// virtual_free
+pub fn case113(xs: u64, n: u64) -> u64 { raw.virtual_free(xs); 0 }
+//! both: generated code calls `case113`, so its parameter 1 can't be an address
+
+// fresh
+pub fn case114(xs: u64, n: u64) -> u64 { raw.fresh(xs + 16, 0, 0); 0 }
+//! ordinary: this file may not call `raw.fresh`
+//! both: argument 1 of `raw.fresh` is an object, so it can't come from `add`
+
+// link
+pub fn case115(xs: u64, n: u64) -> u64 { raw.link(xs + 16, 0); 0 }
+//! ordinary: this file may not call `raw.link`
+//! both: argument 1 of `raw.link` is an object, so it can't come from `add`
+
+// linked
+pub fn case116(xs: u64, n: u64) -> u64 { raw.linked(xs + 16) }
+//! ordinary: this file may not call `raw.linked`
+//! both: argument 1 of `raw.linked` is an object, so it can't come from `add`
+
+// drop_later
+pub fn case117(xs: u64, n: u64) -> u64 { raw.drop_later(xs + 16); 0 }
+//! ordinary: this file may not call `raw.drop_later`
+//! both: argument 1 of `raw.drop_later` is an object, so it can't come from `add`
+
+// matmul_f32_16, the first and the second
+pub fn case118(xs: u64, n: u64) -> u64 { raw.matmul_f32_16(xs, n, 1, 1, xs + 32); 0 }
+//! both: generated code calls `case118`, so its parameter 1 can't be an address
+//! both: generated code calls `case118`, so its parameter 2 can't be an address
+
+// matmul_f32_16, the last
+pub fn case119(xs: u64, n: u64) -> u64 { raw.matmul_f32_16(xs + 32, n + 32, 1, 1, xs); 0 }
+//! both: generated code calls `case119`, so its parameter 1 can't be an address
+
+// ----- The functions further down -----
+
+fn outer(at: u64) -> u64 { middle(at) }
+fn middle(at: u64) -> u64 { inmost(at) }
+fn inmost(at: u64) -> u64 { raw.load32(at + 2) }
+fn outer_object(p: u64) { middle_object(p); }
+fn middle_object(p: u64) { raw.keep(p); }
