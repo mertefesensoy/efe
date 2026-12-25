@@ -20,7 +20,8 @@ programming language. The name is settled and final (decision 89): write
 **Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
 their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
 what each one needs. The first two are done: the documents and the fix of F19. The executable
-writer's PR can be reviewed meanwhile. The next free decision number is 335.
+writer's PR can be reviewed meanwhile. The next free decision number is
+348; 335 to 346 are set aside for the packed lists and the executable writer.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2453,6 +2454,14 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      (328), at most 64 MiB of stack (329), all counts in one file (330), one unwind record
      (331), stack probes from 4,096 bytes on (332), a write tests for a part that moved
      out (333), and what the third net refuses (334).
+347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
+     and `Option.None` leave a type open (decision 171). An operator, a field, an index,
+     `len`, a condition and the like on such a value is an error at that place if only a
+     later line settles the type. The error names the value, and its hint writes out the
+     line with the type. `==` and `!=` settle the type instead, as decision 171 says. Code
+     after a `return` is exempt. The owner asked for the error; before, these programs
+     passed `efe check` and ended in an internal error. 335 to 346 are set aside for the
+     packed lists and the executable writer. Record: `2026-12-25-settled-later.md`.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
@@ -2466,19 +2475,12 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
   growing with their square. The owner left it so with the fix of F19. Look at it again if a
   real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
-- **TODO:** a checker bug. With `struct In { s: str; }`, this valid program is refused with
-  "`In` has no fields":
-  `fn main() { let k = Option.None; match k { Option.Some(v) => { let l: list[In] = [v];
-  print(v.s); } Option.None => { print("none"); } } }`. With `let k: Option[In]` it works.
-  - **Cause:** the type of `v` is a hole, which `let l` fills. `Checker::expr` in
-    `efe_check/src/expr.rs` resolves holes for operator nodes and calls, but not for a
-    leaf, so a plain name still gives the hole. `(v).s` works, since parentheses are a node.
-  - **Also refused:** `for`, `match`, `if`, `!`, `-`, `len`, `f32(v)`, `.T`, a range's bound
-    and a format spec on such a `v`. `v + 1`, `v == v` and `v @ v` pass `efe check`, and
-    then `efe run` stops with an internal error, because `binary` returns the error type
-    for a hole and reports nothing. The IR of `sum(v)` has the type `_`.
-  - **Proposed, not started:** resolve the hole for a leaf too. That leaves `v + 1` *before*
-    the line that fills the hole: it needs an error of its own there, as `v.s` has.
+- **TODO:** a function with a parameter `tensor[E; ..R]`, such as `exp` or `sum`, settles an
+  open type as a tensor of its own `..R`, which no other tensor fits. So `exp(v)` for a `v` out of
+  a `[]` refuses the right `push` after it: "should be `tensor[f32; ..]`, but this is
+  `tensor[f32; 2, 2]`". Writing the list's type helps. Found with decision 347; older than it.
+- **TODO:** `remove(v, k)` takes the list form while the type of `v` is open, so on a map from a
+  later line a key that is no integer is refused. Found with decision 347; older than it.
 
 The G2 split (proposed with the plan): the follow-ups of decision 141 as
 G2's first commit; G2a, enums, construction, `==`, `print`, `match` on

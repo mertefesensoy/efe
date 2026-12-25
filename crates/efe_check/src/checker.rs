@@ -140,6 +140,17 @@ pub(crate) struct Checker<'a, 'r> {
     /// Stage G3c): skipped while that one is open too, so one `[:]` gives
     /// one error.
     pub(crate) hole_with: HashMap<u32, u32>,
+    /// The operations that met an open hole, and the `let`s that opened one
+    /// (decision 347).
+    pub(crate) unsettled: Vec<crate::settled::Use>,
+    pub(crate) opened: Vec<crate::settled::Opened>,
+    /// True once what was just checked always leaves the function, as `return` does,
+    /// or an `if` whose branches both do. Lowering drops what follows it. Taken by
+    /// each block, branch and loop. The type can't say it: a `match` in statement
+    /// position is `()` even if every arm returns.
+    pub(crate) left: bool,
+    /// The code that never runs, since a statement before it leaves the block.
+    pub(crate) dead: Vec<Span>,
     /// The bound of each type variable, its own `where` or implied by a
     /// declaration it is an argument of (decision 173).
     pub(crate) type_bounds: HashMap<DefId, BoundKind>,
@@ -264,6 +275,10 @@ impl<'a, 'r> Checker<'a, 'r> {
             holes: Vec::new(),
             hole_origins: Vec::new(),
             hole_with: HashMap::new(),
+            unsettled: Vec::new(),
+            opened: Vec::new(),
+            left: false,
+            dead: Vec::new(),
             type_bounds: HashMap::new(),
             implying: false,
             type_vars,
@@ -336,6 +351,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         // What is still open now, no context determined: a weak value. Found
         // before any default is given, since defaulting one value settles
         // every value that shares its variable.
+        self.report_unsettled();
         self.report_open_holes();
         for (record, sym, at) in std::mem::take(&mut self.deferred_eq) {
             let record = self.zonk(&record, false);
@@ -1519,6 +1535,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         }
         // Without `->`, the body's value is dropped.
         let got = self.block(body, ret == Ty::Unit);
+        self.left = false;
         self.ret = None;
         self.readable = None;
         let at = body.tail.as_ref().map_or(body.span, |t| t.span);
@@ -1564,9 +1581,17 @@ impl<'a, 'r> Checker<'a, 'r> {
     /// With `discard`, the block's value is dropped, and so is its tail's.
     pub(crate) fn block(&mut self, block: &Block<'a>, discard: bool) -> Ty {
         let mut finished = true;
+        // Entered after a `return` in the same expression: none of it runs.
+        let mut left = std::mem::take(&mut self.left);
+        if left {
+            self.dead.push(block.span);
+        }
         for stmt in &block.stmts {
-            if self.stmt(stmt) == Ty::Never {
-                finished = false;
+            finished &= self.stmt(stmt) != Ty::Never;
+            // What follows never runs and isn't lowered (decision 347).
+            if std::mem::take(&mut self.left) {
+                self.dead.push(Span::new(stmt.span.end, block.span.end));
+                left = true;
             }
         }
         // No closure here: in a debug build it would add a frame to the
@@ -1580,6 +1605,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             None => None,
         };
+        self.left |= left;
         match tail {
             _ if !finished => Ty::Never,
             Some(ty) => ty,
@@ -1629,6 +1655,7 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             StmtKind::Return(value) => {
                 self.ret_stmt(value.as_ref(), stmt.span);
+                self.left = true;
                 Ty::Never
             }
             StmtKind::Expr(e) => {
@@ -1643,13 +1670,19 @@ impl<'a, 'r> Checker<'a, 'r> {
             StmtKind::For { var, iter, body } => {
                 let var_ty = self.loop_range(iter);
                 self.bind_local(*var, var_ty);
+                self.left = false;
                 self.block(body, true);
+                // The body may run zero times. Lowering keeps it, and what follows the
+                // loop, even if the header returns.
+                self.left = false;
                 Ty::Unit
             }
             StmtKind::While { cond, body } => {
                 let c = self.expr(cond);
                 self.condition(&c, cond.span, "`while`");
+                self.left = false;
                 self.block(body, true);
+                self.left = false;
                 Ty::Unit
             }
             StmtKind::Error => Ty::Unit,
@@ -1671,6 +1704,9 @@ impl<'a, 'r> Checker<'a, 'r> {
         at: Span,
         (constant, division): (bool, bool),
     ) {
+        if ty.is_none() {
+            self.note_opened(name, mutable, &got, at);
+        }
         let Some(def) = self.def_of(name) else {
             return;
         };
@@ -1971,6 +2007,8 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut dt = self.infer.fresh(Kind::Int);
         for (bound, what) in [(lo, "a range's start"), (hi, "a range's end")] {
             let Some((t, s)) = bound else { continue };
+            // The other bound may have settled it.
+            let t = self.resolve_holes(t);
             if !self.is_int_scalar(&t) {
                 self.int_operand(&t, s, what);
                 continue;
@@ -2017,6 +2055,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Error
             }
             Ty::Unknown | Ty::Error => Ty::Unknown,
+            other if self.unsettled(&other, "a `for` loop", at, at, None) => Ty::Error,
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -2069,7 +2108,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 scalar && matches!(dt, Dt::Known(ElemType::Bool) | Dt::Unknown)
             }
             Ty::Unknown | Ty::Error | Ty::Never => true,
-            _ => false,
+            _ => self.unsettled(ty, &format!("the condition of {what}"), span, span, None),
         };
         if !ok {
             let shown = self.show(ty);

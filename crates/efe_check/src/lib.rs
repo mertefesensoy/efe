@@ -79,6 +79,7 @@ mod library;
 mod lists;
 mod ops;
 mod patterns;
+mod settled;
 pub use patterns::PatternValue;
 pub mod text;
 pub mod ty;

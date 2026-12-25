@@ -148,6 +148,8 @@ impl<'a> Checker<'a, '_> {
                 }
                 _ => {
                     let ty = self.leaf(node);
+                    // A variable's type may have been settled since its `let`.
+                    let ty = self.resolve_holes(ty);
                     self.record(node.span, &ty);
                     values.push(ty);
                 }
@@ -166,6 +168,10 @@ impl<'a> Checker<'a, '_> {
                 }
                 let r = pop(values);
                 let l = pop(values);
+                if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                    // The right side may not run.
+                    self.left = false;
+                }
                 self.binary(*op, l, r, node.span, lhs, rhs)
             }
             ExprKind::Paren(inner) => {
@@ -185,6 +191,8 @@ impl<'a> Checker<'a, '_> {
                 let e = end.as_ref().map(|end| (pop(values), end.span));
                 let s = start.as_ref().map(|start| (pop(values), start.span));
                 if let Some((t, at)) = s {
+                    // The end may have settled it.
+                    let t = self.resolve_holes(t);
                     self.int_operand(&t, at, "a range's start");
                 }
                 if let Some((t, at)) = e {
@@ -193,7 +201,13 @@ impl<'a> Checker<'a, '_> {
                 Ty::Range
             }
             ExprKind::Call { callee, args } => {
-                let arg_tys = pop_n(values, args.len());
+                let mut arg_tys = pop_n(values, args.len());
+                // A later argument may have settled an earlier one.
+                for ty in &mut arg_tys {
+                    if matches!(ty, Ty::Hole(_)) {
+                        *ty = self.resolve_holes(ty.clone());
+                    }
+                }
                 let callee_ty = callee_operand(callee, self.res).map(|_| pop(values));
                 self.apply_call(callee, args, arg_tys, callee_ty, None, node.span)
             }
@@ -372,6 +386,7 @@ impl<'a> Checker<'a, '_> {
                 );
                 return;
             }
+            other if self.unsettled(other, "a format spec", at, at, None) => return,
             other => {
                 let shown = self.show(other);
                 self.error(
@@ -614,8 +629,12 @@ impl<'a> Checker<'a, '_> {
                     Ty::Layer { def, own: false }
                 }
                 other => {
-                    let shown = self.show(&other);
                     let sym = if op == UnaryOp::Neg { "-" } else { "!" };
+                    let of = Span::new(span.start + 1, span.end);
+                    if self.unsettled(&other, &format!("`{sym}`"), of, span, None) {
+                        return Ty::Error;
+                    }
+                    let shown = self.show(&other);
                     self.error(
                         CheckErrorKind::WrongOperand,
                         span,
@@ -692,7 +711,7 @@ impl<'a> Checker<'a, '_> {
             | Ty::Struct { .. }
             | Ty::List { .. }
             | Ty::Map { .. } => true,
-            _ => false,
+            _ => self.unsettled(ty, "`str`", *at, *at, None),
         };
         if !one {
             let shown = self.show(ty);
@@ -763,17 +782,29 @@ impl<'a> Checker<'a, '_> {
         let discard = self.take_discard(span);
         let c = self.expr(&ie.cond);
         self.condition(&c, ie.cond.span, "`if`");
+        let left = std::mem::take(&mut self.left);
+        if left {
+            self.dead.push(Span::new(ie.cond.span.end, span.end));
+        }
         let then = self.block(&ie.then_block, discard);
+        let then_left = std::mem::take(&mut self.left);
         match &ie.else_branch {
             Some(other) => {
                 if discard {
                     self.discard_at = Some(other.span);
                 }
                 let o = self.expr(other);
+                self.left = left || (then_left && self.left);
                 self.join_if(ie, then, o, span)
             }
-            None if discard => Ty::Unit,
-            None => self.no_else(&then, span),
+            None => {
+                self.left = left;
+                if discard {
+                    Ty::Unit
+                } else {
+                    self.no_else(&then, span)
+                }
+            }
         }
     }
 
@@ -841,7 +872,7 @@ impl<'a> Checker<'a, '_> {
     /// Checks that `ty` is an integer scalar, for a range bound.
     pub(crate) fn int_operand(&mut self, ty: &Ty, span: Span, what: &str) {
         if !self.is_int_scalar(ty) {
-            if self.lacks_int(ty, what, span) {
+            if self.lacks_int(ty, what, span) || self.unsettled(ty, what, span, span, None) {
                 return;
             }
             let shown = self.show(ty);
@@ -1099,7 +1130,7 @@ impl<'a> Checker<'a, '_> {
                     return self.construct_variant(v, positional, named, span);
                 }
                 let base = callee_ty.unwrap_or(Ty::Error);
-                match self.method_target(base, *name) {
+                match self.method_target(base, *name, callee.span.start) {
                     Ok((def, own)) => {
                         let (positional, named) = split_args(args, arg_tys, first);
                         self.call_typed(def, positional, named, span, own)
@@ -1828,6 +1859,7 @@ impl<'a> Checker<'a, '_> {
             }
             Ty::Unknown => Ty::tensor(target, Shape::unknown()),
             Ty::Error => Ty::Error,
+            other if self.unsettled(other, &format!("`{name}(…)`"), *at, *at, None) => Ty::Error,
             other => {
                 let shown = self.show(other);
                 self.error(
@@ -1844,7 +1876,13 @@ impl<'a> Checker<'a, '_> {
 
     /// The method `name` of `base`, and whether `base` is `self`; or the type
     /// of the call when there is none (an error, already reported, or unknown).
-    fn method_target(&mut self, base: Ty, name: Ident<'a>) -> Result<(DefId, bool), Ty> {
+    /// `start` is where `base` starts in the source.
+    fn method_target(
+        &mut self,
+        base: Ty,
+        name: Ident<'a>,
+        start: usize,
+    ) -> Result<(DefId, bool), Ty> {
         let (layer, own) = match base {
             Ty::Layer { def, own } => (def, own),
             Ty::Unknown => {
@@ -1854,6 +1892,9 @@ impl<'a> Checker<'a, '_> {
             }
             Ty::Error => return Err(base),
             other => {
+                if self.unsettled_base(&other, name, start) {
+                    return Err(Ty::Error);
+                }
                 let shown = self.show(&other);
                 self.error(
                     CheckErrorKind::NoField,
@@ -1993,6 +2034,9 @@ impl<'a> Checker<'a, '_> {
             }
             Ty::Unknown | Ty::Error => base,
             other => {
+                if self.unsettled_base(&other, name, span.start) {
+                    return Ty::Error;
+                }
                 let shown = self.show(&other);
                 let hint = match &other {
                     Ty::Enum { def, .. } => Some(self.match_hint(*def)),
@@ -2008,6 +2052,14 @@ impl<'a> Checker<'a, '_> {
                 Ty::Error
             }
         }
+    }
+
+    /// Notes `base.name` on a value whose type is still open; false if it isn't.
+    #[inline(never)]
+    fn unsettled_base(&mut self, base: &Ty, name: Ident<'a>, start: usize) -> bool {
+        // Up to the dot, which `report_unsettled` leaves out.
+        let of = Span::new(start, name.span.start);
+        self.unsettled(base, &format!("`.{}`", name.name), of, name.span, None)
     }
 
     /// `x.T`: the last two dimensions swapped.
@@ -2090,8 +2142,12 @@ impl<'a> Checker<'a, '_> {
         if matches!(base, Ty::Unknown | Ty::Error) || self.is_map(base) {
             return;
         }
+        // Not known yet: that is the error, and `index_apply` reports it.
+        if matches!(base, Ty::Hole(_)) && self.has_open_hole(base) {
+            return;
+        }
         if !self.is_int_scalar(t) {
-            if self.lacks_int(t, "an index", at) {
+            if self.lacks_int(t, "an index", at) || self.unsettled(t, "an index", at, at, None) {
                 return;
             }
             let shown = self.show(t);
@@ -2145,6 +2201,9 @@ impl<'a> Checker<'a, '_> {
             Ty::Str => return self.index_text(base_expr, items, span),
             Ty::List { .. } => return self.index_list(base, items, span),
             Ty::Map { .. } => return self.index_map(&base, items, indices, span),
+            other if self.unsettled(&other, "indexing", base_expr.span, span, None) => {
+                return Ty::Error;
+            }
             other => {
                 let shown = self.show(&other);
                 self.error(

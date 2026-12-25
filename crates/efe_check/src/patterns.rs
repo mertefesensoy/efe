@@ -29,6 +29,7 @@ use efe_resolve::{DefId, DefKind};
 use crate::checker::{Checker, int_range};
 use crate::consts::ConstVal;
 use crate::error::CheckErrorKind;
+use crate::infer::Kind;
 use crate::ty::{Dt, Ty, is_int};
 
 /// A value known while compiling: a constant's or an immutable local's
@@ -206,7 +207,11 @@ impl<'a> Checker<'a, '_> {
     /// dropped.
     pub(crate) fn match_expr(&mut self, m: &MatchExpr<'a>, span: Span) -> Ty {
         let discard = self.take_discard(span);
-        let scrut = self.expr(&m.scrutinee);
+        let at = m.scrutinee.span;
+        let scrut = match self.expr(&m.scrutinee) {
+            open if self.unsettled(&open, "`match`", at, at, None) => Ty::Error,
+            scrut => scrut,
+        };
         let domain = self.domain_of(&scrut);
         let mut cover = Cover {
             domain,
@@ -216,6 +221,11 @@ impl<'a> Checker<'a, '_> {
             ints: BTreeMap::new(),
             failed: matches!(scrut, Ty::Error),
         };
+        let left = std::mem::take(&mut self.left);
+        if left {
+            self.dead.push(Span::new(at.end, span.end));
+        }
+        let mut all_left = true;
         let mut ty = Ty::Never;
         let mut arms = Vec::with_capacity(m.arms.len());
         let mut agree = true;
@@ -225,6 +235,7 @@ impl<'a> Checker<'a, '_> {
                 self.discard_at = Some(arm.body.span);
             }
             let t = self.expr(&arm.body);
+            all_left &= std::mem::take(&mut self.left);
             arms.push((Some(arm.body.span), t.clone()));
             ty = self.join(ty, t, arm.body.span, "arms of `match`");
             // Arms that disagree are reported here, and only here.
@@ -233,6 +244,7 @@ impl<'a> Checker<'a, '_> {
         if agree {
             self.note_branches(span, &arms);
         }
+        self.left = left || (all_left && !m.arms.is_empty());
         self.exhaustive(&scrut, &cover, m.scrutinee.span);
         if discard { Ty::Unit } else { ty }
     }
@@ -652,7 +664,9 @@ impl<'a> Checker<'a, '_> {
         at: Span,
         cover: &mut Cover,
     ) -> bool {
+        let misfit = cover.domain == Domain::Unknown && self.is_number_unlike(scrut, want);
         let fits = match (cover.domain, want) {
+            _ if misfit => false,
             (Domain::Unknown, _) => {
                 cover.domain = want;
                 return true;
@@ -676,7 +690,7 @@ impl<'a> Checker<'a, '_> {
             (Domain::Int(_), Some(t)) => format!("a `{}`", t.as_str()),
             _ => self.domain_text(want),
         };
-        let message = if cover.from_value {
+        let message = if cover.from_value || misfit {
             let shown = self.show(scrut);
             format!("this pattern is {this}, but the value matched is a `{shown}`")
         } else {
@@ -685,6 +699,22 @@ impl<'a> Checker<'a, '_> {
         };
         self.error(CheckErrorKind::Mismatch, at, message, None, None);
         false
+    }
+
+    /// True if the value matched is a number whose type isn't fixed yet, such as `3`,
+    /// and a pattern of kind `want` can't match it whatever type it gets.
+    fn is_number_unlike(&mut self, scrut: &Ty, want: Domain) -> bool {
+        let Ty::Tensor(t) = scrut else {
+            return false;
+        };
+        if !t.shape.is_scalar() {
+            return false;
+        }
+        match (self.infer.resolve(t.dtype), self.infer.kind(t.dtype)) {
+            (Dt::Var(_), Some(Kind::Float)) => true,
+            (Dt::Var(_), Some(Kind::Int | Kind::Number)) => !matches!(want, Domain::Int(_)),
+            _ => false,
+        }
     }
 
     /// `a `Shape``, `an integer`, `a `u8``, `a `bool``, `a `str``.
