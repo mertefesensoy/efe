@@ -15,6 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use efe_interp::{Options, Stop};
@@ -106,13 +107,16 @@ fn run(program: &Module, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// A folder of one test's own in `target/tmp`. It is removed at the end, unless the
-/// test fails: then what it wrote is worth a look.
+/// A folder of one test's own in `target/tmp`, with a number, so that two tests can't share
+/// one by having the same `tag`. It is removed at the end, unless the test fails: then what it
+/// wrote is worth a look.
 struct Folder(PathBuf);
 
 impl Folder {
     fn new(tag: &str) -> Self {
-        let name = format!("pe_{}_{tag}", std::process::id());
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("pe_{}_{number}_{tag}", std::process::id());
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(&path).expect("make a folder");
         Self(path)
