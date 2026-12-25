@@ -847,7 +847,8 @@ fn leaves_out_what_is_not_reached() {
     assert!(!got.contains("unused"), "{got}");
 }
 
-/// Frames that really are that large: 4,080 bytes is the largest one without a stack probe.
+/// Frames that really are that large: 4,080 bytes is the largest one without a stack probe. The
+/// test's option can't make one smaller.
 #[test]
 fn a_frame_of_a_page() {
     // One home for each `+`, 16 bytes of arguments for the report, and 8 for the place.
@@ -857,7 +858,7 @@ fn a_frame_of_a_page() {
             "fn f(a: i64) -> i64 {{\n    {sum}\n}}\n\nfn main() {{ print(f(1)); }}\n"
         ))
     };
-    let got = compile(&[sums(507), sums(508)]);
+    let got = compile(&[sums(507), sums(508).with_frames("f:64")]);
     let start = "fn.f:\n  push rbp\n  mov rbp, rsp\n  ";
     assert!(got[0].contains(&format!("{start}sub rsp, 4080\n")));
     let probe = "mov dword ptr [rbp - 4096], eax\n  sub rsp, 4096\n";
