@@ -140,6 +140,10 @@ pub(crate) struct Checker<'a, 'r> {
     /// Stage G3c): skipped while that one is open too, so one `[:]` gives
     /// one error.
     pub(crate) hole_with: HashMap<u32, u32>,
+    /// The operations that met an open hole, and the `let`s that opened one
+    /// (decision 347).
+    pub(crate) unsettled: Vec<crate::settled::Use>,
+    pub(crate) opened: Vec<crate::settled::Opened>,
     /// The bound of each type variable, its own `where` or implied by a
     /// declaration it is an argument of (decision 173).
     pub(crate) type_bounds: HashMap<DefId, BoundKind>,
@@ -264,6 +268,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             holes: Vec::new(),
             hole_origins: Vec::new(),
             hole_with: HashMap::new(),
+            unsettled: Vec::new(),
+            opened: Vec::new(),
             type_bounds: HashMap::new(),
             implying: false,
             type_vars,
@@ -336,6 +342,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         // What is still open now, no context determined: a weak value. Found
         // before any default is given, since defaulting one value settles
         // every value that shares its variable.
+        self.report_unsettled();
         self.report_open_holes();
         for (record, sym, at) in std::mem::take(&mut self.deferred_eq) {
             let record = self.zonk(&record, false);
@@ -1671,6 +1678,9 @@ impl<'a, 'r> Checker<'a, 'r> {
         at: Span,
         (constant, division): (bool, bool),
     ) {
+        if ty.is_none() {
+            self.note_opened(name, mutable, &got, at);
+        }
         let Some(def) = self.def_of(name) else {
             return;
         };
@@ -1971,6 +1981,8 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut dt = self.infer.fresh(Kind::Int);
         for (bound, what) in [(lo, "a range's start"), (hi, "a range's end")] {
             let Some((t, s)) = bound else { continue };
+            // The other bound may have settled it.
+            let t = self.resolve_holes(t);
             if !self.is_int_scalar(&t) {
                 self.int_operand(&t, s, what);
                 continue;
@@ -2017,6 +2029,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Error
             }
             Ty::Unknown | Ty::Error => Ty::Unknown,
+            other if self.unsettled(&other, "a `for` loop", at, at, None) => Ty::Error,
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -2069,7 +2082,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 scalar && matches!(dt, Dt::Known(ElemType::Bool) | Dt::Unknown)
             }
             Ty::Unknown | Ty::Error | Ty::Never => true,
-            _ => false,
+            _ => self.unsettled(ty, &format!("the condition of {what}"), span, span, None),
         };
         if !ok {
             let shown = self.show(ty);

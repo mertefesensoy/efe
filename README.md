@@ -792,6 +792,15 @@ error: matmul inner dimensions don't match
   - `[]` is always a list; its element type comes from a typed position or
     the other branch of an `if` or `match` (decision 171), and nothing
     giving it is an error with the hint `let x: list[i64] = …`.
+  - **A type that a later line settles** (decision 347). After that line, the
+    value works as if its type had been written. Before it, the value can be
+    printed, stored and passed on, and `==` settles its type from the other
+    side. Anything else that needs the type is an error there, such as an
+    operator, a field, an index, `len` or a condition: in `let mut l = [];
+    for i in 0..3 { for x in l { print(x + 1); } l = push(l, i); }`, `` `+`
+    needs the type of `x`, and nothing before it settles that type ``, with
+    the hint `let mut l: list[i64] = []`. The same holds for `[:]` and
+    `Option.None`, and in code after a `return`.
   - **Changing a list:** `push(xs, x)`, `pop(xs)`, `insert(xs, i, x)` and
     `remove(xs, i)` return the changed list, written in place when it is
     held once; there are no methods. Dropping the result is an error with
