@@ -769,7 +769,7 @@ The check of 3045607 found no program that is compiled wrongly, and none that th
 **The scan's cases:** 162 wrong pieces, 6 that need a mark, 34 right ones, and 9 that the design says it can't see. Each wrong piece has exactly one line that is found, and `EFE_SHOW=1` prints why. I read that list once: the reasons are the right ones, but for two
 lines with `# plain` in the program's code. The rule on where that mark may stand finds them before the rule they were planted for, which has cases of its own. 30,000 random pieces with three sets of marks each went through this scan and the author's model (`scan2\diff2.py`, a copy of the checker's script with whole
 prologues, epilogues and copies added). With both marks allowed, the model alone found something only in lines with `rt.free.object` (641), whose rule begins with increment 3.
-With `plain` alone it found 574 more, and with no mark 1,123. All of these are a `mov rbp, rsp` or a second `sub rsp, N` behind a line that this scan refuses already for its mark, so no piece passes here that the model refuses
+With `plain` alone it found 574 more, and with no mark 1,123. All of these are a `mov rbp, rsp` or a second `sub rsp, N` behind a line that this scan refuses already for its mark, so but for `rt.free.object` no piece passes here that the model refuses
 (`scan2\diff3.py`). This scan alone found something
 in 1,972 pieces. By kind these are operands from `rsp` and `rbp` where the function has no `sub rsp` or it comes later, epilogues that aren't whole, and a few lines behind one that is
 wrong already. It also finds nothing in the 397 lines of the design's listings but for those that are cut out of a function, and the three kernels, which `BYTES` doesn't have yet.
