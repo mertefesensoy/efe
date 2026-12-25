@@ -787,11 +787,12 @@ declared with that parameter have.
 - **Leaving `f`.** `return %v` matches `%v` with `f`'s return type, whatever type
   `%v` is printed with, as a member is matched in step 2 [below](#members), with the
   binding of the call: a size it names must be the one the arguments gave, and an
-  unbound one is bound. A weak number takes the return type's element type. A
-  mismatch is a runtime error at the `return`. No `check` is printed for the kind,
-  the element type or the sizes, only for what a value carries. Where the static
-  types prove all of it, a backend can leave the comparison out. In a global's body
-  a `check %v, annotation` does this instead.
+  unbound one is bound. A weak number takes the return type's element type. This
+  includes the weak items of a list, map, enum or struct. A mismatch is a runtime
+  error at the `return`. No `check` is printed for the kind, the element type or
+  the sizes, only for what a value carries. Where the static types prove all of it,
+  a backend can leave the comparison out. In a global's body a `check %v,
+  annotation` does this instead.
 - **A result only its context types.** `let n: i64 = cast(%u)` with `fn
   @cast[type T](%x: unknown) -> T` is a `call … : unknown` and then a `check
   …, annotation : i64`, since no argument says what `T` is.
@@ -813,6 +814,9 @@ the arguments whose types name it carry, joined. The value's kind, element type
 and rank must agree with that, and a weak number is converted to it. The sizes
 aren't compared here, but the call's result is. A parameter no argument names
 is what the first such check makes it.
+
+A `check` converts the weak items of a list, map, enum or struct like a weak
+number.
 
 ```efe
 fn pick[type T](a: T, x) -> T { x }

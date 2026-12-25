@@ -1904,39 +1904,40 @@ fn is(y: tensor[D; N], x: list[tensor[D; N]]) { let t: bool = hide(y); }
     }
 }
 
-/// Items that meet `E` inside a function: at its `return` and at an annotation.
+/// Items that meet `D` inside a function: at its `return`, an annotation, an assignment, a
+/// field, and as an item of a list or map.
 #[test]
 fn weak_items_in_a_body() {
     const F: &str = "
-fn back(y: tensor[D; N], z) -> list[tensor[D; N]] { z }
-fn kept(y: tensor[D; N], z) { let a: map[str, tensor[D; N]] = z; print(a); }
+struct Holds[type T] { v: T; }
+fn back(y: tensor[D; N], s: list[tensor[D; N]], z) -> list[tensor[D; N]] { z }
+fn kept(y: tensor[D; N], s: list[tensor[D; N]], z) { let a: list[tensor[D; N]] = z; print(a); }
+fn put(y: tensor[D; N], s: list[tensor[D; N]], z) { let mut a = s; a = z; print(a); }
+fn field(y: tensor[D; N], s: list[tensor[D; N]], z) { let mut a = Holds(v: s); a.v = z; print(a.v); }
+fn item(y: tensor[D; N], s: list[tensor[D; N]], z) { print(last(push(push([], s), z))); }
+fn value(y: tensor[D; N], s: list[tensor[D; N]], z) { let m = [\"a\": s, \"b\": z]; print(m[\"b\"]); }
 ";
-    for (call, gives) in [
-        (
-            "print(back(f32([1]), hide(push([], hide([2])))));",
-            Prints("[[2.0]]"),
-        ),
-        (
-            "print(back(hide([1]), hide(push([], hide([2])))));",
-            Prints("[[2]]"),
-        ),
-        (
-            "print(back(u8([1]), hide(push([], hide([300])))));",
-            Stops("can't convert 300 to `u8`"),
-        ),
-        (
-            "kept(f32([1]), hide([\"a\": hide([2])]));",
-            Prints("[\"a\": [2.0]]"),
-        ),
-        (
-            "kept(u8([1]), hide([\"a\": hide([300])]));",
-            Stops("can't convert 300 to `u8`"),
-        ),
+    let returns = "This includes the weak items of a list, map, enum or struct.";
+    let checks = "A `check` converts the weak items of a list, map, enum or struct like a weak \
+                  number.";
+    for (call, sentence) in [
+        ("print(back(", returns),
+        ("(kept(", checks),
+        ("(put(", checks),
+        ("(field(", checks),
+        ("(item(", checks),
+        ("(value(", checks),
     ] {
-        says(
-            "A weak number takes the return type's element type.",
-            &[(&format!("{F}fn main() {{ {call} }}"), gives)],
-        );
+        for (y, item, gives) in [
+            ("f32([1])", "2", Prints("[[2.0]]")),
+            ("hide([1])", "2", Prints("[[2]]")),
+            ("u8([1])", "300", Stops("can't convert 300 to `u8`")),
+        ] {
+            let list = |x: &str| format!("hide(push([], {x}))");
+            let (s, z) = (list(y), list(&format!("hide([{item}])")));
+            let main = format!("fn main() {{ {call}{y}, {s}, {z})); }}");
+            says(sentence, &[(&format!("{F}{main}"), gives)]);
+        }
     }
 }
 
