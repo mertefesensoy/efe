@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
+use backend_common::random::{self, Sample, compile_samples, sample, seeds};
 use backend_common::{
     FRAMES, Program, assemble, compile, compile_all, compile_with, file, functions, modules,
     program, raw, real_runtime, runtime, runtime_line, text, well_formed,
@@ -229,7 +230,7 @@ fn agrees_as(test: &str, program: &Program, got: &str) -> Output {
 
 /// The line that each program with cases has once. An error ends a program, so each case is
 /// a run of its own. The interpreter gets the case's number in place of the 0.
-const WHICH: &str = "fn which() -> i64 { 0 }\n";
+const WHICH: &str = random::WHICH;
 
 /// The code of `fn.which` in the native program: the number in the variable `EFE_CASE`. So
 /// one file serves all cases, and Windows looks at a new file only once.
@@ -1273,4 +1274,40 @@ fn exception_table(exe: &[u8]) -> Vec<(u64, u64)> {
     (0..size / 12)
         .map(|n| (word(at + 12 * n) as u64, word(at + 12 * n + 4) as u64))
         .collect()
+}
+
+// ----- Random programs -----
+
+/// Every case of the random programs, natively and in the interpreter. That each case ends as it
+/// has to, and that together they have every op and every error, is checked in `backend_text`.
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run random_programs` runs
+/// others.
+#[test]
+fn random_programs() {
+    let samples: Vec<Sample> = seeds().into_iter().map(sample).collect();
+    // Two at once. The assembler needs most of the time.
+    for two in samples.chunks(2) {
+        let texts = compile_samples(two);
+        std::thread::scope(|scope| {
+            for (sample, got) in two.iter().zip(&texts) {
+                scope.spawn(|| sample.guard(|| random_program(sample, got)));
+            }
+        });
+    }
+}
+
+fn random_program(sample: &Sample, got: &str) {
+    sample.frame(got);
+    let source = |which: &str| sample.files(which);
+    let cases = Cases::of(&format!("random{}", sample.seed), got, &source);
+    for case in 0..sample.cases.len() {
+        cases.agree(case);
+    }
+    // What if one differs? The first case ends well, and the second one doesn't.
+    let why = sample.shown(|| {
+        let other = output(&mut cases.interpreter(0));
+        same(&output(&mut cases.native(1)), &other, "case 1");
+    });
+    assert!(why.contains(": case 1: native status Some(3)\n"), "{why}");
 }

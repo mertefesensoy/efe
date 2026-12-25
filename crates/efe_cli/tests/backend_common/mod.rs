@@ -8,6 +8,7 @@
 
 pub mod blocks;
 pub mod planted;
+pub mod random;
 pub mod scan;
 
 use std::collections::HashSet;
@@ -162,6 +163,11 @@ pub fn program(src: &str) -> Program {
 
 /// A program whose entry file is called `path`, with its modules and their texts.
 pub fn modules(path: &str, src: &str, others: &[(&str, &str)]) -> Program {
+    lower_modules(path, src, others).1
+}
+
+/// The same, and what the interpreter runs.
+fn lower_modules(path: &str, src: &str, others: &[(&str, &str)]) -> (Module, Program) {
     let (module, sources) = lower(src, &|path| {
         let name = path.trim_end_matches(".efe").replace('/', ".");
         let other = others.iter().find(|o| o.0 == name);
@@ -172,12 +178,13 @@ pub fn modules(path: &str, src: &str, others: &[(&str, &str)]) -> Program {
     });
     let mut files = vec![(String::new(), src.to_owned())];
     files.extend(others.iter().map(|o| (o.0.to_owned(), o.1.to_owned())));
-    Program {
+    let program = Program {
         path: path.to_owned(),
         ir: efe_ir::print_sources(&module, &sources),
         files,
         frames: String::new(),
-    }
+    };
+    (module, program)
 }
 
 /// The text of `runtime/raw.s`.

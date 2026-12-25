@@ -17,10 +17,10 @@ pub struct Refusal { label: str; loc: m.Loc; why: str; }
 // the backend could print it. The runtime's has what the runtime uses.
 
 /// The types of parameters, results and variables.
-let PROGRAM_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
+pub let PROGRAM_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
 let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
 
-let PROGRAM_OPS = [
+pub let PROGRAM_OPS = [
     "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
     "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
     "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
@@ -90,7 +90,7 @@ pub fn op_name(k: m.Kind) -> str {
 }
 
 /// The types that decide whether an op is covered.
-fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
+pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Const(..) => [op.ty],
         m.Kind.If(..) => [op.ty],
@@ -162,7 +162,7 @@ fn cannot(label: str, loc: m.Loc, what: str) -> Refusal {
 }
 
 /// The types of the parameters, the result and the variables.
-fn signature(f: m.Func) -> list[m.TypeId] {
+pub fn signature(f: m.Func) -> list[m.TypeId] {
     let mut out: list[m.TypeId] = [];
     for p in f.params {
         out = push(out, p.ty);

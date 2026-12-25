@@ -16,6 +16,8 @@ use backend_common::{
     results, run, runtime, runtime_line, text, well_formed,
 };
 
+use backend_common::random::{self, LIMIT, SEEDS, STOPS, compile_samples, sample, seeds};
+
 fn tool(name: &str) -> efe_ir::Module {
     compile_tool(&text(&file(&format!("tools/{name}.efe"))))
 }
@@ -1753,4 +1755,74 @@ fn goes_through_every_golden() {
         assert_ne!(list, "0\n", "{ir}");
     }
     assert!(without_main > 10 && globals > 5, "{without_main} {globals}");
+}
+
+// ----- Random programs -----
+
+/// The same seed gives the same program on every system.
+#[test]
+fn random_programs_are_the_same_everywhere() {
+    const HASHES: [u64; 2] = [0x7aed_3acb_0610_0082, 0x54f2_76e5_c2ad_a735];
+    for (seed, hash) in SEEDS.into_iter().zip(HASHES) {
+        let sample = sample(seed);
+        sample.guard(|| {
+            let got = sample.hash();
+            assert_eq!(got, hash, "another program, now {got:#018x}");
+        });
+    }
+}
+
+/// The fixed ones have every op and type that the backend compiles, and stop with every error.
+/// Each case ends as the generator says. `unreachable` is only printed, since nothing gets there.
+#[test]
+fn random_programs_have_everything() {
+    let mut left: Vec<String> = STOPS.map(str::to_owned).to_vec();
+    left.push(LIMIT.to_owned());
+    let mut irs = Vec::new();
+    for seed in seeds() {
+        let sample = sample(seed);
+        sample.guard(|| {
+            let ends = sample.ends();
+            left.retain(|what| !ends.contains(what));
+            irs.push(sample.program().ir);
+        });
+    }
+    if std::env::var_os("EFE_SEEDS").is_some() {
+        // Another choice of seeds, perhaps a single one, doesn't have to have everything.
+        return;
+    }
+    assert_eq!(left, Vec::<String>::new(), "no case stops with these");
+    let ops = tool("ops");
+    assert_eq!(results(&ops, &irs), [""], "no program has these");
+    // The tool notices what is missing.
+    let few = results(&ops, &[program("fn main() { print(1_i64); }\n").ir]).remove(0);
+    assert_eq!(few.lines().count(), 75, "{few}");
+    assert!(few.contains("no unreachable\n") && !few.contains("no print i64\n"));
+}
+
+/// Whatever goes wrong with one, the message has its seed and its text.
+#[test]
+fn a_random_program_is_shown_if_a_check_fails() {
+    let sample = sample(7);
+    let why = sample.shown(|| assert_eq!(1, 2, "a number"));
+    assert!(why.contains("failed: assertion `left == right` failed: a number\n"));
+    assert!(why.contains("Only this one runs with EFE_SEEDS=7..8 set.\n"));
+    let why = sample.shown(|| panic!("a text"));
+    assert!(why.contains("failed: a text\n"));
+}
+
+/// The backend compiles them, and the scan finds nothing. On Windows, `backend_run` does this,
+/// and runs them too, so here nothing is left to do.
+#[test]
+fn random_programs_compile() {
+    if cfg!(windows) && std::env::var_os("EFE_SEEDS").is_none() {
+        return;
+    }
+    let samples: Vec<random::Sample> = seeds().into_iter().map(sample).collect();
+    for (sample, got) in samples.iter().zip(compile_samples(&samples)) {
+        sample.guard(|| {
+            well_formed(&got);
+            sample.frame(&got);
+        });
+    }
 }
