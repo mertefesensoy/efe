@@ -1722,6 +1722,10 @@ line, and then the program's place as usual. The cold block passes the number of
 `runtime error: internal error in the native runtime, at runtime/output.efe:12`, and the status is
 3.
 
+**It can also happen in the middle of an ordinary report.** Then the second `runtime error:` starts on
+a new line: the unfinished line of the first report is ended before it. If the first report stood at
+the start of a line, no empty line comes between them (the owner, 2026-12-25).
+
 `rt.fail.internal` prints with functions that can fail a check themselves. So it first sets a flag,
 at +40 of the runtime's variables. If the flag is set already, it writes one constant text to stderr
 with `raw.write_file`, past the buffer, and ends the program with status 3:

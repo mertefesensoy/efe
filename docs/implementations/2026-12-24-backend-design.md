@@ -242,6 +242,8 @@ Its four findings, corrected by the lead:
 
 *The other choice for the first* was to follow all ways through a function in the scan. The four conditions are simpler, and nothing that the backend prints breaks them.
 
+**The outside review of increment 1's slice** (PR 46, passed at `be928f9` on 2026-12-25) added one rule to section 9: a second `runtime error:` starts on a new line if a check fails in the middle of an ordinary report.
+
 **The pipe that doesn't wait** stays a known difference for good. The only cure would be to wait until there is room. Then a
 native program would hang where the seed stops, if nobody reads, which is worse than a clear error.
 
