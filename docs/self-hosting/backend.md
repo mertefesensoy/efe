@@ -3,11 +3,12 @@
 [Compiler plan](compiler.md) · [Runtime](runtime.md) · [IR specification](../ir/efe-ir-1.md) ·
 [Record](../implementations/2026-12-24-backend-design.md)
 
-**Status:** 2026-12-24. An outside review passed, and its five changes are in. Backend code starts
-with increment 1 ([section 12](#12-instructions-and-increments)). The IR is `efe-ir 1` as it will be
-frozen, with the eighteen clarifications that the owner accepted (F1 to F18). `main` at a24b0b4 has
-F12 to F15 and the rules for loops, sizes and powers (decisions 297 to 304). **F16 is still to come
-in the seed,** and the place that it changes says so. F1, F17 and F18 change only the IR text.
+**Status:** 2026-12-25. An outside review passed for this text as it stood at f41bc70, before it came
+to `main`. [Section 14](#what-main-decided-after-the-review) lists what changed after that. The IR is
+`efe-ir 1`, which is frozen, with the owner's clarifications F1 to F18, and `main` at d9fe969 has all of
+them. Backend code starts with increment 1 ([section 12](#12-instructions-and-increments)). **One rule
+here is out of date:** how `@` adds `i64` and `u64` products. [Section 10](#exact-integer-sums) says
+so, and it is designed again before increment 8.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -72,8 +73,8 @@ fn @at(%xs: list[i64], %i: i64) -> i64 @29:1..31:2 {
 
 ## 2. Decisions
 
-The owner decided the first group on 2026-12-24. The second group follows from it and is proposed
-here, so a reviewer should feel free to attack it.
+The owner decided the first group on 2026-12-24. The second group follows from it, and the outside
+review passed it.
 
 | # | Decided by the owner | Why | Cost of changing it later |
 |---|---|---|---|
@@ -89,7 +90,7 @@ here, so a reviewer should feel free to attack it.
 | D10 | Inside Efe, arguments are on the stack and results in `rax` and `rdx`. Microsoft's convention only at Windows. | The whole program is compiled at once, so nobody else has to know | Low: the call emitter and the stubs |
 | D11 | A few operations on `u8` and `bool` tensors of rank 1 come before self-compilation | The compiler's own source uses them | None |
 
-| # | Proposed here | Section |
+| # | What follows from them | Section |
 |---|---|---|
 | P1 | What a container stores follows the type it *carries*, never the static type of the code that reads it | 4 |
 | P2 | Every container op takes an item as a code and a payload, so typed, generic and untyped code call the same function | 6 |
@@ -283,7 +284,7 @@ ways, and `!` and the shifts set it too.
 | `t = [7, 8] / 2`, then `t[0] = 5`, then `t * 1.5` | Error. The mark is in the header's node, which `index_set` leaves alone |
 | `t = [7, 8]`, then `t[0] = x / 2`, then `t * 1.5` | Runs: what is written doesn't bring its mark along |
 
-I ran 54 expressions and 5 programs on this. The coordinator ran 28 and 26 more.
+54 expressions and 5 programs were run on this, and in a separate check 28 and 26 more.
 
 ### The header
 
@@ -437,18 +438,17 @@ can't hold isn't such an error: the map doesn't hold that key. In this order:
    missing key.
 
 Because the check comes first, the hash never sees a tensor, a range or a float. Native code gets it
-with untyped code, in increment 7. The seed checks the key only after a miss, so it finds 1.5 as the
-key 1, until EFE changes it:
+with untyped code, in increment 7. The seed does the same since decision 305:
 
-| Lookup through `unknown` | Here | The seed 17c4f1f (run) |
-|---|---|---|
-| `has` with 1 in `[1: 7]`, a `map[i64, i64]` | `true` | `true` |
-| `has` with `1.5` or `1_i32` in it | Error | `true` |
-| `has` with `2_i32` in it | Error | Error |
-| `has` with 300 in `[1: 7]`, a `map[u8, i64]` | `false` | `false` |
-| `has` with `Option.Some(v: 1.5)`, where the keys are `Option[i64]` and hold 1 | Error | `true` |
-| `has` with `1_i32` in a map with the weak key 1 | `true` | `true` |
-| `has` with a tensor or a map in an empty map without a key type | Error | `false` |
+| Lookup through `unknown` | Result (run) |
+|---|---|
+| `has` with 1 in `[1: 7]`, a `map[i64, i64]` | `true` |
+| `has` with `1.5`, `1_i32` or `2_i32` in it | Error |
+| `has` with 300 in `[1: 7]`, a `map[u8, i64]` | `false` |
+| `has` with a weak 300 inside, as in `Option.Some(v: 300)`, where the keys are `Option[u8]` | `false` |
+| `has` with `Option.Some(v: 1.5)`, where the keys are `Option[i64]` and hold 1 | Error |
+| `has` with `1_i32` in a map with the weak key 1 | `true` |
+| `has` with a tensor or a map in an empty map without a key type | Error |
 
 **Tensors.** The address at +24 points into the object itself, and the owner is 0. Both are there so
 that a slice of whole rows can later share its parent's numbers without a new layout. Only runs
@@ -459,13 +459,23 @@ which isn't a multiple of 32. So vector code uses unaligned loads and stores onl
 code hold for the whole tensor, as in the seed. So they are the element code in the header's node:
 17, 18 or 19, plus 32 or 64. These are a few static nodes. An element takes 8 bytes.
 
-- An op with two weak sides computes all elements first. If all fit `i64`, the code of the result is
-  17. Else, if all fit `u64`, it is 18. Else it is an error at the first element that doesn't fit
-  `u64`. So two times 2^63 - 1 plus `[1, 1]` gives two times 2^63 (run), and a tensor with both -1
-  and 2^63 can't exist. (Around 2^63 this may change before the freeze, as may the codes 17 and 18:
-  see "Weak integers" in section 10.)
-- `sum` and `@` don't change the code. The `sum` of two times 2^63 - 1 stops at `i64`, where `+`
-  would go on (run).
+- An op with two weak sides computes all elements first, and so does a weak `neg`. If all fit `i64`,
+  the code of the result is 17. Else, if all fit `u64`, it is 18. So two times 2^63 - 1 plus `[1, 1]`
+  gives two times 2^63 (run). Else it is an error, and with x for the first element that `i64` doesn't
+  hold, it is one of three (run):
+  - No element is negative: the first that `u64` doesn't hold, and the error names `u64`.
+  - x is above 0, and `i64` holds the first negative element: the error names that one and x, as in
+    `` `+` gives -1 and 9223372036854775808, and no integer type holds both ``.
+  - Otherwise: x, and the error names `i64`.
+- **Its elements alone decide a weak tensor's type** (decision 313): `u64` exactly if one is above
+  2^63 - 1, whatever the tensor was computed from. Code 17 always means `i64`. Code 18 only says how
+  the numbers are stored, because a slice of such a tensor or a write into it can leave only numbers
+  that fit `i64`. So what goes by the type, which is `!`, `<<`, `>>`, `index_set` and a call that settles
+  an element type, looks at the elements first if the code is 18, as the seed does (read). For
+  `t = [2^63, 2]`, `!t[1..2]` is `[-3]`. `t[1] = -1` is an error there, and fine after `t[0] = 1` (run).
+  A number that is read out of a tensor gets its code from its value.
+- `sum`, `@`, `max`, `min` and `abs` are exact too, and their results get their code in the same way:
+  the `sum` of two times 2^63 - 1 is 18446744073709551614 (run).
 - A weak tensor that meets a typed one takes its element type first, as a scalar does. After a `/`
   it can't become a float: `[7, 8] / 2` plus a `tensor[f32; 2]` is an error (run).
 - Where both the shapes and the element types of two tensors are wrong, the error is about the
@@ -479,11 +489,13 @@ code hold for the whole tensor, as in the seed. So they are the element code in 
 
 ### Empty containers
 
-The owner's words for the specification (F1 and F17):
+The specification's words, the owner's F1 and F17:
 
 > An empty list or map carries its item type only if the line that made it writes that type in full:
-> with no unknown, type parameter, element-type variable, named size or rank variable in it. Only a
-> size may be `_`. One emptied by a slice or `remove` keeps the type it carried.
+> with no `unknown`, unknown rank, type parameter, element-type variable, named size or rank
+> variable in it. Only a size may be `_`. The rank is unknown in `tensor[f32]`, and in a shape with
+> `..`. One emptied by a slice or `remove` keeps the type it carried. What carries nothing fits any
+> type, and keeps carrying nothing in any typed place until an item enters.
 
 > A value of a generic enum carries something for each type parameter by itself. What the line that
 > made it writes for the parameter counts first, if that is in full and no size in it is `_`.
@@ -491,9 +503,12 @@ The owner's words for the specification (F1 and F17):
 > as in `Option.None` or for the second parameter of `Result.Ok`, it is nothing. What carries
 > nothing fits any type, and keeps carrying nothing in any typed place.
 
+> Two fields may give one parameter different sizes only where the line's type says something for it
+> other than `unknown`. The parameter then carries an open size.
+
 > In both rules, the name of a struct or an enum without brackets counts as if its sizes were
-> written as `_` and its type arguments as unknown. The name of a layer is always in full, although
-> it never shows its sizes.
+> written as `_` and its type arguments as `unknown`. The name of a layer is always in full,
+> although it never shows its sizes.
 
 So what an empty container carries is decided when compiling, from the type that the line prints.
 For an enum, the fields can matter too:
@@ -520,7 +535,8 @@ For an enum, the fields can matter too:
 - **An enum with fields** gets a static node if the line says every parameter. Otherwise the backend
   passes the runtime a node with kind 1 for each parameter that the line leaves open. The runtime
   looks only at those. It takes them from the nodes of the fields' values, wherever the declared
-  type of a field shows the parameter. If two fields show different sizes, that size is -1. A field
+  type of a field shows the parameter. If two fields show different sizes, that size is -1 where the
+  line says something for the parameter other than `unknown`, and an error where it doesn't (run). A field
   whose value carries nothing says nothing: `P2.One(l: [])` as `P2[T]`, with a list of the parameter
   in `l`, carries nothing.
 - A named size doesn't count as written in full, even if it is a constant such as `let N = 3;`.
@@ -753,7 +769,7 @@ and the new value, also if one of them is an `if` that writes to the same variab
 four such programs). The rules rely on that order. A pass that moves a `local.get` over a write
 would break them.
 
-**The seed of a24b0b4 gets the first rule wrong** (F19). The program above prints
+**The seed gets the first rule wrong** (F19), at a24b0b4 as at d9fe969. The program above prints
 `P(a: <moved>, b: "two")` with status 0, and with `print(p.a)` it ends with an internal error (run).
 It keeps the second rule. So until the seed is corrected, a program with `x = w` that prints
 `<moved>` there, or ends with that error, is no measure for the backend.
@@ -1812,15 +1828,15 @@ every pass would leave a list behind (run in the model).
 - **Why it is enough:** an open call keeps the blocks around it open, and at most 1,000 calls are
   open. All calls that don't stay on a cycle lie on one path, and each of them is open once. The
   blocks of the running function come last. Checked as in section 8: never too low, and without a
-  cycle the first bound is exact (run). The coordinator found the same in 527,000 graphs, and the
+  cycle the first bound is exact (run). A separate run found the same in 527,000 graphs, and the
   independent checker in 6,000 graphs and 200 programs. The new `c` needs the new `B`: with a weight
   of 0 for the calls that leave a cycle, 1,337 of my 60,000 were too low.
 - **An example that needs the path behind the cycle:** `f(990)`, whose own call is 4 deep, and whose
-  base case leads through six functions with their calls 200 deep. The seed stops it (run by the
-  coordinator). Here `c` is 4 and `B` is 1,200, so the first bound is 5,200.
+  base case leads through six functions with their calls 200 deep. The seed stops it (run
+  separately). Here `c` is 4 and `B` is 1,200, so the first bound is 5,200.
 - **An example that needs a path that stops early:** 24 functions with their calls 200 deep, then a
   last one that calls `small()` at depth 0 and has 201 nested blocks without a call. The seed stops
-  it, and with 200 it runs (run by the coordinator). `B` is 5,001 and 5,000. A path that stopped
+  it, and with 200 it runs (run separately). `B` is 5,001 and 5,000. A path that stopped
   only where nothing is called would end in `small`, and give 4,800. That reading is too low in
   4,873 of my 60,000 graphs. Both programs are tests of increment 1.
 - **An example that passes:** a function that calls itself 1 block deep, and a helper 5 blocks deep.
@@ -1900,25 +1916,22 @@ that stays weak until a use gives it a type:
 
 | Op | The result |
 |---|---|
-| `+` `-` `*` `/` `%` `**` `&` `\|` `^` with two weak sides | Code 17 if it fits `i64`, else code 18 if it fits `u64`, else an error. It names `u64` if the number is above 0, and `i64` if it is below. A product past 2^127 - 1 names `i64` with its range, though it is above 0 (run) |
-| `neg` `abs` `!` `<<` `>>` | The code of the operand, or of the left side, and an error if it doesn't fit that |
+| `+` `-` `*` `/` `%` `**` `&` `\|` `^` with two weak sides, `neg` and `abs` | Code 17 if it fits `i64`, else code 18 if it fits `u64`, else an error. It names `u64` if the number is above 0, and `i64` if it is below. A product past 2^127 - 1 names `i64` with its range, though it is above 0 (run) |
+| `!` `<<` `>>` | Computed in the type of the operand, or of the left side: `i64` for code 17, `u64` for code 18. The code of the result comes from its value again |
 
-**What these rules give around 2^63 may still change.** The checker and the interpreter disagree
-there on untyped integers, and a fix is proposed for before the freeze (the owner, 2026-12-25). So
-the table below, and what section 4 says of weak tensors with such numbers, is the behaviour of
-today's seed. Nothing is built on it: increment 2 takes these rules from the seed after the fix. A
+**The value alone decides the code** (decision 313). Code 18 stands for a number above 2^63 - 1, and
+for nothing else, whatever it was computed from. The compiler folds constants by the same rule. A
 number that takes a type where it stands, as in `let x: i64 = -9223372036854775808;`, is a typed
 `const` in the IR (run), and isn't meant here.
 
 | With `a` = 2^63 - 1, `b` = 2^63, `m` = -2^63 | Result (run) |
 |---|---|
-| `a + 1`, `a * 2 + 1`, `0 - m`, `m / -1`, `10 ** 19` | Fine, with code 18 |
-| `0 - b`, `b - b`, `b & 5` | Fine, with code 17 |
+| `a + 1`, `a * 2 + 1`, `0 - m`, `m / -1`, `10 ** 19`, `-m`, `abs(m)` | Fine, with code 18 |
+| `0 - b`, `-b`, `b - b`, `b & 5` | Fine, with code 17 |
 | `a * 2 + 2` | An error that names `u64` |
-| `-1 ^ b` | An error that names `i64`: -9223372036854775809 |
-| `-m`, `abs(m)` | An error that names `i64`, though `0 - m` is fine |
-| `-b` | An error that names `u64` |
-| `1 << 63`, `b << 1`, `!1` | -2^63, 0, -2 |
+| `-1 ^ b`, `-(b + 1)` | An error that names `i64`: -9223372036854775809 |
+| `1 << 63`, `b << 1`, `!1`, `!b` | -2^63, 0, -2, 2^63 - 1, all with code 17 |
+| `!((a + 1) >> 60)` | -9. The 8 before it has code 17, although it came from one of code 18 |
 
 **On tensors, in two rounds.** An elementwise op computes the exact result of *every* element first.
 Four errors stop at their element: a division by zero, a negative power, a power past 128 bits, and
@@ -1928,7 +1941,8 @@ it by the top bit of `rdx`, and the message is the other one,
 error. So `[-128, 1] / [-1, 0]` in `i8` reports `1 / 0`, and not the 128 before it, and
 `[2^63, 2^64 - 1] .* [2, 2^64 - 1]` in `u64` reports its second product, not its first (run). A loop
 therefore remembers the first element that doesn't fit, goes on to the end, and stops at once only
-for those four. `neg`, `abs` and `!` have no such error, and can stop at the first.
+for those four. `neg`, `abs` and `!` have no such error, and on typed elements they can stop at the first.
+A weak `neg` goes on to the end, since its error may name two elements ([section 4](#4-values)).
 
 ### Floats
 
@@ -1992,7 +2006,7 @@ for those four. `neg`, `abs` and `!` have no such error, and can stop at the fir
   must set them back (read; run: a program without C's runtime starts with `1f80`). So Windows
   guarantees it, and `_start` sets nothing. Nothing here can change it, and that rests on two
   checks. Every instruction that neither section 6 of the contract nor the table "AVX2 and F16C"
-  names is an error of the assembler, such as `ldmxcsr` (run by the coordinator), `vldmxcsr`,
+  names is an error of the assembler, such as `ldmxcsr` (run separately), `vldmxcsr`,
   `fxrstor` and `xrstor`. And bytes in `.text`, which could spell one, are errors as well, for the
   assembler and for the scan of section 6. A test keeps it so: 2^-149 as an `f32` stays 2^-149 when
   it is multiplied by 1.0 and is 2^-148 when it is added to itself, and 2^-126 halved is 2^-127, in
@@ -2051,9 +2065,21 @@ fn near(x: f64) -> f64 {
 
 ### Exact integer sums
 
-`sum` and `@` on integers add in 128 bits in the seed, and only the final result has to fit the
-type. `sum([9223372036854775807, 1, -5])` is 9223372036854775803. So native code can't stop when a
+`sum` and `@` on integers are exact in the seed, and only the final result has to fit the type.
+`sum([9223372036854775807, 1, -5])` is 9223372036854775803. So native code can't stop when a
 partial sum leaves 64 bits.
+
+> **Out of date for `@` and `unembed` on `i64`, `u64` and weak integers** (decision 315, after the
+> review). The seed used to stop where a partial sum passed 128 bits. The last two rows of the second
+> table, the listing and its check follow that old rule. Now a partial sum may pass 128 bits, and only
+> the result counts. With `lo` = -2^63 and `hi` = 2^63 - 1,
+> `[lo, lo, hi, hi, 1, 1] @ [lo, lo, lo, lo, lo, lo]` is 0, and `[lo, lo] @ [lo, lo]` is an error that
+> names 170141183460469231731687303715884105728 (run).
+>
+> **What increment 8 has to meet:** the exact sum for each element, and its exact number in the error. A
+> third word is enough: a product is below 2^128 and a dimension at most 2^63 - 1, so every sum fits 192
+> bits with a sign. The kernel, and the decimal text of such a number, are designed again before that
+> increment. `sum`, and `@` on narrower types, stay as they are here: two words hold all of them.
 
 **One word is enough** if no partial sum can leave `i64`: with terms of size at most `M`, for up to
 (2^63 - 1) / `M` terms.
@@ -2073,10 +2099,10 @@ partial sum leaves 64 bits.
 |---|---|---|
 | `i64` in `sum`, `i32` product | `rax`, then `cqo` for `rdx` | `add low, rax`, `adc high, rdx` |
 | `u64` in `sum`, `u32` product | The word, and 0 | `add low, rax`, `adc high, 0` |
-| `i64` product | `imul rdx`, one operand: `rdx:rax` is exact | `add low, rax`, `adc high, rdx`, `jo` |
-| `u64` product | `mul rdx`: `rdx:rax` is exact, without sign | `test rdx, rdx` and `js` first, then as above |
+| `i64` product (old rule) | `imul rdx`, one operand: `rdx:rax` is exact | `add low, rax`, `adc high, rdx`, `jo` |
+| `u64` product (old rule) | `mul rdx`: `rdx:rax` is exact, without sign | `test rdx, rdx` and `js` first, then as above |
 
-One element of an `i64` matrix product:
+One element of an `i64` matrix product, by the old rule:
 
 ```asm
 rt.raw.dot_i64:
@@ -2096,7 +2122,7 @@ rt.raw.dot_i64:
   imul rdx                             # rdx:rax, the exact product
   add r9, rax
   adc r10, rdx
-  jo .L3                               # past i128: the interpreter stops here too
+  jo .L3                               # past i128: the old rule, see above
   add rcx, 8
   add rsi, rdi
   sub r8, 1
@@ -2118,20 +2144,16 @@ rt.raw.dot_i64:
 
 - **At the end,** the sum fits `i64` if the high word only repeats the low word's sign. It fits
   `u64` if the high word is 0. The narrower types compare the low word with their range too.
-- **Where the seed itself stops.** Its 128-bit number is signed, so `@` can pass 2^127 - 1. For
-  `i64` that takes two products of -2^63 × -2^63, and for `u64` a single product can do it. The seed
-  stops at that step, even if later terms would come back, and so does `jo` here (and `js` for
-  `u64`). `i32` and `u32` products can't get there, and neither can any `sum`, which would need 2^64
-  terms.
+- **Where the old rule stopped.** `jo` here, and `js` for `u64`, stop when a sum passes 2^127 - 1. For
+  `i64` that takes two products of -2^63 × -2^63, and for `u64` a single product can do it. `i32` and
+  `u32` products can't get there, and neither can any `sum`, which would need 2^64 terms.
 - **The error is at the `sum` or `matmul` op,** with the place of the whole expression. Its number
-  is the exact value of the first element, in row order, that doesn't fit. If any element passed 128
-  bits, that is reported before all others, and the message says
-  170141183460469231731687303715884105727, 2^127 - 1. So a kernel computes all elements, remembers
-  the first that doesn't fit, and stops at once only for the second case.
+  is the exact value of the first element, in row order, that doesn't fit. For weak integers it goes by
+  the three cases of [section 4](#4-values). An element past 128 bits is no longer reported before the
+  others (run).
 
-Run: this loop, assembled, gave the exact answer or the right stop for 3,003 rows of up to 6
-products, 2,262 of which must stop. It returns 1 in `rdx` for both kinds of stop. The real one also
-returns the two words and which kind it was, for the message.
+Run, with the old rule: this loop, assembled, gave the exact answer or the right stop for 3,003 rows of
+up to 6 products, 2,262 of which must stop. It returns 1 in `rdx` for both kinds of stop.
 
 `mean`, `norm` and `softmax` refuse integers. `max`, `min` and `argmax` need no accumulator.
 
@@ -2174,7 +2196,7 @@ which is exact, and the result is rounded once to the element type.
   before `exp`, or added to log(s).
 - The seed's code walks `@` row by row, and for each row over k and then j. Seen from one element,
   that is the rule above. Any loop order that keeps k rising for each element gives the same bits.
-- Integers are exact, so their order is free, apart from the stop at 128 bits in `@`.
+- Integers are exact, so their order is free.
 
 **The order inside an element.** These ops give the seed's bits only with the seed's own steps, each
 rounded (read in `builtins.rs` and `rng.rs`):
@@ -2299,7 +2321,7 @@ four numbers, in both types and both ways.
 
 | Part | In | Tested |
 |---|---|---|
-| Decimal text of integers up to 128 bits and of floats, `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
+| Decimal text of integers up to 128 bits (longer ones for the errors of `@`, with increment 8) and of floats, `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
 | Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
 | `copy`, `copy_up`, `fill`, the processor check, one stub for each Windows function, the kernels of increment 8 | Assembly text, `runtime/raw.s` | Natively |
 | `_start`, since it calls the program's initializers | Printed by the backend | Natively |
@@ -2576,7 +2598,7 @@ other.
 
 ### Up to increment 7
 
-Section 6 of the [assembly contract](assembly.md), draft 8, lists every instruction in this document
+Section 6 of the [assembly contract](assembly.md) lists every instruction in this document
 with the increment that needs it first. For AVX2 and F16C it refers to the table below. **What
 neither of them names, an instruction or a form of one, is an error of the assembler.** `adc`, `sbb`
 and `imul` with one operand are there for increment 2: results of two words, in `pow`, mixed signs
@@ -2939,13 +2961,14 @@ the largest frame that the backend accepts.
 
 `argmax`, `len`, `eq` and `convert` on the small tensors of D11 come in 5, and on all others in 8.
 `and` and `or` stand only for `&&` and `||` between tensors. Between two `bool`s these are an `if`
-in the IR (run by the coordinator).
+in the IR (run separately).
 
 ## 13. What was checked
 
 Everything ran on one machine: Windows 11 build 26300, x86-64 with AVX2, other work running beside
 it. "The seed" is the release build of 17c4f1f, but of a24b0b4 in the rows for the model of section
-6, for the third net, and for pipes, paths and `randint`. **Not run anywhere:** Linux, macOS,
+6, for the third net, and for pipes, paths and `randint`, and in the last row of 20619d9,
+whose source is that of `main` at d9fe969. **Not run anywhere:** Linux, macOS,
 another processor, a debug build of the seed.
 
 **The assembly in this document.** A script copied it from the files that were run, changed its
@@ -2987,15 +3010,16 @@ reads another syntax and may choose other encodings.
 | Constants beside a halfway point, all six float types | 30 constants and `parse` of the same digits in the seed, against exact fractions in Python. What the way through `f32` or `f64` gives, also run | All right. Through another type, 18 of the 30 are wrong |
 | The shortest text of a narrow number | All 64,631 positive finite numbers, each candidate read once and through `f64`, in Python | The same text |
 | `near`, `floor`, `ceil` | Every `f32` in Rust; 60,014 `f64` in Efe | None different |
-| The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** (draft PR 42, commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
+| The table of AVX2 and F16C forms | Each of its 51 example lines assembled with `ml64` and read back with `dumpbin`. **`llvm-mc` 22.1.2 in CI** ([#42](https://github.com/mertefesensoy/efe/pull/42), a probe that never merges, at commit 989dd7d), its bytes compared with those worked out from the processor manual | All accepted, all bytes equal |
 | Powers, mixed integer types, weak integers, and which error of a tensor comes first | In the seed, each example that section 10 marks as run | As in section 10 |
-| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type. For enums and bare names, the second check ran about 50 and the coordinator 27 more. For the names of structs, enums and layers, with and without brackets, another 168, with the seed of a24b0b4 | As in section 5 |
+| Empty containers | 16 programs in the seed that pass one, through untyped code, to a place of another item type. For enums and bare names, the second check ran about 50 and a separate run 27 more. For the names of structs, enums and layers, with and without brackets, another 168, with the seed of a24b0b4 | As in section 5 |
 | The size of a list that grows | Worked out by a script, for items of 1, 8 and 16 bytes and five first lengths | 12,582,912 bytes at most for a million `i64`, and 1.05 items copied for each |
 | `raw.text` and `raw.node` | Type-checked and lowered by the seed | As written |
-| Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | As in the table of section 5. For F16 the coordinator also ran 198 pairs of map and key |
+| Map lookups through `unknown` | 31 one-line programs in the seed: numbers, weak numbers, lists, enums, ranges and empty maps as keys | A wrong key was found if the map held an equal number, which decision 305 has changed since. For F16, 198 pairs of map and key were run separately |
 | Weak lists at typed places | Five kinds of place, in the seed | Converted at each |
 | Every Efe example, and the IR quoted | Type-checked, run and lowered with the seed | |
 | Layout sums, frame sizes, instructions against the tables, every IR form against the increments | A script, which was seen to fail for a wrong entry of each kind. It compares kinds of operands (register, memory, number), not their sizes, and for moves between register classes, conversions and jumps only the name. | |
+| **After the review:** what sections 4, 5, 6 and 10 now say of large weak integers, `@` past 128 bits, map keys, two sizes for one parameter, and F19 | 57 small programs in the seed of 20619d9, each compared with what the text says | All as it says. The checks above weren't repeated, and their figures belong to the seeds named there |
 
 **What the model of section 6 leaves out.** It takes parts out of their places only where the read,
 the call and the write stand in one straight piece of code, which is less than `moves.rs` does. It
@@ -3041,7 +3065,7 @@ are for good:** a pipe that doesn't wait, and a stderr that can't be written
 
 ### What increment 1 changed
 
-The plan for increment 1 (`docs/implementations/2026-12-24-backend-increment-1.md`) departs from the
+The plan for increment 1 (`docs/implementations/2026-12-24-backend-increment-1.md`, which comes with it) departs from the
 reviewed version of this document in 16 points, under these numbers. **The owner accepted all of
 them on 2026-12-24,** and the text above has them. Eight change the design:
 
@@ -3073,6 +3097,22 @@ The other eight say what comes later, or correct an error:
 **Three more known differences belong beside 7 and 8,** found after the plan: letters outside ASCII on
 a console, until increment 3; and for good, a pipe that doesn't wait, and a stderr that can't be
 written (sections 11 and 12).
+
+### What `main` decided after the review
+
+The review read this text as it stood at f41bc70. `main` has decided more since, up to the freeze of
+`efe-ir 1`. The numbers are those of `memory/MEMORY.md`.
+
+| Decision | What it says | Here |
+|---|---|---|
+| 305 | A lookup takes the keys that a write could store | In [section 5](#5-layouts). The rule was here already, and the seed has it now |
+| 308 | Types are compared at any depth, and without recursion | To work in with increment 7 |
+| 309 | `matmul` and `unembed` add to `0.0` | Was here already ([section 10](#10-numbers)) |
+| 310, 311 | `==` of two maps looks for all keys first. Then it compares the values in the left map's order, each one completely before the next. Keys compare by what they hold, not by the types they carry | To work in with increment 5 |
+| 312 | `remove` of an `unknown` prints `unknown` and takes any key. A container of the wrong kind is a proper error | To work in with increment 7 |
+| 313 | The value alone decides whether a weak integer is an `i64` or a `u64` | In sections [4](#4-values) and [10](#10-numbers), needed from increment 2 on |
+| 314 | Weak arguments, and weak items of containers, settle an element type `E` together, and then have it | To work in with increments 7 and 8 |
+| 315 | `@` on integers is exact, and its error names the exact number | **The rule here is out of date.** [Section 10](#exact-integer-sums) says what increment 8 has to meet |
 
 ### Risks
 
@@ -3106,7 +3146,6 @@ written (sections 11 and 12).
    pass 5,000, so that nothing need be counted.
 7. **Section 10, the order of additions:** is any reduction missing, and does a lane anywhere touch
    two terms of one result?
-8. **Section 10, exact sums:** the bounds for one word, and the two places where the seed stops at
-   128 bits.
+8. **Section 10, exact sums:** the bounds for one word. How `@` adds past 128 bits isn't designed yet.
 9. **D10:** arguments on the stack are simple and slower than registers. Is there a reason to regret
    it that a whole-program compiler can't fix later?
