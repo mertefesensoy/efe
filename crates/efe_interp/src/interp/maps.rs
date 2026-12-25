@@ -192,6 +192,10 @@ impl Interp<'_, '_> {
         found: bool,
     ) -> Option<Fail> {
         let plain = matches!(key, Value::Tensor(_) | Value::Str(_));
+        // A key that lost a part equals none, so it would only seem to be missing.
+        if !found && !plain && crate::map::holds_moved(key) {
+            return Some(Fail::moved());
+        }
         if (found && plain && map.key.flags & WEAK == 0) || self.typed_lookup(at.0, at.1) {
             return None;
         }
@@ -245,7 +249,10 @@ impl Interp<'_, '_> {
 
     /// The error for a key a map doesn't hold, naming it (decision 164).
     pub(super) fn missing_key(&self, key: &Value) -> Fail {
-        let shown = crate::format::nested_text(key, self.m);
+        let shown = match crate::format::nested_text(key, self.m) {
+            Ok(shown) => shown,
+            Err(moved) => return moved,
+        };
         Fail::new(format!("the key {shown} isn't in this map"))
             .hint("test it with `has(m, k)`, or read it with `get(m, k)` or `get_or(m, k, d)`")
     }

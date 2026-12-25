@@ -1062,7 +1062,8 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Map(_) => "map".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
-        Value::Moved(_) => "<moved>".to_owned(),
+        // No op gets one as an operand (`Interp::get`), and `==` stops at one.
+        Value::Moved(_) => "a value that moved".to_owned(),
     }
 }
 

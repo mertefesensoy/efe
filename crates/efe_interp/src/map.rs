@@ -337,6 +337,27 @@ pub fn hash(key: &Value) -> u64 {
     h
 }
 
+/// True if a part of `key` moved out, which only a wrong move analysis can cause
+/// ([`crate::error::Fail::moved`]). A walk like [`hash`]'s.
+#[must_use]
+pub fn holds_moved(key: &Value) -> bool {
+    let mut work: Vec<&Value> = vec![key];
+    while let Some(v) = work.pop() {
+        match v {
+            Value::Moved(_) => return true,
+            Value::Enum(e) => work.extend(e.fields.iter()),
+            Value::Struct(a) => work.extend(a.fields.iter()),
+            Value::List(l) => {
+                if let Items::Values(v) = &l.items {
+                    work.extend(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Two numbers in a key equal: scalars of one type and one value. An integer without a type
 /// yet equals the same integer of any type. A float is never in a key (decision 163).
 fn number_eq(p: &Tensor, q: &Tensor) -> bool {
