@@ -1054,9 +1054,10 @@ fn with_record(record: &[u8], entries: &[[i32; 3]]) -> String {
 /// Records that the writer takes: the bytes of `.xdata`, and the table of functions.
 fn right_records() -> Vec<(Vec<u8>, Vec<[i32; 3]>)> {
     let many = |last: usize| {
-        // 255 steps at one place, and the 2 bytes after them.
+        // 255 steps, of which 253 make the frame larger at one place, and the 2 bytes after them.
         let mut b = vec![1, 4, 255, 5];
-        (0..256).for_each(|_| b.extend([4, 3]));
+        (0..253).for_each(|_| b.extend([4, 0xF2]));
+        b.extend([4, 3, 1, 0x50, 9, 9]);
         b.truncate(last);
         b
     };
@@ -1068,13 +1069,17 @@ fn right_records() -> Vec<(Vec<u8>, Vec<[i32; 3]>)> {
             vec![1, 4, 2, 5, 4, 3, 1, 0x50, 1, 0, 0, 0],
             vec![[0, 4, 0], [4, 5, 8]],
         ),
-        // Each kind alone. The 2 bytes after an odd number of steps can have any value.
+        // The kinds 0 and 2 alone. The 2 bytes after an odd number of steps can have any value.
         (vec![1, 1, 1, 0, 1, 0x50, 0xFF, 0xFF], all.clone()),
         (vec![1, 4, 1, 0, 4, 0x42, 9, 9], all.clone()),
-        (vec![1, 4, 1, 5, 4, 3, 0, 0], all.clone()),
-        // All three, with kind 3 in the middle and at the end.
+        // All three, and kind 3 twice.
         (vec![1, 8, 3, 5, 8, 0x42, 4, 3, 1, 0x50, 0, 0], all.clone()),
-        (vec![1, 4, 2, 5, 4, 0x50, 3, 3], all.clone()),
+        (vec![1, 4, 3, 5, 4, 3, 4, 3, 1, 0x50, 0, 0], all.clone()),
+        // Without a frame register, any register is pushed in any step.
+        (
+            vec![1, 4, 3, 0, 4, 0x50, 2, 0x42, 1, 0x40, 0, 0],
+            all.clone(),
+        ),
         // Two steps at one place, and a last step before the end of the prologue.
         (vec![1, 4, 2, 5, 4, 3, 4, 0x50], all.clone()),
         (vec![1, 9, 2, 5, 4, 3, 1, 0x50], all.clone()),
@@ -1161,22 +1166,24 @@ fn broken_records() -> Vec<Broken> {
     // The third step isn't after the prologue, nor after the first one.
     let third = [1, 8, 3, 5, 8, 0x42, 1, 0x50, 2, 3, 0, 0];
     add(&third, &all, &up(3, 2, 1), 1);
-    // A frame register that no step sets, without steps and with both other kinds.
-    for register in [1, 5, 15] {
-        let why = format!("names the frame register {register}, and no step of kind 3 sets it");
-        add(&[1, 0, 0, register], &all, &why, 1);
-        let other = [1, 4, 2, 0x10 + register, 4, 0x42, 1, 0x50];
-        add(&other, &all, &why, 1);
-    }
+    // `rbp` that no step sets, without steps and with both other kinds.
+    let why = "names the frame register 5, and no step of kind 3 sets it";
+    add(&[1, 0, 0, 5], &all, why, 1);
+    add(&[1, 4, 2, 0x15, 4, 0x42, 1, 0x50], &all, why, 1);
     // The step without a register, first and last. The upper bits don't name one.
     let why = "has a step of kind 3, and names no frame register";
     add(&[1, 4, 2, 0, 4, 3, 1, 0x50], &all, why, 1);
     add(&[1, 4, 2, 0x10, 4, 0x50, 1, 3], &all, why, 1);
-    // Another register than 5, right beside it and at both ends, with its step first and last.
+    // Another register than 5, right beside it and at both ends, with its step first, last and
+    // not at all.
     for register in [1, 4, 6, 15] {
         let why = format!("names the frame register {register}, and it must be 5, which is rbp");
         add(&[1, 4, 2, register, 4, 3, 1, 0x50], &all, &why, 1);
         add(&[1, 4, 2, 0x50 + register, 4, 0x50, 1, 3], &all, &why, 1);
+        add(&[1, 0, 0, register], &all, &why, 1);
+    }
+    for (record, why) in other_prologues() {
+        add(&record, &all, &why, 1);
     }
     // One byte more than the function has. Two functions share the second record, and only
     // the second one is too short for it.
@@ -1185,6 +1192,66 @@ fn broken_records() -> Vec<Broken> {
     add(&good, &[[0, 4, 0], [16, 19, 0]], why, 2);
     let why = "has a prologue of 64 bytes, and the function has 63";
     add(&[1, 64, 0, 0], &all, why, 1);
+    out
+}
+
+/// Records with the frame register 5 that don't fit `push rbp; mov rbp, rsp`, and what is wrong
+/// with each. The first four parts here break one part of the rule only.
+fn other_prologues() -> Vec<(Vec<u8>, String)> {
+    let offset =
+        |n: u8| format!("has the frame offset {n}, and with a frame register it must be 0");
+    let last = |step: usize| {
+        format!(
+            "has no push of register 5 in step {step}, and with a frame register the last step, \
+             which is the first in the code, must be one"
+        )
+    };
+    let before = |kind: u8, step: usize| {
+        format!(
+            "has kind {kind} in step {step}, and with a frame register the step before the last \
+             must have kind 3"
+        )
+    };
+    let push = |register: u8, step: usize| {
+        format!(
+            "pushes register {register} in step {step}, and with a frame register only the last \
+             step may be a push"
+        )
+    };
+    let mut out = Vec::new();
+    // The offset, at both ends and in the middle.
+    for n in [1, 8, 15] {
+        out.push((vec![1, 4, 2, 0x10 * n + 5, 4, 3, 1, 0x50], offset(n)));
+    }
+    // The last step: a push of another register, of `r13` too, whose number ends in the same
+    // three bits, and another kind, also with a 5 beside it.
+    for does in [0x00, 0x30, 0x40, 0x60, 0xD0, 0x02, 0x52, 0x03, 0x53] {
+        out.push((vec![1, 4, 2, 5, 4, 3, 1, does], last(2)));
+    }
+    // The step before it, after one of kind 3.
+    out.push((vec![1, 4, 3, 5, 4, 3, 2, 0x42, 1, 0x50, 0, 0], before(2, 2)));
+    // Another push, in the first step, in a middle one and in the last that isn't one of the two.
+    out.push((vec![1, 4, 3, 5, 4, 0x40, 4, 3, 1, 0x50, 0, 0], push(4, 1)));
+    for (at, register) in [(0, 15), (1, 0), (2, 5)] {
+        let mut record = vec![1, 8, 5, 5, 8, 2, 8, 3, 8, 2, 4, 3, 1, 0x50, 0, 0];
+        record[5 + 2 * at] = register << 4;
+        out.push((record, push(register, at + 1)));
+    }
+    // More than one part. The message is that of the first: the offset, the end, the pushes.
+    out.push((vec![1, 4, 2, 0x25, 4, 0x50, 1, 3], offset(2)));
+    out.push((vec![1, 4, 1, 5, 4, 3, 0, 0], last(1)));
+    out.push((vec![1, 4, 2, 5, 4, 0x50, 3, 3], last(2)));
+    out.push((
+        vec![1, 4, 4, 5, 4, 3, 4, 0x30, 1, 0x30, 1, 0x50],
+        before(0, 3),
+    ));
+    // 255 steps, all of kind 3, and the same with a push of `rbx` right before the last two.
+    let mut many = vec![1, 4, 255, 5];
+    (0..256).for_each(|_| many.extend([4, 3]));
+    out.push((many.clone(), last(255)));
+    many[4 + 2 * 252 + 1] = 0x30;
+    many[4 + 2 * 254 + 1] = 0x50;
+    out.push((many, push(3, 253)));
     out
 }
 
@@ -1323,6 +1390,11 @@ fn broken_at_each_place() -> Vec<Broken> {
                     3,
                     4,
                     "names the frame register 4, and it must be 5, which is rbp".to_owned(),
+                ),
+                (
+                    3,
+                    0x15,
+                    "has the frame offset 1, and with a frame register it must be 0".to_owned(),
                 ),
                 (
                     4,
@@ -1519,15 +1591,16 @@ fn a_frame_register_other_than_rbp_is_refused() {
     on_large_stack(|| {
         let folder = Folder::new("registers");
         for register in 0..16 {
-            // The upper four bits aren't the register: 0x50 is a 5 in the wrong half. With `rbp`
-            // they are the frame's offset, and no test asks for one other than 0.
+            // The upper four bits aren't the register: 0x50 is a 5 in the wrong half.
             for upper in [0, 0x50] {
                 let mut record = BACKEND;
                 record[3] = upper + register;
                 let text = with_record(&record, &[[0, 63, 0]]);
                 let why = match register {
                     0 => "has a step of kind 3, and names no frame register".to_owned(),
-                    5 if upper != 0 => continue,
+                    5 if upper != 0 => {
+                        "has the frame offset 5, and with a frame register it must be 0".to_owned()
+                    }
                     5 => {
                         let file = folder.write(&text).expect("rbp is allowed");
                         matches(&object(&text), &file).expect("a sound program");
@@ -1667,6 +1740,101 @@ fn the_programs_that_crashed_or_never_ended_are_refused() {
             let text = FRAMES.replacen(record, other, 1) + end;
             let error = folder.write(&text).expect_err(&why);
             assert_eq!(error, format!(": {why}"));
+        }
+    });
+}
+
+/// `frames.s` with another record for all of its functions.
+fn frames_with(record: &[u8]) -> String {
+    let own = "section .xdata align 4 size 8\n  01 04 02 05 04 03 01 50\n";
+    assert_eq!(FRAMES.matches(own).count(), 1);
+    let other = format!(
+        "section .xdata align 4 size {}\n{}",
+        record.len(),
+        rows(record)
+    );
+    FRAMES.replacen(own, &other, 1)
+}
+
+/// `rbp` is set twice, and found right both times.
+const SET_TWICE: [u8; 12] = [1, 4, 3, 5, 4, 3, 4, 3, 1, 0x50, 0, 0];
+
+/// 13 more programs of the independent check, all `frames.s` with another record, and what each
+/// did on Windows before the third refusal. Its functions begin with `push rbp; mov rbp, rsp`,
+/// and most of the records say something else. None of the broken programs is run here.
+#[test]
+fn records_for_another_prologue_and_what_becomes_of_them() {
+    let offset =
+        |n: usize| format!("has the frame offset {n}, and with a frame register it must be 0");
+    let last = |step: usize| {
+        format!(
+            "has no push of register 5 in step {step}, and with a frame register the last step, \
+             which is the first in the code, must be one"
+        )
+    };
+    let push = |register: usize, step: usize| {
+        format!(
+            "pushes register {register} in step {step}, and with a frame register only the last \
+             step may be a push"
+        )
+    };
+    let mut long = vec![1, 4, 254, 5];
+    (0..251).for_each(|_| long.extend([4, 0xF2]));
+    long.extend([4, 0x30, 4, 3, 1, 0x50]);
+    let refused: [(&str, Vec<u8>, String); 11] = [
+        // `rsp` in place of `rbp`: it never ended. Beside it: 0xC0000005. Before the `mov` it did
+        // no harm, and is refused because every push is, except the one of `rbp`.
+        ("rsp", vec![1, 4, 2, 5, 4, 3, 1, 0x40], last(2)),
+        (
+            "rsp too",
+            vec![1, 4, 3, 5, 4, 3, 1, 0x50, 1, 0x40, 0, 0],
+            last(3),
+        ),
+        (
+            "rsp, harmless",
+            vec![1, 4, 3, 5, 4, 0x40, 4, 3, 1, 0x50, 0, 0],
+            push(4, 1),
+        ),
+        // The frame register set after the push, besides and only there. Neither ended.
+        (
+            "set again",
+            vec![1, 4, 3, 5, 4, 3, 1, 0x50, 1, 3, 0, 0],
+            last(3),
+        ),
+        ("set late", vec![1, 4, 2, 5, 4, 0x50, 4, 3], last(2)),
+        // A frame offset. Neither ended.
+        ("offset 1", vec![1, 4, 2, 0x15, 4, 3, 1, 0x50], offset(1)),
+        ("offset 15", vec![1, 4, 2, 0xF5, 4, 3, 1, 0x50], offset(15)),
+        // `rbx`, or no push. They never ended, or ended with 0xC0000005.
+        ("rbx", vec![1, 4, 2, 5, 4, 3, 1, 0x30], last(2)),
+        (
+            "rbx too",
+            vec![1, 4, 3, 5, 4, 3, 1, 0x50, 1, 0x30, 0, 0],
+            last(3),
+        ),
+        ("rbx after 251 steps", long, push(3, 252)),
+        ("no push", vec![1, 4, 1, 5, 4, 3, 0, 0], last(1)),
+    ];
+    // Without a frame register the record says that the function has no frame at all. This
+    // program ended with 0xC0000005. The writer doesn't compare a record with the code, and a
+    // function without a frame needs this record, so it can't refuse it.
+    let written = [SET_TWICE.to_vec(), vec![1, 0, 0, 0]];
+    on_large_stack(|| {
+        let folder = Folder::new("prologues");
+        for (name, record, why) in &refused {
+            let error = folder.write(&frames_with(record)).expect_err(name);
+            assert_eq!(
+                error,
+                format!(
+                    ": the unwind record of entry 1 of .pdata {why} (line 131 of the assembly text)"
+                ),
+                "{name}"
+            );
+        }
+        for record in &written {
+            let text = frames_with(record);
+            let file = folder.write(&text).expect("it is allowed");
+            matches(&object(&text), &file).expect("a sound program");
         }
     });
 }
@@ -2515,14 +2683,16 @@ fn walks_the_stack(folder: &Folder, name: &str, text: &str) {
     check(&found[at..], &callers);
 }
 
-/// The record as it is, and completed by the two relocations that are allowed in it: they
-/// stay right although Windows moves the program.
+/// With the record that the backend writes, with one that sets `rbp` twice, and with the first
+/// one completed by the two relocations that are allowed in it: they stay right although Windows
+/// moves the program.
 #[cfg(windows)]
 #[test]
 fn windows_walks_the_stack_by_the_unwind_tables() {
     on_large_stack(|| {
         let folder = Folder::new("frames");
         walks_the_stack(&folder, "frames", FRAMES);
+        walks_the_stack(&folder, "frames set twice", &frames_with(&SET_TWICE));
         for (field, how, symbol) in COMPLETED {
             let [a, b, c, d] = field.to_le_bytes();
             let record = format!("  01 04 02 05 {a:02x} {b:02x} {c:02x} {d:02x}\n");
@@ -3030,7 +3200,7 @@ fn with_a_record_changed(r: &mut R, text: &str) -> String {
 }
 
 /// A part of each message about a broken unwind record.
-const RECORD_FAULTS: [&str; 10] = [
+const RECORD_FAULTS: [&str; 14] = [
     "has a header of 4 bytes",
     "starts with the byte",
     "bytes with its steps",
@@ -3040,6 +3210,10 @@ const RECORD_FAULTS: [&str; 10] = [
     "and no step of kind 3 sets it",
     "names no frame register",
     "and it must be 5, which is rbp",
+    "with a frame register it must be 0",
+    "with a frame register the last step",
+    "with a frame register the step before",
+    "with a frame register only the last",
     "has a prologue of",
 ];
 

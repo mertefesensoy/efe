@@ -365,8 +365,11 @@ impl Image<'_> {
     /// Checks the unwind record at `rva` for a function of `length` bytes: 4 bytes, and 2
     /// for each step of the prologue, from the last to the first. An odd number of steps is
     /// followed by 2 more bytes. A step has the place where it ends, and what it does: it
-    /// pushes a register (0), makes the frame larger (2) or sets the frame register (3), which
-    /// is the register 5, `rbp`.
+    /// pushes a register (0), makes the frame larger (2) or sets the frame register (3).
+    ///
+    /// A record without a frame register sets none. One with it describes code that begins with
+    /// `push rbp; mov rbp, rsp`, so its list ends with these two, the other way round. The rest
+    /// may set the register again or make the frame larger, but pushes nothing.
     fn record(&self, s: &Section, rva: usize, length: usize) -> Result<(), String> {
         let at = rva.checked_sub(s.rva).filter(|at| at + 4 <= s.size);
         let at = at.ok_or_else(|| format!("the unwind record {rva:#x} isn't in .xdata"))?;
@@ -378,25 +381,24 @@ impl Image<'_> {
             return Err(format!("the unwind record {rva:#x} is too long"));
         }
         let steps = b[4..].chunks_exact(2).take(usize::from(b[2]));
-        let (ends, kinds): (Vec<u8>, Vec<u8>) = steps.map(|s| (s[0], s[1] & 0xF)).unzip();
-        if let Some(kind) = kinds.iter().find(|k| ![0, 2, 3].contains(*k)) {
+        let (ends, does): (Vec<u8>, Vec<_>) =
+            steps.map(|s| (s[0], (s[1] & 0xF, s[1] >> 4))).unzip();
+        if let Some((kind, _)) = does.iter().find(|(k, _)| ![0, 2, 3].contains(k)) {
             return Err(format!("the unwind record {rva:#x} has a step {kind}"));
         }
         if ends.first() > Some(&b[1]) || ends.windows(2).any(|w| w[0] < w[1]) {
             return Err(format!("the unwind record {rva:#x} has steps out of order"));
         }
-        if kinds.contains(&3) != (b[3] & 0xF != 0) {
-            return Err(format!(
-                "the unwind record {rva:#x} has a frame register or its step without the other"
-            ));
+        match (b[3] & 0xF, b[3] >> 4, does.as_slice()) {
+            (0, _, all) if all.iter().all(|(kind, _)| *kind != 3) => Ok(()),
+            (5, 0, [rest @ .., (3, _), (0, 5)]) if rest.iter().all(|(kind, _)| *kind != 0) => {
+                Ok(())
+            }
+            (register, offset, _) => Err(format!(
+                "the unwind record {rva:#x} doesn't fit a function with the frame register \
+                 {register} at the offset {offset}"
+            )),
         }
-        let register = b[3] & 0xF;
-        if ![0, 5].contains(&register) {
-            return Err(format!(
-                "the unwind record {rva:#x} names the register {register}, not rbp"
-            ));
-        }
-        Ok(())
     }
 
     /// Checks the other data directories and reads the import tables. The block of tables
