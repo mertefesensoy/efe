@@ -44,7 +44,7 @@ inside one of them.
 | `runtime/fail.efe` | The message of `+` on `i64`, and internal errors (S4). |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the 26 tests for every system (S1 to S5). Since the check: the eight bytes of the unwind record. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. |
-| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check two more, `reports_from_two_files` and `stdout_goes_out_late`. |
+| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -359,7 +359,7 @@ increment 3 on.** If it should happen now, R1 to R4 go to the second agent.
 | R1 | `uint`, `bool`, `()`, labels, an empty `print` (the slice refuses it with ``can't compile `print` without a value yet``), text with quotes, tabs, NUL and letters outside ASCII | `values` |
 | R2 | Every message of section 12's table, with its hint | `stops`: each op and type on both sides of each limit. For products also both sides of 2^127, and the largest one |
 | R3 | The report, where `reports` and `reports_from_two_files` don't have it yet: tabs, wide letters, an expression over several lines, CRLF, a lone CR, a byte-order mark, gutters of one to three digits, modules, 0, 1, 10, 11 and 12 callers. With 11 the last line is `= note: and 1 more call`, without the `s`, and with 12 `and 2 more calls` (run). An internal error, from a runtime with a fault put in for the test, and a second one while the first is reported | `stops`, `modules`, `calls` |
-| R4 | Writing: more than the buffer holds, a closed pipe, no stdout, one that can't be written, a report after output that is still in the buffer | `values` and `stops`, with the handles that the test gives them |
+| R4 | Writing: more than the buffer holds, a closed pipe, no stdout, one that can't be written | `values` and `stops`, with the handles that the test gives them |
 | G2 | The call limit, and when it isn't counted. The refusals for blocks and for the stack, for which `cut.efe` gives the `N` of each function in `raw.s` along, both with the one walk over the call graph that section 4 describes | `calls`: `down(999)`, `down(1000)`, two functions that call each other, `main` calling itself, directly and through another function. "Blocks and stack" below |
 | G3 | Stack probes, up to eight pages and as a loop. The field `options` of `Input`, by which a test gives a function a larger frame | Text for `N` of 4,080, 4,096, 32,768 and 36,864. `frames`: 65,968 bytes at 900 calls, as section 8 asks. Without the probes it must crash. Every `sub rsp` in `raw.s` is at most 4,080 |
 | G4 | The third net for counts | The accepted and the refused functions that the design's author used, and the real runtime |
@@ -537,9 +537,9 @@ calls, against the maximum over all chains of calls. `main` was on a cycle in 19
 - **backend-14. `cut.efe` is a file of its own,** and strict: it wants the prologue and the epilogue spelled in one way, takes only calls of Windows and of `raw.s`
   itself, and stops at the first line that breaks a rule. A `call rt.…` of a function in Efe, which the plan allowed, is refused: no stub needs it, and the check for a cycle in the
   runtime doesn't see such a call.
-- **backend-15. Whether stdout goes out at each line end is decided in one function,** `line` in `output.efe`. So far it goes out when the buffer is full, before a
-  report, and at the end. The owner may still choose lines, as in the interpreter, and that would be one more line there. What a user can see of it is the fifth of the
-  [known differences](#known-differences-from-the-interpreter).
+- **backend-15. When stdout goes out is decided in one function,** `line` in `output.efe`: at the end of each `print`, in one write if it fits the buffer. The owner
+  decided that on 2026-12-25. Before, it went out when the buffer was full, before a report, and at the end. Why, and what it costs, is under
+  [Each `print` goes out at once](#each-print-goes-out-at-once).
 - **backend-16. While an error is reported, the handle of stdout in the runtime's variables is 0.** That tells `flush` that nothing more can be said if
   stderr can't be written. A comparison of both handles wouldn't do, since a parent process can give one handle for both.
 - **backend-17. An exact result has a sign and 128 bits,** as two words and nine digits at a time (`wide.efe`). A sum of two `i64`s needs 65 bits: -2^63 - 2^63 is -2^64.
@@ -623,8 +623,8 @@ The plan doesn't touch what a division leaves behind in weak integers (F18), nor
 native line written down. After a write that gives 0 there is no number, and the line is always `error: cannot write to stdout: failed to write the buffered data`. For 8, `efe run` stops with ``error: `main` takes no program arguments`` (run). A test pins that a native program
 ignores them, so it has to be changed when increment 5 comes.
 
-**A third one stays for good:** on a pipe that doesn't wait (`PIPE_NOWAIT`), a native program can stop with the line above where the interpreter goes on, because
-it writes up to 65,536 bytes at once (section 11), and the other way round, because the interpreter writes earlier. It takes an unusual parent process, and no test compares it.
+**A third one stays for good:** on a pipe that doesn't wait (`PIPE_NOWAIT`), a program stops with the line above if the reader is too slow. The
+native program is faster, and the interpreter writes some `print`s in parts, so one can stop where the other goes on (section 11). It takes an unusual parent process, and no test compares it.
 
 **Until increment 3, a console may show letters outside ASCII wrongly** (section 11). The program writes UTF-8 through `WriteFile`, and `WriteConsoleW` comes later. In a pipe or a file the bytes are right. Nothing was tried on
 a console.
@@ -637,20 +637,6 @@ a console.
 | Stdout and stderr | 101 | 2, the status for an error of stdout |
 
 The test `streams` pins 3 and 2. For the first it also compares stdout. The first row was reported with the slice, the second came with the independent check.
-
-**A fifth one was found by the independent check: stdout goes out late. The owner decides whether it stays,** and until then the behaviour isn't touched. The
-interpreter writes each line at once. A native program writes when 65,536 bytes are full, before a report, and at the end (backend-15). That has two effects:
-
-| What happens | `efe run` | Native |
-|---|---|---|
-| **Another exit status.** A program prints a line, computes for some seconds, prints another line and stops with an error. Its reader closes the pipe after the first line, as `head -n 1` does (10 runs each) | Status 0 and nothing on stderr. The second line meets a reader that is gone, which is no error | Status 3 and the report. Both lines go out together before it, while the reader is still there |
-| **Lost output.** A program like it is ended from outside while it computes (one run each) | Stdout has the first line | Stdout is empty |
-
-It needs no unusual parent process. It will show more often from increment 2 on, when loops can run for minutes (expected). So the design's sentence that a program whose
-reader leaves "ends quietly with status 0, as in the seed" doesn't hold here.
-
-**What the answer changes:** if stdout is to go out at each line end, `line` in `runtime/output.efe` gets the line `flush();`, and `NATIVE` gets the value of `QUIET` in the test
-`stdout_goes_out_late`. Tried in the committed sources and undone: with the first change alone, that test fails and the other 40 pass. With both, all 15 of `backend_run` pass, and that test five more times. With 10 runs of a release build, status 0 and nothing on stderr, as in the interpreter. The checker measured about 2 millionths of a second more for each line into a pipe, and 7 into a file, on a busy machine.
 
 ### Questions about the design
 
@@ -758,7 +744,7 @@ The check of 3045607 found no program that is compiled wrongly, and none that th
 
 | Finding | Now |
 |---|---|
-| 1. The late stdout | The fifth known difference, and the test `stdout_goes_out_late`. The behaviour is as before |
+| 1. The late stdout | First a fifth known difference with a test. Then the owner decided it: see [below](#each-print-goes-out-at-once) |
 | 2. This page described an interface that wasn't built | Corrected above, each row of the review's table, and what is only planned has its piece. Two more statements of the same kind were found on the way: that the backend takes `N` from `raw.s`, and that a program may have a `str` anywhere |
 | 3. No test looked at the unwind record | `well_formed` compares its eight bytes, in every text that a native test runs and in that of `slice.efe` |
 | 4. Four wrong reports that no test noticed | `reports_from_two_files` |
@@ -783,7 +769,49 @@ loose. One wasn't noticed at first: a function without a `sub rsp` that takes th
 
 **Not checked:** the 51 earlier faults and the 36 random programs weren't repeated, since the backend prints the same as before: the whole text of `slice.efe`, with the runtime, is byte for
 byte that of 3045607 (compared), and the goldens didn't change. Nothing was run on
-Linux, macOS, another Windows or a console. The late stdout was timed on a busy machine: the test needs the reader to close its pipe within about a second.
+Linux, macOS, another Windows or a console.
+
+### Each `print` goes out at once
+
+**Why.** The check found that stdout went out late: when 65,536 bytes were full, before a report, and at the end. The interpreter writes each line at once. A user could see it
+in two ways, both without an unusual parent process:
+
+| What happens | `efe run` | Native, before | Native, now |
+|---|---|---|---|
+| **Another exit status.** A program prints a line, computes, prints another line and stops with an error. Its reader closes the pipe after the first line, as `head -n 1` does (5 runs each) | 0, no report | 3 and the report: both lines went out together, while the reader was still there | 0, no report |
+| **Lost output.** A program prints a line, computes for some seconds and is ended from outside meanwhile (native 5 runs each, the interpreter 3) | Stdout has the first line | Stdout was empty | Stdout has the first line |
+
+**The owner decided on 2026-12-25: as the interpreter does.** `line` in `runtime/output.efe` calls `flush` after the line end. So each `print` is one write, also with line ends inside.
+Only one that is longer than the buffer takes more. The interpreter needs two for a text with a line end inside, and for one of 3,000 bytes (seen in a pipe that keeps the writes apart,
+`_lead\probes\lead\lines\pieces.py`).
+
+*The other choice* was to keep the buffer, which is faster for very many lines.
+
+**What it costs.** 100,000 lines of 40 bytes, from start to exit. Medians of 11 runs that took turns, with the shortest and the longest:
+
+| | Into a file | Into a pipe that is read all the time |
+|---|---|---|
+| Native, before | 10.8 ms (10.0 to 13.5) | 9.0 ms (8.6 to 12.5) |
+| **Native, now** | **350.9 ms** (328.5 to 398.7) | **95.1 ms** (86.8 to 128.5) |
+| `efe run` | 497.4 ms (459.3 to 665.4) | 273.4 ms (269.2 to 280.4) |
+| A native program that prints nothing | 7.7 ms (7.3 to 9.6) | 7.0 ms (6.6 to 9.6) |
+
+So a line costs about 3.4 µs more into a file, and 0.9 µs into a pipe. The slice has no loops, so five functions call the next one ten times each. Windows 11, an i7-13650HX, Defender on, no other
+build or test running, the interpreter a release build of a24b0b4 (`time.py` in the same folder, with a reader in Python).
+
+**Tests.** `stdout_goes_out_after_each_print` was `stdout_goes_out_late`, and now expects 0 on both sides. In `writes_each_print_at_once` Windows takes only writes of 4 bytes, so a `print` in parts would stop
+the program, and so would two together. Two tests needed a change, because they relied on what stays in the buffer: `prints_more_than_the_buffer_holds` fills it
+with a single `print` now, and `reports_an_internal_error` looks at stdout by itself.
+
+**11 faults were planted,** one at a time (`plant.py` in the same folder), with 11 of the native tests after each. All were noticed: no write after a `print`; the line end, each value, or each line in a text by itself; no
+write before a report; a full buffer thrown away, filled with one byte too many (the program then runs forever), written without its last byte, or not emptied. The eleventh, no write in `rt.start.finish`, has no effect on
+a right program, since the buffer is empty there. It was noticed only because a test puts its own fault in that line. The call stays, so that nothing else depends on when `line` writes.
+
+**The whole suite** on the final code, a debug build on Windows, through `heavy.sh`: 1,265 passed, none failed, and 1 ignored, which isn't one of the backend's. `cargo fmt --all --check` and
+`cargo clippy --workspace --all-targets -- -D warnings` find nothing.
+
+**Not checked:** a console, Linux and macOS, where these tests don't run, and the times on another machine. The 51 and 39 earlier faults weren't planted again. The change was made by
+the lead, not by the slice's author, and nobody else has checked it yet.
 
 ## 7. Related Docs
 

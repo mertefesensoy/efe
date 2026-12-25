@@ -19,8 +19,9 @@ pub fn to_stdout(handle: u64) {
     raw.store64(raw.state() + 24, handle);
 }
 
-/// Writes what stdout still has. From here on the buffer goes to stderr, for the report of
-/// an error. A second call changes nothing but writes what the buffer holds.
+/// Writes what stdout still has, which is something only if a `print` failed halfway. From
+/// here on the buffer goes to stderr, for the report of an error. A second call changes
+/// nothing but writes what the buffer holds.
 pub fn to_stderr() {
     flush();
     raw.store64(raw.state() + 16, 0);
@@ -55,12 +56,13 @@ pub fn byte(b: u64) {
     raw.store64(raw.state() + 32, n + 1);
 }
 
-/// Ends a line of `print`. **Whether stdout goes out at each line end is decided here and
-/// nowhere else.** So far it doesn't: it goes out when the buffer is full, before the report
-/// of an error, and at the end. With a call of `flush` after the byte it would, as in the
-/// interpreter. A report ends its lines with `byte(10)`, so it goes out as a whole.
+/// Ends a `print`. **When stdout goes out is decided here and nowhere else:** at the end of
+/// each `print`, as in the interpreter, so a reader has everything that was printed so far. It
+/// is one write if it fits the buffer, also with line ends inside. A report ends its lines
+/// with `byte(10)`, so it goes out as a whole.
 pub fn line() {
     byte(10);
+    flush();
 }
 
 /// Adds the byte `b`, `n` times.

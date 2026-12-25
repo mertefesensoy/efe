@@ -292,19 +292,24 @@ fn reports_from_two_files() {
 
 // ----- What the interpreter doesn't have -----
 
-/// Runs a program with a runtime that has a fault: `new` in place of `old` in each file.
+const A_B: &str = "fn f() {\n    print(\"a\", \"b\");\n}\n\nfn main() { f(); }\n";
+
 fn with_fault(test: &str, faults: &[(&str, &str, &str)]) -> String {
+    show(&run_with_fault(test, A_B, faults))
+}
+
+/// Runs a program with a runtime that has a fault: `new` in place of `old` in each file.
+fn run_with_fault(test: &str, src: &str, faults: &[(&str, &str, &str)]) -> Output {
     let change = |path: &str, text: String| {
         faults.iter().filter(|f| f.0 == path).fold(text, |text, f| {
             assert_eq!(text.matches(f.1).count(), 1, "{}", f.1);
             text.replace(f.1, f.2)
         })
     };
-    let src = "fn f() {\n    print(\"a\", \"b\");\n}\n\nfn main() { f(); }\n";
     let raw = change("raw.s", raw());
     let got = compile_with(&runtime(&change), &raw, &[program(src)]).remove(0);
     let exe = build(&folder(test), &got, &str::to_owned);
-    show(&output(&mut Command::new(exe)))
+    output(&mut Command::new(exe))
 }
 
 /// The report starts with the line of `runtime/<file>` that has `part`.
@@ -313,7 +318,8 @@ fn internal(file: &str, part: &str) -> String {
     format!("runtime error: internal error in the native runtime, at runtime/{file}:{line}\n")
 }
 
-/// A check in the runtime itself that fails says where, and then where the program was.
+/// A check in the runtime itself that fails says where, and then where the program was. What
+/// the `print` had by then goes to stdout, and not to stderr with the report.
 #[test]
 fn reports_an_internal_error() {
     let space = ("print.efe", "output.byte(32);", "output.byte(32 - 33);");
@@ -321,7 +327,9 @@ fn reports_an_internal_error() {
         + &internal(space.0, space.1)
         + " --> main.efe:2:5\n  |\n2 |     print(\"a\", \"b\");\n  |     ^^^^^^^^^^^^^^^\n"
         + "  = note: called from main.efe:5:13\n";
-    assert_eq!(with_fault("internal", &[space]), want);
+    let got = run_with_fault("internal", A_B, &[space]);
+    assert_eq!(show(&got), want);
+    assert_eq!(got.stdout, b"a");
 }
 
 /// One that fails while another is reported ends the program all the same.
@@ -395,21 +403,22 @@ fn prints_texts() {
     assert!(!got.stdout.is_empty());
 }
 
-/// The buffer has 65,536 bytes. This fills it with the last byte of a line, writes on, has a
-/// text that is cut at its end, and one that is larger than the whole buffer.
+/// The buffer has 65,536 bytes, and each `print` starts with an empty one. Here its last byte
+/// is a line end, then a space, so that a text and a line end find it full. Then a text is cut
+/// at its end, and one is larger than the whole buffer.
 #[test]
 fn prints_more_than_the_buffer_holds() {
     let letters = |n: usize| -> String { ('a'..='z').cycle().take(n).collect() };
     let src = format!(
-        "fn line() {{ print(\"{}\"); }}\n\
-         fn eight() {{ line(); line(); line(); line(); line(); line(); line(); line(); }}\n\
-         fn all() {{ eight(); eight(); eight(); eight(); eight(); eight(); eight(); eight(); }}\n\
-         fn main() {{ all(); print(\"x\"); all(); print(\"{}\", \"y\"); }}\n",
-        letters(1023),
+        "fn main() {{\n    print(\"{0}\");\n    print(\"{0}\", \"yz\");\n    \
+             print(\"{0}\", \"\");\n    print(\"x\", \"{0}\");\n    \
+             print(\"{1}\", \"y\");\n}}\n",
+        letters(65_535),
         letters(66_000),
     );
     let got = agrees("buffer", &program(&src));
-    assert_eq!(got.stdout.len(), 65_536 + 2 + 65_536 + 66_003);
+    let lines = [65_536, 65_539, 65_537, 65_538, 66_003];
+    assert_eq!(got.stdout.len(), lines.iter().sum::<usize>());
 }
 
 // ----- Where the output goes -----
@@ -498,15 +507,12 @@ fn streams() {
 /// with an error. Its reader closes the pipe after the first line, as `head -n 1` does. The
 /// status says how it ended, and stderr whether there is a report.
 ///
-/// The interpreter writes each line at once. So the second one meets a reader that is gone, and
-/// the program ends quietly. The native program writes both lines together before the report,
-/// and the reader is still there. **This is a known difference, and the owner decides whether
-/// it stays.** If stdout is to go out at each line end, `line` in `runtime/output.efe` gets
-/// the call of `flush` that its comment names, and `NATIVE` becomes `QUIET`.
+/// Each line goes out at once. So the second one meets a reader that is gone, and the program
+/// ends quietly. If both went out together before the report, the reader would still be there,
+/// and the status would be 3.
 #[test]
-fn stdout_goes_out_late() {
+fn stdout_goes_out_after_each_print() {
     const QUIET: (Option<i32>, bool) = (Some(0), false);
-    const NATIVE: (Option<i32>, bool) = (Some(3), true);
 
     // Each function calls the next one twice.
     let source = |levels: usize| {
@@ -540,7 +546,21 @@ fn stdout_goes_out_late() {
     assert_eq!(end(interpreter(&folder, &slow)), QUIET);
     let got = compile(&[source(29)]).remove(0);
     let exe = build(&folder, &got, &str::to_owned);
-    assert_eq!(end(Command::new(exe)), NATIVE);
+    assert_eq!(end(Command::new(exe)), QUIET);
+}
+
+/// Each `print` is one write, also with a line end inside. Here Windows takes only writes of 4
+/// bytes, so one in parts would stop the program, and so would two prints together.
+#[test]
+fn writes_each_print_at_once() {
+    let four = (
+        "raw.s",
+        "  lea r9, [rbp - 16] ",
+        "  cmp r8, 4\n  je .L3\n  mov r8d, 0\n.L3:\n  lea r9, [rbp - 16] ",
+    );
+    let src = "fn main() {\n    print(\"a\", \"b\");\n    print(\"c\\nd\");\n}\n";
+    let got = run_with_fault("one-write", src, &[four]);
+    assert_eq!(show(&got), "status Some(0)\na b\nc\nd\n");
 }
 
 /// Windows may take fewer bytes than asked.
