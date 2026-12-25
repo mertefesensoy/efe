@@ -1489,6 +1489,23 @@ fn the_checker_refuses_the_same_entries() {
             let of_the_table = error.contains("unwind record") || error.contains("is out of place");
             assert!(of_the_table, "{error} for {why}");
         }
+        // Two rules hide behind others there: an empty function is also shorter than its
+        // prologue, and 2 bytes further on is no record. This one is right at both places.
+        let records = [1, 0, 1, 0, 0, 0, 0, 0].repeat(6);
+        let (_, entries) = six_functions(true);
+        pe_image::check(&with(&records, &entries)).expect("a right table");
+        for i in [0, 3, 5] {
+            let [start, end, record] = entries[i];
+            for (entry, want) in [
+                ([start, start, record], "is out of place"),
+                ([start, end, record + 2], "place is 0x2 and must be 0x0"),
+            ] {
+                let mut entries = entries.clone();
+                entries[i] = entry;
+                let error = pe_image::check(&with(&records, &entries)).expect_err(want);
+                assert!(error.contains(want), "{error}");
+            }
+        }
     });
 }
 
