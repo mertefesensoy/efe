@@ -404,3 +404,85 @@ fn an_error_never_shows_a_part_that_moved_out() {
         Some("internal error in the interpreter: a value read after it was moved")
     );
 }
+
+/// Packed lists (`list[u8]`, decision 223) around, beside and in place of what moved out:
+/// what the programs set up, a name, what they read, and what that prints. A packed list has
+/// no place for a part that moved out, so a list with one must not pack, and no comparison,
+/// hash or text of the two forms may pass over it.
+const PACKED: [(&str, &str, &str); 32] = [
+    ("BESIDE", "print", "Q(s: \"k1\", b: [1, 200])\n"),
+    ("BESIDE", "str", "Q(s: \"k1\", b: [1, 200])\n"),
+    ("BESIDE", "==", "true\n"),
+    ("BESIDE", "!=", "false\n"),
+    ("BESIDE", "has", "true\n"),
+    ("BESIDE", "a write", "1\n"),
+    ("BESIDE", "a literal", "1\n"),
+    ("FIELD", "print", "Q(s: \"k1\", b: [1, 200])\n"),
+    ("FIELD", "str", "Q(s: \"k1\", b: [1, 200])\n"),
+    ("FIELD", "==", "true\n"),
+    ("FIELD", "!=", "false\n"),
+    ("FIELD", "has", "true\n"),
+    ("FIELD", "a write", "1\n"),
+    ("FIELD", "a literal", "1\n"),
+    ("ROW", "print(g);", "[[1, 200], [1, 200]]\n"),
+    ("ROW", "print(g == [b(), b()]);", "true\n"),
+    ("ROW", "for r in g { print(r); }", "[1, 200]\n[1, 200]\n"),
+    ("ROW", "print(has([[b(), b()]: 1], g));", "true\n"),
+    ("VALUE", "print(m);", "[\"k\": [1, 200]]\n"),
+    ("VALUE", "print(m == [\"k\": b()]);", "true\n"),
+    ("VALUE", "print(values(m));", "[[1, 200]]\n"),
+    ("NUMBER", "print(w);", "[1, 200]\n"),
+    ("NUMBER", "print(w == b());", "true\n"),
+    ("NUMBER", "print(u(b()) == w);", "true\n"),
+    (
+        "NUMBER",
+        "let z: list[i64] = [1, 200]; print(z == w);",
+        "true\n",
+    ),
+    ("NUMBER", "print(has(u([b(): 1]), w));", "true\n"),
+    (
+        "NUMBER",
+        "let mut n = u([b(): 1]); n[w] = 2; print(n);",
+        "[[1, 200]: 2]\n",
+    ),
+    ("NUMBER", "w[1] = 7_u8; print(w);", "[1, 7]\n"),
+    ("NUMBER", "print(push(w, 7_u8));", "[1, 200, 7]\n"),
+    ("NUMBER", "print(concat(w, b()));", "[1, 200, 1, 200]\n"),
+    ("NUMBER", "print(concat(u(b()), w));", "[1, 200, 1, 200]\n"),
+    ("NUMBER", "print(list_to_bytes(w));", "[1, 200]\n"),
+];
+
+#[test]
+fn a_part_that_moved_out_near_a_packed_list_is_never_shown() {
+    let more = "struct Q { s: str; b: list[u8]; }\nfn b() -> list[u8] { push([1_u8], 200) }\n";
+    let run = |(set, read, want): (&str, &str, &str)| {
+        let setup = match set {
+            "BESIDE" => {
+                "let mut q = Q(s: t(1), b: b()); let a = q.s; let k = q; q.s = a + \"x\"; q = k;"
+            }
+            "FIELD" => {
+                "let mut q = Q(s: t(1), b: b()); let a = q.b; let k = q; q.b = push(a, 1); q = k;"
+            }
+            "ROW" => "let mut g = [b(), b()]; let a = g[0]; let k = g; g[0] = push(a, 1); g = k;",
+            "VALUE" => {
+                "let mut m = [\"k\": b()]; let a = m[\"k\"]; let k = m; m[\"k\"] = push(a, 1); m = k;"
+            }
+            _ => {
+                "let mut w: list[_] = [u(1), u(200)]; let a = w[0]; let k = w; w[0] = a + 1; w = k;"
+            }
+        };
+        let body = match read {
+            "print" => "print(q);",
+            "str" => "print(str(q));",
+            "==" => "print(q == Q(s: t(1), b: b()));",
+            "!=" => "print(Q(s: t(1), b: b()) != q);",
+            "has" => "print(has([Q(s: t(1), b: b()): 1], q));",
+            "a write" => "let mut n = [Q(s: t(1), b: b()): 1]; n[q] = 2; print(len(n));",
+            "a literal" => "print(len([Q(s: t(1), b: b()): 1, q: 2]));",
+            other => other,
+        };
+        let src = format!("{HEADER}{more}fn main() {{ {setup} {body} }}\n");
+        check(&format!("{set}: {read}"), &src, want, false)
+    };
+    none(PACKED.into_iter().filter_map(run).collect());
+}

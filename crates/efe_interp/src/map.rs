@@ -373,6 +373,7 @@ pub fn holds_moved(key: &Value) -> bool {
             Value::Enum(e) => work.extend(e.fields.iter()),
             Value::Struct(a) => work.extend(a.fields.iter()),
             Value::List(l) => {
+                // Packed numbers are all there.
                 if let Items::Values(v) = &l.items {
                     work.extend(v);
                 }

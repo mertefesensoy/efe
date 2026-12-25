@@ -2943,7 +2943,6 @@ impl<'m, 'o> Interp<'m, 'o> {
         let mut work: Vec<Pair<'_>> = vec![(l, r, None)];
         while let Some((a, b, field)) = work.pop() {
             match (a, b) {
-                (Value::Moved(_), _) | (_, Value::Moved(_)) => return Err(Fail::moved()),
                 (Value::Enum(p), Value::Enum(q)) if p.def == q.def => {
                     if p.variant != q.variant {
                         return Ok(false);
@@ -3041,7 +3040,8 @@ impl<'m, 'o> Interp<'m, 'o> {
 
     /// [`Self::records_equal`] for a pair with nothing to take apart on both
     /// sides: two numbers, or an error. `field` is the field they are and `top`
-    /// the type of what the program compared, which an error names.
+    /// the type of what the program compared, which an error names. A part that
+    /// moved out ends up here, also one in a list compared with a packed one.
     fn leaves_equal(
         &self,
         a: &Value,
@@ -3050,6 +3050,7 @@ impl<'m, 'o> Interp<'m, 'o> {
         top: &str,
     ) -> Result<bool, Fail> {
         match (a, b) {
+            (Value::Moved(_), _) | (_, Value::Moved(_)) => Err(Fail::moved()),
             (Value::Tensor(p), Value::Tensor(q))
                 if p.shape().is_empty() && q.shape().is_empty() =>
             {
