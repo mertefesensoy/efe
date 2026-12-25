@@ -48,7 +48,7 @@ inside one of them.
 | `crates/efe_cli/tests/backend_files/` | `ops.efe` and `flow.efe` with their goldens, and `numbers.efe`, every op on every pair of edges (G1, R1, R2). |
 | `crates/efe_cli/tests/backend_common/mod.rs`, `backend_text.rs` | Lowers programs, runs the backend, the assembler and the writer in this process, and the tests for every system (S1 to S5): 26, and 30 since G1. Since the check: the eight bytes of the unwind record. |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The scan for counts, and its planted cases (S3). Its rules on `rsp` and `rbp` are those of a5a481e since the check. Since the outside review it also follows the ways through a function, and has all rules of a4faeac. |
-| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. 18 since G1. |
+| `crates/efe_cli/tests/backend_run.rs` | Runs programs on Windows, and compares them with the `efe` command: 13 tests (S3 to S5), and since the check three more, `reports_from_two_files`, `stdout_goes_out_after_each_print` and `writes_each_print_at_once`. 18 since G1. Each program has a limit of time, which is the 19th. |
 | `crates/efe_cli/tests/backend_files/` | The slice's program, three goldens, and nine small tools in Efe for the tests (S1 to S4). |
 
 Planned, in the order of the steps. What the table above has is written:
@@ -908,7 +908,9 @@ by then, so with a source line about that long. Its unfinished line is out, and 
 - 10 faults in the report, the output and the places, one at a time on b70d821 (`rest\f_r34.py`). Nine are noticed. The tenth takes a character of three or four bytes for no
   character. It changed nothing, because the search for a tab only went on into the marked text, and stopped before the tab there. Case 10 has more such characters since, and
   notices it. One of the nine made the program run without an end, and
-  the test failed only when I stopped that program by hand after seven minutes. **No native test has a limit of time,** so in CI such a mistake would hold the job until its own limit.
+  the test failed only when I stopped that program by hand after seven minutes. No native test had a limit of time then. **Now one program may run for 60 s.** After that the
+  test ends this one process and fails, with the program's name, its case, and what it had printed (`Started` in `backend_run.rs`). A program that never ends shows it, with a
+  limit of 0.3 s, while a second one of the same file runs on. The limit is for `.exe` files and for `efe run`, not for what a test interprets in its own process.
 - **No program that a test runs natively has an untyped number,** at 2^63 or anywhere: the backend refuses a `const` on `{integer}` and an `adapt`. The IR of the runtime, of `ops.efe`
   and of 14 programs in the folders of the native tests has neither (seen). These numbers at the edge get their type only from where they stand: in `reports`,
   `prints_numbers`, and in `edge_…`, `fits_…` and `constants` of `numbers.efe`.

@@ -5,9 +5,11 @@
 
 mod backend_common;
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use backend_common::{
     Program, assemble, compile, compile_with, file, modules, program, raw, runtime, runtime_line,
@@ -57,8 +59,112 @@ fn interpreter(folder: &Path, program: &Program) -> Command {
     command
 }
 
+// ----- One program, for a limited time -----
+
+/// How long one program may run. None needs more than a second or two, but the machine may be
+/// slow and busy.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// A program that a test has started, and what to call it if it doesn't end.
+struct Started {
+    child: Child,
+    name: String,
+}
+
+/// Starts a program. Its stdout and stderr go where `command` says.
+fn start(command: &mut Command) -> Started {
+    let case = command.get_envs().find(|e| e.0 == "EFE_CASE");
+    let case = case
+        .and_then(|e| e.1)
+        .map(|v| format!(", case {}", v.to_string_lossy()));
+    let folder = command
+        .get_current_dir()
+        .map(|d| format!(" in {}", d.display()));
+    Started {
+        name: format!(
+            "{}{}{}",
+            Path::new(command.get_program()).display(),
+            case.unwrap_or_default(),
+            folder.unwrap_or_default()
+        ),
+        child: command.stdin(Stdio::null()).spawn().expect("run a program"),
+    }
+}
+
+impl Started {
+    /// Waits until the program ends, and reads what goes to its pipes. After `limit` it ends
+    /// this one program, and says so.
+    fn finish(mut self, limit: Duration) -> Result<Output, String> {
+        fn read(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    pipe.read_to_end(&mut out).expect("read a pipe");
+                }
+                out
+            })
+        }
+        let begin = Instant::now();
+        let stdout = read(self.child.stdout.take());
+        let stderr = read(self.child.stderr.take());
+        let mut late = false;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("ask for the program") {
+                break status;
+            }
+            if !late && begin.elapsed() >= limit {
+                late = true;
+                self.child.kill().expect("end the program");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let output = Output {
+            status,
+            stdout: stdout.join().expect("stdout"),
+            stderr: stderr.join().expect("stderr"),
+        };
+        if late {
+            return Err(format!(
+                "{} didn't end within {limit:?}, so the test ended it. Until then: {}",
+                self.name,
+                show(&output)
+            ));
+        }
+        Ok(output)
+    }
+
+    fn end(self) -> Output {
+        self.finish(LIMIT).unwrap_or_else(|why| panic!("{why}"))
+    }
+}
+
+/// Runs a program, and keeps its stdout and stderr.
 fn output(command: &mut Command) -> Output {
-    command.output().expect("run a program")
+    start(command.stdout(Stdio::piped()).stderr(Stdio::piped())).end()
+}
+
+/// A program that never ends is ended after its time, with its name. Another one of the same
+/// file runs on.
+#[test]
+fn ends_a_program_that_never_ends() {
+    let src = "fn main() {\n    print(\"started\");\n    while true { }\n}\n";
+    let folder = folder("endless");
+    let got = compile(&[program(src)]).remove(0);
+    let exe = build(&folder, &got, &str::to_owned);
+    let run = |case: &str| {
+        let mut command = Command::new(&exe);
+        command.env("EFE_CASE", case).stdout(Stdio::piped());
+        start(&mut command)
+    };
+    let (first, mut second) = (run("1"), run("2"));
+    let why = first.finish(Duration::from_millis(300)).unwrap_err();
+    assert!(
+        why.contains("main.exe, case 1 didn't end within 300ms"),
+        "{why}"
+    );
+    let running = second.child.try_wait().expect("ask for the program");
+    assert_eq!(running, None);
+    assert!(second.finish(Duration::ZERO).is_err());
 }
 
 fn show(o: &Output) -> String {
@@ -634,13 +740,9 @@ fn streams() {
 
     // The reader goes away, as with `| head`. That is no error.
     let gone = |command: &mut Command| {
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run a program");
-        drop(child.stdout.take());
-        child.wait_with_output().expect("run a program")
+        let mut started = start(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
+        drop(started.child.stdout.take());
+        started.end()
     };
     let native = gone(&mut cases.native(2));
     assert_eq!(show(&native), "status Some(0)\n");
@@ -652,24 +754,26 @@ fn streams() {
 
     // Both say what is wrong, but only the interpreter knows Windows' words for it.
     for case in [0, 1] {
-        let native = output(cases.native(case).stdout(closed()));
+        let native = start(cases.native(case).stdout(closed()).stderr(Stdio::piped())).end();
         let want = "status Some(2)\nerror: cannot write to stdout: Windows error 5\n";
         assert_eq!(show(&native), want, "case {case}");
-        let other = show(&output(cases.interpreter(case).stdout(closed())));
+        let mut other = cases.interpreter(case);
+        let other = show(&start(other.stdout(closed()).stderr(Stdio::piped())).end());
         let start = "status Some(2)\nerror: cannot write to stdout: ";
         assert!(other.starts_with(start), "case {case}: {other}");
     }
 
     // The status says that there was an error, even if nothing can be said about it. The
     // interpreter ends with 101 here, a panic in Rust, so only stdout is compared.
-    let native = output(cases.native(1).stderr(closed()));
+    let native = start(cases.native(1).stdout(Stdio::piped()).stderr(closed())).end();
     assert_eq!(show(&native), "status Some(3)\na line\n");
-    let other = output(cases.interpreter(1).stderr(closed()));
+    let mut other = cases.interpreter(1);
+    let other = start(other.stdout(Stdio::piped()).stderr(closed())).end();
     assert_eq!(native.stdout, other.stdout);
 
     // Nor if neither can be written. The interpreter ends with 101 here too.
     for case in [0, 1] {
-        let native = output(cases.native(case).stdout(closed()).stderr(closed()));
+        let native = start(cases.native(case).stdout(closed()).stderr(closed())).end();
         assert_eq!(show(&native), "status Some(2)\n", "case {case}");
     }
 
@@ -678,8 +782,8 @@ fn streams() {
         let path = cases.folder.join("both.txt");
         let to = std::fs::File::create(&path).expect("create a file");
         let other = to.try_clone().expect("the same file again");
-        let status = command.stdout(to).stderr(other).status();
-        (status.expect("run a program").code(), text(&path))
+        let end = start(command.stdout(to).stderr(other)).end();
+        (end.status.code(), text(&path))
     };
     let native = both(&mut cases.native(1));
     assert!(
@@ -712,17 +816,17 @@ fn stdout_goes_out_after_each_print() {
         ))
     };
     let end = |mut command: Command| {
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run a program");
-        let mut first = String::new();
-        BufReader::new(child.stdout.take().expect("a pipe"))
-            .read_line(&mut first)
-            .expect("read a line"); // This also closes the pipe.
-        assert_eq!(first, "one\n");
-        let end = child.wait_with_output().expect("run a program");
+        let mut started = start(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
+        let pipe = started.child.stdout.take().expect("a pipe");
+        let first = std::thread::spawn(|| {
+            let mut first = String::new();
+            BufReader::new(pipe)
+                .read_line(&mut first)
+                .expect("read a line"); // This also closes the pipe.
+            first
+        });
+        let end = started.end();
+        assert_eq!(first.join().expect("a line"), "one\n");
         (end.status.code(), !end.stderr.is_empty())
     };
 
