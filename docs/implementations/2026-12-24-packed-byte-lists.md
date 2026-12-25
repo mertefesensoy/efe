@@ -264,7 +264,7 @@ gives the same for every case.
 than a minute would have been done again. None did.
 
 - **No program changes its output.** Both sides are release builds, from `main` at `ec6982a` and
-  from `aaead86`, after which no code changed. 3,731 programs gave the same exit code, stdout,
+  from `aaead86`, after which only one word of the code changed (`10453e6`, below). 3,731 programs gave the same exit code, stdout,
   stderr, files and IR: 3,643 that earlier work saved, and every example, test program and module of
   the compiler in the repository. Of these, 2,602 compile and have a `main`: 2,171 ended normally and
   426 stopped at a runtime error. One ran out of memory in both builds, so it shows nothing, and four
@@ -368,9 +368,13 @@ place, number of copies or finding of the soundness mode than `main`, but for th
   has a first item that differs and a number that doesn't fit after it. Both faults were planted again, and it notices them.
 - No test had a layer with a byte list. `a_layer_holds_a_byte_list` has one now, with the output of `main`.
 
-**The whole workspace:** every step of CI passed on a copy of 66d5722: 1,329 tests in a debug build, none failed, 2 are left
-out of an ordinary run, and 22 in the release step. After it only `bytelists.rs` and documents changed, and
-`cargo test -p efe_interp` (debug) passed again: 455, none failed, 1 ignored.
+**Rust 1.85** didn't build this at first: a closure in `Items::iter` borrowed `self`, which 1.95 accepts there and 1.85
+doesn't. It takes the reference with `move` now (`10453e6`), which changes nothing else.
+
+**The whole workspace,** on a copy of `10453e6`: every step of CI passed, 1,330 tests in a debug build, none failed, 2 are left
+out of an ordinary run, and 22 in the release step. `cargo +1.85 check --workspace --all-targets` passed too.
+40,000 random programs of `bytefuzz` (seeds 2930174415 and 871236049) and 10,000 of `movefuzz` with packed lists as parts
+(3350718292) give the same as the commit before the fix, built from its own sources (release).
 
 ### Time against `main`
 
@@ -405,7 +409,8 @@ between two runs, so that isn't shown to be a loss, and a small one isn't ruled 
 
 ### What wasn't checked
 
-- Linux, macOS and Rust 1.85, which CI runs, and any 32-bit or big-endian system.
+- Linux and macOS, which CI runs, and any 32-bit or big-endian system. With Rust 1.85 it was checked that everything
+  compiles, and no test ran.
 - `movefuzz` never compares a packed list with an unpacked one. `bytefuzz` and the independent check do.
 - Whether a move that takes one byte wrongly would be noticed. A packed list keeps the number that is
   taken out, as `list[i64]` has since G3d. So such a bug can't print a gap, and doesn't stop the
