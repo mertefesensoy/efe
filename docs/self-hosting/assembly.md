@@ -1,10 +1,9 @@
 # Contract: the assembly dialect (backend to assembler)
 
 **Status:** draft 8, 2026-12-24, **accepted by the owner**. Draft 5 passed an outside review, which was tested with
-Clang 22.1.8 on Linux. Draft 6 refuses more ([its eight changes](proposed-draft-6.md)), draft 7 settles
-[nine points](proposed-draft-7.md) that draft 6 left open, and draft 8 names every form and keeps data out of
-`.text` ([its two sentences](proposed-draft-8.md)). Goldens may be committed. Only the lead changes the
-contract, and tells both tracks.
+Clang 22.1.8 on Linux. Draft 6 refuses more, draft 7 settles nine points that draft 6 left open, and draft 8
+names every form and keeps data out of `.text`. The text below has all of it. Goldens may be committed. A
+rule changes only with the owner's decision, for the backend and the assembler together.
 
 **LLVM accepts most of what this dialect refuses.** So a comparison with `llvm-mc` can't show that a
 refusal works: each one has a test of its own.
@@ -24,7 +23,7 @@ compared with Microsoft's `dumpbin`, and by hand with the LLVM inside `rustc`; n
 either enters the repository.
 
 **It ran in CI:** 215 cases, all equal, with Ubuntu's `llvm-mc` 22.1.2 on `ubuntu-26.04`
-(draft PR 42, commit 54549f7), and 1,905 more of the encoder's. They have an example of every row of section 5
+([#42](https://github.com/mertefesensoy/efe/pull/42), a probe that never merges, at commit 54549f7), and 1,905 more of the encoder's. They have an example of every row of section 5
 and of every AVX2 and F16C row of `backend.md`. An operand from `xmm8` up in a VEX instruction is not among them. Two marks say what a claim rested on before that run:
 
 - *(source)*: read in LLVM's own source or its tests, at tag `llvmorg-22.1.2` or on the
@@ -154,8 +153,8 @@ unwind.0:
 
 ## 5. Which encoding
 
-Where the processor has several encodings, this one is used. It is what I expect of
-LLVM: *(CI)* for every row without another mark.
+Where the processor has several encodings, this one is used. It is what LLVM is expected
+to use: *(CI)* for every row without another mark.
 
 | Case | Encoding |
 |---|---|
@@ -183,9 +182,9 @@ and checks at startup that the processor has them. **Fused multiply-add never ap
 `vfmadd…`, `vfmsub…`, `vfnmadd…` or `vfnmsub…` is in the dialect, because it rounds once
 where the interpreter rounds twice.
 
-Track E's list, by the increment of the backend that first needs a form. `r` is a
-register, `m` memory, `i` an immediate, `x` an `xmm` register. Track C orders its work by
-it. New rows may be added, and the meaning of a row stays.
+The backend's list, by its increment that first needs a form. `r` is a
+register, `m` memory, `i` an immediate, `x` an `xmm` register. The work on the assembler follows
+that order. New rows may be added, and the meaning of a row stays.
 
 **An instruction, or a form of one, that neither this section nor the AVX2 and F16C table in
 [`backend.md`](backend.md) names is an error, with its line.**
@@ -254,4 +253,28 @@ Conditions are spelled `o no b ae e ne be a s ns p np l ge le g`, and in no othe
 
 ## 7. Example
 
-[`hello.s`](hello.s), with its object in [`object_example.efe`](object_example.efe).
+`hello.s`, the example that both contracts share. Its object is in
+[`object.md`](object.md#the-text-form-for-tests).
+
+```text
+.intel_syntax noprefix
+.text
+.p2align 4, 0xcc
+_start:
+  sub rsp, 56
+  mov ecx, -11
+  call qword ptr [rip + __imp_GetStdHandle]
+  mov rcx, rax
+  lea rdx, [rip + str.0]
+  mov r8d, 13
+  lea r9, [rsp + 48]
+  mov qword ptr [rsp + 32], 0
+  call qword ptr [rip + __imp_WriteFile]
+  mov ecx, 42
+  call qword ptr [rip + __imp_ExitProcess]
+  int3
+
+.section .rdata,"dr"
+str.0:
+  .ascii "Hello, Efe!\r\n"
+```

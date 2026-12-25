@@ -1,11 +1,11 @@
 # Contract: the object structure (assembler to executable writer)
 
 **Status:** draft 8, 2026-12-24, **accepted by the owner**. Draft 5 passed an outside review, which was tested with
-Clang 22.1.8 on Linux. Draft 6 refuses more ([its eight changes](proposed-draft-6.md)), draft 7 adds two
-errors of the writer (points 4 and 5 of [the proposal](proposed-draft-7.md)), and draft 8 a third, for broken unwind
-records ([its wording](proposed-object-draft-8.md)). Goldens may be committed. Only the
-lead changes it, and tells both tracks. The structure itself is [`object.efe`](object.efe), which type-checks; this page says
-why it is so and what each side does. `object.efe` is the same as in draft 6.
+Clang 22.1.8 on Linux. Draft 6 refuses more, draft 7 adds two errors of the writer, and draft 8 a third, for
+broken unwind records. The text below has all of it. Goldens may be committed. A rule changes only with the
+owner's decision, for the assembler and the writer together. The structure itself is `compiler/object.efe`,
+which type-checks and comes with the executable writer; this page says why it is so and what each
+side does.
 
 ```text
 assembly text --asm--> Object --pe--> tensor[u8; _] --write_bytes--> app.exe
@@ -17,14 +17,14 @@ Several would later be a function that joins two `Object`s; the structure stays.
 
 ## Where it lives
 
-| File | Owner |
+| File | What it is |
 |---|---|
-| `compiler/object.efe`, imported as `object` | The lead. Tracks C and D commit identical copies, which merge without a conflict. |
-| `docs/self-hosting/object.md`, `docs/self-hosting/assembly.md` | The lead |
+| `compiler/object.efe`, imported as `object` | The structure. The pull requests of the writer and the assembler bring identical copies, which merge without a conflict. |
+| `docs/self-hosting/object.md`, `docs/self-hosting/assembly.md` | The two contracts |
 
-Imports are rooted at the entry file, so each track also has one driver in
-`compiler/`, outside its own folder: `compiler/asm_check.efe` for C and
-`compiler/pe_check.efe` for D.
+Imports are rooted at the entry file, so each side also has one driver in
+`compiler/`, outside its own folder: `compiler/asm_check.efe` for the assembler and
+`compiler/pe_check.efe` for the writer.
 
 ## The two functions
 
@@ -115,19 +115,28 @@ The writer knows every size before the first byte, so it fills one tensor in pla
 
 ## The text form, for tests
 
-`object.text(o)` writes an object as text, and equal objects have equal texts. Track C
-compares it with goldens, and track D reads it back in `compiler/pe/read.efe`, so neither
-needs a new Efe program for each test. [`hello.obj.txt`](hello.obj.txt) is the shared
-example:
+`object.text(o)` writes an object as text, and equal objects have equal texts. The assembler's
+tests compare it with goldens, and the writer's read it back in `compiler/pe/read.efe`, so neither
+needs a new Efe program for each test. `hello.obj.txt` is the shared example:
 
 ```text
 object 1
 section .text align 16 size 63
   48 83 ec 38 b9 f5 ff ff ff ff 15 00 00 00 00 48
-  …
+  89 c1 48 8d 15 00 00 00 00 41 b8 0d 00 00 00 4c
+  8d 4c 24 30 48 c7 44 24 20 00 00 00 00 ff 15 00
+  00 00 00 b9 2a 00 00 00 ff 15 00 00 00 00 cc
+section .rdata align 1 size 13
+  48 65 6c 6c 6f 2c 20 45 66 65 21 0d 0a
 symbol _start .text 0 line 4
 import __imp_GetStdHandle kernel32.dll GetStdHandle line 7
+symbol str.0 .rdata 0 line 19
+import __imp_WriteFile kernel32.dll WriteFile line 13
+import __imp_ExitProcess kernel32.dll ExitProcess line 15
 reloc .text 11 rel32 __imp_GetStdHandle line 7
+reloc .text 21 rel32 str.0 line 9
+reloc .text 47 rel32 __imp_WriteFile line 13
+reloc .text 58 rel32 __imp_ExitProcess line 15
 ```
 
 Sections, then symbols and imports in the order of `symbols`, then relocations. Sixteen
@@ -135,11 +144,11 @@ bytes per line, and none for `.bss`.
 
 ## The shared example
 
-[`hello.s`](hello.s) is the text and [`object_example.efe`](object_example.efe) the
+`hello.s` is the text, in [`assembly.md`](assembly.md#7-example), and the listing above its
 object: 63 bytes of code, 13 of data, 4 relocations and 3 imports. The program prints
-`Hello, Efe!` and exits with 42. Track C must produce exactly this object from the
-text. Track D must turn it into a program that does that, without track C. Track D's
-probe linker already did, twice with the same 1,536 bytes (Windows 11 build 26300).
+`Hello, Efe!` and exits with 42. The assembler must produce exactly this object from the
+text. The writer must turn it into a program that does that, without the assembler. A probe
+of the writer already did, twice with the same 1,536 bytes (Windows 11 build 26300).
 
 ## The target
 
@@ -151,8 +160,8 @@ which native programs keep. So the text needn't carry sizes.
 
 - `sections[k].data = push(sections[k].data, b)` copies on every push. Grow bytes in a
   local or in a direct field of a struct, and build the sections at the end.
-- Until track A lands, `list[u8]` takes one whole value per byte in the interpreter.
-  Neither side depends on track A for its results, only for memory.
+- Until `list[u8]` is packed (decision 223), it takes one whole value per byte in the
+  interpreter. Neither side depends on that for its results, only for memory.
 
 ## Not in this version
 
