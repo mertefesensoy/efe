@@ -629,6 +629,15 @@ impl Tensor {
         })
     }
 
+    /// True if a finite element is beyond the finite range of an `f32`: it would round to
+    /// an infinity. Lost digits don't count, and neither do infinities and NaN.
+    #[must_use]
+    pub fn needs_f64(&self) -> bool {
+        with_tensor_elements!(read = self.f64_at; {
+            (0..self.len()).any(|i| !float_holds(read(i), Dtype::F32))
+        })
+    }
+
     /// The value of an integer scalar, if it is one.
     #[must_use]
     pub fn as_int(&self) -> Option<i128> {
@@ -656,14 +665,10 @@ impl Tensor {
         }
         // A float is an `f32`, or an `f64` when `f32` can't hold it, as a
         // weak integer is an `i64`, or a `u64` above that (choice 24).
-        let to = if let Some(d) = self.weak_int_type() {
-            d
-        } else if with_tensor_elements!(read = self.f64_at; {
-            (0..self.len()).all(|i| float_holds(read(i), Dtype::F32))
-        }) {
-            Dtype::F32
-        } else {
-            Dtype::F64
+        let to = match self.weak_int_type() {
+            Some(d) => d,
+            None if self.needs_f64() => Dtype::F64,
+            None => Dtype::F32,
         };
         convert(self, ElemType::Num(to))
             .and_then(|out| keep_mark(self, out))

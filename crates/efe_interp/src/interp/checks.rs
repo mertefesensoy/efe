@@ -9,7 +9,7 @@ use std::rc::Rc;
 use efe_check::dim::{Dim, Poly};
 use efe_check::ty::{Dt, Rest, Ty};
 use efe_ir::{CheckReason, FieldLayout, FuncId, Op, OpKind, ValueId};
-use efe_parser::{BoundKind, ElemType};
+use efe_parser::{BoundKind, Dtype, ElemType};
 use efe_resolve::DefId;
 
 use super::sites::Site;
@@ -65,6 +65,30 @@ pub(super) fn checks_params(f: &efe_ir::Function) -> bool {
         }
     }
     false
+}
+
+/// What the weak arguments that meet one element-type variable say of it.
+#[derive(Default)]
+struct Vote {
+    /// One is a float.
+    float: bool,
+    /// A finite float is beyond `f32`.
+    above_f32: bool,
+    /// An integer is above `i64`.
+    above_i64: bool,
+}
+
+impl Vote {
+    /// The type they settle on, where the variable's bound asks for a float or not.
+    fn decide(&self, float_bound: bool) -> Dtype {
+        match self {
+            Vote { float: true, .. } if self.above_f32 => Dtype::F64,
+            Vote { float: true, .. } => Dtype::F32,
+            _ if float_bound => Dtype::F32,
+            _ if self.above_i64 => Dtype::U64,
+            _ => Dtype::I64,
+        }
+    }
 }
 
 /// `first`, `second`, … for the argument or field at `i`.
@@ -954,10 +978,56 @@ impl<'m> Interp<'m, '_> {
         })
     }
 
+    /// Binds in `env` each element-type variable of `f` that `args` give a type.
+    ///
+    /// The first argument with a type of its own decides. Where there is none, the
+    /// weak ones decide together, so that their order doesn't matter (decision 314):
+    /// `f32` if one is a float, or `f64` if a finite value is beyond `f32`. Of
+    /// integers alone, `f32` where the bound asks for a float, as in typed code, and
+    /// else `i64`, or `u64` if one is above `i64`.
+    ///
+    /// It only decides. A number that the type can't hold, such as a negative one
+    /// beside one above `i64`, is an error where the argument is converted.
+    #[inline(never)]
+    fn settle_elements(&self, f: &efe_ir::Function, args: &[Value], env: &mut Env) {
+        let meets = || {
+            f.params
+                .iter()
+                .zip(args)
+                .filter_map(|(p, a)| match (&p.ty, a) {
+                    (Ty::Tensor(want), Value::Tensor(t)) => match want.dtype {
+                        Dt::Param(var) => Some((var, t)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+        };
+        for (var, t) in meets() {
+            if let RtDt::Known(e) = Types::tensor_dt(t) {
+                env.dtypes.entry(var).or_insert(e);
+            }
+        }
+        let mut votes: HashMap<DefId, Vote> = HashMap::new();
+        for (var, t) in meets().filter(|(var, _)| !env.dtypes.contains_key(var)) {
+            let vote = votes.entry(var).or_default();
+            if t.is_float() {
+                vote.float = true;
+                vote.above_f32 |= t.needs_f64();
+            } else {
+                vote.above_i64 |= t.weak_int_type() == Some(Dtype::U64);
+            }
+        }
+        for (var, vote) in votes {
+            let e = vote.decide(f.bounds.contains(&(var, BoundKind::Float)));
+            env.dtypes.insert(var, ElemType::Num(e));
+        }
+    }
+
     /// The arguments of a call of `f` with their weak numbers converted to the
     /// type the call settles on (decision 268): what the other arguments bind
     /// `f`'s type and element-type variables to, whichever comes first. Where
-    /// only weak ones could say, they stay as they are.
+    /// only weak ones could say, they settle an element-type variable together
+    /// ([`Interp::settle_elements`]), and those of a type variable stay as they are.
     #[inline(never)]
     pub(super) fn settle_args(
         &self,
@@ -965,28 +1035,7 @@ impl<'m> Interp<'m, '_> {
         args: Vec<Value>,
         env: &mut Env,
     ) -> Result<Vec<Value>, Fail> {
-        // An element-type variable is bound by the first argument that has a
-        // type of its own.
-        for (p, a) in f.params.iter().zip(&args) {
-            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
-                if let (Dt::Param(d), false) = (want.dtype, t.weak) {
-                    env.dtypes.entry(d).or_insert_with(|| t.dtype());
-                }
-            }
-        }
-        // Untyped integers alone, where the bound asks for a float, are floats,
-        // as in typed code.
-        for (p, a) in f.params.iter().zip(&args) {
-            if let (Ty::Tensor(want), Value::Tensor(t)) = (&p.ty, a) {
-                if let Dt::Param(d) = want.dtype {
-                    if t.is_int() && f.bounds.contains(&(d, BoundKind::Float)) {
-                        env.dtypes
-                            .entry(d)
-                            .or_insert(ElemType::Num(efe_parser::Dtype::F32));
-                    }
-                }
-            }
-        }
+        self.settle_elements(f, &args, env);
         if f.type_params.is_empty() {
             return Ok(args);
         }
