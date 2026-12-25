@@ -1166,6 +1166,11 @@ fn broken_records() -> Vec<Broken> {
     // The third step isn't after the prologue, nor after the first one.
     let third = [1, 8, 3, 5, 8, 0x42, 1, 0x50, 2, 3, 0, 0];
     add(&third, &all, &up(3, 2, 1), 1);
+    // Nothing but the order is wrong with these: they have the steps of `push rbp; mov rbp, rsp`.
+    let first = [1, 8, 3, 5, 2, 0x42, 4, 3, 1, 0x50, 0, 0];
+    add(&first, &all, &up(2, 4, 2), 1);
+    let last = [1, 8, 3, 5, 8, 0x42, 1, 3, 2, 0x50, 0, 0];
+    add(&last, &all, &up(3, 2, 1), 1);
     // `rbp` that no step sets, without steps and with both other kinds.
     let why = "names the frame register 5, and no step of kind 3 sets it";
     add(&[1, 0, 0, 5], &all, why, 1);
