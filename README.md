@@ -3062,6 +3062,11 @@ checkout, so the byte-exact samples and snapshots match on Windows too.
 Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
 .github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
+.github/ISSUE_TEMPLATE/    the forms for a bug and an idea; pull_request_template.md is beside it
+LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
+CONTRIBUTING.md            how to build, test and report a bug, and what a pull request needs
+SECURITY.md                how to report a security problem in private
+CODE_OF_CONDUCT.md         the Contributor Covenant 2.1
 crates/efe_lexer/          the lexer crate
   src/lib.rs               public API: lex, tokenize, LexOutput
   src/lexer.rs             the cursor and scanning logic

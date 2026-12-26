@@ -40,8 +40,8 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** the project files, the first pull request of [version 0.1.0](compiler.md#version-010)
-(decision 352), and then the rest of that order. On the toolchain, rows 9 to 14 of [this
+**Next action:** the README and the guide of [version 0.1.0](compiler.md#version-010) (decision 352), and
+then the rest of that order. The project files are done. On the toolchain, rows 9 to 14 of [this
 order](compiler.md#the-order-of-the-pull-requests) are next: the backend's increment 2 in [six
 steps](backend.md#what-increment-2-needs). The
 tracks of the independent toolchain come as pull requests of their own. The first
