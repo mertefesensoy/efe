@@ -434,7 +434,8 @@ fn not_converted(v: i128, to: Type) -> String {
 /// others. Case 0 also has some in a branch that never runs, in a loop of no rounds, and in a
 /// function that nothing calls.
 ///
-/// Two shift counts that no `i64` holds are here too, in a variable.
+/// Two shift counts that no `i64` holds are here too, in a variable. So are a `bool` made from another
+/// number than 1, and a long constant as an operand.
 pub fn untyped() -> Cases {
     let mut out = Cases::new("untyped");
     out.source += "
@@ -452,6 +453,13 @@ fn no_rounds(rounds: i64) {
         i = i + 1;
     }
     print(i);
+}
+fn truth(x: i64) {
+    let b = bool(x);
+    print(b, b == true, i64(b), !b);
+}
+fn long(a: i64) {
+    print(wrapping_add(a, 5000000000), wrapping_sub(a, 5000000000), wrapping_mul(a, 5000000000));
 }
 fn one_i64() -> i64 { 1 }
 fn one_u64() -> u64 { 1 }
@@ -513,6 +521,12 @@ fn large(most: bool) -> u64 {
     }
     all += "        print(bool(300), bool(0), bool(-1), bool(18446744073709551615));\n";
     out.fits += "true false true true\n";
+    // `print` shows any word but 0 as `true`, so a `bool` that keeps its number shows only in an op.
+    all += "        print(bool(300) == true, i64(bool(300)), !bool(300));\n        truth(300);\n        truth(0);\n";
+    out.fits += "true 1 false\ntrue true 1 false\nfalse false 0 true\n";
+    // A constant that no instruction takes goes through a register.
+    all += "        long(3);\n";
+    out.fits += "5000000003 -4999999997 15000000000\n";
     out.source += &main(&all, &one);
     out
 }
@@ -878,6 +892,12 @@ pub fn beside(types: &[Type]) -> Cases {
         let past = if t.is_signed() { last } else { width };
         // `to_bits` gives the type without a sign.
         let plain = if t.is_signed() { t.other() } else { None }.unwrap_or(t);
+        let (back, low_back, high_back) = if t.is_signed() {
+            let call = format!(", {name}_from_bits(to_bits(low)), {name}_from_bits(to_bits(high))");
+            (call, format!(" {low}"), format!(" {high}"))
+        } else {
+            Default::default()
+        };
         let _ = writeln!(
             out.source,
             "fn one_{name}() -> {name} {{ 1 }}
@@ -891,12 +911,13 @@ fn all_{name}() {{
     print(\"{name}\", low, high, wrapping_add(high, one), wrapping_sub(low, one), wrapping_mul(high, high));
     print(!low, !high, one << {last}, high << 1, low >> {last}, to_bits(low), to_bits(high), low < high);
     print({name}(wide_{name}(true, 0)), {name}(wide_{name}(false, 0)), {name}(u64({high})), (one + one) ** ({past} - one));
+    print(low ** one, high ** one, low % 7, high % 7{back});
 }}"
         );
         let _ = writeln!(all, "        all_{name}();");
         let _ = writeln!(
             out.fits,
-            "{name} {low} {high} {low} {high} {}\n{} {} {} {} {} {} {} true\n{high} {low} {high} {}",
+            "{name} {low} {high} {low} {high} {}\n{} {} {} {} {} {} {} true\n{high} {low} {high} {}\n{low} {high} {} {}{low_back}{high_back}",
             t.wrapped(high * high),
             t.wrapped(-1 - low),
             t.wrapped(-1 - high),
@@ -906,12 +927,22 @@ fn all_{name}() {{
             plain.wrapped(low),
             plain.wrapped(high),
             1 << (past - 1),
+            low % 7,
+            high % 7,
         );
         let (above, below) = (high + 1, low - 1);
         let mut stops = vec![
             ("high + one".to_owned(), outside("+", t, above)),
             ("low - one".to_owned(), outside("-", t, below)),
             ("high * (one + one)".to_owned(), outside("*", t, high * 2)),
+            (
+                "high / (one - one)".to_owned(),
+                format!("integer division by zero: {high} / 0|"),
+            ),
+            (
+                "high % (one - one)".to_owned(),
+                format!("integer remainder by zero: {high} % 0|"),
+            ),
             (
                 format!("{name}(wide_{name}(true, 1))"),
                 not_converted(above, t),

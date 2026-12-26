@@ -12,9 +12,10 @@ use backend_common::planted::{
 use backend_common::scan::{self, scan, ways};
 use backend_common::whole;
 use backend_common::{
-    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
-    functions, golden, ir, modules, on_stack, program, program_part, raw, real_runtime, repository,
-    results, run, runtime, runtime_line, text, well_formed,
+    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in,
+    compile_tool_that_exits, compile_with, file, functions, golden, ir, modules, on_stack, program,
+    program_part, raw, real_runtime, repository, results, run, runtime, runtime_line, stops, text,
+    well_formed,
 };
 
 use backend_common::random::{self, LIMIT, SEEDS, STOPS, compile_samples, sample, seeds};
@@ -1019,12 +1020,13 @@ fn wide_numbers() {
     assert_eq!(on_stack(|| run(&tool, &args)), want);
 }
 
-/// The runtime's `**` against 128 bits, on every system: the powers that fit each type, and those
-/// of any size in two words.
+/// The runtime's `**` against 128 bits, on every system: the powers that fit each type, those of any
+/// size in two words, and which ones it refuses. A refusal ends the run, so each has its own.
 #[test]
 fn whole_powers() {
-    let tool = compile_tool_in("runtime", &text(&file("tools/power.efe")));
+    let tool = compile_tool_that_exits(&text(&file("tools/power.efe")));
     let mut args = Vec::new();
+    let mut refused = Vec::new();
     let mut want = String::new();
     let mut lines = 0;
     let mut add = |line: [String; 4]| {
@@ -1049,15 +1051,17 @@ fn whole_powers() {
             pairs.push((a, i128::from(random.next() % 9)));
         }
         for (a, n) in pairs {
-            let fits = t.has(a) && t.has(n) && n >= 0;
-            if let Some(r) = whole::power(a, n).filter(|&r| fits && t.has(r)) {
+            if t.has(a) && t.has(n) {
                 let code = i + 2;
-                add([
-                    code.to_string(),
-                    a.to_string(),
-                    n.to_string(),
-                    r.to_string(),
-                ]);
+                let call = [code.to_string(), a.to_string(), n.to_string()];
+                let power = if n < 0 { None } else { whole::power(a, n) };
+                match power.filter(|&r| t.has(r)) {
+                    Some(r) => {
+                        let [code, a, n] = call;
+                        add([code, a, n, r.to_string()]);
+                    }
+                    None => refused.push(call),
+                }
             }
             // -2^127 is in `i128`, and `wide.power` gets only the size of a base. The two largest
             // types have the bases of all others.
@@ -1073,7 +1077,14 @@ fn whole_powers() {
         }
     }
     assert!(lines > 1000, "{lines}");
-    assert_eq!(on_stack(|| run(&tool, &args)), want);
+    assert!(refused.len() > 1000, "{}", refused.len());
+    on_stack(|| {
+        assert_eq!(run(&tool, &args), want);
+        for call in refused {
+            let why = stops(&tool, &call);
+            assert!(why.contains("exit 3"), "{call:?}: {why}");
+        }
+    });
 }
 
 // ----- Refusals -----
@@ -1151,34 +1162,51 @@ fn refuses_other_untyped_numbers() {
 /// The checker lets no op have sides of two types, but somebody may write such IR by hand.
 #[test]
 fn refuses_two_types_in_one_op() {
-    let src = "fn f(a: i64, b: u8) { print(b, a + a, a < a, wrapping_mul(a, a), a << a); }\nfn main() { f(1, 2); }\n";
+    let src = "fn f(a: i64, b: u8) { print(b, a + a, a % a, a ** a, a & a, a | a, a ^ a, a < a, a == a, wrapping_mul(a, a), a << a); }\nfn main() { f(1, 2); }\n";
     let mixed = |old: &str, new: &str| {
         let mut out = program(src);
         assert_eq!(out.ir.matches(old).count(), 1, "{}", out.ir);
         out.ir = out.ir.replace(old, new);
         out
     };
-    let got = compile(&[
-        mixed("add %a, %a", "add %a, %b"),
-        mixed("lt %a, %a", "lt %b, %a"),
-        mixed("wrapping_mul %a, %a", "wrapping_mul %a, %b"),
-        // The count of a shift may have another type.
-        mixed("shl %a, %a", "shl %a, %b"),
-    ]);
-    const NOT: &str = "the native backend can't compile";
-    assert_eq!(
-        got[0],
-        format!("error: main.efe:1:32: {NOT} `add` on `i64` and `u8` yet")
-    );
-    assert_eq!(
-        got[1],
-        format!("error: main.efe:1:39: {NOT} `lt` on `u8` and `i64` yet")
-    );
-    assert_eq!(
-        got[2],
-        format!("error: main.efe:1:46: {NOT} `wrapping_mul` on `i64` and `u8` yet")
-    );
-    assert!(!got[3].starts_with("error"));
+    let ops = [
+        ("add", "a + a"),
+        ("rem", "a % a"),
+        ("pow", "a ** a"),
+        ("bitand", "a & a"),
+        ("bitor", "a | a"),
+        ("bitxor", "a ^ a"),
+        ("lt", "a < a"),
+        ("eq", "a == a"),
+        ("wrapping_mul", "wrapping_mul"),
+    ];
+    // Every second one has the other type on the left.
+    let sides = |k: usize| {
+        if k % 2 == 0 {
+            ("%a, %b", "`i64` and `u8`")
+        } else {
+            ("%b, %a", "`u8` and `i64`")
+        }
+    };
+    let mut programs: Vec<Program> = ops
+        .iter()
+        .enumerate()
+        .map(|(k, (op, _))| mixed(&format!(" {op} %a, %a"), &format!(" {op} {}", sides(k).0)))
+        .collect();
+    // The count of a shift may have another type.
+    programs.push(mixed("shl %a, %a", "shl %a, %b"));
+    let got = compile(&programs);
+    for (k, (op, source)) in ops.iter().enumerate() {
+        let column = src.find(source).expect("the op") + 1;
+        let types = sides(k).1;
+        assert_eq!(
+            got[k],
+            format!(
+                "error: main.efe:1:{column}: the native backend can't compile `{op}` on {types} yet"
+            )
+        );
+    }
+    assert!(!got[ops.len()].starts_with("error"));
 }
 
 /// Types that no op shows.
