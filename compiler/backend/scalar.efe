@@ -1,70 +1,17 @@
 // Arithmetic on numbers of one word (`backend.md`, section 10). The left operand is in
-// `rax`, and the result is left there. A `u8` is 0 to 255 in the whole word, and a `bool` is
-// 0 or 1.
+// `rax`, and the result is left there. `number.efe` says how a number stands in its word.
 
+import backend.convert as conversion;
+import backend.number;
 import ir.module as m;
-
-/// The code of an op.
-pub struct Code {
-    /// True if this file has none for it.
-    missing: bool;
-    text: str;
-    /// The checks that can fail. Number `i` jumps to the local label `first + i`, and the
-    /// function has a block there.
-    fails: list[Fail];
-    /// How many more local labels the code has. They come after those.
-    labels: i64;
-}
-
-/// What the block for a failed check does: a call of the runtime's function `report`.
-pub struct Fail { report: str; args: list[Arg]; }
-
-pub enum Arg {
-    /// An operand of the op.
-    Left,
-    Right,
-    /// What `rax` holds when the check fails.
-    Result,
-    /// The address of a constant text, and a number.
-    Text(text: str),
-    Code(n: i64),
-}
-
-/// The element type of a number, or `_` for any other type.
-pub fn elem(module: m.Module, t: m.TypeId) -> m.Elem {
-    match module.types[t.n] {
-        m.Type.Tensor(elem: e, ..) => e,
-        _ => m.Elem.Unknown,
-    }
-}
-
-/// The number that the runtime knows a type by (section 4).
-fn code_of(e: m.Elem) -> i64 {
-    match e {
-        m.Elem.I64 => 6,
-        m.Elem.U8 => 7,
-        m.Elem.U64 => 10,
-        _ => 0,
-    }
-}
-
-let NONE = Code(missing: true, text: "", fails: [], labels: 0);
-
-fn plain(text: str) -> Code {
-    Code(missing: false, text: text, fails: [], labels: 0)
-}
-
-fn one(text: str, report: str, args: list[Arg]) -> Code {
-    Code(missing: false, text: text, fails: [Fail(report: report, args: args)], labels: 0)
-}
 
 // ----- Two operands -----
 
 /// `rax op right`, for two numbers of the type `of`. `right` is an operand as an
 /// instruction takes it: a home, a number of 32 bits, or `rcx`. `first` is the number of the
 /// next free local label.
-pub fn binary(op: m.BinOp, of: m.Elem, right: str, first: i64) -> Code {
-    let signed = of == m.Elem.I64;
+pub fn binary(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Code {
+    let signed = number.is_signed(of);
     match op {
         m.BinOp.Eq => compare(right, "e"),
         m.BinOp.Ne => compare(right, "ne"),
@@ -75,15 +22,14 @@ pub fn binary(op: m.BinOp, of: m.Elem, right: str, first: i64) -> Code {
         _ => match of {
             m.Elem.I64 => signed_word(op, right, first),
             m.Elem.U64 => unsigned_word(op, right, first),
-            m.Elem.U8 => byte(op, right, first),
-            _ => NONE,
+            _ => if number.width(of) == 0 { number.NONE } else { narrow(op, of, right, first) },
         },
     }
 }
 
 /// 1 in `rax` if the condition holds between `rax` and `right`, and 0 if not.
-fn compare(right: str, condition: str) -> Code {
-    plain(f"  cmp rax, {right}\n  set{condition} al\n  movzx eax, al\n")
+fn compare(right: str, condition: str) -> number.Code {
+    number.plain(f"  cmp rax, {right}\n  set{condition} al\n  movzx eax, al\n")
 }
 
 /// The right side in `rcx`, for the instructions that take no number there, or change `rdx`.
@@ -92,120 +38,143 @@ fn in_rcx(right: str) -> str {
 }
 
 /// Two `i64`. The overflow flag is set exactly when the result isn't one.
-fn signed_word(op: m.BinOp, right: str, first: i64) -> Code {
+fn signed_word(op: m.BinOp, right: str, first: i64) -> number.Code {
     let fail = f".L{first}";
-    let both = [Arg.Left, Arg.Right];
+    let both = [number.Arg.Left, number.Arg.Right];
     match op {
-        m.BinOp.Add => one(f"  add rax, {right}\n  jo {fail}\n", "rt.fail.add_i64", both),
-        m.BinOp.Sub => one(f"  sub rax, {right}\n  jo {fail}\n", "rt.fail.sub_i64", both),
-        m.BinOp.Mul => one(in_rcx(right) + f"  imul rax, rcx\n  jo {fail}\n", "rt.fail.mul_i64", both),
+        m.BinOp.Add => number.one(f"  add rax, {right}\n  jo {fail}\n", "rt.fail.add_i64", both),
+        m.BinOp.Sub => number.one(f"  sub rax, {right}\n  jo {fail}\n", "rt.fail.sub_i64", both),
+        m.BinOp.Mul => number.one(in_rcx(right) + f"  imul rax, rcx\n  jo {fail}\n", "rt.fail.mul_i64", both),
         // `idiv` traps when the smallest `i64` is divided by -1. So -1 goes a way of its own:
         // the quotient is the opposite, which `neg` checks, and the remainder is 0.
-        m.BinOp.Div => Code(
+        m.BinOp.Div => number.Code(
             missing: false,
             text: in_rcx(right) + f"  test rcx, rcx\n  je {fail}\n  cmp rcx, -1\n  je .L{first + 2}\n"
                 + f"  cqo\n  idiv rcx\n  jmp .L{first + 3}\n"
                 + f".L{first + 2}:\n  neg rax\n  jo .L{first + 1}\n.L{first + 3}:\n",
             fails: [
-                Fail(report: "rt.fail.zero_i64", args: [Arg.Text(text: "/"), Arg.Left]),
-                Fail(report: "rt.fail.edge_i64", args: [Arg.Text(text: "/")]),
+                number.Fail(report: "rt.fail.zero_i64", args: [number.Arg.Text(text: "/"), number.Arg.Left]),
+                number.Fail(report: "rt.fail.edge_i64", args: [number.Arg.Text(text: "/")]),
             ],
             labels: 2,
         ),
-        m.BinOp.Rem => Code(
+        m.BinOp.Rem => number.Code(
             missing: false,
             text: in_rcx(right) + f"  test rcx, rcx\n  je {fail}\n  cmp rcx, -1\n  je .L{first + 1}\n"
                 + f"  cqo\n  idiv rcx\n  mov rax, rdx\n  jmp .L{first + 2}\n"
                 + f".L{first + 1}:\n  mov rax, 0\n.L{first + 2}:\n",
-            fails: [Fail(report: "rt.fail.zero_i64", args: [Arg.Text(text: "%"), Arg.Left])],
+            fails: [number.Fail(report: "rt.fail.zero_i64", args: [number.Arg.Text(text: "%"), number.Arg.Left])],
             labels: 2,
         ),
-        _ => NONE,
+        _ => number.NONE,
     }
 }
 
 /// Two `u64`. `add` and `sub` set the carry flag if the result isn't one, and `mul` the
 /// overflow flag.
-fn unsigned_word(op: m.BinOp, right: str, first: i64) -> Code {
+fn unsigned_word(op: m.BinOp, right: str, first: i64) -> number.Code {
     let fail = f".L{first}";
-    let both = [Arg.Left, Arg.Right];
+    let both = [number.Arg.Left, number.Arg.Right];
     match op {
-        m.BinOp.Add => one(f"  add rax, {right}\n  jb {fail}\n", "rt.fail.add_u64", both),
-        m.BinOp.Sub => one(f"  sub rax, {right}\n  jb {fail}\n", "rt.fail.sub_u64", both),
-        m.BinOp.Mul => one(in_rcx(right) + f"  mul rcx\n  jo {fail}\n", "rt.fail.mul_u64", both),
+        m.BinOp.Add => number.one(f"  add rax, {right}\n  jb {fail}\n", "rt.fail.add_u64", both),
+        m.BinOp.Sub => number.one(f"  sub rax, {right}\n  jb {fail}\n", "rt.fail.sub_u64", both),
+        m.BinOp.Mul => number.one(in_rcx(right) + f"  mul rcx\n  jo {fail}\n", "rt.fail.mul_u64", both),
         _ => divided(op, right, fail),
     }
 }
 
 /// `/` and `%` without signs. The result always fits.
-fn divided(op: m.BinOp, right: str, fail: str) -> Code {
+fn divided(op: m.BinOp, right: str, fail: str) -> number.Code {
     let code = in_rcx(right) + f"  test rcx, rcx\n  je {fail}\n  xor edx, edx\n  div rcx\n";
     match op {
-        m.BinOp.Div => one(code, "rt.fail.zero_u64", [Arg.Text(text: "/"), Arg.Left]),
-        m.BinOp.Rem => one(code + "  mov rax, rdx\n", "rt.fail.zero_u64", [Arg.Text(text: "%"), Arg.Left]),
-        _ => NONE,
+        m.BinOp.Div => number.one(code, "rt.fail.zero_u64", [number.Arg.Text(text: "/"), number.Arg.Left]),
+        m.BinOp.Rem => number.one(code + "  mov rax, rdx\n", "rt.fail.zero_u64", [number.Arg.Text(text: "%"), number.Arg.Left]),
+        _ => number.NONE,
     }
 }
 
-/// Two `u8`. One word holds the exact result. Then it is compared with 255.
-fn byte(op: m.BinOp, right: str, first: i64) -> Code {
+/// Two numbers of a type of less than 64 bits. One word holds the exact result. Then it is
+/// held against the type.
+fn narrow(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Code {
     let fail = f".L{first}";
     match op {
-        m.BinOp.Add => fits_byte(f"  add rax, {right}\n", "+", fail),
-        m.BinOp.Sub => fits_byte(f"  sub rax, {right}\n", "-", fail),
-        m.BinOp.Mul => fits_byte(in_rcx(right) + "  imul rax, rcx\n", "*", fail),
-        _ => divided(op, right, fail),
+        m.BinOp.Add => in_range(f"  add rax, {right}\n", "+", of, fail),
+        m.BinOp.Sub => in_range(f"  sub rax, {right}\n", "-", of, fail),
+        m.BinOp.Mul => {
+            let code = in_rcx(right) + "  imul rax, rcx\n";
+            if of == m.Elem.U32 {
+                // The product of two `u32` can be above 2^63, so the report reads it without a sign.
+                number.one(code + number.fits(of, fail), "rt.fail.small_u64", outside("*", of))
+            } else {
+                in_range(code, "*", of, fail)
+            }
+        }
+        _ => if number.is_signed(of) { divided_narrow(op, of, right, first) } else { divided(op, right, fail) },
     }
 }
 
-/// `code`, and a check that its result is 0 to 255. Without a sign, a negative number is
-/// larger than any of these.
-fn fits_byte(code: str, op: str, fail: str) -> Code {
-    one(code + f"  cmp rax, 255\n  ja {fail}\n", "rt.fail.small", [Arg.Text(text: op), Arg.Result, Arg.Code(n: 7)])
+/// `code`, and a check that its result is a number of the type `of`.
+fn in_range(code: str, op: str, of: m.Elem, fail: str) -> number.Code {
+    number.one(code + number.fits(of, fail), "rt.fail.small", outside(op, of))
+}
+
+/// What the report of a result outside of its type gets.
+fn outside(op: str, of: m.Elem) -> list[number.Arg] {
+    [number.Arg.Text(text: op), number.Arg.Result, number.Arg.Code(n: number.code_of(of))]
+}
+
+/// `/` and `%` with signs, for less than 64 bits. `idiv` can't trap here, but the smallest number
+/// divided by -1 is one too large for the type.
+fn divided_narrow(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Code {
+    let code = in_rcx(right) + f"  test rcx, rcx\n  je .L{first}\n  cqo\n  idiv rcx\n";
+    match op {
+        m.BinOp.Div => number.Code(
+            missing: false,
+            text: code + number.fits(of, f".L{first + 1}"),
+            fails: [
+                number.Fail(report: "rt.fail.zero_i64", args: [number.Arg.Text(text: "/"), number.Arg.Left]),
+                number.Fail(report: "rt.fail.small", args: outside("/", of)),
+            ],
+            labels: 0,
+        ),
+        m.BinOp.Rem => number.one(code + "  mov rax, rdx\n", "rt.fail.zero_i64", [number.Arg.Text(text: "%"), number.Arg.Left]),
+        _ => number.NONE,
+    }
 }
 
 // ----- One operand -----
 
 /// `-rax`.
-pub fn negative(of: m.Elem, first: i64) -> Code {
+pub fn negative(of: m.Elem, first: i64) -> number.Code {
     let fail = f".L{first}";
     match of {
-        m.Elem.I64 => one(f"  neg rax\n  jo {fail}\n", "rt.fail.edge_i64", [Arg.Text(text: "-")]),
+        m.Elem.I64 => number.one(f"  neg rax\n  jo {fail}\n", "rt.fail.edge_i64", [number.Arg.Text(text: "-")]),
         // The carry flag says that it wasn't 0.
-        m.Elem.U64 => one(f"  neg rax\n  jb {fail}\n", "rt.fail.neg_u64", [Arg.Left]),
-        m.Elem.U8 => fits_byte("  neg rax\n", "-", fail),
-        _ => NONE,
+        m.Elem.U64 => number.one(f"  neg rax\n  jb {fail}\n", "rt.fail.neg_u64", [number.Arg.Left]),
+        _ => if number.width(of) == 0 { number.NONE } else { in_range("  neg rax\n", "-", of, fail) },
     }
 }
 
 /// `!rax`: the other `bool`, or every bit of a number the other way round.
-pub fn inverted(of: m.Elem) -> Code {
+pub fn inverted(of: m.Elem) -> number.Code {
     match of {
-        m.Elem.Bool => plain("  xor rax, 1\n"),
-        m.Elem.I64 | m.Elem.U64 => plain("  not rax\n"),
-        m.Elem.U8 => plain("  xor rax, 255\n"),
-        _ => NONE,
+        m.Elem.Bool => number.plain("  xor rax, 1\n"),
+        m.Elem.U8 => number.plain("  xor rax, 255\n"),
+        m.Elem.U16 => number.plain("  xor rax, 65535\n"),
+        // 2^32 - 1 can't stand in a `xor`. Writing `eax` clears the upper half again.
+        m.Elem.U32 => number.plain("  not rax\n  mov eax, eax\n"),
+        // The sign turns round with the other bits.
+        _ => if number.width(of) == 0 { number.NONE } else { number.plain("  not rax\n") },
     }
-}
-
-/// `rax` as a number of another type. The word stays the same. What fits both `i64` and
-/// `u64` has a top bit of 0, and what fits `u8` is at most 255 without a sign.
-pub fn convert(from: m.Elem, to: m.Elem, first: i64) -> Code {
-    if from == to || from == m.Elem.U8 {
-        return plain("");
-    }
-    let report = if from == m.Elem.I64 { "rt.fail.convert_i64" } else { "rt.fail.convert_u64" };
-    let check = if to == m.Elem.U8 { f"  cmp rax, 255\n  ja .L{first}\n" } else { f"  test rax, rax\n  js .L{first}\n" };
-    one(check, report, [Arg.Result, Arg.Code(n: code_of(to))])
 }
 
 /// Whether `o` has a check that can fail, by the tables above.
 pub fn can_fail(module: m.Module, b: m.Body, o: m.Op) -> bool {
     let code = match o.kind {
-        m.Kind.Binary(op, a, ..) => binary(op, elem(module, b.values[a.n]), "rcx", 0),
-        m.Kind.Neg(a) => negative(elem(module, b.values[a.n]), 0),
-        m.Kind.Convert(a) => convert(elem(module, b.values[a.n]), elem(module, o.ty), 0),
-        _ => NONE,
+        m.Kind.Binary(op, a, ..) => binary(op, number.elem(module, b.values[a.n]), "rcx", 0),
+        m.Kind.Neg(a) => negative(number.elem(module, b.values[a.n]), 0),
+        m.Kind.Convert(a) => conversion.convert(number.elem(module, b.values[a.n]), number.elem(module, o.ty), 0),
+        _ => number.NONE,
     };
     len(code.fails) > 0
 }

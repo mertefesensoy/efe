@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
+use backend_common::whole::{self, Stop};
 use backend_common::{
     FRAMES, Program, assemble, compile, compile_all, compile_with, file, functions, modules,
     program, raw, real_runtime, runtime, runtime_line, text, well_formed,
@@ -677,6 +678,76 @@ fn numbers() {
             });
         }
     });
+}
+
+// ----- The whole types of increment 2 -----
+
+/// Runs the cases of `whole.rs`: everything that fits, and then each error in a run of its own,
+/// a few of each kind or all of them. Rust and the interpreter both say what has to come.
+fn whole_cases(test: &str, made: &whole::Cases, every: bool) {
+    let source = |which: &str| program(&format!("{which}\n{}", made.source));
+    let cases = Cases::new(test, &source);
+    let all = cases.agree(0);
+    assert_eq!(all.status.code(), Some(0));
+    let all = String::from_utf8(all.stdout).expect("UTF-8");
+    for (n, (got, want)) in all.lines().zip(made.fits.lines()).enumerate() {
+        assert_eq!(got, want, "line {} of {test}", n + 1);
+    }
+    assert_eq!(all, made.fits);
+
+    let stops: Vec<&Stop> = if every {
+        made.stops.iter().collect()
+    } else {
+        made.few()
+    };
+    println!(
+        "{test}: {} lines, {} errors",
+        all.lines().count(),
+        stops.len()
+    );
+    let cases = &cases;
+    std::thread::scope(|scope| {
+        for part in stops.chunks(stops.len().div_ceil(6)) {
+            scope.spawn(move || {
+                for stop in part {
+                    let got = cases.agree(stop.case);
+                    let (why, hint) = stop.why.split_once('|').expect("a line");
+                    let got = String::from_utf8(got.stderr).expect("UTF-8");
+                    let help = got.lines().find_map(|l| l.trim().strip_prefix("= help: "));
+                    assert_eq!(got.lines().next(), Some(&*format!("runtime error: {why}")));
+                    assert_eq!(help.unwrap_or(""), hint, "{why}");
+                }
+            });
+        }
+    });
+}
+
+/// `+ - * / %`, comparisons, `-` and `!` on the types that increment 1 doesn't have.
+#[test]
+fn whole_arithmetic() {
+    whole_cases("whole_arithmetic", &whole::arithmetic(), false);
+}
+
+/// Each of the ten types into each.
+#[test]
+fn conversions() {
+    whole_cases("conversions", &whole::conversions(), false);
+}
+
+/// A constant that no conversion can take stops only the program that gets there, after all that
+/// was printed before.
+#[test]
+fn untyped_constants() {
+    whole_cases("untyped_constants", &whole::untyped(), true);
+}
+
+/// Every error of the first two:
+/// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_whole_error() {
+    whole_cases("every_arithmetic", &whole::arithmetic(), true);
+    whole_cases("every_conversion", &whole::conversions(), true);
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,

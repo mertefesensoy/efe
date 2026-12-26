@@ -1,0 +1,58 @@
+// A number as one of another type (`backend.md`, section 10).
+
+import backend.number;
+import ir.module as m;
+
+/// The number in `rax`, of the type `from`, as one of the type `to`. Its word stays the same,
+/// so there is only a check, and none if `to` has every number of `from`. A `bool` is a 0 or a
+/// 1, and any number but 0 becomes `true`.
+pub fn convert(from: m.Elem, to: m.Elem, first: i64) -> number.Code {
+    if !is_known(from) || !is_known(to) {
+        return number.NONE;
+    }
+    if from == to || from == m.Elem.Bool {
+        return number.plain("");
+    }
+    if to == m.Elem.Bool {
+        return number.plain("  test rax, rax\n  setne al\n  movzx eax, al\n");
+    }
+    if holds(to, from) {
+        return number.plain("");
+    }
+    let fail = f".L{first}";
+    let check = if number.width(to) == 64 {
+        // `i64` and `u64` share the numbers whose top bit is 0.
+        f"  test rax, rax\n  js {fail}\n"
+    } else if number.is_signed(to) && !number.is_signed(from) {
+        // Not `fits`: 2^64 - 2^31 has the bits of an `i32`.
+        number.at_most(largest(to), fail)
+    } else {
+        number.fits(to, fail)
+    };
+    let report = if number.is_signed(from) { "rt.fail.convert_i64" } else { "rt.fail.convert_u64" };
+    number.one(check, report, [number.Arg.Result, number.Arg.Code(n: number.code_of(to))])
+}
+
+fn is_known(e: m.Elem) -> bool {
+    e == m.Elem.Bool || number.width(e) > 0
+}
+
+/// True if the whole type `to` has every number of another one, `from`.
+fn holds(to: m.Elem, from: m.Elem) -> bool {
+    if number.is_signed(from) {
+        number.is_signed(to) && number.width(to) > number.width(from)
+    } else {
+        // One bit more is enough, also for a sign.
+        number.width(to) > number.width(from)
+    }
+}
+
+/// The largest number of a signed type of less than 64 bits.
+fn largest(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "7",
+        m.Elem.I8 => "127",
+        m.Elem.I16 => "32767",
+        _ => "2147483647",
+    }
+}

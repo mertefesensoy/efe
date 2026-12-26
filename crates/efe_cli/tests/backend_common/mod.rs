@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod planted;
 pub mod random;
 pub mod scan;
+pub mod whole;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

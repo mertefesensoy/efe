@@ -13,10 +13,12 @@
 // report skips its frames, and a failed check in it is an internal error (section 9).
 
 import backend.calls as table;
+import backend.convert as conversion;
 import backend.data as data;
 import backend.facts;
 import backend.graph;
 import backend.names;
+import backend.number;
 import backend.scalar;
 import ir.module as m;
 
@@ -188,19 +190,19 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
         m.Kind.Binary(op: what, a, b: c) => {
             let right = operand(s.values[c.n]);
             s.code = s.code + load("rax", s.values[a.n]) + right.before;
-            computed(s, o, scalar.binary(what, scalar.elem(module, b.values[a.n]), right.text, s.out.label), a, c)
+            computed(s, o, scalar.binary(what, number.elem(module, b.values[a.n]), right.text, s.out.label), a, c)
         }
         m.Kind.Neg(a) => {
             s.code = s.code + load("rax", s.values[a.n]);
-            computed(s, o, scalar.negative(scalar.elem(module, b.values[a.n]), s.out.label), a, a)
+            computed(s, o, scalar.negative(number.elem(module, b.values[a.n]), s.out.label), a, a)
         }
         m.Kind.Not(a) => {
             s.code = s.code + load("rax", s.values[a.n]);
-            computed(s, o, scalar.inverted(scalar.elem(module, b.values[a.n])), a, a)
+            computed(s, o, scalar.inverted(number.elem(module, b.values[a.n])), a, a)
         }
         m.Kind.Convert(a) => {
             s.code = s.code + load("rax", s.values[a.n]);
-            computed(s, o, scalar.convert(scalar.elem(module, b.values[a.n]), scalar.elem(module, o.ty), s.out.label), a, a)
+            computed(s, o, conversion.convert(type_of(s, module, b, a), number.elem(module, o.ty), s.out.label), a, a)
         }
         m.Kind.Call(func, args) => {
             let name = module.funcs[func.n].name;
@@ -304,7 +306,7 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
 
 /// Adds the code of an op whose operands are in place, a block for each of its checks, and
 /// the store of its result. `left` and `right` are its operands.
-fn computed(s0: State, o: m.Op, code: scalar.Code, left: m.ValueId, right: m.ValueId) -> State {
+fn computed(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.ValueId) -> State {
     let mut s = s0;
     if code.missing {
         return missing(s, o);
@@ -324,11 +326,8 @@ fn printed(s: State, module: m.Module, t: m.TypeId, v: m.ValueId) -> State {
         m.Type.Str => call(s, "rt.print.text", [v]),
         m.Type.Unit => print_text(s, "()"),
         _ => {
-            let of = match scalar.elem(module, t) {
-                m.Elem.Bool => "rt.print.boolean",
-                m.Elem.I64 => "rt.print.int",
-                _ => "rt.print.uint",
-            };
+            let e = number.elem(module, t);
+            let of = if e == m.Elem.Bool { "rt.print.boolean" } else if number.is_signed(e) { "rt.print.int" } else { "rt.print.uint" };
             call(s, of, [v])
         }
     }
@@ -369,6 +368,19 @@ fn constant(s0: State, o: m.Op, c: m.Const) -> State {
         Option.None => {}
     }
     s
+}
+
+/// The type that the word of a value has. An untyped constant has none of its own: below 0 it
+/// counts as an `i64`, and else as a `u64`. `facts` lets one stand only where any whole type may.
+fn type_of(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem {
+    let of = number.elem(module, b.values[v.n]);
+    if of != m.Elem.WeakInt {
+        return of;
+    }
+    match s.values[v.n] {
+        Where.Number(digits) => if digits[0] == 45 { m.Elem.I64 } else { m.Elem.U64 },
+        _ => of,
+    }
 }
 
 /// The line that puts a value into the register `to`.
@@ -502,7 +514,7 @@ fn calling(s0: State, name: str, words: i64) -> State {
 /// the place and calls the report. In the runtime it gives the place's number to
 /// `rt.fail.internal`, and the frame keeps its 0 (section 9). Neither returns, so the `int3`
 /// isn't reached. `left` and `right` are the operands of `o`.
-fn failure(s0: State, o: m.Op, label: i64, fail: scalar.Fail, left: m.ValueId, right: m.ValueId) -> State {
+fn failure(s0: State, o: m.Op, label: i64, fail: number.Fail, left: m.ValueId, right: m.ValueId) -> State {
     let mut s = s0;
     s.out.data = data.place(s.out.data, s.role, s.label, o.loc);
     let place = s.out.data.got;
@@ -516,22 +528,22 @@ fn failure(s0: State, o: m.Op, label: i64, fail: scalar.Fail, left: m.ValueId, r
     s = calling(s, fail.report, len(fail.args));
     // `rax` first, because the other arguments may go through it.
     for k in 0..len(fail.args) {
-        if fail.args[k] == scalar.Arg.Result {
+        if fail.args[k] == number.Arg.Result {
             s.cold = s.cold + f"  mov qword ptr [{slot(k)}], rax\n";
         }
     }
     for k in 0..len(fail.args) {
         let value = match fail.args[k] {
-            scalar.Arg.Left => s.values[left.n],
-            scalar.Arg.Right => s.values[right.n],
-            scalar.Arg.Result => Where.Nothing,
-            scalar.Arg.Text(text) => {
+            number.Arg.Left => s.values[left.n],
+            number.Arg.Right => s.values[right.n],
+            number.Arg.Result => Where.Nothing,
+            number.Arg.Text(text) => {
                 s.out.data = data.text(s.out.data, text);
                 Where.Text(n: s.out.data.got)
             }
-            scalar.Arg.Code(n) => Where.Number(digits: f"{n}"),
+            number.Arg.Code(n) => Where.Number(digits: f"{n}"),
         };
-        if fail.args[k] != scalar.Arg.Result {
+        if fail.args[k] != number.Arg.Result {
             s.cold = s.cold + pass(k, value);
         }
     }

@@ -101,6 +101,16 @@ fn the_text_of_every_op() {
     golden("ops.s", &part);
 }
 
+/// The code for the whole types of increment 2.
+#[test]
+fn the_text_of_whole_numbers() {
+    let got = compile(&[program(&text(&file("whole.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("whole.s", &part);
+    assert_eq!(assemble(&got, None), "");
+}
+
 /// Every way through a function, and values that aren't numbers.
 #[test]
 fn the_text_of_every_way() {
@@ -1047,14 +1057,57 @@ fn refuses_ops_that_are_not_covered() {
             &format!("22: {NOT} `const` on `{{integer}}`"),
         ),
         ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
-        (
-            "print(i64(f() == 1));",
-            &format!("19: {NOT} `convert` on `bool`"),
-        ),
-        ("print(i32(f()));", &format!("19: {NOT} `convert` on `i32`")),
+        ("print(f64(f()));", &format!("19: {NOT} `convert` on `f64`")),
         ("for i in 0..f() { }", &format!("22: {NOT} `range`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);
+}
+
+/// An untyped constant is refused where it stands, unless every use of it gives it a type.
+#[test]
+fn refuses_other_untyped_numbers() {
+    const NOT: &str = "the native backend can't compile";
+    const CONSTANT: &str = "`const` on `{integer}`";
+    refused_in_main(&[
+        (
+            "let n = 3; print(i8(n), n);",
+            &format!("21: {NOT} {CONSTANT}"),
+        ),
+        ("print(u8(!15));", &format!("23: {NOT} {CONSTANT}")),
+        ("print(i32(1 + 2));", &format!("23: {NOT} {CONSTANT}")),
+        ("print(4 == 4);", &format!("19: {NOT} {CONSTANT}")),
+        // The conversion gives it a type, but not one that is covered.
+        ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
+    ]);
+    let fine = "fn main() { let n = 3; print(i8(n), u64(n)); let unused = 5; }";
+    assert!(!compile(&[program(fine)])[0].starts_with("error"));
+}
+
+/// The checker lets no op have sides of two types, but somebody may write such IR by hand.
+#[test]
+fn refuses_two_types_in_one_op() {
+    let src = "fn f(a: i64, b: u8) { print(b, a + a, a < a); }\nfn main() { f(1, 2); }\n";
+    let mixed = |old: &str, new: &str| {
+        let mut out = program(src);
+        assert_eq!(out.ir.matches(old).count(), 1, "{}", out.ir);
+        out.ir = out.ir.replace(old, new);
+        out
+    };
+    let got = compile(&[
+        mixed("add %a, %a", "add %a, %b"),
+        mixed("lt %a, %a", "lt %b, %a"),
+        mixed("add %a, %a", "add %a, %a"),
+    ]);
+    const NOT: &str = "the native backend can't compile";
+    assert_eq!(
+        got[0],
+        format!("error: main.efe:1:32: {NOT} `add` on `i64` and `u8` yet")
+    );
+    assert_eq!(
+        got[1],
+        format!("error: main.efe:1:39: {NOT} `lt` on `u8` and `i64` yet")
+    );
+    assert!(!got[2].starts_with("error"));
 }
 
 /// Types that no op shows.
@@ -1075,8 +1128,8 @@ fn refuses_types_that_are_not_covered() {
             &format!("main.efe:1:1: {NOT} `@std.Option[i64]` yet"),
         ),
         (
-            "fn main() { let mut s = 1_i32; s = 2_i32; }",
-            &format!("main.efe:1:1: {NOT} `i32` yet"),
+            "fn main() { let mut s = 1_f32; s = 2_f32; }",
+            &format!("main.efe:1:1: {NOT} `f32` yet"),
         ),
         (
             "fn f[type T](x: i64, y: T) { }\nfn main() { f(1, \"a\"); }",
