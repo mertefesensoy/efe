@@ -36,8 +36,12 @@ const ON_UNTYPED: &str = " on `{integer}` yet";
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
-const COVERED: &str = "whole numbers of the types `i64`, `u64` and `u8`, `bool`, functions, \
-                       `if`, `while` loops and printing";
+const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `while` loops \
+                       and printing";
+
+/// The types that a number without one can get, in the order in which a note tries them. The
+/// widest come first, because a program that needs none of them does best with `i64`.
+const WHOLE: [&str; 9] = ["i64", "u64", "i32", "u32", "i16", "u16", "i8", "u8", "i4"];
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -409,7 +413,7 @@ fn untyped_number(
         let (before, after) = src.split_at(mark.end);
         clean(&format!("{before}_{ty}{after}"))
     };
-    match ["i64", "u64", "u8"].into_iter().find(typed) {
+    match WHOLE.into_iter().find(typed) {
         Some(ty) => format!(
             "{what}. Write `{number}_{ty}`, or give the variable a type, as in `let x: {ty} = 5`"
         ),
@@ -460,30 +464,42 @@ fn internal(why: &str) -> Failed {
 mod tests {
     use super::*;
 
-    /// The entries of `pub let NAME = [ … ];` in the backend's list of what it covers.
-    fn covered(name: &str) -> Vec<&'static str> {
-        let facts = toolchain::text("backend/facts.efe").expect("the backend's list");
-        let (_, list) = facts
-            .split_once(&format!("pub let {name} = ["))
-            .unwrap_or_else(|| panic!("no list {name}"));
-        let (list, _) = list.split_once("];").expect("the list's end");
-        list.split('"').skip(1).step_by(2).collect()
+    /// The backend's lists of what it covers: the types, and the ops with their types. The
+    /// backend puts them together from parts, so a program prints them.
+    fn covered() -> (Vec<String>, Vec<String>) {
+        let show = "import backend.facts;\n\nfn main() {\n    for t in facts.PROGRAM_TYPES { print(t); }\n    print(\"\");\n    for o in facts.PROGRAM_OPS { print(o); }\n}\n";
+        let module = toolchain::beside_the_compiler(show);
+        let mut out = Vec::new();
+        let options = efe_interp::Options::default();
+        if let Err(e) = efe_interp::run_with_args(&module, &[], &mut out, &options) {
+            panic!("{e:?}");
+        }
+        let out = String::from_utf8(out).expect("UTF-8");
+        let (types, ops) = out.split_once("\n\n").expect("both lists");
+        let lines = |s: &str| s.lines().map(str::to_owned).collect();
+        (lines(types), lines(ops))
     }
 
     /// If this fails, the backend covers more than the message says. Change [`COVERED`], and
     /// the sentence in `docs/reference.md`.
     #[test]
     fn the_message_says_what_the_backend_covers() {
-        let types = ["()", "bool", "i64", "str", "u64", "u8"];
-        assert_eq!(covered("PROGRAM_TYPES"), types);
-        let mut ops: Vec<&str> = covered("PROGRAM_OPS")
-            .iter()
-            .filter_map(|op| op.split(' ').next())
-            .collect();
-        ops.dedup();
-        let known = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
-                     local.set call print if while condition yield return unreachable";
-        assert_eq!(ops.join(" "), known);
+        let (mut types, ops) = covered();
+        types.sort_unstable();
+        let mut all = [&WHOLE[..], &["()", "bool", "str"]].concat();
+        all.sort_unstable();
+        assert_eq!(types, all);
+        let mut known: Vec<&str> = Vec::new();
+        for op in ops.iter().filter_map(|op| op.split(' ').next()) {
+            if !known.contains(&op) {
+                known.push(op);
+            }
+        }
+        let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
+                   local.set call print if while condition yield return unreachable pow bitand \
+                   bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
+                   from_bits";
+        assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
@@ -522,6 +538,19 @@ mod tests {
             ("2 + 3", false),
         ] {
             assert_eq!(is_number(text), is, "{text}");
+        }
+    }
+
+    /// Each type is suggested if only that one fits, by the checker itself.
+    #[test]
+    fn a_number_gets_the_type_of_the_parameter() {
+        for ty in WHOLE {
+            let src =
+                format!("fn f(a: {ty}) {{ }}\n\nfn main() {{\n    let n = 5;\n    f(n);\n}}\n");
+            let start = src.find("5;").expect("the number");
+            let clean = |text: &str| still_checks("app.efe", None, "", text);
+            let note = untyped_number(&src, start..start + 1, true, clean);
+            assert!(note.contains(&format!("Write `5_{ty}`")), "{ty}: {note}");
         }
     }
 

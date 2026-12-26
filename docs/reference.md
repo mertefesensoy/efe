@@ -145,8 +145,9 @@ bad.efe: 1 error
 `efe build app.efe` checks a program like `efe check`, and then makes `app.exe`, a program for Windows on x86-64. It is
 **experimental** (decisions 353 to 356). The program needs no other file, and prints what `efe run` prints.
 
-- **What it covers** so far is whole numbers of the types `i64`, `u64` and `u8`, `bool`, functions, `if`, `while` loops and
-  printing, also of constant text. A literal needs such a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`.
+- **What it covers** so far is whole numbers of every type, `bool`, functions, `if`, `while` loops and
+  printing, also of constant text. A literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
+  number in a conversion, as in `i32(300)`, and the count of a shift need none.
   Only functions that `main` reaches count. [The design](self-hosting/backend.md) says what comes next.
 - **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.
 - **Files.** Without `-o`, the program goes into the current folder, with the name of the source file. `-o <out.exe>` gives
@@ -3079,10 +3080,12 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --include-ignored
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command.
+In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command, and
+`$env:CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS = "true"` before the one above it.
 Give the exact commands, the revision, the system, the seed, the results and what
 is still missing in the PR.
 
@@ -3098,8 +3101,9 @@ is still missing in the PR.
   interpreter's depth-limit tests run again in a release build, to show they
   stop at the same points there, and so do its tests of zeros. The IR reader's
   tests run there too, with the rule files that are too slow in debug.
-  Last, the tests that are too slow in debug run in a release build: programs
-  with thousands of blocks, and the count of the programs that `efe build` covers.
+  Last, what is too slow in debug runs in a release build of its own, with Rust's overflow
+  checks on: all tests of the native backend, of which `cargo test` has only ten, and the
+  count of the programs that `efe build` covers.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
@@ -3240,7 +3244,7 @@ compiler/ir/               the IR reader's modules, written in Efe:
   types.efe, parse.efe     types and sizes; declarations and bodies
   check.efe, print.efe     the rules that need the whole body; the canonical text
 compiler/backend_check.efe turns IR text into assembly text for x86-64 Windows, with `runtime/`
-compiler/backend/          the native backend's modules, written in Efe (increment 1: whole numbers, `bool` and constant text)
+compiler/backend/          the native backend's modules, written in Efe (whole numbers of every width, `bool` and constant text)
 compiler/build.efe         the compiler of `efe build`: IR to a Windows `.exe`, with the three parts below in one go
 compiler/asm_check.efe     turns assembly text into the text form of an object; its modules are in `compiler/asm/`
 compiler/pe_check.efe      turns an object into a Windows `.exe`; its modules are in `compiler/pe/`

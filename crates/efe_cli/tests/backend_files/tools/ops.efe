@@ -1,6 +1,6 @@
-// For the tests: which ops and types of the list in `facts.efe` some programs don't use. The
-// arguments are their IR. Only functions that `main` reaches count, since the backend compiles
-// no others. The result has a line for each entry that is left.
+// For the tests: which ops and types of increment 1, by the lists in `facts.efe`, some
+// programs don't use. The arguments are their IR. Only functions that `main` reaches count,
+// since the backend compiles no others. The result has a line for each entry that is left.
 
 import backend.facts;
 import backend.graph;
@@ -38,12 +38,12 @@ fn main(args: list[str]) {
             }
         }
     }
-    for t in facts.PROGRAM_TYPES {
+    for t in facts.FIRST_TYPES {
         if !has(types, t) {
             print("no", t);
         }
     }
-    for o in facts.PROGRAM_OPS {
+    for o in facts.FIRST_OPS {
         if !has(ops, o) {
             print("no", o);
         }

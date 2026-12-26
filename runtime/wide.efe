@@ -41,6 +41,35 @@ pub fn product_high(a: u64, b: u64) -> u64 { upper(a) * upper(b) + upper(first(a
 /// The low word of `a * b`.
 pub fn product_low(a: u64, b: u64) -> u64 { lower(second(a, b)) * 4294967296 + lower(lower(a) * lower(b)) }
 
+/// `base ** n` in two words, for a base of 2 or more. `part` says which of the results comes: 0 is
+/// the low word, and 1 the high one. For 2 it is 1 if the power is above 2^127, and else 0. Above
+/// that the two words are 0.
+///
+/// Each step multiplies by `base` and at least doubles the number, so there are at most 128.
+pub fn power(base: u64, n: u64, part: u64) -> u64 {
+    let mut high: u64 = 0;
+    let mut low: u64 = 1;
+    let mut steps = n;
+    while steps > 0 {
+        // (high * 2^64 + low) * base = (top + up) * 2^64 + the low word of low * base.
+        let top = product_low(high, base);
+        let up = product_high(low, base);
+        if product_high(high, base) > 0 || top > 9223372036854775808 || up > 9223372036854775808 - top {
+            return part / 2;
+        }
+        high = top + up;
+        low = product_low(low, base);
+        if high == 9223372036854775808 && low > 0 {
+            return part / 2;
+        }
+        steps = steps - 1;
+    }
+    if part == 0 {
+        return low;
+    }
+    if part == 1 { high } else { 0 }
+}
+
 /// Nine digits of high * 2^64 + low in decimal: those that stand for 10^(9n) up to
 /// 10^(9n + 8). The largest number has 39 digits, so `n` = 4 gives the highest ones.
 ///
