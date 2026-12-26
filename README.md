@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>English</b> · Türkçe, 简体中文 and 繁體中文 will follow
+  <b>English</b> | <a href="README.tr.md">Türkçe</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
 <p align="center">
