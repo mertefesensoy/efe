@@ -95,8 +95,8 @@ native `.exe` files as an experimental part. It brings back the release packagin
 because the way from the IR to the `.exe` is now Efe's own. These pull requests come one at a time, in this order:
 
 1. The project files: the licence, security, conduct and contributing, and the forms for issues and pull requests.
-2. The README and a guide for beginners, with a test that runs their programs. The README's translations follow
-   in a pull request of their own.
+2. The README and a guide for beginners, with a test that runs their programs. The README's translations,
+   into Turkish and Simplified and Traditional Chinese, are a pull request of their own.
 3. `efe build app.efe -o app.exe`.
 4. The release workflow, with zips for the three systems and checksums. A release starts only when the owner
    pushes the tag.
