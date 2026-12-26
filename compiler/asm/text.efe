@@ -184,6 +184,8 @@ fn label(r0: Reader, from: i64, end: i64) -> Reader {
 fn target(word: str) -> str {
     if word == "call" {
         ": a label has a `.` in it or `_` in front"
+    } else if word == "jmp" {
+        ": a jump to a name takes a local label, such as `.L3`"
     } else if word[0..1] == "j" {
         ": a jump takes a local label, such as `.L3`"
     } else {

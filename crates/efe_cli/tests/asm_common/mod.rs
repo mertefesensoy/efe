@@ -6,7 +6,7 @@
 
 #![allow(dead_code)] // Each test file uses a part of this.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -211,6 +211,76 @@ pub fn bless(path: &Path, assemble: impl FnOnce(&[String]) -> Vec<(String, Strin
         out.push('\n');
     }
     std::fs::write(path, out).expect("write the cases");
+}
+
+// ----- The contract's list of forms -----
+
+/// The forms of rows as in `forms.txt`, one by one: `mov | r64,r64`.
+pub fn forms(rows: &str) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
+    for row in rows.lines() {
+        if row.is_empty() || row.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = row.split('|').map(str::trim).collect();
+        let [names, forms, bits] = parts[..] else {
+            panic!("three parts in `{row}`");
+        };
+        for name in names.split(", ") {
+            for form in forms.split(' ') {
+                let sized = form.split(',').any(|p| p == "r" || p == "m");
+                assert_eq!(sized, !bits.is_empty(), "{row}");
+                for size in if sized { bits } else { "-" }.split(' ') {
+                    let form: Vec<String> = form
+                        .split(',')
+                        .map(|p| match p {
+                            "r" | "m" => format!("{p}{size}"),
+                            _ => p.to_owned(),
+                        })
+                        .collect();
+                    all.insert(format!("{name} | {}", form.join(",")));
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Instructions that the contract names and the table doesn't have yet.
+pub const NOT_BUILT: [&str; 28] = [
+    "movd",
+    "movq",
+    "movss",
+    "movsd",
+    "addss",
+    "addsd",
+    "subss",
+    "subsd",
+    "mulss",
+    "mulsd",
+    "divss",
+    "divsd",
+    "sqrtss",
+    "sqrtsd",
+    "ucomiss",
+    "ucomisd",
+    "cvtsi2ss",
+    "cvtsi2sd",
+    "cvttss2si",
+    "cvttsd2si",
+    "cvtss2sd",
+    "cvtsd2ss",
+    "movaps",
+    "movups",
+    "xorps",
+    "andps",
+    "andnps",
+    "orps",
+];
+
+/// The instruction of a form, as `mov` of `mov | r64,r64`.
+pub fn mnemonic(form: &str) -> &str {
+    form.split(" | ").next().expect("a mnemonic")
 }
 
 // ----- Random input -----
