@@ -44,11 +44,17 @@ movq2.x
 MOV rax, rbx
     1:1: expected an instruction, but found `MOV`: words are lowercase
 Foo
-    1:1: expected an instruction, but found `Foo`: words are lowercase
+    1:1: expected an instruction, but found `Foo`
 rep
     1:4: expected an instruction that `rep` repeats, but found the end of the line
 rep mov
     1:5: expected an instruction that `rep` repeats, but found `mov`
+rep MOVSB
+    1:5: expected an instruction that `rep` repeats, but found `MOVSB`: words are lowercase
+rep Mov
+    1:5: expected an instruction that `rep` repeats, but found `Mov`
+Call fn.a
+    1:1: expected an instruction, but found `Call`: words are lowercase
 REP movsb
     1:1: expected an instruction, but found `REP`: words are lowercase
 rep movsb rax rbx
@@ -123,6 +129,32 @@ call qword ptr [__imp_]
     1:1: expected a directive, but found `.globl`
 .TEXT
     1:1: expected a directive, but found `.TEXT`: words are lowercase
+.Foo
+    1:1: expected a directive, but found `.Foo`
+.Byte 1
+    1:1: expected a directive, but found `.Byte`: words are lowercase
+.SHORT 1
+    1:1: expected a directive, but found `.SHORT`: words are lowercase
+.Long 1
+    1:1: expected a directive, but found `.Long`: words are lowercase
+.QUAD 1
+    1:1: expected a directive, but found `.QUAD`: words are lowercase
+.Rva a.b
+    1:1: expected a directive, but found `.Rva`: words are lowercase
+.ASCII "a"
+    1:1: expected a directive, but found `.ASCII`: words are lowercase
+.Zero 1
+    1:1: expected a directive, but found `.Zero`: words are lowercase
+.P2ALIGN 4
+    1:1: expected a directive, but found `.P2ALIGN`: words are lowercase
+.Data
+    1:1: expected a directive, but found `.Data`: words are lowercase
+.BSS
+    1:1: expected a directive, but found `.BSS`: words are lowercase
+.Section .rdata,"dr"
+    1:1: expected a directive, but found `.Section`: words are lowercase
+.INTEL_syntax noprefix
+    1:1: expected a directive, but found `.INTEL_syntax`: words are lowercase
 .text 1
     1:7: expected the end of the line, but found `1`
 .data ret
@@ -261,6 +293,14 @@ call qword ptr [__imp_]
     1:9: expected an escape such as `\t` or `\303`, but found the character U+00E9: the file is ASCII
 .ascii "\é"
     1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found the character U+00E9: the file is ASCII
+.ascii "\a"
+    1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found `a`
+.ascii "\b"
+    1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found `b`
+.ascii "<DEL>"
+    1:9: expected an escape such as `\t` or `\303`, but found the control character U+007F
+.ascii "~<DEL>"
+    1:10: expected an escape such as `\t` or `\303`, but found the control character U+007F
 .ascii "\x41"
     1:10: expected `"`, `\`, `n`, `t`, `r` or three octal digits after `\`, but found `x41`
 .ascii "\0"
@@ -353,6 +393,22 @@ mov xmm16, xmm0
     1:5: expected a register, a number, an address or a label, but found `xmm16`
 mov r08, 1
     1:5: expected a register, a number, an address or a label, but found `r08`
+mov XMM16, xmm0
+    1:5: expected a register, a number, an address or a label, but found `XMM16`
+mov rax, Foo
+    1:10: expected a register, a number, an address or a label, but found `Foo`
+call WriteFile
+    1:6: expected a register, a number, an address or a label, but found `WriteFile`: a label has a `.` in it or `_` in front
+call main
+    1:6: expected a register, a number, an address or a label, but found `main`: a label has a `.` in it or `_` in front
+call RAX
+    1:6: expected a register, a number, an address or a label, but found `RAX`: words are lowercase
+jmp L3
+    1:5: expected a register, a number, an address or a label, but found `L3`: a label has a `.` in it or `_` in front
+jne L1
+    1:5: expected a register, a number, an address or a label, but found `L1`: a label has a `.` in it or `_` in front
+call $5
+    1:6: expected a register, a number, an address or a label, but found `$5`
 jmp .Lx
     1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.Lx`
 jmp .L
@@ -395,6 +451,16 @@ mov rax, [eax]
     1:11: expected a 64-bit register, `rip` or a number, but found `eax`
 mov rax, [RAX]
     1:11: expected a 64-bit register, `rip` or a number, but found `RAX`: words are lowercase
+mov rax, [EAX]
+    1:11: expected a 64-bit register, `rip` or a number, but found `EAX`
+mov rax, [RIP + a.b]
+    1:11: expected a 64-bit register, `rip` or a number, but found `RIP`: words are lowercase
+mov rax, [rax + RBX]
+    1:17: expected a 64-bit register or a number, but found `RBX`: words are lowercase
+mov rax, [rax + RIP]
+    1:17: expected a 64-bit register or a number, but found `RIP`
+call qword ptr [WriteFile]
+    1:17: expected a 64-bit register, `rip` or a number, but found `WriteFile`
 mov rax, [xmm0]
     1:11: expected a 64-bit register, `rip` or a number, but found `xmm0`
 mov rax, [foo]
