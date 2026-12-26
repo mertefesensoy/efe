@@ -39,7 +39,6 @@ fn every_example_that_checks_clean_lowers_and_verifies() {
             lowered.push(path.file_name().map(|n| n.to_string_lossy().into_owned()));
         }
     }
-    // The sample at least; `attention.efe` is the lexer's fixture.
     assert!(
         lowered.contains(&Some("tiny_transformer.efe".to_owned())),
         "{lowered:?}"

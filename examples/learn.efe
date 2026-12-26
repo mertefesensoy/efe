@@ -1,0 +1,21 @@
+layer Model {
+    param W: tensor[f32; 4, 1] = zeros(4, 1);
+
+    fn forward(self, x: tensor[f32; N, 4]) -> tensor[f32; N, 1] {
+        x @ self.W
+    }
+}
+
+fn step(model: Model, x: tensor[f32; N, 4], y: tensor[f32; N, 1]) -> Model {
+    let loss = mean((model.forward(x) - y) ** 2.0);
+    print("loss", loss);
+    model - 0.2 * grad(loss, wrt: model)
+}
+
+fn main() {
+    let x: tensor[f32; 64, 4] = normal(64, 4);
+    let y = x @ [[2.0], [-1.0], [0.5], [3.0]];
+    let mut model = Model();
+    for i in 0..16 { model = step(model, x, y); }
+    print("learned", model.W.T);
+}

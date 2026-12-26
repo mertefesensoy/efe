@@ -1,7 +1,7 @@
 //! Prints the tokens and errors of a `.efe` file.
 //!
 //! ```text
-//! cargo run --example dump -- examples/attention.efe
+//! cargo run --example dump -- crates/efe_lexer/tests/fixtures/attention.efe
 //! ```
 //!
 //! Output: one token per line (`line:col`, kind, lexeme, newline flag), then a
