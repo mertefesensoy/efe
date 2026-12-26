@@ -344,6 +344,12 @@ fn hash_and_moved(key: &Value) -> (u64, bool) {
                             feed(&i128::from(n).to_le_bytes());
                         }
                     }
+                    Items::U8(v) => {
+                        for &n in v {
+                            feed(&[1]);
+                            feed(&i128::from(n).to_le_bytes());
+                        }
+                    }
                 }
             }
             Value::Moved(_) => {
@@ -367,6 +373,7 @@ pub fn holds_moved(key: &Value) -> bool {
             Value::Enum(e) => work.extend(e.fields.iter()),
             Value::Struct(a) => work.extend(a.fields.iter()),
             Value::List(l) => {
+                // Packed numbers are all there.
                 if let Items::Values(v) = &l.items {
                     work.extend(v);
                 }
@@ -435,6 +442,17 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
                         if !nums.iter().zip(vals).all(|(&n, v)| {
                             v.tensor().is_some_and(|t| number_eq(t, &Tensor::i64(n)))
                         }) {
+                            return false;
+                        }
+                    }
+                    (Items::U8(p), Items::U8(q)) => {
+                        if p != q {
+                            return false;
+                        }
+                    }
+                    // Bytes against another form: as two numbers compare above.
+                    (p, q) => {
+                        if !p.iter().zip(q.iter()).all(|(x, y)| key_eq(&x, &y)) {
                             return false;
                         }
                     }

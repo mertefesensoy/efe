@@ -2142,6 +2142,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             self.retype(l, e).map_err(|e| self.fail(e, at))?;
         }
         l.set(k, v);
+        // It may have moved out before, as in `xs[0] = u8(xs[0])`, and a list that
+        // gains its type with an item out can't pack until the item is back.
+        l.items.pack(&l.elem);
         Ok(Value::List(list))
     }
 
@@ -2935,13 +2938,11 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// possible only in untyped code, is an error naming it, as the checker
     /// reports in typed code.
     pub(crate) fn records_equal(&self, l: &Value, r: &Value) -> Result<bool, Fail> {
-        let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
-        let top = name(l);
+        let top = type_text(l, &|d| self.m.def_name(d).to_owned());
         // Each pair, with the field it is: its owner's name and the field's.
         let mut work: Vec<Pair<'_>> = vec![(l, r, None)];
         while let Some((a, b, field)) = work.pop() {
             match (a, b) {
-                (Value::Moved(_), _) | (_, Value::Moved(_)) => return Err(Fail::moved()),
                 (Value::Enum(p), Value::Enum(q)) if p.def == q.def => {
                     if p.variant != q.variant {
                         return Ok(false);
@@ -3000,7 +3001,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     if p.items.len() != q.items.len() {
                         return Ok(false);
                     }
-                    use crate::value::list::{Items, integer};
+                    use crate::value::list::Items;
                     match (&p.items, &q.items) {
                         (Items::Values(p), Items::Values(q)) => {
                             for (x, y) in p.iter().zip(q).rev() {
@@ -3012,51 +3013,69 @@ impl<'m, 'o> Interp<'m, 'o> {
                                 return Ok(false);
                             }
                         }
-                        (Items::I64(nums), Items::Values(vals)) => {
-                            for (&n, v) in nums.iter().zip(vals) {
-                                if !self.records_equal(&integer(n), v)? {
-                                    return Ok(false);
-                                }
+                        (Items::U8(p), Items::U8(q)) => {
+                            if p != q {
+                                return Ok(false);
                             }
                         }
-                        (Items::Values(vals), Items::I64(nums)) => {
-                            for (v, &n) in vals.iter().zip(nums) {
-                                if !self.records_equal(v, &integer(n))? {
+                        // Stored in two ways, so one side holds only numbers.
+                        (p, q) => {
+                            for (x, y) in p.iter().zip(q.iter()) {
+                                if !self.leaves_equal(&x, &y, field.as_ref(), &top)? {
                                     return Ok(false);
                                 }
                             }
                         }
                     }
-                }
-                (Value::Tensor(p), Value::Tensor(q))
-                    if p.shape().is_empty() && q.shape().is_empty() =>
-                {
-                    let eq = ops::binary(BinOp::Eq, p, q)?;
-                    if eq.as_bool() != Some(true) {
-                        return Ok(false);
-                    }
-                }
-                (Value::Tensor(_), Value::Tensor(_)) => {
-                    let (owner, f) = field.unwrap_or_default();
-                    let whose = if owner == top {
-                        "its field".to_owned()
-                    } else {
-                        format!("the field of `{owner}`")
-                    };
-                    return Err(Fail::new(format!(
-                        "`==` doesn't apply to `{top}`: {whose} `{f}` is a tensor"
-                    )));
                 }
                 (a, b) => {
-                    return Err(Fail::new(format!(
-                        "`==` compares two values of one type, not `{}` and `{}`",
-                        name(a),
-                        name(b)
-                    )));
+                    if !self.leaves_equal(a, b, field.as_ref(), &top)? {
+                        return Ok(false);
+                    }
                 }
             }
         }
         Ok(true)
+    }
+
+    /// [`Self::records_equal`] for a pair with nothing to take apart on both
+    /// sides: two numbers, or an error. `field` is the field they are and `top`
+    /// the type of what the program compared, which an error names. A part that
+    /// moved out ends up here, also one in a list compared with a packed one.
+    fn leaves_equal(
+        &self,
+        a: &Value,
+        b: &Value,
+        field: Option<&(String, String)>,
+        top: &str,
+    ) -> Result<bool, Fail> {
+        match (a, b) {
+            (Value::Moved(_), _) | (_, Value::Moved(_)) => Err(Fail::moved()),
+            (Value::Tensor(p), Value::Tensor(q))
+                if p.shape().is_empty() && q.shape().is_empty() =>
+            {
+                Ok(ops::binary(BinOp::Eq, p, q)?.as_bool() == Some(true))
+            }
+            (Value::Tensor(_), Value::Tensor(_)) => {
+                let (owner, f) = field.map_or(("", ""), |(o, f)| (o, f));
+                let whose = if owner == top {
+                    "its field".to_owned()
+                } else {
+                    format!("the field of `{owner}`")
+                };
+                Err(Fail::new(format!(
+                    "`==` doesn't apply to `{top}`: {whose} `{f}` is a tensor"
+                )))
+            }
+            (a, b) => {
+                let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
+                Err(Fail::new(format!(
+                    "`==` compares two values of one type, not `{}` and `{}`",
+                    name(a),
+                    name(b)
+                )))
+            }
+        }
     }
 
     /// `print_text(x)` (decision 93): a `u8` scalar or row, decoded as

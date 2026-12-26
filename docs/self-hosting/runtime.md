@@ -256,9 +256,8 @@ from module initialization and differentiation.
 
 Use `same_bytes` for whole-buffer equality. It returns `false` for
 different lengths before comparing contents. Use `bytes_to_list` and
-`list_to_bytes` to convert between `list[u8]` and `tensor[u8; _]`. Pack `list[u8]` before
-an Efe binary-output program. It comes right after the Efe reader and merges
-before Efe's own PE executable writer and assembler (decisions 232 and 321).
+`list_to_bytes` to convert between `list[u8]` and `tensor[u8; _]`. A `list[u8]` takes one
+byte per item (decision 223), as an Efe binary-output program needs it.
 
 **Exit test** — Run a two-module Efe utility from another directory. Read
 a golden IR file as text, write it unchanged, and compare bytes. Test

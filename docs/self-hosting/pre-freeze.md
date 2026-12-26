@@ -40,10 +40,12 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** packed `list[u8]`. The tracks of the independent toolchain come as pull
+**Next action:** the check against `llvm-mc`. The tracks of the independent toolchain come as pull
 requests of their own, in [this order](compiler.md#the-order-of-the-pull-requests). Its
-first two are done: the documents, and [the fix of F19](../implementations/2026-12-25-put-back.md),
-a bug of the interpreter. The executable writer's PR can be reviewed meanwhile.
+first five are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
+a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),
+[the executable writer](../implementations/2026-12-24-pe-writer.md) and
+[the assembler](../implementations/2026-12-24-assembler.md).
 
 | PR | Merged as | Merge commit |
 |---|---|---|

@@ -17,12 +17,11 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
-their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
-what each one needs. The first two are done: the documents and the fix of F19. The executable
-writer's PR can be reviewed meanwhile. The next free decision number is 348. 335 to 346 are
-reserved for the tracks, whose PRs bring them: 335 to 337 for the packed lists, 338 for draft 9 of
-`object.md` (the executable writer), 339 to 346 for the PRs after those.
+**Next action:** the check against `llvm-mc`. The tracks of the independent toolchain come as
+draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their
+order and what each one needs. The first five are done: the documents, the fix of F19, packed
+`list[u8]`, the executable writer and the assembler. The next free decision number is 348. 340 to
+346 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2455,6 +2454,16 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      (328), at most 64 MiB of stack (329), all counts in one file (330), one unwind record
      (331), stack probes from 4,096 bytes on (332), a write tests for a part that moved
      out (333), and what the third net refuses (334).
+335. **Only `u8` joins `i64` as an element type that a list packs,** the owner, 2026-12-24
+     (packed-1). A `list[u8]` takes one byte per item in the interpreter (decision 223), and
+     1,000,000 items take at most 2,000,000 live bytes, which `footprint.rs` checks. A list
+     whose numbers have no type yet stays unpacked. Record: `2026-12-24-packed-byte-lists.md`.
+336. **`bytes_to_list` and `list_to_bytes` keep their Efe bodies,** the owner, 2026-12-24
+     (packed-2). Making them built-ins would change the IR. Record:
+     `2026-12-24-packed-byte-lists.md`.
+337. **An error of `==` between a `list[i64]` and a list of tensors names what the program
+     compared,** the owner, 2026-12-24: the list, or the struct with its field, as for every
+     other item type. Record: `2026-12-24-packed-byte-lists.md`.
 338. **Draft 9 of the object contract,** the owner, 2026-12-25: the executable writer refuses
      three more kinds of unwind record, since a program with one can crash or never end. No
      `Addr64` stands in `.xdata`. The frame register is 5, `rbp`, or none. "A record with a
