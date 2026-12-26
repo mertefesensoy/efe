@@ -334,11 +334,35 @@ fn difference(efe: &Object, llvm: &Object) -> Option<String> {
     })
 }
 
+/// The first section of Efe's object whose alignment isn't the largest `.p2align` that the
+/// source has for it. LLVM's minimum of 4 would hide a wrong 1 or 2 in three sections.
+fn misaligned(efe: &Object, source: &str) -> Option<String> {
+    let mut largest: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut here = "";
+    for line in source.lines() {
+        let mut words = line.split([' ', '\t', ',', '#']).filter(|w| !w.is_empty());
+        match (words.next(), words.next()) {
+            (Some(section @ (".text" | ".data" | ".bss")), _) => here = section,
+            (Some(".section"), Some(section)) => here = section,
+            (Some(".p2align"), Some(log2)) => {
+                let to = 1 << log2.parse::<u32>().expect("a power of two");
+                let old = largest.entry(here).or_insert(1);
+                *old = to.max(*old);
+            }
+            _ => {}
+        }
+    }
+    efe.sections.iter().find_map(|(name, (align, _, _))| {
+        let want = largest.get(&**name).copied().unwrap_or(1);
+        (*align != want).then(|| format!("{name}: align {align}, but the text asks for {want}"))
+    })
+}
+
 /// `f` of each item, on all processors, in the items' order.
 fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let part = items.len().div_ceil(workers).max(1);
-    std::thread::scope(|scope| {
+    let out: Vec<R> = std::thread::scope(|scope| {
         let running: Vec<_> = items
             .chunks(part)
             .map(|chunk| scope.spawn(|| chunk.iter().map(&f).collect::<Vec<R>>()))
@@ -347,7 +371,9 @@ fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
             .into_iter()
             .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
-    })
+    });
+    assert_eq!(out.len(), items.len(), "a result for each item");
+    out
 }
 
 /// Fails with the first ten differences.
@@ -450,6 +476,79 @@ global.a:
 .zero 5
 ";
 
+/// An import's slot in every place that takes one.
+const IMPORTS: &str = "\
+.intel_syntax noprefix
+.text
+fn.a:
+  lea rax, [rip + __imp_A]
+  mov eax, dword ptr [rip + __imp_B]
+  mov byte ptr [rip + __imp_C], 5
+  jmp qword ptr [rip + __imp_D]
+.data
+.quad __imp_A
+.rva __imp_E
+.section .rdata,\"dr\"
+.rva __imp_A
+.section .xdata,\"dr\"
+.rva __imp_F
+.quad __imp_G
+";
+
+/// Every alignment from 1 to 4,096 in every section, with something of odd size before
+/// each. The random files stop at 64.
+fn alignments() -> String {
+    let mut s = String::from(".intel_syntax noprefix\n");
+    for (k, section) in SECTIONS.iter().enumerate() {
+        s += &match *section {
+            ".text" | ".data" | ".bss" => format!("{section}\n"),
+            _ => format!(".section {section},\"dr\"\n"),
+        };
+        for log2 in 0..=12 {
+            s += &match *section {
+                ".text" => format!(".p2align {log2}, 0xcc\nfn.a{log2}:\n  ret\n"),
+                ".bss" => format!(".p2align {log2}\nglobal.a{log2}:\n.zero 3\n"),
+                _ => format!(".p2align {log2}\nstr.{k}.{log2}:\n.byte {log2}, 1, 2\n"),
+            };
+        }
+    }
+    s
+}
+
+/// Jumps, calls and addresses across 70,000 bytes of code, in both directions. In the
+/// random files every distance inside `.text` fits 16 bits.
+fn far() -> String {
+    let code = "  movabs rax, 0\n".repeat(7_000);
+    format!(
+        "\
+.intel_syntax noprefix
+.text
+fn.a:
+  jmp .L1
+  jne .L1
+  call fn.b
+  lea rax, [rip + fn.b + 1]
+.L2:
+{code}.L1:
+  je .L2
+  jmp .L2
+  ret
+fn.b:
+  call fn.a
+  cmp dword ptr [rip + fn.a + 3], 7
+  lea rax, [rip + str.1]
+  ret
+.data
+.quad fn.b
+.section .rdata,\"dr\"
+.zero 70000
+str.1:
+.quad str.1 - 70000
+.rva fn.b
+"
+    )
+}
+
 /// Fails for each source whose object isn't LLVM's. `of` names a source in the error.
 fn compare(tool: &PathBuf, sources: &[String], of: impl Fn(usize) -> String) {
     // The two at once, each on all processors.
@@ -462,14 +561,18 @@ fn compare(tool: &PathBuf, sources: &[String], of: impl Fn(usize) -> String) {
             theirs,
         )
     });
+    let ours: Vec<String> = ours.into_iter().flatten().collect();
+    // `zip` would drop what one side has more, and the count below wouldn't show it.
+    assert_eq!(ours.len(), sources.len(), "Efe's objects");
+    assert_eq!(theirs.len(), sources.len(), "LLVM's objects");
     let wrong: Vec<String> = ours
         .into_iter()
-        .flatten()
         .zip(theirs)
         .enumerate()
         .filter_map(|(n, (ours, theirs))| {
             let why = if ours.starts_with("object 1\n") {
-                difference(&parse(&ours), &theirs)?
+                let ours = parse(&ours);
+                misaligned(&ours, &sources[n]).or_else(|| difference(&ours, &theirs))?
             } else {
                 ours
             };
@@ -486,11 +589,21 @@ fn compare(tool: &PathBuf, sources: &[String], of: impl Fn(usize) -> String) {
 #[ignore = "needs llvm-mc 22.1.2, only in CI: .github/workflows/llvm-mc.yml runs it"]
 fn whole_files_are_equal() {
     let tool = llvm_mc();
-    let mut names = vec!["hello.s", "sections.s", "SPELLINGS"];
+    let mut names = vec![
+        "hello.s",
+        "sections.s",
+        "SPELLINGS",
+        "IMPORTS",
+        "alignments()",
+        "far()",
+    ];
     let mut sources = vec![
         text(&golden("text/hello.s")),
         text(&golden("whole/sections.s")),
         SPELLINGS.to_owned(),
+        IMPORTS.to_owned(),
+        alignments(),
+        far(),
     ];
     for name in ["pointers.s", "dump.s", "frames.s"] {
         names.push(name);
@@ -528,6 +641,7 @@ str.2:
 .byte 2
 .data
 .rva str.1
+.long 0
 .bss
 global.a:
 .zero 8
@@ -551,6 +665,14 @@ global.a:
         ("[rip + str.1]", "[rip + str.2]", "relocations"),
         (".rva str.1", ".rva str.2", "relocations"),
         (".rva str.1", ".long 0", "relocations"),
+        // Only the kind differs, and then only the place.
+        (".rva str.1\n.long 0\n", ".quad str.1\n", "relocations"),
+        (
+            ".rva str.1\n.long 0\n",
+            ".long 0\n.rva str.1\n",
+            "relocations",
+        ),
+        (".bss\n", ".bss\n.p2align 4\n", ".bss: align"),
     ] {
         assert_eq!(SOURCE.matches(from).count(), 1, "{from:?}");
         let changed = SOURCE.replace(from, to);
