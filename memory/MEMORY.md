@@ -1655,7 +1655,9 @@ G3c, decided with the owner (2026-12-19):
      loaded, not a per-construction lookup, and an insert into a map whose
      types are fully known skips the comparison. Acceptance: a typed loop
      of 1,000,000 `m[k] = v` inserts within noise of the same loop without
-     carried types.
+     carried types. Counted since 2026-12-26, because a busy machine stretches a
+     time: such a loop makes no comparison, walks over no entry, and allocates
+     the same bytes ([record](../docs/implementations/2026-12-26-count-inserts.md)).
 205. **`for k in m` is a compile error with the hint `for k in keys(m)`,**
      leaving room for a pair form once tuples exist.
 206. **G3c is one PR** (`map[K, V]` through every stage, the literal, the map

@@ -100,7 +100,10 @@ impl MapVal {
 
     /// The live entries, in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&Value, &Value)> {
-        self.entries.iter().flatten().map(|(k, v)| (k, v))
+        self.entries.iter().flatten().map(|(k, v)| {
+            crate::work::walked();
+            (k, v)
+        })
     }
 
     /// Drops the converted copy: the map is about to change.
