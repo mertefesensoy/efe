@@ -13,7 +13,7 @@
   <a href="README.md">English</a> | <a href="README.tr.md">Türkçe</a> | <b>简体中文</b> | <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
-> 本文译自 2026 年 12 月 26 日的英文版 README（[96bbed6](https://github.com/mertefesensoy/efe/blob/96bbed6/README.md)）。如有出入，以英文版为准。
+> 本文译自 2026 年 12 月 26 日的英文版 README（[73e7db2](https://github.com/mertefesensoy/efe/blob/73e7db2/README.md)）。如有出入，以英文版为准。
 >
 > 这份译文还没有经过中文母语者审校，欢迎指正。
 
@@ -38,21 +38,35 @@
 
 ## 快速开始
 
-Efe 目前是预览版，还没有可以下载的文件，所以需要自己编译。Windows、Linux 和 macOS 上的命令都一样。
+Efe 目前是预览版。0.1.0 版可以在 Windows、macOS 和 Linux 上运行。
 
-**1. 安装 [Git](https://git-scm.com/downloads) 和 [Rust](https://rustup.rs)**，Rust 需要 1.85 或更新的版本。Rust 还需要一个链接器，它包含在下面这些工具里：
+**1. 下载适合你系统的 zip 文件并解压。** 所有文件都在 [0.1.0 版的页面](https://github.com/mertefesensoy/efe/releases/tag/v0.1.0)上。
 
-- **Windows**：Visual Studio 的 C++ 生成工具
-- **Linux**：C 编译器，例如 `gcc`
-- **macOS**：Apple 的命令行工具
+- **Windows**，x86-64：[efe-0.1.0-windows-x86_64.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-windows-x86_64.zip)
+- **macOS**，Apple 芯片：[efe-0.1.0-macos-apple.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-macos-apple.zip)
+- **macOS**，Intel 芯片：[efe-0.1.0-macos-intel.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-macos-intel.zip)
+- **Linux**，x86-64，glibc 2.31 或更新的版本：[efe-0.1.0-linux-x86_64.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-linux-x86_64.zip)
 
-**2. 打开一个新的终端，安装 Efe**。这需要一分钟到几分钟：
+这些文件没有签名，所以 Windows 或 macOS 可能会发出警告，或者阻止 `efe` 运行。遇到这种情况该怎么做，以及如何校验下载的文件，请看 zip 里的 `START.txt`（英文）。如果你用的是其他系统，请[从源代码编译 Efe](#从源代码编译-efe)。
+
+**2. 在 `efe-0.1.0` 文件夹里打开终端**，运行第一个示例。在 Windows 上：
+
+```powershell
+.\efe.exe run examples\hello.efe
+```
+
+在 macOS 和 Linux 上：
 
 ```sh
-git clone https://github.com/mertefesensoy/efe.git
-cd efe
-cargo install --locked --path crates/efe_cli
+./efe run examples/hello.efe
 ```
+
+```text
+y [[1.25, 0.5], [0.0, 1.5]]
+sum 3.25 mean: 0.8125 positive: 3
+```
+
+本页后面的内容和指南里都只写 `efe`。如果你用的是 zip，请在 Windows 上改写成 `.\efe.exe`，在 macOS 和 Linux 上改写成 `./efe`，并且留在这个文件夹里。
 
 **3. 在同一个文件夹里，把下面的程序保存为 `first.efe`：**
 
@@ -76,11 +90,31 @@ Hello from Efe!
 [[14.0, 32.0], [32.0, 77.0]]
 ```
 
-现在把 `x @ x.T` 改成 `x @ x` 再运行一次，你就会看到第一个形状错误。想卸载 Efe，运行 `cargo uninstall efe_cli` 即可。
+现在把 `x @ x.T` 改成 `x @ x` 再运行一次，你就会看到第一个形状错误。想删除 Efe，删掉这个文件夹即可。
+
+### 从源代码编译 Efe
+
+Windows、Linux 和 macOS 上的命令都一样。这样得到的是最新的状态，可能比 0.1.0 版更新。
+
+**1. 安装 [Git](https://git-scm.com/downloads) 和 [Rust](https://rustup.rs)**，Rust 需要 1.85 或更新的版本。Rust 还需要一个链接器，它包含在下面这些工具里：
+
+- **Windows**：Visual Studio 的 C++ 生成工具
+- **Linux**：C 编译器，例如 `gcc`
+- **macOS**：Apple 的命令行工具
+
+**2. 打开一个新的终端，安装 Efe**。这需要一分钟到几分钟：
+
+```sh
+git clone https://github.com/mertefesensoy/efe.git
+cd efe
+cargo install --locked --path crates/efe_cli
+```
+
+现在 `efe` 在任何文件夹里都能用，`efe run examples/hello.efe` 会运行第一个示例。想卸载 Efe，运行 `cargo uninstall efe_cli` 即可。
 
 ## 示例
 
-请在 `efe` 文件夹里运行这些示例，例如 `efe run examples/learn.efe`。
+请在包含 `examples` 的文件夹里运行这些示例，例如 `efe run examples/learn.efe`。
 
 | 示例 | 内容 | 用时 | 数据 |
 |---|---|---|---|

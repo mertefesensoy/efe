@@ -13,7 +13,7 @@
   <a href="README.md">English</a> | <b>Türkçe</b> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
-> Bu çeviri, İngilizce README'nin 26 Aralık 2026 tarihli sürümünü ([96bbed6](https://github.com/mertefesensoy/efe/blob/96bbed6/README.md)) izler.
+> Bu çeviri, İngilizce README'nin 26 Aralık 2026 tarihli sürümünü ([73e7db2](https://github.com/mertefesensoy/efe/blob/73e7db2/README.md)) izler.
 > İkisi arasında fark varsa İngilizcesi geçerlidir. Düzeltme önerilerinizi bekleriz.
 
 <p align="center">
@@ -41,23 +41,38 @@
 
 ## Başlangıç
 
-Efe henüz bir ön sürüm ve indirilebilir dosyaları yok, bu yüzden onu kendiniz derlemeniz gerekiyor. Komutlar Windows, Linux
-ve macOS'ta aynıdır.
+Efe henüz bir ön sürüm. 0.1.0 sürümü Windows, macOS ve Linux'ta çalışır.
 
-**1. [Git](https://git-scm.com/downloads) ve [Rust](https://rustup.rs) kurun.** Rust'ın 1.85 veya daha yeni bir sürümü gerekir.
-Rust ayrıca bir linker kullanır. Linker şunlarla birlikte gelir:
+**1. Sisteminize uygun zip dosyasını indirip açın.** Bütün dosyalar [0.1.0 sürümünün sayfasında](https://github.com/mertefesensoy/efe/releases/tag/v0.1.0).
 
-- **Windows:** Visual Studio'nun C++ derleme araçları
-- **Linux:** `gcc` gibi bir C derleyicisi
-- **macOS:** Apple'ın komut satırı araçları
+- **Windows,** x86-64: [efe-0.1.0-windows-x86_64.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-windows-x86_64.zip)
+- **macOS,** Apple çipli Mac: [efe-0.1.0-macos-apple.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-macos-apple.zip)
+- **macOS,** Intel çipli Mac: [efe-0.1.0-macos-intel.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-macos-intel.zip)
+- **Linux,** x86-64, glibc 2.31 veya daha yenisi: [efe-0.1.0-linux-x86_64.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-linux-x86_64.zip)
 
-**2. Efe'yi kurun.** Bunun için yeni bir terminal açın. Kurulum bir veya birkaç dakika sürer:
+Dosyalar imzalı değil. Bu yüzden Windows veya macOS sizi uyarabilir ya da `efe`'yi engelleyebilir. O durumda ne yapacağınızı ve
+indirdiğiniz dosyayı nasıl kontrol edeceğinizi zip içindeki `START.txt` (İngilizce) anlatır. Başka bir sistem kullanıyorsanız
+[Efe'yi kaynak kodundan derleyin](#efeyi-kaynak-kodundan-derleme).
+
+**2. `efe-0.1.0` klasöründe bir terminal açın** ve ilk örneği çalıştırın. Windows'ta:
+
+```powershell
+.\efe.exe run examples\hello.efe
+```
+
+macOS ve Linux'ta:
 
 ```sh
-git clone https://github.com/mertefesensoy/efe.git
-cd efe
-cargo install --locked --path crates/efe_cli
+./efe run examples/hello.efe
 ```
+
+```text
+y [[1.25, 0.5], [0.0, 1.5]]
+sum 3.25 mean: 0.8125 positive: 3
+```
+
+Bu sayfanın devamında ve rehberde yalnızca `efe` yazar. Zip dosyasını kullanıyorsanız onun yerine Windows'ta `.\efe.exe`, macOS ve
+Linux'ta `./efe` yazın ve bu klasörde kalın.
 
 **3. Şu programı aynı klasöre `first.efe` adıyla kaydedin:**
 
@@ -81,12 +96,34 @@ Hello from Efe!
 [[14.0, 32.0], [32.0, 77.0]]
 ```
 
-Şimdi `x @ x.T` yerine `x @ x` yazıp programı yeniden çalıştırın: ilk boyut hatanızı göreceksiniz. Efe'yi kaldırmak isterseniz
+Şimdi `x @ x.T` yerine `x @ x` yazıp programı yeniden çalıştırın: ilk boyut hatanızı göreceksiniz. Efe'yi kaldırmak
+isterseniz klasörü silmeniz yeterlidir.
+
+### Efe'yi kaynak kodundan derleme
+
+Komutlar Windows, Linux ve macOS'ta aynıdır. Böylece Efe'nin en yeni hâlini alırsınız. Bu, 0.1.0 sürümünden daha yeni olabilir.
+
+**1. [Git](https://git-scm.com/downloads) ve [Rust](https://rustup.rs) kurun.** Rust'ın 1.85 veya daha yeni bir sürümü gerekir.
+Rust ayrıca bir linker kullanır. Linker şunlarla birlikte gelir:
+
+- **Windows:** Visual Studio'nun C++ derleme araçları
+- **Linux:** `gcc` gibi bir C derleyicisi
+- **macOS:** Apple'ın komut satırı araçları
+
+**2. Efe'yi kurun.** Bunun için yeni bir terminal açın. Kurulum bir veya birkaç dakika sürer:
+
+```sh
+git clone https://github.com/mertefesensoy/efe.git
+cd efe
+cargo install --locked --path crates/efe_cli
+```
+
+Artık `efe` her klasörde çalışır. `efe run examples/hello.efe` ilk örneği çalıştırır. Efe'yi kaldırmak isterseniz
 `cargo uninstall efe_cli` yeterlidir.
 
 ## Örnekler
 
-Örnekleri `efe` klasöründen çalıştırın, örneğin `efe run examples/learn.efe`.
+Örnekleri, içinde `examples` bulunan klasörden çalıştırın, örneğin `efe run examples/learn.efe`.
 
 | Örnek | Ne gösterir? | Süre | Veri |
 |---|---|---|---|

@@ -1,7 +1,7 @@
 # Examples
 
 These programs are in the folder [`examples/`](../examples). Install Efe first, as in [Get started](../README.md#get-started),
-and run them from the folder `efe`.
+and run them from the folder that has `examples` in it.
 
 | Example | What it shows | Time | Data |
 |---|---|---|---|
