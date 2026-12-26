@@ -1,0 +1,122 @@
+# A trial before the release workflow: does `efe` work as a static Linux program (musl), do
+# its results have the same digits as the normal build's, and is it as fast? The release
+# workflow takes over what stays, and this file goes away before the pull request merges.
+# It only reads the repository, and makes no release.
+name: static Linux
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # The same as in ci.yml.
+  RUST_VERSION: 1.95.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    # The same tests with both builds, so that a failure of the static one alone stands out.
+    name: tests (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-musl, x86_64-unknown-linux-gnu]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST_VERSION"
+      - name: Every test, in a release build
+        run: cargo test --release --locked --workspace --no-fail-fast --target ${{ matrix.target }} 2>&1 | tee tests.txt
+      - name: The tests that a normal run leaves out
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --release --locked -p efe_cli --no-fail-fast --target ${{ matrix.target }} \
+            --test backend_text --test docs -- --ignored 2>&1 | tee ignored.txt
+      - name: Which tests failed
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## ${{ matrix.target }}"
+            cat tests.txt ignored.txt | awk '/^test result:/ { p += $4; f += $6 } END { print p + 0 " passed, " f + 0 " failed" }'
+            grep -hE '^test .* FAILED$' tests.txt ignored.txt || echo "No test failed."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  compare:
+    name: digits and speed
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-unknown-linux-musl
+          rustup default "$RUST_VERSION"
+      - name: Build both
+        run: |
+          mkdir bin
+          for target in gnu musl; do
+            cargo build --release --locked -p efe_cli --target x86_64-unknown-linux-$target
+            cp target/x86_64-unknown-linux-$target/release/efe bin/efe-$target
+          done
+          ls -l bin
+      - name: The static one needs nothing from the system
+        run: |
+          file bin/*
+          readelf --dynamic --program-headers bin/efe-gnu > gnu.txt
+          readelf --dynamic --program-headers bin/efe-musl > musl.txt
+          # The normal one shows that the search finds a needed library and a loader.
+          grep -E 'NEEDED|INTERP' gnu.txt
+          ! grep -E 'NEEDED|INTERP' musl.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: efe-linux
+          path: bin
+          retention-days: 7
+      - name: Compare
+        run: bash .github/static-linux/compare.sh bin/efe-gnu bin/efe-musl | tee -a "$GITHUB_STEP_SUMMARY"
+
+  start:
+    # The finished file on an older Linux, and on one without glibc. The normal build runs
+    # there too, only to show what it does: whether it starts decides nothing.
+    name: start on ${{ matrix.system }}
+    needs: compare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Ubuntu 22.04
+            os: ubuntu-22.04
+          - system: Alpine
+            os: ubuntu-latest
+            image: alpine:3.22
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: efe-linux
+          path: bin
+      - run: chmod +x bin/*
+      - name: Start both
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          if [ -n "$IMAGE" ]; then
+            docker run --rm --network none -v "$PWD:/efe" -w /efe "$IMAGE" sh .github/static-linux/start.sh
+          else
+            sh .github/static-linux/start.sh
+          fi

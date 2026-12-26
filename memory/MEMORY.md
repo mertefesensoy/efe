@@ -17,14 +17,15 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the release workflow of version 0.1.0 (decision 352), and then the website, for which the
+**Next action:** the release workflow of version 0.1.0 (decisions 352 and 357 to 360), which starts with a
+trial of the static Linux build, and then the website, for which the
 owner brings the design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
 files, the README with its three translations, the guide and `efe build` are done. On the toolchain, rows 9 to 14 of
 the other order there are next: the backend's increment 2 in six steps (decision 351). The tracks of
 the independent toolchain come as draft PRs of their own into `main` (decision 321), and that order
 says what each one needs. The first eight are done: the documents, the fix of F19, packed
 `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`, increment 1 of the
-backend, and the assembler's 22 SSE instructions. The next free decision number is 357. 342 to 346
+backend, and the assembler's 22 SSE instructions. The next free decision number is 361. 342 to 346
 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
@@ -2541,6 +2542,21 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      failed build leaves an old file as it was, and a source file is never overwritten. "Experimental" is one
      word in the last line, and whole sentences in the help, the README and the message of decision 354.
      Record of 353 to 356: `docs/implementations/2026-12-26-efe-build.md`.
+357. **0.1.0 has four files, and none needs anything installed,** the owner, 2026-12-26: Windows x86-64 with
+     its C runtime inside, macOS for Apple and for Intel processors, and a static Linux x86-64 (musl). The
+     static Linux build is tried first. If a test fails there because of digits, the work stops and the owner
+     decides: no test is loosened, and no expected digit changes.
+358. **A zip is small and has a start page,** the owner, 2026-12-26: `efe`, the examples, `START.txt`,
+     `LICENSE`, `NOTICE` and the licences of what is built in. `START.txt` says that the file isn't signed, and
+     what was tested only on GitHub's machines. A step that it gives for macOS applies to this one program and
+     never to the whole system. One file has the SHA-256 checksums of all four zips.
+359. **The owner's tag starts a release, and it stays a draft until the owner publishes it,** the owner,
+     2026-12-26. Each zip is unpacked and tested on the machine that built it, and the Linux one also on Ubuntu
+     22.04. Only the job that makes the draft may write. A pull request never makes a release, and if one
+     exists for the tag, the workflow stops and overwrites nothing. Agents never push the tag or publish.
+360. **"Get started" in the four READMEs changes in a pull request of its own,** the owner, 2026-12-26, merged
+     after the release is public, so that it never points to a file that doesn't exist.
+     Record of 357 to 360: `docs/implementations/2026-12-26-release-workflow.md`.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.

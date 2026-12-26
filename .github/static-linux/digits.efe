@@ -1,0 +1,27 @@
+// Prints the results of every math function that comes from the system's C library,
+// at 2,000 points each, in full: a number prints with all the digits that tell it
+// apart. compare.sh runs it with both Linux builds and counts the lines that differ.
+
+fn main() {
+    for i in 0..2000 {
+        // From -12 to 12, never a round number.
+        let x = f64(i) * 0.012006 - 12.0017;
+        let y = f32(x);
+        let p = abs(x) + 0.001;
+        let q = f32(p);
+        print("exp f64", x, exp(x));
+        print("exp f32", y, exp(y));
+        print("log f64", p, log(p));
+        print("log f32", q, log(q));
+        print("sin f64", x, sin(x));
+        print("sin f32", y, sin(y));
+        print("cos f64", x, cos(x));
+        print("cos f32", y, cos(y));
+        print("tanh f64", x, tanh(x));
+        print("tanh f32", y, tanh(y));
+        print("pow f64", p, p ** 1.7);
+        print("pow f32", q, q ** 1.7);
+        print("sqrt f64", p, sqrt(p));
+        print("sqrt f32", q, sqrt(q));
+    }
+}
