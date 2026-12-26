@@ -1,7 +1,7 @@
 # The native backend, increment 2, step 1: whole numbers
 
 - **Date:** 2026-12-26
-- **Status:** planned
+- **Status:** implemented, not yet checked by anybody else
 - **Scope:** `compiler/backend/`, `runtime/`, `crates/efe_cli/tests/backend*`, `docs/self-hosting/backend.md` (section 12, two places, and `**` in section 10)
 
 ## 1. Problem / Motivation
@@ -28,8 +28,9 @@ sides of different types, which only hand-written IR has.
 | `compiler/backend/body.efe` | The built-ins, `**` as a call, `print` by sign |
 | `compiler/backend/calls.efe` | The new functions of the runtime |
 | `runtime/fail.efe` | All ten type names, the three hints, shifts and powers |
-| `runtime/power.efe`, `runtime/wide.efe` | `**`, and a power of two words |
-| `crates/efe_cli/tests/backend*` | The tests of section 6 |
+| `runtime/power.efe` (new), `runtime/runtime.efe`, `runtime/wide.efe` | `**`, and a power of two words |
+| `crates/efe_cli/tests/backend_common/whole.rs` | New. Makes the test programs from tables, with what they have to print by 128-bit arithmetic in Rust |
+| `crates/efe_cli/tests/backend_run.rs`, `backend_text.rs`, `backend_files/` | The tests of section 6 |
 | `docs/self-hosting/backend.md` | The names of the runtime's functions, and `**` by steps |
 
 ## 3. Implementation Approach
@@ -77,7 +78,7 @@ which report their own errors.
 **Why one word is enough.** For types of at most 32 bits, a size is at most 2^32 - 1. A sum is below 2^33. A product of two `i32` is at most 2^62, and one of
 two `u32` at most (2^32 - 1)^2, which is below 2^64 but can be above 2^63.
 
-**The steps of a power.** For a base of size 2 or more, 2^127 is passed after at most 127 steps, so the loop ends whatever the exponent is. The interpreter
+**The steps of a power.** For a base of size 2 or more, 2^127 is reached after at most 127 steps and passed after 128, so the loop ends whatever the exponent is. The interpreter
 computes in 128 bits with a sign. So -2^127 is the last number that it shows, and from +2^127 on it shows the two operands.
 
 **The hint** of an overflow goes by the type T and the exact number N, as in `backend.md`: T has less than 64 bits and `i64` holds N; else `i64` or `u64` holds
@@ -89,31 +90,212 @@ N; else none does.
   code with checks. Two files that import each other don't exist in Efe. *The other choice* was one file for everything, too long to check by reading.
 - **backend-32. An untyped constant in a conversion is checked while compiling** (the owner), and only the error is left to the program. The digits are compared with the limits of the type in
   `number.efe`, which the checks in the program use too. *The first version* (dd5933a) left the whole check to the program. The count of a shift still does that. The checker
-  refuses most constant counts that are out of range, but lets pass one above every `i64`, and -2^63 (run): `x << 9223372036854775808` stops when it runs.
+  refuses a literal count that is out of range (#61), but not one with a name, so the check in the program stays (section 6).
 - **backend-33. An untyped constant is refused where it stands,** and not where it is used, so the messages of increment 1 stay.
 - **backend-34. The list of increment 1 stays by itself in `facts.efe`,** because the generator of random programs is compared with it.
-- **backend-35. A power in one word first,** and in two only for an error. The design squares. Steps are easier to check, and there are at most 127.
+- **backend-35. A power in one word first,** and in two only for an error. The design squared. Steps are easier to check, and there are at most 128. A loop with 10,000,000 powers
+  of 2 with exponents from 1 to 62 took 0.75 to 0.81 s, and 0.1 s without the power, so about 70 ns for each (three runs each, this machine).
+- **backend-36. Four test programs instead of one or five.** What takes the time is the size of the text, since the backend and the assembler run in the interpreter, in a debug build. One program for
+  all was the longest test of the file, and added 61 s. Four that start together add about 35 s with all their cases (section 6).
+- **backend-37. `cargo test` has six of the nine types whole, and `i8`, `i16` and `u16` only beside their limits** (the lead). These three share their code with other types but for the width. The rest is in the
+  four `every_` tests, which CI's step for the large tests runs without a change there.
+
+**Departures from the plan,** which had been approved before the code:
+
+| Departure | Reason |
+|---|---|
+| `number.efe`, a file more | backend-31 |
+| A constant in a conversion is checked by the compiler, not by the program | The owner's answer to the first version, backend-32 |
+| `**` works in one word, and in two only for the message of an error. The plan had two words throughout | backend-35 |
+| Four test programs, and a part of the types only in a release build | The time, backend-36 and backend-37 |
+| No test has a constant shift count out of range in Efe source | #61 refuses it. The counts are in variables and in IR written by hand |
 
 ## 6. Verification
 
-Planned, for each part:
+```text
+cargo test -p efe_cli --test backend_run --test backend_text
+cargo test --release -p efe_cli --test backend_run -- --ignored every_
+```
 
-- **Every op and type at its edges,** natively against the interpreter, with Rust's 128 bits saying what fits: 0, 1, both limits and the numbers beside them. What fits runs in
-  one program, and each error in a run of its own. For `i4`, every pair.
-- **Conversions** from each of the ten types to each, at the edges of both.
-- **Untyped constants:** in a branch that runs, in one that doesn't, in a function that is never called, and behind a `print`, whose output comes first; for each type
-  both limits and one beyond, 2^63 - 1, 2^63, 2^64 - 1, and `bool(300)`.
-- **Shifts** by -1, 0, width - 1, width and the largest `u64`, with counts of every type.
-- **Powers** on both sides of 2^63, 2^64 and 2^127, with exponents 0, -1, 127, 128, 2^32 and the largest of the type. `runtime/power.efe` also runs in the interpreter, on every system,
-  against `i128`.
-- **`powers_past_128_bits`** compares the hint of such a power for types of less than 64 bits. **It fails** until the interpreter is corrected.
-- The goldens of new forms, and the scan on every text. No golden of increment 1 changes.
-- **Refused:** what the later steps bring, and two sides of different types.
-- **Planted faults,** one at a time: `sar` and `shr` exchanged, a wrong width, each range check left out, a check with a sign on a `u64`, the sign of a `u32` product, `!` without its
-  second line, a count without its check, a wrong hint.
-- `cargo test` on Windows may take a minute longer at most. What is above that goes into the step for the large tests.
+`backend_run` needs Windows. `backend_text`, which has `whole_powers` and the goldens, runs on every system.
 
-## 7. Related Docs
+**What the tests compare.** Each program runs natively and in the interpreter, and stdout, stderr and the exit status have to be the same bytes. What the results are and which
+of them fit comes from Rust's `i128`, so a mistake that both sides share shows too.
+
+| Test | What |
+|---|---|
+| `all_arithmetic` | `+ - * / %`, the six comparisons, `-` and `!` at the edges of `i4` `i32` `u32` `i64` `u8` `u64`, every pair of `i4`. Constants without a type: both limits of all nine types, 38 wrong ones in a conversion, each behind a `print`, and three places where a wrong one never runs. Shift counts of 2^63 and 2^64 - 1 in a `u64` variable, for `<<` and `>>`, with an `i64` and a `u64` on the left |
+| `all_bits` | `&` `\|` `^`, shifts, `abs`, `wrapping_…`, `to_bits` and `from_bits` on the same six types |
+| `all_conversions` | Those six and `bool`, each into each. **`beside`:** `i8`, `i16` and `u16` on both sides of each limit, for each check |
+| `all_powers` | `**` on those six, on both sides of 2^63, 2^64 and 2^127, with exponents 0, -1, 127, 128, 2^32 and the largest of the type. `1 ** -1` and 2^127 itself are cases of their own |
+| `untyped_counts` | Constant shift counts out of range, in IR written by hand: 32 and -1 for an `i32`, 2^63 and 2^64 - 1 for a `u64`. The interpreter reads no IR, so the expected text stands in the test |
+| `every_arithmetic`, `every_bits`, `every_conversions`, `every_powers` | The same on all nine types and with every error. Ignored in a debug build, and part of CI's step for the large tests |
+| `whole_powers` | `runtime/power.efe` and `wide.power` in the interpreter against `i128`: edges, and 540 pairs that look random and are always the same |
+| `the_text_of_whole_numbers` | A golden with the text of each new form. The scan of the texts and the assembler take it |
+| `refuses_two_types_in_one_op`, `refuses_other_untyped_numbers` | IR written by hand with an `i64` and a `u8` in one op, and constants without a type in every other place |
+
+**The three places for a wrong constant** (the owner), one signed and one unsigned type each: in a branch that never runs (`no_branch`), in a loop of no rounds (`no_rounds`), and after a
+`print` whose text appears first (each of the 38 cases). A fourth is a function that is never called (`never`).
+
+**Constant shift counts that are out of range.** Since #61 the checker refuses every literal one, so no test needs a program with one. **The check in the program stays reachable from Efe source:**
+a name isn't a literal, so `let n = 9223372036854775808; x << n` passes the checker, and the count is a constant in the IR. The native program and the interpreter give the same error (run).
+A literal count out of range now reaches the check only in IR written by hand. A count that isn't a constant, as in `x << (if b { 64 } else { 0 })`, is an `if` that gives an
+untyped number, and is refused at its place until step 3 (run). From a `let mut` it is an `i64`, and stops as in the interpreter (run).
+
+**Times** on Windows 11 with 20 processors, building not included, after the last merge of `main`. No other heavy job of these tracks had a slot, but the machine wasn't empty, and it
+was slower than some hours before: `backend_run` had taken 146 and 155 s in debug then. So only neighbouring runs can be compared.
+
+| Tests, seconds | Debug | Release | Release with overflow checks |
+|---|---|---|---|
+| `backend_run`, 31 tests | 208, 234, 212, 226 | 61, 56 | 45, 64 |
+| `backend_text`, 50 tests | 130, 143, 153, 163 | 23, 24 | 25, 25 |
+| The large tests of `backend_run`, 7 | not run | 211, 231, 150, 197 | not run |
+| The large test of `backend_text`, 1 | not run | 73, 75 | not run |
+
+"Overflow checks" is a release build with `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true`. It took 76 s to build with two jobs in an empty folder of its own. The variable works: `i32::MAX + 1` in a throwaway test panicked with it
+("attempt to add with overflow") and gave -2147483648 without it.
+
+**What step 1 adds,** each pair one after the other:
+
+| | Without its tests | With them | More |
+|---|---|---|---|
+| `backend_run`, debug | 177, 193 | 212, 226 | 35, 33 |
+| `backend_text`, debug | 160, 170 | 153, 163 | nothing that can be measured |
+| The large tests of `backend_run`, release | 58, 50 | 150, 197 | 92, 147 |
+
+So `cargo test` takes about 35 s longer, a little more than the 30 s that were allowed. Held to four processors, the four `every_` tests took 171 and 368 s in release (before the last merge). A third run is still open.
+
+**The slowest tests in a debug build,** in seconds, with all of the file running at once. So a time includes waiting for the others, and the sum means nothing:
+
+| `backend_run` | | `backend_text` | |
+|---|---|---|---|
+| `blocks` | 205 | `refuses_another_runtime` | 132 |
+| `a_long_chain` | 170 | `refuses_a_program_for_its_stack` | 86 |
+| `random_programs` | 160 | `the_driver` | 70 |
+| `all_conversions` | 153 | `refuses_too_many_blocks` | 68 |
+| `numbers` | 151 | `a_frame_of_a_page` | 60 |
+| `prints_more_than_the_buffer_holds` | 145 | `goes_through_every_golden` | 60 |
+| `all_arithmetic` | 135 | `refuses_broken_ir_with_both_places` | 58 |
+| `all_powers` | 126 | `marks_at_least_one_character` | 54 |
+| `all_bits` | 111 | `random_programs_have_everything` | 52 |
+| `frames` | 97 | `refuses_other_untyped_numbers` | 49 |
+
+**A small part that `cargo test` could keep,** if the owner wants the rest only in the release step (a proposal, nothing is changed): `slice`, `reports`, `untyped_counts`, `all_arithmetic` and `all_powers` of `backend_run`
+(44 and 45 s in debug), and `the_text_of_whole_numbers`, `whole_powers` and `refuses_two_types_in_one_op` of `backend_text` (25 and 29 s). By the table below it would still notice all 48 planted faults,
+but 14 of them only by the golden: those of shifts, `wrapping_…`, `abs`, and conversions into the narrow types. With `all_bits` and `all_conversions` too, each fault but "two types let through" is noticed by a test that compares results. The time of that larger part is still open. What it would miss of increment 1 wasn't tried.
+
+**What a debug build notices and a release build doesn't:** an overflow in the Rust code of `efe`, which the overflow checks bring back, and one `debug_assert!`, in `crates/efe_cli/src/modules.rs` (read: the only one
+outside of tests). It stands where every program is compiled, so the other tests of `cargo test` still reach it in debug. That a debug build uses the stack differently is assumed, not looked at.
+
+**Planted faults.** 48, one at a time on committed code, each undone afterwards. **Each was noticed by `cargo test` itself,** without the ignored tests. "Golden" is `the_text_of_whole_numbers`. It notices
+any change of the text it holds, so it says little about the results. No fault was noticed by the golden alone.
+
+| Fault | Native tests that noticed it | On every system |
+|---|---|---|
+| sar for shr | `all_bits` | golden |
+| shr for sar | `all_bits`, `all_conversions` | golden |
+| shift width one too large | `untyped_counts`, `all_bits`, `all_conversions` | golden |
+| shift width one too small | `all_bits`, `all_conversions` | golden |
+| count without its check | `untyped_counts`, `all_bits`, `all_arithmetic`, `all_conversions` | golden |
+| count checked with a sign | `untyped_counts`, `all_bits`, `all_arithmetic` | golden |
+| signed count reported without a sign | `untyped_counts`, `all_bits`, `all_arithmetic` | golden |
+| << keeps the bits pushed out | `all_bits`, `all_conversions` | golden |
+| wrapping keeps the upper bits | `all_bits`, `all_conversions` | golden |
+| i4 without its range check | `all_bits`, `all_conversions`, `all_arithmetic` | golden |
+| i4 without its lower limit | `all_arithmetic`, `all_conversions` | golden |
+| i4 lets 8 through | `all_bits`, `all_arithmetic`, `all_conversions` | golden |
+| i8 without its range check | `all_conversions` | golden |
+| i16 without its range check | `all_conversions` | golden |
+| i32 without its range check | `all_bits`, `all_arithmetic`, `all_conversions` | golden |
+| u8 and u16 without their range check | `all_conversions` | golden |
+| u8 and u16 checked with a sign | `all_conversions` | golden |
+| u32 without its range check | `all_arithmetic`, `all_conversions` | golden |
+| i16 checked as i8 | `all_conversions` | golden |
+| the check with a sign on a u64 | `all_conversions` | golden |
+| i64 and u64 without a check | `all_conversions` | golden |
+| a u32 product reported with a sign | `all_arithmetic` | golden |
+| ! on u32 without its second line | `all_arithmetic` | golden |
+| i4 low bits read without a sign | `all_bits` | golden |
+| abs without a check | `all_bits`, `all_conversions` | golden |
+| smallest / -1 without a check | `all_arithmetic`, `all_conversions` | golden |
+| constant: one above the limit fits | `all_arithmetic` | none |
+| constant: the largest left out | `all_arithmetic` | golden |
+| constant: the smallest left out | `all_arithmetic` | golden |
+| constant: below the smallest fits | `all_arithmetic` | none |
+| limit of i16 one too large | `all_arithmetic`, `all_conversions` | golden |
+| limit of u32 one too small | `all_arithmetic` | none |
+| lower limit of i32 one too large | `all_arithmetic` | none |
+| a wrong constant stops the compiler | `all_arithmetic` | golden |
+| hint: 2^63 counted as an i64 | `all_bits`, `all_powers` | none |
+| two types let through | none | `refuses_two_types_in_one_op` |
+| a count needs the same type | `untyped_counts`, `all_bits`, `all_arithmetic`, `all_conversions` | `refuses_two_types_in_one_op`, golden |
+| power: the smallest number refused | `all_powers` | none |
+| power: 1 ** -1 let through | `all_powers` | none |
+| power: wrong sign for an odd exponent | `all_powers` | `whole_powers` |
+| power: the sign left out of the message | `all_powers`, `all_conversions` | none |
+| power: one step too few | `all_powers`, `all_conversions` | `whole_powers` |
+| power: 126 steps at most | `all_powers` | `whole_powers` |
+| power: +2^127 shows its number | `all_powers` | none |
+| power: just above 2^127 let through | none | `whole_powers` |
+| power: the carry left out | `all_powers` | `whole_powers` |
+| power: always the code of i64 | `all_powers`, `all_conversions` | golden |
+| hint past 128 bits by the type | `all_powers` | none |
+
+Three of them first showed less than they should. The first form of "`1 ** -1` let through" didn't compile, and planted again it went unnoticed, because `cargo test` left that case to the release test. So did "+2^127 shows
+its number". Both are now cases of their own in `all_powers`. "Just above 2^127 let through" shows only in `whole_powers`, and "two types let through" only in the test with IR written by hand, since no Efe program leads there.
+"A wrong constant stops the compiler" is a fault that breaks the compilation on purpose.
+
+The faults ran before the last changes of the tests (the shift counts, and the two cases above) and before the last merge of `main`. After them only the two faults that the changes were for ran again. The faults of increment 1 weren't planted again.
+
+**Changed tests of increment 1.** Two refusals were of ops that compile now: `print(i64(f() == 1))` and `print(i32(f()))` became `print(f64(f()))`, a variable of `1_i32` became `1_f32`,
+and `&` and `abs` became `match` and `len`. No golden of increment 1 changed.
+
+**Not checked:** Linux and macOS, which CI covers. The generator of random programs doesn't make the new ops (step 6). The full test suite on this branch. Nobody else has read the code yet.
+
+## 7. What steps 2 to 6 need
+
+The content of the steps is in [What increment 2 needs](../self-hosting/backend.md#what-increment-2-needs) (decision 351). This is what the code says about them. Read, not tried.
+
+**Where a new op goes,** in this order:
+
+1. `compiler/backend/facts.efe`: the op with its types in `PROGRAM_OPS`, and a new type in `PROGRAM_TYPES`. What isn't in the lists is refused at its place. `works_on` says which types an op is looked up by,
+   `operands` which values it reads, and `has_two_sides` whether both sides must have one type. If a constant without a type may stand there, `gives_a_type` and `looked_at` have to know.
+2. `scalar.efe` or `convert.efe`: the instructions and the checks, as a `number.Code`. It lists each check that can fail with the runtime function that reports it.
+3. `body.efe`: an arm in the `match` over the ops, which loads the operands, takes the `Code`, and stores the result.
+4. `calls.efe`: a row for each new runtime function. The table is compared with the runtime's IR before anything is printed. Then the function itself in `runtime/`.
+5. Tests: the golden `whole.efe` or a new one, a table in `whole.rs`, the refusals in `backend_text.rs` that no longer hold, and planted faults. A new instruction form has to be in the assembler and in the test's scan.
+
+**To try one program,** from the root of the repository, with a release build of `efe`:
+
+```text
+efe ir a.efe -o a.ir
+efe ir runtime/runtime.efe -o runtime.ir
+efe run compiler/backend_check.efe -- a.efe a.ir runtime.ir runtime/raw.s a.s
+efe run compiler/asm_check.efe -- a.s a.obj
+efe run compiler/pe_check.efe -- a.obj a.exe
+```
+
+Then compare what `a.exe` and `efe run a.efe` print, on both streams, and their exit status.
+
+**The runtime** may use only what `RUNTIME_OPS` names: a part of the ops on `i64`, `u64` and `bool`, with `if`, `while`, variables and calls. A text is only a constant that `raw.text` reads. It has no list, global, `match` or `for`. Each of its `+ - *` is checked, and a failure is an internal error.
+The bit operations of this step compile for programs, but aren't in that list, so a runtime function that needs them has to add them there.
+
+| Step | What is there | What will be hard |
+|---|---|---|
+| **2. `match`, `for`, blocks** | `body.efe` writes `if` and `while` with a list of what is left to do (`todo`), so no function calls itself. `graph.efe` computes both bounds, and `program.efe` refuses a program above 5,000 blocks | **The counter of blocks.** It takes the place of the refusal, only where the bound is above 5,000, and has to stop at the same op as the interpreter. The order of the two limits counts: calls are checked first. **The loop to the last number of a type,** which may not add 1 to it. A range with bounds of another type than the variable has three errors in a fixed order |
+| **3. Globals and weak integers** | A constant without a type stands as digits (`Where.Number`). `facts.given_a_type` lets it pass only into a conversion or a shift count. `facts.uncovered` refuses every global | **Every value has one home of 8 bytes,** and a weak number needs two words. That changes `Where`, the homes, the arguments of calls and the results. After that, an `if` that gives `{integer}` can be a shift count. Today it is refused |
+| **4. `f32` and `f64`** | `convert.efe` and `number.efe` know whole types only: `number.width` is 0 for all others, which gives `NONE`, and most of these functions then stop. **`fits` doesn't:** any type that it doesn't know gets the check of `u32`. The SSE instructions are on `main` (#59) | The operands stand in `rax` and `rcx` everywhere. NaN in comparisons, and the conversions at the limits of the whole types |
+| **5. The text of floats** | `wide.efe` has sums, products and powers of two words | The digits come from exact integers: four numbers of at most 36 digits of 32 bits each, in a fixed block of the runtime's variables ([section 11](../self-hosting/backend.md#what-is-written-in-what)). `runtime/output.efe` lists those variables today, and has no such block. This part is Efe on `raw`, so only native runs test it |
+| **6. Generated programs** | The generator is compared with `facts.FIRST_TYPES` and `FIRST_OPS` (`backend_files/tools/ops.efe`), the part of increment 1 | From then on it is compared with `PROGRAM_TYPES` and `PROGRAM_OPS`, and the two `FIRST_` lists can go (backend-34) |
+
+**Open questions**
+
+- **For the owner: which of these tests `cargo test` runs, and which only CI's release step.** The times and a proposal are in section 6.
+- **For whoever does step 3:** whether the check of an untyped constant count should move to the compiler once a weak number may be a count. Today it stays in the program (backend-32), and a constant in a
+  `let` reaches it.
+- **Not a question, but easy to miss:** the names of the runtime's functions for steps 2 to 5 are a proposal in `backend.md`, and a step may change them. If it does, section 12 has to say so.
+
+## 8. Related Docs
 
 - [The backend's design](../self-hosting/backend.md), above all sections 4, 10 and 12
 - The records of [increment 1](2026-12-24-backend-increment-1.md) and of [the rules for increment 2](2026-12-26-increment-2-rules.md)
