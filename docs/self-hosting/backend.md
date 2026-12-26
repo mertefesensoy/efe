@@ -3050,8 +3050,8 @@ while the SSE instructions, row 8 of [the order](compiler.md#the-order-of-the-pu
 | **1. Whole numbers** | `i4` `i8` `i16` `i32` `u16` `u32`; conversions between all integers and `bool`; `&` `\|` `^` `<<` `>>` `!`; `abs`; `wrapping_…`; `to_bits` and `from_bits` of integers; integer `**`; `rt.fail.outside`. **An untyped constant as a shift count** belongs here, since `x << 3` has one | Increment 1 | As increment 1's: each op and type at 0, 1, both limits and beside them, with results from Rust in 128 bits. Every pair of `i4`. `**` on both sides of 2^63, 2^64 and 2^127. Shift counts -1, 0, width - 1, width and the largest `u64`. Planted faults: a wrong width, `sar` for `shr`, a range check left out |
 | **2. `match`, `for`, blocks** | Integer and `bool` patterns; loops; ranges without an object, also with untyped constants as bounds; the block counter. No program is refused for its blocks any more | Step 1, for the narrow types | Each kind of block of [section 9](#limits) at exactly 5,000 and at one more, and the empty `for`. The programs that increment 1 refused for their blocks now stop as in the seed. Loops to the last number of each type. The three range errors, and their order. Goldens show no counter where the bound is at most 5,000. A range that needs an object is refused with its place |
 | **3. Globals and weak integers** | Two words, codes 17 and 18, both marks, `adapt`, `match` on a weak number; globals of all types so far | Steps 1 and 2 | The table of [section 10](#integers). Weak numbers out of an `if` in a global: into a type that holds them and one that doesn't, above `i64`, and by `/`. The order of initializers that print. Errors, 1,000 and 1,001 calls, and 5,000 and 5,001 blocks in one. The scan's rule for the second word of a global |
-| **4. `f32` and `f64`** | Arithmetic, comparisons, `%`, conversions, constants, rounding, `sqrt`, weak floats. `print` of a float is still refused, and so is an error that shows one | Step 3 and the SSE instructions | **Through `to_bits`, so it doesn't wait for printing.** Special values in every op, all NaNs counted as equal. The constants beside a halfway point. The largest integers into floats. The least numbers are kept. `round`, `floor`, `ceil` and `%` against the seed on random bits |
-| **5. The text of floats** | `print` of `f32`, `f64` and weak floats, and the errors that show one | Step 4 | Every power of 2 of both types, the limits 1e-4 and 1e16, the smallest and largest numbers, random ones in each run, and 1,000,000 by hand in release |
+| **4. `f32` and `f64`** | Arithmetic, comparisons, `%`, conversions, constants, rounding, `sqrt`, weak floats. Still refused, with its place: `print` of a float, and every op whose error would show one. That is a float that becomes an integer, and a weak float that becomes an `f32` while the program runs | Step 3 and the SSE instructions | **Through `to_bits`, so it doesn't wait for printing.** Special values in every op, all NaNs counted as equal. The constants beside a halfway point. The largest integers into floats. The least numbers are kept. `round`, `floor`, `ceil` and `%` against the seed on random bits |
+| **5. The text of floats** | `print` of `f32`, `f64` and weak floats, and the ops that step 4 refuses, with their errors | Step 4 | Every power of 2 of both types, the limits 1e-4 and 1e16, the smallest and largest numbers, random ones in each run, and 1,000,000 by hand in release |
 | **6. Generated programs** | Increment 1's generator, with everything of increment 2 | Steps 1 to 5 | Two programs in every run, natively against the interpreter; each error below is dealt once; the list of covered forms against the table below; 100 and more by hand |
 
 Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
@@ -3071,7 +3071,7 @@ proposal, and a step may change them. The texts are the seed's, and may not diff
 | `rt.fail.convert(code, payload, to)`, for `convert`, `adapt` and `global.get` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | None. With the mark of a bit operation: `` an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u8(0x0F)` ``, with the name of the target type |
 | `rt.fail.convert_float(bits, to)` | As in [section 10](#floats) | None |
 | `rt.fail.adapt_float(bits, to)` | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
-| `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` `` |
+| `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` ``, with the name of the target type |
 | `rt.fail.range_open()`, `range_first(…)`, `range_last(…)` | As in [section 7](#loops-over-a-range) | None |
 | `rt.fail.blocks()` | As in [section 9](#limits) | There too |
 | `rt.print.f32(bits)`, `rt.print.f64(bits)`, `rt.print.weak(code, payload)` | No error: they print as in [section 10](#floats) | |
@@ -3096,7 +3096,7 @@ of increment 1, and agree with it for its types:
 | 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
 | 6 | Nothing new is known | | |
 | 7 | `check` `check.call` `call.method` `field %u.?f` `field_set %u.?f` `and_then` `or_else` | | `unknown`, unknown element types; reasons `annotation` `scalar_logic` `dropped_tail` `dropped_return` `field` `return` `item`; bounds `float` `int` `number` |
-| 8 | `dim` `matmul` `and` `or`, `pow` on floats | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
+| 8 | `dim` `matmul` `and` `or`, `pow` on floats, and the forms of 2 for `f16`, `bf16`, `f8e4m3` and `f8e5m2` | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
 | 9 | `layer.new` `dim.unbound` | `normal` `uniform` `randint` `sample` `parameters` | Options `mean` `std` `low` `high` `temperature`; methods, member initializers; members `param` and `buffer`; layer and `own` types |
 | Later | `grad` | | |
 
@@ -3242,7 +3242,7 @@ written (sections 11 and 12).
 ### What `main` decided after the review
 
 The review read this text as it stood at f41bc70. `main` has decided more since, up to the freeze of
-`efe-ir 1`. The numbers are those of `memory/MEMORY.md`.
+`efe-ir 1` and, from 348 on, for increment 2. The numbers are those of `memory/MEMORY.md`.
 
 | Decision | What it says | Here |
 |---|---|---|

@@ -2438,7 +2438,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      its place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
      workflow of its own, and it never skips silently. `docs/self-hosting/compiler.md`
      says what each PR needs. A rule of `assembly.md` or `object.md` changes only with the
-     owner's decision. Record: `2026-12-25-toolchain-documents.md`.
+     owner's decision. Record: `2026-12-25-toolchain-documents.md`. Decisions 348, 349 and 351 change
+     what comes after the backend's increment 1.
 322. **The backend's design,** the owner's answers D1 to D11 in
      `docs/self-hosting/backend.md`, section 2: the module `raw`, plain reference counts
      with moves, two words for `unknown`, the interpreter's limits and error texts, SSE2

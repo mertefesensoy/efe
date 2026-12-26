@@ -38,7 +38,7 @@ Each rule that decides behaviour stands here with small programs and what `efe r
 for them, with the release build of `main` at `3128113` on Windows. **How to read an output:** first
 stdout, in full. If the program stops, three parts of the report on stderr follow: its first line,
 its place, and its hint if it has one. The source line and the notes are left out. A program that
-stops ends with status 3, and the others with 0.
+stops ends with status 3, one that the checker refuses with 1, and the others with 0.
 
 | Rule | In `backend.md` | Its programs |
 |---|---|---|
@@ -249,7 +249,7 @@ fn main() { if true { if true { if true { if true { f(998); } } } } }
 | `let c = 1_i64 > 2; if c { print("x"); }` | Stops |
 | `let c = 1_i64 > 2; while c { print("x"); }` | Stops |
 | `let c = 1_i64 > 2; print(c && c);` | Stops |
-| ``let c = 1_i64 < 2; print(c || c);`` | Stops |
+| `let c = 1_i64 < 2; print(c \|\| c);` | Runs |
 | `let k = 1_i64; match k { 1 => print("one"), _ => print("x") }` | Stops |
 | `let e = 2_i64; for i in 0..e { print(i); }` | Stops |
 | `let e = 0_i64; for i in 0..e { print(i); }` | Runs |
@@ -307,6 +307,23 @@ fn main() {
 runtime error: an integer computed with `/` can't become `f32`: integer division rounds toward zero
 --> main.efe:5:15
 help: write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)`
+```
+
+With an `f64`, the message and the hint name that type:
+
+```efe
+fn f(x: i64) -> bool { x == 1 }
+let H = if f(1) { 7 / 2 } else { 8 };
+fn main() {
+    let x: f64 = 1.5;
+    print(x * H);
+}
+```
+
+```text
+runtime error: an integer computed with `/` can't become `f64`: integer division rounds toward zero
+--> main.efe:5:15
+help: write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f64(…)`
 ```
 
 With the other arm, and with an explicit conversion, it runs:
@@ -720,7 +737,7 @@ floats against the rule of W6, and seven kinds of block at the limit. All were a
 3. `git diff 3128113 --stat` names four files, all of them documents.
 
 **Checked here,** with a script that isn't in the repository: it reads this file, runs every program
-of section 3 again, and puts each line of the table of W4 into its program. All 36 outputs and all
+of section 3 again, and puts each line of the table of W4 into its program. All 37 outputs and all
 10 rows are the interpreter's.
 
 **Not checked:**
