@@ -17,11 +17,11 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the assembler. The tracks of the independent toolchain come as draft PRs of
-their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
-what each one needs. The first four are done: the documents, the fix of F19, packed `list[u8]` and
-the executable writer. The next free decision number is 348. 339 to 346 are reserved for the
-tracks' next PRs, which bring them.
+**Next action:** the check against `llvm-mc`. The tracks of the independent toolchain come as
+draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their
+order and what each one needs. The first five are done: the documents, the fix of F19, packed
+`list[u8]`, the executable writer and the assembler. The next free decision number is 348. 340 to
+346 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2471,6 +2471,12 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      register 5, and no other step is a push." The writer can't catch a record that fits
      another function; the backend's own test covers that. In `docs/self-hosting/object.md`,
      with the reasons in `docs/implementations/2026-12-24-pe-writer.md` (pe-9).
+339. **Three sentences of the assembly contract,** the owner, 2026-12-26, which say what the
+     assembler's parser already did. Of `.L<number>`: "The number is decimal, without a leading
+     zero, because it is a part of the name." Of an offset behind a name: "As in `disp`, `n`
+     itself has no sign." Of the file: "The last line ends in LF too." No text is accepted or
+     refused that wasn't before. In `docs/self-hosting/assembly.md`, with a test of its own.
+     Record: `2026-12-24-assembler-parser.md`.
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a

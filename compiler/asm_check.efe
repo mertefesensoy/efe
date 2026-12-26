@@ -1,0 +1,53 @@
+// Assembles a file, and writes the object in its text form:
+//
+//     efe run compiler/asm_check.efe -- app.s app.obj.txt
+//
+// The first error stops it with exit status 4 and one line on stderr,
+// `app.s:12:9: why`, and `app.obj.txt` stays as it was. `pe_check.efe` makes a program of
+// the object.
+
+import object;
+import asm.assemble;
+
+fn main(args: list[str]) -> Result[i64, str] {
+    if len(args) != 2 {
+        return Result.Err(e: "usage: efe run compiler/asm_check.efe -- <file.s> <object.txt>");
+    }
+    let src = match read_text(args[0]) {
+        Result.Ok(v) => v,
+        Result.Err(e) => { return Result.Err(e: failed(e)); }
+    };
+    let o = match assemble.assemble(src) {
+        Result.Ok(v) => v,
+        Result.Err(e) => { return Result.Err(e: f"{args[0]}:{e.line}:{e.col}: {e.why}"); }
+    };
+    match write_text(args[1], object.text(o)) {
+        Result.Ok(..) => Result.Ok(v: 0),
+        Result.Err(e) => Result.Err(e: failed(e)),
+    }
+}
+
+fn failed(e: FileIoError) -> str {
+    match e {
+        FileIoError.Read(path, message, ..) => f"{path}: {message}",
+        FileIoError.Write(path, message, ..) => f"{path}: {message}",
+        FileIoError.InvalidUtf8(path, offset) => match read_bytes(path) {
+            Result.Ok(v) => not_text(path, v, i64(offset)),
+            Result.Err(..) => f"{path}: byte {offset} isn't text",
+        },
+    }
+}
+
+/// The error for the byte `at` of a file that isn't UTF-8, with its line and column like
+/// every other error. What stands before that byte is UTF-8.
+fn not_text(path: str, bytes: tensor[u8; _], at: i64) -> str {
+    let mut line = 1;
+    let mut start = 0;
+    for i in 0..at {
+        if bytes[i] == 10 {
+            line = line + 1;
+            start = i + 1;
+        }
+    }
+    f"{path}:{line}:{at - start + 1}: expected ASCII text, but found the byte 0x{bytes[at]:02x}"
+}
