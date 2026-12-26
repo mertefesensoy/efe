@@ -1,0 +1,12 @@
+// The runtime of a native program (`docs/self-hosting/backend.md`, sections 11 and 12).
+// `efe ir runtime/runtime.efe` lowers all of it, and the backend compiles it with every
+// program and prints the functions that the program reaches.
+//
+// **It is written in what it provides.** So until a later increment it has numbers, `if`,
+// `while`, variables and calls, and no text, list, struct or global: those would call the
+// runtime again. A text is a constant, given by its address. The call graph has no cycle,
+// except that every failed check calls `fail.internal`.
+
+import fail;
+import print;
+import start;

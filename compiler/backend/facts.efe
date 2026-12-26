@@ -1,0 +1,228 @@
+// What of a module isn't covered yet, which the backend finds out before it prints anything
+// (`backend.md`, section 3).
+
+import backend.names;
+import ir.module as m;
+import ir.print as printer;
+import ir.words;
+
+/// Why a program isn't compiled, and the place in the source that shows it.
+pub struct Refusal { label: str; loc: m.Loc; why: str; }
+
+// ----- What is covered -----
+
+// An op is covered for certain types: the entry `add i64` is the op `add` on an `i64`.
+// One that works on no value has no type. **What isn't in the list of its role is refused.**
+// A program's list grows when a test compares the op with the interpreter, and not when
+// the backend could print it. The runtime's has what the runtime uses.
+
+/// The types of parameters, results and variables.
+pub let PROGRAM_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
+let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
+
+pub let PROGRAM_OPS = [
+    "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
+    "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
+    "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
+    "div i64", "div u64", "div u8", "rem i64", "rem u64", "rem u8",
+    "eq bool", "eq i64", "eq u64", "eq u8", "ne bool", "ne i64", "ne u64", "ne u8",
+    "lt i64", "lt u64", "lt u8", "gt i64", "gt u64", "gt u8",
+    "le i64", "le u64", "le u8", "ge i64", "ge u64", "ge u8",
+    "convert i64", "convert u64", "convert u8", "local.get", "local.set", "call",
+    "print", "print ()", "print bool", "print i64", "print str", "print u64", "print u8",
+    "if ()", "if bool", "if i64", "if never", "if str", "if u64", "if u8",
+    "while", "condition", "yield", "return", "unreachable",
+];
+let RUNTIME_OPS = [
+    "const i64", "const u64", "const bool", "const str",
+    "not bool", "sub i64", "eq i64", "lt i64", "le i64",
+    "add u64", "sub u64", "mul u64", "div u64", "rem u64",
+    "eq u64", "ne u64", "lt u64", "gt u64", "le u64", "ge u64",
+    "convert i64", "convert u64", "local.get", "local.set", "call",
+    "if ()", "if bool", "if u64", "while", "condition", "yield", "return",
+];
+
+/// The first word of an op's line in the IR.
+pub fn op_name(k: m.Kind) -> str {
+    match k {
+        m.Kind.Const(..) => "const",
+        m.Kind.GlobalGet(..) => "global.get",
+        m.Kind.Dim(..) => "dim",
+        m.Kind.DimUnbound(..) => "dim.unbound",
+        m.Kind.Neg(..) => "neg",
+        m.Kind.Not(..) => "not",
+        m.Kind.Binary(op, ..) => words.binary_word(op),
+        m.Kind.Convert(..) => "convert",
+        m.Kind.Adapt(..) => "adapt",
+        m.Kind.Array(..) => "array",
+        m.Kind.ListNew(..) => "list.new",
+        m.Kind.MapNew(..) => "map.new",
+        m.Kind.Range(..) => "range",
+        m.Kind.Index(..) => "index",
+        m.Kind.IndexSet(..) => "index_set",
+        m.Kind.Field(..) => "field",
+        m.Kind.FieldByName(..) => "field",
+        m.Kind.FieldSet(..) => "field_set",
+        m.Kind.FieldSetByName(..) => "field_set",
+        m.Kind.StructNew(..) => "struct.new",
+        m.Kind.LayerNew(..) => "layer.new",
+        m.Kind.EnumNew(..) => "enum.new",
+        m.Kind.Call(..) => "call",
+        m.Kind.CallMethod(..) => "call.method",
+        m.Kind.Builtin(name, ..) => words.builtin_word(name),
+        m.Kind.Print(..) => "print",
+        m.Kind.Grad(..) => "grad",
+        m.Kind.Check(..) => "check",
+        m.Kind.CheckCall(..) => "check.call",
+        m.Kind.LocalGet(..) => "local.get",
+        m.Kind.LocalSet(..) => "local.set",
+        m.Kind.If(..) => "if",
+        m.Kind.Match(..) => "match",
+        m.Kind.For(..) => "for",
+        m.Kind.While(..) => "while",
+        m.Kind.AndThen(..) => "and_then",
+        m.Kind.OrElse(..) => "or_else",
+        m.Kind.Yield(..) => "yield",
+        m.Kind.Return(..) => "return",
+        m.Kind.Condition(..) => "condition",
+        m.Kind.Unreachable => "unreachable",
+    }
+}
+
+/// The types that decide whether an op is covered.
+pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
+    match op.kind {
+        m.Kind.Const(..) => [op.ty],
+        m.Kind.If(..) => [op.ty],
+        m.Kind.Neg(a) => [b.values[a.n]],
+        m.Kind.Not(a) => [b.values[a.n]],
+        m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
+        m.Kind.Convert(a) => [b.values[a.n], op.ty],
+        m.Kind.Print(args) => {
+            let mut out: list[m.TypeId] = [];
+            for x in args {
+                out = push(out, b.values[x.value.n]);
+            }
+            out
+        }
+        _ => [],
+    }
+}
+
+/// Everything in `module` that isn't covered for its role, in the text's order: each
+/// global, and then, for each function in `wanted`, what its signature and its variables
+/// have, and its ops. `types` is `type_texts` of the module.
+pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: list[bool]) -> list[Refusal] {
+    let known_types = set(match role { names.Role.Program => PROGRAM_TYPES, names.Role.Runtime => RUNTIME_TYPES });
+    let known_ops = set(match role { names.Role.Program => PROGRAM_OPS, names.Role.Runtime => RUNTIME_OPS });
+    let mut out: list[Refusal] = [];
+    for g in module.globals {
+        out = push(out, cannot(g.label, g.loc, "a global"));
+    }
+    for i in 0..len(module.funcs) {
+        if wanted[i] {
+            let f = module.funcs[i];
+            for v in f.vars {
+                let kind = match v.kind {
+                    m.VarKind.Size => "",
+                    m.VarKind.Rank => "..",
+                    m.VarKind.Elem => "dtype ",
+                    m.VarKind.Type => "type ",
+                };
+                out = push(out, cannot(f.label, f.loc, f"`[{kind}{v.name}]`"));
+            }
+            for t in signature(f) {
+                if !has(known_types, types[t.n]) {
+                    out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
+                }
+            }
+            for op in f.body.ops {
+                let name = op_name(op.kind);
+                let on = works_on(op, f.body);
+                if len(on) == 0 && !has(known_ops, name) {
+                    // `print()` prints no value, so it has no type that could be covered.
+                    let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
+                    out = push(out, cannot(f.label, op.loc, what));
+                }
+                for t in on {
+                    if !has(known_ops, f"{name} {types[t.n]}") {
+                        // Only an op that is covered for another type is named with its type.
+                        let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
+                        out = push(out, cannot(f.label, op.loc, what));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn cannot(label: str, loc: m.Loc, what: str) -> Refusal {
+    Refusal(label: label, loc: loc, why: f"the native backend can't compile {what} yet")
+}
+
+/// The types of the parameters, the result and the variables.
+pub fn signature(f: m.Func) -> list[m.TypeId] {
+    let mut out: list[m.TypeId] = [];
+    for p in f.params {
+        out = push(out, p.ty);
+    }
+    out = push(out, f.ret);
+    for s in f.body.slots {
+        out = push(out, s.ty);
+    }
+    out
+}
+
+/// The entries of a list above, and `add ` for one like `add i64`.
+fn set(entries: list[str]) -> map[str, bool] {
+    let mut out: map[str, bool] = [:];
+    for e in entries {
+        out[e] = true;
+        for i in 0..len(e) {
+            if e[i] == 32 {
+                out[e[..i + 1]] = true;
+            }
+        }
+    }
+    out
+}
+
+/// The text of each type of the module, as the IR has it. The printer keeps its function
+/// for that to itself. So this lets it print a function with one parameter of each type,
+/// all with a line end for a name, and reads the types off the lines. Of the layouts and
+/// globals, a type shows only the names.
+pub fn type_texts(module: m.Module) -> list[str] {
+    let nowhere = m.Loc(line: 1, col: 1, end_line: 1, end_col: 1);
+    let empty = m.Body(values: [], slots: [], ops: [], regions: [m.Region(ops: [])]);
+    let unit = m.TypeId(n: m.UNIT);
+    let mut layouts: list[m.Layout] = [];
+    for l in module.layouts {
+        layouts = push(layouts, m.Layout(name: l.name, vars: [], shape: m.Shape.Struct(fields: []), at: 0));
+    }
+    let mut globals: list[m.Global] = [];
+    for g in module.globals {
+        globals = push(globals, m.Global(name: g.name, ty: unit, untyped: false, label: "", loc: nowhere, body: empty, at: 0));
+    }
+    let mut params: list[m.Param] = [];
+    for i in 0..len(module.types) {
+        params = push(params, m.Param(name: "\n", ty: m.TypeId(n: i), size_of: ""));
+    }
+    params = push(params, m.Param(name: "\n", ty: unit, size_of: ""));
+    let f = m.Func(
+        name: "f", role: m.Role.Item, vars: [], params: params, ret: unit, tape: false, label: "", loc: nowhere, body: empty, at: 0,
+    );
+    let text = printer.text(m.Module(types: module.types, layouts: layouts, globals: globals, funcs: [f]));
+    // One line is `: TYPE, %`, and the next one starts with the next type.
+    let mut out: list[str] = [];
+    let mut from = 0;
+    for i in 1..len(text) {
+        if text[i] == 10 && text[i - 1] == 37 {
+            if from > 0 {
+                out = push(out, text[from..i - 3]);
+            }
+            from = i + 3;
+        }
+    }
+    out
+}

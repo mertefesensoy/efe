@@ -1,0 +1,188 @@
+// The line between the backend and the runtime: which functions of the runtime generated
+// code calls, and what becomes of a call of `raw` (`backend.md`, sections 3 and 12). Before
+// anything is printed, `missing` and `mismatch` compare both tables with the runtime's IR.
+// So a function that differs is an error on every system, and not a crash on Windows.
+
+import backend.facts;
+import backend.names;
+import ir.module as m;
+
+/// What a failed check in the runtime calls, with the number of its place.
+pub let INTERNAL = "rt.fail.internal";
+
+/// A function of the runtime, with its types as the IR has them.
+struct Row { name: str; args: list[str]; result: str; }
+
+/// What generated code calls. None of them takes an argument away from the caller: every
+/// text is a constant so far.
+let CALLED = [
+    Row(name: "start.begin", args: [], result: "()"),
+    Row(name: "start.finish", args: ["u64"], result: "()"),
+    Row(name: "print.int", args: ["i64"], result: "()"),
+    Row(name: "print.uint", args: ["u64"], result: "()"),
+    Row(name: "print.boolean", args: ["bool"], result: "()"),
+    Row(name: "print.text", args: ["u64"], result: "()"),
+    Row(name: "print.space", args: [], result: "()"),
+    Row(name: "print.line", args: [], result: "()"),
+    Row(name: "fail.add_i64", args: ["i64", "i64"], result: "()"),
+    Row(name: "fail.sub_i64", args: ["i64", "i64"], result: "()"),
+    Row(name: "fail.mul_i64", args: ["i64", "i64"], result: "()"),
+    Row(name: "fail.edge_i64", args: ["u64"], result: "()"),
+    Row(name: "fail.add_u64", args: ["u64", "u64"], result: "()"),
+    Row(name: "fail.sub_u64", args: ["u64", "u64"], result: "()"),
+    Row(name: "fail.mul_u64", args: ["u64", "u64"], result: "()"),
+    Row(name: "fail.neg_u64", args: ["u64"], result: "()"),
+    Row(name: "fail.small", args: ["u64", "i64", "u64"], result: "()"),
+    Row(name: "fail.zero_i64", args: ["u64", "i64"], result: "()"),
+    Row(name: "fail.zero_u64", args: ["u64", "u64"], result: "()"),
+    Row(name: "fail.convert_i64", args: ["i64", "u64"], result: "()"),
+    Row(name: "fail.convert_u64", args: ["u64", "u64"], result: "()"),
+    Row(name: "fail.calls", args: [], result: "()"),
+    Row(name: "fail.internal", args: ["u64"], result: "()"),
+];
+
+/// What a call of a function in `raw` becomes. The first argument is in `rax`, the second in
+/// `rcx`, and the result is left in `rax`.
+pub enum Raw {
+    /// These instructions, or none, if the first argument is the result.
+    Code(lines: str),
+    /// A call of the function with this name in `raw.s`, with the arguments on the stack.
+    Call(name: str),
+}
+
+struct Replaced { row: Row; by: Raw; }
+
+/// Every function of `runtime/raw.efe`. **Its address has been checked where the runtime
+/// makes it** (section 6, the third net), so the loads and stores here are marked `plain`.
+let REPLACED = [
+    load("load8", "movzx eax, byte ptr [rax]"),
+    load("load32", "mov eax, dword ptr [rax]"),
+    load("load64", "mov rax, qword ptr [rax]"),
+    store("store8", "mov byte ptr [rax], cl"),
+    store("store32", "mov dword ptr [rax], ecx"),
+    store("store64", "mov qword ptr [rax], rcx"),
+    address("state", "lea rax, [rip + rt.raw.state]"),
+    address("buffer", "lea rax, [rip + rt.raw.buffer]"),
+    address("places", "lea rax, [rip + places.0]"),
+    address("lines", "lea rax, [rip + lines.0]"),
+    address("files", "lea rax, [rip + files.0]"),
+    address("source", "lea rax, [rip + text.0]"),
+    address("frame", "mov rax, rbp"),
+    Replaced(row: Row(name: "raw.plain", args: ["u64"], result: "u64"), by: Raw.Code(lines: "")),
+    // The address of the constant is what loading it gives.
+    Replaced(row: Row(name: "raw.text", args: ["str"], result: "u64"), by: Raw.Code(lines: "")),
+    stub("copy", ["u64", "u64", "u64"], "()"),
+    stub("std_handle", ["i64"], "u64"),
+    stub("write_file", ["u64", "u64", "u64"], "i64"),
+    stub("exit", ["u64"], "()"),
+];
+
+fn load(name: str, line: str) -> Replaced {
+    Replaced(row: Row(name: "raw." + name, args: ["u64"], result: "u64"), by: Raw.Code(lines: f"  {line}   # plain\n"))
+}
+
+fn store(name: str, line: str) -> Replaced {
+    Replaced(row: Row(name: "raw." + name, args: ["u64", "u64"], result: "()"), by: Raw.Code(lines: f"  {line}   # plain\n"))
+}
+
+fn address(name: str, line: str) -> Replaced {
+    Replaced(row: Row(name: "raw." + name, args: [], result: "u64"), by: Raw.Code(lines: f"  {line}\n"))
+}
+
+fn stub(name: str, args: list[str], result: str) -> Replaced {
+    Replaced(row: Row(name: "raw." + name, args: args, result: result), by: Raw.Call(name: "rt.raw." + name))
+}
+
+/// True for a function of the module `raw`. **Only the runtime's role has replacements:** in
+/// a program, `raw` is a module like any other.
+pub fn is_raw(role: names.Role, name: str) -> bool {
+    role == names.Role.Runtime && len(name) > 4 && name[..4] == "raw."
+}
+
+/// What replaces a call of the function `name`, which is one of `raw`.
+pub fn replacement(name: str) -> Raw {
+    for r in REPLACED {
+        if r.row.name == name {
+            return r.by;
+        }
+    }
+    Raw.Code(lines: "")
+}
+
+/// The functions of `raw.s` that calls of `raw` go to.
+pub fn stubs() -> list[str] {
+    let mut out: list[str] = [];
+    for r in REPLACED {
+        match r.by {
+            Raw.Call(name) => { out = push(out, name); }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The functions of the runtime that generated code calls.
+pub fn entries() -> list[str] {
+    let mut out: list[str] = [];
+    for r in CALLED {
+        out = push(out, r.name);
+    }
+    out
+}
+
+/// Both tables as one.
+fn rows() -> list[Row] {
+    let mut out = CALLED;
+    for r in REPLACED {
+        out = push(out, r.row);
+    }
+    out
+}
+
+/// The first function of the two tables that the runtime doesn't have, or "".
+pub fn missing(runtime: m.Module) -> str {
+    let mut there: map[str, bool] = [:];
+    for f in runtime.funcs {
+        there[f.name] = true;
+    }
+    for r in rows() {
+        if !has(there, r.name) {
+            return r.name;
+        }
+    }
+    ""
+}
+
+/// The first function of the runtime that has other types than in the two tables, or that is
+/// one of `raw` and isn't in them. `types` is `facts.type_texts`.
+pub fn mismatch(runtime: m.Module, types: list[str]) -> Option[facts.Refusal] {
+    let mut wanted: map[str, str] = [:];
+    for r in rows() {
+        wanted[r.name] = signature(r.args, r.result);
+    }
+    for f in runtime.funcs {
+        let mut args: list[str] = [];
+        for p in f.params {
+            args = push(args, types[p.ty.n]);
+        }
+        let got = signature(args, types[f.ret.n]);
+        let want = get_or(wanted, f.name, "");
+        if want == "" && is_raw(names.Role.Runtime, f.name) {
+            let why = f"the native backend doesn't know the runtime's function `{f.name}`";
+            return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
+        }
+        if want != "" && got != want {
+            let why = f"the runtime's function `{f.name}` should be `{want}`, but it is `{got}`";
+            return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
+        }
+    }
+    Option.None
+}
+
+fn signature(args: list[str], result: str) -> str {
+    let mut out = "";
+    for a in args {
+        out = if out == "" { a } else { out + ", " + a };
+    }
+    f"({out}) -> {result}"
+}

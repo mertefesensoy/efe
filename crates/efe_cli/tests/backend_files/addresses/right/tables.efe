@@ -1,0 +1,5 @@
+import raw;
+// A layout table: +0 zero, +4 the number of fields, +8 the size, +16 the name, then 24 bytes for each field.
+pub fn sum_offsets(node: u64) -> u64 { let l = raw.load64(node + 24); let n = raw.load32(l + 4); let mut i: u64 = 0; let mut s: u64 = 0; while i < n { s = s + raw.load32(l + 24 + i * 24) + raw.load32(l + 28 + i * 24); i = i + 1; } s }
+// An enum's table: +0 zero, +4 the number of variants, +8 their tables.
+pub fn variant(node: u64, tag: u64) -> u64 { raw.load32(raw.load64(raw.load64(node + 24) + 8 + tag * 8) + 8) }

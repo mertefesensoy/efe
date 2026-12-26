@@ -1,0 +1,46 @@
+// The names of functions in the assembly text (`docs/self-hosting/assembly.md`, section 2).
+
+import ir.source;
+
+/// Which of the two IR files a module is. It follows from the field of `program.Input`
+/// that the module stands in. Nothing in an IR file can set it, so a user's own module
+/// `raw` stays an ordinary one.
+pub enum Role { Program, Runtime }
+
+/// The function `@<name>` of a module with this role.
+pub fn function(role: Role, name: str) -> str {
+    let prefix = match role {
+        Role.Program => "fn.",
+        Role.Runtime => "rt.",
+    };
+    prefix + spelled(name)
+}
+
+/// An IR name in the letters of the dialect: `::` becomes `..`, and a character that isn't
+/// a letter, a digit, `_` or `.` becomes its code point between two `$`. No two names give
+/// the same text.
+fn spelled(name: str) -> str {
+    let mut out = "";
+    let mut i = 0;
+    while i < len(name) {
+        let end = source.after(name, i);
+        if is_plain(i64(name[i])) {
+            out = out + name[i..end];
+            i = end;
+        } else if name[i] == 58 {
+            out = out + "..";
+            i = i + 2;
+        } else {
+            out = out + f"${source.code_point(name, i):x}$";
+            i = end;
+        }
+    }
+    out
+}
+
+fn is_plain(b: i64) -> bool {
+    match b {
+        48..58 | 65..91 | 97..123 | 95 | 46 => true,
+        _ => false,
+    }
+}

@@ -1,0 +1,33 @@
+// For the tests: assembles the text in the first argument, and writes the program to the
+// path in the second one, if it isn't "". Prints what went wrong, or nothing.
+
+import asm.assemble;
+import object;
+import pe.write as writer;
+
+fn main(args: list[str]) {
+    let o = match assemble.assemble(args[0]) {
+        Result.Ok(v) => v,
+        Result.Err(e) => {
+            print(f"line {e.line}, column {e.col}: {e.why}");
+            return;
+        }
+    };
+    let broken = object.broken(o);
+    if broken != "" {
+        print("the object is broken: " + broken);
+    }
+    if args[1] != "" {
+        // As `pe_check.efe` does it.
+        let target = object.Target(entry: "_start", stack_reserve: 64 * 1024 * 1024, stack_commit: 4096);
+        match writer.write(o, target) {
+            Result.Ok(v) => {
+                match write_bytes(args[1], v) {
+                    Result.Ok(..) => {}
+                    Result.Err(..) => { print("the program can't be written"); }
+                }
+            }
+            Result.Err(e) => { print(f"line {e.line}: {e.why}"); }
+        }
+    }
+}

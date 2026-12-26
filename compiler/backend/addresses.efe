@@ -1,0 +1,370 @@
+// The third net for counts (`backend.md`, section 6): what the runtime's code gives to a
+// function of `raw` as an address, or as an object.
+//
+// The first 4 bytes of an object are its count, and only `count.efe` prints code that reads
+// or writes them. A `raw.load32(xs)` would do it from the runtime's own code. So an address
+// has to be a sum that starts with the object and adds constants of at least 4, such as
+// `xs + 32 + i * 8`. Memory without a count is marked, as in `raw.plain(buffer)`, and only
+// some files may do that.
+//
+// A function that adds less to a parameter is given an address itself. So the same holds
+// for what its callers give it, and it can't be one that generated code calls.
+
+import backend.calls;
+import backend.facts;
+import backend.names;
+import ir.module as m;
+
+/// The files of the runtime, by the label of their module, that may call what not every one
+/// may: `raw.plain`; `raw.numbers`; `raw.fresh`; `raw.link`, `raw.linked` and
+/// `raw.drop_later`; and `raw.frame`. **One that may ask for a frame only reads:** a store
+/// could reach a return address.
+pub struct Files { plain: list[str]; numbers: list[str]; fresh: list[str]; free: list[str]; frame: list[str]; }
+
+/// The files of today's runtime. Those for memory and tensors come with later increments.
+pub fn files() -> Files {
+    Files(plain: ["output", "report"], numbers: [], fresh: [], free: [], frame: ["report"])
+}
+
+/// Who may call a function of `raw`.
+enum Home { Any, Plain, Numbers, Fresh, Free, Frame }
+
+/// What a function of `raw` takes: the numbers of the parameters that are addresses, and
+/// whether the first one is the object itself.
+struct Row { name: str; addresses: list[i64]; object: bool; home: Home; }
+
+/// Every function of `raw` that the design has, also those of later increments. **One that
+/// isn't here is refused,** so a new one can't be forgotten.
+let ROWS = [
+    memory("load8", [0]), memory("load16", [0]), memory("load32", [0]), memory("load64", [0]),
+    memory("store8", [0]), memory("store16", [0]), memory("store32", [0]), memory("store64", [0]),
+    memory("copy", [0, 1]), memory("copy_up", [0, 1]), memory("fill", [0]),
+    // The kernels for tensors.
+    memory("dot_f32", [0, 1]), memory("dot_i64", [0, 1]), memory("matmul_f32_16", [0, 1, 4]), memory("bf16_8", [0, 1]),
+    // What Windows reads or writes.
+    memory("write_file", [1]), memory("read_file", [1]), memory("write_console", [1]),
+    memory("create_file", [0]), memory("file_attributes", [0]), memory("delete_file", [0]), memory("move_file", [0, 1]),
+    memory("format_message", [1]), memory("virtual_free", [0]),
+    object("keep", Home.Any), object("drop", Home.Any), object("sole", Home.Any), object("numbers", Home.Numbers),
+    object("fresh", Home.Fresh), object("link", Home.Free), object("linked", Home.Free), object("drop_later", Home.Free),
+    other("plain", Home.Plain), other("frame", Home.Frame),
+    other("state", Home.Any), other("buffer", Home.Any), other("places", Home.Any), other("lines", Home.Any),
+    other("files", Home.Any), other("source", Home.Any), other("text", Home.Any), other("node", Home.Any),
+    other("std_handle", Home.Any), other("exit", Home.Any), other("virtual_alloc", Home.Any),
+];
+
+fn memory(name: str, addresses: list[i64]) -> Row {
+    Row(name: "raw." + name, addresses: addresses, object: false, home: Home.Any)
+}
+
+fn object(name: str, home: Home) -> Row {
+    Row(name: "raw." + name, addresses: [], object: true, home: home)
+}
+
+fn other(name: str, home: Home) -> Row {
+    Row(name: "raw." + name, addresses: [], object: false, home: home)
+}
+
+/// Which parameters of a function are addresses, and which are objects themselves. For one
+/// of `raw` the table says it, and for any other it follows from what it calls.
+struct Taken { addresses: list[bool]; objects: list[bool]; home: Home; known: bool; }
+
+fn taken_by(f: m.Func) -> Taken {
+    let mut out = Taken(addresses: [], objects: [], home: Home.Any, known: !calls.is_raw(names.Role.Runtime, f.name));
+    for p in f.params {
+        out.addresses = push(out.addresses, false);
+        out.objects = push(out.objects, false);
+    }
+    for r in ROWS {
+        if r.name == f.name && !out.known {
+            out.known = true;
+            out.home = r.home;
+            for a in r.addresses {
+                if a < len(f.params) {
+                    out.addresses[a] = true;
+                }
+            }
+            if r.object && len(f.params) > 0 {
+                out.objects[0] = true;
+            }
+        }
+    }
+    out
+}
+
+/// Everything in the runtime that breaks a rule, in the order of its text. `entries` are the
+/// functions that generated code calls.
+pub fn refusals(runtime: m.Module, files: Files, entries: list[str]) -> list[facts.Refusal] {
+    let mut taken: list[Taken] = [];
+    for f in runtime.funcs {
+        taken = push(taken, taken_by(f));
+    }
+    // A new address or object among the parameters of one function can make one of another.
+    let mut wrong: list[list[facts.Refusal]] = [];
+    let mut grew = true;
+    while grew {
+        grew = false;
+        wrong = [];
+        for n in 0..len(runtime.funcs) {
+            let got = look(runtime, taken, files, n);
+            wrong = push(wrong, got.refusals);
+            for p in got.addresses {
+                if !taken[n].addresses[p] {
+                    taken[n].addresses[p] = true;
+                    grew = true;
+                }
+            }
+            for p in got.objects {
+                if !taken[n].objects[p] {
+                    taken[n].objects[p] = true;
+                    grew = true;
+                }
+            }
+        }
+    }
+
+    let mut called: map[str, bool] = [:];
+    for e in entries {
+        called[e] = true;
+    }
+    let mut out: list[facts.Refusal] = [];
+    for n in 0..len(runtime.funcs) {
+        let f = runtime.funcs[n];
+        if !taken[n].known {
+            let why = f"the native backend doesn't know what the runtime's function `{f.name}` takes";
+            out = push(out, facts.Refusal(label: f.label, loc: f.loc, why: why));
+        }
+        if has(called, f.name) {
+            for p in 0..len(f.params) {
+                if taken[n].addresses[p] {
+                    let why = f"generated code calls `{f.name}`, so its parameter {p + 1} can't be an address";
+                    out = push(out, facts.Refusal(label: f.label, loc: f.loc, why: why));
+                }
+            }
+        }
+        for r in wrong[n] {
+            out = push(out, r);
+        }
+    }
+    out
+}
+
+// ----- One function -----
+
+/// What a function's calls say: what is wrong with them, and which of its own parameters are
+/// addresses or objects because of them.
+struct Found { refusals: list[facts.Refusal]; addresses: list[i64]; objects: list[i64]; }
+
+fn look(runtime: m.Module, taken: list[Taken], files: Files, n: i64) -> Found {
+    let f = runtime.funcs[n];
+    let mut out = Found(refusals: [], addresses: [], objects: []);
+    if calls.is_raw(names.Role.Runtime, f.name) {
+        // Its body never runs (`raw.efe`).
+        return out;
+    }
+    let values = values_of(f);
+    for op in f.body.ops {
+        match op.kind {
+            m.Kind.Call(func, args) => {
+                let to = taken[func.n];
+                let name = runtime.funcs[func.n].name;
+                let mut wrong: list[str] = [];
+                if !has_file(files, to.home, f.label) {
+                    wrong = push(wrong, f"this file may not call `{name}`");
+                }
+                if calls.is_raw(names.Role.Runtime, name) && listed(files.frame, f.label) && !is_load(name) && (any(to.addresses) || any(to.objects)) {
+                    wrong = push(wrong, f"this file may ask for a frame, so it only reads, and may not call `{name}`");
+                }
+                for p in 0..len(args) {
+                    if to.addresses[p] {
+                        match address(runtime, taken, f, values, args[p]) {
+                            Verdict.Right => {}
+                            Verdict.Parameter(n: own) => { out.addresses = push(out.addresses, own); }
+                            Verdict.Wrong(why) => { wrong = push(wrong, f"argument {p + 1} of `{name}` is an address, so it {why}"); }
+                        }
+                    }
+                    if to.objects[p] {
+                        match whole(runtime, f, values, args[p]) {
+                            Verdict.Right => {}
+                            Verdict.Parameter(n: own) => { out.objects = push(out.objects, own); }
+                            Verdict.Wrong(why) => { wrong = push(wrong, f"argument {p + 1} of `{name}` is an object, so it {why}"); }
+                        }
+                    }
+                }
+                if name == "raw.plain" && is_number(f, values, args[0].n) {
+                    wrong = push(wrong, "argument 1 of `raw.plain` is an address, so it can't be a number");
+                }
+                for why in wrong {
+                    out.refusals = push(out.refusals, facts.Refusal(label: f.label, loc: op.loc, why: why));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn has_file(files: Files, home: Home, label: str) -> bool {
+    match home {
+        Home.Any => true,
+        Home.Plain => listed(files.plain, label),
+        Home.Numbers => listed(files.numbers, label),
+        Home.Fresh => listed(files.fresh, label),
+        Home.Free => listed(files.free, label),
+        Home.Frame => listed(files.frame, label),
+    }
+}
+
+fn listed(labels: list[str], label: str) -> bool {
+    for l in labels {
+        if l == label {
+            return true;
+        }
+    }
+    false
+}
+
+fn any(which: list[bool]) -> bool {
+    for w in which {
+        if w {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_load(name: str) -> bool {
+    listed(["raw.load8", "raw.load16", "raw.load32", "raw.load64"], name)
+}
+
+// ----- One value -----
+
+/// Where the values of a function come from, by their number.
+struct Values {
+    /// The op that defines it, or -1 for a parameter and for a variable of a loop or a pattern.
+    made: list[i64];
+    /// The first term of the sum that it is, which is the value itself if it is none.
+    start: list[i64];
+    /// What the constants of the sum add up to. 4 stands for anything above as well.
+    fixed: list[i64];
+}
+
+/// An op comes after those of its operands, so one pass is enough.
+fn values_of(f: m.Func) -> Values {
+    let mut out = Values(made: [], start: [], fixed: []);
+    for v in 0..len(f.body.values) {
+        out.made = push(out.made, -1);
+        out.start = push(out.start, v);
+        out.fixed = push(out.fixed, 0);
+    }
+    for i in 0..len(f.body.ops) {
+        match f.body.ops[i].result {
+            Option.Some(v) => {
+                out.made[v.n] = i;
+                match f.body.ops[i].kind {
+                    m.Kind.Const(value) => { out.fixed[v.n] = up_to_4(value); }
+                    m.Kind.Binary(op, a, b) => {
+                        if op == m.BinOp.Add {
+                            out.start[v.n] = out.start[a.n];
+                            let both = out.fixed[a.n] + out.fixed[b.n];
+                            out.fixed[v.n] = if both > 4 { 4 } else { both };
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Option.None => {}
+        }
+    }
+    out
+}
+
+/// The number that a constant is, or 4 if it is more. What is below 0 or no number gives 0.
+fn up_to_4(value: m.Const) -> i64 {
+    match value {
+        m.Const.Int(digits) => {
+            if digits[0] == 45 {
+                0
+            } else if len(digits) > 1 || digits[0] > 52 {
+                4
+            } else {
+                i64(digits[0]) - 48
+            }
+        }
+        _ => 0,
+    }
+}
+
+enum Verdict {
+    Right,
+    /// It is right if this parameter is.
+    Parameter(n: i64),
+    /// The rest of the sentence `argument 1 of … is an address, so it …`.
+    Wrong(why: str),
+}
+
+/// Whether `v` may be an address.
+fn address(runtime: m.Module, taken: list[Taken], f: m.Func, values: Values, v: m.ValueId) -> Verdict {
+    let start = values.start[v.n];
+    let far = values.fixed[v.n] >= 4;
+    let near = Verdict.Wrong(why: "must add at least 4 to its start");
+    if start < len(f.params) {
+        return if far { Verdict.Right } else { Verdict.Parameter(n: start) };
+    }
+    if values.made[start] < 0 {
+        return Verdict.Wrong(why: "can't start with the variable of a loop or a pattern");
+    }
+    if is_number(f, values, start) {
+        return Verdict.Wrong(why: "can't start with a number");
+    }
+    let kind = f.body.ops[values.made[start]].kind;
+    match kind {
+        m.Kind.LocalGet(..) => if far { Verdict.Right } else { near },
+        m.Kind.Call(func, ..) => {
+            let name = runtime.funcs[func.n].name;
+            if listed(["raw.state", "raw.plain", "raw.numbers"], name) {
+                // No object, so there is no count.
+                Verdict.Right
+            } else if calls.is_raw(names.Role.Runtime, name) && any(taken[func.n].addresses) && name != "raw.load64" {
+                Verdict.Wrong(why: f"can't start with `{name}`")
+            } else {
+                if far { Verdict.Right } else { near }
+            }
+        }
+        _ => Verdict.Wrong(why: f"can't start with `{facts.op_name(kind)}`"),
+    }
+}
+
+/// Whether `v` may be an object itself. A sum would be another word of it.
+fn whole(runtime: m.Module, f: m.Func, values: Values, v: m.ValueId) -> Verdict {
+    if v.n < len(f.params) {
+        return Verdict.Parameter(n: v.n);
+    }
+    if values.made[v.n] < 0 {
+        return Verdict.Wrong(why: "can't be the variable of a loop or a pattern");
+    }
+    let kind = f.body.ops[values.made[v.n]].kind;
+    match kind {
+        m.Kind.LocalGet(..) => Verdict.Right,
+        m.Kind.Call(func, ..) => {
+            let name = runtime.funcs[func.n].name;
+            let gives = listed(["raw.load64", "raw.linked", "raw.node", "raw.text"], name);
+            if gives || !calls.is_raw(names.Role.Runtime, name) {
+                Verdict.Right
+            } else {
+                Verdict.Wrong(why: f"can't come from `{name}`")
+            }
+        }
+        _ => Verdict.Wrong(why: f"can't come from `{facts.op_name(kind)}`"),
+    }
+}
+
+fn is_number(f: m.Func, values: Values, v: i64) -> bool {
+    if values.made[v] < 0 {
+        return false;
+    }
+    match f.body.ops[values.made[v]].kind {
+        m.Kind.Const(..) => true,
+        _ => false,
+    }
+}
