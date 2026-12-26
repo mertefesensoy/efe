@@ -149,7 +149,15 @@ impl<'a> Checker<'a, '_> {
             Some((t, _)) => Some(t),
             None => labelled().map(|(_, t, _)| t),
         };
-        match operand.map(|t| self.resolve_holes(t.clone())) {
+        let operand = operand.map(|t| self.resolve_holes(t.clone()));
+        if let (Some(open @ Ty::Hole(_)), [(_, of), (key, _)]) = (&operand, positional.as_slice()) {
+            if self.lacks_form(open, key, *of) {
+                // Still the type of `v`, in either form. The error type would settle it
+                // in `v = remove(v, k)`, and the hint couldn't name what a later line says.
+                return open.clone();
+            }
+        }
+        match operand {
             Some(Ty::Map { .. }) if !positional.is_empty() => {
                 self.map_remove_rule(&positional, &named, span)
             }
@@ -161,6 +169,23 @@ impl<'a> Checker<'a, '_> {
             }
             _ => self.call_template(f, positional, named, span),
         }
+    }
+
+    /// True if `remove(v, k)` can't be of a list, as `k` is no integer, while the type of
+    /// `v` is open: an operation that needs that type (decision 347). With an integer, or
+    /// a key whose type isn't known either, it is taken as a list's, which runs if nothing
+    /// ever says more about `v`.
+    fn lacks_form(&mut self, open: &Ty, key: &Ty, of: Span) -> bool {
+        let key = self.resolve_holes(key.clone());
+        if matches!(key, Ty::Hole(_) | Ty::Never) || self.is_int_scalar(&key) {
+            return false;
+        }
+        // The hint's guess: a map with such keys.
+        let value = Ty::scalar(Dt::Known(crate::ty::i64_ty()));
+        let map = Ty::Map {
+            args: vec![crate::generics::without_values(&key), value],
+        };
+        self.unsettled(open, "`remove`", of, of, Some(&map))
     }
 
     /// `remove(m, k)`: the map without key `k`, a key of its key type.
