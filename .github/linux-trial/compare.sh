@@ -2,33 +2,33 @@
 # Compares two builds of `efe` on this machine: the digits of their results, and their
 # speed on the slowest examples. Usage, from the repository's root:
 #
-#     bash .github/static-linux/compare.sh <normal efe> <static efe>
+#     bash .github/linux-trial/compare.sh <efe of ubuntu-latest> <efe of the container>
 #
 # It only reports. A difference in the digits is a finding for the owner, not a failure.
 set -eu
 root=$PWD
-normal=$(realpath "$1")
-static=$(realpath "$2")
+latest=$(realpath "$1")
+old=$(realpath "$2")
 work=$(mktemp -d)
 cp -r examples std compiler runtime "$work"
-cp .github/static-linux/digits.efe "$work"
+cp .github/linux-trial/digits.efe "$work"
 cd "$work"
 
 echo "## Digits"
 echo
 echo "| Function | Lines | Different |"
 echo "|---|---|---|"
-"$normal" run digits.efe > normal.txt
-"$static" run digits.efe > static.txt
+"$latest" run digits.efe > latest.txt
+"$old" run digits.efe > old.txt
 # The first two words of a line are the function and the type.
-paste -d '\n' normal.txt static.txt | awk '
+paste -d '\n' latest.txt old.txt | awk '
     NR % 2 { line = $0; next }
     { name = $1 " " $2; total[name]++; bad[name] += (line != $0) }
     END { for (n in total) print "| " n " | " total[n] " | " bad[n] + 0 " |" }' | sort
 echo
-echo "The first differences, normal and then static:"
+echo "The first differences, ubuntu-latest and then the container:"
 echo '```text'
-diff normal.txt static.txt | grep '^[<>]' | head -20 || true
+diff latest.txt old.txt | grep '^[<>]' | head -20 || true
 echo '```'
 
 # The two training examples read files that aren't in the repository. Both builds get the
@@ -60,23 +60,23 @@ echo
 echo "The median of 5 runs each, one build after the other, on this machine: $(nproc) processors,"
 echo "$(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -1)."
 echo
-echo "| Command | Normal, ms | Static, ms | Static / normal | Same output |"
+echo "| Command | ubuntu-latest, ms | Container, ms | Container / latest | Same output |"
 echo "|---|---|---|---|---|"
 measure() { # name, arguments of efe
     local name=$1 build start
     shift
-    : > times-normal; : > times-static
+    : > times-latest; : > times-old
     for _ in 1 2 3 4 5; do
-        for build in normal static; do
+        for build in latest old; do
             start=$(now)
             "${!build}" "$@" > "out-$build" 2>&1
             echo $((($(now) - start) / 1000000)) >> "times-$build"
         done
     done
     local n s same=yes
-    n=$(sort -n times-normal | sed -n 3p)
-    s=$(sort -n times-static | sed -n 3p)
-    cmp -s out-normal out-static || same="no, $(diff out-normal out-static | grep -c '^>' || true) lines"
+    n=$(sort -n times-latest | sed -n 3p)
+    s=$(sort -n times-old | sed -n 3p)
+    cmp -s out-latest out-old || same="no, $(diff out-latest out-old | grep -c '^>' || true) lines"
     echo "| $name | $n | $s | $(awk "BEGIN { printf \"%.2f\", $s / $n }") | $same |"
 }
 measure "\`mnist_mlp\`, 1 epoch" run mnist.efe

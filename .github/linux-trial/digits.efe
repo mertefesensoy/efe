@@ -1,6 +1,6 @@
 // Prints the results of every math function that comes from the system's C library,
 // at 2,000 points each, in full: a number prints with all the digits that tell it
-// apart. compare.sh runs it with both Linux builds and counts the lines that differ.
+// apart. compare.sh runs it with two Linux builds and counts the lines that differ.
 
 fn main() {
     for i in 0..2000 {

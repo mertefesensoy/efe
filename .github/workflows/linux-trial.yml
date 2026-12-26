@@ -1,0 +1,132 @@
+# A trial before the release workflow: is the Linux file that is built in a container of
+# Ubuntu 20.04 as good as a build of ubuntu-latest, and does it start on other systems? The
+# release workflow takes over what stays, and this file goes away before the pull request
+# merges. It only reads the repository, and makes no release.
+name: Linux trial
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # The same as in ci.yml.
+  RUST_VERSION: 1.95.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build in Ubuntu 20.04
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - name: The container
+        run: bash release/old-linux.sh sh -c 'grep PRETTY_NAME /etc/os-release; ldd --version | head -1; cc --version | head -1; rustc --version'
+      - name: Build
+        run: |
+          bash release/old-linux.sh cargo build --release --locked -p efe_cli
+          mkdir bin
+          cp target/release/efe bin/efe
+          bin/efe build examples/primes.efe -o bin/primes.exe
+      - name: What the file needs
+        run: bash release/linux-needs.sh bin/efe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: efe-linux
+          path: bin
+          retention-days: 7
+
+  tests:
+    name: tests in Ubuntu 20.04
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - name: Every test, in a release build
+        run: bash release/old-linux.sh cargo test --release --locked --workspace --no-fail-fast 2>&1 | tee tests.txt
+      - name: The tests that a normal run leaves out
+        if: ${{ !cancelled() }}
+        run: |
+          bash release/old-linux.sh cargo test --release --locked -p efe_cli --no-fail-fast \
+            --test backend_text --test docs -- --ignored 2>&1 | tee ignored.txt
+      - name: Which tests failed
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            cat tests.txt ignored.txt | awk '/^test result:/ { p += $4; f += $6 } END { print p + 0 " passed, " f + 0 " failed" }'
+            grep -hE '^test .* FAILED$' tests.txt ignored.txt || echo "No test failed."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  compare:
+    name: digits and speed
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal
+      - uses: actions/download-artifact@v8
+        with:
+          name: efe-linux
+          path: bin
+      - run: chmod +x bin/efe
+      - name: Build on ubuntu-latest
+        run: |
+          cargo "+$RUST_VERSION" build --release --locked -p efe_cli
+          # What the check would say about this build.
+          bash release/linux-needs.sh target/release/efe || true
+      - name: Compare
+        run: bash .github/linux-trial/compare.sh target/release/efe bin/efe | tee -a "$GITHUB_STEP_SUMMARY"
+
+  start:
+    # The finished file on other systems. The file uses the math functions of the system's
+    # glibc, so the digits are counted against ubuntu-latest too, only to know them.
+    name: start on other systems
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: efe-linux
+          path: bin
+      - name: Start it
+        run: |
+          chmod +x bin/efe
+          sh .github/linux-trial/start.sh latest
+          on() { # name, image
+            echo
+            docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/efe" -w /efe "$2" \
+              sh .github/linux-trial/start.sh "$1"
+            echo "$(diff digits-latest.txt "digits-$1.txt" | grep -c '^>' || true) of 28000 results differ from ubuntu-latest"
+          }
+          on ubuntu-20.04 ubuntu@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
+          on debian-13 debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+          on fedora-44 fedora@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+
+  start-22-04:
+    name: start on Ubuntu 22.04
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: efe-linux
+          path: bin
+      - run: |
+          chmod +x bin/efe
+          sh .github/linux-trial/start.sh ubuntu-22.04

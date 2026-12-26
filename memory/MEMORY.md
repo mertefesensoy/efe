@@ -17,15 +17,15 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the release workflow of version 0.1.0 (decisions 352 and 357 to 360), which starts with a
-trial of the static Linux build, and then the website, for which the
+**Next action:** the release workflow of version 0.1.0 (decisions 352 and 357 to 361), which starts with a
+trial of the Linux build, and then the website, for which the
 owner brings the design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
 files, the README with its three translations, the guide and `efe build` are done. On the toolchain, rows 9 to 14 of
 the other order there are next: the backend's increment 2 in six steps (decision 351). The tracks of
 the independent toolchain come as draft PRs of their own into `main` (decision 321), and that order
 says what each one needs. The first eight are done: the documents, the fix of F19, packed
 `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`, increment 1 of the
-backend, and the assembler's 22 SSE instructions. The next free decision number is 361. 342 to 346
+backend, and the assembler's 22 SSE instructions. The next free decision number is 362. 342 to 346
 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
@@ -2542,7 +2542,7 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      failed build leaves an old file as it was, and a source file is never overwritten. "Experimental" is one
      word in the last line, and whole sentences in the help, the README and the message of decision 354.
      Record of 353 to 356: `docs/implementations/2026-12-26-efe-build.md`.
-357. **0.1.0 has four files, and none needs anything installed,** the owner, 2026-12-26: Windows x86-64 with
+357. **0.1.0 has four files,** the owner, 2026-12-26 (decision 361 replaces the Linux part): Windows x86-64 with
      its C runtime inside, macOS for Apple and for Intel processors, and a static Linux x86-64 (musl). The
      static Linux build is tried first. If a test fails there because of digits, the work stops and the owner
      decides: no test is loosened, and no expected digit changes.
@@ -2556,7 +2556,17 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      exists for the tag, the workflow stops and overwrites nothing. Agents never push the tag or publish.
 360. **"Get started" in the four READMEs changes in a pull request of its own,** the owner, 2026-12-26, merged
      after the release is public, so that it never points to a file that doesn't exist.
-     Record of 357 to 360: `docs/implementations/2026-12-26-release-workflow.md`.
+361. **The Linux file is a normal build from a container of Ubuntu 20.04,** the owner, 2026-12-26, in place of
+     the static one of 357. The trial's numbers are the reason: the static build passed every test, but 335 of
+     28,000 results had other digits, and bigger programs took 1.26 to 1.5 times as long. The container is
+     pinned by its digest and has the Rust version of `ci.yml`. CI fails if the file needs a glibc above 2.31
+     or a new library. `START.txt` names the systems, and says that Alpine and older ones need a build from
+     source.
+     Record of 357 to 361: `docs/implementations/2026-12-26-release-workflow.md`.
+- **TODO:** find out why the static Linux build with musl is slower (decision 361). Another way for later is a
+  static build with glibc inside (`+crt-static`): the outside reviewer tried it on Ubuntu 24.04 with glibc
+  2.39. None of 28,000 results differed, the speed was about the same, and 1,481 tests passed. The owner didn't
+  choose it for 0.1.0, because of the duties of glibc's licence, the LGPL.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
