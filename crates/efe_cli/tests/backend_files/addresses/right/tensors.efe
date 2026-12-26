@@ -1,0 +1,6 @@
+import raw;
+pub fn first(t: u64) -> u64 { raw.load32(raw.numbers(t)) }
+pub fn element(t: u64, i: u64) -> u64 { raw.load32(raw.numbers(t) + i * 4) }
+pub fn row(to: u64, t: u64, i: u64, n: u64) { raw.copy(raw.numbers(to), raw.numbers(t) + i * n * 4, n * 4); }
+pub fn dot(a: u64, b: u64, i: u64, n: u64) -> u64 { raw.dot_f32(raw.numbers(a) + (i - 1) * n * 4, raw.numbers(b), n) }
+pub fn narrow(from: u64, to: u64, n: u64) { let mut i: u64 = 0; while i + 8 <= n { raw.bf16_8(raw.numbers(from) + i * 4, raw.numbers(to) + i * 2); i = i + 8; } }

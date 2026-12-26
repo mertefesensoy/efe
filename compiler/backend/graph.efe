@@ -1,0 +1,327 @@
+// Who calls whom, and what that can need at most (`backend.md`, sections 8 and 9).
+//
+// The interpreter stops at 1,000 open calls and at 5,000 open blocks. A native program
+// counts its calls, unless no chain of them is that long. It can't count blocks yet, so one
+// that could open too many is refused. Its stack has a fixed size, so one that could need
+// more is refused too.
+//
+// Functions that can call each other, or themselves, form a **cycle**. How often a cycle goes
+// round isn't known, but the limit of calls holds for it. A function that is on no cycle is
+// open at most once at a time, so the open ones lie on one path. That gives every bound here:
+// something for each call on a cycle, 1,000 times, and once the heaviest path.
+
+import ir.module as m;
+
+/// How many calls may be open besides `main`, and how many blocks.
+pub let CALLS = 1000;
+pub let BLOCKS = 5000;
+
+/// A call of the function `to`, `depth` blocks deep. It is the op `op`.
+pub struct Call { to: i64; depth: i64; op: i64; }
+
+/// A function: its calls, and how deep its deepest block is. `at` is an op in that block.
+pub struct Node { calls: list[Call]; deepest: i64; at: i64; }
+
+/// A region has a higher number than the one around it, so its depth is known in time.
+pub fn node(b: m.Body) -> Node {
+    let mut depth: list[i64] = [];
+    for r in b.regions {
+        depth = push(depth, 0);
+    }
+    let mut out = Node(calls: [], deepest: 0, at: 0);
+    for r in 0..len(b.regions) {
+        let here = depth[r];
+        for id in b.regions[r].ops {
+            if here > out.deepest {
+                out.deepest = here;
+                out.at = id.n;
+            }
+            match b.ops[id.n].kind {
+                m.Kind.Call(func, ..) => { out.calls = push(out.calls, Call(to: func.n, depth: here, op: id.n)); }
+                m.Kind.If(then, other, ..) => {
+                    depth[then.n] = here + 1;
+                    depth[other.n] = here + 1;
+                }
+                m.Kind.While(cond, body) => {
+                    depth[cond.n] = here + 1;
+                    depth[body.n] = here + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+pub fn nodes(module: m.Module) -> list[Node] {
+    let mut out: list[Node] = [];
+    for f in module.funcs {
+        out = push(out, node(f.body));
+    }
+    out
+}
+
+/// The functions that a chain of calls from `first` reaches, in groups. Each cycle is a group,
+/// and any other function is one by itself.
+pub struct Graph {
+    nodes: list[Node];
+    first: i64;
+    /// The group of each function, or -1 if nothing leads to it. **A call goes to the same
+    /// group or to one with a higher number.**
+    group: list[i64];
+    /// For each group, whether it is a cycle.
+    cycle: list[bool];
+}
+
+/// A function that a search is in, and the next of its calls.
+struct Open { func: i64; next: i64; }
+
+/// Kosaraju's way. The first search notes each function when it is done with all its calls.
+/// The second one goes backwards, from callee to caller, and starts with what was done last.
+/// It can't leave a cycle, because every function that calls into it from outside was done
+/// later, and has a group by then.
+pub fn graph(nodes: list[Node], first: i64) -> Graph {
+    let mut seen: list[bool] = [];
+    let mut callers: list[list[i64]] = [];
+    let mut group: list[i64] = [];
+    for n in nodes {
+        seen = push(seen, false);
+        callers = push(callers, []);
+        group = push(group, -1);
+    }
+
+    let mut done: list[i64] = [];
+    seen[first] = true;
+    let mut open = [Open(func: first, next: 0)];
+    while len(open) > 0 {
+        let o = last(open);
+        open = pop(open);
+        if o.next < len(nodes[o.func].calls) {
+            let to = nodes[o.func].calls[o.next].to;
+            callers[to] = push(callers[to], o.func);
+            open = push(open, Open(func: o.func, next: o.next + 1));
+            if !seen[to] {
+                seen[to] = true;
+                open = push(open, Open(func: to, next: 0));
+            }
+        } else {
+            done = push(done, o.func);
+        }
+    }
+
+    let mut cycle: list[bool] = [];
+    let mut i = len(done);
+    while i > 0 {
+        i = i - 1;
+        if group[done[i]] < 0 {
+            let n = len(cycle);
+            cycle = push(cycle, false);
+            group[done[i]] = n;
+            let mut waiting: list[i64] = [done[i]];
+            while len(waiting) > 0 {
+                let f = last(waiting);
+                waiting = pop(waiting);
+                for c in callers[f] {
+                    if group[c] < 0 {
+                        group[c] = n;
+                        waiting = push(waiting, c);
+                    }
+                    if group[c] == n {
+                        // A call inside of the group, also one of a function by itself.
+                        cycle[n] = true;
+                    }
+                }
+            }
+        }
+    }
+    Graph(nodes: nodes, first: first, group: group, cycle: cycle)
+}
+
+/// Whether a chain of calls leads to the function `f`.
+pub fn reaches(g: Graph, f: i64) -> bool {
+    g.group[f] >= 0
+}
+
+/// Whether a call from `from` to `to` can be open more than once, because it stays on a cycle.
+pub fn stays(g: Graph, from: i64, to: i64) -> bool {
+    g.group[from] == g.group[to]
+}
+
+/// For each group, the heaviest path of calls that starts in it. A function on the path weighs
+/// `each`, and if the path stops there, its `end` is added. With `depths`, a call weighs its
+/// depth as well. **A cycle weighs what its heaviest function does, once, and the calls on it
+/// nothing:** who asks pays for them apart. The path may stop anywhere, also in a function that
+/// calls others.
+pub fn heaviest(g: Graph, each: list[i64], end: list[i64], depths: bool) -> list[i64] {
+    let mut members: list[list[i64]] = [];
+    let mut out: list[i64] = [];
+    for c in g.cycle {
+        members = push(members, []);
+        out = push(out, 0);
+    }
+    for f in 0..len(g.nodes) {
+        if reaches(g, f) {
+            members[g.group[f]] = push(members[g.group[f]], f);
+        }
+    }
+    // A call goes to a higher number, so what it leads to is known by then.
+    let mut n = len(members);
+    while n > 0 {
+        n = n - 1;
+        let mut weight = 0;
+        let mut rest = 0;
+        for f in members[n] {
+            weight = larger(weight, each[f]);
+            rest = larger(rest, end[f]);
+            for c in g.nodes[f].calls {
+                if !stays(g, f, c.to) {
+                    rest = larger(rest, out[g.group[c.to]] + if depths { c.depth } else { 0 });
+                }
+            }
+        }
+        out[n] = weight + rest;
+    }
+    out
+}
+
+/// A list with `value` for each function.
+pub fn same(g: Graph, value: i64) -> list[i64] {
+    let mut out: list[i64] = [];
+    for n in g.nodes {
+        out = push(out, value);
+    }
+    out
+}
+
+pub fn larger(a: i64, b: i64) -> i64 {
+    if a > b { a } else { b }
+}
+
+fn smaller(a: i64, b: i64) -> i64 {
+    if a < b { a } else { b }
+}
+
+// ----- Calls -----
+
+/// Whether the program has to count its calls: it has a cycle, or a chain of 1,000 calls.
+pub fn counts_calls(g: Graph) -> bool {
+    for c in g.cycle {
+        if c {
+            return true;
+        }
+    }
+    // The functions on the longest chain. The first of them isn't called.
+    heaviest(g, same(g, 1), same(g, 0), false)[g.group[g.first]] - 1 >= CALLS
+}
+
+// ----- Blocks -----
+
+/// The most blocks that can be open at once, or more than that: the smaller of two bounds. An
+/// open call keeps the blocks around it open.
+///
+/// - Each of 1,000 calls is one that stays on its cycle, as deep as the deepest of those. All
+///   others lie on one path and weigh their own depth, and the last function adds its
+///   deepest block.
+/// - Each call is as deep as the deepest one, and then comes the deepest block.
+pub fn blocks(g: Graph) -> i64 {
+    let mut staying = 0;
+    let mut call = 0;
+    let mut block = 0;
+    let mut deepest: list[i64] = [];
+    for f in 0..len(g.nodes) {
+        deepest = push(deepest, g.nodes[f].deepest);
+        if reaches(g, f) {
+            block = larger(block, g.nodes[f].deepest);
+            for c in g.nodes[f].calls {
+                call = larger(call, c.depth);
+                if stays(g, f, c.to) {
+                    staying = larger(staying, c.depth);
+                }
+            }
+        }
+    }
+    let path = heaviest(g, same(g, 0), deepest, true)[g.group[g.first]];
+    smaller(CALLS * staying + path, CALLS * call + block)
+}
+
+/// An op of a function.
+pub struct Place { func: i64; op: i64; }
+
+/// Nothing, or which op to show because there can be too many blocks: the deepest call that
+/// stays on its cycle, if one is in a block, and otherwise the deepest block at the end of the
+/// heaviest path.
+pub fn too_many_blocks(g: Graph) -> Option[Place] {
+    if blocks(g) <= BLOCKS {
+        return Option.None;
+    }
+    let mut out = Place(func: g.first, op: 0);
+    let mut depth = 0;
+    for f in 0..len(g.nodes) {
+        if reaches(g, f) {
+            for c in g.nodes[f].calls {
+                if stays(g, f, c.to) && c.depth > depth {
+                    depth = c.depth;
+                    out = Place(func: f, op: c.op);
+                }
+            }
+        }
+    }
+    if depth > 0 {
+        return Option.Some(v: out);
+    }
+    let mut deepest: list[i64] = [];
+    for n in g.nodes {
+        deepest = push(deepest, n.deepest);
+    }
+    let from = heaviest(g, same(g, 0), deepest, true);
+    let mut at = g.group[g.first];
+    while true {
+        // The path stops in this group, or goes on to the next one.
+        let mut next = at;
+        for f in 0..len(g.nodes) {
+            if g.group[f] == at {
+                if g.nodes[f].deepest == from[at] {
+                    return Option.Some(v: Place(func: f, op: g.nodes[f].at));
+                }
+                for c in g.nodes[f].calls {
+                    if !stays(g, f, c.to) && c.depth + from[g.group[c.to]] == from[at] {
+                        next = g.group[c.to];
+                    }
+                }
+            }
+        }
+        at = next;
+    }
+    Option.None
+}
+
+// ----- The stack -----
+
+/// The most bytes that the calls of a program can need, or more than that. `frames` has the
+/// bytes of each function's frame. The first call of `main` isn't in it. This is the smaller
+/// of two bounds:
+///
+/// - 1,001 frames, each as large as the largest of a function that is called;
+/// - 1,001 frames, each as large as the largest on a cycle, and those of the heaviest path,
+///   where a function on no cycle weighs its frame.
+///
+/// It is 1,001 because the call that is refused has its frame already.
+pub fn stack(g: Graph, frames: list[i64]) -> i64 {
+    let mut called = 0;
+    let mut round = 0;
+    let mut once: list[i64] = [];
+    for f in 0..len(g.nodes) {
+        let on_cycle = reaches(g, f) && g.cycle[g.group[f]];
+        once = push(once, if on_cycle || f == g.first { 0 } else { frames[f] });
+        if on_cycle {
+            round = larger(round, frames[f]);
+        }
+        if reaches(g, f) {
+            for c in g.nodes[f].calls {
+                called = larger(called, frames[c.to]);
+            }
+        }
+    }
+    let path = heaviest(g, once, same(g, 0), false)[g.group[g.first]];
+    smaller((CALLS + 1) * called, (CALLS + 1) * round + path)
+}

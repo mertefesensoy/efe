@@ -1,0 +1,15 @@
+// For the tests: what the backend says to each text in the arguments, as if it were
+// `runtime/raw.s`: the error, or the names of its functions.
+
+import backend.cut;
+
+fn main(args: list[str]) {
+    for raw in args {
+        let got = cut.cut(raw);
+        let mut out = got.error;
+        for f in got.functions {
+            out = if got.error == "" { out + f.name + " " } else { out };
+        }
+        print(out);
+    }
+}

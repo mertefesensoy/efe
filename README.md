@@ -3167,6 +3167,11 @@ compiler/ir/               the IR reader's modules, written in Efe:
   module.efe, words.efe    the tables a backend works on, documented as an interface; each word of the format
   types.efe, parse.efe     types and sizes; declarations and bodies
   check.efe, print.efe     the rules that need the whole body; the canonical text
+compiler/backend_check.efe turns IR text into assembly text for x86-64 Windows, with `runtime/`
+compiler/backend/          the native backend's modules, written in Efe (increment 1: whole numbers, `bool` and constant text)
+compiler/asm_check.efe     turns assembly text into the text form of an object; its modules are in `compiler/asm/`
+compiler/pe_check.efe      turns an object into a Windows `.exe`; its modules are in `compiler/pe/`
+runtime/                   what a native program needs at run time: start, output, errors, in Efe and a little assembly
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
 examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)

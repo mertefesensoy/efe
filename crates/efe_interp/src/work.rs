@@ -6,11 +6,13 @@
 //! [`compared`] is called wherever a value or a carried type is compared or
 //! read: [`crate::carried::Types::of_value`], `Types::add`, each step of
 //! `Types::join` and `Types::settle`, and the interpreter's `fit` and `conform`, and wherever an untyped number is
-//! compared with the types' limits (`crate::misfits`). Outside the unit tests it is empty.
+//! compared with the types' limits (`crate::misfits`). [`walked`] is called for each entry
+//! that a walk over a map reads. Outside the unit tests both are empty.
 
 #[cfg(test)]
 thread_local! {
     static COMPARED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static WALKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// One value or type was compared or read.
@@ -20,13 +22,26 @@ pub(crate) fn compared() {
     COMPARED.with(|c| c.set(c.get() + 1));
 }
 
+/// One entry of a map was read by a walk over the map (`crate::map::MapVal::iter`).
+#[inline(always)]
+pub(crate) fn walked() {
+    #[cfg(test)]
+    WALKED.with(|c| c.set(c.get() + 1));
+}
+
 #[cfg(test)]
 mod tests {
-    use super::COMPARED;
+    use super::{COMPARED, WALKED};
     use crate::Options;
 
     /// The comparisons `src` makes while it runs, checking its output.
     fn comparisons(src: &str, want: usize) -> u64 {
+        work(src, want).0
+    }
+
+    /// The comparisons `src` makes and the entries of maps that it walks over, checking its
+    /// output.
+    fn work(src: &str, want: usize) -> (u64, u64) {
         let module =
             efe_ir::lower_source(src).unwrap_or_else(|| panic!("must check clean:\n{src}"));
         let (out, count) = std::thread::scope(|scope| {
@@ -34,10 +49,11 @@ mod tests {
                 .stack_size(crate::STACK_SIZE)
                 .spawn_scoped(scope, || {
                     let mut out = Vec::new();
-                    let before = COMPARED.get();
+                    let before = (COMPARED.get(), WALKED.get());
                     let stats = crate::run(&module, &mut out, &Options::default()).expect("runs");
                     assert!(stats.copies <= 1, "{} copies in\n{src}", stats.copies);
-                    (out, COMPARED.get() - before)
+                    let walked = WALKED.get() - before.1;
+                    (out, (COMPARED.get() - before.0, walked))
                 })
                 .expect("spawn the interpreter's thread")
                 .join()
@@ -266,6 +282,47 @@ mod tests {
             eprintln!("{ty}: {few} comparisons for 10 rounds, {many} for 40");
             assert_eq!(few, many, "{ty}");
         }
+    }
+
+    /// Decision 204: an insert where the checker knows the types, into a map that carries
+    /// them, compares no types and reads no other entry. The same loop into a map without
+    /// known types compares some at every insert, and `keys` reads every entry, so both
+    /// counts see what they are for. `tests/allocations.rs` counts the loop's bytes.
+    #[test]
+    fn a_typed_insert_compares_no_types() {
+        let count = |ty: &str, item: &str, n: usize| {
+            work(
+                &format!(
+                    "struct P {{ a: i64; b: bool; }}
+                     fn main() {{
+                         let item = {item};
+                         let mut m: {ty} = [:];
+                         for i in 0..{n} {{ m[i] = item; }}
+                         print(len(m));
+                     }}"
+                ),
+                n,
+            )
+        };
+        for (item, ty) in [
+            ("7", "i64"),
+            ("\"a\"", "str"),
+            ("P(a: 1, b: true)", "P"),
+            ("Option.Some(v: 1)", "Option[i64]"),
+            ("[1, 2]", "tensor[i64; 2]"),
+        ] {
+            let ty = format!("map[i64, {ty}]");
+            let (few, many) = (count(&ty, item, 100), count(&ty, item, 400));
+            let untyped = count("_", item, 400);
+            eprintln!("{ty}: {few:?} for 100 inserts, {many:?} for 400, {untyped:?} untyped");
+            assert_eq!(few, many, "{ty}");
+            assert!(
+                untyped.0 >= 400,
+                "{ty}: {untyped:?} for 400 untyped inserts"
+            );
+        }
+        let walk = "fn main() { let mut m: map[i64, i64] = [:]; for i in 0..40 { m[i] = len(keys(m)); } print(len(m)); }";
+        assert_eq!(work(walk, 40).1, 39 * 40 / 2);
     }
 
     /// Untyped keys that a key with a type settles are found once, not at each lookup.

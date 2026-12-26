@@ -1,0 +1,35 @@
+import raw; import heap;
+/// Frees `at`, a list of objects, and what dies with it, with a chain and no recursion. An item that moved out is 0.
+pub fn object(at: u64) {
+    raw.link(at, 0);
+    let mut head = at;
+    while head != 0 {
+        let n = raw.load64(head + 16);
+        let mut i: u64 = 0;
+        while i < n {
+            let item = raw.load64(head + 32 + i * 8);
+            if item != 0 { raw.drop_later(item); }
+            i = i + 1;
+        }
+        let next = raw.linked(head);
+        heap.free(head, 32 + n * 8);
+        head = next;
+    }
+}
+/// A copy of the list `xs` with room for `n` items. Each item gets one more holder, and one that moved out stays 0.
+pub fn copy(xs: u64, node: u64) -> u64 {
+    let n = raw.load64(xs + 16);
+    let to = heap.new(32 + n * 8, raw.load32(xs + 4), node);
+    raw.copy(to + 16, xs + 16, 16 + n * 8);
+    let mut i: u64 = 0;
+    while i < n {
+        let item = raw.load64(xs + 32 + i * 8);
+        if item != 0 { raw.keep(item); }
+        i = i + 1;
+    }
+    raw.drop(xs);
+    to
+}
+/// A helper that takes the object itself, with right callers.
+fn release(p: u64) { raw.drop(p); }
+pub fn pair(xs: u64, ys: u64) { release(xs); release(raw.load64(ys + 32)); }

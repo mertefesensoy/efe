@@ -1,0 +1,26 @@
+// For the tests: whether a program is refused because of its stack. The first argument is its
+// IR. Every other one has numbers: what `_start` and the runtime need, and then the bytes of
+// the frame of each function.
+
+import backend.graph;
+import backend.program;
+import ir.parse;
+
+fn main(args: list[str]) {
+    let module = parse.parse(args[0]).module;
+    let g = graph.graph(graph.nodes(module), 0);
+    for numbers in args[1..] {
+        let mut values: list[i64] = [];
+        let mut from = 0;
+        for i in 0..len(numbers) + 1 {
+            if i == len(numbers) || numbers[i] == 32 {
+                values = push(values, parse_i64(numbers[from..i]));
+                from = i + 1;
+            }
+        }
+        print(match program.refused_stack(module, g, values[1..], values[0]) {
+            Option.Some(v: r) => f"{r.loc.line}:{r.loc.col}: {r.why}",
+            Option.None => "fine",
+        });
+    }
+}

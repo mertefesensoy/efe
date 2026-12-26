@@ -1,0 +1,43 @@
+// For the tests: the bounds for calls, blocks and stack, on call graphs that are given as
+// numbers. Each argument is a graph: for each function its deepest block and the bytes of its
+// frame, as in `3/64`, and then the number of the function and the depth of each call, as in
+// `3/64 1:2 2:0;0/32;7/32`. Function 0 is `main`. An op of a call is its number from 1, and
+// 0 stands for the deepest block.
+
+import backend.graph;
+
+fn main(args: list[str]) {
+    for text in args {
+        let mut nodes: list[graph.Node] = [];
+        let mut frames: list[i64] = [];
+        for f in split(text, ";") {
+            let words = split(f, " ");
+            let mut calls: list[graph.Call] = [];
+            for w in words[1..] {
+                let parts = split(w, ":");
+                calls = push(calls, graph.Call(to: parse_i64(parts[0]), depth: parse_i64(parts[1]), op: len(calls) + 1));
+            }
+            let own = split(words[0], "/");
+            nodes = push(nodes, graph.Node(calls: calls, deepest: parse_i64(own[0]), at: 0));
+            frames = push(frames, parse_i64(own[1]));
+        }
+        let g = graph.graph(nodes, 0);
+        let place = match graph.too_many_blocks(g) {
+            Option.Some(v: p) => f"function {p.func}, op {p.op}",
+            Option.None => "fine",
+        };
+        print(graph.counts_calls(g), graph.blocks(g), graph.stack(g, frames), place);
+    }
+}
+
+fn split(s: str, by: str) -> list[str] {
+    let mut out: list[str] = [];
+    let mut from = 0;
+    for i in 0..len(s) {
+        if s[i] == by[0] {
+            out = push(out, s[from..i]);
+            from = i + 1;
+        }
+    }
+    push(out, s[from..])
+}

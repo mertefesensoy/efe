@@ -17,11 +17,13 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** step 7, increment 1 of the backend (#46). The tracks of the independent toolchain
-come as draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has
-their order and what each one needs. The first six are done: the documents, the fix of F19, packed
-`list[u8]`, the executable writer, the assembler and its check against `llvm-mc`. The next free
-decision number is 352. 340 to 346 are reserved for the tracks' next PRs, which bring them.
+**Next action:** rows 9 to 14 of the order in `docs/self-hosting/compiler.md`: the backend's
+increment 2 in six steps (decision 351). The tracks of the independent toolchain come as draft PRs
+of their own into `main` (decision 321), and that order says what each one needs. The first eight
+are done: the documents, the fix of F19, packed `list[u8]`, the executable writer, the assembler,
+its check against `llvm-mc`, increment 1 of the backend, and the assembler's 22 SSE instructions.
+The next free decision number is 352. 342 to 346 are reserved for the tracks' next PRs, which bring
+them.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -1653,7 +1655,9 @@ G3c, decided with the owner (2026-12-19):
      loaded, not a per-construction lookup, and an insert into a map whose
      types are fully known skips the comparison. Acceptance: a typed loop
      of 1,000,000 `m[k] = v` inserts within noise of the same loop without
-     carried types.
+     carried types. Counted since 2026-12-26, because a busy machine stretches a
+     time: such a loop makes no comparison, walks over no entry, and allocates
+     the same bytes ([record](../docs/implementations/2026-12-26-count-inserts.md)).
 205. **`for k in m` is a compile error with the hint `for k in keys(m)`,**
      leaving room for a pair form once tuples exist.
 206. **G3c is one PR** (`map[K, V]` through every stage, the literal, the map
@@ -2478,6 +2482,15 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      itself has no sign." Of the file: "The last line ends in LF too." No text is accepted or
      refused that wasn't before. In `docs/self-hosting/assembly.md`, with a test of its own.
      Record: `2026-12-24-assembler-parser.md`.
+340. **Increment 1 of the backend departs from the design in 16 places,** accepted by the owner,
+     2026-12-24. Those that a user can see: a program that could open more than 5,000 blocks is
+     refused until increment 2 counts them. Until increment 5 an error of stdout shows Windows'
+     number and not its text, and arguments for a `main` without a parameter are ignored. The whole
+     list is in `2026-12-24-backend-increment-1.md`.
+341. **A native program writes each `print` at once, at its end,** the owner, 2026-12-25, as the
+     interpreter does. It is one write if the text fits the buffer. So a program whose reader leaves
+     early ends as in the interpreter. A program never changes the console's code page, because that
+     would outlast it. Record: `2026-12-24-backend-increment-1.md` (backend-15).
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a
