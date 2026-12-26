@@ -26,7 +26,8 @@ reader's own, as before.
 - **`efe` in the text, one sentence about the zip.** With the zip, the command is `.\efe.exe` or `./efe`. The page says so once. Writing
   both forms at each command would double every block of the page and the guide.
 - **The warnings of Windows and macOS** are only in `START.txt`, since each zip has the one for its system.
-- **The heading "Get started" stays,** because `START.txt` for Linux and the changelog link to it for a build from the source.
+- **`START.txt` and the changelog aren't affected.** For a build from the source, they link to `README.md` at the tag `v0.1.0`, which
+  comes before this change.
 
 ## 6. Verification
 
