@@ -289,6 +289,13 @@ The bit operations of this step compile for programs, but aren't in that list, s
 | **5. The text of floats** | `wide.efe` has sums, products and powers of two words | The digits come from exact integers: four numbers of at most 36 digits of 32 bits each, in a fixed block of the runtime's variables ([section 11](../self-hosting/backend.md#what-is-written-in-what)). `runtime/output.efe` lists those variables today, and has no such block. This part is Efe on `raw`, so only native runs test it |
 | **6. Generated programs** | The generator is compared with `facts.FIRST_TYPES` and `FIRST_OPS` (`backend_files/tools/ops.efe`), the part of increment 1 | From then on it is compared with `PROGRAM_TYPES` and `PROGRAM_OPS`, and the two `FIRST_` lists can go (backend-34) |
 
+**What later increments wait for,** so that it isn't lost while the toolchain is parked:
+
+- **Before increment 3:** text on a console, with a test that a program started on a console can still write to a file, and `used()` of `output.efe`, which gives a 0 after `flush()`
+  ([record of increment 1](2026-12-24-backend-increment-1.md)).
+- **Before increment 4:** the model of ownership for parts that are taken out before a branch and put back after it ([`backend.md`](../self-hosting/backend.md)).
+- **Before increment 8:** `@` on `i64` and `u64` with exact sums needs a new design (a TODO in `memory/MEMORY.md`), and the math functions. These are unfinished on the branch `track/math`, whose record says what is left.
+
 **Open questions**
 
 - **For the owner: which of these tests `cargo test` runs, and which only CI's release step.** The times and a proposal are in section 6.

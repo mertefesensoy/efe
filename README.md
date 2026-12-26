@@ -3173,7 +3173,7 @@ compiler/ir/               the IR reader's modules, written in Efe:
   types.efe, parse.efe     types and sizes; declarations and bodies
   check.efe, print.efe     the rules that need the whole body; the canonical text
 compiler/backend_check.efe turns IR text into assembly text for x86-64 Windows, with `runtime/`
-compiler/backend/          the native backend's modules, written in Efe (increment 1: whole numbers, `bool` and constant text)
+compiler/backend/          the native backend's modules, written in Efe (whole numbers of every width, `bool` and constant text)
 compiler/asm_check.efe     turns assembly text into the text form of an object; its modules are in `compiler/asm/`
 compiler/pe_check.efe      turns an object into a Windows `.exe`; its modules are in `compiler/pe/`
 runtime/                   what a native program needs at run time: start, output, errors, in Efe and a little assembly

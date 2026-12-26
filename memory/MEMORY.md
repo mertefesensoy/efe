@@ -18,13 +18,16 @@ programming language. The name is settled and final (decision 89): write
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
 **Next action:** the README and the guide of version 0.1.0 (decision 352), and then the rest
-of its order in `docs/self-hosting/compiler.md`, one PR at a time. Its project files are done. On the toolchain, rows 9 to 14 of
-the other order there are next: the backend's increment 2 in six steps (decision 351). The tracks of
-the independent toolchain come as draft PRs of their own into `main` (decision 321), and that order
-says what each one needs. The first eight are done: the documents, the fix of F19, packed
-`list[u8]`, the executable writer, the assembler, its check against `llvm-mc`, increment 1 of the
-backend, and the assembler's 22 SSE instructions. The next free decision number is 353. 342 to 346
-are reserved for the tracks' next PRs, which bring them.
+of its order in `docs/self-hosting/compiler.md`, one PR at a time. Its project files are done.
+**The independent toolchain is parked** since 2026-12-26, for some weeks (the owner). Nobody works on it
+until the owner says so. Then step 2 of the backend's increment 2 is next, row 10 of the other order
+there: `match`, `for` and the block counter (decision 351). Start with section 7 of
+`docs/implementations/2026-12-26-backend-whole-numbers.md`. The first nine rows are done: the documents,
+the fix of F19, packed `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`,
+increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
+numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
+what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
+number is 353. 343 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2492,6 +2495,11 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      interpreter does. It is one write if the text fits the buffer. So a program whose reader leaves
      early ends as in the interpreter. A program never changes the console's code page, because that
      would outlast it. Record: `2026-12-24-backend-increment-1.md` (backend-15).
+342. **A constant that doesn't fit stops a native program only where the program gets to it,** the owner,
+     2026-12-26, as in the interpreter: `i8(300)` in a branch that never runs stops nothing. Its value is
+     checked while compiling. For a power past 128 bits the interpreter's hint was wrong and `backend.md`
+     right, so the interpreter changed (#60). Record: `2026-12-26-backend-whole-numbers.md`, with the
+     decisions backend-31 to backend-37 on how whole numbers are built.
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a

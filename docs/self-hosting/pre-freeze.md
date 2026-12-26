@@ -41,17 +41,19 @@ passed the owner's Linux review. PR 5's reader passes the gate below, and its la
 commit declares `efe-ir 1` frozen.
 
 **Next action:** the README and the guide of [version 0.1.0](compiler.md#version-010) (decision 352), and
-then the rest of that order. The project files are done. On the toolchain, rows 9 to 14 of [this
-order](compiler.md#the-order-of-the-pull-requests) are next: the backend's increment 2 in [six
-steps](backend.md#what-increment-2-needs). The
-tracks of the independent toolchain come as pull requests of their own. The first
-eight are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
+then the rest of that order. The project files are done. **The independent toolchain is parked** since
+2026-12-26, for some weeks. When the owner takes it up again, step 2 of the backend's increment 2 is
+next, row 10 of [this order](compiler.md#the-order-of-the-pull-requests), one of [six
+steps](backend.md#what-increment-2-needs). What it needs stands in [the record of step
+1](../implementations/2026-12-26-backend-whole-numbers.md#7-what-steps-2-to-6-need). The tracks of the
+toolchain come as pull requests of their own. The first nine are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
 a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),
 [the executable writer](../implementations/2026-12-24-pe-writer.md),
 [the assembler](../implementations/2026-12-24-assembler.md),
 [its check against `llvm-mc`](../implementations/2026-12-26-llvm-mc-check.md),
-[increment 1 of the backend](../implementations/2026-12-24-backend-increment-1.md) and
-[the assembler's SSE instructions](../implementations/2026-12-26-sse-instructions.md).
+[increment 1 of the backend](../implementations/2026-12-24-backend-increment-1.md),
+[the assembler's SSE instructions](../implementations/2026-12-26-sse-instructions.md) and
+[whole numbers in the backend](../implementations/2026-12-26-backend-whole-numbers.md).
 
 | PR | Merged as | Merge commit |
 |---|---|---|

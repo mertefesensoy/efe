@@ -3048,7 +3048,8 @@ the largest frame that the backend accepts.
 ### What increment 2 needs
 
 **Six steps, each a pull request of its own** (decision 351), in this order. The SSE instructions that step 4
-needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done.
+needs, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are done. So is step 1
+([record](../implementations/2026-12-26-backend-whole-numbers.md)).
 
 | Step | What | Needs | Tests |
 |---|---|---|---|
