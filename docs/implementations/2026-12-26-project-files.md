@@ -45,8 +45,8 @@ None: there are only texts and settings here.
 - The commands of `CONTRIBUTING.md` for building and for the example were run on Windows.
 - Every relative link and section in the Markdown files was checked.
 
-**Not covered:** GitHub shows the forms, and any mistake in them, only once they are on `main`. Private reports have to be switched
-on in the repository's settings before the first way in `SECURITY.md` works.
+**Not covered:** GitHub shows the forms, and any mistake in them, only once they are on `main`. Private reports
+were switched on in the repository's settings on 2026-12-26, but no report was sent as a test.
 
 ## 7. Related Docs
 
