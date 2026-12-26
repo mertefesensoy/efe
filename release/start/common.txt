@@ -1,0 +1,35 @@
+
+
+LEARN EFE
+
+The guide for beginners:
+
+    https://github.com/mertefesensoy/efe/blob/vVERSION/docs/guide/README.md
+
+The programs in the folder examples, and what they print:
+
+    https://github.com/mertefesensoy/efe/blob/vVERSION/docs/examples.md
+
+Two of them, mnist_mlp.efe and tiny_transformer.efe, need data that you
+download first. That page says how.
+
+
+PROGRAMS WITHOUT EFE
+
+"efe build" makes a program that runs without Efe. This part is experimental,
+and only covers whole numbers of the types i64, u64 and u8, bool, functions,
+if, while loops and printing so far. The program is always one for Windows on
+x86-64, also if you build it on macOS or Linux. The example primes.efe can be
+built.
+
+
+WHAT ELSE IS HERE
+
+- LICENSE and NOTICE: Efe has the Apache License 2.0.
+- THIRD-PARTY.html: the licences of Rust's standard library, which is built
+  into efe.
+
+Efe is a preview, so programs can stop working with a later version. If
+something goes wrong, please tell us:
+
+    https://github.com/mertefesensoy/efe/issues

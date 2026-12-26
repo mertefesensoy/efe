@@ -17,10 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the release workflow of version 0.1.0 (decisions 352 and 357 to 361), which starts with a
-trial of the Linux build, and then the website, for which the
+**Next action:** the release of version 0.1.0 (decisions 352 and 357 to 361): the owner pushes the tag and publishes
+the draft, as in `release/README.md`. Then "Get started" in the four READMEs, and the website, for which the
 owner brings the design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
-files, the README with its three translations, the guide and `efe build` are done. On the toolchain, rows 9 to 14 of
+files, the README with its three translations, the guide, `efe build` and the release workflow are done. On the toolchain, rows 9 to 14 of
 the other order there are next: the backend's increment 2 in six steps (decision 351). The tracks of
 the independent toolchain come as draft PRs of their own into `main` (decision 321), and that order
 says what each one needs. The first eight are done: the documents, the fix of F19, packed

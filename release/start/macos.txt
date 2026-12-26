@@ -1,0 +1,57 @@
+Efe VERSION, a preview, for CHIP
+
+
+START
+
+1. Open the Terminal app in this folder: type "cd " with a space, drag the
+   folder into the window, and press Return.
+
+2. Run the first example:
+
+       ./efe run examples/hello.efe
+
+   It prints:
+
+       y [[1.25, 0.5], [0.0, 1.5]]
+       sum 3.25 mean: 0.8125 positive: 3
+
+   If macOS blocks it, read the next part.
+
+3. Write a program of your own, such as first.efe, and run it the same way:
+
+       ./efe run first.efe
+
+To remove Efe, delete this folder.
+
+
+IF MACOS BLOCKS IT
+
+This program isn't signed, so macOS can't tell who made it, and blocks it
+after a download with a browser. Compare the checksum first (see below). Then
+do one of these. Both apply to this one program only:
+
+- Try to start it once. Then open System Settings, "Privacy & Security", and
+  choose "Open Anyway" next to the name efe.
+- Or remove the mark of the download from this one file, in the Terminal:
+
+       xattr -d com.apple.quarantine efe
+
+Please don't switch off the protection of your whole Mac for it.
+
+
+CHECKSUM
+
+In the folder with the downloaded zip:
+
+    shasum -a 256 efe-VERSION-NAME.zip
+
+The result must be the same as in SHA256SUMS.txt on the page where you
+downloaded the zip.
+
+
+WHAT WAS TESTED
+
+This zip was built and tested only on one of GitHub's machines with macOS 26,
+CHIP. The xattr command was tried there on a file
+with a made-up mark. A real download with a browser and the way through System
+Settings haven't been tried.

@@ -1,0 +1,35 @@
+# Changelog
+
+What changed in each version of Efe. The text of a version is also the text of its release on GitHub.
+
+## 0.1.0
+
+The first version that you can download. It is a **preview**: programs can stop working with a later version.
+
+**What Efe can do**
+
+- `efe check` checks a program, with the shapes of its tensors, before it runs. An error message shows the place.
+- `efe run` runs a program. It has tensors, gradients, layers, structs, enums, lists, maps, text and files.
+- `efe build` makes a Windows program that runs without Efe. This part is **experimental**, and only covers whole
+  numbers of the types `i64`, `u64` and `u8`, `bool`, functions, `if`, `while` loops and printing so far.
+
+The [guide](https://github.com/mertefesensoy/efe/blob/main/docs/guide/README.md) starts from the beginning.
+
+**Which file is for you**
+
+| File | For |
+|---|---|
+| `efe-0.1.0-windows-x86_64.zip` | Windows on x86-64 |
+| `efe-0.1.0-macos-apple.zip` | A Mac with an Apple chip |
+| `efe-0.1.0-macos-intel.zip` | A Mac with an Intel processor |
+| `efe-0.1.0-linux-x86_64.zip` | Linux on x86-64, with glibc 2.31 or newer. Tested on Ubuntu 20.04, 22.04 and 26.04, Debian 13 and Fedora 44 |
+
+Unpack the zip and open `START.txt`. On Alpine Linux, which has no glibc, and on older systems, Efe has to be
+[built from its source](https://github.com/mertefesensoy/efe#get-started).
+
+**Good to know**
+
+- The programs aren't signed, so Windows and macOS may warn you or block them. `START.txt` says what you can do for this
+  one program. `SHA256SUMS.txt` has the checksums of all four zips.
+- The zips were built and tested only on GitHub's machines.
+- The last digits of a result can differ between systems, because each has its own math functions.
