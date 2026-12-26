@@ -17,10 +17,9 @@ download first. That page says how.
 PROGRAMS WITHOUT EFE
 
 "efe build" makes a program that runs without Efe. This part is experimental,
-and only covers whole numbers of the types i64, u64 and u8, bool, functions,
-if, while loops and printing so far. The program is always one for Windows on
-x86-64, also if you build it on macOS or Linux. The example primes.efe can be
-built.
+and only covers whole numbers of every type, bool, functions, if, while loops
+and printing so far. The program is always one for Windows on x86-64, also if
+you build it on macOS or Linux. The example primes.efe can be built.
 
 
 WHAT ELSE IS HERE

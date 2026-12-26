@@ -113,7 +113,11 @@ jobs:
         run: $INSIDE cargo build --release --locked -p efe_cli --target "$TARGET"
       # Exactly the build that people get. ci.yml tests a debug build, and no Intel Mac.
       - name: Every test
-        run: $INSIDE cargo test --release --locked --workspace --no-fail-fast --target "$TARGET"
+        run: |
+          $INSIDE cargo test --release --locked --workspace --no-fail-fast --target "$TARGET"
+          # What a normal run leaves out, but for the comparison with llvm-mc.
+          $INSIDE cargo test --release --locked -p efe_cli --no-fail-fast --target "$TARGET" \
+            --test backend_run --test backend_text --test docs -- --ignored
       - name: Make the zip
         run: bash release/package.sh "$NAME" "target/$TARGET/release/${{ matrix.program }}"
       - name: Unpack the zip and use it

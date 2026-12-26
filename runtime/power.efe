@@ -1,0 +1,72 @@
+// `a ** b` on whole numbers (`backend.md`, section 10). Generated code calls these two, and
+// they report their own errors.
+//
+// A power is multiplied step by step. Every base but 0, 1 and -1 grows at least twofold with
+// each step, so none passes 2^64 later than after 64 of them, whatever the exponent is.
+
+import fail;
+import wide;
+
+/// `a ** b` for the signed type `code`.
+pub fn signed(a: i64, b: i64, code: u64) -> i64 {
+    if b < 0 {
+        fail.negative_power(a, b);
+    }
+    let base = wide.size(a);
+    let n = u64(b);
+    let negative = a < 0 && n % 2 == 1;
+    let size = one_word(base, n);
+    // A signed type has one number more below 0 than above it.
+    let most = if negative { largest(code) + 1 } else { largest(code) };
+    if size > most || size == 0 && base != 0 {
+        fail.power(a < 0, base, n, code);
+    }
+    if negative {
+        // 2^63 isn't an `i64`, so 1 is taken off before the conversion, and again after it.
+        return -1 - i64(size - 1);
+    }
+    i64(size)
+}
+
+/// `a ** b` for the unsigned type `code`.
+pub fn unsigned(a: u64, b: u64, code: u64) -> u64 {
+    let size = one_word(a, b);
+    if size > largest(code) || size == 0 && a != 0 {
+        fail.power(false, a, b, code);
+    }
+    size
+}
+
+/// base ** n, or 0 if that is 2^64 or more. A base of 0 gives 0 too, but `0 ** 0` is 1.
+fn one_word(base: u64, n: u64) -> u64 {
+    if n == 0 || base == 1 {
+        return 1;
+    }
+    if base == 0 {
+        return 0;
+    }
+    let most = 18446744073709551615 / base;
+    let mut out: u64 = 1;
+    let mut left = n;
+    while left > 0 {
+        if out > most {
+            return 0;
+        }
+        out = out * base;
+        left = left - 1;
+    }
+    out
+}
+
+/// The largest number of a type.
+fn largest(code: u64) -> u64 {
+    if code == 2 { return 7; }
+    if code == 3 { return 127; }
+    if code == 4 { return 32767; }
+    if code == 5 { return 2147483647; }
+    if code == 6 { return 9223372036854775807; }
+    if code == 7 { return 255; }
+    if code == 8 { return 65535; }
+    if code == 9 { return 4294967295; }
+    18446744073709551615
+}

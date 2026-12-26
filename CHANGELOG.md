@@ -11,7 +11,7 @@ The first version that you can download. It is a **preview**: programs can stop 
 - `efe check` checks a program, with the shapes of its tensors, before it runs. An error message shows the place.
 - `efe run` runs a program. It has tensors, gradients, layers, structs, enums, lists, maps, text and files.
 - `efe build` makes a Windows program that runs without Efe. This part is **experimental**, and only covers whole
-  numbers of the types `i64`, `u64` and `u8`, `bool`, functions, `if`, `while` loops and printing so far.
+  numbers of every type, `bool`, functions, `if`, `while` loops and printing so far.
 
 The [guide](https://github.com/mertefesensoy/efe/blob/main/docs/guide/README.md) starts from the beginning.
 

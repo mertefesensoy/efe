@@ -1,5 +1,9 @@
 //! What the native backend prints, and what it refuses. None of this runs a program, so
 //! it is checked on every system.
+//!
+//! A debug build runs only a few of these tests, because the backend and the assembler run in the
+//! interpreter, which is slow there. CI runs all of them in a release build with Rust's overflow
+//! checks on, so an overflow in the interpreter still shows (decision 343).
 
 mod backend_common;
 
@@ -10,10 +14,12 @@ use backend_common::planted::{
     BODY, CRASHED, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS,
 };
 use backend_common::scan::{self, scan, ways};
+use backend_common::whole;
 use backend_common::{
-    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
-    functions, golden, ir, modules, on_stack, program, program_part, raw, real_runtime, repository,
-    results, run, runtime, runtime_line, text, well_formed,
+    FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in,
+    compile_tool_that_exits, compile_with, file, functions, golden, ir, modules, on_stack, program,
+    program_part, raw, real_runtime, repository, results, run, runtime, runtime_line, stops, text,
+    well_formed,
 };
 
 use backend_common::random::{self, LIMIT, SEEDS, STOPS, compile_samples, sample, seeds};
@@ -27,6 +33,7 @@ fn tool(name: &str) -> efe_ir::Module {
 /// The program of the slice: arguments, results, a check that fails, a place for every op
 /// that calls, `print` with a label, and an `if`.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_a_program() {
     let slice = program(&text(&file("slice.efe")));
     let got = compile(&[slice.clone(), slice]);
@@ -39,6 +46,7 @@ fn the_text_of_a_program() {
 /// Names from modules, names outside ASCII, results that nobody uses, a `()` as a result,
 /// and numbers on both sides of 32 bits.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_calls() {
     let main = "import geo.shapes;\n\nfn nothing() { }\n\nfn größe(a: i64, b: i64) -> i64 { b }\n\n\
         fn main() {\n    nothing();\n    größe(2147483647, 2147483648);\n    größe(-2147483648, -2147483649);\n    \
@@ -52,6 +60,7 @@ fn the_text_of_calls() {
 
 /// A value that a block without a tail gives, as an op of its own.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_constant_without_a_value() {
     let src = "fn main() {\n    let u = { };\n    print(u, { });\n}\n";
     let program = program(src);
@@ -62,6 +71,7 @@ fn a_constant_without_a_value() {
 
 /// A program that counts its calls: at the start of each function, and before each way out.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_counting() {
     let src = "fn nothing() { }\n\n\
         fn down(n: i64) -> i64 {\n    if n == 0 {\n        return 7;\n    }\n    down(n - 1)\n}\n\n\
@@ -80,6 +90,7 @@ fn the_text_of_counting() {
 /// stands in a function of the test's own here, and only `rt.report.…` may take that address.
 /// So it isn't the text of a program.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_regions() {
     let raw = text(&repository().join("runtime/raw.efe"));
     let fail = "pub fn internal(place: u64) { }\n";
@@ -94,6 +105,7 @@ fn the_text_of_regions() {
 
 /// One function for each op and type.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_every_op() {
     let got = compile(&[program(&text(&file("ops.efe")))]).remove(0);
     let part = program_part(&got);
@@ -101,8 +113,19 @@ fn the_text_of_every_op() {
     golden("ops.s", &part);
 }
 
+/// The code for the whole types of increment 2.
+#[test]
+fn the_text_of_whole_numbers() {
+    let got = compile(&[program(&text(&file("whole.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("whole.s", &part);
+    assert_eq!(assemble(&got, None), "");
+}
+
 /// Every way through a function, and values that aren't numbers.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_every_way() {
     let main = "import flow;\nfn main() { flow.show(); }\n";
     let flow = text(&file("flow.efe"));
@@ -114,6 +137,7 @@ fn the_text_of_every_way() {
 
 /// A whole text: the assembler takes it, and it keeps to what `well_formed` asks.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_whole_text() {
     let got = compile(&[program(&text(&file("slice.efe")))]).remove(0);
     assert_eq!(assemble(&got, None), "");
@@ -151,6 +175,7 @@ end.0:
 
 /// The same input gives the same text, whatever was compiled before it in this process.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_same_text_twice() {
     let slice = program(&text(&file("slice.efe")));
     let other = program("fn main() { print(\"another\", 7_i64); }");
@@ -162,6 +187,7 @@ fn the_same_text_twice() {
 /// An error marks at least one character, even if its place is empty. `efe ir` gives no op
 /// such a place so far, so the IR is changed here.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn marks_at_least_one_character() {
     let mut p =
         program("fn add(a: i64, b: i64) -> i64 {\n    a + b\n}\nfn main() { add(1, 2); }\n");
@@ -179,6 +205,7 @@ fn marks_at_least_one_character() {
 /// The driver, as a user starts it: it reads the files, and writes the same text or says
 /// why there is none.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_driver() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("backend-driver");
     std::fs::create_dir_all(folder.join("geo")).expect("make a folder");
@@ -241,6 +268,7 @@ fn the_driver() {
 
 /// A user's own module `raw` is a module like any other.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_program_may_have_a_module_raw() {
     let main = "import raw;\nfn main() { print(raw.load64(5)); }";
     let own = "pub fn load64(at: i64) -> i64 { at + 1 }";
@@ -257,6 +285,7 @@ fn a_program_may_have_a_module_raw() {
 /// The scan finds the one planted line in each piece, and none that is right. `EFE_SHOW=1`
 /// prints why it takes each for an error.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_scan_finds_what_was_planted() {
     let none = Vec::<String>::new();
     let whole = |piece: &str| {
@@ -291,6 +320,7 @@ fn the_scan_finds_what_was_planted() {
 
 /// The same for the ways through whole functions, with the numbers of the lines.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_scan_follows_every_way() {
     let whole = |piece: &str| -> String {
         let lines = piece.split('\n').map(|line| {
@@ -324,6 +354,7 @@ fn the_scan_follows_every_way() {
 /// Each program that crashed is found by the rule that was made for it, and by no other one.
 /// So the test fails without that rule.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_scan_finds_what_crashed() {
     for (want, text) in CRASHED {
         assert_eq!(scan::program(text), [want]);
@@ -332,6 +363,7 @@ fn the_scan_finds_what_crashed() {
 
 /// `raw.s` has no mark, and the scan finds nothing in all of it.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn raw_touches_no_count() {
     assert_eq!(scan(&raw(), &[]), Vec::<String>::new());
     assert_eq!(ways(&raw()), Vec::<String>::new());
@@ -341,6 +373,7 @@ fn raw_touches_no_count() {
 /// a call of `raw` may print `# plain`, and the one with the loop of a stack probe, on that one
 /// line. Until increment 3 nothing prints `# count`.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn marks_stand_in_their_files() {
     const PROBE: &str = r#"+ "  sub rcx, 4096\n  mov dword ptr [rcx], eax   # plain\n""#;
     let mut probes = 0;
@@ -377,6 +410,7 @@ fn marks_stand_in_their_files() {
 
 /// `raw.s` is cut into functions only if it keeps to its rules.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_a_wrong_raw() {
     const START: &str = "push rbp\n  mov rbp, rsp\n  ";
     const END: &str = "lea rsp, [rbp]\n  pop rbp\n  ret\n";
@@ -570,6 +604,7 @@ fn with_runtime(file: &str, old: &str, new: &str) -> String {
 
 /// The backend looks at the runtime before it prints a call of it.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_another_runtime() {
     // LINE is the line in the runtime's file where the change starts.
     let cases = [
@@ -697,6 +732,7 @@ fn names(label: &str, text: &str, start: &str) -> Vec<String> {
 /// The design's accepted and refused functions, and more for each row of the table. The
 /// refused ones stand in a file that may call everything, and in one that may not.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_third_net() {
     const RIGHT: [&str; 9] = [
         "list", "heap", "tables", "tensors", "output", "remove", "report", "text", "free",
@@ -747,6 +783,7 @@ fn the_third_net() {
 /// first. Addresses and objects are each alone here, since one of them would keep the net going
 /// for the other.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_third_net_goes_on_to_the_callers() {
     let read = |_: &str| text(&file("addresses/raw.efe"));
     let chain = |given: &str, last: &str| {
@@ -773,6 +810,7 @@ fn the_third_net_goes_on_to_the_callers() {
 /// The runtime passes as it is, with the backend's own lists. The file that asks for a frame
 /// can only read from it.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_frame_is_only_read() {
     let uses = text(&file("addresses/frames.efe"));
     let mut first = 0;
@@ -795,6 +833,7 @@ fn a_frame_is_only_read() {
 /// faults at once: the net gives all of them, and the backend shows the first with its whole
 /// place. A program's own error comes before.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_third_net_on_the_runtime() {
     const DOC: &str = "/// The bytes of the text object `s`, as they are.\n";
     let text_of = format!("{DOC}pub fn text(s: u64) {{");
@@ -861,6 +900,7 @@ fn the_third_net_on_the_runtime() {
 /// source. That is a file of the runtime for the runtime's, and one of the program for the
 /// program's, also if both have a module `output`. The program's error comes first.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_broken_ir_with_both_places() {
     // `new` in place of `old`, which stands in one line that ends in `place`.
     let broken = |ir: &str, old: &str, new: &str, place: &str| {
@@ -942,6 +982,7 @@ fn refuses_broken_ir_with_both_places() {
 
 /// Sums and decimal text of numbers of two words, against Rust's `u128`.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn wide_numbers() {
     let tool = compile_tool_in("runtime", &text(&file("tools/wide.efe")));
     let half = 1_u64 << 32;
@@ -1008,6 +1049,73 @@ fn wide_numbers() {
     assert_eq!(on_stack(|| run(&tool, &args)), want);
 }
 
+/// The runtime's `**` against 128 bits, on every system: the powers that fit each type, those of any
+/// size in two words, and which ones it refuses. A refusal ends the run, so each has its own.
+#[test]
+fn whole_powers() {
+    let tool = compile_tool_that_exits(&text(&file("tools/power.efe")));
+    let mut args = Vec::new();
+    let mut refused = Vec::new();
+    let mut want = String::new();
+    let mut lines = 0;
+    let mut add = |line: [String; 4]| {
+        want += &line[3];
+        want.push('\n');
+        args.extend(line.into_iter().take(3));
+        lines += 1;
+    };
+    // The order of the codes.
+    let types = [0, 1, 2, 3, 6, 7, 4, 5, 8].map(|k| whole::TYPES[k]);
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    for (i, t) in types.into_iter().enumerate() {
+        let mut pairs = Vec::new();
+        for a in t.bases(&[2, 3]) {
+            pairs.extend(t.exponents().into_iter().map(|n| (a, n)));
+        }
+        for _ in 0..60 {
+            // Numbers of every size, and exponents that often fit.
+            let bits = random.next() % 64;
+            let a = i128::from(random.next() >> bits);
+            let a = if random.next() % 2 == 0 { a } else { -a };
+            pairs.push((a, i128::from(random.next() % 9)));
+        }
+        for (a, n) in pairs {
+            if t.has(a) && t.has(n) {
+                let code = i + 2;
+                let call = [code.to_string(), a.to_string(), n.to_string()];
+                let power = if n < 0 { None } else { whole::power(a, n) };
+                match power.filter(|&r| t.has(r)) {
+                    Some(r) => {
+                        let [code, a, n] = call;
+                        add([code, a, n, r.to_string()]);
+                    }
+                    None => refused.push(call),
+                }
+            }
+            // -2^127 is in `i128`, and `wide.power` gets only the size of a base. The two largest
+            // types have the bases of all others.
+            let (size, n) = (a.unsigned_abs(), n.unsigned_abs());
+            if t.width() == 64 && size >= 2 && n < 1 << 32 {
+                let power = size.checked_pow(n as u32).filter(|&p| p <= 1 << 127);
+                let words = match power {
+                    Some(p) => format!("{} {} 0", p >> 64, p as u64),
+                    None => "0 0 1".to_owned(),
+                };
+                add(["0".to_owned(), size.to_string(), n.to_string(), words]);
+            }
+        }
+    }
+    assert!(lines > 1000, "{lines}");
+    assert!(refused.len() > 1000, "{}", refused.len());
+    on_stack(|| {
+        assert_eq!(run(&tool, &args), want);
+        for call in refused {
+            let why = stops(&tool, &call);
+            assert!(why.contains("exit 3"), "{call:?}: {why}");
+        }
+    });
+}
+
 // ----- Refusals -----
 
 /// Compiles one program for each line and compares the errors.
@@ -1034,11 +1142,12 @@ fn refused_in_main(cases: &[(&str, &str)]) {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        ("print(f() & 1);", &format!("19: {NOT} `bitand`")),
-        ("print(abs(f()));", &format!("19: {NOT} `abs`")),
+        ("match f() { _ => { } }", &format!("13: {NOT} `match`")),
+        ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
         // A bare number has no type of its own yet.
         ("print(4);", &format!("19: {NOT} `const` on `{{integer}}`")),
@@ -1047,18 +1156,93 @@ fn refuses_ops_that_are_not_covered() {
             &format!("22: {NOT} `const` on `{{integer}}`"),
         ),
         ("print(1.5_f64);", &format!("19: {NOT} `const` on `f64`")),
-        (
-            "print(i64(f() == 1));",
-            &format!("19: {NOT} `convert` on `bool`"),
-        ),
-        ("print(i32(f()));", &format!("19: {NOT} `convert` on `i32`")),
+        ("print(f64(f()));", &format!("19: {NOT} `convert` on `f64`")),
         ("for i in 0..f() { }", &format!("22: {NOT} `range`")),
         ("let xs = [f()];", &format!("22: {NOT} `array`")),
     ]);
 }
 
+/// An untyped constant is refused where it stands, unless every use of it gives it a type.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn refuses_other_untyped_numbers() {
+    const NOT: &str = "the native backend can't compile";
+    const CONSTANT: &str = "`const` on `{integer}`";
+    refused_in_main(&[
+        (
+            "let n = 3; print(i8(n), n);",
+            &format!("21: {NOT} {CONSTANT}"),
+        ),
+        ("print(u8(!15));", &format!("23: {NOT} {CONSTANT}")),
+        ("print(i32(1 + 2));", &format!("23: {NOT} {CONSTANT}")),
+        ("print(4 == 4);", &format!("19: {NOT} {CONSTANT}")),
+        ("print(1 << f());", &format!("19: {NOT} {CONSTANT}")),
+        ("print(i8(1 << 2));", &format!("22: {NOT} {CONSTANT}")),
+        (
+            "let n = 3; print(f() << n, n);",
+            &format!("21: {NOT} {CONSTANT}"),
+        ),
+        ("print(abs(4));", &format!("23: {NOT} {CONSTANT}")),
+        // The conversion gives it a type, but not one that is covered.
+        ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
+    ]);
+    let fine = "fn main() { let n = 3; print(i8(n), u64(n)); let unused = 5; }";
+    assert!(!compile(&[program(fine)])[0].starts_with("error"));
+}
+
+/// The checker lets no op have sides of two types, but somebody may write such IR by hand.
+#[test]
+fn refuses_two_types_in_one_op() {
+    let src = "fn f(a: i64, b: u8) { print(b, a + a, a % a, a ** a, a & a, a | a, a ^ a, a < a, a == a, wrapping_mul(a, a), a << a); }\nfn main() { f(1, 2); }\n";
+    let mixed = |old: &str, new: &str| {
+        let mut out = program(src);
+        assert_eq!(out.ir.matches(old).count(), 1, "{}", out.ir);
+        out.ir = out.ir.replace(old, new);
+        out
+    };
+    let ops = [
+        ("add", "a + a"),
+        ("rem", "a % a"),
+        ("pow", "a ** a"),
+        ("bitand", "a & a"),
+        ("bitor", "a | a"),
+        ("bitxor", "a ^ a"),
+        ("lt", "a < a"),
+        ("eq", "a == a"),
+        ("wrapping_mul", "wrapping_mul"),
+    ];
+    // Every second one has the other type on the left.
+    let sides = |k: usize| {
+        if k % 2 == 0 {
+            ("%a, %b", "`i64` and `u8`")
+        } else {
+            ("%b, %a", "`u8` and `i64`")
+        }
+    };
+    let mut programs: Vec<Program> = ops
+        .iter()
+        .enumerate()
+        .map(|(k, (op, _))| mixed(&format!(" {op} %a, %a"), &format!(" {op} {}", sides(k).0)))
+        .collect();
+    // The count of a shift may have another type.
+    programs.push(mixed("shl %a, %a", "shl %a, %b"));
+    let got = compile(&programs);
+    for (k, (op, source)) in ops.iter().enumerate() {
+        let column = src.find(source).expect("the op") + 1;
+        let types = sides(k).1;
+        assert_eq!(
+            got[k],
+            format!(
+                "error: main.efe:1:{column}: the native backend can't compile `{op}` on {types} yet"
+            )
+        );
+    }
+    assert!(!got[ops.len()].starts_with("error"));
+}
+
 /// Types that no op shows.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_types_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused(&[
@@ -1075,8 +1259,8 @@ fn refuses_types_that_are_not_covered() {
             &format!("main.efe:1:1: {NOT} `@std.Option[i64]` yet"),
         ),
         (
-            "fn main() { let mut s = 1_i32; s = 2_i32; }",
-            &format!("main.efe:1:1: {NOT} `i32` yet"),
+            "fn main() { let mut s = 1_f32; s = 2_f32; }",
+            &format!("main.efe:1:1: {NOT} `f32` yet"),
         ),
         (
             "fn f[type T](x: i64, y: T) { }\nfn main() { f(1, \"a\"); }",
@@ -1087,6 +1271,7 @@ fn refuses_types_that_are_not_covered() {
 
 /// The interpreter computes every global before `main`, also one that nothing uses.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_globals() {
     const NOT: &str = "the native backend can't compile a global yet";
     refused(&[
@@ -1110,6 +1295,7 @@ fn refuses_globals() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_what_is_no_main() {
     const SHAPE: &str = "main.efe:1:1: `main` must take no parameters or one `list[str]`, and return nothing or a `Result`";
     refused(&[
@@ -1126,6 +1312,7 @@ fn refuses_what_is_no_main() {
 /// The programs of the table "Blocks and stack" that are about blocks. `backend_run.rs` runs
 /// them.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_too_many_blocks() {
     refuses_blocks(false);
 }
@@ -1166,6 +1353,7 @@ fn refuses_blocks(large: bool) {
 
 /// A function that `main` doesn't reach isn't looked at, and isn't in the text.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn leaves_out_what_is_not_reached() {
     let src = "fn unused(xs: list[str]) -> i64 { unused(xs) }\nfn main() { print(\"ran\"); }";
     let got = compile(&[program(src)]).remove(0);
@@ -1176,6 +1364,7 @@ fn leaves_out_what_is_not_reached() {
 /// Frames that really are that large: 4,080 bytes is the largest one without a stack probe. The
 /// test's option can't make one smaller.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_frame_of_a_page() {
     // One home for each `+`, 16 bytes of arguments for the report, and 8 for the place.
     let sums = |n: usize| {
@@ -1193,6 +1382,7 @@ fn a_frame_of_a_page() {
 
 /// The stack probes on both sides of each limit, and that a frame is rounded up to 16 bytes.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_text_of_stack_probes() {
     const SIZES: [u32; 9] = [4080, 4081, 4096, 8176, 8192, 32768, 36848, 36864, 65968];
     let mut src = String::new();
@@ -1212,6 +1402,7 @@ fn the_text_of_stack_probes() {
 /// The text of the native test with the largest frame. With one or two pages missing, that
 /// test would still pass, because Windows' guard area has three. So the scan has to notice.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn the_scan_counts_the_pages() {
     let frames = program(&text(&file("frames.efe"))).with_frames(FRAMES);
     let got = compile(&[frames]).remove(0);
@@ -1251,6 +1442,7 @@ fn the_scan_counts_the_pages() {
 /// before a recursion, on it, or behind it is the one that is too large, and a `main` that
 /// something calls.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_a_program_for_its_stack() {
     const ALL: u64 = 64 << 20;
     let src = "fn behind() { }\n\
@@ -1311,6 +1503,7 @@ fn refuses_a_program_for_its_stack() {
 
 /// What the graph gets from a program: the deepest block, and how deep each call is.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reads_calls_and_blocks() {
     let src = "fn a() -> i64 { 1 }\n\
         fn b() { a(); if a() == 1 { a(); if a() == 2 { } else { a(); if a() == 3 {\n a(); } } } b(); }\n\
@@ -1336,6 +1529,7 @@ fn walk(graphs: &[String]) -> Vec<String> {
 
 /// Both sides of the limits, on graphs that no program has to have.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn bounds_of_graphs() {
     // `calls` functions behind `main`, each called by the one before it, `depth` blocks deep.
     let chain = |calls: usize, depth: usize, last: &str| {
@@ -1427,6 +1621,7 @@ fn bounds_of_graphs() {
 /// Random graphs against the exact maximum over all chains of calls, which is computed one
 /// call after the other. The bounds may never be lower. Without a cycle they are exact.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn bounds_of_random_graphs() {
     struct Function {
         deepest: u64,
@@ -1539,6 +1734,7 @@ fn bounds_of_random_graphs() {
 /// The need of stack, on both sides of 64 MiB. Frames are given as numbers, because no real
 /// one can be large enough before the stack probes are there.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn refuses_too_much_stack() {
     const FREE: u64 = (64 - 1) << 20;
     // `main` calls `before`, that calls the recursion `f`, and `f` calls `behind`.
@@ -1602,6 +1798,7 @@ fn refuses_too_much_stack() {
 /// The need of real programs, computed once more from the frames and the calls that the printed
 /// text has: once a recursion with a function before it and one behind it, and once a chain.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn needs_the_stack_of_the_text() {
     const INTERNAL: &str = "rt.fail.internal";
     struct Function {
@@ -1670,6 +1867,7 @@ fn needs_the_stack_of_the_text() {
 /// What `efe run` of a24b0b4 shows on Windows for the module `geo.shapes`. The last three
 /// are only read off the seed's source, because a test would need a file in a root.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn shows_a_module_as_the_interpreter_does() {
     const CASES: [(&str, &str); 24] = [
         ("main.efe", r".\geo\shapes.efe"),
@@ -1711,6 +1909,7 @@ fn shows_a_module_as_the_interpreter_does() {
 /// interpreter. Few of them have a `main`, so the list of what isn't covered is asked for
 /// all their functions as well.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn goes_through_every_golden() {
     let folder = repository().join("crates/efe_ir/tests");
     let mut args = vec![real_runtime().to_owned(), raw()];
@@ -1761,6 +1960,7 @@ fn goes_through_every_golden() {
 
 /// The same seed gives the same program on every system.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn random_programs_are_the_same_everywhere() {
     const HASHES: [u64; 2] = [0x7b3e_21f7_bce6_4a2d, 0xa39f_a637_1298_fa54];
     for (seed, hash) in SEEDS.into_iter().zip(HASHES) {
@@ -1775,6 +1975,7 @@ fn random_programs_are_the_same_everywhere() {
 /// The fixed ones have every op and type that the backend compiles, and stop with every error.
 /// Each case ends as the generator says. `unreachable` is only printed, since nothing gets there.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn random_programs_have_everything() {
     let mut left: Vec<String> = STOPS.map(str::to_owned).to_vec();
     left.push(LIMIT.to_owned());
@@ -1802,6 +2003,7 @@ fn random_programs_have_everything() {
 
 /// Whatever goes wrong with one, the message has its seed and its text.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_random_program_is_shown_if_a_check_fails() {
     let sample = sample(7);
     let why = sample.shown(|| assert_eq!(1, 2, "a number"));
@@ -1814,6 +2016,7 @@ fn a_random_program_is_shown_if_a_check_fails() {
 /// The backend compiles them, and the scan finds nothing. On Windows, `backend_run` does this,
 /// and runs them too, so here nothing is left to do.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn random_programs_compile() {
     if cfg!(windows) && std::env::var_os("EFE_SEEDS").is_none() {
         return;

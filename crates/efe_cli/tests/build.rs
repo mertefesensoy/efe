@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// They change with the backend, the assembler, the `.exe` writer, the runtime and the
 /// example. Then take the numbers that the failed test shows, but only if the tests of
 /// that part pass.
-const PRIMES: (usize, u64) = (25_600, 0xc69a_3a0b_3624_c991);
+const PRIMES: (usize, u64) = (26_624, 0x7f2b_edaa_58be_b225);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -152,8 +152,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
          4 |     print(\"ü\", 2 + 3);\n  \
            |                ^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of the types `i64`, `u64` and `u8`, `bool`, functions, `if`, `while` loops and \
-         printing so far\n  \
+         whole numbers of every type, `bool`, functions, `if`, `while` loops and printing so far\n  \
            = note: this number has no type yet. Write `2_i64`, or give the variable a type, as in `let x: i64 = 5`\n  \
            = note: for a bug report: the native backend can't compile `const` on `{{integer}}` yet\n",
         path.display()
@@ -209,6 +208,28 @@ fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests
         let run = folder.efe(&["run", "first.efe"]);
         assert_eq!(native.stdout, run.stdout, "the output of `efe run`");
         assert!(native.stdout.ends_with(b" 5\n"), "{:?}", native.stdout);
+    }
+}
+
+/// The suggestion goes by the type that the program needs, and the program builds with it.
+#[test]
+fn a_number_for_an_i16_gets_that_type_and_builds() {
+    let folder = Folder::new("narrow");
+    let source =
+        "fn f(a: i16) -> i16 { a * 100 }\n\nfn main() {\n    let n = 5;\n    print(f(n));\n}\n";
+    folder.write("app.efe", source);
+    let (status, said) = folder.build(&["app.efe"]);
+    assert_eq!(status, Some(1), "{said}");
+    assert_eq!(suggested(&said), "5_i16", "{said}");
+    folder.write("app.efe", &source.replace("n = 5;", "n = 5_i16;"));
+    let (status, said) = folder.build(&["app.efe"]);
+    assert_eq!(status, Some(0), "{said}");
+    if cfg!(windows) {
+        let native = Command::new(folder.0.join("app.exe"))
+            .output()
+            .expect("run the program");
+        assert_eq!(native.status.code(), Some(0));
+        assert_eq!(native.stdout, b"500\n");
     }
 }
 

@@ -59,11 +59,15 @@ jobs:
         run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      # Programs with thousands of blocks take minutes in a debug build, so these
-      # tests are ignored there. Those of `backend_run` exist only on Windows.
+      # The backend's tests are slow in a debug build, so `cargo test` runs only a
+      # few of them. Here all of them run, with the programs of thousands of
+      # blocks. Those of `backend_run` exist only on Windows. The overflow checks
+      # are what a debug build has and a release build hasn't.
       # The count of the programs that `efe build` covers builds all of them.
-      - name: Large block tests of the backend, and what efe build covers, in a release build
-        run: cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --ignored
+      - name: All tests of the backend, and what efe build covers, in a release build
+        run: cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --include-ignored
+        env:
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: true
 
   msrv:
     # The workspace declares rust-version 1.85, the first release with

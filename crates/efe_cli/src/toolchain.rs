@@ -32,11 +32,13 @@ const COMPILER: Files = files![
     "backend/addresses.efe",
     "backend/body.efe",
     "backend/calls.efe",
+    "backend/convert.efe",
     "backend/cut.efe",
     "backend/data.efe",
     "backend/facts.efe",
     "backend/graph.efe",
     "backend/names.efe",
+    "backend/number.efe",
     "backend/program.efe",
     "backend/read.efe",
     "backend/scalar.efe",
@@ -63,6 +65,7 @@ const RUNTIME: Files = files![
     "runtime",
     "fail.efe",
     "output.efe",
+    "power.efe",
     "print.efe",
     "raw.efe",
     "report.efe",
@@ -119,10 +122,15 @@ fn add(
     Ok(())
 }
 
-/// The text of a file of `compiler/`.
+/// A program that imports files of `compiler/`, ready to run.
 #[cfg(test)]
-pub(super) fn text(path: &str) -> Option<&'static str> {
-    COMPILER.iter().find(|f| f.0 == path).map(|f| f.1)
+pub(super) fn beside_the_compiler(program: &'static str) -> Module {
+    let mut files = COMPILER.to_vec();
+    files.push(("program.efe", program));
+    match load(files.leak(), "program.efe") {
+        Ok((module, _)) => module,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 #[cfg(test)]

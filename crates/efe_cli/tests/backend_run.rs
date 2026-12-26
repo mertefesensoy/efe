@@ -1,6 +1,10 @@
 //! Runs what the native backend makes, and compares it with the interpreter: stdout, stderr
 //! and the exit status, byte for byte. Nothing expected is written down here, except where the
 //! interpreter has another text or none: an error of stdout, and a fault in the runtime.
+//!
+//! A debug build runs only a few of these tests, because the backend and the assembler run in the
+//! interpreter, which is slow there. CI runs all of them in a release build with Rust's overflow
+//! checks on, so an overflow in the interpreter still shows (decision 343).
 #![cfg(windows)]
 
 mod backend_common;
@@ -13,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
+use backend_common::whole::{self, Stop};
 use backend_common::{
     FRAMES, Program, assemble, compile, compile_all, compile_with, file, functions, modules,
     program, raw, real_runtime, runtime, runtime_line, text, well_formed,
@@ -158,6 +163,7 @@ fn output(command: &mut Command) -> Output {
 /// A program that never ends is ended after its time, with its name. Another one of the same
 /// file runs on.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn ends_a_program_that_never_ends() {
     let src = "fn main() {\n    print(\"started\");\n    while true { }\n}\n";
     let folder = folder("endless");
@@ -364,6 +370,7 @@ fn slice() {
 
 /// The limit of 1,000 calls, on both sides, in each way to get there.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn limits() {
     let src = text(&file("limits.efe"));
     assert_eq!(src.matches(WHICH).count(), 1);
@@ -384,6 +391,7 @@ fn limits() {
 /// A chain of 1,000 calls without a cycle, and one of 1,001. Both are in one program, so it
 /// counts.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_long_chain() {
     let source = |which: &str| {
         let mut src = which.to_owned();
@@ -403,6 +411,7 @@ fn a_long_chain() {
 /// ones that the backend accepts run natively too, but for the large ones. `backend_text.rs`
 /// has the refusals.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn blocks() {
     run_blocks("blocks", false);
 }
@@ -450,6 +459,7 @@ const ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
 /// report of the 1,001st. Without the probes it crashes. `backend_text.rs` looks at this text
 /// too, because a probe that is one or two pages short makes no difference here.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn frames() {
     let src = text(&file("frames.efe"));
     assert_eq!(src.matches(WHICH).count(), 1);
@@ -489,6 +499,7 @@ fn frames() {
 /// A program that can need exactly the 64 MiB that it has, down to the report of its 1,001st
 /// call.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn needs_all_of_the_stack() {
     let src = "fn f(n: i64) -> i64 {\n    if n == 0 { 0 } else { f(n - 1) + 1 }\n}\n\n\
         fn main() {\n    print(f(999));\n    print(f(1000));\n}\n";
@@ -639,6 +650,7 @@ fn fits(op: usize, of: usize, a: i128, b: i128) -> bool {
 
 /// Every op on every pair of edges: what fits in one run, and each error in a run of its own.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn numbers() {
     let src = text(&file("numbers.efe"));
     let flow = text(&file("flow.efe"));
@@ -677,6 +689,197 @@ fn numbers() {
             });
         }
     });
+}
+
+// ----- The whole types of increment 2 -----
+
+/// Runs the cases of `whole.rs`: everything that fits, and then each error in a run of its own,
+/// a few of each kind or all of them. Rust and the interpreter both say what has to come.
+fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
+    // The last digit of a case says which module has it.
+    let mut main = String::new();
+    for (k, part) in parts.iter().enumerate() {
+        let name = part.name;
+        main += &format!("    if n == 0 || n % 10 == {k} {{ {name}.run(n / 10); }}\n");
+        main.insert_str(0, &format!("import {name};\n"));
+    }
+    let main = main.replacen("    if", "fn main() {\n    let n = which();\n    if", 1) + "}\n";
+    let others: Vec<(&str, &str)> = parts.iter().map(|p| (p.name, &*p.source)).collect();
+    // The modules that a case doesn't call are empty for the interpreter: it reads and checks the
+    // program anew for each case, and a report says nothing of them.
+    let source = |which: &str| {
+        let mut others = others.clone();
+        if which != WHICH {
+            let digit = which.find(" }").expect("the end of `which`") - 1;
+            let module: usize = which[digit..=digit].parse().expect("a digit");
+            for (_, text) in others.iter_mut().enumerate().filter(|o| o.0 != module) {
+                text.1 = "pub fn run(n: i64) { }\n";
+            }
+        }
+        modules("main.efe", &format!("{main}{which}\n"), &others)
+    };
+    let cases = Cases::new(test, &source);
+    let all = cases.agree(0);
+    assert_eq!(all.status.code(), Some(0));
+    let all = String::from_utf8(all.stdout).expect("UTF-8");
+    let want: String = parts.iter().map(|p| &*p.fits).collect();
+    for (n, (got, want)) in all.lines().zip(want.lines()).enumerate() {
+        assert_eq!(got, want, "line {} of {test}", n + 1);
+    }
+    assert_eq!(all, want);
+
+    let mut stops = Vec::new();
+    for (k, part) in parts.iter().enumerate() {
+        let some: Vec<&Stop> = if every {
+            part.stops.iter().collect()
+        } else {
+            part.few()
+        };
+        println!(
+            "{}: {} lines, {} errors",
+            part.name,
+            part.fits.lines().count(),
+            some.len()
+        );
+        stops.extend(some.into_iter().map(|s| (s.case * 10 + k, s)));
+    }
+    let cases = &cases;
+    std::thread::scope(|scope| {
+        for part in stops.chunks(stops.len().div_ceil(6)) {
+            scope.spawn(move || {
+                for (case, stop) in part {
+                    let got = cases.agree(*case);
+                    let (why, hint) = stop.why.split_once('|').expect("a line");
+                    let got = String::from_utf8(got.stderr).expect("UTF-8");
+                    let help = got.lines().find_map(|l| l.trim().strip_prefix("= help: "));
+                    assert_eq!(got.lines().next(), Some(&*format!("runtime error: {why}")));
+                    assert_eq!(help.unwrap_or(""), hint, "{why}");
+                }
+            });
+        }
+    });
+}
+
+// Whole numbers, on one type of each kind. These are among the longest tests, and their names let
+// them start early. The `every_` ones run all nine types and every error:
+// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
+
+/// `+ - * / %`, comparisons, `-` and `!`, and constants without a type.
+#[test]
+fn all_arithmetic() {
+    whole_cases(
+        "all_arithmetic",
+        &[whole::arithmetic(&whole::FEW), whole::untyped()],
+        false,
+    );
+}
+
+/// `& | ^`, the shifts, `abs`, `wrapping_…` and the bits of a number.
+#[test]
+fn all_bits() {
+    whole_cases("all_bits", &[whole::bits(&whole::FEW)], false);
+}
+
+/// Each type into each, and a few values of the types that aren't in `FEW`.
+#[test]
+fn all_conversions() {
+    whole_cases(
+        "all_conversions",
+        &[whole::conversions(&whole::FEW), whole::beside(&whole::FEW)],
+        false,
+    );
+}
+
+/// `**`.
+#[test]
+fn all_powers() {
+    whole_cases("all_powers", &[whole::powers(&whole::FEW)], false);
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_arithmetic() {
+    whole_cases(
+        "every_arithmetic",
+        &[whole::arithmetic(&whole::TYPES[..9]), whole::untyped()],
+        true,
+    );
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_bits() {
+    whole_cases("every_bits", &[whole::bits(&whole::TYPES[..9])], true);
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_conversions() {
+    whole_cases(
+        "every_conversions",
+        &[whole::conversions(&whole::TYPES[..9])],
+        true,
+    );
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_powers() {
+    whole_cases("every_powers", &[whole::powers(&whole::TYPES[..9])], true);
+}
+
+/// Constant shift counts that are out of range. The checker refuses them in a program, but IR that
+/// somebody wrote may have them. The interpreter reads no IR, so the text that has to come stands
+/// here.
+#[test]
+fn untyped_counts() {
+    const LARGE: &str = "is out of range for `u64`, which has 64 bits: it must be 0 to 63";
+    let counts = [
+        (
+            "a << 10",
+            "32",
+            "shift count 32 is out of range for `i32`, which has 32 bits: it must be 0 to 31"
+                .to_owned(),
+        ),
+        (
+            "a >> 11",
+            "-1",
+            "a shift count can't be negative: -1".to_owned(),
+        ),
+        (
+            "b << 12",
+            "9223372036854775808",
+            format!("shift count 9223372036854775808 {LARGE}"),
+        ),
+        (
+            "b >> 13",
+            "18446744073709551615",
+            format!("shift count 18446744073709551615 {LARGE}"),
+        ),
+    ];
+    let mut src = "fn f(n: i64, a: i32, b: u64) {\n".to_owned();
+    for (k, (shift, ..)) in counts.iter().enumerate() {
+        src += &format!("    if n == {k} {{ print({shift}); }}\n");
+    }
+    src += &format!("}}\n\nfn main() {{ f(which(), 1, 1); }}\n{WHICH}\n");
+    let mut wrong = program(&src);
+    for (k, (_, count, _)) in counts.iter().enumerate() {
+        let from = format!("const 1{k} : {{integer}}");
+        assert_eq!(wrong.ir.matches(&from).count(), 1);
+        wrong.ir = wrong
+            .ir
+            .replace(&from, &format!("const {count} : {{integer}}"));
+    }
+    let folder = folder("untyped_counts");
+    let exe = build(&folder, &compile(&[wrong])[0], &from_environment);
+    for (k, (shift, _, why)) in counts.iter().enumerate() {
+        let line = k + 2;
+        let want = format!(
+            "status Some(3)\nruntime error: {why}\n --> main.efe:{line}:23\n  |\n{line} |     if n == {k} {{ print({shift}); }}\n  |                       ^^^^^^^\n  = note: called from main.efe:8:13\n"
+        );
+        let got = output(Command::new(&exe).env("EFE_CASE", k.to_string()));
+        assert_eq!(show(&got), want);
+    }
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,
@@ -737,6 +940,7 @@ fn reports() {
 /// line end, and the function that calls the failing one is in a module too. Both calls on
 /// the way there stand in line 11, each of its own file.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_from_two_files() {
     let source = |which: &str| {
         let main = format!(
@@ -805,6 +1009,7 @@ fn internal(file: &str, part: &str) -> String {
 /// A check in the runtime itself that fails says where, and then where the program was. What
 /// the `print` had by then goes to stdout, and not to stderr with the report.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_an_internal_error() {
     let space = ("print.efe", "output.byte(32);", "output.byte(32 - 33);");
     let want = "status Some(3)\na".to_owned()
@@ -820,6 +1025,7 @@ fn reports_an_internal_error() {
 /// line, and no line is empty. What a `print` has left on stdout doesn't count, and neither
 /// does it matter whether there is a stdout, or whether the buffer went out just before.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_second_report_starts_on_a_new_line() {
     let src = "fn add(a: i64, b: i64) -> i64 { a + b }\n\nfn main() {\n    \
         print(\"a\", \"line\");\n    add(-9223372036854775807, -2);\n}\n";
@@ -889,6 +1095,7 @@ fn a_second_report_starts_on_a_new_line() {
 
 /// One that fails while another is reported ends the program all the same.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_a_second_internal_error() {
     let space = ("print.efe", "output.byte(32);", "output.byte(32 - 33);");
     let digits = (
@@ -902,6 +1109,7 @@ fn reports_a_second_internal_error() {
 
 /// Without a place, there is only the first line.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_an_internal_error_at_the_end() {
     let finish = (
         "start.efe",
@@ -917,6 +1125,7 @@ fn reports_an_internal_error_at_the_end() {
 /// Constants on both sides of what an instruction can hold, as an argument, as an operand of
 /// `+`, and in a comparison.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn prints_numbers() {
     let numbers = [
         "0",
@@ -950,6 +1159,7 @@ fn prints_numbers() {
 
 /// Constant texts, and an end with status 0.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn prints_texts() {
     let src = "fn main() {\n    print(\"a text\", \"\\t and \\\"more\\\": é 🦀\\n\");\n    \
         print(\"\");\n    print(größe: \"last\", b: \"\");\n}\n";
@@ -962,6 +1172,7 @@ fn prints_texts() {
 /// is a line end, then a space, so that a text and a line end find it full. Then a text is cut
 /// at its end, and one is larger than the whole buffer.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn prints_more_than_the_buffer_holds() {
     let letters = |n: usize| -> String { ('a'..='z').cycle().take(n).collect() };
     let src = format!(
@@ -1001,6 +1212,7 @@ fn some_output(which: &str) -> Program {
 
 /// Stdout or stderr that can't be written, and one file for both.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn streams() {
     let cases = Cases::new("streams", &some_output);
     let note = cases.folder.join("read-only.txt");
@@ -1071,6 +1283,7 @@ fn streams() {
 /// ends quietly. If both went out together before the report, the reader would still be there,
 /// and the status would be 3.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn stdout_goes_out_after_each_print() {
     const QUIET: (Option<i32>, bool) = (Some(0), false);
 
@@ -1112,6 +1325,7 @@ fn stdout_goes_out_after_each_print() {
 /// Each `print` is one write, also with a line end inside. Here Windows takes only writes of 4
 /// bytes, so one in parts would stop the program, and so would two prints together.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn writes_each_print_at_once() {
     let four = (
         "raw.s",
@@ -1125,6 +1339,7 @@ fn writes_each_print_at_once() {
 
 /// Windows may take fewer bytes than asked.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn writes_in_small_parts() {
     let few = (
         "raw.s",
@@ -1137,6 +1352,7 @@ fn writes_in_small_parts() {
 /// Windows says that it took no byte, and gives no reason. The bytes are there all the same,
 /// because here only the answer is wrong.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn stops_if_nothing_is_written() {
     let none = ("raw.s", "  mov eax, dword ptr [rbp - 16]", "  mov eax, 0");
     assert_eq!(
@@ -1148,6 +1364,7 @@ fn stops_if_nothing_is_written() {
 /// A program without a stdout: Windows gives it no handle, or one that it doesn't accept
 /// itself, which is error 6. What it prints is lost, and that is no error.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn runs_without_stdout() {
     for (test, line) in [("handle-0", "  mov eax, 0"), ("handle-1", "  mov rax, -1")] {
         let old = "  call qword ptr [rip + __imp_GetStdHandle]";
@@ -1159,6 +1376,7 @@ fn runs_without_stdout() {
 /// Windows has two numbers for a reader that is gone. The pipe of `streams` gives 232, and
 /// this one 109. The bytes are there all the same, because here only the answer is wrong.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn ends_quietly_without_a_reader() {
     let failed = (
         "raw.s",
@@ -1211,6 +1429,7 @@ fn.walk:
 /// Windows that started the thread. The frames are of each kind: less than a page, with a probe,
 /// and with the loop of probes.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn walks_the_stack() {
     let src = "fn walk() { }\n\n\
         fn small(n: i64) -> i64 {\n    if n == 0_i64 { walk(); 0_i64 } else { page(n - 1_i64) + 1_i64 }\n}\n\n\
@@ -1284,6 +1503,7 @@ fn exception_table(exe: &[u8]) -> Vec<(u64, u64)> {
 /// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run random_programs` runs
 /// others.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn random_programs() {
     let samples: Vec<Sample> = seeds().into_iter().map(sample).collect();
     // Two at once. The assembler needs most of the time.

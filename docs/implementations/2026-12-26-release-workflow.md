@@ -25,7 +25,8 @@ unpack and start. The owner chose the design from question cards (decisions 357 
 **The jobs,** in order. Every one only reads, except for the last:
 
 1. `check`: the changelog has a text for the version. For a tag: it names the version of `Cargo.toml`, and its commit is on `main`.
-2. `zip`, once for each file: build, run every test with exactly that build, make the zip, unpack it and use it.
+2. `zip`, once for each file: build, run every test with exactly that build, make the zip, unpack it and use it. That
+   includes the tests that a normal run leaves out, but not the comparison with `llvm-mc`.
 3. `ubuntu-22-04`: the Linux zip on a whole Ubuntu 22.04. Containers of Ubuntu 20.04, Debian 13 and Fedora 44 use the
    unpacked folder already in `zip`.
 4. `together`: `primes.exe` has the same bytes from all four systems, and `SHA256SUMS.txt` covers the four zips.
@@ -58,7 +59,7 @@ build in turn, on one machine.
 ## 5. Design Decisions
 
 **The Linux file.** Two trials ran in this pull request before the rest was written. Their workflow and scripts are gone again. They are
-in the commits 519cf3b and 9a3ba7a.
+in the commits 519cf3b and 9a3ba7a, before step 1 of the backend's increment 2 came in.
 
 | | Build of `ubuntu-latest` | Static, with musl | In the container |
 |---|---|---|---|
@@ -70,12 +71,15 @@ in the commits 519cf3b and 9a3ba7a.
 | Highest glibc | 2.34 | none | 2.30 |
 | Starts on Ubuntu 22.04 | yes | yes | yes |
 | Starts on Ubuntu 20.04 | not tried | not tried | yes |
+| Starts on Debian 13 and Fedora 44 | not tried | not tried | yes |
 | Starts on Alpine, without glibc | no | yes | not tried |
 
 - With musl, `sin` differed in 84 results, `cos` in 103, `tanh` in 146 and `**` in 2, each of 4,000. `exp`, `log` and
   `sqrt` never did. Because of the digits and the speed, the owner chose the build from the container (decision 361).
 - **The digits still depend on the system,** because the file uses the math functions of its glibc. The same file gave 101 other
-  results on Ubuntu 20.04 than on 26.04, and none on Debian 13. `START.txt` says so.
+  results on Ubuntu 20.04 than on 26.04, and none on Debian 13. The owner accepted that, and `START.txt` says it.
+- **The second trial ended red on Fedora:** `efe` worked there, but the script compared two files with `cmp`, which that
+  image doesn't have. Now the bytes of `primes.exe` are compared outside the containers, for all three images.
 - **For later:** the outside reviewer tried a static build with glibc inside, on Ubuntu 24.04 with glibc 2.39. None of 28,000 results
   differed, the speed was about the same, and 1,481 tests passed. The owner didn't choose it for 0.1.0, because of the
   duties of glibc's licence, the LGPL. Why musl is slower isn't known yet.
@@ -100,7 +104,8 @@ bash release/test-zip.sh windows-x86_64
 cargo test --release -p efe_cli --test docs
 ```
 
-- The Windows zip was made, unpacked and used like that, on Windows 11.
+- The Windows zip was made, unpacked and used like that, on Windows 11, again after `main` came in with step 1 of
+  increment 2. `primes.exe` has 26,624 bytes. All tests of `efe_cli` that this change can affect pass with that build.
 - Eleven planted faults were noticed, one at a time: an `efe.exe` that needs the C runtime, other numbers in `START.txt`, a placeholder
   left in it, a missing `NOTICE`, a start page that promises too much, other bytes from one system, a missing zip, a tag with another
   version, a tag whose commit isn't on `main`, a release that exists already, and a list of releases that can't be read. For the

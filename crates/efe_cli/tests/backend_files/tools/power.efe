@@ -1,0 +1,32 @@
+// For the tests: the runtime's `**`. Each three arguments are the code of a type, a base and an
+// exponent, and give one line with the power. The code 0 stands for no type: then the line has
+// the two words of the power, and 1 after them if it is above 2^127.
+
+import power;
+import wide;
+
+fn main(args: list[str]) {
+    let mut i = 0;
+    while i < len(args) {
+        let code = word(args[i]);
+        let a = args[i + 1];
+        let b = args[i + 2];
+        if code == 0 {
+            print(wide.power(word(a), word(b), 1), wide.power(word(a), word(b), 0), wide.power(word(a), word(b), 2));
+        } else if code <= 6 {
+            print(power.signed(parse_i64(a), parse_i64(b), code));
+        } else {
+            print(power.unsigned(word(a), word(b), code));
+        }
+        i = i + 3;
+    }
+}
+
+/// `parse_i64` can't read the upper half of the `u64`s.
+fn word(digits: str) -> u64 {
+    let mut out: u64 = 0;
+    for i in 0..len(digits) {
+        out = out * 10 + u64(digits[i] - 48);
+    }
+    out
+}
