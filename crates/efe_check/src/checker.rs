@@ -195,7 +195,7 @@ pub(crate) struct Checker<'a, 'r> {
     /// Every shift whose count is known while checking: the left side's
     /// span, the count's span and value. Checked against the left side's
     /// width once inference is done (`shift_counts`).
-    pub(crate) shifts: Vec<(Span, Span, i64)>,
+    pub(crate) shifts: Vec<(Span, Span, i128)>,
     /// True while an untyped constant's value is typed: its integers are
     /// `i64`s when the program runs, so a `<<` of untyped numbers folds as
     /// one.
@@ -634,10 +634,10 @@ impl<'a, 'r> Checker<'a, 'r> {
                 _ => None,
             };
             let message = match d.and_then(|d| crate::bits::width(d).map(|w| (d, w))) {
-                Some((d, w)) => crate::bits::shift_error(i128::from(count), d.as_str(), w),
+                Some((d, w)) => crate::bits::shift_error(count, d.as_str(), w),
                 // The type isn't known here: only a negative count is wrong
                 // whatever it turns out to be.
-                None if count < 0 => crate::bits::shift_error(i128::from(count), "", 64),
+                None if count < 0 => crate::bits::shift_error(count, "", 64),
                 None => None,
             };
             if let Some(message) = message {

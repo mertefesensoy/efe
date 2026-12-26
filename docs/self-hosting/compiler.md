@@ -38,7 +38,7 @@ Keep serialization explicit so it never depends on dumping host memory.
 Efe goes straight to an independent toolchain, with no separate demo path
 (decision 232, which supersedes the bundling and release parts of decision
 224). The first target stays x86-64 Windows with PE/COFF and the Microsoft
-x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
+x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#version-010).
 
 - **Assembly text first.** The backend emits x86-64 assembly text. That
   text is what reviewers inspect and tests compare byte for byte.
@@ -88,7 +88,19 @@ result:
   tolerance gets wider.
 - **After it, all three systems must print the same,** so a test may compare their bits.
 
-Release packaging returns once the toolchain is independent.
+### Version 0.1.0
+
+The owner's decision 352: a preview, with the checker and the interpreter for Windows, Linux and macOS, and
+native `.exe` files as an experimental part. It brings back the release packaging that decision 232 put off,
+because the way from the IR to the `.exe` is now Efe's own. These pull requests come one at a time, in this order:
+
+1. The project files: the licence, security, conduct and contributing, and the forms for issues and pull requests.
+2. The README and a guide for beginners, with a test that runs their programs. The README's translations follow
+   in a pull request of their own.
+3. `efe build app.efe -o app.exe`.
+4. The release workflow, with zips for the three systems and checksums. A release starts only when the owner
+   pushes the tag.
+5. The website.
 
 ## Turn the IR text into a versioned contract
 

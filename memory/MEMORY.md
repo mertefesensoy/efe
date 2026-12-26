@@ -17,13 +17,14 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** rows 9 to 14 of the order in `docs/self-hosting/compiler.md`: the backend's
-increment 2 in six steps (decision 351). The tracks of the independent toolchain come as draft PRs
-of their own into `main` (decision 321), and that order says what each one needs. The first eight
-are done: the documents, the fix of F19, packed `list[u8]`, the executable writer, the assembler,
-its check against `llvm-mc`, increment 1 of the backend, and the assembler's 22 SSE instructions.
-The next free decision number is 352. 342 to 346 are reserved for the tracks' next PRs, which bring
-them.
+**Next action:** the project files, the first PR of version 0.1.0 (decision 352), and then the rest
+of its order in `docs/self-hosting/compiler.md`, one PR at a time. On the toolchain, rows 9 to 14 of
+the other order there are next: the backend's increment 2 in six steps (decision 351). The tracks of
+the independent toolchain come as draft PRs of their own into `main` (decision 321), and that order
+says what each one needs. The first eight are done: the documents, the fix of F19, packed
+`list[u8]`, the executable writer, the assembler, its check against `llvm-mc`, increment 1 of the
+backend, and the assembler's 22 SSE instructions. The next free decision number is 353. 342 to 346
+are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -1862,7 +1863,7 @@ Pre-freeze follow-ups, decided with the owner (2026-12-21). Decisions
        therefore does not ship with an external assembler, as decision 223
        allowed.
      - Packed `list[u8]` (decision 223) comes right after the Efe reader.
-     - Release packaging returns once the toolchain is independent.
+     - Release packaging returns once the toolchain is independent (it did with decision 352).
 
 PR 4, the IR freeze candidate, decided with the owner (2026-12-21). These
 are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
@@ -2519,6 +2520,12 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      was silent,** the owner, 2026-12-26: the order of a loop's errors, what opens a block, how floats
      print, and all error texts, also the one at 2^63 and 2^64, which lacks the `.0`. In
      `docs/self-hosting/backend.md`, sections 4, 7, 9, 10 and 12.
+352. **Version 0.1.0 is a preview, and release packaging is back,** the owner, 2026-12-26: the checker and
+     the interpreter for Windows, Linux and macOS, and native `.exe` files as an experimental part. This
+     ends the pause of decision 232, because the way from the IR to the `.exe` is now Efe's own. In order:
+     the project files; the README, a guide and its test, and then the README's translations; `efe build`;
+     the release workflow, which starts only when the owner pushes the tag; the website. In
+     `docs/self-hosting/compiler.md`.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
