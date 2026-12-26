@@ -29,9 +29,9 @@ cargo test -p efe_cli --test training --test text
   three times. These are smoke tests for learning, independent of network
   access and the local datasets.
 
-For full runs follow the README instructions for
-[MNIST](../../README.md#training-on-mnist) and
-[Tiny Shakespeare](../../README.md#training-on-tiny-shakespeare). Check the
+For full runs follow the reference's instructions for
+[MNIST](../reference.md#training-on-mnist) and
+[Tiny Shakespeare](../reference.md#training-on-tiny-shakespeare). Check the
 published hashes and decompress the IDX files first. Keep `data/` ignored.
 Run from the repository root after building, with no other builds or tests
 competing for CPU and memory.

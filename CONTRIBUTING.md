@@ -27,7 +27,7 @@ cargo run --release -p efe_cli -- run examples/hello.efe
 ## Test
 
 Run the tests of the part that you changed first, as in `cargo test -p efe_check`. The full checks take much longer. They are
-listed under [Verification before a PR](README.md#verification-before-a-pr), and CI runs them on Linux, Windows and
+listed under [Verification before a PR](docs/reference.md#verification-before-a-pr), and CI runs them on Linux, Windows and
 macOS for every pull request.
 
 ## What a pull request needs
@@ -42,7 +42,7 @@ macOS for every pull request.
 - **No new dependencies.** Efe uses only Rust's standard library.
 - **No generated files,** such as programs, logs, datasets and model weights.
 
-[How to change Efe safely](README.md#how-to-change-efe-safely) has more advice on the code.
+[How to change Efe safely](docs/reference.md#how-to-change-efe-safely) has more advice on the code.
 
 ## Licence
 
