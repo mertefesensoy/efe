@@ -486,6 +486,8 @@ fn spellings_are_read() {
         ("lea rax, [0]", "1:1 [5 10] lea rax, [0]"),
         ("lea rax, [ -0x10 ]", "1:1 [5 10] lea rax, [-16]"),
         (".byte 0x7f,-0x80 , 1", "1:1 [] .byte 127, -128, 1"),
+        (".byte 0xA, 0xF, 0xa, 0xf", "1:1 [] .byte 10, 15, 10, 15"),
+        ("lea rax, [rcx *8]", "1:1 [5 10] lea rax, [rcx*8]"),
         (".quad a.b+0", "1:1 [@7] .quad a.b"),
         // Names.
         (

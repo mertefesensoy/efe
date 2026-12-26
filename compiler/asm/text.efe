@@ -133,7 +133,7 @@ fn statement(r0: Reader, from: i64) -> Reader {
         Option.Some(v) => {
             if !colon {
                 r.c.pos = end;
-                return instruction(r, v, word == "call" || word[0..1] == "j");
+                return instruction(r, v, target(word));
             }
         }
         Option.None => {}
@@ -146,7 +146,7 @@ fn statement(r0: Reader, from: i64) -> Reader {
         match get(r.words, "rep " + r.c.src[after..second]) {
             Option.Some(v) => {
                 r.c.pos = second;
-                return instruction(r, v, false);
+                return instruction(r, v, "");
             }
             Option.None => {}
         }
@@ -180,8 +180,19 @@ fn label(r0: Reader, from: i64, end: i64) -> Reader {
     end_line(r, END)
 }
 
-/// Reads the operands of the instruction `op`, which goes to a label or not.
-fn instruction(r0: Reader, op: inst.OpId, goes: bool) -> Reader {
+/// The remark on what the instruction `word` goes to, or "" if it goes on to the next one.
+fn target(word: str) -> str {
+    if word == "call" {
+        ": a label has a `.` in it or `_` in front"
+    } else if word[0..1] == "j" {
+        ": a jump takes a local label, such as `.L3`"
+    } else {
+        ""
+    }
+}
+
+/// Reads the operands of the instruction `op`. `other` is `operand`'s.
+fn instruction(r0: Reader, op: inst.OpId, other: str) -> Reader {
     let mut r = r0;
     let mut args: list[inst.Arg] = [];
     let mut want = "expected an operand or the end of the line";
@@ -191,7 +202,7 @@ fn instruction(r0: Reader, op: inst.OpId, goes: bool) -> Reader {
     };
     while going {
         let from = operand.blanks(r.c.src, r.c.pos);
-        r.c = operand.operand(r.c, goes);
+        r.c = operand.operand(r.c, other);
         args = push(args, inst.Arg(col: operand.col(r.c, from), is: r.c.got));
         want = "expected `,` or the end of the line";
         let comma = operand.blanks(r.c.src, r.c.pos);

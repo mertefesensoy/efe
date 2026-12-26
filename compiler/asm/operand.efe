@@ -142,7 +142,7 @@ fn is_foreign(b: i64) -> bool {
 }
 
 /// `word` with small letters for its capitals. An error gives the advice `LOWERCASE` only
-/// if this has a meaning at its place: nobody should write `writefile` for `WriteFile`.
+/// if this is a word of the dialect: nobody should write `writefile` for `WriteFile`.
 pub fn lower(word: str) -> str {
     let mut out = "";
     for i in 0..len(word) {
@@ -494,9 +494,9 @@ fn size(word: str) -> i64 {
     }
 }
 
-/// Reads one operand into `got`. `goes` says that the instruction goes to a label, as `call`
-/// and the jumps do, and only the error needs it.
-pub fn operand(c0: Cursor, goes: bool) -> Cursor {
+/// Reads one operand into `got`. `other` is the remark on a word that has no meaning in any
+/// spelling, or "": what the instruction goes to, for `call` and the jumps.
+pub fn operand(c0: Cursor, other: str) -> Cursor {
     let mut c = c0;
     let from = blanks(c.src, c.pos);
     match byte(c.src, from) {
@@ -535,14 +535,14 @@ pub fn operand(c0: Cursor, goes: bool) -> Cursor {
     }
     if !object.is_name(word) {
         let small = lower(word);
-        let other = if has(REGISTERS, small) || size(small) > 0 {
+        let why = if has(REGISTERS, small) || size(small) > 0 {
             LOWERCASE
-        } else if goes && is_letter(byte(c.src, from)) {
-            ": a label has a `.` in it or `_` in front"
+        } else if is_letter(byte(c.src, from)) {
+            other
         } else {
             ""
         };
-        return unknown(c, from, "expected a register, a number, an address or a label", other);
+        return unknown(c, from, "expected a register, a number, an address or a label", why);
     }
     c.got = inst.Operand.Code(to: inst.Name(text: word, add: 0, col: col(c, from)));
     c.pos = end;

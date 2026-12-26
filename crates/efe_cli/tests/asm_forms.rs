@@ -235,16 +235,22 @@ fn avx_examples() -> Vec<String> {
         .expect("the table");
     table
         .lines()
+        // The line under the headings.
+        .skip(1)
         .take_while(|row| row.starts_with('|'))
         .filter_map(|row| row.split('|').nth(3))
         .flat_map(|examples| examples.split("<br>"))
         .map(|example| example.trim().trim_matches('`').to_owned())
-        .filter(|example| example.starts_with('v'))
+        .filter(|example| {
+            let word = example.split(' ').next().expect("a word");
+            !["adc", "cpuid", "imul", "xgetbv"].contains(&word)
+        })
         .collect()
 }
 
 /// What the contract names and the assembler doesn't have yet: `assembly.md` lists it at the
-/// end of its section 6. Each form is an error with its place, and never other bytes.
+/// end of its section 6. Each form is an error with its place, and never other bytes. An
+/// example that gets built moves to a test that it is accepted, so none is ever in neither.
 #[test]
 fn what_is_not_built_yet_is_refused() {
     let named = forms(&text(&golden("forms.txt")));

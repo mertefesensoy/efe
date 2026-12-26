@@ -341,6 +341,10 @@ mov eax, 10h
     1:12: expected the end of the number, but found `h`
 mov eax, 1.5
     1:11: expected the end of the number, but found `.5`
+.byte 0xG
+    1:9: expected a hexadecimal digit after `0x`, but found `G`
+.byte 0x1:
+    1:10: expected `,` or the end of the line, but found `:`
 mov eax, 0x1fg
     1:14: expected the end of the number, but found `g`
 mov eax, 1_000
@@ -404,11 +408,19 @@ call main
 call RAX
     1:6: expected a register, a number, an address or a label, but found `RAX`: words are lowercase
 jmp L3
-    1:5: expected a register, a number, an address or a label, but found `L3`: a label has a `.` in it or `_` in front
+    1:5: expected a register, a number, an address or a label, but found `L3`: a jump takes a local label, such as `.L3`
+jmp main
+    1:5: expected a register, a number, an address or a label, but found `main`: a jump takes a local label, such as `.L3`
 jne L1
-    1:5: expected a register, a number, an address or a label, but found `L1`: a label has a `.` in it or `_` in front
+    1:5: expected a register, a number, an address or a label, but found `L1`: a jump takes a local label, such as `.L3`
 call $5
     1:6: expected a register, a number, an address or a label, but found `$5`
+mov r16, 1
+    1:5: expected a register, a number, an address or a label, but found `r16`
+mov r16d, 1
+    1:5: expected a register, a number, an address or a label, but found `r16d`
+jmp .L99999999999999999999
+    1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.L99999999999999999999`
 jmp .Lx
     1:5: expected a local label, `.L` and a number from 0 to 9223372036854775807 without a leading zero, but found `.Lx`
 jmp .L
