@@ -13,7 +13,7 @@ The first version that you can download. It is a **preview**: programs can stop 
 - `efe build` makes a Windows program that runs without Efe. This part is **experimental**, and only covers whole
   numbers of every type, `bool`, functions, `if`, `while` loops and printing so far.
 
-The [guide](https://github.com/mertefesensoy/efe/blob/main/docs/guide/README.md) starts from the beginning.
+The [guide](https://github.com/mertefesensoy/efe/blob/v0.1.0/docs/guide/README.md) starts from the beginning.
 
 **Which file is for you**
 
@@ -25,11 +25,12 @@ The [guide](https://github.com/mertefesensoy/efe/blob/main/docs/guide/README.md)
 | `efe-0.1.0-linux-x86_64.zip` | Linux on x86-64, with glibc 2.31 or newer. Tested on Ubuntu 20.04, 22.04 and 26.04, Debian 13 and Fedora 44 |
 
 Unpack the zip and open `START.txt`. On Alpine Linux, which has no glibc, and on older systems, Efe has to be
-[built from its source](https://github.com/mertefesensoy/efe#get-started).
+[built from its source](https://github.com/mertefesensoy/efe/blob/v0.1.0/README.md#get-started).
 
 **Good to know**
 
 - The programs aren't signed, so Windows and macOS may warn you or block them. `START.txt` says what you can do for this
   one program. `SHA256SUMS.txt` has the checksums of all four zips.
-- The zips were built and tested only on GitHub's machines.
+- The zips were built and tested on GitHub's machines. For Windows, a zip made the same way was also tried on one laptop
+  with Windows 11 before that. Windows 10 hasn't been tried.
 - The last digits of a result can differ between systems, because each has its own math functions.

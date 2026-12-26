@@ -29,7 +29,7 @@ It was tested on Ubuntu 20.04, 22.04 and 26.04, on Debian 13 and on Fedora 44.
 It doesn't start on Alpine, which has no glibc, or on older systems. There you
 can build Efe from its source:
 
-    https://github.com/mertefesensoy/efe#get-started
+    https://github.com/mertefesensoy/efe/blob/vVERSION/README.md#get-started
 
 The last digits of a result can differ from one Linux to another, because Efe
 uses the math functions of the system.

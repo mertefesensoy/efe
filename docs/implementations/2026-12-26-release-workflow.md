@@ -104,6 +104,8 @@ bash release/test-zip.sh windows-x86_64
 cargo test --release -p efe_cli --test docs
 ```
 
+- **Links in the zips and in the release text** lead to the files at the tag, not to `main`. There, "Get started" in `README.md`
+  shows how to build from the source, also after it begins with the zips on `main` (decision 360).
 - The Windows zip was made, unpacked and used like that, on Windows 11, again after `main` came in with step 1 of
   increment 2. `primes.exe` has 26,624 bytes. All tests of `efe_cli` that this change can affect pass with that build.
 - Eleven planted faults were noticed, one at a time: an `efe.exe` that needs the C runtime, other numbers in `START.txt`, a placeholder
