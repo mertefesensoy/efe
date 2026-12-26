@@ -206,6 +206,8 @@ fn build() -> Table {
     }
     t = extensions(t);
     t = control(t);
+    t = floats(t, 32);
+    t = floats(t, 64);
     t = alone(t, "cdq", 0, false, 0x99);
     t = alone(t, "cqo", 0, true, 0x99);
     t = alone(t, "rep movsb", 0xF3, false, 0xA4);
@@ -298,6 +300,41 @@ fn extensions(t0: Table) -> Table {
         t = same_op(t, "movsx", bits, 0x0FBF, Slots.Rm, 0, [reg, word]);
     }
     same_op(t, "movsxd", 64, 0x63, Slots.Rm, 0, [Want.Reg(bits: 64), Want.Either(reg: 32, mem: 32)])
+}
+
+/// The SSE instructions for one float of `bits`, 32 or 64. The byte before the opcode is a
+/// part of it: `F3` or `F2` for a float of 32 or 64 bits, and `66` or none for some others.
+/// Only what the contract names is here: LLVM also takes `movq xmm0, xmm1`, and an address
+/// in `movd` and in the conversions from and to an integer.
+fn floats(t0: Table, bits: i64) -> Table {
+    let mut t = t0;
+    let double = bits == 64;
+    let one = if double { 0xF2 } else { 0xF3 };
+    let end = if double { "sd" } else { "ss" };
+    let x = Want.Reg(bits: 128);
+    let any = Want.Either(reg: 128, mem: bits);
+    let same = Want.Reg(bits: bits);
+    let bitwise = if double { "movq" } else { "movd" };
+    t = add(t, bitwise, 0x66, double, 0x0F6E, Slots.Rm, 0, [x, same]);
+    t = add(t, bitwise, 0x66, double, 0x0F7E, Slots.Mr, 0, [same, x]);
+    // Between two registers LLVM takes the opcode that loads.
+    t = add(t, "mov" + end, one, false, 0x0F10, Slots.Rm, 0, [x, any]);
+    t = add(t, "mov" + end, one, false, 0x0F11, Slots.Mr, 0, [Want.Mem(bits: bits), x]);
+    t = add(t, "sqrt" + end, one, false, 0x0F51, Slots.Rm, 0, [x, any]);
+    t = add(t, "add" + end, one, false, 0x0F58, Slots.Rm, 0, [x, any]);
+    t = add(t, "mul" + end, one, false, 0x0F59, Slots.Rm, 0, [x, any]);
+    t = add(t, "sub" + end, one, false, 0x0F5C, Slots.Rm, 0, [x, any]);
+    t = add(t, "div" + end, one, false, 0x0F5E, Slots.Rm, 0, [x, any]);
+    t = add(t, "ucomi" + end, if double { 0x66 } else { 0 }, false, 0x0F2E, Slots.Rm, 0, [x, any]);
+    // To the other size.
+    t = add(t, if double { "cvtsd2ss" } else { "cvtss2sd" }, one, false, 0x0F5A, Slots.Rm, 0, [x, any]);
+    // `REX.W` is for the integer's 64 bits, not the float's.
+    for whole in [32, 64] {
+        let r = Want.Reg(bits: whole);
+        t = add(t, "cvtsi2" + end, one, whole == 64, 0x0F2A, Slots.Rm, 0, [x, r]);
+        t = add(t, "cvtt" + end + "2si", one, whole == 64, 0x0F2C, Slots.Rm, 0, [r, x]);
+    }
+    t
 }
 
 fn control(t0: Table) -> Table {

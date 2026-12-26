@@ -7,25 +7,6 @@
 # SSE.
 0F 28 C1 | | movaps xmm0, xmm1
 0F 10 C1 | | movups xmm0, xmm1
-F3 0F 10 C1 | | movss xmm0, xmm1
-F2 0F 10 C1 | | movsd xmm0, xmm1
-F2 45 0F 10 C1 | | movsd xmm8, xmm9
-66 0F 6E C0 | | movd xmm0, eax
-66 0F 7E C0 | | movd eax, xmm0
-66 48 0F 6E C0 | | movq xmm0, rax
-66 48 0F 7E C0 | | movq rax, xmm0
-F2 0F 10 45 F8 | | movsd xmm0, qword ptr [rbp - 8]
-F2 0F 11 45 F8 | | movsd qword ptr [rbp - 8], xmm0
-F2 0F 58 C1 | | addsd xmm0, xmm1
-F3 0F 51 C1 | | sqrtss xmm0, xmm1
-0F 2E C1 | | ucomiss xmm0, xmm1
-66 0F 2E C1 | | ucomisd xmm0, xmm1
-F2 0F 2A C0 | | cvtsi2sd xmm0, eax
-F2 48 0F 2A C0 | | cvtsi2sd xmm0, rax
-F3 0F 2C C0 | | cvttss2si eax, xmm0
-F2 48 0F 2C C0 | | cvttsd2si rax, xmm0
-F3 0F 5A C1 | | cvtss2sd xmm0, xmm1
-F2 0F 5A C1 | | cvtsd2ss xmm0, xmm1
 0F 57 C0 | | xorps xmm0, xmm0
 
 # AVX2 and F16C: every example of the table in section 12 of `backend.md`.

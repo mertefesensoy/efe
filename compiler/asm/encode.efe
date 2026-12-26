@@ -433,13 +433,19 @@ fn wanted(rows: list[table.Row], i: i64) -> str {
         }
     }
     let mut all: list[str] = [];
-    if len(registers) == 1 {
-        all = push(all, register(registers[0]));
-    } else if len(registers) > 1 {
-        let mut each: list[str] = [];
-        for bits in registers {
+    let mut general: list[i64] = [];
+    let mut each: list[str] = [];
+    for bits in registers {
+        if bits > 64 {
+            all = push(all, register(bits));
+        } else {
+            general = push(general, bits);
             each = push(each, f"{bits}");
         }
+    }
+    if len(general) == 1 {
+        all = push(all, register(general[0]));
+    } else if len(general) > 1 {
         all = push(all, f"a register of {either(each)} bits");
     }
     let sizes = addresses(rows, i);
