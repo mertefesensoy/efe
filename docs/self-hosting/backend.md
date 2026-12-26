@@ -3,13 +3,16 @@
 [Compiler plan](compiler.md) · [Runtime](runtime.md) · [IR specification](../ir/efe-ir-1.md) ·
 [Record](../implementations/2026-12-24-backend-design.md)
 
-**Status:** 2026-12-25. An outside review passed for this text as it stood at f41bc70, before it came
+**Status:** 2026-12-26. An outside review passed for this text as it stood at f41bc70, before it came
 to `main`. [The record](../implementations/2026-12-25-toolchain-documents.md#what-changed-in-the-design)
-lists every place that changed after that. The IR is
-`efe-ir 1`, which is frozen, with the owner's clarifications F1 to F18, and `main` at d9fe969 has all of
-them. Backend code starts with increment 1 ([section 12](#12-instructions-and-increments)). **One rule
-here is out of date:** how `@` adds `i64` and `u64` products. [Section 10](#exact-integer-sums) says
-so, and it is designed again before increment 8.
+lists every place that changed after that, and
+[another one](../implementations/2026-12-26-increment-2-rules.md) the rules that came with the
+preparation of increment 2, each with a program and what the interpreter prints for it. The IR is
+`efe-ir 1`, which is frozen, with the owner's clarifications F1 to F18. `main` has all of them, and the
+fix of F19, at 3128113. Backend code starts with increment 1
+([section 12](#12-instructions-and-increments)). **One rule here is out of date:** how `@` adds `i64`
+and `u64` products. [Section 10](#exact-integer-sums) says so, and it is designed again before
+increment 8.
 
 Each figure or claim about behaviour is marked where it matters:
 
@@ -277,6 +280,11 @@ of its result. For `shl` and `shr` only the left operand counts: `(x << (x / 2))
 a weak `x` of 7, and `((x / 2) << x) * 1.5` is an error (run). Every other op prints a code without
 marks. The mark of a bit operation goes the same
 ways, and `!` and the shifts set it too.
+
+**Typed code needs the marks too,** so they come with increment 2: a global whose initializer has an
+`if` stays weak. With `let H = if f(1) { 7 / 2 } else { 8 };`, a use of `H` as an `f32` is an error only
+if the first arm ran (run). So only the running program knows the mark, and weak numbers can't all be
+computed while compiling. And `u8(!a)` for a weak `a` of 15 has the hint about untyped bit operations.
 
 | With a weak `x` of 7 (run in untyped code) | |
 |---|---|
@@ -878,8 +886,8 @@ fn.squares:
   needs a special case.
 - Each later one finds count 1 and room for the item, and stores 8 bytes. A full list moves to a
   block of the next power of two bytes (section 5).
-- The range has no object. One that only a `for` or a slice in the same function uses is two or
-  three words in the frame.
+- The range has no object. One that only a `for`, a `print` or a slice in the same function reads is two
+  or three words in the frame ([section 7](#where-a-range-is)).
 
 `rt.list.push` in the runtime, as Efe on `raw`:
 
@@ -1404,6 +1412,36 @@ These are decisions 297 and 298.
 After such a check the loop runs up to and *including* the last number, and compares for equality
 before it adds 1. `253..256` with a `u8` variable runs three times, and there is no `u8` after 255.
 
+**The order of the checks is the seed's:** first a missing end. Then, if there is at least one number,
+the first one and then the last one must fit. Only then does the first step open the block of the body
+([section 9](#limits)). A loop without a step opens none. Each error stands at the `for`:
+
+| Error (run) | Message |
+|---|---|
+| No end | `` a `for` loop needs a range with an end `` |
+| The first number | `` this range starts at 18446744073709551600, which the loop's variable can't hold: it is of type `i64`, which holds -9223372036854775808 to 9223372036854775807 `` |
+| The last number | `` this range goes to 18446744073709551614, which the loop's variable can't hold: it is of type `i64`, which holds … `` |
+
+Typed code needs this too: with `let r = 0_u64..n;`, the variable of `for i in r` is an `i64`.
+
+### Where a range is
+
+**A range has no object if only a `for`, a `print` or a slice of the same function reads it,** directly
+and not through a variable that can change. Its bounds are then in the frame, each with its code if it
+is weak. **Every other range needs an object,** and comes with a later increment:
+
+| The range | Increment |
+|---|---|
+| One in a variable that can change (`let mut`), one that an `if` or a `match` gives, and a global | 3, with the allocator |
+| One that a **generic** function takes or gives back, as in `fn id[type T](x: T) -> T { x }` with `for i in id(0..2)`, and one in a field or a list | 4 |
+| One that an **untyped** function takes or gives back, as in `fn f(r) -> _ { r }` with `for i in f(0..2)` | 7 |
+
+Until then the backend refuses it, with its place. The interpreter runs all of these today. A range
+can't be named in a signature, so no other function takes or gives one.
+
+A fixed object in the frame for each `range` op wouldn't be safe: in a loop, `b = a; a = i..9;` would
+let both variables point to the same one.
+
 ### Generic functions
 
 One body serves every type (D7). A parameter of type `T` has two words, and `list[T]` one:
@@ -1802,6 +1840,18 @@ So the counter `rt.raw.blocks` holds only the blocks of the functions further ou
   printed.
 - Entering a block at depth `d` compares the counter with 5,000 - `d`, and stops if it is larger.
 
+**What opens a block:** an `if` without an `else` opens one either way, since the IR has both regions.
+So does the condition of a `while` that is false at once, and `&&` or `||` whose left side already
+decides, since they are an `if` in the IR. One comparison before the op is enough for `if`, `match` and
+`while`, because all their regions are equally deep. **A `for` compares before its first step only,**
+after the checks of its range ([section 7](#loops-over-a-range)), so one without a step opens none. A
+plain block `{ … }` is no region and opens none.
+
+The error stands at the op, and `rt.fail.blocks()` reports it:
+`too deeply nested: more than 5000 blocks are open at once in the active calls`, with the hint
+`a recursion this deep usually never ends; check its base case`. A call that breaks both limits reports
+the calls, because their check comes first. All of this was run at exactly 5,000 open blocks.
+
 **A `get_or` that moves** (F14). `m[k] = push(get_or(m, k, []), v)` reads the map's value in place,
 and `get_or` is never called. It still counts as one call and one block, the arm of the `match` in
 `get_or`, against both limits. Before the read, `d` blocks deep, the backend prints two comparisons:
@@ -1960,7 +2010,12 @@ A weak `neg` goes on to the end, since its error may name two elements ([section
   `false`. `eq` needs `setnp` as well.
 - `neg` and `abs` change the sign bit in an integer register.
 - A float becomes an integer after a range check in `f64`, with `cvttsd2si`. A `u64` of 2^63 or more
-  has its own way.
+  has its own way. **The error,** which copies the interpreter's text: the number without its fraction is
+  compared with the limits as `f64`s. The upper limits of `i64` and `u64` become 2^63 and 2^64 there. So
+  exactly these two numbers fail one step later, and the error shows them without a point:
+  `` can't convert 9223372036854775808 to `i64`, which holds … ``. Every other number is shown as an
+  `f64`, as in `` can't convert 2147483648.0 to `i32`, which holds … ``. A NaN has a text of its own:
+  `` can't convert NaN to `i32` `` (run).
 - **Every conversion to a float rounds once** (F4):
 
   | From | To | How |
@@ -1991,7 +2046,11 @@ A weak `neg` goes on to the end, since its error may name two elements ([section
   rounds that to the type it meets. The IR text asks for it.
 - `exp`, `log`, `sin`, `cos`, `tanh` and float `pow` are the project's own functions, written in
   Efe. The interpreter will use the same ones, so their results are the same bits everywhere, with
-  one fixed NaN pattern for each type.
+  one fixed NaN pattern for each type. **All of them come with increment 8, `**` on floats too.** Both
+  the functions and the interpreter's switch to them merge before that (rows 15 and 16 of
+  [the order](compiler.md#the-order-of-the-pull-requests)). Until then the backend refuses `**` on
+  floats, with its place: `4117.0_f32 ** 2.0` is halfway between two `f32`s, and the interpreter prints
+  16949690.0 on Windows (run), where the project's function gives 16949688.0.
 - **NaN:** those functions return one fixed pattern for each type, and **`convert` keeps it fixed,**
   so `f16(exp(x))` has the same bits everywhere too (run: in the seed, and with `vcvtps2ph`,
   `cvtsd2ss` and the listing for `bf16` in section 12):
@@ -2044,6 +2103,18 @@ The other way round, `print` looks for the shortest digits that read back as the
 narrow type the seed reads each candidate through an `f64`. The runtime can use its own parser
 there: both find the same text for all 64,631 positive numbers of the four narrow types (worked
 out).
+
+**How a number prints.** `print` shows a weak number in the type it would have alone: a weak integer by
+its value, and a weak float as an `f32`, or as an `f64` if rounding it to `f32` would give infinity. So
+`0.1 + 0.2` prints `0.3`, `1.0 / 3.0` prints `0.33333334`, and `1e39` prints `1e39`. A number too small
+for `f32` prints as `0.0`, as `1e-46` does. **In an error, every float is shown as an `f64`:**
+`i32(x)` for an `f32` of 3e10 names 30000001024.0 (all run).
+
+**The text of a float** has the fewest digits that read back as the same number, and of those the
+nearest ones, a tie going up. From 1e-4 up to, but not including, 1e16 it is written plainly, with at
+least one digit after the point: `0.0001`, `1000000000000000.0`. Any other number has one digit before
+the point and an exponent: `1e-5`, `1.234e-5`, `1e16`. The others are `0.0`, `-0.0`, `inf`, `-inf` and
+`NaN`, which has no sign (run). [Section 11](#what-is-written-in-what) says how the digits are found.
 
 **`round`, `floor` and `ceil` without SSE4.1.** `roundss` and `roundsd` don't exist in SSE2, so
 programs without tensors use this, in Efe:
@@ -2326,8 +2397,8 @@ four numbers, in both types and both ways.
 
 | Part | In | Tested |
 |---|---|---|
-| Decimal text of integers up to 128 bits (longer ones for the errors of `@`, with increment 8) and of floats, `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
-| Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
+| Decimal text of integers up to 128 bits (longer ones for the errors of `@`, with increment 8), `parse`, format specs, UTF-8, FNV-1a, the random generator, float `%`, narrow floats, `round` and its like, `exp` and its like | Efe on plain values | In the interpreter, against its built-ins, and natively |
+| Allocator, freeing, strings, lists, maps, type nodes, comparing, printing, the digits of floats, error reports, files | Efe on `raw`, where an address is a `u64` | Natively |
 | `copy`, `copy_up`, `fill`, the processor check, one stub for each Windows function, the kernels of increment 8 | Assembly text, `runtime/raw.s` | Natively |
 | `_start`, since it calls the program's initializers | Printed by the backend | Natively |
 | Loads, stores and count changes | Printed in place | Natively |
@@ -2339,6 +2410,26 @@ four numbers, in both types and both ways.
   an internal error. Its call graph has no cycle (section 8). Walking a value uses a work list on
   the heap.
 - Only the runtime functions that a program reaches are printed.
+- **The digits of a float come from exact integers,** without tables: four numbers of at most 36 digits
+  of 32 bits each, in a fixed block of the runtime's variables. So this part is Efe on `raw`, and is
+  tested natively. `parse` and format specs can use the same block. A prototype on lists gave the
+  interpreter's text for all 8,320 numbers tried, with at most 34 such digits (run; the
+  [record](../implementations/2026-12-26-increment-2-rules.md) says which).
+- **Float `%`** needs no memory and no table. A prototype on `u64` gave the interpreter's bits in all
+  120,289 cases tried, with all NaNs counted as equal (run).
+
+### Constants of the runtime, from increment 8 on
+
+The math functions have 34 globals such as `pub let FACT3: f64 = f64_from_bits(…);`, and nine tables of
+type `tensor[u64; _]`. The runtime has no other globals and no tensors.
+
+- **A global of the runtime is a constant.** Its body is a constant, or `from_bits` of one, and the
+  backend prints the number where it is used. So no initializer of the runtime runs.
+- **A table** is a global array of `u64` constants. It goes to `.rdata` as `const.<n>`, without a header.
+  Only `math.parts.at` may take one, and the backend replaces its call with a load. Anything else is
+  refused.
+
+So the source of the math functions stays as it is, and the interpreter tests the same files.
 
 ### How `raw.s` joins the text
 
@@ -2753,13 +2844,13 @@ stderr, exit status and files, byte for byte.
 | # | Adds | Compared on |
 |---|---|---|
 | 1 | **First executable.** `raw`, so the runtime is Efe from the start; `i64`, `u64`, `u8`, `bool`, and conversions between the first three; printing them and constant text; errors with places and notes; the call limit; stack probes; unwind tables | Constants, recursion, each overflow, 1,000 and 1,001 calls, a large frame |
-| 2 | **Scalars and flow.** The other scalars but the narrow floats; ranges, `match`, globals, bits, conversions, weak numbers; the block limit | Generated scalar programs, and each error at the edges of each type |
-| 3 | **Memory and text.** The allocator, counts, moves, and `str`. **Text on a console:** `write_letters`, and what goes with it in section 11. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times. A program started on a console can still write to a file |
+| 2 | **Scalars and flow,** in [six steps](#what-increment-2-needs). The other scalars but the narrow floats; ranges without an object, `match`, globals, bits, conversions, weak numbers, `**` on integers; the block limit | Generated scalar programs, and each error at the edges of each type |
+| 3 | **Memory and text.** The allocator, counts, moves, `str`, and ranges with an object ([section 7](#where-a-range-is)). **Text on a console:** `write_letters`, and what goes with it in section 11. `parse` and `to_bits` for all six float types, since the backend calls `parse_bf16` and its like for constants, and compiles itself in increment 6. A narrow number is only its bits until 8 | Appending 200,000 times takes twice as long as 100,000, not four times. A program started on a console can still write to a file |
 | 4 | **Records and lists.** Structs, enums, lists, generic functions, `==` and printing of all of them | `examples/enums.efe`. A list of 1,000,000 nodes, built, compared, printed and freed, at 32 bytes a node |
 | 5 | **Maps and files.** Also `main` with arguments and `Result`, and D11's tensor operations | **The IR reader, compiled natively, reprints every golden** |
 | 6 | **Self-compilation.** What the backend's own source still needs, listed from its IR | The compiler compiled by itself gives its own bytes again |
 | 7 | **Gradual code.** `unknown`, checks, methods by name | The untyped twins that the seed's fuzzer generates, without tensors and layers |
-| 8 | **Tensors.** All shapes and types, the kernels, the narrow floats, sizes as variables | `examples/hello.efe`, and the rules of section 10 with special values |
+| 8 | **Tensors.** All shapes and types, the kernels, the narrow floats, sizes as variables; the math functions, also for single numbers, and `**` on floats | `examples/hello.efe`, and the rules of section 10 with special values |
 | 9 | **Layers and random numbers** | The forward passes of both examples |
 
 - **Before increment 3,** whatever the second independent check finds in section 6 is corrected (the
@@ -2949,18 +3040,63 @@ with 520 homes tests that the size is computed right, and one with 8,200 is run 
 `_start`, `main` and the runtime need more than the 10,304 bytes that 65,968 leaves, the test takes
 the largest frame that the backend accepts.
 
+### What increment 2 needs
+
+**Six steps, each a pull request of its own** (decision 351), in this order. The first two can be written
+while the SSE instructions, row 8 of [the order](compiler.md#the-order-of-the-pull-requests), are in review.
+
+| Step | What | Needs | Tests |
+|---|---|---|---|
+| **1. Whole numbers** | `i4` `i8` `i16` `i32` `u16` `u32`; conversions between all integers and `bool`; `&` `\|` `^` `<<` `>>` `!`; `abs`; `wrapping_…`; `to_bits` and `from_bits` of integers; integer `**`; `rt.fail.outside`. **An untyped constant as a shift count** belongs here, since `x << 3` has one | Increment 1 | As increment 1's: each op and type at 0, 1, both limits and beside them, with results from Rust in 128 bits. Every pair of `i4`. `**` on both sides of 2^63, 2^64 and 2^127. Shift counts -1, 0, width - 1, width and the largest `u64`. Planted faults: a wrong width, `sar` for `shr`, a range check left out |
+| **2. `match`, `for`, blocks** | Integer and `bool` patterns; loops; ranges without an object, also with untyped constants as bounds; the block counter. No program is refused for its blocks any more | Step 1, for the narrow types | Each kind of block of [section 9](#limits) at exactly 5,000 and at one more, and the empty `for`. The programs that increment 1 refused for their blocks now stop as in the seed. Loops to the last number of each type. The three range errors, and their order. Goldens show no counter where the bound is at most 5,000. A range that needs an object is refused with its place |
+| **3. Globals and weak integers** | Two words, codes 17 and 18, both marks, `adapt`, `match` on a weak number; globals of all types so far | Steps 1 and 2 | The table of [section 10](#integers). Weak numbers out of an `if` in a global: into a type that holds them and one that doesn't, above `i64`, and by `/`. The order of initializers that print. Errors, 1,000 and 1,001 calls, and 5,000 and 5,001 blocks in one. The scan's rule for the second word of a global |
+| **4. `f32` and `f64`** | Arithmetic, comparisons, `%`, conversions, constants, rounding, `sqrt`, weak floats. `print` of a float is still refused, and so is an error that shows one | Step 3 and the SSE instructions | **Through `to_bits`, so it doesn't wait for printing.** Special values in every op, all NaNs counted as equal. The constants beside a halfway point. The largest integers into floats. The least numbers are kept. `round`, `floor`, `ceil` and `%` against the seed on random bits |
+| **5. The text of floats** | `print` of `f32`, `f64` and weak floats, and the errors that show one | Step 4 | Every power of 2 of both types, the limits 1e-4 and 1e16, the smallest and largest numbers, random ones in each run, and 1,000,000 by hand in release |
+| **6. Generated programs** | Increment 1's generator, with everything of increment 2 | Steps 1 to 5 | Two programs in every run, natively against the interpreter; each error below is dealt once; the list of covered forms against the table below; 100 and more by hand |
+
+Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
+planted faults, and the whole suite.
+
+**What generated code calls,** beside the functions of increment 1. The names and arguments are a
+proposal, and a step may change them. The texts are the seed's, and may not differ (each run).
+`rt.fail.small` is too narrow for the new types: `x * x` for a `u32` of 4294967295 is
+18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits.
+
+| Function | Message, after `runtime error: ` | Hint |
+|---|---|---|
+| `rt.fail.outside(op, code, negative: bool, high: u64, low: u64)` | `` `op` overflows `T`: N is outside L to H ``, for any type and any N of up to 128 bits | One of the three below |
+| `rt.fail.operands(…)`, for a power past 128 bits and a product past 2^127 - 1 | `` `10 ** 40` overflows `i64`, which holds L to H ``. With two weak sides it names `i64` | The third below |
+| `rt.fail.negative_power(…)` | `an integer can't be raised to a negative power: 2 ** -1` | `` convert to a float first, as in `f32(x) ** -1.0` `` |
+| `rt.fail.shift(…)` | `` shift count 64 is out of range for `i64`, which has 64 bits: it must be 0 to 63 ``, or `a shift count can't be negative: -1` | None |
+| `rt.fail.convert(code, payload, to)`, for `convert`, `adapt` and `global.get` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | None. With the mark of a bit operation: `` an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u8(0x0F)` ``, with the name of the target type |
+| `rt.fail.convert_float(bits, to)` | As in [section 10](#floats) | None |
+| `rt.fail.adapt_float(bits, to)` | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
+| `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` `` |
+| `rt.fail.range_open()`, `range_first(…)`, `range_last(…)` | As in [section 7](#loops-over-a-range) | None |
+| `rt.fail.blocks()` | As in [section 9](#limits) | There too |
+| `rt.print.f32(bits)`, `rt.print.f64(bits)`, `rt.print.weak(code, payload)` | No error: they print as in [section 10](#floats) | |
+
+**The hint of an overflow** depends on the type T and the exact number N. These rules replace the table
+of increment 1, and agree with it for its types:
+
+| When | Hint |
+|---|---|
+| T has less than 64 bits, and N fits `i64` | `` convert to a wider type first, as in `i64(x)` `` |
+| Otherwise, if `i64` or `u64` holds N | `` convert first to a type that holds it, as in `u64(x)` ``, or `i64(x)` for an N below 0 |
+| Neither holds it | `` no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable `` |
+
 ### Every form of the IR, and its increment
 
 | Increment | Ops | Built-ins | Constants, patterns, functions, types |
 |---|---|---|---|
 | 1 | `convert` between `i64`, `u64` and `u8`; `const` `call` `return` `if` `while` `condition` `yield` `local.get` `local.set` `unreachable` `print` `neg` `not` `add` `sub` `mul` `div` `rem` `eq` `ne` `lt` `gt` `le` `ge` | | Integer, `bool`, string (to print) and unit constants; item functions; known element types, `str`, `()`, `never` |
-| 2 | `global.get` `convert` `adapt` `range` `for` `match` `pow` `bitand` `bitor` `bitxor` `shl` `shr` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul` | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers; `{integer}` `{float}`, `range` |
-| 3 | `index` of `str`, `convert` to `str` | `len` `format` `parse` | String patterns |
+| 2 | `global.get` `convert` `adapt` `range`, one that has no object, `for` `match` `pow` on integers, `bitand` `bitor` `bitxor` `shl` `shr`. Without `f16`, `bf16`, `f8e4m3`, `f8e5m2` | `abs` `sqrt` `round` `floor` `ceil` `to_bits` `from_bits` `wrapping_add` `wrapping_sub` `wrapping_mul`, without the same four types | Float constants; patterns `a..b`, `a..`, `..b`, integers, `bool`, `_`; global initializers of the types so far, `str` and `()` too; `{integer}` `{float}`, `range` |
+| 3 | `index` of `str`, `convert` to `str`, ranges with an object | `len` `format` `parse`, `to_bits` of the narrow floats | String patterns |
 | 4 | `list.new` `index` `index_set` `field` `field_set` `struct.new` `enum.new` | `push` `pop` `insert` `remove` `last` `concat` `chars` | Variant patterns; struct, enum, list types, type variables; bounds `eq` and `key` |
 | 5 | `map.new` `array` | `get` `has` `keys` `values` `read_text` `read_bytes` `write_text` `write_bytes` `bytes` `from_utf8` `from_utf8_lossy` `print_text` | Map types; `u8` and `bool` tensors of rank 1 |
 | 6 | Nothing new is known | | |
 | 7 | `check` `check.call` `call.method` `field %u.?f` `field_set %u.?f` `and_then` `or_else` | | `unknown`, unknown element types; reasons `annotation` `scalar_logic` `dropped_tail` `dropped_return` `field` `return` `item`; bounds `float` `int` `number` |
-| 8 | `dim` `matmul` `and` `or` | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
+| 8 | `dim` `matmul` `and` `or`, `pow` on floats | `exp` `log` `sin` `cos` `tanh` `relu` `gelu` `sigmoid` `softmax` `sum` `mean` `max` `min` `norm` `argmax` `zeros_like` `ones_like` `finite` `transpose` `reshape` `zeros` `ones` `expand` `maximum` `minimum` `cross_entropy` `embed` `unembed` `load_idx` `load_bytes` | Option `axis`; all tensor types, element-type and rank variables, known, unknown and named sizes; reasons `loaded` `loaded_bytes` |
 | 9 | `layer.new` `dim.unbound` | `normal` `uniform` `randint` `sample` `parameters` | Options `mean` `std` `low` `high` `temperature`; methods, member initializers; members `param` and `buffer`; layer and `own` types |
 | Later | `grad` | | |
 
@@ -3118,6 +3254,10 @@ The review read this text as it stood at f41bc70. `main` has decided more since,
 | 313 | The value alone decides whether a weak integer is an `i64` or a `u64` | In sections [4](#4-values) and [10](#10-numbers), needed from increment 2 on |
 | 314 | Weak arguments, and weak items of containers, settle an element type `E` together, and then have it | To work in with increments 7 and 8 |
 | 315 | `@` on integers is exact, and its error names the exact number | **The rule here is out of date.** [Section 10](#exact-integer-sums) says what increment 8 has to meet |
+| 348 | `**` on floats comes with increment 8, after the math functions and the interpreter's switch to them | In sections [10](#floats), [11](#constants-of-the-runtime-from-increment-8-on) and [12](#the-increments) |
+| 349 | The SSE instructions of increment 2 come in a pull request of their own | In section 12 |
+| 350 | A range that needs an object is refused until the increment that brings it | In [section 7](#where-a-range-is) |
+| 351 | Increment 2 comes in six steps, and copies the interpreter where this text was silent | In sections 4, 7, 9, 10, 11 and [12](#what-increment-2-needs) |
 
 ### Risks
 

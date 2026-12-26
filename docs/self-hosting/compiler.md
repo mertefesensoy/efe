@@ -69,7 +69,24 @@ comes next.
 | 5 | **The assembler,** with its reader of the text | 1 | The findings of the check of its parser are fixed first, and the three planted breaks are now noticed. `assembly.md` lists what isn't written yet: 28 instructions with 60 forms, and the table of AVX2 and F16C forms. A test shows that each of them gives an error with its place. It merges without them. |
 | 6 | **The check against `llvm-mc`** | 5, whose test files it reads, `functions.txt` too | A Rust test, without Python, that a normal run ignores, with the reason in its text. A workflow of its own installs LLVM and runs it. There it fails if `llvm-mc` is missing or has another version than the pinned one, or if it compares 0 cases. `ci.yml` keeps installing nothing but Rust. #42 closes when this has merged. |
 | 7 | **The backend's increment 1** (#46) | 4 and 5 | Its copies of the reader, the assembler and the writer go when it takes `main` in |
-| 8 | **The math functions** | 1 | Increment 2 of the backend needs them |
+| 8 | **The assembler's SSE instructions** for single numbers: 22, with 46 forms | 5 and 6 | The check against `llvm-mc` compares each new form. They leave the list of what isn't written yet in `assembly.md`. The other 6 of the 28 stay on it, since nothing needs them yet. |
+| 9 to 14 | **The backend's increment 2,** in [six steps](backend.md#what-increment-2-needs), each a pull request of its own | 7, and each the one before it. 12, the step with `f32` and `f64`, also needs 8 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
+| 15 | **The math functions** | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
+| 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
+
+15 and 16 can be prepared beside 9 to 14, since only increment 8 needs them (decision 348).
+
+**The switch may change the last digits of some printed results.** `4117.0_f32 ** 2.0` prints 16949690.0
+on Windows today, and 16949688.0 after it. So its pull request says what happens to every expected
+result:
+
+- **No golden changes,** and none of the pinned copies. They are the text of trees, types and IR, and
+  `**` stays an op in the IR, so no golden holds a computed result. If one does change, that is an error
+  in the pull request.
+- **An expected number in a test, a document or an example that does change** is listed with its old and
+  its new value. The new one is checked against the exact result, not only copied from the output. No
+  tolerance gets wider.
+- **After it, all three systems must print the same,** so a test may compare their bits.
 
 Release packaging returns once the toolchain is independent.
 
