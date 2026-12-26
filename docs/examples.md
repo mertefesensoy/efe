@@ -9,10 +9,12 @@ and run them from the folder `efe`.
 | [`learn.efe`](../examples/learn.efe) | A model that learns four numbers | Under a second | None |
 | [`strings.efe`](../examples/strings.efe) | Text, tables and bits | Under a second | None |
 | [`enums.efe`](../examples/enums.efe) | A small calculator, with enums and `match` | Under a second | None |
-| [`mnist_mlp.efe`](../examples/mnist_mlp.efe) | A network that reads handwritten digits | @MNIST | [MNIST](reference.md#training-on-mnist), 11 MB |
-| [`tiny_transformer.efe`](../examples/tiny_transformer.efe) | A transformer that writes text | @TT | [Tiny Shakespeare](reference.md#training-on-tiny-shakespeare), 1 MB |
+| [`mnist_mlp.efe`](../examples/mnist_mlp.efe) | A network that reads handwritten digits | About 12 seconds | [MNIST](reference.md#training-on-mnist), 11 MB |
+| [`tiny_transformer.efe`](../examples/tiny_transformer.efe) | A transformer that writes text | About 7 minutes | [Tiny Shakespeare](reference.md#training-on-tiny-shakespeare), 1 MB |
 
-The times are from one laptop with an Intel Core i7-13650HX and Windows 11, with nothing else running.
+The times are from one laptop with an Intel Core i7-13650HX and Windows 11, with nothing else running. They depend a lot
+on the processor, and on which of its cores the system chooses: tied to one of the fast cores, `mnist_mlp.efe` took 6 seconds
+and not 12.
 
 The last digits of a number can differ between systems, because Efe uses each system's own functions for `exp`, `log`, `**` and a
 few others. The demo in the README was recorded on Linux. On Windows, one of its 16 losses ends in other digits.
@@ -113,7 +115,10 @@ efe run examples/mnist_mlp.efe
 These are the lines with its share of right answers:
 
 ```text
-@M
+before training test_accuracy: 0.1082
+epoch 1 test_accuracy: 0.9215
+epoch 2 test_accuracy: 0.9392
+epoch 3 test_accuracy: 0.9495
 ```
 
 ## tiny_transformer.efe

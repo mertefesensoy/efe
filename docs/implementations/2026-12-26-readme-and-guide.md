@@ -69,7 +69,11 @@ cargo test -p efe_cli --test docs
 - Eleven faults were planted in the pages, such as a wrong number, a missing line, a module without its name and an example that
   isn't listed. The test noticed each one.
 - Each exercise of the guide that asks "what happens?" was tried.
-@TIMES
+- Both long examples were timed on an Intel Core i7-13650HX with nothing else running, on 2026-12-26: `mnist_mlp.efe` took 11.9
+  to 12.5 seconds, and `tiny_transformer.efe` 7 minutes 21 seconds. The build of 2026-12-17 ran in turn with the new one and wasn't
+  faster: 12.1 to 14.0 seconds for MNIST, and 53.6 and 54.7 seconds against 53.0 and 53.2 for 300 steps of the transformer. Tied to
+  a fast core of the processor, MNIST took 6.4 seconds and the 300 steps 35. The reference's 3 minutes 50 seconds are from
+  2026-12-17. Why that run was so much faster isn't known.
 
 **Not covered:** the installation on macOS and on a computer without Rust. The test runs on all three systems in CI, but
 nobody has followed the guide there by hand. The two examples with data are checked in CI, and run only by hand.

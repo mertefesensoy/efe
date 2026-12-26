@@ -90,10 +90,10 @@ Run them from the folder `efe`, as in `efe run examples/learn.efe`.
 | [`hello.efe`](examples/hello.efe) | A first layer, a loop and `print` | Under a second | None |
 | [`strings.efe`](examples/strings.efe) | Counting words, and packing bits | Under a second | None |
 | [`enums.efe`](examples/enums.efe) | A small calculator for formulas in text, with enums and `match` | Under a second | None |
-| [`mnist_mlp.efe`](examples/mnist_mlp.efe) | A network that reads handwritten digits, 95% of them correctly | Half a minute | [MNIST](docs/reference.md#training-on-mnist) |
-| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | A small transformer that learns to write text in the style of Shakespeare, letter by letter, still with many invented words | Four minutes | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
+| [`mnist_mlp.efe`](examples/mnist_mlp.efe) | A network that reads handwritten digits, 95% of them correctly | About 12 seconds | [MNIST](docs/reference.md#training-on-mnist) |
+| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | A small transformer that learns to write text in the style of Shakespeare, letter by letter, still with many invented words | About 7 minutes | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
 
-The times are from one laptop with an Intel Core i7-13650HX. The links under "Data" show how to download it.
+The times are from one laptop with an Intel Core i7-13650HX, with nothing else running. The links under "Data" show how to download it.
 [The examples page](docs/examples.md) says more about each one, and shows what it prints.
 
 ## What doesn't work yet

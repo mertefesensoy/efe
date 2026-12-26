@@ -1712,8 +1712,13 @@ steps and then decaying as `1/sqrt(step)`, gradients clipped to norm 1.
 Batches of 16, 3,000 steps.
 
 On an Intel Core i7-13650HX under Windows 11 (rustc 1.95.0; one thread)
-the run takes about 3 minutes 50 seconds: 13.4 steps per second, plus 3
-seconds to load and measure the text and 4 to evaluate and write.
+the run took about 3 minutes 50 seconds on 2026-12-17: 13.4 steps per second,
+plus 3 seconds to load and measure the text and 4 to evaluate and write. On
+2026-12-26, with nothing else running, it took 7 minutes 21 seconds. The
+interpreter didn't get slower in between: 300 steps took 53.0 and 53.2 seconds
+with the new version, and 54.7 and 53.6 with the one of 2026-12-17. The
+processor has fast and slow cores, and Windows chooses. Tied to a fast core,
+those 300 steps took 35 seconds, and the MNIST example took 6.4 seconds and not 12.
 
 | Measure | Seed 0 (default) | Seed 1 | Seed 2 |
 |---|---:|---:|---:|
