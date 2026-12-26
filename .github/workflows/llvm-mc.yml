@@ -1,0 +1,49 @@
+# Compare Efe's assembler with LLVM's `llvm-mc`, byte for byte. LLVM is only a
+# reference, and only here: nothing in the toolchain uses it, and ci.yml installs
+# nothing but Rust. The comparison is a Rust test that a normal run leaves out
+# (crates/efe_cli/tests/asm_llvm.rs).
+name: llvm-mc
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The same as in ci.yml.
+  RUST_VERSION: 1.95.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bytes:
+    name: bytes of llvm-mc
+    # Its package llvm-22 is LLVM 22.1.2. The test has the pinned version and fails
+    # for any other, so an update of the package shows up as that.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-22
+          /usr/lib/llvm-22/bin/llvm-mc --version
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Compare
+        env:
+          EFE_LLVM_MC: /usr/lib/llvm-22/bin/llvm-mc
+          CARGO_TERM_COLOR: never
+        # A run of 0 tests passes too, so the last line looks for some.
+        run: |
+          cargo test --locked -p efe_cli --test asm_llvm -- --ignored --nocapture 2>&1 | tee result.txt
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored' result.txt
