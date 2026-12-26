@@ -1,6 +1,10 @@
 //! Runs what the native backend makes, and compares it with the interpreter: stdout, stderr
 //! and the exit status, byte for byte. Nothing expected is written down here, except where the
 //! interpreter has another text or none: an error of stdout, and a fault in the runtime.
+//!
+//! A debug build runs only a few of these tests, because the backend and the assembler run in the
+//! interpreter, which is slow there. CI runs all of them in a release build with Rust's overflow
+//! checks on, so an overflow in the interpreter still shows (decision 343).
 #![cfg(windows)]
 
 mod backend_common;
@@ -159,6 +163,7 @@ fn output(command: &mut Command) -> Output {
 /// A program that never ends is ended after its time, with its name. Another one of the same
 /// file runs on.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn ends_a_program_that_never_ends() {
     let src = "fn main() {\n    print(\"started\");\n    while true { }\n}\n";
     let folder = folder("endless");
@@ -365,6 +370,7 @@ fn slice() {
 
 /// The limit of 1,000 calls, on both sides, in each way to get there.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn limits() {
     let src = text(&file("limits.efe"));
     assert_eq!(src.matches(WHICH).count(), 1);
@@ -385,6 +391,7 @@ fn limits() {
 /// A chain of 1,000 calls without a cycle, and one of 1,001. Both are in one program, so it
 /// counts.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_long_chain() {
     let source = |which: &str| {
         let mut src = which.to_owned();
@@ -404,6 +411,7 @@ fn a_long_chain() {
 /// ones that the backend accepts run natively too, but for the large ones. `backend_text.rs`
 /// has the refusals.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn blocks() {
     run_blocks("blocks", false);
 }
@@ -451,6 +459,7 @@ const ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
 /// report of the 1,001st. Without the probes it crashes. `backend_text.rs` looks at this text
 /// too, because a probe that is one or two pages short makes no difference here.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn frames() {
     let src = text(&file("frames.efe"));
     assert_eq!(src.matches(WHICH).count(), 1);
@@ -490,6 +499,7 @@ fn frames() {
 /// A program that can need exactly the 64 MiB that it has, down to the report of its 1,001st
 /// call.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn needs_all_of_the_stack() {
     let src = "fn f(n: i64) -> i64 {\n    if n == 0 { 0 } else { f(n - 1) + 1 }\n}\n\n\
         fn main() {\n    print(f(999));\n    print(f(1000));\n}\n";
@@ -640,6 +650,7 @@ fn fits(op: usize, of: usize, a: i128, b: i128) -> bool {
 
 /// Every op on every pair of edges: what fits in one run, and each error in a run of its own.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn numbers() {
     let src = text(&file("numbers.efe"));
     let flow = text(&file("flow.efe"));
@@ -929,6 +940,7 @@ fn reports() {
 /// line end, and the function that calls the failing one is in a module too. Both calls on
 /// the way there stand in line 11, each of its own file.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_from_two_files() {
     let source = |which: &str| {
         let main = format!(
@@ -997,6 +1009,7 @@ fn internal(file: &str, part: &str) -> String {
 /// A check in the runtime itself that fails says where, and then where the program was. What
 /// the `print` had by then goes to stdout, and not to stderr with the report.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_an_internal_error() {
     let space = ("print.efe", "output.byte(32);", "output.byte(32 - 33);");
     let want = "status Some(3)\na".to_owned()
@@ -1012,6 +1025,7 @@ fn reports_an_internal_error() {
 /// line, and no line is empty. What a `print` has left on stdout doesn't count, and neither
 /// does it matter whether there is a stdout, or whether the buffer went out just before.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn a_second_report_starts_on_a_new_line() {
     let src = "fn add(a: i64, b: i64) -> i64 { a + b }\n\nfn main() {\n    \
         print(\"a\", \"line\");\n    add(-9223372036854775807, -2);\n}\n";
@@ -1081,6 +1095,7 @@ fn a_second_report_starts_on_a_new_line() {
 
 /// One that fails while another is reported ends the program all the same.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_a_second_internal_error() {
     let space = ("print.efe", "output.byte(32);", "output.byte(32 - 33);");
     let digits = (
@@ -1094,6 +1109,7 @@ fn reports_a_second_internal_error() {
 
 /// Without a place, there is only the first line.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn reports_an_internal_error_at_the_end() {
     let finish = (
         "start.efe",
@@ -1109,6 +1125,7 @@ fn reports_an_internal_error_at_the_end() {
 /// Constants on both sides of what an instruction can hold, as an argument, as an operand of
 /// `+`, and in a comparison.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn prints_numbers() {
     let numbers = [
         "0",
@@ -1142,6 +1159,7 @@ fn prints_numbers() {
 
 /// Constant texts, and an end with status 0.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn prints_texts() {
     let src = "fn main() {\n    print(\"a text\", \"\\t and \\\"more\\\": é 🦀\\n\");\n    \
         print(\"\");\n    print(größe: \"last\", b: \"\");\n}\n";
@@ -1154,6 +1172,7 @@ fn prints_texts() {
 /// is a line end, then a space, so that a text and a line end find it full. Then a text is cut
 /// at its end, and one is larger than the whole buffer.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn prints_more_than_the_buffer_holds() {
     let letters = |n: usize| -> String { ('a'..='z').cycle().take(n).collect() };
     let src = format!(
@@ -1193,6 +1212,7 @@ fn some_output(which: &str) -> Program {
 
 /// Stdout or stderr that can't be written, and one file for both.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn streams() {
     let cases = Cases::new("streams", &some_output);
     let note = cases.folder.join("read-only.txt");
@@ -1263,6 +1283,7 @@ fn streams() {
 /// ends quietly. If both went out together before the report, the reader would still be there,
 /// and the status would be 3.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn stdout_goes_out_after_each_print() {
     const QUIET: (Option<i32>, bool) = (Some(0), false);
 
@@ -1304,6 +1325,7 @@ fn stdout_goes_out_after_each_print() {
 /// Each `print` is one write, also with a line end inside. Here Windows takes only writes of 4
 /// bytes, so one in parts would stop the program, and so would two prints together.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn writes_each_print_at_once() {
     let four = (
         "raw.s",
@@ -1317,6 +1339,7 @@ fn writes_each_print_at_once() {
 
 /// Windows may take fewer bytes than asked.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn writes_in_small_parts() {
     let few = (
         "raw.s",
@@ -1329,6 +1352,7 @@ fn writes_in_small_parts() {
 /// Windows says that it took no byte, and gives no reason. The bytes are there all the same,
 /// because here only the answer is wrong.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn stops_if_nothing_is_written() {
     let none = ("raw.s", "  mov eax, dword ptr [rbp - 16]", "  mov eax, 0");
     assert_eq!(
@@ -1340,6 +1364,7 @@ fn stops_if_nothing_is_written() {
 /// A program without a stdout: Windows gives it no handle, or one that it doesn't accept
 /// itself, which is error 6. What it prints is lost, and that is no error.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn runs_without_stdout() {
     for (test, line) in [("handle-0", "  mov eax, 0"), ("handle-1", "  mov rax, -1")] {
         let old = "  call qword ptr [rip + __imp_GetStdHandle]";
@@ -1351,6 +1376,7 @@ fn runs_without_stdout() {
 /// Windows has two numbers for a reader that is gone. The pipe of `streams` gives 232, and
 /// this one 109. The bytes are there all the same, because here only the answer is wrong.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn ends_quietly_without_a_reader() {
     let failed = (
         "raw.s",
@@ -1403,6 +1429,7 @@ fn.walk:
 /// Windows that started the thread. The frames are of each kind: less than a page, with a probe,
 /// and with the loop of probes.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn walks_the_stack() {
     let src = "fn walk() { }\n\n\
         fn small(n: i64) -> i64 {\n    if n == 0_i64 { walk(); 0_i64 } else { page(n - 1_i64) + 1_i64 }\n}\n\n\
@@ -1476,6 +1503,7 @@ fn exception_table(exe: &[u8]) -> Vec<(u64, u64)> {
 /// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run random_programs` runs
 /// others.
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
 fn random_programs() {
     let samples: Vec<Sample> = seeds().into_iter().map(sample).collect();
     // Two at once. The assembler needs most of the time.

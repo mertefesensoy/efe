@@ -32,6 +32,7 @@ sides of different types, which only hand-written IR has.
 | `crates/efe_cli/tests/backend_common/whole.rs` | New. Makes the test programs from tables, with what they have to print by 128-bit arithmetic in Rust |
 | `crates/efe_cli/tests/backend_run.rs`, `backend_text.rs`, `backend_files/` | The tests of section 6 |
 | `docs/self-hosting/backend.md` | The names of the runtime's functions, and `**` by steps |
+| `.github/workflows/ci.yml`, `docs/reference.md` | All tests of the backend in the release step, with overflow checks (decision 343) |
 
 ## 3. Implementation Approach
 
@@ -187,6 +188,16 @@ So `cargo test` takes about 35 s longer, a little more than the 30 s that were a
 (44 and 45 s in debug), and `the_text_of_whole_numbers`, `whole_powers` and `refuses_two_types_in_one_op` of `backend_text` (25 and 29 s). By the table below it would still notice all 48 planted faults,
 but 14 of them only by the golden: those of shifts, `wrapping_…`, `abs`, and conversions. With `all_bits` and `all_conversions` too, each fault but "two types let through" is noticed by a test that compares results. That takes 58 and 58 s for `backend_run` instead of 44 and 45, and is what this record recommends. What it would miss of increment 1 wasn't tried.
 
+**Decided by the owner on 2026-12-26 (decision 343):** the larger of the two proposals. `cargo test` keeps those seven tests of `backend_run` and three of `backend_text`. All others are left out of a debug build, and CI's release step runs
+every test of both files with the overflow checks on. To run them by hand, in Bash:
+
+```text
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text -- --include-ignored
+```
+
+On the same machine, one run each, building not included: the ten tests took 81 s in debug, 47 for `backend_run` and 29 for `backend_text`. All 89 tests of both files took 209 s in release with the overflow checks, 156 and 50. All passed.
+CI's step for the depth limits stays an ordinary release build, because that is what users get. So CI builds in release twice.
+
 **What a debug build notices and a release build doesn't:** an overflow in the Rust code of `efe`, which the overflow checks bring back, and one `debug_assert!`, in `crates/efe_cli/src/modules.rs` (read: the only one
 outside of tests). It stands where every program is compiled, so the other tests of `cargo test` still reach it in debug. That a debug build uses the stack differently is assumed, not looked at.
 
@@ -330,7 +341,6 @@ The bit operations of this step compile for programs, but aren't in that list, s
 
 **Open questions**
 
-- **For the owner: which of these tests `cargo test` runs, and which only CI's release step.** The times and a proposal are in section 6.
 - **For whoever does step 3:** whether the check of an untyped constant count should move to the compiler once a weak number may be a count. Today it stays in the program (backend-32), and a constant of 2^63
   or more in a `let` reaches it, or -2^63.
 - **For whoever does step 2:** whether `facts.efe` should check the result types of ops, and the range of untyped constants. Without that, IR written by hand can compile into a wrong program (section 6).

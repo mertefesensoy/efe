@@ -28,7 +28,7 @@ the fix of F19, packed `list[u8]`, the executable writer, the assembler, its che
 increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
 numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
 what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 353. 343 to 346 are reserved for the toolchain's next PRs.
+number is 353. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2501,6 +2501,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      checked while compiling. For a power past 128 bits the interpreter's hint was wrong and `backend.md`
      right, so the interpreter changed (#60). Record: `2026-12-26-backend-whole-numbers.md`, with the
      decisions backend-31 to backend-37 on how whole numbers are built.
+343. **`cargo test` keeps ten tests of the native backend, and CI's release step runs all of them,** the
+     owner, 2026-12-26, for the time that CI takes. That step has Rust's overflow checks on, which a
+     release build lacks otherwise. After a change of the backend, the assembler or the runtime, run
+     it by hand too; the command is in `docs/reference.md`. Record: `2026-12-26-backend-whole-numbers.md`.
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a

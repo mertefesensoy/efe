@@ -3038,10 +3038,12 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text -- --include-ignored
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command.
+In PowerShell, set `$env:RUSTDOCFLAGS = "-D warnings"` before the last command, and
+`$env:CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS = "true"` before the one above it.
 Give the exact commands, the revision, the system, the seed, the results and what
 is still missing in the PR.
 
@@ -3056,7 +3058,9 @@ is still missing in the PR.
   can't turn `main` red with no code change. Raise it on purpose. Then the
   interpreter's depth-limit tests run again in a release build, to show they
   stop at the same points there, and so do its tests of zeros. The IR reader's
-  tests run there too, with the rule files that are too slow in debug.
+  tests run there too, with the rule files that are too slow in debug. All tests of
+  the native backend run in a release build of their own, with Rust's overflow checks
+  on. `cargo test` has only ten of them, because they are slow in debug.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
