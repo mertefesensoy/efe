@@ -21,7 +21,7 @@ programming language. The name is settled and final (decision 89): write
 come as draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has
 their order and what each one needs. The first six are done: the documents, the fix of F19, packed
 `list[u8]`, the executable writer, the assembler and its check against `llvm-mc`. The next free
-decision number is 348. 340 to 346 are reserved for the tracks' next PRs, which bring them.
+decision number is 352. 340 to 346 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2438,7 +2438,8 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      its place. The check against `llvm-mc` is a Rust test without Python, in a PR and a
      workflow of its own, and it never skips silently. `docs/self-hosting/compiler.md`
      says what each PR needs. A rule of `assembly.md` or `object.md` changes only with the
-     owner's decision. Record: `2026-12-25-toolchain-documents.md`.
+     owner's decision. Record: `2026-12-25-toolchain-documents.md`. Decisions 348, 349 and 351 change
+     what comes after the backend's increment 1.
 322. **The backend's design,** the owner's answers D1 to D11 in
      `docs/self-hosting/backend.md`, section 2: the module `raw`, plain reference counts
      with moves, two words for `unknown`, the interpreter's limits and error texts, SSE2
@@ -2488,6 +2489,23 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      `return` ran before and are refused now. The owner's condition is that a program that
      runs may be refused only for something in code that never runs.
      Record: `2026-12-25-settled-later.md`.
+348. **`**` on floats comes with the backend's increment 8, not 2,** the owner, 2026-12-26. In increment
+     2 it couldn't print what the interpreter prints, which uses the system's C library, and nothing in
+     the compiler needs it. The math functions become row 15 of the order in
+     `docs/self-hosting/compiler.md`. The interpreter's switch to them is row 16, a PR of its own. It may
+     change the last digits of printed results, but no golden. Both can be prepared beside increment 2.
+     This changes the order of decision 321. Record: `2026-12-26-increment-2-rules.md`, also for 349 to 351.
+349. **The 22 SSE instructions that increment 2 needs, with 46 forms, are a PR of their own,** the owner,
+     2026-12-26: row 8 of the order, after the check against `llvm-mc`, which compares them, and before
+     the step with `f32` and `f64`. The assembler's PR stays as it is.
+350. **A range that needs an object is refused until the increment that brings it,** the owner,
+     2026-12-26: one in a `let mut`, from an `if` or a `match`, or in a global comes with 3, one that a
+     generic function takes or gives back with 4, and one of an untyped function with 7. A range that
+     only a `for`, a `print` or a slice of the same function reads directly has no object.
+351. **Increment 2 comes in six steps, each a PR of its own, and copies the interpreter where the design
+     was silent,** the owner, 2026-12-26: the order of a loop's errors, what opens a block, how floats
+     print, and all error texts, also the one at 2^63 and 2^64, which lacks the `.0`. In
+     `docs/self-hosting/backend.md`, sections 4, 7, 9, 10 and 12.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
