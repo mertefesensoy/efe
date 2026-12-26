@@ -378,20 +378,21 @@ fn overflow_expr(symbol: &str, x: i128, y: i128, d: Dtype) -> Fail {
     .hint(wider_hint(None, d))
 }
 
-/// What to convert to before an operation that overflowed `d`, given the
-/// result when known: a wider integer type that holds it, or, past every
-/// integer type (`u64` is the widest), a float.
+/// What to convert to before an operation that overflowed `d`: a wider integer
+/// type that holds the result, or, past every integer type (`u64` is the
+/// widest), a float. `None` is a result that 128 bits don't hold, so no
+/// integer type does.
 fn wider_hint(value: Option<i128>, d: Dtype) -> String {
     let fits = |t: Dtype| {
         let (lo, hi) = crate::value::int_range(t);
-        value.is_none_or(|v| (lo..=hi).contains(&v))
+        value.is_some_and(|v| (lo..=hi).contains(&v))
     };
     let narrow = efe_check::bits::width(d).is_some_and(|w| w < 64);
     let to = if narrow && fits(Dtype::I64) {
         return "convert to a wider type first, as in `i64(x)`".to_owned();
-    } else if d != Dtype::U64 && fits(Dtype::U64) && value.is_some() {
+    } else if d != Dtype::U64 && fits(Dtype::U64) {
         "u64"
-    } else if d != Dtype::I64 && fits(Dtype::I64) && value.is_some() {
+    } else if d != Dtype::I64 && fits(Dtype::I64) {
         "i64"
     } else {
         return "no integer type holds it (`u64` is the widest); compute in a float, as in `f64(x)`, if rounding is acceptable".to_owned();
