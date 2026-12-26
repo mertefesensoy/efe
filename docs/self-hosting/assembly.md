@@ -2,7 +2,9 @@
 
 **Status:** draft 8, 2026-12-24, **accepted by the owner**. Draft 5 passed an outside review, which was tested with
 Clang 22.1.8 on Linux. Draft 6 refuses more, draft 7 settles nine points that draft 6 left open, and draft 8
-names every form and keeps data out of `.text`. The text below has all of it. Goldens may be committed. A
+names every form and keeps data out of `.text`. On 2026-12-26 the owner added three sentences, which say what
+the parser already did: how the number of a local label is spelled, that the `n` of an offset has no sign, and
+that the last line ends in LF (decision 339). The text below has all of it. Goldens may be committed. A
 rule changes only with the owner's decision, for the backend and the assembler together.
 
 **LLVM accepts most of what this dialect refuses.** So a comparison with `llvm-mc` can't show that a
@@ -32,7 +34,7 @@ and of every AVX2 and F16C row of `backend.md`. An operand from `xmm8` up in a V
 
 ## 1. The file
 
-- ASCII, with LF line ends. A tab counts as a space, in comments too. **Any other control character is
+- ASCII, with LF line ends. The last line ends in LF too. A tab counts as a space, in comments too. **Any other control character is
   an error, in comments too:** LLVM ends a comment at a carriage return and reads what follows as code.
 - Blanks may stand between any two tokens, but not between a number and its sign: `rep  movsb` is fine,
   `mov eax, - 5` is an error.
@@ -59,7 +61,7 @@ and of every AVX2 and F16C row of `backend.md`. An operand from `xmm8` up in a V
 | `<word>.<number>`, such as `str.12` | Constants and tables of the backend |
 | `end.<number>` | The end of a function, for `.pdata`. It is a label like any other, so nothing jumps past it. |
 | `__imp_<Name>` | The import slot of a `kernel32.dll` function |
-| `.L<number>` | A local label. The number is from 0 to 2^63 - 1, and each is used once in the whole file. |
+| `.L<number>` | A local label. The number is from 0 to 2^63 - 1, and each is used once in the whole file. The number is decimal, without a leading zero, because it is a part of the name. |
 
 - A name is `[A-Za-z_][A-Za-z0-9_.$]*`, and **contains a `.` or starts with `_`**.
   No register and no operator does, so none can be misread, and the assembler needs no list
@@ -139,8 +141,8 @@ unwind.0:
   the index. `disp` is `+ n` or `- n`, where `n` itself has no sign, and fits in 32 bits
   with its sign. A displacement that stands alone is a number: `[16]` or `[-16]`, not `[+16]`.
 - **Offsets:** `name + n` stays inside the section that holds the name, or points at its end. With
-  the name at offset `o` of a section of `s` bytes, `o + n` is from 0 to `s`. An import slot takes no
-  offset. The assembler reports anything else with its line, after the last line, when it knows the
+  the name at offset `o` of a section of `s` bytes, `o + n` is from 0 to `s`. As in `disp`, `n` itself has
+  no sign. An import slot takes no offset. The assembler reports anything else with its line, after the last line, when it knows the
   sizes. Across sections LLVM wraps an offset that doesn't fit, without an error, so comparing with it
   can't test this rule. An offset that doesn't fit in 32 signed bits is an error at once, because no
   section is that large.
@@ -250,6 +252,15 @@ All operands of a line have the size under "Bits", but for the count of a shift.
 or writes one `f32`, `qword` for one `f64`, and `xmmword` for 128 bits.
 
 Conditions are spelled `o no b ae e ne be a s ns p np l ge le g`, and in no other way.
+
+**Not written yet.** `compiler/asm/` doesn't have these forms, and each is an error with its line and column until it
+does:
+
+- **28 SSE instructions, 60 forms:** `movd` `movq` `movss` `movsd`, the twelve of `add` `sub` `mul` `div` `sqrt` `ucomi` with `ss`
+  and `sd`, `cvtsi2ss` `cvtsi2sd` `cvttss2si` `cvttsd2si` `cvtss2sd` `cvtsd2ss`, and `movaps` `movups` `xorps` `andps`
+  `andnps` `orps`. The two tables above say when the backend needs them.
+- **The AVX2 and F16C table** in `backend.md`, but for its rows of `cpuid`, `xgetbv`, `adc` and `imul`: 46 examples. The
+  backend needs them from increment 8 on.
 
 ## 7. Example
 
