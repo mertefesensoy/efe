@@ -90,9 +90,9 @@ reported there. Such constants are typed last, when all other types are known.
 ## 4. Mathematical / Statistical Details
 
 None beyond strongly connected components (Kosaraju's algorithm) and a topological sort (Kahn's algorithm) with two kinds of edges. With `n` constants, it costs the sum
-of what each one reaches through types. The time to check 5,000 constants in a chain stayed at 245 ms, best
-of three. The worst cases I built, 3,000 constants that each reach 400 types or 500 methods, went from 69 to 195 ms
-and from 119 to 309 ms.
+of what each one reaches through types. The time to check 5,000 constants in a chain went from 159 to 162 ms, best
+of three. The worst cases I built, 3,000 constants that each reach 400 types or 500 methods, went from 40 to 131 ms
+and from 67 to 216 ms, with nothing else running.
 
 ## 5. Design Decisions
 
@@ -100,9 +100,20 @@ and from 119 to 309 ms.
   It failed where a size needs another one: `let K = len(g([1.0, 2.0]));` with `g` using a later `M`. It was
   also wrong in kind: a size isn't special, only needed. The code is longer than the 50 lines first
   estimated: about 120 more than before.
-- **One limit is left.** Two constants that are each the `len(…)` of a method's result can still depend on the
-  order of the file, if both methods have the same name and one's signature has the other constant as a size.
-  It fails on `main` too. It is a TODO.
+- **One limit is left.** Constants that call methods of one name can still depend on the order of the file. Every
+  method of that name counts, so constants can seem to need each other in a circle, directly or through others,
+  though they don't. Then the first of the circle in the file goes first. This is refused, and runs with `J`
+  above `X`:
+
+  ```efe
+  layer Q { param w: tensor[f32; 1]; fn m(self) -> i64 { 1 } }
+  layer P { param w: tensor[f32; 1]; fn m(self, x: tensor[f32; J]) -> i64 { 3 } }
+  layer R { param w: tensor[f32; 1]; fn m(self, x: tensor[f32; X]) -> i64 { 4 } }
+  let X = { P(w: [1.0]).m([1.0, 2.0]); 2 };
+  let J = { Q(w: [1.0]).m(); 2 };
+  ```
+
+  `J` never needs `X`: only the unused `R` makes it look so. `main` does the same. It is a TODO.
 - **The circles came late.** The first version took the first constant of the file whenever only wishes were left.
   A constant that only waited behind a circle could then go too early, and a valid program was refused. The
   order fuzzer didn't find it, since none of its sizes called a method. Now some do.

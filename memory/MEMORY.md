@@ -2492,10 +2492,11 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   fine. Writing the type of the list or map helps. Found with decision 347; older than it.
 - **TODO:** `remove(v, 0)` takes the list form while the type of `v` is open, since that runs today. So
   a later line can't make `v` a map with integer keys. Any other key gets the error of decision 347.
-- **TODO:** two constants that are each the `len(…)` of a method's result can depend on their order in
-  the file, if both methods have the same name and one's signature has the other constant as
-  a size. Which method a call means isn't known when the constants are put in order, so then the
-  first in the file goes first. Record: `2026-12-26-checker-follow-ups.md`.
+- **TODO:** constants that call methods of one name can still depend on their order in the file.
+  Which method a call means isn't known when the constants are put in order, so every method of that
+  name counts. If the constants then seem to need each other in a circle, though they don't, the
+  first in the file goes first, and a valid program can be refused. Older than decision 347.
+  Record, with an example: `2026-12-26-checker-follow-ups.md`.
 - **TODO:** a second error on the same variable can still show `list[_]`. After
   `v1 = if c { v1 } else { [3] };`, which already has its own error, `same(v1, [3])` says that
   its argument "should be `list[_]`": the first error made the open type unknown. Only the text
