@@ -2921,7 +2921,8 @@ The following are deliberately left out of v1:
   needs no data, and compares the output with what the page shows. Only the
   last digits of a computed float may differ. An `efe` block without
   `fn main()` has to start with its file name, as in `// rooms.efe`: later
-  programs of the page import it.
+  programs of the page import it. It also compares the README's translations
+  with it: their headings, blocks and examples, but not their sentences.
 - **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
   `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
   - every IR golden and example comes back exactly;
@@ -3080,6 +3081,7 @@ LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
 CONTRIBUTING.md            how to build, test and report a bug, and what a pull request needs
 SECURITY.md                how to report a security problem in private
 CODE_OF_CONDUCT.md         the Contributor Covenant 2.1
+README.md, README.*.md     the README in English, and its translations
 assets/                    the logo, and the recording of the demo in the README
 crates/efe_lexer/          the lexer crate
   src/lib.rs               public API: lex, tokenize, LexOutput
@@ -3180,7 +3182,7 @@ crates/efe_cli/            the `efe` command
   tests/cli.rs             runs the built binary
   tests/training.rs        the CI training test: an MLP on generated IDX data
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
-  tests/docs.rs            runs the programs of the README, the guide and the examples page
+  tests/docs.rs            runs the programs of the README, the guide and the examples page, and compares the README's translations
   tests/ir_reader.rs       runs the IR reader below on goldens, invalid files and mutations
 compiler/ir_check.efe      reads, checks and reprints one IR file: `efe run compiler/ir_check.efe -- app.ir`
 compiler/ir/               the IR reader's modules, written in Efe:

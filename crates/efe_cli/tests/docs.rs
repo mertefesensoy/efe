@@ -7,6 +7,8 @@
 //!   import. It starts with its name, as in `// tools/numbers.efe`.
 //! - **An example that needs no data** is run too, and its section of
 //!   `docs/examples.md` shows its output. The others are only checked.
+//! - **Each translation of the README** has the same sections, the same blocks
+//!   and the same examples as `README.md`. Its sentences aren't compared.
 //!
 //! A computed float may differ in its last digits, because `exp`, `**` and a
 //! few others come from the system's C library. Everything else is exact.
@@ -351,6 +353,90 @@ fn every_example_is_listed_and_does_what_its_page_shows() {
         ran += 1;
     }
     assert!(ran >= 4, "only {ran} examples ran");
+}
+
+/// The translations of `README.md`.
+const TRANSLATIONS: [&str; 3] = ["README.tr.md", "README.zh-CN.md", "README.zh-TW.md"];
+
+/// The level of each heading outside the fenced blocks, in order: 2 for `##`.
+fn headings(page: &str) -> Vec<usize> {
+    let mut inside = false;
+    let mut out = Vec::new();
+    for line in page.lines() {
+        if line.starts_with("```") {
+            inside = !inside;
+        }
+        let level = line.bytes().take_while(|b| *b == b'#').count();
+        if !inside && level > 0 && line[level..].starts_with(' ') {
+            out.push(level);
+        }
+    }
+    out
+}
+
+/// Where the translation `page` doesn't follow `english`, the README.
+fn differences(english: &str, page: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (want, got) = (headings(english), headings(page));
+    if want != got {
+        out.push(format!(
+            "its headings have the levels {got:?}, and README.md's {want:?}"
+        ));
+    }
+    let (want, got) = (blocks(english), blocks(page));
+    if want.len() != got.len() {
+        let (w, g) = (want.len(), got.len());
+        out.push(format!("README.md has {w} blocks, it has {g}"));
+    }
+    for (w, g) in want.iter().zip(&got) {
+        if (&w.lang, &w.body) != (&g.lang, &g.body) {
+            let (w, g) = (w.line, g.line);
+            out.push(format!("its block at line {g} isn't the one at line {w}"));
+        }
+    }
+    let examples =
+        |page: &str| -> Vec<String> { rows(page).into_iter().map(|(name, _)| name).collect() };
+    let (want, got) = (examples(english), examples(page));
+    if want != got {
+        out.push(format!("its table lists {got:?}, and README.md {want:?}"));
+    }
+    out
+}
+
+#[test]
+fn each_translation_follows_the_readme() {
+    let english = text(&root().join("README.md"));
+    assert!(!headings(&english).is_empty() && !blocks(&english).is_empty());
+    let found = names(".", "md").into_iter();
+    let found: Vec<String> = found.filter(|n| n.starts_with("README.")).collect();
+    let mut expected = vec!["README.md"];
+    expected.extend(TRANSLATIONS);
+    assert_eq!(found, expected, "TRANSLATIONS lists every translation");
+
+    let mut wrong = Vec::new();
+    for name in TRANSLATIONS {
+        let page = text(&root().join(name));
+        for other in expected.iter().filter(|other| **other != name) {
+            if !page.contains(&format!("<a href=\"{other}\">")) {
+                wrong.push(format!("{name}: no link to {other} at its top"));
+            }
+        }
+        wrong.extend(
+            differences(&english, &page)
+                .iter()
+                .map(|d| format!("{name}: {d}")),
+        );
+    }
+    for name in TRANSLATIONS {
+        if !english.contains(&format!("<a href=\"{name}\">")) {
+            wrong.push(format!("README.md: no link to {name} at its top"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}\nCONTRIBUTING.md says what to do, under \"The README's translations\".",
+        wrong.join("\n")
+    );
 }
 
 #[test]
