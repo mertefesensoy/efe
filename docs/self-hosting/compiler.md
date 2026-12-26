@@ -1,6 +1,6 @@
 # The Efe compiler and its two fixed points
 
-[Project handoff](../../HANDOFF.md) · [Runtime and G4](runtime.md) · [Autodiff and training](training.md)
+[Runtime and G4](runtime.md) · [Autodiff and training](training.md)
 
 ## First target
 
@@ -12,15 +12,20 @@ and PE executable writer turn it into Windows executables (decision 232; see
 [Independent toolchain](#independent-toolchain)). The s390x port remains a
 TODO.
 
-**Choices still open for Windows bring-up**
+**Where the choices for Windows bring-up are settled, and the one that is open**
 
-| Choice to record | Consequence to test |
-|---|---|
-| Minimum CPU features and Microsoft x64 ABI test coverage | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
-| Assembly dialect, symbol spelling, and the version and flags of the CI reference `llvm-mc` | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
-| Process entry, runtime implementation and host services | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
-| Internal representation and calling convention | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
-| Diagnostics and debug information | Carry file, function and source spans through code generation. Show a failing instruction's Efe expression, including a prelude call. |
+| Choice | Settled in | Consequence to test |
+|---|---|---|
+| Minimum CPU features and Microsoft x64 ABI test coverage | [`backend.md`](backend.md), D5 and sections 7 and 11 | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
+| Assembly dialect and symbol spelling | [`assembly.md`](assembly.md). The version and flags of the CI reference `llvm-mc` come with its own pull request, [below](#the-order-of-the-pull-requests). | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
+| Between the assembler and the executable writer | [`object.md`](object.md) | The writer turns the shared example into a program without the assembler, and the assembler gives exactly that object. |
+| Process entry, runtime implementation and host services | [`backend.md`](backend.md), sections 3 and 11 | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
+| Internal representation and calling convention | [`backend.md`](backend.md), sections 4 to 7 | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
+| Diagnostics | [`backend.md`](backend.md), section 9 | Carry file, function and source spans through code generation. Show a failing instruction's Efe expression, including a prelude call. |
+| Debug information | **Open.** The design has unwind tables only, so a debugger can walk the stack but shows no source lines. | Decide what an executable carries beyond that, and test it with a debugger. |
+
+A few operations on `u8` and `bool` tensors of rank 1 come before self-compilation, because the
+compiler's own source uses them (D11 in `backend.md`).
 
 Separate target-neutral types, control flow and runtime interfaces from
 register selection, instruction spelling and ABI rules. The later s390x
@@ -46,17 +51,34 @@ x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
 - **LLVM only as a CI reference.** For the same assembly, Efe's
   machine-code bytes must match LLVM's `llvm-mc`. It runs only in CI and
   never ships with Efe.
-- **Packed `list[u8]` (decision 223) comes right after the Efe reader.**
-  The assembler and executable writer emit bytes, so they depend on it.
+- **Packed `list[u8]` (decision 223) comes first of the tracks.** The assembler and the
+  executable writer handle bytes. They need it for their memory, not for their results.
+
+### The order of the pull requests
+
+The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 5 are done, and 6
+comes next.
+
+| | Pull request | Needs | What it has to do |
+|---|---|---|---|
+| 1 | **The documents:** [`assembly.md`](assembly.md), [`object.md`](object.md), [`backend.md`](backend.md) | Nothing | Bring the contracts before the code that follows them, with no rule changed |
+| 2 | **The fix of F19,** a bug of the interpreter: a kept copy that was put back printed `<moved>` | Nothing | The random tests find it on `main` first. Then no program shows `<moved>` with status 0, and the gates for time and memory of updates in place still hold |
+| 3 | **Packed `list[u8]`** | 1 and 2 | Two of its tests fail on top of `main`. They get the key rule of decision 305: only what they expect changes, and the PR explains it. It shows that no program changes its output, and measures time and memory against `main`, also for programs without byte lists. It corrects the item on `list[u8]` in `object.md`. |
+| 4 | **The executable writer** | 1 | Brings `compiler/object.efe` and `compiler/pe/`. Merged before 3, as [#51](https://github.com/mertefesensoy/efe/pull/51). |
+| 5 | **The assembler,** with its reader of the text | 1 | The findings of the check of its parser are fixed first, and the three planted breaks are now noticed. `assembly.md` lists what isn't written yet: 28 instructions with 60 forms, and the table of AVX2 and F16C forms. A test shows that each of them gives an error with its place. It merges without them. |
+| 6 | **The check against `llvm-mc`** | 5, whose test files it reads, `functions.txt` too | A Rust test, without Python, that a normal run ignores, with the reason in its text. A workflow of its own installs LLVM and runs it. There it fails if `llvm-mc` is missing or has another version than the pinned one, or if it compares 0 cases. `ci.yml` keeps installing nothing but Rust. #42 closes when this has merged. |
+| 7 | **The backend's increment 1** (#46) | 4 and 5 | Its copies of the reader, the assembler and the writer go when it takes `main` in |
+| 8 | **The math functions** | 1 | Increment 2 of the backend needs them |
 
 Release packaging returns once the toolchain is independent.
 
 ## Turn the IR text into a versioned contract
 
-The printer is deterministic and tested, and since the freeze candidate
-(PR 4) its text has a version header and a standalone specification,
-[`efe-ir-1.md`](../ir/efe-ir-1.md). The rest of this section is the plan that
-led there. Where it and the specification differ, the specification is right.
+The printer is deterministic and tested, and its text has a version header and
+a standalone specification, [`efe-ir-1.md`](../ir/efe-ir-1.md), which is frozen.
+The rest of this section is the plan that led there. Where it and the
+specification differ, the specification is right.
 
 The [approved pre-freeze plan](pre-freeze.md) defines the PR sequence.
 Land a candidate grammar, header, goldens and metadata audit together.

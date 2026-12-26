@@ -602,6 +602,42 @@ impl Tensor {
         matches!(self.dtype(), ElemType::Num(d) if !is_float(d))
     }
 
+    /// The type a weak integer or a tensor of them has, by its numbers alone (decision 313):
+    /// `i64` if that holds them all, and `u64` if not. `None` for anything else.
+    ///
+    /// The *stored* type doesn't say it. A slice of a `u64` tensor or a write into one can
+    /// leave numbers that an `i64` holds. An `i64` is always right.
+    #[must_use]
+    #[inline]
+    pub fn weak_int_type(&self) -> Option<Dtype> {
+        if !self.weak || !self.is_int() {
+            return None;
+        }
+        let small = self.dtype() == ElemType::Num(Dtype::I64) || self.fits_i64();
+        Some(if small { Dtype::I64 } else { Dtype::U64 })
+    }
+
+    /// True if an `i64` holds each integer of a tensor of another type.
+    #[cold]
+    #[inline(never)]
+    fn fits_i64(&self) -> bool {
+        with_tensor_elements!(read = self.i128_at; {
+            (0..self.len()).all(|i| {
+                crate::work::compared();
+                i64::try_from(read(i)).is_ok()
+            })
+        })
+    }
+
+    /// True if a finite element is beyond the finite range of an `f32`: it would round to
+    /// an infinity. Lost digits don't count, and neither do infinities and NaN.
+    #[must_use]
+    pub fn needs_f64(&self) -> bool {
+        with_tensor_elements!(read = self.f64_at; {
+            (0..self.len()).any(|i| !float_holds(read(i), Dtype::F32))
+        })
+    }
+
     /// The value of an integer scalar, if it is one.
     #[must_use]
     pub fn as_int(&self) -> Option<i128> {
@@ -620,7 +656,8 @@ impl Tensor {
         (self.shape().is_empty() && self.dtype() == ElemType::Bool).then(|| self.bool_at(0))
     }
 
-    /// The type a weak value takes when nothing else decides: `i64` or `f32`.
+    /// The type a weak value takes when nothing else decides: `i64` or `f32`, or `u64` or
+    /// `f64` for what those don't hold. The result is never weak.
     #[must_use]
     pub fn settled(&self) -> Self {
         if !self.weak || self.dtype() == ElemType::Bool {
@@ -628,14 +665,10 @@ impl Tensor {
         }
         // A float is an `f32`, or an `f64` when `f32` can't hold it, as a
         // weak integer is an `i64`, or a `u64` above that (choice 24).
-        let to = if !self.is_float() {
-            Dtype::I64
-        } else if with_tensor_elements!(read = self.f64_at; {
-            (0..self.len()).all(|i| float_holds(read(i), Dtype::F32))
-        }) {
-            Dtype::F32
-        } else {
-            Dtype::F64
+        let to = match self.weak_int_type() {
+            Some(d) => d,
+            None if self.needs_f64() => Dtype::F64,
+            None => Dtype::F32,
         };
         convert(self, ElemType::Num(to))
             .and_then(|out| keep_mark(self, out))
@@ -882,11 +915,9 @@ fn list_values_equal<'a>(
             true
         }
         (Items::I64(p), Items::I64(q)) => p == q,
-        (Items::I64(nums), Items::Values(values)) | (Items::Values(values), Items::I64(nums)) => {
-            nums.iter()
-                .zip(values)
-                .all(|(&n, v)| *v == list::integer(n))
-        }
+        (Items::U8(p), Items::U8(q)) => p == q,
+        // Stored in two ways, so one side holds only numbers.
+        (p, q) => p.iter().zip(q.iter()).all(|(x, y)| x == y),
     }
 }
 
@@ -1029,7 +1060,8 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Map(_) => "map".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
-        Value::Moved(_) => "<moved>".to_owned(),
+        // No op gets one as an operand (`Interp::get`), and `==` stops at one.
+        Value::Moved(_) => "a value that moved".to_owned(),
     }
 }
 

@@ -49,7 +49,7 @@ use efe_parser::{Dtype, ElemType, Span};
 use efe_resolve::{DefId, DefKind};
 
 use crate::builtins;
-use crate::carried::{RtTy, Types};
+use crate::carried::{RtTy, Stands, Types, parts};
 use crate::error::{Fail, RuntimeError, Stop};
 use crate::format;
 use crate::index;
@@ -92,6 +92,26 @@ struct Env {
     dims: HashMap<DefId, i64>,
     dtypes: HashMap<DefId, ElemType>,
     rests: HashMap<DefId, Vec<usize>>,
+}
+
+impl Env {
+    /// For the fields of a struct: their sizes bind afresh, but an element-type variable
+    /// in the struct's type arguments is the one of the function. It moves there, and
+    /// goes back after.
+    fn of_elements(&mut self) -> Self {
+        Self {
+            dtypes: std::mem::take(&mut self.dtypes),
+            ..Self::default()
+        }
+    }
+
+    /// What the variables that this binds stand for in a type.
+    fn stands(&self) -> Stands<'_> {
+        Stands {
+            dtypes: Some(&self.dtypes),
+            ..Stands::default()
+        }
+    }
 }
 
 /// One call's values.
@@ -254,7 +274,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let tag = layout.and_then(|layout| layout.variants.get(value.variant as usize));
                 match (tag.map(|v| v.name.as_str()), &*value.fields) {
                     (Some("Ok"), [_]) => Ok(None),
-                    (Some("Err"), [error]) => Ok(Some(format::value_text(error, self.m))),
+                    (Some("Err"), [error]) => format::value_text(error, self.m)
+                        .map(Some)
+                        .map_err(|e| self.fail(e, at)),
                     _ => Err(self.internal("invalid Result returned by main", at)),
                 }
             }
@@ -1284,7 +1306,8 @@ impl<'m, 'o> Interp<'m, 'o> {
     // ----- Values -----
 
     /// The value `v`: moved out of the frame on its last use (the op
-    /// running now is its last reader), shared otherwise.
+    /// running now is its last reader), shared otherwise. A part that moved
+    /// out of a list or map can get here as an item, and stops the run.
     fn get(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
         let own = fr.moves.takes(fr.at, v);
         let found = match fr.values.get_mut(v.0 as usize) {
@@ -1292,11 +1315,16 @@ impl<'m, 'o> Interp<'m, 'o> {
             Some(x) => x.clone(),
             None => None,
         };
-        found.ok_or_else(|| self.internal(&format!("value %{} is used before it has one", v.0), at))
+        match found {
+            Some(Value::Moved(_)) => Err(self.fail(Fail::moved(), at)),
+            Some(x) => Ok(x),
+            None => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
+        }
     }
 
     fn take(&self, fr: &mut Frame, v: ValueId, at: Span) -> R<Value> {
         match fr.values.get_mut(v.0 as usize).and_then(Option::take) {
+            Some(Value::Moved(_)) => Err(self.fail(Fail::moved(), at)),
             Some(x) => Ok(x),
             None => Err(self.internal(&format!("value %{} is used before it has one", v.0), at)),
         }
@@ -1574,6 +1602,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                 let Value::Tensor(b) = b else {
                     return Err(fail(self, Fail::new("only a tensor can be indexed")));
                 };
+                let b = index::writable(b);
                 let mut items = Vec::with_capacity(indices.len());
                 for i in indices {
                     items.push(self.get(fr, *i, at)?);
@@ -1700,8 +1729,9 @@ impl<'m, 'o> Interp<'m, 'o> {
                 for v in args {
                     vals.push(self.get(fr, *v, at)?);
                 }
+                self.check_container(*b, vals.first(), at)?;
                 if matches!(vals.first(), Some(Value::Map(_))) {
-                    return self.map_builtin(*b, vals, at);
+                    return self.map_builtin(*b, (fr.func, op.result), vals, at);
                 }
                 if let (Builtin::Last, Some(Value::List(l))) = (*b, vals.first()) {
                     let Some(v) = l.items.get(l.items.len().wrapping_sub(1)) else {
@@ -1781,7 +1811,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .zip(&vals)
                     .map(|((l, _), v)| (l.as_deref(), v))
                     .collect();
-                let line = format::print_line(&pairs, self.m);
+                let line = format::print_line(&pairs, self.m).map_err(|e| self.fail(e, at))?;
                 writeln!(self.out, "{line}").map_err(output_error)?;
                 Ok(Value::Unit)
             }
@@ -1858,6 +1888,33 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// True if `v` holds a list now.
     fn is_list(fr: &Frame, v: ValueId) -> bool {
         matches!(fr.values.get(v.0 as usize), Some(Some(Value::List(_))))
+    }
+
+    /// An error unless `first` is what `b`, a function of a list, a map or a
+    /// `str`, takes first. Untyped code can give it anything.
+    #[inline]
+    fn check_container(&self, b: Builtin, first: Option<&Value>, at: Span) -> R<()> {
+        let (fits, takes) = match b {
+            Builtin::Get | Builtin::Has | Builtin::Keys | Builtin::Values => {
+                (matches!(first, Some(Value::Map(_))), "a map")
+            }
+            Builtin::Remove => (
+                matches!(first, Some(Value::List(_) | Value::Map(_))),
+                "a list or a map",
+            ),
+            Builtin::Chars => (matches!(first, Some(Value::Str(_))), "a `str`"),
+            _ => (matches!(first, Some(Value::List(_))), "a list"),
+        };
+        if fits {
+            return Ok(());
+        }
+        let got = first.unwrap_or(&Value::Unit);
+        let got = type_text(got, &|d| self.m.def_name(d).to_owned());
+        let name = b.name();
+        Err(self.fail(
+            Fail::new(format!("`{name}` takes {takes}, not `{got}`")),
+            at,
+        ))
     }
 
     /// The list functions (decisions 162, 165, 168, 184). A list held once
@@ -2085,6 +2142,9 @@ impl<'m, 'o> Interp<'m, 'o> {
             self.retype(l, e).map_err(|e| self.fail(e, at))?;
         }
         l.set(k, v);
+        // It may have moved out before, as in `xs[0] = u8(xs[0])`, and a list that
+        // gains its type with an item out can't pack until the item is back.
+        l.items.pack(&l.elem);
         Ok(Value::List(list))
     }
 
@@ -2616,7 +2676,14 @@ impl<'m, 'o> Interp<'m, 'o> {
         // A map's value moves out the same way (Stage G3c).
         if let Some(Value::Map(map)) = Self::walk_place(fr, *s, down) {
             let mut map = std::mem::take(map);
-            let out = self.map_place_out(&mut map, &key_value, None, checked, at);
+            let out = self.map_place_out(
+                (fr.func, op.result),
+                &mut map,
+                &key_value,
+                None,
+                checked,
+                at,
+            );
             let from = Kept::Map(Rc::clone(&map.key), Rc::clone(&map.val));
             let flags = map.val.flags;
             if let Some(Value::Map(slot)) = Self::walk_place(fr, *s, down) {
@@ -2871,8 +2938,7 @@ impl<'m, 'o> Interp<'m, 'o> {
     /// possible only in untyped code, is an error naming it, as the checker
     /// reports in typed code.
     pub(crate) fn records_equal(&self, l: &Value, r: &Value) -> Result<bool, Fail> {
-        let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
-        let top = name(l);
+        let top = type_text(l, &|d| self.m.def_name(d).to_owned());
         // Each pair, with the field it is: its owner's name and the field's.
         let mut work: Vec<Pair<'_>> = vec![(l, r, None)];
         while let Some((a, b, field)) = work.pop() {
@@ -2918,19 +2984,24 @@ impl<'m, 'o> Interp<'m, 'o> {
                     if p.len() != q.len() {
                         return Ok(false);
                     }
+                    // Every key is looked up before a value is compared. The
+                    // values then follow in the left map's order: the last one
+                    // added to the work is the next (decision 310).
+                    let start = work.len();
                     for (k, x) in p.iter() {
                         match q.get(k) {
                             Some(y) => work.push((x, y, field.clone())),
                             None => return Ok(false),
                         }
                     }
+                    work[start..].reverse();
                 }
                 // Lists by their items (decision 183).
                 (Value::List(p), Value::List(q)) => {
                     if p.items.len() != q.items.len() {
                         return Ok(false);
                     }
-                    use crate::value::list::{Items, integer};
+                    use crate::value::list::Items;
                     match (&p.items, &q.items) {
                         (Items::Values(p), Items::Values(q)) => {
                             for (x, y) in p.iter().zip(q).rev() {
@@ -2942,51 +3013,69 @@ impl<'m, 'o> Interp<'m, 'o> {
                                 return Ok(false);
                             }
                         }
-                        (Items::I64(nums), Items::Values(vals)) => {
-                            for (&n, v) in nums.iter().zip(vals) {
-                                if !self.records_equal(&integer(n), v)? {
-                                    return Ok(false);
-                                }
+                        (Items::U8(p), Items::U8(q)) => {
+                            if p != q {
+                                return Ok(false);
                             }
                         }
-                        (Items::Values(vals), Items::I64(nums)) => {
-                            for (v, &n) in vals.iter().zip(nums) {
-                                if !self.records_equal(v, &integer(n))? {
+                        // Stored in two ways, so one side holds only numbers.
+                        (p, q) => {
+                            for (x, y) in p.iter().zip(q.iter()) {
+                                if !self.leaves_equal(&x, &y, field.as_ref(), &top)? {
                                     return Ok(false);
                                 }
                             }
                         }
                     }
-                }
-                (Value::Tensor(p), Value::Tensor(q))
-                    if p.shape().is_empty() && q.shape().is_empty() =>
-                {
-                    let eq = ops::binary(BinOp::Eq, p, q)?;
-                    if eq.as_bool() != Some(true) {
-                        return Ok(false);
-                    }
-                }
-                (Value::Tensor(_), Value::Tensor(_)) => {
-                    let (owner, f) = field.unwrap_or_default();
-                    let whose = if owner == top {
-                        "its field".to_owned()
-                    } else {
-                        format!("the field of `{owner}`")
-                    };
-                    return Err(Fail::new(format!(
-                        "`==` doesn't apply to `{top}`: {whose} `{f}` is a tensor"
-                    )));
                 }
                 (a, b) => {
-                    return Err(Fail::new(format!(
-                        "`==` compares two values of one type, not `{}` and `{}`",
-                        name(a),
-                        name(b)
-                    )));
+                    if !self.leaves_equal(a, b, field.as_ref(), &top)? {
+                        return Ok(false);
+                    }
                 }
             }
         }
         Ok(true)
+    }
+
+    /// [`Self::records_equal`] for a pair with nothing to take apart on both
+    /// sides: two numbers, or an error. `field` is the field they are and `top`
+    /// the type of what the program compared, which an error names. A part that
+    /// moved out ends up here, also one in a list compared with a packed one.
+    fn leaves_equal(
+        &self,
+        a: &Value,
+        b: &Value,
+        field: Option<&(String, String)>,
+        top: &str,
+    ) -> Result<bool, Fail> {
+        match (a, b) {
+            (Value::Moved(_), _) | (_, Value::Moved(_)) => Err(Fail::moved()),
+            (Value::Tensor(p), Value::Tensor(q))
+                if p.shape().is_empty() && q.shape().is_empty() =>
+            {
+                Ok(ops::binary(BinOp::Eq, p, q)?.as_bool() == Some(true))
+            }
+            (Value::Tensor(_), Value::Tensor(_)) => {
+                let (owner, f) = field.map_or(("", ""), |(o, f)| (o, f));
+                let whose = if owner == top {
+                    "its field".to_owned()
+                } else {
+                    format!("the field of `{owner}`")
+                };
+                Err(Fail::new(format!(
+                    "`==` doesn't apply to `{top}`: {whose} `{f}` is a tensor"
+                )))
+            }
+            (a, b) => {
+                let name = |v: &Value| type_text(v, &|d| self.m.def_name(d).to_owned());
+                Err(Fail::new(format!(
+                    "`==` compares two values of one type, not `{}` and `{}`",
+                    name(a),
+                    name(b)
+                )))
+            }
+        }
     }
 
     /// `print_text(x)` (decision 93): a `u8` scalar or row, decoded as
@@ -3131,7 +3220,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             // A part that moved out is held to the type it left (decision 292).
             (ty, Value::Moved(was)) => {
                 if let Some(t) = was.ty() {
-                    self.fit(ty, t, env, deferred, &mut checks::Binds::new(), 0, 0)
+                    self.fit(ty, t, env, deferred, &mut checks::Binds::new(), 0)
                         .map_err(|_| Fail::new(""))?;
                 }
                 Ok(Value::Moved(was))
@@ -3157,19 +3246,22 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .m
                     .struct_of(*def)
                     .ok_or_else(|| Fail::new("unknown struct"))?;
-                let mut inner = Env::default();
-                let mut inner_deferred = Vec::new();
+                let (mut inner, mut inner_deferred) = (env.of_elements(), Vec::new());
                 // A field a conversion changed (a weak number reaching a
                 // known type, decision 197) is rebuilt into a new struct.
                 let mut changed: Option<Fields> = None;
-                for (k, (f, val)) in layout.fields.iter().zip(a.fields.iter()).enumerate() {
+                let mut fields = layout.fields.iter().zip(a.fields.iter()).enumerate();
+                let fit = fields.try_for_each(|(k, (f, val))| {
                     // A field of type `T` is checked as the type argument.
                     let fty = subst_params(&f.ty, &layout.type_params, args);
                     let new = self.conform(val.clone(), &fty, &mut inner, &mut inner_deferred)?;
                     if checks::differs(val, &new) {
                         changed.get_or_insert_with(|| a.fields.clone())[k] = new;
                     }
-                }
+                    Ok(())
+                });
+                env.dtypes = std::mem::take(&mut inner.dtypes);
+                fit?;
                 for (k, var) in layout.dims.iter().enumerate() {
                     if let (Some(&size), Some(dim)) = (inner.dims.get(var), dims.get(k)) {
                         self.dim(dim, size, env, deferred)?;
@@ -3189,7 +3281,7 @@ impl<'m, 'o> Interp<'m, 'o> {
                     .as_ref()
                     .is_some_and(|t| t.flags & crate::carried::WEAK != 0)
                 {
-                    let target = self.types.target(ty, &[], &[], 0);
+                    let target = self.types.target_in(ty, env.stands());
                     self.convert(Value::Enum(e), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::Enum(e))
@@ -3200,7 +3292,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             // type). One carrying weak numbers converts (decision 197).
             (Ty::Map { .. }, Value::Map(map)) => {
                 if (map.key.flags | map.val.flags) & crate::carried::WEAK != 0 {
-                    let target = self.types.target(ty, &[], &[], 0);
+                    let target = self.types.target_in(ty, env.stands());
                     self.convert(Value::Map(map), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::Map(map))
@@ -3208,7 +3300,7 @@ impl<'m, 'o> Interp<'m, 'o> {
             }
             (Ty::List { .. }, Value::List(l)) => {
                 if l.elem.flags & crate::carried::WEAK != 0 {
-                    let target = self.types.target(ty, &[], &[], 0);
+                    let target = self.types.target_in(ty, env.stands());
                     self.convert(Value::List(l), &target, checks::Spot::Whole)
                 } else {
                     Ok(Value::List(l))
@@ -3417,19 +3509,30 @@ impl<'m, 'o> Interp<'m, 'o> {
                 }
             }
         });
-        let mut parts: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+        let mut with: Vec<String> = names.iter().map(|(n, v)| format!("{n} = {v}")).collect();
         if let Ty::Tensor(t) = ty {
             // The element type another argument settled, where this value
             // doesn't have it (decision 268).
             let held = shown.trim_start_matches("tensor[").split([';', ']']).next();
             if let Dt::Param(d) = t.dtype {
                 if let Some(e) = env.dtypes.get(&d).filter(|e| Some(e.as_str()) != held) {
-                    parts.insert(0, format!("{} = {}", self.m.def_name(d), e.as_str()));
+                    with.insert(0, format!("{} = {}", self.m.def_name(d), e.as_str()));
                 }
             }
         }
-        if !parts.is_empty() {
-            bound = format!(" (with {})", parts.join(", "));
+        // Inside a list or another type that carries it, always.
+        for t in parts(ty).filter(|_| checks::carries(ty)) {
+            let Ty::Tensor(t) = t else { continue };
+            let Dt::Param(d) = t.dtype else { continue };
+            if let Some(e) = env.dtypes.get(&d) {
+                let bound = format!("{} = {}", self.m.def_name(d), e.as_str());
+                if !with.contains(&bound) {
+                    with.insert(0, bound);
+                }
+            }
+        }
+        if !with.is_empty() {
+            bound = format!(" (with {})", with.join(", "));
         }
         Fail::new(format!(
             "{what} should be `{want}`{bound}, but it is `{shown}`"
@@ -3439,28 +3542,23 @@ impl<'m, 'o> Interp<'m, 'o> {
 
 /// Calls `f` with every size written in `ty`.
 fn each_size(ty: &Ty, f: &mut impl FnMut(&Dim)) {
-    match ty {
-        Ty::Tensor(t) => t.shape.prefix.iter().chain(&t.shape.suffix).for_each(f),
-        Ty::Struct { dims, args, .. } => {
-            dims.iter().for_each(&mut *f);
-            args.iter().for_each(|a| each_size(a, f));
+    for ty in parts(ty) {
+        match ty {
+            Ty::Tensor(t) => t
+                .shape
+                .prefix
+                .iter()
+                .chain(&t.shape.suffix)
+                .for_each(&mut *f),
+            Ty::Struct { dims, .. } => dims.iter().for_each(&mut *f),
+            _ => {}
         }
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().for_each(|a| each_size(a, f));
-        }
-        _ => {}
     }
 }
 
 /// True if `ty` names the type parameter `p`.
 fn names_type(ty: &Ty, p: DefId) -> bool {
-    match ty {
-        Ty::Param(q) => *q == p,
-        Ty::Enum { args, .. } | Ty::Struct { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(|a| names_type(a, p))
-        }
-        _ => false,
-    }
+    parts(ty).any(|t| matches!(t, Ty::Param(q) if *q == p))
 }
 
 /// Takes the value in `place`, leaving that it moved, with its type and the
@@ -3480,16 +3578,11 @@ pub(crate) fn names_size(ty: &Ty, d: DefId) -> bool {
         x.poly()
             .is_some_and(|p| p.atoms().any(|a| a == Atom::Name(d)))
     };
-    match ty {
+    parts(ty).any(|ty| match ty {
         Ty::Tensor(t) => t.shape.prefix.iter().chain(&t.shape.suffix).any(names),
-        Ty::Struct { dims, args, .. } => {
-            dims.iter().any(names) || args.iter().any(|a| names_size(a, d))
-        }
-        Ty::Enum { args, .. } | Ty::List { args } | Ty::Map { args } => {
-            args.iter().any(|a| names_size(a, d))
-        }
+        Ty::Struct { dims, .. } => dims.iter().any(names),
         _ => false,
-    }
+    })
 }
 
 /// `B = 3, T = 5` for the sizes `p` names that `env` binds, as ` (with …)`.

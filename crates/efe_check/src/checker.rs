@@ -140,6 +140,10 @@ pub(crate) struct Checker<'a, 'r> {
     /// Stage G3c): skipped while that one is open too, so one `[:]` gives
     /// one error.
     pub(crate) hole_with: HashMap<u32, u32>,
+    /// The operations that met an open hole, and the `let`s that opened one
+    /// (decision 347).
+    pub(crate) unsettled: Vec<crate::settled::Use>,
+    pub(crate) opened: Vec<crate::settled::Opened>,
     /// The bound of each type variable, its own `where` or implied by a
     /// declaration it is an argument of (decision 173).
     pub(crate) type_bounds: HashMap<DefId, BoundKind>,
@@ -264,6 +268,8 @@ impl<'a, 'r> Checker<'a, 'r> {
             holes: Vec::new(),
             hole_origins: Vec::new(),
             hole_with: HashMap::new(),
+            unsettled: Vec::new(),
+            opened: Vec::new(),
             type_bounds: HashMap::new(),
             implying: false,
             type_vars,
@@ -336,6 +342,7 @@ impl<'a, 'r> Checker<'a, 'r> {
         // What is still open now, no context determined: a weak value. Found
         // before any default is given, since defaulting one value settles
         // every value that shares its variable.
+        self.report_unsettled();
         self.report_open_holes();
         for (record, sym, at) in std::mem::take(&mut self.deferred_eq) {
             let record = self.zonk(&record, false);
@@ -1261,66 +1268,19 @@ impl<'a, 'r> Checker<'a, 'r> {
                 }
             }
         }
-        // The constants each value names.
-        let index: HashMap<DefId, usize> = consts
-            .iter()
-            .enumerate()
-            .map(|(i, (def, _))| (*def, i))
-            .collect();
-        let mut deps: Vec<Vec<usize>> = Vec::with_capacity(consts.len());
-        for (_, decl) in &consts {
-            let mut names = Vec::new();
-            names_in(&decl.value, &mut names);
-            if let Some(ty) = &decl.ty {
-                spans_in_type(ty, &mut names);
-            }
-            let mut d: Vec<usize> = names
-                .into_iter()
-                .filter_map(|span| self.use_def(span))
-                .filter_map(|def| index.get(&def).copied())
-                .collect();
-            d.sort_unstable();
-            d.dedup();
-            deps.push(d);
-        }
-        // Kahn's algorithm: a constant is ready once everything it names is.
-        let mut waiting: Vec<usize> = deps.iter().map(Vec::len).collect();
-        let mut users: Vec<Vec<usize>> = vec![Vec::new(); consts.len()];
-        for (i, d) in deps.iter().enumerate() {
-            for &j in d {
-                users[j].push(i);
-            }
-        }
-        let mut ready: Vec<usize> = (0..consts.len()).filter(|&i| waiting[i] == 0).collect();
-        ready.reverse();
-        let mut order = Vec::with_capacity(consts.len());
-        while let Some(i) = ready.pop() {
-            order.push(i);
-            for &u in &users[i] {
-                waiting[u] -= 1;
-                if waiting[u] == 0 {
-                    ready.push(u);
-                }
-            }
-        }
-        // Whatever never became ready is on a cycle, or waits on one:
+        // Whatever is on a cycle, or waits on one, has no place in the order:
         // `order_constants` reports it. Its value is still typed, so every
-        // expression gets a type.
-        let mut cyclic = Vec::new();
-        for (i, &(def, decl)) in consts.iter().enumerate() {
-            if waiting[i] > 0 {
-                self.consts.insert(
-                    def,
-                    ConstInfo {
-                        ty: Ty::Error,
-                        untyped: None,
-                    },
-                );
-                cyclic.push(decl);
-            }
-        }
-        for decl in cyclic {
-            self.expr(&decl.value);
+        // expression gets a type, but only once all others are: until then it
+        // could meet a constant whose type isn't known yet.
+        let (order, cyclic) = self.typing_order(file, &consts);
+        for &i in &cyclic {
+            self.consts.insert(
+                consts[i].0,
+                ConstInfo {
+                    ty: Ty::Error,
+                    untyped: None,
+                },
+            );
         }
         for i in order {
             let (def, decl) = consts[i];
@@ -1405,6 +1365,10 @@ impl<'a, 'r> Checker<'a, 'r> {
             }
             self.consts.insert(def, info);
             self.note_known(def, &decl.value, first_type);
+        }
+        self.ret = None;
+        for i in cyclic {
+            self.expr(&consts[i].1.value);
         }
         self.sizes_from_constants();
     }
@@ -1671,6 +1635,9 @@ impl<'a, 'r> Checker<'a, 'r> {
         at: Span,
         (constant, division): (bool, bool),
     ) {
+        if ty.is_none() {
+            self.note_opened(name, mutable, &got, at);
+        }
         let Some(def) = self.def_of(name) else {
             return;
         };
@@ -1971,6 +1938,8 @@ impl<'a, 'r> Checker<'a, 'r> {
         let mut dt = self.infer.fresh(Kind::Int);
         for (bound, what) in [(lo, "a range's start"), (hi, "a range's end")] {
             let Some((t, s)) = bound else { continue };
+            // The other bound may have settled it.
+            let t = self.resolve_holes(t);
             if !self.is_int_scalar(&t) {
                 self.int_operand(&t, s, what);
                 continue;
@@ -2017,6 +1986,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 Ty::Error
             }
             Ty::Unknown | Ty::Error => Ty::Unknown,
+            other if self.unsettled(&other, "a `for` loop", at, at, None) => Ty::Error,
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -2069,7 +2039,7 @@ impl<'a, 'r> Checker<'a, 'r> {
                 scalar && matches!(dt, Dt::Known(ElemType::Bool) | Dt::Unknown)
             }
             Ty::Unknown | Ty::Error | Ty::Never => true,
-            _ => false,
+            _ => self.unsettled(ty, &format!("the condition of {what}"), span, span, None),
         };
         if !ok {
             let shown = self.show(ty);
@@ -3000,13 +2970,12 @@ fn collect_bindable(
     }
 }
 
-/// The span of every name in `expr`, with a work list.
-pub(crate) fn names_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
+/// Every `name` after a dot in `expr`, as in `x.name`, with a work list.
+pub(crate) fn members_in<'a>(expr: &Expr<'a>, out: &mut Vec<&'a str>) {
     let mut work = vec![expr];
     while let Some(e) = work.pop() {
         match &e.kind {
-            ExprKind::Name(_) => out.push(e.span),
-            ExprKind::Lit(_) | ExprKind::Error => {}
+            ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Error => {}
             ExprKind::Array(items) => work.extend(items),
             ExprKind::Map(entries) => {
                 for (k, v) in entries {
@@ -3032,7 +3001,10 @@ pub(crate) fn names_in(expr: &Expr<'_>, out: &mut Vec<Span>) {
                 work.push(base);
                 work.extend(indices);
             }
-            ExprKind::Field { base, .. } => work.push(base),
+            ExprKind::Field { base, name } => {
+                work.push(base);
+                out.push(name.name);
+            }
             ExprKind::Grad { expr, wrt } => {
                 work.push(expr);
                 work.push(wrt);
@@ -3084,33 +3056,6 @@ fn block_exprs<'e, 'a>(block: &'e Block<'a>, work: &mut Vec<&'e Expr<'a>>) {
         }
     }
     work.extend(block.tail.iter().map(|t| &**t));
-}
-
-/// The spans of the names in a written type's dimensions (constants used as
-/// sizes).
-fn spans_in_type(ty: &Type<'_>, out: &mut Vec<Span>) {
-    let dims: Vec<&AstDim<'_>> = match &ty.kind {
-        TypeKind::Tensor { dims: Some(d), .. } => d.iter().collect(),
-        TypeKind::Applied { args, .. } => args
-            .iter()
-            .filter_map(|a| match a {
-                efe_parser::TypeArg::Dim(d) => Some(d),
-                efe_parser::TypeArg::Type(_) => None,
-            })
-            .collect(),
-        _ => return,
-    };
-    let mut work: Vec<&AstDim<'_>> = dims;
-    while let Some(d) = work.pop() {
-        match &d.kind {
-            DimKind::Named(_) => out.push(d.span),
-            DimKind::Binary { lhs, rhs, .. } => {
-                work.push(lhs);
-                work.push(rhs);
-            }
-            _ => {}
-        }
-    }
 }
 
 /// `bool` as a scalar type.

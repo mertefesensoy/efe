@@ -346,6 +346,12 @@ fn relocate(b0: tensor[u8; _], o: object.Object, l: Layout, table: tables.Table)
         let at = p.at + r.offset;
         // The field holds the addend.
         if r.how == object.How.Addr64 {
+            // When Windows moves the program, it adds the distance to these 8 bytes. An unwind
+            // record is not an address, so another record would stand there then. The other two
+            // kinds are distances inside the program and stay the same.
+            if p.name == ".xdata" {
+                return Result.Err(e: object.Problem(line: r.line, col: 0, why: f".xdata has an Addr64 at {r.offset}, which changes when Windows moves the program, so it must be an Rva32 or a Rel32"));
+            }
             let a = buffer.signed64(b, at);
             // Not `BASE + s + a`, which could be too large for an `i64`.
             if a < -(BASE + s) || a > 0x7FFFFFFFFFFFFFFF - (BASE + s) {

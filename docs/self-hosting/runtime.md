@@ -1,6 +1,6 @@
 # From collections to a compiler written in Efe
 
-[Project handoff](../../HANDOFF.md) · [Compiler](compiler.md) · [Training](training.md)
+[Compiler](compiler.md) · [Training](training.md)
 
 ## Reviewed G3c baseline
 
@@ -37,7 +37,7 @@ Three choices deserve particular attention.
 
 ### Reproduce the review
 
-Run in a checkout containing G3c. Start with [the workspace checks](../../HANDOFF.md#verification-before-a-pr).
+Run in a checkout containing G3c. Start with [the workspace checks](../../README.md#verification-before-a-pr).
 These extra commands exercise the cases whose cost or depth changes in release.
 
 ```sh
@@ -256,9 +256,8 @@ from module initialization and differentiation.
 
 Use `same_bytes` for whole-buffer equality. It returns `false` for
 different lengths before comparing contents. Use `bytes_to_list` and
-`list_to_bytes` to convert between `list[u8]` and `tensor[u8; _]`. Pack `list[u8]` before
-an Efe binary-output program. It comes right after the Efe reader, ahead
-of Efe's own assembler and PE executable writer (decision 232).
+`list_to_bytes` to convert between `list[u8]` and `tensor[u8; _]`. A `list[u8]` takes one
+byte per item (decision 223), as an Efe binary-output program needs it.
 
 **Exit test** — Run a two-module Efe utility from another directory. Read
 a golden IR file as text, write it unchanged, and compare bytes. Test

@@ -167,7 +167,12 @@ On Windows 11, rustc 1.95.0:
 - **Suites.** 1,202 tests pass in debug and 1,203 in release, with fmt, Clippy and the docs
   clean and a build with Rust 1.85.
 
-**Not checked:** Linux and macOS, other than in CI. The fuzzer doesn't write generics, enums
+**The owner's Linux review** of [#41](https://github.com/mertefesensoy/efe/pull/41) at
+`b658fd9` found nothing: 1,202 release tests, 10,000 programs of this fuzzer with new
+seeds, and 10,300 programs of the owner's own against a separate model, with generics,
+enums and `grad`.
+
+**Not checked:** macOS, other than in CI. The fuzzer doesn't write generics, enums
 or `grad`, which only the 13 programs cover.
 
 ## 7. Related Docs

@@ -102,6 +102,9 @@ pub fn word_end(src: str, i: i64) -> i64 {
 
 // ----- Errors -----
 
+/// The remark on a word that is only wrong in its capitals.
+pub let LOWERCASE = ": words are lowercase";
+
 /// `c` with the error `why` at byte `at`, unless it has one.
 pub fn fail(c0: Cursor, at: i64, why: str) -> Cursor {
     let mut c = c0;
@@ -119,13 +122,14 @@ pub fn wrong(c: Cursor, at: i64, want: str) -> Cursor {
     fail(c, at, why)
 }
 
-/// `wrong` for a word that has no meaning here, with a remark on it.
-pub fn unknown(c: Cursor, at: i64, want: str) -> Cursor {
+/// `wrong` for a word that has no meaning here, with a remark on it: `other`, unless
+/// something else is to be said about such a word at every place.
+pub fn unknown(c: Cursor, at: i64, want: str, other: str) -> Cursor {
     let end = word_end(c.src, at);
     if end > at && is_foreign(byte(c.src, end)) {
         return wrong(c, end, "expected the end of the word");
     }
-    let why = f"{want}, but found {found(c.src, at)}{remark(c.src, at, end)}";
+    let why = f"{want}, but found {found(c.src, at)}{remark(c.src, at, end, other)}";
     fail(c, at, why)
 }
 
@@ -137,20 +141,30 @@ fn is_foreign(b: i64) -> bool {
     }
 }
 
-/// What else to say about the unknown word `src[at..end]`.
-fn remark(src: str, at: i64, end: i64) -> str {
-    if is_local(src, at) {
+/// `word` with small letters for its capitals. An error gives the advice `LOWERCASE` only
+/// if this is a word of the dialect: nobody should write `writefile` for `WriteFile`.
+pub fn lower(word: str) -> str {
+    let mut out = "";
+    for i in 0..len(word) {
+        let b = i64(word[i]);
+        out = out + (if b >= 65 && b <= 90 { SMALL[b - 65..b - 64] } else { word[i..i + 1] });
+    }
+    out
+}
+
+let SMALL = "abcdefghijklmnopqrstuvwxyz";
+
+/// What else to say about the unknown word `src[at..end]`: `other`, or what is true of it
+/// at every place.
+fn remark(src: str, at: i64, end: i64, other: str) -> str {
+    // `.Long` also looks like a local label.
+    if other != LOWERCASE && is_local(src, at) {
         return ": only a jump takes a local label";
     }
     if src[at..end] == "__imp_" {
         return ": an import slot has the name of its function behind `__imp_`";
     }
-    for i in at..end {
-        if src[i] >= 65 && src[i] <= 90 {
-            return ": words are lowercase";
-        }
-    }
-    ""
+    other
 }
 
 /// What stands at `at`, for an error.
@@ -371,6 +385,13 @@ pub fn between(c0: Cursor, lo: i64, hi: i64, want: str) -> Cursor {
 
 // ----- Names -----
 
+fn is_letter(b: i64) -> bool {
+    match b {
+        97..123 | 65..91 => true,
+        _ => false,
+    }
+}
+
 /// Reads a name into `name`, with nothing added to it.
 pub fn name(c0: Cursor, want: str) -> Cursor {
     let mut c = c0;
@@ -378,14 +399,8 @@ pub fn name(c0: Cursor, want: str) -> Cursor {
     let end = word_end(c.src, from);
     let word = c.src[from..end];
     if !object.is_name(word) {
-        let letter = match byte(c.src, from) {
-            97..123 | 65..91 => true,
-            _ => false,
-        };
-        if letter && !is_foreign(byte(c.src, end)) {
-            return fail(c, from, f"{want}, but found `{word}`: a name has a `.` in it or `_` in front");
-        }
-        return unknown(c, from, want);
+        let other = if is_letter(byte(c.src, from)) { ": a name has a `.` in it or `_` in front" } else { "" };
+        return unknown(c, from, want, other);
     }
     c.name = inst.Name(text: word, add: 0, col: col(c, from));
     c.pos = end;
@@ -479,8 +494,9 @@ fn size(word: str) -> i64 {
     }
 }
 
-/// Reads one operand into `got`.
-pub fn operand(c0: Cursor) -> Cursor {
+/// Reads one operand into `got`. `other` is the remark on a word that has no meaning in any
+/// spelling, or "": what the instruction goes to, for `call` and the jumps.
+pub fn operand(c0: Cursor, other: str) -> Cursor {
     let mut c = c0;
     let from = blanks(c.src, c.pos);
     match byte(c.src, from) {
@@ -518,7 +534,15 @@ pub fn operand(c0: Cursor) -> Cursor {
         return c;
     }
     if !object.is_name(word) {
-        return unknown(c, from, "expected a register, a number, an address or a label");
+        let small = lower(word);
+        let why = if has(REGISTERS, small) || size(small) > 0 {
+            LOWERCASE
+        } else if is_letter(byte(c.src, from)) {
+            other
+        } else {
+            ""
+        };
+        return unknown(c, from, "expected a register, a number, an address or a label", why);
     }
     c.got = inst.Operand.Code(to: inst.Name(text: word, add: 0, col: col(c, from)));
     c.pos = end;
@@ -546,7 +570,7 @@ fn address(c0: Cursor, bits: i64) -> Cursor {
         c.pos = end;
         return relative(c, bits);
     }
-    c = register(c, "expected a 64-bit register, `rip` or a number");
+    c = register(c, "expected a 64-bit register, `rip` or a number", true);
     let first = c.num;
     if byte(c.src, blanks(c.src, c.pos)) == 42 {
         c = index(c, from);
@@ -558,7 +582,7 @@ fn address(c0: Cursor, bits: i64) -> Cursor {
         let second = blanks(c.src, sign + 1);
         if c.ok && byte(c.src, sign) == 43 && !starts_number(c.src, second) {
             c.pos = second;
-            c = register(c, "expected a 64-bit register or a number");
+            c = register(c, "expected a 64-bit register or a number", false);
             at.index = c.num;
             c = index(c, second);
             at.scale = c.num;
@@ -578,29 +602,35 @@ fn starts_number(src: str, at: i64) -> bool {
     }
 }
 
-/// Reads a register of an address, and its number into `num`.
-fn register(c0: Cursor, want: str) -> Cursor {
+/// The number of the 64-bit register `word`, or -1 if it isn't one.
+fn wide(word: str) -> i64 {
+    match get(REGISTERS, word) {
+        Option.Some(v) => match v {
+            inst.Operand.Reg(bits, n) => if bits == 64 { n } else { -1 },
+            _ => -1,
+        },
+        Option.None => -1,
+    }
+}
+
+/// Reads a register of an address, and its number into `num`. `rip` says whether that
+/// word could stand here too, and only the error needs it.
+fn register(c0: Cursor, want: str, rip: bool) -> Cursor {
     let mut c = c0;
     let from = blanks(c.src, c.pos);
     let end = word_end(c.src, from);
     let word = c.src[from..end];
-    match get(REGISTERS, word) {
-        Option.Some(v) => match v {
-            inst.Operand.Reg(bits, n) => {
-                if bits == 64 {
-                    c.num = n;
-                    c.pos = end;
-                    return c;
-                }
-            }
-            _ => {}
-        },
-        Option.None => {}
+    let n = wide(word);
+    if n >= 0 {
+        c.num = n;
+        c.pos = end;
+        return c;
     }
     if object.is_name(word) {
         return fail(c, from, f"{want}, but found `{word}`: a name stands behind `rip +`");
     }
-    unknown(c, from, want)
+    let small = lower(word);
+    unknown(c, from, want, if wide(small) >= 0 || (rip && small == "rip") { LOWERCASE } else { "" })
 }
 
 /// Reads `*scale`, if it is there, behind the index register at `from`, and leaves

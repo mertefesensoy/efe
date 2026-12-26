@@ -1,0 +1,44 @@
+efe-ir 1
+
+global @TOP: {integer} untyped @4:1..4:16 {
+  %0 = const 48 : {integer} @4:11..4:15
+  return %0 @4:11..4:15
+}
+
+fn @masks(%w: u32, %b: u8) -> u32 @6:1..11:2 {
+  %0 = const 63 : {integer} @7:16..7:20
+  %1 = global.get @TOP : {integer} @8:23..8:26
+  %2 = bitor %0, %1 : {integer} @8:16..8:26
+  %3 = adapt %0 : u8 @9:15..9:19
+  %4 = bitand %b, %3 : u8 @9:11..9:19
+  print %4, %0 @9:5..9:26
+  %5 = adapt %2 : u32 @10:9..10:13
+  %6 = bitand %w, %5 : u32 @10:5..10:13
+  return %6 @10:5..10:13
+}
+
+fn @rates(%w: bf16) -> f32 @13:1..19:2 {
+  local $fixed: f32
+  %0 = const 0.1 : {float} @14:14..14:17
+  %1 = adapt %0 : bf16 @15:15..15:17
+  %2 = mul %w, %1 : bf16 @15:11..15:17
+  print %2 @15:5..15:18
+  %3 = const 2.0 : f32 @16:21..16:24
+  local.set $fixed, %3 @16:5..16:25
+  %4 = local.get $fixed : f32 @17:13..17:18
+  %5 = adapt %0 : f32 @17:21..17:23
+  %6 = mul %4, %5 : f32 @17:13..17:23
+  local.set $fixed, %6 @17:5..17:24
+  %7 = local.get $fixed : f32 @18:5..18:10
+  return %7 @18:5..18:10
+}
+
+fn @main() @21:1..23:2 {
+  %0 = const 65535 : u32 @22:17..22:27
+  %1 = const 255 : u8 @22:29..22:36
+  %2 = call @masks(%0, %1) : u32 @22:11..22:37
+  %3 = const 1.0 : bf16 @22:45..22:53
+  %4 = call @rates(%3) : f32 @22:39..22:54
+  print %2, %4 @22:5..22:55
+  return @21:11..23:2
+}

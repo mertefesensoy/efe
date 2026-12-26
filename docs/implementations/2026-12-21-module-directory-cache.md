@@ -328,6 +328,6 @@ linear-loading acceptance check.
 - The pre-freeze plan, `docs/self-hosting/pre-freeze.md`, arrives with the
   docs PR. This change is its PR 3.
 - [Runtime and modules](../self-hosting/runtime.md) and
-  [HANDOFF.md](../../HANDOFF.md).
+  [HANDOFF.md](https://github.com/mertefesensoy/efe/blob/b8b94b2/HANDOFF.md).
 - `memory/MEMORY.md`, decision 215 (module paths resolve under the entry
   file's directory).

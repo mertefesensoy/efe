@@ -114,13 +114,45 @@ fn fault(b: tensor[u8; _], at: i64, left: i64) -> str {
         before = place;
         sets = sets || kind == 3;
     }
-    // With a frame register, the step that sets it is what finds the caller.
+    // Windows finds the caller from the frame register, which the functions of the contract have in
+    // `rbp`. With one that holds something else, it goes astray or never stops looking.
     let named = i64(b[at + 3]) & 15;
+    if named != 0 && named != 5 {
+        return f"names the frame register {named}, and it must be 5, which is rbp";
+    }
     if named != 0 && !sets {
         return f"names the frame register {named}, and no step of kind 3 sets it";
     }
     if sets && named == 0 {
         return "has a step of kind 3, and names no frame register";
+    }
+    if named == 0 { "" } else { beside_rbp(b, at, steps) }
+}
+
+/// What is wrong with a record that names `rbp` and has a step of kind 3, or "". It has to fit a
+/// prologue that begins with `push rbp` and `mov rbp, rsp`, or Windows reads the caller's place
+/// from somewhere else in the stack. Every other push would move it too.
+///
+/// The steps go from the last to the first of the code, so the record's last step is the
+/// `push rbp`, and the one before it is the `mov`.
+fn beside_rbp(b: tensor[u8; _], at: i64, steps: i64) -> str {
+    let offset = i64(b[at + 3]) >> 4;
+    if offset != 0 {
+        return f"has the frame offset {offset}, and with a frame register it must be 0";
+    }
+    if b[at + 3 + 2 * steps] != 0x50 {
+        return f"has no push of register 5 in step {steps}, and with a frame register the last step, which is the first in the code, must be one";
+    }
+    // The push isn't the step of kind 3, so there are two steps at least.
+    let kind = i64(b[at + 1 + 2 * steps]) & 15;
+    if kind != 3 {
+        return f"has kind {kind} in step {steps - 1}, and with a frame register the step before the last must have kind 3";
+    }
+    for k in 0..steps - 2 {
+        let step = i64(b[at + 5 + 2 * k]);
+        if (step & 15) == 0 {
+            return f"pushes register {step >> 4} in step {k + 1}, and with a frame register only the last step may be a push";
+        }
     }
     ""
 }

@@ -131,6 +131,8 @@ fn literal(digits: &str, negative: bool, fixed: Option<Dtype>) -> Option<Integer
     integer(if negative { -value } else { value }, fixed)
 }
 
+/// `value` as `fixed`. Without a type, the value alone decides between `i64` and `u64`
+/// (decision 313), whatever type its operands had.
 fn integer(value: i128, fixed: Option<Dtype>) -> Option<Integer> {
     let storage = fixed.unwrap_or_else(|| {
         if i64::try_from(value).is_ok() {
@@ -153,8 +155,13 @@ fn unary(op: U, operand: Integer, fixed: Option<Dtype>) -> Folded {
         U::Not if is_signed(dtype) => ("!", !value),
         U::Not => ("!", value ^ ((1_i128 << width(dtype).unwrap_or(64)) - 1)),
     };
-    integer(result, Some(dtype))
-        .ok_or_else(|| format!("`{symbol}({value})` overflows `{}`", dtype.as_str()))
+    integer(result, fixed)
+        .ok_or_else(|| format!("`{symbol}({value})` overflows `{}`", range_text(fixed)))
+}
+
+/// What an overflow names: the type, or both that an untyped integer can be.
+fn range_text(fixed: Option<Dtype>) -> &'static str {
+    fixed.map_or("the weak integer range", Dtype::as_str)
 }
 
 fn binary(op: B, lhs: Integer, rhs: Integer, fixed: Option<Dtype>) -> Option<Folded> {
@@ -180,10 +187,7 @@ fn binary(op: B, lhs: Integer, rhs: Integer, fixed: Option<Dtype>) -> Option<Fol
                 raw
             }
         };
-        return Some(Ok(Integer {
-            value,
-            storage: dtype,
-        }));
+        return Some(Ok(integer(value, fixed)?));
     }
 
     let value = match op {
@@ -211,8 +215,9 @@ fn binary(op: B, lhs: Integer, rhs: Integer, fixed: Option<Dtype>) -> Option<Fol
         B::BitXor => Some(a ^ b),
         _ => return None,
     };
-    Some(value.and_then(|v| integer(v, fixed)).ok_or_else(|| {
-        let dtype = fixed.map_or("the weak integer range", Dtype::as_str);
-        format!("`{a} {symbol} {b}` overflows `{dtype}`")
-    }))
+    Some(
+        value
+            .and_then(|v| integer(v, fixed))
+            .ok_or_else(|| format!("`{a} {symbol} {b}` overflows `{}`", range_text(fixed))),
+    )
 }

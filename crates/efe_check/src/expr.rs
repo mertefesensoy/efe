@@ -96,10 +96,7 @@ impl<'a> Checker<'a, '_> {
         while let Some((node, apply)) = tasks.pop() {
             if apply {
                 let ty = self.apply_node(node, &mut values);
-                // Holes filled so far read as what fills them (Stage G3a).
-                let ty = self.resolve_holes(ty);
-                self.record(node.span, &ty);
-                values.push(ty);
+                self.typed(node.span, ty, &mut values);
                 continue;
             }
             // Operands are pushed last-first, so they are typed in source
@@ -148,12 +145,21 @@ impl<'a> Checker<'a, '_> {
                 }
                 _ => {
                     let ty = self.leaf(node);
-                    self.record(node.span, &ty);
-                    values.push(ty);
+                    self.typed(node.span, ty, &mut values);
                 }
             }
         }
         values.pop().unwrap_or(Ty::Error)
+    }
+
+    /// Records the type of the node at `span`, and puts it on `values`. Holes filled so
+    /// far read as what fills them (Stage G3a): a variable's type may have been settled
+    /// since its `let`.
+    #[inline(never)]
+    fn typed(&mut self, span: Span, ty: Ty, values: &mut Vec<Ty>) {
+        let ty = self.resolve_holes(ty);
+        self.record(span, &ty);
+        values.push(ty);
     }
 
     /// Applies an operator node to its operands' types, popped from `values`.
@@ -182,18 +188,11 @@ impl<'a> Checker<'a, '_> {
             }
             ExprKind::Field { name, .. } => self.apply_field(*name, node.span, values),
             ExprKind::Range { start, end } => {
-                let e = end.as_ref().map(|end| (pop(values), end.span));
-                let s = start.as_ref().map(|start| (pop(values), start.span));
-                if let Some((t, at)) = s {
-                    self.int_operand(&t, at, "a range's start");
-                }
-                if let Some((t, at)) = e {
-                    self.int_operand(&t, at, "a range's end");
-                }
+                self.range_bounds(start.as_deref(), end.as_deref(), values);
                 Ty::Range
             }
             ExprKind::Call { callee, args } => {
-                let arg_tys = pop_n(values, args.len());
+                let arg_tys = self.arg_types(args.len(), values);
                 let callee_ty = callee_operand(callee, self.res).map(|_| pop(values));
                 self.apply_call(callee, args, arg_tys, callee_ty, None, node.span)
             }
@@ -372,6 +371,7 @@ impl<'a> Checker<'a, '_> {
                 );
                 return;
             }
+            other if self.unsettled(other, "a format spec", at, at, None) => return,
             other => {
                 let shown = self.show(other);
                 self.error(
@@ -614,8 +614,12 @@ impl<'a> Checker<'a, '_> {
                     Ty::Layer { def, own: false }
                 }
                 other => {
-                    let shown = self.show(&other);
                     let sym = if op == UnaryOp::Neg { "-" } else { "!" };
+                    let of = Span::new(span.start + 1, span.end);
+                    if self.unsettled(&other, &format!("`{sym}`"), of, span, None) {
+                        return Ty::Error;
+                    }
+                    let shown = self.show(&other);
                     self.error(
                         CheckErrorKind::WrongOperand,
                         span,
@@ -692,7 +696,7 @@ impl<'a> Checker<'a, '_> {
             | Ty::Struct { .. }
             | Ty::List { .. }
             | Ty::Map { .. } => true,
-            _ => false,
+            _ => self.unsettled(ty, "`str`", *at, *at, None),
         };
         if !one {
             let shown = self.show(ty);
@@ -812,6 +816,39 @@ impl<'a> Checker<'a, '_> {
         ty
     }
 
+    /// Checks a range's bounds, whose types are popped from `values`.
+    #[inline(never)]
+    fn range_bounds(
+        &mut self,
+        start: Option<&Expr<'a>>,
+        end: Option<&Expr<'a>>,
+        values: &mut Vec<Ty>,
+    ) {
+        let e = end.map(|end| (pop(values), end.span));
+        let s = start.map(|start| (pop(values), start.span));
+        if let Some((t, at)) = s {
+            // The end may have settled it.
+            let t = self.resolve_holes(t);
+            self.int_operand(&t, at, "a range's start");
+        }
+        if let Some((t, at)) = e {
+            self.int_operand(&t, at, "a range's end");
+        }
+    }
+
+    /// The types of a call's `count` arguments, popped from `values`. A later argument
+    /// may have settled an earlier one.
+    #[inline(never)]
+    fn arg_types(&mut self, count: usize, values: &mut Vec<Ty>) -> Vec<Ty> {
+        let mut types = pop_n(values, count);
+        for ty in &mut types {
+            if matches!(ty, Ty::Hole(_)) {
+                *ty = self.resolve_holes(ty.clone());
+            }
+        }
+        types
+    }
+
     /// The type of an `if` whose branches (or a `match` whose arms, as
     /// `what` says) have types `a` and `b`: what both guarantee (decision
     /// 262).
@@ -841,7 +878,7 @@ impl<'a> Checker<'a, '_> {
     /// Checks that `ty` is an integer scalar, for a range bound.
     pub(crate) fn int_operand(&mut self, ty: &Ty, span: Span, what: &str) {
         if !self.is_int_scalar(ty) {
-            if self.lacks_int(ty, what, span) {
+            if self.lacks_int(ty, what, span) || self.unsettled(ty, what, span, span, None) {
                 return;
             }
             let shown = self.show(ty);
@@ -1099,7 +1136,7 @@ impl<'a> Checker<'a, '_> {
                     return self.construct_variant(v, positional, named, span);
                 }
                 let base = callee_ty.unwrap_or(Ty::Error);
-                match self.method_target(base, *name) {
+                match self.method_target(base, *name, callee.span.start) {
                     Ok((def, own)) => {
                         let (positional, named) = split_args(args, arg_tys, first);
                         self.call_typed(def, positional, named, span, own)
@@ -1828,6 +1865,7 @@ impl<'a> Checker<'a, '_> {
             }
             Ty::Unknown => Ty::tensor(target, Shape::unknown()),
             Ty::Error => Ty::Error,
+            other if self.unsettled(other, &format!("`{name}(…)`"), *at, *at, None) => Ty::Error,
             other => {
                 let shown = self.show(other);
                 self.error(
@@ -1844,7 +1882,13 @@ impl<'a> Checker<'a, '_> {
 
     /// The method `name` of `base`, and whether `base` is `self`; or the type
     /// of the call when there is none (an error, already reported, or unknown).
-    fn method_target(&mut self, base: Ty, name: Ident<'a>) -> Result<(DefId, bool), Ty> {
+    /// `start` is where `base` starts in the source.
+    fn method_target(
+        &mut self,
+        base: Ty,
+        name: Ident<'a>,
+        start: usize,
+    ) -> Result<(DefId, bool), Ty> {
         let (layer, own) = match base {
             Ty::Layer { def, own } => (def, own),
             Ty::Unknown => {
@@ -1854,6 +1898,9 @@ impl<'a> Checker<'a, '_> {
             }
             Ty::Error => return Err(base),
             other => {
+                if self.unsettled_base(&other, name, start) {
+                    return Err(Ty::Error);
+                }
                 let shown = self.show(&other);
                 self.error(
                     CheckErrorKind::NoField,
@@ -1993,6 +2040,9 @@ impl<'a> Checker<'a, '_> {
             }
             Ty::Unknown | Ty::Error => base,
             other => {
+                if self.unsettled_base(&other, name, span.start) {
+                    return Ty::Error;
+                }
                 let shown = self.show(&other);
                 let hint = match &other {
                     Ty::Enum { def, .. } => Some(self.match_hint(*def)),
@@ -2008,6 +2058,14 @@ impl<'a> Checker<'a, '_> {
                 Ty::Error
             }
         }
+    }
+
+    /// Notes `base.name` on a value whose type is still open; false if it isn't.
+    #[inline(never)]
+    fn unsettled_base(&mut self, base: &Ty, name: Ident<'a>, start: usize) -> bool {
+        // Up to the dot, which `report_unsettled` leaves out.
+        let of = Span::new(start, name.span.start);
+        self.unsettled(base, &format!("`.{}`", name.name), of, name.span, None)
     }
 
     /// `x.T`: the last two dimensions swapped.
@@ -2090,8 +2148,12 @@ impl<'a> Checker<'a, '_> {
         if matches!(base, Ty::Unknown | Ty::Error) || self.is_map(base) {
             return;
         }
+        // Not known yet: that is the error, and `index_apply` reports it.
+        if matches!(base, Ty::Hole(_)) && self.has_open_hole(base) {
+            return;
+        }
         if !self.is_int_scalar(t) {
-            if self.lacks_int(t, "an index", at) {
+            if self.lacks_int(t, "an index", at) || self.unsettled(t, "an index", at, at, None) {
                 return;
             }
             let shown = self.show(t);
@@ -2145,6 +2207,9 @@ impl<'a> Checker<'a, '_> {
             Ty::Str => return self.index_text(base_expr, items, span),
             Ty::List { .. } => return self.index_list(base, items, span),
             Ty::Map { .. } => return self.index_map(&base, items, indices, span),
+            other if self.unsettled(&other, "indexing", base_expr.span, span, None) => {
+                return Ty::Error;
+            }
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -2503,9 +2568,13 @@ impl<'a> Checker<'a, '_> {
                 self.fits(g, &h)
             }
             // A value whose type argument nothing fixed yet meets a typed
-            // position (decision 171).
+            // position (decision 171). The sizes that this call leaves open, such
+            // as the `..S` of `exp`, are its own. The type is the value's from now
+            // on, so they are unknown there: `exp(v)` doesn't say which tensor a
+            // later line may put beside `v`.
             (t, Ty::Hole(h)) => {
                 let inst = self.instantiate(t, s);
+                let inst = self.apply(&inst, &Subst::default(), true);
                 self.fill_hole(*h, &inst, true)
             }
 

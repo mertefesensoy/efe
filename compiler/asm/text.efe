@@ -120,18 +120,20 @@ fn statement(r0: Reader, from: i64) -> Reader {
     let after = operand.blanks(r.c.src, end);
     let colon = operand.byte(r.c.src, after) == 58;
     if operand.byte(r.c.src, from) == 46 {
-        if colon || operand.is_local(r.c.src, from) {
+        let first = r.c.src[from..end];
+        // `.Long` begins like a local label, and is a directive in capitals.
+        if colon || (operand.is_local(r.c.src, from) && !is_directive(operand.lower(first))) {
             return label(r, from, end);
         }
         r.c.pos = end;
-        return directive(r, from, r.c.src[from..end]);
+        return directive(r, from, first);
     }
     let word = r.c.src[from..end];
     match get(r.words, word) {
         Option.Some(v) => {
             if !colon {
                 r.c.pos = end;
-                return instruction(r, v);
+                return instruction(r, v, target(word));
             }
         }
         Option.None => {}
@@ -144,16 +146,23 @@ fn statement(r0: Reader, from: i64) -> Reader {
         match get(r.words, "rep " + r.c.src[after..second]) {
             Option.Some(v) => {
                 r.c.pos = second;
-                return instruction(r, v);
+                return instruction(r, v, "");
             }
             Option.None => {}
         }
-        r.c = operand.unknown(r.c, after, "expected an instruction that `rep` repeats");
+        let known = has(r.words, "rep " + operand.lower(r.c.src[after..second]));
+        r.c = operand.unknown(r.c, after, "expected an instruction that `rep` repeats", capitals(known));
         return r;
     }
     let want = if word == "" { "expected a label, an instruction or a directive" } else { "expected an instruction" };
-    r.c = operand.unknown(r.c, from, want);
+    let small = operand.lower(word);
+    r.c = operand.unknown(r.c, from, want, capitals(small == "rep" || has(r.words, small)));
     r
+}
+
+/// The remark on a word that has no meaning. `known` says whether it has one in small letters.
+fn capitals(known: bool) -> str {
+    if known { operand.LOWERCASE } else { "" }
 }
 
 /// Reads the label `src[from..end]` with its colon.
@@ -171,8 +180,19 @@ fn label(r0: Reader, from: i64, end: i64) -> Reader {
     end_line(r, END)
 }
 
-/// Reads the operands of the instruction `op`.
-fn instruction(r0: Reader, op: inst.OpId) -> Reader {
+/// The remark on what the instruction `word` goes to, or "" if it goes on to the next one.
+fn target(word: str) -> str {
+    if word == "call" {
+        ": a label has a `.` in it or `_` in front"
+    } else if word[0..1] == "j" {
+        ": a jump takes a local label, such as `.L3`"
+    } else {
+        ""
+    }
+}
+
+/// Reads the operands of the instruction `op`. `other` is `operand`'s.
+fn instruction(r0: Reader, op: inst.OpId, other: str) -> Reader {
     let mut r = r0;
     let mut args: list[inst.Arg] = [];
     let mut want = "expected an operand or the end of the line";
@@ -182,7 +202,7 @@ fn instruction(r0: Reader, op: inst.OpId) -> Reader {
     };
     while going {
         let from = operand.blanks(r.c.src, r.c.pos);
-        r.c = operand.operand(r.c);
+        r.c = operand.operand(r.c, other);
         args = push(args, inst.Arg(col: operand.col(r.c, from), is: r.c.got));
         want = "expected `,` or the end of the line";
         let comma = operand.blanks(r.c.src, r.c.pos);
@@ -226,9 +246,18 @@ fn directive(r0: Reader, from: i64, word: str) -> Reader {
             end_line(r, END)
         }
         _ => {
-            r.c = operand.unknown(r.c, from, "expected a directive");
+            r.c = operand.unknown(r.c, from, "expected a directive", capitals(is_directive(operand.lower(word))));
             r
         }
+    }
+}
+
+/// True for the words that `directive` reads.
+fn is_directive(word: str) -> bool {
+    match word {
+        ".byte" | ".short" | ".long" | ".quad" | ".rva" | ".ascii" | ".zero" | ".p2align" => true,
+        ".text" | ".data" | ".bss" | ".section" | ".intel_syntax" => true,
+        _ => false,
     }
 }
 

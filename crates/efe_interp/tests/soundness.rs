@@ -530,6 +530,7 @@ fn main() {{
             "{:#?}\n{src}",
             efe_ir::verify(&module)
         );
+        common::keep_ir(&module, &src);
         let (result, found, places) = run_sound(&module, &[], &mut Vec::new(), &Options::default());
         common::not_internal(&result, &src);
         common::note_reached(&module, &places);
@@ -693,6 +694,7 @@ fn main() {{ go({}, 1, ones({})); }}
         };
         let broken = efe_ir::verify(&module);
         assert!(broken.is_empty(), "{broken:#?}\n{src}");
+        common::keep_ir(&module, &src);
         let mut out = Vec::new();
         let (result, found, places) = run_sound(&module, &[], &mut out, &Options::default());
         common::not_internal(&result, &src);
