@@ -17,7 +17,7 @@ request of its own (decision 349).
 | `compiler/asm/table.efe` | `floats`: the rows of the 22 instructions, once for `f32` and once for `f64` |
 | `compiler/asm/encode.efe` | An error that offers an `xmm` register beside others names it as such, no longer as "128 bits" |
 | `crates/efe_cli/tests/asm_files/floats.txt` | New: 884 cases with their bytes |
-| `crates/efe_cli/tests/asm_encode.rs` | Reads both files of cases, and wants every row of the table used. 31 more bad instructions |
+| `crates/efe_cli/tests/asm_encode.rs` | Reads both files of cases, and wants every row of the table used. 32 more bad instructions |
 | `crates/efe_cli/tests/asm_forms.rs` | 6 instructions with 14 forms are left as not built. 5 more words that must stay unknown |
 | `docs/self-hosting/assembly.md` | Only the list "Not written yet" is shorter. No rule changed |
 | `docs/self-hosting/compiler.md` | Row 5 says that its count was that of its time |
@@ -67,7 +67,8 @@ cargo test -p efe_cli --test asm_encode --test asm_forms
 - One wrong byte put into the file is reported, so the comparison does compare.
 
 `floats.txt` has every register on each side of every form, with a high one on neither side, one or both, every kind of
-address for every form with memory, every base and index, and names with an offset. 19 of its cases are from the file of the
+address for every form with memory, and names with an offset. Every base and every index stands there with `movsd`, and in the
+cases outside the repository with every form. 19 of its cases are from the file of the
 [check against `llvm-mc`](https://github.com/mertefesensoy/efe/pull/57), where the real `llvm-mc` had confirmed them.
 
 **Faults planted in a copy, one at a time.** Each fails at least one ordinary test. "Bytes" is `every_form_has_its_bytes`,
