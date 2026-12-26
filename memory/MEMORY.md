@@ -17,9 +17,9 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the release of version 0.1.0 (decisions 352 and 357 to 361): the owner pushes the tag and publishes
-the draft, as in `release/README.md`. Then "Get started" in the four READMEs, and the website, for which the
-owner brings the design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
+**Next action:** ship 0.1.0, then rest (decision 362). The owner pushes the tag and publishes the draft, as in
+`release/README.md`, and merges "Get started" in the four READMEs right after. The website comes after the release
+and doesn't hold it up. The owner brings its design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
 files, the README with its three translations, the guide, `efe build` and the release workflow are done.
 **The independent toolchain is parked** since 2026-12-26, for some weeks (the owner). Nobody works on it
 until the owner says so. Then step 2 of the backend's increment 2 is next, row 10 of the other order
@@ -29,7 +29,7 @@ the fix of F19, packed `list[u8]`, the executable writer, the assembler, its che
 increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
 numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
 what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 362. 344 to 346 are reserved for the toolchain's next PRs.
+number is 363. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2575,6 +2575,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      or a new library. `START.txt` names the systems, and says that Alpine and older ones need a build from
      source.
      Record of 357 to 361: `docs/implementations/2026-12-26-release-workflow.md`.
+362. **Only shipping 0.1.0 counts now,** the owner, 2026-12-26. All other technical work rests until the owner says
+     otherwise: no step 2 of the backend's increment 2, no new language features, no extra refactoring. A problem outside
+     the release becomes a known limitation or a TODO. It is fixed only if it makes a downloaded file fail, print
+     something wrong or endanger a user.
 - **TODO:** find out why the static Linux build with musl is slower (decision 361). Another way for later is a
   static build with glibc inside (`+crt-static`): the outside reviewer tried it on Ubuntu 24.04 with glibc
   2.39. None of 28,000 results differed, the speed was about the same, and 1,481 tests passed. The owner didn't

@@ -46,5 +46,6 @@ downloaded the zip. Capital and small letters don't matter.
 
 WHAT WAS TESTED
 
-This zip was built and tested only on GitHub's machines, with Windows Server
-2025. It hasn't been tried on Windows 10 or 11.
+This zip was built and tested on GitHub's machines, with Windows Server 2025.
+Before that, a zip made the same way was tried on one laptop with Windows 11.
+It hasn't been tried on Windows 10.

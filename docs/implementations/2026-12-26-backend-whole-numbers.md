@@ -322,15 +322,22 @@ The content of the steps is in [What increment 2 needs](../self-hosting/backend.
 4. `calls.efe`: a row for each new runtime function. The table is compared with the runtime's IR before anything is printed. Then the function itself in `runtime/`.
 5. Tests: the golden `whole.efe` or a new one, a table in `whole.rs`, the refusals in `backend_text.rs` that no longer hold, and planted faults. A new instruction form has to be in the assembler and in the test's scan.
 
-**To try one program,** from the root of the repository, with a release build of `efe`:
+**What each step has to update for `efe build`:**
+
+- **New files** in `compiler/` or `runtime/`: the lists in `crates/efe_cli/src/toolchain.rs`, which build them into `efe`.
+- **What is covered:** the words of `COVERED` in `crates/efe_cli/src/native.rs`, the sentence in `docs/reference.md`, and the list of types and ops in the unit test
+  `the_message_says_what_the_backend_covers` of `native.rs`. The start page of the release, `release/start/common.txt`, says the same words, and a test in `docs.rs` compares them.
+- **`primes.exe`,** if its bytes change: its size and hash, `PRIMES` in `crates/efe_cli/tests/build.rs`.
+- **The number of programs** that can be built, if it changes: in all four READMEs. The ignored test in `docs.rs` shows the new one.
+- **Only in step 2:** the note "`for` loops aren't covered yet" in `native.rs`, with its test in `build.rs`, and the function `simple` in `compiler/build.efe`, which counts such a loop as the only thing that is missing. No test covers `simple` itself.
+
+**To try one program,** with a release build of `efe`:
 
 ```text
-efe ir a.efe -o a.ir
-efe ir runtime/runtime.efe -o runtime.ir
-efe run compiler/backend_check.efe -- a.efe a.ir runtime.ir runtime/raw.s a.s
-efe run compiler/asm_check.efe -- a.s a.obj
-efe run compiler/pe_check.efe -- a.obj a.exe
+efe build a.efe --keep
 ```
+
+It leaves `a.ir` and `a.s` beside `a.exe`. The compiler and the runtime are built into `efe`, so build `efe` again after each change to them.
 
 Then compare what `a.exe` and `efe run a.efe` print, on both streams, and their exit status.
 

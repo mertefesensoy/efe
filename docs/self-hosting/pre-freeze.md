@@ -40,9 +40,9 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** the release of [version 0.1.0](compiler.md#version-010) (decisions 352 and 357 to 361). The owner pushes the
-tag and publishes the draft, as in [Making a release](../../release/README.md). Then "Get started" in the four READMEs, and the
-website, for which the owner brings the design. The project files, the README with its three translations,
+**Next action:** ship [version 0.1.0](compiler.md#version-010), then rest (decision 362). The owner pushes the tag and publishes the
+draft, as in [Making a release](../../release/README.md), and merges "Get started" in the four READMEs right after. The website comes
+after the release, and the owner brings its design. The project files, the README with its three translations,
 [the guide](../guide/README.md), [`efe build`](../implementations/2026-12-26-efe-build.md) and [the release workflow](../implementations/2026-12-26-release-workflow.md) are done.
 **The independent toolchain is parked** since
 2026-12-26, for some weeks. When the owner takes it up again, step 2 of the backend's increment 2 is
