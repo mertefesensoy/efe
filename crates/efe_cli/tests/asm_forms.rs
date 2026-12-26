@@ -189,7 +189,7 @@ fn a_line_of_each_form() {
     }
     let got = &assemble(&[&source])[0];
     assert!(got.starts_with("object 1\n"), "{got}\n{source}");
-    assert!(count > 510, "{count}");
+    assert!(count > 556, "{count}");
 }
 
 /// The examples in the table of AVX2 and F16C forms in `backend.md`, which is a part of the

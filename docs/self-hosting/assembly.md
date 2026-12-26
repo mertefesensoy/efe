@@ -256,9 +256,8 @@ Conditions are spelled `o no b ae e ne be a s ns p np l ge le g`, and in no othe
 **Not written yet.** `compiler/asm/` doesn't have these forms, and each is an error with its line and column until it
 does:
 
-- **28 SSE instructions, 60 forms:** `movd` `movq` `movss` `movsd`, the twelve of `add` `sub` `mul` `div` `sqrt` `ucomi` with `ss`
-  and `sd`, `cvtsi2ss` `cvtsi2sd` `cvttss2si` `cvttsd2si` `cvtss2sd` `cvtsd2ss`, and `movaps` `movups` `xorps` `andps`
-  `andnps` `orps`. The two tables above say when the backend needs them.
+- **6 SSE instructions, 14 forms:** `movaps` `movups` `xorps` `andps` `andnps` `orps`. The two tables above say when the
+  backend needs them.
 - **The AVX2 and F16C table** in `backend.md`, but for its rows of `cpuid`, `xgetbv`, `adc` and `imul`: 46 examples. The
   backend needs them from increment 8 on.
 
