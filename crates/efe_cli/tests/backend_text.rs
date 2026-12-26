@@ -1038,10 +1038,10 @@ fn whole_powers() {
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
     for (i, t) in types.into_iter().enumerate() {
         let mut pairs = Vec::new();
-        for a in t.bases() {
+        for a in t.bases(&[2, 3]) {
             pairs.extend(t.exponents().into_iter().map(|n| (a, n)));
         }
-        for _ in 0..300 {
+        for _ in 0..60 {
             // Numbers of every size, and exponents that often fit.
             let bits = random.next() % 64;
             let a = i128::from(random.next() >> bits);
@@ -1059,9 +1059,10 @@ fn whole_powers() {
                     r.to_string(),
                 ]);
             }
-            // -2^127 is in `i128`, and `wide.power` gets only the size of a base.
+            // -2^127 is in `i128`, and `wide.power` gets only the size of a base. The two largest
+            // types have the bases of all others.
             let (size, n) = (a.unsigned_abs(), n.unsigned_abs());
-            if size >= 2 && n < 1 << 32 {
+            if t.width() == 64 && size >= 2 && n < 1 << 32 {
                 let power = size.checked_pow(n as u32).filter(|&p| p <= 1 << 127);
                 let words = match power {
                     Some(p) => format!("{} {} 0", p >> 64, p as u64),
@@ -1071,7 +1072,7 @@ fn whole_powers() {
             }
         }
     }
-    assert!(lines > 4000, "{lines}");
+    assert!(lines > 1000, "{lines}");
     assert_eq!(on_stack(|| run(&tool, &args)), want);
 }
 

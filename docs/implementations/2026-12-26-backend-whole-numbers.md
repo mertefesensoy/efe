@@ -88,8 +88,8 @@ N; else none does.
 - **backend-31. One more file than planned, `number.efe`: a departure from the plan.** `scalar.efe` needs the low bits of a word after `<<`, `convert.efe` needs them for `from_bits`, and both make
   code with checks. Two files that import each other don't exist in Efe. *The other choice* was one file for everything, too long to check by reading.
 - **backend-32. An untyped constant in a conversion is checked while compiling** (the owner), and only the error is left to the program. The digits are compared with the limits of the type in
-  `number.efe`, which the checks in the program use too. *The first version* (dd5933a) left the whole check to the program. The count of a shift still does that: the checker refuses
-  a constant count that is out of range, so only IR that somebody wrote gets there.
+  `number.efe`, which the checks in the program use too. *The first version* (dd5933a) left the whole check to the program. The count of a shift still does that. The checker
+  refuses most constant counts that are out of range, but lets pass one above every `i64`, and -2^63 (run): `x << 9223372036854775808` stops when it runs.
 - **backend-33. An untyped constant is refused where it stands,** and not where it is used, so the messages of increment 1 stay.
 - **backend-34. The list of increment 1 stays by itself in `facts.efe`,** because the generator of random programs is compared with it.
 - **backend-35. A power in one word first,** and in two only for an error. The design squares. Steps are easier to check, and there are at most 127.

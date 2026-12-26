@@ -1959,12 +1959,14 @@ one word it would be -2, which fits `i8`.
 - **`!`** is `not` for a signed type, and `xor` with the largest value for an unsigned one.
 - **Shifts:** one unsigned `cmp` of the count with the width covers negative counts too. `shl` keeps
   the low bits. The result has the type of the left side.
-- **`pow`** computes in two words, a signed 128-bit number, and compares only the final result with
-  the type, because the message prints it: `10 ** 19` as `i64` says that 10000000000000000000 is
-  outside. It squares while bits of the exponent are left, and not once more after the last one. If
-  a step passes 128 bits, the error is the other form,
-  `` `10 ** 40` overflows `i64`, which holds … `` (run). An exponent above 2^32 - 1 is that error
-  too, but for the numbers 0, 1 and -1, whose powers repeat.
+- **`pow`** multiplies the size of the left side step by step, as many times as the exponent says, and
+  the sign follows from both sides. It compares only the final result with the type, because the
+  message prints it: `10 ** 19` as `i64` says that 10000000000000000000 is outside. One word is enough
+  for a result that fits. Only for the message is the power computed again in two words. If it needs more
+  than a signed 128-bit number, so if it is 2^127 or more, or below -2^127, the error is the other form,
+  `` `10 ** 40` overflows `i64`, which holds … `` (run). The numbers 0, 1 and -1, whose powers
+  repeat, are answered at once. Any other size at least doubles with each step, so 128 steps are
+  the most, however large the exponent is.
 
 **Weak integers** have a range of their own, from increment 2 on, since `let a = 10;` makes a number
 that stays weak until a use gives it a type:
@@ -2890,6 +2892,9 @@ and its names are free.
 | `rt.fail.add_u64(a: u64, b: u64)`, `sub_u64`, `mul_u64`, `neg_u64(a: u64)` | The same |
 | `rt.fail.edge_i64(op: u64)` | `-x` or `x / -1` of the smallest `i64`. `op` is the text `-` or `/` |
 | `rt.fail.small(op: u64, v: i64, code: u64)` | An overflow of a type below 64 bits, whose exact result `v` is known. `code` is the type's (section 4) |
+| `rt.fail.small_u64(op: u64, v: u64, code: u64)` | The same for a product of two `u32`, which can be above every `i64`. From increment 2 on, as the next two rows |
+| `rt.fail.shift_i64(count: i64, code: u64)`, `shift_u64(count: u64, code: u64)` | A shift count that is out of range for the type `code`. Which one depends on the count's own type |
+| `rt.power.signed(a: i64, b: i64, code: u64) -> i64`, `rt.power.unsigned(a: u64, b: u64, code: u64) -> u64` | `a ** b` for the type `code`. They report their three errors themselves |
 | `rt.fail.zero_i64(op: u64, a: i64)`, `zero_u64(op: u64, a: u64)` | `a / 0` or `a % 0`, as `op` says |
 | `rt.fail.convert_i64(v: i64, code: u64)`, `convert_u64(v: u64, code: u64)` | A conversion to the type `code` that doesn't fit |
 | `rt.fail.calls()` | The limit of 1,000 calls |
@@ -3047,7 +3052,7 @@ while the SSE instructions, row 8 of [the order](compiler.md#the-order-of-the-pu
 
 | Step | What | Needs | Tests |
 |---|---|---|---|
-| **1. Whole numbers** | `i4` `i8` `i16` `i32` `u16` `u32`; conversions between all integers and `bool`; `&` `\|` `^` `<<` `>>` `!`; `abs`; `wrapping_…`; `to_bits` and `from_bits` of integers; integer `**`; `rt.fail.outside`. **An untyped constant as a shift count** belongs here, since `x << 3` has one | Increment 1 | As increment 1's: each op and type at 0, 1, both limits and beside them, with results from Rust in 128 bits. Every pair of `i4`. `**` on both sides of 2^63, 2^64 and 2^127. Shift counts -1, 0, width - 1, width and the largest `u64`. Planted faults: a wrong width, `sar` for `shr`, a range check left out |
+| **1. Whole numbers** | `i4` `i8` `i16` `i32` `u16` `u32`; conversions between all integers and `bool`; `&` `\|` `^` `<<` `>>` `!`; `abs`; `wrapping_…`; `to_bits` and `from_bits` of integers; integer `**`. **An untyped constant as a shift count** belongs here, since `x << 3` has one | Increment 1 | As increment 1's: each op and type at 0, 1, both limits and beside them, with results from Rust in 128 bits. Every pair of `i4`. `**` on both sides of 2^63, 2^64 and 2^127. Shift counts -1, 0, width - 1, width and the largest `u64`. Planted faults: a wrong width, `sar` for `shr`, a range check left out |
 | **2. `match`, `for`, blocks** | Integer and `bool` patterns; loops; ranges without an object, also with untyped constants as bounds; the block counter. No program is refused for its blocks any more | Step 1, for the narrow types | Each kind of block of [section 9](#limits) at exactly 5,000 and at one more, and the empty `for`. The programs that increment 1 refused for their blocks now stop as in the seed. Loops to the last number of each type. The three range errors, and their order. Goldens show no counter where the bound is at most 5,000. A range that needs an object is refused with its place |
 | **3. Globals and weak integers** | Two words, codes 17 and 18, both marks, `adapt`, `match` on a weak number; globals of all types so far | Steps 1 and 2 | The table of [section 10](#integers). Weak numbers out of an `if` in a global: into a type that holds them and one that doesn't, above `i64`, and by `/`. The order of initializers that print. Errors, 1,000 and 1,001 calls, and 5,000 and 5,001 blocks in one. The scan's rule for the second word of a global |
 | **4. `f32` and `f64`** | Arithmetic, comparisons, `%`, conversions, constants, rounding, `sqrt`, weak floats. Still refused, with its place: `print` of a float, and every op whose error would show one. That is a float that becomes an integer, and a weak float that becomes an `f32` while the program runs | Step 3 and the SSE instructions | **Through `to_bits`, so it doesn't wait for printing.** Special values in every op, all NaNs counted as equal. The constants beside a halfway point. The largest integers into floats. The least numbers are kept. `round`, `floor`, `ceil` and `%` against the seed on random bits |
@@ -3057,18 +3062,19 @@ while the SSE instructions, row 8 of [the order](compiler.md#the-order-of-the-pu
 Each step also has goldens of its new forms, the scan and the third net of section 6 on all its texts,
 planted faults, and the whole suite.
 
-**What generated code calls,** beside the functions of increment 1. The names and arguments are a
-proposal, and a step may change them. The texts are the seed's, and may not differ (each run).
+**What generated code calls,** beside the functions of increment 1. Step 1 has settled its names, and those
+of the later steps are a proposal that a step may change. The texts are the seed's, and may not differ (each run).
 `rt.fail.small` is too narrow for the new types: `x * x` for a `u32` of 4294967295 is
-18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits.
+18446744065119617025, which no `i64` holds, and `(-7)` as an `i8`, `** 30`, has more than 64 bits. So a
+product of two `u32` has `small_u64`, and `**` is a function of the runtime that knows its result.
 
 | Function | Message, after `runtime error: ` | Hint |
 |---|---|---|
-| `rt.fail.outside(op, code, negative: bool, high: u64, low: u64)` | `` `op` overflows `T`: N is outside L to H ``, for any type and any N of up to 128 bits | One of the three below |
-| `rt.fail.operands(…)`, for a power past 128 bits and a product past 2^127 - 1 | `` `10 ** 40` overflows `i64`, which holds L to H ``. With two weak sides it names `i64` | The third below |
-| `rt.fail.negative_power(…)` | `an integer can't be raised to a negative power: 2 ** -1` | `` convert to a float first, as in `f32(x) ** -1.0` `` |
-| `rt.fail.shift(…)` | `` shift count 64 is out of range for `i64`, which has 64 bits: it must be 0 to 63 ``, or `a shift count can't be negative: -1` | None |
-| `rt.fail.convert(code, payload, to)`, for `convert`, `adapt` and `global.get` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | None. With the mark of a bit operation: `` an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u8(0x0F)` ``, with the name of the target type |
+| `rt.fail.small`, `rt.fail.small_u64`, `rt.power.signed`, `rt.power.unsigned`. They share `outside(op, code, negative: bool, high: u64, low: u64)` inside the runtime | `` `op` overflows `T`: N is outside L to H ``, for any type and any N of up to 128 bits | One of the three below |
+| `rt.power.signed`, `rt.power.unsigned`, for a power past 128 bits, and later a product past 2^127 - 1. They share `operands(…)` inside the runtime | `` `10 ** 40` overflows `i64`, which holds L to H ``. With two weak sides it names `i64` | The third below |
+| `rt.power.signed` | `an integer can't be raised to a negative power: 2 ** -1` | `` convert to a float first, as in `f32(x) ** -1.0` `` |
+| `rt.fail.shift_i64(count, code)`, `rt.fail.shift_u64(count, code)` | `` shift count 64 is out of range for `i64`, which has 64 bits: it must be 0 to 63 ``, or `a shift count can't be negative: -1` | None |
+| `rt.fail.convert_i64(v, code)`, `rt.fail.convert_u64(v, code)`, for `convert`. For `adapt` and `global.get`, `rt.fail.convert(code, payload, to)` | `` can't convert 300 to `u8`, which holds 0 to 255 `` | None. With the mark of a bit operation: `` an untyped bit operation works on 64 bits before it meets a type; write the type explicitly, as in `!u8(0x0F)` ``, with the name of the target type |
 | `rt.fail.convert_float(bits, to)` | As in [section 10](#floats) | None |
 | `rt.fail.adapt_float(bits, to)` | `` can't convert 1e300 to `f32`, whose largest finite value is 3.4028235e38 `` | None |
 | `rt.fail.adapt_division(to)` | `` an integer computed with `/` can't become `f32`: integer division rounds toward zero `` | `` write the division with floats, as in `7.0 / 2.0`, or convert it explicitly with `f32(…)` ``, with the name of the target type |

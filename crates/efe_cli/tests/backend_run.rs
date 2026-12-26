@@ -694,7 +694,19 @@ fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
     }
     let main = main.replacen("    if", "fn main() {\n    let n = which();\n    if", 1) + "}\n";
     let others: Vec<(&str, &str)> = parts.iter().map(|p| (p.name, &*p.source)).collect();
-    let source = |which: &str| modules("main.efe", &format!("{main}{which}\n"), &others);
+    // The modules that a case doesn't call are empty for the interpreter: it reads and checks the
+    // program anew for each case, and a report says nothing of them.
+    let source = |which: &str| {
+        let mut others = others.clone();
+        if which != WHICH {
+            let digit = which.find(" }").expect("the end of `which`") - 1;
+            let module: usize = which[digit..=digit].parse().expect("a digit");
+            for (_, text) in others.iter_mut().enumerate().filter(|o| o.0 != module) {
+                text.1 = "pub fn run(n: i64) { }\n";
+            }
+        }
+        modules("main.efe", &format!("{main}{which}\n"), &others)
+    };
     let cases = Cases::new(test, &source);
     let all = cases.agree(0);
     assert_eq!(all.status.code(), Some(0));
@@ -737,33 +749,77 @@ fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
     });
 }
 
-/// Every op on whole numbers that increment 1 doesn't have, on one type of each kind.
-#[test]
-fn whole_numbers() {
-    whole_cases("whole_numbers", &whole::modules_for(&whole::FEW), false);
-}
+// Whole numbers, on one type of each kind. These are among the longest tests, and their names let
+// them start early. The `every_` ones run all nine types and every error:
+// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
 
-/// The same on all nine types, and with every error.
-/// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
+/// `+ - * / %`, comparisons, `-` and `!`, and constants without a type.
 #[test]
-#[ignore = "takes minutes in a debug build"]
-fn every_whole_number() {
-    let parts = whole::modules_for(&whole::TYPES[..9]);
-    whole_cases("every_whole_number", &parts, true);
-}
-
-/// Powers that 128 bits don't hold, of types below 64 bits.
-#[test]
-fn powers_past_128_bits() {
+fn all_arithmetic() {
     whole_cases(
-        "powers_past_128_bits",
-        &[whole::powers_past_128_bits()],
+        "all_arithmetic",
+        &[whole::arithmetic(&whole::FEW), whole::untyped()],
         false,
     );
 }
 
-/// The checker finds a count without a type that is out of range, but IR that somebody wrote may
-/// have one. The interpreter reads no IR, so the text that has to come stands here.
+/// `& | ^`, the shifts, `abs`, `wrapping_…` and the bits of a number.
+#[test]
+fn all_bits() {
+    whole_cases("all_bits", &[whole::bits(&whole::FEW)], false);
+}
+
+/// Each type into each, and a few values of the types that aren't in `FEW`.
+#[test]
+fn all_conversions() {
+    whole_cases(
+        "all_conversions",
+        &[whole::conversions(&whole::FEW), whole::beside(&whole::FEW)],
+        false,
+    );
+}
+
+/// `**`.
+#[test]
+fn all_powers() {
+    whole_cases("all_powers", &[whole::powers(&whole::FEW)], false);
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_arithmetic() {
+    whole_cases(
+        "every_arithmetic",
+        &[whole::arithmetic(&whole::TYPES[..9]), whole::untyped()],
+        true,
+    );
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_bits() {
+    whole_cases("every_bits", &[whole::bits(&whole::TYPES[..9])], true);
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_conversions() {
+    whole_cases(
+        "every_conversions",
+        &[whole::conversions(&whole::TYPES[..9])],
+        true,
+    );
+}
+
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_powers() {
+    whole_cases("every_powers", &[whole::powers(&whole::TYPES[..9])], true);
+}
+
+/// The checker refuses most constant shift counts that are out of range, but IR that somebody
+/// wrote may have them. The interpreter reads no IR, so the text that has to come stands here.
+/// `all_arithmetic` has the constants that the checker lets pass.
 #[test]
 fn untyped_counts() {
     let counts = [
@@ -772,13 +828,9 @@ fn untyped_counts() {
             "shift count 32 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
         ),
         ("-1", "a shift count can't be negative: -1"),
-        (
-            "18446744073709551615",
-            "shift count 18446744073709551615 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
-        ),
     ];
     let src = format!(
-        "fn f(n: i64, a: i32) {{\n    if n == 0 {{ print(a << 10); }}\n    if n == 1 {{ print(a << 11); }}\n    if n == 2 {{ print(a << 12); }}\n}}\n\nfn main() {{ f(which(), 1); }}\n{WHICH}\n"
+        "fn f(n: i64, a: i32) {{\n    if n == 0 {{ print(a << 10); }}\n    if n == 1 {{ print(a << 11); }}\n}}\n\nfn main() {{ f(which(), 1); }}\n{WHICH}\n"
     );
     let mut wrong = program(&src);
     for (k, (count, _)) in counts.iter().enumerate() {
@@ -793,7 +845,7 @@ fn untyped_counts() {
     for (k, (_, why)) in counts.iter().enumerate() {
         let line = k + 2;
         let want = format!(
-            "status Some(3)\nruntime error: {why}\n --> main.efe:{line}:23\n  |\n{line} |     if n == {k} {{ print(a << 1{k}); }}\n  |                       ^^^^^^^\n  = note: called from main.efe:7:13\n"
+            "status Some(3)\nruntime error: {why}\n --> main.efe:{line}:23\n  |\n{line} |     if n == {k} {{ print(a << 1{k}); }}\n  |                       ^^^^^^^\n  = note: called from main.efe:6:13\n"
         );
         let got = output(Command::new(&exe).env("EFE_CASE", k.to_string()));
         assert_eq!(show(&got), want);
