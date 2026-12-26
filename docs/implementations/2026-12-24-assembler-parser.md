@@ -31,7 +31,7 @@ place costs whoever wrote the line their time. So the parser has to
 | `crates/efe_cli/tests/asm_files/text/write.efe` | New: writes back what the parser read. |
 | `crates/efe_cli/tests/asm_files/text/hello.s` | New: the contract's example. |
 | `crates/efe_cli/tests/asm_files/text/forms.s` | New: every form of the dialect that the parser tells apart. |
-| `crates/efe_cli/tests/asm_files/text/errors.txt` | New: 319 refused texts, each with the place and message of its error. |
+| `crates/efe_cli/tests/asm_files/text/errors.txt` | New: 320 refused texts, each with the place and message of its error. |
 
 ## 3. Implementation Approach
 
@@ -129,7 +129,7 @@ Windows 11, rustc 1.95.0. `cargo test -p efe_cli --test asm_text` runs all tests
 | `files_are_written_back` | `hello.s` and `forms.s`, without their comments, come back byte for byte |
 | `spellings_are_read` | Other spellings of blanks, comments, numbers, escapes and names, and what is left to the encoder's side |
 | `registers_have_their_numbers` | The writer's tables are in the processor's order, and `forms.s` has all 96 registers |
-| `errors_have_their_place_and_message` | 319 refused texts, each with its exact line, column and message |
+| `errors_have_their_place_and_message` | 320 refused texts, each with its exact line, column and message |
 | `the_rules_of_decision_339` | The three sentences of decision 339, with 11 refused texts and 5 that are fine. With each refusal taken out of the parser, one at a time, it fails |
 | `numbers_end_where_they_should` | 14 places for a number, each with 16 values around its limits, 2^63, 2^64 and 2^100, in decimal and in hexadecimal |
 | `changed_text_is_read_or_refused` | 6,000 changed texts from a fixed seed never stop the interpreter. The parser and the second reader accept the same ones, with the same statements and columns, and refuse the others in the same line |
