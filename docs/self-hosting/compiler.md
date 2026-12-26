@@ -57,8 +57,8 @@ x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#vers
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 8 are done, and 9
-to 14 come next.
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 9 are done.
+**The rest is parked** since 2026-12-26, for some weeks. After that, 10 to 14 come next.
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|
@@ -70,11 +70,12 @@ to 14 come next.
 | 6 | **The check against `llvm-mc`** | 5, whose test files it reads, `functions.txt` too | A Rust test, without Python, that a normal run ignores, with the reason in its text. A workflow of its own installs LLVM and runs it. There it fails if `llvm-mc` is missing or has another version than the pinned one, or if it compares 0 cases. `ci.yml` keeps installing nothing but Rust. It replaced the probe #42, which is closed. |
 | 7 | **The backend's increment 1** (#46) | 4 and 5 | Its copies of the reader, the assembler and the writer went when it took `main` in ([record](../implementations/2026-12-24-backend-increment-1.md)) |
 | 8 | **The assembler's SSE instructions** for single numbers: 22, with 46 forms | 5 and 6 | The check against `llvm-mc` compares each new form. They leave the list of what isn't written yet in `assembly.md`. The other 6 of the 28 stay on it, since nothing needs them yet. |
-| 9 to 14 | **The backend's increment 2,** in [six steps](backend.md#what-increment-2-needs), each a pull request of its own | 7, and each the one before it. 12, the step with `f32` and `f64`, also needs 8 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
+| 9 | **Step 1 of the backend's increment 2:** whole numbers of every width | 7 | Every program in its tests gives the interpreter's output, errors and status, byte for byte ([record](../implementations/2026-12-26-backend-whole-numbers.md)) |
+| 10 to 14 | **Steps 2 to 6 of the backend's increment 2,** of [six steps](backend.md#what-increment-2-needs), each a pull request of its own | Each the one before it. 12, the step with `f32` and `f64`, also needs 8 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
 | 15 | **The math functions** | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
 | 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
 
-15 and 16 can be prepared beside 9 to 14, since only increment 8 needs them (decision 348).
+15 and 16 can be prepared beside 10 to 14, since only increment 8 needs them (decision 348).
 
 **The switch may change the last digits of some printed results.** `4117.0_f32 ** 2.0` prints 16949690.0
 on Windows today, and 16949688.0 after it. So its pull request says what happens to every expected

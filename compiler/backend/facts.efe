@@ -15,12 +15,15 @@ pub struct Refusal { label: str; loc: m.Loc; why: str; }
 // One that works on no value has no type. **What isn't in the list of its role is refused.**
 // A program's list grows when a test compares the op with the interpreter, and not when
 // the backend could print it. The runtime's has what the runtime uses.
+//
+// What increment 1 has stands by itself, since the random programs of the tests have all of
+// that and nothing else.
 
 /// The types of parameters, results and variables.
-pub let PROGRAM_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
+pub let FIRST_TYPES = ["()", "bool", "i64", "str", "u64", "u8"];
 let RUNTIME_TYPES = ["()", "bool", "i64", "u64"];
 
-pub let PROGRAM_OPS = [
+pub let FIRST_OPS = [
     "const ()", "const bool", "const i64", "const str", "const u64", "const u8",
     "neg i64", "neg u64", "neg u8", "not bool", "not i64", "not u64", "not u8",
     "add i64", "add u64", "add u8", "sub i64", "sub u64", "sub u8", "mul i64", "mul u64", "mul u8",
@@ -41,6 +44,38 @@ let RUNTIME_OPS = [
     "convert i64", "convert u64", "local.get", "local.set", "call",
     "if ()", "if bool", "if u64", "while", "condition", "yield", "return",
 ];
+
+/// The whole types that increment 2 adds.
+let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
+/// Those with bits of their own: every whole type but `i4`.
+let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
+
+/// The same lists with what increment 2 adds.
+pub let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
+pub let PROGRAM_OPS = concat(
+    concat(FIRST_OPS, ["convert bool"]),
+    concat(
+        each(["const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
+        concat(
+            each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
+            each(["to_bits", "from_bits"], WITH_BITS),
+        ),
+    ),
+);
+
+/// Each op with each type, like `add i8`.
+fn each(ops: list[str], types: list[str]) -> list[str] {
+    let mut out: list[str] = [];
+    for o in ops {
+        for t in types {
+            out = push(out, o + " " + t);
+        }
+    }
+    out
+}
+
+/// The type of a number without a type.
+let UNTYPED = "{integer}";
 
 /// The first word of an op's line in the IR.
 pub fn op_name(k: m.Kind) -> str {
@@ -98,6 +133,12 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         m.Kind.Not(a) => [b.values[a.n]],
         m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
         m.Kind.Convert(a) => [b.values[a.n], op.ty],
+        m.Kind.Builtin(name, args, ..) => match name {
+            m.Builtin.Abs | m.Builtin.ToBits => [b.values[args[0].n]],
+            m.Builtin.FromBits => [b.values[args[0].n], op.ty],
+            m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => [b.values[args[0].n], b.values[args[1].n]],
+            _ => [],
+        },
         m.Kind.Print(args) => {
             let mut out: list[m.TypeId] = [];
             for x in args {
@@ -136,23 +177,177 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
                 }
             }
+            // The runtime has none, so that `scalar.can_fail` needs to know nothing of them.
+            let constants = given_a_type(f.body, types, role == names.Role.Program);
             for op in f.body.ops {
-                let name = op_name(op.kind);
-                let on = works_on(op, f.body);
-                if len(on) == 0 && !has(known_ops, name) {
-                    // `print()` prints no value, so it has no type that could be covered.
-                    let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
-                    out = push(out, cannot(f.label, op.loc, what));
-                }
-                for t in on {
-                    if !has(known_ops, f"{name} {types[t.n]}") {
-                        // Only an op that is covered for another type is named with its type.
-                        let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
+                if !is_constant(op, constants) {
+                    let name = op_name(op.kind);
+                    let on = looked_at(op, f.body, constants);
+                    let before = len(out);
+                    if len(on) == 0 && !has(known_ops, name) {
+                        // `print()` prints no value, so it has no type that could be covered.
+                        let what = if name == "print" { "`print` without a value" } else { f"`{name}`" };
                         out = push(out, cannot(f.label, op.loc, what));
+                    }
+                    for t in on {
+                        if !has(known_ops, f"{name} {types[t.n]}") {
+                            // Only an op that is covered for another type is named with its type.
+                            let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
+                            out = push(out, cannot(f.label, op.loc, what));
+                        }
+                    }
+                    if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
+                        out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));
                     }
                 }
             }
         }
+    }
+    out
+}
+
+/// True for an op whose two sides have one type. The checker sees to that, but an IR file
+/// that somebody wrote may break it, and the code of such an op would read one side wrongly.
+/// The count of a shift may have another type.
+fn has_two_sides(op: m.Op) -> bool {
+    match op.kind {
+        m.Kind.Binary(op: what, ..) => !is_shift(what),
+        m.Kind.Builtin(name, ..) => match name {
+            m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn is_shift(op: m.BinOp) -> bool {
+    op == m.BinOp.Shl || op == m.BinOp.Shr
+}
+
+// ----- Untyped constants -----
+
+/// For each value of `b`, whether it is an untyped constant of which every use says a type: it
+/// is converted, or it is the count of a shift. The constant itself needs no code then. One with any other use is refused
+/// where it stands, as every other untyped number is, and so is each one if `allowed` is false.
+fn given_a_type(b: m.Body, types: list[str], allowed: bool) -> list[bool] {
+    let mut out: list[bool] = [];
+    for t in b.values {
+        out = push(out, false);
+    }
+    for op in b.ops {
+        match op.kind {
+            m.Kind.Const(..) => {
+                match op.result {
+                    Option.Some(v) => { out[v.n] = allowed && types[op.ty.n] == UNTYPED; }
+                    Option.None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    for op in b.ops {
+        let used = operands(op.kind);
+        for k in 0..len(used) {
+            if !gives_a_type(op, b, types, k) {
+                out[used[k].n] = false;
+            }
+        }
+    }
+    out
+}
+
+/// Whether `op` may have an untyped constant as its operand `k`.
+fn gives_a_type(op: m.Op, b: m.Body, types: list[str], k: i64) -> bool {
+    match op.kind {
+        m.Kind.Convert(..) => types[op.ty.n] != UNTYPED,
+        m.Kind.Binary(op: what, a, ..) => is_shift(what) && k == 1 && types[b.values[a.n].n] != UNTYPED,
+        _ => false,
+    }
+}
+
+/// Whether `op` is one of the constants that `given_a_type` found.
+fn is_constant(op: m.Op, constants: list[bool]) -> bool {
+    match op.result {
+        Option.Some(v) => constants[v.n] && op_name(op.kind) == "const",
+        Option.None => false,
+    }
+}
+
+/// `works_on` without the types of those constants.
+fn looked_at(op: m.Op, b: m.Body, constants: list[bool]) -> list[m.TypeId] {
+    match op.kind {
+        m.Kind.Convert(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
+        m.Kind.Binary(op: what, a, b: c) => if is_shift(what) && constants[c.n] { [b.values[a.n]] } else { works_on(op, b) },
+        _ => works_on(op, b),
+    }
+}
+
+/// Every value that an op uses. **No kind may be left out here,** or an untyped constant could
+/// get through where the op needs a type. So the last arm isn't `_`.
+fn operands(k: m.Kind) -> list[m.ValueId] {
+    match k {
+        m.Kind.Neg(a) => [a],
+        m.Kind.Not(a) => [a],
+        m.Kind.Convert(a) => [a],
+        m.Kind.Adapt(a) => [a],
+        m.Kind.Binary(a, b, ..) => [a, b],
+        m.Kind.Array(items) => items,
+        m.Kind.ListNew(items) => items,
+        m.Kind.MapNew(entries) => {
+            let mut out: list[m.ValueId] = [];
+            for e in entries {
+                out = push(push(out, e.key), e.value);
+            }
+            out
+        }
+        m.Kind.Range(start, end) => concat(given(start), given(end)),
+        m.Kind.Index(base, at) => push(at, base),
+        m.Kind.IndexSet(base, at, value) => push(push(at, base), value),
+        m.Kind.Dim(base, ..) => [base],
+        m.Kind.Field(base, ..) => [base],
+        m.Kind.FieldByName(base, ..) => [base],
+        m.Kind.FieldSet(base, value, ..) => [base, value],
+        m.Kind.FieldSetByName(base, value, ..) => [base, value],
+        m.Kind.StructNew(fields, ..) => fields,
+        m.Kind.LayerNew(members, ..) => members,
+        m.Kind.EnumNew(fields, ..) => fields,
+        m.Kind.Call(args, ..) => args,
+        m.Kind.CheckCall(args, ..) => args,
+        m.Kind.CallMethod(base, args, ..) => push(labelled(args), base),
+        m.Kind.Builtin(args, options, ..) => {
+            let mut out = args;
+            for s in options {
+                out = push(out, s.value);
+            }
+            out
+        }
+        m.Kind.Print(args) => labelled(args),
+        m.Kind.Grad(loss, wrt) => [loss, wrt],
+        m.Kind.Check(value, ..) => [value],
+        m.Kind.LocalSet(value, ..) => [value],
+        m.Kind.If(cond, ..) => [cond],
+        m.Kind.Match(value, ..) => [value],
+        m.Kind.For(items, ..) => [items],
+        m.Kind.AndThen(left, ..) => [left],
+        m.Kind.OrElse(left, ..) => [left],
+        m.Kind.Yield(value) => given(value),
+        m.Kind.Return(value) => given(value),
+        m.Kind.Condition(value) => [value],
+        m.Kind.Const(..) | m.Kind.GlobalGet(..) | m.Kind.DimUnbound(..) | m.Kind.LocalGet(..) | m.Kind.While(..) | m.Kind.Unreachable => [],
+    }
+}
+
+fn given(value: Option[m.ValueId]) -> list[m.ValueId] {
+    match value {
+        Option.Some(v) => [v],
+        Option.None => [],
+    }
+}
+
+fn labelled(args: list[m.Arg]) -> list[m.ValueId] {
+    let mut out: list[m.ValueId] = [];
+    for a in args {
+        out = push(out, a.value);
     }
     out
 }

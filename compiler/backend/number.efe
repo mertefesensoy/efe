@@ -1,0 +1,159 @@
+// What `scalar.efe` and `convert.efe` share (`backend.md`, section 10): the code of an op with
+// its checks, the whole types, and how a word is held against a type.
+//
+// **A number is a whole word:** a signed one has its sign in all 64 bits, and an unsigned one
+// has zeros above it. Every op relies on that and leaves it so. A `bool` is 0 or 1.
+
+import ir.module as m;
+
+/// The code of an op. The left operand is in `rax`, and the result is left there.
+pub struct Code {
+    /// True if there is none for it.
+    missing: bool;
+    text: str;
+    /// The checks that can fail. Number `i` jumps to the local label `first + i`, and the
+    /// function has a block there.
+    fails: list[Fail];
+    /// How many more local labels the code has. They come after those.
+    labels: i64;
+}
+
+/// What the block for a failed check does: a call of the runtime's function `report`.
+pub struct Fail { report: str; args: list[Arg]; }
+
+pub enum Arg {
+    /// An operand of the op.
+    Left,
+    Right,
+    /// What `rax` holds when the check fails.
+    Result,
+    /// The address of a constant text, and a number.
+    Text(text: str),
+    Code(n: i64),
+}
+
+pub let NONE = Code(missing: true, text: "", fails: [], labels: 0);
+
+pub fn plain(text: str) -> Code {
+    Code(missing: false, text: text, fails: [], labels: 0)
+}
+
+/// Code with one check.
+pub fn one(text: str, report: str, args: list[Arg]) -> Code {
+    Code(missing: false, text: text, fails: [Fail(report: report, args: args)], labels: 0)
+}
+
+// ----- The types -----
+
+/// The element type of a number, or `_` for any other type.
+pub fn elem(module: m.Module, t: m.TypeId) -> m.Elem {
+    match module.types[t.n] {
+        m.Type.Tensor(elem: e, ..) => e,
+        _ => m.Elem.Unknown,
+    }
+}
+
+/// The number that the runtime knows a type by (section 4).
+pub fn code_of(e: m.Elem) -> i64 {
+    match e {
+        m.Elem.Bool => 1,
+        m.Elem.I4 => 2,
+        m.Elem.I8 => 3,
+        m.Elem.I16 => 4,
+        m.Elem.I32 => 5,
+        m.Elem.I64 => 6,
+        m.Elem.U8 => 7,
+        m.Elem.U16 => 8,
+        m.Elem.U32 => 9,
+        m.Elem.U64 => 10,
+        _ => 0,
+    }
+}
+
+/// The bits of a whole type, or 0 for any other type, `bool` too.
+pub fn width(e: m.Elem) -> i64 {
+    match e {
+        m.Elem.I4 => 4,
+        m.Elem.I8 | m.Elem.U8 => 8,
+        m.Elem.I16 | m.Elem.U16 => 16,
+        m.Elem.I32 | m.Elem.U32 => 32,
+        m.Elem.I64 | m.Elem.U64 => 64,
+        _ => 0,
+    }
+}
+
+/// True for a whole type that has numbers below 0.
+pub fn is_signed(e: m.Elem) -> bool {
+    match e {
+        m.Elem.I4 | m.Elem.I8 | m.Elem.I16 | m.Elem.I32 | m.Elem.I64 => true,
+        _ => false,
+    }
+}
+
+/// The largest number of a whole type.
+pub fn largest(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "7",
+        m.Elem.I8 => "127",
+        m.Elem.I16 => "32767",
+        m.Elem.I32 => "2147483647",
+        m.Elem.I64 => "9223372036854775807",
+        m.Elem.U8 => "255",
+        m.Elem.U16 => "65535",
+        m.Elem.U32 => "4294967295",
+        _ => "18446744073709551615",
+    }
+}
+
+/// How far a whole type goes below 0: its smallest number without the sign.
+pub fn below_zero(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "8",
+        m.Elem.I8 => "128",
+        m.Elem.I16 => "32768",
+        m.Elem.I32 => "2147483648",
+        m.Elem.I64 => "9223372036854775808",
+        _ => "0",
+    }
+}
+
+// ----- A word and a type -----
+
+/// Jumps to `fail` if the word in `rax` isn't a number of the type `of`, which has less than 64
+/// bits. The word is an exact result, or a number of a signed type. **For one of `u64` this is
+/// wrong if `of` is signed:** 2^64 - 1 would pass as -1. `rcx` is lost.
+pub fn fits(of: m.Elem, fail: str) -> str {
+    match of {
+        m.Elem.I4 => f"  cmp rax, -8\n  jl {fail}\n  cmp rax, 7\n  jg {fail}\n",
+        // The low part with its sign has to be the same number.
+        m.Elem.I8 => f"  movsx rcx, al\n  cmp rcx, rax\n  jne {fail}\n",
+        m.Elem.I16 => f"  movsx rcx, ax\n  cmp rcx, rax\n  jne {fail}\n",
+        m.Elem.I32 => f"  movsxd rcx, eax\n  cmp rcx, rax\n  jne {fail}\n",
+        // Without a sign, a number below 0 is larger than any of these.
+        m.Elem.U8 | m.Elem.U16 => at_most(largest(of), fail),
+        // 2^32 - 1 can't stand in a `cmp`. Writing `ecx` clears the upper half of `rcx`.
+        _ => f"  mov ecx, eax\n  cmp rcx, rax\n  jne {fail}\n",
+    }
+}
+
+/// Jumps to `fail` if the word in `rax`, read without a sign, is above `most`, which has at most
+/// 31 bits.
+pub fn at_most(most: str, fail: str) -> str {
+    f"  cmp rax, {most}\n  ja {fail}\n"
+}
+
+/// Leaves of the word in `rax` only as many bits as the type `of` has, read as a number of that
+/// type. So what stood above them is gone, and the highest of them is the sign, if `of` has one.
+pub fn narrowed(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "  shl rax, 60\n  sar rax, 60\n",
+        m.Elem.I8 => "  movsx rax, al\n",
+        m.Elem.I16 => "  movsx rax, ax\n",
+        m.Elem.I32 => "  movsxd rax, eax\n",
+        m.Elem.U8 => "  movzx eax, al\n",
+        m.Elem.U16 => "  movzx eax, ax\n",
+        // Writing `eax` clears the upper half of `rax`.
+        m.Elem.U32 => "  mov eax, eax\n",
+        _ => "",
+    }
+}

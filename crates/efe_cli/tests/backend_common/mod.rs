@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod planted;
 pub mod random;
 pub mod scan;
+pub mod whole;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -95,6 +96,41 @@ pub fn compile_tool(entry: &str) -> Module {
 /// The same for another folder of the repository.
 pub fn compile_tool_in(folder: &str, entry: &str) -> Module {
     lower(entry, &|path| text(&repository().join(folder).join(path))).0
+}
+
+/// A tool on the runtime, whose `raw.exit` stops the interpreter. In `raw.efe` it does nothing, so
+/// a check that refuses would go on, and what comes after could still be right.
+pub fn compile_tool_that_exits(entry: &str) -> Module {
+    let read = |path: &str| {
+        let mut out = text(&repository().join("runtime").join(path));
+        if path == "raw.efe" {
+            for (old, new) in [
+                (
+                    "exit(status: u64) { }",
+                    "exit(status: u64) { parse_i64(f\"exit {status}\"); }",
+                ),
+                (
+                    "at: u64, n: u64) -> i64 { 0 }",
+                    "at: u64, n: u64) -> i64 { i64(n) }",
+                ),
+            ] {
+                assert_eq!(out.matches(old).count(), 1, "{old}");
+                out = out.replace(old, new);
+            }
+        }
+        out
+    };
+    lower(entry, &read).0
+}
+
+/// Why such a tool stops.
+pub fn stops(tool: &Module, args: &[String]) -> String {
+    let mut out = Vec::new();
+    match efe_interp::run_with_args(tool, args, &mut out, &Options::default()) {
+        Err(Stop::Error(e)) => e.message,
+        Ok(_) => format!("it printed {}", String::from_utf8_lossy(&out)),
+        Err(other) => format!("{other:?}"),
+    }
 }
 
 /// Runs `f` on a thread with the stack that `efe run` has.
