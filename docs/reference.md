@@ -1,5 +1,7 @@
 # efe
 
+This is the reference. If you are new to Efe, start with the [README](../README.md) and the [guide](guide/README.md).
+
 The toolchain for Efe, a new systems programming language for building AI
 systems (LLMs, ML models, neural networks). Source files use the `.efe`
 extension, and the toolchain is called `efe`: crates are named `efe_*`, and the
@@ -58,7 +60,7 @@ cargo run --bin efe -- check examples/tiny_transformer.efe
 cargo run --bin efe -- ir examples/tiny_transformer.efe
 cargo run --release --bin efe -- run examples/hello.efe
 cargo run --example parse_dump -- examples/tiny_transformer.efe
-cargo run --example dump -- examples/attention.efe
+cargo run --example dump -- crates/efe_lexer/tests/fixtures/attention.efe
 ```
 
 - **`efe check`** prints every diagnostic, then one summary line per file.
@@ -2480,7 +2482,7 @@ The following are deliberately left out of v1:
 - **Unit tests** in each module.
 - **Lexer integration tests** in `crates/efe_lexer/tests/`: operators,
   identifiers, numbers, comments, strings, positions, errors, the sample program,
-  and the fuzz test. The sample (`examples/attention.efe`) is frozen, so the
+  and the fuzz test. The sample (`tests/fixtures/attention.efe`) is frozen, so the
   token kinds added later (the bit operators, `match`, `=>`) are held to the
   same rules in a fixture of their own, `tests/fixtures/later_tokens.efe`
   (decision 150).
@@ -2909,6 +2911,12 @@ The following are deliberately left out of v1:
   187). The CLI's unit tests also run a program into the stack
   backstop on purpose, through `Options::stack_budget`, and check it ends as
   a runtime error with exit status 3.
+- **The documents' test** in `crates/efe_cli/tests/docs.rs` checks and runs
+  every complete program of the README and the guide, and every example that
+  needs no data, and compares the output with what the page shows. Only the
+  last digits of a computed float may differ. An `efe` block without
+  `fn main()` has to start with its file name, as in `// rooms.efe`: later
+  programs of the page import it.
 - **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
   `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
   - every IR golden and example comes back exactly;
@@ -3067,6 +3075,7 @@ LICENSE, NOTICE            Apache License 2.0, and whose work Efe is
 CONTRIBUTING.md            how to build, test and report a bug, and what a pull request needs
 SECURITY.md                how to report a security problem in private
 CODE_OF_CONDUCT.md         the Contributor Covenant 2.1
+assets/                    the logo, and the recording of the demo in the README
 crates/efe_lexer/          the lexer crate
   src/lib.rs               public API: lex, tokenize, LexOutput
   src/lexer.rs             the cursor and scanning logic
@@ -3079,6 +3088,7 @@ crates/efe_lexer/          the lexer crate
   src/number.rs            int_value
   src/fstr.rs              fstr_parts, unescape_fstr: the parts of an f"…" string
   tests/                   integration and fuzz tests
+  tests/fixtures/attention.efe  the sample with every token kind but the later ones (predates the grammar; frozen)
 crates/efe_parser/         the parser crate
   src/lib.rs               public API: parse, parse_tokens, ParseOutput
   src/ast.rs               the syntax tree
@@ -3165,6 +3175,7 @@ crates/efe_cli/            the `efe` command
   tests/cli.rs             runs the built binary
   tests/training.rs        the CI training test: an MLP on generated IDX data
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
+  tests/docs.rs            runs the programs of the README, the guide and the examples page
   tests/ir_reader.rs       runs the IR reader below on goldens, invalid files and mutations
 compiler/ir_check.efe      reads, checks and reprints one IR file: `efe run compiler/ir_check.efe -- app.ir`
 compiler/ir/               the IR reader's modules, written in Efe:
@@ -3179,13 +3190,16 @@ compiler/pe_check.efe      turns an object into a Windows `.exe`; its modules ar
 runtime/                   what a native program needs at run time: start, output, errors, in Efe and a little assembly
 examples/dump.rs           token dumper (registered by crates/efe_lexer/Cargo.toml)
 examples/parse_dump.rs     tree and diagnostics dumper (registered by crates/efe_parser/Cargo.toml)
-examples/attention.efe     lexer sample using every token kind but the later ones (predates the grammar; frozen)
 examples/hello.efe         a first program for `efe run` (a layer, a loop, `print`); its output is exact and tested
+examples/learn.efe         the demo of the README: a model that learns four numbers
 examples/strings.efe       text and bits: word counts, a formatted table, packing three fields into a u32 and back
 examples/enums.efe         a tiny front end: arithmetic text to tokens to a tree to a value, with enums and `match`
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  a byte-level transformer that trains on Tiny Shakespeare and writes text (data in `data/`); uses nearly every construct of the grammar
 std/prelude.efe            the standard library: built-in functions as signatures written in Efe
+docs/guide/                the guide for beginners, one page per topic
+docs/examples.md           what each example shows, how long it takes and what it prints
+docs/reference.md          this file
 docs/ir/                   the IR text format, one specification per version
 docs/implementations/      one design record per change
 memory/MEMORY.md           project memory: decisions and state

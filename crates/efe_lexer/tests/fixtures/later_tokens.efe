@@ -1,4 +1,4 @@
-// Token kinds added after `examples/attention.efe` was frozen (decision
+// Token kinds added after `attention.efe` was frozen (decision
 // 150): the bit operators of Stage G1 (decision 107), and `match` and `=>`
 // of Stage G2. `enum` is contextual, an identifier to the lexer.
 

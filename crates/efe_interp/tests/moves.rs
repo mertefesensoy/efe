@@ -278,7 +278,7 @@ fn every_program_runs_the_same_with_moves_off() {
         .filter(|p| p.extension().is_some_and(|x| x == "efe"))
         .collect();
     files.extend(
-        ["strings.efe", "enums.efe", "attention.efe", "hello.efe"]
+        ["strings.efe", "enums.efe", "hello.efe", "learn.efe"]
             .map(|f| root.join("examples").join(f)),
     );
     files.sort();

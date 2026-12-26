@@ -1,9 +1,9 @@
 // A 784-128-10 MLP that learns MNIST, written entirely in Efe.
 //
-// Download and decompress MNIST into `data/` first (README, "Training on
-// MNIST"), then run it from the repository's root:
+// Download and decompress MNIST into `data/` first (docs/reference.md,
+// "Training on MNIST"), then run it from the repository's root:
 //
-//     cargo run --release --bin efe -- run examples/mnist_mlp.efe
+//     efe run examples/mnist_mlp.efe
 //
 // Settings (C24): batches of 100, learning rate 0.1, 3 epochs, He-normal
 // weights, zero biases, no shuffling, pixels scaled to [0, 1].

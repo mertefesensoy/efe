@@ -1,5 +1,5 @@
 //! The built-in functions, matching their checked signatures and the
-//! documented rules (README, "Built-ins").
+//! documented rules (docs/reference.md, "Built-ins").
 //!
 //! Floats compute in `f32` (`f64` for `f64`) and round to their type; an
 //! `axis:` counts from the end when negative. `print` and `grad` are ops of

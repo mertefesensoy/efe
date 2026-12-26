@@ -259,10 +259,6 @@ fn goldens_and_examples_fit_their_printed_types() {
     paths.sort();
     for path in paths {
         let name = path.file_stem().expect("a name").to_string_lossy();
-        // The lexer's frozen sample predates the grammar.
-        if name == "attention" {
-            continue;
-        }
         let mut src = std::fs::read_to_string(&path)
             .expect("read a program")
             .replace("\r\n", "\n");

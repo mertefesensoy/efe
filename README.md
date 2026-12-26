@@ -26,12 +26,15 @@
 ## What Efe can do
 
 - **Find shape mistakes early.** A tensor's sizes are part of its type, and they can have names, such as `N`. If two sizes
-  don't fit, `efe check` shows the place and both sizes before anything runs.
+  don't fit, `efe check` shows the place and both sizes before anything runs. Sizes that are only known while the program
+  runs are checked then.
 - **Compute gradients.** `grad(loss, wrt: model)` gives the gradient for every parameter of a model, and
   `model - 0.2 * grad(loss, wrt: model)` is a whole training step.
 - **Describe models** as layers, with number types from `f64` down to `f16`, `bf16` and `i4`.
 - **Do the work around a model,** with text, lists, maps, enums, `match`, files and modules.
 - **Help with errors.** Each one points to its place, and many say how to fix it.
+- **Stand on its own.** Efe uses no outside packages and no LLVM. Its assembler and its `.exe` writer are written in Efe,
+  and CI compares the assembler's bytes with LLVM's.
 
 ## Get started
 
@@ -84,19 +87,21 @@ Run them from the folder `efe`, as in `efe run examples/learn.efe`.
 | Example | What it shows | Time | Data |
 |---|---|---|---|
 | [`learn.efe`](examples/learn.efe) | The demo above: a model that learns four numbers | Under a second | None |
+| [`hello.efe`](examples/hello.efe) | A first layer, a loop and `print` | Under a second | None |
 | [`strings.efe`](examples/strings.efe) | Counting words, and packing bits | Under a second | None |
 | [`enums.efe`](examples/enums.efe) | A small calculator for formulas in text, with enums and `match` | Under a second | None |
 | [`mnist_mlp.efe`](examples/mnist_mlp.efe) | A network that reads handwritten digits, 95% of them correctly | Half a minute | [MNIST](docs/reference.md#training-on-mnist) |
-| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | A small transformer that learns to write like Shakespeare | Four minutes | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
+| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | A small transformer that learns to write text in the style of Shakespeare, letter by letter, still with many invented words | Four minutes | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
 
 The times are from one laptop with an Intel Core i7-13650HX. The links under "Data" show how to download it.
+[The examples page](docs/examples.md) says more about each one, and shows what it prints.
 
 ## What doesn't work yet
 
 - **Native programs.** `efe run` interprets your program on one CPU core, and there is no GPU support. A compiler that
   makes Windows `.exe` files is being written in Efe itself. So far it covers a small part of the language, and
   no command uses it.
-- **Parts of the language.** There are no tuples, no closures and no `+=`. Only a `layer` can have functions of its own, a
+- **Parts of the language.** There are no tuples, no closures, no `break` or `continue`, and no `+=`. Only a `layer` can have functions of its own, a
   `struct` can't.
 - **Tools around it.** There is no package manager and no support for editors.
 - **Stability.** The language can still change from one version to the next.

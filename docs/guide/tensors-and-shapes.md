@@ -172,6 +172,36 @@ fn main() {
 
 Efe never stretches a size of 1 on its own. That would hide mistakes like the one above.
 
+## Sizes that nobody knows yet
+
+Sometimes a size only becomes known while the program runs, for example when a tensor comes from a file. Then you write `_`
+in the type, which means "any size". Save this as `product.efe`:
+
+```efe
+fn product(a: tensor[f32; _, _], b: tensor[f32; _, _]) -> tensor[f32; _, _] {
+    a @ b
+}
+
+fn main() {
+    print(product([[1.0, 2.0, 3.0]], [[1.0, 2.0]]));
+}
+```
+
+`efe check` accepts it, because the types don't say that `a` and `b` can't fit. `efe run` checks the sizes at the `@`, and
+stops there:
+
+```text
+runtime error: matmul inner dimensions don't match: [1, 3] @ [1, 2]: 3 ≠ 1
+ --> product.efe:2:5
+  |
+2 |     a @ b
+  |     ^^^^^
+  = note: called from product.efe:6:11
+```
+
+So give a size a number or a name wherever you can. With `a: tensor[f32; R, N]` and `b: tensor[f32; N, C]`, Efe finds this
+mistake before the program runs.
+
 ## Try it
 
 1. Add a third student to `marks.efe`. What does Efe say if you forget to change the `2` in the type?
@@ -189,6 +219,7 @@ Efe never stretches a size of 1 on its own. That would hide mistakes like the on
 | Rows and columns swapped | `x.T` |
 | Another shape with the same numbers | `reshape(x, 3, 2)` |
 | A size of 1 repeated | `expand(x, 2, 3)` |
-| A size with a name | `fn f(x: tensor[f32; N, 3])` |
+| A size with a name | `fn f(x: tensor[f32; N, 3], y: tensor[f32; N])` |
+| Any size, checked while running | `tensor[f32; _]` |
 
 Every rule stands in the [reference](../reference.md#type-and-shape-checking).

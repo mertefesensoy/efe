@@ -1,6 +1,6 @@
 // A first program for `efe run`: a layer, a forward pass, a loop.
 //
-//     cargo run --release --bin efe -- run examples/hello.efe
+//     efe run examples/hello.efe
 
 let D: i64 = 3;
 
