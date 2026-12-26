@@ -7,7 +7,7 @@
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
-The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md) on `track/backend-design`,
+The design is [`docs/self-hosting/backend.md`](../self-hosting/backend.md). It stood on `track/backend-design` while this was built, and is on `main` since PR 49. This was
 planned against here at commit e8f7a4b, and built from 7a4ab81, which has this plan's changes too. **The version followed since the outside review is a4faeac** (before that, a5a481e and 394db8e), and for G2 and G3 it is 2aa2b39.
 From there the scan for counts and the report's reads of `raw` are taken. Its rules for `# count` and for the functions of `count.efe` begin with increment 3. "Section 7" and the like mean its sections. This page
 says what is built in which order, what later work can rely on, and how it is tested. It doesn't repeat the
@@ -1214,12 +1214,26 @@ in the `.exe`, then `main`, `_start`, and two outside of the program. The larger
 - That a random program is refused where it should be. All are accepted.
 - `==` between texts, weak numbers and everything else of later increments: the programs don't have them. Every number has its type written down, and none is a literal of 2^63.
 
+### After `main` came in
+
+On 2026-12-26 `main` came in once (ace6ebe), with the frozen IR text, the changed checker, packed `list[u8]`, the
+executable writer and the assembler. **The copies are gone:** `compiler/ir/`, `compiler/asm/`, `compiler/pe/`, `object.efe` and their three
+drivers are exactly the files of `main`. 22 of the 26 copies were the same already, and the other four (`operand.efe`, `text.efe`,
+`functions.efe`, `write.efe`) were older versions from the history of `main`, so nothing of this branch was lost.
+
+**The backend needed no change.** No golden file changed, and only a comment did in the tests. On Windows 11, with the merged tree:
+
+- `backend_text` and `backend_run` pass in a debug build: 46 and 26 tests, with the hashes of the random programs as before.
+- The four large tests pass in a release build.
+- 12 more random programs (`EFE_SEEDS=6000..6012`, release) equal the interpreter.
+
+The rule of PR 48 for untyped integers doesn't touch increment 1: the backend refuses a program with an untyped number.
+
 ### Still open for increment 1
 
 Nothing is left to build. What remains:
 
 - The outside review of G4 and G5, and CI on the three systems, after the push.
-- **After the freeze, once:** `main` comes in, with the rule of PR 48 for untyped integers and one line in `ci.yml`. Then the copies of the reader, the assembler and the writer give way to the real ones, and all of this runs again.
 - **Known differences** that later increments change: [the list above](#known-differences-from-the-interpreter).
 - **For the increment that adds a stub with more than five arguments:** the 8 bytes more in `cut.efe` (see [G3](#g3)).
 - **For increment 2:** counting blocks. Until then a program that could open more than 5,000 is refused.
@@ -1229,9 +1243,7 @@ Nothing is left to build. What remains:
 ## 7. Related Docs
 
 - [The compiler's design](../self-hosting/compiler.md) and [the runtime](../self-hosting/runtime.md)
-- `docs/self-hosting/backend.md` on `track/backend-design`, and its record, `2026-12-24-backend-design.md`
-- The records of the assembler and the executable writer, `2026-12-24-assembler.md` on `track/asm` and
-  `2026-12-24-pe-writer.md` on `track/pe`
-- The contracts `assembly.md` and `object.md`, both draft 8. The copies on this branch follow them: the reader of PR 40 at 03d715c, the assembler at 89eb7db and
-  the writer at 40559af
-- `efe-ir 1`: `docs/ir/efe-ir-1.md` in PR 40
+- [The backend's design](../self-hosting/backend.md) and [its record](2026-12-24-backend-design.md)
+- The records of [the assembler](2026-12-24-assembler.md) and [the executable writer](2026-12-24-pe-writer.md)
+- The contracts [`assembly.md`](../self-hosting/assembly.md) and [`object.md`](../self-hosting/object.md)
+- [`efe-ir 1`](../ir/efe-ir-1.md)

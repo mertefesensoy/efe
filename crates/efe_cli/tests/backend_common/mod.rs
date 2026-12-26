@@ -1,8 +1,8 @@
 //! For the tests of the native backend: lowers Efe programs to IR, and runs the backend,
 //! which is written in Efe, in this process.
 //!
-//! `compile_tool` to `run` are like those of the assembler's tests (`asm_common`), which aren't
-//! on this branch.
+//! `compile_tool` to `run` are like those of the assembler's tests (`asm_common`). These also
+//! read tools from other folders, and give the sources back that a report quotes.
 
 #![allow(dead_code)] // Each test file uses a part of this.
 
