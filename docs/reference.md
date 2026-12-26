@@ -159,7 +159,8 @@ bad.efe: 1 error
   > error: \`efe build\` can't compile this yet
 
   Under it stand the line with a mark, what is covered, and the backend's own words for a bug report. If the place is
-  inside the standard library, the message shows the call that leads there. A mistake in the program gets the same message as from `efe check`.
+  inside the standard library, the message shows the call that leads there. For a number without a type, a note suggests one,
+  as in `2_i64`, but only if the program is still right with it and needs nothing else that isn't covered. A mistake in the program gets the same message as from `efe check`.
 - **Exit status.** 0 if the program is written, 1 for a mistake in the program or something that isn't covered, and 2 for a
   usage error or a file that can't be read or written.
 

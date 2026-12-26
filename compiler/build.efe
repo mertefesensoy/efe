@@ -16,7 +16,9 @@
 //
 //     built
 //     refused    the label of a source file, a place in it (`4:33:4:34`), the library
-//                function that the place calls or an empty line, and why
+//                function that the place calls or an empty line, `simple` or an empty
+//                line, and why. `simple` says that nothing else is missing in the program
+//                but types of numbers and `for` loops over a range.
 //     unwritten  a path, and why it can't be written
 //     stopped    why. That is a fault in Efe, not in the program.
 //
@@ -135,27 +137,58 @@ fn digits(s: str, from: i64) -> i64 {
 }
 
 fn refused(app: m.Module, label: str, t: Told) -> str {
-    let at = whole(app, label, t);
-    if label != "std" {
-        return shown(label, at, "", t.why);
+    let nodes = graph.nodes(app);
+    let used = graph.graph(nodes, main_of(app));
+    let mut wanted: list[bool] = [];
+    for i in 0..len(app.funcs) {
+        wanted = push(wanted, graph.reaches(used, i));
     }
-    match caller(app, at) {
-        Option.Some(v: c) => shown(c.label, c.loc, c.name, t.why),
+    let all = facts.uncovered(app, facts.type_texts(app), names.Role.Program, wanted);
+    let at = whole(all, label, t);
+    if label != "std" {
+        return shown(label, at, "", simple(all), t.why);
+    }
+    match caller(app, nodes, used, at) {
+        Option.Some(v: c) => shown(c.label, c.loc, c.name, false, t.why),
         Option.None => f"stopped\nstd/prelude.efe:{t.line}:{t.col}: {t.why}",
     }
 }
 
-fn shown(label: str, at: m.Loc, name: str, why: str) -> str {
-    f"refused\n{label}\n{at.line}:{at.col}:{at.end_line}:{at.end_col}\n{name}\n{why}"
+fn shown(label: str, at: m.Loc, name: str, simple: bool, why: str) -> str {
+    let word = if simple { "simple" } else { "" };
+    f"refused\n{label}\n{at.line}:{at.col}:{at.end_line}:{at.end_col}\n{name}\n{word}\n{why}"
+}
+
+/// The number of `main`. The command has checked that there is one.
+fn main_of(app: m.Module) -> i64 {
+    for i in 0..len(app.funcs) {
+        if app.funcs[i].label == "" && app.funcs[i].name == "main" {
+            return i;
+        }
+    }
+    0
+}
+
+/// Whether every refused place goes away if each number gets a type and each `for` over a
+/// range becomes a `while`. `adapt` gives a number its type where it is used.
+fn simple(all: list[facts.Refusal]) -> bool {
+    for r in all {
+        let known = ends(r.why, "on `{integer}` yet") || ends(r.why, "compile `adapt` yet")
+            || ends(r.why, "compile `range` yet") || ends(r.why, "compile `for` yet");
+        if !known {
+            return false;
+        }
+    }
+    true
+}
+
+fn ends(s: str, end: str) -> bool {
+    len(s) >= len(end) && s[len(s) - len(end)..] == end
 }
 
 /// The place of an error with its end. The backend's text only has the start.
-fn whole(app: m.Module, label: str, t: Told) -> m.Loc {
-    let mut all: list[bool] = [];
-    for f in app.funcs {
-        all = push(all, true);
-    }
-    for r in facts.uncovered(app, facts.type_texts(app), names.Role.Program, all) {
+fn whole(all: list[facts.Refusal], label: str, t: Told) -> m.Loc {
+    for r in all {
         if r.label == label && r.loc.line == t.line && r.loc.col == t.col && r.why == t.why {
             return r.loc;
         }
@@ -168,23 +201,17 @@ struct Caller { label: str; loc: m.Loc; name: str; }
 
 /// The first call in the program that leads to the library's function around `at`. The user
 /// knows that call, and not the lines of the library.
-fn caller(app: m.Module, at: m.Loc) -> Option[Caller] {
-    let nodes = graph.nodes(app);
-    let mut start = -1;
+fn caller(app: m.Module, nodes: list[graph.Node], used: graph.Graph, at: m.Loc) -> Option[Caller] {
     let mut inside = -1;
     for i in 0..len(app.funcs) {
         let f = app.funcs[i];
-        if f.label == "" && f.name == "main" {
-            start = i;
-        }
         if f.label == "std" && f.loc.line <= at.line && at.line <= f.loc.end_line {
             inside = i;
         }
     }
-    if start < 0 || inside < 0 {
+    if inside < 0 {
         return Option.None;
     }
-    let used = graph.graph(nodes, start);
     for i in 0..len(app.funcs) {
         let f = app.funcs[i];
         if f.label != "std" && graph.reaches(used, i) {

@@ -24,11 +24,15 @@ use efe_parser::Span;
 use efe_resolve::{LineIndex, Sources};
 
 use crate::{
-    RUN_STACK, USAGE, compile_path, entry_args, on_big_stack, read_source, toolchain, with_path,
+    RUN_STACK, USAGE, check_source, compile_path, entry_args, modules, on_big_stack, read_source,
+    toolchain, with_path,
 };
 
 /// How the backend starts the message for a part of the language that it doesn't cover.
 const NOT_COVERED: &str = "the native backend can't compile ";
+
+/// How it ends for a whole number whose type nothing says.
+const ON_UNTYPED: &str = " on `{integer}` yet";
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
@@ -215,7 +219,8 @@ fn run(request: &Request) -> Result<String, Failed> {
     })?;
     let builder = toolchain::builder().map_err(|why| internal(&why))?;
     let said = run_tool(&builder, &args)?;
-    ended(&said, &shown, &outputs, &files)
+    let clean = |module: &str, text: &str| still_checks(&shown, sources.as_ref(), module, text);
+    ended(&said, &shown, &outputs, &files, &clean)
 }
 
 /// Why the build program can't be started.
@@ -223,6 +228,23 @@ enum ToolArgs {
     /// A path that isn't text.
     Path(String),
     Internal(String),
+}
+
+/// Whether the program is still right if the file of a module has another text.
+type Clean<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+fn still_checks(entry: &str, sources: Option<&Sources>, module: &str, text: &str) -> bool {
+    let Some(sources) = sources else {
+        return check_source(entry, text, &efe_parser::parse(text)).1 == 0;
+    };
+    let mut changed = Sources::default();
+    for (i, file) in sources.files().iter().enumerate() {
+        let same = sources.file_text(efe_resolve::SourceId(i));
+        let here = file.module.as_deref().unwrap_or("") == module;
+        let text = if here { text } else { same };
+        changed.push(file.module.clone(), file.path.clone(), text);
+    }
+    !changed.parse().has_errors() && modules::compile(&changed, false).is_ok()
 }
 
 /// The arguments of `compiler/build.efe`.
@@ -271,13 +293,19 @@ fn run_tool(builder: &Module, args: &[String]) -> Result<String, Failed> {
 }
 
 /// What the build program's words mean. The head of `compiler/build.efe` has them.
-fn ended(said: &str, entry: &str, outputs: &Outputs, files: &[Source]) -> Result<String, Failed> {
+fn ended(
+    said: &str,
+    entry: &str,
+    outputs: &Outputs,
+    files: &[Source],
+    clean: Clean<'_>,
+) -> Result<String, Failed> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (word, rest) = said.split_once('\n').unwrap_or((said, ""));
     match word {
         "built" => Ok(built(outputs, cfg!(windows))),
         "refused" => {
-            Err(refused(rest, entry, files).map_or_else(|| internal(said), |r| Failed(r, 1)))
+            Err(refused(rest, entry, files, clean).map_or_else(|| internal(said), |r| Failed(r, 1)))
         }
         "unwritten" => {
             let (path, why) = rest.split_once('\n').unwrap_or((rest, ""));
@@ -306,10 +334,10 @@ fn built(outputs: &Outputs, on_windows: bool) -> String {
 /// The report for a place that the backend refuses, or `None` if `told` isn't one. Its first
 /// lines are for somebody who only knows the guide. The backend's own words come last, for a
 /// bug report.
-fn refused(told: &str, entry: &str, files: &[Source]) -> Option<String> {
-    let mut parts = told.splitn(4, '\n');
+fn refused(told: &str, entry: &str, files: &[Source], clean: Clean<'_>) -> Option<String> {
+    let mut parts = told.splitn(5, '\n');
     let (module, place) = (parts.next()?, parts.next()?);
-    let (library, why) = (parts.next()?, parts.next()?);
+    let (library, simple, why) = (parts.next()?, parts.next()? == "simple", parts.next()?);
     let file = files.iter().find(|f| f.module == module)?;
     let numbers: Vec<u32> = place
         .split(':')
@@ -346,8 +374,66 @@ fn refused(told: &str, entry: &str, files: &[Source]) -> Option<String> {
             "a parameter, the result or a variable of this function has a type that isn't covered",
         );
     }
+    if covered && why.ends_with(ON_UNTYPED) {
+        note(&untyped_number(&file.text, start..end, simple, |text| {
+            clean(module, text)
+        }));
+    } else if simple && in_for(&file.text[..start]) {
+        note("`for` loops aren't covered yet, but `while` loops are");
+    }
     note(&format!("for a bug report: {why}"));
     Some(report)
+}
+
+/// The note for a number without a type at `mark`. It suggests a type only if that helps: the
+/// program is still right with it, and nothing else is missing that the user can't change
+/// (`simple`). `clean` says whether the file is still right with another text.
+fn untyped_number(
+    src: &str,
+    mark: std::ops::Range<usize>,
+    simple: bool,
+    clean: impl Fn(&str) -> bool,
+) -> String {
+    let what = "this number has no type yet";
+    if !simple {
+        return format!(
+            "{what}, and `efe build` needs one. That isn't enough here: other parts of the \
+             program aren't covered either"
+        );
+    }
+    let number = &src[mark.clone()];
+    if !is_number(number) {
+        return format!("{what}. Give the variable a type, as in `let x: i64 = 5`");
+    }
+    let typed = |ty: &&str| {
+        let (before, after) = src.split_at(mark.end);
+        clean(&format!("{before}_{ty}{after}"))
+    };
+    match ["i64", "u64", "u8"].into_iter().find(typed) {
+        Some(ty) => format!(
+            "{what}. Write `{number}_{ty}`, or give the variable a type, as in `let x: {ty} = 5`"
+        ),
+        None => format!("{what}, and `efe build` needs one"),
+    }
+}
+
+/// Whether `text` is one number, such as `2`, `-4` or `0xFF`.
+fn is_number(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    digits.starts_with(|c: char| c.is_ascii_digit())
+        && digits
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Whether the text ends in `for … in`, so that a loop goes over what follows.
+fn in_for(before: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or("").trim();
+    let Some(head) = line.strip_suffix(" in") else {
+        return false;
+    };
+    let mut words = head.split_whitespace().rev();
+    words.next().is_some() && words.next() == Some("for")
 }
 
 /// Whether a declaration of a function starts here. The backend gives this place for the
@@ -404,6 +490,52 @@ mod tests {
             words(reference).contains(&words(COVERED)),
             "docs/reference.md"
         );
+    }
+
+    #[test]
+    fn a_number_gets_the_first_type_that_fits() {
+        let note = |src: &str, number: &str, simple, fits: &str| {
+            let start = src.find(number).expect("the number");
+            let mark = start..start + number.len();
+            untyped_number(src, mark, simple, |text| text.contains(fits))
+        };
+        let src = "let n = -4;";
+        let with = |ty: &str| {
+            format!(
+                "this number has no type yet. Write `-4_{ty}`, or give the variable a type, \
+                 as in `let x: {ty} = 5`"
+            )
+        };
+        assert_eq!(note(src, "-4", true, "= -4_"), with("i64"));
+        assert_eq!(note(src, "-4", true, "= -4_u8;"), with("u8"));
+        let none = "this number has no type yet, and `efe build` needs one";
+        assert_eq!(note(src, "-4", true, "= -4_f32;"), none);
+        assert!(note(src, "-4", false, "").starts_with(&format!("{none}. That isn't enough")));
+        // The mark isn't on a number.
+        let other = "this number has no type yet. Give the variable a type, as in `let x: i64 = 5`";
+        assert_eq!(note("let n = a + b;", "a + b", true, ""), other);
+        for (text, is) in [
+            ("0xFF", true),
+            ("1_000", true),
+            ("-", false),
+            ("n", false),
+            ("2 + 3", false),
+        ] {
+            assert_eq!(is_number(text), is, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_range_that_a_loop_goes_over_is_in_a_for() {
+        for (before, is) in [
+            ("fn main() {\n    for i in ", true),
+            ("for i in", true),
+            ("    let r = ", false),
+            ("for i in 0..2 { f(", false),
+            ("// what is in ", false),
+        ] {
+            assert_eq!(in_for(before), is, "{before:?}");
+        }
     }
 
     #[test]

@@ -154,6 +154,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
          whole numbers of the types `i64`, `u64` and `u8`, `bool`, functions, `if`, `while` loops and \
          printing so far\n  \
+           = note: this number has no type yet. Write `2_i64`, or give the variable a type, as in `let x: i64 = 5`\n  \
            = note: for a bug report: the native backend can't compile `const` on `{{integer}}` yet\n",
         path.display()
     );
@@ -161,6 +162,77 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
     // Nothing is written, and the older program is still there.
     assert_eq!(folder.names(), ["app.efe", "app.exe", "parts"]);
     assert_eq!(folder.read("app.exe"), b"an older program");
+}
+
+/// The code that a note suggests, as in "Write `2_i64`".
+fn suggested(said: &str) -> &str {
+    let (_, rest) = said
+        .split_once("= note: this number has no type yet. Write `")
+        .unwrap_or_else(|| panic!("no suggestion: {said}"));
+    rest.split('`').next().expect("the code")
+}
+
+/// Somebody who has read one page of the guide can build its program by doing what the
+/// message says.
+#[test]
+fn the_first_program_of_the_guide_builds_after_the_change_that_the_note_suggests() {
+    let page = std::fs::read_to_string(root().join("docs/guide/first-program.md"))
+        .expect("the guide")
+        .replace("\r\n", "\n");
+    let (_, rest) = page.split_once("```efe\n").expect("a program");
+    let (source, _) = rest.split_once("```").expect("its end");
+    let folder = Folder::new("first");
+    folder.write("first.efe", source);
+    let (status, said) = folder.build(&["first.efe"]);
+    assert_eq!(status, Some(1), "{said}");
+    assert!(said.contains("as in `let x: i64 = 5`\n"), "{said}");
+
+    // The mark says which number to change.
+    let place = said
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("--> first.efe:"));
+    let (line, col) = place.and_then(|p| p.split_once(':')).expect("a place");
+    let (line, col): (usize, usize) = (line.parse().unwrap(), col.parse().unwrap());
+    let number = suggested(&said);
+    let (old, _) = number.split_once('_').expect("a type");
+    let mut lines: Vec<String> = source.lines().map(str::to_owned).collect();
+    let changed = &mut lines[line - 1];
+    assert!(changed[col - 1..].starts_with(old), "{said}");
+    changed.replace_range(col - 1..col - 1 + old.len(), number);
+    folder.write("first.efe", &(lines.join("\n") + "\n"));
+    let (status, said) = folder.build(&["first.efe"]);
+    assert_eq!(status, Some(0), "{said}");
+    if cfg!(windows) {
+        let native = Command::new(folder.0.join("first.exe"))
+            .output()
+            .expect("run the program");
+        let run = folder.efe(&["run", "first.efe"]);
+        assert_eq!(native.stdout, run.stdout, "the output of `efe run`");
+        assert!(native.stdout.ends_with(b" 5\n"), "{:?}", native.stdout);
+    }
+}
+
+/// A suggestion that doesn't help is worse than none.
+#[test]
+fn a_note_suggests_only_what_helps() {
+    let folder = Folder::new("helps");
+    let said = |src: &str| {
+        folder.write("app.efe", src);
+        let (status, said) = folder.build(&["app.efe"]);
+        assert_eq!(status, Some(1), "{said}");
+        said
+    };
+    // `5_i64` wouldn't fit the parameter.
+    let byte =
+        said("fn f(a: u8) -> u8 { a }\n\nfn main() {\n    let n = 5;\n    print(f(n));\n}\n");
+    assert_eq!(suggested(&byte), "5_u8", "{byte}");
+    // The tensor stays, whatever type the number gets.
+    let tensor = said("fn main() {\n    print(2);\n    print([1.0, 2.0]);\n}\n");
+    let note = "= note: this number has no type yet, and `efe build` needs one. That isn't enough here: other parts of the program aren't covered either\n";
+    assert!(tensor.contains(note), "{tensor}");
+    let note = "= note: `for` loops aren't covered yet, but `while` loops are\n";
+    let range = said("fn main() {\n    for i in 0..3 { print(i); }\n}\n");
+    assert!(range.contains(note), "{range}");
 }
 
 /// A place in the library says nothing to a user, so the message shows the call. And the
