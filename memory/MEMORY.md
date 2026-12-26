@@ -2455,6 +2455,13 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      (328), at most 64 MiB of stack (329), all counts in one file (330), one unwind record
      (331), stack probes from 4,096 bytes on (332), a write tests for a part that moved
      out (333), and what the third net refuses (334).
+338. **Draft 9 of the object contract,** the owner, 2026-12-25: the executable writer refuses
+     three more kinds of unwind record, since a program with one can crash or never end. No
+     `Addr64` stands in `.xdata`. The frame register is 5, `rbp`, or none. "A record with a
+     frame register has the offset 0, its last two steps are one of kind 3 and a push of
+     register 5, and no other step is a push." The writer can't catch a record that fits
+     another function; the backend's own test covers that. In `docs/self-hosting/object.md`,
+     with the reasons in `docs/implementations/2026-12-24-pe-writer.md` (pe-9).
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a

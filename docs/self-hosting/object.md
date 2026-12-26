@@ -1,8 +1,10 @@
 # Contract: the object structure (assembler to executable writer)
 
-**Status:** draft 8, 2026-12-24, **accepted by the owner**. Draft 5 passed an outside review, which was tested with
+**Status:** draft 9, **decided by the owner on 2026-12-25**. Draft 5 passed an outside review, which was tested with
 Clang 22.1.8 on Linux. Draft 6 refuses more, draft 7 adds two errors of the writer, and draft 8 a third, for
-broken unwind records. The text below has all of it. Goldens may be committed. A rule changes only with the
+broken unwind records. Draft 9 refuses more of those: an `Addr64` in `.xdata`, another frame register than
+`rbp`, and a record with a frame register that isn't in the form of point 8 below. A program with such a
+record can crash or never end. The text below has all of it. Goldens may be committed. A rule changes only with the
 owner's decision, for the assembler and the writer together. The structure itself is `compiler/object.efe`,
 which type-checks and comes with the executable writer; this page says why it is so and what each
 side does.
@@ -75,14 +77,26 @@ The writer knows every size before the first byte, so it fills one tensor in pla
 8. **An unwind record is a header of 4 bytes and then its steps, 2 bytes each.** The writer reads the finished
    bytes, once for each entry of `.pdata`. The header's first byte is 1: version 1, without a handler and
    without a chain. The second is the length of the prologue, and the third the number of steps. The lower four
-   bits of the fourth name the frame register, and 0 is none. After an odd number of steps come 2 more bytes,
-   which lie inside `.xdata` too.
+   bits of the fourth name the frame register: 5 for `rbp`, or 0 for none. Its upper four bits are the record's
+   offset from `rsp` to the frame register, in units of 16 bytes. After an odd number of steps come 2 more bytes, which lie inside
+   `.xdata` too.
+   **No `Addr64` stands in `.xdata`.** Windows adds the distance to it when it moves the program, so the record in
+   memory would be another one than the writer has read. An `Rva32` or a `Rel32` doesn't change then.
    A step's first byte is its offset: where its instruction ends in the prologue. **The steps stand from the last
    to the first,** so no offset is larger than the one before it. The lower four bits of its second byte are its
    kind: 0 pushes a register, 2 makes the frame up to 128 bytes larger, and 3 sets the frame register. **These are the
    kinds that take a single step.** The others take more than one, or belong to code that this compiler
    doesn't make. A kind can be added when it is needed. With a frame register, the step of kind 3 is what finds the
    caller, so each needs the other.
+   **A record with a frame register has the offset 0, its last two steps are one of kind 3 and a push of register 5,
+   and no other step is a push.** "Last" is meant in the record. It lists its steps from the last to the first of the
+   prologue, so its last two steps come first in the code: `push rbp`, then `mov rbp, rsp`. Windows undoes the
+   steps in the record's order. With another form it can take the caller's `rbp` or the return address from
+   a wrong place.
+   **What the writer can't catch** is a record that fits another function, above all a record without a frame register
+   for a function that has one. The same record is right for a function without a frame, and the writer doesn't
+   compare records with code. The backend's own test covers that case: every function that pushes `rbp` points
+   at the record with the frame register.
 
 ## Who reports what
 
@@ -97,7 +111,8 @@ The writer knows every size before the first byte, so it fills one tensor in pla
 | No entry symbol, or one that isn't inside `.text` | Writer |
 | `.pdata` out of order, overlapping, or not a multiple of 12 bytes | Writer, with the relocation's line |
 | A `.pdata` entry whose third field doesn't point at a multiple of 4 in `.xdata` | Writer, with the relocation's line |
-| A broken unwind record: its header or one of its steps doesn't lie inside `.xdata`, its first byte isn't 1, its prologue is longer than the function, a step has another kind than 0, 2 or 3, a step's offset is larger than the prologue, or larger than that of the step before it, or it names a frame register without a step of kind 3, or has such a step without a frame register | Writer, with the line of the entry's third relocation |
+| A broken unwind record: its header or one of its steps doesn't lie inside `.xdata`, its first byte isn't 1, its prologue is longer than the function, a step has another kind than 0, 2 or 3, a step's offset is larger than the prologue, or larger than that of the step before it, it names another frame register than 5, it names a frame register without a step of kind 3, or has such a step without a frame register, or it has a frame register and not the form that point 8 above gives | Writer, with the line of the entry's third relocation |
+| An `Addr64` in `.xdata` | Writer, with the relocation's line |
 | A `.pdata` entry whose first field doesn't point into `.text`, or whose second doesn't point into `.text` or at its end, or whose first doesn't lie before its second: a function has at least one byte | Writer, with the relocation's line |
 | A field of a `.pdata` entry without its `Rva32` relocation | Writer, with the line of another relocation of the entry, or the entry's number where it has none |
 | An `Addr64` whose sum isn't from 0 to 2^63 - 1 | Writer, with the relocation's line |
