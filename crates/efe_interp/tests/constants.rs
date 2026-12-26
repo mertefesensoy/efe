@@ -413,6 +413,18 @@ const SIZED: &[(&str, &[&str], &str)] = &[
         "[1.0, 2.0]",
     ),
     (
+        // `A` wants every size of an `m`, and so does `J`. Only `K` and `J` lead to
+        // each other, so `A` waits for both, although it may stand first.
+        "a method, behind a constant that calls another of that name",
+        &[
+            "layer L { param w: tensor[f32; 1]; fn m(self) -> i64 { 1 } }",
+            "layer M { param w: tensor[f32; 1]; fn m(self, x: tensor[f32; I]) -> tensor[f32; I] { x } }",
+            "let J = { L(w: [1.0]).m(); 0 }; let I = J + K;",
+            "let A = M(w: [1.0]).m([1.0, 2.0]);",
+        ],
+        "[1.0, 2.0]",
+    ),
+    (
         "an inner `let`",
         &["let A = { let t: tensor[f32; K] = [1.0, 2.0]; t };"],
         "[1.0, 2.0]",

@@ -139,6 +139,9 @@ enum How {
     More(usize),
     /// `len(f([…]))`, as long as another says, through a declaration.
     Len(usize),
+    /// `{ TN(…).tm(); 2 }`: a number after a call that needs no size, of a method that
+    /// has the name of those that do.
+    Ask,
 }
 
 struct Known {
@@ -472,7 +475,9 @@ fn add_known(p: &mut Program, r: &mut R) {
         // Rarely itself or a later one, which may close a cycle.
         let reach = if r.one_in(12) { count } else { i };
         let others: Vec<usize> = (0..reach).filter(|&k| modules[k] <= module).collect();
-        let how = if others.is_empty() || r.one_in(3) {
+        let how = if r.one_in(4) {
+            How::Ask
+        } else if others.is_empty() || r.one_in(3) {
             How::Lit
         } else {
             let k = others[r.n(others.len())];
@@ -503,7 +508,7 @@ fn add_known(p: &mut Program, r: &mut R) {
     for _ in 0..count {
         for i in 0..count {
             p.knowns[i].value = match p.knowns[i].how {
-                How::Lit => p.knowns[i].value,
+                How::Lit | How::Ask => p.knowns[i].value,
                 How::More(k) => (p.knowns[k].value + 1).min(99),
                 How::Len(k) => p.knowns[k].value,
             };
@@ -516,14 +521,14 @@ fn add_known(p: &mut Program, r: &mut R) {
             .collect();
         Some(E::Typed(if !here.is_empty() && r.one_in(3) {
             let k = here[r.n(here.len())];
-            // A pattern takes no constant that says `len(…)`, in any order.
+            // A pattern takes no constant that says `len(…)` or `{ … }`, in any order.
             let mut plain = k;
             for _ in 0..count {
                 if let How::More(j) = p.knowns[plain].how {
                     plain = j;
                 }
             }
-            if r.one_in(2) || matches!(p.knowns[plain].how, How::Len(_)) {
+            if r.one_in(2) || !matches!(p.knowns[plain].how, How::Lit) {
                 Typed::Let(k)
             } else {
                 Typed::Pattern(k, p.knowns[k].value + i64::from(r.one_in(3)))
@@ -788,6 +793,7 @@ impl Program {
                     format!("1 + {j}")
                 }
                 How::Len(j) => self.shape(self.struct_of(j), k.module).0,
+                How::Ask => format!("{{ TN(w: [1.0]).tm(); {} }}", k.value),
             };
             items[k.module].push(format!("pub let K{i} = {value};"));
         }
@@ -806,6 +812,10 @@ impl Program {
                 "fn ask_m1(u, n: i64) -> i64 { u.m1(n) }",
             ] {
                 items.push(helper.to_owned());
+            }
+            if !self.knowns.is_empty() {
+                let asked = "layer TN { param w: tensor[f32; 1]; fn tm(self) -> i64 { 1 } }";
+                items.push(asked.to_owned());
             }
             let entry = m + 1 == self.modules;
             if entry {
@@ -968,7 +978,7 @@ impl Program {
         }
         for (i, k) in self.knowns.iter().enumerate() {
             let to = match k.how {
-                How::Lit => vec![],
+                How::Lit | How::Ask => vec![],
                 How::More(j) => vec![Node::Known(j)],
                 How::Len(j) => vec![Node::Shape(self.struct_of(j))],
             };
@@ -1257,7 +1267,7 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
     let cycles: Vec<_> = (checked.diagnostics.iter())
         .filter(|e| e.kind == CheckErrorKind::ConstCycle)
         .collect();
-    if cyclic.is_empty() && !unknown != checked.diagnostics.is_empty() {
+    if (cyclic.is_empty() && !unknown) != checked.diagnostics.is_empty() {
         return Err(format!(
             "the model's cycles are {cyclic:?}, the checker's {:?}",
             checked.diagnostics

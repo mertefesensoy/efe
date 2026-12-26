@@ -15,6 +15,7 @@
 //! The order the constants are *typed* in is another one, found first and from less:
 //! see [`Checker::typing_order`].
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use efe_parser::{ConstDecl, File, FnDecl, ItemKind, MemberKind, Span};
@@ -22,6 +23,7 @@ use efe_resolve::{DefId, Role};
 
 use crate::checker::{Checker, members_in};
 use crate::error::CheckErrorKind;
+use crate::generics::components;
 
 /// What a method call may run.
 #[derive(Debug, Clone, Copy)]
@@ -228,7 +230,8 @@ struct Named<'a> {
 }
 
 /// Puts constants in order, each after all in `needs`. Each also comes after those in
-/// `wants`, unless they want each other: then the first in source order goes first.
+/// `wants`, unless both are in a circle of needs and wants: only then, the first in source
+/// order goes first.
 /// Also returns those that need themselves, or one that does: they have no place.
 fn placed(needs: &[Vec<usize>], wants: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>) {
     let count = needs.len();
@@ -244,14 +247,28 @@ fn placed(needs: &[Vec<usize>], wants: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>
             users[j].push((i, false));
         }
     }
+    // The circles. What one leads to outside itself has a higher number, so the constant
+    // to take when only wants are left is one with the highest: all that its circle wants
+    // from others is there. One that merely waits behind a circle has a lower number.
+    let circle: HashMap<usize, usize> = if wants.iter().all(Vec::is_empty) {
+        HashMap::new()
+    } else {
+        let all: Vec<usize> = (0..count).collect();
+        let edges = (all.iter())
+            .map(|&i| (i, [&needs[i][..], &wants[i][..]].concat()))
+            .collect();
+        components(&all, &edges)
+    };
+    let turn = |i: usize| (Reverse(circle.get(&i).copied()), i);
     // Those that wait for nothing, the next one last; and those that only want some.
     let mut ready: Vec<usize> = (0..count).rev().filter(|&i| open[i] == (0, 0)).collect();
-    let mut able: BTreeSet<usize> = (0..count)
+    let mut able: BTreeSet<_> = (0..count)
         .filter(|&i| open[i].0 == 0 && open[i].1 > 0)
+        .map(turn)
         .collect();
     let mut done = vec![false; count];
     let mut order = Vec::with_capacity(count);
-    while let Some(i) = ready.pop().or_else(|| able.pop_first()) {
+    while let Some(i) = ready.pop().or_else(|| Some(able.pop_first()?.1)) {
         done[i] = true;
         order.push(i);
         for &(u, needed) in &users[i] {
@@ -264,9 +281,9 @@ fn placed(needs: &[Vec<usize>], wants: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>
                 continue;
             }
             if open[u].1 > 0 {
-                able.insert(u);
+                able.insert(turn(u));
             } else {
-                able.remove(&u);
+                able.remove(&turn(u));
                 ready.push(u);
             }
         }

@@ -36,6 +36,7 @@ The review of decision 347 left three points, and the first one led to a fourth.
 |---|---|
 | `crates/efe_check/src/const_order.rs` | New: `typing_order`, from the uses that name resolution recorded, and `placed`, which sorts |
 | `crates/efe_check/src/checker.rs` | `constants` uses that order and types the constants on a cycle last. The old search for names is gone |
+| `crates/efe_check/src/generics.rs` | The search for components takes any kind of node |
 | `crates/efe_check/src/expr.rs` | A call leaves the sizes it doesn't settle open in the type of an open argument |
 | `crates/efe_check/src/builtins.rs` | `remove` with a key that no list takes gets the error of decision 347 |
 | `crates/efe_interp/tests/constants.rs` | 4 new tests, most of them in every order of the declarations |
@@ -70,8 +71,10 @@ the syntax, which is how the old walk over the expression went wrong. For each c
 types and stops at the constants. Types aren't nodes of the sort itself, since a type may hold itself.
 
 **Methods.** Which method `x.m(…)` means isn't known before `x` has a type. The signatures of all methods
-named `m` count, but only as a wish. When only wishes are left, the first constant of the file goes first. A
-wish therefore never makes a cycle.
+named `m` count, but only as a wish, so a wish never makes a cycle error. Constants whose needs and wishes lead
+to each other form a circle (a strongly connected component). When only wishes are left, the next constant is one
+of a circle that waits for nothing outside itself, and within it the first of the file. One that merely waits
+behind a circle waits on. The search for components is the one that the check of generic calls already had.
 
 **Cycles.** A need is always an edge of the run order too, so a constant without a place is always
 reported there. Such constants are typed last, when all other types are known.
@@ -86,20 +89,23 @@ reported there. Such constants are typed last, when all other types are known.
 
 ## 4. Mathematical / Statistical Details
 
-None beyond a topological sort (Kahn's algorithm) with two kinds of edges. With `n` constants, it costs the sum
-of what each one reaches through types. The time to check 5,000 constants in a chain went from 328 to 366 ms, best
-of three. The worst cases I built, 3,000 constants that each reach 400 types or 500 methods, went from about 110 ms
-to 234 and 333 ms.
+None beyond strongly connected components (Kosaraju's algorithm) and a topological sort (Kahn's algorithm) with two kinds of edges. With `n` constants, it costs the sum
+of what each one reaches through types. The time to check 5,000 constants in a chain stayed at 245 ms, best
+of three. The worst cases I built, 3,000 constants that each reach 400 types or 500 methods, went from 69 to 195 ms
+and from 119 to 309 ms.
 
 ## 5. Design Decisions
 
 - **Dependencies, not "sizes first".** The first proposal typed all constants used as sizes before the others.
   It failed where a size needs another one: `let K = len(g([1.0, 2.0]));` with `g` using a later `M`. It was
   also wrong in kind: a size isn't special, only needed. The code is longer than the 50 lines first
-  estimated: about 100 more than before.
+  estimated: about 120 more than before.
 - **One limit is left.** Two constants that are each the `len(…)` of a method's result can still depend on the
   order of the file, if both methods have the same name and one's signature has the other constant as a size.
   It fails on `main` too. It is a TODO.
+- **The circles came late.** The first version took the first constant of the file whenever only wishes were left.
+  A constant that only waited behind a circle could then go too early, and a valid program was refused. The
+  order fuzzer didn't find it, since none of its sizes called a method. Now some do.
 - **An error for `remove`, not a new rule.** Making `v` a map for a key such as `"a"` was offered. The owner chose
   the error of decision 347.
 - **Four of 40,000 random programs that were refused now stop at run time,** with an error of `push`. After `exp(v)`,
@@ -113,14 +119,16 @@ cargo test --release -p efe_interp --test constants --test orderfuzz --test sett
 ```
 
 - **It fails on `main`.** Three of the four new tests in `constants.rs` fail with `main`'s checker. The fourth is
-  the one on cycles, which already had their error. In 2,000 programs of the new order fuzzer, `main` fails 742.
+  the one on cycles, which already had their error. In 2,000 programs of the new order fuzzer, `main` fails 743.
 - **Order fuzzer:** 36,000 programs pass, 6,000 each for the seeds 1 to 5 and 690114433.
 - **The run order is the same.** For 3,000 programs of the old fuzzer, in two orders each and with neighbouring
   constants swapped, `main` and this branch write the same 15,826 IR files. They hold the constants in run
   order.
 - **Programs that run today:** of 40,000 random programs with open types, 13,374 run on `main`. All of them give
   the same output and the same IR. 108 that `main` refuses now print, and 4 stop as described above.
-- **The 88 `.efe` files** of the repository at `44c9688` give the same IR.
+- **The 96 `.efe` files** of the repository, those of the executable writer included, give the same IR.
+- **Soundness mode:** in 2,000 random programs with open types and the directed tests, all it finds are empty
+  containers that carry no type, as on `main`.
 - **Not checked here:** what the pull request says.
 
 ## 7. Related Docs
