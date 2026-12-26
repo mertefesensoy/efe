@@ -18,11 +18,17 @@
 //! index that then changes, and from another index that may be the same
 //! (decision 190). The nested statements are 57 to 60 since.
 //!
-//! All three tests also keep a copy of a whole variable in an immutable `let`
+//! All tests also keep a copy of a whole variable in an immutable `let`
 //! and put it back later: after a part was read and written, in one branch
 //! only, in a loop, or never. Before, each copy that went back had been in a
 //! `let mut`, which is a variable of its own, so the tests couldn't find F19:
 //! a part that moved out before the copy was made came back as `<moved>`.
+//!
+//! A fourth test has packed lists (`list[u8]`, decision 223) as those parts, and
+//! lists of untyped numbers that become packed ones. `EFE_MOVEFUZZ_COUNTS` prints how
+//! many of its programs ran each change of each kind of place, and
+//! `EFE_MOVEFUZZ_DIGEST` names a file that gets a hash of what each prints, to
+//! compare two builds.
 //!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
@@ -505,6 +511,11 @@ fn program(r: &mut R) -> String {
 }
 
 fn result(src: &str, options: &Options) -> Result<String, String> {
+    counted(src, options).map(|(out, _)| out)
+}
+
+/// What `src` prints and how many copies it made, or what it printed and its error.
+fn counted(src: &str, options: &Options) -> Result<(String, u64), String> {
     let Some(module) = efe_ir::lower_source(src) else {
         return Err("does not lower".into());
     };
@@ -527,7 +538,7 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     let (run, out) = run;
     common::not_internal(&run, src);
     match run {
-        Ok(_) => Ok(out),
+        Ok(stats) => Ok((out, stats.copies)),
         // With what it printed before it stopped.
         Err(efe_interp::Stop::Error(e)) => Err(out + &efe_interp::render(src, "t.efe", &e)),
         Err(other) => Err(format!("{other:?}")),
@@ -1326,4 +1337,338 @@ fn untyped_numbers_run_the_same_with_moves_off() {
         "{count} programs with untyped numbers (seed {seed}): {ran} ran, {stopped} stopped, {misfit} of them at a number that doesn't fit, {uncompiled} don't compile; a kept copy went back in {put_back} of those that ran"
     );
     assert!(ran > count / 20 && misfit > count / 20 && put_back > count / 40);
+}
+
+/// Packed lists (decision 223) as parts of structs, enums, lists and maps.
+const PACKED: &str = r#"enum Hold { Bytes(b: list[u8], n: i64), Rows(g: list[list[u8]]), No }
+struct In { b: list[u8]; n: i64; }
+struct P { b: list[u8]; s: str; i: In; g: list[list[u8]]; m: map[str, list[u8]]; o: Option[list[u8]]; h: Hold; z: list[i64]; }
+struct G[type T] { v: T; l: list[T]; g: list[list[T]]; }
+fn u(x) -> _ { x }
+fn two(a, b) -> _ { push(push([], a), b) }
+fn add[type T](xs: list[T], x: T) -> list[T] { push(xs, x) }
+fn cap(xs: list[u8]) -> list[u8] { if len(xs) > 24 { xs[..24] } else { xs } }
+fn some(n: i64) -> P { let x: list[u8] = [10]; P(b: [1, 2], s: f"s{n}", i: In(b: [3, 200], n: n), g: [[4], [5, 6]], m: ["k": [7], "j": [8, 9]], o: Option.Some(v: x), h: Hold.Bytes(b: [11, 12], n: n), z: [1, 300]) }
+fn three() -> list[u8] { [1, 2, 3] }
+fn weak(a, b) -> _ { G(v: u(1), l: two(a, b), g: two(two(b, a), two(a, a))) }
+"#;
+
+/// The places of a program with packed lists, and what each holds: bytes (`b`), untyped
+/// numbers that may become bytes (`w`), `i64`s (`z`), rows (`g`), a struct (`i`), a map
+/// (`m`), an `Option` (`o`) or an enum (`h`). The maps always have the keys `"k"` and
+/// `"j"`, and rows have two items at least.
+const PACKED_PLACES: [(&str, char); 25] = [
+    ("p.b", 'b'),
+    ("p.b", 'b'),
+    ("p.i.b", 'b'),
+    ("p.i", 'i'),
+    ("p.g", 'g'),
+    ("p.g[0]", 'b'),
+    ("p.g[n % 2]", 'b'),
+    ("p.m", 'm'),
+    ("p.m[\"k\"]", 'b'),
+    ("p.m[y]", 'b'),
+    ("p.o", 'o'),
+    ("p.h", 'h'),
+    ("p.z", 'z'),
+    ("g[1]", 'b'),
+    ("g[n % 2]", 'b'),
+    ("m[\"j\"]", 'b'),
+    ("m[y]", 'b'),
+    ("l[0].b", 'b'),
+    ("l[n % 2]", 'i'),
+    ("b", 'b'),
+    ("q.l", 'w'),
+    ("q.l", 'w'),
+    ("q.g[0]", 'w'),
+    ("q.g[n % 2]", 'w'),
+    ("w", 'w'),
+];
+
+const PACKED_ROOTS: [&str; 7] = ["p", "g", "m", "l", "b", "q", "w"];
+
+/// An item for a list of `kind`.
+fn item_of(r: &mut R, kind: char) -> &'static str {
+    const BYTES: [&str; 5] = ["7_u8", "255_u8", "u8(n % 256)", "0_u8", "u8(len(b) % 256)"];
+    const WEAK: [&str; 4] = ["u(7)", "u(200)", "u(9) / u(2)", "u(255)"];
+    match kind {
+        'z' => pick(r, &["7", "300", "n"]),
+        'w' if r.n(80) == 0 => "u(300)",
+        'w' if r.n(3) > 0 => pick(r, &WEAK),
+        _ => pick(r, &BYTES),
+    }
+}
+
+/// `x`, a list of `kind`, changed: the change's name and an expression for it.
+fn changed(r: &mut R, x: &str, kind: char) -> (&'static str, String) {
+    let v = item_of(r, kind);
+    let short = match kind {
+        'z' => "p.z[..1]",
+        'w' => pick(r, &["two(u(1), u(2))", "u(cap(b))", "w[..1]"]),
+        _ => pick(r, &["cap(b)", "cap(p.i.b)", "three()", "cap(g[0])", "[]"]),
+    };
+    match r.n(13) {
+        0 | 1 => ("push", format!("push({x}, {v})")),
+        2 => ("push by a function", format!("add({x}, {v})")),
+        3 => (
+            "pop",
+            format!("if len({x}) > 1 {{ pop({x}) }} else {{ {x} }}"),
+        ),
+        4 => ("insert", format!("insert({x}, len({x}) / 2, {v})")),
+        5 => (
+            "remove",
+            format!("if len({x}) > 1 {{ remove({x}, 0) }} else {{ {x} }}"),
+        ),
+        6 => ("the end", format!("{x}[len({x}) / 2..]")),
+        7 => ("the start", format!("{x}[..(len({x}) + 1) / 2]")),
+        8 => ("concat", format!("concat({x}, {short})")),
+        9 => ("concat in front", format!("concat({short}, {x})")),
+        10 if kind == 'b' => (
+            "a tensor and back",
+            format!("bytes_to_list(list_to_bytes({x}))"),
+        ),
+        10 | 11 => (
+            "write",
+            format!("{{ let mut y = {x}; if len(y) > 0 {{ y[len(y) - 1] = {v}; }} y }}"),
+        ),
+        _ => (
+            "pushes in a loop",
+            format!("{{ let mut y = {x}; for j in 0..3 {{ y = push(y, {v}); }} y }}"),
+        ),
+    }
+}
+
+/// `x`, which holds a `kind`, changed: the change's name and an expression for it.
+fn other_of(r: &mut R, x: &str, kind: char) -> (&'static str, String) {
+    match kind {
+        'i' => {
+            let (name, e) = changed(r, "c.b", 'b');
+            (name, format!("{{ let c = {x}; In(b: {e}, n: c.n + 1) }}"))
+        }
+        'g' => {
+            let (name, e) = changed(r, "c[1]", 'b');
+            (name, format!("{{ let mut c = {x}; c[1] = {e}; c }}"))
+        }
+        'm' => {
+            let (name, e) = changed(r, "c[y]", 'b');
+            (name, format!("{{ let mut c = {x}; c[y] = {e}; c }}"))
+        }
+        'o' => {
+            let (name, e) = changed(r, "c", 'b');
+            (
+                name,
+                format!(
+                    "match {x} {{ Option.Some(v: c) => Option.Some(v: {e}), Option.None => Option.Some(v: b) }}"
+                ),
+            )
+        }
+        'h' => {
+            let (name, e) = changed(r, "c", 'b');
+            (
+                name,
+                format!(
+                    "match {x} {{ Hold.Bytes(b: c, n: k) => Hold.Bytes(b: {e}, n: k), Hold.Rows(g: c) => Hold.Bytes(b: c[0], n: 1), Hold.No => Hold.Rows(g: g) }}"
+                ),
+            )
+        }
+        _ => changed(r, x, kind),
+    }
+}
+
+/// A write to the place `p` that doesn't use what was read from it.
+fn fresh(r: &mut R, p: &str, kind: char) -> String {
+    let v = item_of(r, kind);
+    match kind {
+        'b' | 'w' | 'z' if r.n(2) == 0 => format!("if len({p}) > 0 {{ {p}[0] = {v}; }}"),
+        // The item written is the one that was read.
+        'b' if r.n(2) == 0 => format!("if len({p}) > 0 {{ {p}[0] = {p}[0] / 2; }}"),
+        'w' if r.n(2) == 0 => format!("if len({p}) > 0 {{ {p}[0] = u8({p}[0]); }}"),
+        'b' => format!("{p} = {};", pick(r, &["[]", "b", "cap(p.b)", "three()"])),
+        'w' => format!("{p} = {};", pick(r, &["two(u(1), u(200))", "u(cap(b))"])),
+        'z' => format!("{p} = push([], n);"),
+        'i' => format!("{p} = {};", pick(r, &["In(b: b, n: n)", "l[0]", "p.i"])),
+        'g' => format!("{p} = {};", pick(r, &["g", "[b, []]", "[p.b, p.i.b]"])),
+        'm' => format!("{p} = {};", pick(r, &["m", "[\"k\": b, \"j\": []]"])),
+        'o' => format!("{p} = {};", pick(r, &["Option.None", "Option.Some(v: b)"])),
+        _ => format!(
+            "{p} = {};",
+            pick(r, &["Hold.No", "Hold.Rows(g: g)", "Hold.Bytes(b: b, n: n)"])
+        ),
+    }
+}
+
+fn packed_stmt(r: &mut R, depth: u32, copies: &mut Copies, out: &mut String) {
+    let (p, kind) = PACKED_PLACES[usize::try_from(r.n(25)).expect("small")];
+    // What is named here ends with the block.
+    let scope = copies.live.len();
+    match r.n(if depth < 2 { 22 } else { 18 }) {
+        // Read, a copy of the whole variable kept, changed, and the copy put back.
+        0..=6 => {
+            let (name, write) = if r.n(4) > 0 {
+                let (name, e) = other_of(r, "READ", kind);
+                (name, format!("{p} = {e};"))
+            } else {
+                ("fresh", fresh(r, p, kind))
+            };
+            let write = format!("{write} print(\"@{name} {kind}\");");
+            copies.around(r, root_of(&PACKED_ROOTS, p), p, &write, out);
+        }
+        // Changed in place.
+        7..=9 => {
+            let (name, e) = other_of(r, p, kind);
+            write!(out, "{p} = {e}; print(\"@{name} {kind}\");").unwrap();
+        }
+        10 => write!(out, "{} print(\"@fresh {kind}\");", fresh(r, p, kind)).unwrap(),
+        // Out, changed, another place written, and back.
+        11 | 12 => {
+            let q = copies.name();
+            let (to, of) = PACKED_PLACES[usize::try_from(r.n(25)).expect("small")];
+            let beside = fresh(r, to, of);
+            let (name, e) = other_of(r, &format!("r{q}"), kind);
+            write!(
+                out,
+                "let r{q} = {p}; {beside} {p} = {e}; print(\"@{name} {kind}\");"
+            )
+            .unwrap();
+        }
+        13 => copy_stmt(r, &PACKED_ROOTS, copies, out),
+        // As keys, beside reads of the same place.
+        14 if kind == 'b' => write!(
+            out,
+            "k[cap({p})] = {p}; print(has(k, cap({p})), get(k, {p}), k[cap({p})] == {p}); if len(k) > 5 {{ k = [b: b]; }} print(\"@key {kind}\");"
+        )
+        .unwrap(),
+        14 | 15 => write!(out, "print({p}, {p} == {p}); print(\"@print {kind}\");").unwrap(),
+        16 => out.push_str(pick(
+            r,
+            &[
+                "kp = p; print(\"@keep p\");",
+                "p = kp; print(\"@back p\");",
+                "print(p == kp, p);",
+                "q.v = 7_u8; print(\"@gain\");",
+                "q = weak(u(1), u(200)); w = two(u(3), u(4)); print(\"@weak\");",
+                "l = push(l[..2], p.i); g = push(g[..2], b); print(\"@rows\");",
+            ],
+        )),
+        17 => out.push_str("n = n + 1; y = if y == \"k\" { \"j\" } else { \"k\" };"),
+        18 | 19 => {
+            write!(out, "if n % 2 == {} {{ ", r.n(2)).unwrap();
+            packed_stmts(r, depth + 1, copies, out);
+            out.push_str(" } else { ");
+            packed_stmts(r, depth + 1, copies, out);
+            out.push_str(" }");
+            copies.live.truncate(scope);
+        }
+        20 => {
+            write!(out, "for i{depth} in 0..{} {{ ", 2 + r.n(2)).unwrap();
+            packed_stmts(r, depth + 1, copies, out);
+            out.push_str(" }");
+        }
+        _ => {
+            out.push_str("match p.h { Hold.Bytes(b: c, ..) => { p.b = c; ");
+            packed_stmts(r, depth + 1, copies, out);
+            out.push_str(" } Hold.Rows(g: c) => { g = c; } Hold.No => {} }");
+        }
+    }
+    out.push('\n');
+}
+
+fn packed_stmts(r: &mut R, depth: u32, copies: &mut Copies, out: &mut String) {
+    let scope = copies.live.len();
+    for _ in 0..=r.n(3) {
+        packed_stmt(r, depth, copies, out);
+    }
+    copies.live.truncate(scope);
+}
+
+fn packed_program(r: &mut R) -> String {
+    let (mut body, mut copies) = (String::new(), Copies::default());
+    for _ in 0..4 + r.n(8) {
+        packed_stmt(r, 0, &mut copies, &mut body);
+    }
+    format!(
+        "{PACKED}fn go(q0: G[_], w0: list[_]) {{\nlet mut n = 0; let mut pb = 0; let mut y = \"k\";\nlet mut p = some(1); let mut kp = some(2); let mut b: list[u8] = [20, 21, 22];\nlet mut g: list[list[u8]] = [[30], [31, 32]]; let mut m: map[str, list[u8]] = [\"k\": [40], \"j\": [41]];\nlet mut l = [In(b: [50], n: 0), In(b: [51, 52], n: 1)]; let mut k: map[list[u8], list[u8]] = [[1, 2]: [60]];\nlet mut q = q0; let mut w = w0;\n{body}print(\"put back\", pb);\nprint(p, kp);\nprint(b, g, m, l, k);\nprint(q, w);\n}}\nfn main() {{ go(weak(u(1), u(2)), two(u(3), u(4))); }}\n"
+    )
+}
+
+fn hash_of(x: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+
+#[test]
+fn packed_lists_as_parts_run_the_same_with_moves_off() {
+    use std::collections::BTreeMap;
+    let count = env("EFE_MOVEFUZZ").unwrap_or(400).max(400);
+    let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut r = R(seed);
+    let plain = Options {
+        moves: false,
+        ..Options::default()
+    };
+    // `saved` counts the programs with fewer copies with moves on: a part did move out.
+    let (mut ran, mut stopped, mut put_back, mut saved) = (0, 0, 0, 0);
+    // How many programs ran each change of each kind of place.
+    let mut changes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut digest = String::new();
+    for i in 0..count {
+        let src = packed_program(&mut r);
+        let moved = counted(&src, &Options::default());
+        assert!(
+            moved != Err("does not lower".into()),
+            "program {i} (seed {seed}) doesn't compile:\n{src}"
+        );
+        let still = counted(&src, &plain);
+        let text = |x: &Result<(String, u64), String>| x.clone().map(|(out, _)| out);
+        assert_eq!(
+            text(&moved),
+            text(&still),
+            "program {i} (seed {seed})\n{src}"
+        );
+        writeln!(digest, "{i} {:016x}", hash_of(&text(&moved))).unwrap();
+        let (Ok((out, few)), Ok((_, many))) = (moved, still) else {
+            stopped += 1;
+            continue;
+        };
+        ran += 1;
+        put_back += u64::from(copy_went_back(&out));
+        saved += u64::from(few < many);
+        let marks: std::collections::BTreeSet<&str> =
+            out.lines().filter(|l| l.starts_with('@')).collect();
+        for mark in marks {
+            *changes.entry(mark.to_owned()).or_default() += 1;
+        }
+    }
+    eprintln!(
+        "{count} programs with packed lists (seed {seed}): {ran} ran, {stopped} stopped; a kept copy went back in {put_back} of those that ran, and {saved} copied less with moves"
+    );
+    if let Some(path) = std::env::var_os("EFE_MOVEFUZZ_DIGEST") {
+        std::fs::write(path, digest).expect("write the digest");
+    }
+    if std::env::var_os("EFE_MOVEFUZZ_COUNTS").is_some() {
+        eprintln!("{changes:#?}");
+    }
+    assert!(ran > count * 8 / 10 && put_back > count / 4 && saved > count / 2);
+    for name in [
+        "push",
+        "push by a function",
+        "pop",
+        "insert",
+        "remove",
+        "the end",
+        "the start",
+        "concat",
+        "concat in front",
+        "write",
+        "pushes in a loop",
+        "fresh",
+    ] {
+        // Places of the other kinds are rarer: a long run shows them.
+        for kind in ['b', 'w'] {
+            let mark = format!("@{name} {kind}");
+            assert!(changes.contains_key(&mark), "`{mark}` never ran");
+        }
+    }
 }

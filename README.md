@@ -203,8 +203,9 @@ operations in its caller.
 
 `same_bytes(a, b)` compares entire byte tensors and returns `false` when
 their lengths differ. `bytes_to_list(data)` and `list_to_bytes(items)` copy
-between byte tensors and `list[u8]`. Byte tensors are packed. On the 64-bit
-runtime a `list[u8]` still uses 16-byte value slots.
+between byte tensors and `list[u8]`. Byte tensors are packed, and a `list[u8]`
+takes one byte per item too, with room to grow after `push`. On the 64-bit
+runtime, a list of numbers without a type yet takes 16 bytes per item.
 
 ## Name resolution
 
