@@ -10,6 +10,7 @@ use backend_common::planted::{
     BODY, CRASHED, FINE, MARKED, MISSED, PARTS, PLANTED, RIGHT, UNEXCUSED, WAYS,
 };
 use backend_common::scan::{self, scan, ways};
+use backend_common::whole;
 use backend_common::{
     FRAMES, Program, Random, assemble, compile, compile_tool, compile_tool_in, compile_with, file,
     functions, golden, ir, modules, on_stack, program, program_part, raw, real_runtime, repository,
@@ -1015,6 +1016,62 @@ fn wide_numbers() {
         .iter()
         .map(|v| format!("{}\n", v.unsigned_abs()))
         .collect();
+    assert_eq!(on_stack(|| run(&tool, &args)), want);
+}
+
+/// The runtime's `**` against 128 bits, on every system: the powers that fit each type, and those
+/// of any size in two words.
+#[test]
+fn whole_powers() {
+    let tool = compile_tool_in("runtime", &text(&file("tools/power.efe")));
+    let mut args = Vec::new();
+    let mut want = String::new();
+    let mut lines = 0;
+    let mut add = |line: [String; 4]| {
+        want += &line[3];
+        want.push('\n');
+        args.extend(line.into_iter().take(3));
+        lines += 1;
+    };
+    // The order of the codes.
+    let types = [0, 1, 2, 3, 6, 7, 4, 5, 8].map(|k| whole::TYPES[k]);
+    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    for (i, t) in types.into_iter().enumerate() {
+        let mut pairs = Vec::new();
+        for a in t.bases() {
+            pairs.extend(t.exponents().into_iter().map(|n| (a, n)));
+        }
+        for _ in 0..300 {
+            // Numbers of every size, and exponents that often fit.
+            let bits = random.next() % 64;
+            let a = i128::from(random.next() >> bits);
+            let a = if random.next() % 2 == 0 { a } else { -a };
+            pairs.push((a, i128::from(random.next() % 9)));
+        }
+        for (a, n) in pairs {
+            let fits = t.has(a) && t.has(n) && n >= 0;
+            if let Some(r) = whole::power(a, n).filter(|&r| fits && t.has(r)) {
+                let code = i + 2;
+                add([
+                    code.to_string(),
+                    a.to_string(),
+                    n.to_string(),
+                    r.to_string(),
+                ]);
+            }
+            // -2^127 is in `i128`, and `wide.power` gets only the size of a base.
+            let (size, n) = (a.unsigned_abs(), n.unsigned_abs());
+            if size >= 2 && n < 1 << 32 {
+                let power = size.checked_pow(n as u32).filter(|&p| p <= 1 << 127);
+                let words = match power {
+                    Some(p) => format!("{} {} 0", p >> 64, p as u64),
+                    None => "0 0 1".to_owned(),
+                };
+                add(["0".to_owned(), size.to_string(), n.to_string(), words]);
+            }
+        }
+    }
+    assert!(lines > 4000, "{lines}");
     assert_eq!(on_stack(|| run(&tool, &args)), want);
 }
 

@@ -50,14 +50,7 @@ pub fn mul_u64(a: u64, b: u64) {
     if wide.product_high(a, b) >= 9223372036854775808 {
         // The interpreter computes with a sign in 128 bits. From 2^127 on it has no exact
         // result, so it shows the operands.
-        report.begin();
-        output.text(raw.text("`"));
-        output.number(a);
-        output.text(raw.text(" * "));
-        output.number(b);
-        output.text(raw.text("` overflows `u64`, which holds "));
-        output.text(range(10));
-        report.finish(no_type());
+        operands(raw.text("*"), 10, false, a, b);
     }
     outside(raw.text("*"), 10, false, wide.product_high(a, b), wide.product_low(a, b));
 }
@@ -75,6 +68,45 @@ pub fn small(op: u64, v: i64, code: u64) {
 /// The same for a result that no `i64` may hold: the product of two `u32`.
 pub fn small_u64(op: u64, v: u64, code: u64) {
     outside(op, code, false, 0, v);
+}
+
+/// `base ** n` doesn't fit the type `code`, and `n` isn't below 0. `base` is the size of the left
+/// side, and `below` says whether that is below 0.
+pub fn power(below: bool, base: u64, n: u64, code: u64) {
+    let negative = below && n % 2 == 1;
+    let high = wide.power(base, n, 1);
+    // The interpreter's 128 bits hold -2^127, but not 2^127.
+    if wide.power(base, n, 2) == 1 || high == 9223372036854775808 && !negative {
+        operands(raw.text("**"), code, below, base, n);
+    }
+    outside(raw.text("**"), code, negative, high, wide.power(base, n, 0));
+}
+
+/// `a ** b` with a `b` below 0.
+pub fn negative_power(a: i64, b: i64) {
+    report.begin();
+    output.text(raw.text("an integer can't be raised to a negative power: "));
+    signed(a < 0, 0, wide.size(a));
+    output.text(raw.text(" ** "));
+    signed(b < 0, 0, wide.size(b));
+    report.finish(raw.text("convert to a float first, as in `f32(x) ** -1.0`"));
+}
+
+/// `a op b` has more than 128 bits, so the message shows the two sides and not the result.
+/// `negative` is the sign of `a`.
+fn operands(op: u64, code: u64, negative: bool, a: u64, b: u64) {
+    report.begin();
+    output.byte(96);
+    signed(negative, 0, a);
+    output.byte(32);
+    output.text(op);
+    output.byte(32);
+    output.number(b);
+    output.text(raw.text("` overflows `"));
+    output.text(name(code));
+    output.text(raw.text("`, which holds "));
+    output.text(range(code));
+    report.finish(no_type());
 }
 
 /// The result of `op` is the number with this sign and with the size high * 2^64 + low, and

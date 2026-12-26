@@ -684,33 +684,48 @@ fn numbers() {
 
 /// Runs the cases of `whole.rs`: everything that fits, and then each error in a run of its own,
 /// a few of each kind or all of them. Rust and the interpreter both say what has to come.
-fn whole_cases(test: &str, made: &whole::Cases, every: bool) {
-    let source = |which: &str| program(&format!("{which}\n{}", made.source));
+fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
+    // The last digit of a case says which module has it.
+    let mut main = String::new();
+    for (k, part) in parts.iter().enumerate() {
+        let name = part.name;
+        main += &format!("    if n == 0 || n % 10 == {k} {{ {name}.run(n / 10); }}\n");
+        main.insert_str(0, &format!("import {name};\n"));
+    }
+    let main = main.replacen("    if", "fn main() {\n    let n = which();\n    if", 1) + "}\n";
+    let others: Vec<(&str, &str)> = parts.iter().map(|p| (p.name, &*p.source)).collect();
+    let source = |which: &str| modules("main.efe", &format!("{main}{which}\n"), &others);
     let cases = Cases::new(test, &source);
     let all = cases.agree(0);
     assert_eq!(all.status.code(), Some(0));
     let all = String::from_utf8(all.stdout).expect("UTF-8");
-    for (n, (got, want)) in all.lines().zip(made.fits.lines()).enumerate() {
+    let want: String = parts.iter().map(|p| &*p.fits).collect();
+    for (n, (got, want)) in all.lines().zip(want.lines()).enumerate() {
         assert_eq!(got, want, "line {} of {test}", n + 1);
     }
-    assert_eq!(all, made.fits);
+    assert_eq!(all, want);
 
-    let stops: Vec<&Stop> = if every {
-        made.stops.iter().collect()
-    } else {
-        made.few()
-    };
-    println!(
-        "{test}: {} lines, {} errors",
-        all.lines().count(),
-        stops.len()
-    );
+    let mut stops = Vec::new();
+    for (k, part) in parts.iter().enumerate() {
+        let some: Vec<&Stop> = if every {
+            part.stops.iter().collect()
+        } else {
+            part.few()
+        };
+        println!(
+            "{}: {} lines, {} errors",
+            part.name,
+            part.fits.lines().count(),
+            some.len()
+        );
+        stops.extend(some.into_iter().map(|s| (s.case * 10 + k, s)));
+    }
     let cases = &cases;
     std::thread::scope(|scope| {
         for part in stops.chunks(stops.len().div_ceil(6)) {
             scope.spawn(move || {
-                for stop in part {
-                    let got = cases.agree(stop.case);
+                for (case, stop) in part {
+                    let got = cases.agree(*case);
                     let (why, hint) = stop.why.split_once('|').expect("a line");
                     let got = String::from_utf8(got.stderr).expect("UTF-8");
                     let help = got.lines().find_map(|l| l.trim().strip_prefix("= help: "));
@@ -722,37 +737,36 @@ fn whole_cases(test: &str, made: &whole::Cases, every: bool) {
     });
 }
 
-/// `+ - * / %`, comparisons, `-` and `!` on the types that increment 1 doesn't have.
+/// Every op on whole numbers that increment 1 doesn't have, on one type of each kind.
 #[test]
-fn whole_arithmetic() {
-    whole_cases("whole_arithmetic", &whole::arithmetic(), false);
+fn whole_numbers() {
+    whole_cases("whole_numbers", &whole::modules_for(&whole::FEW), false);
 }
 
-/// Each of the ten types into each.
+/// The same on all nine types, and with every error.
+/// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
 #[test]
-fn conversions() {
-    whole_cases("conversions", &whole::conversions(), false);
+#[ignore = "takes minutes in a debug build"]
+fn every_whole_number() {
+    let parts = whole::modules_for(&whole::TYPES[..9]);
+    whole_cases("every_whole_number", &parts, true);
 }
 
-/// A constant that no conversion can take stops only the program that gets there, after all that
-/// was printed before.
+/// Powers that 128 bits don't hold, of types below 64 bits.
 #[test]
-fn untyped_constants() {
-    whole_cases("untyped_constants", &whole::untyped(), true);
-}
-
-/// `&`, `|`, `^`, the shifts, `abs`, `wrapping_…` and the bits of a number, on all nine types.
-#[test]
-fn bits() {
-    whole_cases("bits", &whole::bits(), false);
+fn powers_past_128_bits() {
+    whole_cases(
+        "powers_past_128_bits",
+        &[whole::powers_past_128_bits()],
+        false,
+    );
 }
 
 /// The checker finds a count without a type that is out of range, but IR that somebody wrote may
 /// have one. The interpreter reads no IR, so the text that has to come stands here.
 #[test]
 fn untyped_counts() {
-    let src = "fn f(a: i32) {\n    print(a << 31);\n}\n\nfn main() { f(1); }\n";
-    for (count, why) in [
+    let counts = [
         (
             "32",
             "shift count 32 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
@@ -762,26 +776,28 @@ fn untyped_counts() {
             "18446744073709551615",
             "shift count 18446744073709551615 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
         ),
-    ] {
-        let mut wrong = program(src);
-        assert_eq!(wrong.ir.matches("const 31 : {integer}").count(), 1);
-        wrong.ir = wrong.ir.replace("const 31 :", &format!("const {count} :"));
-        let folder = folder(&format!("untyped_counts{}", count.len()));
-        let exe = build(&folder, &compile(&[wrong])[0], &str::to_owned);
-        let want = format!(
-            "status Some(3)\nruntime error: {why}\n --> main.efe:2:11\n  |\n2 |     print(a << 31);\n  |           ^^^^^^^\n  = note: called from main.efe:5:13\n"
-        );
-        assert_eq!(show(&output(&mut Command::new(exe))), want);
+    ];
+    let src = format!(
+        "fn f(n: i64, a: i32) {{\n    if n == 0 {{ print(a << 10); }}\n    if n == 1 {{ print(a << 11); }}\n    if n == 2 {{ print(a << 12); }}\n}}\n\nfn main() {{ f(which(), 1); }}\n{WHICH}\n"
+    );
+    let mut wrong = program(&src);
+    for (k, (count, _)) in counts.iter().enumerate() {
+        let from = format!("const 1{k} : {{integer}}");
+        assert_eq!(wrong.ir.matches(&from).count(), 1);
+        wrong.ir = wrong
+            .ir
+            .replace(&from, &format!("const {count} : {{integer}}"));
     }
-}
-
-/// Every error of the first two:
-/// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
-#[test]
-#[ignore = "takes minutes in a debug build"]
-fn every_whole_error() {
-    whole_cases("every_arithmetic", &whole::arithmetic(), true);
-    whole_cases("every_conversion", &whole::conversions(), true);
+    let folder = folder("untyped_counts");
+    let exe = build(&folder, &compile(&[wrong])[0], &from_environment);
+    for (k, (_, why)) in counts.iter().enumerate() {
+        let line = k + 2;
+        let want = format!(
+            "status Some(3)\nruntime error: {why}\n --> main.efe:{line}:23\n  |\n{line} |     if n == {k} {{ print(a << 1{k}); }}\n  |                       ^^^^^^^\n  = note: called from main.efe:7:13\n"
+        );
+        let got = output(Command::new(&exe).env("EFE_CASE", k.to_string()));
+        assert_eq!(show(&got), want);
+    }
 }
 
 /// Reports of every shape that `+` alone can give. The file starts with a byte-order mark,

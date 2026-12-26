@@ -40,6 +40,8 @@ let CALLED = [
     Row(name: "fail.convert_u64", args: ["u64", "u64"], result: "()"),
     Row(name: "fail.shift_i64", args: ["i64", "u64"], result: "()"),
     Row(name: "fail.shift_u64", args: ["u64", "u64"], result: "()"),
+    Row(name: "power.signed", args: ["i64", "i64", "u64"], result: "i64"),
+    Row(name: "power.unsigned", args: ["u64", "u64", "u64"], result: "u64"),
     Row(name: "fail.calls", args: [], result: "()"),
     Row(name: "fail.internal", args: ["u64"], result: "()"),
 ];

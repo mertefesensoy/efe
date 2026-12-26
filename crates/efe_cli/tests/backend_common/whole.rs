@@ -2,8 +2,8 @@
 //! Rust computes that in 128 bits, so a mistake that the backend and the interpreter shared
 //! would show too.
 //!
-//! Each program has cases, like `numbers.efe`: case 0 prints every result that fits, and any
-//! other case stops with an error.
+//! Each is a module of one program, and has cases, like `numbers.efe`: case 0 prints every result
+//! that fits, and any other case stops with an error.
 
 use std::fmt::Write;
 
@@ -45,8 +45,9 @@ pub const TYPES: [Type; 10] = [
     unsigned("u64", 64),
     unsigned("bool", 1),
 ];
-/// How many of them increment 1 doesn't have. They come first.
-pub const NEW: usize = 6;
+/// Those that a debug build runs: `i4`, and of the others one for each way to check a range. The
+/// goldens show the text for each type.
+pub const FEW: [Type; 6] = [TYPES[0], TYPES[2], TYPES[5], TYPES[6], TYPES[7], TYPES[8]];
 
 impl Type {
     pub fn has(self, v: i128) -> bool {
@@ -124,9 +125,10 @@ pub struct Stop {
     pub why: String,
 }
 
-/// A program with cases.
+/// A module with cases.
 pub struct Cases {
-    /// `which`, which gives the case, isn't in it.
+    pub name: &'static str,
+    /// `run`, which takes the number of the case, is the only function for others.
     pub source: String,
     /// What case 0 prints.
     pub fits: String,
@@ -134,8 +136,9 @@ pub struct Cases {
 }
 
 impl Cases {
-    fn new() -> Self {
+    fn new(name: &'static str) -> Self {
         Self {
+            name,
             source: String::new(),
             fits: String::new(),
             stops: Vec::new(),
@@ -219,12 +222,27 @@ fn outside(op: &str, t: Type, v: i128) -> String {
 
 const ARITHMETIC: [&str; 5] = ["+", "-", "*", "/", "%"];
 
-/// The ops of increment 1 on the new types: every pair of edges.
-pub fn arithmetic() -> Cases {
-    let mut out = Cases::new();
+/// All of them on some of the nine types.
+pub fn modules_for(types: &[Type]) -> Vec<Cases> {
+    vec![
+        arithmetic(types),
+        conversions(types),
+        untyped(),
+        bits(types),
+        powers(types),
+    ]
+}
+
+/// The ops of increment 1 on the types that it doesn't have: every pair of edges.
+fn arithmetic(types: &[Type]) -> Cases {
+    let mut out = Cases::new("arithmetic");
     let mut all = String::new();
     let mut one = String::new();
-    for (k, t) in TYPES[..NEW].iter().copied().enumerate() {
+    let new = types
+        .iter()
+        .copied()
+        .filter(|t| !["i64", "u8", "u64"].contains(&t.name));
+    for (k, t) in new.enumerate() {
         let edges = t.edges();
         out.source += &edge(t, &edges);
         let wide = if t.is_signed() { "i64" } else { "u64" };
@@ -343,17 +361,18 @@ fn all_T() {
 }
 
 /// Every type into every type, `bool` too.
-pub fn conversions() -> Cases {
-    let mut out = Cases::new();
+fn conversions(types: &[Type]) -> Cases {
+    let types: Vec<Type> = types.iter().copied().chain([TYPES[9]]).collect();
+    let mut out = Cases::new("conversions");
     let mut all = String::new();
     let mut one = String::new();
-    for (k, from) in TYPES.into_iter().enumerate() {
+    for (k, &from) in types.iter().enumerate() {
         let name = from.name;
         let edges = from.converted();
         out.source += &edge(from, &edges);
         let mut each = String::new();
         let _ = writeln!(out.source, "fn to_{name}(k: i64, a: {name}) {{");
-        for (n, to) in TYPES.into_iter().enumerate() {
+        for (n, &to) in types.iter().enumerate() {
             let _ = writeln!(
                 out.source,
                 "    if k == {n} {{ print(\"{name} {}\", a, {}(a)); }}",
@@ -386,7 +405,7 @@ pub fn conversions() -> Cases {
             "    if n / 10 % 10 == {k} {{ to_{name}(n % 10, edge_{name}(n / 100 - 1)); }}"
         );
         for (i, &a) in edges.iter().enumerate() {
-            for (n, to) in TYPES.into_iter().enumerate() {
+            for (n, &to) in types.iter().enumerate() {
                 let got = if to.name == "bool" {
                     i128::from(a != 0)
                 } else {
@@ -425,8 +444,8 @@ fn not_converted(v: i128, to: Type) -> String {
 /// Constants without a type in a conversion. The limits of each type print. Each constant beside
 /// them stands behind a `print` in a branch of its own, so a case runs one of them and none of the
 /// others. One more stands in a function that nothing calls.
-pub fn untyped() -> Cases {
-    let mut out = Cases::new();
+fn untyped() -> Cases {
+    let mut out = Cases::new("untyped");
     out.source += "fn never() { print(i8(300)); }\n";
     let mut all = String::new();
     let mut one = String::new();
@@ -452,7 +471,7 @@ pub fn untyped() -> Cases {
                 );
                 out.stops.push(Stop {
                     case,
-                    group: t.name.to_owned(),
+                    group: format!("{} {v}", t.name),
                     off: off(t, v),
                     why: not_converted(v, t),
                 });
@@ -485,13 +504,13 @@ impl Type {
 }
 
 /// `&`, `|`, `^`, the shifts, `abs`, `wrapping_…` and the bits of a number, on all nine types.
-/// Each type is shifted by counts of three types, so that each type is a count for three others,
-/// and by constants without a type.
-pub fn bits() -> Cases {
-    let mut out = Cases::new();
+/// Each type is shifted by counts of up to three types, so that each type is a count for as many
+/// others, and by constants without a type.
+fn bits(types: &[Type]) -> Cases {
+    let mut out = Cases::new("bits");
     let mut all = String::new();
     let mut one = String::new();
-    for (k, t) in TYPES[..9].iter().copied().enumerate() {
+    for (k, t) in types.iter().copied().enumerate() {
         let name = t.name;
         let edges = t.edges();
         let width = t.width();
@@ -582,9 +601,10 @@ fn all_T() {{
     }
 
     // The shifts by a count that isn't a constant.
-    for (k, t) in TYPES[..9].iter().copied().enumerate() {
-        for (n, step) in [0, 4, 6].into_iter().enumerate() {
-            let by = TYPES[(k + step) % 9];
+    for (k, t) in types.iter().copied().enumerate() {
+        let steps: &[usize] = if types.len() < 9 { &[1] } else { &[0, 4, 6] };
+        for (n, step) in steps.iter().enumerate() {
+            let by = types[(k + step) % types.len()];
             let width = i128::from(t.width());
             let name = format!("{}_{}", t.name, by.name);
             let edges = t.edges();
@@ -651,9 +671,180 @@ fn all_T() {{
     out
 }
 
-/// `all` is what case 0 does, and `one` what the others do.
+/// The largest number whose power `n` is at most `limit`.
+fn root(limit: i128, n: u32) -> i128 {
+    let (mut low, mut high) = (0, 1 << 64);
+    while high - low > 1 {
+        let middle: i128 = (low + high) / 2;
+        if middle.checked_pow(n).is_some_and(|p| p <= limit) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// `a ** n` for an `n` that isn't below 0, or `None` if 128 bits with a sign don't hold it.
+pub fn power(a: i128, n: i128) -> Option<i128> {
+    match a {
+        0 => Some(i128::from(n == 0)),
+        1 => Some(1),
+        -1 => Some(if n % 2 == 0 { 1 } else { -1 }),
+        _ => a.checked_pow(u32::try_from(n).ok()?),
+    }
+}
+
+impl Type {
+    /// The bases of the powers: the edges, and those whose squares and cubes are on both sides of
+    /// the type's limit, of 2^64 and of 2^127.
+    pub fn bases(self) -> Vec<i128> {
+        let mut all = self.edges();
+        all.extend([-10, -3, 3, 10]);
+        for limit in [self.high, (1 << 64) - 1, i128::MAX] {
+            for n in [2, 3] {
+                let r = root(limit, n);
+                all.extend([-r - 1, -r, r, r + 1]);
+            }
+        }
+        self.of(&all)
+    }
+
+    pub fn exponents(self) -> Vec<i128> {
+        if self.name == "i4" {
+            return self.edges();
+        }
+        let width = i128::from(self.width());
+        self.of(&[
+            self.low,
+            -1,
+            0,
+            1,
+            2,
+            3,
+            width - 1,
+            width,
+            62,
+            63,
+            64,
+            126,
+            127,
+            128,
+            1 << 32,
+            self.high,
+        ])
+    }
+}
+
+/// `**`. The powers past 128 bits of the types below 64 bits aren't in it.
+fn powers(types: &[Type]) -> Cases {
+    powers_of(types, false)
+}
+
+/// Only those powers. Their hint is the one of every number that no integer type holds.
+pub fn powers_past_128_bits() -> Cases {
+    let narrow: Vec<Type> = TYPES[..9]
+        .iter()
+        .copied()
+        .filter(|t| t.width() < 64)
+        .collect();
+    powers_of(&narrow, true)
+}
+
+fn powers_of(types: &[Type], past: bool) -> Cases {
+    let mut out = Cases::new("powers");
+    let mut all = String::new();
+    let mut one = String::new();
+    for (k, t) in types.iter().copied().enumerate() {
+        let name = t.name;
+        let bases = t.bases();
+        let exponents = t.exponents();
+        let first = exponents.partition_point(|&n| n < 0);
+        out.source += &edge(t, &bases);
+        out.source += &edge_called(&format!("exponent_{name}"), t, &exponents);
+        let _ = writeln!(
+            out.source,
+            "fn pow_{name}(a: {name}, n: {name}) {{ print(\"{name}\", a, \"**\", n, a ** n); }}"
+        );
+        let _ = writeln!(
+            one,
+            "    if n % 10 == {} {{ pow_{name}(edge_{name}(n / 1000), exponent_{name}(n / 10 % 100)); }}",
+            k + 1
+        );
+        // A larger exponent never gives a smaller number, so those that fit come first.
+        let mut ends = Vec::new();
+        for (i, &a) in bases.iter().enumerate() {
+            let mut end = first;
+            for (j, &n) in exponents.iter().enumerate() {
+                let case = i * 1000 + j * 10 + k + 1;
+                let mut stop = |group: &str, off: i128, why: String| {
+                    out.stops.push(Stop {
+                        case,
+                        group: format!("{group} {name}"),
+                        off,
+                        why,
+                    });
+                };
+                if n < 0 {
+                    if !past {
+                        stop(
+                            "negative",
+                            n,
+                            format!(
+                                "an integer can't be raised to a negative power: {a} ** {n}|convert to a float first, as in `f32(x) ** -1.0`"
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                match power(a, n) {
+                    Some(r) if t.has(r) => {
+                        assert_eq!(end, j, "{name} {a} ** {n}");
+                        end = j + 1;
+                        if !past {
+                            let _ = writeln!(out.fits, "{name} {a} ** {n} {r}");
+                        }
+                    }
+                    Some(r) => {
+                        if !past {
+                            stop("outside", off(t, r), outside("**", t, r));
+                        }
+                    }
+                    None => {
+                        if past == (t.width() < 64) {
+                            stop(
+                                "past",
+                                if a < 0 { -n } else { n },
+                                format!(
+                                    "`{a} ** {n}` overflows `{name}`, which holds {} to {}|{}",
+                                    t.low,
+                                    t.high,
+                                    hint(t, i128::MAX)
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            ends.push(end as i128);
+        }
+        if !past {
+            out.source += &edge_called(&format!("end_{name}"), TYPES[6], &ends);
+            let _ = write!(
+                out.source,
+                "fn all_{name}() {{\n    let mut i = 0_i64;\n    while i < {} {{\n        let mut j = {first}_i64;\n        while j < end_{name}(i) {{\n            pow_{name}(edge_{name}(i), exponent_{name}(j));\n            j = j + 1;\n        }}\n        i = i + 1;\n    }}\n}}\n",
+                bases.len()
+            );
+            let _ = writeln!(all, "        all_{name}();");
+        }
+    }
+    out.source += &main(&all, &one);
+    out
+}
+
+/// `all` is what case 0 does, and `one` what any other does.
 fn main(all: &str, one: &str) -> String {
     format!(
-        "fn main() {{\n    let n = which();\n    if n == 0 {{\n{all}        return;\n    }}\n    print(\"case\", n);\n{one}}}\n"
+        "pub fn run(n: i64) {{\n    if n == 0 {{\n{all}        return;\n    }}\n    print(\"case\", n);\n{one}}}\n"
     )
 }

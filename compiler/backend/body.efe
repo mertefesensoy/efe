@@ -188,6 +188,9 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
     match o.kind {
         m.Kind.Const(value) => constant(s, o, value),
         m.Kind.Binary(op: what, a, b: c) => {
+            if what == m.BinOp.Pow {
+                return power(s, o, number.elem(module, b.values[a.n]), a, c);
+            }
             let right = operand(s.values[c.n]);
             s.code = s.code + load("rax", s.values[a.n]) + right.before;
             let code = scalar.binary(what, number.elem(module, b.values[a.n]), type_of_count(s, module, b, c), right.text, s.out.label);
@@ -542,6 +545,17 @@ fn call(s0: State, name: str, args: list[m.ValueId]) -> State {
     s = calling(s, name, len(args));
     s.code = s.code + f"  call {name}\n";
     s
+}
+
+/// `a ** b` for two numbers of the type `of`: a call of the runtime, which also reports the errors.
+fn power(s0: State, o: m.Op, of: m.Elem, a: m.ValueId, b: m.ValueId) -> State {
+    let mut s = placed(s0, o);
+    let name = if number.is_signed(of) { "rt.power.signed" } else { "rt.power.unsigned" };
+    let code = pass(2, Where.Number(digits: f"{number.code_of(of)}"));
+    s.code = s.code + pass(0, s.values[a.n]) + pass(1, s.values[b.n]) + code;
+    s = calling(s, name, 3);
+    s.code = s.code + f"  call {name}\n";
+    store(s, o)
 }
 
 /// Remembers a call of the function `name` with `words` words of arguments.

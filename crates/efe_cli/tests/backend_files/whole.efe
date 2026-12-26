@@ -38,6 +38,7 @@ fn by_constants(a: i32, b: u64) { print(a << 3, a >> 31, b << 63, b >> 0); }
 fn size(a: i4, b: i32, c: i64, d: u16) { print(abs(a), abs(b), abs(c), abs(d)); }
 fn wrap(a: i8, b: i8, c: u32, d: u64) { print(wrapping_add(a, b), wrapping_sub(a, b), wrapping_mul(c, c), wrapping_mul(d, 5000000000)); }
 fn bits(a: i8, b: u8, c: i32, d: i64, e: u64) { print(to_bits(a), i8_from_bits(b), to_bits(b), to_bits(c), to_bits(d), i64_from_bits(e)); }
+fn powers(a: i8, b: i8, c: u64, d: u64) { print(a ** b, c ** d, a ** 2); }
 
 /// The last one stops, if the program gets there.
 fn untyped(a: bool) {
@@ -78,5 +79,6 @@ fn main() {
     size(-1, -1, -1, 1);
     wrap(127, 1, 4294967295, 3);
     bits(-1, 255, -1, -1, 1);
+    powers(-2, 7, 10, 19);
     untyped(false);
 }

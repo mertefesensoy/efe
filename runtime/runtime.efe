@@ -8,5 +8,6 @@
 // except that every failed check calls `fail.internal`.
 
 import fail;
+import power;
 import print;
 import start;
