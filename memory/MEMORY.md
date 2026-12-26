@@ -15,14 +15,13 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
+## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
 **Next action:** packed `list[u8]`. The tracks of the independent toolchain come as draft PRs of
 their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
-what each one needs. The first two are done: the documents and the fix of F19. The executable
-writer's PR can be reviewed meanwhile. The next free decision number is 348. 335 to 346 are
-reserved for the tracks, whose PRs bring them: 335 to 337 for the packed lists, 338 for draft 9 of
-`object.md` (the executable writer), 339 to 346 for the PRs after those.
+what each one needs. Three are done: the documents, the fix of F19 and the executable writer (#51,
+decision 338). The next free decision number is 348. 335 to 337 and 339 to 346 are reserved for the
+tracks, whose PRs bring them: 335 to 337 for the packed lists, 339 to 346 for the PRs after those.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2486,12 +2485,17 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
   growing with their square. The owner left it so with the fix of F19. Look at it again if a
   real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
-- **TODO:** a function with a parameter `tensor[E; ..R]`, such as `exp` or `sum`, settles an
-  open type as a tensor of its own `..R`, which no other tensor fits. So `exp(v)` for a `v` out of
-  a `[]` refuses the right `push` after it: "should be `tensor[f32; ..]`, but this is
-  `tensor[f32; 2, 2]`". Writing the list's type helps. Found with decision 347; older than it.
-- **TODO:** `remove(v, k)` takes the list form while the type of `v` is open, so on a map from a
-  later line a key that is no integer is refused. Found with decision 347; older than it.
+- **TODO:** a function of a tensor of any shape, such as `sum` or `exp`, says too much about an open
+  type in two cases, and the right line after it is refused. `sum(k)` of a key `k` of a `[:]` makes
+  the key a tensor, which no map takes. And after `sum(v)`, a `let u = v;` gives the elements their
+  default type: a later `push` of an `f32` tensor "should be `tensor[i64]`". `sum(v)` alone is
+  fine. Writing the type of the list or map helps. Found with decision 347; older than it.
+- **TODO:** `remove(v, 0)` takes the list form while the type of `v` is open, since that runs today. So
+  a later line can't make `v` a map with integer keys. Any other key gets the error of decision 347.
+- **TODO:** two constants that are each the `len(…)` of a method's result can depend on their order in
+  the file, if both methods have the same name and one's signature has the other constant as
+  a size. Which method a call means isn't known when the constants are put in order, so then the
+  first in the file goes first. Record: `2026-12-26-checker-follow-ups.md`.
 - **TODO:** a second error on the same variable can still show `list[_]`. After
   `v1 = if c { v1 } else { [3] };`, which already has its own error, `same(v1, [3])` says that
   its argument "should be `list[_]`": the first error made the open type unknown. Only the text

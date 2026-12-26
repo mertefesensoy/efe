@@ -42,8 +42,8 @@ commit declares `efe-ir 1` frozen.
 
 **Next action:** packed `list[u8]`. The tracks of the independent toolchain come as pull
 requests of their own, in [this order](compiler.md#the-order-of-the-pull-requests). Its
-first two are done: the documents, and [the fix of F19](../implementations/2026-12-25-put-back.md),
-a bug of the interpreter. The executable writer's PR can be reviewed meanwhile.
+documents, [the fix of F19](../implementations/2026-12-25-put-back.md), a bug of the interpreter,
+and [the executable writer](../implementations/2026-12-24-pe-writer.md) are done.
 
 | PR | Merged as | Merge commit |
 |---|---|---|
