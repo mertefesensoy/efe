@@ -173,8 +173,15 @@ pub fn golden(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// One of the executable writer's test files, which its own tests read too.
+pub fn writers(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/pe_files")
+        .join(name)
+}
+
 /// The lines of a file of cases: `bytes | relocations | text`. The check against
-/// `llvm-mc` in `.github/llvm-mc/` reads the same format.
+/// `llvm-mc` reads the same format.
 pub fn cases(path: &Path) -> Vec<(String, String, String)> {
     text(path)
         .lines()

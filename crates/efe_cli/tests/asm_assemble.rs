@@ -11,7 +11,7 @@ use std::process::Command;
 
 use asm_common::{
     ASSEMBLE, Random, assemble, assemble_with, bless, cases, compile_changed, compiler, golden,
-    setting, text,
+    setting, text, writers,
 };
 
 /// What stands before each text of `functions.txt`, and before each piece of code here.
@@ -69,17 +69,14 @@ fn code(object: &str) -> (String, String) {
 /// defined.
 #[test]
 fn whole_objects() {
-    let files = [
-        ("text/hello.s", "whole/hello.obj.txt"),
-        ("whole/sections.s", "whole/sections.obj.txt"),
-    ];
-    let got = assemble(&files.map(|f| text(&golden(f.0))));
-    for ((source, object), got) in files.iter().zip(got) {
-        if std::env::var_os("EFE_BLESS").is_some() {
-            std::fs::write(golden(object), format!("{got}\n")).expect("write the object");
-        }
-        assert_eq!(got, text(&golden(object)).trim_end(), "{source}");
+    let got = assemble(&["text/hello.s", "whole/sections.s"].map(|f| text(&golden(f))));
+    // This one is the writer's, so it is never written anew here.
+    assert_eq!(got[0], text(&writers("hello.obj.txt")).trim_end());
+    let object = golden("whole/sections.obj.txt");
+    if std::env::var_os("EFE_BLESS").is_some() {
+        std::fs::write(&object, format!("{}\n", got[1])).expect("write the object");
     }
+    assert_eq!(got[1], text(&object).trim_end());
     // The writer refuses this one, since it has no `_start`.
     assert_eq!(assemble(&[".intel_syntax noprefix\n"]), ["object 1"]);
 }
@@ -94,13 +91,13 @@ fn only_kernel32(object: &str) -> String {
 }
 
 /// The programs that the executable writer is tested with: their objects were made by
-/// hand from the same texts. `asm_files/pe/` has copies of them.
+/// hand from the same texts, before the assembler could read them.
 #[test]
 fn objects_of_the_writer() {
     let names = ["pointers", "dump", "frames"];
-    let got = assemble(&names.map(|n| text(&golden(&format!("pe/{n}.s")))));
+    let got = assemble(&names.map(|n| text(&writers(&format!("{n}.s")))));
     for (name, got) in names.iter().zip(got) {
-        let object = only_kernel32(&text(&golden(&format!("pe/{name}.obj.txt"))));
+        let object = only_kernel32(&text(&writers(&format!("{name}.obj.txt"))));
         assert_eq!(got, object.trim_end(), "{name}");
     }
 }
@@ -581,27 +578,26 @@ fn hello_s_gives_exactly_hello_obj_txt() {
     let source = source.to_str().expect("a path");
     let done = check(&folder, &[source, "hello.obj.txt"]);
     assert_eq!(done, (Some(0), String::new()));
-    let expected = std::fs::read(golden("whole/hello.obj.txt")).expect("the shared object");
+    let expected = std::fs::read(writers("hello.obj.txt")).expect("the shared object");
     let got = std::fs::read(folder.join("hello.obj.txt")).expect("the object");
     assert_eq!(expected.len(), 712);
     assert!(got == expected, "{}", String::from_utf8_lossy(&got));
 }
 
-/// From a file to a file: the shared example and the writer's three programs.
+/// From a file to a file: the writer's three programs.
 #[test]
 fn from_file_to_file() {
     let folder = folder("asm_check_good");
     let programs = [
-        ("text/hello.s", "whole/hello.obj.txt"),
-        ("pe/dump.s", "pe/dump.obj.txt"),
-        ("pe/frames.s", "pe/frames.obj.txt"),
-        ("pe/pointers.s", "pe/pointers.obj.txt"),
+        ("dump.s", "dump.obj.txt"),
+        ("frames.s", "frames.obj.txt"),
+        ("pointers.s", "pointers.obj.txt"),
     ];
     for (source, object) in programs {
-        std::fs::write(folder.join("app.s"), text(&golden(source))).expect("write the text");
+        std::fs::write(folder.join("app.s"), text(&writers(source))).expect("write the text");
         let done = check(&folder, &["app.s", "app.obj.txt"]);
         assert_eq!(done, (Some(0), String::new()), "{source}");
-        let expected = only_kernel32(&text(&golden(object)));
+        let expected = only_kernel32(&text(&writers(object)));
         assert_eq!(text(&folder.join("app.obj.txt")), expected, "{source}");
     }
 }
