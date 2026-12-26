@@ -273,6 +273,31 @@ fn a_weak_map_converts_once_for_a_loop_of_calls() {
     );
 }
 
+/// Decision 204: a typed loop of inserts allocates exactly what it does without map types.
+/// `src/work.rs` counts its comparisons, and the ignored `how_long_typed_inserts_take` in
+/// `maps.rs` measures its time.
+#[test]
+fn typed_inserts_allocate_what_inserts_do() {
+    let off = Options {
+        map_types: false,
+        ..Options::default()
+    };
+    for (ty, item) in [
+        ("i64", "i"),
+        ("str", "str(i)"),
+        ("list[i64]", "push([], i)"),
+    ] {
+        let n = 10_000;
+        let src = format!(
+            "fn main() {{\n    let mut m: map[i64, {ty}] = [:];\n    for i in 0..{n} {{\n        m[i] = {item};\n    }}\n    print(len(m));\n}}\n"
+        );
+        let with = allocated(&src, &[n], &Options::default());
+        let without = allocated(&src, &[n], &off);
+        eprintln!("map[i64, {ty}]: {with} bytes with map types, {without} without");
+        assert_eq!(with, without, "map[i64, {ty}]");
+    }
+}
+
 /// The `check` before a `push`, an `index_set` or a grouping step of an untyped
 /// value (decision 265) keeps the container's only owner: nothing is copied.
 #[test]
