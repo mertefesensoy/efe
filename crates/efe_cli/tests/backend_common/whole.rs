@@ -809,8 +809,13 @@ pub fn powers(types: &[Type]) -> Cases {
                     });
                 };
                 if n < 0 {
+                    // A base of 1 has no exception, though the power would be 1.
                     stop(
-                        "negative",
+                        if a == 1 {
+                            "negative, of 1,"
+                        } else {
+                            "negative"
+                        },
                         n,
                         format!(
                             "an integer can't be raised to a negative power: {a} ** {n}|convert to a float first, as in `f32(x) ** -1.0`"
