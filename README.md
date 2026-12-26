@@ -119,4 +119,4 @@ Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBU
 
 ## Licence
 
-Efe is under the [Apache License 2.0](LICENSE).
+Copyright 2026 Mert Efe Şensoy. Efe is under the [Apache License 2.0](LICENSE).
