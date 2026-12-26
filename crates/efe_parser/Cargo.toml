@@ -4,6 +4,7 @@ description = "Parser for .efe source files: tokens in, an AST with spans out, w
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # The only dependency is the workspace's own lexer; no external crates, including

@@ -1,0 +1,23 @@
+name: Idea
+description: Something that Efe should be able to do, or should do differently.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard today
+      description: What do you want to do, and how do you do it now?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: If it changes the language, show a small program as you would like to write it.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Other ways
+      description: What else did you think of, and why is it worse?

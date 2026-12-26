@@ -1,0 +1,19 @@
+# Security
+
+Efe is a preview. Only the newest version gets fixes, and until the first release that is the `main` branch.
+
+## Report a vulnerability
+
+Please don't open a public issue for it.
+
+1. **On GitHub, in private.** Open the repository's [Security tab](https://github.com/mertefesensoy/efe/security) and choose
+   "Report a vulnerability".
+2. **By email,** if you can't use GitHub: [sensoymertefe@gmail.com](mailto:sensoymertefe@gmail.com).
+
+Say which version or commit you used, on which system, and how to see the problem. A small `.efe` program that shows it
+helps most.
+
+## What to expect from Efe
+
+`efe run` runs a program with your own rights, and there is no sandbox. So run only programs that you trust, as with any
+other language.
