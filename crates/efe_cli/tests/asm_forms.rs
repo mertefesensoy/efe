@@ -175,6 +175,34 @@ fn the_forms_of_the_contract() {
     }
 }
 
+/// An instruction of the form `form`, as text.
+fn line(form: &str) -> String {
+    let (name, operands) = form.split_once(" | ").expect("two parts");
+    let operands: Vec<&str> = operands
+        .split(',')
+        .map(|o| match o {
+            "-" => "",
+            "r8" => "bl",
+            "r16" => "bx",
+            "r32" => "ebx",
+            "r64" => "rbx",
+            "x" => "xmm3",
+            "m8" => "byte ptr [rdx]",
+            "m16" => "word ptr [rdx]",
+            "m32" => "dword ptr [rdx]",
+            "m64" => "qword ptr [rdx]",
+            "m128" => "xmmword ptr [rdx]",
+            "[]" => "[rdx]",
+            "i" => "5",
+            "cl" => "cl",
+            "name" => "fn.a",
+            ".L" => ".L1",
+            _ => panic!("the operand {o}"),
+        })
+        .collect();
+    format!("{name} {}", operands.join(", "))
+}
+
 /// One line of text for each form that is accepted, through the whole assembler.
 #[test]
 fn a_line_of_each_form() {
@@ -184,33 +212,63 @@ fn a_line_of_each_form() {
         if NOT_BUILT.contains(&mnemonic(&form)) {
             continue;
         }
-        let (name, operands) = form.split_once(" | ").expect("two parts");
-        let operands: Vec<&str> = operands
-            .split(',')
-            .map(|o| match o {
-                "-" => "",
-                "r8" => "bl",
-                "r16" => "bx",
-                "r32" => "ebx",
-                "r64" => "rbx",
-                "m8" => "byte ptr [rdx]",
-                "m16" => "word ptr [rdx]",
-                "m32" => "dword ptr [rdx]",
-                "m64" => "qword ptr [rdx]",
-                "[]" => "[rdx]",
-                "i" => "5",
-                "cl" => "cl",
-                "name" => "fn.a",
-                ".L" => ".L1",
-                _ => panic!("the operand {o}"),
-            })
-            .collect();
-        source.push_str(&format!("{name} {}\n", operands.join(", ")));
+        source.push_str(&line(&form));
+        source.push('\n');
         count += 1;
     }
     let got = &assemble(&[&source])[0];
     assert!(got.starts_with("object 1\n"), "{got}\n{source}");
     assert!(count > 510, "{count}");
+}
+
+/// The examples in the table of AVX2 and F16C forms in `backend.md`, which is a part of the
+/// contract: all of its rows but those of the integer instructions.
+fn avx_examples() -> Vec<String> {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/self-hosting/backend.md");
+    let document = text(&path);
+    let (_, table) = document
+        .split_once("\n### AVX2 and F16C, increment 8\n")
+        .expect("the heading");
+    let (_, table) = table
+        .split_once("\n| Instructions | Forms | Example | Needed by |\n")
+        .expect("the table");
+    table
+        .lines()
+        .take_while(|row| row.starts_with('|'))
+        .filter_map(|row| row.split('|').nth(3))
+        .flat_map(|examples| examples.split("<br>"))
+        .map(|example| example.trim().trim_matches('`').to_owned())
+        .filter(|example| example.starts_with('v'))
+        .collect()
+}
+
+/// What the contract names and the assembler doesn't have yet: `assembly.md` lists it at the
+/// end of its section 6. Each form is an error with its place, and never other bytes.
+#[test]
+fn what_is_not_built_yet_is_refused() {
+    let named = forms(&text(&golden("forms.txt")));
+    let sse: Vec<String> = named
+        .iter()
+        .filter(|f| NOT_BUILT.contains(&mnemonic(f)))
+        .map(|f| line(f))
+        .collect();
+    let avx = avx_examples();
+    // The counts in `assembly.md`.
+    assert_eq!((sse.len(), avx.len()), (60, 46));
+    let lines: Vec<String> = sse.into_iter().chain(avx).collect();
+    let sources: Vec<String> = lines
+        .iter()
+        .map(|l| format!(".intel_syntax noprefix\n.text\nfn.a:\nret\n  {l}\npush eax\n"))
+        .collect();
+    for (line, got) in lines.iter().zip(assemble(&sources)) {
+        let word = line.split(' ').next().expect("a word");
+        assert_eq!(
+            got,
+            format!("5:3: expected an instruction, but found `{word}`"),
+            "{line}"
+        );
+    }
 }
 
 /// Instructions and forms that the contract doesn't name, and LLVM accepts. `std` matters
