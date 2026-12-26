@@ -15,7 +15,7 @@ programming language. The name is settled and final (decision 89): write
   `efe check`;
 - the plan is to build up from the bottom: lexer, then parser, and so on.
 
-## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
+## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
 **Next action:** increment 1 of the backend (#46). The tracks of the independent toolchain come as
 draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their
@@ -2501,12 +2501,22 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
   does `let k = p; p = k;` in place of `p = p`: 12.2 MB instead of 65 KB for 1,000 passes,
   growing with their square. The owner left it so with the fix of F19. Look at it again if a
   real program, or the self-hosted compiler, has such a line. Record: `2026-12-25-put-back.md`.
-- **TODO:** a function with a parameter `tensor[E; ..R]`, such as `exp` or `sum`, settles an
-  open type as a tensor of its own `..R`, which no other tensor fits. So `exp(v)` for a `v` out of
-  a `[]` refuses the right `push` after it: "should be `tensor[f32; ..]`, but this is
-  `tensor[f32; 2, 2]`". Writing the list's type helps. Found with decision 347; older than it.
-- **TODO:** `remove(v, k)` takes the list form while the type of `v` is open, so on a map from a
-  later line a key that is no integer is refused. Found with decision 347; older than it.
+- **TODO:** a function of a tensor of any shape, such as `sum` or `exp`, says too much about an open
+  type in two cases, and the right line after it is refused. `sum(k)` of a key `k` of a `[:]` makes
+  the key a tensor, which no map takes. And after `sum(v)`, a `let u = v;` gives the elements their
+  default type: a later `push` of an `f32` tensor "should be `tensor[i64]`". `sum(v)` alone is
+  fine. Writing the type of the list or map helps. Found with decision 347; older than it.
+- **TODO:** `remove(v, 0)` takes the list form while the type of `v` is open, since that runs today. So
+  a later line can't make `v` a map with integer keys. Any other key gets the error of decision 347.
+- **TODO:** constants that call methods of one name can still depend on their order in the file.
+  Which method a call means isn't known when the constants are put in order, so every method of that
+  name counts. If the constants then seem to need each other in a circle, though they don't, the
+  first in the file goes first, and a valid program can be refused. Older than decision 347.
+  Record, with an example: `2026-12-26-checker-follow-ups.md`.
+- **TODO:** a second error on the same variable can still show `list[_]`. After
+  `v1 = if c { v1 } else { [3] };`, which already has its own error, `same(v1, [3])` says that
+  its argument "should be `list[_]`": the first error made the open type unknown. Only the text
+  is wrong, and `_` there reads like a type to write. Found in the review of decision 347.
 - **TODO:** Rust 1.85 warns about an unused variable `index` in `crates/efe_interp/src/interp.rs`,
   which newer versions don't. It came with b3308c1. The build passes.
 

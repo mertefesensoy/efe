@@ -364,20 +364,14 @@ fn apply_hints(src: &str, errors: &[CheckError]) -> Result<String, String> {
     Ok(out)
 }
 
-/// True for the two operations that settle an open type in their own way, so that the
-/// right line after them is refused. Both did so before decision 347:
+/// True where a function on a `tensor[E; ..]`, such as `sum`, settles an open type too
+/// early, so that the right line after it is refused. Both are older than decision 347:
 ///
-/// - `remove` takes the list form, and its key is then an index;
-/// - a function whose parameter is a `tensor[E; ..R]`, such as `exp` or `sum`, settles
-///   the type as a tensor of that `..R` and that `E`, which no other tensor fits.
+/// - `sum(k)` of a key `k` makes the key a tensor of any shape, which no map takes;
+/// - `sum(v); let u = v;` gives the elements of `v` their default type at the `let`.
 fn settled_wrong(e: &CheckError) -> bool {
     match e.kind {
-        CheckErrorKind::Mismatch => {
-            e.message.contains("argument `i` of `remove`")
-                || e.message.contains("; ..]")
-                || e.message.contains("should be `tensor[i64]`")
-        }
-        // The same tensor type, as the key of a map literal.
+        CheckErrorKind::Mismatch => e.message.contains("should be `tensor[i64]`"),
         CheckErrorKind::Bound => e.message.starts_with("`tensor[i64]` can't be `map`'s `K`"),
         _ => false,
     }
@@ -757,6 +751,133 @@ fn a_function_a_field_or_a_branch_settles_it_too() {
         let hint = format!("write the type where the value is made: `{line}`");
         assert_eq!(errors[0].hint.as_deref(), Some(hint.as_str()), "{body}");
     }
+}
+
+/// Runs a loop that uses each item `v` of an open list and then adds `item` to it.
+fn used_first(used: &str, item: &str) -> String {
+    format!(
+        "let mut l = []; for i in 0..2 {{ for v in l {{ {used} }} l = push(l, {item}); }} print(l);"
+    )
+}
+
+#[test]
+fn a_function_of_any_shape_leaves_the_shape_open() {
+    // `exp` takes a `tensor[E; ..S]`. Its `..S` is its own, not the type of `v`.
+    for (used, item, shows) in [
+        (
+            "print(exp(v));",
+            "[0.0, 0.0]",
+            "[1.0, 1.0]\n[[0.0, 0.0], [0.0, 0.0]]\n",
+        ),
+        ("print(exp(v));", "0.0", "1.0\n[0.0, 0.0]\n"),
+        ("print(exp(v));", "f64(0.0)", "1.0\n[0.0, 0.0]\n"),
+        (
+            "print(exp(v));",
+            "exp([[0.0]])",
+            "[[2.7182817]]\n[[[1.0]], [[1.0]]]\n",
+        ),
+        (
+            "print(exp(v), sqrt(v));",
+            "[0.0]",
+            "[1.0] [0.0]\n[[0.0], [0.0]]\n",
+        ),
+    ] {
+        {
+            prints(&used_first(used, item), shows);
+        }
+    }
+    // The type is as open as before `exp` in what `exp` doesn't say, and no more: its
+    // elements are floats.
+    let src = format!(
+        "{TOP}fn main() {{ {} }}\n",
+        used_first("print(exp(v));", "\"a\"")
+    );
+    let Did::Refused(errors) = attempt(&src) else {
+        panic!("accepted: {src}");
+    };
+    assert!(errors[0].message.contains("`push`"), "{errors:?}");
+    // What shapes don't fit is found when it runs, as in other code without types.
+    let src = format!(
+        "{TOP}fn main() {{ let mut l = []; for i in 0..2 {{ for v in l {{ print(exp(v)); }} l = push(l, 0.0); l = push(l, [0.0]); }} }}\n"
+    );
+    assert!(matches!(attempt(&src), Did::Stopped(m) if m.contains("`push`")));
+}
+
+#[test]
+fn a_key_that_no_list_takes_needs_the_type_of_the_map() {
+    for (key, item, ty) in [
+        ("\"a\"", "[\"a\": 1]", "map[str, i64]"),
+        ("\"a\"", "[\"a\": \"x\"]", "map[str, str]"),
+        ("true", "[true: 1]", "map[bool, i64]"),
+        (
+            "Option.Some(v: 1)",
+            "[Option.Some(v: 1): 1]",
+            "map[Option[i64], i64]",
+        ),
+        ("E.Y", "[E.Y: 1]", "map[E, i64]"),
+    ] {
+        for (used, of) in [
+            (format!("print(remove(v, {key}));"), "v"),
+            (
+                format!("let mut w = v; w = remove(w, {key}); print(w);"),
+                "w",
+            ),
+        ] {
+            let body = used_first(&used, item);
+            let (message, hint) = refusal(&body);
+            assert_eq!(
+                message,
+                format!(
+                    "`remove` needs the type of `{of}`, and nothing before it settles that type"
+                )
+            );
+            let line = format!("let mut l: list[{ty}] = []");
+            assert_eq!(
+                hint,
+                format!("write the type where the value is made: `{line}`")
+            );
+            // The hint's program runs.
+            let fixed = body.replace("let mut l = []", &line);
+            let src = format!("{TOP}fn main() {{ {fixed} }}\n");
+            assert!(
+                matches!(attempt(&src), Did::Printed(_)),
+                "{:?}",
+                attempt(&src)
+            );
+        }
+    }
+    // It doesn't make `v` a map: a later line may still say that it is a list, and then
+    // the key is wrong.
+    let body = used_first("print(remove(v, \"a\"));", "[\"x\"]");
+    let (_, hint) = refusal(&body);
+    assert_eq!(
+        hint,
+        "write the type where the value is made: `let mut l: list[list[str]] = []`"
+    );
+    // If nothing ever says more, only the `[]` has an error.
+    let (message, _) = refusal("let l = []; for v in l { print(remove(v, \"a\")); }");
+    assert_eq!(
+        message,
+        "nothing here says what the element type of `[]` is"
+    );
+}
+
+#[test]
+fn an_integer_still_removes_from_an_open_list() {
+    for (used, item, shows) in [
+        ("print(remove(v, 0));", "[\"a\", \"b\"]", "[\"b\"]\n"),
+        ("print(remove(v, r()));", "[\"a\", \"b\"]", "[\"b\"]\n"),
+        ("print(remove(v, un(0)));", "[\"a\", \"b\"]", "[\"b\"]\n"),
+    ] {
+        let src = format!(
+            "{TOP}fn r() -> i64 {{ 0 }}\nfn main() {{ let mut l = []; for i in 0..2 {{ for v in l {{ {used} }} l = push(l, {item}); }} }}\n"
+        );
+        assert_eq!(attempt(&src), Did::Printed(shows.to_owned()), "{src}");
+    }
+    prints(
+        "let l = []; let mut m = l; if len(m) > 0 { m = remove(m, 0); } m = push(m, 3); print(m);",
+        "[3]\n",
+    );
 }
 
 struct R(u64);

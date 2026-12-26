@@ -236,7 +236,8 @@ error: layer `Attention` has no member `Wq`
 
 - **Items.** Top-level items (`fn`, `layer`, `struct`, `enum`, `let`
   constants) share one namespace and are visible everywhere in the file, in
-  any order. Structs and layers are types, and also constructors:
+  any order. A constant that is a size or a pattern may also stand after
+  another constant whose type or value needs it. Structs and layers are types, and also constructors:
   `Config(d: 512)`.
 - **Enums** (Stage G2a). An enum is a type; its variants are reached through
   it, `Shape.Circle`, which resolves the enum as a type and the variant as a
@@ -801,7 +802,9 @@ error: matmul inner dimensions don't match
     for i in 0..3 { for x in l { print(x + 1); } l = push(l, i); }`, `` `+`
     needs the type of `x`, and nothing before it settles that type ``, with
     the hint `let mut l: list[i64] = []`. The same holds for `[:]` and
-    `Option.None`, and in code after a `return`.
+    `Option.None`, and in code after a `return`. `remove(v, k)` needs the
+    type of `v` only if `k` can't be an integer: with one, it is taken as
+    a list's.
   - **Changing a list:** `push(xs, x)`, `pop(xs)`, `insert(xs, i, x)` and
     `remove(xs, i)` return the changed list, written in place when it is
     held once; there are no methods. Dropping the result is an error with

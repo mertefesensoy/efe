@@ -12,6 +12,11 @@
 //! the verifier must object exactly when one needs the other. A second order of the same
 //! declarations must do the same.
 //!
+//! Every second program also has constants whose values the checker must know: as the
+//! size in a parameter, a return type, a struct, a layer, a method, an enum or an inner
+//! `let`, or as a pattern. What uses them has the right length only if the value is known by then,
+//! wherever it stands.
+//!
 //! `EFE_ORDERFUZZ` sets the count (400 by default), `EFE_ORDERFUZZ_SEED` the seed.
 //! `EFE_ORDERFUZZ_SHOW` prints the first programs, and `EFE_SOUND` runs them in the
 //! soundness mode too. `EFE_IR_DUMP` names a folder for the IR of each, swapped
@@ -71,9 +76,78 @@ enum E {
     Method(Made, usize, N, bool),
     /// 1, if a tensor of `len` fits the size.
     Size(usize, i64),
+    /// 1, or the size, if the checker knows the size by then.
+    Typed(Typed),
     /// `if false { e } else { 1 }`.
     Dead(Box<E>),
     Add(Box<E>, Box<E>),
+}
+
+/// A use of a constant that the checker must know.
+#[derive(Clone, Copy)]
+enum Typed {
+    /// Through a declaration with the size.
+    Shape(usize),
+    /// `{ let t: tensor[f32; K] = […]; len(t) }`.
+    Let(usize),
+    /// `match v { K => 1, _ => 0 }`.
+    Pattern(usize, i64),
+}
+
+/// Where a declaration has the size.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Param,
+    Return,
+    Struct,
+    Layer,
+    Method,
+    Enum,
+}
+
+const PLACES: [Place; 6] = [
+    Place::Param,
+    Place::Return,
+    Place::Struct,
+    Place::Layer,
+    Place::Method,
+    Place::Enum,
+];
+
+/// The ways to need such a constant, as `Seen` counts them.
+const WAYS: [&str; 9] = [
+    "parameter",
+    "return",
+    "struct",
+    "layer",
+    "method",
+    "enum",
+    "let",
+    "pattern",
+    "other module",
+];
+
+struct Shape {
+    known: usize,
+    place: Place,
+}
+
+/// How a constant that the checker must know is written.
+enum How {
+    Lit,
+    /// `1 + K`, one more than another.
+    More(usize),
+    /// `len(f([…]))`, as long as another says, through a declaration.
+    Len(usize),
+    /// `{ TN(…).tm(); 2 }`: a number after a call that needs no size, of a method that
+    /// has the name of those that do.
+    Ask,
+}
+
+struct Known {
+    module: usize,
+    value: i64,
+    how: How,
 }
 
 #[derive(Clone, Copy)]
@@ -122,6 +196,8 @@ struct Program {
     fns: Vec<(usize, Body)>,
     layers: Vec<Layer>,
     sizes: Vec<Size>,
+    knowns: Vec<Known>,
+    shapes: Vec<Shape>,
 }
 
 /// Where an expression stands.
@@ -390,6 +466,100 @@ fn generate(r: &mut R) -> Program {
     g.p
 }
 
+/// Adds constants that the checker must know, and uses of them, to `p`.
+fn add_known(p: &mut Program, r: &mut R) {
+    let count = 1 + r.n(4);
+    let mut modules: Vec<usize> = (0..count).map(|_| r.n(p.modules)).collect();
+    modules.sort_unstable();
+    for (i, &module) in modules.iter().enumerate() {
+        // Rarely itself or a later one, which may close a cycle.
+        let reach = if r.one_in(12) { count } else { i };
+        let others: Vec<usize> = (0..reach).filter(|&k| modules[k] <= module).collect();
+        let how = if r.one_in(4) {
+            How::Ask
+        } else if others.is_empty() || r.one_in(3) {
+            How::Lit
+        } else {
+            let k = others[r.n(others.len())];
+            if r.one_in(2) {
+                How::More(k)
+            } else {
+                How::Len(k)
+            }
+        };
+        p.knowns.push(Known {
+            module,
+            value: 1 + r.n(3) as i64,
+            how,
+        });
+        // What `How::Len` goes through, and more.
+        p.shapes.push(Shape {
+            known: i,
+            place: Place::Struct,
+        });
+        for _ in 0..1 + r.n(3) {
+            p.shapes.push(Shape {
+                known: i,
+                place: PLACES[r.n(PLACES.len())],
+            });
+        }
+    }
+    // The values, where there is no cycle.
+    for _ in 0..count {
+        for i in 0..count {
+            p.knowns[i].value = match p.knowns[i].how {
+                How::Lit | How::Ask => p.knowns[i].value,
+                How::More(k) => (p.knowns[k].value + 1).min(99),
+                How::Len(k) => p.knowns[k].value,
+            };
+        }
+    }
+    let typed = |p: &Program, module: usize, r: &mut R| -> Option<E> {
+        let here: Vec<usize> = (0..count).filter(|&k| modules[k] == module).collect();
+        let shapes: Vec<usize> = (0..p.shapes.len())
+            .filter(|&s| modules[p.shapes[s].known] <= module)
+            .collect();
+        Some(E::Typed(if !here.is_empty() && r.one_in(3) {
+            let k = here[r.n(here.len())];
+            // A pattern takes no constant that says `len(…)` or `{ … }`, in any order.
+            let mut plain = k;
+            for _ in 0..count {
+                if let How::More(j) = p.knowns[plain].how {
+                    plain = j;
+                }
+            }
+            if r.one_in(2) || !matches!(p.knowns[plain].how, How::Lit) {
+                Typed::Let(k)
+            } else {
+                Typed::Pattern(k, p.knowns[k].value + i64::from(r.one_in(3)))
+            }
+        } else {
+            Typed::Shape(*shapes.get(r.n(shapes.len().max(1)))?)
+        }))
+    };
+    let add = |e: &mut E, t: Option<E>| {
+        if let Some(t) = t {
+            let old = std::mem::replace(e, E::Lit(0));
+            *e = E::Add(Box::new(old), Box::new(t));
+        }
+    };
+    for c in 0..p.consts.len() {
+        if r.one_in(3) {
+            continue;
+        }
+        let t = typed(p, p.consts[c].module, r);
+        if let Value::Int(e) | Value::Unit(e) = &mut p.consts[c].value {
+            add(e, t);
+        }
+    }
+    for f in 0..p.fns.len() {
+        if r.one_in(3) {
+            let t = typed(p, p.fns[f].0, r);
+            add(&mut p.fns[f].1.leaf, t);
+        }
+    }
+}
+
 // ----- As text -----
 
 const MODULES: [&str; 3] = ["a", "b", ""];
@@ -475,6 +645,21 @@ impl Program {
                 let s = self.name(self.sizes[*s].module, at, &format!("sz{s}"));
                 write!(out, "{s}(ones({len}))").unwrap();
             }
+            E::Typed(t) => {
+                let some = |k: usize| self.some(self.knowns[k].value);
+                match *t {
+                    Typed::Shape(s) => {
+                        let (use_it, _) = self.shape(s, at);
+                        out.push_str(&use_it);
+                    }
+                    Typed::Let(k) => {
+                        write!(out, "{{ let t: tensor[f32; K{k}] = {}; len(t) }}", some(k)).unwrap()
+                    }
+                    Typed::Pattern(k, v) => {
+                        write!(out, "(match {v} {{ K{k} => 1, _ => 0 }})").unwrap()
+                    }
+                }
+            }
             E::Dead(e) => {
                 out.push_str("(if false { ");
                 self.expr(e, at, out);
@@ -487,6 +672,48 @@ impl Program {
                 self.expr(b, at, out);
                 out.push(')');
             }
+        }
+    }
+
+    /// `n` ones, written out.
+    fn some(&self, n: i64) -> String {
+        format!("[{}]", vec!["1.0"; n as usize].join(", "))
+    }
+
+    /// A use of the declaration `s` in module `at`, and the declaration.
+    fn shape(&self, s: usize, at: usize) -> (String, String) {
+        let Shape { known, place } = self.shapes[s];
+        let k = &self.knowns[known];
+        let some = self.some(k.value);
+        let ty = format!("tensor[f32; K{known}]");
+        let name = |n: &str| self.name(k.module, at, &format!("{n}{s}"));
+        match place {
+            Place::Param => (
+                format!("{}({some})", name("tp")),
+                format!("pub fn tp{s}(x: {ty}) -> i64 {{ 1 }}"),
+            ),
+            Place::Return => (
+                format!("len({}() + {some})", name("tr")),
+                format!("pub fn tr{s}() -> {ty} {{ ones(K{known}) }}"),
+            ),
+            Place::Struct => (
+                format!("len({}(x: {some}).x)", name("TS")),
+                format!("pub struct TS{s} {{ x: {ty}; }}"),
+            ),
+            Place::Layer => (
+                format!("len({}(w: {some}).w)", name("TL")),
+                format!("pub layer TL{s} {{ param w: {ty}; }}"),
+            ),
+            Place::Method => (
+                format!("{}(w: [1.0]).tm({some})", name("TM")),
+                format!(
+                    "pub layer TM{s} {{ param w: tensor[f32; 1]; fn tm(self, x: {ty}) -> i64 {{ 1 }} }}"
+                ),
+            ),
+            Place::Enum => (
+                format!("one({}.V(x: {some}))", name("TE")),
+                format!("pub enum TE{s} {{ V(x: {ty}), W(l: list[TE{s}]) }}"),
+            ),
         }
     }
 
@@ -558,6 +785,22 @@ impl Program {
                 ));
             }
         }
+        for (i, k) in self.knowns.iter().enumerate() {
+            let value = match k.how {
+                How::Lit => k.value.to_string(),
+                How::More(j) => {
+                    let j = self.name(self.knowns[j].module, k.module, &format!("K{j}"));
+                    format!("1 + {j}")
+                }
+                How::Len(j) => self.shape(self.struct_of(j), k.module).0,
+                How::Ask => format!("{{ TN(w: [1.0]).tm(); {} }}", k.value),
+            };
+            items[k.module].push(format!("pub let K{i} = {value};"));
+        }
+        for (i, s) in self.shapes.iter().enumerate() {
+            let module = self.knowns[s.known].module;
+            items[module].push(self.shape(i, module).1);
+        }
         let mut sources = Sources::default();
         for (m, mut items) in items.into_iter().enumerate() {
             for helper in [
@@ -569,6 +812,10 @@ impl Program {
                 "fn ask_m1(u, n: i64) -> i64 { u.m1(n) }",
             ] {
                 items.push(helper.to_owned());
+            }
+            if !self.knowns.is_empty() {
+                let asked = "layer TN { param w: tensor[f32; 1]; fn tm(self) -> i64 { 1 } }";
+                items.push(asked.to_owned());
             }
             let entry = m + 1 == self.modules;
             if entry {
@@ -621,9 +868,37 @@ enum Node {
     Size(usize),
     Sized(usize),
     Dbl(usize),
+    /// A constant that the checker must know, and a declaration with it as a size.
+    Known(usize),
+    Shape(usize),
 }
 
 impl Program {
+    /// The struct with this size.
+    fn struct_of(&self, known: usize) -> usize {
+        let is = |s: &Shape| s.known == known && s.place == Place::Struct;
+        self.shapes.iter().position(is).expect("each has one")
+    }
+
+    /// The ways in which `e`, in module `at`, needs constants that the checker must know.
+    fn ways(&self, e: &E, at: usize, seen: &mut [usize; 9]) {
+        match e {
+            E::Typed(Typed::Shape(s)) => {
+                let shape = &self.shapes[*s];
+                let place = PLACES.iter().position(|&p| p == shape.place);
+                seen[place.expect("one of them")] += 1;
+                seen[8] += usize::from(self.knowns[shape.known].module != at);
+            }
+            E::Typed(Typed::Let(_)) => seen[6] += 1,
+            E::Typed(Typed::Pattern(..)) => seen[7] += 1,
+            E::Add(a, b) => {
+                self.ways(a, at, seen);
+                self.ways(b, at, seen);
+            }
+            _ => {}
+        }
+    }
+
     fn made_needs(&self, m: &Made, out: &mut Vec<Node>) {
         out.push(match *m {
             Made::New(l) | Made::Sum(l) | Made::Item(l, _) => Node::Init(l),
@@ -656,6 +931,8 @@ impl Program {
                 });
             }
             E::Size(s, _) => out.push(Node::Size(*s)),
+            E::Typed(Typed::Shape(s)) => out.push(Node::Shape(*s)),
+            E::Typed(Typed::Let(k) | Typed::Pattern(k, _)) => out.push(Node::Known(*k)),
             E::Dead(e) => self.expr_needs(e, out),
             E::Add(a, b) => {
                 self.expr_needs(a, out);
@@ -699,6 +976,17 @@ impl Program {
             all.insert(Node::Size(i), vec![Node::Sized(i)]);
             all.insert(Node::Sized(i), vec![Node::Const(s.constant)]);
         }
+        for (i, k) in self.knowns.iter().enumerate() {
+            let to = match k.how {
+                How::Lit | How::Ask => vec![],
+                How::More(j) => vec![Node::Known(j)],
+                How::Len(j) => vec![Node::Shape(self.struct_of(j))],
+            };
+            all.insert(Node::Known(i), to);
+        }
+        for (i, s) in self.shapes.iter().enumerate() {
+            all.insert(Node::Shape(i), vec![Node::Known(s.known)]);
+        }
         // By name: the plainest way, from the start each time until it settles.
         loop {
             let mut met: HashSet<Node> = HashSet::new();
@@ -733,6 +1021,7 @@ impl Program {
                 self.shown(self.layers[l].module, &format!("L{l}.{}", METHODS[m]))
             }
             Node::Init(l) => self.shown(self.layers[l].module, &format!("L{l}")),
+            Node::Known(k) => self.shown(self.knowns[k].module, &format!("K{k}")),
             _ => return None,
         })
     }
@@ -832,6 +1121,15 @@ impl Eval<'_> {
                 }
                 1
             }
+            E::Typed(Typed::Shape(s)) => {
+                let shape = &p.shapes[*s];
+                match shape.place {
+                    Place::Param | Place::Method | Place::Enum => 1,
+                    Place::Return | Place::Struct | Place::Layer => p.knowns[shape.known].value,
+                }
+            }
+            E::Typed(Typed::Let(k)) => p.knowns[*k].value,
+            E::Typed(Typed::Pattern(k, v)) => i64::from(p.knowns[*k].value == *v),
             E::Dead(_) => 1,
             E::Add(a, b) => {
                 let sum = self.expr(a, n)? + self.expr(b, n)?;
@@ -878,6 +1176,10 @@ struct Seen {
     by_name: usize,
     several_modules: usize,
     skipped: usize,
+    /// How often a constant needs one that the checker must know, in each of [`WAYS`],
+    /// in the programs that ran; and the programs where such a one is on a cycle.
+    typed: [usize; 9],
+    typed_cycles: usize,
     /// Neighbouring globals swapped, where the verifier must and mustn't object.
     swaps: [usize; 2],
 }
@@ -891,16 +1193,23 @@ fn swap_neighbours(
     sources: &Sources,
     seen: &mut Seen,
 ) -> Result<(), String> {
-    let number = |name: &str| -> usize {
-        let digits = name.rsplit('C').next().unwrap_or(name);
-        digits.parse().expect("a constant's number")
+    let node = |name: &str| -> Node {
+        let name = name.rsplit('.').next().unwrap_or(name);
+        let number = name[1..].parse().expect("a constant's number");
+        if name.starts_with('K') {
+            Node::Known(number)
+        } else {
+            Node::Const(number)
+        }
     };
-    for i in 1..p.consts.len() {
+    for i in 1..p.consts.len() + p.knowns.len() {
         let (a, b) = (&module.globals[i - 1].name, &module.globals[i].name);
-        let needed = reached(needs, Node::Const(number(b))).contains(&Node::Const(number(a)));
+        let needed = reached(needs, node(b)).contains(&node(a));
         let m = neighbours_swapped(module, i - 1);
         let broken = efe_ir::verify(&m);
-        if broken.is_empty() == needed {
+        // What the checker knows is often written out in the code, and then it isn't read.
+        let written_out = needed && matches!(node(a), Node::Known(_));
+        if broken.is_empty() == needed && !written_out {
             return Err(format!(
                 "`{b}` before `{a}`: needed {needed}, but the verifier says {broken:?}"
             ));
@@ -912,6 +1221,17 @@ fn swap_neighbours(
         seen.swaps[usize::from(!needed)] += 1;
     }
     Ok(())
+}
+
+/// True if an error may come from a constant `K0`, `K1`, … that has no value.
+fn lacks_a_value(message: &str) -> bool {
+    let after = |p: &str| {
+        let at = message.split(p).nth(1);
+        at.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    after("tensor[f32; K")
+        || after("`K") && message.contains("known while compiling")
+        || message == "the shapes of `+` don't match"
 }
 
 fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String> {
@@ -928,16 +1248,32 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
     let cyclic: Vec<usize> = (0..p.consts.len())
         .filter(|&c| reached(&needs, Node::Const(c)).contains(&Node::Const(c)))
         .collect();
-    if let Some(e) = (checked.diagnostics.iter()).find(|e| e.kind != CheckErrorKind::ConstCycle) {
+    // A constant on a cycle has no value, so what needs the value is an error too.
+    let known = |k: usize| reached(&needs, Node::Known(k)).contains(&Node::Known(k));
+    let unknown = (0..p.knowns.len()).any(known);
+    let other = |e: &&efe_check::CheckError| {
+        e.kind != CheckErrorKind::ConstCycle && !(unknown && lacks_a_value(&e.message))
+    };
+    if let Some(e) = checked.diagnostics.iter().find(other) {
         return Err(format!("another error: {}", e.message));
     }
-    if cyclic.is_empty() != checked.diagnostics.is_empty() {
+    if unknown {
+        seen.typed_cycles += 1;
+        let is = |e: &efe_check::CheckError| e.kind == CheckErrorKind::ConstCycle;
+        if !checked.diagnostics.iter().any(is) {
+            return Err("no cycle found through a size".to_owned());
+        }
+    }
+    let cycles: Vec<_> = (checked.diagnostics.iter())
+        .filter(|e| e.kind == CheckErrorKind::ConstCycle)
+        .collect();
+    if (cyclic.is_empty() && !unknown) != checked.diagnostics.is_empty() {
         return Err(format!(
             "the model's cycles are {cyclic:?}, the checker's {:?}",
             checked.diagnostics
         ));
     }
-    if !cyclic.is_empty() {
+    if !cycles.is_empty() {
         seen.cycles += 1;
         let mut by_label: HashMap<String, Vec<Node>> = HashMap::new();
         for &n in needs.keys() {
@@ -945,7 +1281,7 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
                 by_label.entry(l).or_default().push(n);
             }
         }
-        for e in &checked.diagnostics {
+        for e in cycles {
             let path = e.message.split_once("itself: ").map_or("", |x| x.1);
             let steps: Vec<&str> = path.split(" → ").map(|s| s.trim_matches('`')).collect();
             if steps.len() < 2 || steps[0] != steps[steps.len() - 1] {
@@ -970,7 +1306,7 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
                 // A size's function and struct have names of their own.
                 let size = |s: &str| {
                     let s = s.rsplit('.').next().unwrap_or(s);
-                    ["sz", "give", "S", "dbl", "ask_"]
+                    ["sz", "give", "S", "dbl", "ask_", "TS"]
                         .iter()
                         .any(|x| s.starts_with(x))
                 };
@@ -1009,6 +1345,11 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
             seen.ran += 1;
             let got = String::from_utf8_lossy(&out);
             if got == want {
+                for c in &p.consts {
+                    if let Value::Int(e) | Value::Unit(e) = &c.value {
+                        p.ways(e, c.module, &mut seen.typed);
+                    }
+                }
                 Ok(())
             } else {
                 Err(format!("printed {got:?}, not {want:?}"))
@@ -1046,7 +1387,11 @@ fn constants_functions_and_modules_in_any_order() {
         let mut failed = Vec::new();
         for i in 0..count {
             let mut r = R(mixed(mixed(seed).wrapping_add(i)).max(1));
-            let p = generate(&mut r);
+            let mut p = generate(&mut r);
+            // The others stay as they were before there were such constants.
+            if i % 2 == 1 {
+                add_known(&mut p, &mut R(mixed(r.0).max(1)));
+            }
             for order in 0..2 {
                 let sources = p.text(&mut r);
                 if show && i < 5 && order == 0 {
@@ -1062,6 +1407,7 @@ fn constants_functions_and_modules_in_any_order() {
             }
         }
         println!("orderfuzz: {count} programs (seed {seed}), {seen:?}");
+        println!("  known while compiling, by way: {WAYS:?}");
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         for f in &failed {
             let what = f.split_once(": ").map_or("", |x| x.1);
@@ -1096,5 +1442,9 @@ fn constants_functions_and_modules_in_any_order() {
             "{seen:?}"
         );
         assert!(seen.by_name > 0 && seen.misfits > 0, "{seen:?}");
+        assert!(
+            seen.typed.iter().all(|&n| n > 0) && seen.typed_cycles > 0,
+            "{WAYS:?}: {seen:?}"
+        );
     }
 }
