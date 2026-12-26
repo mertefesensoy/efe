@@ -101,8 +101,12 @@ because the way from the IR to the `.exe` is now Efe's own. These pull requests 
 3. `efe build app.efe`, which makes `app.exe`: [what it does](../reference.md#native-programs) and
    [how](../implementations/2026-12-26-efe-build.md).
 4. The release workflow, with zips for the three systems and checksums. A release starts only when the owner
-   pushes the tag.
-5. The website.
+   pushes the tag, and stays a draft until the owner publishes it. [Its design](../implementations/2026-12-26-release-workflow.md)
+   is decisions 357 to 361.
+5. "Get started" in the four READMEs, merged after the release is public ([record](../implementations/2026-12-26-get-started.md)).
+6. The website, for which the owner brings the design.
+
+1 to 5 are done.
 
 ## Turn the IR text into a versioned contract
 

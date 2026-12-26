@@ -15,6 +15,7 @@ this change is merged right after the owner has published the release, and not b
 | `README.md` | "Get started" begins with the four zips. Building from the source is a part of its own below. The examples run from the folder that has `examples` in it, which is right for the zip and for the source |
 | `README.tr.md`, `README.zh-CN.md`, `README.zh-TW.md` | The same, and the version of `README.md` that they follow |
 | `docs/examples.md` | The same sentence about the folder |
+| `memory/MEMORY.md`, `docs/self-hosting/pre-freeze.md`, `docs/self-hosting/compiler.md` | What holds once the release is public |
 
 ## 3. Implementation Approach
 

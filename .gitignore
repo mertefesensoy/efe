@@ -7,3 +7,9 @@ data/
 /*.exe
 /*.ir
 /*.s
+
+# What the scripts in release/ write.
+/dist/
+/release-files/
+/notes.md
+/primes.txt
