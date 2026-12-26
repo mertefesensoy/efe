@@ -27,8 +27,24 @@ cargo run --release -p efe_cli -- run examples/hello.efe
 ## Test
 
 Run the tests of the part that you changed first, as in `cargo test -p efe_check`. The full checks take much longer. They are
-listed under [Verification before a PR](README.md#verification-before-a-pr), and CI runs them on Linux, Windows and
+listed under [Verification before a PR](docs/reference.md#verification-before-a-pr), and CI runs them on Linux, Windows and
 macOS for every pull request.
+
+## The README's translations
+
+`README.md` is also in Turkish and in Simplified and Traditional Chinese: `README.tr.md`, `README.zh-CN.md` and
+`README.zh-TW.md`. The English one counts if they differ. A test, `cargo test -p efe_cli --test docs`, compares each translation
+with it, and CI fails if one has other code blocks or outputs, other files in its table of examples, or another number of
+sections. So change all four files in the same pull request. You don't need to know the languages for that:
+
+- **Code, commands and outputs** are the same in every language. Copy them as they are.
+- **A new section or a new row of the table** goes to the same place in each translation. Write the text in English there if
+  you can't translate it, and say so in the pull request.
+- **A changed sentence** isn't noticed by the test. Leave the translations as they are if you can't write them, and name the
+  sentence in the pull request.
+
+The top of each translation names the version of `README.md` that it follows. Change that line only when the whole translation
+follows the newer version. Corrections by native speakers are very welcome.
 
 ## What a pull request needs
 
@@ -42,7 +58,7 @@ macOS for every pull request.
 - **No new dependencies.** Efe uses only Rust's standard library.
 - **No generated files,** such as programs, logs, datasets and model weights.
 
-[How to change Efe safely](README.md#how-to-change-efe-safely) has more advice on the code.
+[How to change Efe safely](docs/reference.md#how-to-change-efe-safely) has more advice on the code.
 
 ## Licence
 

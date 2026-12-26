@@ -17,8 +17,9 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the README and the guide of version 0.1.0 (decision 352), and then the rest
-of its order in `docs/self-hosting/compiler.md`, one PR at a time. Its project files are done.
+**Next action:** `efe build` of version 0.1.0 (decision 352), whose design goes to the owner as question
+cards first, and then the rest of its order in `docs/self-hosting/compiler.md`, one PR at a time. Its
+project files, the README with its three translations and the guide are done.
 **The independent toolchain is parked** since 2026-12-26, for some weeks (the owner). Nobody works on it
 until the owner says so. Then step 2 of the backend's increment 2 is next, row 10 of the other order
 there: `match`, `for` and the block counter (decision 351). Start with section 7 of
@@ -425,8 +426,8 @@ What exists (describe content here, not branch status, which goes stale):
   Stage G2 for `match` and `=>`, decision 150):
   - its keyword list must not change beyond those (`struct`, `param`,
     `buffer`, `in` and `enum` stay identifiers);
-  - `examples/attention.efe` must not change, because the lexer's tests depend
-    on its exact bytes.
+  - `attention.efe` must not change, because the lexer's tests depend on its
+    exact bytes. It is in `crates/efe_lexer/tests/fixtures/` since 2026-12-26.
 - Parser v1 is out of scope for:
   - name resolution, type or shape checking;
   - generics, closures, tuples, methods;

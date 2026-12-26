@@ -1,5 +1,5 @@
-// A tiny decoder-only transformer that learns to write like Shakespeare, one
-// byte at a time: a config struct, constants, an embedding with learned
+// A tiny decoder-only transformer that learns to write in Shakespeare's style,
+// one byte at a time: a config struct, constants, an embedding with learned
 // positions, an attention layer and an MLP layer with parameter
 // initializers, a model layer holding them, batches of training windows with
 // their own sizes, gradient clipping, a training step that takes the model's
@@ -7,10 +7,10 @@
 // training loop, and sampling. `efe check` types every value, shape included.
 // (Plain `//` here: a `///` comment documents the item right after it.)
 //
-// Download Tiny Shakespeare into `data/` first (README, "Training on Tiny
-// Shakespeare"), then run it from the repository's root:
+// Download Tiny Shakespeare into `data/` first (docs/reference.md, "Training on
+// Tiny Shakespeare"), then run it from the repository's root:
 //
-//     cargo run --release --bin efe -- run examples/tiny_transformer.efe
+//     efe run examples/tiny_transformer.efe
 
 // ----- Config: begin. The CI test (crates/efe_cli/tests/text.rs) replaces
 // everything from this line to "Config: end" with its own settings. -----

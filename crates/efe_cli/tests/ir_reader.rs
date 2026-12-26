@@ -202,9 +202,8 @@ fn every_golden_and_example_comes_back() {
         let path = entry.expect("an entry").path();
         if path.extension().is_some_and(|e| e == "efe") {
             let name = path.file_stem().expect("a name").to_string_lossy();
-            // The transformer's IR is a golden, and `attention` is there for its
-            // errors.
-            if name == "tiny_transformer" || name == "attention" {
+            // The transformer's IR is a golden.
+            if name == "tiny_transformer" {
                 continue;
             }
             let src = text(&path);

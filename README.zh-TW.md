@@ -1,0 +1,115 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/efe-logo-dark.svg">
+    <img src="assets/logo/efe-logo.svg" alt="Efe" width="260">
+  </picture>
+</p>
+
+<p align="center">
+  Efe 是一種用來打造 AI 模型的程式語言。它在程式執行之前就檢查張量的形狀。
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> | <a href="README.tr.md">Türkçe</a> | <a href="README.zh-CN.md">简体中文</a> | <b>繁體中文</b>
+</p>
+
+> 本文譯自 2026 年 12 月 26 日的英文版 README（[b09c29f](https://github.com/mertefesensoy/efe/blob/b09c29f/README.md)）。內容若有出入，以英文版為準。
+>
+> 這份譯文還沒有經過中文母語人士校閱，歡迎指正。
+
+<p align="center">
+  <a href="https://github.com/mertefesensoy/efe/actions/workflows/ci.yml"><img src="https://github.com/mertefesensoy/efe/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-0a43f5" alt="授權條款：Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/status-preview-0a43f5" alt="狀態：預覽版">
+</p>
+
+<p align="center">
+  <img src="assets/efe-demo.gif" width="760" alt="一段螢幕錄影，上方是編輯器，下方是終端機。程式 learn.efe 計算 self.W @ x。efe check 指令不接受它，並指出對不上的大小：[4, 1] @ [N, 4]，1 ≠ N。這一行改成 x @ self.W 之後，檢查顯示 ok。接著 efe run 訓練模型：loss 從 16.8 降到 0.0000028，學到的數字很接近 2、-1、0.5 和 3。">
+</p>
+
+## Efe 能做什麼
+
+- **及早找出形狀錯誤**。張量的大小是型別的一部分，也可以取名字，例如 `N`。如果兩個大小對不上，`efe check` 會在程式執行之前指出錯誤的位置和這兩個大小。只有執行時才知道的大小，會在執行時檢查。
+- **計算梯度**。`grad(loss, wrt: model)` 會給出模型每個參數的梯度，而 `model - 0.2 * grad(loss, wrt: model)` 就是一個完整的訓練步驟。
+- **用層來描述模型**，數值型別從 `f64` 一路到 `f16`、`bf16` 和 `i4`。
+- **處理模型以外的工作**：文字、串列、map、列舉、`match`、檔案和模組。
+- **出錯時幫你一把**。每則錯誤訊息都會指出位置，很多還會告訴你怎麼修正。
+- **自給自足**。Efe 不使用任何外部套件，也不使用 LLVM。它的組譯器和產生 `.exe` 的程式都是用 Efe 寫的，CI 會把組譯器輸出的位元組拿來和 LLVM 的比對。
+
+## 開始使用
+
+Efe 目前是預覽版，還沒有可以下載的檔案，所以要自己編譯。Windows、Linux 和 macOS 上的指令都一樣。
+
+**1. 安裝 [Git](https://git-scm.com/downloads) 和 [Rust](https://rustup.rs)**，Rust 需要 1.85 或更新的版本。Rust 還需要一個連結器，它包含在下列工具裡：
+
+- **Windows**：Visual Studio 的 C++ 建置工具
+- **Linux**：C 編譯器，例如 `gcc`
+- **macOS**：Apple 的命令列工具
+
+**2. 開啟新的終端機，安裝 Efe**。這需要一分鐘到幾分鐘：
+
+```sh
+git clone https://github.com/mertefesensoy/efe.git
+cd efe
+cargo install --locked --path crates/efe_cli
+```
+
+**3. 在同一個資料夾裡，把下面的程式存成 `first.efe`：**
+
+```efe
+fn main() {
+    print("Hello from Efe!");
+
+    let x: tensor[f32; 2, 3] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
+    print(x @ x.T);
+}
+```
+
+**4. 執行它：**
+
+```sh
+efe run first.efe
+```
+
+```text
+Hello from Efe!
+[[14.0, 32.0], [32.0, 77.0]]
+```
+
+現在把 `x @ x.T` 改成 `x @ x` 再執行一次，你就會看到第一個形狀錯誤。想移除 Efe 的話，執行 `cargo uninstall efe_cli` 就可以了。
+
+## 範例
+
+請在 `efe` 資料夾裡執行這些範例，例如 `efe run examples/learn.efe`。
+
+| 範例 | 內容 | 時間 | 資料 |
+|---|---|---|---|
+| [`learn.efe`](examples/learn.efe) | 上面的示範：一個學會四個數字的模型 | 不到一秒 | 不需要 |
+| [`hello.efe`](examples/hello.efe) | 第一個層、一個迴圈和 `print` | 不到一秒 | 不需要 |
+| [`strings.efe`](examples/strings.efe) | 計算單字數量，以及位元打包 | 不到一秒 | 不需要 |
+| [`enums.efe`](examples/enums.efe) | 一個小計算機，用列舉和 `match` 計算以文字寫成的算式 | 不到一秒 | 不需要 |
+| [`mnist_mlp.efe`](examples/mnist_mlp.efe) | 辨識手寫數字的網路，正確率 95% | 約 12 秒 | [MNIST](docs/reference.md#training-on-mnist) |
+| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | 一個小型 transformer，學著一個字母一個字母地寫出莎士比亞風格的文字，其中仍有許多自創的單字 | 約 7 分鐘 | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
+
+時間是在一台 Intel Core i7-13650HX 筆電上測得的，當時沒有執行其他程式。「資料」欄的連結說明如何下載資料。[範例頁面](docs/examples.md)（英文）對每個範例有更多說明，也列出它的輸出。
+
+## 目前還做不到的
+
+- **原生程式**。`efe run` 在一個 CPU 核心上直譯你的程式，不支援 GPU。能產生 Windows `.exe` 檔的編譯器正在用 Efe 本身撰寫。它目前只涵蓋語言的一小部分，也還沒有指令使用它。
+- **語言的某些部分**。沒有 tuple，沒有閉包，沒有 `break` 和 `continue`，也沒有 `+=`。只有 `layer` 可以有自己的函式，`struct` 不行。
+- **周邊工具**。沒有套件管理工具，也沒有編輯器支援。
+- **穩定性**。從一個版本到下一個版本，語言仍可能改變。
+
+## 繼續閱讀
+
+- **[指南](docs/guide/)**（英文）從零開始，每頁都很短。
+- **[參考手冊](docs/reference.md)**（英文）包含語言的所有規則，以及工具鏈的建置和測試方式。
+- **[編譯器計畫](docs/self-hosting/compiler.md)**（英文）說明 Efe 如何一步步學會編譯自己。
+
+## 參與貢獻
+
+歡迎回報 bug、提出想法和送出 pull request，請看 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。安全性問題請[私下回報](SECURITY.md)。
+
+## 授權條款
+
+Copyright 2026 Mert Efe Şensoy。Efe 採用 [Apache License 2.0](LICENSE) 授權。

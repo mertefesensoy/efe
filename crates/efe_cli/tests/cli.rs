@@ -537,7 +537,7 @@ fn run_prints_the_program_s_output_and_exits_0() {
 
 #[test]
 fn the_quick_start_example_runs() {
-    // README's quick start runs `examples/hello.efe`; its output is exact.
+    // The reference's quick start runs `examples/hello.efe`; its output is exact.
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/hello.efe")
         .to_str()
