@@ -1,13 +1,14 @@
 # An x86-64 assembler in Efe
 
 - **Date:** 2026-12-24
-- **Status:** in progress: increments 1 to 4 and 6 are done, 2 in [its own record](2026-12-24-assembler-parser.md)
+- **Status:** the integer instructions, whole files and the driver are done; the parser has
+  [its own record](2026-12-24-assembler-parser.md). The SSE, AVX2 and F16C instructions aren't written yet (section 6)
 - **Scope:** `compiler/asm/`, `compiler/object.efe`, `compiler/asm_check.efe`, tests in `efe_cli`
 
 The assembler of the independent toolchain (decision 232): from the backend's assembly text
 to the machine code, symbols, relocations and imports that the executable writer needs.
-Decisions here are called `asm-1`, `asm-2` and so on, until they get the project's numbers
-after the freeze of `efe-ir 1`.
+Decisions in this record are called `asm-1`, `asm-2` and so on. The owner's own have the project's
+numbers: 232, 237 and 320 to 322 in [`memory/MEMORY.md`](../../memory/MEMORY.md).
 
 ## 1. Problem / Motivation
 
@@ -21,8 +22,7 @@ generated input too, and bad input has to give an error with its line.
 | File | Change |
 |------|--------|
 | `docs/implementations/2026-12-24-assembler.md` | This record, with the plan. |
-| `crates/efe_cli/tests/asm_files/pe/` | New: three programs with their objects, copies of `pe_files/` on `track/pe` at a011c1b. |
-| `compiler/object.efe` | New: the object, byte for byte the contract's. |
+| `docs/self-hosting/assembly.md` | Section 6 lists what the assembler doesn't have yet. No rule changes. |
 | `compiler/asm/inst.efe` | New: one statement, between the parser and the encoder, and who reports which error. |
 | `crates/efe_cli/tests/asm_common/mod.rs` | New: compiles an Efe program that imports modules from `compiler/`, and runs it in the test's process. |
 | `compiler/asm/table.efe` | New: the integer instructions, 87 mnemonics in 378 rows. |
@@ -34,12 +34,14 @@ generated input too, and bad input has to give an error with its line.
 | `compiler/asm_check.efe` | New: the driver, from an assembly file to the object's text form. |
 | `crates/efe_cli/tests/asm_assemble.rs` | New: whole objects, functions, the worst chain of jumps, offsets, refused files, changed files, and the driver. |
 | `crates/efe_cli/tests/asm_files/functions.txt` | New: 98 texts with the bytes and relocations of their `.text`. |
-| `crates/efe_cli/tests/asm_files/whole/` | New: the shared example's object, a file with every section and its object, and the refused files with their errors. |
+| `crates/efe_cli/tests/asm_files/whole/` | New: a file with every section and its object, and the refused files with their errors. |
+| `crates/efe_cli/tests/asm_forms.rs`, `asm_files/forms.txt` | New: the contract's list of forms against the table, in both directions, and what isn't written yet. |
 
 ## 3. Implementation Approach
 
-The dialect and the object are two contracts, `assembly.md` and `object.md`, written by the
-lead and accepted by the owner. The code follows draft 7. This page doesn't repeat them.
+The dialect and the object are two contracts, `assembly.md` and `object.md`, accepted
+by the owner. The code follows draft 8 of the text's, and `compiler/object.efe` came with the executable
+writer. This page doesn't repeat them.
 
 ```text
 text --text.efe, operand.efe--> inst.Line --encode.efe--> bytes --jumps.efe--> object.Object
@@ -53,7 +55,7 @@ text --text.efe, operand.efe--> inst.Line --encode.efe--> bytes --jumps.efe--> o
 
 | File | What it does | Side |
 |---|---|---|
-| `compiler/object.efe` | The object: a copy of the contract's | the lead's |
+| `compiler/object.efe` | The object, which the executable writer reads | shared |
 | `compiler/asm/inst.efe` | One statement: what the parser produces and the encoder reads | fixed first |
 | `compiler/asm/text.efe` | Lines, words, numbers, names, labels, directives | parser |
 | `compiler/asm/operand.efe` | Registers, addresses, immediates | parser |
@@ -265,7 +267,7 @@ the parser, `assemble` and `object.text`, and `object.broken` finds nothing in a
   most processors can't run.
 - 400 files changed at random: none stops the interpreter. Files with a gigabyte of zeros are left out. In
   `.data` the contract allows them, but the interpreter ran out of memory at 8 GiB for one: a `list[u8]`
-  takes at least 8 bytes for each until track A's change.
+  takes at least 8 bytes for each until it is packed (decision 223).
 - **By hand, against the LLVM inside `rustc`** (sections, symbols and relocations of the whole object): the 98
   texts, all five objects, 38 random files of 60 functions (46,526 lines and 12,203 jumps), chains of
   150 and 400 jumps, and 29 of 150 randomly changed files, all that were accepted. No difference. So
@@ -280,21 +282,33 @@ the parser, `assemble` and `object.text`, and `object.broken` finds nothing in a
 - Not checked: a `.text` that passes 1 GiB because its jumps grow, where the line reported is the one that
   ends the function; and running the code.
 
-### Where this stopped (2026-12-24, 19:19)
+**Draft 8 of the contract.** Data in `.text` is refused, an instruction whose two addresses once stopped the
+assembler gives an error, and the contract's list of forms is a test. After it `cargo test --workspace` passed at
+0885a82 (debug, Windows, rustc 1.95.0): 1,233 tests, none failed, 1 ignored.
 
-The owner stopped all tracks because usage ran low. Written by the lead from the commits and logs.
+### On `main` (2026-12-26)
 
-- **Done:** draft 8. Data in `.text` is refused, the input that stopped the assembler gives an error, and the contract's list of forms is a test.
-- **Not confirmed:** the author searched about 51,000 lines for another input that stops the assembler and found none, but the run that
-  should show that the search finds the old error hadn't started.
-- **Full test run after draft 8** (added later that day): `cargo test --workspace` at 0885a82, debug, Windows, rustc 1.95.0: 100 groups, 1,233 passed,
-  none failed, 1 ignored (`footprint`, which is run by hand).
-- **Next:** the 28 SSE instructions (60 forms), then the table of AVX2 and F16C in `backend.md`.
-- **The independent check of the parser** (b64b80f) isn't finished. Its findings so far are in `_lead\probes\asm-check\txt\findings.out`: advice that
-  misleads for names in capitals, and three breaks in strings that no test notices.
+`main` at `3995373` came in without a conflict. `compiler/object.efe` is the same file on both sides. The tests read
+the executable writer's files in `pe_files/` now, so the copies are gone. The checker's rule 347, that an operation
+comes after the line that settles its type, changed nothing here.
+
+**What isn't written yet** stands at the end of section 6 of `assembly.md`: 28 SSE instructions with 60 forms, and the
+table of AVX2 and F16C in `backend.md` with 46 examples. `what_is_not_built_yet_is_refused` puts each of the 106 in
+a file, and each gives an error with its line and column. The owner decided that the assembler merges without
+them (decision 321).
+
+**The independent check of the parser** is finished; its results are in [the parser's record](2026-12-24-assembler-parser.md). It
+also planted ten forms in the table, such as `movss` with two registers only, and the tests of the contract's list
+noticed each. **Two things to keep in mind when the missing instructions come:** `EFE_BLESS` writes the encoder's own bytes,
+so the cases of a new form need LLVM's or a hand's. And an AVX2 example that is built has to move to a test that it is
+accepted, or nothing reports a form of it that is missing.
+
+The 45,000 random instructions of increment 3 ran again on `main`'s checker and interpreter: the bytes and
+relocations are still those of the LLVM inside `rustc`.
 
 ## 7. Related Docs
 
 - [The Efe compiler and its two fixed points](../self-hosting/compiler.md)
 - [The Efe runtime](../self-hosting/runtime.md)
-- The contracts `docs/self-hosting/assembly.md` and `docs/self-hosting/object.md`, which the lead adds
+- The contracts: [the assembly text](../self-hosting/assembly.md) and [the object](../self-hosting/object.md)
+- [The executable writer](2026-12-24-pe-writer.md)

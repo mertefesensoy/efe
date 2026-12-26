@@ -1,12 +1,12 @@
 # The assembler's text parser
 
 - **Date:** 2026-12-24
-- **Status:** implemented, without the driver
+- **Status:** implemented
 - **Scope:** `compiler/asm/text.efe`, `compiler/asm/operand.efe`, `crates/efe_cli/tests/asm_text.rs`
 
 Increment 2 of [the assembler in Efe](2026-12-24-assembler.md): from the text of an assembly
-file to the statements of `compiler/asm/inst.efe`. Decisions here are called `asm-text-1`,
-`asm-text-2` and so on, until they get the project's numbers.
+file to the statements of `compiler/asm/inst.efe`. Decisions in this record are called
+`asm-text-1`, `asm-text-2` and so on.
 
 ## 1. Problem / Motivation
 
@@ -27,12 +27,11 @@ place costs whoever wrote the line their time. So the parser has to
 | `docs/implementations/2026-12-24-assembler-parser.md` | This record. |
 | `compiler/asm/operand.efe` | New: the place in the text and its first error, words, numbers, names, registers and addresses. |
 | `compiler/asm/text.efe` | New: `start` and `next`, lines, labels, instructions, directives and strings. |
-| `compiler/object.efe`, `compiler/asm/inst.efe`, `crates/efe_cli/tests/asm_common/mod.rs` | The shared files as they are at 209d6e3 on `track/asm`. With draft 6, `is_name` refuses `__imp_` alone. |
 | `crates/efe_cli/tests/asm_text.rs` | New: the tests, with a second reader of the dialect in Rust. |
 | `crates/efe_cli/tests/asm_files/text/write.efe` | New: writes back what the parser read. |
 | `crates/efe_cli/tests/asm_files/text/hello.s` | New: the contract's example. |
 | `crates/efe_cli/tests/asm_files/text/forms.s` | New: every form of the dialect that the parser tells apart. |
-| `crates/efe_cli/tests/asm_files/text/errors.txt` | New: 280 refused texts, each with the place and message of its error. |
+| `crates/efe_cli/tests/asm_files/text/errors.txt` | New: 319 refused texts, each with the place and message of its error. |
 
 ## 3. Implementation Approach
 
@@ -57,7 +56,10 @@ character, an index outside a list, and an overflow. Therefore
 **Messages** are "expected X, but found Y", at the byte that is wrong. A remark follows where the
 reason isn't obvious: `` expected a name, but found `.L3`: only a jump takes a local label ``.
 Characters outside ASCII, control characters and a byte-order mark are named by their code point,
-also when they break a word in the middle.
+also when they break a word in the middle. **A remark says what helps at that place.** `words are lowercase`
+stands only behind a word that has a meaning there in small letters, such as `MOV` or `[RAX]`: whoever wrote
+`call WriteFile` would only write `writefile`. Behind `call`, the remark on any other word is how a label looks,
+and behind a jump that it takes a local one, such as `.L3`.
 
 **Limits stand in one place each**: `OFFSET_MIN` and `OFFSET_MAX`, for what is added to a register or a
 name, `LOCAL_MAX` and `ZERO_MAX`.
@@ -75,8 +77,8 @@ is checked on this value together with `big`, which says that the number is abov
 
 **Strings.** The escape `\abc` is the byte `64a + 8b + c`, and `a` is at most 3, so it is at most 255.
 
-**Time.** Each byte is looked at a bounded number of times: a word is scanned once to find its end,
-once to check a name, and once more for the byte behind it. Lists grow in a local variable that
+**Time.** Each byte is looked at a bounded number of times: a word is scanned to find its end, to check
+a name, and for the byte behind it, and a label's name a second time. Lists grow in a local variable that
 alone holds them, so a push takes constant time on average.
 
 ## 5. Design Decisions
@@ -121,7 +123,7 @@ Windows 11, rustc 1.95.0. `cargo test -p efe_cli --test asm_text` runs all tests
 | `files_are_written_back` | `hello.s` and `forms.s`, without their comments, come back byte for byte |
 | `spellings_are_read` | Other spellings of blanks, comments, numbers, escapes and names, and what is left to the encoder's side |
 | `registers_have_their_numbers` | The writer's tables are in the processor's order, and `forms.s` has all 96 registers |
-| `errors_have_their_place_and_message` | 280 refused texts, each with its exact line, column and message |
+| `errors_have_their_place_and_message` | 319 refused texts, each with its exact line, column and message |
 | `numbers_end_where_they_should` | 14 places for a number, each with 16 values around its limits, 2^63, 2^64 and 2^100, in decimal and in hexadecimal |
 | `changed_text_is_read_or_refused` | 6,000 changed texts from a fixed seed never stop the interpreter. The parser and the second reader accept the same ones, with the same statements and columns, and refuse the others in the same line |
 | `nothing_is_copied_twice` | Four times the text makes no more copies of lists or strings, for 9 shapes of text |
@@ -146,7 +148,7 @@ made at least one test fail. For each test, one that it noticed:
 | `cargo fmt --all --check` | nothing to change |
 | `cargo clippy --workspace --all-targets -- -D warnings` | no warning |
 | `cargo test --workspace` | 1,210 tests passed, none failed, 1 is ignored (`footprint`, which was so before) |
-| `EFE_ASMTEXT_MUTANTS=150000 EFE_ASMTEXT_SEED=77 cargo test -p efe_cli --test asm_text changed_text -- --nocapture` | passed: 24,402 of 150,000 changed texts were accepted, and the two readers agree on all of them |
+| `EFE_ASMTEXT_MUTANTS=150000 EFE_ASMTEXT_SEED=77 cargo test -p efe_cli --test asm_text changed_text -- --nocapture` | passed: 24,402 of 150,000 changed texts were accepted, and the two readers agree on all of them. The number belongs to the refused texts of that time, since the changes start from them |
 
 Two faults were found by the tests while writing, and both would have stopped the interpreter:
 negating a refused 2^63, and a slice that ended before it began, in the message on a fill byte.
@@ -179,11 +181,26 @@ twice as long as that probe. A single line with four times as many numbers, oper
 a string, of a name or of a comment took 3.4 to 4.6 times the cycles, and four times as many empty lines
 4.2 times. What doesn't depend on the machine's load is `nothing_is_copied_twice`.
 
-**Not checked:** the driver, and with it files that aren't UTF-8 (UTF-16 with a byte-order mark, for
-example), because text reaches the parser as a `str`; memory use; the time on a quiet machine; Linux and
+**An independent check** by somebody who wrote none of it (2026-12-24 and 2026-12-26; Windows 11, release) found no wrong
+result. It has its own reader of the dialect, written before it read the parser:
+
+- 559,640 texts (beginnings of lines, rows of tokens, lines from the grammar, changed files, one edit in a line, and 150,000 texts
+  of the test's kind) are accepted or refused alike, with the same statements and the same line of the error.
+- **Two findings of its first part,** both corrected: `words are lowercase` stood behind names such as `WriteFile`, and three
+  planted breaks in strings went unseen (`\a` and `\b` as escapes, and the byte 0x7F). The refused texts have them now. Each
+  was planted again, and two tests noticed each.
+- **Its second part** went over the corrected parser. The first form of the new remark told somebody who wrote `jmp L3` how
+  a name looks, though no jump takes one. It names `.L3` now. That last change was made after the check, and only the tests
+  went over it.
+- **549 changes of one token,** each against all the assembler's tests: 6 don't compile, 483 were noticed, and 60 weren't. Of the
+  60, four changed a result: `r16` as a register, `G` and `:` as hexadecimal digits, and a capital `A` that is none. Each has a
+  case now, was planted again, and was noticed. 19 change only the column or the text of an error. For the other 37 no
+  text showed a difference. Strings, register names and whole statements weren't changed.
+
+**Not checked:** memory use; the time on a quiet machine; Linux and
 macOS; and, apart from `[16]`, the spellings of section 5 with `llvm-mc` itself, in CI.
 
 ## 7. Related Docs
 
 - [The assembler in Efe](2026-12-24-assembler.md), the record of the whole track
-- The contracts `docs/self-hosting/assembly.md` and `docs/self-hosting/object.md`, which the lead adds
+- The contracts: [the assembly text](../self-hosting/assembly.md) and [the object](../self-hosting/object.md)
