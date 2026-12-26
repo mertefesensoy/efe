@@ -817,23 +817,42 @@ fn every_powers() {
     whole_cases("every_powers", &[whole::powers(&whole::TYPES[..9])], true);
 }
 
-/// The checker refuses most constant shift counts that are out of range, but IR that somebody
-/// wrote may have them. The interpreter reads no IR, so the text that has to come stands here.
-/// `all_arithmetic` has the constants that the checker lets pass.
+/// Constant shift counts that are out of range. The checker refuses them in a program, but IR that
+/// somebody wrote may have them. The interpreter reads no IR, so the text that has to come stands
+/// here.
 #[test]
 fn untyped_counts() {
+    const LARGE: &str = "is out of range for `u64`, which has 64 bits: it must be 0 to 63";
     let counts = [
         (
+            "a << 10",
             "32",
-            "shift count 32 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
+            "shift count 32 is out of range for `i32`, which has 32 bits: it must be 0 to 31"
+                .to_owned(),
         ),
-        ("-1", "a shift count can't be negative: -1"),
+        (
+            "a >> 11",
+            "-1",
+            "a shift count can't be negative: -1".to_owned(),
+        ),
+        (
+            "b << 12",
+            "9223372036854775808",
+            format!("shift count 9223372036854775808 {LARGE}"),
+        ),
+        (
+            "b >> 13",
+            "18446744073709551615",
+            format!("shift count 18446744073709551615 {LARGE}"),
+        ),
     ];
-    let src = format!(
-        "fn f(n: i64, a: i32) {{\n    if n == 0 {{ print(a << 10); }}\n    if n == 1 {{ print(a << 11); }}\n}}\n\nfn main() {{ f(which(), 1); }}\n{WHICH}\n"
-    );
+    let mut src = "fn f(n: i64, a: i32, b: u64) {\n".to_owned();
+    for (k, (shift, ..)) in counts.iter().enumerate() {
+        src += &format!("    if n == {k} {{ print({shift}); }}\n");
+    }
+    src += &format!("}}\n\nfn main() {{ f(which(), 1, 1); }}\n{WHICH}\n");
     let mut wrong = program(&src);
-    for (k, (count, _)) in counts.iter().enumerate() {
+    for (k, (_, count, _)) in counts.iter().enumerate() {
         let from = format!("const 1{k} : {{integer}}");
         assert_eq!(wrong.ir.matches(&from).count(), 1);
         wrong.ir = wrong
@@ -842,10 +861,10 @@ fn untyped_counts() {
     }
     let folder = folder("untyped_counts");
     let exe = build(&folder, &compile(&[wrong])[0], &from_environment);
-    for (k, (_, why)) in counts.iter().enumerate() {
+    for (k, (shift, _, why)) in counts.iter().enumerate() {
         let line = k + 2;
         let want = format!(
-            "status Some(3)\nruntime error: {why}\n --> main.efe:{line}:23\n  |\n{line} |     if n == {k} {{ print(a << 1{k}); }}\n  |                       ^^^^^^^\n  = note: called from main.efe:6:13\n"
+            "status Some(3)\nruntime error: {why}\n --> main.efe:{line}:23\n  |\n{line} |     if n == {k} {{ print({shift}); }}\n  |                       ^^^^^^^\n  = note: called from main.efe:8:13\n"
         );
         let got = output(Command::new(&exe).env("EFE_CASE", k.to_string()));
         assert_eq!(show(&got), want);

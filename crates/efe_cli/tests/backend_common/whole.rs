@@ -434,7 +434,7 @@ fn not_converted(v: i128, to: Type) -> String {
 /// others. Case 0 also has some in a branch that never runs, in a loop of no rounds, and in a
 /// function that nothing calls.
 ///
-/// The checker lets a shift count pass that no `i64` holds, and the smallest `i64`.
+/// Two shift counts that no `i64` holds are here too, in a variable.
 pub fn untyped() -> Cases {
     let mut out = Cases::new("untyped");
     out.source += "
@@ -455,6 +455,10 @@ fn no_rounds(rounds: i64) {
 }
 fn one_i64() -> i64 { 1 }
 fn one_u64() -> u64 { 1 }
+fn large(most: bool) -> u64 {
+    if most { return 18446744073709551615; }
+    9223372036854775808
+}
 ";
     let mut all = String::new();
     let mut one = String::new();
@@ -491,11 +495,11 @@ fn one_u64() -> u64 { 1 }
     out.fits += "before\nafter\n0\n";
     for t in [TYPES[6], TYPES[8]] {
         for op in ["<<", ">>"] {
-            for count in [TYPES[6].low, 1 << 63, TYPES[8].high] {
+            for (most, count) in [(false, 1 << 63), (true, TYPES[8].high)] {
                 let case = out.stops.len() + 1;
                 let _ = writeln!(
                     one,
-                    "    if n == {case} {{ print(\"before\"); print(one_{}() {op} {count}); }}",
+                    "    if n == {case} {{ print(\"before\"); print(one_{}() {op} large({most})); }}",
                     t.name
                 );
                 out.stops.push(Stop {
@@ -824,8 +828,10 @@ pub fn powers(types: &[Type]) -> Cases {
                         stop("outside", off(t, r), outside("**", t, r));
                     }
                     None => {
+                        // 128 bits hold -2^127, but not 2^127.
+                        let first = power(-a, n) == Some(i128::MIN);
                         stop(
-                            "past",
+                            if first { "2^127" } else { "past" },
                             if a < 0 { -n } else { n },
                             format!(
                                 "`{a} ** {n}` overflows `{name}`, which holds {} to {}|{}",
