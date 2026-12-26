@@ -1,7 +1,7 @@
 # The assembler's SSE instructions for one `f32` or `f64`
 
 - **Date:** 2026-12-26
-- **Status:** implemented, on `codex/sse-instructions`, from `main` at `a08a0fd`
+- **Status:** implemented, on `codex/sse-instructions`, with `main` at `593b7d5`
 - **Scope:** `compiler/asm/table.efe`, one error text in `compiler/asm/encode.efe`, tests and documents
 
 ## 1. Problem / Motivation
@@ -19,8 +19,11 @@ request of its own (decision 349).
 | `crates/efe_cli/tests/asm_files/floats.txt` | New: 884 cases with their bytes |
 | `crates/efe_cli/tests/asm_encode.rs` | Reads both files of cases, and wants every row of the table used. 32 more bad instructions |
 | `crates/efe_cli/tests/asm_forms.rs` | 6 instructions with 14 forms are left as not built. 5 more words that must stay unknown |
+| `crates/efe_cli/tests/asm_common/mod.rs` | `NOT_BUILT`, the list of these 6 |
+| `crates/efe_cli/tests/asm_files/not_built.txt` | The 19 cases of the 22 instructions are gone. They stand in `floats.txt` |
+| `crates/efe_cli/tests/asm_llvm.rs` | `llvm-mc` also compares `floats.txt`. The random files write the new forms, with each `xmm` register in every place |
 | `docs/self-hosting/assembly.md` | Only the list "Not written yet" is shorter. No rule changed |
-| `docs/self-hosting/compiler.md` | Row 5 says that its count was that of its time |
+| `docs/self-hosting/compiler.md` | Row 5 says that its count was that of its time, and row 8 is done |
 
 ## 3. Implementation Approach
 
@@ -40,7 +43,9 @@ opcode, which operand stands in `reg`, and the operands.
 
 ## 4. Mathematical / Statistical Details
 
-None. The assembler doesn't compute with floats.
+The register of an operand in a random file is `(k * s + c) mod 16`. `s` is the file's seed, `k` is 1 for the first operand and 3
+for the second, and `c` is the same for the 16 seeds from a multiple of 16 on. `k` is odd, so these 16 files give each register
+once. Any 31 seeds in a row hold 16 such, and CI has 40.
 
 ## 5. Design Decisions
 
@@ -50,6 +55,9 @@ None. The assembler doesn't compute with floats.
   memory, so no pair of registers can reach it.
 - **The bytes of the cases don't come from the encoder.** A script outside the repository worked them out from the processor
   manual's tables, and shares nothing with `compiler/asm/`.
+- **The random files deal the `xmm` registers instead of drawing them.** Drawn by chance, 40 files left some out, such as `xmm2` as
+  the first operand of `addsd`. Now each 16 files have all of them in every place of every form, and a test without LLVM
+  wants that of the 40 files that CI compares.
 - **One error text changed.** For `movd rax, xmm0` the encoder would have said "a register of 128 or 32 bits". It
   now says "an `xmm` register or a 32-bit register". No instruction could reach the old text before.
 
@@ -70,6 +78,10 @@ cargo test -p efe_cli --test asm_encode --test asm_forms
 address for every form with memory, and names with an offset. Every base and every index stands there with `movsd`, and in the
 cases outside the repository with every form. 19 of its cases are from the file of the
 [check against `llvm-mc`](https://github.com/mertefesensoy/efe/pull/57), where the real `llvm-mc` had confirmed them.
+
+**The four tests that need `llvm-mc`,** with a small program in its place that gives each text to the same LLVM inside `rustc`: 2,938
+cases (884 of them in `floats.txt`), 109 whole files and the 40 random files are equal, and
+so are 160 more random files with 134,540 lines. With REX.W taken from `cvttsd2si rax, xmm0`, all 40 random files differ.
 
 **Faults planted in a copy, one at a time.** Each fails at least one ordinary test. "Bytes" is `every_form_has_its_bytes`,
 "forms" is `the_forms_of_the_contract`, and "errors" is `bad_instructions`:
@@ -96,9 +108,7 @@ cases outside the repository with every form. 19 of its cases are from the file 
 
 **Not covered:**
 
-- `llvm-mc` itself hasn't compared the new cases yet. Its check comes with
-  [#57](https://github.com/mertefesensoy/efe/pull/57). When that is on `main` and merged into this branch, `floats.txt` joins its
-  list of files, and its random files get these forms.
+- `llvm-mc` itself compares the new cases and forms for the first time in the CI of this pull request.
 - No program has run with these instructions. The backend that writes them doesn't exist yet.
 
 ## 7. Related Docs
