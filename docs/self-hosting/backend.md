@@ -3287,8 +3287,8 @@ The review read this text as it stood at f41bc70. `main` has decided more since,
    functions and held. Is there a shape of function that they don't have?
 5. **Section 8, the threshold:** `N` + 8 ≤ 4,096, and whether the runtime's deepest path plus 1 MiB
    is a safe rest.
-6. **Section 9, the block limit:** the claim that 4 blocks a call and 1,000 inside a function can't
-   pass 5,000, so that nothing need be counted.
+6. **Section 9, the block limit:** the claim that no program can have more than 5,000 blocks open if the
+   smaller of `1,000 · c + B` and `1,000 · m + b` is at most 5,000, so that nothing need be counted.
 7. **Section 10, the order of additions:** is any reduction missing, and does a lane anywhere touch
    two terms of one result?
 8. **Section 10, exact sums:** the bounds for one word. How `@` adds past 128 bits isn't designed yet.

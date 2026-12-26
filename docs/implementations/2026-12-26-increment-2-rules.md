@@ -1,7 +1,8 @@
 # The rules that the backend's increment 2 needs
 
 - **Date:** 2026-12-26
-- **Status:** implemented, on `codex/increment-2-rules`, from `main` at `3128113`. Documents only.
+- **Status:** implemented, on `codex/increment-2-rules`, from `main` at `3128113`, with `ace6ebe` merged in.
+  Documents only.
 - **Scope:** `docs/self-hosting/backend.md`, `docs/self-hosting/compiler.md`, `memory/MEMORY.md`, and this
   record. No code, no test, no golden and no sentence of `efe-ir-1.md` changes. Decisions 348 to 351.
 
@@ -17,7 +18,9 @@ things:
 - **Two gaps in the order of the pull requests.** Nothing brought the 22 SSE instructions that the
   assembler merges without. And `**` on floats couldn't be compared at all: the interpreter takes it
   from the system's C library, which rounds `4117.0_f32 ** 2.0` differently on Windows than the
-  project's own function.
+  project's own function. On Linux the interpreter prints 16949688.0 for it, as the outside reviewer
+  saw, and on Windows 16949690.0. So its output already differs between systems, and row 16 of the
+  order ends that.
 - **No split.** Increment 2 is too large for one review.
 
 Decision 313, on large weak integers, was worked in already. Its table was run again and needs no
@@ -27,7 +30,7 @@ change.
 
 | File | Change |
 |---|---|
-| `docs/self-hosting/backend.md` | Sections 4, 7, 9, 10, 11 and 12 get the rules W1 to W11 of section 3 below. Section 12 gets "What increment 2 needs": the six steps, the functions that generated code calls, and the hints of an overflow. Section 14 names decisions 348 to 351 |
+| `docs/self-hosting/backend.md` | Sections 4, 7, 9, 10, 11 and 12 get the rules W1 to W11 of section 3 below. Section 12 gets "What increment 2 needs": the six steps, the functions that generated code calls, and the hints of an overflow. Section 14 names decisions 348 to 351, and its list for reviewers has the block limit of section 9 instead of the old one |
 | `docs/self-hosting/compiler.md` | The order: row 8 is now the SSE instructions, 9 to 14 the six steps, 15 the math functions, and 16 the interpreter's switch to them, with what happens to expected results |
 | `memory/MEMORY.md` | Decisions 348 to 351, and the next free number |
 | `docs/implementations/2026-12-26-increment-2-rules.md` | This record |
@@ -706,7 +709,9 @@ on 289 pairs of special values and 60,000 random pairs of each type, 120,289 in 
 counted as equal.
 
 **The outside reviewer** ran W2 to W6, W8 and W9 on Linux at `3128113`: 47 small programs, 15,375
-floats against the rule of W6, and seven kinds of block at the limit. All were as written.
+floats against the rule of W6, and seven kinds of block at the limit. All were as written. Then
+they ran the 37 programs and the 10 rows of this record at `ee2b0df`, also on Linux, with the same
+output.
 
 ## 5. Design Decisions
 
@@ -734,7 +739,7 @@ floats against the rule of W6, and seven kinds of block at the limit. All were a
 1. Take a build of `main` at `3128113`. Put any program of section 3 into `main.efe`, run
    `efe run main.efe`, and compare as section 3 describes.
 2. Follow the links that this change adds.
-3. `git diff 3128113 --stat` names four files, all of them documents.
+3. `git diff --stat ace6ebe` names four files, all of them documents.
 
 **Checked here,** with a script that isn't in the repository: it reads this file, runs every program
 of section 3 again, and puts each line of the table of W4 into its program. All 37 outputs and all
@@ -744,7 +749,7 @@ of section 3 again, and puts each line of the table of W4 into its program. All 
 
 - Nothing was compiled natively. The rules say what the backend has to do, and no code for increment
   2 exists.
-- The programs here ran on Windows only. The reviewer's runs on Linux were programs of their own.
+- The programs here ran on Windows and on Linux, and not on macOS.
 - That a function without `unknown` never gets a weak number from an `if` or a `match` rests on
   tries and on 434 IR texts, not on a proof.
 - The digits of floats were tried with a prototype on lists. The version in a block of memory isn't
