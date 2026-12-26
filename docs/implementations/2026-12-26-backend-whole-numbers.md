@@ -96,7 +96,7 @@ N; else none does.
 - **backend-35. A power in one word first,** and in two only for an error. The design squared. Steps are easier to check, and there are at most 128. A loop with 10,000,000 powers
   of 2 with exponents from 1 to 62 took 0.75 to 0.81 s, and 0.1 s without the power, so about 70 ns for each (three runs each, this machine).
 - **backend-36. Four test programs instead of one or five.** What takes the time is the size of the text, since the backend and the assembler run in the interpreter, in a debug build. One program for
-  all was the longest test of the file, and added 61 s. Four that start together add about 35 s with all their cases (section 6).
+  all was the longest test of the file, and added 61 s. Four that start together added 22 s on the same day, with all their cases on all types.
 - **backend-37. `cargo test` has six of the nine types whole, and `i8`, `i16` and `u16` only beside their limits** (the lead). These three share their code with other types but for the width. The rest is in the
   four `every_` tests, which CI's step for the large tests runs without a change there.
 
@@ -163,7 +163,7 @@ was slower than some hours before: `backend_run` had taken 146 and 155 s in debu
 | `backend_text`, debug | 160, 170 | 153, 163 | nothing that can be measured |
 | The large tests of `backend_run`, release | 58, 50 | 150, 197 | 92, 147 |
 
-So `cargo test` takes about 35 s longer, a little more than the 30 s that were allowed. Held to four processors, the four `every_` tests took 171 and 368 s in release (before the last merge). A third run is still open.
+So `cargo test` takes about 35 s longer, a little more than the 30 s that were allowed. Held to four processors, in release, the four `every_` tests took 171 and 368 s, and the three large tests of increment 1 took 39 and 53 s (both before the last merge). A third run is still open.
 
 **The slowest tests in a debug build,** in seconds, with all of the file running at once. So a time includes waiting for the others, and the sum means nothing:
 
@@ -182,7 +182,7 @@ So `cargo test` takes about 35 s longer, a little more than the 30 s that were a
 
 **A small part that `cargo test` could keep,** if the owner wants the rest only in the release step (a proposal, nothing is changed): `slice`, `reports`, `untyped_counts`, `all_arithmetic` and `all_powers` of `backend_run`
 (44 and 45 s in debug), and `the_text_of_whole_numbers`, `whole_powers` and `refuses_two_types_in_one_op` of `backend_text` (25 and 29 s). By the table below it would still notice all 48 planted faults,
-but 14 of them only by the golden: those of shifts, `wrapping_…`, `abs`, and conversions into the narrow types. With `all_bits` and `all_conversions` too, each fault but "two types let through" is noticed by a test that compares results. The time of that larger part is still open. What it would miss of increment 1 wasn't tried.
+but 14 of them only by the golden: those of shifts, `wrapping_…`, `abs`, and conversions. With `all_bits` and `all_conversions` too, each fault but "two types let through" is noticed by a test that compares results. The time of that larger part is still open. What it would miss of increment 1 wasn't tried.
 
 **What a debug build notices and a release build doesn't:** an overflow in the Rust code of `efe`, which the overflow checks bring back, and one `debug_assert!`, in `crates/efe_cli/src/modules.rs` (read: the only one
 outside of tests). It stands where every program is compiled, so the other tests of `cargo test` still reach it in debug. That a debug build uses the stack differently is assumed, not looked at.
@@ -241,11 +241,12 @@ any change of the text it holds, so it says little about the results. No fault w
 | power: always the code of i64 | `all_powers`, `all_conversions` | golden |
 | hint past 128 bits by the type | `all_powers` | none |
 
-Three of them first showed less than they should. The first form of "`1 ** -1` let through" didn't compile, and planted again it went unnoticed, because `cargo test` left that case to the release test. So did "+2^127 shows
+Two of them first showed less than they should. The first form of "`1 ** -1` let through" didn't compile, and planted again it went unnoticed, because `cargo test` left that case to the release test. So did "+2^127 shows
 its number". Both are now cases of their own in `all_powers`. "Just above 2^127 let through" shows only in `whole_powers`, and "two types let through" only in the test with IR written by hand, since no Efe program leads there.
 "A wrong constant stops the compiler" is a fault that breaks the compilation on purpose.
 
-The faults ran before the last changes of the tests (the shift counts, and the two cases above) and before the last merge of `main`. After them only the two faults that the changes were for ran again. The faults of increment 1 weren't planted again.
+The faults ran before the last changes of the tests (the shift counts, and the two cases above). After these only the two faults that the changes were for ran again. **No fault was planted after the last merge of `main`,**
+which was 6ea5154, with #59 and #61. It changed nothing in `compiler/backend/` or `runtime/` (by a diff), and all tests of both files passed on it. The faults of increment 1 weren't planted again.
 
 **Changed tests of increment 1.** Two refusals were of ops that compile now: `print(i64(f() == 1))` and `print(i32(f()))` became `print(f64(f()))`, a variable of `1_i32` became `1_f32`,
 and `&` and `abs` became `match` and `len`. No golden of increment 1 changed.
