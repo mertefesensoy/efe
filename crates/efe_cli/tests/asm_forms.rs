@@ -5,7 +5,9 @@ mod asm_common;
 
 use std::collections::BTreeSet;
 
-use asm_common::{assemble, compile, golden, on_stack, run, text};
+use asm_common::{
+    NOT_BUILT, assemble, cases, compile, forms, golden, mnemonic, on_stack, run, text,
+};
 
 /// Prints `mnemonic | form` for all that the table takes, with the forms as in
 /// `forms.txt`. An instruction whose shape isn't in the table is refused (`encode.find`),
@@ -85,73 +87,6 @@ fn main() {
     }
 }
 "##;
-
-/// The forms of rows as in `forms.txt`, one by one: `mov | r64,r64`.
-fn forms(rows: &str) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    for row in rows.lines() {
-        if row.is_empty() || row.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = row.split('|').map(str::trim).collect();
-        let [names, forms, bits] = parts[..] else {
-            panic!("three parts in `{row}`");
-        };
-        for name in names.split(", ") {
-            for form in forms.split(' ') {
-                let sized = form.split(',').any(|p| p == "r" || p == "m");
-                assert_eq!(sized, !bits.is_empty(), "{row}");
-                for size in if sized { bits } else { "-" }.split(' ') {
-                    let form: Vec<String> = form
-                        .split(',')
-                        .map(|p| match p {
-                            "r" | "m" => format!("{p}{size}"),
-                            _ => p.to_owned(),
-                        })
-                        .collect();
-                    all.insert(format!("{name} | {}", form.join(",")));
-                }
-            }
-        }
-    }
-    all
-}
-
-/// Instructions that the contract names and the table doesn't have yet.
-const NOT_BUILT: [&str; 28] = [
-    "movd",
-    "movq",
-    "movss",
-    "movsd",
-    "addss",
-    "addsd",
-    "subss",
-    "subsd",
-    "mulss",
-    "mulsd",
-    "divss",
-    "divsd",
-    "sqrtss",
-    "sqrtsd",
-    "ucomiss",
-    "ucomisd",
-    "cvtsi2ss",
-    "cvtsi2sd",
-    "cvttss2si",
-    "cvttsd2si",
-    "cvtss2sd",
-    "cvtsd2ss",
-    "movaps",
-    "movups",
-    "xorps",
-    "andps",
-    "andnps",
-    "orps",
-];
-
-fn mnemonic(form: &str) -> &str {
-    form.split(" | ").next().expect("a mnemonic")
-}
 
 /// The contract's list and the table, in both directions, over all kinds, sizes and
 /// numbers of operands. The only difference is what `NOT_BUILT` has, and all of that is
@@ -262,7 +197,15 @@ fn what_is_not_built_yet_is_refused() {
     let avx = avx_examples();
     // The counts in `assembly.md`.
     assert_eq!((sse.len(), avx.len()), (60, 46));
-    let lines: Vec<String> = sse.into_iter().chain(avx).collect();
+    // Each example has its bytes in the file of cases that `asm_llvm.rs` compares with
+    // LLVM's, and that file has only what isn't built.
+    let cases: Vec<String> = cases(&golden("not_built.txt"))
+        .into_iter()
+        .map(|c| c.2.split("\\n").next().expect("a line").to_owned())
+        .collect();
+    let without: Vec<&String> = avx.iter().filter(|e| !cases.contains(e)).collect();
+    assert!(without.is_empty(), "no case for {without:?}");
+    let lines: Vec<String> = sse.into_iter().chain(avx).chain(cases).collect();
     let sources: Vec<String> = lines
         .iter()
         .map(|l| format!(".intel_syntax noprefix\n.text\nfn.a:\nret\n  {l}\npush eax\n"))

@@ -408,9 +408,11 @@ call main
 call RAX
     1:6: expected a register, a number, an address or a label, but found `RAX`: words are lowercase
 jmp L3
-    1:5: expected a register, a number, an address or a label, but found `L3`: a jump takes a local label, such as `.L3`
+    1:5: expected a register, a number, an address or a label, but found `L3`: a jump to a name takes a local label, such as `.L3`
 jmp main
-    1:5: expected a register, a number, an address or a label, but found `main`: a jump takes a local label, such as `.L3`
+    1:5: expected a register, a number, an address or a label, but found `main`: a jump to a name takes a local label, such as `.L3`
+jmp r16
+    1:5: expected a register, a number, an address or a label, but found `r16`: a jump to a name takes a local label, such as `.L3`
 jne L1
     1:5: expected a register, a number, an address or a label, but found `L1`: a jump takes a local label, such as `.L3`
 call $5
