@@ -54,9 +54,10 @@ needs the word without a sign. The checks:
 3. **`<<`** drops the bits that it pushes out, and the rest is read as the type: `1_i8 << 7` is -128. For `i4` that is `shl` and `sar` by 60.
 4. **`-128_i8 / -1`.** In 64 bits `idiv` doesn't trap, and gives 128. The range check finds it.
 
-**An untyped constant** counts as an `i64` if it is below 0, and else as a `u64`. From there on, the code is that of a conversion or a shift count of that type.
-So `i8(300)` gives an error when the running program gets there, and nothing if it never does. A constant whose uses aren't all of these
-two kinds is refused at its own place, as before.
+**An untyped constant in a conversion** is checked while compiling. If its value is in the target type, the result is a constant like any other, and `bool` gives 0 or 1.
+If not, the code at that place jumps straight to the report. The program is compiled all the same, so `i8(300)` gives its error when the running program gets there, after all that
+it printed before, and nothing if it never does. **An untyped shift count** is an `i64` if it is below 0, and else a `u64`, and goes through the check of any other count.
+A constant whose uses aren't all of these two kinds is refused at its own place, as before.
 
 **`**`** is a function of the runtime. A negative exponent is an error, also for a base of 1. The bases 0, 1 and -1 are answered at once. For all others the size
 is multiplied step by step in one word. If the result doesn't fit, `rt.fail.power` computes it again in two words, up to 2^127, for the message.
@@ -84,11 +85,11 @@ N; else none does.
 
 ## 5. Design Decisions
 
-- **backend-31. One more file than planned, `number.efe`.** `scalar.efe` needs the low bits of a word after `<<`, `convert.efe` needs them for `from_bits`, and both make
+- **backend-31. One more file than planned, `number.efe`: a departure from the plan.** `scalar.efe` needs the low bits of a word after `<<`, `convert.efe` needs them for `from_bits`, and both make
   code with checks. Two files that import each other don't exist in Efe. *The other choice* was one file for everything, too long to check by reading.
-- **backend-32. The check of an untyped constant is ordinary code in the program,** and the backend only looks at its sign. The program behaves as agreed.
-  *The other choice* was to compare the digits while compiling and to print either the number or a jump to the error. That is a second way for the same rule,
-  with limits of its own that could be wrong, and it saves two instructions.
+- **backend-32. An untyped constant in a conversion is checked while compiling** (the owner), and only the error is left to the program. The digits are compared with the limits of the type in
+  `number.efe`, which the checks in the program use too. *The first version* (dd5933a) left the whole check to the program. The count of a shift still does that: the checker refuses
+  a constant count that is out of range, so only IR that somebody wrote gets there.
 - **backend-33. An untyped constant is refused where it stands,** and not where it is used, so the messages of increment 1 stay.
 - **backend-34. The list of increment 1 stays by itself in `facts.efe`,** because the generator of random programs is compared with it.
 - **backend-35. A power in one word first,** and in two only for an error. The design squares. Steps are easier to check, and there are at most 127.

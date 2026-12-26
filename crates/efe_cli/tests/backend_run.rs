@@ -741,6 +741,40 @@ fn untyped_constants() {
     whole_cases("untyped_constants", &whole::untyped(), true);
 }
 
+/// `&`, `|`, `^`, the shifts, `abs`, `wrapping_…` and the bits of a number, on all nine types.
+#[test]
+fn bits() {
+    whole_cases("bits", &whole::bits(), false);
+}
+
+/// The checker finds a count without a type that is out of range, but IR that somebody wrote may
+/// have one. The interpreter reads no IR, so the text that has to come stands here.
+#[test]
+fn untyped_counts() {
+    let src = "fn f(a: i32) {\n    print(a << 31);\n}\n\nfn main() { f(1); }\n";
+    for (count, why) in [
+        (
+            "32",
+            "shift count 32 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
+        ),
+        ("-1", "a shift count can't be negative: -1"),
+        (
+            "18446744073709551615",
+            "shift count 18446744073709551615 is out of range for `i32`, which has 32 bits: it must be 0 to 31",
+        ),
+    ] {
+        let mut wrong = program(src);
+        assert_eq!(wrong.ir.matches("const 31 : {integer}").count(), 1);
+        wrong.ir = wrong.ir.replace("const 31 :", &format!("const {count} :"));
+        let folder = folder(&format!("untyped_counts{}", count.len()));
+        let exe = build(&folder, &compile(&[wrong])[0], &str::to_owned);
+        let want = format!(
+            "status Some(3)\nruntime error: {why}\n --> main.efe:2:11\n  |\n2 |     print(a << 31);\n  |           ^^^^^^^\n  = note: called from main.efe:5:13\n"
+        );
+        assert_eq!(show(&output(&mut Command::new(exe))), want);
+    }
+}
+
 /// Every error of the first two:
 /// `cargo test --release -p efe_cli --test backend_run -- --ignored every_`
 #[test]

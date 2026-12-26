@@ -47,12 +47,20 @@ let RUNTIME_OPS = [
 
 /// The whole types that increment 2 adds.
 let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
+/// Those with bits of their own: every whole type but `i4`.
+let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
 
 /// The same lists with what increment 2 adds.
 let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
 let PROGRAM_OPS = concat(
     concat(FIRST_OPS, ["convert bool"]),
-    each(["const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
+    concat(
+        each(["const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
+        concat(
+            each(["bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
+            each(["to_bits", "from_bits"], WITH_BITS),
+        ),
+    ),
 );
 
 /// Each op with each type, like `add i8`.
@@ -125,6 +133,12 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         m.Kind.Not(a) => [b.values[a.n]],
         m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
         m.Kind.Convert(a) => [b.values[a.n], op.ty],
+        m.Kind.Builtin(name, args, ..) => match name {
+            m.Builtin.Abs | m.Builtin.ToBits => [b.values[args[0].n]],
+            m.Builtin.FromBits => [b.values[args[0].n], op.ty],
+            m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => [b.values[args[0].n], b.values[args[1].n]],
+            _ => [],
+        },
         m.Kind.Print(args) => {
             let mut out: list[m.TypeId] = [];
             for x in args {
@@ -163,7 +177,8 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                     out = push(out, cannot(f.label, f.loc, f"`{types[t.n]}`"));
                 }
             }
-            let constants = given_a_type(f.body, types);
+            // The runtime has none, so that `scalar.can_fail` needs to know nothing of them.
+            let constants = given_a_type(f.body, types, role == names.Role.Program);
             for op in f.body.ops {
                 if !is_constant(op, constants) {
                     let name = op_name(op.kind);
@@ -193,19 +208,28 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
 
 /// True for an op whose two sides have one type. The checker sees to that, but an IR file
 /// that somebody wrote may break it, and the code of such an op would read one side wrongly.
+/// The count of a shift may have another type.
 fn has_two_sides(op: m.Op) -> bool {
     match op.kind {
-        m.Kind.Binary(..) => true,
+        m.Kind.Binary(op: what, ..) => !is_shift(what),
+        m.Kind.Builtin(name, ..) => match name {
+            m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => true,
+            _ => false,
+        },
         _ => false,
     }
+}
+
+fn is_shift(op: m.BinOp) -> bool {
+    op == m.BinOp.Shl || op == m.BinOp.Shr
 }
 
 // ----- Untyped constants -----
 
 /// For each value of `b`, whether it is an untyped constant of which every use says a type: it
-/// is converted. The constant itself needs no code then. One with any other use is refused
-/// where it stands, as every other untyped number is.
-fn given_a_type(b: m.Body, types: list[str]) -> list[bool] {
+/// is converted, or it is the count of a shift. The constant itself needs no code then. One with any other use is refused
+/// where it stands, as every other untyped number is, and so is each one if `allowed` is false.
+fn given_a_type(b: m.Body, types: list[str], allowed: bool) -> list[bool] {
     let mut out: list[bool] = [];
     for t in b.values {
         out = push(out, false);
@@ -214,7 +238,7 @@ fn given_a_type(b: m.Body, types: list[str]) -> list[bool] {
         match op.kind {
             m.Kind.Const(..) => {
                 match op.result {
-                    Option.Some(v) => { out[v.n] = types[op.ty.n] == UNTYPED; }
+                    Option.Some(v) => { out[v.n] = allowed && types[op.ty.n] == UNTYPED; }
                     Option.None => {}
                 }
             }
@@ -224,7 +248,7 @@ fn given_a_type(b: m.Body, types: list[str]) -> list[bool] {
     for op in b.ops {
         let used = operands(op.kind);
         for k in 0..len(used) {
-            if !gives_a_type(op, types, k) {
+            if !gives_a_type(op, b, types, k) {
                 out[used[k].n] = false;
             }
         }
@@ -233,9 +257,10 @@ fn given_a_type(b: m.Body, types: list[str]) -> list[bool] {
 }
 
 /// Whether `op` may have an untyped constant as its operand `k`.
-fn gives_a_type(op: m.Op, types: list[str], k: i64) -> bool {
+fn gives_a_type(op: m.Op, b: m.Body, types: list[str], k: i64) -> bool {
     match op.kind {
         m.Kind.Convert(..) => types[op.ty.n] != UNTYPED,
+        m.Kind.Binary(op: what, a, ..) => is_shift(what) && k == 1 && types[b.values[a.n].n] != UNTYPED,
         _ => false,
     }
 }
@@ -252,6 +277,7 @@ fn is_constant(op: m.Op, constants: list[bool]) -> bool {
 fn looked_at(op: m.Op, b: m.Body, constants: list[bool]) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Convert(a) => if constants[a.n] { [op.ty] } else { works_on(op, b) },
+        m.Kind.Binary(op: what, a, b: c) => if is_shift(what) && constants[c.n] { [b.values[a.n]] } else { works_on(op, b) },
         _ => works_on(op, b),
     }
 }

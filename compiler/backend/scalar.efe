@@ -8,9 +8,9 @@ import ir.module as m;
 // ----- Two operands -----
 
 /// `rax op right`, for two numbers of the type `of`. `right` is an operand as an
-/// instruction takes it: a home, a number of 32 bits, or `rcx`. `first` is the number of the
-/// next free local label.
-pub fn binary(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Code {
+/// instruction takes it: a home, a number of 32 bits, or `rcx`. Its type is `other`, which only a
+/// shift may have different from `of`. `first` is the number of the next free local label.
+pub fn binary(op: m.BinOp, of: m.Elem, other: m.Elem, right: str, first: i64) -> number.Code {
     let signed = number.is_signed(of);
     match op {
         m.BinOp.Eq => compare(right, "e"),
@@ -19,6 +19,12 @@ pub fn binary(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Code {
         m.BinOp.Gt => compare(right, if signed { "g" } else { "a" }),
         m.BinOp.Le => compare(right, if signed { "le" } else { "be" }),
         m.BinOp.Ge => compare(right, if signed { "ge" } else { "ae" }),
+        // Two numbers of one type have the same bit above its width, and so has the result.
+        m.BinOp.BitAnd => number.plain(f"  and rax, {right}\n"),
+        m.BinOp.BitOr => number.plain(f"  or rax, {right}\n"),
+        m.BinOp.BitXor => number.plain(f"  xor rax, {right}\n"),
+        m.BinOp.Shl => shift(true, of, other, right, first),
+        m.BinOp.Shr => shift(false, of, other, right, first),
         _ => match of {
             m.Elem.I64 => signed_word(op, right, first),
             m.Elem.U64 => unsigned_word(op, right, first),
@@ -142,6 +148,32 @@ fn divided_narrow(op: m.BinOp, of: m.Elem, right: str, first: i64) -> number.Cod
     }
 }
 
+/// `rax << right` or `rax >> right`. The count may be of any whole type. One that is below 0 is a
+/// very large number without its sign, so one comparison finds that too.
+fn shift(left: bool, of: m.Elem, count: m.Elem, right: str, first: i64) -> number.Code {
+    let move = if left {
+        // What is pushed out of the type is gone.
+        "  shl rax, cl\n" + number.narrowed(of)
+    } else if number.is_signed(of) {
+        "  sar rax, cl\n"
+    } else {
+        "  shr rax, cl\n"
+    };
+    let report = if number.is_signed(count) { "rt.fail.shift_i64" } else { "rt.fail.shift_u64" };
+    let check = f"  cmp rcx, {number.width(of)}\n  jae .L{first}\n";
+    number.one(in_rcx(right) + check + move, report, [number.Arg.Right, number.Arg.Code(n: number.code_of(of))])
+}
+
+/// `wrapping_add` and the other two: the low bits of the exact result, whatever stands above.
+pub fn wrapping(name: m.Builtin, of: m.Elem, right: str) -> number.Code {
+    let code = match name {
+        m.Builtin.WrappingAdd => f"  add rax, {right}\n",
+        m.Builtin.WrappingSub => f"  sub rax, {right}\n",
+        _ => in_rcx(right) + "  imul rax, rcx\n",
+    };
+    number.plain(code + number.narrowed(of))
+}
+
 // ----- One operand -----
 
 /// `-rax`.
@@ -153,6 +185,27 @@ pub fn negative(of: m.Elem, first: i64) -> number.Code {
         m.Elem.U64 => number.one(f"  neg rax\n  jb {fail}\n", "rt.fail.neg_u64", [number.Arg.Left]),
         _ => if number.width(of) == 0 { number.NONE } else { in_range("  neg rax\n", "-", of, fail) },
     }
+}
+
+/// `abs(rax)`. The smallest number of a signed type has no opposite in it.
+pub fn absolute(of: m.Elem, first: i64) -> number.Code {
+    if !number.is_signed(of) {
+        return number.plain("");
+    }
+    let fail = f".L{first}";
+    let after = f".L{first + 1}";
+    let check = if of == m.Elem.I64 { f"  jo {fail}\n" } else { number.fits(of, fail) };
+    let text = number.Arg.Text(text: "abs");
+    number.Code(
+        missing: false,
+        text: f"  cmp rax, 0\n  jge {after}\n  neg rax\n{check}{after}:\n",
+        fails: [if of == m.Elem.I64 {
+            number.Fail(report: "rt.fail.edge_i64", args: [text])
+        } else {
+            number.Fail(report: "rt.fail.small", args: outside("abs", of))
+        }],
+        labels: 1,
+    )
 }
 
 /// `!rax`: the other `bool`, or every bit of a number the other way round.
@@ -171,9 +224,10 @@ pub fn inverted(of: m.Elem) -> number.Code {
 /// Whether `o` has a check that can fail, by the tables above.
 pub fn can_fail(module: m.Module, b: m.Body, o: m.Op) -> bool {
     let code = match o.kind {
-        m.Kind.Binary(op, a, ..) => binary(op, number.elem(module, b.values[a.n]), "rcx", 0),
+        m.Kind.Binary(op, a, b: c) => binary(op, number.elem(module, b.values[a.n]), number.elem(module, b.values[c.n]), "rcx", 0),
         m.Kind.Neg(a) => negative(number.elem(module, b.values[a.n]), 0),
         m.Kind.Convert(a) => conversion.convert(number.elem(module, b.values[a.n]), number.elem(module, o.ty), 0),
+        m.Kind.Builtin(name, args, ..) => if name == m.Builtin.Abs { absolute(number.elem(module, b.values[args[0].n]), 0) } else { number.NONE },
         _ => number.NONE,
     };
     len(code.fails) > 0

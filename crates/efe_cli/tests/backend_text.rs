@@ -1047,8 +1047,8 @@ fn refused_in_main(cases: &[(&str, &str)]) {
 fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        ("print(f() & 1);", &format!("19: {NOT} `bitand`")),
-        ("print(abs(f()));", &format!("19: {NOT} `abs`")),
+        ("match f() { _ => { } }", &format!("13: {NOT} `match`")),
+        ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
         // A bare number has no type of its own yet.
         ("print(4);", &format!("19: {NOT} `const` on `{{integer}}`")),
@@ -1076,6 +1076,13 @@ fn refuses_other_untyped_numbers() {
         ("print(u8(!15));", &format!("23: {NOT} {CONSTANT}")),
         ("print(i32(1 + 2));", &format!("23: {NOT} {CONSTANT}")),
         ("print(4 == 4);", &format!("19: {NOT} {CONSTANT}")),
+        ("print(1 << f());", &format!("19: {NOT} {CONSTANT}")),
+        ("print(i8(1 << 2));", &format!("22: {NOT} {CONSTANT}")),
+        (
+            "let n = 3; print(f() << n, n);",
+            &format!("21: {NOT} {CONSTANT}"),
+        ),
+        ("print(abs(4));", &format!("23: {NOT} {CONSTANT}")),
         // The conversion gives it a type, but not one that is covered.
         ("print(f32(3));", &format!("19: {NOT} `convert` on `f32`")),
     ]);
@@ -1086,7 +1093,7 @@ fn refuses_other_untyped_numbers() {
 /// The checker lets no op have sides of two types, but somebody may write such IR by hand.
 #[test]
 fn refuses_two_types_in_one_op() {
-    let src = "fn f(a: i64, b: u8) { print(b, a + a, a < a); }\nfn main() { f(1, 2); }\n";
+    let src = "fn f(a: i64, b: u8) { print(b, a + a, a < a, wrapping_mul(a, a), a << a); }\nfn main() { f(1, 2); }\n";
     let mixed = |old: &str, new: &str| {
         let mut out = program(src);
         assert_eq!(out.ir.matches(old).count(), 1, "{}", out.ir);
@@ -1096,7 +1103,9 @@ fn refuses_two_types_in_one_op() {
     let got = compile(&[
         mixed("add %a, %a", "add %a, %b"),
         mixed("lt %a, %a", "lt %b, %a"),
-        mixed("add %a, %a", "add %a, %a"),
+        mixed("wrapping_mul %a, %a", "wrapping_mul %a, %b"),
+        // The count of a shift may have another type.
+        mixed("shl %a, %a", "shl %a, %b"),
     ]);
     const NOT: &str = "the native backend can't compile";
     assert_eq!(
@@ -1107,7 +1116,11 @@ fn refuses_two_types_in_one_op() {
         got[1],
         format!("error: main.efe:1:39: {NOT} `lt` on `u8` and `i64` yet")
     );
-    assert!(!got[2].starts_with("error"));
+    assert_eq!(
+        got[2],
+        format!("error: main.efe:1:46: {NOT} `wrapping_mul` on `i64` and `u8` yet")
+    );
+    assert!(!got[3].starts_with("error"));
 }
 
 /// Types that no op shows.

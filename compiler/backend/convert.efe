@@ -2,6 +2,7 @@
 
 import backend.number;
 import ir.module as m;
+import ir.token;
 
 /// The number in `rax`, of the type `from`, as one of the type `to`. Its word stays the same,
 /// so there is only a check, and none if `to` has every number of `from`. A `bool` is a 0 or a
@@ -25,12 +26,46 @@ pub fn convert(from: m.Elem, to: m.Elem, first: i64) -> number.Code {
         f"  test rax, rax\n  js {fail}\n"
     } else if number.is_signed(to) && !number.is_signed(from) {
         // Not `fits`: 2^64 - 2^31 has the bits of an `i32`.
-        number.at_most(largest(to), fail)
+        number.at_most(number.largest(to), fail)
     } else {
         number.fits(to, fail)
     };
     let report = if number.is_signed(from) { "rt.fail.convert_i64" } else { "rt.fail.convert_u64" };
     number.one(check, report, [number.Arg.Result, number.Arg.Code(n: number.code_of(to))])
+}
+
+/// The untyped constant `digits` as a number of the type `to`, or "" if it isn't one. A constant
+/// has no zeros in front.
+pub fn constant(digits: str, to: m.Elem) -> str {
+    if to == m.Elem.Bool {
+        return if digits == "0" { "0" } else { "1" };
+    }
+    let fits = if is_negative(digits) {
+        token.compare(digits[1..], number.below_zero(to)) <= 0
+    } else {
+        token.compare(digits, number.largest(to)) <= 0
+    };
+    if fits { digits } else { "" }
+}
+
+/// The code for a constant that isn't one: it goes straight to the report. **The program is
+/// compiled all the same,** since only a run that gets here stops with the error.
+pub fn no_constant(digits: str, to: m.Elem, first: i64) -> number.Code {
+    let report = if is_negative(digits) { "rt.fail.convert_i64" } else { "rt.fail.convert_u64" };
+    number.one(f"  jmp .L{first}\n", report, [number.Arg.Left, number.Arg.Code(n: number.code_of(to))])
+}
+
+pub fn is_negative(digits: str) -> bool {
+    digits[0] == 45
+}
+
+/// The bits of the number in `rax`, of the whole type `from`, read as one of the type `to`, which
+/// has the same width. The two differ only in what stands above those bits.
+pub fn bits(from: m.Elem, to: m.Elem) -> number.Code {
+    if number.width(from) == 0 || number.width(from) != number.width(to) {
+        return number.NONE;
+    }
+    number.plain(if from == to { "" } else { number.narrowed(to) })
 }
 
 fn is_known(e: m.Elem) -> bool {
@@ -44,15 +79,5 @@ fn holds(to: m.Elem, from: m.Elem) -> bool {
     } else {
         // One bit more is enough, also for a sign.
         number.width(to) > number.width(from)
-    }
-}
-
-/// The largest number of a signed type of less than 64 bits.
-fn largest(of: m.Elem) -> str {
-    match of {
-        m.Elem.I4 => "7",
-        m.Elem.I8 => "127",
-        m.Elem.I16 => "32767",
-        _ => "2147483647",
     }
 }

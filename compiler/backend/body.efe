@@ -190,7 +190,8 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
         m.Kind.Binary(op: what, a, b: c) => {
             let right = operand(s.values[c.n]);
             s.code = s.code + load("rax", s.values[a.n]) + right.before;
-            computed(s, o, scalar.binary(what, number.elem(module, b.values[a.n]), right.text, s.out.label), a, c)
+            let code = scalar.binary(what, number.elem(module, b.values[a.n]), type_of_count(s, module, b, c), right.text, s.out.label);
+            computed(s, o, code, a, c)
         }
         m.Kind.Neg(a) => {
             s.code = s.code + load("rax", s.values[a.n]);
@@ -201,8 +202,33 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             computed(s, o, scalar.inverted(number.elem(module, b.values[a.n])), a, a)
         }
         m.Kind.Convert(a) => {
+            let to = number.elem(module, o.ty);
+            let digits = untyped(s, module, b, a);
+            if digits != "" {
+                // Checked here, so that the program has only the number or the error.
+                let value = conversion.constant(digits, to);
+                return if value == "" {
+                    computed(s, o, conversion.no_constant(digits, to, s.out.label), a, a)
+                } else {
+                    stands(s, o, Where.Number(digits: value))
+                };
+            }
             s.code = s.code + load("rax", s.values[a.n]);
-            computed(s, o, conversion.convert(type_of(s, module, b, a), number.elem(module, o.ty), s.out.label), a, a)
+            computed(s, o, conversion.convert(number.elem(module, b.values[a.n]), to, s.out.label), a, a)
+        }
+        m.Kind.Builtin(name, args, ..) => {
+            let of = number.elem(module, b.values[args[0].n]);
+            s.code = s.code + load("rax", s.values[args[0].n]);
+            match name {
+                m.Builtin.Abs => computed(s, o, scalar.absolute(of, s.out.label), args[0], args[0]),
+                m.Builtin.ToBits | m.Builtin.FromBits => computed(s, o, conversion.bits(of, number.elem(module, o.ty)), args[0], args[0]),
+                m.Builtin.WrappingAdd | m.Builtin.WrappingSub | m.Builtin.WrappingMul => {
+                    let right = operand(s.values[args[1].n]);
+                    s.code = s.code + right.before;
+                    computed(s, o, scalar.wrapping(name, of, right.text), args[0], args[1])
+                }
+                _ => missing(s, o),
+            }
         }
         m.Kind.Call(func, args) => {
             let name = module.funcs[func.n].name;
@@ -363,6 +389,12 @@ fn constant(s0: State, o: m.Op, c: m.Const) -> State {
         }
         _ => Where.Nothing,
     };
+    stands(s, o, is)
+}
+
+/// The result of `o` stands at `is`, and needs no home.
+fn stands(s0: State, o: m.Op, is: Where) -> State {
+    let mut s = s0;
     match o.result {
         Option.Some(v) => { s.values[v.n] = is; }
         Option.None => {}
@@ -370,16 +402,28 @@ fn constant(s0: State, o: m.Op, c: m.Const) -> State {
     s
 }
 
-/// The type that the word of a value has. An untyped constant has none of its own: below 0 it
-/// counts as an `i64`, and else as a `u64`. `facts` lets one stand only where any whole type may.
-fn type_of(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem {
-    let of = number.elem(module, b.values[v.n]);
-    if of != m.Elem.WeakInt {
-        return of;
+/// The digits of an untyped constant, or "" for any other value. `facts` lets one stand only
+/// where it gets a type.
+fn untyped(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> str {
+    if number.elem(module, b.values[v.n]) != m.Elem.WeakInt {
+        return "";
     }
     match s.values[v.n] {
-        Where.Number(digits) => if digits[0] == 45 { m.Elem.I64 } else { m.Elem.U64 },
-        _ => of,
+        Where.Number(digits) => digits,
+        _ => "",
+    }
+}
+
+/// The type of a shift's count. An untyped constant counts as an `i64` below 0, and else as a
+/// `u64`.
+fn type_of_count(s: State, module: m.Module, b: m.Body, v: m.ValueId) -> m.Elem {
+    let digits = untyped(s, module, b, v);
+    if digits == "" {
+        number.elem(module, b.values[v.n])
+    } else if conversion.is_negative(digits) {
+        m.Elem.I64
+    } else {
+        m.Elem.U64
     }
 }
 

@@ -170,7 +170,11 @@ fn off(t: Type, v: i128) -> i128 {
 
 /// `fn edge_T`, which gives an edge by its number.
 fn edge(t: Type, edges: &[i128]) -> String {
-    let mut out = format!("fn edge_{}(n: i64) -> {} {{\n", t.name, t.name);
+    edge_called(&format!("edge_{}", t.name), t, edges)
+}
+
+fn edge_called(name: &str, t: Type, edges: &[i128]) -> String {
+    let mut out = format!("fn {name}(n: i64) -> {} {{\n", t.name);
     let (last, first) = edges.split_last().expect("an edge");
     for (i, v) in first.iter().enumerate() {
         let _ = writeln!(out, "    if n == {i} {{ return {}; }}", t.text(*v));
@@ -457,6 +461,192 @@ pub fn untyped() -> Cases {
     }
     all += "        print(bool(300), bool(0), bool(-1), bool(18446744073709551615));\n";
     out.fits += "true false true true\n";
+    out.source += &main(&all, &one);
+    out
+}
+
+impl Type {
+    /// How many bits it has.
+    fn width(self) -> u32 {
+        (self.high - self.low + 1).ilog2()
+    }
+
+    /// The low bits of `v`, read as a number of this type.
+    fn wrapped(self, v: i128) -> i128 {
+        (v - self.low).rem_euclid(self.high - self.low + 1) + self.low
+    }
+
+    /// The type with the same width and the other sign, or `None` for `i4`.
+    fn other(self) -> Option<Type> {
+        TYPES
+            .into_iter()
+            .find(|t| t.width() == self.width() && t.low != self.low)
+    }
+}
+
+/// `&`, `|`, `^`, the shifts, `abs`, `wrapping_…` and the bits of a number, on all nine types.
+/// Each type is shifted by counts of three types, so that each type is a count for three others,
+/// and by constants without a type.
+pub fn bits() -> Cases {
+    let mut out = Cases::new();
+    let mut all = String::new();
+    let mut one = String::new();
+    for (k, t) in TYPES[..9].iter().copied().enumerate() {
+        let name = t.name;
+        let edges = t.edges();
+        let width = t.width();
+        let last = width - 1;
+        out.source += &edge(t, &edges);
+        let to = match (t.other(), t.is_signed()) {
+            (None, _) => String::new(),
+            (_, false) => ", to_bits(a)".to_owned(),
+            (_, true) => format!(", to_bits(a), {name}_from_bits(to_bits(a))"),
+        };
+        let abs = if t.is_signed() { "a != LOW" } else { "true" };
+        out.source += &format!(
+            "
+fn two_T(a: T, b: T) {{
+    print(\"T\", a & b, a | b, a ^ b, wrapping_add(a, b), wrapping_sub(a, b), wrapping_mul(a, b));
+}}
+fn abs_T(a: T) {{ print(\"T abs\", a, abs(a)); }}
+fn one_T(a: T) {{
+    print(\"T\", a, a << 0, a << 1, a << {last}, a >> 0, a >> 1, a >> {last}, a & 5, 6 | a, a ^ 7{to});
+}}
+fn all_T() {{
+    let mut i = 0_i64;
+    while i < {count} {{
+        let a = edge_T(i);
+        let mut j = 0_i64;
+        while j < {count} {{
+            two_T(a, edge_T(j));
+            j = j + 1;
+        }}
+        if {abs} {{ abs_T(a); }}
+        one_T(a);
+        i = i + 1;
+    }}
+}}
+",
+            count = edges.len()
+        )
+        .replace("LOW", &t.low.to_string())
+        .replace('T', name);
+        let _ = writeln!(all, "        all_{name}();");
+
+        for &a in &edges {
+            for &b in &edges {
+                let _ = writeln!(
+                    out.fits,
+                    "{name} {} {} {} {} {} {}",
+                    a & b,
+                    a | b,
+                    a ^ b,
+                    t.wrapped(a + b),
+                    t.wrapped(a - b),
+                    t.wrapped(a.wrapping_mul(b))
+                );
+            }
+            if t.has(a.abs()) {
+                let _ = writeln!(out.fits, "{name} abs {a} {}", a.abs());
+            }
+            let _ = write!(
+                out.fits,
+                "{name} {a} {a} {} {} {a} {} {} {} {} {}",
+                t.wrapped(a << 1),
+                t.wrapped(a << last),
+                a >> 1,
+                a >> last,
+                a & 5,
+                6 | a,
+                a ^ 7
+            );
+            if let Some(other) = t.other() {
+                let shown = if t.is_signed() { other.wrapped(a) } else { a };
+                let _ = write!(out.fits, " {shown}");
+                if t.is_signed() {
+                    let _ = write!(out.fits, " {a}");
+                }
+            }
+            out.fits.push('\n');
+        }
+        if t.is_signed() {
+            let case = 1_000_000 + k;
+            let _ = writeln!(one, "    if n == {case} {{ abs_{name}(edge_{name}(0)); }}");
+            out.stops.push(Stop {
+                case,
+                group: format!("abs {name}"),
+                off: 1,
+                why: outside("abs", t, -t.low),
+            });
+        }
+    }
+
+    // The shifts by a count that isn't a constant.
+    for (k, t) in TYPES[..9].iter().copied().enumerate() {
+        for (n, step) in [0, 4, 6].into_iter().enumerate() {
+            let by = TYPES[(k + step) % 9];
+            let width = i128::from(t.width());
+            let name = format!("{}_{}", t.name, by.name);
+            let edges = t.edges();
+            // Three counts that fit, and then the ones that don't. An `i4` counts to 7 at most.
+            let mut counts = by.of(&[0, 1, (width - 1).min(by.high)]);
+            let fits = counts.len();
+            counts.extend(by.of(&[-1, width, width.max(by.high)]));
+            out.source += &edge_called(&format!("count_{name}"), by, &counts);
+            let _ = writeln!(
+                out.source,
+                "fn left_{name}(a: {0}, n: {1}) {{ print(\"{0} << {1}\", a, n, a << n); }}\nfn right_{name}(a: {0}, n: {1}) {{ print(\"{0} >> {1}\", a, n, a >> n); }}",
+                t.name, by.name
+            );
+            let _ = writeln!(
+                all,
+                "        i = 0;\n        while i < {} {{\n            j = 0;\n            while j < {fits} {{\n                left_{name}(edge_{}(i), count_{name}(j));\n                right_{name}(edge_{}(i), count_{name}(j));\n                j = j + 1;\n            }}\n            i = i + 1;\n        }}",
+                edges.len(),
+                t.name,
+                t.name
+            );
+            for &a in &edges {
+                for &c in &counts[..fits] {
+                    let _ = writeln!(
+                        out.fits,
+                        "{0} << {1} {a} {c} {2}\n{0} >> {1} {a} {c} {3}",
+                        t.name,
+                        by.name,
+                        t.wrapped(a << c),
+                        a >> c
+                    );
+                }
+            }
+            for (d, &count) in counts.iter().enumerate().skip(fits) {
+                // One of the two shifts each. They share the code of the check.
+                let left = (k + n + d) % 2 == 0;
+                let case = 1000 + k * 100 + n * 10 + d;
+                let _ = writeln!(
+                    one,
+                    "    if n == {case} {{ {}_{name}(edge_{}(1), count_{name}({})); }}",
+                    if left { "left" } else { "right" },
+                    t.name,
+                    d
+                );
+                let why = if count < 0 {
+                    format!("a shift count can't be negative: {count}|")
+                } else {
+                    format!(
+                        "shift count {count} is out of range for `{}`, which has {width} bits: it must be 0 to {}|",
+                        t.name,
+                        width - 1
+                    )
+                };
+                out.stops.push(Stop {
+                    case,
+                    group: name.clone(),
+                    off: count,
+                    why,
+                });
+            }
+        }
+    }
+    let all = format!("        let mut i = 0_i64;\n        let mut j = 0_i64;\n{all}");
     out.source += &main(&all, &one);
     out
 }

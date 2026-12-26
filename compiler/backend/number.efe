@@ -90,6 +90,33 @@ pub fn is_signed(e: m.Elem) -> bool {
     }
 }
 
+/// The largest number of a whole type.
+pub fn largest(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "7",
+        m.Elem.I8 => "127",
+        m.Elem.I16 => "32767",
+        m.Elem.I32 => "2147483647",
+        m.Elem.I64 => "9223372036854775807",
+        m.Elem.U8 => "255",
+        m.Elem.U16 => "65535",
+        m.Elem.U32 => "4294967295",
+        _ => "18446744073709551615",
+    }
+}
+
+/// How far a whole type goes below 0: its smallest number without the sign.
+pub fn below_zero(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "8",
+        m.Elem.I8 => "128",
+        m.Elem.I16 => "32768",
+        m.Elem.I32 => "2147483648",
+        m.Elem.I64 => "9223372036854775808",
+        _ => "0",
+    }
+}
+
 // ----- A word and a type -----
 
 /// Jumps to `fail` if the word in `rax` isn't a number of the type `of`, which has less than 64
@@ -103,14 +130,30 @@ pub fn fits(of: m.Elem, fail: str) -> str {
         m.Elem.I16 => f"  movsx rcx, ax\n  cmp rcx, rax\n  jne {fail}\n",
         m.Elem.I32 => f"  movsxd rcx, eax\n  cmp rcx, rax\n  jne {fail}\n",
         // Without a sign, a number below 0 is larger than any of these.
-        m.Elem.U8 => at_most("255", fail),
-        m.Elem.U16 => at_most("65535", fail),
+        m.Elem.U8 | m.Elem.U16 => at_most(largest(of), fail),
         // 2^32 - 1 can't stand in a `cmp`. Writing `ecx` clears the upper half of `rcx`.
         _ => f"  mov ecx, eax\n  cmp rcx, rax\n  jne {fail}\n",
     }
 }
 
-/// Jumps to `fail` if the word in `rax`, read without a sign, is above `largest`.
-pub fn at_most(largest: str, fail: str) -> str {
-    f"  cmp rax, {largest}\n  ja {fail}\n"
+/// Jumps to `fail` if the word in `rax`, read without a sign, is above `most`, which has at most
+/// 31 bits.
+pub fn at_most(most: str, fail: str) -> str {
+    f"  cmp rax, {most}\n  ja {fail}\n"
+}
+
+/// Leaves of the word in `rax` only as many bits as the type `of` has, read as a number of that
+/// type. So what stood above them is gone, and the highest of them is the sign, if `of` has one.
+pub fn narrowed(of: m.Elem) -> str {
+    match of {
+        m.Elem.I4 => "  shl rax, 60\n  sar rax, 60\n",
+        m.Elem.I8 => "  movsx rax, al\n",
+        m.Elem.I16 => "  movsx rax, ax\n",
+        m.Elem.I32 => "  movsxd rax, eax\n",
+        m.Elem.U8 => "  movzx eax, al\n",
+        m.Elem.U16 => "  movzx eax, ax\n",
+        // Writing `eax` clears the upper half of `rax`.
+        m.Elem.U32 => "  mov eax, eax\n",
+        _ => "",
+    }
 }
