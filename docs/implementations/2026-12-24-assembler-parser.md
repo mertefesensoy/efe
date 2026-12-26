@@ -90,11 +90,11 @@ alone holds them, so a push takes constant time on average.
 - **asm-text-2. Blanks may stand between any two tokens, and nowhere else.** `[rbp-8]`, `a.b :` and
   `rep  movsb` are read as LLVM reads them. The sign of a number is part of it, so `mov eax, - 5`
   is an error, though LLVM takes it: the contract has "a number with an optional `-`".
-- **asm-text-3. A control character is an error everywhere, also in a comment.** The contract only
-  says ASCII. A carriage return is the case that matters: LLVM ends a comment there, so
+- **asm-text-3. A control character is an error everywhere, also in a comment.** The contract
+  has this rule now. A carriage return is the case that matters: LLVM ends a comment there, so
   `# x<CR>mov eax, 1` is an instruction for it (tried with the LLVM 22.1.2 inside rustc 1.95.0).
-- **asm-text-4. An address with only a displacement is `[16]` or `[-16]`.** The contract writes a
-  displacement as `+ n` or `- n` and doesn't say how it looks when it stands alone. The case
+- **asm-text-4. An address with only a displacement is `[16]` or `[-16]`.** The contract
+  says so now. The case
   `[16]` is in the CI comparison. The LLVM inside rustc accepts `[-16]` and refuses `[+16]`.
 - **asm-text-5. A number counts by its value,** wherever the contract names one: the fill byte
   `0xcc` may be written `0xCC` or `204`, the scale 8 as `0x8`, and `-0` is 0.
@@ -112,6 +112,12 @@ alone holds them, so a push takes constant time on average.
   way, by cutting a line into tokens and matching patterns, and shares no code or table with it. The
   same author wrote both, so a misreading of the contract could be in both. The comparison with LLVM in
   section 6 covers a part of that.
+- **Decision 339, the owner's (2026-12-26): three sentences for the contract.** The independent check found
+  three places where the parser was right and the contract unclear or silent. The number of a local label "is
+  decimal, without a leading zero, because it is a part of the name", though a number counts by its value
+  elsewhere: `.L3` and `.L03` are two labels for LLVM. "As in `disp`, `n` itself has no sign" now also holds
+  for an offset behind a name, so `.quad a.b + -8` is refused, which LLVM reads as `a.b - 8`. And "the last line
+  ends in LF too". The parser didn't change.
 
 ## 6. Verification
 
@@ -124,6 +130,7 @@ Windows 11, rustc 1.95.0. `cargo test -p efe_cli --test asm_text` runs all tests
 | `spellings_are_read` | Other spellings of blanks, comments, numbers, escapes and names, and what is left to the encoder's side |
 | `registers_have_their_numbers` | The writer's tables are in the processor's order, and `forms.s` has all 96 registers |
 | `errors_have_their_place_and_message` | 319 refused texts, each with its exact line, column and message |
+| `the_rules_of_decision_339` | The three sentences of decision 339, with 11 refused texts and 5 that are fine. With each refusal taken out of the parser, one at a time, it fails |
 | `numbers_end_where_they_should` | 14 places for a number, each with 16 values around its limits, 2^63, 2^64 and 2^100, in decimal and in hexadecimal |
 | `changed_text_is_read_or_refused` | 6,000 changed texts from a fixed seed never stop the interpreter. The parser and the second reader accept the same ones, with the same statements and columns, and refuse the others in the same line |
 | `nothing_is_copied_twice` | Four times the text makes no more copies of lists or strings, for 9 shapes of text |

@@ -632,6 +632,55 @@ fn errors_have_their_place_and_message() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Three rules that the owner added to the contract (decision 339). LLVM accepts such a
+/// label and such an offset, so a comparison with it can't notice that a rule is gone.
+/// Every refused text stands beside the nearest one that is fine.
+#[test]
+fn the_rules_of_decision_339() {
+    let label = "expected a local label, `.L` and a number from 0 to 9223372036854775807 \
+                 without a leading zero, but found";
+    let sign = "expected a number without a sign, but found `-`";
+    let end = "but found the end of the file";
+    let cases = [
+        // The number of a local label is decimal, without a leading zero.
+        (".L3:\n", String::new()),
+        (".L0:\njmp .L0\n", String::new()),
+        (".L03:\n", format!("1:1: {label} `.L03`")),
+        (".L00:\n", format!("1:1: {label} `.L00`")),
+        ("jmp .L03\n", format!("1:5: {label} `.L03`")),
+        ("jmp .L0x3\n", format!("1:5: {label} `.L0x3`")),
+        // The number of an offset has no sign of its own.
+        (".quad a.b - 8\n", String::new()),
+        (".quad a.b + -8\n", format!("1:13: {sign}")),
+        (".quad a.b - -8\n", format!("1:13: {sign}")),
+        (".rva a.b + -8\n", format!("1:12: {sign}")),
+        ("lea rax, [rip + a.b - 8]\n", String::new()),
+        ("lea rax, [rip + a.b + -8]\n", format!("1:23: {sign}")),
+        // The last line ends in LF too.
+        ("ret\n", String::new()),
+        (
+            "ret",
+            format!("1:4: expected an operand or the end of the line, {end}"),
+        ),
+        (
+            "ret\n# c",
+            format!("2:4: expected the end of the line, {end}"),
+        ),
+        (
+            "ret\n ",
+            format!("2:2: expected the end of the line, {end}"),
+        ),
+    ];
+    let sources: Vec<String> = cases.iter().map(|(src, _)| (*src).to_owned()).collect();
+    let sources: Vec<&String> = sources.iter().collect();
+    for ((src, want), got) in cases.iter().zip(parse(&sources)) {
+        let last = got.last().expect("an end");
+        let error = last.strip_prefix("! ").unwrap_or("");
+        assert_eq!(error, want, "for {src:?}");
+        agrees(src, &got);
+    }
+}
+
 /// The largest and smallest numbers, spelled in decimal and in hexadecimal, and the
 /// next ones, which are errors.
 #[test]

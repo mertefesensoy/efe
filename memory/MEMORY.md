@@ -2462,6 +2462,12 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      register 5, and no other step is a push." The writer can't catch a record that fits
      another function; the backend's own test covers that. In `docs/self-hosting/object.md`,
      with the reasons in `docs/implementations/2026-12-24-pe-writer.md` (pe-9).
+339. **Three sentences of the assembly contract,** the owner, 2026-12-26, which say what the
+     assembler's parser already did. Of `.L<number>`: "The number is decimal, without a leading
+     zero, because it is a part of the name." Of an offset behind a name: "As in `disp`, `n`
+     itself has no sign." Of the file: "The last line ends in LF too." No text is accepted or
+     refused that wasn't before. In `docs/self-hosting/assembly.md`, with a test of its own.
+     Record: `2026-12-24-assembler-parser.md`.
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a
