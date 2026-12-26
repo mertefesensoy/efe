@@ -16,7 +16,7 @@ training without committing to an ABI or model design prematurely.
 | File | Purpose |
 |---|---|
 | [README](../../README.md) | Entry point to the handoff. |
-| [HANDOFF.md](../../HANDOFF.md) | Baselines, decisions, setup, source map, tests and milestone order. |
+| [HANDOFF.md](https://github.com/mertefesensoy/efe/blob/f9bf06e/HANDOFF.md) | Baselines, decisions, setup, source map, tests and milestone order. |
 | [runtime.md](../self-hosting/runtime.md) | Maps review, compact value probes, memory and speed comparisons, modules and I/O. |
 | [compiler.md](../self-hosting/compiler.md) | Contract audit, reader and verifier, x86-64 assembly and two bootstrap checks. |
 | [training.md](../self-hosting/training.md) | Reference programs, autodiff, GPU training, checkpoints, parallel execution, tools, packages and the model demonstration. |
@@ -51,7 +51,7 @@ workload and provenance.
 
 Reproduce with Rust 1.95.0 on Windows from each revision. Run
 `cargo test --locked --workspace -j 2`. Follow the
-[smoke checks](../../HANDOFF.md#reproduce-the-starting-point) on their
+[smoke checks](https://github.com/mertefesensoy/efe/blob/f9bf06e/HANDOFF.md#reproduce-the-starting-point) on their
 respective revisions.
 
 - On `d7dea5f` the workspace passed 994 tests. The maps, lists and hello

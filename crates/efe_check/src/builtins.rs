@@ -116,19 +116,13 @@ impl<'a> Checker<'a, '_> {
             "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
                 self.wrapping_rule(name, &positional, &named, span)
             }
-            // `remove(m, k)` on a map (Stage G3c, decision 164); the
-            // prelude's signature is the list's `remove(xs, i)`.
-            "remove"
-                if positional.first().is_some_and(|(t, _)| {
-                    matches!(self.resolve_holes(t.clone()), Ty::Map { .. })
-                }) =>
-            {
-                self.map_remove_rule(&positional, &named, span)
-            }
             _ => {
                 let Some(f) = library_fn(name) else {
                     return Ty::Unknown;
                 };
+                if name == "remove" {
+                    return self.remove_rule(f, positional, named, span);
+                }
                 let axis = named.iter().any(|(label, ..)| label.name == "axis");
                 if axis && AXIS_FNS.contains(&name) {
                     self.axis_rule(f, &positional, &named, span)
@@ -136,6 +130,36 @@ impl<'a> Checker<'a, '_> {
                     self.call_template(f, positional, named, span)
                 }
             }
+        }
+    }
+
+    /// `remove`, one name for two functions: `remove(xs, i)` of a list, which
+    /// is the prelude's signature `f`, and `remove(m, k)` of a map (Stage G3c,
+    /// decision 164). A value of unknown type may be either, so its result is
+    /// unknown, and any key fits (decision 312).
+    fn remove_rule(
+        &mut self,
+        f: &'static LibFn,
+        positional: Positional,
+        named: Named<'a>,
+        span: Span,
+    ) -> Ty {
+        let labelled = || named.iter().find(|(l, ..)| l.name == f.params[0].0);
+        let operand = match positional.first() {
+            Some((t, _)) => Some(t),
+            None => labelled().map(|(_, t, _)| t),
+        };
+        match operand.map(|t| self.resolve_holes(t.clone())) {
+            Some(Ty::Map { .. }) if !positional.is_empty() => {
+                self.map_remove_rule(&positional, &named, span)
+            }
+            Some(Ty::Unknown) => {
+                let any: Vec<(&'static str, Ty)> =
+                    f.params.iter().map(|(n, _)| (*n, Ty::Unknown)).collect();
+                let s = Subst::default();
+                self.call_sig(f.name, &any, &Ty::Unknown, s, positional, named, span)
+            }
+            _ => self.call_template(f, positional, named, span),
         }
     }
 
@@ -311,6 +335,9 @@ impl<'a> Checker<'a, '_> {
             Ty::Tensor(t) => Ok((**t).clone()),
             Ty::Unknown => Err(Ty::Unknown),
             Ty::Error => Err(Ty::Error),
+            open if self.unsettled(open, &format!("`{name}`"), arg.1, arg.1, None) => {
+                Err(Ty::Error)
+            }
             other => {
                 let shown = self.show(other);
                 self.error(
@@ -328,7 +355,10 @@ impl<'a> Checker<'a, '_> {
     /// A size argument: an integer, whose value (if known) is the size.
     fn size_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Dim {
         if !self.is_int_scalar(&arg.0) {
-            if self.lacks_int(&arg.0, &format!("a size given to `{name}`"), arg.1) {
+            let what = format!("a size given to `{name}`");
+            if self.lacks_int(&arg.0, &what, arg.1)
+                || self.unsettled(&arg.0, &what, arg.1, arg.1, None)
+            {
                 return Dim::Unknown;
             }
             let shown = self.show(&arg.0);
@@ -347,7 +377,10 @@ impl<'a> Checker<'a, '_> {
     /// An axis argument: an integer whose value is known, or `None`.
     fn axis_arg(&mut self, name: &str, arg: &(Ty, Span)) -> Option<i64> {
         if !self.is_int_scalar(&arg.0) {
-            if self.lacks_int(&arg.0, &format!("an axis of `{name}`"), arg.1) {
+            let what = format!("an axis of `{name}`");
+            if self.lacks_int(&arg.0, &what, arg.1)
+                || self.unsettled(&arg.0, &what, arg.1, arg.1, None)
+            {
                 return None;
             }
             let shown = self.show(&arg.0);
@@ -656,7 +689,7 @@ impl<'a> Checker<'a, '_> {
             let fits = match ty {
                 Ty::Tensor(t) if t.shape.is_scalar() => self.infer.unify(dtype, t.dtype).is_ok(),
                 Ty::Unknown | Ty::Error => true,
-                _ => false,
+                _ => self.unsettled(ty, &format!("`{}` of `{name}`", label.name), *at, *at, None),
             };
             if !fits {
                 let shown = self.show(ty);
@@ -832,7 +865,9 @@ impl<'a> Checker<'a, '_> {
             return Ty::Error;
         }
         for (ty, at) in positional {
-            if !matches!(ty, Ty::Layer { .. } | Ty::Unknown | Ty::Error) {
+            if !matches!(ty, Ty::Layer { .. } | Ty::Unknown | Ty::Error)
+                && !self.unsettled(ty, "`parameters`", *at, *at, None)
+            {
                 let shown = self.show(ty);
                 self.error(
                     CheckErrorKind::WrongOperand,
@@ -905,6 +940,9 @@ impl<'a> Checker<'a, '_> {
             return false;
         }
         let (ty, at) = &positional[0];
+        if self.unsettled(ty, &format!("`{name}`"), *at, *at, None) {
+            return false;
+        }
         if !matches!(ty, Ty::Str | Ty::Unknown | Ty::Error | Ty::Never) {
             let shown = self.show(ty);
             self.error(
@@ -946,7 +984,8 @@ impl<'a> Checker<'a, '_> {
         for (k, which) in ["low", "high"].into_iter().enumerate() {
             let (ty, at) = &positional[k];
             if !self.is_int_scalar(ty) {
-                if self.lacks_int(ty, &format!("`{which}` of `randint`"), *at) {
+                let what = format!("`{which}` of `randint`");
+                if self.lacks_int(ty, &what, *at) || self.unsettled(ty, &what, *at, *at, None) {
                     return Ty::Error;
                 }
                 let shown = self.show(ty);
@@ -1007,7 +1046,7 @@ impl<'a> Checker<'a, '_> {
                     self.infer.unify(want, t.dtype).is_ok()
                 }
                 Ty::Unknown | Ty::Error => true,
-                _ => false,
+                _ => self.unsettled(ty, &format!("`{}` of `sample`", label.name), *at, *at, None),
             };
             if !fits {
                 let shown = self.show(ty);

@@ -44,9 +44,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       # The depth limits are counts, so a program stops at the same point in
-      # every build: the same edge tests, in release.
-      - name: Depth limits in a release build
-        run: cargo test --release -p efe_interp --test limits
+      # every build: the same edge tests, in release. The sign of a zero must
+      # not depend on the build or the platform either. The IR reader's rule
+      # files are read only here, because they are slow in debug.
+      - name: Depth limits, zeros and the IR reader in a release build
+        run: cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
       - name: cargo doc
         run: cargo doc --workspace --no-deps
         env:

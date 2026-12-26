@@ -1,9 +1,8 @@
 # `efe-ir 1`: the Efe IR text format
 
-**Status:** freeze candidate (PR 4). PR 5's Efe reader declares it frozen
-once it parses and reprints every golden byte for byte. After the freeze,
-this file changes only for wording that leaves the meaning alone. Any
-other change goes into `efe-ir-2.md` (decision 233).
+**Status:** frozen on 2026-12-25. A new, a removed or a changed form needs
+`efe-ir 2`, and so does any changed meaning. In this file only the wording
+may still get clearer ([section 13](#13-versions)).
 
 `efe ir <file.efe>` prints a checked Efe program in this format. This
 document is meant to be enough to write a reader without reading the Rust
@@ -25,7 +24,17 @@ Grammars use ISO EBNF:
   `[ … ]` is optional and `{ … }` repeats zero or more times;
 - `SP` is exactly one space (U+0020), and `NL` is exactly one line feed
   (U+000A);
-- `Nat` is one or more ASCII digits.
+- `Nat` is one or more ASCII digits, with no leading zero unless it is `0`;
+- `Digits` is one or more ASCII digits;
+- `Ident`, `Name`, `Member`, `Value`, `Slot` and `Integer` are tokens of
+  [section 4](#4-tokens). `Indent(d)` is 2 * d spaces, and `Regions(d)` is what the
+  table of [section 8](#8-bodies) gives for the op;
+- in a string, `Char` is a character that [section 10](#10-constants) doesn't
+  escape, and `Hex` is lowercase hexadecimal digits with no leading zero.
+
+Every number outside a constant and a pattern (a line, a column, a value's
+number, a slot's suffix, a dimension, a coefficient with its sign) fits in an
+`i64`.
 
 The grammar describes the canonical text only, and section 2 makes that
 the only accepted input.
@@ -51,9 +60,13 @@ file as it was (decision 237).
 ## 3. File structure
 
 ```ebnf
-File   = Header, [ NL, Decls ] ;
-Header = "efe-ir 1", NL ;
-Decls  = { Layout }, { Global }, { Function } ;   (* at least one of them *)
+File    = Header, [ NL, Decls ] ;
+Header  = "efe-ir 1", NL ;
+Decls   = Layouts, { NL, Global }, { NL, Function }
+        | Global, { NL, Global }, { NL, Function }
+        | Function, { NL, Function } ;
+Layouts = Layout, { Layout } ;
+Layout  = Enum | Struct | Layer ;
 ```
 
 - **Header.** The first line is always `efe-ir 1`. A reader rejects a file
@@ -66,12 +79,15 @@ Decls  = { Layout }, { Global }, { Function } ;   (* at least one of them *)
   each function is preceded by exactly one blank line, except where it
   comes straight after the header's blank line. There are no other blank
   lines.
-- **Order.** Layouts come first: the prelude's enums in the prelude's
-  order, then structs, then the program's enums, then layers, each group in
+- **Order.** Layouts come first: the prelude's enums that the program uses, in
+  the prelude's order, then structs, then the program's enums, then layers, each group in
   source order. Then globals in evaluation order, so dependencies come
   first. Then functions: the prelude's functions in the prelude's order,
   then the program's in source order. A global's initializer appears only
-  inside its `global` block, never as a separate function.
+  inside its `global` block, never as a separate function. Where a program has
+  modules, source order takes each file after the ones it imports, and the entry
+  file last. The text doesn't list the imports, so a reader checks only the order
+  of the groups.
 
 ```efe-ir
 efe-ir 1
@@ -95,18 +111,21 @@ fn @same[type T](%a: T, %b: T) -> bool where T: eq @14:1..16:2 {
 | Value | `%` then a parameter's name, or `%` then `Nat` | `%xs`, `%self`, `%10` |
 | Slot | `$` then a name, optionally `.` and `Nat` | `$x`, `$x.1` |
 | Location | see section 5 | `@15:5..15:11`, `@std:186:12..186:18` |
-| Integer | `[ "-" ], Nat` | `0`, `-1`, `48` |
+| Integer | `[ "-" ], Nat`, but never `-0` | `0`, `-1`, `48` |
 | Float | see section 10 | `0.1`, `1e-5`, `3.0` |
 | String | `"` … `"` with escapes, see section 10 | `"step "`, `""` |
 | Word | the fixed lowercase words of the grammar | `fn`, `const`, `own`, `where`, `type` |
 
 **Names.** An item's name is one or more identifiers joined by `.`: the
-parts of its module's path, if it isn't the entry file's, then the item.
-`::` comes before a member of an item (decision 250):
+parts of its module's path, if it isn't the entry file's, then the item. The
+prelude's module is `std`. `::` comes before a member of an item (decision 250):
 
 - `@Lin::forward` is method `forward` of layer `Lin`;
 - `@Lin::init::b` is the initializer of its member `b`;
 - `@Shape::Circle` is variant `Circle` of enum `Shape`.
+
+A layer's line names each of its functions this way, and every function with a
+`::` is one that its layer's line names.
 
 So a layer `Lin` with a method `forward` and a module `Lin` with a function
 `forward` have different names, `@Lin::forward` and `@Lin.forward`:
@@ -119,10 +138,17 @@ So a layer `Lin` with a method `forward` and a module `Lin` with a function
 
 Identifiers are Efe's: a letter (Unicode Alphabetic, other than a superscript or subscript
 letter), `_`, `∇` or `∂`, then any of those, ASCII digits, the subscript
-digits `₀`–`₉` and subscript letters. A reader need not classify
-characters. A name ends at the first character that cannot continue it,
-and in valid IR that is always one of `SP`, `NL`, `(`, `)`, `[`, `]`, `{`,
-`}`, `,` or `:`.
+digits `₀`–`₉` and subscript letters. A name ends at one of `SP`, `NL`, `(`,
+`)`, `[`, `]`, `{`, `}`, `,`, `:` or `.`. A reader checks the ASCII characters
+before that: letters, digits and `_`, and no digit first. It need not classify
+the others, which would take Unicode's tables, but rejects a control character
+and the invisible ones of [section 10](#10-constants).
+
+**Distinct names.** No two layouts of a file have the same name, nor two globals,
+nor two functions. The same holds for the fields of a struct or a variant, the
+variants of an enum, the members of a layer, its methods, the parameters of a
+function, and the variables in one pair of brackets. So a name stands for one
+thing where it is used.
 
 **`@` tokens.** An `@` begins either an item name or a location:
 
@@ -134,14 +160,19 @@ and in valid IR that is always one of `SP`, `NL`, `(`, `)`, `[`, `]`, `{`,
 name followed by a second `:`. Neither is a digit.
 
 **Value names.** A parameter's value is `%` and its name. Every other value
-is `%` and a number. A value token also ends at `.`, as in `%self.W` or
-`%u.?field`. Values are numbered from 0 within each function in
-the order the text defines them, counting op results, `for` variables and
-match-arm bindings.
+is `%` and a number. Values are numbered from 0 within each function, or global,
+in the order the text defines them, counting op results, `for` variables and
+match-arm bindings. An op with regions defines its value on its own line, so that
+number is lower than those in its regions.
+
+**Where a value can be used.** From the op after the one that defines it to the end
+of the region it is defined in, the regions inside included. So an op's own regions
+can't use its value. A parameter can be used in the whole body, a `for`'s variable
+in the loop's region, and what a match arm binds in that arm's region.
 
 **Slot names.** A slot is `$` and its variable's name. A second slot of
 the same name is `$name.1`, a third `$name.2`, numbered in declaration
-order.
+order. A function or global uses only the slots its body declares.
 
 ```efe-ir
   local $x: i64
@@ -170,9 +201,13 @@ Pos      = Nat, ":", Nat ;   (* line, column *)
 - The first position is the first character of the source range, and the
   second is the position just after its last character, so the end is
   exclusive.
+- The label of a function's or global's location is its module's path, the part of
+  its name before the last `.` that isn't after a `::`. Without one it has no label.
 - An LF ends a line, a CR followed by LF ends a line once, and a lone CR
   ends a line.
 - A byte-order mark at the start of a file is not counted.
+- The first position isn't after the second. An op's location has the label
+  of its function's or global's and lies inside it.
 - When a source file is unavailable, a reader keeps the label and the
   coordinates, and can report the location without drawing a snippet.
 
@@ -215,7 +250,7 @@ What each form means:
   | Position | Meaning |
   |---|---|
   | `Elem`: `tensor[_; 3]` | An unknown element type. |
-  | `Dim`, or a struct's size argument: `tensor[f32; _]`, `@Q[_]` | An unknown size. |
+  | `Dim`, or a struct's size argument: `tensor[f32; _]`, `@Q[_, i64]` | An unknown size. |
   | `Type`: `%1 : _`, `list[_]`, `@Pair[_]` | A scalar of unknown element type. It isn't "anything": a `str` or a tensor of rank 1 doesn't match it. |
 
   Each has one meaning (decisions 249 and 252). In a struct's brackets the
@@ -234,11 +269,13 @@ What each form means:
 
 - **`..`** is any number of dimensions, each of any size, and has no other
   meaning. `..S` is the rank variable `S`. A tensor with nothing else known
-  about its shape is `tensor[f32]`, never `tensor[f32; ..]`.
+  about its shape is `tensor[f32]`, never `tensor[f32; ..]`. A shape has at most
+  one of the two.
 - **Variables.** A bare word in a type is one of the words quoted in the
   grammar above, or a variable, never both. No type variable is called like
   one of those words: the checker reserves them all (decision 256), and an
-  element-type variable starts with a capital. A size variable can be called
+  element-type variable starts with a capital, or another uppercase letter. No
+  variable is called `_`. A size variable can be called
   `own` or `unknown`, and its place in the type tells it apart:
   `tensor[f32; own]`. A variable is found in one of these places:
   - the brackets of its function or layout (section 7);
@@ -269,11 +306,14 @@ What each form means:
 
 - **Bare `@Name` and arguments.** `@Name` without brackets means every
   size is unknown and every type argument is `unknown`, or that it has none.
-  Otherwise `@Name[...]` lists the struct's sizes in declared order, then its
-  type arguments.
+  Otherwise `@Name[...]` lists all the struct's sizes in declared order, then all
+  its type arguments, an unknown size as `_` and an unknown argument as
+  `unknown`. A layer's type never has brackets, whatever sizes the layer has. `@Q[_]` for a `struct @Q[N]` doesn't occur: it is `@Q`.
 - **`own @Lin`** is a layer seen from its own methods, `self`'s type
-  there, where the layer's dimensions are fixed sizes. Checking a value
-  against `own @Lin` also checks each member against its declared type.
+  there, where the layer's dimensions are fixed sizes. It can be an argument too,
+  as in `list[own @Lin]`. Matching a value with `own @Lin` also matches each
+  member with its declared type, in declared order, as in [members](#members). So
+  a call of a method binds the layer's sizes from the members of `self`.
   `@Lin` is the outside view (decision 248).
 
   ```efe-ir
@@ -286,12 +326,15 @@ What each form means:
 - **What a printed type promises.** A value always fits the type printed for
   it: its kind, element type, rank and every size the type names. What
   nothing guarantees is printed as unknown (decision 269). Two exceptions:
-  - an empty list or map, and an enum's variant without the value, such as
-    `Option.None`, fit any item type. They carry none, and take the item type
-    of the first typed place they reach (decision 270);
+  - an empty list or map may carry nothing for its items, and an enum for a type
+    parameter. The two follow different rules: see [carried types](#carried-types)
+    (decision 306);
   - a list, map or enum may leave open a size its type names, and so may a
     struct whose size only a container in it knows. An item read from it never
     does: see [items](#items) (decision 272).
+- **Depth.** Types nest without limit: each line of `let a1 = [a0]; let a2 =
+  [a1];` infers one that is a level deeper. A reader that recurses into them needs
+  a limit of its own, or a stack.
 - **The rest.** `()` is unit, `str` a string, `range` an integer range,
   and `never` the type of an `if` or `match`, used as a value, whose every
   branch leaves the function. Such an op defines no usable value and is
@@ -305,12 +348,58 @@ integer coefficients, written in a canonical order:
   the letters);
 - a term is a number, or a coefficient other than 1 and its variables and
   constants, also in code-point order;
+- no two terms have the same variables and constants, no coefficient is 0, and
+  1 is written only on its own;
 - terms are joined by `SP + SP` or `SP - SP`, and a leading negative term
   starts with `-`;
 - `0` is the zero polynomial.
 
 Examples: `4 * @D`, `@T + 1`. A reader may keep a size as its text, with
 each name resolved.
+
+**The value of a size** (decision 300). Every dimension of a tensor is between 0 and
+9223372036854775807, the largest `i64`, also when the tensor is empty. Making a tensor
+with a larger one is a runtime error. When a size is compared with a dimension, it is one
+of three things:
+
+- **not known yet**, where it names a variable that nothing has bound. It says nothing,
+  like `_`, whatever the rest of it is: `@A * D` with `@A` 0 and `D` not bound isn't 0;
+- **a number**, computed in `i64` as the size is printed: from left to right, the products
+  before the sums;
+- **too large**, where a constant that it names, or any step of that, is outside `i64`. No
+  dimension has such a size, so the comparison fails like one with another number.
+
+The steps count and not only the result. With `@A` and `@B` both 2^40,
+`@A * @A - @A * @B + 4` is too large, although the result would be 4. Terms that
+cancel while the program is compiled are never printed, so nothing is left of them:
+`N * N - N * N + 4` is printed as `4`.
+
+### Which types fit
+
+A value of type `A` fits a place of type `B` when, as far as the text tells,
+nothing rules it out:
+
+- `unknown` and a type parameter, on either side, fit anything, `never` included;
+- `never` fits any type. But for those two, nothing else fits a place of type
+  `never`;
+- a tensor or scalar fits another if their element types are equal and so are
+  their ranks, each compared only where both sides know it. A variable, `_`, a
+  weak type and `..` count as not known;
+- a struct, enum or layer fits one of the same declaration, a list a list, and a map
+  a map. Their arguments aren't compared, nor `own`;
+- `str`, `()` and `range` fit only themselves.
+
+These must fit:
+
+- a `yield`'s value and the type of its `if` or `match`;
+- a `return`'s value and the function's or global's type;
+- a `local.set`'s value and the slot's type;
+- a `call`'s operands and the parameters' types;
+- the condition of an `if` or a `condition`, and `bool`;
+- a match arm's binding and the field's declared type.
+
+Sizes aren't compared here. Where they matter, a run-time rule of
+[section 9](#9-operations) says so.
 
 ## 7. Declarations
 
@@ -333,6 +422,8 @@ Member  = Name, "::", Ident, [ "::", Ident ] ;
 ```
 
 - **An empty struct or enum** is `{`, two spaces and `}`.
+- **Brackets.** A struct declares sizes, then type parameters (`type T`), an enum
+  type parameters only, and a layer sizes only, each in source order.
 - **Bounds.** `T: eq` says `==` compares `T`'s values, and `T: key` that they
   can be a map's keys. On a function's element-type variable, `E: float`
   says `E` is a float type, `E: int` an integer type, and `E: number` either,
@@ -341,7 +432,8 @@ Member  = Name, "::", Ident, [ "::", Ident ] ;
   variable has at most one.
 - **Variants and fields** keep their declared order. A variant's index is
   its position, and a field's index is its position.
-- **Prelude enums** are named `@std.Option` and `@std.Result`. Every
+- **Prelude enums** are named `@std.Option`, `@std.Result`, `@std.FileIoError` and
+  `@std.FileIoKind`. The prelude has no structs, layers, globals or modules. Every
   prelude item is `@std.<name>` in the IR (decision 241), and the `std`
   namespace is reserved (decision 215).
 - **A layer member** with `= @F` is initialized by function `@F`. A
@@ -359,11 +451,12 @@ layer @Lin[O] {
 ### Globals
 
 ```ebnf
-Global = NL, "global", SP, "@", Name, ":", SP, Type, [ SP, "untyped" ], SP, Location, SP, Body ;
+Global = "global", SP, "@", Name, ":", SP, Type, [ SP, "untyped" ], SP, Location, SP, Body ;
 ```
 
-A global's body computes its value once, in the global order. An
-`untyped` global holds a weak value (`{integer}` or `{float}`), and each
+A global's body computes its value once, in the global order, before `main`
+starts. An
+`untyped` global holds a weak value, so its type is `{integer}` or `{float}`, and each
 `global.get` converts it to the use's type.
 
 **No function that a global's body can reach reads that global or a later one**
@@ -397,21 +490,22 @@ global @A: {integer} untyped @3:1..3:15 {
 ### Functions
 
 ```ebnf
-Function = NL, "fn", SP, "@", ( Name | Member ), [ Params ], "(", [ FnParam, { ",", SP, FnParam } ], ")",
+Function = "fn", SP, "@", ( Name | Member ), [ Params ], "(", [ FnParam, { ",", SP, FnParam } ], ")",
            [ SP, "->", SP, Type ], [ Where ], [ SP, "tape" ], SP, Location, SP, Body ;
 FnParam  = "%", Ident, ":", SP, Type, [ SP, "size_of", SP, Ident ] ;
 Body     = "{", NL, { "  local", SP, Slot, ":", SP, Type, NL }, Region(1), "}", NL ;
 ```
 
 - **Brackets** declare the function's own variables (decision 242), bound
-  afresh at each call from the arguments: size variables (`B`), rank
-  variables (`..S`) and element-type variables (`dtype E`), then type
-  parameters (`type T`).
+  afresh at each call from the arguments: element-type variables (`dtype E`)
+  first, then size variables (`B`) and rank variables (`..S`) together, then type
+  parameters (`type T`). Type parameters are in source order, and the others in the
+  order the signature first names them.
 - **`size_of O`** marks an initializer's parameter that carries the
-  layer's size `O` (decision 240).
-- **No `->`** means the function returns `()`.
-- **`tape`** marks a function whose body contains a `grad`: a call records
-  a tape.
+  layer's size `O` (decision 240), an `i64`. No two parameters carry the same one.
+- **No `->`** means the function returns `()`, which is never written `-> ()`.
+- **`tape`** marks exactly the functions whose body contains a `grad`: a call
+  records a tape. A global's body has none.
 
 ```efe-ir
 fn @Lin::init::b[O](%O: i64 size_of O) -> tensor[f32; O] @7:5..7:40 {
@@ -432,12 +526,25 @@ Unit      = OpText, SP, Location, [ SP, "{" ] ;
 - **Lines.** Every op is one line. It defines a value and ends with
   `: type` and its location, unless its type is `()` and nothing reads its
   value. Then it omits `%n =` and the type, as `print`, `local.set`, `for`,
-  `while`, the terminators and an unused unit `if` do.
+  `while`, the terminators and an unused unit `if` do. So an op written with the
+  type `()` has a value that some op reads. A `const` without a type is
+  `const ()`. `local.set`, `check.call`, `for`, `while`
+  and the terminators never define a value. Only `const`, `global.get`, `local.get`,
+  `index`, `field`, `call`, `call.method`, `check`, `print`, `print_text`, `last`, `if`
+  and `match` can have the type `()`, so every other op always defines one.
 - **Regions.** An op with regions ends its line with `{`. Its regions
   follow, one level deeper, separated and closed as below, and the last
   closing `}` is at the op's own depth.
-- **Ends.** Every region ends in a terminator: `yield`, `return`,
-  `condition` or `unreachable`.
+- **Ends.** Every region ends in a terminator, and has none before its end:
+
+  | Region | Ends in |
+  |---|---|
+  | Every one | `unreachable`, or `return`: without a value where the function returns `()`, and with one otherwise |
+  | A function's or global's body | Only those |
+  | An `if`'s and a match arm's | Also `yield`: without a value where the op's type is `()`, `never` or left out, and with one otherwise |
+  | The right side of `and_then` or `or_else` | Also `yield` with a value |
+  | A loop's body | Also `yield` without a value |
+  | A `while`'s condition | Also `condition` |
 - **Order.** Ops run in text order, and an op's operands are evaluated
   before the op.
 
@@ -474,16 +581,31 @@ Arm     = Pattern, SP, "=>", SP, "{" ;
 Pattern = "@", Name, "::", Ident, [ "(", Bind, { ",", SP, Bind }, ")" ]
         | Alt, { SP, "|", SP, Alt } ;
 Bind    = Ident, ":", SP, Value, SP, ":", SP, Type ;   (* defines Value *)
-Alt     = "@", Name, "::", Ident | Integer | [ Integer ], "..", [ Integer ]
+Alt     = "@", Name, "::", Ident | Integer | Integer, "..", [ Integer ] | "..", Integer
         | "true" | "false" | String | "_" ;
 ```
 
-- **Selection.** The first arm whose pattern matches runs.
+- **Selection.** The first arm whose pattern matches runs. Arms are tried in order,
+  and the alternatives of an arm from left to right. Nothing after the first one that
+  matches is tried.
+- **Kinds.** A `match` has at least one arm. Its patterns other than `_` are of one
+  kind: variants of one enum, integers, `bool`s or strings. It is the kind of the
+  value's type, where that is known: an enum, an integer scalar, a `bool` or a
+  `str`. The kind of `unknown`, a type parameter, `never`, a scalar of unknown
+  element type and any tensor that isn't surely a scalar is not known. On a value of
+  any other type, every arm is `_`.
+- **Every value is covered.** One arm has `_`, or the arms name every variant of the
+  enum, every integer of the value's type, or both `bool`s. Integers whose type
+  isn't known and strings always need `_`.
 - **Variant patterns.** What is before `::` is the enum, and after it the
   variant. A variant arm binds the named fields, in field order,
   each as a new value with its type (decision 243).
 - **Ranges** include their start and exclude their end. A missing bound
-  is the matched type's own limit.
+  is the matched type's own limit. No range is empty, and an integer or a bound
+  is one that the value's type holds, or if that isn't known, one from the smallest
+  `i64` to the largest `u64`. Where the value's type isn't known, trying a number that
+  its type at run time can't hold is a runtime error. Trying a range tries each bound
+  that it has. A weak number can be compared with any of them.
 - **Values of other types.** A value of a type the arms don't cover can
   reach a `match` only in gradual code, and it is a runtime error.
 
@@ -497,23 +619,25 @@ Alt     = "@", Name, "::", Ident | Integer | [ Integer ], "..", [ Integer ]
 ## 9. Operations
 
 `OpText` is the operation's name, then its operands. In the table, `%a`,
-`%b` and `%i` are values. A runtime error stops the program and reports
-the op's location.
+`%b` and `%i` are values. Where it says one operand per field, member or parameter,
+there are exactly that many, and `%a, …` is at least one. A runtime error stops the
+program and reports the op's location. [What the operations compute](#what-the-operations-compute)
+has the details that don't fit in a row.
 
 | Spelling | Result | Meaning |
 |---|---|---|
 | `const K` | the line's type | A constant; see section 10. |
 | `global.get @G` | the line's type | Global `G`'s value. An untyped global's value is converted to the line's type, and a value that type can't hold is a runtime error. |
 | `dim %t, N` | the line's type | The size of dimension `N` of tensor `%t` (negative counts from the end), as a number. |
-| `dim.unbound S of L` | | A layer size nothing binds. It raises a runtime error naming it. It never occurs in a checked program. |
+| `dim.unbound S of L` | | A size `S` of layer `L` that nothing binds. `L` is written without `@`. It raises a runtime error naming it. It never occurs in a checked program. |
 | `neg %a`, `not %a` | operand's | `-a`. `not` is logical on `bool` and bitwise on integers. |
 | `add sub mul div rem pow matmul` | | Elementwise with trailing-dimension broadcasting, or `@` for `matmul`. Integer `div` truncates, and `rem` is the remainder of truncating division. Integer overflow and division by zero are runtime errors. |
 | `eq ne lt gt le ge` | `bool` tensor | Comparisons, elementwise. |
 | `and or` | `bool` tensor | `&&` and `||` on tensors: both sides evaluated, elementwise. |
 | `bitand bitor bitxor shl shr` | | On two integers of one type. `shl` discards bits pushed out, and `shr` is arithmetic on signed integers; the shift count may have any integer type. |
-| `convert %a` | the line's element type | Converts element by element, keeping the shape, as `f32(x)` does. Floats round to nearest-even. |
+| `convert %a` | the line's element type, or `str` | Converts element by element, keeping the shape, as `f32(x)` does. With type `str`, the text that `print` shows for the value, as `str(x)` gives. |
 | `adapt %a` | the line's type | Gives an adaptive local's weak value the line's type, as `global.get` does for an untyped global. A value the type can't hold is a runtime error. |
-| `array %a, …` | | Stacks equal-shaped items along a new first dimension. |
+| `array %a, …` | | Stacks equal-shaped items along a new first dimension. Where an operand isn't a tensor, which only gradual code can do, the result is a list of them, as `list.new` makes it. If every item is an `{integer}` and the line's type names no other element type, a value outside `i64` is a runtime error. |
 | `list.new %a, …` | `list[T]` | A list of the items in order. With no operands it is `[]`. |
 | `map.new %k: %v, …` | `map[K, V]` | A map of the pairs in order. With no operands it is `[:]`. |
 | `range %a..%b` | `range` | Either bound may be absent. The end is exclusive. |
@@ -521,10 +645,10 @@ the op's location.
 | `index_set %b[%i, …], %v` | `%b`'s | The value form of `b[i] = v`: `%b` with that element replaced. A map gains or replaces the key. On a list or map, see [items](#items). |
 | `field %b.f`, `field %b.?f` | | A struct field or layer member. `?f` means `%b`'s type is unknown, so the field is looked up by name at run time; there `T` on a tensor transposes. |
 | `field_set %b.f, %v`, `field_set %b.?f, %v` | `%b`'s | The value form of `b.f = v`: `%b` with that field or member replaced, checked as [members](#members) says. |
-| `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
+| `struct.new @S(%a, …)`, `layer.new @L(%a, …)` | `@S…`, `@L…` | A value of that declaration, with one operand per field or member, in declared order, each checked against its declared type: see [members](#members). |
 | `enum.new @E::V(%a, …)`, `enum.new @E::V` | `@E…` | Variant `V` of enum `E`, with its fields in declared order. |
 | `call @f(%a, …)` | `f`'s return | A call, with one operand per parameter. Weak arguments take the type the call settles on: see [calls](#calls). The result may be an [item](#reading-an-item). |
-| `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label. |
+| `call.method %b.m(label: %a, …)` | | A method call on a value of unknown type. The method is found by name at run time, and arguments are paired by position and label, positional ones first. No label is given twice, as in `print`. |
 | built-in name, then `%a, …`, then `opt: %v, …` | | A built-in call; see the list below. |
 | `print %a, …, label: %b, …` | `()` | Writes the arguments on one line, separated by single spaces, a labelled one as `label: value`, then a newline; positional arguments come first. With no operands it writes an empty line. Values are displayed as `efe run` displays them (a string without quotes). |
 | `grad %loss, wrt: %x` | `%x`'s | The gradient of the scalar `%loss` with respect to a tensor or a layer. |
@@ -533,13 +657,32 @@ the op's location.
 | `local.get $s`, `local.set $s, %v` | | Reads or writes a slot. A slot has one type, printed with it, and a `check %v, annotation` comes before a `local.set` of a value whose own type leaves something of that open (decision 261). |
 | `if %c {…} else {…}` | the line's type, or none | `%c` is a scalar `bool`. Each region yields the value (or leaves the function). The line's type is what every region guarantees, here and in `match`: a part one of them leaves open is unknown (decision 262). |
 | `match %v {…}` | the line's type, or none | Section 8. A binding is an [item](#reading-an-item) of the enum. |
-| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244). An item of a list is compared with it: see [reading an item](#reading-an-item). |
+| `for %i : T in %r {…}` | none | Runs the body for each integer of range `%r` (whose end must be set), or for each item of list `%r` as it was when the loop started. `%i`'s type is the range bounds' integer type or the list's element type (decision 244), and [loops](#loops) say what holds where the bounds have another type. An item of a list is compared with it: see [reading an item](#reading-an-item). |
 | `while {…} do {…}` | none | Runs the condition region; while its `condition` holds, runs the body. |
 | `and_then %l {…}`, `or_else %l {…}` | the line's type | `&&` and `||` where `%l`'s rank is unknown statically. A scalar `%l` short-circuits, and the right-hand region must then yield a scalar `bool`. A tensor `%l` runs the region and combines elementwise. |
 | `yield [%v]` | | Ends an `if`, `match` arm or short-circuit region with its value, or a loop body with none. |
-| `return [%v]` | | Leaves the function, from any depth. |
+| `return [%v]` | | Leaves the function, from any depth. `%v` is matched with the function's return type: see [calls](#calls). |
 | `condition %c` | | Ends a `while` condition region. |
 | `unreachable` | | Ends a region whose end can't be reached. |
+
+### Loops
+
+What a `for %i : T in %r` over a range does (decisions 297 and 298):
+
+- **`T` known.** `%i` is a `T` at each step. A type parameter counts as the type it stands
+  for in this call, or as `unknown` if nothing has bound it. The bounds may have other
+  integer types.
+- **`T` is `unknown`.** `%i` has the type of the bounds. Two bounds that have a type must
+  have the same one, or it is a runtime error, also for an empty range. A weak bound takes
+  the other's type, and `%i` is an `i64` if both are weak. A range value keeps the types of
+  its bounds, wherever it is held, so passing it through untyped code gives the same loop.
+- **The integers** go from the start, 0 if there is none, up to and including the end minus
+  one. If that is at least one integer, the first and the last must fit `%i`'s type.
+  Otherwise it is a runtime error before the first step. An empty range is never an error
+  because of its size, even if its bounds don't fit.
+
+So with `T` = `u8`, `253..256` runs three times, and `253..257` not at all. The last step can
+be the largest value of `T`, so a counter of type `T` must not be increased after it.
 
 ### Carried types
 
@@ -554,17 +697,36 @@ checks below read them.
   its type arguments; a layer, without its sizes; a list or map with what it
   carries. Any part may be unknown, and a size that is unknown is *open*,
   written `_`.
-- **When a value is made.** `list.new`, `map.new` and `enum.new` whose
-  line's type is closed give the value that type. A closed type names no
-  variable, constant size, `..`, `unknown`, unknown element type or weak
-  number; an unknown size `_` may appear and is carried as unknown. Any
-  other `list.new` or `map.new` joins the types of its operands, starting
-  from unknown. Any other `enum.new` starts from the arguments of its line's
-  type that are closed, and finds the rest from its fields. Two fields may give
-  one parameter different sizes only where the line's type says something for
-  it other than `unknown`.
+- **When a list or map is made.** `list.new` and `map.new` whose line's type is
+  closed give the value that type. A closed type names no variable, constant
+  size, `..`, `unknown`, unknown rank, unknown element type or weak number; an
+  unknown size `_` may appear and is carried as unknown. Any other `list.new` or `map.new` joins
+  the types of its operands, starting from unknown.
+
+  An empty list or map carries its item type only if the line that made it writes
+  that type in full: with no `unknown`, unknown rank, type parameter, element-type
+  variable, named size or rank variable in it. Only a size may be `_`. The rank is
+  unknown in `tensor[f32]`, and in a shape with `..`. One emptied by a slice
+  or `remove` keeps the type it carried. What carries nothing fits any type, and
+  keeps carrying nothing in any typed place until an item enters.
+- **When an enum is made.** A value of a generic enum carries something for each
+  type parameter by itself. What the line that made it writes for the parameter
+  counts first, if that is in full and no size in it is `_`. Otherwise it is what
+  the values of the fields that show the parameter carry. If no field shows it, as
+  in `Option.None` or for the second parameter of `Result.Ok`, it is nothing. What
+  carries nothing fits any type, and keeps carrying nothing in any typed place.
+
+  Two fields may give one parameter different sizes only where the line's type says
+  something for it other than `unknown`. The parameter then carries an open size.
+
+  In both rules, the name of a struct or an enum without brackets counts as if its
+  sizes were written as `_` and its type arguments as `unknown`. The name of a layer is
+  always in full, although it never shows its sizes.
 - **When it changes.** Adding or replacing an item joins the carried type
-  with the item's.
+  with the item's. Where that gives weak numbers in the container a type, they
+  are converted to it, and one that can't be is a runtime error. The item, key or
+  value that a write replaces is converted with the others first, so with 300 in
+  `l[0]`, writing the `u8` 1 to `l[0]` is an error too.
 - **Joining.** An unknown part takes the other's. Two sizes that differ, or of
   which one is open, become open. A weak integer takes any number type, a weak float any
   float type, and a weak integer with a weak float is a weak float. Any
@@ -584,9 +746,34 @@ declared with that parameter have.
   converts the weak ones that meet it (decision 268): an integer to any
   number type, a float to a float type. One that can't become it is a runtime
   error that names the argument and the type. The order of the arguments
-  doesn't matter. Where `f`'s bound is `float` and only weak integers meet
-  the variable, it is `f32`. Where only weak arguments could settle a
-  variable and it has no such bound, they stay weak.
+  doesn't matter. Where only weak arguments could settle a type variable `T`,
+  they stay weak, and so do their items, as in `list[T]`.
+- **Weak arguments alone.** Where no argument with a type of its own settles an
+  element-type variable `E`, the weak arguments that meet it settle it together
+  (decision 314):
+  - If one of them is a float, `E` is `f32`. It is `f64` only if a finite value
+    is beyond the finite range of `f32`, so that it doesn't round to a finite
+    `f32`. Lost precision doesn't count, and neither do infinities and NaN.
+  - If all are integers and `f` doesn't bound `E` by `float`, `E` is `i64`. It is
+    `u64` only if one is above the range of `i64`. If another is negative, no type
+    holds both, and that is a runtime error.
+  - If all are integers and `f` bounds `E` by `float`, `E` is `f32`. If `f` bounds
+    it by `int`, a float is a runtime error.
+  - A weak integer that `div` gives can't become a float here either. Where `E` is
+    a float type, it is a runtime error.
+
+  Then every such argument has the element type `E`. The order of the arguments
+  doesn't matter.
+- **Weak items.** Weak items of a list, map, enum or struct count like weak
+  arguments wherever the parameter's type names `E`. They help to settle `E`, and
+  they then have that type. The order of the items doesn't matter.
+
+  An empty container that carries no item type settles nothing; one that carries a
+  type counts as its items would. If it carries a type such as `u8`, it counts like
+  an argument with a type of its own: it settles `E`, and the weak arguments take
+  that type. If it carries only a weak type, there is no value that could need more:
+  a weak integer counts as one that fits `i64`, and a weak float as one that fits
+  `f32`.
 - **`check.call`** comes before a `call` when the static types of its
   arguments don't prove it: one leaves open what its parameter's type
   carries, two that meet one type variable leave an element type or a rank
@@ -595,6 +782,15 @@ declared with that parameter have.
   one binding of `f`'s variables for the call. A tensor binds the sizes, the
   rank and the element type its parameter names; so does what a list, map, enum
   or struct carries, where it isn't open. A mismatch is a runtime error.
+- **Leaving `f`.** `return %v` matches `%v` with `f`'s return type, whatever type
+  `%v` is printed with, as a member is matched in step 2 [below](#members), with the
+  binding of the call: a size it names must be the one the arguments gave, and an
+  unbound one is bound. A weak number takes the return type's element type. This
+  includes the weak items of a list, map, enum or struct. A mismatch is a runtime
+  error at the `return`. No `check` is printed for the kind, the element type or
+  the sizes, only for what a value carries. Where the static types prove all of it,
+  a backend can leave the comparison out. In a global's body a `check %v,
+  annotation` does this instead.
 - **A result only its context types.** `let n: i64 = cast(%u)` with `fn
   @cast[type T](%x: unknown) -> T` is a `call … : unknown` and then a `check
   …, annotation : i64`, since no argument says what `T` is.
@@ -616,6 +812,9 @@ the arguments whose types name it carry, joined. The value's kind, element type
 and rank must agree with that, and a weak number is converted to it. The sizes
 aren't compared here, but the call's result is. A parameter no argument names
 is what the first such check makes it.
+
+A `check` converts the weak items of a list, map, enum or struct like a weak
+number.
 
 ```efe
 fn pick[type T](a: T, x) -> T { x }
@@ -648,8 +847,9 @@ fn pick[type T](a: T, x) -> T { x }
      again;
    - a list, map or enum must be of `D`'s kind or declaration, and the type
      it carries is matched to `D`'s arguments in the same way. A part of
-     the carried type that is unknown matches anything. The items aren't
-     looked at;
+     the carried type that is unknown matches anything. Apart from weak
+     items, which a `check` or a `return` converts, the items aren't looked
+     at;
    - `str`, `()`, `range` and `bool` must be the same type, and `unknown` or
      a type parameter matches any value.
 3. A struct's type parameter must be one thing in all its members, as in
@@ -721,10 +921,13 @@ unknown item type.
 **A container may leave a size open.** The type a list, map or enum carries can
 have `_` where its printed type names a size, and so can a struct whose size only
 a container in it knows. `check`, `check.call` and the entry of a function let
-it pass, since the items may all fit and nobody has looked. An empty container
-and `@std.Option::None` go further: they carry nothing for their item type.
-These are the only two exceptions to the rule that a value fits its printed
-type.
+it pass, since the items may all fit and nobody has looked. An empty list or map can go
+further and carry nothing for its item type, and so can an enum for a type parameter
+that no field shows, or whose fields carry nothing. An empty list or map keeps a `_` that
+its line writes, but an enum doesn't take one: made as
+`@std.Option[tensor[f32; _]]`, `@std.Option::None` carries nothing. See [carried
+types](#carried-types). These are the only exceptions to the rule that a value fits its
+printed type.
 
 ### Reading an item
 
@@ -841,7 +1044,8 @@ parameters as declared in `std/prelude.efe`:
   spec).
 
 Options are labelled `axis`, `mean`, `std`, `low`, `high` and
-`temperature`, after the positional operands:
+`temperature`, after the positional operands. Each is given at most once, in the
+order the source gives them:
 
 ```efe-ir
   %1 = normal %Q, %Q, std: %0 : tensor[f32; Q, Q] @11:41..11:63
@@ -865,6 +1069,168 @@ Other spellings in context:
 ```efe-ir
   %2 = grad %1, wrt: %model : @Lin @11:13..11:35
 ```
+
+### What the operations compute
+
+**Operands of two types.** `add` and the other elementwise ops need one element type
+on both sides, except:
+
+- a weak number takes the other side's type before the op: an integer any number
+  type, a float a float type. One that the type can't hold is a runtime error;
+- two weak numbers give a weak one, a `{float}` if either is. They compute as `i64`
+  (or `u64` for a result above it) and as `f64`;
+- a typed scalar can stand beside a tensor with a rank where both are integers or
+  both are floats, and the result has the tensor's element type. The scalar isn't
+  converted to that type first. Arithmetic uses its value as described below, and
+  only the result must fit. A comparison is exact: 0.1 as an `f64` doesn't equal
+  0.1 as an `f32`.
+
+Any other pair is a runtime error. Integers and floats never mix, and `bool` meets
+only `bool`.
+
+**The type of a weak integer.** Its value alone decides: it is an `i64` if that holds it,
+and otherwise a `u64`, whatever it was computed from. A weak tensor is a `u64` one only if
+an element needs it. `not`, `shl` and `shr` use the type of their first operand by that
+rule. `index_set` into a weak tensor uses the tensor's type before the write, and a value
+that this type can't hold is a runtime error. `neg`, `abs`, `sum`, `max`, `min` and
+`matmul` of weak integers alone compute exactly, and one of the two types must hold the
+whole result.
+
+Only `convert` makes a float from a weak integer that `div` gives. Anywhere else, one
+that would have to become a float is a runtime error. But the options `mean`, `std`,
+`low`, `high` and `temperature` take a number of any type by its value. The same holds
+for a weak integer that `add`, `sub`, `mul`, `div`, `rem`, `pow`, `bitand`, `bitor` or
+`bitxor` computes with such a one on either side, `shl` or `shr` with one on the left,
+or `neg`, `not`, `round`, `floor`, `ceil` or `reshape` from one. It also holds for a
+tensor that was one before an `index_set`, whatever is written into it. One that is
+only handed on, as by a variable, a call or an item of a list, stays what it is. What
+any other operation gives, such as `abs`, `sum`, `maximum`, `matmul`, `array`, or
+`index` on a tensor, may become a float.
+
+**Broadcasting.** The shapes are equal, one side is a scalar, or the shape of lower
+rank is the end of the other's. A size of 1 isn't stretched: `expand` does that.
+
+**`matmul`** of `[…, n, k]` and `[…, k, m]` gives `[…, n, m]`. A left side of rank 1 is a
+row and a right side of rank 1 a column, and the result doesn't have that dimension. The
+dimensions before the last two are combined as in broadcasting, so a batch dimension of
+size 1 isn't stretched. A scalar on either side is a runtime error.
+
+**Floats** compute in `f32`, or in `f64` where the result is `f64`: each operand is
+converted to that first, and each result is rounded once to
+the element type, to nearest with ties to even. `matmul` and the reductions
+accumulate in that wider type and round once. Each product is rounded to that type before
+it is added, so no multiplication and addition are fused into one. `matmul` and `unembed`
+add their products to `0.0`, so a result whose products are all `-0.0` is `0.0`.
+
+**Special values.** For zeros, infinities, NaN and arguments outside the domain, `exp`,
+`log`, `sqrt`, `sin`, `cos`, `tanh` and `pow` of floats give what Annex F of the C standard
+says, in the `f32` or `f64` they compute in. The result is then rounded to the element type
+like any other. So `pow(1, y)` and `pow(x, 0)` are 1 even when the other operand is a quiet
+NaN, and `log(0)` is -infinity, which becomes -448 in `f8e4m3`.
+
+**Integers** compute exactly, and a result outside the type is a runtime error, that of
+`neg` too. So is a negative power. `shl` and `shr` need a count from 0 to the width
+less one.
+
+**Strings.** `add` joins two. The comparisons order them by code point. `index` with an
+integer is a byte, a `u8`, and with a range the text between two byte offsets, which
+must not be inside a character. `len` is the number of bytes.
+
+**Comparing values with parts.** `eq` and `ne` of two structs, enums, lists or maps give one
+`bool`. Structs are equal if their fields are, enums if they are the same variant with equal
+fields, lists if they have the same length and equal items, and maps if they have the same
+keys with equal values, in any order. Parts that are numbers compare as scalars do: a NaN
+equals nothing, and `0.0` equals `-0.0`. The first difference decides, and what comes after it
+isn't looked at. Lists and maps of different lengths differ before any item is looked at. Two
+parts of different kinds, declarations or number types are a runtime error, if the comparison
+reaches them. So are two parts that `eq` doesn't compare: tensors of rank 1 or more, ranges,
+`()` and layers.
+
+The keys of two maps are looked at before any value, and a key that only one of them has is a
+difference. The values then follow in the left map's order, each one completely before the
+next. Keys of different kinds, declarations or number types differ, which is no error. A weak
+integer equals a typed one of the same value. `eq` compares what two keys hold, and not the
+types they carry. So two empty lists, two `Option.None`, or `Result.Ok(v: 1)` of
+`Result[i64, u8]` and of `Result[i64, str]` are equal, although a lookup of one in the other's
+map is a runtime error.
+
+**The keys of a map.** `index`, `get`, `has` and `remove` on a map take only the keys that
+`index_set` could store in it. Any other key is a runtime error, whether or not the map
+holds an equal number. The one exception is a weak integer that the map's key type can't
+hold, also inside a key: the map doesn't have that key.
+
+**The order of a map.** A map keeps its entries in the order their keys were first added, which
+`keys`, `values` and `print` follow. Replacing a value keeps the key's place. Removing a key and
+adding it again puts it at the end. In `map.new`, a key that comes twice keeps its first place
+and its last value.
+
+**Indices** count from 0 and must be in range, as must both ends of a slice, with the
+start not after the end. None counts from the end. An `axis` and the number of a `dim`
+do: -1 is the last.
+
+**`convert`** between floats rounds to nearest with ties to even. What is too large
+becomes infinity, or in `f8e4m3`, which has none, 448 with its sign. An integer becomes the
+nearest value of a float type, rounded once, with ties to even. One that is too large becomes
+infinity, or 448 in `f8e4m3`, with its sign. A float becomes an
+integer by dropping its fraction. NaN, or a value outside the integer type, is a
+runtime error, and so is an integer that a narrower type can't hold. `true` is 1, and
+every number but 0 is `true`.
+
+**Built-ins that the prelude doesn't declare.** The checker types these by rules of its
+own. A size, an index, a count and an axis are integer scalars.
+
+| Operands | Options | Result |
+|---|---|---|
+| `len %x` | `axis` | The size of a tensor's dimension `axis`, 0 without it; the length of a list, map or string |
+| `transpose %x`, `transpose %x, %a, %b` | | `%x` with its last two dimensions, or `%a` and `%b`, swapped |
+| `reshape %x, %d, …` | | The elements in the same order, with those sizes and as many elements |
+| `expand %x, %d, …` | | `%x` stretched to those sizes: a size of 1 repeats, and dimensions may be added in front |
+| `zeros %d, …`, `ones %d, …` | | A float tensor of those sizes |
+| `normal %d, …` | `mean` (0), `std` (1) | Draws from a normal distribution |
+| `uniform %d, …` | `low` (0), `high` (1) | Draws from `low` up to but not including `high` |
+| `randint %low, %high, %n` | | `%n` `i64`s from `%low` up to but not including `%high` |
+| `sample %logits` | `temperature` (1) | One index for each row of the last dimension, with probability `softmax(%logits / temperature)` |
+| `maximum %a, %b`, `minimum %a, %b` | | Elementwise, with operands as for `add`; NaN if either is |
+| `sum`, `mean`, `max`, `min`, `norm`, `argmax`, `softmax` of `%x` | `axis` | Without `axis`, as declared in the prelude. With it, along that dimension, which the result doesn't have, but for `softmax` |
+| `remove %m, %k` of a map | | `%m` without the key `%k`; a missing key is a runtime error. The prelude declares only the list's form. On an operand of type `unknown`, the value decides which form it is: `%k` may have any type, and the line's type is `unknown` |
+| `norm %layer` | | The square root of the sum of the squares of its `param`s, an `f32` |
+| `load_idx %path` | | An IDX file as a tensor |
+| `load_bytes %path` | | A file's bytes, a `tensor[u8; _]` |
+| `print_text %x` | | Prints a `u8` scalar or row as `print` does its text, with U+FFFD for bytes that aren't UTF-8 |
+| `parameters %layer, …` | | Always a runtime error, kept for an older form of `grad` |
+| `parse %s` | | The value that the string `%s` writes, of the line's type; other text is a runtime error |
+| `format %v, %spec` | | The text of `%v` by the spec: `[[fill] align] ["0"] [width] ["." precision] [type]`, with an `align` of `<`, `>` or `^` and a `type` of `x`, `X`, `b` or `o` |
+
+`round` takes ties to even. `max`, `min` and `argmax`, with and without `axis`, take the
+first of equal numbers, and `maximum` and `minimum` their first operand. So
+`max([0.0, -0.0])` and `minimum(0.0, -0.0)` are 0.0. A NaN wins over every number.
+`max`, `min` and `argmax` of nothing are runtime errors. `sum` of nothing is 0, or 0.0 for
+floats, `norm` of nothing is 0.0, and `mean` of nothing is NaN, for an empty tensor and along
+an empty `axis`. A `sum` of something starts from its first element, so `sum([-0.0])` is
+-0.0. `gelu` is `0.5 x (1 + tanh(√(2/π)
+(x + 0.044715 x³)))`.
+
+**Random numbers.** Every draw comes from one stream, in program order: xoshiro256**
+seeded through SplitMix64.
+
+**Gradients.** `max` and `min` give the gradient to the first of ties, `maximum` and
+`minimum` split it, and `relu` and `abs` have slope 0 at 0.
+
+**Limits.** An implementation may limit how many calls and blocks are open at once, to no
+fewer than 1,000 calls and 5,000 blocks. One more is a runtime error at that op. A block is a
+region of an `if`, a `match` arm, a loop's condition or body, or the right side of `and_then` or
+`or_else`. `main` isn't counted as a call, and neither is a global's body. The Rust
+interpreter's limits are exactly these.
+
+**The program.** It runs `main` after the globals. `main` has no parameter, or one of type
+`list[str]`, the program's arguments, and returns `()` or a `@std.Result`. The exit
+status is 0, also for a `Result.Ok` whatever it holds, 4 for a `Result.Err`, whose value
+is printed on stderr, and 3 after a runtime error.
+
+**Left to the reference interpreter.** This document doesn't fix the last bits of the
+math functions, the order in which a reduction or `matmul` adds, the algorithm that turns the
+stream into draws, how `print` lays out a value, or the text of an error. The Rust
+interpreter defines them.
 
 ### Bits and wrapping
 
@@ -950,15 +1316,17 @@ What that outermost call returns is no longer followed. No other type is followe
 
 ```ebnf
 Const   = Integer | Float | "true" | "false" | String | "()" ;
-Float   = [ "-" ], Nat, [ ".", Nat ], [ ( "e" | "E" ), [ "+" | "-" ], Nat ] ;
+Float   = [ "-" ], Digits, ( ".", Digits, [ Exp ] | Exp ) ;
+Exp     = ( "e" | "E" ), [ "+" | "-" ], Digits ;
 String  = '"', { Char | Escape }, '"' ;
 Escape  = "\\", ( '"' | "\\" | "n" | "t" | "r" | "0" | "u{", Hex, "}" ) ;
 ```
 
 **Numbers.** The digits of a numeric constant are an exact decimal
-value. An integer constant is a whole number, possibly negative. A float
-constant is the source literal's text without underscores, with a leading
-`-` when the source negated it. The line's type says what the value
+value. An integer constant is a whole number, possibly negative, with no leading
+zero, and zero is `0`, never `-0`. A float constant has a point or an exponent. It
+is the source literal's text without underscores, with a leading `-` when the
+source negated it, so `00.50` and `1E+5` stay as they are. The line's type says what the value
 becomes. An integer constant can have a float type, from `1` where a float
 is expected or from `1_f32`. It is that whole number, rounded as below:
 
@@ -1011,7 +1379,7 @@ range:
   ranges below, as `\u{h}`, where `h` is lowercase hexadecimal with no
   leading zeros.
 
-Every other character appears as itself.
+Every other character appears as itself, and no character is escaped another way.
 
 | Invisible ranges escaped as `\u{…}` |
 |---|
@@ -1021,8 +1389,28 @@ Every other character appears as itself.
   %0 = const "tab\there \"quoted\" back\\slash zero\u{200b}width" : str @15:5..15:57
 ```
 
-## 11. Facts a reader derives
+## 11. What a reader checks, and facts it derives
 
+**Checked.** A reader rejects a file that breaks a rule of sections 2 to 8, but those
+listed below and where one says otherwise. Of sections 9 and 10 it checks the spelling, that every name
+exists, the number of operands where a declaration fixes it, the options' names, and
+that `struct.new`, `layer.new` and `enum.new` have the type they make.
+
+**Not checked.** The rest of sections 9 and 10 also holds in every file that `efe ir`
+writes, and a backend relies on it, but a reader need not check it:
+
+- the type an op's result has, such as that of `call`, `field`, `local.get`,
+  `global.get` or `eq`, and the types and the number of a built-in's operands;
+- that a constant has a value of its type;
+- where `check`, `check.call`, `adapt`, `.?f` and `call.method` are used, and that a
+  range a `for` runs over has an end;
+- that every branch of an `if` or `match` of type `never` leaves the function, and
+  that `unreachable` follows it;
+- where `own` is used, and the parameters that `size_of` marks;
+- an uppercase first letter of an element-type variable;
+- that a constant a type names as a size is an integer.
+
+**Derived.**
 These follow from the text by fixed rules, without scope reasoning:
 
 - **Callees and globals.** A call's callee is the function of that name,
@@ -1065,6 +1453,16 @@ The prelude's source offsets are printed as `@std:` locations instead.
 
 ## 13. Versions
 
-`efe-ir 1` is frozen when PR 5's reader round-trips every golden. After
-that, any change to the grammar or to the meaning of a form, including an
-added form, requires a new version number and a new document.
+`efe-ir 1` is frozen. The reader in Efe, `compiler/ir_check.efe`, reads every golden
+and prints it back byte for byte.
+
+A new form, a removed form and a changed form each need `efe-ir 2`: a new number in
+the header and a new document, `efe-ir-2.md`. So does any change to what a form
+means. In this document only the wording may still get clearer, where the meaning
+stays the same.
+
+`crates/efe_ir/tests/efe-ir-1/` holds what was frozen: a copy of the goldens, and a
+list of every form with the grammar above. They change only with `efe-ir 2`. Tests
+compare the list with the compiler and with this document, and the reader must read
+every copy and print it back exactly. The compiler may still lower a program to
+other ops of `efe-ir 1` than it does today.

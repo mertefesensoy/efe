@@ -197,6 +197,31 @@ fn a_constant_waits_however_it_needs_another() {
         (include_str!("efe/constants/nested_layers.efe"), "3 3\n"),
         (include_str!("efe/constants/pattern.efe"), "1 3\n"),
         (include_str!("efe/constants/size_expr.efe"), "7 3\n"),
+        (
+            include_str!("efe/constants/method_only_in_main.efe"),
+            "3 4\n",
+        ),
+        (include_str!("efe/constants/pattern_binding.efe"), "7 3 3\n"),
+        (include_str!("efe/constants/route_call.efe"), "3 3\n"),
+        (include_str!("efe/constants/route_get.efe"), "4 3\n"),
+        (
+            include_str!("efe/constants/route_layout.efe"),
+            "Box(x: [1.0, 1.0, 1.0]) 3\n",
+        ),
+        (include_str!("efe/constants/route_method.efe"), "3 3\n"),
+        (
+            include_str!("efe/constants/route_method_first.efe"),
+            "3 3\n",
+        ),
+        (
+            include_str!("efe/constants/route_method_repeat.efe"),
+            "3 3\n",
+        ),
+        (
+            include_str!("efe/constants/route_size.efe"),
+            "[1.0, 1.0, 1.0] 3\n",
+        ),
+        (include_str!("efe/constants/some_independent.efe"), "2 3\n"),
     ];
     for (src, out) in programs {
         assert_eq!(run(src), out, "{src}");

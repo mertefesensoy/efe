@@ -497,7 +497,17 @@ fn keep_mark(t: &Tensor, mut out: Tensor) -> Result<Tensor, Fail> {
 /// tensor is made through this check, so for any live tensor the product of
 /// any of its sizes fits a `usize`: strides, block lengths and a reduction's
 /// result count can then be multiplied without overflow.
+///
+/// Each size alone must fit an `i64`, which `len` gives, so that of an empty tensor too
+/// (decision 300).
 pub fn element_count(shape: &[usize]) -> Result<usize, Fail> {
+    if shape.iter().any(|&d| i64::try_from(d).is_err()) {
+        return Err(Fail::new(format!(
+            "a dimension of a tensor is at most {}, so none has the shape {}",
+            i64::MAX,
+            shape_text(shape)
+        )));
+    }
     let nonzero = shape
         .iter()
         .filter(|&&d| d != 0)
@@ -592,6 +602,42 @@ impl Tensor {
         matches!(self.dtype(), ElemType::Num(d) if !is_float(d))
     }
 
+    /// The type a weak integer or a tensor of them has, by its numbers alone (decision 313):
+    /// `i64` if that holds them all, and `u64` if not. `None` for anything else.
+    ///
+    /// The *stored* type doesn't say it. A slice of a `u64` tensor or a write into one can
+    /// leave numbers that an `i64` holds. An `i64` is always right.
+    #[must_use]
+    #[inline]
+    pub fn weak_int_type(&self) -> Option<Dtype> {
+        if !self.weak || !self.is_int() {
+            return None;
+        }
+        let small = self.dtype() == ElemType::Num(Dtype::I64) || self.fits_i64();
+        Some(if small { Dtype::I64 } else { Dtype::U64 })
+    }
+
+    /// True if an `i64` holds each integer of a tensor of another type.
+    #[cold]
+    #[inline(never)]
+    fn fits_i64(&self) -> bool {
+        with_tensor_elements!(read = self.i128_at; {
+            (0..self.len()).all(|i| {
+                crate::work::compared();
+                i64::try_from(read(i)).is_ok()
+            })
+        })
+    }
+
+    /// True if a finite element is beyond the finite range of an `f32`: it would round to
+    /// an infinity. Lost digits don't count, and neither do infinities and NaN.
+    #[must_use]
+    pub fn needs_f64(&self) -> bool {
+        with_tensor_elements!(read = self.f64_at; {
+            (0..self.len()).any(|i| !float_holds(read(i), Dtype::F32))
+        })
+    }
+
     /// The value of an integer scalar, if it is one.
     #[must_use]
     pub fn as_int(&self) -> Option<i128> {
@@ -610,7 +656,8 @@ impl Tensor {
         (self.shape().is_empty() && self.dtype() == ElemType::Bool).then(|| self.bool_at(0))
     }
 
-    /// The type a weak value takes when nothing else decides: `i64` or `f32`.
+    /// The type a weak value takes when nothing else decides: `i64` or `f32`, or `u64` or
+    /// `f64` for what those don't hold. The result is never weak.
     #[must_use]
     pub fn settled(&self) -> Self {
         if !self.weak || self.dtype() == ElemType::Bool {
@@ -618,14 +665,10 @@ impl Tensor {
         }
         // A float is an `f32`, or an `f64` when `f32` can't hold it, as a
         // weak integer is an `i64`, or a `u64` above that (choice 24).
-        let to = if !self.is_float() {
-            Dtype::I64
-        } else if with_tensor_elements!(read = self.f64_at; {
-            (0..self.len()).all(|i| float_holds(read(i), Dtype::F32))
-        }) {
-            Dtype::F32
-        } else {
-            Dtype::F64
+        let to = match self.weak_int_type() {
+            Some(d) => d,
+            None if self.needs_f64() => Dtype::F64,
+            None => Dtype::F32,
         };
         convert(self, ElemType::Num(to))
             .and_then(|out| keep_mark(self, out))
@@ -953,6 +996,16 @@ pub fn same_values(a: &Value, b: &Value) -> bool {
     true
 }
 
+/// A range's bounds: exact, for a `u64` past the largest `i64` too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RangeVal {
+    pub start: Option<i128>,
+    pub end: Option<i128>,
+    /// The integer types of the bounds, of which a loop variable of unknown type
+    /// takes one (decision 297). `None` for a bound that is missing or weak.
+    pub types: [Option<Dtype>; 2],
+}
+
 /// A runtime value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -973,7 +1026,7 @@ pub enum Value {
     /// A map (Stage G3c).
     Map(Rc<crate::map::MapVal>),
     /// A range: `a..b`, either end missing.
-    Range(Rc<(Option<i64>, Option<i64>)>),
+    Range(Rc<RangeVal>),
     /// `()`.
     Unit,
     /// A part whose value moved out (C10, decision 122): nothing reads it
@@ -1009,7 +1062,8 @@ pub fn type_text(v: &Value, name: &dyn Fn(DefId) -> String) -> String {
         Value::Map(_) => "map".to_owned(),
         Value::Range(..) => "range".to_owned(),
         Value::Unit => "()".to_owned(),
-        Value::Moved(_) => "<moved>".to_owned(),
+        // No op gets one as an operand (`Interp::get`), and `==` stops at one.
+        Value::Moved(_) => "a value that moved".to_owned(),
     }
 }
 
@@ -1047,7 +1101,9 @@ pub fn shape_text(shape: &[usize]) -> String {
 ///   ±inf (`f8e4m3` saturates at ±448), decision 69.
 /// - Float to integer: toward zero; NaN or a value out of the target's range
 ///   is an error (decision 68).
-/// - Integer to integer: out of range is an error. Integer to float rounds.
+/// - Integer to integer: out of range is an error.
+/// - Integer to float: rounded once to nearest, ties to even; overflow as between
+///   floats.
 /// - To `bool`: nonzero is true. From `bool`: 0 or 1.
 pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
     let from = t.dtype();
@@ -1075,7 +1131,9 @@ pub fn convert(t: &Tensor, to: ElemType) -> Result<Tensor, Fail> {
                 });
                 match d {
                     Dtype::F32 => Data::F32(v.iter().map(|x| *x as f32).collect()),
-                    _ => Data::from_f64(d, v.iter().map(|x| *x as f64).collect()),
+                    Dtype::F64 => Data::F64(v.iter().map(|x| *x as f64).collect()),
+                    // These are rounded from an `f64`, which must not round first.
+                    _ => Data::from_f64(d, v.iter().map(|x| round::int_to_odd(*x)).collect()),
                 }
             }
         }

@@ -18,6 +18,12 @@
 //! index that then changes, and from another index that may be the same
 //! (decision 190). The nested statements are 57 to 60 since.
 //!
+//! All three tests also keep a copy of a whole variable in an immutable `let`
+//! and put it back later: after a part was read and written, in one branch
+//! only, in a loop, or never. Before, each copy that went back had been in a
+//! `let mut`, which is a variable of its own, so the tests couldn't find F19:
+//! a part that moved out before the copy was made came back as `<moved>`.
+//!
 //! `EFE_MOVEFUZZ` sets the count (400 by default), `EFE_MOVEFUZZ_SEED` the
 //! seed: `$env:EFE_MOVEFUZZ = "100000"; cargo test --release -p efe_interp
 //! --test movefuzz -- --nocapture`.
@@ -37,11 +43,87 @@ impl R {
     }
 }
 
+/// The immutable copies of whole variables that a program can still name, so
+/// that one can go back where the program is then, in a block inside the
+/// copy's too.
+#[derive(Default)]
+struct Copies {
+    /// How many names there are so far: each is used once in a program.
+    names: u32,
+    /// Each copy in scope: its number and the variable it is of.
+    live: Vec<(u32, &'static str)>,
+}
+
+impl Copies {
+    fn name(&mut self) -> u32 {
+        self.names += 1;
+        self.names
+    }
+
+    /// `let c = root;`
+    fn keep(&mut self, root: &'static str, out: &mut String) -> u32 {
+        let c = self.name();
+        write!(out, "let c{c} = {root}; ").unwrap();
+        self.live.push((c, root));
+        c
+    }
+
+    /// `root = c;` for a copy in scope, if there is one; `pb` counts the times
+    /// it ran.
+    fn put_back(&self, r: &mut R, out: &mut String) -> bool {
+        if self.live.is_empty() {
+            return false;
+        }
+        let (c, root) = self.live[usize::try_from(r.n(self.live.len() as u64)).expect("small")];
+        write!(out, "{root} = c{c}; pb = pb + 1; ").unwrap();
+        true
+    }
+
+    /// Reads a part (`read`), keeps a copy of `root`, writes the part
+    /// (`write`), and puts the copy back always, in one branch, in one pass of a
+    /// loop, or not at all.
+    fn around(&mut self, r: &mut R, root: &'static str, read: &str, write: &str, out: &mut String) {
+        let q = self.name();
+        // The read before the copy, or after it.
+        let first = r.n(4) > 0;
+        if first {
+            write!(out, "let r{q} = {read}; ").unwrap();
+        }
+        let c = self.keep(root, out);
+        if !first {
+            write!(out, "let r{q} = {read}; ").unwrap();
+        }
+        let write = write.replace("READ", &format!("r{q}"));
+        let back = format!("{root} = c{c}; pb = pb + 1;");
+        match r.n(8) {
+            0..=2 => write!(out, "{write} {back}"),
+            3 => write!(out, "{write} if pb % 2 == {} {{ {back} }}", r.n(2)),
+            4 => write!(
+                out,
+                "{write} if pb % 2 == {} {{ {root} = {root}; }} else {{ {back} }}",
+                r.n(2)
+            ),
+            5 => write!(
+                out,
+                "for x{q} in 0..3 {{ {write} if x{q} == {} {{ {back} }} }}",
+                r.n(3)
+            ),
+            6 => write!(
+                out,
+                "{write} match pb % 3 {{ 0 | 1 => {{ {back} }} _ => {{}} }}"
+            ),
+            _ => write!(out, "{write}"),
+        }
+        .unwrap();
+    }
+}
+
 const HEADER: &str = "let BUCKETS = 2;
 let TYPED_BUCKETS: i64 = 2;
 struct In { s: str; }
 struct MS { m: map[str, list[str]]; }
 struct St { out: str; n: i64; inner: In; w: tensor[f32; 4]; }
+struct En { t: Tok; o: Option[str]; i: In; }
 fn emit(out: str, p: str) -> str { out + p }
 fn step2(st: St) -> St { St(out: st.out + \"x\", n: st.n + 1, inner: st.inner, w: st.w) }
 fn step1(st: St) -> St { let mut s = st; s.out = s.out + \"y\"; s }
@@ -60,8 +142,132 @@ fn addl(xs: list[str], x: str) -> list[str] { push(xs, x) }
 fn hide(x) -> _ { x }
 ";
 
-fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
-    let choices = if depth < 2 { 94 } else { 88 };
+/// The parts of the variables in [`program`], each with its variable, how it is
+/// read, and writes to it that may use what was read (`READ`).
+const PARTS: [(&str, &str, [&str; 3]); 14] = [
+    (
+        "st",
+        "st.out",
+        [
+            "st.out = READ + \"x\";",
+            "st.out = emit(st.out, a);",
+            "st.out = b;",
+        ],
+    ),
+    (
+        "st",
+        "st.inner.s",
+        [
+            "st.inner.s = READ + \"x\";",
+            "st.inner = o;",
+            "st.inner.s = a;",
+        ],
+    ),
+    (
+        "st",
+        "st.inner",
+        [
+            "st.inner = grow(READ, \"g\");",
+            "st.inner.s = b;",
+            "st.inner = o;",
+        ],
+    ),
+    (
+        "st",
+        "st.w",
+        ["st.w = bump(READ);", "st.w[1] = 5.0;", "st.w = w;"],
+    ),
+    (
+        "o",
+        "o.s",
+        ["o.s = READ + \"x\";", "o.s = a;", "o = grow(o, b);"],
+    ),
+    (
+        "en",
+        "en.t",
+        [
+            "en.t = Tok.Word(s: label(READ), n: n);",
+            "en.t = t;",
+            "en.t = Tok.End;",
+        ],
+    ),
+    (
+        "en",
+        "en.o",
+        [
+            "en.o = Option.Some(v: getg(READ, a) + \"x\");",
+            "en.o = Option.None;",
+            "en.o = wrapg(b);",
+        ],
+    ),
+    (
+        "en",
+        "en.i.s",
+        ["en.i.s = READ + \"x\";", "en.i = o;", "en.i.s = b;"],
+    ),
+    (
+        "ll",
+        "ll[0]",
+        [
+            "ll[0] = push(READ, a);",
+            "ll[0] = [];",
+            "ll[k] = push(ll[k], b);",
+        ],
+    ),
+    (
+        "ll",
+        "ll[k]",
+        [
+            "ll[k] = push(READ, a);",
+            "ll[1 - k] = l;",
+            "ll[k] = push(ll[k], b);",
+        ],
+    ),
+    (
+        "mask",
+        "mask[n & 7]",
+        [
+            "mask[n & 7] = push(READ, a);",
+            "mask[n & 7] = l;",
+            "mask[1] = push(mask[1], b);",
+        ],
+    ),
+    (
+        "mg",
+        "get_or(mg, b, [])",
+        [
+            "mg[b] = push(READ, a);",
+            "mg[b] = l;",
+            "mg[a] = push(get_or(mg, a, []), b);",
+        ],
+    ),
+    (
+        "ms",
+        "get_or(ms.m, \"g\", [])",
+        [
+            "ms.m[\"g\"] = push(READ, a);",
+            "ms.m = mg;",
+            "ms.m[\"g\"] = l;",
+        ],
+    ),
+    (
+        "ms",
+        "ms.m",
+        [
+            "ms.m[a] = push(get_or(READ, a, []), b);",
+            "ms.m = mg;",
+            "ms.m = [:];",
+        ],
+    ),
+];
+
+/// The variables of [`program`] with parts, and one that has none that can move
+/// out: a `str`.
+const ROOTS: [&str; 9] = ["st", "o", "en", "ll", "mask", "mg", "ms", "w", "a"];
+
+fn stmt(r: &mut R, depth: u32, keeps: &mut u32, copies: &mut Copies, out: &mut String) {
+    let choices = if depth < 2 { 100 } else { 94 };
+    let scope = copies.live.len();
     match r.n(choices) {
         0 => out.push_str("a = a + \"x\";"),
         1 => out.push_str("a = emit(a, b);"),
@@ -201,43 +407,70 @@ fn stmt(r: &mut R, depth: u32, keeps: &mut u32, out: &mut String) {
                 "match get(mc, a) { Option.Some(v) => { mi[v] = push(get_or(mi, v, []), b); hk = hk + 1; } Option.None => {} }",
             );
         }
-        88 | 89 => {
+        // F19: a copy of a whole variable in an immutable `let`, which goes back.
+        88..=90 => {
+            let (root, read, writes) = PARTS[usize::try_from(r.n(14)).expect("small")];
+            let write = writes[usize::try_from(r.n(3)).expect("small")];
+            copies.around(r, root, read, write, out);
+        }
+        91 => {
+            copies.keep(ROOTS[usize::try_from(r.n(9)).expect("small")], out);
+        }
+        92 => {
+            if !copies.put_back(r, out) {
+                out.push_str("en.t = t; print(en);");
+            }
+        }
+        93 => {
+            let (_, read, writes) = PARTS[usize::try_from(r.n(14)).expect("small")];
+            let write = writes[usize::try_from(r.n(3)).expect("small")];
+            let q = copies.name();
+            let write = write.replace("READ", &format!("r{q}"));
+            write!(out, "let r{q} = {read}; {write}").unwrap();
+        }
+        94 | 95 => {
             write!(out, "if len(a) % 3 == {} {{ ", r.n(3)).unwrap();
             for _ in 0..1 + r.n(3) {
-                stmt(r, depth + 1, keeps, out);
+                stmt(r, depth + 1, keeps, copies, out);
                 out.push(' ');
             }
+            copies.live.truncate(scope);
             out.push_str("} else { ");
             for _ in 0..r.n(3) {
-                stmt(r, depth + 1, keeps, out);
+                stmt(r, depth + 1, keeps, copies, out);
                 out.push(' ');
             }
+            copies.live.truncate(scope);
             out.push('}');
         }
-        90 | 91 => {
+        96 | 97 => {
             out.push_str("match t { Tok.Word(s, ..) => { a = a + s; ");
             for _ in 0..r.n(3) {
-                stmt(r, depth + 1, keeps, out);
+                stmt(r, depth + 1, keeps, copies, out);
                 out.push(' ');
             }
+            copies.live.truncate(scope);
             out.push_str("} Tok.Pair(b: y, ..) => { ");
             for _ in 0..r.n(3) {
-                stmt(r, depth + 1, keeps, out);
+                stmt(r, depth + 1, keeps, copies, out);
                 out.push(' ');
             }
+            copies.live.truncate(scope);
             out.push_str("b = b + y.out; } _ => { ");
             for _ in 0..r.n(2) {
-                stmt(r, depth + 1, keeps, out);
+                stmt(r, depth + 1, keeps, copies, out);
                 out.push(' ');
             }
+            copies.live.truncate(scope);
             out.push_str("} }");
         }
         _ => {
             write!(out, "for i{depth} in 0..{} {{ ", 1 + r.n(3)).unwrap();
             for _ in 0..1 + r.n(4) {
-                stmt(r, depth + 1, keeps, out);
+                stmt(r, depth + 1, keeps, copies, out);
                 out.push(' ');
             }
+            copies.live.truncate(scope);
             out.push('}');
         }
     }
@@ -251,17 +484,22 @@ fn program(r: &mut R) -> String {
     for k in 0..6 {
         writeln!(s, "    let mut k{k} = \"\";").unwrap();
     }
+    s.push_str(
+        "    let mut en = En(t: Tok.End, o: Option.None, i: In(s: \"e\"));\n    let mut pb = 0;\n",
+    );
     s.push_str("    let mut hv = 0;\n    let mut hk = 0;\n");
     let mut keeps = 0;
+    let mut copies = Copies::default();
     for _ in 0..4 + r.n(14) {
         s.push_str("    ");
-        stmt(r, 0, &mut keeps, &mut s);
+        stmt(r, 0, &mut keeps, &mut copies, &mut s);
         s.push('\n');
     }
     s.push_str("    print(a, b, n, w, kw, o.s, st.out, st.n, st.inner.s, st.w, ks.out, ks.inner.s, ks.w);\n");
     s.push_str("    print(len(k0), len(k1), len(k2), len(k3), len(k4), len(k5), k0, k5);\n");
     s.push_str("    print(t, m, mk, len(l), len(ll[0]), len(ll[1]), k);\n");
-    s.push_str("    print(\"binding keys\", hv, hk);\n");
+    s.push_str("    print(\"binding keys\", hv, hk);\n    print(\"put back\", pb);\n");
+    s.push_str("    print(en, st);\n");
     s.push_str("    print(mc, mg, km, ms.m, mi, ll[0], ll[1], mask);\n}\n");
     s
 }
@@ -272,6 +510,7 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     };
     let broken = efe_ir::verify(&module);
     assert!(broken.is_empty(), "{broken:#?}\n{src}");
+    common::keep_ir(&module, src);
     common::sound(&module, src, options);
     let run = std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -295,6 +534,14 @@ fn result(src: &str, options: &Options) -> Result<String, String> {
     }
 }
 
+/// True if the program that printed `out` put a kept copy back.
+fn copy_went_back(out: &str) -> bool {
+    out.lines()
+        .find_map(|l| l.strip_prefix("put back "))
+        .expect("every program prints its count")
+        != "0"
+}
+
 fn env(name: &str) -> Option<u64> {
     std::env::var(name).ok().and_then(|v| v.parse().ok())
 }
@@ -315,6 +562,8 @@ fn random_programs_run_the_same_with_moves_off() {
     // Programs in which a write at a match binding's item, and at the
     // binding itself, ran at least once (decision 252).
     let (mut item_keys, mut binding_keys) = (0, 0);
+    // Programs in which a kept copy went back (F19).
+    let mut put_back = 0;
     for i in 0..count {
         let src = program(&mut r);
         if src.contains("for y in l { mg[y]") || src.contains("for q in keys(mg)") {
@@ -338,13 +587,18 @@ fn random_programs_run_the_same_with_moves_off() {
             let (items, bindings) = ran.split_once(' ').expect("two counts");
             item_keys += u64::from(items != "0");
             binding_keys += u64::from(bindings != "0");
+            put_back += u64::from(copy_went_back(out));
             ok += 1;
         } else {
             errs += 1;
         }
     }
     eprintln!(
-        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different; {loop_keys} write at a loop variable's key; a write ran at a match binding's item in {item_keys}, at the binding itself in {binding_keys}"
+        "{count} programs (seed {seed}): {ok} same output, {errs} same error, {nolower} did not lower, 0 different; {loop_keys} write at a loop variable's key; a write ran at a match binding's item in {item_keys}, at the binding itself in {binding_keys}; a kept copy went back in {put_back}"
+    );
+    assert!(
+        put_back > count / 10,
+        "a kept copy went back in only {put_back}"
     );
     assert_eq!(nolower, 0, "every generated program lowers");
     assert!(ok > count * 9 / 10, "only {ok} ran to the end");
@@ -358,7 +612,11 @@ struct Out[N] { i: In[N]; w: tensor[f32; N]; l: list[tensor[f32; N]]; k: i64; }
 struct Gen[type T] { v: T; l: list[T]; m: map[i64, T]; o: Option[T]; n: i64; }
 struct Both[N, type T] { g: Gen[T]; x: tensor[f32; N]; l: list[list[T]]; }
 struct Key[type K] where K: key { k: K; l: list[K]; }
-layer Lay { param w: tensor[f32; _, O]; param b: tensor[f32; O]; }
+layer Lay {
+    param w: tensor[f32; _, O]; param b: tensor[f32; O];
+    fn back(self, x, c: bool) -> Lay { let mut s = self; let a = s.w; let k = s; s.w = x; if c { s = k; } print(sum(a)); s }
+    fn turn(self, x, c: bool) -> Lay { let mut s = self; for i in 0..3 { let a = s.b; let k = s; s.b = x; s.b = a + s.b; if c == (i == 1) { s = k; } } s }
+}
 fn u(x) -> _ { x }
 fn vecs(n: i64) -> list[tensor[f32; _]] { [ones(n)] }
 fn out(n: i64) -> Out[_] { Out(i: In(a: ones(n), n: 1), w: ones(n), l: vecs(n), k: 0) }
@@ -414,7 +672,8 @@ fn fitting_value(r: &mut R, kind: char) -> &'static str {
     fits[usize::try_from(r.n(fits.len() as u64)).expect("small")]
 }
 
-/// A path of a program's variables, with what kind of value it holds.
+/// A path of a program's variables, which starts with the variable's name, and what
+/// kind of value it holds.
 const PATHS: [(&str, char); 25] = [
     ("p.i.a", 't'),
     ("p.i", 's'),
@@ -443,9 +702,51 @@ const PATHS: [(&str, char); 25] = [
     ("p.i.a[0]", 'n'),
 ];
 
-fn sized_stmt(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
+/// The variables of a program with sizes.
+const SIZED_ROOTS: [&str; 7] = ["p", "g", "b", "k", "y", "c", "h"];
+
+/// The variable that the path `p` starts at.
+fn root_of(roots: &[&'static str], p: &str) -> &'static str {
+    let name = p.split(['.', '[']).next();
+    roots
+        .iter()
+        .copied()
+        .find(|r| Some(*r) == name)
+        .expect("a path of a variable")
+}
+
+/// A copy of a variable that is kept, or one that goes back.
+fn copy_stmt(r: &mut R, roots: &[&'static str], copies: &mut Copies, out: &mut String) {
+    if r.n(3) == 0 || !copies.put_back(r, out) {
+        let root = roots[usize::try_from(r.n(roots.len() as u64)).expect("small")];
+        copies.keep(root, out);
+    }
+}
+
+fn sized_stmt(r: &mut R, depth: u32, names: &mut u32, copies: &mut Copies, out: &mut String) {
     let path = |r: &mut R| PATHS[usize::try_from(r.n(25)).expect("small")];
-    match r.n(if depth < 2 { 14 } else { 11 }) {
+    match r.n(if depth < 2 { 18 } else { 15 }) {
+        // F19: a copy of a whole variable that goes back.
+        11 | 12 => {
+            let (p, kind) = path(r);
+            let value = if r.n(3) == 0 {
+                "READ"
+            } else {
+                fitting_value(r, kind)
+            };
+            let write = format!("{p} = u({value});");
+            copies.around(r, root_of(&SIZED_ROOTS, p), p, &write, out);
+        }
+        13 => copy_stmt(r, &SIZED_ROOTS, copies, out),
+        // A method that does the same with its `self`.
+        14 => write!(
+            out,
+            "y = y.{}(u({}), {});",
+            pick(r, &["back", "turn"]),
+            pick(r, &["ones(2, 3)", "zeros(2, 3)", "ones(3)", "zeros(3)"]),
+            pick(r, &["true", "false"])
+        )
+        .unwrap(),
         0..=2 => {
             let (p, _) = path(r);
             write!(out, "let q{names} = {p};").unwrap();
@@ -486,38 +787,41 @@ fn sized_stmt(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
             ["c = p; p = out(2);", "h = g;", "p = c;", "g = h;"]
                 [usize::try_from(r.n(4)).expect("small")],
         ),
-        11 => {
+        15 => {
             out.push_str("if u(true) { ");
-            sized_stmts(r, depth + 1, names, out);
+            sized_stmts(r, depth + 1, names, copies, out);
             out.push_str(" } else { ");
-            sized_stmts(r, depth + 1, names, out);
+            sized_stmts(r, depth + 1, names, copies, out);
             out.push_str(" }");
         }
-        12 => {
+        16 => {
             out.push_str("for j in 0..2 { ");
-            sized_stmts(r, depth + 1, names, out);
+            sized_stmts(r, depth + 1, names, copies, out);
             out.push_str(" }");
         }
         _ => {
             out.push_str("match g.o { Option.Some(v) => { print(v); ");
-            sized_stmts(r, depth + 1, names, out);
+            sized_stmts(r, depth + 1, names, copies, out);
             out.push_str(" } Option.None => {} }");
         }
     }
     out.push('\n');
 }
 
-fn sized_stmts(r: &mut R, depth: u32, names: &mut u32, out: &mut String) {
+fn sized_stmts(r: &mut R, depth: u32, names: &mut u32, copies: &mut Copies, out: &mut String) {
+    let scope = copies.live.len();
     for _ in 0..=r.n(3) {
-        sized_stmt(r, depth, names, out);
+        sized_stmt(r, depth, names, copies, out);
     }
+    copies.live.truncate(scope);
 }
 
 fn sized_program(r: &mut R) -> String {
     let mut body = String::new();
     let mut names = 0;
+    let mut copies = Copies::default();
     for _ in 0..3 + r.n(6) {
-        sized_stmt(r, 0, &mut names, &mut body);
+        sized_stmt(r, 0, &mut names, &mut copies, &mut body);
     }
     let (v, l) = [
         ("1", "[2]"),
@@ -529,7 +833,7 @@ fn sized_program(r: &mut R) -> String {
     ][usize::try_from(r.n(6)).expect("small")];
     // The parameters' types leave sizes and type arguments open.
     format!(
-        "{SIZED}fn go(p0: Out[_], g0: Gen[_], b0: Both[_, _], k0: Key[_], y0: Lay, li: list[i64], lu: list[u8], ls: list[str]) {{\nlet mut p = p0;\nlet mut g = g0;\nlet mut b = b0;\nlet mut k = k0;\nlet mut y = y0;\nlet mut c = p;\nlet mut h = g;\n{body}}}\nfn main() {{\ngo(out(2), Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.Some(v: {v}), n: 1), Both(g: Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.None, n: 1), x: ones(2), l: [{l}]), Key(k: 1, l: [2]), Lay(w: ones(2, 3), b: ones(3)), [1, 2], [3, 4], [\"s\"]);\n}}\n"
+        "{SIZED}fn go(p0: Out[_], g0: Gen[_], b0: Both[_, _], k0: Key[_], y0: Lay, li: list[i64], lu: list[u8], ls: list[str]) {{\nlet mut p = p0;\nlet mut g = g0;\nlet mut b = b0;\nlet mut k = k0;\nlet mut y = y0;\nlet mut c = p;\nlet mut h = g;\nlet mut pb = 0;\n{body}print(\"put back\", pb);\nprint(y);\n}}\nfn main() {{\ngo(out(2), Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.Some(v: {v}), n: 1), Both(g: Gen(v: {v}, l: {l}, m: [1: {v}], o: Option.None, n: 1), x: ones(2), l: [{l}]), Key(k: 1, l: [2]), Lay(w: ones(2, 3), b: ones(3)), [1, 2], [3, 4], [\"s\"]);\n}}\n"
     )
 }
 
@@ -538,7 +842,7 @@ fn sized_structs_and_layers_run_the_same_with_moves_off() {
     let count = env("EFE_MOVEFUZZ").unwrap_or(400).max(400);
     let seed = env("EFE_MOVEFUZZ_SEED").unwrap_or(0x9E37_79B9_7F4A_7C15);
     let mut r = R(seed);
-    let (mut ran, mut stopped, mut uncompiled) = (0, 0, 0);
+    let (mut ran, mut stopped, mut uncompiled, mut put_back) = (0, 0, 0, 0);
     for _ in 0..count {
         let src = sized_program(&mut r);
         if efe_ir::lower_source(&src).is_none() {
@@ -555,16 +859,17 @@ fn sized_structs_and_layers_run_the_same_with_moves_off() {
         };
         let still = result(&src, &plain);
         assert_eq!(moved, still, "seed {seed}\n{src}");
-        if moved.is_ok() {
+        if let Ok(out) = &moved {
+            put_back += u64::from(copy_went_back(out));
             ran += 1;
         } else {
             stopped += 1;
         }
     }
     eprintln!(
-        "{count} programs with sizes (seed {seed}): {ran} ran, {stopped} stopped, {uncompiled} don't compile"
+        "{count} programs with sizes (seed {seed}): {ran} ran, {stopped} stopped, {uncompiled} don't compile; a kept copy went back in {put_back} of those that ran"
     );
-    assert!(ran > count / 20 && stopped > count / 20);
+    assert!(ran > count / 20 && stopped > count / 20 && put_back > count / 40);
 }
 
 /// Untyped numbers inside structs, lists and maps (decision 292). They take the
@@ -835,11 +1140,34 @@ fn key_loop(r: &mut R, q: u32, out: &mut String) {
     out.push('}');
 }
 
-fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut String) {
+/// The variables of a program with untyped numbers.
+const UNTYPED_ROOTS: [&str; 8] = ["g", "b", "l", "m", "r", "w", "d", "n"];
+
+fn untyped_stmts(
+    r: &mut R,
+    depth: u32,
+    names: &mut u32,
+    copies: &mut Copies,
+    typed: u64,
+    out: &mut String,
+) {
+    let scope = copies.live.len();
     for _ in 0..=r.n(3) {
         let (p, kind) = PLACES[usize::try_from(r.n(43)).expect("small")];
         let q = *names;
-        match r.n(if depth < 2 { 25 } else { 12 }) {
+        match r.n(if depth < 2 { 29 } else { 12 }) {
+            // F19: a copy of a whole variable that goes back.
+            25..=27 => {
+                let value = value_of(r, kind, typed);
+                let write = if r.n(2) == 0 {
+                    format!("{p} = {value};")
+                } else {
+                    let c = change(r, p, kind, typed);
+                    format!("{c} {p} = READ;")
+                };
+                copies.around(r, root_of(&UNTYPED_ROOTS, p), p, &write, out);
+            }
+            28 => copy_stmt(r, &UNTYPED_ROOTS, copies, out),
             16..=18 => {
                 *names += 1;
                 same_loop(r, q, typed, out);
@@ -889,33 +1217,34 @@ fn untyped_stmts(r: &mut R, depth: u32, names: &mut u32, typed: u64, out: &mut S
             .unwrap(),
             12 | 13 => {
                 out.push_str("if u(k == 0) { ");
-                untyped_stmts(r, depth + 1, names, typed, out);
+                untyped_stmts(r, depth + 1, names, copies, typed, out);
                 out.push_str(" } else { ");
-                untyped_stmts(r, depth + 1, names, typed, out);
+                untyped_stmts(r, depth + 1, names, copies, typed, out);
                 out.push_str(" }");
             }
             14 => {
                 write!(out, "for i{q} in 0..2 {{ ").unwrap();
                 *names += 1;
-                untyped_stmts(r, depth + 1, names, typed, out);
+                untyped_stmts(r, depth + 1, names, copies, typed, out);
                 write!(out, " k = i{q}; }}").unwrap();
             }
             _ => {
                 out.push_str("match g.o { Option.Some(v) => { print(v); ");
-                untyped_stmts(r, depth + 1, names, typed, out);
+                untyped_stmts(r, depth + 1, names, copies, typed, out);
                 out.push_str(" } Option.None => {} }");
             }
         }
         out.push('\n');
     }
+    copies.live.truncate(scope);
 }
 
 fn untyped_program(r: &mut R) -> String {
-    let (mut body, mut names) = (String::new(), 0);
+    let (mut body, mut names, mut copies) = (String::new(), 0, Copies::default());
     // How rare a typed number is: a program that meets one early stops early.
     let typed = [4, 12, 40][usize::try_from(r.n(3)).expect("small")];
     for _ in 0..2 + r.n(3) {
-        untyped_stmts(r, 0, &mut names, typed, &mut body);
+        untyped_stmts(r, 0, &mut names, &mut copies, typed, &mut body);
     }
     let mut n = || number(r, 40);
     let (g, b, l, m) = (
@@ -955,7 +1284,7 @@ fn untyped_program(r: &mut R) -> String {
         number(r, 40),
     );
     format!(
-        "{UNTYPED}fn go(g0: G[_], b0: B[_], l0: list[_], m0: map[i64, _], r0: list[list[_]], w0: W[_], d0: D[_, _], n0: N[_, _]) {{\nlet mut g = g0; let mut b = b0; let mut l = l0; let mut m = m0; let mut r = r0; let mut w = w0; let mut d = d0; let mut n = n0; let mut k = 0;\n{body}}}\nfn main() {{\ngo({g}, {b}, {l}, {m}, list2({l}, list1(u(9))), {w}, {d}, {deep});\n}}\n"
+        "{UNTYPED}fn go(g0: G[_], b0: B[_], l0: list[_], m0: map[i64, _], r0: list[list[_]], w0: W[_], d0: D[_, _], n0: N[_, _]) {{\nlet mut g = g0; let mut b = b0; let mut l = l0; let mut m = m0; let mut r = r0; let mut w = w0; let mut d = d0; let mut n = n0; let mut k = 0; let mut pb = 0;\n{body}print(\"put back\", pb);\n}}\nfn main() {{\ngo({g}, {b}, {l}, {m}, list2({l}, list1(u(9))), {w}, {d}, {deep});\n}}\n"
     )
 }
 
@@ -969,6 +1298,7 @@ fn untyped_numbers_run_the_same_with_moves_off() {
         ..Options::default()
     };
     let (mut ran, mut stopped, mut misfit, mut uncompiled) = (0, 0, 0, 0);
+    let mut put_back = 0;
     for _ in 0..count {
         let src = untyped_program(&mut r);
         if efe_ir::lower_source(&src).is_none() {
@@ -982,7 +1312,10 @@ fn untyped_numbers_run_the_same_with_moves_off() {
         let still = result(&src, &plain);
         assert_eq!(moved, still, "seed {seed}\n{src}");
         match moved {
-            Ok(_) => ran += 1,
+            Ok(out) => {
+                put_back += u64::from(copy_went_back(&out));
+                ran += 1;
+            }
             Err(e) => {
                 stopped += 1;
                 misfit += u64::from(e.contains("holds only") || e.contains("largest finite"));
@@ -990,7 +1323,7 @@ fn untyped_numbers_run_the_same_with_moves_off() {
         }
     }
     eprintln!(
-        "{count} programs with untyped numbers (seed {seed}): {ran} ran, {stopped} stopped, {misfit} of them at a number that doesn't fit, {uncompiled} don't compile"
+        "{count} programs with untyped numbers (seed {seed}): {ran} ran, {stopped} stopped, {misfit} of them at a number that doesn't fit, {uncompiled} don't compile; a kept copy went back in {put_back} of those that ran"
     );
-    assert!(ran > count / 20 && misfit > count / 20);
+    assert!(ran > count / 20 && misfit > count / 20 && put_back > count / 40);
 }

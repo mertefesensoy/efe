@@ -31,8 +31,9 @@ use std::rc::Rc;
 use efe_parser::ElemType;
 
 use crate::carried::RtTy;
+use crate::error::Fail;
 use crate::misfits::{Cache, Was};
-use crate::value::{Value, list::Items};
+use crate::value::{Tensor, Value, list::Items};
 
 /// FNV-1a's offset basis and prime, 64 bits.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -157,15 +158,22 @@ impl MapVal {
 
     /// Sets `key` to `val`: a key already there keeps its place; a new one
     /// goes at the end (decision 163).
-    pub(crate) fn insert(&mut self, key: Value, val: Value) {
+    ///
+    /// Fails, with the map as it was, if a part of `key` moved out: such a key equals none,
+    /// so the map would get the same key twice ([`Fail::moved`]). Only a new key can have
+    /// lost a part, since [`key_eq`] never finds one that did.
+    pub(crate) fn insert(&mut self, key: Value, val: Value) -> Result<(), Fail> {
         if let Some(e) = self.find(&key) {
             self.put(e, val);
-            return;
+            return Ok(());
+        }
+        let (h, moved) = hash_and_moved(&key);
+        if moved {
+            return Err(Fail::moved());
         }
         if (self.entries.len() + 1) * 2 > self.table.len() {
             self.rebuild((self.len + 1) * 2);
         }
-        let h = hash(&key);
         let e = self.entries.len();
         if let Some(of) = self.misfits.known() {
             of.entry(None);
@@ -173,6 +181,7 @@ impl MapVal {
         self.entries.push(Some((key, val)));
         self.len += 1;
         self.place(h, e);
+        Ok(())
     }
 
     /// Removes `key`; false if it wasn't there.
@@ -285,6 +294,12 @@ fn slot_of(h: u64, mask: usize) -> usize {
 /// FNV-1a over the key's encoding (see the module docs).
 #[must_use]
 pub fn hash(key: &Value) -> u64 {
+    hash_and_moved(key).0
+}
+
+/// [`hash`], and true if the walk met a part that moved out, as [`holds_moved`] says.
+fn hash_and_moved(key: &Value) -> (u64, bool) {
+    let mut moved = false;
     let mut h = FNV_BASIS;
     let mut feed = |bytes: &[u8]| {
         for b in bytes {
@@ -295,6 +310,8 @@ pub fn hash(key: &Value) -> u64 {
     let mut work: Vec<&Value> = vec![key];
     while let Some(v) = work.pop() {
         match v {
+            // Never a key, but a lookup in untyped code can ask for one.
+            Value::Tensor(t) if t.len() == 0 => feed(&[9]),
             Value::Tensor(t) if t.dtype() == ElemType::Bool => {
                 feed(&[2, u8::from(t.i128_at(0) != 0)]);
             }
@@ -329,21 +346,59 @@ pub fn hash(key: &Value) -> u64 {
                     }
                 }
             }
+            Value::Moved(_) => {
+                moved = true;
+                feed(&[9]);
+            }
             _ => feed(&[9]),
         }
     }
-    h
+    (h, moved)
 }
 
-/// Two keys equal: by value, whatever their element types' weak marks.
+/// True if a part of `key` moved out, which only a wrong move analysis can cause
+/// ([`crate::error::Fail::moved`]). A walk like [`hash`]'s.
+#[must_use]
+pub fn holds_moved(key: &Value) -> bool {
+    let mut work: Vec<&Value> = vec![key];
+    while let Some(v) = work.pop() {
+        match v {
+            Value::Moved(_) => return true,
+            Value::Enum(e) => work.extend(e.fields.iter()),
+            Value::Struct(a) => work.extend(a.fields.iter()),
+            Value::List(l) => {
+                if let Items::Values(v) = &l.items {
+                    work.extend(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Two numbers in a key equal: scalars of one type and one value. An integer without a type
+/// yet equals the same integer of any type. A float is never in a key (decision 163).
+fn number_eq(p: &Tensor, q: &Tensor) -> bool {
+    let typed = p.dtype() == q.dtype()
+        || ((p.weak || q.weak) && p.dtype() != ElemType::Bool && q.dtype() != ElemType::Bool);
+    typed
+        && !p.is_float()
+        && !q.is_float()
+        && p.shape().is_empty()
+        && q.shape().is_empty()
+        && p.i128_at(0) == q.i128_at(0)
+}
+
+/// Two keys equal: by type and value, whatever their element types' weak marks (decision
+/// 305). Two empty lists are equal, and two variants without a value, whatever they carry.
 #[must_use]
 pub fn key_eq(a: &Value, b: &Value) -> bool {
     let mut work: Vec<(&Value, &Value)> = vec![(a, b)];
     while let Some((x, y)) = work.pop() {
         match (x, y) {
             (Value::Tensor(p), Value::Tensor(q)) => {
-                let bools = (p.dtype() == ElemType::Bool, q.dtype() == ElemType::Bool);
-                if bools.0 != bools.1 || p.i128_at(0) != q.i128_at(0) {
+                if !number_eq(p, q) {
                     return false;
                 }
             }
@@ -378,7 +433,7 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
                     (Items::I64(nums), Items::Values(vals))
                     | (Items::Values(vals), Items::I64(nums)) => {
                         if !nums.iter().zip(vals).all(|(&n, v)| {
-                            v.tensor().and_then(|t| t.as_int()) == Some(i128::from(n))
+                            v.tensor().is_some_and(|t| number_eq(t, &Tensor::i64(n)))
                         }) {
                             return false;
                         }
@@ -394,7 +449,7 @@ pub fn key_eq(a: &Value, b: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Agg, EnumVal, ListVal, Tensor};
+    use crate::value::{Agg, EnumVal, ListVal};
     use efe_resolve::DefId;
 
     fn int(n: i64) -> Value {

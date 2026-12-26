@@ -14,7 +14,8 @@
 //!
 //! `EFE_ORDERFUZZ` sets the count (400 by default), `EFE_ORDERFUZZ_SEED` the seed.
 //! `EFE_ORDERFUZZ_SHOW` prints the first programs, and `EFE_SOUND` runs them in the
-//! soundness mode too.
+//! soundness mode too. `EFE_IR_DUMP` names a folder for the IR of each, swapped
+//! globals included: `….early.ir` where the verifier objects.
 
 mod common;
 
@@ -23,8 +24,10 @@ use std::fmt::Write;
 
 use efe_check::CheckErrorKind;
 use efe_interp::{Options, Stop};
-use efe_ir::{Module, OpKind, Region};
+use efe_ir::Module;
 use efe_resolve::Sources;
+
+use common::swapped::neighbours_swapped;
 
 struct R(u64);
 impl R {
@@ -879,31 +882,13 @@ struct Seen {
     swaps: [usize; 2],
 }
 
-/// Gives every `global.get` in `region` the global's new place.
-fn renumber(region: &mut Region, a: u32, b: u32) {
-    for op in &mut region.ops {
-        match &mut op.kind {
-            OpKind::GlobalGet(g) if g.0 == a => g.0 = b,
-            OpKind::GlobalGet(g) if g.0 == b => g.0 = a,
-            OpKind::If {
-                then_region,
-                else_region,
-                ..
-            } => {
-                renumber(then_region, a, b);
-                renumber(else_region, a, b);
-            }
-            _ => {}
-        }
-    }
-}
-
 /// The verifier objects to two neighbouring globals the other way round exactly
 /// when the second needs the first.
 fn swap_neighbours(
     p: &Program,
     needs: &HashMap<Node, Vec<Node>>,
     module: &Module,
+    sources: &Sources,
     seen: &mut Seen,
 ) -> Result<(), String> {
     let number = |name: &str| -> usize {
@@ -913,17 +898,17 @@ fn swap_neighbours(
     for i in 1..p.consts.len() {
         let (a, b) = (&module.globals[i - 1].name, &module.globals[i].name);
         let needed = reached(needs, Node::Const(number(b))).contains(&Node::Const(number(a)));
-        let mut m = module.clone();
-        m.globals.swap(i - 1, i);
-        for f in &mut m.functions {
-            renumber(&mut f.body, i as u32 - 1, i as u32);
-        }
+        let m = neighbours_swapped(module, i - 1);
         let broken = efe_ir::verify(&m);
         if broken.is_empty() == needed {
             return Err(format!(
                 "`{b}` before `{a}`: needed {needed}, but the verifier says {broken:?}"
             ));
         }
+        common::keep_text(
+            || efe_ir::print_sources(&m, sources),
+            if needed { ".early" } else { "" },
+        );
         seen.swaps[usize::from(!needed)] += 1;
     }
     Ok(())
@@ -1006,7 +991,8 @@ fn compare(p: &Program, sources: &Sources, seen: &mut Seen) -> Result<(), String
     if !broken.is_empty() {
         return Err(format!("the verifier: {}", broken[0]));
     }
-    swap_neighbours(p, &needs, &module, seen)?;
+    common::keep_text(|| efe_ir::print_sources(&module, sources), "");
+    swap_neighbours(p, &needs, &module, sources, seen)?;
     let want = match p.output() {
         Err(No::Long) => {
             seen.skipped += 1;

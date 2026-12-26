@@ -1,0 +1,7 @@
+efe-ir 1
+
+struct @S[N, type _T] { a: tensor[f32; N], b: _T, c: list[_] }
+
+fn @f[dtype tr, dtype _E, dtype E, N, own, ..S, type _T, type tra](%x: tr, %y: str, %z: _T, %w: _E, %_: list[tra], %v: tensor[_; own, N], %u: _, %t: tensor[tr; ..S], %s: tr) @1:1..9:2 {
+  return @1:1..1:9
+}

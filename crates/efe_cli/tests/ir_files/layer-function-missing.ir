@@ -1,0 +1,5 @@
+efe-ir 1
+
+layer @L {
+  fn go = @L::go
+}

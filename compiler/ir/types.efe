@@ -1,0 +1,678 @@
+// Reading types and sizes (specification, section 6), and which types fit.
+//
+// A type is read once per text: its end is found first, and a text that was
+// read before under the same variables gives the same number. A type is read
+// without recursion, since types nest without limit.
+
+import ir.source;
+import ir.token;
+import ir.words;
+import ir.module as m;
+
+/// What a layout declares, which `@Q[N, T]` needs before `Q` itself is read.
+pub struct Head { sizes: i64; args: i64; is_layer: bool; }
+
+/// The state of reading types.
+pub struct Reader {
+    c: source.Cursor;
+    types: list[m.Type];
+    /// The number of a type, by what it is made of.
+    ids: map[str, i64];
+    /// The numbers of the layouts and globals, by name, all known before the
+    /// first type is read.
+    layouts: map[str, i64];
+    heads: list[Head];
+    globals: map[str, i64];
+    /// The variables a type may name here.
+    scope: map[str, m.VarKind];
+    /// The types read before, by their text: `closed` without variables, and
+    /// `seen` under the variables of `scope`.
+    closed: map[str, i64];
+    seen: map[str, i64];
+    /// Whether the text being read names a variable.
+    named: bool;
+    /// The types around the one being read.
+    open: list[Open];
+    /// What was read last.
+    ty: m.TypeId;
+    dim: m.Dim;
+    /// False while a type's arguments are still to be read.
+    whole: bool;
+}
+
+/// A type whose arguments are being read: `want` of them.
+pub struct Open { head: Outer; args: list[m.TypeId]; want: i64; }
+pub enum Outer { List, Map, Named(layout: i64, own: bool, sizes: list[m.Dim], text: str) }
+
+pub fn start(src: str) -> Reader {
+    Reader(
+        c: source.start(src),
+        types: [m.Type.Unit, m.Type.Unknown],
+        ids: ["()": m.UNIT, "unknown": m.UNKNOWN],
+        layouts: [:],
+        heads: [],
+        globals: [:],
+        scope: [:],
+        closed: [:],
+        seen: [:],
+        named: false,
+        open: [],
+        ty: m.TypeId(n: 0),
+        dim: m.Dim.Unknown,
+        whole: true,
+    )
+}
+
+/// The variables of the next declaration.
+pub fn enter(r0: Reader, scope: map[str, m.VarKind]) -> Reader {
+    let mut r = r0;
+    r.scope = scope;
+    r.seen = [:];
+    r
+}
+
+fn fail(r0: Reader, at: i64, why: str) -> Reader {
+    let mut r = r0;
+    r.c = source.fail(r.c, at, why);
+    r
+}
+
+/// The number of the type `t`, whose parts `key` spells.
+fn intern(r0: Reader, key: str, t: m.Type) -> Reader {
+    let mut r = r0;
+    let next = len(r.types);
+    let id = get_or(r.ids, key, next);
+    if id == next {
+        r.ids[key] = next;
+        r.types = push(r.types, t);
+    }
+    r.ty = m.TypeId(n: id);
+    r
+}
+
+/// The end of the type at `i`: the first space, comma, bracket or line's end
+/// that isn't inside its own brackets.
+fn type_end(src: str, i: i64) -> i64 {
+    let mut at = i;
+    if source.byte(src, i) == 40 {
+        // `()`. Anything else isn't a type, and may not be cut after 2 bytes.
+        return if source.byte(src, i + 1) == 41 { i + 2 } else { i };
+    }
+    if source.byte(src, i) == 123 {
+        // `{integer}` and `{float}`.
+        while source.byte(src, at) != 125 && source.byte(src, at) > 32 {
+            at = at + 1;
+        }
+        return at + 1;
+    }
+    if source.byte(src, i + 3) == 32 && source.byte(src, i + 4) == 64 {
+        // `own @Lin`, but not the location after `i64`.
+        if source.byte(src, i) == 111 && source.byte(src, i + 1) == 119 && source.byte(src, i + 2) == 110 {
+            at = i + 4;
+        }
+    }
+    let n = len(src);
+    let mut depth = 0;
+    let mut going = true;
+    while going && at < n {
+        match src[at] {
+            91 => { depth = depth + 1; at = at + 1; }
+            93 => {
+                if depth == 0 {
+                    going = false;
+                } else {
+                    depth = depth - 1;
+                    at = at + 1;
+                }
+            }
+            32 | 44 | 41 | 125 => {
+                if depth == 0 { going = false; } else { at = at + 1; }
+            }
+            10 => { going = false; }
+            _ => { at = at + 1; }
+        }
+    }
+    at
+}
+
+/// Reads a type into `ty`.
+pub fn read(r0: Reader) -> Reader {
+    let mut r = r0;
+    if !r.c.ok {
+        return r;
+    }
+    let from = r.c.pos;
+    let end = type_end(r.c.src, from);
+    // Where the text can't be cut there, it isn't a type, and reading says why.
+    let text = if end <= r.c.size { r.c.src[from..end] } else { "" };
+    let known = get_or(r.closed, text, get_or(r.seen, text, -1));
+    if known >= 0 {
+        r.c.pos = end;
+        r.ty = m.TypeId(n: known);
+        return r;
+    }
+    r.named = false;
+    r.open = [];
+    r.whole = false;
+    while r.c.ok && !(r.whole && len(r.open) == 0) {
+        r = if r.whole { close(r) } else { head(r) };
+    }
+    if r.c.ok && r.c.pos == end {
+        if r.named {
+            r.seen[text] = r.ty.n;
+        } else {
+            r.closed[text] = r.ty.n;
+        }
+    }
+    r
+}
+
+/// Reads one type up to its first type argument, or all of it if it has none.
+fn head(r0: Reader) -> Reader {
+    let mut r = r0;
+    let from = r.c.pos;
+    if source.sees(r.c, "list[") {
+        r.c.pos = from + 5;
+        r.open = push(r.open, Open(head: Outer.List, args: [], want: 1));
+        return r;
+    }
+    if source.sees(r.c, "map[") {
+        r.c.pos = from + 4;
+        r.open = push(r.open, Open(head: Outer.Map, args: [], want: 2));
+        return r;
+    }
+    if source.sees(r.c, "tensor[") {
+        return tensor_type(r);
+    }
+    if source.sees(r.c, "@") || source.sees(r.c, "own @") {
+        return named_type(r);
+    }
+    r.whole = true;
+    match source.byte(r.c.src, from) {
+        40 => {
+            r.c = source.eat(r.c, "()");
+            r.ty = m.TypeId(n: m.UNIT);
+        }
+        123 => { r = elem(r); r = scalar(r, from); }
+        _ => {
+            r.c = token.ident(r.c, "a type");
+            if r.c.ok {
+                r = if r.c.text == "_" { scalar(r, from) } else { bare_word(r, from) };
+            }
+        }
+    }
+    r
+}
+
+/// The scalar of the element type just read into `dim`'s place: see `elem`.
+fn scalar(r0: Reader, from: i64) -> Reader {
+    let mut r = r0;
+    if !r.c.ok {
+        return r;
+    }
+    let text = r.c.text;
+    let e = elem_named(r, text);
+    // `s:` keeps an element-type variable apart from a type parameter of the
+    // same name in another function, and from every word.
+    r = intern(r, "s:" + text, m.Type.Tensor(elem: e, ranked: true, dims: []));
+    r
+}
+
+/// True if `text` has a meaning of its own in a type, so that no element-type
+/// variable or type parameter is called that.
+pub fn is_word(text: str) -> bool {
+    match text {
+        "str" | "range" | "never" | "unknown" | "own" | "list" | "map" | "tensor" => true,
+        _ => words.elem(text) != Option.None,
+    }
+}
+
+/// The type that the word just read stands for (decision 256).
+fn bare_word(r0: Reader, from: i64) -> Reader {
+    let mut r = r0;
+    let text = r.c.text;
+    match text {
+        "str" => { return intern(r, text, m.Type.Str); }
+        "range" => { return intern(r, text, m.Type.Range); }
+        "never" => { return intern(r, text, m.Type.Never); }
+        "unknown" => { return intern(r, text, m.Type.Unknown); }
+        _ => {}
+    }
+    match words.elem(text) {
+        Option.Some(v: e) => { return scalar(r, from); }
+        Option.None => {}
+    }
+    match get(r.scope, text) {
+        Option.Some(v: kind) => {
+            r.named = true;
+            match kind {
+                m.VarKind.Elem => scalar(r, from),
+                m.VarKind.Type => intern(r, "p:" + text, m.Type.Param(name: text)),
+                _ => fail(r, from, f"`{text}` is a size here, not a type"),
+            }
+        }
+        Option.None => fail(r, from, f"no type and no variable here is called `{text}`"),
+    }
+}
+
+/// Reads an element type into the cursor's `text`: `elem_named` gives it.
+fn elem(r0: Reader) -> Reader {
+    let mut r = r0;
+    let from = r.c.pos;
+    match source.byte(r.c.src, from) {
+        123 => {
+            let weak = if source.sees(r.c, "{float}") { "{float}" } else { "{integer}" };
+            r.c = source.eat(r.c, weak);
+            if r.c.ok {
+                r.c.text = weak;
+            }
+            r
+        }
+        _ => {
+            r.c = token.ident(r.c, "an element type");
+            if !r.c.ok || r.c.text == "_" {
+                return r;
+            }
+            let text = r.c.text;
+            match words.elem(text) {
+                Option.Some(..) => r,
+                Option.None => {
+                    r.named = true;
+                    if has(r.scope, text) && r.scope[text] == m.VarKind.Elem {
+                        r
+                    } else {
+                        fail(r, from, f"no element type and no variable for one is called `{text}`")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The element type written `text`, which was just read.
+fn elem_named(r: Reader, text: str) -> m.Elem {
+    match text {
+        "{integer}" => m.Elem.WeakInt,
+        "{float}" => m.Elem.WeakFloat,
+        "_" => m.Elem.Unknown,
+        _ => match words.elem(text) {
+            Option.Some(v: e) => e,
+            Option.None => m.Elem.Var(name: text),
+        },
+    }
+}
+
+fn tensor_type(r0: Reader) -> Reader {
+    let mut r = r0;
+    let from = r.c.pos;
+    r.c = source.eat(r.c, "tensor[");
+    r = elem(r);
+    if !r.c.ok {
+        return r;
+    }
+    let e = elem_named(r, r.c.text);
+    let mut dims: list[m.Dim] = [];
+    let ranked = !source.sees(r.c, "]");
+    if ranked {
+        r.c = source.eat(r.c, "; ");
+        let mut rests = 0;
+        let mut going = true;
+        while going && r.c.ok {
+            let at = r.c.pos;
+            if source.sees(r.c, "..") {
+                r = rest(r);
+                rests = rests + 1;
+                if rests > 1 {
+                    r = fail(r, at, "a shape has one `..` at most");
+                }
+            } else {
+                r = size_or_any(r);
+            }
+            dims = push(dims, r.dim);
+            going = source.sees(r.c, ", ");
+            if going {
+                r.c.pos = r.c.pos + 2;
+            }
+        }
+        if r.c.ok && len(dims) == 1 {
+            match dims[0] {
+                m.Dim.Rest(name) => {
+                    if name == "" {
+                        r = fail(r, from, "a tensor of any shape is written without `; ..`");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    r.c = source.eat(r.c, "]");
+    if !r.c.ok {
+        return r;
+    }
+    r.whole = true;
+    // The text is canonical by now, so it spells the type.
+    let text = r.c.src[from..r.c.pos];
+    intern(r, text, m.Type.Tensor(elem: e, ranked: ranked, dims: dims))
+}
+
+/// Reads `..` or `..S` into `dim`.
+fn rest(r0: Reader) -> Reader {
+    let mut r = r0;
+    r.c.pos = r.c.pos + 2;
+    let from = r.c.pos;
+    let end = token.name_end(r.c.src, from);
+    let name = r.c.src[from..end];
+    r.c.pos = end;
+    r.dim = m.Dim.Rest(name: name);
+    if name != "" {
+        r.named = true;
+        if !(has(r.scope, name) && r.scope[name] == m.VarKind.Rank) {
+            return fail(r, from, f"no rank variable here is called `{name}`");
+        }
+    }
+    r
+}
+
+/// Reads `_` or a size into `dim`.
+fn size_or_any(r0: Reader) -> Reader {
+    let mut r = r0;
+    if source.byte(r.c.src, r.c.pos) == 95 && token.name_end(r.c.src, r.c.pos) == r.c.pos + 1 {
+        r.c.pos = r.c.pos + 1;
+        r.dim = m.Dim.Unknown;
+        return r;
+    }
+    size(r)
+}
+
+/// Reads a size into `dim`, in its canonical form only: terms of a higher degree
+/// first, then in the order of their text, each once.
+fn size(r0: Reader) -> Reader {
+    let mut r = r0;
+    let start = r.c.pos;
+    let mut terms: list[m.Term] = [];
+    let mut negative = source.byte(r.c.src, start) == 45;
+    if negative {
+        r.c.pos = start + 1;
+    }
+    let mut degree = 0;
+    let mut before = "";
+    let mut going = true;
+    while going && r.c.ok {
+        let at = r.c.pos;
+        // The number, with its sign so that the smallest `i64` fits.
+        let mut times = if negative { -1 } else { 1 };
+        let mut more = true;
+        let mut from = at;
+        if is_digit(source.byte(r.c.src, at)) {
+            r.c = token.digits(r.c, "a size");
+            let digits = r.c.text;
+            let limit = if negative { "9223372036854775808" } else { "9223372036854775807" };
+            if token.compare(digits, limit) > 0 {
+                return fail(r, at, "this number doesn't fit in an `i64`");
+            }
+            if r.c.ok {
+                times = parse_i64(if negative { "-" + digits } else { digits });
+            }
+            more = source.sees(r.c, " * ");
+            if more {
+                if digits == "1" {
+                    return fail(r, at, "a size doesn't write `1 *`");
+                }
+                r.c.pos = r.c.pos + 3;
+                from = r.c.pos;
+            }
+        }
+        let mut atoms: list[m.Atom] = [];
+        let mut last = "";
+        while more && r.c.ok {
+            let here = r.c.pos;
+            r = atom(r);
+            if r.c.ok {
+                let text = r.c.src[here..r.c.pos];
+                if text < last {
+                    return fail(r, here, "the names in a term are in the order of their code points");
+                }
+                last = text;
+                atoms = push(atoms, atom_named(r, r.c.text, text));
+            }
+            more = source.sees(r.c, " * ");
+            if more {
+                r.c.pos = r.c.pos + 3;
+            }
+        }
+        if !r.c.ok {
+            return r;
+        }
+        let names = if len(atoms) > 0 { r.c.src[from..r.c.pos] } else { "" };
+        let first = len(terms) == 0;
+        if !first && (len(atoms) > degree || (len(atoms) == degree && names <= before)) {
+            return fail(r, at, "the terms of a size are out of order, or two have the same names");
+        }
+        going = source.sees(r.c, " + ") || source.sees(r.c, " - ");
+        if times == 0 {
+            if !first || going || negative || len(atoms) > 0 {
+                return fail(r, at, "a size has no term that is 0, and zero is written `0`");
+            }
+        } else {
+            terms = push(terms, m.Term(times: times, atoms: atoms));
+        }
+        degree = len(atoms);
+        before = names;
+        if going {
+            negative = source.sees(r.c, " - ");
+            r.c.pos = r.c.pos + 3;
+        }
+    }
+    r.dim = m.Dim.Size(size: m.Size(terms: terms));
+    r
+}
+
+fn is_digit(b: i64) -> bool {
+    b >= 48 && b < 58
+}
+
+/// Reads one name of a size into the cursor's `text`, without its `@`.
+fn atom(r0: Reader) -> Reader {
+    let mut r = r0;
+    let from = r.c.pos;
+    if source.byte(r.c.src, from) == 64 {
+        r.c.pos = from + 1;
+        r.c = token.path(r.c, "a constant's name");
+        if r.c.ok && !has(r.globals, r.c.text) {
+            let why = f"no global is called `@{r.c.text}`";
+            return fail(r, from, why);
+        }
+        return r;
+    }
+    r.c = token.ident(r.c, "a size");
+    if !r.c.ok {
+        return r;
+    }
+    let text = r.c.text;
+    r.named = true;
+    if !(has(r.scope, text) && r.scope[text] == m.VarKind.Size) {
+        return fail(r, from, f"no size here is called `{text}`");
+    }
+    r
+}
+
+fn atom_named(r: Reader, name: str, text: str) -> m.Atom {
+    if name == text {
+        m.Atom.Var(name: name)
+    } else {
+        m.Atom.Global(global: m.GlobalId(n: get_or(r.globals, name, 0)))
+    }
+}
+
+/// Reads `@Q`, `@Q[…]` up to its first type argument, or `own @Lin`.
+fn named_type(r0: Reader) -> Reader {
+    let mut r = r0;
+    let from = r.c.pos;
+    let own = source.byte(r.c.src, from) != 64;
+    r.c.pos = if own { from + 5 } else { from + 1 };
+    r.c = token.path(r.c, "a layout's name");
+    if !r.c.ok {
+        return r;
+    }
+    let id = get_or(r.layouts, r.c.text, -1);
+    if id < 0 {
+        let why = f"no layout is called `@{r.c.text}`";
+        return fail(r, from, why);
+    }
+    let layout = r.heads[id];
+    if own && !layout.is_layer {
+        return fail(r, from, "only a layer is `own`");
+    }
+    let mut sizes: list[m.Dim] = [];
+    r.whole = true;
+    if layout.is_layer || !source.sees(r.c, "[") {
+        // Nothing is said about its sizes and arguments.
+        let mut args: list[m.TypeId] = [];
+        if !layout.is_layer {
+            for i in 0..layout.sizes {
+                sizes = push(sizes, m.Dim.Unknown);
+            }
+            for i in 0..layout.args {
+                args = push(args, m.TypeId(n: m.UNKNOWN));
+            }
+        }
+        return named(r, id, own, sizes, "", args);
+    }
+    if layout.sizes + layout.args == 0 {
+        let at = r.c.pos;
+        return fail(r, at, "this layout has no sizes and no type parameters");
+    }
+    r.c.pos = r.c.pos + 1;
+    let first = r.c.pos;
+    let mut known = false;
+    while len(sizes) < layout.sizes && r.c.ok {
+        if len(sizes) > 0 {
+            r.c = source.eat(r.c, ", ");
+        }
+        r = size_or_any(r);
+        known = known || r.dim != m.Dim.Unknown;
+        sizes = push(sizes, r.dim);
+    }
+    if !r.c.ok {
+        return r;
+    }
+    // `_, _` and no brackets at all have the same key: none.
+    let text = if known { r.c.src[first..r.c.pos] } else { "" };
+    if layout.args > 0 {
+        if layout.sizes > 0 {
+            r.c = source.eat(r.c, ", ");
+        }
+        r.whole = false;
+        r.open = push(r.open, Open(head: Outer.Named(layout: id, own: own, sizes: sizes, text: text), args: [], want: layout.args));
+        return r;
+    }
+    if !known {
+        return fail(r, first, "a type that says nothing about its sizes and arguments has no brackets");
+    }
+    r.c = source.eat(r.c, "]");
+    named(r, id, own, sizes, text, [])
+}
+
+/// The type of layout `id`. `text` spells its sizes, or is empty if none is known.
+fn named(r0: Reader, id: i64, own: bool, sizes: list[m.Dim], text: str, args: list[m.TypeId]) -> Reader {
+    let mut r = r0;
+    if !r.c.ok {
+        return r;
+    }
+    let view = if own { "own " } else { "" };
+    let mut key = f"{view}@{id}[{text}";
+    for a in args {
+        key = key + f";{a.n}";
+    }
+    intern(r, key, m.Type.Named(layout: m.LayoutId(n: id), own: own, sizes: sizes, args: args))
+}
+
+/// Gives the type just read to the one around it, and closes that one if it was
+/// the last argument.
+fn close(r0: Reader) -> Reader {
+    let mut r = r0;
+    let top = last(r.open);
+    r.open = pop(r.open);
+    let args = push(top.args, r.ty);
+    if len(args) < top.want {
+        r.c = source.eat(r.c, ", ");
+        r.open = push(r.open, Open(head: top.head, args: args, want: top.want));
+        r.whole = false;
+        return r;
+    }
+    let at = r.c.pos;
+    r.c = source.eat(r.c, "]");
+    if !r.c.ok {
+        return r;
+    }
+    match top.head {
+        Outer.List => intern(r, f"list[{args[0].n}", m.Type.List(item: args[0])),
+        Outer.Map => intern(r, f"map[{args[0].n};{args[1].n}", m.Type.Map(key: args[0], value: args[1])),
+        Outer.Named(layout, own, sizes, text) => {
+            let mut known = text != "";
+            for a in args {
+                known = known || a.n != m.UNKNOWN;
+            }
+            if !known {
+                return fail(r, at, "a type that says nothing about its sizes and arguments has no brackets");
+            }
+            named(r, layout, own, sizes, text, args)
+        }
+    }
+}
+
+// ----- Which types fit (section 6) -----
+
+/// True if a value of type `a` fits a place of type `b`, as far as the text tells.
+pub fn fits(types: list[m.Type], a: m.TypeId, b: m.TypeId) -> bool {
+    if a.n == b.n {
+        return true;
+    }
+    let want = types[b.n];
+    match want {
+        m.Type.Unknown | m.Type.Param(..) => { return true; }
+        _ => {}
+    }
+    match types[a.n] {
+        m.Type.Unknown | m.Type.Param(..) | m.Type.Never => true,
+        m.Type.Tensor(elem, ranked, dims) => match want {
+            m.Type.Tensor(elem: e, ranked: k, dims: ds) => {
+                elems_fit(elem, e) && ranks_fit(ranked, dims, k, ds)
+            }
+            _ => false,
+        },
+        m.Type.List(..) => match want { m.Type.List(..) => true, _ => false },
+        m.Type.Map(..) => match want { m.Type.Map(..) => true, _ => false },
+        m.Type.Named(layout, ..) => match want {
+            m.Type.Named(layout: l, ..) => layout.n == l.n,
+            _ => false,
+        },
+        // Each has one number, and it isn't `b`'s.
+        m.Type.Unit | m.Type.Str | m.Type.Range => false,
+    }
+}
+
+fn elems_fit(a: m.Elem, b: m.Elem) -> bool {
+    a == b || !is_known(a) || !is_known(b)
+}
+
+pub fn is_known(e: m.Elem) -> bool {
+    match e {
+        m.Elem.WeakInt | m.Elem.WeakFloat | m.Elem.Unknown | m.Elem.Var(..) => false,
+        _ => true,
+    }
+}
+
+pub fn ranks_fit(a: bool, x: list[m.Dim], b: bool, y: list[m.Dim]) -> bool {
+    !a || !b || has_rest(x) || has_rest(y) || len(x) == len(y)
+}
+
+fn has_rest(dims: list[m.Dim]) -> bool {
+    for d in dims {
+        match d {
+            m.Dim.Rest(..) => { return true; }
+            _ => {}
+        }
+    }
+    false
+}

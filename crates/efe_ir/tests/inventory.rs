@@ -11,6 +11,9 @@
 //!   which are taken apart without `..`. A new field doesn't compile until it
 //!   is named here, and a printed one then fails until a golden holds a value
 //!   other than its default.
+//!
+//! `efe-ir 1` is frozen, so a third part compares these forms, and the grammar in the
+//! specification, with `tests/efe-ir-1/forms.md`, the list from the freeze.
 
 mod common;
 
@@ -24,7 +27,7 @@ use efe_ir::{
     Function, Global, Items, LayerLayout, Logic, MatchArm, MemberLayout, MemberRole, Module, Op,
     OpKind, Param, Region, Slot, StructLayout, UnOp, VariantLayout,
 };
-use efe_parser::{BoundKind, ElemType};
+use efe_parser::{BoundKind, Dtype, ElemType};
 use efe_resolve::DefKind;
 
 /// `fn $name(&$ty) -> &str`, an exhaustive match, and `$all`, every name it
@@ -112,6 +115,106 @@ forms!(option_form, OPTION_FORMS, BuiltinOpt, {
     BuiltinOpt::Low => "low",
     BuiltinOpt::High => "high",
     BuiltinOpt::Temperature => "temperature",
+});
+
+forms!(builtin_form, BUILTIN_FORMS, Builtin, {
+    Builtin::Abs => "abs",
+    Builtin::Exp => "exp",
+    Builtin::Log => "log",
+    Builtin::Sqrt => "sqrt",
+    Builtin::Round => "round",
+    Builtin::Floor => "floor",
+    Builtin::Ceil => "ceil",
+    Builtin::Sin => "sin",
+    Builtin::Cos => "cos",
+    Builtin::Tanh => "tanh",
+    Builtin::Relu => "relu",
+    Builtin::Gelu => "gelu",
+    Builtin::Sigmoid => "sigmoid",
+    Builtin::Softmax => "softmax",
+    Builtin::Sum => "sum",
+    Builtin::Mean => "mean",
+    Builtin::Max => "max",
+    Builtin::Min => "min",
+    Builtin::Norm => "norm",
+    Builtin::Argmax => "argmax",
+    Builtin::ZerosLike => "zeros_like",
+    Builtin::OnesLike => "ones_like",
+    Builtin::Finite => "finite",
+    Builtin::CrossEntropy => "cross_entropy",
+    Builtin::Embed => "embed",
+    Builtin::Unembed => "unembed",
+    Builtin::Len => "len",
+    Builtin::Transpose => "transpose",
+    Builtin::Reshape => "reshape",
+    Builtin::Zeros => "zeros",
+    Builtin::Ones => "ones",
+    Builtin::Normal => "normal",
+    Builtin::Uniform => "uniform",
+    Builtin::Expand => "expand",
+    Builtin::Maximum => "maximum",
+    Builtin::Minimum => "minimum",
+    Builtin::Parameters => "parameters",
+    Builtin::LoadIdx => "load_idx",
+    Builtin::LoadBytes => "load_bytes",
+    Builtin::ReadText => "read_text",
+    Builtin::ReadBytes => "read_bytes",
+    Builtin::WriteText => "write_text",
+    Builtin::WriteBytes => "write_bytes",
+    Builtin::Randint => "randint",
+    Builtin::Sample => "sample",
+    Builtin::PrintText => "print_text",
+    Builtin::Bytes => "bytes",
+    Builtin::FromUtf8 => "from_utf8",
+    Builtin::FromUtf8Lossy => "from_utf8_lossy",
+    Builtin::Parse => "parse",
+    Builtin::ToBits => "to_bits",
+    Builtin::FromBits => "from_bits",
+    Builtin::WrappingAdd => "wrapping_add",
+    Builtin::WrappingSub => "wrapping_sub",
+    Builtin::WrappingMul => "wrapping_mul",
+    Builtin::Push => "push",
+    Builtin::Pop => "pop",
+    Builtin::Insert => "insert",
+    Builtin::Remove => "remove",
+    Builtin::Last => "last",
+    Builtin::Concat => "concat",
+    Builtin::Chars => "chars",
+    Builtin::Get => "get",
+    Builtin::Has => "has",
+    Builtin::Keys => "keys",
+    Builtin::Values => "values",
+    Builtin::Format => "format",
+});
+
+forms!(reason_form, REASON_FORMS, CheckReason, {
+    CheckReason::Annotation => "annotation",
+    CheckReason::ScalarLogic => "scalar_logic",
+    CheckReason::Loaded => "loaded",
+    CheckReason::LoadedBytes => "loaded_bytes",
+    CheckReason::DroppedTail => "dropped_tail",
+    CheckReason::DroppedReturn => "dropped_return",
+    CheckReason::Field => "field",
+    CheckReason::Return => "return",
+    CheckReason::Item => "item",
+});
+
+forms!(number_form, NUMBER_FORMS, Dtype, {
+    Dtype::F16 => "f16",
+    Dtype::Bf16 => "bf16",
+    Dtype::F32 => "f32",
+    Dtype::F64 => "f64",
+    Dtype::F8E4M3 => "f8e4m3",
+    Dtype::F8E5M2 => "f8e5m2",
+    Dtype::I4 => "i4",
+    Dtype::I8 => "i8",
+    Dtype::I16 => "i16",
+    Dtype::I32 => "i32",
+    Dtype::I64 => "i64",
+    Dtype::U8 => "u8",
+    Dtype::U16 => "u16",
+    Dtype::U32 => "u32",
+    Dtype::U64 => "u64",
 });
 
 forms!(const_form, CONST_FORMS, Const, {
@@ -1100,4 +1203,241 @@ fn the_prelude_s_signatures_agree_about_items() {
         }
     }
     assert!(containers.contains(&"get") && containers.contains(&"reverse"));
+}
+
+// ----- The frozen forms (decisions 282, 316 and 319) -----
+
+/// The list of forms from the freeze. `EFE_BLESS` doesn't write it: it changes only
+/// together with a new version of the format.
+const FROZEN: &str = "crates/efe_ir/tests/efe-ir-1/forms.md";
+
+/// Every type form as the printer writes it, taken from one parameter whose type is set
+/// to each in turn. [`Seen`] checks that no form of a type is left out.
+fn written_types() -> BTreeSet<String> {
+    use efe_check::dim::Poly;
+    let src = "\
+let SIDE = 3;
+struct S[M, type U] { x: tensor[f32; M]; u: U; }
+enum E[type V] { Some(v: V), None }
+layer L { param w: tensor[f32; K]; param b: tensor[f32; K]; }
+fn f[type T](p, x: tensor[D; N, ..R], y: tensor[D; N, ..R], t: T) {}
+fn sides(x: tensor[f32; SIDE]) {}
+";
+    let m = common::lowered(src);
+    // The last one, since the prelude has a type variable `E` too.
+    let def = |name: &str| {
+        let i = m.defs.iter().rposition(|d| d.name == name).expect(name);
+        efe_resolve::DefId(u32::try_from(i).expect("few declarations"))
+    };
+    let size = |n: &str| Dim::Known(Poly::atom(Atom::Name(def(n))));
+    let tensor = |prefix: Vec<Dim>, rest: Option<Rest>| {
+        let shape = Shape {
+            prefix,
+            rest,
+            suffix: Vec::new(),
+        };
+        Ty::tensor(Dt::Known(ElemType::Num(Dtype::F32)), shape)
+    };
+    let types = [
+        Ty::Str,
+        Ty::Unit,
+        Ty::Range,
+        Ty::Never,
+        Ty::Unknown,
+        Ty::Param(def("T")),
+        Ty::scalar(Dt::Known(ElemType::Bool)),
+        Ty::scalar(Dt::Param(def("D"))),
+        Ty::scalar(Dt::Unknown),
+        Ty::scalar(Dt::Weak(WeakKind::Int)),
+        Ty::scalar(Dt::Weak(WeakKind::Float)),
+        tensor(vec![Dim::constant(3)], None),
+        tensor(vec![size("N")], None),
+        tensor(vec![size("SIDE")], None),
+        tensor(vec![Dim::Unknown], None),
+        tensor(Vec::new(), Some(Rest::Param(def("R")))),
+        tensor(Vec::new(), Some(Rest::Unknown)),
+        Ty::list(Ty::Str),
+        Ty::map(Ty::Str, Ty::Unit),
+        Ty::Enum {
+            def: def("E"),
+            args: vec![Ty::Str],
+        },
+        Ty::Struct {
+            def: def("S"),
+            dims: vec![Dim::constant(3)],
+            args: vec![Ty::Str],
+        },
+        Ty::Layer {
+            def: def("L"),
+            own: false,
+        },
+        Ty::Layer {
+            def: def("L"),
+            own: true,
+        },
+    ];
+    let mut seen = Seen::default();
+    let f = m.function_named("f").expect("f").0 as usize;
+    let mut one = m.clone();
+    one.functions = vec![m.functions[f].clone()];
+    one.main = None;
+    let mut out = BTreeSet::new();
+    for ty in &types {
+        seen.ty(ty);
+        one.functions[0].params[0].ty = ty.clone();
+        let text = efe_ir::print(&one, src);
+        let (_, rest) = text.split_once("\nfn @f").expect("the function");
+        let (_, rest) = rest.split_once("%p: ").expect("the parameter");
+        let (written, _) = rest.split_once(", %x: ").expect("the next parameter");
+        assert!(out.insert(written.to_owned()), "`{written}` is there twice");
+    }
+    let never: Vec<&str> = NEVER.iter().map(|(f, _)| *f).collect();
+    let left_out: Vec<&&str> = [TY_FORMS, DT_FORMS, REST_FORMS, DIM_FORMS, ATOM_FORMS]
+        .into_iter()
+        .flatten()
+        .filter(|f| !never.contains(*f) && !seen.forms.contains(**f))
+        .collect();
+    assert!(left_out.is_empty(), "no type here has: {left_out:?}");
+    out
+}
+
+/// The forms that the printer has now, one a line: `op: add`. The words of the ops,
+/// built-ins, options, reasons, bounds and element types are the printer's own
+/// ([`every_name_is_the_printed_one`] compares them), and so are the types.
+///
+/// Forms that no module can print are left out, so that they stay the compiler's own
+/// matter. `dim.unbound` stays in: the specification has it.
+fn forms_now() -> BTreeSet<String> {
+    let lists: [(&str, &[&str]); 12] = [
+        ("op", OP_FORMS),
+        ("op", BIN_FORMS),
+        ("built-in", BUILTIN_FORMS),
+        ("option", OPTION_FORMS),
+        ("check reason", REASON_FORMS),
+        ("bound", BOUND_FORMS),
+        ("element type", NUMBER_FORMS),
+        ("constant", CONST_FORMS),
+        ("pattern", PATTERN_FORMS),
+        ("function", KIND_FORMS),
+        ("member", ROLE_FORMS),
+        ("element type", &["bool"]),
+    ];
+    let mut out: BTreeSet<String> = lists
+        .into_iter()
+        .flat_map(|(kind, forms)| forms.iter().map(move |f| (kind, *f)))
+        .filter(|(kind, f)| *kind == "op" || !NEVER.iter().any(|(never, _)| never == f))
+        // Their names are the binary operators and built-ins themselves.
+        .filter(|(_, f)| !["a binary operator", "a built-in"].contains(f))
+        .map(|(kind, f)| format!("{kind}: {f}"))
+        .collect();
+    out.extend(written_types().iter().map(|t| format!("type: {t}")));
+    // The word that starts each declaration, from the text of every program.
+    for (_, _, text) in goldens() {
+        for line in text.lines().skip(1) {
+            if !line.is_empty() && !line.starts_with([' ', '}']) {
+                let word = line.split(' ').next().unwrap_or_default();
+                out.insert(format!("declaration: {word}"));
+            }
+        }
+    }
+    out
+}
+
+/// The text of every fenced block of `lang` in a Markdown file.
+fn blocks(markdown: &str, lang: &str) -> Vec<String> {
+    markdown
+        .split(&format!("\n```{lang}\n"))
+        .skip(1)
+        .map(|rest| {
+            let (block, _) = rest.split_once("\n```\n").expect("the block's end");
+            block.to_owned()
+        })
+        .collect()
+}
+
+/// The labels in this file are the words that the printer writes, and the lists `ALL`
+/// have every variant. So a word that changes in `efe_ir` can't keep its old label here.
+#[test]
+fn every_name_is_the_printed_one() {
+    for b in Builtin::ALL {
+        assert_eq!(b.name(), builtin_form(&b));
+    }
+    for r in CheckReason::ALL {
+        assert_eq!(r.name(), reason_form(&r));
+    }
+    for d in Dtype::ALL {
+        assert_eq!(d.as_str(), number_form(&d));
+    }
+    for b in BoundKind::ALL {
+        assert_eq!(b.as_str(), bound_form(&b));
+    }
+    assert_eq!(ElemType::Bool.as_str(), "bool");
+    let lengths = [
+        (Builtin::ALL.len(), BUILTIN_FORMS.len()),
+        (CheckReason::ALL.len(), REASON_FORMS.len()),
+        (Dtype::ALL.len(), NUMBER_FORMS.len()),
+        (BoundKind::ALL.len(), BOUND_FORMS.len()),
+    ];
+    for (all, forms) in lengths {
+        assert_eq!(all, forms, "a list `ALL` misses a variant");
+    }
+    // One op of every form is in a golden, as the first test requires, but this one.
+    let unbound = OpKind::DimUnbound {
+        name: String::new(),
+        layer: String::new(),
+    };
+    assert_eq!(unbound.name(), op_form(&unbound));
+    for (name, m, _) in goldens() {
+        for f in &m.functions {
+            let mut regions = vec![&f.body];
+            while let Some(r) = regions.pop() {
+                for op in &r.ops {
+                    regions.extend(op.kind.regions());
+                    let form = match &op.kind {
+                        OpKind::Binary(b, ..) => bin_form(b),
+                        OpKind::Builtin { func, options, .. } => {
+                            for (o, _) in options {
+                                assert_eq!(o.name(), option_form(o));
+                            }
+                            builtin_form(func)
+                        }
+                        kind => op_form(kind).trim_end_matches(" by name"),
+                    };
+                    assert_eq!(op.kind.name(), form, "{name}");
+                }
+            }
+        }
+    }
+}
+
+/// No form is added, removed or renamed since the freeze, and no block of the grammar
+/// has changed.
+#[test]
+fn the_forms_are_the_frozen_ones() {
+    let read = |path: &str| {
+        std::fs::read_to_string(root().join(path))
+            .unwrap_or_else(|e| panic!("read {path}: {e}"))
+            .replace("\r\n", "\n")
+    };
+    let frozen = read(FROZEN);
+    let lists = blocks(&frozen, "text");
+    assert_eq!(lists.len(), 1, "the list of forms in {FROZEN}");
+    let want: BTreeSet<String> = lists[0].lines().map(str::to_owned).collect();
+    let now = forms_now();
+    let added: Vec<&String> = now.difference(&want).collect();
+    let removed: Vec<&String> = want.difference(&now).collect();
+    assert!(
+        added.is_empty() && removed.is_empty(),
+        "`efe-ir 1` is frozen, so this needs `efe-ir 2` (section 13 of the specification).\n\
+         not in the frozen list: {added:?}\nonly in the frozen list: {removed:?}"
+    );
+    let grammar = blocks(&read("docs/ir/efe-ir-1.md"), "ebnf");
+    let want = blocks(&frozen, "ebnf");
+    assert_eq!((grammar.len(), want.len()), (9, 9), "blocks of grammar");
+    for (now, want) in grammar.iter().zip(&want) {
+        assert_eq!(
+            now, want,
+            "`efe-ir 1` is frozen, so a change to its grammar needs `efe-ir 2`"
+        );
+    }
 }

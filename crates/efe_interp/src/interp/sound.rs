@@ -22,7 +22,7 @@ use std::fmt;
 use super::*;
 use efe_check::ty::{TensorTy, WeakKind};
 
-use crate::carried::{RtDt, RtKind, RtTy};
+use crate::carried::{Pairs, RtDt, RtKind, RtTy};
 
 /// How a value fails to fit its printed type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -222,51 +222,42 @@ impl<'m> Interp<'m, '_> {
         held: &mut Held,
         found: &mut Vec<Misfit>,
     ) {
-        match (want, &got.kind) {
-            (Ty::Unknown, _) => {}
-            // No value has one of these types.
-            (Ty::Never | Ty::Error | Ty::Hole(_), _) => found.push(Misfit::Kind),
-            (Ty::Param(p), _) => match held.get(p) {
-                None => {
-                    held.insert(*p, Rc::clone(got));
-                }
-                Some(old) => match self.types.join(old, got) {
-                    Ok(joined) => {
-                        held.insert(*p, joined);
+        let mut todo = Pairs::new(want, got);
+        while let Some((want, got)) = todo.pop() {
+            match (want, &got.kind) {
+                (Ty::Unknown, _) => {}
+                // No value has one of these types.
+                (Ty::Never | Ty::Error | Ty::Hole(_), _) => found.push(Misfit::Kind),
+                (Ty::Param(p), _) => match held.get(p) {
+                    None => {
+                        held.insert(*p, Rc::clone(got));
                     }
-                    Err(_) => found.push(Misfit::Variable),
+                    Some(old) => match self.types.join(old, got) {
+                        Ok(joined) => {
+                            held.insert(*p, joined);
+                        }
+                        Err(_) => found.push(Misfit::Variable),
+                    },
                 },
-            },
-            (_, RtKind::Unknown) => found.push(Misfit::Empty),
-            (Ty::Tensor(t), RtKind::Tensor { dt, dims }) => {
-                self.compare_tensor(t, *dt, dims.as_deref(), env, found);
-            }
-            (Ty::Str, RtKind::Str) | (Ty::Unit, RtKind::Unit) | (Ty::Range, RtKind::Range) => {}
-            (Ty::Layer { def, .. }, RtKind::Layer(d)) if d == def => {}
-            (Ty::Struct { def, dims, args }, RtKind::Struct(d, have, sizes)) if d == def => {
-                for (d, n) in dims.iter().zip(sizes.iter()) {
-                    self.compare_size(d, *n, env, found);
+                (_, RtKind::Unknown) => found.push(Misfit::Empty),
+                (Ty::Tensor(t), RtKind::Tensor { dt, dims }) => {
+                    self.compare_tensor(t, *dt, dims.as_deref(), env, found);
                 }
-                for (a, g) in args.iter().zip(have.iter()) {
-                    self.compare(a, g, env, held, found);
+                (Ty::Str, RtKind::Str) | (Ty::Unit, RtKind::Unit) | (Ty::Range, RtKind::Range) => {}
+                (Ty::Layer { def, .. }, RtKind::Layer(d)) if d == def => {}
+                (Ty::Struct { def, dims, args }, RtKind::Struct(d, have, sizes)) if d == def => {
+                    for (d, n) in dims.iter().zip(sizes.iter()) {
+                        self.compare_size(d, *n, env, found);
+                    }
+                    todo.add(args, have.iter());
                 }
-            }
-            (Ty::Enum { def, args }, RtKind::Enum(d, have)) if d == def => {
-                for (a, g) in args.iter().zip(have.iter()) {
-                    self.compare(a, g, env, held, found);
+                (Ty::Enum { def, args }, RtKind::Enum(d, have)) if d == def => {
+                    todo.add(args, have.iter());
                 }
+                (Ty::List { args }, RtKind::List(elem)) => todo.add(args, [elem]),
+                (Ty::Map { args }, RtKind::Map(k, v)) => todo.add(args, [k, v]),
+                _ => found.push(Misfit::Kind),
             }
-            (Ty::List { args }, RtKind::List(elem)) => {
-                if let Some(a) = args.first() {
-                    self.compare(a, elem, env, held, found);
-                }
-            }
-            (Ty::Map { args }, RtKind::Map(k, v)) => {
-                for (a, g) in args.iter().zip([k, v]) {
-                    self.compare(a, g, env, held, found);
-                }
-            }
-            _ => found.push(Misfit::Kind),
         }
     }
 
@@ -350,11 +341,13 @@ impl<'m> Interp<'m, '_> {
         let Dim::Known(p) = want else {
             return;
         };
-        let Some(n) = self.eval(p, env) else {
-            return;
+        let want = match self.eval(p, env) {
+            SizeValue::Unknown => return,
+            SizeValue::Is(n) => Some(n),
+            SizeValue::TooLarge => None,
         };
         match got {
-            Some(g) if to_i64(g) != n => found.push(Misfit::Size),
+            Some(g) if Some(to_i64(g)) != want => found.push(Misfit::Size),
             Some(_) => {}
             None => found.push(Misfit::Open),
         }
