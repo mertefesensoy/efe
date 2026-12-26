@@ -9,6 +9,7 @@ and run them from the folder `efe`.
 | [`learn.efe`](../examples/learn.efe) | A model that learns four numbers | Under a second | None |
 | [`strings.efe`](../examples/strings.efe) | Text, tables and bits | Under a second | None |
 | [`enums.efe`](../examples/enums.efe) | A small calculator, with enums and `match` | Under a second | None |
+| [`primes.efe`](../examples/primes.efe) | Prime numbers, with a loop inside a loop | Under a second | None |
 | [`mnist_mlp.efe`](../examples/mnist_mlp.efe) | A network that reads handwritten digits | About 12 seconds | [MNIST](reference.md#training-on-mnist), 11 MB |
 | [`tiny_transformer.efe`](../examples/tiny_transformer.efe) | A transformer that writes text | About 7 minutes | [Tiny Shakespeare](reference.md#training-on-tiny-shakespeare), 1 MB |
 
@@ -102,6 +103,32 @@ tree:   (- (* 12 (+ 3 4)) 5)
 value:  79
 …
 ```
+
+## primes.efe
+
+Finds the prime numbers below 10,000, by trying to divide each number by smaller ones.
+
+```sh
+efe run examples/primes.efe
+```
+
+```text
+prime 2
+prime 3
+prime 5
+prime 7
+prime 11
+primes below 10000 are 1229 and the largest is 9973
+```
+
+`efe build` can make a Windows program of it, which it can do for few programs so far. That takes about 2 seconds:
+
+```sh
+efe build examples/primes.efe
+```
+
+It writes `primes.exe` into the current folder, on Linux and macOS too. On Windows, `.\primes.exe` runs it and prints the same.
+[Native programs](reference.md#native-programs) in the reference says what `efe build` covers.
 
 ## mnist_mlp.efe
 

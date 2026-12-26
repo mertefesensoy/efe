@@ -13,7 +13,7 @@
   <a href="README.md">English</a> | <b>Türkçe</b> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
-> Bu çeviri, İngilizce README'nin 26 Aralık 2026 tarihli sürümünü ([b09c29f](https://github.com/mertefesensoy/efe/blob/b09c29f/README.md)) izler.
+> Bu çeviri, İngilizce README'nin 26 Aralık 2026 tarihli sürümünü ([96bbed6](https://github.com/mertefesensoy/efe/blob/96bbed6/README.md)) izler.
 > İkisi arasında fark varsa İngilizcesi geçerlidir. Düzeltme önerilerinizi bekleriz.
 
 <p align="center">
@@ -94,6 +94,7 @@ Hello from Efe!
 | [`hello.efe`](examples/hello.efe) | İlk katman, bir döngü ve `print` | Bir saniyeden kısa | Gerekmez |
 | [`strings.efe`](examples/strings.efe) | Kelime sayma ve bitleri paketleme | Bir saniyeden kısa | Gerekmez |
 | [`enums.efe`](examples/enums.efe) | Metin olarak yazılmış formüller için küçük bir hesap makinesi, enum ve `match` ile | Bir saniyeden kısa | Gerekmez |
+| [`primes.efe`](examples/primes.efe) | İç içe iki döngüyle asal sayılar. `efe build` ondan bir Windows programı üretebilir | Bir saniyeden kısa | Gerekmez |
 | [`mnist_mlp.efe`](examples/mnist_mlp.efe) | El yazısı rakamları okuyan bir ağ, %95'ini doğru okur | Yaklaşık 12 saniye | [MNIST](docs/reference.md#training-on-mnist) |
 | [`tiny_transformer.efe`](examples/tiny_transformer.efe) | Harf harf, Shakespeare tarzında metin yazmayı öğrenen küçük bir transformer; yazdıklarında hâlâ çok sayıda uydurma kelime var | Yaklaşık 7 dakika | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
 
@@ -101,11 +102,26 @@ Süreler, Intel Core i7-13650HX işlemcili bir dizüstü bilgisayarda, başka hi
 bağlantılar verinin nasıl indirileceğini gösterir. [Örnekler sayfası](docs/examples.md) (İngilizce) her biri hakkında daha fazla
 bilgi verir ve ne yazdırdığını gösterir.
 
+## Native programlar
+
+`efe build`, bir programdan x86-64 Windows için `.exe` dosyası üretir. Komut Windows, Linux ve macOS'te çalışır. Dosya ise yalnızca
+Windows'ta çalışır ve bunun için Efe'nin kurulu olması gerekmez.
+
+```sh
+efe build examples/primes.efe
+```
+
+Bu komut, bulunduğunuz klasöre `primes.exe` dosyasını yazar. Windows'ta onu `.\primes.exe` ile çalıştırabilirsiniz. Çıktısı
+`efe run examples/primes.efe` ile aynıdır.
+
+Bu kısım deneyseldir. Derleyicisi Efe'nin kendisiyle yazılıyor ve şimdilik dilin küçük bir bölümünü destekliyor: bu README'de,
+rehberde ve örneklerde bulunan 37 programdan 3 tanesini derleyebiliyor. `efe check`'in reddettiği, bilerek hatalı yazılmış programlar
+bu sayıya dahil değildir. Diğer programlarda `efe build`, henüz derleyemediği ilk yeri gösterir.
+
 ## Henüz olmayanlar
 
-- **Native programlar.** `efe run`, programınızı derlemeden, tek bir işlemci çekirdeğinde yorumlar. GPU desteği yoktur.
-  Windows için `.exe` dosyası üreten bir derleyici Efe'nin kendisiyle yazılıyor. Şimdilik dilin küçük bir bölümünü destekliyor
-  ve onu kullanan bir komut yok.
+- **Native programların çoğu.** `efe build` şimdilik dilin küçük bir bölümünü destekler ve yalnızca Windows için program üretir.
+  `efe run`, programınızı derlemeden, tek bir işlemci çekirdeğinde yorumlar. GPU desteği yoktur.
 - **Dilin bazı parçaları.** Tuple, closure, `break`, `continue` ve `+=` yoktur. Yalnızca `layer` kendi fonksiyonlarına sahip
   olabilir, `struct` olamaz.
 - **Dilin çevresindeki araçlar.** Paket yöneticisi ve editör desteği yoktur.

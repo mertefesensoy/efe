@@ -1,0 +1,35 @@
+// Finds prime numbers with a loop inside a loop. `efe build` can make a Windows
+// program of it, which few programs in this folder can say so far.
+//
+//     efe run examples/primes.efe
+//     efe build examples/primes.efe
+
+/// Whether no number from 2 on divides `n`, except `n` itself.
+fn is_prime(n: i64) -> bool {
+    let mut d: i64 = 2;
+    while d * d <= n {
+        if n % d == 0 {
+            return false;
+        }
+        d = d + 1;
+    }
+    n > 1
+}
+
+fn main() {
+    let limit: i64 = 10000;
+    let mut count: i64 = 0;
+    let mut largest: i64 = 0;
+    let mut n: i64 = 2;
+    while n < limit {
+        if is_prime(n) {
+            if count < 5 {
+                print("prime", n);
+            }
+            count = count + 1;
+            largest = n;
+        }
+        n = n + 1;
+    }
+    print("primes below", limit, "are", count, "and the largest is", largest);
+}

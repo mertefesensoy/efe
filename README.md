@@ -90,17 +90,33 @@ Run them from the folder `efe`, as in `efe run examples/learn.efe`.
 | [`hello.efe`](examples/hello.efe) | A first layer, a loop and `print` | Under a second | None |
 | [`strings.efe`](examples/strings.efe) | Counting words, and packing bits | Under a second | None |
 | [`enums.efe`](examples/enums.efe) | A small calculator for formulas in text, with enums and `match` | Under a second | None |
+| [`primes.efe`](examples/primes.efe) | Prime numbers, with a loop inside a loop. `efe build` can make a Windows program of it | Under a second | None |
 | [`mnist_mlp.efe`](examples/mnist_mlp.efe) | A network that reads handwritten digits, 95% of them correctly | About 12 seconds | [MNIST](docs/reference.md#training-on-mnist) |
 | [`tiny_transformer.efe`](examples/tiny_transformer.efe) | A small transformer that learns to write text in the style of Shakespeare, letter by letter, still with many invented words | About 7 minutes | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
 
 The times are from one laptop with an Intel Core i7-13650HX, with nothing else running. The links under "Data" show how to download it.
 [The examples page](docs/examples.md) says more about each one, and shows what it prints.
 
+## Native programs
+
+`efe build` makes an `.exe` file for Windows on x86-64 from a program. The command works on Windows, Linux and macOS, and
+the file runs only on Windows, also where Efe isn't installed.
+
+```sh
+efe build examples/primes.efe
+```
+
+This writes `primes.exe` into the current folder. On Windows, `.\primes.exe` runs it, and it prints the same as
+`efe run examples/primes.efe`.
+
+This part is experimental. Its compiler is written in Efe itself, and covers a small part of the language so far: it can build 3
+of the 37 programs in this README, the guide and the examples, not counting those that `efe check` refuses on purpose. For any
+other program, `efe build` shows the first place that it can't compile yet.
+
 ## What doesn't work yet
 
-- **Native programs.** `efe run` interprets your program on one CPU core, and there is no GPU support. A compiler that
-  makes Windows `.exe` files is being written in Efe itself. So far it covers a small part of the language, and
-  no command uses it.
+- **Most native programs.** `efe build` covers little of the language so far, and makes programs only for Windows. `efe run`
+  interprets your program on one CPU core, and there is no GPU support.
 - **Parts of the language.** There are no tuples, no closures, no `break` or `continue`, and no `+=`. Only a `layer` can have functions of its own, a
   `struct` can't.
 - **Tools around it.** There is no package manager and no support for editors.

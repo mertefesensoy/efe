@@ -17,14 +17,14 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** `efe build` of version 0.1.0 (decision 352), whose design goes to the owner as question
-cards first, and then the rest of its order in `docs/self-hosting/compiler.md`, one PR at a time. Its
-project files, the README with its three translations and the guide are done. On the toolchain, rows 9 to 14 of
+**Next action:** the release workflow of version 0.1.0 (decision 352), and then the website, for which the
+owner brings the design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
+files, the README with its three translations, the guide and `efe build` are done. On the toolchain, rows 9 to 14 of
 the other order there are next: the backend's increment 2 in six steps (decision 351). The tracks of
 the independent toolchain come as draft PRs of their own into `main` (decision 321), and that order
 says what each one needs. The first eight are done: the documents, the fix of F19, packed
 `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`, increment 1 of the
-backend, and the assembler's 22 SSE instructions. The next free decision number is 353. 342 to 346
+backend, and the assembler's 22 SSE instructions. The next free decision number is 357. 342 to 346
 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
@@ -2527,6 +2527,20 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      the project files; the README, a guide and its test, and then the README's translations; `efe build`;
      the release workflow, which starts only when the owner pushes the tag; the website. In
      `docs/self-hosting/compiler.md`.
+353. **The compiler and the runtime are built into `efe`,** the owner, 2026-12-26, like the standard library:
+     one file works from any folder, and the compiler always fits its `efe`. All steps of `efe build` run in
+     one go. The 2 to 3 seconds for a small program are good enough for 0.1.0.
+354. **`efe build` shows the first place that it can't compile yet,** the owner, 2026-12-26, in words for
+     somebody who only knows the guide: "`efe build` can't compile this yet", the line with a mark, and what
+     is covered. The IR's words follow in a note, for bug reports. A mistake in the program looks as in `efe
+     check`. The READMEs say how many programs can be built, and a test keeps the number right.
+355. **On Linux and macOS, `efe build` writes the Windows `.exe` too,** the owner, 2026-12-26. The last line
+     says that it is a program for Windows, and a test compares the bytes on all three systems.
+356. **`efe build app.efe` writes `app.exe` into the current folder,** the owner, 2026-12-26, and replaces an
+     older one. `-o` names another file, and `--keep` also leaves the IR and the assembly text beside it. A
+     failed build leaves an old file as it was, and a source file is never overwritten. "Experimental" is one
+     word in the last line, and whole sentences in the help, the README and the message of decision 354.
+     Record of 353 to 356: `docs/implementations/2026-12-26-efe-build.md`.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
