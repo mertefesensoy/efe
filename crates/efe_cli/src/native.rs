@@ -359,10 +359,8 @@ fn is_function(src: &str) -> bool {
 /// The byte offset of a line and a column.
 fn offset(src: &str, line: u32, col: u32) -> Option<usize> {
     let lines = LineIndex::new(src);
-    let offsets = src.char_indices().map(|(i, _)| i).chain([src.len()]);
-    offsets
-        .filter(|&i| lines.position(i) == (line, col))
-        .next_back()
+    let mut offsets = src.char_indices().map(|(i, _)| i).chain([src.len()]);
+    offsets.rfind(|&i| lines.position(i) == (line, col))
 }
 
 fn internal(why: &str) -> Failed {
