@@ -57,7 +57,7 @@ x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 and 2 are done, and 3
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 4 are done, and 5
 comes next.
 
 | | Pull request | Needs | What it has to do |

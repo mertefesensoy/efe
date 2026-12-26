@@ -71,6 +71,18 @@ pub fn nested_text(v: &Value, m: &Module) -> Result<String, Fail> {
     value_text_at(v, m, true)
 }
 
+/// The rest of a list of packed numbers, after its `[`.
+fn push_numbers(out: &mut String, numbers: &[impl std::fmt::Display]) {
+    use std::fmt::Write;
+    for (i, n) in numbers.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "{n}");
+    }
+    out.push(']');
+}
+
 fn value_text_at(v: &Value, m: &Module, nested: bool) -> Result<String, Fail> {
     /// A piece still to write: a value, or text.
     enum Piece<'v> {
@@ -125,15 +137,12 @@ fn value_text_at(v: &Value, m: &Module, nested: bool) -> Result<String, Fail> {
                 out.push('[');
                 let items = match &l.items {
                     Items::Values(values) => values,
-                    Items::I64(values) => {
-                        use std::fmt::Write;
-                        for (i, n) in values.iter().enumerate() {
-                            if i > 0 {
-                                out.push_str(", ");
-                            }
-                            let _ = write!(out, "{n}");
-                        }
-                        out.push(']');
+                    Items::I64(numbers) => {
+                        push_numbers(&mut out, numbers);
+                        continue;
+                    }
+                    Items::U8(numbers) => {
+                        push_numbers(&mut out, numbers);
                         continue;
                     }
                 };

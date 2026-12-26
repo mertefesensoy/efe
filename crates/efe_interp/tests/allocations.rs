@@ -434,6 +434,226 @@ fn untyped_numbers_beside_a_checked_write_take_linear_time() {
     );
 }
 
+/// Ways to build or change a `list[u8]` in `n` steps, each printing `n`.
+fn byte_shapes(n: usize) -> Vec<(&'static str, String)> {
+    let step = "u8(i % 256)";
+    let grown = |init: &str, place: &str| {
+        (
+            format!("let mut {init};"),
+            format!("{place} = push({place}, {step});"),
+            format!("len({place})"),
+        )
+    };
+    let filled = format!("let mut xs = bytes_to_list(expand(7_u8, {n}));");
+    let cases = [
+        ("a local", grown("xs: list[u8] = []", "xs")),
+        ("a field", grown("s = B(xs: [], n: 0)", "s.xs")),
+        ("a generic field", grown("s = G(xs: b, x: 1_u8)", "s.xs")),
+        ("a row", grown("rows: list[list[u8]] = [[], []]", "rows[1]")),
+        ("a list of nothing known", grown("xs: list[_] = []", "xs")),
+        ("an untyped list", grown("xs = u([])", "xs")),
+        (
+            "a map's entry",
+            (
+                "let mut m: map[str, list[u8]] = [:];".into(),
+                format!("m[\"k\"] = push(get_or(m, \"k\", []), {step});"),
+                "len(m[\"k\"])".into(),
+            ),
+        ),
+        (
+            "a helper",
+            (
+                "let mut xs = b;".into(),
+                format!("xs = add(xs, {step});"),
+                "len(xs)".into(),
+            ),
+        ),
+        (
+            "concat",
+            (
+                "let mut xs = b;".into(),
+                format!("xs = concat(xs, [{step}]);"),
+                "len(xs)".into(),
+            ),
+        ),
+        (
+            "writes",
+            (filled.clone(), format!("xs[i] = {step};"), "len(xs)".into()),
+        ),
+        (
+            "bytes to a list",
+            (filled.clone(), String::new(), "len(xs)".into()),
+        ),
+        (
+            "a list to bytes",
+            (filled, String::new(), "len(list_to_bytes(xs))".into()),
+        ),
+    ];
+    cases
+        .into_iter()
+        .map(|(name, (init, each, show))| {
+            let src = format!(
+                "{U}struct B {{ xs: list[u8]; n: i64; }}\nstruct G[type T] {{ xs: list[T]; x: T; }}\nfn add(xs: list[u8], x: u8) -> list[u8] {{ push(xs, x) }}\nfn main() {{ let b: list[u8] = []; {init} for i in 0..{n} {{ {each} }} print({show}); }}\n"
+            );
+            (name, src)
+        })
+        .collect()
+}
+
+/// Decision 223: a `list[u8]` is changed in place wherever it is kept, and
+/// converts to and from a tensor in linear time. Without moves each of these
+/// copies the list at every step, so the measure would see it.
+#[test]
+fn byte_lists_take_linear_time() {
+    let on = Options::default();
+    let off = Options { moves: false, ..on };
+    let n = 500;
+    for ((name, s), (_, l)) in byte_shapes(n).iter().zip(&byte_shapes(4 * n)) {
+        let of = |options| {
+            growth(
+                name,
+                allocated(s, &[n], options),
+                allocated(l, &[4 * n], options),
+            )
+        };
+        let ratio = of(&on);
+        assert!(ratio < LINEAR, "{name}: {ratio:.1}x, not linear");
+        let ratio = of(&off);
+        assert!(ratio > LINEAR, "{name}: only {ratio:.1}x without moves");
+    }
+}
+
+/// Decision 223: a list whose items are `u8` stores a byte for each, however it
+/// came to hold them. A slice copies what a list stores, so 40 more slices
+/// allocate 40 times that.
+#[test]
+fn a_byte_list_stores_a_byte_per_item() {
+    let n = 1_000;
+    let bytes = "let mut b: list[u8] = []; for i in 0..n { b = push(b, u8(i % 256)); }";
+    let weak = "let mut w: list[_] = []; for i in 0..n { w = push(w, u(7)); }";
+    let cases = [
+        ("push", "let xs = b;"),
+        ("pop", "let xs = pop(push(b, 1));"),
+        ("insert", "let xs = remove(insert(b, 3, 1), 0);"),
+        ("a write", "let mut xs = b; xs[3] = 9; xs[4] = xs[5] / 2;"),
+        (
+            "an untyped write",
+            "let mut xs = u(b); xs[3] = u(9); xs = push(pop(xs), u(3));",
+        ),
+        ("a slice", "let xs = concat(b, b)[5..n + 5];"),
+        ("concat", "let xs = concat(b[..5], b[5..]);"),
+        (
+            "concat with untyped numbers",
+            "let xs = concat(u(b[..5]), w[5..]);",
+        ),
+        (
+            "concat to untyped numbers",
+            "let xs = concat(w[5..], u(b[..5]));",
+        ),
+        ("reverse", "let xs = reverse(b);"),
+        (
+            "a loop",
+            "let mut xs: list[u8] = []; for x in b { xs = push(xs, x); }",
+        ),
+        ("a helper", "let xs = add(pop(b), 7_u8);"),
+        (
+            "a struct's field",
+            "let mut s = G(l: b, n: 1); s.l = push(s.l, 1); s.l = pop(s.l); let xs = s.l;",
+        ),
+        (
+            "an enum's field",
+            "let xs = match Option.Some(v: b) { Option.Some(v) => v, Option.None => [] };",
+        ),
+        (
+            "a list's item",
+            "let mut g = [b, b]; g[1][0] = 5; let xs = g[1];",
+        ),
+        (
+            "a map's value",
+            "let mut m = [\"k\": b]; m[\"k\"] = push(get_or(m, \"k\", []), 1); let xs = pop(m[\"k\"]);",
+        ),
+        ("a map's key", "let m = [b: 1]; let xs = keys(m)[0];"),
+        (
+            "a map's keys",
+            "let mut m: map[u8, i64] = [:]; for x in b[..250] { m[x] = 1; } let k = keys(m); let xs = concat(concat(k, k), concat(k, k));",
+        ),
+        (
+            "a map's values",
+            "let mut m: map[i64, u8] = [:]; for i in 0..n { m[i] = 7; } let xs = values(m);",
+        ),
+        ("a tensor", "let xs = bytes_to_list(list_to_bytes(b));"),
+        (
+            "numbers read from a tensor",
+            "let t = list_to_bytes(b); let mut xs = b; xs[3] = t[5]; xs[4] = sum(t[6..7]); xs = push(pop(xs), minimum(t[7], 9_u8));",
+        ),
+        (
+            "text",
+            "let xs = bytes_to_list(bytes(from_utf8(expand(65_u8, n))));",
+        ),
+        (
+            "a literal's items",
+            "let xs = concat([1_u8, 2, 3], b[3..]);",
+        ),
+        (
+            "a list of nothing known",
+            "let mut xs: list[_] = []; for x in b { xs = push(xs, x); }",
+        ),
+        (
+            "an untyped list",
+            "let mut xs = u([]); for x in b { xs = push(xs, x); }",
+        ),
+        ("untyped numbers at a type", "let xs: list[u8] = w;"),
+        (
+            "untyped numbers at a parameter",
+            "let xs = add(pop(w), 7_u8);",
+        ),
+        ("untyped numbers and a push", "let xs = push(pop(w), 7_u8);"),
+        (
+            "untyped numbers and an insert",
+            "let xs = insert(pop(w), 3, 7_u8);",
+        ),
+        (
+            "untyped numbers and a write",
+            "let mut xs = w; xs[3] = 7_u8;",
+        ),
+        (
+            "untyped numbers and a write from the item",
+            "let mut xs = w; xs[3] = u8(xs[3]);",
+        ),
+        (
+            "a field's numbers and a write from the item",
+            "let mut s: G[_] = u(G(l: w, n: 1)); s.l[3] = u8(s.l[3]); let xs = s.l;",
+        ),
+        (
+            "a row's numbers and a write from the item",
+            "let mut g: list[list[_]] = u([w, w]); g[1][3] = u8(g[1][3]); let xs = g[1];",
+        ),
+        (
+            "a field's numbers and a write of the field beside it",
+            "let mut s: V[_] = u(V(l: w, v: u(1))); let y = u(s.l[3]); s.v = 7_u8; s.l[3] = y; let xs = s.l;",
+        ),
+        (
+            "the row beside it",
+            "let mut g: list[list[_]] = u([w, w]); g[1][3] = u8(g[1][3]); let xs = g[0];",
+        ),
+    ];
+    let mut wide = Vec::new();
+    for (name, make) in cases {
+        let run = |slices: usize| {
+            let src = format!(
+                "{U}struct G[type T] {{ l: list[T]; n: i64; }}\nstruct V[type T] {{ l: list[T]; v: T; }}\nfn add[type T](xs: list[T], x: T) -> list[T] {{ push(xs, x) }}\nfn main() {{ let n = {n}; {bytes} {weak} {make} let all: list[_] = xs; let mut size = 0; for i in 0..{slices} {{ size = len(all[..n]); }} print(size); }}\n"
+            );
+            allocated(&src, &[n], &Options::default())
+        };
+        let per_item = (run(41) - run(1)) as f64 / (40 * n) as f64;
+        eprintln!("{name}: {per_item:.2} bytes per item");
+        if per_item > 1.5 {
+            wide.push((name, per_item));
+        }
+    }
+    assert!(wide.is_empty(), "more than a byte per item: {wide:?}");
+}
+
 /// Each level of a value notes the numbers in it that not every type holds, such as 300.
 /// The way to such a number has a step for each level, which the levels share: a copy at
 /// each would take the square of the depth, 1 GB at 8,000 levels.
