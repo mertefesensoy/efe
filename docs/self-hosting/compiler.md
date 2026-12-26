@@ -17,7 +17,7 @@ TODO.
 | Choice | Settled in | Consequence to test |
 |---|---|---|
 | Minimum CPU features and Microsoft x64 ABI test coverage | [`backend.md`](backend.md), D5 and sections 7 and 11 | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
-| Assembly dialect and symbol spelling | [`assembly.md`](assembly.md). The version and flags of the CI reference `llvm-mc` come with its own pull request, [below](#the-order-of-the-pull-requests). | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
+| Assembly dialect and symbol spelling | [`assembly.md`](assembly.md). The CI reference is `llvm-mc` 22.1.2, with the flags in `assembly.md` ([record](../implementations/2026-12-26-llvm-mc-check.md)). | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
 | Between the assembler and the executable writer | [`object.md`](object.md) | The writer turns the shared example into a program without the assembler, and the assembler gives exactly that object. |
 | Process entry, runtime implementation and host services | [`backend.md`](backend.md), sections 3 and 11 | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
 | Internal representation and calling convention | [`backend.md`](backend.md), sections 4 to 7 | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
@@ -57,8 +57,8 @@ x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 5 are done, and 6
-comes next.
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 7 are done, and 8
+to 14 come next.
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|
@@ -67,9 +67,26 @@ comes next.
 | 3 | **Packed `list[u8]`** | 1 and 2 | Two of its tests fail on top of `main`. They get the key rule of decision 305: only what they expect changes, and the PR explains it. It shows that no program changes its output, and measures time and memory against `main`, also for programs without byte lists. It corrects the item on `list[u8]` in `object.md`. |
 | 4 | **The executable writer** | 1 | Brings `compiler/object.efe` and `compiler/pe/`. Merged before 3, as [#51](https://github.com/mertefesensoy/efe/pull/51). |
 | 5 | **The assembler,** with its reader of the text | 1 | The findings of the check of its parser are fixed first, and the three planted breaks are now noticed. `assembly.md` lists what isn't written yet: 28 instructions with 60 forms, and the table of AVX2 and F16C forms. A test shows that each of them gives an error with its place. It merges without them. |
-| 6 | **The check against `llvm-mc`** | 5, whose test files it reads, `functions.txt` too | A Rust test, without Python, that a normal run ignores, with the reason in its text. A workflow of its own installs LLVM and runs it. There it fails if `llvm-mc` is missing or has another version than the pinned one, or if it compares 0 cases. `ci.yml` keeps installing nothing but Rust. #42 closes when this has merged. |
-| 7 | **The backend's increment 1** (#46) | 4 and 5 | Its copies of the reader, the assembler and the writer go when it takes `main` in |
-| 8 | **The math functions** | 1 | Increment 2 of the backend needs them |
+| 6 | **The check against `llvm-mc`** | 5, whose test files it reads, `functions.txt` too | A Rust test, without Python, that a normal run ignores, with the reason in its text. A workflow of its own installs LLVM and runs it. There it fails if `llvm-mc` is missing or has another version than the pinned one, or if it compares 0 cases. `ci.yml` keeps installing nothing but Rust. It replaced the probe #42, which is closed. |
+| 7 | **The backend's increment 1** (#46) | 4 and 5 | Its copies of the reader, the assembler and the writer went when it took `main` in ([record](../implementations/2026-12-24-backend-increment-1.md)) |
+| 8 | **The assembler's SSE instructions** for single numbers: 22, with 46 forms | 5 and 6 | The check against `llvm-mc` compares each new form. They leave the list of what isn't written yet in `assembly.md`. The other 6 of the 28 stay on it, since nothing needs them yet. |
+| 9 to 14 | **The backend's increment 2,** in [six steps](backend.md#what-increment-2-needs), each a pull request of its own | 7, and each the one before it. 12, the step with `f32` and `f64`, also needs 8 | Every program in its tests gives the interpreter's output, errors and status, byte for byte |
+| 15 | **The math functions** | 1 | `exp`, `log`, `sin`, `cos`, `tanh`, and `**` on floats, written in Efe. Increment 8 of the backend needs them |
+| 16 | **The interpreter's switch** to these functions, in a Rust port of the same operations. Also for what is built on them, such as `softmax`, `gelu`, `normal` and gradients, and for `**` between constants in the checker | 15 | The same bits as the Efe files, on all three systems. Increment 8 needs it, since native code is compared byte for byte |
+
+15 and 16 can be prepared beside 9 to 14, since only increment 8 needs them (decision 348).
+
+**The switch may change the last digits of some printed results.** `4117.0_f32 ** 2.0` prints 16949690.0
+on Windows today, and 16949688.0 after it. So its pull request says what happens to every expected
+result:
+
+- **No golden changes,** and none of the pinned copies. They are the text of trees, types and IR, and
+  `**` stays an op in the IR, so no golden holds a computed result. If one does change, that is an error
+  in the pull request.
+- **An expected number in a test, a document or an example that does change** is listed with its old and
+  its new value. The new one is checked against the exact result, not only copied from the output. No
+  tolerance gets wider.
+- **After it, all three systems must print the same,** so a test may compare their bits.
 
 Release packaging returns once the toolchain is independent.
 

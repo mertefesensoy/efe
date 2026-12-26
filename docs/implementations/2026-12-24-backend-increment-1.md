@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-24
 - **Status:** the plan and all 16 departures from the design are accepted by the owner. **The slice, S1 to S5, is built,** and an independent agent has
-  checked it. Its findings are [worked in](#after-the-independent-check). The owner's outside review has passed the code up to 9f3a43e, so G1, R1 to R4,
-  [G2](#g2) and [G3](#g3) as well. **[G4](#g4) and [G5](#g5) are built, and wait for the outside review.** With them, increment 1 is complete, but for [what is still open](#still-open-for-increment-1)
+  checked it. Its findings are [worked in](#after-the-independent-check). **The owner's outside review has passed the code up to 658ae5b,** so all of G1 to [G5](#g5) and R1 to R4.
+  Increment 1 is complete, but for [what is still open](#still-open-for-increment-1)
 - **Scope:** `compiler/backend/`, `compiler/backend_check.efe`, `runtime/` without `runtime/math/`,
   tests `crates/efe_cli/tests/backend*`
 
@@ -1216,8 +1216,8 @@ in the `.exe`, then `main`, `_start`, and two outside of the program. The larger
 
 ### After `main` came in
 
-On 2026-12-26 `main` came in once (ace6ebe), with the frozen IR text, the changed checker, packed `list[u8]`, the
-executable writer and the assembler. **The copies are gone:** `compiler/ir/`, `compiler/asm/`, `compiler/pe/`, `object.efe` and their three
+On 2026-12-26 `main` came in (ace6ebe, and then 593b7d5 with the rules for increment 2 and the check against `llvm-mc`), with the frozen
+IR text, the changed checker, packed `list[u8]`, the executable writer and the assembler. **The copies are gone:** `compiler/ir/`, `compiler/asm/`, `compiler/pe/`, `object.efe` and their three
 drivers are exactly the files of `main`. 22 of the 26 copies were the same already, and the other four (`operand.efe`, `text.efe`,
 `functions.efe`, `write.efe`) were older versions from the history of `main`, so nothing of this branch was lost.
 
@@ -1233,7 +1233,7 @@ The rule of PR 48 for untyped integers doesn't touch increment 1: the backend re
 
 Nothing is left to build. What remains:
 
-- The outside review of G4 and G5, and CI on the three systems, after the push.
+- CI on the three systems with `main` in it, after the push.
 - **Known differences** that later increments change: [the list above](#known-differences-from-the-interpreter).
 - **For the increment that adds a stub with more than five arguments:** the 8 bytes more in `cut.efe` (see [G3](#g3)).
 - **For increment 2:** counting blocks. Until then a program that could open more than 5,000 is refused.
