@@ -352,24 +352,30 @@ fn table() -> (i64, Vec<String>) {
     (rows, lines.collect())
 }
 
-/// Every form of the integer instructions, with every register, size and kind of
-/// address, and the edges of the immediates. Every row of the table is used.
+/// The files with a case for every form, one for the integers and one for the floats.
+const FORMS: [&str; 2] = ["integers.txt", "floats.txt"];
+
+/// Every form of every instruction, with every register, size and kind of address, and the
+/// edges of the immediates. Every row of the table is used.
 #[test]
-fn integer_instructions() {
-    let path = golden("integers.txt");
-    if std::env::var_os("EFE_BLESS").is_some() {
-        bless(&path, |lines| {
-            encode(lines)
-                .into_iter()
-                .zip(lines)
-                .map(|(e, line)| {
-                    assert!(e.row >= 0, "{line}: {}", e.error);
-                    (e.bytes, relocations(&e.later))
-                })
-                .collect()
-        });
+fn every_form_has_its_bytes() {
+    let mut used = BTreeSet::new();
+    for file in FORMS {
+        let path = golden(file);
+        if std::env::var_os("EFE_BLESS").is_some() {
+            bless(&path, |lines| {
+                encode(lines)
+                    .into_iter()
+                    .zip(lines)
+                    .map(|(e, line)| {
+                        assert!(e.row >= 0, "{line}: {}", e.error);
+                        (e.bytes, relocations(&e.later))
+                    })
+                    .collect()
+            });
+        }
+        used.append(&mut compare(&path));
     }
-    let used = compare(&path);
     let (rows, names) = table();
     assert!(names.len() < 0x200, "see the shapes in table.efe");
     let unused: Vec<i64> = (0..rows).filter(|r| !used.contains(r)).collect();
@@ -571,6 +577,70 @@ movsx ecx, [rax]
     14: an address needs its size here, as in `word ptr […]`
 imul ecx, [rax], 3
     13: an address needs its size here, as in `dword ptr […]`
+addss xmm0
+    3: `addss` takes 2 operands, but has 1 operand
+addsd xmm0, xmm1, xmm2
+    21: `addsd` takes 2 operands, but has 3 operands
+addss xmm0, eax
+    15: expected an `xmm` register or `dword ptr […]`, but found a 32-bit register
+addss xmm0, qword ptr [rax]
+    15: expected an `xmm` register or `dword ptr […]`, but found `qword ptr […]`
+addsd xmm0, dword ptr [rax]
+    15: expected an `xmm` register or `qword ptr […]`, but found `dword ptr […]`
+addsd xmm0, xmmword ptr [rax]
+    15: expected an `xmm` register or `qword ptr […]`, but found `xmmword ptr […]`
+sqrtsd xmm0, [rax]
+    16: an address needs its size here, as in `qword ptr […]`
+ucomiss dword ptr [rax], xmm0
+    11: expected an `xmm` register, but found `dword ptr […]`
+ucomisd xmm0, 0
+    17: expected an `xmm` register or `qword ptr […]`, but found 0
+movss qword ptr [rax], xmm0
+    9: expected an `xmm` register or `dword ptr […]`, but found `qword ptr […]`
+movsd [rax], xmm0
+    9: an address needs its size here, as in `qword ptr […]`
+movsd xmm0, [rip + const.1]
+    15: an address needs its size here, as in `qword ptr […]`
+movsd [rax], qword ptr [rbx]
+    9: expected an `xmm` register, but found an address without a size
+movsd qword ptr [rax], qword ptr [rbx]
+    26: expected an `xmm` register, but found `qword ptr […]`
+movsd qword ptr [rax], rbx
+    26: expected an `xmm` register, but found a 64-bit register
+movss rax, xmm0
+    9: expected an `xmm` register or `dword ptr […]`, but found a 64-bit register
+movd 5, eax
+    8: expected an `xmm` register or a 32-bit register, but found 5
+movd rax, xmm0
+    8: expected an `xmm` register or a 32-bit register, but found a 64-bit register
+movd xmm0, rax
+    14: expected a 32-bit register, but found a 64-bit register
+movd xmm0, dword ptr [rax]
+    14: expected a 32-bit register, but found `dword ptr […]`
+movd eax, ebx
+    13: expected an `xmm` register, but found a 32-bit register
+movq xmm0, xmm1
+    14: expected a 64-bit register, but found an `xmm` register
+movq xmm0, qword ptr [rax]
+    14: expected a 64-bit register, but found `qword ptr […]`
+movq qword ptr [rax], xmm0
+    8: expected an `xmm` register or a 64-bit register, but found `qword ptr […]`
+movq xmm0, eax
+    14: expected a 64-bit register, but found a 32-bit register
+cvtsi2ss xmm0, xmm1
+    18: expected a register of 32 or 64 bits, but found an `xmm` register
+cvtsi2sd xmm0, dword ptr [rax]
+    18: expected a register of 32 or 64 bits, but found `dword ptr […]`
+cvtsi2sd eax, xmm0
+    12: expected an `xmm` register, but found a 32-bit register
+cvttss2si ax, xmm0
+    13: expected a register of 32 or 64 bits, but found a 16-bit register
+cvttsd2si rax, qword ptr [rax]
+    18: expected an `xmm` register, but found `qword ptr […]`
+cvtss2sd xmm0, qword ptr [rax]
+    18: expected an `xmm` register or `dword ptr […]`, but found `qword ptr […]`
+cvtsd2ss xmm0, dword ptr [rax]
+    18: expected an `xmm` register or `qword ptr […]`, but found `dword ptr […]`
 ";
 
 /// The number and the kinds of the operands, their sizes, addresses with and without a

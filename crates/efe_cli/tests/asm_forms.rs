@@ -118,36 +118,7 @@ fn forms(rows: &str) -> BTreeSet<String> {
 }
 
 /// Instructions that the contract names and the table doesn't have yet.
-const NOT_BUILT: [&str; 28] = [
-    "movd",
-    "movq",
-    "movss",
-    "movsd",
-    "addss",
-    "addsd",
-    "subss",
-    "subsd",
-    "mulss",
-    "mulsd",
-    "divss",
-    "divsd",
-    "sqrtss",
-    "sqrtsd",
-    "ucomiss",
-    "ucomisd",
-    "cvtsi2ss",
-    "cvtsi2sd",
-    "cvttss2si",
-    "cvttsd2si",
-    "cvtss2sd",
-    "cvtsd2ss",
-    "movaps",
-    "movups",
-    "xorps",
-    "andps",
-    "andnps",
-    "orps",
-];
+const NOT_BUILT: [&str; 6] = ["movaps", "movups", "xorps", "andps", "andnps", "orps"];
 
 fn mnemonic(form: &str) -> &str {
     form.split(" | ").next().expect("a mnemonic")
@@ -261,7 +232,7 @@ fn what_is_not_built_yet_is_refused() {
         .collect();
     let avx = avx_examples();
     // The counts in `assembly.md`.
-    assert_eq!((sse.len(), avx.len()), (60, 46));
+    assert_eq!((sse.len(), avx.len()), (14, 46));
     let lines: Vec<String> = sse.into_iter().chain(avx).collect();
     let sources: Vec<String> = lines
         .iter()
@@ -279,10 +250,16 @@ fn what_is_not_built_yet_is_refused() {
 
 /// Instructions and forms that the contract doesn't name, and LLVM accepts. `std` matters
 /// most: `rep movsb` has to run upwards. Others change how floats are computed, or round once
-/// where the interpreter rounds twice.
+/// where the interpreter rounds twice. `cvtsd2si` rounds as the processor is set, where
+/// `cvttsd2si` cuts off.
 #[test]
 fn what_is_not_named_is_refused() {
-    const UNKNOWN: [&str; 9] = [
+    const UNKNOWN: [&str; 14] = [
+        "comisd xmm0, xmm1",
+        "cvtsd2si eax, xmm0",
+        "maxsd xmm0, xmm1",
+        "roundsd xmm0, xmm1, 3",
+        "xorpd xmm0, xmm1",
         "std",
         "cld",
         "ldmxcsr dword ptr [rsp]",
