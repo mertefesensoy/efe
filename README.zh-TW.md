@@ -13,7 +13,7 @@
   <a href="README.md">English</a> | <a href="README.tr.md">Türkçe</a> | <a href="README.zh-CN.md">简体中文</a> | <b>繁體中文</b>
 </p>
 
-> 本文譯自 2026 年 12 月 26 日的英文版 README（[b09c29f](https://github.com/mertefesensoy/efe/blob/b09c29f/README.md)）。內容若有出入，以英文版為準。
+> 本文譯自 2026 年 12 月 26 日的英文版 README（[96bbed6](https://github.com/mertefesensoy/efe/blob/96bbed6/README.md)）。內容若有出入，以英文版為準。
 >
 > 這份譯文還沒有經過中文母語人士校閱，歡迎指正。
 
@@ -88,14 +88,27 @@ Hello from Efe!
 | [`hello.efe`](examples/hello.efe) | 第一個層、一個迴圈和 `print` | 不到一秒 | 不需要 |
 | [`strings.efe`](examples/strings.efe) | 計算單字數量，以及位元打包 | 不到一秒 | 不需要 |
 | [`enums.efe`](examples/enums.efe) | 一個小計算機，用列舉和 `match` 計算以文字寫成的算式 | 不到一秒 | 不需要 |
+| [`primes.efe`](examples/primes.efe) | 用兩層迴圈找出質數。`efe build` 可以把它編譯成 Windows 程式 | 不到一秒 | 不需要 |
 | [`mnist_mlp.efe`](examples/mnist_mlp.efe) | 辨識手寫數字的網路，正確率 95% | 約 12 秒 | [MNIST](docs/reference.md#training-on-mnist) |
 | [`tiny_transformer.efe`](examples/tiny_transformer.efe) | 一個小型 transformer，學著一個字母一個字母地寫出莎士比亞風格的文字，其中仍有許多自創的單字 | 約 7 分鐘 | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
 
 時間是在一台 Intel Core i7-13650HX 筆電上測得的，當時沒有執行其他程式。「資料」欄的連結說明如何下載資料。[範例頁面](docs/examples.md)（英文）對每個範例有更多說明，也列出它的輸出。
 
+## 原生程式
+
+`efe build` 把一個程式編譯成 x86-64 Windows 的 `.exe` 檔。這個指令在 Windows、Linux 和 macOS 上都能用。產生的檔案只能在 Windows 上執行，而且不需要安裝 Efe。
+
+```sh
+efe build examples/primes.efe
+```
+
+這個指令會在目前的資料夾裡寫入 `primes.exe`。在 Windows 上可以用 `.\primes.exe` 執行它，輸出和 `efe run examples/primes.efe` 相同。
+
+這個部分還是實驗性的。它的編譯器用 Efe 本身撰寫，目前只涵蓋語言的一小部分：在這份 README、指南和範例的 37 個程式中，它能編譯 3 個，其中不計那些故意寫錯、被 `efe check` 拒絕的程式。對於其他程式，`efe build` 會指出第一個還不能編譯的地方。
+
 ## 目前還做不到的
 
-- **原生程式**。`efe run` 在一個 CPU 核心上直譯你的程式，不支援 GPU。能產生 Windows `.exe` 檔的編譯器正在用 Efe 本身撰寫。它目前只涵蓋語言的一小部分，也還沒有指令使用它。
+- **大多數原生程式**。`efe build` 目前只涵蓋語言的一小部分，而且只能產生 Windows 程式。`efe run` 在一個 CPU 核心上直譯你的程式，不支援 GPU。
 - **語言的某些部分**。沒有 tuple，沒有閉包，沒有 `break` 和 `continue`，也沒有 `+=`。只有 `layer` 可以有自己的函式，`struct` 不行。
 - **周邊工具**。沒有套件管理工具，也沒有編輯器支援。
 - **穩定性**。從一個版本到下一個版本，語言仍可能改變。

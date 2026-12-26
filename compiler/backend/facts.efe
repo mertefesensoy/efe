@@ -51,8 +51,8 @@ let NARROW = ["i4", "i8", "i16", "i32", "u16", "u32"];
 let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
 
 /// The same lists with what increment 2 adds.
-let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
-let PROGRAM_OPS = concat(
+pub let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
+pub let PROGRAM_OPS = concat(
     concat(FIRST_OPS, ["convert bool"]),
     concat(
         each(["const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),

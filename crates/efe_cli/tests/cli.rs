@@ -242,7 +242,7 @@ fn non_utf8_files_exit_2() {
 
 #[test]
 fn usage_errors_exit_2() {
-    for args in [&[][..], &["check"][..], &["build", "x.efe"][..]] {
+    for args in [&[][..], &["check"][..], &["compile", "x.efe"][..]] {
         let out = efe(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(
@@ -250,7 +250,7 @@ fn usage_errors_exit_2() {
             "{args:?}"
         );
     }
-    assert!(stderr(&efe(&["build"])).starts_with("error: unknown command `build`"));
+    assert!(stderr(&efe(&["compile"])).starts_with("error: unknown command `compile`"));
 }
 
 #[test]

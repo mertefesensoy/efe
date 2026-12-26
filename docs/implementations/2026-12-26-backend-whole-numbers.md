@@ -33,6 +33,9 @@ sides of different types, which only hand-written IR has.
 | `crates/efe_cli/tests/backend_run.rs`, `backend_text.rs`, `backend_files/` | The tests of section 6 |
 | `docs/self-hosting/backend.md` | The names of the runtime's functions, and `**` by steps |
 | `.github/workflows/ci.yml`, `docs/reference.md` | All tests of the backend in the release step, with overflow checks (decision 343) |
+| `crates/efe_cli/src/toolchain.rs` | `convert.efe`, `number.efe` and `power.efe` are built into `efe`, for [`efe build`](2026-12-26-efe-build.md) |
+| `crates/efe_cli/src/native.rs`, `tests/build.rs`, `docs/reference.md` | `efe build` says that it covers every whole type, and suggests each of them for a number without a type |
+| `compiler/backend/facts.efe` | `PROGRAM_TYPES` and `PROGRAM_OPS` are `pub`, for the test that compares them with those words |
 
 ## 3. Implementation Approach
 
@@ -295,6 +298,16 @@ Eight faults, planted one at a time after these changes, on the merged tree:
 - **An untyped constant above 2^64 - 1 or below -2^63** gets through as a shift count. The assembler stops it: "expected a number from -9223372036854775808 to 18446744073709551615", at a place in the assembly text. In a conversion the one above, 18446744073709551616, ends the same way.
 
 **Not checked:** Linux and macOS, which CI covers. The generator of random programs doesn't make the new ops (step 6). The faults of increment 1 weren't planted again. The full test suite hadn't run with these last tests when this was written. The random programs of the independent check aren't in the repository.
+
+**With `efe build`.** The command came to `main` while this step was in review, and was merged into it. What changed for the command:
+
+- **The suggested type.** For a number without a type, `efe build` tries `i64`, `u64`, `i32`, `u32`, `i16`, `u16`, `i8`, `u8` and `i4` in this order, and names the
+  first with which the program is still right. The wide types come first, because a program that needs no particular type does best with `i64`.
+  With `let n = 5; f(n)` and an `f` that takes an `i16`, it suggests `5_i16`. A test builds the program with that change and, on Windows, runs it.
+  Another asks the checker about all nine types.
+- **The bytes of `primes.exe`:** 26,624 instead of 25,600. The program uses only `i64`, but the runtime's functions that report an error now know every whole
+  type, and they are in every program. The new hash went in after all 89 tests of the backend had passed.
+- **The count stays 3 of 37.** The other programs need more than whole numbers.
 
 ## 7. What steps 2 to 6 need
 

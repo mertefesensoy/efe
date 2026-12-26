@@ -2,3 +2,8 @@
 
 # MNIST and other datasets: downloaded locally, never committed (decision 63).
 data/
+
+# What `efe build` writes when it runs in this folder.
+/*.exe
+/*.ir
+/*.s

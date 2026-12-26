@@ -81,6 +81,8 @@ efe ir <file.efe> [-o <out.ir>]
                           or write its exact bytes to <out.ir>
 efe run <file.efe> [--seed N] [-- <args>...]
                           check a file, then run its `fn main()`
+efe build <file.efe> [-o <out.exe>] [--keep]
+                          check a file, then make a Windows program of it (experimental)
 efe --help                print usage
 efe --version             print the version
 ```
@@ -118,6 +120,7 @@ bad.efe: 1 error
   exits 4. Compile and invalid-entry errors exit 1, usage or unreadable
   entry-file errors exit 2, and runtime errors exit 3. Program arguments
   given to a parameterless entry are a usage error.
+- **`efe build`** makes a Windows program of one entry file: see "Native programs" below.
 - **Standard output never panics.** Every command writes stdout through one
   writer. When the reader goes away (`efe ir big.efe | head -1`), the command
   stops quietly with status 0, as a Unix filter does.
@@ -136,6 +139,35 @@ bad.efe: 1 error
     declaration lost to a syntax error would otherwise make every use of it look
     undefined, and an undefined name would cascade into type errors.
   - Later stages add their diagnostics to the same report.
+
+### Native programs
+
+`efe build app.efe` checks a program like `efe check`, and then makes `app.exe`, a program for Windows on x86-64. It is
+**experimental** (decisions 353 to 356). The program needs no other file, and prints what `efe run` prints.
+
+- **What it covers** so far is whole numbers of every type, `bool`, functions, `if`, `while` loops and
+  printing, also of constant text. A literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
+  number in a conversion, as in `i32(300)`, and the count of a shift need none.
+  Only functions that `main` reaches count. [The design](self-hosting/backend.md) says what comes next.
+- **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.
+- **Files.** Without `-o`, the program goes into the current folder, with the name of the source file. `-o <out.exe>` gives
+  another place, whose folder has to exist. An older file there is replaced, but only after everything else has worked. A source file of
+  the program is never replaced. `--keep` also writes the IR and the assembly text beside the program, as `app.ir` and `app.s`.
+- **Something that isn't covered yet** gives this message on stderr, for the first such place:
+
+  <!-- The test `what_is_not_covered_yet_is_shown_in_plain_words` has the exact message. -->
+
+  > error: \`efe build\` can't compile this yet
+
+  Under it stand the line with a mark, what is covered, and the backend's own words for a bug report. If the place is
+  inside the standard library, the message shows the call that leads there. For a number without a type, a note suggests one,
+  as in `2_i64`, but only if the program is still right with it and needs nothing else that isn't covered. A mistake in the program gets the same message as from `efe check`.
+- **Exit status.** 0 if the program is written, 1 for a mistake in the program or something that isn't covered, and 2 for a
+  usage error or a file that can't be read or written.
+
+**How it works.** The compiler is written in Efe: `compiler/build.efe` with the backend, the assembler and the `.exe` writer. It is
+built into `efe` together with the runtime, as the standard library is, and the interpreter runs it. So `efe` works from any
+folder, and whoever changes `compiler/` or `runtime/` has to build `efe` again to try it. `crates/efe_cli/src/toolchain.rs` lists the files.
 
 ## Modules
 
@@ -2923,6 +2955,16 @@ The following are deliberately left out of v1:
   `fn main()` has to start with its file name, as in `// rooms.efe`: later
   programs of the page import it. It also compares the README's translations
   with it: their headings, blocks and examples, but not their sentences.
+  One of its tests counts how many programs `efe build` can build, and
+  compares that with the number in all four READMEs. It is slow in debug, so
+  it runs in release only, in CI too: `cargo test --release -p efe_cli --test
+  docs -- --ignored`.
+- **The tests of `efe build`** in `crates/efe_cli/tests/build.rs` build
+  `examples/primes.efe` and compare its size and hash with fixed ones, so it
+  is the same on every system; on Windows they run it too. If a change of the
+  backend, the assembler, the `.exe` writer or the runtime changes the bytes,
+  the test shows the new numbers. They also compare the messages, and check
+  that no file is written that has to stay.
 - **The IR reader's tests** in `crates/efe_cli/tests/ir_reader.rs` run
   `compiler/ir_check.efe`, compiled once, on many files and compare the bytes:
   - every IR golden and example comes back exactly;
@@ -3038,7 +3080,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader
-CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text -- --include-ignored
+CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --include-ignored
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
@@ -3058,15 +3100,19 @@ is still missing in the PR.
   can't turn `main` red with no code change. Raise it on purpose. Then the
   interpreter's depth-limit tests run again in a release build, to show they
   stop at the same points there, and so do its tests of zeros. The IR reader's
-  tests run there too, with the rule files that are too slow in debug. All tests of
-  the native backend run in a release build of their own, with Rust's overflow checks
-  on. `cargo test` has only ten of them, because they are slow in debug.
+  tests run there too, with the rule files that are too slow in debug.
+  Last, what is too slow in debug runs in a release build of its own, with Rust's overflow
+  checks on: all tests of the native backend, of which `cargo test` has only ten, and the
+  count of the programs that `efe build` covers.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
 `.github/workflows/llvm-mc.yml` compares the assembler in `compiler/asm/` with LLVM's `llvm-mc`
 22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
 LLVM is a reference for the bytes, and no part of the toolchain.
+
+In both files, a new push to a pull request cancels the older run of the same pull request, so that no
+machine checks an outdated commit. A run on `main` is never cancelled.
 
 The project depends only on `std`, so `ci.yml` installs nothing but Rust,
 through the `rustup` already on GitHub's runners. The only action it uses is
@@ -3182,8 +3228,11 @@ crates/efe_interp/         the interpreter
   src/gradcheck.rs         gradient checks against finite differences (unit tests)
   tests/                   ops, programs, errors, depth limits, the tape, load_idx, Stage 4's built-ins, `str`, carried types, maps and the boundary fuzzer
 crates/efe_cli/            the `efe` command
-  src/main.rs              efe check, efe ir, efe run, --help, --version; one stdout writer; the 8 MiB thread
+  src/main.rs              efe check, efe ir, efe run, efe build, --help, --version; one stdout writer; the 8 MiB thread
+  src/native.rs            efe build: its files, its messages, and the call of the compiler
+  src/toolchain.rs         the compiler and the runtime, built into the command
   tests/cli.rs             runs the built binary
+  tests/build.rs           what efe build writes and says; the bytes of examples/primes.efe
   tests/training.rs        the CI training test: an MLP on generated IDX data
   tests/text.rs            the CI text test: the shipped tiny transformer on a generated phrase
   tests/docs.rs            runs the programs of the README, the guide and the examples page, and compares the README's translations
@@ -3196,6 +3245,7 @@ compiler/ir/               the IR reader's modules, written in Efe:
   check.efe, print.efe     the rules that need the whole body; the canonical text
 compiler/backend_check.efe turns IR text into assembly text for x86-64 Windows, with `runtime/`
 compiler/backend/          the native backend's modules, written in Efe (whole numbers of every width, `bool` and constant text)
+compiler/build.efe         the compiler of `efe build`: IR to a Windows `.exe`, with the three parts below in one go
 compiler/asm_check.efe     turns assembly text into the text form of an object; its modules are in `compiler/asm/`
 compiler/pe_check.efe      turns an object into a Windows `.exe`; its modules are in `compiler/pe/`
 runtime/                   what a native program needs at run time: start, output, errors, in Efe and a little assembly
@@ -3205,6 +3255,7 @@ examples/hello.efe         a first program for `efe run` (a layer, a loop, `prin
 examples/learn.efe         the demo of the README: a model that learns four numbers
 examples/strings.efe       text and bits: word counts, a formatted table, packing three fields into a u32 and back
 examples/enums.efe         a tiny front end: arithmetic text to tokens to a tree to a value, with enums and `match`
+examples/primes.efe        prime numbers with `while` loops; `efe build` can build it
 examples/mnist_mlp.efe     a 784-128-10 MLP that trains on MNIST (data in the git-ignored `data/`)
 examples/tiny_transformer.efe  a byte-level transformer that trains on Tiny Shakespeare and writes text (data in `data/`); uses nearly every construct of the grammar
 std/prelude.efe            the standard library: built-in functions as signatures written in Efe
