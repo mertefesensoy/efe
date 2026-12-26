@@ -2568,9 +2568,13 @@ impl<'a> Checker<'a, '_> {
                 self.fits(g, &h)
             }
             // A value whose type argument nothing fixed yet meets a typed
-            // position (decision 171).
+            // position (decision 171). The sizes that this call leaves open, such
+            // as the `..S` of `exp`, are its own. The type is the value's from now
+            // on, so they are unknown there: `exp(v)` doesn't say which tensor a
+            // later line may put beside `v`.
             (t, Ty::Hole(h)) => {
                 let inst = self.instantiate(t, s);
+                let inst = self.apply(&inst, &Subst::default(), true);
                 self.fill_hole(*h, &inst, true)
             }
 
