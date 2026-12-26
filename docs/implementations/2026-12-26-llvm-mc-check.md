@@ -86,7 +86,7 @@ EFE_LLVM_MC=/usr/lib/llvm-22/bin/llvm-mc cargo test -p efe_cli --test asm_llvm -
 repository that gives each text to the LLVM 22.1.2 inside `rustc` 1.95.0 and returns the object:
 
 - All four tests pass: 2,073 cases, 106 whole files, and the 40 random files with 31,280 lines.
-- 750 more random files from three other seeds, with 586,562 lines, are equal.
+- 750 more random files from three other seeds, with 586,515 lines, are equal.
 - **Faults planted in the assembler,** one at a time, each noticed by the random files alone: `cmovcc` with the condition of its
   neighbour, both limits of a short jump off by one, a small immediate or displacement up to 126 instead of 127, and
   sections without their alignment.

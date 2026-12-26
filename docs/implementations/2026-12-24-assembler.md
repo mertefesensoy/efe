@@ -33,7 +33,7 @@ generated input too, and bad input has to give an error with its line.
 | `compiler/asm/assemble.efe` | New: a whole file to an `object.Object`: sections, labels, names, padding, relocations, imports. |
 | `compiler/asm_check.efe` | New: the driver, from an assembly file to the object's text form. |
 | `crates/efe_cli/tests/asm_assemble.rs` | New: whole objects, functions, the worst chain of jumps, offsets, refused files, changed files, and the driver. |
-| `crates/efe_cli/tests/asm_files/functions.txt` | New: 98 texts with the bytes and relocations of their `.text`. |
+| `crates/efe_cli/tests/asm_files/functions.txt` | New: 100 texts with the bytes and relocations of their `.text`. |
 | `crates/efe_cli/tests/asm_files/whole/` | New: a file with every section and its object, and the refused files with their errors. |
 | `crates/efe_cli/tests/asm_forms.rs`, `asm_files/forms.txt` | New: the contract's list of forms against the table, in both directions, and what isn't written yet. |
 
@@ -248,7 +248,7 @@ the parser, `assemble` and `object.text`, and `object.broken` finds nothing in a
   same texts (`dumpbin` had read those back). One of them, `pointers`, names `ws2_32.dll` and `ntdll.dll` for two
   imports, to test the writer with several DLLs. A text can't say that: every import is in
   `kernel32.dll`. So the test puts that name in their place, and everything else is equal.
-- `functions.txt` has 98 texts. 12 come from the CI job's `cases.txt`, among them its six jumps at the limits,
+- `functions.txt` has 100 texts. 12 come from the CI job's `cases.txt`, among them its six jumps at the limits,
   127 and 128 bytes forward, 128 and 129 backward. The others are pairs of jumps where one byte decides
   about both, all 16 conditions short and long, what moves behind a long jump, and 70 random texts.
 - 150 jumps that each wait for the next one, the most passes possible, against bytes worked out in the test.
