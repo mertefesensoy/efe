@@ -24,7 +24,10 @@ CI has the last word, with LLVM 22.1.2, the version in Ubuntu 26.04. Locally, by
 compared with Microsoft's `dumpbin`, and by hand with the LLVM inside `rustc`; nothing from
 either enters the repository.
 
-**It ran in CI:** 215 cases, all equal, with Ubuntu's `llvm-mc` 22.1.2 on `ubuntu-26.04`
+**The check runs in CI for good:** [`asm_llvm.rs`](../../crates/efe_cli/tests/asm_llvm.rs) compares the assembler with `llvm-mc` on files of
+cases, on whole files and on random ones ([record](../implementations/2026-12-26-llvm-mc-check.md)).
+
+**Before that a probe ran in CI:** 215 cases, all equal, with Ubuntu's `llvm-mc` 22.1.2 on `ubuntu-26.04`
 ([#42](https://github.com/mertefesensoy/efe/pull/42), a probe that never merges, at commit 54549f7), and 1,905 more of the encoder's. They have an example of every row of section 5
 and of every AVX2 and F16C row of `backend.md`. An operand from `xmm8` up in a VEX instruction is not among them. Two marks say what a claim rested on before that run:
 

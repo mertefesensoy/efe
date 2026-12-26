@@ -3043,7 +3043,11 @@ is still missing in the PR.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
 
-The project depends only on `std`, so the workflow installs nothing but Rust,
+`.github/workflows/llvm-mc.yml` compares the assembler in `compiler/asm/` with LLVM's `llvm-mc`
+22.1.2, on Linux only. It runs the tests of `asm_llvm.rs`, which a normal `cargo test` leaves out.
+LLVM is a reference for the bytes, and no part of the toolchain.
+
+The project depends only on `std`, so `ci.yml` installs nothing but Rust,
 through the `rustup` already on GitHub's runners. The only action it uses is
 GitHub's own `actions/checkout`. Every step runs in bash, Git Bash on Windows,
 so each command means the same on all three systems. `.gitattributes` keeps every text file LF on
@@ -3054,6 +3058,7 @@ checkout, so the byte-exact samples and snapshots match on Windows too.
 ```text
 Cargo.toml                 workspace (resolver 3, edition 2024)
 .github/workflows/ci.yml   CI: fmt, clippy, test, doc on Linux, Windows, macOS; a Rust 1.85 build
+.github/workflows/llvm-mc.yml  CI: the assembler's bytes against LLVM's
 crates/efe_lexer/          the lexer crate
   src/lib.rs               public API: lex, tokenize, LexOutput
   src/lexer.rs             the cursor and scanning logic

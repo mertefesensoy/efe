@@ -17,7 +17,7 @@ TODO.
 | Choice | Settled in | Consequence to test |
 |---|---|---|
 | Minimum CPU features and Microsoft x64 ABI test coverage | [`backend.md`](backend.md), D5 and sections 7 and 11 | Link a routine that takes more arguments than fit in registers. Check stack alignment, callee-saved registers, return values and external calls. |
-| Assembly dialect and symbol spelling | [`assembly.md`](assembly.md). The version and flags of the CI reference `llvm-mc` come with its own pull request, [below](#the-order-of-the-pull-requests). | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
+| Assembly dialect and symbol spelling | [`assembly.md`](assembly.md). The CI reference is `llvm-mc` 22.1.2, with the flags in `assembly.md` ([record](../implementations/2026-12-26-llvm-mc-check.md)). | Assemble a generated file with Efe's assembler and, in CI, with `llvm-mc`, then compare the machine-code bytes. Write the executable in a clean directory and run it. Make failures visible to the driver. |
 | Between the assembler and the executable writer | [`object.md`](object.md) | The writer turns the shared example into a program without the assembler, and the assembler gives exactly that object. |
 | Process entry, runtime implementation and host services | [`backend.md`](backend.md), sections 3 and 11 | Name every dependency for allocation, I/O, error exits, math and startup. Distinguish temporary seed support from what a deployed compiler will require. |
 | Internal representation and calling convention | [`backend.md`](backend.md), sections 4 to 7 | Specify scalar widths, alignment, tags, tensor descriptors, by-value aggregates, borrowed inputs, owned results, releases and cleanup on early returns. |
@@ -57,7 +57,7 @@ x64 ABI. Efe bundles no LLVM tools, and there are no release zips for now.
 ### The order of the pull requests
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
-outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 5 are done, and 6
+outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 6 are done, and 7
 comes next.
 
 | | Pull request | Needs | What it has to do |

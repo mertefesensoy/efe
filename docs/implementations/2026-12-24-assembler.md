@@ -114,7 +114,7 @@ needs no text: `expected a number from 0 to 63 or `cl`, but found 64`.
 | 4 | Labels, jumps, sections, data, relocations, imports | encoder | The shared example gives exactly the shared object; jumps at distances -129 to 128; the worst chain |
 | 5 | Floats (SSE2) | encoder | As 3 |
 | 6 | The driver, and whole files | encoder | The shared example from the command line |
-| 7 | Comparison with `llvm-mc` in CI, on generated input too, and goldens | encoder | After the outside review of the contracts |
+| 7 | Comparison with `llvm-mc` in CI, on generated input too, and goldens | encoder | [A test and a workflow of its own](2026-12-26-llvm-mc-check.md) |
 | 8 | AVX2 and F16C for programs with tensors | encoder | As 3 and 7, when `backend.md` has their list |
 
 ## 4. Mathematical / Statistical Details
