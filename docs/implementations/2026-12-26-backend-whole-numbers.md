@@ -147,7 +147,7 @@ was slower than some hours before: `backend_run` had taken 146 and 155 s in debu
 
 | Tests, seconds | Debug | Release | Release with overflow checks |
 |---|---|---|---|
-| `backend_run`, 31 tests | 208, 234, 212, 226 | 61, 56 | 45, 64 |
+| `backend_run`, 31 tests | 208, 234, 212, 226 | 61, 56 | 45, 64, 49 |
 | `backend_text`, 50 tests | 130, 143, 153, 163 | 23, 24 | 25, 25 |
 | The large tests of `backend_run`, 7 | not run | 211, 231, 150, 197 | not run |
 | The large test of `backend_text`, 1 | not run | 73, 75 | not run |
@@ -163,7 +163,7 @@ was slower than some hours before: `backend_run` had taken 146 and 155 s in debu
 | `backend_text`, debug | 160, 170 | 153, 163 | nothing that can be measured |
 | The large tests of `backend_run`, release | 58, 50 | 150, 197 | 92, 147 |
 
-So `cargo test` takes about 35 s longer, a little more than the 30 s that were allowed. Held to four processors, in release, the four `every_` tests took 171 and 368 s, and the three large tests of increment 1 took 39 and 53 s (both before the last merge). A third run is still open.
+So `cargo test` takes about 35 s longer, a little more than the 30 s that were allowed. Held to four processors, in release, the four `every_` tests took 171, 368 and 160 s, and the three large tests of increment 1 in the same file 39, 53 and 39 s (the third run is after the last merge, the others before it).
 
 **The slowest tests in a debug build,** in seconds, with all of the file running at once. So a time includes waiting for the others, and the sum means nothing:
 
@@ -182,7 +182,7 @@ So `cargo test` takes about 35 s longer, a little more than the 30 s that were a
 
 **A small part that `cargo test` could keep,** if the owner wants the rest only in the release step (a proposal, nothing is changed): `slice`, `reports`, `untyped_counts`, `all_arithmetic` and `all_powers` of `backend_run`
 (44 and 45 s in debug), and `the_text_of_whole_numbers`, `whole_powers` and `refuses_two_types_in_one_op` of `backend_text` (25 and 29 s). By the table below it would still notice all 48 planted faults,
-but 14 of them only by the golden: those of shifts, `wrapping_…`, `abs`, and conversions. With `all_bits` and `all_conversions` too, each fault but "two types let through" is noticed by a test that compares results. The time of that larger part is still open. What it would miss of increment 1 wasn't tried.
+but 14 of them only by the golden: those of shifts, `wrapping_…`, `abs`, and conversions. With `all_bits` and `all_conversions` too, each fault but "two types let through" is noticed by a test that compares results. That takes 58 and 58 s for `backend_run` instead of 44 and 45, and is what this record recommends. What it would miss of increment 1 wasn't tried.
 
 **What a debug build notices and a release build doesn't:** an overflow in the Rust code of `efe`, which the overflow checks bring back, and one `debug_assert!`, in `crates/efe_cli/src/modules.rs` (read: the only one
 outside of tests). It stands where every program is compiled, so the other tests of `cargo test` still reach it in debug. That a debug build uses the stack differently is assumed, not looked at.
