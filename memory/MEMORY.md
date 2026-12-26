@@ -17,12 +17,11 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-25, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the executable writer. The tracks of the independent toolchain come as draft PRs of
+**Next action:** the assembler. The tracks of the independent toolchain come as draft PRs of
 their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their order and
-what each one needs. The first three are done: the documents, the fix of F19 and packed
-`list[u8]`. The executable writer's PR can be reviewed meanwhile. The next free decision number is
-348. 335 to 346 are reserved for the tracks, whose PRs bring them: 335 to 337 for the packed lists,
-338 for draft 9 of `object.md` (the executable writer), 339 to 346 for the PRs after those.
+what each one needs. The first four are done: the documents, the fix of F19, packed `list[u8]` and
+the executable writer. The next free decision number is 348. 339 to 346 are reserved for the
+tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2465,6 +2464,13 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
 337. **An error of `==` between a `list[i64]` and a list of tensors names what the program
      compared,** the owner, 2026-12-24: the list, or the struct with its field, as for every
      other item type. Record: `2026-12-24-packed-byte-lists.md`.
+338. **Draft 9 of the object contract,** the owner, 2026-12-25: the executable writer refuses
+     three more kinds of unwind record, since a program with one can crash or never end. No
+     `Addr64` stands in `.xdata`. The frame register is 5, `rbp`, or none. "A record with a
+     frame register has the offset 0, its last two steps are one of kind 3 and a push of
+     register 5, and no other step is a push." The writer can't catch a record that fits
+     another function; the backend's own test covers that. In `docs/self-hosting/object.md`,
+     with the reasons in `docs/implementations/2026-12-24-pe-writer.md` (pe-9).
 347. **An operation that needs a type must come after the line that settles it.** `[]`, `[:]`
      and `Option.None` leave a type open (decision 171). An operator, a field, an index,
      `len`, a condition and the like on such a value is an error at that place if only a
