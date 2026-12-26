@@ -247,36 +247,7 @@ pub fn forms(rows: &str) -> BTreeSet<String> {
 }
 
 /// Instructions that the contract names and the table doesn't have yet.
-pub const NOT_BUILT: [&str; 28] = [
-    "movd",
-    "movq",
-    "movss",
-    "movsd",
-    "addss",
-    "addsd",
-    "subss",
-    "subsd",
-    "mulss",
-    "mulsd",
-    "divss",
-    "divsd",
-    "sqrtss",
-    "sqrtsd",
-    "ucomiss",
-    "ucomisd",
-    "cvtsi2ss",
-    "cvtsi2sd",
-    "cvttss2si",
-    "cvttsd2si",
-    "cvtss2sd",
-    "cvtsd2ss",
-    "movaps",
-    "movups",
-    "xorps",
-    "andps",
-    "andnps",
-    "orps",
-];
+pub const NOT_BUILT: [&str; 6] = ["movaps", "movups", "xorps", "andps", "andnps", "orps"];
 
 /// The instruction of a form, as `mov` of `mov | r64,r64`.
 pub fn mnemonic(form: &str) -> &str {

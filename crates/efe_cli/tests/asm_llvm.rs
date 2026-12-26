@@ -396,7 +396,12 @@ fn report(count: usize, wrong: &[String]) {
 #[ignore = "needs llvm-mc 22.1.2, only in CI: .github/workflows/llvm-mc.yml runs it"]
 fn cases_have_the_bytes_of_llvm() {
     let tool = llvm_mc();
-    for file in ["integers.txt", "functions.txt", "not_built.txt"] {
+    for file in [
+        "integers.txt",
+        "floats.txt",
+        "functions.txt",
+        "not_built.txt",
+    ] {
         let cases = cases(&golden(file));
         let wrong: Vec<String> = each(&cases, |(bytes, relocs, text)| {
             let object = read(&coff(
@@ -705,6 +710,19 @@ fn register(bits: usize, n: usize) -> String {
     }
 }
 
+/// The `xmm` register of the operand `place` of `form`, in the file of `seed`. Chance alone
+/// left some out. Here each 16 files whose seeds begin at a multiple of 16 have all of them
+/// there: an odd multiple of the seed, moved by an offset that these files share, takes
+/// each value once. The offset is another one for each form, place and 16 files, so the
+/// pairs vary.
+fn vector(seed: u64, form: &str, place: usize) -> u64 {
+    let key = form.bytes().fold(seed / 16 * 2 + place as u64, |key, b| {
+        key.wrapping_mul(31).wrapping_add(b.into())
+    });
+    let offset = Random::new(key).below(16) as u64;
+    ((seed % 16) * [1, 3][place] + offset) % 16
+}
+
 /// A number from `low` to `high`, often at an end or where an encoding changes, in decimal
 /// or in hexadecimal.
 fn number(r: &mut Random, low: i128, high: i128) -> String {
@@ -754,6 +772,8 @@ const ROOM: i128 = 40;
 /// What stands in one file: the names that may be used, with the bytes that are certain
 /// to follow each.
 struct Names {
+    /// The seed of the file, for [`vector`].
+    seed: u64,
     functions: usize,
     data: Vec<(String, i128)>,
 }
@@ -804,6 +824,7 @@ impl Names {
                 "name" => format!("fn.f{}", r.below(self.functions)),
                 ".L" => format!(".L{}", r.pick(labels)),
                 "[]" => format!("[{}]", self.address(r)),
+                "x" => format!("xmm{}", vector(self.seed, form, n)),
                 "i" => {
                     let width = width.expect("a size");
                     let (low, high) = match (name, width) {
@@ -861,6 +882,7 @@ fn random_file(seed: u64, forms: &[String]) -> String {
     // The data first, since the code uses its names.
     const WITH_DATA: [&str; 3] = [".section .rdata,\"dr\"", ".data", ".bss"];
     let mut names = Names {
+        seed,
         functions: functions.len(),
         data: Vec::new(),
     };
@@ -967,13 +989,64 @@ fn a_random_file_is_accepted() {
     assert!(object.relocs.len() > 50 && !object.imports.is_empty());
 }
 
+/// The files that CI compares have each of `xmm0` to `xmm15` in every place of every form
+/// that takes one.
+#[test]
+fn the_random_files_have_every_vector_register() {
+    let forms = built();
+    let mut found = BTreeSet::new();
+    for n in 0..FILES {
+        for line in random_file(SEED + n, &forms).lines() {
+            let line = line.trim();
+            let Some((name, operands)) = line.split_once(' ').filter(|_| line.contains("xmm"))
+            else {
+                continue;
+            };
+            let operands: Vec<&str> = operands.split(", ").collect();
+            let kinds: Vec<&str> = operands
+                .iter()
+                .map(|o| match o {
+                    _ if o.starts_with("xmm") => "x",
+                    _ if o.starts_with("dword ptr") => "m32",
+                    _ if o.starts_with("qword ptr") => "m64",
+                    _ if (0..16).any(|n| register(32, n) == **o) => "r32",
+                    _ => "r64",
+                })
+                .collect();
+            let form = format!("{name} | {}", kinds.join(","));
+            for (place, operand) in operands.iter().enumerate() {
+                if let Some(n) = operand.strip_prefix("xmm") {
+                    found.insert((form.clone(), place, n.to_owned()));
+                }
+            }
+        }
+    }
+    let mut count = 0;
+    for form in &forms {
+        let operands = form.split(" | ").nth(1).expect("operands");
+        for (place, _) in operands.split(',').enumerate().filter(|(_, o)| *o == "x") {
+            count += 1;
+            for n in 0..16 {
+                let register = (form.clone(), place, n.to_string());
+                assert!(found.contains(&register), "{register:?}");
+            }
+        }
+    }
+    // 46 forms, of which 16 have a register on both sides.
+    assert_eq!(count, 62);
+}
+
+/// The seed and the number of the random files, unless the environment says otherwise.
+const SEED: u64 = 20_261_226;
+const FILES: u64 = 40;
+
 /// Both assemblers on generated files, each with every form that the assembler has.
 #[test]
 #[ignore = "needs llvm-mc 22.1.2, only in CI: .github/workflows/llvm-mc.yml runs it"]
 fn random_files_are_equal() {
     let tool = llvm_mc();
-    let seed = setting("EFE_ASM_SEED", 20_261_226);
-    let count = setting("EFE_ASM_FILES", 40);
+    let seed = setting("EFE_ASM_SEED", SEED);
+    let count = setting("EFE_ASM_FILES", FILES);
     let forms = built();
     let sources: Vec<String> = (0..count)
         .map(|n| random_file(seed.wrapping_add(n), &forms))

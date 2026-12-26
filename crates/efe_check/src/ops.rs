@@ -27,7 +27,7 @@
 //! (batch) dimensions combined by the broadcasting rule; a rank-1 left side
 //! drops its `n`, a rank-1 right side drops its `m`.
 
-use efe_parser::{BinaryOp, ElemType, Expr, ExprKind, Span};
+use efe_parser::{BinaryOp, ElemType, Expr, ExprKind, Lit, Span, UnaryOp};
 
 use crate::checker::Checker;
 use crate::dim::{Dim, Poly};
@@ -280,7 +280,7 @@ impl<'a> Checker<'a, '_> {
         };
         let count = rt.value.as_ref().and_then(|p| self.fold(p));
         if shift {
-            if let Some(n) = count {
+            if let Some(n) = count.map(i128::from).or_else(|| literal_count(rhs)) {
                 self.shifts.push((lhs.span, rhs.span, n));
             }
         }
@@ -1206,6 +1206,34 @@ fn open_broadcast(a: &Shape, b: &Shape) -> Shape {
         prefix: Vec::new(),
         rest: Some(Rest::Unknown),
         suffix,
+    }
+}
+
+/// The value of an integer literal, with any parentheses and minus signs around it, if an
+/// integer type holds it. Values known while checking are `i64`s, so this is how a shift
+/// count from 2^63 on is known.
+fn literal_count(e: &Expr<'_>) -> Option<i128> {
+    let mut e = e;
+    let mut negative = false;
+    loop {
+        match &e.kind {
+            ExprKind::Paren(inner) => e = inner,
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => {
+                negative = !negative;
+                e = operand;
+            }
+            ExprKind::Lit(Lit::Int { digits, .. }) => {
+                let v = i128::try_from(efe_lexer::int_value(digits)?).ok()?;
+                let v = if negative { -v } else { v };
+                return (i128::from(i64::MIN)..=i128::from(u64::MAX))
+                    .contains(&v)
+                    .then_some(v);
+            }
+            _ => return None,
+        }
     }
 }
 

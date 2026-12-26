@@ -153,7 +153,7 @@ fn a_line_of_each_form() {
     }
     let got = &assemble(&[&source])[0];
     assert!(got.starts_with("object 1\n"), "{got}\n{source}");
-    assert!(count > 510, "{count}");
+    assert!(count > 556, "{count}");
 }
 
 /// The examples in the table of AVX2 and F16C forms in `backend.md`, which is a part of the
@@ -196,7 +196,7 @@ fn what_is_not_built_yet_is_refused() {
         .collect();
     let avx = avx_examples();
     // The counts in `assembly.md`.
-    assert_eq!((sse.len(), avx.len()), (60, 46));
+    assert_eq!((sse.len(), avx.len()), (14, 46));
     // Each example has its bytes in the file of cases that `asm_llvm.rs` compares with
     // LLVM's, and that file has only what isn't built.
     let cases: Vec<String> = cases(&golden("not_built.txt"))
@@ -222,10 +222,16 @@ fn what_is_not_built_yet_is_refused() {
 
 /// Instructions and forms that the contract doesn't name, and LLVM accepts. `std` matters
 /// most: `rep movsb` has to run upwards. Others change how floats are computed, or round once
-/// where the interpreter rounds twice.
+/// where the interpreter rounds twice. `cvtsd2si` rounds as the processor is set, where
+/// `cvttsd2si` cuts off.
 #[test]
 fn what_is_not_named_is_refused() {
-    const UNKNOWN: [&str; 9] = [
+    const UNKNOWN: [&str; 14] = [
+        "comisd xmm0, xmm1",
+        "cvtsd2si eax, xmm0",
+        "maxsd xmm0, xmm1",
+        "roundsd xmm0, xmm1, 3",
+        "xorpd xmm0, xmm1",
         "std",
         "cld",
         "ldmxcsr dword ptr [rsp]",
