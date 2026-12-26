@@ -313,3 +313,290 @@ fn every_receiver_leads_to_its_method() {
         );
     }
 }
+
+/// Every order of `items`.
+fn orders(items: &[&str]) -> Vec<String> {
+    let Some((first, rest)) = items.split_first() else {
+        return vec![String::new()];
+    };
+    let mut all = Vec::new();
+    for other in orders(rest) {
+        let lines: Vec<&str> = other.lines().collect();
+        for at in 0..=lines.len() {
+            let mut lines = lines.clone();
+            lines.insert(at, first);
+            all.push(lines.join("\n"));
+        }
+    }
+    all
+}
+
+/// The messages of all errors in `src`.
+fn errors(src: &str) -> Vec<String> {
+    let parsed = efe_parser::parse(src);
+    assert!(parsed.diagnostics.is_empty(), "{src}");
+    let resolved = efe_resolve::resolve(src, &parsed.file);
+    assert!(resolved.diagnostics.is_empty(), "{src}");
+    let checked = efe_check::check(src, &parsed.file, &resolved);
+    checked.diagnostics.into_iter().map(|e| e.message).collect()
+}
+
+/// Declarations with a constant `A` whose type or value needs `K` while compiling, one
+/// on each line, and what `A` prints. `K` is 2.
+const SIZED: &[(&str, &[&str], &str)] = &[
+    (
+        "a parameter",
+        &[
+            "fn f(x: tensor[f32; K]) -> i64 { 1 }",
+            "let A = f([1.0, 2.0]);",
+        ],
+        "1",
+    ),
+    (
+        "a return type",
+        &[
+            "fn f() -> tensor[f32; K] { ones(K) }",
+            "let A = f() + [1.0, 2.0];",
+        ],
+        "[2.0, 3.0]",
+    ),
+    (
+        "a return type through a struct",
+        &[
+            "struct S { x: tensor[f32; K]; }",
+            "fn f() -> S { S(x: ones(K)) }",
+            "let A = f().x + [1.0, 2.0];",
+        ],
+        "[2.0, 3.0]",
+    ),
+    (
+        "a struct",
+        &[
+            "struct S { x: tensor[f32; K]; }",
+            "let A = S(x: [1.0, 2.0]).x;",
+        ],
+        "[1.0, 2.0]",
+    ),
+    (
+        "a layer",
+        &[
+            "layer L { param w: tensor[f32; K]; }",
+            "let A = L(w: [1.0, 2.0]).w;",
+        ],
+        "[1.0, 2.0]",
+    ),
+    (
+        "an enum that holds itself",
+        &[
+            "enum E { V(x: tensor[f32; K]), W(l: list[E]) }",
+            "let A = E.W(l: [E.V(x: [1.0, 2.0])]);",
+        ],
+        "E.W(l: [E.V(x: [1.0, 2.0])])",
+    ),
+    (
+        "a method",
+        &[
+            "layer L { param w: tensor[f32; 1]; fn m(self, x: tensor[f32; K]) -> tensor[f32; K] { x } }",
+            "let H = L(w: [1.0]);",
+            "let A = H.m([1.0, 2.0]);",
+        ],
+        "[1.0, 2.0]",
+    ),
+    (
+        "a method with the name of another",
+        &[
+            "layer L { param w: tensor[f32; 1]; fn m(self) -> i64 { 1 } }",
+            "layer M { param w: tensor[f32; 1]; fn m(self, x: tensor[f32; K]) -> tensor[f32; K] { x } }",
+            "let H = L(w: [1.0]).m();",
+            "let A = M(w: [1.0]).m([1.0, 2.0]);",
+        ],
+        "[1.0, 2.0]",
+    ),
+    (
+        "an inner `let`",
+        &["let A = { let t: tensor[f32; K] = [1.0, 2.0]; t };"],
+        "[1.0, 2.0]",
+    ),
+    (
+        "a list in an inner `let`",
+        &["let A = { let t: list[tensor[f32; K]] = [[1.0, 2.0]]; t[0] };"],
+        "[1.0, 2.0]",
+    ),
+    (
+        "its own type",
+        &["let A: tensor[f32; K] = [1.0, 2.0];"],
+        "[1.0, 2.0]",
+    ),
+    ("a pattern", &["let A = match 2 { K => 1, _ => 0 };"], "1"),
+    (
+        "a range in a pattern",
+        &["let A = match 1 { 0..K => 1, _ => 0 };"],
+        "1",
+    ),
+    (
+        "one of several patterns",
+        &["let A = match 2 { 7 | K => 1, _ => 0 };"],
+        "1",
+    ),
+    (
+        "another size, which needs it",
+        &[
+            "fn g(x: tensor[f32; K]) -> tensor[f32; K] { x }",
+            "let J = len(g([1.0, 2.0]));",
+            "fn f(x: tensor[f32; J]) -> tensor[f32; J] { x }",
+            "let A = f([1.0, 2.0]);",
+        ],
+        "[1.0, 2.0]",
+    ),
+];
+
+#[test]
+fn what_a_constant_needs_while_compiling_may_come_later() {
+    for (what, items, want) in SIZED {
+        // Such a constant, and one that is worked out itself.
+        for k in ["let K = 2;", "let K = 1 + ONE; let ONE = 1;"] {
+            let mut items = items.to_vec();
+            items.extend([k, "fn main() { print(A); }"]);
+            for src in orders(&items) {
+                assert_eq!(run(&src), format!("{want}\n"), "{what}:\n{src}");
+            }
+        }
+    }
+    // One that is too long is still an error, wherever `K` stands.
+    for src in orders(&[
+        "fn f(x: tensor[f32; K]) -> i64 { 1 }",
+        "let A = f([1.0, 2.0, 3.0]);",
+        "let K = 2;",
+        "fn main() { print(A); }",
+    ]) {
+        assert_eq!(
+            errors(&src),
+            [
+                "mismatched types: argument `x` of `f` should be `tensor[f32; K]`, but this is `tensor[f32; 3]`"
+            ],
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn a_constant_typed_later_still_runs_first() {
+    // `K` is typed before `A`, since `A` meets it in a type. `B` and `K` still run in
+    // source order after what they need, as before.
+    let src = "fn say(t: str, n: i64) -> i64 { print(t); n }
+fn f(x: tensor[f32; K]) -> i64 { say(\"f\", 1) }
+let B = say(\"B\", 1);
+let A = f([1.0, 2.0]) + say(\"A\", 1);
+let C = say(\"C\", 1);
+let K = 2;
+let D = say(\"D\", 1);
+fn main() { print(A); }";
+    assert_eq!(run(src), "B\nf\nA\nC\nD\n2\n");
+}
+
+#[test]
+fn a_cycle_through_a_size_or_a_pattern_is_an_error_with_its_path() {
+    for (items, path) in [
+        (
+            &[
+                "fn f(x: tensor[f32; K]) -> i64 { 2 }",
+                "let K = f([1.0, 2.0]);",
+            ][..],
+            "`K` → `f` → `K`",
+        ),
+        (
+            &["fn f() -> tensor[f32; K] { ones(K) }", "let K = len(f());"],
+            "`K` → `f` → `K`",
+        ),
+        (
+            &[
+                "struct S { x: tensor[f32; K]; }",
+                "let K = len(S(x: [1.0]).x);",
+            ],
+            "`K` → `S` → `K`",
+        ),
+        // Building the layer, then its type.
+        (
+            &[
+                "layer L { param w: tensor[f32; K]; }",
+                "let K = len(L(w: [1.0]).w);",
+            ],
+            "`K` → `L` → `L` → `K`",
+        ),
+        (
+            &[
+                "enum E { V(x: tensor[f32; K]) }",
+                "let K = { E.V(x: [1.0]); 1 };",
+            ],
+            "`K` → `E` → `K`",
+        ),
+        (
+            &[
+                "layer L { param w: tensor[f32; 1]; fn m(self, x: tensor[f32; K]) -> i64 { 2 } }",
+                "let K = L(w: [1.0]).m([1.0, 2.0]);",
+            ],
+            "`K` → `L.m` → `K`",
+        ),
+        (
+            &["let K = { let t: tensor[f32; K] = [1.0]; 1 };"],
+            "`K` → `K`",
+        ),
+        (
+            &["let K = { let t: list[tensor[f32; K]] = []; 1 };"],
+            "`K` → `K`",
+        ),
+        (&["let K = match 3 { K => 1, _ => 2 };"], "`K` → `K`"),
+        (
+            &["let K = match 3 { J => 1, _ => 2 };", "let J = K + 1;"],
+            "`K` → `J` → `K`",
+        ),
+        (
+            &["let K = match 3 { 0..J => 1, _ => 2 };", "let J = K + 1;"],
+            "`K` → `J` → `K`",
+        ),
+    ] {
+        let mut items = items.to_vec();
+        items.push("fn main() { print(K); }");
+        for src in orders(&items) {
+            let found = errors(&src);
+            let cycles: Vec<&String> = (found.iter())
+                .filter(|m| m.contains("is defined in terms of itself"))
+                .collect();
+            assert_eq!(cycles.len(), 1, "{found:?}\n{src}");
+            // It starts at the first constant of the file.
+            let shown = cycles[0].split_once("itself: ").unwrap().1;
+            let turned = "`J` → `K` → `J`";
+            assert!(
+                shown == path || path == "`K` → `J` → `K`" && shown == turned,
+                "{shown}\n{src}"
+            );
+            // The constant has no value then, so its use can be wrong too, but nothing else.
+            for m in &found {
+                assert!(
+                    m.contains("itself")
+                        || m.contains("; K]")
+                        || m.contains("is not a constant known while compiling"),
+                    "{m}\n{src}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn what_waits_on_a_cycle_gets_no_error_of_another_method() {
+    // `C` waits on the cycle, and calls `m` on an item of `D`. The type of `D` is known,
+    // so the call is `L.m`, not every `m` there is.
+    for src in orders(&[
+        "layer L { param w: tensor[f32; 1]; fn m(self) -> i64 { 1 } }",
+        "layer M { param w: tensor[f32; 1]; fn m(self) -> i64 { C } }",
+        "let D = [L(w: [1.0])]; let E = M(w: [1.0]);",
+        "let A = B + 1; let B = A + 1;",
+        "let C = D[0].m() + A;",
+        "fn main() { print(E.m()); }",
+    ]) {
+        let found = errors(&src);
+        assert_eq!(found.len(), 1, "{found:?}\n{src}");
+        assert!(found[0].ends_with("`A` → `B` → `A`"), "{found:?}\n{src}");
+    }
+}
