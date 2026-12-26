@@ -1,0 +1,51 @@
+Efe VERSION, a preview, for Windows on x86-64
+
+
+START
+
+1. Open a terminal in this folder: in Explorer, right-click an empty place in
+   the folder and choose "Open in Terminal".
+
+2. Run the first example:
+
+       .\efe.exe run examples\hello.efe
+
+   It prints:
+
+       y [[1.25, 0.5], [0.0, 1.5]]
+       sum 3.25 mean: 0.8125 positive: 3
+
+3. Write a program of your own, such as first.efe, and run it the same way:
+
+       .\efe.exe run first.efe
+
+Nothing has to be installed. To remove Efe, delete this folder.
+
+
+IF WINDOWS WARNS YOU
+
+This program isn't signed, so Windows can't tell who made it. Compare the
+checksum first (see below).
+
+- If "Windows protected your PC" appears, choose "More info" and then "Run
+  anyway". That applies to this one program.
+- If Smart App Control is on, Windows can block Efe, with no way to allow this
+  one program. Then Efe can't run on that computer. Please don't switch off
+  the protection of your whole system for it.
+
+
+CHECKSUM
+
+In the folder with the downloaded zip:
+
+    Get-FileHash efe-VERSION-windows-x86_64.zip
+
+The result must be the same as in SHA256SUMS.txt on the page where you
+downloaded the zip. Capital and small letters don't matter.
+
+
+WHAT WAS TESTED
+
+This zip was built and tested on GitHub's machines, with Windows Server 2025.
+Before that, a zip made the same way was tried on one laptop with Windows 11.
+It hasn't been tried on Windows 10.

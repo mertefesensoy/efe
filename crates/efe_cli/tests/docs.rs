@@ -573,3 +573,37 @@ fn only_the_last_digits_of_a_float_may_differ() {
         assert!(!agree(a, b), "{a}{b}");
     }
 }
+
+/// The start page in every zip says what `efe build` covers in the words of the command
+/// itself, and names only pages that exist.
+#[test]
+fn the_start_page_says_what_efe_build_covers() {
+    let page = text(&root().join("release/start/common.txt"));
+    let folder = std::env::temp_dir().join(format!("efe-start-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("make a folder");
+    std::fs::write(folder.join("app.efe"), "fn main() {\n    print(0.5);\n}\n").expect("write");
+    let out = Command::new(env!("CARGO_BIN_EXE_efe"))
+        .args(["build", "app.efe"])
+        .current_dir(&folder)
+        .output()
+        .expect("run efe");
+    let _ = std::fs::remove_dir_all(&folder);
+    let said = String::from_utf8_lossy(&out.stderr);
+    let (_, rest) = said.split_once("only covers ").expect("what is covered");
+    let (covered, _) = rest.split_once(" so far").expect("its end");
+    let covered = covered.replace('`', "");
+    let words = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains(&format!("only covers {covered} so far.")),
+        "release/start/common.txt doesn't say: {covered}"
+    );
+    let links: Vec<&str> = page
+        .lines()
+        .filter_map(|l| l.split_once("/blob/vVERSION/"))
+        .map(|(_, path)| path)
+        .collect();
+    assert_eq!(links.len(), 2, "{links:?}");
+    for path in links {
+        assert!(root().join(path).is_file(), "{path}");
+    }
+}

@@ -17,9 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** the release workflow of version 0.1.0 (decision 352), and then the website, for which the
-owner brings the design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
-files, the README with its three translations, the guide and `efe build` are done.
+**Next action:** ship 0.1.0, then rest (decision 362). The owner pushes the tag and publishes the draft, as in
+`release/README.md`, and merges "Get started" in the four READMEs right after. The website comes after the release
+and doesn't hold it up. The owner brings its design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
+files, the README with its three translations, the guide, `efe build` and the release workflow are done.
 **The independent toolchain is parked** since 2026-12-26, for some weeks (the owner). Nobody works on it
 until the owner says so. Then step 2 of the backend's increment 2 is next, row 10 of the other order
 there: `match`, `for` and the block counter (decision 351). Start with section 7 of
@@ -28,7 +29,7 @@ the fix of F19, packed `list[u8]`, the executable writer, the assembler, its che
 increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
 numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
 what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 357. 344 to 346 are reserved for the toolchain's next PRs.
+number is 363. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2553,6 +2554,35 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      failed build leaves an old file as it was, and a source file is never overwritten. "Experimental" is one
      word in the last line, and whole sentences in the help, the README and the message of decision 354.
      Record of 353 to 356: `docs/implementations/2026-12-26-efe-build.md`.
+357. **0.1.0 has four files,** the owner, 2026-12-26 (decision 361 replaces the Linux part): Windows x86-64 with
+     its C runtime inside, macOS for Apple and for Intel processors, and a static Linux x86-64 (musl). The
+     static Linux build is tried first. If a test fails there because of digits, the work stops and the owner
+     decides: no test is loosened, and no expected digit changes.
+358. **A zip is small and has a start page,** the owner, 2026-12-26: `efe`, the examples, `START.txt`,
+     `LICENSE`, `NOTICE` and the licences of what is built in. `START.txt` says that the file isn't signed, and
+     what was tested only on GitHub's machines. A step that it gives for macOS applies to this one program and
+     never to the whole system. One file has the SHA-256 checksums of all four zips.
+359. **The owner's tag starts a release, and it stays a draft until the owner publishes it,** the owner,
+     2026-12-26. Each zip is unpacked and tested on the machine that built it, and the Linux one also on Ubuntu
+     22.04. Only the job that makes the draft may write. A pull request never makes a release, and if one
+     exists for the tag, the workflow stops and overwrites nothing. Agents never push the tag or publish.
+360. **"Get started" in the four READMEs changes in a pull request of its own,** the owner, 2026-12-26, merged
+     after the release is public, so that it never points to a file that doesn't exist.
+361. **The Linux file is a normal build from a container of Ubuntu 20.04,** the owner, 2026-12-26, in place of
+     the static one of 357. The trial's numbers are the reason: the static build passed every test, but 335 of
+     28,000 results had other digits, and bigger programs took 1.26 to 1.5 times as long. The container is
+     pinned by its digest and has the Rust version of `ci.yml`. CI fails if the file needs a glibc above 2.31
+     or a new library. `START.txt` names the systems, and says that Alpine and older ones need a build from
+     source.
+     Record of 357 to 361: `docs/implementations/2026-12-26-release-workflow.md`.
+362. **Only shipping 0.1.0 counts now,** the owner, 2026-12-26. All other technical work rests until the owner says
+     otherwise: no step 2 of the backend's increment 2, no new language features, no extra refactoring. A problem outside
+     the release becomes a known limitation or a TODO. It is fixed only if it makes a downloaded file fail, print
+     something wrong or endanger a user.
+- **TODO:** find out why the static Linux build with musl is slower (decision 361). Another way for later is a
+  static build with glibc inside (`+crt-static`): the outside reviewer tried it on Ubuntu 24.04 with glibc
+  2.39. None of 28,000 results differed, the speed was about the same, and 1,481 tests passed. The owner didn't
+  choose it for 0.1.0, because of the duties of glibc's licence, the LGPL.
 - **TODO:** `@` on `i64` and `u64` in `backend.md` follows the old rule that stopped at 128
   bits. Decision 315 needs exact sums, for which a third word is enough. Design it again
   before the backend's increment 8.
