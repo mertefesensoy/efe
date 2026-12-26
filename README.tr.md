@@ -6,14 +6,14 @@
 </p>
 
 <p align="center">
-  Efe, yapay zekâ modelleri geliştirmek için bir programlama dilidir. Tensor boyutlarını, programınız çalışmadan önce denetler.
+  Efe, yapay zekâ modelleri geliştirmek için bir programlama dilidir. Tensör boyutlarını, programınız çalışmadan önce denetler.
 </p>
 
 <p align="center">
   <a href="README.md">English</a> | <b>Türkçe</b> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
-> Bu çeviri, İngilizce README'nin 26 Aralık 2026 tarihli sürümünü ([1004e77](https://github.com/mertefesensoy/efe/blob/1004e77/README.md)) izler.
+> Bu çeviri, İngilizce README'nin 26 Aralık 2026 tarihli sürümünü ([b09c29f](https://github.com/mertefesensoy/efe/blob/b09c29f/README.md)) izler.
 > İkisi arasında fark varsa İngilizcesi geçerlidir. Düzeltme önerilerinizi bekleriz.
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## Efe neler yapabilir?
 
-- **Boyut hatalarını erken bulur.** Bir tensor'un boyutları, türünün bir parçasıdır ve `N` gibi adlar alabilir. İki boyut
+- **Boyut hatalarını erken bulur.** Bir tensörün boyutları, türünün bir parçasıdır ve `N` gibi adlar alabilir. İki boyut
   birbirine uymuyorsa `efe check`, daha hiçbir şey çalışmadan hem hatanın yerini hem de iki boyutu gösterir. Yalnızca
   program çalışırken belli olan boyutlar da o sırada denetlenir.
 - **Gradyan hesaplar.** `grad(loss, wrt: model)`, modelin her parametresinin gradyanını verir.
@@ -86,7 +86,7 @@ Hello from Efe!
 
 ## Örnekler
 
-Örnekleri `efe` klasöründen çalıştırın, mesela `efe run examples/learn.efe`.
+Örnekleri `efe` klasöründen çalıştırın, örneğin `efe run examples/learn.efe`.
 
 | Örnek | Ne gösterir? | Süre | Veri |
 |---|---|---|---|
@@ -125,4 +125,4 @@ Güvenlik sorunlarını lütfen [gizli olarak](SECURITY.md) bildirin.
 
 ## Lisans
 
-Efe, [Apache License 2.0](LICENSE) ile lisanslanmıştır.
+Copyright 2026 Mert Efe Şensoy. Efe, [Apache License 2.0](LICENSE) ile lisanslanmıştır.

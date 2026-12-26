@@ -13,7 +13,7 @@
   <a href="README.md">English</a> | <a href="README.tr.md">Türkçe</a> | <a href="README.zh-CN.md">简体中文</a> | <b>繁體中文</b>
 </p>
 
-> 本文譯自 2026 年 12 月 26 日的英文版 README（[1004e77](https://github.com/mertefesensoy/efe/blob/1004e77/README.md)）。內容若有出入，以英文版為準。
+> 本文譯自 2026 年 12 月 26 日的英文版 README（[b09c29f](https://github.com/mertefesensoy/efe/blob/b09c29f/README.md)）。內容若有出入，以英文版為準。
 >
 > 這份譯文還沒有經過中文母語人士校閱，歡迎指正。
 
@@ -24,12 +24,12 @@
 </p>
 
 <p align="center">
-  <img src="assets/efe-demo.gif" width="760" alt="一段螢幕錄影，上方是編輯器，下方是終端機。程式 learn.efe 計算 self.W @ x。efe check 指令不接受它，並指出對不起來的大小：[4, 1] @ [N, 4]，1 ≠ N。這一行改成 x @ self.W 之後，檢查顯示 ok。接著 efe run 訓練模型：loss 從 16.8 降到 0.0000028，學到的數字很接近 2、-1、0.5 和 3。">
+  <img src="assets/efe-demo.gif" width="760" alt="一段螢幕錄影，上方是編輯器，下方是終端機。程式 learn.efe 計算 self.W @ x。efe check 指令不接受它，並指出對不上的大小：[4, 1] @ [N, 4]，1 ≠ N。這一行改成 x @ self.W 之後，檢查顯示 ok。接著 efe run 訓練模型：loss 從 16.8 降到 0.0000028，學到的數字很接近 2、-1、0.5 和 3。">
 </p>
 
 ## Efe 能做什麼
 
-- **及早找出形狀錯誤**。張量的大小是型別的一部分，也可以取名字，例如 `N`。如果兩個大小對不起來，`efe check` 會在程式執行之前指出錯誤的位置和這兩個大小。只有執行時才知道的大小，會在執行時檢查。
+- **及早找出形狀錯誤**。張量的大小是型別的一部分，也可以取名字，例如 `N`。如果兩個大小對不上，`efe check` 會在程式執行之前指出錯誤的位置和這兩個大小。只有執行時才知道的大小，會在執行時檢查。
 - **計算梯度**。`grad(loss, wrt: model)` 會給出模型每個參數的梯度，而 `model - 0.2 * grad(loss, wrt: model)` 就是一個完整的訓練步驟。
 - **用層來描述模型**，數值型別從 `f64` 一路到 `f16`、`bf16` 和 `i4`。
 - **處理模型以外的工作**：文字、串列、map、列舉、`match`、檔案和模組。
@@ -89,7 +89,7 @@ Hello from Efe!
 | [`strings.efe`](examples/strings.efe) | 計算單字數量，以及位元打包 | 不到一秒 | 不需要 |
 | [`enums.efe`](examples/enums.efe) | 一個小計算機，用列舉和 `match` 計算以文字寫成的算式 | 不到一秒 | 不需要 |
 | [`mnist_mlp.efe`](examples/mnist_mlp.efe) | 辨識手寫數字的網路，正確率 95% | 約 12 秒 | [MNIST](docs/reference.md#training-on-mnist) |
-| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | 一個小型 transformer，學著一個字母一個字母地寫出莎士比亞風格的文字，其中仍有許多自創的字 | 約 7 分鐘 | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
+| [`tiny_transformer.efe`](examples/tiny_transformer.efe) | 一個小型 transformer，學著一個字母一個字母地寫出莎士比亞風格的文字，其中仍有許多自創的單字 | 約 7 分鐘 | [Tiny Shakespeare](docs/reference.md#training-on-tiny-shakespeare) |
 
 時間是在一台 Intel Core i7-13650HX 筆電上測得的，當時沒有執行其他程式。「資料」欄的連結說明如何下載資料。[範例頁面](docs/examples.md)（英文）對每個範例有更多說明，也列出它的輸出。
 
@@ -112,4 +112,4 @@ Hello from Efe!
 
 ## 授權條款
 
-Efe 採用 [Apache License 2.0](LICENSE) 授權。
+Copyright 2026 Mert Efe Şensoy。Efe 採用 [Apache License 2.0](LICENSE) 授權。

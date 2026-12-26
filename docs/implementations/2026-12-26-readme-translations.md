@@ -12,7 +12,7 @@ notice when the English README moves on without the others.
 
 | File | Change |
 |---|---|
-| `README.md` | Its language links are real links |
+| `README.md` | Its language links are real links, and its section on the licence names the copyright holder |
 | `README.tr.md`, `README.zh-CN.md`, `README.zh-TW.md` | New: the translations |
 | `crates/efe_cli/tests/docs.rs` | A new test, `each_translation_follows_the_readme` |
 | `CONTRIBUTING.md` | A section on the translations, also for somebody who can't write the languages |
@@ -22,7 +22,7 @@ notice when the English README moves on without the others.
 ## 3. Implementation Approach
 
 **The text.** The translations give the meaning and not the words. Code, commands, names and Efe's messages stay in English, and
-so do terms that programmers of a language use in English, such as `tensor`, `linker` and `pull request` in Turkish. The
+so do terms that programmers of a language use in English, such as `linker`, `closure` and `pull request` in Turkish. The
 Traditional Chinese one was written with Taiwan's words and not converted: 程式, 函式, 型別, 檔案, 執行 and 指令, where the
 Simplified one has 程序, 函数, 类型, 文件, 运行 and 命令.
 

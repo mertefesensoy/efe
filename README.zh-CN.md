@@ -13,7 +13,7 @@
   <a href="README.md">English</a> | <a href="README.tr.md">Türkçe</a> | <b>简体中文</b> | <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
-> 本文译自 2026 年 12 月 26 日的英文版 README（[1004e77](https://github.com/mertefesensoy/efe/blob/1004e77/README.md)）。如有出入，以英文版为准。
+> 本文译自 2026 年 12 月 26 日的英文版 README（[b09c29f](https://github.com/mertefesensoy/efe/blob/b09c29f/README.md)）。如有出入，以英文版为准。
 >
 > 这份译文还没有经过中文母语者审校，欢迎指正。
 
@@ -95,7 +95,7 @@ Hello from Efe!
 
 ## 目前还不支持的
 
-- **原生程序**。`efe run` 在一个 CPU 核心上解释执行你的程序，不支持 GPU。能生成 Windows `.exe` 文件的编译器正在用 Efe 自己编写。它目前只覆盖语言的一小部分，也还没有命令使用它。
+- **原生程序**。`efe run` 在一个 CPU 核心上解释执行你的程序，不支持 GPU。能生成 Windows `.exe` 文件的编译器正在用 Efe 自身编写。它目前只覆盖语言的一小部分，也还没有命令使用它。
 - **语言的一些部分**。没有元组，没有闭包，没有 `break` 和 `continue`，也没有 `+=`。只有 `layer` 可以有自己的函数，`struct` 不行。
 - **周边工具**。没有包管理器，也没有编辑器支持。
 - **稳定性**。从一个版本到下一个版本，语言仍可能改变。
@@ -112,4 +112,4 @@ Hello from Efe!
 
 ## 许可证
 
-Efe 使用 [Apache License 2.0](LICENSE) 许可证。
+Copyright 2026 Mert Efe Şensoy。Efe 使用 [Apache License 2.0](LICENSE) 许可证。
