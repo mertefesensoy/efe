@@ -60,7 +60,10 @@ cargo test -p efe_interp --test allocations typed_inserts_allocate_what_inserts_
 cargo test --release -p efe_interp --test maps how_long -- --ignored --nocapture
 ```
 
-**Faults planted in a copy, one at a time.** Each makes typed inserts slower, and each fails at least one test:
+The measurement, for 1,000,000 inserts (release, Windows, nothing else running, best of five, run three times): 276, 262 and
+262 ms with map types, and 269, 263 and 266 ms without. So there is no difference beyond the noise.
+
+**Faults planted in a copy, one at a time.** Each adds work to every typed insert, and each fails at least one test:
 
 | Fault, at every typed insert | Comparisons and walks | Bytes |
 |---|---|---|
@@ -71,17 +74,17 @@ cargo test --release -p efe_interp --test maps how_long -- --ignored --nocapture
 | The value's type is looked up again | fails | fails |
 
 **The other tests that look at a clock** don't have this problem, and stay as they are. None compares two times. Each has a
-fixed limit against a program that hangs or a cost that grows with the square (times: debug, Windows):
+fixed limit against a program that hangs or a cost that grows with the square (times: debug, Windows; those of the fuzz files beside the other tests, so under load):
 
 | Test | Limit | Takes | Why load doesn't matter |
 |---|---|---|---|
 | `numbers.rs`: `a_long_radix_literal_lexes_in_linear_time` | 5 s | the whole test 0.06 s | 80 times below |
-| `pe_writer.rs`: programs that have to end | 60 s | far below | A limit for one that hangs |
+| `pe_writer.rs`: programs that have to end | 60 s | 69 s for all 37 tests of the file, beside others. A single program wasn't timed | A limit for one that hangs |
 | `pe_writer.rs`: two programs that never end | 300 ms | | They have to be still running then. A slow machine can't change that |
 | `pe_writer.rs`: removing a file that a virus scanner may hold | 15 s | | It tries again until then |
 | `pe_writer.rs`: `how_long_writing_takes` | none | | Ignored, and can't fail for being slow |
 | `moves.rs`: `the_pass_is_fast_on_a_large_function` | 10 s | 0.24 s | 40 times below |
-| `fuzz.rs` of the parser, the checker and the resolver | 300 s | 24, 25 and 14 s for each file | 11 times below or more |
+| `fuzz.rs` of the parser, the checker and the resolver | 300 s | 40, 53 and 36 s for each file | 5 times below or more. Alone they take 24, 25 and 14 s |
 
 **Not covered:**
 
