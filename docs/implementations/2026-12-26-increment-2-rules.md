@@ -249,7 +249,7 @@ fn main() { if true { if true { if true { if true { f(998); } } } } }
 | `let c = 1_i64 > 2; if c { print("x"); }` | Stops |
 | `let c = 1_i64 > 2; while c { print("x"); }` | Stops |
 | `let c = 1_i64 > 2; print(c && c);` | Stops |
-| `let c = 1_i64 < 2; print(c \|\| c);` | Runs |
+| `let c = 1_i64 < 2; print(c \|\| c);` | Stops |
 | `let k = 1_i64; match k { 1 => print("one"), _ => print("x") }` | Stops |
 | `let e = 2_i64; for i in 0..e { print(i); }` | Stops |
 | `let e = 0_i64; for i in 0..e { print(i); }` | Runs |
