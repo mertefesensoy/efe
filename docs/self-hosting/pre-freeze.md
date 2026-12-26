@@ -40,7 +40,8 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** the release workflow of [version 0.1.0](compiler.md#version-010) (decision 352), and then the
+**Next action:** the release workflow of [version 0.1.0](compiler.md#version-010) (decisions 352 and 357 to 360),
+which starts with [a trial of the static Linux build](../implementations/2026-12-26-release-workflow.md), and then the
 website, for which the owner brings the design. The project files, the README with its three translations,
 [the guide](../guide/README.md) and [`efe build`](../implementations/2026-12-26-efe-build.md) are done. On the toolchain, rows 9 to 14 of [this
 order](compiler.md#the-order-of-the-pull-requests) are next: the backend's increment 2 in [six
