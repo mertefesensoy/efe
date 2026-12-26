@@ -43,6 +43,10 @@ sections. So change all four files in the same pull request. You don't need to k
 - **A changed sentence** isn't noticed by the test. Leave the translations as they are if you can't write them, and name the
   sentence in the pull request.
 
+The section on native programs says how many programs `efe build` can build. Another test compares that number, in all four
+files: `cargo test --release -p efe_cli --test docs -- --ignored`. If you add a program to the README, the guide or the examples, or
+if the backend covers more, it shows the new numbers. Change only those in the translations.
+
 The top of each translation names the version of `README.md` that it follows. Change that line only when the whole translation
 follows the newer version. Corrections by native speakers are very welcome.
 

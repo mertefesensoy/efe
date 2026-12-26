@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the older run of the same pull request.
+# A run on main has a group of its own, so nothing ever cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # The toolchain the project is checked with, the same as the local one. It
@@ -55,8 +61,9 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       # Programs with thousands of blocks take minutes in a debug build, so these
       # tests are ignored there. Those of `backend_run` exist only on Windows.
-      - name: Large block tests of the backend in a release build
-        run: cargo test --release -p efe_cli --test backend_run --test backend_text -- --ignored
+      # The count of the programs that `efe build` covers builds all of them.
+      - name: Large block tests of the backend, and what efe build covers, in a release build
+        run: cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --ignored
 
   msrv:
     # The workspace declares rust-version 1.85, the first release with

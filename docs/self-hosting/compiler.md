@@ -97,7 +97,8 @@ because the way from the IR to the `.exe` is now Efe's own. These pull requests 
 1. The project files: the licence, security, conduct and contributing, and the forms for issues and pull requests.
 2. The README and a guide for beginners, with a test that runs their programs. The README's translations,
    into Turkish and Simplified and Traditional Chinese, are a pull request of their own.
-3. `efe build app.efe -o app.exe`.
+3. `efe build app.efe`, which makes `app.exe`: [what it does](../reference.md#native-programs) and
+   [how](../implementations/2026-12-26-efe-build.md).
 4. The release workflow, with zips for the three systems and checksums. A release starts only when the owner
    pushes the tag.
 5. The website.

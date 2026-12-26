@@ -9,6 +9,8 @@
 //!   `docs/examples.md` shows its output. The others are only checked.
 //! - **Each translation of the README** has the same sections, the same blocks
 //!   and the same examples as `README.md`. Its sentences aren't compared.
+//! - **The number of programs that `efe build` can build** is right in every
+//!   README. That test is slow in debug, so CI runs it in release.
 //!
 //! A computed float may differ in its last digits, because `exp`, `**` and a
 //! few others come from the system's C library. Everything else is exact.
@@ -216,11 +218,38 @@ fn try_program(dir: &Path, file: &str, want: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The block with the output of the program in block `i`.
+fn output(blocks: &[Block], i: usize) -> Option<&Block> {
+    blocks[i + 1..]
+        .iter()
+        .take_while(|b| b.lang != "efe")
+        .find(|b| b.lang == "text")
+}
+
+/// A folder with the program in block `i` of a page and the modules before it,
+/// and the program's file name.
+fn set_up(test: &str, page: &str, blocks: &[Block], i: usize) -> (Folder, String) {
+    let tag = page.replace(['/', '.'], "_");
+    let folder = Folder::new(&format!("{test}_{tag}_{i}"));
+    for block in &blocks[..i] {
+        if block.lang == "efe" && !block.body.contains("fn main(") {
+            if let Some(module) = named(&block.body) {
+                folder.write(module, &block.body);
+            }
+        }
+    }
+    let src = &blocks[i].body;
+    let name = named(src)
+        .or_else(|| output(blocks, i).and_then(|o| pointed(&o.body)))
+        .unwrap_or("program.efe");
+    folder.write(name, src);
+    (folder, name.to_owned())
+}
+
 /// Tries every complete program of one page: how many there were, and what
 /// went wrong.
 fn try_page(page: &str) -> (usize, Vec<String>) {
     let blocks = blocks(&text(&root().join(page)));
-    let mut modules: Vec<(&str, &str)> = Vec::new();
     let (mut count, mut wrong) = (0, Vec::new());
     for (i, block) in blocks.iter().enumerate() {
         if block.lang != "efe" {
@@ -228,42 +257,35 @@ fn try_page(page: &str) -> (usize, Vec<String>) {
         }
         let place = format!("{page}:{}", block.line);
         if !block.body.contains("fn main(") {
-            match named(&block.body) {
-                Some(name) => modules.push((name, &block.body)),
-                None => wrong.push(format!("{place}: neither a program nor a named module")),
+            if named(&block.body).is_none() {
+                wrong.push(format!("{place}: neither a program nor a named module"));
             }
             continue;
         }
         count += 1;
-        let shown = blocks[i + 1..]
-            .iter()
-            .take_while(|b| b.lang != "efe")
-            .find(|b| b.lang == "text");
-        let Some(shown) = shown else {
+        let Some(shown) = output(&blocks, i) else {
             wrong.push(format!("{place}: no output follows this program"));
             continue;
         };
-        let name = named(&block.body)
-            .or_else(|| pointed(&shown.body))
-            .unwrap_or("program.efe");
-        let tag = page.replace(['/', '.'], "_");
-        let folder = Folder::new(&format!("{tag}_{i}"));
-        for (module, src) in &modules {
-            folder.write(module, src);
-        }
-        folder.write(name, &block.body);
-        if let Err(e) = try_program(&folder.0, name, &shown.body) {
+        let (folder, name) = set_up("run", page, &blocks, i);
+        if let Err(e) = try_program(&folder.0, &name, &shown.body) {
             wrong.push(format!("{place}: {e}"));
         }
     }
     (count, wrong)
 }
 
-#[test]
-fn every_program_in_the_readme_and_the_guide_does_what_the_page_shows() {
+/// The pages with programs: the README and the guide.
+fn pages() -> Vec<String> {
     let mut pages = vec!["README.md".to_owned()];
     let guide = names("docs/guide", "md");
     pages.extend(guide.iter().map(|n| format!("docs/guide/{n}")));
+    pages
+}
+
+#[test]
+fn every_program_in_the_readme_and_the_guide_does_what_the_page_shows() {
+    let pages = pages();
     let results: Vec<_> = std::thread::scope(|s| {
         let running: Vec<_> = pages.iter().map(|p| s.spawn(|| try_page(p))).collect();
         let done = running.into_iter().map(|r| r.join().expect("a page"));
@@ -437,6 +459,96 @@ fn each_translation_follows_the_readme() {
         "{}\nCONTRIBUTING.md says what to do, under \"The README's translations\".",
         wrong.join("\n")
     );
+}
+
+/// What each README says about the programs that `efe build` can build.
+fn counted(built: usize, total: usize) -> [(&'static str, String); 4] {
+    [
+        (
+            "README.md",
+            format!("it can build {built} of the {total} programs in this README"),
+        ),
+        (
+            "README.tr.md",
+            format!("{total} programdan {built} tanesini derleyebiliyor"),
+        ),
+        (
+            "README.zh-CN.md",
+            format!("{total} 个程序中，它能编译 {built} 个"),
+        ),
+        (
+            "README.zh-TW.md",
+            format!("{total} 個程式中，它能編譯 {built} 個"),
+        ),
+    ]
+}
+
+/// Tries to build the program `name` in `dir`: whether it worked, or `None` if
+/// `efe check` refuses the program on purpose.
+fn builds(dir: &Path, name: &str) -> Option<bool> {
+    if efe(dir, "check", name).0 != Some(0) {
+        return None;
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_efe"))
+        .args(["build", name, "-o", "built.exe"])
+        .current_dir(dir)
+        .output()
+        .expect("run the efe binary");
+    let said = String::from_utf8(out.stderr).expect("UTF-8 errors");
+    match out.status.code() {
+        Some(0) => assert!(
+            said.starts_with("built.exe: built (experimental)"),
+            "{said}"
+        ),
+        Some(1) => assert!(
+            said.starts_with("error: `efe build` can't compile this yet\n"),
+            "{name}: {said}"
+        ),
+        other => panic!("{name}: `efe build` ended with {other:?}: {said}"),
+    }
+    Some(out.status.success())
+}
+
+#[test]
+#[ignore = "builds every program, which is slow in debug"]
+fn the_readmes_say_how_many_programs_can_be_built() {
+    let mut programs = Vec::new();
+    for page in pages() {
+        let blocks = blocks(&text(&root().join(&page)));
+        for (i, block) in blocks.iter().enumerate() {
+            if block.lang == "efe" && block.body.contains("fn main(") {
+                programs.push(set_up("build", &page, &blocks, i));
+            }
+        }
+    }
+    for name in names("examples", "efe") {
+        let folder = Folder::new(&format!("build_example_{name}"));
+        folder.write(&name, &text(&root().join("examples").join(&name)));
+        programs.push((folder, name));
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<bool> = std::thread::scope(|s| {
+        let work = || {
+            let mut out = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((folder, name)) = programs.get(i) else {
+                    return out;
+                };
+                out.extend(builds(&folder.0, name));
+            }
+        };
+        let running: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        let done = running.into_iter();
+        done.flat_map(|r| r.join().expect("a worker")).collect()
+    });
+    let (built, total) = (results.iter().filter(|b| **b).count(), results.len());
+    for (page, says) in counted(built, total) {
+        // A sentence may go over the end of a line.
+        let page_text = text(&root().join(page));
+        let words = page_text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains(&says), "{page} should say: {says}");
+    }
 }
 
 #[test]
