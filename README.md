@@ -38,22 +38,38 @@
 
 ## Get started
 
-Efe is a preview and has no downloads yet, so you build it yourself. The commands are the same on Windows, Linux and macOS.
+Efe is a preview. Version 0.1.0 runs on Windows, macOS and Linux.
 
-**1. Install [Git](https://git-scm.com/downloads) and [Rust](https://rustup.rs),** version 1.85 or newer. Rust also needs a
-linker, which comes with:
+**1. Download the zip for your system** and unpack it. All files are on [the page of version
+0.1.0](https://github.com/mertefesensoy/efe/releases/tag/v0.1.0).
 
-- **Windows:** the C++ build tools of Visual Studio
-- **Linux:** a C compiler, such as `gcc`
-- **macOS:** Apple's command line tools
+- **Windows** on x86-64: [efe-0.1.0-windows-x86_64.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-windows-x86_64.zip)
+- **macOS** with an Apple chip: [efe-0.1.0-macos-apple.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-macos-apple.zip)
+- **macOS** with an Intel chip: [efe-0.1.0-macos-intel.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-macos-intel.zip)
+- **Linux** on x86-64, with glibc 2.31 or newer: [efe-0.1.0-linux-x86_64.zip](https://github.com/mertefesensoy/efe/releases/download/v0.1.0/efe-0.1.0-linux-x86_64.zip)
 
-**2. Install Efe** in a new terminal. This takes a minute or a few:
+The files aren't signed, so Windows or macOS can warn you or block `efe`. `START.txt` in the zip says what to do then, and how
+to check the download. For any other system, [build Efe from its source](#build-efe-from-its-source).
+
+**2. Open a terminal in the folder `efe-0.1.0`,** and run the first example. On Windows:
+
+```powershell
+.\efe.exe run examples\hello.efe
+```
+
+On macOS and Linux:
 
 ```sh
-git clone https://github.com/mertefesensoy/efe.git
-cd efe
-cargo install --locked --path crates/efe_cli
+./efe run examples/hello.efe
 ```
+
+```text
+y [[1.25, 0.5], [0.0, 1.5]]
+sum 3.25 mean: 0.8125 positive: 3
+```
+
+The rest of this page and the guide write only `efe`. With the zip, write `.\efe.exe` on Windows and `./efe` on macOS and Linux
+instead, and stay in this folder.
 
 **3. Save this as `first.efe`** in the same folder:
 
@@ -77,12 +93,34 @@ Hello from Efe!
 [[14.0, 32.0], [32.0, 77.0]]
 ```
 
-Now write `x @ x` instead of `x @ x.T`, and run it again to see your first shape error. `cargo uninstall efe_cli` removes
-Efe again.
+Now write `x @ x` instead of `x @ x.T`, and run it again to see your first shape error. To remove Efe,
+delete the folder.
+
+### Build Efe from its source
+
+This works on Windows, Linux and macOS, with the same commands. You get the newest state, which can be newer than 0.1.0.
+
+**1. Install [Git](https://git-scm.com/downloads) and [Rust](https://rustup.rs),** version 1.85 or newer. Rust also needs a
+linker, which comes with:
+
+- **Windows:** the C++ build tools of Visual Studio
+- **Linux:** a C compiler, such as `gcc`
+- **macOS:** Apple's command line tools
+
+**2. Install Efe** in a new terminal. This takes a minute or a few:
+
+```sh
+git clone https://github.com/mertefesensoy/efe.git
+cd efe
+cargo install --locked --path crates/efe_cli
+```
+
+Now `efe` works in every folder, and `efe run examples/hello.efe` runs the first example. `cargo uninstall efe_cli` removes Efe
+again.
 
 ## Examples
 
-Run them from the folder `efe`, as in `efe run examples/learn.efe`.
+Run them from the folder that has `examples` in it, as in `efe run examples/learn.efe`.
 
 | Example | What it shows | Time | Data |
 |---|---|---|---|
