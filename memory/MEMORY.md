@@ -2974,6 +2974,9 @@ constants as patterns, unreachable arms, and the example.
   quadratic. 80,000 appends take 0.8 s on Linux with `i64` items and 29 s with one-field
   structs. Taking the list out first (`let mut o = rs[k].ops; rs[k].ops = []; o = push(o,
   x); rs[k].ops = o;`) is linear, and the IR reader does that in `parse.efe`.
+- **TODO: a double click on `efe.exe` helps nobody.** Without a command, `efe` prints its
+  help and ends, so Windows shows only a window that closes at once. `START.txt` leads to
+  the terminal instead. Left as it is for 0.1.0, by the owner's decision.
 - **Optional TODO: `codegen-units = 1` for release builds.** With the default,
   code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
   PR 4d. With one unit the difference was 2% or less, with about 1% more
