@@ -17,11 +17,11 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** increment 1 of the backend (#46). The tracks of the independent toolchain come as
-draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has their
-order and what each one needs. The first six are done: the documents, the fix of F19, packed
-`list[u8]`, the executable writer, the assembler and its check against `llvm-mc`. The next free decision number is 348. 340 to
-346 are reserved for the tracks' next PRs, which bring them.
+**Next action:** step 7, increment 1 of the backend (#46). The tracks of the independent toolchain
+come as draft PRs of their own into `main` (decision 321), and `docs/self-hosting/compiler.md` has
+their order and what each one needs. The first six are done: the documents, the fix of F19, packed
+`list[u8]`, the executable writer, the assembler and its check against `llvm-mc`. The next free
+decision number is 348. 340 to 346 are reserved for the tracks' next PRs, which bring them.
 
 What exists (describe content here, not branch status, which goes stale):
 

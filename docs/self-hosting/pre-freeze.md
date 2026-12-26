@@ -40,9 +40,9 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** increment 1 of the backend (#46). The tracks of the independent toolchain come as pull
-requests of their own, in [this order](compiler.md#the-order-of-the-pull-requests). Its
-first six are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
+**Next action:** step 7, [increment 1 of the backend](https://github.com/mertefesensoy/efe/pull/46). The
+tracks of the independent toolchain come as pull requests of their own, in
+[this order](compiler.md#the-order-of-the-pull-requests). Its first six are done: the documents, [the fix of F19](../implementations/2026-12-25-put-back.md),
 a bug of the interpreter, [packed `list[u8]`](../implementations/2026-12-24-packed-byte-lists.md),
 [the executable writer](../implementations/2026-12-24-pe-writer.md),
 [the assembler](../implementations/2026-12-24-assembler.md) and
