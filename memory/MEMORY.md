@@ -17,10 +17,10 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** ship 0.1.0, then rest (decision 362). The owner pushes the tag and publishes the draft, as in
-`release/README.md`, and merges "Get started" in the four READMEs right after. The website comes after the release
-and doesn't hold it up. The owner brings its design: the order is in `docs/self-hosting/compiler.md`, one PR at a time. Its project
-files, the README with its three translations, the guide, `efe build` and the release workflow are done.
+**Next action:** rest. Version 0.1.0 is public, and the four READMEs begin with its downloads. All other technical work
+waits until the owner says otherwise (decision 362). What is left of the order in `docs/self-hosting/compiler.md` is the
+website, for which the owner brings the design. A problem that makes a downloaded file fail, print something wrong or
+endanger a user is still fixed. The next release follows `release/README.md`.
 **The independent toolchain is parked** since 2026-12-26, for some weeks (the owner). Nobody works on it
 until the owner says so. Then step 2 of the backend's increment 2 is next, row 10 of the other order
 there: `match`, `for` and the block counter (decision 351). Start with section 7 of
@@ -2974,6 +2974,9 @@ constants as patterns, unreachable arms, and the example.
   quadratic. 80,000 appends take 0.8 s on Linux with `i64` items and 29 s with one-field
   structs. Taking the list out first (`let mut o = rs[k].ops; rs[k].ops = []; o = push(o,
   x); rs[k].ops = o;`) is linear, and the IR reader does that in `parse.efe`.
+- **TODO: a double click on `efe.exe` helps nobody.** Without a command, `efe` prints its
+  help and ends, so Windows shows only a window that closes at once. `START.txt` leads to
+  the terminal instead. Left as it is for 0.1.0, by the owner's decision.
 - **Optional TODO: `codegen-units = 1` for release builds.** With the default,
   code layout alone moved typed loops by 5 to 12% in the owner's Linux review of
   PR 4d. With one unit the difference was 2% or less, with about 1% more

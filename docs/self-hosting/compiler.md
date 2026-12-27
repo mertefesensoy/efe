@@ -103,8 +103,10 @@ because the way from the IR to the `.exe` is now Efe's own. These pull requests 
 4. The release workflow, with zips for the three systems and checksums. A release starts only when the owner
    pushes the tag, and stays a draft until the owner publishes it. [Its design](../implementations/2026-12-26-release-workflow.md)
    is decisions 357 to 361.
-5. "Get started" in the four READMEs, merged after the release is public.
-6. The website.
+5. "Get started" in the four READMEs, merged after the release is public ([record](../implementations/2026-12-26-get-started.md)).
+6. The website, for which the owner brings the design.
+
+1 to 5 are done.
 
 ## Turn the IR text into a versioned contract
 
