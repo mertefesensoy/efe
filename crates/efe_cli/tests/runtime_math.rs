@@ -145,7 +145,7 @@ const FUNCTIONS: &[Function] = &[
         name: "tanh",
         module: "tanh",
         exact: exact::tanh,
-        checked: None,
+        checked: Some(0x5150_C941_56C9_03F3),
         special: &[
             (0x0000_0000, 0x0000_0000), // 0: 0
             (0x8000_0000, 0x8000_0000), // -0: -0
