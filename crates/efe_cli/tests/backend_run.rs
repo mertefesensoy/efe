@@ -12,11 +12,13 @@ mod backend_common;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
 use backend_common::flow;
+use backend_common::nested;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
 use backend_common::whole::{self, Stop};
 use backend_common::{
@@ -961,6 +963,66 @@ fn loops_and_ranges() {
         let text = String::from_utf8_lossy(&got.stderr).into_owned();
         let open = text.starts_with("runtime error: a `for` loop needs a range with an end\n");
         assert_eq!(open, case <= 3, "case {case}: {text}");
+    }
+}
+
+/// Random programs with `match`, `for`, `while` and `if` inside each other, and recursions that
+/// open 4,999, 5,000 and 5,001 blocks through random kinds of them (`nested.rs`).
+///
+/// `EFE_SEEDS=100..140 cargo test --release -p efe_cli --test backend_run nested_programs` runs
+/// others.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn nested_programs() {
+    let seeds = if std::env::var_os("EFE_SEEDS").is_some() {
+        seeds()
+    } else {
+        (1..=8).collect()
+    };
+    // How the cases ended: the first line of each error up to a number or a quote.
+    let ends = Mutex::new(std::collections::BTreeMap::new());
+    for few in seeds.chunks(4) {
+        std::thread::scope(|scope| {
+            for &seed in few {
+                let ends = &ends;
+                scope.spawn(move || {
+                    let src = nested::source(seed);
+                    let source = |which: &str| program(&format!("{src}{which}"));
+                    let cases = Cases::new(&format!("nested{seed}"), &source);
+                    for case in 0..nested::CASES {
+                        let got = cases.agree(case);
+                        let said = String::from_utf8(got.stderr).expect("UTF-8");
+                        let first = said.lines().next().unwrap_or("no error");
+                        let why = first.trim_start_matches("runtime error: ");
+                        let kind = why.split(['`', '0', '1', '-']).find(|s| !s.is_empty());
+                        // The last case of a recursion has one block too many.
+                        if case >= nested::FLOWS {
+                            let stops = (case - nested::FLOWS) % 3 == 2;
+                            let blocks = why.starts_with("too deeply nested: more than 5000");
+                            assert_eq!(blocks, stops, "seed {seed}, case {case}: {said}");
+                            assert_eq!(got.status.code(), Some(if stops { 3 } else { 0 }));
+                        }
+                        let mut ends = ends.lock().expect("no panic");
+                        *ends.entry(kind.unwrap_or("").to_owned()).or_insert(0) += 1;
+                    }
+                });
+            }
+        });
+    }
+    let ends = ends.into_inner().expect("no panic");
+    println!("{ends:?}");
+    if std::env::var_os("EFE_SEEDS").is_none() {
+        for part in [
+            "no error",
+            "overflows",
+            "this range starts",
+            "this range goes",
+        ] {
+            assert!(
+                ends.keys().any(|k| k.contains(part)),
+                "no case with: {part}"
+            );
+        }
     }
 }
 
