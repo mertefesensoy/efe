@@ -58,7 +58,7 @@ x64 ABI. Efe bundles no LLVM tools. Release zips come with [version 0.1.0](#vers
 
 The owner's order (decision 321). Every track is a draft pull request of its own into `main`. The
 outside reviewer checks each one, and the owner merges. Agents don't merge. 1 to 9 are done.
-**The rest is parked** since 2026-12-26, for some weeks. After that, 10 to 14 come next.
+10 and 15 are being made, side by side (decision 363). 11 to 14 and 16 wait for the owner.
 
 | | Pull request | Needs | What it has to do |
 |---|---|---|---|

@@ -17,19 +17,20 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** rest. Version 0.1.0 is public, and the four READMEs begin with its downloads. All other technical work
-waits until the owner says otherwise (decision 362). What is left of the order in `docs/self-hosting/compiler.md` is the
+**Next action:** two pull requests of the independent toolchain, side by side (decision 363): step 2 of the backend's
+increment 2 on `track/backend-2-2` (row 10 of the order in `docs/self-hosting/compiler.md`), and the math functions on
+`track/math` (row 15). Step 3 doesn't start without the owner. All other technical work still waits (decision 362).
+Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of the order in `docs/self-hosting/compiler.md` is the
 website, for which the owner brings the design. A problem that makes a downloaded file fail, print something wrong or
 endanger a user is still fixed. The next release follows `release/README.md`.
-**The independent toolchain is parked** since 2026-12-26, for some weeks (the owner). Nobody works on it
-until the owner says so. Then step 2 of the backend's increment 2 is next, row 10 of the other order
-there: `match`, `for` and the block counter (decision 351). Start with section 7 of
+**The independent toolchain** goes on with only these two. Step 2 is `match`, `for` and the block counter
+(decision 351), and starts from section 7 of
 `docs/implementations/2026-12-26-backend-whole-numbers.md`. The first nine rows are done: the documents,
 the fix of F19, packed `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`,
 increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
 numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
 what is left. Each row is a draft PR of its own into `main` (decision 321). The next free decision
-number is 363. 344 to 346 are reserved for the toolchain's next PRs.
+number is 364. 344 to 346 are reserved for the toolchain's next PRs.
 
 What exists (describe content here, not branch status, which goes stale):
 
@@ -2579,6 +2580,10 @@ are also in `docs/implementations/2026-12-21-ir-freeze-candidate.md`:
      otherwise: no step 2 of the backend's increment 2, no new language features, no extra refactoring. A problem outside
      the release becomes a known limitation or a TODO. It is fixed only if it makes a downloaded file fail, print
      something wrong or endanger a user.
+363. **Decision 362 is lifted for two pieces of work only,** the owner, 2026-12-28: step 2 of the backend's increment 2
+     (row 10: `match`, `for` and the block counter), and the math functions (row 15). Each is a pull request of its own,
+     and they are made side by side. Everything else of 362 still holds, and step 3 waits for the owner. The interpreter
+     doesn't switch to the math functions yet: that is row 16.
 - **TODO:** find out why the static Linux build with musl is slower (decision 361). Another way for later is a
   static build with glibc inside (`+crt-static`): the outside reviewer tried it on Ubuntu 24.04 with glibc
   2.39. None of 28,000 results differed, the speed was about the same, and 1,481 tests passed. The owner didn't
