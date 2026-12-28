@@ -1,5 +1,5 @@
 //! `x ** y` in `f64`: the reference pairs, the special cases, and sweeps against the integers of
-//! `exact64.rs`. `EFE_MATH_SWEEP=pow64:64` sweeps over 64 million pairs in each rectangle.
+//! `exact64.rs`. `EFE_MATH_SWEEP=pow64:64` sweeps over 64 blocks of 2^20 pairs in each rectangle.
 
 use std::sync::LazyLock;
 
@@ -7,7 +7,9 @@ use efe_ir::Module;
 
 use super::exact64::{self, INFINITY, NAN, error};
 use super::power::{by_annex_f, is_odd};
-use super::{STEP, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections};
+use super::{
+    STEP, blocks, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections,
+};
 
 /// The largest error a result may have here, in steps between `f64`s. The record derives 0.62, and
 /// 0.57 is the most that was measured. Look into anything above that.
@@ -201,20 +203,45 @@ const RECTANGLES: &[(u64, u32, u64, u32)] = &[
     (0x3FD0 << 48, 52, 0x4080 << 48, 52), // half of the results below the normal range
 ];
 
+const X_STRIDE: u64 = 0x9E37_79B9_7F4A_7C15;
+const Y_STRIDE: u64 = 0xBF58_476D_1CE4_E5B9;
+
+fn mask(bits: u32) -> u64 {
+    (1 << bits) - 1
+}
+
+/// The results in a rectangle. Call it on a large stack.
+fn results(rectangle: (u64, u32, u64, u32), first: u64, count: usize) -> Vec<u64> {
+    let (x0, x_bits, y0, y_bits) = rectangle;
+    let mut args = vec!["sweep".to_owned()];
+    args.extend([x0, mask(x_bits), X_STRIDE, y0, mask(y_bits), Y_STRIDE].map(|v| v.to_string()));
+    args.extend([first.to_string(), count.to_string()]);
+    let got = decode(&run(&WIDE, &args), STEP, 10);
+    assert_eq!(got.len(), count);
+    got
+}
+
+/// Results for `the_same_bits_on_every_system`.
+pub fn some_results() -> Vec<u64> {
+    let mut out = Vec::new();
+    for r in RECTANGLES {
+        out.extend(on_a_large_stack(|| results(*r, 0, STEP)));
+    }
+    let pairs: Vec<(u64, u64)> = (0..256_u64)
+        .map(|i| (i.wrapping_mul(X_STRIDE), i.wrapping_mul(Y_STRIDE)))
+        .collect();
+    out.extend(scalar(&pairs));
+    out
+}
+
 /// The largest error in a sweep, its pair, and how many results aren't the nearest. Call it on a
 /// large stack.
 fn sweep(rectangle: (u64, u32, u64, u32), first: u64, count: usize) -> (f64, (u64, u64), usize) {
     let (x0, x_bits, y0, y_bits) = rectangle;
-    let (x_stride, y_stride) = (0x9E37_79B9_7F4A_7C15_u64, 0xBF58_476D_1CE4_E5B9_u64);
-    let mask = |bits: u32| (1_u64 << bits) - 1;
     let start =
         |v: u64, bits: u32, stride: u64| move |n: u64| v + (n.wrapping_mul(stride) & mask(bits));
-    let (x, y) = (start(x0, x_bits, x_stride), start(y0, y_bits, y_stride));
-    let mut all = vec!["sweep".to_owned()];
-    all.extend([x0, mask(x_bits), x_stride, y0, mask(y_bits), y_stride].map(|v| v.to_string()));
-    all.extend([first.to_string(), count.to_string()]);
-    let got = decode(&run(&WIDE, &all), STEP, 10);
-    assert_eq!(got.len(), count);
+    let (x, y) = (start(x0, x_bits, X_STRIDE), start(y0, y_bits, Y_STRIDE));
+    let got = results(rectangle, first, count);
     let (mut worst, mut off) = ((0.0, (0, 0)), 0);
     for (n, got) in (first..).zip(got) {
         let p = (x(n), y(n));
@@ -236,11 +263,11 @@ fn a_sweep_over_powers_of_f64() {
     let long = std::env::var("EFE_MATH_SWEEP").ok();
     let long = long
         .as_ref()
-        .and_then(|items| items.split(',').find_map(|i| i.strip_prefix("pow64:")));
+        .and_then(|items| items.split(',').find_map(|i| i.strip_prefix("pow64:")))
+        .map(blocks);
     for r in RECTANGLES {
-        let (worst, p, off) = if let Some(millions) = long {
-            let blocks = millions.parse::<usize>().expect("millions");
-            let all = in_parallel(blocks, |i| sweep(*r, (i as u64) << 20, 1 << 20));
+        let (worst, p, off) = if let Some((_, first, n)) = long {
+            let all = in_parallel(n, |i| sweep(*r, ((first + i) as u64) << 20, 1 << 20));
             let off = all.iter().map(|s| s.2).sum();
             let worst = all.into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
             let worst = worst.expect("a block");

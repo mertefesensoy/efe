@@ -335,6 +335,37 @@ fn main(args: list[str]) {{
     compile(true, &entry)
 });
 
+/// `<function> <type> <first> <stride> <count>` prints the bits of the results of `count` patterns of a
+/// narrow type, `stride` apart, one on a line. This is what a backend has to do for one number.
+static NARROW_SCALAR: LazyLock<Module> = LazyLock::new(|| {
+    let (imports, body) = dispatch();
+    let results = NARROW.iter().fold(String::new(), |mut out, (t, u, ..)| {
+        let _ = writeln!(
+            out,
+            "    if t == \"{t}\" {{ return u32(to_bits({t}(call(name, f32({t}_from_bits({u}(bits))))))); }}"
+        );
+        out
+    });
+    let entry = format!(
+        "{imports}
+fn call(name: str, x: f32) -> f32 {{
+{body}
+}}
+fn result(name: str, t: str, bits: u32) -> u32 {{
+{results}    bits
+}}
+fn main(args: list[str]) {{
+    let first = parse_u32(args[2]);
+    let stride = parse_u32(args[3]);
+    for i in 0..parse_i64(args[4]) {{
+        print(result(args[0], args[1], first + u32(i) * stride));
+    }}
+}}
+"
+    );
+    compile(false, &entry)
+});
+
 /// How many results of a range the wide program computes and prints at once.
 const STEP: usize = 4096;
 
@@ -366,6 +397,19 @@ fn in_parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
         let all = threads.into_iter().map(|t| t.join().expect("no failure"));
         all.flatten().collect()
     })
+}
+
+/// The blocks of 2^20 that an item of `EFE_MATH_SWEEP` asks for: how many the whole sweep has, the
+/// first one, and how many to do now. `64` is all of 64, and `64:16-31` the second quarter of them.
+fn blocks(item: &str) -> (usize, usize, usize) {
+    let number = |s: &str| s.parse::<usize>().expect("a number of blocks");
+    let Some((all, range)) = item.split_once(':') else {
+        return (number(item), 0, number(item));
+    };
+    let (first, last) = range.split_once('-').expect("a range as 16-31");
+    let (all, first, last) = (number(all), number(first), number(last));
+    assert!(first <= last && last < all, "the last block is {}", all - 1);
+    (all, first, last - first + 1)
 }
 
 fn run(program: &Module, args: &[String]) -> Vec<u8> {
@@ -436,6 +480,48 @@ fn one_nan(t: &str, bits: u32) -> u32 {
         .expect("a narrow type");
     let size = if u == "u8" { 0x7F } else { 0x7FFF };
     if bits & size > infinity { nan } else { bits }
+}
+
+/// How many bits the exponent and the mantissa of a narrow type have.
+fn widths(t: &str) -> (i32, i32) {
+    match t {
+        "f16" => (5, 10),
+        "bf16" => (8, 7),
+        "f8e4m3" => (4, 3),
+        "f8e5m2" => (5, 2),
+        _ => panic!("no narrow type `{t}`"),
+    }
+}
+
+/// An `f32` rounded to a narrow type, by shifts alone: to nearest, ties to even. What is too large
+/// becomes infinity, or in `f8e4m3` 448.
+fn narrowed(t: &str, bits: u32) -> u32 {
+    let (.., infinity, nan) = NARROW.into_iter().find(|n| n.0 == t).expect("a type");
+    let (e, m) = widths(t);
+    let (sign, size) = (bits >> 31 << (e + m), bits & 0x7FFF_FFFF);
+    if size > 0x7F80_0000 {
+        return nan;
+    }
+    if size == 0x7F80_0000 {
+        return sign | infinity;
+    }
+    // The size is n 2^last, and a step there in the narrow type is 2^step.
+    let field = (size >> 23).max(1);
+    let n = u64::from(size - ((field - 1) << 23));
+    let last = field as i32 - 150;
+    let lowest = 2 - (1 << (e - 1)) - m;
+    let step = (64 - n.leading_zeros() as i32 + last - m - 1).max(lowest);
+    let drop = step - last;
+    let q = if drop <= 0 {
+        n << -drop
+    } else if drop > 40 {
+        0
+    } else {
+        (n + (1 << (drop - 1)) - 1 + (n >> drop & 1)) >> drop
+    };
+    // A mantissa with all bits in use adds 1 to the exponent field itself.
+    let code = (((step - lowest) as u32) << m) + low32(q);
+    sign | code.min(infinity)
 }
 
 /// FNV-1a, 64 bits.
@@ -583,7 +669,7 @@ fn main(args: list[str]) {
     }
 }
 ";
-    let two = |e: i32| 2.0_f64.powi(e);
+    let two = exact64::two;
     // A middle; the `f32`s below and above it, as bits; and whether the lower one is even.
     let middles = [
         (1.0 + two(-24), 0x3F80_0000, 0x3F80_0001, true),
@@ -624,6 +710,7 @@ fn main(args: list[str]) {
     }
 }
 
+/// Here the bits of a NaN count too, also of one that isn't in the argument, as in the log of -1.
 #[test]
 fn every_narrow_pattern() {
     for f in FUNCTIONS {
@@ -637,9 +724,9 @@ fn every_narrow_pattern() {
                 .collect();
             assert_eq!(want.len(), 256);
             for (x, (got, want)) in got.iter().zip(&want).enumerate() {
-                let got = one_nan(t, *got);
+                assert_eq!(*got, one_nan(t, *got), "a NaN of {} of {t}", f.name);
                 assert!(
-                    got == *want,
+                    got == want,
                     "{} of the {t} {x:02x} is {got:02x}, not {want:02x}",
                     f.name
                 );
@@ -648,9 +735,12 @@ fn every_narrow_pattern() {
         for t in ["f16", "bf16"] {
             let got = on_a_large_stack(|| wide_range(f.name, t, 0, 1 << 16));
             assert_eq!(reference[t].len(), 256);
+            for got in &got {
+                assert_eq!(*got, one_nan(t, *got), "a NaN of {} of {t}", f.name);
+            }
             for (n, (block, want)) in got.chunks(256).zip(&reference[t]).enumerate() {
                 let bytes = block.iter().flat_map(|v| {
-                    let v = u16::try_from(one_nan(t, *v)).expect("16 bits");
+                    let v = u16::try_from(*v).expect("16 bits");
                     v.to_le_bytes()
                 });
                 assert!(
@@ -673,6 +763,71 @@ fn the_scalar_form_gives_the_same() {
             "{}",
             f.name
         );
+    }
+}
+
+/// Every 8-bit pattern, and every 61st of the 16-bit ones.
+#[test]
+fn the_scalar_form_gives_the_same_for_narrow_types() {
+    for f in FUNCTIONS {
+        for (t, u, ..) in NARROW {
+            let (all, stride) = if u == "u8" {
+                (1 << 8, 1)
+            } else {
+                (1 << 16, 61)
+            };
+            let count = all / stride;
+            let args = [f.name, t, "0", &stride.to_string(), &count.to_string()].map(str::to_owned);
+            let out = on_a_large_stack(|| run(&NARROW_SCALAR, &args));
+            let out = String::from_utf8(out).expect("numbers");
+            let got: Vec<u32> = out.lines().map(|l| l.parse().expect("a number")).collect();
+            let wide = on_a_large_stack(|| wide_range(f.name, t, 0, all));
+            let wide: Vec<u32> = wide.into_iter().step_by(stride).take(count).collect();
+            assert_eq!(got, wide, "{} of {t}", f.name);
+        }
+    }
+}
+
+/// `narrowed` against the interpreter's own conversion, which the wide programs use: at every
+/// value of the type, at the middle to the next one, and one `f32` on each side of both.
+#[test]
+fn an_f32_is_rounded_to_a_narrow_type_by_shifts() {
+    let mut entry = "fn result(t: str, x: f32) -> u32 {\n".to_owned();
+    for (t, ..) in NARROW {
+        let _ = writeln!(
+            entry,
+            "    if t == \"{t}\" {{ return u32(to_bits({t}(x))); }}"
+        );
+    }
+    entry += "    0
+}
+fn main(args: list[str]) {
+    for i in 1..len(args) { print(result(args[0], f32_from_bits(parse_u32(args[i])))); }
+}
+";
+    let program = compile(false, &entry);
+    for (t, _, infinity, _) in NARROW {
+        let (_, digits) = widths(t);
+        // Steps of half the distance between two values, over all exponents of `f32`.
+        let half = 1_u32 << (22 - digits);
+        let stride = if infinity > 0xFF { 37 } else { 1 };
+        let mut codes = vec![0, 1, 0x7F7F_FFFF, 0x7F80_0000, 0x7FC0_0000];
+        for i in (1..0x7F80_0000 / half).step_by(stride) {
+            codes.extend([i * half - 1, i * half, i * half + 1]);
+        }
+        codes.extend(codes.clone().iter().map(|c| c | 1 << 31));
+        let mut args = vec![t.to_owned()];
+        args.extend(codes.iter().map(u32::to_string));
+        let out = String::from_utf8(on_a_large_stack(|| run(&program, &args))).expect("numbers");
+        let got: Vec<u32> = out.lines().map(|l| l.parse().expect("a number")).collect();
+        assert_eq!(got.len(), codes.len());
+        for (x, got) in codes.iter().zip(got) {
+            let want = narrowed(t, *x);
+            assert!(
+                one_nan(t, got) == want,
+                "{x:08x} is {got:x} in {t}, not {want:x}"
+            );
+        }
     }
 }
 
@@ -722,6 +877,63 @@ fn the_code_is_the_one_that_was_checked() {
             );
         }
     }
+}
+
+/// The hash of `the_same_bits_on_every_system`.
+const SAME_BITS: u64 = 0x6250_9123_FB01_3F6F;
+
+/// One number for the bits of many results: all functions in `f32`, `f64` and the narrow types, and
+/// powers, NaNs included, in the wide and the scalar form. Every system has to give this number, so CI
+/// shows with it that the results don't depend on the processor or the platform's library.
+///
+/// The arguments are fixed ranges and not the reference points, which may grow. The number changes
+/// only when a result does. For `f64` that is no error by itself, since a result there may be up to its
+/// bound away from the exact one: put the new number in, and say in the record why it changed.
+#[test]
+fn the_same_bits_on_every_system() {
+    let mut single: Vec<u32> = Vec::new();
+    for f in FUNCTIONS {
+        for first in [
+            0x0000_0000, // from 0
+            0x3D7F_F800, // around 1/16
+            0x3F7F_F800, // around 1
+            0x4100_0000, // from 8
+            0x5000_0000, // large
+            0x7F7F_F800, // the largest, infinity and NaNs
+            0xBF80_0000, // from -1
+            0xC2CF_F000, // near -104
+        ] {
+            single.extend(on_a_large_stack(|| wide_range(f.name, "f32", first, STEP)));
+        }
+        let codes: Vec<u32> = (0..256).map(|i| i * (u32::MAX / 256)).collect();
+        single.extend(scalars(f.name, &codes));
+        for (t, u, ..) in NARROW {
+            let (first, count) = if u == "u8" { (0, 256) } else { (0x3800, STEP) };
+            single.extend(on_a_large_stack(|| wide_range(f.name, t, first, count)));
+        }
+    }
+    let all = [
+        (
+            "f32 and narrower",
+            single.into_iter().map(u64::from).collect(),
+        ),
+        ("f64", double::some_results()),
+        ("powers of f32", power::some_results()),
+        ("powers of f64", power64::some_results()),
+    ];
+    let hash = |v: &[u64]| fnv1a(v.iter().flat_map(|v| v.to_le_bytes()));
+    let parts: Vec<u64> = all.iter().map(|(_, v)| hash(v)).collect();
+    let mut each = String::new();
+    for ((name, results), part) in all.iter().zip(&parts) {
+        let _ = writeln!(each, "{name}: {} results, {part:016x}", results.len());
+    }
+    let whole = hash(&parts);
+    println!("{each}together: {whole:016x}");
+    assert!(
+        whole == SAME_BITS,
+        "the bits of some results changed, or this system gives other ones: \
+         0x{whole:016X}, not 0x{SAME_BITS:016X}\n{each}"
+    );
 }
 
 /// Nothing in the functions may depend on the platform or hide a rounding: no other math

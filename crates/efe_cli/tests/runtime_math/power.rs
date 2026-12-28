@@ -1,36 +1,50 @@
 //! `x ** y` in `f32`. There are 2^64 pairs, so what the owner asked for is checked piece by piece:
 //! every exact tie, the special cases of C's Annex F, every pair of the 8-bit types, the reference
 //! pairs, and sweeps against the integers of `exact64.rs`. `EFE_MATH_SWEEP=pow:64` sweeps over 64
-//! million pairs in each rectangle, as in `double.rs`.
+//! blocks of 2^20 pairs in each rectangle, as in `double.rs`. `pow_f16:4096` and `pow_bf16:4096` are
+//! all 2^32 pairs of a 16-bit type.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use efe_ir::Module;
 
-use super::exact64::{self, error32};
+use super::exact64::{self, error32, nearest32, two};
 use super::{
-    NARROW, STEP, compile, decode, fnv1a, hex, hex32, imports, in_parallel, low32,
-    on_a_large_stack, one_nan, run, sections,
+    NARROW, STEP, blocks, compile, decode, fnv1a, hex, hex32, imports, in_parallel, low32,
+    narrowed, on_a_large_stack, run, sections, widths,
 };
 
 /// The largest error the owner accepted for a result that isn't exact, in steps between `f32`s.
 const BOUND: f64 = 0.500_000_1;
 const NAN: u32 = super::exact::NAN;
 
-/// `<bits of x> <bits of y> …` prints the bits of each result, one on a line.
-pub static SCALAR: LazyLock<Module> = LazyLock::new(|| {
+/// The lines that compute a power in a narrow type: in `f32`, and the result is rounded once more.
+fn narrow_powers() -> String {
+    NARROW.iter().fold(String::new(), |mut out, (t, u, ..)| {
+        let _ = writeln!(
+            out,
+            "    if t == \"{t}\" {{ return u32(to_bits({t}(pow32_module.pow32(f32({t}_from_bits({u}(x))), f32({t}_from_bits({u}(y))))))); }}"
+        );
+        out
+    })
+}
+
+/// `<type> <bits of x> <bits of y> …` prints the bits of each result, one on a line.
+static SCALAR: LazyLock<Module> = LazyLock::new(|| {
     let entry = format!(
         "{}
+fn result(t: str, x: u32, y: u32) -> u32 {{
+{}    to_bits(pow32_module.pow32(f32_from_bits(x), f32_from_bits(y)))
+}}
 fn main(args: list[str]) {{
     for i in 0..len(args) / 2 {{
-        let x = f32_from_bits(parse_u32(args[2 * i]));
-        let y = f32_from_bits(parse_u32(args[2 * i + 1]));
-        print(to_bits(pow32_module.pow32(x, y)));
+        print(result(args[0], parse_u32(args[2 * i + 1]), parse_u32(args[2 * i + 2])));
     }}
 }}
 ",
-        imports()
+        imports(),
+        narrow_powers()
     );
     compile(false, &entry)
 });
@@ -38,17 +52,13 @@ fn main(args: list[str]) {{
 /// - `list <type> <bits of x> <bits of y> …` prints the results of these pairs of the type;
 /// - `grid <type>` those of all pairs of an 8-bit type, y first;
 /// - `sweep <x> <mask> <stride> <y> <mask> <stride> <first> <count>` those of the pairs
-///   `x + (i * stride & mask)` of `f32`, for i from `first` on, and the same for y.
+///   `x + (i * stride & mask)` of `f32`, for i from `first` on, and the same for y;
+/// - `pairs <type> <first> <stride> <count>` those of a 16-bit type for the numbers n = i * stride,
+///   for i from `first` on: x is the upper half of n, and y the lower one.
 ///
 /// Each result is five characters.
 static WIDE: LazyLock<Module> = LazyLock::new(|| {
-    let narrow = NARROW.iter().fold(String::new(), |mut out, (t, u, ..)| {
-        let _ = writeln!(
-            out,
-            "    if t == \"{t}\" {{ return u32(to_bits({t}(pow32_module.pow32(f32({t}_from_bits({u}(x))), f32({t}_from_bits({u}(y))))))); }}"
-        );
-        out
-    });
+    let narrow = narrow_powers();
     let entry = format!(
         "{}
 // A narrow type computes in `f32` and rounds the result once more.
@@ -79,6 +89,12 @@ fn main(args: list[str]) {{
     }} else if args[0] == \"grid\" {{
         let all = counted(65536);
         show(args[1], all >> 8, all & 255);
+    }} else if args[0] == \"pairs\" {{
+        let offsets = counted({STEP});
+        for i in 0..parse_i64(args[4]) / {STEP} {{
+            let n = wrapping_mul(offsets + (parse_u32(args[2]) + u32(i * {STEP})), parse_u32(args[3]));
+            show(args[1], n >> 16, n & 0xFFFF);
+        }}
     }} else {{
         let offsets = counted({STEP});
         for i in 0..parse_i64(args[8]) / {STEP} {{
@@ -107,11 +123,13 @@ fn wide(t: &str, pairs: &[(u32, u32)]) -> Vec<u32> {
     got.into_iter().map(low32).collect()
 }
 
-fn scalar(pairs: &[(u32, u32)]) -> Vec<u32> {
-    let args: Vec<String> = pairs
-        .iter()
-        .flat_map(|(x, y)| [x.to_string(), y.to_string()])
-        .collect();
+fn scalar(t: &str, pairs: &[(u32, u32)]) -> Vec<u32> {
+    let mut args = vec![t.to_owned()];
+    args.extend(
+        pairs
+            .iter()
+            .flat_map(|(x, y)| [x.to_string(), y.to_string()]),
+    );
     let out = String::from_utf8(on_a_large_stack(|| run(&SCALAR, &args))).expect("numbers");
     out.lines().map(|l| l.parse().expect("a number")).collect()
 }
@@ -151,7 +169,7 @@ fn powers_at_the_reference_pairs() {
     let pairs: Vec<(u32, u32)> = lines.iter().map(|l| l.0).collect();
     let (mut worst, mut off) = (0.0_f64, 0);
     let got = wide("f32", &pairs);
-    assert_eq!(got, scalar(&pairs), "the two forms differ");
+    assert_eq!(got, scalar("f32", &pairs), "the two forms differ");
     for ((p, want, rest), got) in lines.iter().zip(got) {
         let rest = rest.expect("a distance");
         // The integers of Rust agree with Python's.
@@ -182,8 +200,9 @@ fn powers_at_the_reference_pairs() {
         let lines = self::lines(t);
         let pairs: Vec<(u32, u32)> = lines.iter().map(|l| l.0).collect();
         assert_eq!(pairs.len(), 400);
-        for ((p, want, _), got) in lines.iter().zip(wide(t, &pairs)) {
-            let got = one_nan(t, got);
+        let got = wide(t, &pairs);
+        assert_eq!(got, scalar(t, &pairs), "the two forms differ");
+        for ((p, want, _), got) in lines.iter().zip(got) {
             assert!(
                 got == *want,
                 "{t} {:04x} ** {:04x} is {got:04x}, not {want:04x}",
@@ -202,13 +221,20 @@ fn powers_of_every_pair_of_8_bits() {
         let want = &sections("pow")[t];
         assert!(got.len() == 1 << 16 && want.len() == 256);
         for (x, (row, want)) in got.chunks(256).zip(want).enumerate() {
-            let row = row.iter().map(|v| one_nan(t, low32(*v)));
-            let row: Vec<u8> = row.map(|v| u8::try_from(v).expect("8 bits")).collect();
+            let row = row.iter().map(|v| u8::try_from(*v).expect("8 bits"));
+            let row: Vec<u8> = row.collect();
             assert!(
                 fnv1a(row.iter().copied()) == hex(want),
                 "a {t} power of {x:02x} is wrong: {row:02x?}"
             );
         }
+        // The scalar form at every 13th pair, so at every x and every y.
+        let pairs: Vec<(u32, u32)> = (0..1 << 16)
+            .step_by(13)
+            .map(|i| (i >> 8, i & 255))
+            .collect();
+        let every: Vec<u32> = got.iter().step_by(13).map(|v| low32(*v)).collect();
+        assert_eq!(scalar(t, &pairs), every, "the two forms differ in {t}");
     }
 }
 
@@ -277,7 +303,7 @@ fn special_powers() {
         .flat_map(|x| bits.iter().map(|y| (*x, *y)))
         .collect();
     let mut special = 0;
-    for got in [wide("f32", &pairs), scalar(&pairs)] {
+    for got in [wide("f32", &pairs), scalar("f32", &pairs)] {
         assert_eq!(got.len(), pairs.len());
         for ((x, y), got) in pairs.iter().zip(got) {
             let (a, b) = (f32::from_bits(*x), f32::from_bits(*y));
@@ -301,6 +327,78 @@ fn special_powers() {
     }
     println!("{} pairs, {special} special results", pairs.len());
     assert!(special > 1000);
+}
+
+/// The value of a pattern of a narrow type, as an `f32`. By its definition, so without a rounding.
+fn widened(t: &str, bits: u32) -> f32 {
+    let (.., infinity, _) = NARROW.into_iter().find(|n| n.0 == t).expect("a type");
+    let (e, m) = widths(t);
+    let size = bits & ((1 << (e + m)) - 1);
+    let (field, rest) = (size >> m, size & ((1 << m) - 1));
+    let lowest = 2 - (1 << (e - 1)) - m;
+    let value = if size > infinity {
+        f64::NAN
+    } else if size == infinity && t != "f8e4m3" {
+        f64::INFINITY
+    } else if field == 0 {
+        f64::from(rest) * two(lowest)
+    } else {
+        f64::from(rest | 1 << m) * two(lowest + field as i32 - 1)
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let value = value as f32;
+    if bits >> (e + m) == 1 { -value } else { value }
+}
+
+/// What x^y has to be in a narrow type: the nearest `f32`, rounded again. `arithmetic` grows by 1 if
+/// the pair isn't one of the special cases of Annex F.
+fn narrow_power(t: &str, x: f32, y: f32, arithmetic: &mut usize) -> u32 {
+    if let Some(want) = by_annex_f(f64::from(x), f64::from(y)) {
+        #[allow(clippy::cast_possible_truncation)]
+        return narrowed(t, (want as f32).to_bits());
+    }
+    *arithmetic += 1;
+    let minus = x < 0.0 && is_odd(f64::from(y));
+    let size = nearest32(exact_power(x.to_bits(), y.to_bits()));
+    narrowed(t, size | u32::from(minus) << 31)
+}
+
+/// Zeros, infinities, NaNs, 1, the ends of the range and numbers beside them, in each narrow type:
+/// by C's Annex F where it decides, and elsewhere from the exact result. NaNs bit by bit.
+#[test]
+fn special_powers_of_narrow_types() {
+    for (t, u, infinity, nan) in NARROW {
+        let one = narrowed(t, 1.0_f32.to_bits());
+        let mut bits = vec![
+            0,
+            1,
+            infinity - 1,
+            infinity,
+            infinity + 1,
+            nan,
+            one - 1,
+            one,
+            one + 1,
+        ];
+        bits.extend([0.5_f32, 1.5, 2.0, 3.0, 4.0].map(|v| narrowed(t, v.to_bits())));
+        let sign = if u == "u8" { 0x80 } else { 0x8000 };
+        bits.extend(bits.clone().iter().map(|b| b | sign));
+        let pairs: Vec<(u32, u32)> = bits
+            .iter()
+            .flat_map(|x| bits.iter().map(|y| (*x, *y)))
+            .collect();
+        let got = wide(t, &pairs);
+        assert_eq!(got, scalar(t, &pairs), "the two forms differ in {t}");
+        let mut arithmetic = 0;
+        for (p, got) in pairs.iter().zip(got) {
+            let (x, y) = (widened(t, p.0), widened(t, p.1));
+            let want = narrow_power(t, x, y, &mut arithmetic);
+            assert!(got == want, "{t}: {x:e} ** {y:e} is {got:x}, not {want:x}");
+        }
+        let special = pairs.len() - arithmetic;
+        println!("{t}: {} pairs, {special} special results", pairs.len());
+        assert!(special > 300 && arithmetic > 100);
+    }
 }
 
 /// The size of `n 2^e` as an `f32`, for an odd n of at most 25 bits, by shifts alone: ties go to
@@ -333,7 +431,7 @@ fn every_tie_goes_to_even() {
         // x = (b 2^a)^(2^k), y = n / 2^k
         let (root, result) = (b.pow(1 << k), b.pow(n));
         #[allow(clippy::cast_precision_loss)]
-        let x = root as f64 * 2.0_f64.powi(a << k);
+        let x = root as f64 * two(a << k);
         #[allow(clippy::cast_possible_truncation)]
         let x = x as f32;
         let y = n as f32 / (1 << k) as f32;
@@ -398,22 +496,33 @@ const RECTANGLES: &[(u32, u32, u32, u32)] = &[
     (0x0000_0000, 23, 0x3F00_0000, 23), // x below the normal range, y from 1/2 to 1
 ];
 
+// Odd strides reach every pattern, and these two are far from a simple ratio.
+const X_STRIDE: u32 = 0x9E37_79B1;
+const Y_STRIDE: u32 = 0x85EB_CA77;
+
+fn mask(bits: u32) -> u32 {
+    (1 << bits) - 1
+}
+
+/// The results in a rectangle. Call it on a large stack.
+fn results(rectangle: (u32, u32, u32, u32), first: u32, count: usize) -> Vec<u64> {
+    let (x0, x_bits, y0, y_bits) = rectangle;
+    let mut args = vec!["sweep".to_owned()];
+    args.extend([x0, mask(x_bits), X_STRIDE, y0, mask(y_bits), Y_STRIDE].map(|v| v.to_string()));
+    args.extend([first.to_string(), count.to_string()]);
+    let got = decode(&run(&WIDE, &args), STEP, 5);
+    assert_eq!(got.len(), count);
+    got
+}
+
 /// The largest error in a sweep, its pair, and how many results aren't the nearest. Call it on a
 /// large stack.
 fn sweep(rectangle: (u32, u32, u32, u32), first: u32, count: usize) -> (f64, (u32, u32), usize) {
     let (x0, x_bits, y0, y_bits) = rectangle;
-    // Odd strides reach every pattern, and these two are far from a simple ratio.
-    let (x_stride, y_stride) = (0x9E37_79B1_u32, 0x85EB_CA77_u32);
-    let mask = |bits: u32| (1_u32 << bits) - 1;
     let start =
         |v: u32, bits: u32, stride: u32| move |n: u32| v + (n.wrapping_mul(stride) & mask(bits));
-    let (x, y) = (start(x0, x_bits, x_stride), start(y0, y_bits, y_stride));
-    let args = [x0, mask(x_bits), x_stride, y0, mask(y_bits), y_stride].map(|v| v.to_string());
-    let mut all = vec!["sweep".to_owned()];
-    all.extend(args);
-    all.extend([first.to_string(), count.to_string()]);
-    let got = decode(&run(&WIDE, &all), STEP, 5);
-    assert_eq!(got.len(), count);
+    let (x, y) = (start(x0, x_bits, X_STRIDE), start(y0, y_bits, Y_STRIDE));
+    let got = results(rectangle, first, count);
     let (mut worst, mut off) = ((0.0, (0, 0)), 0);
     for (i, got) in got.into_iter().enumerate() {
         let n = first + u32::try_from(i).expect("a short sweep");
@@ -437,11 +546,11 @@ fn a_sweep_over_powers() {
     let long = std::env::var("EFE_MATH_SWEEP").ok();
     let long = long
         .as_ref()
-        .and_then(|items| items.split(',').find_map(|i| i.strip_prefix("pow:")));
+        .and_then(|items| items.split(',').find_map(|i| i.strip_prefix("pow:")))
+        .map(blocks);
     for r in RECTANGLES {
-        let (worst, p, off) = if let Some(millions) = long {
-            let blocks = millions.parse::<usize>().expect("millions");
-            let all = in_parallel(blocks, |i| sweep(*r, low32(i as u64) << 20, 1 << 20));
+        let (worst, p, off) = if let Some((_, first, n)) = long {
+            let all = in_parallel(n, |i| sweep(*r, low32((first + i) as u64) << 20, 1 << 20));
             let off = all.iter().map(|s| s.2).sum();
             let worst = all
                 .into_iter()
@@ -457,4 +566,74 @@ fn a_sweep_over_powers() {
         );
         assert!(worst > 0.49);
     }
+}
+
+/// Compares the results at `count` pairs of a 16-bit type with the exact ones, rounded to an `f32` and
+/// then to the type. NaNs bit by bit. How many of them needed arithmetic. Call it on a large stack.
+fn sweep_narrow(t: &str, first: u32, stride: u32, count: usize) -> usize {
+    let mut arithmetic = 0;
+    let got = narrow_results(t, first, stride, count);
+    for (i, got) in got.into_iter().enumerate() {
+        let n = (first + low32(i as u64)).wrapping_mul(stride);
+        let (x, y) = (widened(t, n >> 16), widened(t, n & 0xFFFF));
+        let want = narrow_power(t, x, y, &mut arithmetic);
+        assert!(
+            low32(got) == want,
+            "{t}: {x:e} ** {y:e} is {got:04x}, not {want:04x}"
+        );
+    }
+    arithmetic
+}
+
+fn narrow_results(t: &str, first: u32, stride: u32, count: usize) -> Vec<u64> {
+    let args = [
+        "pairs",
+        t,
+        &first.to_string(),
+        &stride.to_string(),
+        &count.to_string(),
+    ]
+    .map(str::to_owned);
+    let got = decode(&run(&WIDE, &args), STEP, 5);
+    assert_eq!(got.len(), count);
+    got
+}
+
+#[test]
+fn a_sweep_over_powers_of_16_bits() {
+    let long = std::env::var("EFE_MATH_SWEEP").ok();
+    for t in ["f16", "bf16"] {
+        let item = format!("pow_{t}:");
+        let long = long
+            .as_ref()
+            .and_then(|items| items.split(',').find_map(|i| i.strip_prefix(&item)))
+            .map(blocks);
+        let (count, arithmetic) = if let Some((_, first, n)) = long {
+            let all = in_parallel(n, |i| {
+                sweep_narrow(t, low32((first + i) as u64) << 20, 1, 1 << 20)
+            });
+            (n << 20, all.into_iter().sum())
+        } else {
+            let n = 4 * STEP;
+            (n, on_a_large_stack(|| sweep_narrow(t, 0, X_STRIDE, n)))
+        };
+        println!("{t}: {count} pairs are right, {arithmetic} of them not a special case");
+        assert!(arithmetic > count / 100);
+    }
+}
+
+/// Results for `the_same_bits_on_every_system`.
+pub fn some_results() -> Vec<u64> {
+    let mut out = Vec::new();
+    for r in RECTANGLES {
+        out.extend(on_a_large_stack(|| results(*r, 0, STEP)));
+    }
+    for t in ["f16", "bf16"] {
+        out.extend(on_a_large_stack(|| narrow_results(t, 0, X_STRIDE, STEP)));
+    }
+    let pairs: Vec<(u32, u32)> = (0..256_u32)
+        .map(|i| (i.wrapping_mul(X_STRIDE), i.wrapping_mul(Y_STRIDE)))
+        .collect();
+    out.extend(scalar("f32", &pairs).into_iter().map(u64::from));
+    out
 }

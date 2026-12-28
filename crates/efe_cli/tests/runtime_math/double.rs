@@ -2,12 +2,15 @@
 //! reference points, and in sweeps against the integers of `exact64.rs`.
 //!
 //! Longer sweeps run by hand, in a release build. Each item is a function, the first and the last
-//! argument, and how many millions between them, evenly spread over the patterns:
+//! argument, and how many blocks of 2^20 between them, evenly spread over the patterns:
 //!
 //! ```text
 //! EFE_MATH_SWEEP=exp:0.001:700:64,sin:1:1e300:64 \
 //!     cargo test --release -p efe_cli --test runtime_math a_sweep -- --nocapture
 //! ```
+//!
+//! `exp:0.001:700:64:0-15` is the first quarter of the first item: the blocks 0 to 15 of the 64. So a long
+//! sweep can stop and go on. `EFE_MATH_THREADS` is the number of threads, 4 unless it is set.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -15,7 +18,9 @@ use std::sync::LazyLock;
 use efe_ir::Module;
 
 use super::exact64::{self, Exact, INFINITY, NAN, error};
-use super::{STEP, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections};
+use super::{
+    STEP, blocks, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections,
+};
 
 struct Function {
     name: &'static str,
@@ -143,7 +148,7 @@ fn dispatch() -> (String, String) {
 }
 
 /// `<function> <bits>…` prints the bits of each result, one on a line.
-pub static SCALAR: LazyLock<Module> = LazyLock::new(|| {
+static SCALAR: LazyLock<Module> = LazyLock::new(|| {
     let (imports, body) = dispatch();
     let entry = format!(
         "{imports}
@@ -331,13 +336,39 @@ struct Swept {
     off: usize,
 }
 
-/// Compares the results at the patterns `first + i * stride` with the integers. `count` is a
-/// multiple of [`STEP`]. Call it on a large stack.
-fn sweep(f: &Function, first: u64, stride: u64, count: usize) -> Swept {
+/// The results at the patterns `first + i * stride`. `count` is a multiple of [`STEP`]. Call it on a
+/// large stack.
+fn results(f: &Function, first: u64, stride: u64, count: usize) -> Vec<u64> {
     let mut args = [f.name, "sweep"].map(str::to_owned).to_vec();
     args.extend([first.to_string(), stride.to_string(), count.to_string()]);
     let got = decode(&run(&WIDE, &args), STEP, 10);
     assert_eq!(got.len(), count);
+    got
+}
+
+/// Results for `the_same_bits_on_every_system`: of each function over all patterns, over its
+/// ranges, and of the scalar form.
+pub fn some_results() -> Vec<u64> {
+    let mut out = Vec::new();
+    for f in FUNCTIONS {
+        let mut sweeps = vec![(12345, u64::MAX / STEP as u64)];
+        sweeps.extend(f.ranges.iter().map(|(first, last)| {
+            let (first, last) = (first.to_bits(), last.to_bits());
+            (first, (last - first) / STEP as u64)
+        }));
+        for (first, stride) in sweeps {
+            out.extend(on_a_large_stack(|| results(f, first, stride, STEP)));
+        }
+        let codes: Vec<u64> = (0..256).map(|i| i * (u64::MAX / 256)).collect();
+        out.extend(scalars(f.name, &codes));
+    }
+    out
+}
+
+/// Compares the results at the patterns `first + i * stride` with the integers. `count` is a
+/// multiple of [`STEP`]. Call it on a large stack.
+fn sweep(f: &Function, first: u64, stride: u64, count: usize) -> Swept {
+    let got = results(f, first, stride, count);
     let (mut x, mut worst, mut off) = (first, Vec::new(), 0);
     for y in got {
         let error = error(y, (f.exact)(x));
@@ -392,19 +423,24 @@ fn a_sweep_over_f64() {
         let f = f.unwrap_or_else(|| panic!("no function `{}`", part[0]));
         let bits = |s: &str| s.parse::<f64>().expect("a number").to_bits();
         let (first, last) = (bits(part[1]), bits(part[2]));
-        let blocks = part[3].parse::<usize>().expect("millions");
+        let (all, from, n) = blocks(&part[3..].join(":"));
         let block = 1 << 20;
         // Below 0 the patterns grow with the size too.
-        let stride = ((last - first) / (blocks as u64 * block)).max(1);
-        let swept = in_parallel(blocks, |i| {
-            sweep(f, first + i as u64 * block * stride, stride, 1 << 20)
+        let stride = ((last - first) / (all as u64 * block)).max(1);
+        let swept = in_parallel(n, |i| {
+            sweep(
+                f,
+                first + (from + i) as u64 * block * stride,
+                stride,
+                1 << 20,
+            )
         });
         let off: usize = swept.iter().map(|s| s.off).sum();
         let mut worst: Vec<(f64, u64)> = swept.into_iter().flat_map(|s| s.worst).collect();
         keep_worst(&mut worst);
         println!(
             "{item}: {} arguments, {off} not the nearest, the largest errors:",
-            blocks << 20
+            n << 20
         );
         for (error, x) in &worst {
             println!("    {error:.5} ulp at 0x{x:016X}, {:e}", f64::from_bits(*x));

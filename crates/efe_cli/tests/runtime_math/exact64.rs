@@ -32,6 +32,12 @@ struct Format {
     end: i32,
 }
 
+/// 2^e, by its bits: what `powi` gives may differ from one system to another.
+pub fn two(e: i32) -> f64 {
+    assert!((-1022..=1023).contains(&e), "2^{e} isn't a normal `f64`");
+    f64::from_bits(((e + 1023) as u64) << 52)
+}
+
 /// How far `got` is from the exact result, in steps between `f64`s there. At most: the width of
 /// the bounds is added.
 pub fn error(got: u64, exact: Exact) -> f64 {
@@ -93,7 +99,37 @@ fn error_in(format: &Format, got: u64, exact: Exact) -> f64 {
     let off = value.abs_diff(low) + above;
     #[allow(clippy::cast_precision_loss)]
     let off = off as f64;
-    off / 2.0_f64.powi(step)
+    off / two(step)
+}
+
+/// The size of the `f32` nearest to an exact result. A middle between the bounds counts as the
+/// exact result, and the even neighbour is taken: the bounds are 2^-80 of the result apart or less.
+pub fn nearest32(exact: Exact) -> u32 {
+    let (low, above, e) = match exact {
+        #[allow(clippy::cast_possible_truncation)]
+        Exact::Is(bits) => return (f64::from_bits(bits) as f32).to_bits(),
+        Exact::Near { low, above, e, .. } => (low, above, e),
+    };
+    let unit = e - 120;
+    let top = 128 - low.leading_zeros() as i32 + unit;
+    let step = (top - 24).max(-149);
+    if top > 128 {
+        return 0x7F80_0000;
+    }
+    let drop = step - unit;
+    if drop > 126 {
+        return 0; // `low` is below 2^122, so this is far below half of the smallest `f32`
+    }
+    let (q, rest, half) = (low >> drop, low & ((1 << drop) - 1), 1 << (drop - 1));
+    let up = if rest > half {
+        1
+    } else if rest + above < half {
+        0
+    } else {
+        q & 1
+    };
+    // A mantissa with 24 bits adds 1 to the exponent field itself.
+    (((step + 149) as u32) << 23) + (q + up) as u32
 }
 
 /// The size of a finite `f64` as (mantissa, exponent): `m * 2^e`.
@@ -128,7 +164,7 @@ fn power(m: u128, e: i32, negative: bool) -> (u128, i32) {
         _ => 0, // below a unit
     };
     #[allow(clippy::cast_precision_loss)]
-    let about = m as f64 * 2.0_f64.powi(e.max(-200)) / std::f64::consts::LN_2;
+    let about = m as f64 * two(e.max(-200)) / std::f64::consts::LN_2;
     #[allow(clippy::cast_possible_truncation)]
     let mut k = about as i32;
     let multiple = |k: i32| LN2.wrapping_mul(u128::from(k.unsigned_abs()));
@@ -427,7 +463,7 @@ pub fn pow(x: f64, y: f64) -> Exact {
     let m = m * (low >> 64) + ((m * (low & u128::from(u64::MAX))) >> 64);
     let last = last + e - 120 + 64;
     #[allow(clippy::cast_precision_loss)]
-    let size = m as f64 * 2.0_f64.powi(last.clamp(-1000, 900));
+    let size = m as f64 * two(last.clamp(-1000, 900));
     let negative = negative != (y < 0.0);
     // e^710 > 2^1024 and e^-746 < 2^-1075, half of the smallest f64.
     if size > if negative { 746.0 } else { 710.0 } {
