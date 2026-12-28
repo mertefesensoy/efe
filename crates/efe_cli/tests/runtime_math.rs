@@ -88,7 +88,7 @@ const FUNCTIONS: &[Function] = &[
         name: "log",
         module: "log",
         exact: exact::log,
-        checked: None,
+        checked: Some(0x4929_DB3D_4D7A_B5F6),
         special: &[
             (0x0000_0000, 0xFF80_0000), // 0: -infinity
             (0x8000_0000, 0xFF80_0000), // -0: -infinity
@@ -704,6 +704,10 @@ fn code(f: &Function) -> String {
 /// The tests here can't notice every change: a table entry that is off by 2^-37 makes one
 /// result in many thousands wrong. Only the check of all arguments can, so this test asks
 /// for it whenever the code isn't the one that passed it.
+///
+/// The hash covers the Efe code only. What else the check rested on can change without this test
+/// noticing: the interpreter, [`widen`], and the integers of `exact.rs`. The other tests here cover
+/// those at the arguments that they try.
 #[test]
 fn the_code_is_the_one_that_was_checked() {
     for f in FUNCTIONS {

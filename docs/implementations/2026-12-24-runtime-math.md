@@ -54,7 +54,7 @@ What the owner decided for this track:
 | # | Piece | State |
 |---|---|---|
 | 1 | The reference script with its proof of precision, and the reference results | done for the five functions in `f32` and the narrow types |
-| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | `exp` done; `log` lacks the check of most numbers below 0, which all give a NaN |
+| 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | done |
 | 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
 | 4 | `tanh` in `f32` | the same |
 | 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
@@ -77,7 +77,7 @@ The work went on after `main` was merged in (7c53fe8). In this order, each piece
 
 | # | Piece | State |
 |---|---|---|
-| A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | to do |
+| A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | done |
 | B | What the narrow types still lack: the plan above never said what that is, so the list comes first | to do |
 | C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | to do |
 | D | A script for the long sweeps of `f64` and the powers that can stop and go on | to do |
@@ -172,7 +172,9 @@ One file for each function holds, as bits in hex:
   the distance between floats there, so a test measures an error instead of just seeing one. (Up to
   commit ed835cf that rest was off by up to 0.25 of a step where a result is close to 0: the bounds were
   only as close as rounding needs. The results themselves were right. `exact64.rs` disagreed with
-  the first `f64` file and so found it. `check.py` checks the rest now.) They are
+  the first `f64` file and so found it. `check.py` checks the rest now. Until 2026-12-28 a rest could
+  still be off by one unit where two whole numbers were open. Now both bounds have to give the same
+  one. That changed one line of all files, `sin` of `b613e8f3`.) They are
   chosen by kind: any argument, near overflow, subnormal arguments and results, around the
   smallest normal result, near 1, and where a table changes from one entry to the next. For `sin` and
   `cos` also the 20 largest `f32`s and, for each power of 2 from `2^-23` to `2^104` times a whole number
@@ -183,6 +185,25 @@ One file for each function holds, as bits in hex:
 
 A narrow type's result is the correctly rounded `f32` result, rounded again to the type, as the IR
 text asks. A NaN is the fixed pattern of section 5.
+
+**Rounding twice is visible in 9 places.** For most arguments it makes no difference whether the exact
+value is rounded to the narrow type at once, or to an `f32` first. A script compared both with `exact.py` for
+all patterns of the four types and all five functions, 657,920 results. They differ at these arguments of
+`f16`, by one step, and nowhere in `bf16`, `f8e4m3` and `f8e5m2`:
+
+| Function | Argument | Rounded once | Through `f32`, as the IR text says and as the functions give |
+|---|---|---|---|
+| `exp` | `1f79` | `3c07` | `3c08` |
+| `exp` | `25cf` | `3c17` | `3c18` |
+| `log` | `1d78` | `c53b` | `c53c` |
+| `sin` | `32b3` | `32a7` | `32a6` |
+| `sin` | `5cb0` | `bbff` | `bc00` |
+| `sin` | `b2b3` | `b2a7` | `b2a6` |
+| `sin` | `dcb0` | `3bff` | `3c00` |
+| `cos` | `2b7c`, `ab7c` | `3bfd` | `3bfc` |
+
+So "correctly rounded" is true of `f32` only. In `f16` these results are a little more than half a step
+from the exact value. That is the rule of `efe-ir 1`, and not something this code may repair.
 
 ### 4.3 `exp` in `f32`
 
@@ -457,7 +478,7 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
 | `power::*`, `power64::*` | The checks of 4.8 |
 | `a_sweep_over_f64` | 32,768 arguments or more of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
-| `the_code_is_the_one_that_was_checked` | The code of `exp` is what passed for all 2^32 arguments. The other functions join when they have passed |
+| `the_code_is_the_one_that_was_checked` | The code of `exp` and of `log` is what passed for all 2^32 arguments. The other functions join when they have passed |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
 Only Windows 11, x86-64, rustc 1.95.0 so far.
@@ -468,14 +489,14 @@ only logged after all its results were compared.
 | Function | Code of commit | Parts that ran, all right | Hash of the hashes |
 |---|---|---|---|
 | `exp` | 647d48c | **0 to 4095: every `f32`** | `9f1d7f9e61f46e98` |
-| `log` | 647d48c | 0 to 2726: every number from 0 up, infinity, the positive NaNs, and some below 0 | |
+| `log` | 647d48c for parts 0 to 3945, 7c53fe8 for 3946 to 4095 | **0 to 4095: every `f32`** | `15fde52c22e3918c` |
 | `sin`, `cos`, `tanh` | ce19a61 | none yet | |
 
-So the wide form of `exp32` gives the nearest `f32` for every argument, and that of `log32` for every
-positive one. For the scalar form that follows as far as both forms do the same, which is checked
+So the wide forms of `exp32` and `log32` give the nearest `f32` for every argument. For the scalar form that follows as far as both forms do the same, which is checked
 at the points named below. Two things have changed since 647d48c:
 
-- Only comments of `exp.efe` and `log.efe`. The hashes of their code are equal.
+- Only comments of `exp.efe` and `log.efe`. The hashes of their code are equal in 647d48c and 7c53fe8:
+  `b64b216f6f55d24d` and `4929db3d4d7ab5f6`. So the two halves of the run for `log` checked the same code.
 - `exact.rs`: the part that `exp` shares with `tanh` is a function of its own now. The run used the
   version before that. The new one agrees with every reference point, but hasn't checked all arguments
   of `exp` and `log` again.
@@ -514,7 +535,20 @@ one entry of `EXP_POWER` off by `2^-37` every point passes: only one argument in
 only one of those in some thousands is near enough to a middle. The check of all arguments does find
 such an error, so the code is tied to it. `the_code_is_the_one_that_was_checked` holds a hash of the
 code that passed: the module, `parts.efe` and the tables that the module names, without comments. When it
-changes, the test fails and asks for the check again.
+changes, the test fails and asks for the check again. `exp` and `log` have their hash there. `sin`, `cos` and
+`tanh` get theirs when all their parts are through.
+
+**What that hash doesn't cover.** It ties the run to the Efe code, and to nothing else that the run used:
+
+| Not in the hash | What covers it instead |
+|---|---|
+| The interpreter that ran the code | The tests here, at the arguments that they try. The rules of the operations themselves are tested in `efe_interp` |
+| `widen`, which makes the wide form | `the_scalar_form_gives_the_same`, at the reference points |
+| `exact.rs`, which decided what is right | `the_integer_check_agrees_with_the_reference`, against Python at the reference points and the hard cases |
+
+They stay out on purpose. In the hash, any change to the interpreter would ask for hours of checking again.
+Whoever changes how the interpreter computes with floats should run the check again by hand: the last column
+of the table above says with one number for each function whether a result changed.
 
 For the `f64` functions this means: a new function in `exp.efe` or a new helper in `parts.efe` would
 change the hashes of the `f32` functions as well, although their results stay the same. So the `f64`
@@ -584,6 +618,20 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **Open:** the hard cases for `sin`, `cos` and `tanh`, and the run on Linux and macOS in CI.
 - **The independent check** of `exp` and `log` (ed835cf) is a draft (`_lead\probes\math-check\draft.md`). So far: two arguments near 1 where a
   distance in the reference file is off by one unit, and a section `[f64]` that a header names and that isn't there.
+
+### The findings of the independent check (2026-12-28)
+
+| Finding | State |
+|---|---|
+| Two distances in `log.txt` off by one unit, at `3f80000c` and `3f7fffff` | They were right again since 9c6c62d. The cause wasn't gone: `exact.nearest` took the distance from one bound only. Now both bounds have to agree. `check.py` asks for the nearest whole number instead of one that is off by at most 1. The old `exact.py` fails that at 1 of 1,000 random points, and one line of `sin.txt` was wrong |
+| The header names a section `[f64]` that isn't there | It is there since 9c6c62d |
+| `log` has no hash of its code in the test | It has one now, because all its parts are through |
+| What the hash of the code doesn't cover | Said in section 6 and in the test |
+| Narrow types are rounded twice | Said in 4.2, with all 9 arguments where it shows. The draft had found the three of `exp` and `log` |
+
+One trap: a power can lie exactly halfway between two whole numbers of 1/65536, and then the bounds never
+agree. That needs 70 bits, so `exact_power` recognizes exact results of up to 80 bits now, not 60.
+`check.py` has 20 such squares. With the old limit the first of them never ended (stopped after 20 s).
 
 ## 7. Related Docs
 
