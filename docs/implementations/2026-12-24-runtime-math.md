@@ -1,7 +1,7 @@
 # Math functions for the runtime, in Efe
 
 - **Date:** 2026-12-24
-- **Status:** written and tested; the check of every `f32` still runs for `sin` and `cos` below 0, and the long sweeps of `f64` and the powers haven't run (section 6, "Where this stands")
+- **Status:** written and tested; every `f32` is checked for all five functions. `pow64` doesn't keep its promise of 0.62 ulp everywhere, and what to do about it is open. The long sweeps of `f64` and the powers haven't run (section 6, "Where this stands")
 - **Scope:** `runtime/math/`, `crates/efe_cli/tests/runtime_math.rs`
 
 Decisions here are named `math-1`, `math-2` and so on. They get project numbers after
@@ -55,10 +55,10 @@ What the owner decided for this track:
 |---|---|---|
 | 1 | The reference script with its proof of precision, and the reference results | done for the five functions in `f32` and the narrow types |
 | 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | done |
-| 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; every argument from 0 up checked, those below 0 run |
+| 3 | `sin` and `cos` in `f32`, for arguments of any size | done |
 | 4 | `tanh` in `f32` | done |
 | 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
-| 6 | `**` in `f32` and `f64` (4.8) | written and pass; the long sweeps haven't run yet |
+| 6 | `**` in `f32` and `f64` (4.8) | written; `pow64` misses its bound of 0.62 ulp near `x` = 1.0078, at about 2 pairs in a million of the worst region; the long sweeps haven't run yet |
 | 7 | What the narrow types still lack | done, see "The narrow types" in section 6 |
 
 | File | What it will hold |
@@ -79,7 +79,7 @@ The work went on after `main` was merged in (7c53fe8). In this order, each piece
 |---|---|---|
 | A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | done |
 | B | What the narrow types still lack: the plan above never said what that is, so the list comes first | done |
-| C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | the test is there; Linux and macOS run it once there is a pull request |
+| C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | done: CI passed it on Windows, Linux and macOS at f92114f |
 | D | A script for the long sweeps of `f64` and the powers that can stop and go on | done; the sweeps haven't run |
 | E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | done |
 
@@ -308,7 +308,7 @@ addition rounds it. What differs, because an `f64` argument has 53 bits and not 
 |---|---|
 | `exp` | A whole number up to 34,441 needs a first part of `ln2/32` with at most 37 bits. The power of 2 is multiplied in last, as two factors, so that a result next to the largest doesn't overflow on the way. A result below the normal range is first rounded to a multiple of its last bit, by adding and subtracting a power of 2: otherwise it would be rounded twice. |
 | `log` | `z c` doesn't fit. `z` is split into 32 bits and the rest, both products are exact, and `r` has two parts. An argument below the normal range is multiplied by `2^54` first. |
-| `sin`, `cos` | 192 bits of `1/(2 pi)` instead of 128, from a table of 1,216. The fraction of the turn is added up from four pieces of 32 bits without loss, because the nearest `f64` to a multiple of `pi/2` leaves only about `2^-62` of it. |
+| `sin`, `cos` | 192 bits of `1/(2 pi)` instead of 128, from a table of 1,216. The fraction of the turn is added up from four pieces of 32 bits without loss, because the nearest `f64` to a multiple of `pi/2`, `7506ac5b262ca1ff`, leaves only about `2^-63.5` of a turn. |
 | `tanh` | The series serves arguments up to 1/4 and goes to `s^23`. At 1/16, where it ends for `f32`, the other formula could be off by 0.6 of a step before the last rounding by the bound by hand, and by 0.2 measured (28,000 arguments). |
 
 **Error.** The last rounding adds up to half a step to these:
@@ -386,14 +386,41 @@ for any `y` but 0.
 `2^-66` of itself. So `r^2/2` is a sum of two as well: the square of the first 26 bits of `r` is exact. The last step
 follows `exp64`, with its care for results below the normal range.
 
-| Source of the error in `f64` | Before the last rounding, by hand |
-|---|---|
-| `r^3/3` and what follows, `2^-15.6` of `ln \|x\|` with about four roundings, and the sum of the small terms | `2^-66` of `ln \|x\|`, so 0.08 of a step with an exponent of 709 |
-| The last step, as in `exp64` | 0.036 |
-| Together | 0.12, so 0.62 ulp |
+| Source of the error in `f64`, for `x` beside 1.0078 and an exponent of 709 | `x` below it | `x` above it |
+|---|---|---|
+| The series of `ln` ends at `r^9/9`. What it leaves out, `r^10/10`, is `2^-66.3` of `ln x` | 0.070 | 0.059 |
+| The roundings of `r^3/3` and what follows, which are `2^-15.6` of `ln x`: up to 7.4 or 8.2 times `2^-53` of them | 0.107 | 0.114 |
+| The last step, as in `exp64` | 0.036 | 0.036 |
+| Together, if all of them add up | 0.213 | 0.209 |
 
-Measured by the same operations in Python with exact fractions, 24,000 pairs with exponents from 500 to 709 in
-size: 0.069 before the last rounding, at `x` = 1.0076. The tests stop at 0.58 ulp.
+That gives 0.72 ulp with the last rounding. Measured before the last rounding: up to 0.132 below, and 0.151 above.
+
+**So 0.62 ulp isn't proven, and it isn't true.** An earlier version of this table had 0.12 and 0.62. It counted four roundings and forgot what the
+series leaves out. The comment in `pow64.efe` still says "less than 0.62 ulp". This pair misses it:
+
+| `x` | `y` | Efe gives | The nearest | Error |
+|---|---|---|---|---|
+| `3ff0200b14d27778`, about 1.007823 | `40f5ff54566cd8e3`, about 90101.3 | `7f3ef9addcb476e8` | `7f3ef9addcb476e7` | 0.64140 ulp |
+
+Three computations agree on it to 0.00001: `exact.py`, `exact64.rs`, and the reference that the second independent check wrote for itself. The owner's
+limit for `f64` is 1 ulp, and nothing found comes near that. What changes, the code or the promise, isn't decided: see
+"The second independent check" in section 6.
+
+*Where the error is largest.* Where `r` is large and `ln x` is not larger, and that is only next to the table step at 1.0078125. Below it `c` is 1 and
+`r` is `x - 1`, up to 1/128. Above it `c` is 0.9846 and `r` starts at -0.0077. At the other steps `ln x` is at least twice as large as `r`, or `r` is
+smaller. By hand, what the series leaves out is at most 0.017 of a step at every other table step. Searched with 35 to 38 million random pairs each, with exponents from 600 to 709.7 in
+size:
+
+| `x` | Largest error before the last rounding | After it |
+|---|---|---|
+| 0.7071 to 1.4142 | 0.109 | 0.573 |
+| 0.97 to 0.98 | 0.028 | 0.527 |
+| 0.988 to 0.9885 | 0.030 | 0.528 |
+| 0.9955 to 0.9962 | 0.037 | 0.532 |
+| 1.0076 to 1.0078125 | 0.118 | 0.606 |
+| 1.0078125 to 1.0082 | 0.135 | 0.616 |
+| 1.0155 to 1.016 | 0.027 | 0.526 |
+| 1.02 to 1.03 | 0.053 | 0.541 |
 
 **A term that is easy to forget.** In `e^(p+q)`, `p = whole ln2/32 + u`, and the series has to run over `u + q`, not over `u`
 with `q` added at the end: that leaves out `q u`. In `f64` it is up to `2^-50.5` of the result, and the first version was
@@ -408,8 +435,8 @@ wrong by up to 5 ulp. In `f32` it is `2^-53.5`, which the bound allows, but `pow
 - *Every pair of the 8-bit types*, one hash for each `x`. That is less data than all results in full, and still
   every pair is compared.
 - *The special cases* by a function written by hand, 30 values for each argument, in the scalar and the wide form.
-- *Sweeps* over rectangles of patterns against integers in Rust: five in `f32` with 16,384 pairs each and seven in `f64`
-  with 8,192. By hand any number.
+- *Sweeps* over rectangles of patterns against integers in Rust: five in `f32` with 16,384 pairs each and nine in `f64`
+  with 8,192. By hand any number. Two of the nine lie where `pow64` is least precise, and have a bound of 0.62 instead of 0.58.
 
 ## 5. Design Decisions
 
@@ -461,8 +488,17 @@ the IR text says. Five functions times four types would be 20 more names that on
 for each function. A script that edits `make.py` isn't worth keeping. What matters is checked: `exact.py`
 computes each result anew, and the Efe code and `exact.rs` have to agree with it.
 
-**math-10. No pin for a function that isn't through.** `sin` and `cos` get the hash of their code in the test only when
-all 4,096 parts have passed. A hash for a part of them would claim more than was checked.
+**math-10. No pin for a function that isn't through.** `sin` and `cos` got the hash of their code in the test only when
+all 4,096 parts had passed. A hash for a part of them would claim more than was checked.
+
+**math-11. A changed rectangle gets a new name in the log of the long sweeps.** `pow_tiny` and `pow64_near` are items of their own.
+Otherwise a piece that was finished with the old rectangle would count for the new one.
+
+**math-12. The hash over results keeps its old pairs.** The rectangles of the sweeps changed, but the hash still uses the ones from before.
+So its number stays the one that three systems have confirmed.
+
+**math-13. The 0.58 for `pow64` stays, except in one named region.** There the bound is the promised 0.62. A bound of 0.62 everywhere would
+hide a loss of precision elsewhere.
 
 ## 6. Verification
 
@@ -494,12 +530,15 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 18 s in a de
 | `f64_results_are_within_their_bound` | The error at each `f64` reference point: at most 0.55 ulp, and 0.65 for `tanh` |
 | `special_values_of_f64`, `the_scalar_form_of_f64_gives_the_same` | As for `f32`, NaNs bit by bit |
 | `the_integer_bounds_agree_with_the_reference` | `exact64.rs` against Python's distances |
+| `the_bounds_of_a_logarithm_hold` | The bounds of `exact64::log` at six arguments, against `exact.py` with 300 bits |
 | `power::*`, `power64::*` | The checks of 4.8 |
+| `the_promise_of_pow64_is_not_kept_yet` | The pair of 4.8 still has an error of 0.6414 ulp. It fails when `pow64` changes |
 | `a_sweep_over_f64` | 32,768 arguments or more of each function against `exact64.rs`, and with `EFE_MATH_SWEEP` any number |
-| `the_code_is_the_one_that_was_checked` | The code of `exp`, `log` and `tanh` is what passed for all 2^32 arguments. The other functions join when they have passed |
+| `the_code_is_the_one_that_was_checked` | The code of all five functions is what passed for all 2^32 arguments |
 | `every_f32` | Seven short ranges, and with `EFE_MATH_ALL` all 2^32 arguments |
 
-Only Windows 11, x86-64, rustc 1.95.0 so far.
+By hand on Windows 11, x86-64, rustc 1.95.0. In CI at f92114f on Windows, Linux and macOS, the last on ARM (aarch64). What changed after that commit
+has only run on Windows 11 here.
 
 **All 2^32 arguments.** 4,096 parts of 2^20 for each function, in the wide form, release build. A part is
 only logged after all its results were compared.
@@ -509,9 +548,10 @@ only logged after all its results were compared.
 | `exp` | 647d48c | **0 to 4095: every `f32`** | `9f1d7f9e61f46e98` |
 | `log` | 647d48c for parts 0 to 3945, 7c53fe8 for 3946 to 4095 | **0 to 4095: every `f32`** | `15fde52c22e3918c` |
 | `tanh` | 7c53fe8 | **0 to 4095: every `f32`** | `18b6301b44a843f2` |
-| `sin`, `cos` | 7c53fe8 | 0 to 2047: every number from 0 up, infinity and the positive NaNs. `sin` also to 2375 | |
+| `sin` | 7c53fe8 | **0 to 4095: every `f32`** | `dd3f6e2118c9dc7d` |
+| `cos` | 7c53fe8 | **0 to 4095: every `f32`** | `bed9d62cf33045e5` |
 
-So the wide forms of `exp32`, `log32` and `tanh32` give the nearest `f32` for every argument. For the scalar form that follows as far as both forms do the same, which is checked
+So the wide forms of all five functions give the nearest `f32` for every argument. For the scalar form that follows as far as both forms do the same, which is checked
 at the points named below. Two things have changed since 647d48c:
 
 - Only comments of `exp.efe` and `log.efe`. The hashes of their code are equal in 647d48c and 7c53fe8:
@@ -526,7 +566,7 @@ one number whether the interpreter gives the same bits there.
 Measured on this laptop while other work ran on it: with 8 threads about 2.4 parts a second for `exp`
 and `log`. With one thread a part takes 2.3 s for `exp`, 3.4 s for `log`, 5.5 s for `sin`, 5.0 s for `cos`
 and 4.2 s for `tanh`. From that, the time with 8 threads for what was left on
-2026-12-24 (estimated). Steps 1 to 3 are done since 2026-12-28:
+2026-12-24 (estimated). All of them are done since 2026-12-29:
 
 | Step | Parts | Arguments | Time |
 |---|---|---|---|
@@ -548,7 +588,7 @@ throwaway script ran it at random arguments and compared the results with `exact
 **Hard cases.** The run also lists every argument whose exact result lies within `2^-25` of a step of the
 middle between two `f32`s: 34 for `exp`, 134 for `log`, 79 for `sin`, 81 for `cos` and 4 for `tanh`. Those of the last three
 come from the parts 920 to 2039, and 920 to 1042 for `tanh`: their results for a negative argument only have
-another sign. The whole run of `tanh` found just these 4 again with a minus. The parts of `tanh` from 0 up that are outside this range have no hard case, and neither have those of `sin` and `cos`. All are in the
+another sign. The whole runs found just these again with a minus: 158 in all for `sin`, 162 for `cos` and 8 for `tanh`. The parts of `tanh` from 0 up that are outside this range have no hard case, and neither have those of `sin` and `cos`. All are in the
 reference files, where Python found the same results. A change that moves the result by less than `2^-25` of a step can only make one
 of these arguments wrong, and all of them are tested. So such a change is either noticed or harmless.
 
@@ -557,8 +597,8 @@ one entry of `EXP_POWER` off by `2^-37` every point passes: only one argument in
 only one of those in some thousands is near enough to a middle. The check of all arguments does find
 such an error, so the code is tied to it. `the_code_is_the_one_that_was_checked` holds a hash of the
 code that passed: the module, `parts.efe` and the tables that the module names, without comments. When it
-changes, the test fails and asks for the check again. `exp`, `log` and `tanh` have their hash there. `sin` and
-`cos` get theirs when all their parts are through.
+changes, the test fails and asks for the check again. All five functions have their hash there,
+`sin` and `cos` since 2026-12-29.
 
 **What that hash doesn't cover.** It ties the run to the Efe code, and to nothing else that the run used:
 
@@ -602,14 +642,13 @@ with the hard cases in the files:
 
 | Fault | Now |
 |---|---|
-| The last bit of the fourth word of `TURN` | No test fails. It moves the angle by less than `2^-64` of a turn, and only from 2^87 on. That is below `2^-25` of a step unless the result is smaller than about `2^-12`, and then the hard cases don't prove that it is harmless. Not settled |
-| The last bit of the fifth word | No test fails, and it has no effect: no argument reaches that bit |
+| The last bit of the fourth word of `TURN` | No test fails. It moves the angle by less than `2^-64` of a turn, and only from 2^87 on. That is below `2^-25` of a step unless the result is smaller than about `2^-12`, and then the hard cases don't prove that it is harmless. Settled on 2026-12-29: with the fault, `sin` and `cos` are still right at every argument from 2^87 up, the parts 1712 to 2039. A negative argument only changes the sign |
+| The last bit of the fifth word | No test fails, and it has no effect: no argument reaches that bit. The same run with this fault also gave only right results |
 | The series of `tanh` used up to 1/4 | No test fails, **but it is not harmless**: up to about `2^-13` of a step, by hand. The check of all arguments finds wrong results in the parts 998 and 999 within two seconds, such as `3e608deb` |
 | The last bit of the third word of `TURN` | Noticed by three tests |
 
 So for these three functions the tests alone don't protect the code. The hash of the code does. `tanh` has it since
-2026-12-28, so any change of its code fails a test now, also this one. For `sin` and `cos` it goes in when all
-their parts are through. Until then, whoever changes `sincos.efe` has to run the check again.
+2026-12-28, and `sin` and `cos` since 2026-12-29. So any change of their code fails a test now, also these.
 
 *The same for `f64`,* 38 faults in `exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe`, `parts64.efe` and
 `tables.efe`, each in a copy that `EFE_MATH_ROOT` names. 32 are noticed. The first round missed four of
@@ -661,7 +700,7 @@ counts as exactly that middle and goes to the even one, because the bounds are a
 **One bound.** `**` in `f32` may be off by up to 0.5000001 ulp, so it may miss the nearest `f32` where the exact
 result is that close to a middle. If that middle lies right beside a middle of the narrow type, the narrow result is
 the neighbour of what this test asks for. That would be allowed, and no pair has shown it. Trying
-all 2^32 pairs of a type settles it. That sweep hasn't run.
+all 2^32 pairs of a type settles it. That is step 7 of the long sweeps.
 
 **All 16-bit patterns in the scalar form** take too long for `cargo test`, so it takes every 61st.
 
@@ -678,12 +717,12 @@ that passes. So a green run on a system means that it gives these bits.
 | `pow32`: the rectangles of the sweeps, `f16`, `bf16`, and 256 scalar | 28,928 |
 | `pow64`: the same | 28,928 |
 
-- *Where it matters.* An `f32` result is compared with the one right answer in any case. An `f64` result only has to be within a
-  bound, so without this test two systems could differ in the last bit and both pass.
+- *Where it matters.* The five functions in `f32` are compared with the one right answer in any case. An `f64` result and a power in `f32`
+  only have to be within a bound, so without this test two systems could differ in the last bit and both pass.
 - *The arguments* are fixed ranges, not the reference points, because those still grow.
 - *When it changes on purpose:* a new formula for an `f64` function may change it and still be right. Then the new number
   goes in, and the record says why.
-- *So far:* the same number on Windows 11, x86-64, in a debug and in a release build. Linux and macOS haven't run it.
+- *So far:* the same number on Windows 11, x86-64, in a debug and in a release build, and in CI at f92114f on Windows, Linux and macOS. The Mac is ARM (aarch64).
 
 **Looked for in the tests and gone:** `powi`. The standard library says that its precision may differ between platforms. The
 tests used it for powers of 2 only. `two` in `exact64.rs` makes those from bits. The interpreter itself still uses `powi` where it reads a pattern of a narrow type (`decode` in `round.rs`). That
@@ -712,7 +751,7 @@ Rounding `pow32` to 46 bits instead of 48 still passes, as 4.8 and the list abov
 
 ### The long sweeps of `f64` and the powers
 
-They haven't run. `sweep64.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
+When this was written (2026-12-29) they hadn't run. `sweep64b.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
 priority, in pieces of up to about 2.5 minutes, and goes on from a log of what is finished. An item of `EFE_MATH_SWEEP` takes a
 range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halves together try the same arguments as the whole.
 
@@ -722,11 +761,14 @@ range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halv
 | 2 | `log`: all positive numbers, 0.9 to 0.999, 1.001 to 1.1 | 3 x 32 | 2 min |
 | 3 | `sin` and `cos`: 0.02 to 1000, and 1000 to 1.7e308 | 4 x 48 | 7 min |
 | 4 | `tanh`: 0.001 to 19.1, and 0.25 to 0.4 | 64 + 32 | 3 min |
-| 5 | `pow32`: five rectangles of 32 blocks | 160 | 4 min |
+| 5 | `pow32`: four rectangles of 32 blocks, and `pow_tiny`, one of 32 | 160 | 4 min |
 | 6 | `pow64`: seven rectangles of 20 blocks | 140 | 5 min |
 | 7 | `**` in `f16`, and in `bf16`: every pair | 2 x 4,096 | 90 min each |
+| 8 | `pow64_near`: two rectangles where the error is largest. Not in the script yet: it waits for the decision about `pow64` | | |
 
-The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new.
+The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new. The script runs step 6 after step 7, because it has to
+run again if `pow64` changes. All pairs of a rectangle are different, which the test
+checks now. Before, the fifth one of `pow32` had only 2^23 different pairs, so its 32 blocks were 8 blocks four times.
 
 ### Where this stopped (2026-12-24, 19:19)
 
@@ -756,38 +798,81 @@ One trap: a power can lie exactly halfway between two whole numbers of 1/65536, 
 agree. That needs 70 bits, so `exact_power` recognizes exact results of up to 80 bits now, not 60.
 `check.py` has 20 such squares. With the old limit the first of them never ended (stopped after 20 s).
 
-### Where this stands (2026-12-28, 23:55)
+### The second independent check (2026-12-29)
 
-**All arguments in `f32`.** The run is the one of 7c53fe8, from a copy of that commit, on Windows 11 in a release build. The
-Efe code and `exact.rs` are the same today. It goes on by itself. At this time these arguments are **unchecked**:
+An agent that didn't write the code checked the branch at f92114f. Its scripts are in `_lead2/probes/check-b`, outside the repository.
 
-| Function | Parts | Arguments, as bits | What they are |
+**What it tried.** A reference of its own, with other formulas for pi, ln 2 and the functions, against `exact64.rs`, `exact.rs` and the
+Efe code: about 114,000 arguments and pairs of the `f64` functions, and 38,500 in `f32`. The error of each `f64` function before its last rounding. A
+search for the worst pairs of `pow64`. Narrow types. The constants and tables. The five `f32` functions gave no wrong result.
+
+**What it found, and what changed.** Each finding was repeated before anything changed.
+
+| Finding | State |
+|---|---|
+| The last piece of `pow_f16` in the long sweep fails although every pair is right: its `x` are only -infinity and NaNs, and the test wanted 1 of 100 pairs to need arithmetic | Corrected. The share is counted among the pairs whose `x` is finite and not 0. A sweep that computes nothing where it should still fails |
+| `pow64` is off by 0.5971 and 0.5954 ulp at two pairs, above the 0.58 of the tests | Both pairs are in `pow.txt`, and two rectangles cover the region. **More searching found 0.64140, above the promised 0.62.** Open, see below |
+| The fifth rectangle of `pow32` repeats its pairs after 2^23 | Corrected: `y` from 1/16 to 1, so 2^25 different pairs, all of its 32 blocks. The others had enough: 2^26, 2^26, 2^30 and 2^25, and 2^52 or more in `f64` |
+| `exact64::log` for k = 0: the result can be 7.92 units above the lower bound, and the bound allowed 6 | Corrected to 11, derived again. The most in 54,000 arguments was 9.05. Results of `exact64::pow` don't change: it uses the lower bound only, and has 2^40 units to spare |
+| `error32` stops the test for `y ln x` between about -746 and -730, because it needs a power of 2 above 2^1023 | Corrected, and tested with 0.5 and 2 to such powers |
+| Texts that claimed too much or were out of date | Corrected |
+
+*Found while correcting:* `powers_of_f64_at_the_reference_pairs` compared nothing finer than about 1,000 steps. It turned the patterns of two results into `f64`s
+before it subtracted them, and their last bits were lost. Now it subtracts integers. Every reference pair passes the 0.58, but for the two new ones, which have the 0.62. The sweeps
+and the other functions weren't affected: they compare in another way.
+
+**The open question: `pow64` and 0.62 ulp.** Two searches took random pairs with results in the upper part of a binade and exponents from 700 to
+709.7 in size:
+
+| `x` | Pairs | Above 0.60 | Above 0.61 | Above 0.62 | Largest |
+|---|---|---|---|---|---|
+| 1.00775 to 1.0078125 | 121,842,484 | 1,068 | 67 | 1 | 0.62190 |
+| 1.0078125 to 1.0079 | 122,913,127 | 10,497 | 1,814 | 206 | 0.64141 |
+
+The searches ran a copy of `pow64` in Rust. At the eight worst pairs that were tried again the Efe code gives the same error, by two references in Python.
+Two ways out. Both keep the owner's limit of 1 ulp:
+
+| | What changes | Bound by hand | Largest error found |
 |---|---|---|---|
-| `exp`, `log`, `tanh` | none | none | |
-| `sin` | 2376 to 4095 | `94800000` to `ffffffff` | Below about -1.3e-26, -infinity and the negative NaNs |
-| `cos` | 2048 to 4095 | `80000000` to `ffffffff` | Everything with a minus |
+| A | One more term of the series, `- r^10/10`: a product and a difference more in `pow64.efe`. Tried in a copy: at the worst pair the error is 0.359 instead of 0.641, the hash over results stays the same, and only the two tests that expect today's errors fail | 0.66 | 0.59047, in 123 million pairs of the two regions |
+| B | Only the promise: "less than 0.72 ulp" in the comment | 0.72 | 0.64141 |
 
-"Unchecked" means by that run. The reference points and the special values have arguments in each of these ranges.
+Until that is decided the code is as it was, the pair stands in the test `the_promise_of_pow64_is_not_kept_yet`, and `sweep64b.sh` leaves the region out: a sweep there would stop at the first pair above 0.62.
 
-**What else isn't checked:**
+**Faults for the new tests.** One at a time, in a copy:
 
-- `f64` and the powers beyond the points and the short sweeps of `cargo test`: the seven steps of `sweep64.sh`. No sweep can
+| Fault | Noticed by |
+|---|---|
+| `exact64::log` allows 6 units, as before | `the_bounds_of_a_logarithm_hold` |
+| `error32` divides once, as before | `powers_far_below_the_range` |
+| The test counts no arithmetic for narrow powers, or takes every number for a NaN | `a_sweep_over_powers_of_16_bits`, `special_powers_of_narrow_types` |
+| The rectangle of `pow_tiny` as before, in a long sweep | `a_sweep_over_powers` |
+| 0.58 also beside the table step | `powers_of_f64_at_the_reference_pairs`, `a_sweep_over_powers_of_f64` |
+| The patterns subtracted as `f64`s, as before | `powers_of_f64_at_the_reference_pairs` |
+
+### Where this stands (2026-12-29)
+
+**All arguments in `f32`.** Done: all 4,096 parts of all five functions are right, from a copy of 7c53fe8, on Windows 11 in a release build. No
+argument is unchecked. The Efe code of these functions is the same today, and the test compares its hash.
+
+**What isn't checked:**
+
+- `f64` and the powers beyond the points and the short sweeps of `cargo test`: the seven steps of `sweep64b.sh`. No sweep can
   try all 2^64 arguments or pairs.
-- Linux, macOS and ARM: nothing has run there. `the_same_bits_on_every_system` answers it in CI.
-- Rust 1.85: only `cargo +1.85 check -p efe_cli --test runtime_math` ran, on Windows. The tests ran with 1.95.0 only.
+- All arguments on Linux, macOS and ARM. CI runs the tests there, with some arguments of each function.
+- Rust 1.85: CI builds the workspace with it. The tests ran with 1.95.0 only.
 - Native code: no backend compiles these functions yet.
 
-**The whole suite** at b460ff7 (its code and data, before the last edits of this record), in pieces, debug, Windows 11, rustc 1.95.0: 121 groups, 1,482 passed, none failed, 88 ignored.
-The ignored ones are run by hand or in CI's release step, and none belongs to the math functions. `cargo fmt` and `clippy` are clean. `check.py`
-and the three scripts with `--check` pass, with Python 3.12.10. After that only this record, two comments and the hash of `tanh` in the
-test changed, and `runtime_math` and `docs` ran again.
+**CI at f92114f:** Windows 1,482 passed, none failed, 88 ignored. Linux and macOS 1,467 passed, none failed, 57 ignored each.
+After that commit only the tests of the math functions, the reference file `pow.txt` with its script, and this record changed. Here on Windows 11, x86-64, rustc 1.95.0,
+`runtime_math` passes with 31 tests in a debug and in a release build, `docs` passes, and `cargo fmt` and `clippy` are clean. `make_power.py --check` passes with Python 3.12.10. The whole suite didn't run again.
 
 **Next:**
 
-1. When all parts of `sin` and `cos` are through: put the hash `6f396fe2513437fb`, the same for both,
-   into `checked`, the hash of the hashes into the table above, and any new hard case into `make.py`.
-2. Run `sweep64.sh`. Its largest errors go into `LARGEST_ERRORS` of `make.py`, where Python confirms them.
-3. CI on the three systems.
+1. The owner decides about `pow64`: A or B above.
+2. The long sweeps, with `sweep64b.sh`. Their largest errors go into `LARGEST_ERRORS` of `make.py` and `make_power.py`, where Python confirms them. If
+   `pow64.efe` changes, the lines of `pow64` have to leave the log first, because they stand for the old code.
+3. Row 16: the interpreter uses these functions.
 
 ## 7. Related Docs
 
