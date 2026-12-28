@@ -274,12 +274,13 @@ F8E5M2 = Type("f8e5m2", 5, 2)
 
 def nearest(f, x, to):
     """f(x) correctly rounded: (pattern, rest), where rest is (exact - rounded) in
-    1/65536 of the distance between floats there, itself rounded and off by at most 1.
+    1/65536 of the distance between floats there, itself rounded to the nearest whole number.
 
     f(x) must not be a number that has a finite binary form. For exp, sin, cos and tanh of
     a fraction other than 0, and log of one other than 1, that holds by Lindemann's
     theorem: those values are transcendental. So the exact value is never a float or the
-    middle between two, some precision separates it from both, and the loop ends.
+    middle between two, some precision separates it from both. Nor is it halfway between two
+    whole numbers of 1/65536, so both bounds give the same rest in the end, and the loop ends.
     """
     P = to.m + 40
     while True:
@@ -290,17 +291,18 @@ def nearest(f, x, to):
             if a == b and not tie_a and not tie_b:
                 if a & (to.sign - 1) == to.inf:
                     return a, None
-                e = to.spacing(lo, scale)
                 # The bounds can be close enough to round, but not to say how much is left.
-                if Fraction(hi - lo) * Fraction(2) ** (scale - e) < Fraction(1, 2**20):
-                    off = (Fraction(lo) * Fraction(2) ** scale - to.value(a)) / Fraction(2) ** e
-                    return a, round(off * 65536)
+                step = Fraction(2) ** (to.spacing(lo, scale) - scale)
+                rest, other = (round((v - to.value(a) * Fraction(2) ** -scale) / step * 65536) for v in (lo, hi))
+                if rest == other:
+                    return a, rest
         P *= 2
 
 
 def exact_power(x, y):
-    """x^y as (n, e) for n 2^e with n odd, or None if it can't be a float or the middle between
-    two: it is irrational, has no finite binary form, or n has more than 60 bits.
+    """x^y as (n, e) for n 2^e with n odd, or None if `nearest` can decide it: it is irrational, has
+    no finite binary form, or n has more than 80 bits. A float has at most 53, the middle between two
+    54, and what lies halfway between two whole numbers of 1/65536 of a step 70.
 
     x > 0 and y are fractions with powers of 2 as denominators, and y isn't 0. With
     y = n / 2^k in lowest terms, x^y is rational only if x is the 2^k-th power of a fraction b:
@@ -321,7 +323,7 @@ def exact_power(x, y):
     odd, e = b.numerator >> zeros, zeros - b.denominator.bit_length() + 1
     if odd == 1:
         return 1, e * n
-    if n * (odd.bit_length() - 1) > 60:
+    if n * (odd.bit_length() - 1) > 80:
         return None
     return odd**n, e * n
 

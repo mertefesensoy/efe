@@ -138,6 +138,7 @@ def distances(n):
     """The second result of `nearest`, computed again from bounds with 2,400 bits, which is
     enough for an f64 of any size and a result next to 0."""
     r, bad = Random(4), 0
+    points = []
     for i in range(n):
         f = (exact.exp, exact.log, exact.sin, exact.cos, exact.tanh)[i % 5]
         t = (exact.F32, F64)[i // 5 % 2]
@@ -149,12 +150,17 @@ def distances(n):
             exact.cos: t.value(nearest_multiple(i % 100, HALF_PI, t)) if i % 3 else number(r, -30, 100),
             exact.tanh: number(r, -30, 4),
         }[f]
+        points.append((f, x, t))
+    # Results that once had a distance off by one: the bounds left two whole numbers open.
+    points += [(exact.log, exact.F32.value(code), exact.F32) for code in (0x3F80000C, 0x3F7FFFFF)]
+    points.append((exact.sin, exact.F32.value(0xB613E8F3), exact.F32))
+    for f, x, t in points:
         y, rest = exact.nearest(f, x, t)
         (lo, _), e = f(x, 2400)
         value = Fraction(lo) * Fraction(2) ** e
         step = Fraction(2) ** t.spacing(lo, e)
-        bad += abs((value - t.value(y)) / step * 65536 - rest) > 1 or abs(rest) > 32768
-    return holds(f"the distance to the exact result is right to 1/65536 of a step at {n} points", bad == 0)
+        bad += round((value - t.value(y)) / step * 65536) != rest or abs(rest) > 32768
+    return holds(f"the distance to the exact result is the nearest whole number of 1/65536 steps at {len(points)} points", bad == 0)
 
 
 def powers(n):
@@ -185,7 +191,13 @@ def powers(n):
             # decimal is off by some 10^-86 of itself, y ln x being below 1000.
             margin = Fraction(d) / 10**80
             bad += not lo * Fraction(2) ** e - margin <= Fraction(d) <= hi * Fraction(2) ** e + margin
-    return holds(f"powers agree with whole powers, their roots and decimal at {4 * n} pairs, {ties} ties", bad == 0 and ties and exactly)
+    # A square with 70 bits lies halfway between two distances, which bounds alone never decide.
+    for i in range(20):
+        x = Fraction(2**34 + 2**33 + (r.next() % 2**32 | 1))
+        y, rest = exact.nearest_power(x, Fraction(2), F64)
+        off = (x * x - F64.value(y)) / Fraction(2) ** F64.spacing((x * x).numerator, 0) * 65536
+        bad += off.denominator != 2 or abs(off - rest) != Fraction(1, 2)
+    return holds(f"powers agree with whole powers, their roots and decimal at {4 * n + 20} pairs, {ties} ties", bad == 0 and ties and exactly)
 
 
 HALF_PI = Fraction(exact.pi(2000)[0], 2**2001)
