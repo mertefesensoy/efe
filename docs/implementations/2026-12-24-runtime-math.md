@@ -389,14 +389,29 @@ follows `exp64`, with its care for results below the normal range.
 | Source of the error in `f64`, for `x` beside 1.0078 and an exponent of 709 | `x` below it | `x` above it |
 |---|---|---|
 | The series of `ln` ends at `r^9/9`. What it leaves out, `r^10/10`, is `2^-66.3` of `ln x` | 0.070 | 0.059 |
-| The roundings of `r^3/3` and what follows, which are `2^-15.6` of `ln x`: up to 7.4 or 8.2 times `2^-53` of them | 0.107 | 0.114 |
+| The roundings around `r^3/3` and what follows, which are `2^-15.6` of `ln x`: 7.3 below and 8.2 above, in units of `2^-53` of them | 0.105 | 0.113 |
+| `r` has a second part above the step, and `r^2` times that part is left out | 0 | 0.021 |
 | The last step, as in `exp64` | 0.036 | 0.036 |
-| Together, if all of them add up | 0.213 | 0.209 |
+| Together, if all of them add up | 0.211 | 0.230 |
 
-That gives 0.72 ulp with the last rounding. Measured before the last rounding: up to 0.132 below, and 0.151 above.
+So the bound by hand is 0.73 ulp with the last rounding. Measured before the last rounding: up to 0.132 below, and 0.151 above.
 
-**So 0.62 ulp isn't proven, and it isn't true.** An earlier version of this table had 0.12 and 0.62. It counted four roundings and forgot what the
-series leaves out. The comment in `pow64.efe` still says "less than 0.62 ulp". This pair misses it:
+The 7.3 and 8.2 are these roundings, each at its largest, as a part of the sum `tail` in the code. A rounding is half a last bit, so it weighs
+less where the number is just below a power of 2:
+
+| Rounding | Below | Above |
+|---|---|---|
+| `s = r r`, and `s r` | 0.50 + 0.50 | 0.52 + 0.53 |
+| The constant 1/3, and `first` | 0.50 + 0.75 | 0.50 + 0.75 |
+| `first + s (…)`, and its product with `s r` | 0.75 + 0.75 | 0.75 + 0.78 |
+| The sums in `low`: with `r_rest - half_rest`, with `rest` (0 below), with what the first sums lost | 2 x 0.75 | 3 x 0.78 |
+| `m low`, and the sum `p1` | 1 + 1 | 1 + 1 |
+| Together | 7.3 | 8.2 |
+
+The other roundings are under a thousandth of these. An exponent of 709.8 makes one unit 0.0144 of a step below, and 0.0139 above.
+
+**So 0.62 ulp isn't proven, and it isn't true.** An earlier version of this table had 0.12 and 0.62. It counted four roundings and forgot what is
+left out. The comment in `pow64.efe` still says "less than 0.62 ulp". This pair misses it:
 
 | `x` | `y` | Efe gives | The nearest | Error |
 |---|---|---|---|---|
@@ -821,14 +836,15 @@ An agent that didn't write the code checked the branch at f92114f. Its scripts a
 Efe code: about 114,000 arguments and pairs of the `f64` functions, and 38,500 in `f32`. The error of each `f64` function before its last rounding. A
 search for the worst pairs of `pow64`. Narrow types. The constants and tables. The five `f32` functions gave no wrong result.
 
-**What it found, and what changed.** Each finding was repeated before anything changed.
+**What it found, and what changed.** The pairs of `pow64` were computed again before anything changed. The findings about `log` and `error32` were confirmed by
+putting the old code back: then the new tests fail. For the last piece of `pow_f16` the new run counted 0 pairs that need arithmetic, of 67,108,864, so the old test had to fail.
 
 | Finding | State |
 |---|---|
 | The last piece of `pow_f16` in the long sweep fails although every pair is right: its `x` are only -infinity and NaNs, and the test wanted 1 of 100 pairs to need arithmetic | Corrected. The share is counted among the pairs whose `x` is finite and not 0. A sweep that computes nothing where it should still fails |
 | `pow64` is off by 0.5971 and 0.5954 ulp at two pairs, above the 0.58 of the tests | Both pairs are in `pow.txt`, and two rectangles cover the region. **More searching found 0.64140, above the promised 0.62.** Open, see below |
 | The fifth rectangle of `pow32` repeats its pairs after 2^23 | Corrected: `y` from 1/16 to 1, so 2^25 different pairs, all of its 32 blocks. The others had enough: 2^26, 2^26, 2^30 and 2^25, and 2^52 or more in `f64` |
-| `exact64::log` for k = 0: the result can be 7.92 units above the lower bound, and the bound allowed 6 | Corrected to 11, derived again. The most in 54,000 arguments was 9.05. Results of `exact64::pow` don't change: it uses the lower bound only, and has 2^40 units to spare |
+| `exact64::log` for k = 0: the result can be 7.92 units above the lower bound, and the bound allowed 6 | Corrected to 11, derived again. The most in 66,001 arguments was 9.05. Results of `exact64::pow` don't change: it uses the lower bound only, and has 2^40 units to spare |
 | `error32` stops the test for `y ln x` between about -746 and -730, because it needs a power of 2 above 2^1023 | Corrected, and tested with 0.5 and 2 to such powers |
 | Texts that claimed too much or were out of date | Corrected |
 
@@ -847,10 +863,13 @@ and the other functions weren't affected: they compare in another way.
 The searches ran a copy of `pow64` in Rust. At the eight worst pairs that were tried again the Efe code gives the same error, by two references in Python.
 Two ways out. Both keep the owner's limit of 1 ulp:
 
-| | What changes | Bound by hand | Largest error found |
+| | What changes | Bound by hand, so the new promise | Largest error found |
 |---|---|---|---|
-| A | One more term of the series, `- r^10/10`: a product and a difference more in `pow64.efe`. Tried in a copy: at the worst pair the error is 0.359 instead of 0.641, the hash over results stays the same, and only the two tests that expect today's errors fail | 0.66 | 0.59047, in 123 million pairs of the two regions |
-| B | Only the promise: "less than 0.72 ulp" in the comment | 0.72 | 0.64141 |
+| A | The code and the promise. One more term of the series, `- r^10/10`: a product and a difference more in `pow64.efe`. Tried in a copy: at the worst pair the error is 0.359 instead of 0.641, the hash over results stays the same, and only the two tests that expect today's errors fail | 0.68 | 0.59047, in 123 million pairs of the two regions |
+| B | Only the promise, in the comment of `pow64.efe` | 0.73 | 0.64141 |
+
+With A, too, 0.62 is only measured and not proven, so the comment has to change in both cases. **Recommended: A.** It takes away the largest single part of the error, and that part always has
+the same sign. It costs two operations for each call. After it step 6 of the long sweeps runs again, about 5 minutes, and `pow64_near` can join the script.
 
 Until that is decided the code is as it was, the pair stands in the test `the_promise_of_pow64_is_not_kept_yet`, and `sweep64b.sh` leaves the region out: a sweep there would stop at the first pair above 0.62.
 

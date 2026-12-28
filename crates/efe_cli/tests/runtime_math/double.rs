@@ -314,7 +314,7 @@ fn the_scalar_form_of_f64_gives_the_same() {
 
 /// The size of ln x for some x, in units of 2^(e - 120), rounded down: by `exact.log` with 300 bits. The
 /// distances to the bounds are far smaller than what the reference files show. The first two lie 7.9
-/// and 9.05 units above `low`, the most in 54,000 arguments.
+/// and 9.05 units above `low`, the most in 66,001 arguments.
 const LOGARITHMS: &[(u64, i32, u128)] = &[
     (
         0x3FF3_ECA4_B397_FEDA,
