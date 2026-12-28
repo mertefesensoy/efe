@@ -1,5 +1,6 @@
 //! `x ** y` in `f64`: the reference pairs, the special cases, and sweeps against the integers of
-//! `exact64.rs`. `EFE_MATH_SWEEP=pow64:64` sweeps over 64 blocks of 2^20 pairs in each rectangle.
+//! `exact64.rs`. `EFE_MATH_SWEEP=pow64:64` sweeps over 64 blocks of 2^20 pairs in each rectangle, and
+//! `pow64_near:64` in those where the error is largest.
 
 use std::sync::LazyLock;
 
@@ -11,9 +12,15 @@ use super::{
     STEP, blocks, compile, decode, hex, imports, in_parallel, on_a_large_stack, run, sections,
 };
 
-/// The largest error a result may have here, in steps between `f64`s. The record derives 0.62, and
-/// 0.57 is the most that was measured. Look into anything above that.
+/// The largest error a result may have in most places, in steps between `f64`s. It is less than
+/// `pow64` promises, so that a loss of precision shows. It doesn't hold where `beside_a_table_step` does.
 const BOUND: f64 = 0.58;
+/// What `pow64` promises, for the results that `beside_a_table_step` names. **It isn't true
+/// everywhere:** `NOT_WITHIN_0_62` has an error of 0.64141. See "The second independent check" in the record.
+const PROMISED: f64 = 0.62;
+/// A pair that misses the promise. It is here and not among the references, where it would fail:
+/// whether the code or the promise changes is still open.
+const NOT_WITHIN_0_62: (u64, u64) = (0x3FF0_200B_14D2_7778, 0x40F5_FF54_566C_D8E3);
 const SIGN: u64 = 1 << 63;
 
 /// `<bits of x> <bits of y> …` prints the bits of each result, one on a line.
@@ -106,6 +113,31 @@ fn error_of((x, y): (u64, u64), got: u64) -> f64 {
     error(got ^ sign, exact64::pow(x, y))
 }
 
+/// Where `pow64` is least precise: x near 1.0078, where the table of `ln` goes from c = 1 to the next
+/// entry, and a result near the ends of the range. On both sides r is as large as it gets, up to 1/128 in size,
+/// and ln x is no larger. What the series leaves out, r^10/10, is up to 0.07 of a step in the result.
+fn beside_a_table_step((x, y): (u64, u64)) -> bool {
+    let (x, y) = (f64::from_bits(x), f64::from_bits(y));
+    (1.0075..1.0081).contains(&x) && (80_000.0..100_000.0).contains(&y.abs())
+}
+
+/// The largest error that a result may have.
+fn bound(p: (u64, u64)) -> f64 {
+    if beside_a_table_step(p) {
+        PROMISED
+    } else {
+        BOUND
+    }
+}
+
+/// The pair that shows that 0.62 isn't true. When `pow64` or its promise changes, this fails: then the pair
+/// belongs into `make_power.py`, and `NOT_WITHIN_0_62` goes.
+#[test]
+fn the_promise_of_pow64_is_not_kept_yet() {
+    let error = error_of(NOT_WITHIN_0_62, wide(&[NOT_WITHIN_0_62])[0]);
+    assert!((0.6413..0.6415).contains(&error), "{error}");
+}
+
 #[test]
 fn powers_of_f64_at_the_reference_pairs() {
     let lines: Vec<((u64, u64), u64, f64)> = sections("pow")["f64"]
@@ -122,14 +154,16 @@ fn powers_of_f64_at_the_reference_pairs() {
     let (mut worst, mut off, mut exact) = ((0.0, (0, 0)), 0, 0);
     for ((p, want, rest), got) in lines.into_iter().zip(got) {
         // The integers of Rust agree with Python's.
-        let bound = error_of(p, want);
-        assert!((bound - rest.abs()).abs() < 1e-4, "{}: {bound}", pair(p));
-        // `rest` is exact minus nearest, for the value and not for its size.
+        let same = error_of(p, want);
+        assert!((same - rest.abs()).abs() < 1e-4, "{}: {same}", pair(p));
+        // `rest` is exact minus nearest, for the value and not for its size. The patterns are
+        // subtracted as integers: as `f64`s they would lose their last bits.
+        let size = |v: u64| i64::try_from(v & !SIGN).expect("63 bits");
         #[allow(clippy::cast_precision_loss)]
-        let steps = (got & !SIGN) as f64 - (want & !SIGN) as f64;
+        let steps = (size(got) - size(want)) as f64;
         let error = (steps - if want & SIGN == 0 { rest } else { -rest }).abs();
         assert!(
-            error <= BOUND && got & SIGN == want & SIGN && (rest != 0.0 || got == want),
+            error <= bound(p) && got & SIGN == want & SIGN && (rest != 0.0 || got == want),
             "{} is {got:016x}, not {want:016x}",
             pair(p)
         );
@@ -145,7 +179,8 @@ fn powers_of_f64_at_the_reference_pairs() {
         worst.0,
         pair(worst.1)
     );
-    assert!(pairs.len() > 1000 && exact > 150 && worst.0 > 0.49);
+    // The last two reference pairs are above 0.59.
+    assert!(pairs.len() > 1000 && exact > 150 && worst.0 > 0.59);
 }
 
 #[test]
@@ -202,6 +237,12 @@ const RECTANGLES: &[(u64, u32, u64, u32)] = &[
     (0, 52, 0x3FE0 << 48, 52),            // x below the normal range, y from 1/2 to 1
     (0x3FD0 << 48, 52, 0x4080 << 48, 52), // half of the results below the normal range
 ];
+/// Where the error is largest, for both signs of y: x from 1.00757 to 1.00806, and y from 83,968 to
+/// 92,160 in size, so y ln x from 633 to 740. They are swept apart, against `PROMISED`.
+const NEAR: &[(u64, u32, u64, u32)] = &[
+    (0x3FF0_1F00 << 32, 41, 0x40F4_8000 << 32, 49),
+    (0x3FF0_1F00 << 32, 41, 0xC0F4_8000 << 32, 49),
+];
 
 const X_STRIDE: u64 = 0x9E37_79B9_7F4A_7C15;
 const Y_STRIDE: u64 = 0xBF58_476D_1CE4_E5B9;
@@ -249,7 +290,7 @@ fn sweep(rectangle: (u64, u32, u64, u32), first: u64, count: usize) -> (f64, (u6
             continue;
         }
         let error = error_of(p, got);
-        assert!(error <= BOUND, "{}: {error}", pair(p));
+        assert!(error <= bound(p), "{}: {error}", pair(p));
         off += usize::from(error > 0.5);
         if error > worst.0 {
             worst = (error, p);
@@ -260,12 +301,11 @@ fn sweep(rectangle: (u64, u32, u64, u32), first: u64, count: usize) -> (f64, (u6
 
 #[test]
 fn a_sweep_over_powers_of_f64() {
-    let long = std::env::var("EFE_MATH_SWEEP").ok();
-    let long = long
-        .as_ref()
-        .and_then(|items| items.split(',').find_map(|i| i.strip_prefix("pow64:")))
-        .map(blocks);
-    for r in RECTANGLES {
+    let items = std::env::var("EFE_MATH_SWEEP").unwrap_or_default();
+    let long = |name| items.split(',').find_map(|i| i.strip_prefix(name));
+    let (usual, near) = (long("pow64:").map(blocks), long("pow64_near:").map(blocks));
+    let all = RECTANGLES.iter().map(|r| (r, usual));
+    for (r, long) in all.chain(NEAR.iter().map(|r| (r, near))) {
         let (worst, p, off) = if let Some((_, first, n)) = long {
             let all = in_parallel(n, |i| sweep(*r, ((first + i) as u64) << 20, 1 << 20));
             let off = all.iter().map(|s| s.2).sum();

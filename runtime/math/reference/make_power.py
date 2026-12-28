@@ -32,6 +32,12 @@ HEADER = """\
 # Every NaN stands here as one pattern: 7f in f8e4m3, 7e in f8e5m2, 7e00 in f16, 7fc0 in bf16.
 """
 
+# Pairs of f64 at which pow64 is far off. They come out of searches with random pairs.
+LARGEST_ERRORS = [
+    (0x3FF01FABA1F23FA0, 0xC0F630D8BDE273B7),
+    (0x3FF0201C54821B39, 0x40F5CBE227984C6F),
+]
+
 
 def power(x, y, t):
     """x ** y for two patterns of f32 or f64, by C's Annex F, as `exact.nearest_power`."""
@@ -102,6 +108,9 @@ def pairs(t, r):
         (pattern(-r.scaled(-2, 2, False), t), pattern(Fraction(r.next() % 201 - 100 or 1), t)) for _ in range(100)
     ]
     yield "exact results and ties", list(exactly(200))
+    if t is F64:
+        # Found by the second independent check, x near 1.0078: errors of 0.5971 and 0.5954 of a step
+        yield "where pow64 is least precise", LARGEST_ERRORS
 
 
 def section(job):
