@@ -1,7 +1,7 @@
 # The native backend, increment 2, step 2: `match`, `for` and the block counter
 
 - **Date:** 2026-12-28
-- **Status:** in progress
+- **Status:** implemented
 - **Scope:** `compiler/backend/`, `compiler/build.efe`, `runtime/fail.efe`, `crates/efe_cli/`, `docs/self-hosting/backend.md` (section 12)
 
 ## 1. Problem / Motivation
@@ -37,6 +37,7 @@ list, and `adapt`, which gives `let n = 3;` its type where `n` is used (step 3).
 | `crates/efe_cli/tests/docs.rs` | `counted` has the sentence with both numbers |
 | `CHANGELOG.md`, `release/README.md`, `release/start/common.txt` | A section "Unreleased", what goes back to one number at the next release, and what `efe build` covers |
 | `docs/self-hosting/backend.md` | Sections 3, 6, 7, 9, 12 and 14 say what this step settled |
+| `crates/efe_cli/tests/backend_common/nested.rs`, `random.rs` | New: random programs with `match`, `for`, `while` and `if` inside each other, and recursions at the limit of blocks. They use the random numbers of `random.rs` |
 | `crates/efe_cli/tests/backend_files/` | `match.efe`, `for.efe` with their goldens, `loops.efe`, and `tools/walk.efe` and `tools/nodes.efe` without the place that isn't shown any more |
 
 ## 3. Implementation Approach
@@ -47,7 +48,7 @@ is a jump without a comparison. The arms follow, each a region that ends in a ju
 Comparisons go by the type of the value: with a sign for `i4` to `i64`, and without one for `u8` to `u64`.
 
 **A range has no code of its own.** The backend remembers the two bounds, and whoever reads the range reads them from their homes. A bound is a value,
-and a value never changes after it was made, so nothing has to be copied. Only `for` and `print` may read a range. Any other op that takes or gives one is refused.
+and a value never changes after it was made, so nothing has to be copied. Only `for`, `print` and a `match` with no pattern but `_` may read a range. Any other op that takes or gives one is refused.
 
 **`for`.** `T` is the type of the loop's variable, which the IR says. There are two forms:
 
@@ -101,6 +102,7 @@ All of these are inside the step, follow the documents, and are easy to change l
 | backend-44 | The code after a `for` without an end stays in the text, and the body doesn't | As for a constant that no conversion can hold (step 1). Nothing jumps there |
 | backend-45 | `depths` in `graph.efe` is used by the bounds and by the code | Two computations could differ, and then the counter would be missing or wrong |
 | backend-46 | The scan allows the counter of blocks in **three forms only:** `cmp` before `jg`, `add` right before a `call` of the program, and `sub` right after it, of the same number | A wrong line there would shift the limit without any other sign. That the numbers themselves are right only the tests at the limit show |
+| backend-47 | **The random programs of this step have a file of their own,** `nested.rs`, and the generator of increment 1 stays as it is | The design gives the common generator to step 6. This one needs no model, since the interpreter says what has to come |
 
 **The function `simple` in `compiler/build.efe` stays.** `untyped_number` in `native.rs` uses it, to suggest a type for a number only where nothing else is in the way.
 It no longer counts ranges and loops as in the way, because they are covered now. `a_note_suggests_only_what_helps` in `build.rs` has two new cases: a loop up to a variable
@@ -142,7 +144,7 @@ numbers in all four READMEs, and fails if the total isn't 37 any more, because t
 
 ## 6. Verification
 
-Everything here ran on Windows 11 with a release build that has overflow checks, as CI does it. A debug build, Linux and macOS come with the last part.
+Everything here ran on one laptop with Windows 11, with Rust 1.95.0. The tests of the backend ran in a release build that has overflow checks, as CI does it.
 
 | Test | What it does |
 |---|---|
@@ -151,11 +153,78 @@ Everything here ran on Windows 11 with a release build that has overflow checks,
 | `loops_and_ranges` | A range without an end, two errors at once, one range for several readers, loops in loops, `return` out of a loop |
 | `blocks_of_each_kind` | 23 kinds of block and loop with exactly 5,000 blocks open and with one more. An empty `for` runs in both. The three errors of a range come before that of the blocks |
 | `blocks`, `more_blocks` | The 14 programs of increment 1's table, of which it refused 8. All behave as in the interpreter |
+| `nested_programs` | 8 random programs with 24 cases each, against the interpreter. Overlapping or-patterns, `match` in `for` in `while`, `return` out of any of them, calls in loops and arms. Four recursions in each program go through 6 to 20 random blocks with each call, and each opens 4,999, 5,000 and 5,001 blocks |
 | `the_text_of_match`, `the_text_of_for` | Goldens, which I read. None has the counter of blocks |
 | `the_scan_finds_what_was_planted`, `the_scan_follows_every_way` | 19 and 4 new planted faults around the counter |
 
-**After the block counter, in that release build:** `backend_text` 53 passed, `backend_run` 43 passed, both with `--include-ignored`, `build` 8, `docs` 6, and the unit tests of `efe` 12.
-**After the texts:** `docs` 7 with `--include-ignored`, so the READMEs have the right numbers, `build` 8 and the unit tests of `efe` 12.
+**At the end of this step:**
+
+| Command | Result |
+|---|---|
+| CI's release step: `cargo test --release -p efe_cli --test backend_run --test backend_text --test docs -- --include-ignored`, with `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true`, one file at a time | 44, 53 and 7 passed |
+| `cargo test --workspace` in debug, in pieces | No test failed. Of `backend_run` 9 ran and 35 are left to the release step, of `backend_text` 5 and 48 |
+| `cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader` | 10, 7 and 5 passed |
+| `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc` with warnings denied | Clean |
+| `cargo +1.85 check --workspace --all-targets` | No error. The tests ran only with 1.95.0 |
+| `nested_programs` by hand, with the seeds 100 to 144 | 45 programs with 1,080 cases, and all agree. 180 of them stop at the limit of blocks, and 44 at an error of a range |
+
+**Not checked:** Linux and macOS. There `efe build` writes the same bytes, and only CI shows that. CI hasn't run any of this yet. One function with more than 5,000 blocks inside each other can come only
+from IR that somebody wrote, because the parser refuses it, and no test runs one.
+
+**The random programs have their own limits.** They have no `match` on `bool`, and no loop with a variable of another type than the checker gives. The tables have both.
+
+**Faults planted in the compiler itself.** One at a time in `compiler/backend/` or `runtime/fail.efe`, with an exact undo, and `git status` was clean at the end.
+40 faults, and each is seen by at least one test. Here only these tests ran: `all_flow`, `loops_and_ranges`, `blocks_of_each_kind`, `blocks`, `nested_programs` with 4 seeds, and `loops_with_another_variable`
+for the faults of `for` and the first one of the runtime. Of `backend_text` ran the two goldens, the tests of the call graph and of what is counted, and one of the refusals. A test that isn't named passed or didn't run.
+
+| The fault | Seen in what a program does | Seen in the text or the bounds |
+|---|---|---|
+| Match: end of a pattern included | `all_flow`, `loops_and_ranges`, `nested_programs` | `the_text_of_match` |
+| Match: start of a pattern left out | `all_flow`, `nested_programs` | `the_text_of_match` |
+| Match: unsigned compared with a sign | `all_flow`, `nested_programs` | `the_text_of_match` |
+| Match: signed compared without a sign | `all_flow`, `nested_programs` | `the_text_of_match` |
+| Match: only the first pattern of an arm | `all_flow`, `nested_programs` | `the_text_of_match` |
+| Match: the arms tried from the last to the first | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `nested_programs` | `the_text_of_match` |
+| For: a step too many at the end | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: an empty range has a step | `all_flow`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: a loop of i64 compared without a sign | `all_flow`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: unsigned loops compared with a sign | `all_flow`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: the bounds, one a u64, with a sign | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: no look at a start below 0 | `all_flow`, `loops_with_another_variable` | `the_text_of_for` |
+| For: no look at an end below 0 | `all_flow`, `loops_with_another_variable` | `the_text_of_for` |
+| For: the last number checked before the first | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: the last number is the end | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: 1 added at the last number | `all_flow`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: no check of the first number | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: no check of the last number | `all_flow`, `blocks_of_each_kind`, `loops_and_ranges`, `loops_with_another_variable`, `nested_programs` | `the_text_of_for` |
+| For: an end of 0 checked as a large number | `all_flow`, `loops_with_another_variable` | `the_text_of_for` |
+| Blocks: checked before the range | `blocks_of_each_kind` | None |
+| Blocks: an empty plain loop checked too | `blocks_of_each_kind` | None |
+| Blocks: added but not taken off | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Blocks: one too few added and taken off | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Blocks: one more than 5,000 allowed | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Blocks: only 4,999 allowed | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Blocks: the last arm as deep as the match | `blocks_of_each_kind`, `nested_programs` | `reads_calls_and_blocks` |
+| Blocks: the first arm as deep as the match | `nested_programs` | `reads_calls_and_blocks` |
+| Blocks: the body of a for as deep as the for | `blocks_of_each_kind`, `nested_programs` | `reads_calls_and_blocks` |
+| Blocks: a while's condition as deep as the while | `blocks_of_each_kind`, `nested_programs` | `reads_calls_and_blocks` |
+| Blocks: an else as deep as the if | `blocks`, `blocks_of_each_kind`, `nested_programs` | `counts_blocks_where_needed`, `reads_calls_and_blocks` |
+| Blocks: no check at a match | `blocks_of_each_kind` | None |
+| Blocks: no check at a while | `blocks_of_each_kind` | None |
+| Blocks: no check at an if | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Blocks: no check at a plain for | `blocks_of_each_kind` | None |
+| Blocks: no check at a checked for | `blocks_of_each_kind` | None |
+| Blocks: counted from a bound of 5,002 on | None | `bounds_of_graphs`, `counts_blocks_where_needed` |
+| Runtime: the last number's error says the first | `loops_with_another_variable` | None |
+| Runtime: no hint after the error of blocks | `blocks`, `blocks_of_each_kind`, `nested_programs` | None |
+| Print: a range's unsigned bound with a sign | `all_flow` | `the_text_of_for` |
+| Facts: a range in a variable that changes isn't refused | None | `refuses_ops_that_are_not_covered` |
+
+**What to know about this table:**
+
+- "Added but not taken off" is stopped by the scan of the text, before the program runs. So is a part of "one too few added", where the number becomes 0.
+- The first arm counted as deep as its `match` shows only in `nested_programs`, of all tests that run programs. That is what the random ones add.
+- 1 added at the last number makes loops without an end. The tests stop those after a minute.
 
 ## 7. What is done, and what comes next
 
@@ -164,7 +233,10 @@ Everything here ran on Windows 11 with a release build that has overflow checks,
 - [x] The block counter
 - [x] `efe build`, texts, `CHANGELOG.md`, the function `simple`
 - [x] A recommendation on the open question of step 1: whether `facts.efe` should check result types, and the range of untyped constants
-- [ ] Planted faults, generated comparisons, the whole suite
+- [x] Planted faults, generated comparisons, the whole suite
+
+**Next is step 3,** globals and weak integers, in a pull request of its own. It also takes the check of untyped constants (section 5). The official generator of random programs
+(`random.rs`) gets `match` and `for` in step 6, as the design plans it.
 
 ## 8. Related Docs
 

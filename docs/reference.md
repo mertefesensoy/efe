@@ -3106,7 +3106,7 @@ is still missing in the PR.
   stop at the same points there, and so do its tests of zeros. The IR reader's
   tests run there too, with the rule files that are too slow in debug.
   Last, what is too slow in debug runs in a release build of its own, with Rust's overflow
-  checks on: all tests of the native backend, of which `cargo test` has only ten, and the
+  checks on: all tests of the native backend, of which `cargo test` has only fourteen, and the
   count of the programs that `efe build` covers.
 - **On Linux, with Rust 1.85,** the workspace's declared minimum: a build of
   every target, which catches newer APIs used by accident.
