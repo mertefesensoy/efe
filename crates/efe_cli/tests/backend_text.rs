@@ -123,6 +123,17 @@ fn the_text_of_whole_numbers() {
     assert_eq!(assemble(&got, None), "");
 }
 
+/// `match` with each kind of pattern: bounds with a sign and without one, constants that an
+/// instruction can't hold, and arms that give a value, do something, or leave.
+#[test]
+fn the_text_of_match() {
+    let got = compile(&[program(&text(&file("match.efe")))]).remove(0);
+    let part = program_part(&got);
+    assert_eq!(scan::program(&part), Vec::<String>::new());
+    golden("match.s", &part);
+    assert_eq!(assemble(&got, None), "");
+}
+
 /// Every way through a function, and values that aren't numbers.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
@@ -1146,7 +1157,23 @@ fn refused_in_main(cases: &[(&str, &str)]) {
 fn refuses_ops_that_are_not_covered() {
     const NOT: &str = "the native backend can't compile";
     refused_in_main(&[
-        ("match f() { _ => { } }", &format!("13: {NOT} `match`")),
+        // The place is the number's, since nothing gives it a type.
+        (
+            "match 3 { 3 => { } _ => { } }",
+            &format!("19: {NOT} `const` on `{{integer}}`"),
+        ),
+        (
+            "match \"a\" { \"a\" => { } _ => { } }",
+            &format!("13: {NOT} `match` on `str`"),
+        ),
+        (
+            "let r = match f() { 1 => 0..2, _ => 1..2 };",
+            &format!("21: {NOT} `match` on `range`"),
+        ),
+        (
+            "let x = match f() { 1 => 0.5_f32, _ => 1.5_f32 };",
+            &format!("21: {NOT} `match` on `f32`"),
+        ),
         ("print(len(\"a\"));", &format!("19: {NOT} `len`")),
         ("if \"a\" == \"b\" { }", &format!("16: {NOT} `eq` on `str`")),
         // A bare number has no type of its own yet.

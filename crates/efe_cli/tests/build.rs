@@ -152,7 +152,7 @@ fn what_is_not_covered_yet_is_shown_in_plain_words() {
          4 |     print(\"ü\", 2 + 3);\n  \
            |                ^\n  \
            = help: `efe run app.efe` runs this program. `efe build` is experimental, and only covers \
-         whole numbers of every type, `bool`, functions, `if`, `while` loops and printing so far\n  \
+         whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops and printing so far\n  \
            = note: this number has no type yet. Write `2_i64`, or give the variable a type, as in `let x: i64 = 5`\n  \
            = note: for a bug report: the native backend can't compile `const` on `{{integer}}` yet\n",
         path.display()

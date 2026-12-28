@@ -22,12 +22,42 @@ pub struct Call { to: i64; depth: i64; op: i64; }
 /// A function: its calls, and how deep its deepest block is. `at` is an op in that block.
 pub struct Node { calls: list[Call]; deepest: i64; at: i64; }
 
-/// A region has a higher number than the one around it, so its depth is known in time.
-pub fn node(b: m.Body) -> Node {
-    let mut depth: list[i64] = [];
+/// How many blocks of the function are open in each region of `b`, with the region itself. The
+/// code that counts blocks goes by this too, so it can't disagree with the bounds below. A region
+/// has a higher number than the one around it, so its depth is known in time.
+pub fn depths(b: m.Body) -> list[i64] {
+    let mut out: list[i64] = [];
     for r in b.regions {
-        depth = push(depth, 0);
+        out = push(out, 0);
     }
+    for r in 0..len(b.regions) {
+        let inner = out[r] + 1;
+        for id in b.regions[r].ops {
+            match b.ops[id.n].kind {
+                m.Kind.If(then, other, ..) => {
+                    out[then.n] = inner;
+                    out[other.n] = inner;
+                }
+                m.Kind.Match(arms, ..) => {
+                    for a in arms {
+                        out[a.body.n] = inner;
+                    }
+                }
+                m.Kind.For(body, ..) => { out[body.n] = inner; }
+                m.Kind.While(cond, body) => {
+                    out[cond.n] = inner;
+                    out[body.n] = inner;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The calls of a function, and its deepest block.
+pub fn node(b: m.Body) -> Node {
+    let depth = depths(b);
     let mut out = Node(calls: [], deepest: 0, at: 0);
     for r in 0..len(b.regions) {
         let here = depth[r];
@@ -38,14 +68,6 @@ pub fn node(b: m.Body) -> Node {
             }
             match b.ops[id.n].kind {
                 m.Kind.Call(func, ..) => { out.calls = push(out.calls, Call(to: func.n, depth: here, op: id.n)); }
-                m.Kind.If(then, other, ..) => {
-                    depth[then.n] = here + 1;
-                    depth[other.n] = here + 1;
-                }
-                m.Kind.While(cond, body) => {
-                    depth[cond.n] = here + 1;
-                    depth[body.n] = here + 1;
-                }
                 _ => {}
             }
         }

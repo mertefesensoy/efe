@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use backend_common::blocks::Seed;
+use backend_common::flow;
 use backend_common::random::{self, Sample, compile_samples, sample, seeds};
 use backend_common::whole::{self, Stop};
 use backend_common::{
@@ -745,7 +746,7 @@ fn whole_cases(test: &str, parts: &[whole::Cases], every: bool) {
     }
     let cases = &cases;
     std::thread::scope(|scope| {
-        for part in stops.chunks(stops.len().div_ceil(6)) {
+        for part in stops.chunks(stops.len().div_ceil(6).max(1)) {
             scope.spawn(move || {
                 for (case, stop) in part {
                     let got = cases.agree(*case);
@@ -826,6 +827,21 @@ fn every_conversions() {
 #[ignore = "takes minutes in a debug build"]
 fn every_powers() {
     whole_cases("every_powers", &[whole::powers(&whole::TYPES[..9])], true);
+}
+
+// ----- `match`, `for` and blocks -----
+
+/// `match`, on one type of each kind.
+#[test]
+fn all_flow() {
+    whole_cases("all_flow", &[flow::matches(&whole::FEW)], false);
+}
+
+/// The same on all nine types, and with every error.
+#[test]
+#[ignore = "takes minutes in a debug build"]
+fn every_flow() {
+    whole_cases("every_flow", &[flow::matches(&whole::TYPES[..9])], true);
 }
 
 /// Constant shift counts that are out of range. The checker refuses them in a program, but IR that

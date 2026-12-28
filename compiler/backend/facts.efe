@@ -53,9 +53,9 @@ let WITH_BITS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
 /// The same lists with what increment 2 adds.
 pub let PROGRAM_TYPES = concat(FIRST_TYPES, NARROW);
 pub let PROGRAM_OPS = concat(
-    concat(FIRST_OPS, ["convert bool"]),
+    concat(FIRST_OPS, ["convert bool", "match", "match bool", "match i64", "match u64", "match u8"]),
     concat(
-        each(["const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
+        each(["match", "const", "neg", "not", "add", "sub", "mul", "div", "rem", "eq", "ne", "lt", "gt", "le", "ge", "convert", "print", "if"], NARROW),
         concat(
             each(["pow", "bitand", "bitor", "bitxor", "shl", "shr", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul"], push(WITH_BITS, "i4")),
             each(["to_bits", "from_bits"], WITH_BITS),
@@ -124,11 +124,13 @@ pub fn op_name(k: m.Kind) -> str {
     }
 }
 
-/// The types that decide whether an op is covered.
+/// The types that decide whether an op is covered. For a `match` it is the type of its value, and
+/// only if an arm looks at that. What its arms give is looked up as for an `if`, in `uncovered`.
 pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
     match op.kind {
         m.Kind.Const(..) => [op.ty],
         m.Kind.If(..) => [op.ty],
+        m.Kind.Match(value, arms) => if looks(arms) { [b.values[value.n]] } else { [] },
         m.Kind.Neg(a) => [b.values[a.n]],
         m.Kind.Not(a) => [b.values[a.n]],
         m.Kind.Binary(a, b: c, ..) => [b.values[a.n], b.values[c.n]],
@@ -148,6 +150,18 @@ pub fn works_on(op: m.Op, b: m.Body) -> list[m.TypeId] {
         }
         _ => [],
     }
+}
+
+/// Whether an arm has a pattern other than `_`.
+fn looks(arms: list[m.Arm]) -> bool {
+    for a in arms {
+        for p in a.patterns {
+            if p != m.Pattern.Any {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Everything in `module` that isn't covered for its role, in the text's order: each
@@ -195,6 +209,11 @@ pub fn uncovered(module: m.Module, types: list[str], role: names.Role, wanted: l
                             let what = if has(known_ops, name + " ") { f"`{name}` on `{types[t.n]}`" } else { f"`{name}`" };
                             out = push(out, cannot(f.label, op.loc, what));
                         }
+                    }
+                    if len(out) == before && name == "match" && !has(known_ops, "if " + types[op.ty.n]) {
+                        // Its arms give a value as those of an `if` do. `match i64` stands for a value
+                        // that is matched, so that entry says nothing of this.
+                        out = push(out, cannot(f.label, op.loc, f"`match` on `{types[op.ty.n]}`"));
                     }
                     if len(out) == before && has_two_sides(op) && types[on[0].n] != types[on[1].n] {
                         out = push(out, cannot(f.label, op.loc, f"`{name}` on `{types[on[0].n]}` and `{types[on[1].n]}`"));

@@ -145,7 +145,7 @@ bad.efe: 1 error
 `efe build app.efe` checks a program like `efe check`, and then makes `app.exe`, a program for Windows on x86-64. It is
 **experimental** (decisions 353 to 356). The program needs no other file, and prints what `efe run` prints.
 
-- **What it covers** so far is whole numbers of every type, `bool`, functions, `if`, `while` loops and
+- **What it covers** so far is whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops and
   printing, also of constant text. A literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
   number in a conversion, as in `i32(300)`, and the count of a shift need none.
   Only functions that `main` reaches count. [The design](self-hosting/backend.md) says what comes next.

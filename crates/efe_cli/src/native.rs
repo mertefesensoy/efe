@@ -36,8 +36,8 @@ const ON_UNTYPED: &str = " on `{integer}` yet";
 
 /// What the backend covers, for somebody who has read the guide and not the IR. A test
 /// compares it with the exact lists in `compiler/backend/facts.efe`.
-const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `while` loops \
-                       and printing";
+const COVERED: &str = "whole numbers of every type, `bool`, functions, `if`, `match`, \
+                       `while` loops and printing";
 
 /// The types that a number without one can get, in the order in which a note tries them. The
 /// widest come first, because a program that needs none of them does best with `i64`.
@@ -496,8 +496,8 @@ mod tests {
             }
         }
         let ops = "const neg not add sub mul div rem eq ne lt gt le ge convert local.get \
-                   local.set call print if while condition yield return unreachable pow bitand \
-                   bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
+                   local.set call print if while condition yield return unreachable match pow \
+                   bitand bitor bitxor shl shr abs wrapping_add wrapping_sub wrapping_mul to_bits \
                    from_bits";
         assert_eq!(known.join(" "), ops);
         let reference = include_str!("../../../docs/reference.md");

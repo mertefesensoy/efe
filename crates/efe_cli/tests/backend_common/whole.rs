@@ -67,7 +67,7 @@ impl Type {
     }
 
     /// Those of `numbers` that are in the type, in order and each once.
-    fn of(self, numbers: &[i128]) -> Vec<i128> {
+    pub fn of(self, numbers: &[i128]) -> Vec<i128> {
         let mut out: Vec<i128> = numbers.iter().copied().filter(|&v| self.has(v)).collect();
         out.sort_unstable();
         out.dedup();
@@ -135,7 +135,7 @@ pub struct Cases {
 }
 
 impl Cases {
-    fn new(name: &'static str) -> Self {
+    pub fn new(name: &'static str) -> Self {
         Self {
             name,
             source: String::new(),

@@ -278,6 +278,30 @@ fn op(s0: State, module: m.Module, b: m.Body, o: m.Op, end: End) -> State {
             s.todo = push(s.todo, Todo.Region(id: then, next: 0, end: out));
             s
         }
+        m.Kind.Match(value, arms) => {
+            let of = number.elem(module, b.values[value.n]);
+            let first = s.out.label;
+            let after = f".L{first + len(arms)}";
+            s.out.label = first + len(arms) + 1;
+            s = home(s, o);
+            s.code = s.code + load("rax", s.values[value.n]);
+            for i in 0..len(arms) {
+                for p in arms[i].patterns {
+                    s = pattern(s, p, of, f".L{first + i}");
+                }
+            }
+            // The arms cover every value, which the reader has checked.
+            s.code = s.code + "  int3\n";
+            let out = End(home: address(s, o), label: after);
+            s.todo = push(s.todo, Todo.Lines(text: after + ":\n"));
+            let mut i = len(arms);
+            while i > 0 {
+                i = i - 1;
+                s.todo = push(s.todo, Todo.Region(id: arms[i].body, next: 0, end: out));
+                s.todo = push(s.todo, Todo.Lines(text: f".L{first + i}:\n"));
+            }
+            s
+        }
         m.Kind.While(cond, body: inner) => {
             let again = f".L{s.out.label}";
             let after = f".L{s.out.label + 1}";
@@ -347,6 +371,40 @@ fn computed(s0: State, o: m.Op, code: number.Code, left: m.ValueId, right: m.Val
         s = failure(s, o, first + i, code.fails[i], left, right);
     }
     store(s, o)
+}
+
+/// Jumps to `arm` if the pattern `p` matches the number in `rax`, of the type `of`, and goes on below if
+/// not. `rax` stays as it is, for the next pattern, and `rcx` is lost.
+fn pattern(s0: State, p: m.Pattern, of: m.Elem, arm: str) -> State {
+    let mut s = s0;
+    let signed = number.is_signed(of);
+    let below = if signed { "jl" } else { "jb" };
+    let from = if signed { "jge" } else { "jae" };
+    match p {
+        m.Pattern.Int(digits) => { s.code = s.code + against(digits) + f"  je {arm}\n"; }
+        m.Pattern.Bool(value: v) => { s.code = s.code + against(if v { "1" } else { "0" }) + f"  je {arm}\n"; }
+        m.Pattern.Range(start, end) => {
+            if end == "" {
+                s.code = s.code + against(start) + f"  {from} {arm}\n";
+            } else if start == "" {
+                s.code = s.code + against(end) + f"  {below} {arm}\n";
+            } else {
+                let next = f".L{s.out.label}";
+                s.out.label = s.out.label + 1;
+                s.code = s.code + against(start) + f"  {below} {next}\n" + against(end) + f"  {below} {arm}\n{next}:\n";
+            }
+        }
+        m.Pattern.Any => { s.code = s.code + f"  jmp {arm}\n"; }
+        // `facts` lets no other pattern through. An `int3` in its place would be a wrong program.
+        _ => { s.out.problem = "bug in the native backend: no code for a pattern"; }
+    }
+    s
+}
+
+/// Compares `rax` with a constant.
+fn against(digits: str) -> str {
+    let right = operand(Where.Number(digits: digits));
+    right.before + f"  cmp rax, {right.text}\n"
 }
 
 /// Prints one value, as its type asks.

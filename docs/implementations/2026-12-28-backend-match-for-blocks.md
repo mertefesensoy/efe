@@ -1,7 +1,7 @@
 # The native backend, increment 2, step 2: `match`, `for` and the block counter
 
 - **Date:** 2026-12-28
-- **Status:** planned
+- **Status:** in progress
 - **Scope:** `compiler/backend/`, `compiler/build.efe`, `runtime/fail.efe`, `crates/efe_cli/`, `docs/self-hosting/backend.md` (section 12)
 
 ## 1. Problem / Motivation
@@ -79,7 +79,7 @@ The tests that `backend.md` names for this step, with results from the interpret
 
 ## 7. What is done, and what comes next
 
-- [ ] `match`
+- [x] `match`
 - [ ] `for`
 - [ ] The block counter
 - [ ] `efe build`, texts, `CHANGELOG.md`, the function `simple`
