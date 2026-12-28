@@ -48,6 +48,7 @@ let CALLED = [
     Row(name: "power.signed", args: ["i64", "i64", "u64"], result: "i64"),
     Row(name: "power.unsigned", args: ["u64", "u64", "u64"], result: "u64"),
     Row(name: "fail.calls", args: [], result: "()"),
+    Row(name: "fail.blocks", args: [], result: "()"),
     Row(name: "fail.internal", args: ["u64"], result: "()"),
 ];
 

@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 /// They change with the backend, the assembler, the `.exe` writer, the runtime and the
 /// example. Then take the numbers that the failed test shows, but only if the tests of
 /// that part pass.
-const PRIMES: (usize, u64) = (26_624, 0x34c0_fda0_9910_6201);
+const PRIMES: (usize, u64) = (26_624, 0x0a70_8cc1_6775_91e9);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

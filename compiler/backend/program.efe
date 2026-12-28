@@ -55,7 +55,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
     for n in 0..len(i.program.funcs) {
         wanted = push(wanted, graph.reaches(calls_of, n));
     }
-    match refused(i.program, calls_of, wanted, main) {
+    match refused(i.program, wanted, main) {
         Option.Some(v: r) => { return Result.Err(e: shown(i.files, names.Role.Program, r)); }
         Option.None => {}
     }
@@ -80,6 +80,7 @@ pub fn compile(i: Input) -> Result[Output, str] {
 
     let mut out = start(body.start(i.files));
     out.counted = graph.counts_calls(calls_of);
+    out.blocks = graph.counts_blocks(calls_of);
     out = functions(out, i.program, names.Role.Program, wanted, i.options);
     if out.problem != "" {
         return Result.Err(e: out.problem);
@@ -260,7 +261,7 @@ fn refused_runtime(runtime: m.Module, types: list[str], wanted: list[bool]) -> O
             every = push(every, graph.Call(to: n, depth: 0, op: 0));
         }
     }
-    let from = graph.graph(push(nodes, graph.Node(calls: every, deepest: 0, at: 0)), len(nodes));
+    let from = graph.graph(push(nodes, graph.Node(calls: every, deepest: 0)), len(nodes));
     for n in 0..len(nodes) {
         if wanted[n] {
             for c in nodes[n].calls {
@@ -354,7 +355,7 @@ fn runtime_stack(runtime: m.Module, parts: cut.Cut, frames: map[str, i64]) -> i6
                 out = push(out, graph.Call(to: numbers[name], depth: 0, op: 0));
             }
         }
-        nodes = push(nodes, graph.Node(calls: out, deepest: 0, at: 0));
+        nodes = push(nodes, graph.Node(calls: out, deepest: 0));
     }
     let g = graph.graph(nodes, 0);
     for c in g.cycle {
@@ -386,7 +387,7 @@ fn entry(program: m.Module) -> Option[i64] {
 }
 
 /// The first reason not to compile the program, if there is one.
-fn refused(program: m.Module, calls_of: graph.Graph, wanted: list[bool], main: i64) -> Option[facts.Refusal] {
+fn refused(program: m.Module, wanted: list[bool], main: i64) -> Option[facts.Refusal] {
     let missing = facts.uncovered(program, facts.type_texts(program), names.Role.Program, wanted);
     if len(missing) > 0 {
         return Option.Some(v: missing[0]);
@@ -397,11 +398,7 @@ fn refused(program: m.Module, calls_of: graph.Graph, wanted: list[bool], main: i
         let why = "`main` must take no parameters or one `list[str]`, and return nothing or a `Result`";
         return Option.Some(v: facts.Refusal(label: f.label, loc: f.loc, why: why));
     }
-    let why = "this program could open more than 5000 blocks, and the native backend can't count them yet";
-    match graph.too_many_blocks(calls_of) {
-        Option.Some(v: p) => Option.Some(v: at(program, p.func, p.op, why)),
-        Option.None => Option.None,
-    }
+    Option.None
 }
 
 fn at(module: m.Module, func: i64, op: i64, why: str) -> facts.Refusal {

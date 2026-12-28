@@ -443,10 +443,46 @@ fn run_blocks(test: &str, large: bool) {
             Seed::Runs
         };
         assert_eq!(seed, case.seed, "{}", case.name);
-        if case.refused.is_none() && case.is_large() == large {
+        if case.is_large() == large {
             let got = compile(&[program]).remove(0);
             let native = output(&mut Command::new(build(&folder, &got, &str::to_owned)));
             same(&native, &want, case.name);
+        }
+    }
+}
+
+/// Each kind of block with exactly 5,000 open and with one more. A call that breaks both limits is an
+/// error of calls: `blocks.rs` has that too, in its table.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow in debug, CI runs it in release")]
+fn blocks_of_each_kind() {
+    let all = backend_common::blocks::kinds();
+    let source = |which: &str| program(&format!("{}{which}", all.src));
+    let cases = Cases::new("blocks_of_each_kind", &source);
+    let together = cases.agree(0);
+    assert_eq!(together.status.code(), Some(0), "{}", show(&together));
+    for (k, kind) in all.kinds.iter().enumerate() {
+        for case in [2 * k, 2 * k + 1] {
+            if case == 0 {
+                continue;
+            }
+            let got = cases.agree(case);
+            let runs = kind.more.is_empty() || kind.runs() && case % 2 == 0;
+            let want = if runs { "" } else { kind.more };
+            let errors = String::from_utf8_lossy(&got.stderr).into_owned();
+            let said = errors.strip_prefix("runtime error: ").unwrap_or(&errors);
+            assert!(
+                said.starts_with(want),
+                "{}, case {case}: {errors}",
+                kind.name
+            );
+            let status = if runs { 0 } else { 3 };
+            assert_eq!(
+                got.status.code(),
+                Some(status),
+                "{}, case {case}",
+                kind.name
+            );
         }
     }
 }

@@ -20,7 +20,20 @@ list, and `adapt`, which gives `let n = 3;` its type where `n` is used (step 3).
 
 ## 2. What Changed
 
-Filled in as the parts are done.
+| File | Change |
+|---|---|
+| `compiler/backend/facts.efe` | Covers `match`, `range` and `for`. A range that needs an object is refused where it is made. An untyped constant may be the bound of a range |
+| `compiler/backend/body.efe` | The code of `match` and `for`, the print of a range, and the check and the count of blocks |
+| `compiler/backend/convert.efe` | `bound`, the check of the first and the last number of a loop |
+| `compiler/backend/graph.efe` | `depths` says how many blocks are open in each region, for `match` and `for` too. `counts_blocks` replaces `too_many_blocks` |
+| `compiler/backend/program.efe`, `calls.efe` | No refusal for blocks any more, and the six new functions of the runtime |
+| `runtime/fail.efe` | `range_open`, `range_first_i64`, `range_first_u64`, `range_last_i64`, `range_last_u64` and `blocks` |
+| `compiler/build.efe`, `crates/efe_cli/src/native.rs` | What `efe build` says that it covers. The note on `for` loops is gone |
+| `crates/efe_cli/tests/backend_common/flow.rs` | New: tables of programs for `match` and `for` |
+| `crates/efe_cli/tests/backend_common/blocks.rs` | Each kind of block at the limit |
+| `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The three uses of the counter of blocks that the scan allows, and 23 planted faults |
+| `crates/efe_cli/tests/backend_run.rs`, `backend_text.rs`, `build.rs` | The tests of section 6 |
+| `crates/efe_cli/tests/backend_files/` | `match.efe`, `for.efe` with their goldens, `loops.efe`, and `tools/walk.efe` and `tools/nodes.efe` without the place that isn't shown any more |
 
 ## 3. Implementation Approach
 
@@ -36,7 +49,7 @@ and a value never changes after it was made, so nothing has to be copied. Only `
 
 | | When | The loop |
 |---|---|---|
-| Plain | `T` holds every number of the types of both bounds | Compares the next number with the end. Nothing is checked |
+| Plain | `T` has every number of the types of both bounds | Compares the next number with the end. Nothing is checked |
 | Checked | Any other bounds | Compares the bounds exactly. If there is a first step, checks the first number and then the last one, which is the end less 1. Runs up to and including the last number, and compares for equality before it adds 1 |
 
 A constant without a type counts as a `T` if `T` holds it, and else as an `i64` below 0 and a `u64` above. A missing start is the constant 0. Without an end, the
@@ -71,17 +84,51 @@ Only an end of 0 gives this, and `sub` sets the carry flag for it. So the check 
 
 ## 5. Design Decisions
 
-Filled in as the parts are done.
+All of these are inside the step, follow the documents, and are easy to change later. They go on from those of step 1.
+
+| | Decision | Why, and what else was possible |
+|---|---|---|
+| backend-38 | **A range has no home of its own.** The backend remembers its two bounds as values | A value never changes, so a copy would only cost instructions. `backend.md` says that the bounds are in the frame, and there they are |
+| backend-39 | **`print` of a range is covered, also of one without a bound.** A `match` on one is too, if all its arms are `_` | Section 7 of the design counts a `print` as a reader that needs no object. It takes a few lines, and a refusal would need a reason |
+| backend-40 | A range that needs an object is refused **where it is made**, as ``the native backend can't compile a `range` that needs an object yet`` | A variable's type has no place in the IR, so it would be the function's first line. That line is used only if no range is made at all, which only IR that somebody wrote can have |
+| backend-41 | **A `for` tests for the next step after its body,** and once before the first step | One jump less for each step. The check for one more block then stands between the two, where it runs once |
+| backend-42 | **A bound counts as checked only if the variable's type lacks some of the bound's numbers.** Else the plain form is used, also with two types, such as `u8` and `i32` for an `i64` | `backend.md` names only equal types. The wider case needs no check either, for the same reason |
+| backend-43 | The errors of a range are `range_open()`, `range_first_i64(v, code)`, `range_first_u64`, `range_last_i64` and `range_last_u64` | One function for each sign, as `convert_i64` and `convert_u64` have it |
+| backend-44 | The code after a `for` without an end stays in the text, and the body doesn't | As for a constant that no conversion can hold (step 1). Nothing jumps there |
+| backend-45 | `depths` in `graph.efe` is used by the bounds and by the code | Two computations could differ, and then the counter would be missing or wrong |
+| backend-46 | The scan allows the counter of blocks in **three forms only:** `cmp` before `jg`, `add` right before a `call` of the program, and `sub` right after it, of the same number | A wrong line there would shift the limit without any other sign. That the numbers themselves are right only the tests at the limit show |
+
+**A test that was changed or replaced, and why.** The documents planned each of these:
+
+- `refuses_ops_that_are_not_covered`: its cases for `match` and `for` compile now. New cases stand there for what is still refused.
+- `refuses_too_many_blocks` and `refuses_more_blocks` are `counts_blocks_where_needed` and `counts_more_blocks` now: the programs aren't refused any more. The tests say which of
+  them have the counter. `backend_run.rs` runs all of them, and before it ran only those that weren't refused.
+- `bounds_of_graphs`, `bounds_of_random_graphs` and `reads_calls_and_blocks`: the place to show for too many blocks is gone, since nothing shows it. All numbers are the same as before. In its place stands whether blocks are counted.
+- In `planted.rs`, a `sub` of the counter of blocks alone was right. Now it is a planted fault.
+- `a_note_suggests_only_what_helps` in `build.rs`, and `only_a_range_that_a_loop_goes_over_is_in_a_for` in `native.rs`: the note that `for` loops aren't covered isn't true any more.
 
 ## 6. Verification
 
-The tests that `backend.md` names for this step, with results from the interpreter, and from a model in Rust where the interpreter can't run the IR.
+Everything here ran on Windows 11 with a release build that has overflow checks, as CI does it. A debug build, Linux and macOS come with the last part.
+
+| Test | What it does |
+|---|---|
+| `all_flow`, `every_flow` in `backend_run.rs` | `match` on six types, or on all nine: each limit, the numbers beside every bound, and overlapping patterns. `for` over ranges with each pair of four types, or of all nine, as bounds, and with constants. **Rust computes what has to come,** and the interpreter runs the same program |
+| `loops_with_another_variable` | The same loops with a variable of each of the nine types. No checked program has them, so the test changes the IR, and only Rust says what has to come |
+| `loops_and_ranges` | A range without an end, two errors at once, one range for several readers, loops in loops, `return` out of a loop |
+| `blocks_of_each_kind` | 23 kinds of block and loop with exactly 5,000 blocks open and with one more. An empty `for` runs in both. The three errors of a range come before that of the blocks |
+| `blocks`, `more_blocks` | The 14 programs of increment 1's table, of which it refused 8. All behave as in the interpreter |
+| `the_text_of_match`, `the_text_of_for` | Goldens, which I read. None has the counter of blocks |
+| `the_scan_finds_what_was_planted`, `the_scan_follows_every_way` | 19 and 4 new planted faults around the counter |
+
+**After the block counter, in that release build:** `backend_text` 53 passed, `backend_run` 43 passed, both with `--include-ignored`, `build` 8, `docs` 6, and the unit tests of `efe` 12.
+One ignored test of `docs.rs` fails until the READMEs are changed: 5 of the 37 programs can be built now, and they say 3.
 
 ## 7. What is done, and what comes next
 
 - [x] `match`
 - [x] `for`
-- [ ] The block counter
+- [x] The block counter
 - [ ] `efe build`, texts, `CHANGELOG.md`, the function `simple`
 - [ ] A recommendation on the open question of step 1: whether `facts.efe` should check result types, and the range of untyped constants
 - [ ] Planted faults, generated comparisons, the whole suite
