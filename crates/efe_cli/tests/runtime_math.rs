@@ -109,7 +109,7 @@ const FUNCTIONS: &[Function] = &[
         name: "sin",
         module: "sincos",
         exact: exact::sin,
-        checked: None,
+        checked: Some(0x6F39_6FE2_5134_37FB),
         special: &[
             (0x0000_0000, 0x0000_0000), // 0: 0
             (0x8000_0000, 0x8000_0000), // -0: -0
@@ -127,7 +127,7 @@ const FUNCTIONS: &[Function] = &[
         name: "cos",
         module: "sincos",
         exact: exact::cos,
-        checked: None,
+        checked: Some(0x6F39_6FE2_5134_37FB),
         special: &[
             (0x0000_0000, 0x3F80_0000), // 0: 1
             (0x8000_0000, 0x3F80_0000), // -0: 1
