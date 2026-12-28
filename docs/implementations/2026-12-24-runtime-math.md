@@ -59,7 +59,7 @@ What the owner decided for this track:
 | 4 | `tanh` in `f32` | the same |
 | 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
 | 6 | `**` in `f32` and `f64` (4.8) | written and pass; the long sweeps haven't run yet |
-| 7 | What the narrow types still lack | to do |
+| 7 | What the narrow types still lack | done, see "The narrow types" in section 6 |
 
 | File | What it will hold |
 |---|---|
@@ -78,9 +78,9 @@ The work went on after `main` was merged in (7c53fe8). In this order, each piece
 | # | Piece | State |
 |---|---|---|
 | A | The findings of the independent check: the distances that are off by one unit, the hash of `log`, what the hash of the code doesn't cover, narrow types that are rounded twice | done |
-| B | What the narrow types still lack: the plan above never said what that is, so the list comes first | to do |
-| C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | to do |
-| D | A script for the long sweeps of `f64` and the powers that can stop and go on | to do |
+| B | What the narrow types still lack: the plan above never said what that is, so the list comes first | done |
+| C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | the test is there; Linux and macOS run it once there is a pull request |
+| D | A script for the long sweeps of `f64` and the powers that can stop and go on | done; the sweeps haven't run |
 | E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | waits for the run |
 
 The code of the `f32` functions doesn't change in any of them. It is what the run over all arguments checks.
@@ -460,7 +460,7 @@ Run with Python 3.12.10 on Windows 11. `cargo test` never runs Python, so a chan
 or the files needs these by hand, and `python -I runtime/math/make_tables.py --check`.
 
 ```bash
-cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a debug build
+cargo test -p efe_cli --test runtime_math -- --nocapture    # about 18 s in a debug build
 ```
 
 | Test | What it checks |
@@ -468,8 +468,11 @@ cargo test -p efe_cli --test runtime_math -- --nocapture    # about 20 s in a de
 | `f32_results_are_the_nearest` | The error at each reference point is at most 0.5 ulp, and the result is the nearest `f32` |
 | `special_values` | Zeros, infinities, NaNs, the largest and smallest, from a table written by hand |
 | `one_nan_for_each_type` | The bits of the NaN, for each NaN of the 8- and 16-bit types and eight of `f32` |
-| `every_narrow_pattern` | All patterns of `f16`, `bf16`, `f8e4m3` and `f8e5m2` |
+| `every_narrow_pattern` | All patterns of `f16`, `bf16`, `f8e4m3` and `f8e5m2`, NaNs bit by bit |
 | `the_scalar_form_gives_the_same` | Scalar and wide form at each reference point |
+| `the_scalar_form_gives_the_same_for_narrow_types` | The same for every 8-bit pattern and every 61st of 16 bits |
+| `an_f32_is_rounded_to_a_narrow_type_by_shifts` | The rounding that the tests of narrow powers use, against the interpreter's `convert` |
+| `the_same_bits_on_every_system` | One hash over 333,312 results, compared with a constant |
 | `a_sum_is_rounded_once` | `parts.round32` on sums on, beside and one `f64` away from the middle between two `f32`s |
 | `only_operations_that_round_alike_everywhere` | The IR of the functions holds only `+ - * /`, `sqrt`, conversions, comparisons and operations on bits, and no branch |
 | `the_integer_check_agrees_with_the_reference` | `exact.rs` against Python's results |
@@ -605,6 +608,95 @@ meet one. The 20th fault showed that a term did nothing: the first sum of `ln |x
 
 *For `pow64`* 20 faults, of which 19 are noticed. With the last, a result is 0 from `e^-745` on instead of `e^-746`. The exact
 result there is at most 0.569 of the smallest `f64`, so the error is within the 0.58 that the test allows.
+
+### The narrow types (2026-12-28)
+
+**What they lacked.** The plan only said that something is missing. From the tests as they were at 7c53fe8:
+
+| Missing | Now |
+|---|---|
+| The bits of a NaN that a function makes itself, as `log` of -1 or `sin` of infinity. The comparison with the reference took any NaN for any other, and `one_nan_for_each_type` gave the narrow types only NaNs as arguments | `every_narrow_pattern` compares every bit |
+| The scalar form, which is what a backend compiles: `f16(exp32(f32(x)))` | `the_scalar_form_gives_the_same_for_narrow_types` |
+| The special cases of `**`: zeros, infinities, NaNs, 1, the ends of the range | `special_powers_of_narrow_types`: 784 pairs for each type |
+| `**` in `f16` and `bf16` at more than 400 pairs | `a_sweep_over_powers_of_16_bits`: 16,384 pairs for each, and by hand all 2^32 |
+| The bits of a NaN and the scalar form of `**` | At the 400 reference pairs of 16 bits, and every pair of 8 bits, of which every 13th in the scalar form |
+
+What was there already: all patterns of the five functions, and all pairs of the 8-bit types for `**`, against
+results from Python. No Efe code changed: none of the new tests found a wrong result.
+
+**How a narrow power is checked without Python.** `exact64.rs` gives bounds of the exact result. `nearest32`
+rounds it to an `f32` with integers. If the middle between two `f32`s lies between the bounds, the result
+counts as exactly that middle and goes to the even one, because the bounds are at most 2^-79 of the result apart.
+`narrowed` rounds that `f32` to the type by shifts. So neither uses the interpreter or the platform.
+
+**One bound.** `**` in `f32` may be off by up to 0.5000001 ulp, so it may miss the nearest `f32` where the exact
+result is that close to a middle. If that middle lies right beside a middle of the narrow type, the narrow result is
+the neighbour of what this test asks for. That would be allowed, and no pair has shown it. Trying
+all 2^32 pairs of a type settles it. That sweep hasn't run.
+
+**All 16-bit patterns in the scalar form** take too long for `cargo test`, so it takes every 61st.
+
+### The same bits on every system (2026-12-28)
+
+`the_same_bits_on_every_system` computes 333,312 results of all functions and compares one hash of their bits with a
+constant, `6250 9123 fb01 3f6f`. It is an assertion and not only a line of output, because CI doesn't show the output of a test
+that passes. So a green run on a system means that it gives these bits.
+
+| Part | Results |
+|---|---|
+| The five functions in `f32`, eight ranges each, 256 arguments each in the scalar form, and narrow types | 208,640 |
+| The five in `f64`: over all patterns, over the ranges of the sweeps, and 256 each in the scalar form | 66,816 |
+| `pow32`: the rectangles of the sweeps, `f16`, `bf16`, and 256 scalar | 28,928 |
+| `pow64`: the same | 28,928 |
+
+- *Where it matters.* An `f32` result is compared with the one right answer in any case. An `f64` result only has to be within a
+  bound, so without this test two systems could differ in the last bit and both pass.
+- *The arguments* are fixed ranges, not the reference points, because those still grow.
+- *When it changes on purpose:* a new formula for an `f64` function may change it and still be right. Then the new number
+  goes in, and the record says why.
+- *So far:* the same number on Windows 11, x86-64, in a debug and in a release build. Linux and macOS haven't run it.
+
+**Looked for in the tests and gone:** `powi`. The standard library says that its precision may differ between platforms. The
+tests used it for powers of 2 only. `two` in `exact64.rs` makes those from bits. Other functions of the platform's math library
+aren't used in these tests. The files are read with LF or CRLF.
+
+**Time.** All 28 tests take 17 to 18 s in debug and 3 s in release on this laptop (i7-13650HX), with the check of all arguments
+running beside them on two threads. Before the new tests it was 13 to 14.5 s.
+
+**Faults for the new tests.** In a copy (`EFE_MATH_ROOT`), one at a time. Four in `f64` that passed every test before
+fail this one now: `exp` without `r^7 / 7!`, `tanh` without `s^23`, and its series up to 0.3 or up to 1/16. For the other tests:
+
+| Fault | Noticed by |
+|---|---|
+| `log32` gives its NaN a sign for `x` below 0 | `every_narrow_pattern`, `one_nan_for_each_type`, the two hashes |
+| `pow32`: `1 ** NaN` is a NaN | `powers_of_every_pair_of_8_bits`, `special_powers`, `special_powers_of_narrow_types` |
+| `pow32`: every `y` from 256 on counts as even | `a_sweep_over_powers_of_16_bits` and three more |
+| The interpreter gives a narrow NaN a sign | Six tests of narrow types and powers, and the hash |
+| The interpreter rounds a tie up in a narrow type | `every_narrow_pattern`, `powers_of_every_pair_of_8_bits`, `special_powers_of_narrow_types`, `an_f32_is_rounded_to_a_narrow_type_by_shifts` |
+| `narrowed` rounds a tie up | The last two of these |
+| `widened` takes every normal number twice as large | `special_powers_of_narrow_types`, `a_sweep_over_powers_of_16_bits` |
+| `nearest32` rounds down up to 1/32 of a step above a middle | `powers_at_the_reference_pairs`, which compares it with Python's results. It got that line because no test noticed this fault at first |
+
+Two faults in `f32_to_bf16` of the interpreter make no test here fail. A conversion to `bf16` doesn't use that function.
+Rounding `pow32` to 46 bits instead of 48 still passes, as 4.8 and the list above say.
+
+### The long sweeps of `f64` and the powers
+
+They haven't run. `sweep64.sh` in the folder `_lead2/long`, outside the repository, runs them with two threads at the lowest
+priority, in pieces of up to about 2.5 minutes, and goes on from a log of what is finished. An item of `EFE_MATH_SWEEP` takes a
+range of blocks for that: `pow:32:0-15` is the first half of `pow:32`. Both halves together try the same arguments as the whole.
+
+| Step | Items | Results | Time with 2 threads (estimated) |
+|---|---|---|---|
+| 1 | `exp`: 0.001 to 709.7, and -0.001 to -745.2 | 2 x 64 blocks of 2^20 | 3 min |
+| 2 | `log`: all positive numbers, 0.9 to 0.999, 1.001 to 1.1 | 3 x 32 | 2 min |
+| 3 | `sin` and `cos`: 0.02 to 1000, and 1000 to 1.7e308 | 4 x 48 | 7 min |
+| 4 | `tanh`: 0.001 to 19.1, and 0.25 to 0.4 | 64 + 32 | 3 min |
+| 5 | `pow32`: five rectangles of 32 blocks | 160 | 4 min |
+| 6 | `pow64`: seven rectangles of 20 blocks | 140 | 5 min |
+| 7 | `**` in `f16`, and in `bf16`: every pair | 2 x 4,096 | 90 min each |
+
+The times come from two to four blocks of each kind, measured with two threads while the other check ran. Step 7 is new.
 
 ### Where this stopped (2026-12-24, 19:19)
 

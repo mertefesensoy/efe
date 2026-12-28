@@ -175,6 +175,7 @@ fn powers_at_the_reference_pairs() {
         // The integers of Rust agree with Python's.
         let size = want & 0x7FFF_FFFF;
         let bound = error32(size, exact_power(p.0, p.1));
+        assert_eq!(nearest32(exact_power(p.0, p.1)), size, "{}", pair(p.0, p.1));
         assert!(
             (bound - rest.abs()).abs() < 1e-4,
             "{}: {bound}",
