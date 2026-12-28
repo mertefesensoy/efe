@@ -146,8 +146,11 @@ bad.efe: 1 error
 **experimental** (decisions 353 to 356). The program needs no other file, and prints what `efe run` prints.
 
 - **What it covers** so far is whole numbers of every type, `bool`, functions, `if`, `match`, `while` loops,
-  `for` loops over a range and printing, also of constant text. A literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
-  number in a conversion, as in `i32(300)`, and the count of a shift need none.
+  `for` loops over a range and printing, also of constant text.
+- **Version 0.1.0 covers less** than this page says, which describes `main`. It can't build a program with `match`, a `for` loop or a range, nor one that
+  could have more than 5,000 blocks open at once.
+- **Types of numbers.** A literal needs a type, from a `let x: i64`, a parameter or a suffix as in `2_i64`. Only the
+  number in a conversion, as in `i32(300)`, the count of a shift and a bound of a range, as in `0..3`, need none.
   Only functions that `main` reaches count. [The design](self-hosting/backend.md) says what comes next.
 - **On Linux and macOS** it writes the same file, byte for byte, and the last line says that it is a program for Windows.
 - **Files.** Without `-o`, the program goes into the current folder, with the name of the source file. `-o <out.exe>` gives
@@ -2956,7 +2959,8 @@ The following are deliberately left out of v1:
   programs of the page import it. It also compares the README's translations
   with it: their headings, blocks and examples, but not their sentences.
   One of its tests counts how many programs `efe build` can build, and
-  compares that with the number in all four READMEs. It is slow in debug, so
+  compares that with the number for `main` in all four READMEs. The number
+  for 0.1.0 is fixed. The test is slow in debug, so
   it runs in release only, in CI too: `cargo test --release -p efe_cli --test
   docs -- --ignored`.
 - **The tests of `efe build`** in `crates/efe_cli/tests/build.rs` build

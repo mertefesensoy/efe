@@ -147,9 +147,9 @@ efe build examples/primes.efe
 This writes `primes.exe` into the current folder. On Windows, `.\primes.exe` runs it, and it prints the same as
 `efe run examples/primes.efe`.
 
-This part is experimental. Its compiler is written in Efe itself, and covers a small part of the language so far: it can build 3
-of the 37 programs in this README, the guide and the examples, not counting those that `efe check` refuses on purpose. For any
-other program, `efe build` shows the first place that it can't compile yet.
+This part is experimental. Its compiler is written in Efe itself, and covers a small part of the language so far. Version 0.1.0 can
+build 3 of the 37 programs in this README, the guide and the examples. The version on `main` can build 5. Programs that `efe check`
+refuses on purpose don't count. If `efe build` can't build a program, it shows the first place that it can't compile yet.
 
 ## What doesn't work yet
 

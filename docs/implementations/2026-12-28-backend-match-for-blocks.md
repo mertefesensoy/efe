@@ -33,6 +33,10 @@ list, and `adapt`, which gives `let n = 3;` its type where `n` is used (step 3).
 | `crates/efe_cli/tests/backend_common/blocks.rs` | Each kind of block at the limit |
 | `crates/efe_cli/tests/backend_common/scan.rs`, `planted.rs` | The three uses of the counter of blocks that the scan allows, and 23 planted faults |
 | `crates/efe_cli/tests/backend_run.rs`, `backend_text.rs`, `build.rs` | The tests of section 6 |
+| `README.md`, its three translations, `docs/reference.md`, `docs/examples.md`, `CONTRIBUTING.md` | What 0.1.0 can build and what `main` can (decision 364) |
+| `crates/efe_cli/tests/docs.rs` | `counted` has the sentence with both numbers |
+| `CHANGELOG.md`, `release/README.md`, `release/start/common.txt` | A section "Unreleased", what goes back to one number at the next release, and what `efe build` covers |
+| `docs/self-hosting/backend.md` | Sections 3, 6, 7, 9, 12 and 14 say what this step settled |
 | `crates/efe_cli/tests/backend_files/` | `match.efe`, `for.efe` with their goldens, `loops.efe`, and `tools/walk.efe` and `tools/nodes.efe` without the place that isn't shown any more |
 
 ## 3. Implementation Approach
@@ -98,8 +102,37 @@ All of these are inside the step, follow the documents, and are easy to change l
 | backend-45 | `depths` in `graph.efe` is used by the bounds and by the code | Two computations could differ, and then the counter would be missing or wrong |
 | backend-46 | The scan allows the counter of blocks in **three forms only:** `cmp` before `jg`, `add` right before a `call` of the program, and `sub` right after it, of the same number | A wrong line there would shift the limit without any other sign. That the numbers themselves are right only the tests at the limit show |
 
-**A test that was changed or replaced, and why.** The documents planned each of these:
+**The function `simple` in `compiler/build.efe` stays.** `untyped_number` in `native.rs` uses it, to suggest a type for a number only where nothing else is in the way.
+It no longer counts ranges and loops as in the way, because they are covered now. `a_note_suggests_only_what_helps` in `build.rs` has two new cases: a loop up to a variable
+without a type, where the note helps, and a loop over a list, where it doesn't.
 
+**Should `facts.efe` check the result types of ops, and the range of untyped constants?** That is the open question of step 1. Only IR that somebody wrote can have such a
+mistake, since `efe build` compiles only what the checker has checked.
+
+- **Result types: no.** `facts.efe` would repeat the typing rules of about 40 ops, and each later step would add its own. If the project wants to accept IR from others, the
+  place is `compiler/ir/check.efe`, once for every backend. That is a piece of work of its own, and nothing in increment 2 needs it. Adding it later costs no more than now.
+- **The range of untyped constants: yes, but in step 3.** That step gives such a constant two words and has to read its digits anyway. Then a number that no 64 bits
+  hold can be refused with its place, in a few lines. Today the assembler refuses it, at a place in the assembly text.
+
+**Where the texts name 0.1.0 beside `main`** (decision 364). I searched all Markdown and text files outside `docs/self-hosting/`, `docs/implementations/` and `memory/` for `efe build`:
+
+| Place | What it says now |
+|---|---|
+| "Native programs" in `README.md` and its three translations | 3 of the 37 programs with 0.1.0, 5 with `main` |
+| "What doesn't work yet" and the table of examples in the four READMEs | Unchanged: both versions cover little, and both build `primes.efe` |
+| "Native programs" in `docs/reference.md` | What 0.1.0 can't build: `match`, `for`, a range, and more than 5,000 open blocks |
+| `docs/examples.md` | 0.1.0 can build `primes.efe` too. It is still the only example that builds |
+| `CONTRIBUTING.md`, and the tests in `docs/reference.md` | The test compares the number for `main`, and that of 0.1.0 is fixed |
+| `docs/guide/` | Doesn't mention `efe build` |
+| `release/start/common.txt`, the message of `efe build` | Only what their own version covers |
+
+The 5 are three programs on the guide's page on functions, one on that on variables and types, and `primes.efe`. `counted` still builds all programs. It compares the whole sentence with both
+numbers in all four READMEs, and fails if the total isn't 37 any more, because the sentence gives one total for both versions.
+
+**A test that was changed or replaced, and why.** The documents planned the first two. The others follow from code or a text that is gone:
+
+- `the_readmes_say_how_many_programs_can_be_built` in `docs.rs`: the sentence has two numbers now (decision 364). It is as strict as before, and compares 0.1.0's too.
+- `the_example_has_the_same_bytes_on_every_system_and_runs_on_windows` in `build.rs`: the hash is another one, because the lines in `runtime/fail.efe` moved. The size is the same.
 - `refuses_ops_that_are_not_covered`: its cases for `match` and `for` compile now. New cases stand there for what is still refused.
 - `refuses_too_many_blocks` and `refuses_more_blocks` are `counts_blocks_where_needed` and `counts_more_blocks` now: the programs aren't refused any more. The tests say which of
   them have the counter. `backend_run.rs` runs all of them, and before it ran only those that weren't refused.
@@ -122,15 +155,15 @@ Everything here ran on Windows 11 with a release build that has overflow checks,
 | `the_scan_finds_what_was_planted`, `the_scan_follows_every_way` | 19 and 4 new planted faults around the counter |
 
 **After the block counter, in that release build:** `backend_text` 53 passed, `backend_run` 43 passed, both with `--include-ignored`, `build` 8, `docs` 6, and the unit tests of `efe` 12.
-One ignored test of `docs.rs` fails until the READMEs are changed: 5 of the 37 programs can be built now, and they say 3.
+**After the texts:** `docs` 7 with `--include-ignored`, so the READMEs have the right numbers, `build` 8 and the unit tests of `efe` 12.
 
 ## 7. What is done, and what comes next
 
 - [x] `match`
 - [x] `for`
 - [x] The block counter
-- [ ] `efe build`, texts, `CHANGELOG.md`, the function `simple`
-- [ ] A recommendation on the open question of step 1: whether `facts.efe` should check result types, and the range of untyped constants
+- [x] `efe build`, texts, `CHANGELOG.md`, the function `simple`
+- [x] A recommendation on the open question of step 1: whether `facts.efe` should check result types, and the range of untyped constants
 - [ ] Planted faults, generated comparisons, the whole suite
 
 ## 8. Related Docs
