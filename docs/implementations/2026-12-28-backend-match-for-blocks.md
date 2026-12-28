@@ -131,14 +131,19 @@ mistake, since `efe build` compiles only what the checker has checked.
 The 5 are three programs on the guide's page on functions, one on that on variables and types, and `primes.efe`. `counted` still builds all programs. It compares the whole sentence with both
 numbers in all four READMEs, and fails if the total isn't 37 any more, because the sentence gives one total for both versions.
 
-**A test that was changed or replaced, and why.** The documents planned the first two. The others follow from code or a text that is gone:
+**Every existing test that was changed or replaced, and why.** I compared this list with the diff of the tests. The documents plan three of these: the new sentence of the READMEs,
+the ops that are covered now, and the programs that are no longer refused for their blocks. The others follow from code or a text that is gone.
 
 - `the_readmes_say_how_many_programs_can_be_built` in `docs.rs`: the sentence has two numbers now (decision 364). It is as strict as before, and compares 0.1.0's too.
 - `the_example_has_the_same_bytes_on_every_system_and_runs_on_windows` in `build.rs`: the hash is another one, because the lines in `runtime/fail.efe` moved. The size is the same.
+- `what_is_not_covered_yet_is_shown_in_plain_words` in `build.rs`: the message says what `efe build` covers, which is more now.
+- The test in `native.rs` that compares `COVERED` with the lists in `facts.efe`: its list of ops has `match`, `range` and `for` too.
 - `refuses_ops_that_are_not_covered`: its cases for `match` and `for` compile now. New cases stand there for what is still refused.
 - `refuses_too_many_blocks` and `refuses_more_blocks` are `counts_blocks_where_needed` and `counts_more_blocks` now: the programs aren't refused any more. The tests say which of
   them have the counter. `backend_run.rs` runs all of them, and before it ran only those that weren't refused.
 - `bounds_of_graphs`, `bounds_of_random_graphs` and `reads_calls_and_blocks`: the place to show for too many blocks is gone, since nothing shows it. All numbers are the same as before. In its place stands whether blocks are counted.
+  The tools `walk.efe` and `nodes.efe`, which these tests run, print that too.
+- `whole_cases` and `Cases::agree` in `backend_run.rs`, which many tests use: the first one also takes a table without errors, and the second one names the folder of the program that differs. What they compare is the same.
 - In `planted.rs`, a `sub` of the counter of blocks alone was right. Now it is a planted fault.
 - `a_note_suggests_only_what_helps` in `build.rs`, and `only_a_range_that_a_loop_goes_over_is_in_a_for` in `native.rs`: the note that `for` loops aren't covered isn't true any more.
 
@@ -166,12 +171,14 @@ Everything here ran on one laptop with Windows 11, with Rust 1.95.0. The tests o
 | `cargo test --release -p efe_interp -p efe_cli --test limits --test zeros --test ir_reader` | 10, 7 and 5 passed |
 | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`, `cargo doc` with warnings denied | Clean |
 | `cargo +1.85 check --workspace --all-targets` | No error. The tests ran only with 1.95.0 |
+| After the last change, which names the program in a message, and the last texts: `docs`, `build`, the unit tests of `efe`, and `nested_programs`, `random_programs` and `all_flow` | 7, 8, 12 and 3 passed |
 | `nested_programs` by hand, with the seeds 100 to 144 | 45 programs with 1,080 cases, and all agree. 180 of them stop at the limit of blocks, and 44 at an error of a range |
 
 **Not checked:** Linux and macOS. There `efe build` writes the same bytes, and only CI shows that. CI hasn't run any of this yet. One function with more than 5,000 blocks inside each other can come only
 from IR that somebody wrote, because the parser refuses it, and no test runs one.
 
-**The random programs have their own limits.** They have no `match` on `bool`, and no loop with a variable of another type than the checker gives. The tables have both.
+**The random programs have their own limits.** The block that is one too many is always the `if` in `down`: the recursion goes through
+random kinds, but `blocks_of_each_kind` is the test in which each kind is the last one. Together they cover both. They have no `match` on `bool`, and no loop with a variable of another type than the checker gives. The tables have both.
 
 **Faults planted in the compiler itself.** One at a time in `compiler/backend/` or `runtime/fail.efe`, with an exact undo, and `git status` was clean at the end.
 40 faults, and each is seen by at least one test. Here only these tests ran: `all_flow`, `loops_and_ranges`, `blocks_of_each_kind`, `blocks`, `nested_programs` with 4 seeds, and `loops_with_another_variable`
@@ -224,7 +231,8 @@ for the faults of `for` and the first one of the runtime. Of `backend_text` ran 
 
 - "Added but not taken off" is stopped by the scan of the text, before the program runs. So is a part of "one too few added", where the number becomes 0.
 - The first arm counted as deep as its `match` shows only in `nested_programs`, of all tests that run programs. That is what the random ones add.
-- 1 added at the last number makes loops without an end. The tests stop those after a minute.
+- "Added but not taken off" is therefore not shown by what a program does. No other fault depends on the scan alone.
+- 1 added at the last number makes loops without an end. Four tests failed, and then Windows ran out of resources and the test program itself ended with that error (1450).
 
 ## 7. What is done, and what comes next
 

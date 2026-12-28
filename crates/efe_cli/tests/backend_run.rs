@@ -346,7 +346,8 @@ impl<'a> Cases<'a> {
         same(
             &native,
             &output(&mut self.interpreter(case)),
-            &format!("case {case}"),
+            // The folder has the name of the test, and the seed of a random program.
+            &format!("{}, case {case}", self.folder.display()),
         );
         native
     }

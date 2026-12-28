@@ -4,8 +4,6 @@ What changed in each version of Efe. The text of a version is also the text of i
 
 ## Unreleased
 
-What `main` has and 0.1.0 doesn't.
-
 - `efe build` also covers `match` on whole numbers and `bool`, `for` loops over a range, and `print` of a range.
 - `efe build` no longer refuses a program because it could have more than 5,000 blocks open at once. The program stops with the
   same error as under `efe run` if that happens.
