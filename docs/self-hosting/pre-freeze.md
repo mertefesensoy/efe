@@ -40,7 +40,7 @@ and Rust 1.85 CI jobs passed. #32, #33, #35 to #41, #43 to #45, #47 and #48 also
 passed the owner's Linux review. PR 5's reader passes the gate below, and its last
 commit declares `efe-ir 1` frozen.
 
-**Next action:** step 2 of the backend's increment 2 and the math functions, rows 10 and 15 of
+**Next action:** the owner's review of step 2 of the backend's increment 2 and of the math functions, rows 10 and 15 of
 [this order](compiler.md#the-order-of-the-pull-requests), side by side (decision 363). All other work still waits (decision 362). [Version 0.1.0](compiler.md#version-010) is public, and [the four READMEs begin with its
 downloads](../implementations/2026-12-26-get-started.md). What is left of its order is the website, for which the owner brings the design.
 The next release follows [Making a release](../../release/README.md).

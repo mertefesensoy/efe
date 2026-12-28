@@ -17,15 +17,17 @@ programming language. The name is settled and final (decision 89): write
 
 ## State (2026-12-26, through G4, the IR reader and the freeze of `efe-ir 1`)
 
-**Next action:** two pull requests of the independent toolchain, side by side (decision 363): step 2 of the backend's
-increment 2 on `track/backend-2-2` (row 10 of the order in `docs/self-hosting/compiler.md`), and the math functions on
-`track/math` (row 15). Step 3 doesn't start without the owner. All other technical work still waits (decision 362).
+**Next action:** the owner's review of two pull requests of the independent toolchain (decision 363): step 2 of the
+backend's increment 2 from `track/backend-2-2` (row 10 of the order in `docs/self-hosting/compiler.md`), which is done,
+and the math functions from `track/math` (row 15, #70), whose own record says what is checked. After them comes step 3,
+globals and weak integers, but it doesn't start without the owner. Section 7 of
+`docs/implementations/2026-12-28-backend-match-for-blocks.md` says what it takes over. All other technical work still waits (decision 362).
 Version 0.1.0 is public, and the four READMEs begin with its downloads. What is left of the order in `docs/self-hosting/compiler.md` is the
 website, for which the owner brings the design. A problem that makes a downloaded file fail, print something wrong or
 endanger a user is still fixed. The next release follows `release/README.md`.
 **The independent toolchain** goes on with only these two. Step 2 is `match`, `for` and the block counter
-(decision 351), and starts from section 7 of
-`docs/implementations/2026-12-26-backend-whole-numbers.md`. The first nine rows are done: the documents,
+(decision 351). With it `efe build` can build 5 of the 37 programs of the READMEs' count, where 0.1.0 can build 3.
+The first nine rows are done: the documents,
 the fix of F19, packed `list[u8]`, the executable writer, the assembler, its check against `llvm-mc`,
 increment 1 of the backend, the assembler's 22 SSE instructions, and step 1 of increment 2, whole
 numbers. The math functions (row 15) are unfinished on the branch `track/math`, whose own record says
