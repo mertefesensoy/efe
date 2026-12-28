@@ -1,7 +1,7 @@
 # Math functions for the runtime, in Efe
 
 - **Date:** 2026-12-24
-- **Status:** in progress: the five functions in `f32` are written, the check of every argument runs
+- **Status:** written and tested; the check of every `f32` still runs for `tanh`, `sin` and `cos`, and the long sweeps of `f64` and the powers haven't run (section 6, "Where this stands")
 - **Scope:** `runtime/math/`, `crates/efe_cli/tests/runtime_math.rs`
 
 Decisions here are named `math-1`, `math-2` and so on. They get project numbers after
@@ -55,8 +55,8 @@ What the owner decided for this track:
 |---|---|---|
 | 1 | The reference script with its proof of precision, and the reference results | done for the five functions in `f32` and the narrow types |
 | 2 | `exp` and `log` in `f32`, with the test harness and the check over 2^32 inputs | done |
-| 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; not checked over 2^32 inputs |
-| 4 | `tanh` in `f32` | the same |
+| 3 | `sin` and `cos` in `f32`, for arguments of any size | written and pass; every size from 2^-12 on checked, the rest runs |
+| 4 | `tanh` in `f32` | written and passes; every argument from 0 up checked, those below 0 run |
 | 5 | The five functions in `f64` (4.7) | written and pass; the long sweeps haven't run yet |
 | 6 | `**` in `f32` and `f64` (4.8) | written and pass; the long sweeps haven't run yet |
 | 7 | What the narrow types still lack | done, see "The narrow types" in section 6 |
@@ -81,7 +81,7 @@ The work went on after `main` was merged in (7c53fe8). In this order, each piece
 | B | What the narrow types still lack: the plan above never said what that is, so the list comes first | done |
 | C | The same bits on every system: one hash over results of all functions, compared with a constant, so that three green systems in CI prove it | the test is there; Linux and macOS run it once there is a pull request |
 | D | A script for the long sweeps of `f64` and the powers that can stop and go on | done; the sweeps haven't run |
-| E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | waits for the run |
+| E | The hard cases of `sin`, `cos` and `tanh`, when the run over their parts is through | done |
 
 The code of the `f32` functions doesn't change in any of them. It is what the run over all arguments checks.
 
@@ -449,6 +449,20 @@ five of their operations' results (section 6). They stay: they cost a few additi
 multiplications, and without them correct rounding would hold only because no argument happens to be
 unlucky. `f64` needs the same steps anyway.
 
+**math-7. The hash of the results is asserted, not only printed** (`the_same_bits_on_every_system`). CI doesn't show the
+output of tests that pass, and somebody would have to compare three logs. The price: a wanted change of an `f64`
+result needs a new constant.
+
+**math-8. No function of its own for a narrow type.** A backend converts, calls the `f32` function and converts back, as
+the IR text says. Five functions times four types would be 20 more names that only do that.
+
+**math-9. The hard cases go into `make.py` by hand.** They come out of the log of the run over all arguments, once
+for each function. A script that edits `make.py` isn't worth keeping. What matters is checked: `exact.py`
+computes each result anew, and the Efe code and `exact.rs` have to agree with it.
+
+**math-10. No pin for a function that isn't through.** `sin`, `cos` and `tanh` get the hash of their code in the test only when
+all 4,096 parts have passed. A hash for a part of them would claim more than was checked.
+
 ## 6. Verification
 
 ```bash
@@ -493,7 +507,8 @@ only logged after all its results were compared.
 |---|---|---|---|
 | `exp` | 647d48c | **0 to 4095: every `f32`** | `9f1d7f9e61f46e98` |
 | `log` | 647d48c for parts 0 to 3945, 7c53fe8 for 3946 to 4095 | **0 to 4095: every `f32`** | `15fde52c22e3918c` |
-| `sin`, `cos`, `tanh` | ce19a61 | none yet | |
+| `tanh` | 7c53fe8 | 0 to 2047: every number from 0 up, infinity and the positive NaNs | |
+| `sin`, `cos` | 7c53fe8 | 920 to 2039: every size from 2^-12 to the largest | |
 
 So the wide forms of `exp32` and `log32` give the nearest `f32` for every argument. For the scalar form that follows as far as both forms do the same, which is checked
 at the points named below. Two things have changed since 647d48c:
@@ -523,14 +538,17 @@ Steps 2 and 3 are where a result can be wrong by a rounding. They come first, `t
 because it has the least precision to spare.
 
 **The scalar form at other arguments.** The run over all arguments uses the wide form. The scalar
-form is compared at the reference points, the hard cases and the special values. Beyond those, a
+form is compared at the reference points, the hard cases, the special values and some ranges. Beyond those, a
 throwaway script ran it at random arguments and compared the results with `exact.py`: 100,000 each for
 `exp` and `log`, 40,000 each for `sin`, `cos` and `tanh`. None was wrong (efe.exe built in release from
 17c4f1f).
 
 **Hard cases.** The run also lists every argument whose exact result lies within `2^-25` of a step of the
-middle between two `f32`s: 34 for `exp` and 134 for `log`. They are in the reference files, where Python
-found the same results. A change that moves the result by less than `2^-25` of a step can only make one
+middle between two `f32`s: 34 for `exp`, 134 for `log`, 79 for `sin`, 81 for `cos` and 4 for `tanh`. Those of the last three
+come from the parts 920 to 2039, and 920 to 1042 for `tanh`: their results for a negative argument only have
+another sign. The parts of `tanh` from 0 up that are outside this range have no hard case, and those of `sin` and `cos` below it
+aren't through. All are in the
+reference files, where Python found the same results. A change that moves the result by less than `2^-25` of a step can only make one
 of these arguments wrong, and all of them are tested. So such a change is either noticed or harmless.
 
 **What the tests can't notice.** Between that and an error of about `2^-10` of a step there is a gap. With
@@ -578,9 +596,18 @@ change no `f32`, and the code is a little more precise than it has to be.
 | `exp` | the last bit of an entry of `EXP_POWER`; no `EXP_REST`; the series ends at `r^6/6!`; the sum is rounded to an `f64` first |
 | `log` | without what `base + r` loses; the series ends at `r^7/7` |
 
-For `sin`, `cos` and `tanh` the hard cases are still to come. Until then a fault of that size there isn't
-known to be harmless: the last bit of the fourth word of `TURN`, or the series of `tanh` used up to
-1/4, make no test fail.
+For `sin`, `cos` and `tanh` two faults of that kind were open until their hard cases were there. Planted again on 2026-12-28,
+with the hard cases in the files:
+
+| Fault | Now |
+|---|---|
+| The last bit of the fourth word of `TURN` | No test fails. It moves the angle by less than `2^-64` of a turn, and only from 2^87 on. That is below `2^-25` of a step unless the result is smaller than about `2^-12`, and then the hard cases don't prove that it is harmless. Not settled |
+| The last bit of the fifth word | No test fails, and it has no effect: no argument reaches that bit |
+| The series of `tanh` used up to 1/4 | No test fails, **but it is not harmless**: up to `2^-13` of a step. The check of all arguments finds wrong results in the parts 998 and 999 within two seconds, such as `3e608deb` |
+| The last bit of the third word of `TURN` | Noticed by three tests |
+
+So for these three functions the tests alone don't protect the code. The hash of the code does, and it goes in when all
+their parts are through. Until then, whoever changes `sincos.efe` or `tanh.efe` has to run the check again.
 
 *The same for `f64`,* 38 faults in `exp64.efe`, `log64.efe`, `sincos64.efe`, `tanh64.efe`, `parts64.efe` and
 `tables.efe`, each in a copy that `EFE_MATH_ROOT` names. 32 are noticed. The first round missed four of
@@ -707,7 +734,8 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 - **`f64` and the powers** are written for `f32` and `f64`, with the tests named above. The long sweep over `f64` at ae1288f had only started.
 - **`cargo test --workspace` passes** (added later that day) at 740ea5d, debug, Windows, rustc 1.95.0: 97 groups, 1,225 passed, none failed, 1 ignored
   (`footprint`, which is run by hand). An earlier run had failed at a timing test in `efe_interp/tests/maps.rs`, on a busy machine. It passed now.
-- **Open:** the hard cases for `sin`, `cos` and `tanh`, and the run on Linux and macOS in CI.
+- **Open:** see the next sections.
+
 - **The independent check** of `exp` and `log` (ed835cf) is a draft (`_lead\probes\math-check\draft.md`). So far: two arguments near 1 where a
   distance in the reference file is off by one unit, and a section `[f64]` that a header names and that isn't there.
 
@@ -724,6 +752,41 @@ The owner stopped all tracks because usage ran low. Written by the lead from the
 One trap: a power can lie exactly halfway between two whole numbers of 1/65536, and then the bounds never
 agree. That needs 70 bits, so `exact_power` recognizes exact results of up to 80 bits now, not 60.
 `check.py` has 20 such squares. With the old limit the first of them never ended (stopped after 20 s).
+
+### Where this stands (2026-12-28, 23:21)
+
+**All arguments in `f32`.** The run is the one of 7c53fe8, from a copy of that commit, on Windows 11 in a release build. The
+Efe code and `exact.rs` are the same today. It goes on by itself. At this time these arguments are **unchecked**:
+
+| Function | Parts | Arguments, as bits | What they are |
+|---|---|---|---|
+| `exp`, `log` | none | none | |
+| `tanh` | 2048 to 4095 | `80000000` to `ffffffff` | Everything with a minus. The code puts the sign on at the end |
+| `sin` | 128 to 919 | `08000000` to `397fffff` | Between 2^-111 and 2^-12 |
+| `sin` | 2040 to 4095 | `7f800000` to `ffffffff` | Infinity, NaNs, and everything with a minus |
+| `cos` | 0 to 919 | `00000000` to `397fffff` | From 0 to 2^-12 |
+| `cos` | 2040 to 4095 | `7f800000` to `ffffffff` | Infinity, NaNs, and everything with a minus |
+
+"Unchecked" means by that run. The reference points and the special values have arguments in each of these ranges.
+
+**What else isn't checked:**
+
+- `f64` and the powers beyond the points and the short sweeps of `cargo test`: the seven steps of `sweep64.sh`. No sweep can
+  try all 2^64 arguments or pairs.
+- Linux, macOS and ARM: nothing has run there. `the_same_bits_on_every_system` answers it in CI.
+- `efe_cli` with its tests builds with Rust 1.85 on Windows (`cargo +1.85 check`), but its tests ran only with 1.95.0.
+- Native code: no backend compiles these functions yet.
+
+**The whole suite** at this state, in pieces, debug, Windows 11, rustc 1.95.0: 121 groups, 1,482 passed, none failed, 88 ignored.
+The ignored ones are run by hand or in CI's release step, and none belongs to the math functions. `cargo fmt` and `clippy` are clean. `check.py`
+and the three scripts with `--check` pass, with Python 3.12.10.
+
+**Next:**
+
+1. When all parts of `sin`, `cos` and `tanh` are through: put the hashes `6f396fe2513437fb` (for `sin` and `cos`) and `5150c94156c903f3`
+   into `checked`, the hash of the hashes into the table above, and any new hard case into `make.py`.
+2. Run `sweep64.sh`. Its largest errors go into `LARGEST_ERRORS` of `make.py`, where Python confirms them.
+3. CI on the three systems.
 
 ## 7. Related Docs
 
